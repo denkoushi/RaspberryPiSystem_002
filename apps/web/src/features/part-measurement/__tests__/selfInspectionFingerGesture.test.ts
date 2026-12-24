@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest';
 
-import { createSelfInspectionFingerGesture } from '../selfInspectionFingerGesture';
+import {
+  AGENT_PINCH_HOLD_MS, AGENT_PINCH_MISS_TOLERANCE_MS, AGENT_RELEASE_HOLD_MS, createSelfInspectionFingerGesture
+} from '../selfInspectionFingerGesture';
 
 import { handLandmarks } from './handLandmarksFixture';
 
@@ -309,15 +311,15 @@ function agentButtons(boundary: number) {
 
 it.each([true, false])('keeps the agent target at the onset of finger approach (moved before pinch: %s)', (intentional) => {
   const { a, b, frame } = agentButtons(3);
-  const aim = frame(moved(palm, intentional ? 0.025 : 0), 231);
+  const aim = frame(moved(palm, intentional ? 0.033 : 0), 231);
   expect(aim.target).toBe(intentional ? b : a);
-  expect(frame(approachingPalm(0.025, 0.07), 264).target).toBe(b);
+  expect(frame(approachingPalm(0.033, 0.07), 264).target).toBe(b);
   for (let i = 0; i <= 7; i++) {
-    const hit = frame(moved(i === 3 ? palm : pinch, 0.025), 297 + i * 33);
-    expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 6 });
+    const hit = frame(moved(i === 3 ? palm : pinch, 0.033), 297 + i * 33);
+    expect(hit).toMatchObject({ x: aim.x, target: aim.target, pinchStart: i === 4 });
   }
   for (let i = 0; i <= 6; i++) {
-    expect(frame(i === 2 ? pinch : palm, 561 + i * 33).pinching).toBe(i < 6);
+    expect(frame(i === 2 ? pinch : palm, 561 + i * 33).pinching).toBe(i < 3);
   }
 });
 
@@ -325,8 +327,8 @@ it('selects the destination when the fingers keep approaching while moving betwe
   const { b, frame } = agentButtons(40);
   for (let i = 1; i <= 14; i++) frame(approachingPalm(i * 0.009, 0.15 - i * 0.007), (6 + i) * 33);
   const closed = moved(pinch, 14 * 0.009);
-  for (let i = 21; i < 27; i++) frame(closed, i * 33);
-  expect(frame(closed, 27 * 33)).toMatchObject({ target: b, pinchStart: true });
+  for (let i = 21; i < 24; i++) frame(closed, i * 33);
+  expect(frame(closed, 24 * 33)).toMatchObject({ target: b, pinchStart: true });
 });
 
 it('tolerates an isolated wrong fist or palm frame in a 190 ms agent hold', () => {
@@ -348,5 +350,370 @@ it.each(['capture', 'delivery'])('requires an open hand after an agent %s gap of
   for (let i = 0; i <= 9; i++) expect(frame(pinch, i * 33).pinchStart).toBe(false);
   for (let i = 10; i <= 16; i++) expect(frame(fist, i * 33).closeBoard).toBe(false);
   for (let i = 17; i <= 23; i++) frame(palm, i * 33);
-  for (let i = 24; i <= 30; i++) expect(frame(pinch, i * 33).pinchStart).toBe(i === 30);
+  for (let i = 24; i <= 30; i++) expect(frame(pinch, i * 33).pinchStart).toBe(i === 27);
+});
+
+it('separates agent press and release times', () => {
+  const { frame } = agentButtons(20);
+  expect(frame(pinch, 230).pinchProgress).toBe(0);
+  expect(frame(pinch, 230 + AGENT_PINCH_HOLD_MS / 2).pinchProgress).toBe(0.5);
+  expect(frame(pinch, 230 + AGENT_PINCH_HOLD_MS - 1).pinchStart).toBe(false);
+  expect(frame(pinch, 230 + AGENT_PINCH_HOLD_MS)).toMatchObject({ pinchProgress: 1, pinchStart: true });
+  expect(frame(palm, 400).pinching).toBe(true);
+  expect(frame(palm, 400 + AGENT_RELEASE_HOLD_MS - 1).pinching).toBe(true);
+  expect(frame(palm, 400 + AGENT_RELEASE_HOLD_MS)).toMatchObject({ pinching: false, pinchProgress: 0 });
+});
+
+it.each([[33, 66], [74, 150], [74, 151], [33, 55, 77]])('keeps only movement through one short miss starting at %i', (...times) => {
+  const { frame } = agentButtons(20);
+  const start = frame(palm, 230);
+  const end = times.pop()!;
+  for (const t of times) expect(frame({ ...palm, landmarks: [] }, 230 + t)).toBeNull();
+  const next = frame(moved(palm, 0.026), 230 + end);
+  if (end === 66 || end === 150) expect(next.x).toBeLessThan(start.x);
+  else expect(next.x).toBe(start.x);
+  for (let i = 1; i <= 7; i++) expect(frame(pinch, 230 + end + 33 * i).pinchStart).toBe(false);
+});
+
+it('accelerates the first stroke with the same gain over a target', () => {
+  function shift(dx: number, target: HTMLElement | null) {
+    const gesture = createSelfInspectionFingerGesture();
+    const start = gesture({ ...palm, capturedAt: 0 }, 0, false, () => target)!;
+    return start.x - gesture({ ...moved(palm, dx), capturedAt: 33 }, 33, false)!.x;
+  }
+  const tile = document.createElement('div');
+  expect(shift(0.03, null)).toBeGreaterThan(30);
+  expect(shift(0.03, tile)).toBe(shift(0.03, null));
+  expect(shift(0.003, tile)).toBe(shift(0.003, null));
+});
+
+it.each([[1024, 768], [1920, 1080]] as const)(
+  'keeps alternating one-pixel camera jitter below 0.01 pixels after settling (%dx%d)',
+  (width, height) => {
+    onScreen(width, height, () => {
+      const gesture = createSelfInspectionFingerGesture();
+      const xs = Array.from({ length: 90 }, (_, i) =>
+        gesture({ ...moved(palm, (i % 2) / 320), capturedAt: 33 * i }, 33 * i, false)!.x);
+      expect(Math.max(...xs.slice(30)) - Math.min(...xs.slice(30))).toBeLessThan(0.01);
+    });
+  }
+);
+
+it('preserves the current target for hysteresis across one missed agent frame', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const tile = document.createElement('div');
+  const seen: Array<HTMLElement | null> = [];
+  const resolve = (_x: number, _y: number, current: HTMLElement | null) => {
+    seen.push(current);
+    return tile;
+  };
+  gesture({ ...palm, capturedAt: 0 }, 0, false, resolve);
+  expect(gesture({ ...palm, landmarks: [], capturedAt: 33 }, 33, false, resolve)).toBeNull();
+  gesture({ ...moved(palm, 0.005), capturedAt: 66 }, 66, false, resolve);
+  expect(seen).toEqual([null, tile]);
+});
+
+it('evaluates settled state over a target', () => {
+  // 0.015/33ms は Full HD のゲインで 1500px/s を超える。
+  onScreen(1920, 1080, () => {
+    const gesture = createSelfInspectionFingerGesture();
+    const tile = document.createElement('div');
+    const step = (hand: HandLandmarkerResult, at: number) => gesture({ ...hand, capturedAt: at }, at, false, () => tile)!;
+    for (let i = 0; i <= 4; i++) step(moved(palm, i * 0.015), i * 33);
+    for (let i = 5; i <= 9; i++) {
+      expect(step(moved(pinch, i * 0.015), i * 33).pinchStart).toBe(false);
+    }
+  });
+});
+
+function onScreen<T>(innerWidth: number, innerHeight: number, run: () => T) {
+  const original = { innerWidth: window.innerWidth, innerHeight: window.innerHeight };
+  try {
+    Object.assign(window, { innerWidth, innerHeight });
+    return run();
+  } finally {
+    Object.assign(window, original);
+  }
+}
+
+it.each(['x', 'y'] as const)('crosses the full HD screen on %s within the central 60% camera view at 0.25 widths/s', (axis) => {
+  onScreen(1920, 1080, () => {
+    const gesture = createSelfInspectionFingerGesture();
+    // 速度約 0.25/秒で、hand[5] をカメラ視野 0.2〜0.8 の範囲内だけで動かす。
+    const steps = axis === 'x' ? 72 : 54;
+    let at = 0;
+    function frame(offset: number) {
+      const hand = axis === 'x' ? moved(palm, 0.4 - offset) : moved(palm, 0, offset - 0.45);
+      expect(hand.landmarks[0][5][axis]).toBeGreaterThanOrEqual(0.2 - 1e-9);
+      expect(hand.landmarks[0][5][axis]).toBeLessThanOrEqual(0.8 + 1e-9);
+      at += 33;
+      return gesture({ ...hand, capturedAt: at, heightOverWidth: 3 / 4 }, at, false)![axis];
+    }
+    // 先に始点の端へ寄せ、折り返しの1ストロークを測る。
+    for (let i = steps; i >= 0; i--) frame(0.6 * i / steps);
+    expect(Math.round(frame(0))).toBe(0);
+    for (let i = 1; i <= steps; i++) frame(0.6 * i / steps);
+    expect(Math.round(frame(0.6))).toBe(axis === 'x' ? 1920 : 1080);
+  });
+});
+
+function agentShift(speed: number, target: HTMLElement | null = null) {
+  const gesture = createSelfInspectionFingerGesture();
+  const xs = Array.from({ length: 11 }, (_, i) =>
+    gesture({ ...moved(palm, speed * i * 0.033), capturedAt: i * 33 }, i * 33, false, () => target)!.x);
+  return xs[0] - xs[10];
+}
+
+it('moves equally for a small one-way adjustment with and without a locked button', () => {
+  onScreen(1920, 1080, () => {
+    const shift = (target: HTMLElement | null) => {
+      const gesture = createSelfInspectionFingerGesture();
+      const step = (at: number, dx: number) =>
+        gesture({ ...moved(palm, dx), capturedAt: at }, at, false, () => target)!;
+      for (const at of [0, 50, 100]) step(at, 0);
+      const start = step(150, 0);
+      expect(start.locked).toBe(true);
+      for (let at = 200; at < 500; at += 50) step(at, 0.004);
+      const end = step(500, 0.004);
+      expect(end.locked).toBe(true);
+      return start.x - end.x;
+    };
+    const button = document.createElement('button');
+    expect(shift(null)).toBeGreaterThanOrEqual(1);
+    expect(shift(button)).toBe(shift(null));
+    expect(agentShift(0.25, button)).toBe(agentShift(0.25));
+  });
+});
+
+it('moves farther on a larger screen at normal speed', () => {
+  expect(onScreen(1920, 1080, () => agentShift(0.25))).toBeGreaterThan(onScreen(1024, 768, () => agentShift(0.25)));
+});
+
+it('allows a pinch after slowing down on full HD while blocking mid-stroke pinches', () => {
+  onScreen(1920, 1080, () => {
+    const gesture = createSelfInspectionFingerGesture();
+    const step = (hand: HandLandmarkerResult, at: number) => gesture({ ...hand, capturedAt: at }, at, false)!;
+    // 0.25/秒の通常移動直後に静止してつまめば確定する。
+    for (let i = 0; i <= 4; i++) step(moved(palm, i * 0.008), i * 33);
+    for (let i = 5; i < 8; i++) step(moved(pinch, 4 * 0.008), i * 33);
+    expect(step(moved(pinch, 4 * 0.008), 8 * 33).pinchStart).toBe(true);
+    // 0.5/秒以上の速い移動中は静止を待つため、直後のつまみは発火しない。
+    const fast = createSelfInspectionFingerGesture();
+    const fastStep = (hand: HandLandmarkerResult, at: number) => fast({ ...hand, capturedAt: at }, at, false)!;
+    for (let i = 0; i <= 4; i++) fastStep(moved(palm, i * 0.017), i * 33);
+    for (let i = 5; i <= 9; i++) {
+      expect(fastStep(moved(pinch, i * 0.017), i * 33).pinchStart).toBe(false);
+    }
+  });
+});
+
+it.each([0, 1])('keeps movement finite on a %d pixel screen and handles non-finite aspect', (size) => {
+  onScreen(size, size, () => {
+    expect(Number.isFinite(agentShift(0.25))).toBe(true);
+    const gesture = createSelfInspectionFingerGesture();
+    const hit = gesture({ ...palm, capturedAt: 0, heightOverWidth: Number.POSITIVE_INFINITY }, 0, false)!;
+    expect(Number.isFinite(hit.x) && Number.isFinite(hit.y)).toBe(true);
+  });
+});
+
+it('unlocks continuously at the edge of the still area and preserves one-way fine motion', () => {
+  const { frame } = agentButtons(10);
+  const still = frame(moved(palm, 0.0119), 231);
+  expect(still.locked).toBe(true);
+  const resumed = frame(moved(palm, 0.0121), 264);
+  expect(resumed.locked).toBe(false);
+  expect(still.x - resumed.x).toBeGreaterThan(0);
+  const free = createSelfInspectionFingerGesture();
+  for (let i = 0; i <= 6; i++) free({ ...palm, capturedAt: i * 33 }, 500, false);
+  free({ ...moved(palm, 0.0119), capturedAt: 231 }, 500, false);
+  expect(Math.abs(resumed.x - free({ ...moved(palm, 0.0121), capturedAt: 264 }, 500, false)!.x)).toBeLessThan(1);
+  const gesture = createSelfInspectionFingerGesture();
+  for (let i = 0; i <= 10; i++) {
+    expect(gesture({ ...moved(palm, 0.02 * i * 0.033), capturedAt: i * 33 }, i * 33, false)?.locked).toBe(false);
+  }
+});
+
+it('enforces the still-lock duration, speed ceiling, and oscillation ratio boundaries', () => {
+  const timed = createSelfInspectionFingerGesture();
+  expect(timed({ ...palm, capturedAt: 0 }, 0, false)?.locked).toBe(false);
+  expect(timed({ ...palm, capturedAt: 109 }, 109, false)?.locked).toBe(false);
+  expect(timed({ ...palm, capturedAt: 110 }, 110, false)?.locked).toBe(true);
+
+  for (const [speed, expected] of [[0.014, true], [0.016, false]] as const) {
+    const gesture = createSelfInspectionFingerGesture();
+    for (const at of [0, 40, 80]) gesture({ ...moved(palm, speed * at / 1000), capturedAt: at }, at, false);
+    expect(gesture({ ...moved(palm, speed * 0.12), capturedAt: 120 }, 120, false)?.locked).toBe(expected);
+  }
+
+  for (const [steps, expected] of [
+    [[[0, 0], [40, 0.004], [80, 0], [120, 0.002]], true],
+    [[[0, 0], [40, 0.0025], [80, 0.0015], [120, 0.002]], false]
+  ] as const) {
+    const gesture = createSelfInspectionFingerGesture();
+    let last;
+    for (const [at, dx] of steps) last = gesture({ ...moved(palm, dx), capturedAt: at }, at, false);
+    expect(last?.locked).toBe(expected);
+  }
+});
+
+it.each([1, 2, 3])('survives %i misses during candidate, press and drag, then ends exactly once', (count) => {
+  const gesture = createSelfInspectionFingerGesture();
+  const step = (hand: HandLandmarkerResult, capturedAt: number) => gesture({ ...hand, capturedAt }, capturedAt, false)!;
+  function miss(at: number) {
+    for (let i = 1; i <= count; i++) {
+      expect(step({ ...palm, landmarks: [] }, at + i * 30)).toBeNull();
+      expect(gesture.keepingMotion()).toBe(true);
+    }
+  }
+  const anchor = step(pinch, 0);
+  expect(anchor.frozen).toBe(true);
+  miss(0);
+  const t = AGENT_PINCH_MISS_TOLERANCE_MS;
+  expect(step(pinch, t)).toMatchObject({ pinchStart: true, frozen: false, x: anchor.x });
+  miss(t);
+  const drag = step(moved(pinch, 0.08), 2 * t);
+  expect(drag.x).toBeLessThan(anchor.x);
+  miss(2 * t);
+  expect(step(moved(pinch, 0.15), 3 * t).x).toBeLessThan(drag.x);
+  step(moved(palm, 0.15), 3 * t + 40);
+  expect(step(palm, 3 * t + 40 + AGENT_RELEASE_HOLD_MS).pinchEnd).toBe(true);
+  expect(step(palm, 3 * t + 140).pinchEnd).toBe(false);
+});
+
+it.each(['gap', 'scope', 'expired'])('cancels a held agent pinch on %s without a normal release', (reason) => {
+  const gesture = createSelfInspectionFingerGesture();
+  const step = (at: number, scope = '') => gesture({ ...pinch, capturedAt: at }, at, false, undefined, scope);
+  step(0);
+  expect(step(80)?.pinchStart).toBe(true);
+  if (reason === 'expired') gesture({ ...pinch, landmarks: [], capturedAt: 110 }, 110, false);
+  expect(step(reason === 'gap' ? 330 : reason === 'expired' ? 231 : 110, reason === 'scope' ? 'next' : ''))
+    .toMatchObject({ pinchCanceled: true, pinchEnd: false, pinching: false });
+});
+
+it('locks an oscillating button aim at 85ms but rejects a fast one-way approach', () => {
+  const button = document.createElement('button');
+  const gesture = createSelfInspectionFingerGesture();
+  const step = (at: number, dx: number) =>
+    gesture({ ...moved(palm, dx), capturedAt: at }, at, false, () => button)!;
+  step(0, 0);
+  step(30, 0.007);
+  expect(step(60, -0.007).locked).toBe(false);
+  const held = step(85, 0.007);
+  expect(held.locked).toBe(true);
+  expect(step(118, -0.011)).toMatchObject({ locked: true, y: held.y });
+  const fast = createSelfInspectionFingerGesture();
+  fast({ ...palm, capturedAt: 0 }, 0, false, () => button);
+  expect(fast({ ...moved(palm, 0.012), capturedAt: 85 }, 85, false, () => button)?.locked).toBe(false);
+});
+
+it('uses agent speed and the current browser hit for slow attraction', () => {
+  for (const speed of [0.179, 0.181]) {
+    const gesture = createSelfInspectionFingerGesture();
+    gesture({ ...palm, capturedAt: 0 }, 0, false);
+    expect(gesture({ ...moved(palm, speed * 0.033), capturedAt: 33 }, 33, false)?.slow).toBe(speed < 0.18);
+  }
+  const browser = createSelfInspectionFingerGesture();
+  const button = document.createElement('button');
+  expect(browser(palm, 0, false, () => null)?.slow).toBe(false);
+  expect(browser(palm, 190, false, () => button)?.slow).toBe(true);
+  expect(browser(moved(palm, 0.3), 380, false, () => button)?.slow).toBe(false);
+});
+
+function agentTrace(drag: boolean, count: number, offset: (seconds: number) => [number, number]) {
+  const gesture = createSelfInspectionFingerGesture();
+  if (drag) {
+    for (let i = -4; i < 0; i++) {
+      const at = (i + 4) * 1000 / 30;
+      const hit = gesture({ ...pinch, capturedAt: at }, at, false)!;
+      if (i === -1) expect(hit.pinchStart).toBe(true);
+    }
+  }
+  return Array.from({ length: count }, (_, i) => {
+    const [dx, dy] = offset(i / 30);
+    const at = (i + 4) * 1000 / 30;
+    // 通常時はスコープを切り替え、静止ロックに頼らず補正だけを測る。
+    const frame = moved(drag ? pinch : palm, dx, dy / 0.75);
+    return gesture({ ...frame, capturedAt: at }, at, false, undefined, drag ? '' : String(i))!;
+  });
+}
+
+it.each([
+  [false, 0.005, 8, 3], [false, 0.008, 7, 5],
+  [true, 0.005, 8, 3], [true, 0.008, 7, 5]
+] as const)('damps unlocked tremor (drag=%s, amplitude=%f, Hz=%i)', (drag, amplitude, hz, limit) => {
+  onScreen(1920, 1080, () => {
+    const steady = agentTrace(drag, 151, (t) => [amplitude * Math.sin(2 * Math.PI * hz * t), 0]).slice(60);
+    expect(steady.every((hit) => !hit.locked && hit.pinching === drag)).toBe(true);
+    const xs = steady.map((hit) => hit.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(limit);
+    const half = Math.floor(xs.length / 2);
+    const mean = (values: number[]) => values.reduce((sum, x) => sum + x, 0) / values.length;
+    expect(Math.abs(mean(xs.slice(half)) - mean(xs.slice(0, half)))).toBeLessThan(0.5);
+  });
+});
+
+it.each([[false, 0.08, 0.004, 8, 3], [true, 0.15, 0.006, 7, 8]] as const)(
+  'suppresses lateral tremor during horizontal movement (drag=%s)', (drag, speed, amplitude, hz, limit) => {
+    onScreen(1920, 1080, () => {
+      const hits = agentTrace(drag, 60, (t) => {
+        const jitter = amplitude * Math.sin(2 * Math.PI * hz * t);
+        return [speed * t + jitter, jitter];
+      }).slice(15);
+      const ys = hits.map((hit) => hit.y);
+      expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(limit);
+      expect(hits[0].x - hits.at(-1)!.x).toBeGreaterThan(100);
+      if (!drag) expect(hits.every((hit) => hit.slow)).toBe(true);
+    });
+  }
+);
+
+it('keeps steady-state lag bounded during slow aiming and avoids jumping on scope unlock', () => {
+  onScreen(1920, 1080, () => {
+    const hits = agentTrace(false, 61, (t) => [0.08 * t, 0]);
+    const idealX = 960 - 0.08 * (60 / 30) * (1920 * (0.35 + 1.35 * 0.15 ** 2 * (3 - 2 * 0.15)));
+    expect(Math.abs(hits[60].x - idealX)).toBeLessThan(20);
+
+    const button = document.createElement('button');
+    const gesture = createSelfInspectionFingerGesture();
+    const step = (at: number, dx: number, scope: string) =>
+      gesture({ ...moved(palm, dx), capturedAt: at }, at, false, () => button, scope)!;
+    const start = step(0, 0, 'a');
+    expect(step(85, 0, 'a').locked).toBe(true);
+    const moving = step(118, 0.011, 'a');
+    expect(moving.locked).toBe(true);
+    expect(moving.x).toBeLessThan(start.x);
+    const unlocked = step(151, 0.011, 'b');
+    expect(unlocked.locked).toBe(false);
+    expect(unlocked.x).toBeLessThan(moving.x);
+    expect(moving.x - unlocked.x).toBeLessThan(start.x - moving.x);
+  });
+});
+
+it.each([0.25, 0.65])('settles within one pixel 250 ms after stopping at %f/s', (speed) => {
+  onScreen(1920, 1080, () => {
+    const hits = agentTrace(false, 71, (t) => [speed * Math.min(t, 10 / 30), 0]);
+    expect(hits[10].x).toBeGreaterThan(0);
+    expect(hits[10].x).toBeLessThan(900);
+    expect(Math.abs(hits[17].x - hits.at(-1)!.x)).toBeLessThan(1);
+  });
+});
+
+it('searches for the target again when a slow agent pinch starts without one', () => {
+  const gesture = createSelfInspectionFingerGesture();
+  const button = document.createElement('button');
+  // 動いている間(sticky あり)は近くの的が見つからなかったことにする。
+  const resolve = (_x: number, _y: number, _current: HTMLElement | null, sticky?: boolean) => sticky === undefined ? button : null;
+  let hit = gesture({ ...palm, capturedAt: 0 }, 0, false, () => null)!;
+  for (let i = 1; i <= 220 && !hit.pinchStart; i++) {
+    const hand = pose([]);
+    const t = Math.min(1, i / 200);
+    for (const joint of [4, 6]) {
+      const from = palm.landmarks[0][joint];
+      const to = pinch.landmarks[0][joint];
+      hand.landmarks[0][joint] = { ...from, x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+    }
+    hit = gesture({ ...hand, capturedAt: i * 33 }, i * 33, false, resolve)!;
+  }
+  expect(hit.pinchStart).toBe(true);
+  expect(hit.target).toBe(button);
 });

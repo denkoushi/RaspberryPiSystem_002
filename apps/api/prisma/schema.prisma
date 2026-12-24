@@ -546,8 +546,10 @@ model ClientDevice {
   /// Null/false disable the kiosk procedure board.
   procedureBoardEnabled                         Boolean?
   planningBoardOfflineEnabled                   Boolean                                        @default(false)
+  localOperationEnabled                         Boolean                                        @default(false)
   /// キオスク棚レイアウト編集（区画フロアプラン・マス割当）を許可する端末
   shelfLayoutEditEnabled                        Boolean                                        @default(false)
+  selfInspectionNameAuthEnabled                 Boolean                                        @default(false)
   /// 明示的な拠点（未設定時は location 文字列から推測する旧互換）
   siteKey                                       String?
   site                                          Site?                                          @relation(fields: [siteKey], references: [key], onDelete: Restrict, onUpdate: Cascade)
@@ -1722,6 +1724,7 @@ model CsvDashboard {
   feedFreshnessState             CsvFeedFreshnessState?
   rows                           CsvDashboardRow[]
   grindingPlanningBoardResourceCapacities ProductionScheduleGrindingPlanningBoardResourceCapacity[]
+  grindingPlanningBoardSettingsVersions ProductionScheduleGrindingPlanningBoardSettingsVersion[]
   grindingPlanningBoardResourceMinutesSources ProductionScheduleGrindingPlanningBoardResourceMinutesSource[]
   grindingPlanningBoardResourcePartMinutes ProductionScheduleGrindingPlanningBoardResourcePartMinutes[]
   grindingPlanningBoardTestBars ProductionScheduleGrindingPlanningBoardTestBar[]
@@ -2289,15 +2292,37 @@ model ProductionScheduleGrindingPlanningBoardState {
   csvDashboardId String
   siteKey        String   @db.VarChar(100)
   version        Int      @default(1)
+  /// 旧 API との移行中の写し元。次のリリースでトリガーと一緒に削除
   seibanOrder    Json
+  /// 旧 API との移行中の写し元。次のリリースでトリガーと一緒に削除
   uncheckedFseibans Json?
+  /// 旧 API との移行中の写し元。次のリリースでトリガーと一緒に削除
+  alternatePartKeys Json?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   csvDashboard CsvDashboard @relation(fields: [csvDashboardId], references: [id], onDelete: Cascade)
 
+  processStates ProductionScheduleGrindingPlanningBoardProcessState[]
+
   @@unique([csvDashboardId, siteKey], map: "PSGrindingPlanningState_dashboard_site_key")
   @@index([csvDashboardId, updatedAt], map: "PSGrindingPlanningState_dashboard_updated_idx")
+}
+
+model ProductionScheduleGrindingPlanningBoardProcessState {
+  csvDashboardId    String
+  siteKey           String   @db.VarChar(100)
+  process           String
+  seibanOrder       Json
+  uncheckedFseibans Json?
+  alternatePartKeys Json?
+  alternateRows     Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  board ProductionScheduleGrindingPlanningBoardState @relation(fields: [csvDashboardId, siteKey], references: [csvDashboardId, siteKey], onDelete: Cascade, map: "PSGrindingPlanningProcessState_board_fk")
+
+  @@id([csvDashboardId, siteKey, process], map: "PSGrindingPlanningProcessState_pkey")
 }
 
 model ProductionScheduleGrindingPlanningBoardLaneVersion {
@@ -3568,6 +3593,7 @@ model PartMeasurementVisualTemplate {
   dimensionMaps            PartMeasurementDrawingDimensionMap[]
   siblingMatches           PartMeasurementDrawingSiblingMatch[]
   placementRuns            PartMeasurementDrawingPlacementRun[] @relation("PlacementTarget")
+  baselineFailures         PartMeasurementDrawingBaselineFailure[]
   sourcedPlacementRuns     PartMeasurementDrawingPlacementRun[] @relation("PlacementSource")
   placementProposals       PartMeasurementDrawingPlacementProposal[]
 
@@ -3671,6 +3697,7 @@ enum PartMeasurementDrawingPlacementProposalStatus {
 }
 
 model PartMeasurementDrawingPlacementRun {
+  placementFeedback PartMeasurementDrawingPlacementFeedback[]
   id                      String @id @default(uuid())
   visualTemplateId        String
   drawingImageFingerprint String
@@ -3679,6 +3706,7 @@ model PartMeasurementDrawingPlacementRun {
   sourceVisualTemplateId  String?
   sourceTemplateId        String?
   rankingMethod           String
+  outlineEvidence         Json?
   proposalCount           Int @default(0)
   unplacedCount           Int @default(0)
   createdAt               DateTime @default(now())
@@ -3691,7 +3719,26 @@ model PartMeasurementDrawingPlacementRun {
   @@index([sourceVisualTemplateId])
 }
 
+model PartMeasurementDrawingBaselineFailure {
+  visualTemplateId        String
+  drawingImageFingerprint String
+  analysisVersion         String
+  placementVersion        String
+  attemptCount            Int @default(1)
+  lastFailedAt            DateTime
+  reasonCode              String
+  checks                  Json?
+  nextAttemptAt           DateTime?
+  resolvedAt              DateTime?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+  visualTemplate          PartMeasurementVisualTemplate @relation(fields: [visualTemplateId], references: [id], onDelete: Cascade)
+
+  @@id([visualTemplateId, drawingImageFingerprint, analysisVersion, placementVersion])
+}
+
 model PartMeasurementDrawingPlacementProposal {
+  placementFeedback PartMeasurementDrawingPlacementFeedback[]
   id                String @id @default(uuid())
   runId             String
   visualTemplateId  String
@@ -3739,6 +3786,7 @@ model PartMeasurementTemplateSiblingGroup {
 }
 
 model PartMeasurementTemplate {
+  placementFeedback PartMeasurementDrawingPlacementFeedback[]
   id                         String                               @id @default(uuid())
   /// 登録スコープ。既存データは THREE_KEY。
   templateScope              PartMeasurementTemplateScope         @default(THREE_KEY)
@@ -3777,6 +3825,7 @@ model PartMeasurementTemplate {
 }
 
 model PartMeasurementTemplateItem {
+  placementFeedback PartMeasurementDrawingPlacementFeedback[]
   id                                       String                                    @id @default(uuid())
   templateId                               String
   sortOrder                                Int
@@ -3913,6 +3962,7 @@ model AssemblyProcedureDocument {
   photoProcessDraft      PhotoProcessProcedureDraft?
   photoProcessShootingTarget String?                     @db.VarChar(200)
   editLease              AssemblyProcedureDocumentEditLease?
+  reviews                AssemblyProcedureDocumentReview[]
   readingFeedback        AssemblyProcedureDocumentFeedback[]
   revisionRoots          AssemblyProcedureDocumentRevision[]    @relation("AssemblyProcedureDocumentRevisionRoot")
   supersededRevisions    AssemblyProcedureDocumentRevision[]    @relation("AssemblyProcedureDocumentRevisionSupersedes")
@@ -3942,6 +3992,50 @@ model AssemblyProcedureDocumentEditLease {
   heartbeatAt DateTime                  @default(now())
   expiresAt   DateTime
   document    AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+/// 編集中の欄またはページについて、添削を作るごとに1行。
+model AssemblyProcedureDocumentReview {
+  id             String   @id @default(uuid())
+  documentId     String
+  revisionRootId String
+  editVersion    Int
+  scope          String
+  pageIndex      Int
+  elementId      String?
+  promptVersion  String
+  knowledgeIds   Json
+  modelInput     String?
+  returnedCount  Int
+  rejected       Json
+  createdAt      DateTime @default(now())
+  document       AssemblyProcedureDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  items          AssemblyProcedureDocumentReviewItem[]
+
+  @@index([documentId, createdAt])
+}
+
+/// 検査を通った項目。伏せ字を元の紙面の表記に戻して保存する。
+model AssemblyProcedureDocumentReviewItem {
+  id              String  @id @default(uuid())
+  reviewId        String
+  position        Int
+  kind            String
+  pageIndex       Int
+  elementId       String
+  elementTextHash String
+  anchor          String
+  before          String?
+  after           String?
+  note            String
+  options         Json?
+  outcome         String?
+  outcomeText     String?
+  outcomeBeforeTextHash String?
+  outcomeAt       DateTime?
+  review          AssemblyProcedureDocumentReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@unique([reviewId, position])
 }
 
 /// Revision metadata is kept in a sidecar so legacy AssemblyProcedureDocument
@@ -5354,7 +5448,7 @@ model SelfInspectionInspectorMeasurementValue {
   @@index([judgementStatus], map: "SelfInspectionInspectorValue_idx_judgement_status")
 }
 
-/// 画面を開くたびの測定者／検査員NFC認証。Reactの一時状態とは別に監査証跡を保持する。
+/// 画面を開くたびの測定者／検査員認証。Reactの一時状態とは別に監査証跡を保持する。
 model SelfInspectionMeasurementActorAuthentication {
   id                        String                               @id @default(uuid())
   sessionId                 String
@@ -5362,7 +5456,8 @@ model SelfInspectionMeasurementActorAuthentication {
   employeeId                String?
   employeeCodeSnapshot      String
   employeeNameSnapshot      String
-  employeeNfcTagUidSnapshot String
+  /// 名前選択による作業者確認の場合のみ null。
+  employeeNfcTagUidSnapshot String?
   clientDeviceId            String?
   clientDeviceNameSnapshot  String?
   authenticatedAt           DateTime                             @default(now())
@@ -5402,7 +5497,7 @@ model SelfInspectionRecordApproval {
   approverEmployeeId                String?
   approverEmployeeCodeSnapshot      String
   approverEmployeeNameSnapshot      String
-  approverEmployeeNfcTagUidSnapshot String
+  approverEmployeeNfcTagUidSnapshot String?
   comment                           String?
   clientDeviceId                    String?
   clientDeviceNameSnapshot          String?
@@ -7740,4 +7835,70 @@ model NetworkRadio {
   inventories ClientInventory[]
 
   @@index([deviceId])
+}
+
+model ProductionScheduleGrindingPlanningBoardOperationLedger {
+  id              String   @id @default(uuid())
+  siteKey         String
+  clientDeviceId  String
+  operationId     String   @db.VarChar(128)
+  operationType   String
+  routePath       String
+  requestHash     String   @db.Char(64)
+  targetKeys      String[]
+  responseStatus  Int
+  responseBody    Json
+  resultRevisions Json
+  createdAt       DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+
+  @@unique([siteKey, clientDeviceId, operationId], map: "planning_board_operation_identity")
+  @@index([siteKey, createdAt], map: "planning_board_operation_history")
+  @@index([targetKeys], type: Gin, map: "planning_board_operation_targets")
+}
+
+model ProductionScheduleGrindingPlanningBoardSettingsVersion {
+  csvDashboardId String
+  siteKey        String @db.VarChar(100)
+  settingScope   String @db.VarChar(40)
+  version        Int    @default(0)
+  csvDashboard   CsvDashboard @relation(fields: [csvDashboardId], references: [id], onDelete: Cascade, map: "PSBoardSettingsVersion_dashboard_fkey")
+
+  @@id([csvDashboardId, siteKey, settingScope], map: "PSBoardSettingsVersion_pkey")
+}
+
+model PlanningBoardTargetChange {
+  siteKey        String
+  targetKey      String
+  operatedAt     DateTime
+  clientDeviceId String?
+  operationType  String
+
+  @@id([siteKey, targetKey])
+  @@index([operatedAt])
+}
+
+/// Immutable placement events. SAVED uniqueness is enforced by partial indexes in SQL.
+model PartMeasurementDrawingPlacementFeedback {
+  id           String @id @default(uuid())
+  eventKey     String @unique
+  runId        String
+  processGroup PartMeasurementProcessGroup
+  action       String
+  createdAt    DateTime @default(now())
+  saveId       String?
+  proposalId   String?
+  templateId   String?
+  itemId       String?
+  pointKey     String?
+  xRatio       Decimal? @db.Decimal(10, 8)
+  yRatio       Decimal? @db.Decimal(10, 8)
+  run          PartMeasurementDrawingPlacementRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+  proposal     PartMeasurementDrawingPlacementProposal? @relation(fields: [proposalId], references: [id], onDelete: Restrict)
+  template     PartMeasurementTemplate? @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  item         PartMeasurementTemplateItem? @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([runId, processGroup, proposalId, createdAt], map: "PMPlacementFeedback_history")
+  @@index([saveId])
+  @@index([pointKey])
+  @@index([templateId])
 }

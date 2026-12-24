@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { handLandmarks } from '../../part-measurement/__tests__/handLandmarksFixture';
 
 import { FingerPointerProvider, useFingerInput } from './FingerPointer';
+import { magneticCursorPosition } from './fingerTarget';
 
 const camera = vi.hoisted(() => vi.fn());
 vi.mock('../../part-measurement/useSelfInspectionHandCamera', () => ({ useSelfInspectionHandCamera: camera }));
@@ -14,12 +15,13 @@ const click = vi.fn();
 const commit = vi.fn();
 const onFrame = vi.fn();
 let target: HTMLElement;
-const at = vi.fn((_x: number, _y: number) => target);
+const at = vi.fn((_x: number, _y: number): HTMLElement | null => target);
 function Controls() {
   const finger = useFingerInput()!;
   return <>
     {finger.camera && <button onClick={() => finger.setEnabled(true)}>ON</button>}
     <button onClick={() => { finger.board.current = { scope: 'inspection', root: null, onFrame }; }}>盤</button>
+    <button onClick={() => { finger.board.current = { scope: 'tiles', root: target.parentElement, onFrame }; }}>候補</button>
     <Link to="/next">次</Link>
     <button onMouseDown={commit} onClick={click}>選択</button>
   </>;
@@ -36,7 +38,7 @@ beforeEach(async () => {
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
     constructor(type: string, init: PointerEventInit) {
       super(type, init);
-      Object.assign(this, { pointerType: init.pointerType, isPrimary: init.isPrimary });
+      Object.assign(this, { pointerId: init.pointerId, pointerType: init.pointerType, isPrimary: init.isPrimary });
     }
   });
   camera.mockReturnValue({});
@@ -66,7 +68,7 @@ function wait(ms: number) {
   act(() => { vi.advanceTimersByTime(ms); });
 }
 
-function frame(ratio: number, x = 0.5, folded = false) {
+function frame(ratio: number, x = 0.5, folded = false, capturedAt?: number) {
   const dx = x - 0.5;
   const joints: Record<number, { x?: number; y: number }> = { 5: { x: 0.4 + dx, y: 0.6 }, 17: { x: 0.6 + dx, y: 0.6 }, 9: { y: 0.6 } };
   for (const i of [8, 12, 16, 20]) {
@@ -75,7 +77,7 @@ function frame(ratio: number, x = 0.5, folded = false) {
   }
   joints[4] = { x: x + 0.2 * ratio, y: joints[8].y };
   const hand = handLandmarks({ x: 0.5 + dx, y: 0.8 }, joints);
-  act(() => { camera.mock.lastCall![0]({ landmarks: [hand] }); });
+  act(() => { camera.mock.lastCall![0]({ landmarks: [hand], capturedAt }); });
 }
 
 function twice(ratio: number) {
@@ -144,30 +146,32 @@ function cursorX() {
   return parseFloat(cursor.style.transform.slice('translate('.length));
 }
 
-it('snaps to the hit position on the first close frame during interpolation', () => {
+it('eases into the locked snap position on the first browser close frame', () => {
   frame(1);
   wait(190);
   const start = cursorX();
   frame(1, 0.45);
   const aim = lastHitX();
+  const locked = magneticCursorPosition(aim, window.innerHeight / 2, target, true).x;
   wait(80);
   expect(cursorX()).toBeGreaterThan(start);
-  expect(cursorX()).toBeLessThan(aim);
   frame(0.15, 0.45);
   wait(16);
-  expect(cursorX()).toBeCloseTo(aim);
+  expect(cursorX()).not.toBeCloseTo(locked);
   expect(click).not.toHaveBeenCalled();
-  wait(48);
-  expect(cursorX()).toBeCloseTo(aim);
+  wait(64);
+  expect(cursorX()).toBeCloseTo(locked);
 });
 
-it('interpolates to the measured position without overshooting and stays there on pinch', () => {
+it('interpolates to the snapped position without overshooting and pulls inward on browser pinch', () => {
   wait(320);
   frame(1);
   wait(160);
   const start = cursorX();
   frame(1, 0.45);
   const origin = lastHitX();
+  const snapped = magneticCursorPosition(origin, window.innerHeight / 2, target, false).x;
+  const locked = magneticCursorPosition(origin, window.innerHeight / 2, target, true).x;
   wait(80);
   const middle = cursorX();
   expect(middle).toBeGreaterThan(start);
@@ -175,14 +179,14 @@ it('interpolates to the measured position without overshooting and stays there o
   const near = cursorX();
   expect(near).toBeGreaterThan(middle);
   wait(32);
-  expect(near).toBeLessThan(origin);
-  expect(cursorX()).toBeCloseTo(origin);
+  expect(near).toBeLessThan(snapped);
+  expect(cursorX()).toBeCloseTo(snapped);
   frame(0.15, 0.4);
   wait(160);
   frame(0.15, 0.4);
   wait(16);
   expect(click).toHaveBeenCalledOnce();
-  expect(cursorX()).toBeCloseTo(origin);
+  expect(cursorX()).toBeCloseTo(locked);
 });
 
 it('stops for at most 10% of each interval during constant motion at 190 ms per detection', () => {
@@ -314,4 +318,339 @@ it('turns off five minutes after the last hand, including when frames stop', () 
   expect(document.querySelector('video')).toBeInTheDocument();
   wait(1);
   expect(document.querySelector('video')).toBeNull();
+});
+
+it('interpolates agent motion, contracts while closing and stops scheduling when lost', () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  frame(1, 0.5, false, 0);
+  wait(32);
+  const start = cursorX();
+  frame(1, 0.47, false, 32);
+  const measured = lastHitX();
+  wait(16);
+  expect(cursorX()).toBeGreaterThan(start);
+  expect(cursorX()).toBeLessThan(measured);
+  const intermediate = cursorX();
+  wait(16);
+  expect(cursorX()).toBeGreaterThan(intermediate);
+  expect(cursorX()).toBeLessThan(measured);
+  frame(0.15, 0.47, false, 64);
+  frame(0.15, 0.47, false, 104);
+  wait(16);
+  expect(document.querySelector<HTMLElement>('.will-change-transform')!.style.transform).toContain('scale(0.85)');
+  expect(click).not.toHaveBeenCalled();
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 136 }));
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  wait(150);
+  expect(document.querySelector('.will-change-transform')).not.toBeVisible();
+  raf.mockClear();
+  wait(80);
+  expect(raf).not.toHaveBeenCalled();
+});
+
+it('predicts only the display for a steady stroke away from controls and holds the capped lead without jumping back', () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  at.mockImplementation(() => null);
+  try {
+    const positions = [];
+    for (let i = 0; i <= 2; i++) {
+      const first = at.mock.calls.length;
+      frame(1, 0.5 - i * 0.012, false, i * 80);
+      positions.push(at.mock.calls[first][0]);
+      wait(80);
+    }
+    const measured = positions[2];
+    const cap = measured + Math.min(32, (measured - positions[1]) * 40 / 80);
+    const predicted = cursorX();
+    expect(predicted).toBeGreaterThan(measured);
+    expect(predicted).toBeLessThan(cap);
+    wait(256);
+    const settled = cursorX();
+    expect(settled).toBeCloseTo(cap);
+    raf.mockClear();
+    wait(48);
+    expect(cursorX()).toBeCloseTo(settled);
+    expect(raf).not.toHaveBeenCalled();
+  } finally {
+    at.mockImplementation(() => target);
+  }
+});
+
+it('keeps the cursor visible and smoothly interpolates across one missed agent frame, then hides on a second miss', () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  frame(1, 0.5, false, 0);
+  wait(32);
+  const beforeMiss = cursorX();
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 32 }));
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  expect(cursorX()).toBeCloseTo(beforeMiss);
+  wait(32);
+  frame(1, 0.47, false, 64);
+  const recovered = lastHitX();
+  wait(16);
+  expect(cursorX()).toBeGreaterThan(beforeMiss);
+  expect(cursorX()).toBeLessThan(recovered);
+  const intermediate = cursorX();
+  wait(16);
+  expect(cursorX()).toBeGreaterThan(intermediate);
+  expect(cursorX()).toBeLessThan(recovered);
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 96 }));
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 128 }));
+  expect(document.querySelector('.will-change-transform')).not.toBeVisible();
+  raf.mockClear();
+  wait(80);
+  expect(raf).not.toHaveBeenCalled();
+});
+
+it('expires a tolerated single miss after 150 ms when the camera hook suppresses further empty frames', () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  const outline = document.querySelector<HTMLElement>('.rounded-lg.border-\\[3px\\]')!;
+  frame(1, 0.5, false, 0);
+  wait(32);
+  frame(1, 0.47, false, 32);
+  const targetX = lastHitX();
+  const start = cursorX();
+  act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: 40 }));
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  expect(outline).toBeVisible();
+  wait(149);
+  expect(cursorX()).toBeGreaterThan(start);
+  expect(cursorX()).toBeLessThan(targetX);
+  expect(document.querySelector('.will-change-transform')).toBeVisible();
+  wait(1);
+  expect(document.querySelector('.will-change-transform')).not.toBeVisible();
+  expect(outline).not.toBeVisible();
+  raf.mockClear();
+  wait(80);
+  expect(raf).not.toHaveBeenCalled();
+});
+
+function agentFrame(ratio: number, ms = 32, x = 0.5) {
+  wait(ms);
+  frame(ratio, x, false, performance.timeOrigin + performance.now());
+}
+
+function grip() {
+  agentFrame(0.15);
+  agentFrame(0.15, 80);
+}
+
+function openHand() {
+  agentFrame(1);
+  agentFrame(1, 70);
+}
+
+it('locks to a nearby control and flashes only on agent release', () => {
+  target.getBoundingClientRect = () => new DOMRect(window.innerWidth / 2 + 5, window.innerHeight / 2 - 20, 40, 40);
+  wait(301);
+  for (let i = 0; i < 6; i++) agentFrame(1);
+  expect(document.querySelector('[data-locked]')).toBeVisible();
+  expect(cursorX()).toBe(window.innerWidth / 2);
+  grip();
+  expect(commit).toHaveBeenCalledOnce();
+  const x = commit.mock.calls[0][0].clientX;
+  const y = window.innerHeight / 2;
+  expect(x).toBeCloseTo(window.innerWidth / 2 + 23.2);
+  expect(commit.mock.calls[0][0]).toMatchObject({ clientY: y });
+  wait(112);
+  expect(cursorX()).toBeGreaterThan(window.innerWidth / 2 + 5);
+  expect(click).not.toHaveBeenCalled();
+  openHand();
+  expect(click).toHaveBeenCalledOnce();
+  const ring = document.querySelector('[data-finger-ripple]');
+  expect(ring).toBeVisible();
+  expect(click.mock.calls[0][0]).toMatchObject({ clientX: x, clientY: y });
+  expect(ring).toHaveStyle({ transform: `translate(${x}px, ${y}px) scale(0.7)` });
+  wait(270);
+  expect(ring).not.toBeVisible();
+});
+
+it('continues a captured drag across short losses without clicking', () => {
+  wait(301);
+  target.addEventListener('pointerdown', (event) => target.setPointerCapture(event.pointerId));
+  const move = vi.fn();
+  target.addEventListener('pointermove', move);
+  grip();
+  agentFrame(0.15, 32, 0.46);
+  expect(document.querySelector('[data-dragging]')).toBeVisible();
+  expect(document.querySelector('[data-dragging]')).toHaveStyle({ borderColor: 'rgb(245, 158, 11)' });
+  for (let i = 0; i < 3; i++) {
+    wait(25);
+    act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: performance.timeOrigin + performance.now() }));
+  }
+  agentFrame(0.15, 32, 0.44);
+  expect(move).toHaveBeenCalledTimes(2);
+  openHand();
+  expect(document.querySelector('[data-dragging]')).toBeNull();
+  expect(click).not.toHaveBeenCalled();
+});
+
+it('grabs blank space to scroll', () => {
+  const blank = target.parentElement!;
+  blank.style.overflow = 'auto';
+  blank.scrollBy = vi.fn();
+  Object.defineProperty(blank, 'scrollHeight', { value: 500 });
+  const previous = target;
+  target = blank;
+  wait(301);
+  grip();
+  agentFrame(0.15, 32, 0.46);
+  expect(blank.scrollBy).toHaveBeenCalledOnce();
+  target = previous;
+  openHand();
+  expect(click).not.toHaveBeenCalled();
+});
+
+it('arms danger without pressing until the second agent grip', () => {
+  wait(301);
+  target.className = 'bg-red-600';
+  grip();
+  openHand();
+  expect(commit).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-finger-ripple]')!.previousElementSibling).toHaveStyle({ borderColor: 'rgb(239, 68, 68)' });
+  grip();
+  expect(commit).toHaveBeenCalledOnce();
+  openHand();
+  expect(click).toHaveBeenCalledOnce();
+});
+
+it('suppresses agent presses started within 300ms of navigation', () => {
+  wait(301);
+  fireEvent.click(screen.getByText('次'));
+  wait(250);
+  grip();
+  openHand();
+  expect(commit).not.toHaveBeenCalled();
+  grip();
+  openHand();
+  expect(click).toHaveBeenCalledOnce();
+});
+
+it('passes the agent pinch start immediately to the inspection board', () => {
+  wait(301);
+  target.dataset.fingerValue = '1';
+  fireEvent.click(screen.getByText('候補'));
+  grip();
+  expect(onFrame.mock.lastCall![0].pinchStart).toBe(true);
+  expect(onFrame.mock.lastCall![0].target).toBe(target);
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it.each(['route', 'lost'])('cancels a pressed agent pointer on %s without clicking', (reason) => {
+  wait(301);
+  const cancel = vi.fn();
+  target.addEventListener('pointercancel', cancel);
+  grip();
+  if (reason === 'route') fireEvent.click(screen.getByText('次'));
+  else {
+    wait(30);
+    act(() => camera.mock.lastCall![0]({ landmarks: [], capturedAt: performance.timeOrigin + performance.now() }));
+    wait(150);
+  }
+  expect(cancel).toHaveBeenCalledOnce();
+  openHand();
+  expect(click).not.toHaveBeenCalled();
+});
+
+it('shows the cyan lock at once but eases to the control center only after the hand rests', () => {
+  const center = window.innerWidth / 2;
+  target.getBoundingClientRect = () => new DOMRect(center + 5, 300, 40, 168);
+  wait(304);
+  for (let i = 0; i < 4; i++) agentFrame(1);
+  expect(cursorX()).toBe(center);
+  const cursor = document.querySelector<HTMLElement>('[data-locked]')!;
+  const outline = document.querySelector<HTMLElement>('[data-finger-ripple]')!.previousElementSibling as HTMLElement;
+  wait(16);
+  expect(outline.style.transform).toBe(`translate(${center + 3}px, 298px)`);
+  expect(outline.style.width).toBe('44px');
+  expect(outline.style.height).toBe('172px');
+  expect(outline.style.borderColor).toBe('rgb(34, 211, 238)');
+  expect(outline.style.boxShadow).toBe('0 0 0 4px rgb(34 211 238 / 40%)');
+  expect(cursor.style.borderColor).toBe('rgb(34, 211, 238)');
+  expect(cursor.style.boxShadow).toBe('0 0 0 5px rgb(34 211 238 / 35%)');
+  expect(cursor.style.backgroundColor).toBe('rgba(34, 211, 238, 0.45)');
+  let last = center;
+  for (let i = 0; i < 40; i++) {
+    agentFrame(1);
+    const x = cursorX();
+    if (i < 4) expect(x).toBe(center);
+    // 寄せは1コマ(32ms)に数pxずつ、行き過ぎも逆戻りもしない。
+    expect(x).toBeGreaterThanOrEqual(last);
+    expect(x - last).toBeLessThan(4);
+    last = x;
+  }
+  expect(last).toBeCloseTo(center + 23.2, 0);
+});
+
+it('does not keep the control offset after falling back to browser detection', () => {
+  const center = window.innerWidth / 2;
+  target.getBoundingClientRect = () => new DOMRect(center + 5, 300, 40, 168);
+  wait(304);
+  for (let i = 0; i < 44; i++) agentFrame(1);
+  expect(cursorX()).toBeGreaterThan(center + 20);
+  target.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
+  at.mockImplementation(() => null);
+  try {
+    let goal = 0;
+    for (let i = 0; i < 20; i++) {
+      const first = at.mock.calls.length;
+      frame(1);
+      goal = at.mock.calls[first][0];
+      wait(50);
+    }
+    expect(cursorX()).toBeCloseTo(goal, 0);
+  } finally {
+    at.mockImplementation(() => target);
+  }
+});
+
+it('advances every render between 50ms samples and settles without a two-pixel overshoot', () => {
+  at.mockImplementation(() => null);
+  try {
+    const positions: number[] = [];
+    let goal = 0;
+    for (let i = 0; i <= 22; i++) {
+      const first = at.mock.calls.length;
+      frame(1, 0.5 - Math.min(i, 8) * 0.01, false, i * 50);
+      goal = at.mock.calls[first][0];
+      for (let ms = 1; ms <= 50; ms++) {
+        wait(1);
+        if ((50 * i + ms) % 16 === 0) positions.push(cursorX());
+      }
+    }
+    for (let i = 4; i < 25; i++) expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+    expect(Math.max(...positions)).toBeLessThan(goal + 2);
+    expect(positions.at(-1)).toBeCloseTo(goal, 0);
+  } finally {
+    at.mockImplementation(() => target);
+  }
+});
+
+it('discards a queued agent outline on navigation', () => {
+  const outline = document.querySelector('[data-finger-ripple]')!.previousElementSibling!;
+  agentFrame(1);
+  expect(outline).not.toBeVisible();
+  fireEvent.click(screen.getByText('次'));
+  wait(32);
+  expect(outline).not.toBeVisible();
+});
+
+it('scans control positions again only after they expire, the page changes or something scrolls', () => {
+  target = document.body;
+  wait(301);
+  const scan = vi.spyOn(document, 'querySelectorAll');
+  const scans = () => scan.mock.calls.filter(([query]) => query.includes('[data-finger-value]')).length;
+  // つまみ以外の毎コマの探索では、控えた位置を使い回す。
+  for (let i = 0; i < 4; i++) agentFrame(1);
+  scan.mockClear();
+  for (let i = 0; i < 4; i++) agentFrame(1);
+  expect(scans()).toBeLessThan(2);
+  scan.mockClear();
+  fireEvent.scroll(document.body);
+  agentFrame(1);
+  expect(scans()).toBe(1);
+  fireEvent.click(screen.getByText('次'));
+  agentFrame(1);
+  expect(scans()).toBe(2);
 });

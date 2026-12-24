@@ -105,6 +105,11 @@ vi.mock('../../../lib/prisma.js', () => ({
 }));
 
 describe('production-schedule-command.service', () => {
+  const completionLocks = () => {
+    const { calls, invocationCallOrder } = vi.mocked(prisma.$executeRaw).mock;
+    return calls.flatMap(([sql, key], index) =>
+      String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"') ? [] : [{ key, order: invocationCallOrder[index] }]);
+  };
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(prisma.$executeRaw).mockReset();
@@ -586,11 +591,11 @@ describe('production-schedule-command.service', () => {
     expect(prisma.productionScheduleProgress.findUnique).toHaveBeenCalledTimes(1);
     expect(prisma.productionScheduleProgress.upsert).toHaveBeenCalledTimes(1);
     expect(prisma.$transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { timeout: 30000, maxWait: 15000 });
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
-    expect(String(vi.mocked(prisma.$executeRaw).mock.calls[0][1])).toContain('sessaku-pieces:');
+    expect(completionLocks()).toHaveLength(1);
+    expect(String(completionLocks()[0]!.key)).toContain('sessaku-pieces:');
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(set ? 3 : 2);
     expect(String(vi.mocked(prisma.$queryRaw).mock.calls[1][0])).toContain('CsvDashboardRow');
-    const logical = vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[0];
+    const logical = completionLocks()[0]!.order;
     const setRead = vi.mocked(prisma.productionScheduleSessakuPieceSet.findUnique).mock.invocationCallOrder[0];
     const rowLock = vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[1];
     expect(logical).toBeLessThan(setRead);
@@ -609,7 +614,7 @@ describe('production-schedule-command.service', () => {
     await completeProductionScheduleRow({ rowId: 'row', locationKey: 'site' });
     expect(prisma.csvDashboardRow.findMany).not.toHaveBeenCalled();
     expect(prisma.productionScheduleSessakuPieceSet.findMany).not.toHaveBeenCalled();
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(completionLocks()).toHaveLength(1);
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
   });
   it('takes board locks only after logical locks and related set detection, before the row lock', async () => {
@@ -619,9 +624,9 @@ describe('production-schedule-command.service', () => {
     vi.mocked(prisma.productionScheduleProgress.findUnique).mockResolvedValue({ isCompleted: false } as never);
     vi.mocked(prisma.productionScheduleOrderAssignment.findUnique).mockResolvedValue(null);
     await completeProductionScheduleRow({ rowId: 'row', locationKey: 'site' });
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
-    const logical = vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[0];
-    const board = vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[1];
+    expect(completionLocks()).toHaveLength(2);
+    const logical = completionLocks()[0]!.order;
+    const board = completionLocks()[1]!.order;
     const relatedRead = vi.mocked(prisma.productionScheduleSessakuPieceSet.findMany).mock.invocationCallOrder[1];
     expect(logical).toBeLessThan(relatedRead);
     expect(relatedRead).toBeLessThan(board);

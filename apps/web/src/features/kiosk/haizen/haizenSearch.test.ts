@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { matchesHaizenSearch, normalizeHaizenSearch, parseHaizenSpeech, timeSincePlaced } from './haizenSearch';
+import { formatHaizenClock, formatHaizenPlacedAt, matchesHaizenSearch, normalizeHaizenSearch, parseHaizenSpeech, timeSincePlaced } from './haizenSearch';
 
 import type { HaizenOverviewRow } from '../../../api/domains/mobile-placement';
 
@@ -37,5 +37,13 @@ describe('haizen search', () => {
     expect(timeSincePlaced(rows[0].updatedAt, start + 59 * 60000)).toBe('59分前');
     expect(timeSincePlaced(rows[0].updatedAt, start + 60 * 60000)).toBe('1時間前');
     expect(timeSincePlaced(rows[0].updatedAt, start + 1440 * 60000)).toBe('1日前');
+  });
+
+  it('formats placed time the same as toLocale*String, including invalid dates', () => {
+    const value = '2026-10-22T03:04:00Z';
+    const date = new Date(value);
+    expect(formatHaizenPlacedAt(value)).toBe(`${date.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })} ${date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', hour12: false })}`);
+    expect(formatHaizenClock(date.getTime())).toBe(date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', hour12: false }));
+    expect(formatHaizenPlacedAt('not a date')).toBe('Invalid Date Invalid Date');
   });
 });

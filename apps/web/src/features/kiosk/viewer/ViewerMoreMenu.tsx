@@ -1,19 +1,10 @@
 import { Dialog } from '../../../components/ui/Dialog';
-import { haizenMenuTiles } from '../../mobile-placement/haizen/haizenMenuTiles';
 import { haizenTabletColors } from '../../mobile-placement/ui/haizenPhoneTokens';
 
+import { viewerMoreTiles, type ViewerMenuTab } from './viewerTiles';
 import './viewerMoreMenu.css';
 
-const viewerMoreTiles = [
-  { id: 'purchase', label: '購買', hint: null, color: 'slip' },
-  { id: 'parts', label: '部品', hint: null, color: 'slip' },
-  { id: 'inspectionDrawing', label: '検査図面', hint: null, color: 'slip' },
-  ...haizenMenuTiles.filter(tile => tile.id !== 'stocktake'),
-  { id: 'signage', label: 'サイネージ', hint: null, color: 'signage' },
-] as const;
-
-export type ViewerMenuTab = typeof viewerMoreTiles[number]['id'];
-export type ViewerMoreTab = Exclude<ViewerMenuTab, 'inspectionDrawing' | 'signage' | 'setupPhotos'>;
+export type { ViewerMenuTab, ViewerMoreTab } from './viewerTiles';
 
 export default function ViewerMoreMenu({ onClose, onSelect }: { onClose: () => void; onSelect: (tab: ViewerMenuTab) => void }) {
   return <Dialog isOpen onClose={onClose} title="ほかの画面"

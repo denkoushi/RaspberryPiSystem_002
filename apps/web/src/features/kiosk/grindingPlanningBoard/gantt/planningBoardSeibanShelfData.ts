@@ -14,6 +14,7 @@ export type SeibanShelfTile = {
   placed: boolean;
   late: boolean;
   arrivalPending: boolean;
+  laneIndex?: number;
   blinking?: boolean;
 };
 export type SeibanShelfPart = {
@@ -74,6 +75,8 @@ export function buildPlanningBoardSeibanShelf(
   const partRank = (part: SeibanShelfPart) => rankOf(part.units.flat());
   const byRank = (a: readonly [unknown, number], b: readonly [unknown, number]) => a[1] === b[1] ? 0 : a[1] < b[1] ? -1 : 1;
   const pendingIds = new Set(bars.filter(bar => bar.arrivalPending).map(bar => bar.item.itemId));
+  const laneIndex = new Map<string, number>();
+  for (const bar of bars) if (bar.alternateIndex != null) laneIndex.set(bar.item.itemId, bar.alternateIndex);
   const lateIds = new Set(bars.filter(bar => bar.tone === 'late').map(bar => bar.item.itemId));
   const bySeiban = new Map<string, Map<string, GrindingPlanningBoardItem[]>>();
   const completedDates = new Map(completedItems.map(item => [item.itemId, item.completedAt]));
@@ -118,7 +121,7 @@ export function buildPlanningBoardSeibanShelf(
         }
         const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
         const placedOnMachine = planningBoardMachineIndex(item, resources) >= 0;
-        const tile = { item, resource, placed: enteredOnly ? isEnteredPlanningBoardBar(item) : category === 'grinding' ? item.arrived !== false : placedOnMachine,
+        const tile = { item, resource, laneIndex: laneIndex.get(item.itemId), placed: enteredOnly ? isEnteredPlanningBoardBar(item) : category === 'grinding' ? item.arrived !== false : placedOnMachine,
           late: lateIds.has(item.itemId), arrivalPending: pendingIds.has(item.itemId),
           blinking: item.isCompleted && blinkingIds?.has(item.itemId) };
         if (!added) { placed += Number(tile.placed); total++; late ||= tile.late; }

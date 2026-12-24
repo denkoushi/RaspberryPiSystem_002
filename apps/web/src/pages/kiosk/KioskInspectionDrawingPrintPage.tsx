@@ -97,7 +97,7 @@ function PrintErrorScreen({
 }
 
 /** 保存済み検査図面テンプレートの A4 横 HTML 帳票プレビュー（KioskLayout 外） */
-export function KioskInspectionDrawingPrintPage() {
+export function KioskInspectionDrawingPrintPage({ tabletReturnTo }: { tabletReturnTo?: string } = {}) {
   const { templateId, reportId } = useParams<{ templateId?: string; reportId?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -112,19 +112,20 @@ export function KioskInspectionDrawingPrintPage() {
 
   const clientKey = getResolvedClientKey();
   const isPaperReportPrint = Boolean(reportId?.trim());
+  const returnLabel = tabletReturnTo ? '自主検査へ' : KIOSK_INSPECTION_DRAWING_PRINT_RETURN_LABEL;
   const paperReportReturnTo = useMemo(
     () =>
       isPaperReportPrint
-        ? parseKioskInspectionDrawingPrintReturnToFromSearch(location.search)
+        ? tabletReturnTo ?? parseKioskInspectionDrawingPrintReturnToFromSearch(location.search)
         : null,
-    [isPaperReportPrint, location.search]
+    [isPaperReportPrint, location.search, tabletReturnTo]
   );
   const paperReportReturnLink = paperReportReturnTo
-    ? { to: paperReportReturnTo, label: KIOSK_INSPECTION_DRAWING_PRINT_RETURN_LABEL }
+    ? { to: paperReportReturnTo, label: returnLabel }
     : undefined;
   const paperReportReturnAction = paperReportReturnTo
     ? {
-        label: KIOSK_INSPECTION_DRAWING_PRINT_RETURN_LABEL,
+        label: returnLabel,
         onClick: () => navigate(paperReportReturnTo, { replace: true })
       }
     : undefined;

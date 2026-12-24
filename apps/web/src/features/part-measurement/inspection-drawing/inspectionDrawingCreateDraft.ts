@@ -1,5 +1,6 @@
 import { normalizeInspectionDrawingDepthMode, uniqueNonEmpty } from '@raspi-system/shared-types';
 
+import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
 import { mapTemplateFixedCountToFormString } from '../selfInspectionTemplateForm';
 
 import { templateItemToDrawingPoint } from './templateItemMappers';
@@ -276,8 +277,8 @@ export function templateItemsToDraftDrawingPoints(
   items: PartMeasurementTemplateItemDto[]
 ): InspectionDrawingPoint[] {
   return items.map((item) => {
-    const point = templateItemToDrawingPoint(item);
-    return { ...point, id: crypto.randomUUID() };
+    const point = templateItemToDrawingPoint({ ...item, placementOrigin: undefined });
+    return { ...point, id: createHaizenClientRecordId() };
   });
 }
 

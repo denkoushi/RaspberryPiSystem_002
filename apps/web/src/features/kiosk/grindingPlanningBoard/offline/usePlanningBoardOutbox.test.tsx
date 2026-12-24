@@ -1,0 +1,202 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { api, getResolvedClientKey } from '../../../../api/client';
+import { getMobilePlacementClientCapabilities } from '../../../../api/domains/mobile-placement';
+
+import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, scopeKey } from './planningBoardOutbox';
+import { createPlanningBoardWriteGate } from './planningBoardWriteGate';
+import { usePlanningBoardOutbox, useProjectedBoard } from './usePlanningBoardOutbox';
+
+import type { PlanningBoardOperation } from '@raspi-system/shared-types';
+
+vi.mock('./planningBoardResolution', async importOriginal => ({
+  ...await importOriginal<typeof import('./planningBoardResolution')>(), readTimes: vi.fn(async () => ({}))
+}));
+vi.mock('../../../../api/client', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../../api/client')>(),
+  getResolvedClientKey: vi.fn(() => 'device')
+}));
+vi.mock('../../../../api/domains/mobile-placement', () => ({ getMobilePlacementClientCapabilities: vi.fn() }));
+vi.mock('./planningBoardSnapshotStore', () => ({ partition: async () => ({ devicePartition: 'd' }) }));
+vi.mock('./planningBoardOutbox', async importOriginal => ({
+  ...await importOriginal<typeof import('./planningBoardOutbox')>(), createPlanningBoardOutbox: vi.fn()
+}));
+
+afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
+
+it('requires online maintenance clearance, matching device, site and explicit server support for each send', async () => {
+  const op = { siteKey: 's', operationType: 'pins', operationId: 'one', payload: { pinned: false } } as PlanningBoardOperation;
+  let online = false;
+  const gate = createPlanningBoardWriteGate(() => online, () => 1, vi.fn(), () => true);
+  const replay = vi.fn(async () => undefined);
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [op] }), close: async () => undefined,
+    enqueue: vi.fn(), replay
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, online, 60_000));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  expect(replay).not.toHaveBeenCalled();
+  const { canSend, send } = vi.mocked(createPlanningBoardOutbox).mock.calls[0][1];
+  await act(async () => { expect(await canSend(op)).toBe(false); });
+  online = true;
+  const caps = { localOperationEnabled: true, planningBoardSiteKey: 's' };
+  const capabilities = vi.mocked(getMobilePlacementClientCapabilities);
+  capabilities.mockResolvedValue(caps as Awaited<ReturnType<typeof getMobilePlacementClientCapabilities>>);
+  await act(async () => { expect(await canSend(op)).toBe(false); });
+  expect(view.result.current.blocked).toBe(true);
+  capabilities.mockResolvedValue({ ...caps, planningBoardSupportedOperations: ['pins'] } as Awaited<ReturnType<typeof getMobilePlacementClientCapabilities>>);
+  await act(async () => { expect(await canSend(op)).toBe(true); });
+  expect(view.result.current.blocked).toBe(false);
+  const put = vi.spyOn(api, 'put').mockResolvedValue({ data: { items: [], sourceRevision: 's' } });
+  await send(op, {} as Parameters<typeof send>[1]);
+  expect(put).toHaveBeenCalledWith(expect.stringMatching(/\/pins$/), op.payload, { headers: { 'x-planning-board-operation-id': 'one' } });
+  const rank = { ...op, operationType: 'rank', payload: { itemId: 'new' } } as PlanningBoardOperation;
+  put.mockResolvedValueOnce({ data: { itemId: 'new', alternateRank: 3, itemRevision: 'r2', overrideVersion: 2 } });
+  const saved = await send(rank, { items: [] } as unknown as Parameters<typeof send>[1]);
+  expect(put).toHaveBeenLastCalledWith(expect.stringMatching(/\/rank$/), rank.payload, expect.anything());
+  expect(saved.items[0]).toEqual({ itemId: 'new', alternateRank: 3, version: 2, itemRevision: 'r2' });
+  await act(async () => { expect(await canSend({ ...op, siteKey: 'other' })).toBe(false); });
+  vi.mocked(getResolvedClientKey).mockReturnValueOnce('other');
+  await act(async () => { expect(await canSend(op)).toBe(false); });
+  capabilities.mockResolvedValue({ ...caps, planningBoardSiteKey: 'other', planningBoardSupportedOperations: ['pins'] } as Awaited<ReturnType<typeof getMobilePlacementClientCapabilities>>);
+  await act(async () => { expect(await canSend(op)).toBe(false); });
+  view.unmount();
+  await act(async () => { expect(await canSend(op)).toBe(false); });
+});
+
+it('allows retry after a precondition error and stops accepting writes on quota failure', async () => {
+  const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+  const enqueue = vi.fn().mockRejectedValueOnce(new PlanningBoardOutboxPreconditionError())
+    .mockResolvedValueOnce(undefined).mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'));
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, enqueue, replay: vi.fn()
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 60_000));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  const input = { siteKey: 's' } as Parameters<typeof view.result.current.enqueue>[0];
+  await act(async () => { await expect(view.result.current.enqueue(input)).rejects.toBeInstanceOf(PlanningBoardOutboxPreconditionError); });
+  expect(view.result.current.failed).toBe(false);
+  await view.result.current.enqueue(input);
+  await act(async () => { await expect(view.result.current.enqueue(input)).rejects.toMatchObject({ name: 'QuotaExceededError' }); });
+  expect(view.result.current.failed).toBe(true);
+  await expect(view.result.current.enqueue(input)).rejects.toThrow('端末に保存できません');
+  expect(enqueue).toHaveBeenCalledTimes(3);
+  view.unmount();
+});
+
+it('reports a write as saving until the terminal has stored it', async () => {
+  const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+  let stored!: () => void;
+  const enqueue = vi.fn(() => new Promise<void>(resolve => { stored = resolve; }));
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, enqueue, replay: vi.fn()
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 60_000));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  expect(view.result.current.saving).toBe(false);
+  act(() => { void view.result.current.enqueue({ siteKey: 's' } as Parameters<typeof view.result.current.enqueue>[0]); });
+  expect(view.result.current.saving).toBe(true);
+  await act(async () => stored());
+  expect(view.result.current.saving).toBe(false);
+  view.unmount();
+});
+
+it.each([['readable offline', false], ['replayed online', true]])('accepts writes again by itself once the stored record is %s', async (_, online) => {
+  const gate = createPlanningBoardWriteGate(() => online, () => 1, vi.fn(), () => true);
+  const enqueue = vi.fn().mockRejectedValueOnce(new DOMException('damaged', 'UnknownError')).mockResolvedValue(undefined);
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, enqueue, replay: vi.fn(async () => undefined)
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, online, 50));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  const input = { siteKey: 's' } as Parameters<typeof view.result.current.enqueue>[0];
+  await act(async () => { await expect(view.result.current.enqueue(input)).rejects.toMatchObject({ name: 'UnknownError' }); });
+  await waitFor(() => expect(view.result.current.failed).toBe(false));
+  await view.result.current.enqueue(input);
+  expect(enqueue).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it('projects pending changes onto the current board when either query condition changes', () => {
+  const scope = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'grinding' } as const;
+  const key = scopeKey(scope);
+  const query = { view: 'resource', completionFilter: 'all', dueSource: 'excel' };
+  const board = { siteKey: 's', view: query.view, items: [{ itemId: 'a' }] } as unknown as NonNullable<Parameters<typeof useProjectedBoard>[1]>;
+  const saved = { ...board, items: [] };
+  const outbox = { devicePartition: 'd', bases: { [key]: saved }, baseQueries: { [key]: query },
+    operations: [{ ...scope, operationType: 'rank', payload: { itemId: 'a', alternateRank: 2 } }] } as unknown as ReturnType<typeof usePlanningBoardOutbox>;
+  const view = renderHook(q => useProjectedBoard(outbox, board, true, { ...scope, ...q }, vi.fn()), { initialProps: query });
+  expect(view.result.current.localBase?.board).toBe(saved);
+  for (const patch of [{ completionFilter: 'completed' }, { dueSource: 'scaw' }]) {
+    view.rerender({ ...query, ...patch });
+    expect(view.result.current.localBase?.board).toBe(board);
+    expect(view.result.current.projected?.items[0].alternateRank).toBe(2);
+  }
+  view.unmount();
+});
+
+it.each(['read', 'replay'])('ignores a late %s failure after changing stores', async method => {
+  const gate = createPlanningBoardWriteGate(() => method === 'replay', () => 1, vi.fn(), () => true);
+  let reject!: (error: Error) => void;
+  const pending = new Promise<never>((_, fail) => { reject = fail; });
+  const read = async () => ({ bases: {}, sequence: 0, operations: [] });
+  const store = { read, enqueue: vi.fn(), replay: async () => undefined, close: async () => undefined };
+  const poll = vi.fn(read).mockImplementationOnce(read).mockImplementation(() => pending);
+  const replay = vi.fn(() => pending);
+  vi.mocked(createPlanningBoardOutbox).mockReturnValueOnce({ ...store, read: poll, replay }).mockReturnValue(store);
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, true, 10));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(method === 'read' ? poll.mock.calls.length > 1 : replay.mock.calls.length > 0).toBe(true));
+  act(() => view.result.current.setSite('other'));
+  await waitFor(() => expect(createPlanningBoardOutbox).toHaveBeenCalledTimes(2));
+  await act(async () => { reject(new Error('closed')); });
+  expect(view.result.current.failed).toBe(false);
+  view.unmount();
+});
+
+it('carries stale-board freshness across periodic reloads only within the same query', async () => {
+  const scope = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'cutting' } as const;
+  const key = scopeKey(scope);
+  const markBoardFresh = vi.fn(async () => undefined);
+  const refresh = vi.fn(async () => true);
+  const makeBoard = (snapshotId: string, view = 'resource') =>
+    ({ siteKey: 's', view, snapshotId, items: [] }) as unknown as NonNullable<Parameters<typeof useProjectedBoard>[1]>;
+  const outbox = {
+    devicePartition: 'd', bases: {}, baseQueries: {}, operations: [],
+    staleBoardParts: { s: { F: 2 } }, freshBoardSnapshots: {}, markBoardFresh
+  } as unknown as ReturnType<typeof usePlanningBoardOutbox>;
+  const view = renderHook(
+    ({ board, completionFilter }: { board: NonNullable<Parameters<typeof useProjectedBoard>[1]>; completionFilter: string }) =>
+      useProjectedBoard(outbox, board, true, { ...scope, completionFilter, dueSource: 'excel' }, refresh),
+    { initialProps: { board: makeBoard('before'), completionFilter: 'incomplete' } }
+  );
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  // Fresh snapshot arrives for the same query -> marks fresh without an extra refresh.
+  view.rerender({ board: makeBoard('after-1'), completionFilter: 'incomplete' });
+  await waitFor(() => expect(markBoardFresh).toHaveBeenCalledWith(key, 'after-1', 2));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  // Subsequent periodic reload on the same query -> carries freshness with zero extra GETs.
+  view.rerender({ board: makeBoard('after-2'), completionFilter: 'incomplete' });
+  await waitFor(() => expect(markBoardFresh).toHaveBeenCalledWith(key, 'after-2', 2));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  // Switching filter within the same scope to a cached older snapshot must require refresh and must NOT mark it fresh.
+  view.rerender({ board: makeBoard('cached-old'), completionFilter: 'completed' });
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+  expect(markBoardFresh).not.toHaveBeenCalledWith(key, 'cached-old', 2);
+  view.unmount();
+});
+
+it('does not open the device settings outbox on non-local terminals', async () => {
+  const gate = createPlanningBoardWriteGate(() => true, () => 1, vi.fn(), () => false);
+  const view = renderHook(() => usePlanningBoardOutbox(false, gate, true, 60_000));
+  act(() => view.result.current.setSite('s'));
+  expect(createPlanningBoardOutbox).not.toHaveBeenCalled();
+  expect(view.result.current.saveCapacity).toBeUndefined();
+  expect(view.result.current.saveGroups).toBeUndefined();
+  view.unmount();
+});

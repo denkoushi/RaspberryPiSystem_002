@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { tabletQuery, useTabletInspection } from '../../features/part-measurement/tabletInspectionContext';
 import {
   getKioskInquirySummary,
   listKioskInquiries,
@@ -24,11 +25,13 @@ import type { KioskInitialRouteId, KioskReorderableHeaderTabId } from '@raspi-sy
 import type { UseQueryOptions } from '@tanstack/react-query';
 
 export function useKioskEmployees(clientKey?: string) {
-  return useQuery({
-    queryKey: kioskQueryKeys.employees(clientKey),
-    queryFn: () => getKioskEmployees(clientKey),
+  const scope = useTabletInspection();
+  const query = useQuery({
+    ...tabletQuery(useQueryClient(), scope ? ['tablet-employees'] : kioskQueryKeys.employees(clientKey),
+      () => getKioskEmployees(clientKey), scope, { kind: 'employees' }),
     enabled: !!clientKey
   });
+  return scope?.data.revoked(query.error) ? { ...query, data: undefined } : query;
 }
 
 export function useKioskNavTabOrderSettings() {
@@ -83,7 +86,9 @@ export function useUpdateKioskPortalCards(clientKey: string) {
   });
 }
 
-export function useKioskConfig(options: Pick<UseQueryOptions<KioskConfig>, 'notifyOnChangeProps'> = {}) {
+export function useKioskConfig<TData = KioskConfig>(
+  options: Pick<UseQueryOptions<KioskConfig, Error, TData>, 'notifyOnChangeProps' | 'select'> = {}
+) {
   return useQuery({
     queryKey: kioskQueryKeys.configAll,
     queryFn: getKioskConfig,

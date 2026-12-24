@@ -39,29 +39,14 @@ import {
   acquireThreeKeyLineageTransactionLock,
   isProductionThreeKeyLineage
 } from './part-measurement-template-lineage-lock.js';
-import { lockActiveVisualTemplateForBindingInTransaction } from './part-measurement-visual-template.service.js';
+import { deleteUnreferencedVisualTemplate, lockActiveVisualTemplateForBindingInTransaction } from './part-measurement-visual-template.service.js';
+import { recordPlacementSave } from './part-measurement-drawing-placement-feedback.js';
+import {
+  assertActiveGroupSource, drawingTemplateInclude, preparePlacementSave, resolvePreviousTemplateId,
+  type PlacementFeedback, type PlacementSave, type TemplateItemInput
+} from './part-measurement-template-placement-save.js';
 
-export type TemplateItemInput = {
-  sortOrder: number;
-  datumSurface: string;
-  measurementPoint: string;
-  measurementLabel: string;
-  /** 図面上の番号など表示用（任意） */
-  displayMarker?: string | null;
-  unit?: string | null;
-  allowNegative?: boolean;
-  decimalPlaces?: number;
-  markerXRatio?: number | null;
-  markerYRatio?: number | null;
-  calloutTipXRatio?: number | null;
-  calloutTipYRatio?: number | null;
-  calloutDims?: { dir: 'x' | 'y'; baseXRatio: number; baseYRatio: number; offsetRatio: number }[] | null;
-  nominalValue?: number | null;
-  lowerLimit?: number | null;
-  upperLimit?: number | null;
-  depthMode?: 'measured' | 'through';
-  valueKind?: 'numeric' | 'judgement';
-};
+export type { TemplateItemInput } from './part-measurement-template-placement-save.js';
 
 function isPipeThreadJudgementItem(item: TemplateItemInput): boolean {
   return item.measurementLabel.trim() === 'ネジ穴深さ' && item.measurementPoint.split(/\s+/).includes('管用');
@@ -241,6 +226,9 @@ async function insertNextTemplateVersionInTransaction(
   content: {
     name: string;
     items: TemplateItemInput[];
+    save?: PlacementSave;
+    sourceTemplateId?: string;
+    sourceTemplateIds?: string[];
     visualTemplateId: string | null;
     selfInspectionMode: SelfInspectionMode;
     selfInspectionFixedCount: number | null;
@@ -260,6 +248,9 @@ async function insertNextTemplateVersionInTransaction(
     await lockActiveVisualTemplateForBindingInTransaction(tx, visualId);
   }
 
+  const previousTemplateId = content.save && content.sourceTemplateId
+    ? await resolvePreviousTemplateId(tx, { id: content.sourceTemplateId, processGroup, resourceCd }, visualId)
+    : undefined;
   const fhincdWhere = lineageFhincdWhere(templateScope, processGroup, fhincd);
   const persistedFhincd = storageFhincdForLineage(templateScope, processGroup, fhincd);
 
@@ -281,7 +272,8 @@ async function insertNextTemplateVersionInTransaction(
     data: { isActive: false }
   });
 
-  return tx.partMeasurementTemplate.create({
+  const points: Parameters<typeof recordPlacementSave>[1]['points'] = [];
+  const template = await tx.partMeasurementTemplate.create({
     data: {
       templateScope,
       fhincd: persistedFhincd,
@@ -307,7 +299,13 @@ async function insertNextTemplateVersionInTransaction(
           const tipXRatio = clampRatio(item.calloutTipXRatio);
           const tipYRatio = clampRatio(item.calloutTipYRatio);
           const valueKind = normalizeTemplateItemValueKind(item);
+          const itemId = item.placementOrigin ? randomUUID() : undefined;
+          if (itemId && item.placementOrigin) {
+            if (xRatio == null || yRatio == null) throw new ApiError(400, '追跡する点の座標が必要です');
+            points.push({ itemId, ...item.placementOrigin });
+          }
           return {
+            ...(itemId && { id: itemId }),
             sortOrder: item.sortOrder,
             datumSurface: item.datumSurface.trim(),
             measurementPoint: item.measurementPoint.trim(),
@@ -338,6 +336,21 @@ async function insertNextTemplateVersionInTransaction(
       }
     },
     include: partMeasurementTemplateFullInclude
+  });
+  if (!content.save) return template;
+  await recordPlacementSave(tx, {
+    ...content.save,
+    templateId: template.id,
+    visualTemplateId: visualId,
+    processGroup,
+    resourceCd,
+    previousTemplateId,
+    sourceTemplateIds: content.sourceTemplateIds,
+    points
+  });
+  return tx.partMeasurementTemplate.findUniqueOrThrow({
+    where: { id: template.id },
+    include: drawingTemplateInclude
   });
 }
 
@@ -392,7 +405,7 @@ export class PartMeasurementTemplateService {
   async getKioskInspectionDrawingTemplateById(id: string) {
     const template = await prisma.partMeasurementTemplate.findFirst({
       where: productionPartMeasurementTemplateWhere({ id }),
-      include: partMeasurementTemplateFullInclude
+      include: drawingTemplateInclude
     });
     if (!template) {
       throw new ApiError(404, '検査図面テンプレートが見つかりません');
@@ -503,6 +516,7 @@ export class PartMeasurementTemplateService {
     body: {
       name: string;
       items: TemplateItemInput[];
+      placementFeedback?: PlacementFeedback;
       visualTemplateId?: string | null;
       selfInspectionMode?: SelfInspectionMode;
       selfInspectionFixedCount?: number | null;
@@ -511,7 +525,7 @@ export class PartMeasurementTemplateService {
     }
   ) {
     const source = await this.getKioskInspectionDrawingTemplateById(sourceTemplateId);
-    if (!source.isActive) {
+    if (!source.isActive && !body.placementFeedback) {
       throw new ApiError(409, '無効なテンプレートは編集できません。有効版を選び直してください。');
     }
     return this.reviseActiveTemplate(sourceTemplateId, body);
@@ -583,6 +597,7 @@ export class PartMeasurementTemplateService {
     fkojun?: string;
     name: string;
     items: TemplateItemInput[];
+    placementFeedback?: PlacementFeedback;
     visualTemplateId?: string | null;
     /** 既定 THREE_KEY（clone / 正本登録）。候補登録では FHINCD_RESOURCE / FHINMEI_ONLY */
     templateScope?: PartMeasurementTemplateScope;
@@ -643,6 +658,8 @@ export class PartMeasurementTemplateService {
     const visualId = params.visualTemplateId?.trim() || null;
 
     return prisma.$transaction(async (tx) => {
+      const { save, replay } = await preparePlacementSave(tx, 'create', params);
+      if (replay) return replay[0]!;
       let lineageLockHeld = false;
       if (isProductionThreeKeyLineage(templateScope, processGroup)) {
         await acquireThreeKeyLineageTransactionLock(tx, fhincd, processGroup, resourceCd);
@@ -664,6 +681,7 @@ export class PartMeasurementTemplateService {
         {
           name: params.name,
           items: params.items,
+          save,
           visualTemplateId: visualId,
           selfInspectionMode: validated.mode,
           selfInspectionFixedCount: validated.fixedCount
@@ -681,6 +699,7 @@ export class PartMeasurementTemplateService {
     name: string;
     displayName?: string | null;
     items: TemplateItemInput[];
+    placementFeedback?: PlacementFeedback;
     visualTemplateId?: string | null;
     selfInspectionMode?: SelfInspectionMode;
     selfInspectionFixedCount?: number | null;
@@ -715,6 +734,8 @@ export class PartMeasurementTemplateService {
     const displayName = (params.displayName?.trim() || name).slice(0, 200);
 
     const result = await prisma.$transaction(async (tx) => {
+      const { save, replay } = await preparePlacementSave(tx, 'group-create', params);
+      if (replay) return { group: replay[0]!.siblingGroup!, templates: replay };
       for (const resourceCd of resourceCds) {
         await acquireThreeKeyLineageTransactionLock(tx, fhincd, params.processGroup, resourceCd);
       }
@@ -751,6 +772,7 @@ export class PartMeasurementTemplateService {
           {
             name,
             items: params.items,
+            save,
             visualTemplateId,
             selfInspectionMode: validated.mode,
             selfInspectionFixedCount: validated.fixedCount,
@@ -776,8 +798,11 @@ export class PartMeasurementTemplateService {
   async reviseInspectionDrawingTemplateSiblingGroup(
     siblingGroupId: string,
     body: {
+      /** 編集の元にした版。別の改版が先に入っていたら止める */
+      sourceTemplateId?: string;
       name: string;
       items: TemplateItemInput[];
+      placementFeedback?: PlacementFeedback;
       visualTemplateId?: string | null;
       selfInspectionMode?: SelfInspectionMode;
       selfInspectionFixedCount?: number | null;
@@ -788,40 +813,43 @@ export class PartMeasurementTemplateService {
     if (body.items.length === 0) {
       throw new ApiError(400, 'テンプレート項目が空です');
     }
-    const group = await prisma.partMeasurementTemplateSiblingGroup.findUnique({
-      where: { id: siblingGroupId }
-    });
-    if (!group) {
-      throw new ApiError(404, '兄弟テンプレートグループが見つかりません');
-    }
-    const activeMembers = await prisma.partMeasurementTemplate.findMany({
-      where: {
-        siblingGroupId,
-        isActive: true,
-        templateScope: 'THREE_KEY'
-      },
-      orderBy: [{ resourceCd: 'asc' }],
-      include: partMeasurementTemplateFullInclude
-    });
-    const members = activeMembers.filter((template) => templateSupportsInspectionDrawing(template));
-    if (members.length === 0) {
-      throw new ApiError(409, 'まとめて改版できる有効な兄弟テンプレートがありません');
-    }
-    const visualTemplateId =
-      body.visualTemplateId !== undefined
-        ? (body.visualTemplateId?.trim() || null)
-        : members[0]!.visualTemplateId;
-    if (!visualTemplateId) {
-      throw new ApiError(400, '図面テンプレートを選択してください');
-    }
-    const validated = resolveReviseSelfInspectionFields(body, members[0]!);
-    const resourceCds = members.map((member) => member.resourceCd).sort((a, b) => a.localeCompare(b, 'ja'));
-    const name = body.name.trim();
-
     const result = await prisma.$transaction(async (tx) => {
+      const { save, replay } = await preparePlacementSave(tx, `group-revise:${siblingGroupId}`, body);
+      if (replay) return { group: replay[0]!.siblingGroup!, templates: replay };
+      const group = await tx.partMeasurementTemplateSiblingGroup.findUnique({
+        where: { id: siblingGroupId }
+      });
+      if (!group) {
+        throw new ApiError(404, '兄弟テンプレートグループが見つかりません');
+      }
+      const activeMembers = await tx.partMeasurementTemplate.findMany({
+        where: {
+          siblingGroupId,
+          isActive: true,
+          templateScope: 'THREE_KEY'
+        },
+        orderBy: [{ resourceCd: 'asc' }],
+        include: partMeasurementTemplateFullInclude
+      });
+      const members = activeMembers.filter((template) => templateSupportsInspectionDrawing(template));
+      if (members.length === 0) {
+        throw new ApiError(409, 'まとめて改版できる有効な兄弟テンプレートがありません');
+      }
+      const visualTemplateId =
+        body.visualTemplateId !== undefined
+          ? (body.visualTemplateId?.trim() || null)
+          : members[0]!.visualTemplateId;
+      if (!visualTemplateId) {
+        throw new ApiError(400, '図面テンプレートを選択してください');
+      }
+      const validated = resolveReviseSelfInspectionFields(body, members[0]!);
+      const resourceCds = members.map((member) => member.resourceCd).sort((a, b) => a.localeCompare(b, 'ja'));
+      const name = body.name.trim();
+
       for (const resourceCd of resourceCds) {
         await acquireThreeKeyLineageTransactionLock(tx, group.fhincd, group.processGroup, resourceCd);
       }
+      if (body.sourceTemplateId) await assertActiveGroupSource(tx, siblingGroupId, body.sourceTemplateId);
       const updatedGroup = await tx.partMeasurementTemplateSiblingGroup.update({
         where: { id: siblingGroupId },
         data: { displayName: name }
@@ -841,6 +869,9 @@ export class PartMeasurementTemplateService {
           {
             name,
             items: body.items,
+            save,
+            sourceTemplateId: member.id,
+            sourceTemplateIds: members.map(({ id }) => id),
             visualTemplateId,
             selfInspectionMode: validated.mode,
             selfInspectionFixedCount: validated.fixedCount,
@@ -1115,12 +1146,7 @@ export class PartMeasurementTemplateService {
       await tx.partMeasurementSheet.deleteMany({ where: { templateId } });
       await tx.partMeasurementTemplate.delete({ where: { id: templateId } });
       if (mayDeleteVisual && visualTemplateId) {
-        const otherTemplates = await tx.partMeasurementTemplate.count({
-          where: { visualTemplateId, id: { not: templateId } }
-        });
-        if (otherTemplates === 0) {
-          await tx.partMeasurementVisualTemplate.delete({ where: { id: visualTemplateId } });
-        }
+        await deleteUnreferencedVisualTemplate(tx, visualTemplateId);
       }
     });
 
@@ -1141,6 +1167,7 @@ export class PartMeasurementTemplateService {
     body: {
       name: string;
       items: TemplateItemInput[];
+      placementFeedback?: PlacementFeedback;
       visualTemplateId?: string | null;
       /** FHINMEI_ONLY の改版でのみ指定可 */
       candidateFhinmei?: string | null;
@@ -1163,7 +1190,7 @@ export class PartMeasurementTemplateService {
       throw new ApiError(404, 'テンプレートが見つかりません');
     }
     assertOperableProductionPartMeasurementTemplate(source);
-    if (!source.isActive) {
+    if (!source.isActive && !body.placementFeedback) {
       throw new ApiError(409, '無効なテンプレートは編集できません。有効版を選び直してください。');
     }
 
@@ -1194,6 +1221,8 @@ export class PartMeasurementTemplateService {
     const validated = resolveReviseSelfInspectionFields(body, source);
 
     return prisma.$transaction(async (tx) => {
+      const { save, replay } = await preparePlacementSave(tx, `revise:${sourceTemplateId}`, body);
+      if (replay) return replay[0]!;
       let lineageLockHeld = false;
       if (isProductionThreeKeyLineage(lineage.templateScope, lineage.processGroup)) {
         await acquireThreeKeyLineageTransactionLock(
@@ -1211,6 +1240,8 @@ export class PartMeasurementTemplateService {
         {
           name: body.name,
           items: body.items,
+          save,
+          sourceTemplateId,
           visualTemplateId: normalizedVisual,
           selfInspectionMode: validated.mode,
           selfInspectionFixedCount: validated.fixedCount,

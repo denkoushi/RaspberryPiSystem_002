@@ -1,16 +1,18 @@
+import { GRINDING_PLANNING_BOARD_PROCESSES, pruneAlternateRows, type AlternateRows, type GrindingPlanningBoardCategory, type GrindingPlanningBoardProcess } from '@raspi-system/shared-types';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
 import { readSessakuPieceGeneration, type SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
+import { BoardRevisionError } from './board-revision-error.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getSqlState } from '../../../lib/serialization-failure.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID, PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
-import { type DbClient, type PlanningSnapshotGenerationDetails, type PlanningSnapshotPayload, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
+import { type DbClient, type PlanningSnapshotGenerationDetails, type PlanningSnapshotPayload, type PlanningProcessState, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
 
 const PLANNING_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 export { isSamePlanningGenerationIgnoringScheduleImport } from './generation-compare.js';
@@ -24,16 +26,43 @@ export const REUSABLE_PLANNING_PAYLOAD_TTL_MS = 12 * 60 * 60 * 1000;
 export const MAX_REUSABLE_PLANNING_PAYLOADS = 32;
 export const reusablePlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, ReusablePlanningPayload>>();
 
-export function stateOrder(state: { seibanOrder: Prisma.JsonValue }): string[] {
+type ProcessRow = { seibanOrder: Prisma.JsonValue; uncheckedFseibans?: Prisma.JsonValue; alternatePartKeys?: Prisma.JsonValue; alternateRows?: Prisma.JsonValue };
+type BoardKey = { csvDashboardId: string; siteKey: string };
+type BoardHeader = Pick<PlanningState, 'id' | 'version' | 'updatedAt' | 'siteKey'>;
+const headerSelect = { id: true, version: true, updatedAt: true, siteKey: true } as const;
+
+export function stateOrder(state: ProcessRow): string[] {
   return Array.isArray(state.seibanOrder) ? uniqueFseibans(state.seibanOrder.filter((value): value is string => typeof value === 'string')) : [];
 }
 
-export function stateUncheckedFseibans(state: PlanningState, legacyUnchecked: readonly string[] = []): string[] {
+export function stateAlternatePartKeys(state: ProcessRow, registered?: ReadonlySet<string>): string[] {
+  if (!Array.isArray(state.alternatePartKeys)) return [];
+  return state.alternatePartKeys.filter((key): key is string => isPartKey(key, registered));
+}
+
+function isPartKey(key: unknown, registered?: ReadonlySet<string>): key is string {
+  if (typeof key !== 'string') return false;
+  try {
+    const fields: unknown = JSON.parse(key);
+    return Array.isArray(fields) && fields.length === 4 && fields.every(field => typeof field === 'string') &&
+      (!registered || registered.has(fields[0]));
+  } catch { return false; }
+}
+
+export function stateAlternateRows(state: ProcessRow, registered?: ReadonlySet<string>): AlternateRows {
+  const value = state.alternateRows;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const rows: AlternateRows = Object.fromEntries(Object.entries(value).flatMap(([host, keys]) =>
+    Array.isArray(keys) ? [[host, keys.filter((key): key is string => isPartKey(key))]] : []));
+  return registered ? pruneAlternateRows(rows, registered) : rows;
+}
+
+export function stateUncheckedFseibans(state: ProcessRow, legacyUnchecked: readonly string[] = []): string[] {
   const unchecked = new Set(Array.isArray(state.uncheckedFseibans) ? state.uncheckedFseibans : legacyUnchecked);
   return stateOrder(state).filter((fseiban) => unchecked.has(fseiban));
 }
 
-export async function readStateUncheckedFseibans(state: PlanningState, client: DbClient): Promise<string[]> {
+export async function readStateUncheckedFseibans(state: ProcessRow, client: DbClient): Promise<string[]> {
   if (state.uncheckedFseibans != null) return stateUncheckedFseibans(state);
   const minutes = await client.productionScheduleDScheduleMinutes.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: stateOrder(state) } },
@@ -42,9 +71,65 @@ export async function readStateUncheckedFseibans(state: PlanningState, client: D
   return stateUncheckedFseibans(state, minutes.filter((row) => row.assigneesKnown && !isMachineSectionAssigned(row.assignees)).map((row) => row.fseiban));
 }
 
-function orderHash(order: readonly string[]): string { return createHash('sha256').update(JSON.stringify(order)).digest('hex'); }
+export async function readProcessStates(client: DbClient, key: BoardKey): Promise<PlanningState['processStates']> {
+  const rows = await client.productionScheduleGrindingPlanningBoardProcessState.findMany({
+    where: key,
+    select: { process: true, seibanOrder: true, uncheckedFseibans: true, alternatePartKeys: true, alternateRows: true }
+  });
+  async function read(process: GrindingPlanningBoardProcess): Promise<PlanningProcessState> {
+    const row = rows.find((entry) => entry.process === process);
+    if (!row) return { seibanOrder: [], uncheckedFseibans: [], alternatePartKeys: [] };
+    return {
+      seibanOrder: stateOrder(row),
+      uncheckedFseibans: await readStateUncheckedFseibans(row, client),
+      legacyUnchecked: row.uncheckedFseibans == null,
+      alternatePartKeys: stateAlternatePartKeys(row),
+      ...(row.alternateRows ? { alternateRows: stateAlternateRows(row) } : {})
+    };
+  }
+  const [grinding, cutting] = await Promise.all([read('grinding'), read('cutting')]);
+  return { grinding, cutting };
+}
 
-export function boardRevision(state: PlanningState): string { return JSON.stringify({ boardVersion: state.version, orderHash: orderHash(stateOrder(state)) }); }
+export async function upsertProcessState(client: Prisma.TransactionClient, key: BoardKey,
+  process: GrindingPlanningBoardProcess, patch: Partial<Omit<PlanningProcessState, 'legacyUnchecked'>>) {
+  const where = { ...key, process };
+  await client.productionScheduleGrindingPlanningBoardProcessState.upsert({
+    where: { csvDashboardId_siteKey_process: where },
+    create: { ...where, seibanOrder: [], uncheckedFseibans: [], alternatePartKeys: [], ...patch },
+    update: patch
+  });
+}
+
+export function checkedSeibanOrder({ seibanOrder, uncheckedFseibans }: PlanningProcessState): string[] {
+  const unchecked = new Set(uncheckedFseibans);
+  return seibanOrder.filter(value => !unchecked.has(value));
+}
+
+export function planningState(header: BoardHeader, processStates: PlanningState['processStates'],
+  category: GrindingPlanningBoardCategory = 'all'): PlanningState {
+  if (category !== 'all') return { ...header, processStates, ...processStates[category] };
+  const { grinding, cutting } = processStates;
+  const seibanOrder = [...new Set([...grinding.seibanOrder, ...cutting.seibanOrder])];
+  // A seiban is checked in "all" when it is checked in any process that registers it.
+  const checked = new Set([grinding, cutting].flatMap(checkedSeibanOrder));
+  return {
+    ...header, processStates,
+    seibanOrder,
+    uncheckedFseibans: seibanOrder.filter(value => !checked.has(value)),
+    alternatePartKeys: [...new Set([...grinding.alternatePartKeys, ...cutting.alternatePartKeys])],
+    // Row orders of the two processes cannot be merged into one.
+    alternateRows: undefined
+  };
+}
+
+function orderHash({ grinding, cutting }: PlanningState['processStates']): string {
+  return createHash('sha256').update(JSON.stringify([grinding.seibanOrder, cutting.seibanOrder])).digest('hex');
+}
+
+export function boardRevision(state: PlanningState): string {
+  return JSON.stringify({ boardVersion: state.version, orderHash: orderHash(state.processStates) });
+}
 
 function parseBoardRevision(value: string): { boardVersion: number; orderHash: string } {
   try {
@@ -61,7 +146,7 @@ function parseBoardRevision(value: string): { boardVersion: number; orderHash: s
 
 export function assertBoardRevision(expected: string, current: PlanningState): void {
   const parsed = parseBoardRevision(expected);
-  if (parsed.orderHash !== orderHash(stateOrder(current)) || parsed.boardVersion !== current.version) throw new ApiError(409, '製番順が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ORDER');
+  if (parsed.orderHash !== orderHash(current.processStates) || parsed.boardVersion !== current.version) throw new BoardRevisionError('製番順が更新されています。再読み込みしてください', 'STALE_PLANNING_BOARD_ORDER', 'board', boardRevision(current));
 }
 
 /** A site's first board order: the shared search history (the user's registered list). */
@@ -71,9 +156,12 @@ export async function readInitialBoardOrder(): Promise<string[]> {
   return uniqueFseibans(sharedHistory.state.history);
 }
 
-export async function getOrCreateState(siteKey: string, client: DbClient = prisma): Promise<PlanningState> {
-  const existing = await client.productionScheduleGrindingPlanningBoardState.findUnique({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } } });
-  if (existing) return existing as PlanningState;
+async function getOrCreateHeader(siteKey: string, client: DbClient): Promise<BoardHeader> {
+  const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey };
+  const where = { csvDashboardId_siteKey: key };
+  const table = client.productionScheduleGrindingPlanningBoardState;
+  const existing = await table.findUnique({ where, select: headerSelect });
+  if (existing) return existing;
   let order: string[] = [];
   if (client === prisma) {
     // The first board copy is intentionally independent from the current winner set.
@@ -81,14 +169,28 @@ export async function getOrCreateState(siteKey: string, client: DbClient = prism
     order = await readInitialBoardOrder();
   }
   try {
-    return await client.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, seibanOrder: order } }) as PlanningState;
+    const create = async (tx: Prisma.TransactionClient) => {
+      const header = await tx.productionScheduleGrindingPlanningBoardState.create({ data: { ...key, seibanOrder: order }, select: headerSelect });
+      await tx.productionScheduleGrindingPlanningBoardProcessState.createMany({
+        skipDuplicates: true,
+        data: GRINDING_PLANNING_BOARD_PROCESSES.map((process) => ({ ...key, process, seibanOrder: order }))
+      });
+      return header;
+    };
+    return client === prisma ? await prisma.$transaction(create) : await create(client as Prisma.TransactionClient);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      const raced = await client.productionScheduleGrindingPlanningBoardState.findUnique({ where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } } });
-      if (raced) return raced as PlanningState;
+      const raced = await table.findUnique({ where, select: headerSelect });
+      if (raced) return raced;
     }
     throw error;
   }
+}
+
+export async function getOrCreateState(siteKey: string, client: DbClient = prisma,
+  category: GrindingPlanningBoardCategory = 'all'): Promise<PlanningState> {
+  const header = await getOrCreateHeader(siteKey, client);
+  return planningState(header, await readProcessStates(client, { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey }), category);
 }
 
 export function isPlanningSnapshotPayload(value: unknown): value is PlanningSnapshotPayload {
@@ -190,12 +292,13 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       partMinutesUpdatedAt: partMinutes._max.updatedAt?.toISOString() ?? '',
       capacityCount: capacity._count._all,
       capacityUpdatedAt: capacity._max.updatedAt?.toISOString() ?? '',
-      payloadFormat: 8
+      payloadFormat: 9
     }),
     // Only inputs to the persisted load aggregate, before category filtering.
     loadGenerationToken: JSON.stringify({
       leaderboardGeneration,
       rowPresenceKey: presence.key,
+      rowSeenRecordedAt: presence.latestRowSeenRecordedAt,
       missingStandardHoursGeneration: loadOverrides[0]?.missingStandardHoursGeneration ?? '',
       overrideResourceFingerprint: loadOverrides[0]?.fingerprint ?? '',
       pieceSetFingerprint: pieces,
@@ -230,7 +333,7 @@ export function isPlanningStateAlignedWithGeneration(
 }
 
 export async function ensurePlanningBoardState(siteKey: string): Promise<void> {
-  await getOrCreateState(siteKey, prisma);
+  await getOrCreateHeader(siteKey, prisma);
 }
 
 /** A raw FOR UPDATE that waited behind a committed writer fails with 40001 under RR/Serializable. */
@@ -240,10 +343,10 @@ function isRawSerializationFailure(error: unknown): boolean {
 }
 
 export async function lockState(client: Prisma.TransactionClient, siteKey: string): Promise<PlanningState> {
-  let rows: PlanningState[];
+  let rows: BoardHeader[];
   try {
-    rows = await client.$queryRaw<PlanningState[]>`
-      SELECT "id", "version", "seibanOrder", "uncheckedFseibans" FROM "ProductionScheduleGrindingPlanningBoardState"
+    rows = await client.$queryRaw<BoardHeader[]>`
+      SELECT "id", "version", "siteKey", "updatedAt" FROM "ProductionScheduleGrindingPlanningBoardState"
       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey} FOR UPDATE
     `;
   } catch (error) {
@@ -251,13 +354,13 @@ export async function lockState(client: Prisma.TransactionClient, siteKey: strin
     throw error;
   }
   if (!rows[0]) throw new ApiError(409, 'ボード状態が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
-  return rows[0];
+  return planningState(rows[0], await readProcessStates(client, { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey }));
 }
 
 export async function readState(client: Prisma.TransactionClient, siteKey: string): Promise<PlanningState> {
   const state = await client.productionScheduleGrindingPlanningBoardState.findUnique({
-    where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } }
+    where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } }, select: headerSelect
   });
   if (!state) throw new ApiError(409, 'ボード状態が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
-  return state as PlanningState;
+  return planningState(state, await readProcessStates(client, { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey }));
 }

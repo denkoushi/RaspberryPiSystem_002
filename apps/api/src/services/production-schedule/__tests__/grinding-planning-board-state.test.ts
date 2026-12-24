@@ -41,6 +41,19 @@ beforeEach(() => {
 });
 
 describe('load generation token', () => {
+  it('changes only load generation when the latest same-day presence recording advances', async () => {
+    const runs = Array.from({ length: 4 }, (_, i) => ({
+      status: 'COMPLETED', messageId: String(i), rowSeenRecordedAt: new Date('2026-11-14T03:00:00Z'),
+      sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: new Date()
+    }));
+    mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue(runs);
+    const before = await readPlanningSnapshotGenerationDetails('site-a');
+    runs[1]!.rowSeenRecordedAt = new Date('2026-11-14T04:00:00Z');
+    const after = await readPlanningSnapshotGenerationDetails('site-a');
+    expect(after.generationToken).toBe(before.generationToken);
+    expect(after.loadGenerationToken).not.toBe(before.loadGenerationToken);
+  });
+
   it('includes the presence day in both tokens and changes both on day transitions', async () => {
     const before = await readPlanningSnapshotGenerationDetails('site-a');
     expect(JSON.parse(before.generationToken).rowPresenceKey).toBe('none');
@@ -140,7 +153,7 @@ describe('load generation token', () => {
     const before = await readPlanningSnapshotGenerationDetails('site-a');
     const [query] = mocks.prisma.$queryRaw.mock.calls[0] as [Prisma.Sql];
     expect(query.sql).toMatch(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"\s+WHERE "dismissedAt" IS NULL\) AS "completionBlinkFingerprint"/);
-    expect(JSON.parse(before.generationToken).payloadFormat).toBe(8);
+    expect(JSON.parse(before.generationToken).payloadFormat).toBe(9);
     expect(query.sql).toContain('jsonb_build_array("id", "mountedAt", "countingStartedAt", "palletNo")::text, \',\' ORDER BY "id" COLLATE "C"');
     expect(query.sql).toMatch(/FROM "ProductionScheduleGrindingPlanningBoardTestBar"\s+WHERE "csvDashboardId" = \? AND "siteKey" = \? AND "mountedAt" IS NOT NULL\) AS "mountFingerprint"/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-1', mountFingerprint: 'changed' }]);

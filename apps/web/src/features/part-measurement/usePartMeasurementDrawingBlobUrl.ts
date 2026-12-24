@@ -1,8 +1,15 @@
 import { useLayoutEffect, useState } from 'react';
 
-import { api } from '../../api/client';
+import { api, getResolvedClientKey } from '../../api/client';
+import { raceWithTimeout } from '../../lib/raceWithTimeout';
+import { createKioskImageLoader } from '../kiosk/offlineImageCache/kioskImageBlobLoader';
+import { readImage, updateImage } from '../kiosk/offlineImageCache/kioskImageIndexedDb';
+
+
+import type { TabletScope } from './tabletInspectionData';
 
 const MAX_CACHE_ENTRIES = 30;
+const kioskLoader = createKioskImageLoader(MAX_CACHE_ENTRIES);
 
 const ALLOWED_DERIVATIVE_WIDTHS = [1280, 1920, 2560, 4096] as const;
 
@@ -11,6 +18,8 @@ export const KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH = 4096;
 
 export type PartMeasurementDrawingBlobUrlOptions = {
   displayWidth?: number;
+  tablet?: TabletScope;
+  drawingVersion?: string;
 };
 
 type CacheEntry = {
@@ -60,7 +69,15 @@ export function usePartMeasurementDrawingBlobUrl(
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const trimmedPath = drawingImageRelativePath?.trim();
+  const tablet = options?.tablet;
+  const path = trimmedPath ? buildDrawingCacheKey(trimmedPath, displayWidth) : null;
+  const cacheKey = tablet && path
+    ? JSON.stringify([tablet.devicePartition, tablet.plant, path, options?.drawingVersion]) : path;
+  const local = kioskLoader.useImage(tablet ? null : cacheKey, '図面の読み込みに失敗しました');
+
   useLayoutEffect(() => {
+    if (local.enabled) return;
     let cancelled = false;
     let heldKey: string | null = null;
 
@@ -70,15 +87,13 @@ export function usePartMeasurementDrawingBlobUrl(
       heldKey = null;
     };
 
-    const trimmedPath = drawingImageRelativePath?.trim();
-    if (!trimmedPath) {
+    if (!cacheKey || !path) {
       releaseHeld();
       setBlobUrl(null);
       setError(null);
       return;
     }
 
-    const cacheKey = buildDrawingCacheKey(trimmedPath, displayWidth);
     releaseHeld();
 
     const cachedBlobUrl = getCachedDrawingBlobUrl(cacheKey);
@@ -95,7 +110,7 @@ export function usePartMeasurementDrawingBlobUrl(
 
     void (async () => {
       try {
-        const url = await fetchDrawingBlobUrl(cacheKey);
+        const url = await fetchDrawingBlobUrl(cacheKey, path, tablet);
         if (cancelled) return;
         acquireDrawingBlobCacheRef(cacheKey);
         heldKey = cacheKey;
@@ -112,9 +127,9 @@ export function usePartMeasurementDrawingBlobUrl(
       cancelled = true;
       releaseHeld();
     };
-  }, [drawingImageRelativePath, displayWidth]);
+  }, [drawingImageRelativePath, displayWidth, cacheKey, path, tablet, local.enabled]);
 
-  return { blobUrl, error };
+  return local.enabled ? { blobUrl: local.blobUrl, error: local.error } : { blobUrl, error };
 }
 
 /** @internal test helper */
@@ -122,6 +137,7 @@ export function __resetPartMeasurementDrawingBlobUrlCacheForTests(): void {
   for (const entry of drawingBlobCache.values()) {
     revokePartMeasurementDrawingBlobUrl(entry.blobUrl);
   }
+  kioskLoader.reset();
   drawingBlobCache.clear();
   pendingFetches.clear();
 }
@@ -192,7 +208,22 @@ function evictDrawingBlobCacheIfNeeded(): void {
   }
 }
 
-async function fetchDrawingBlobUrl(cacheKey: string): Promise<string> {
+async function tabletDrawing(scope: TabletScope, cacheKey: string, path: string) {
+  const identity = { origin: window.location.origin, devicePartition: scope.devicePartition, path: cacheKey };
+  const current = () => getResolvedClientKey() === scope.clientKey;
+  const cached = await raceWithTimeout(readImage(identity, current), 2000, undefined);
+  if (cached) {
+    void updateImage(identity, 'touch', current);
+    return cached.blob;
+  }
+  const { data } = await api.get<Blob>(path, { responseType: 'blob' });
+  if (data.size > 0 && data.type.startsWith('image/')) {
+    void updateImage(identity, { blob: data, etag: null }, current);
+  }
+  return data;
+}
+
+async function fetchDrawingBlobUrl(cacheKey: string, path: string, tablet?: TabletScope): Promise<string> {
   const cachedBlobUrl = getCachedDrawingBlobUrl(cacheKey);
   if (cachedBlobUrl) return cachedBlobUrl;
 
@@ -200,7 +231,8 @@ async function fetchDrawingBlobUrl(cacheKey: string): Promise<string> {
   if (inFlight) return inFlight;
 
   const fetchPromise = (async () => {
-    const { data } = await api.get<Blob>(cacheKey, { responseType: 'blob' });
+    const data = tablet ? await tabletDrawing(tablet, cacheKey, path)
+      : (await api.get<Blob>(path, { responseType: 'blob' })).data;
     const blobUrl = URL.createObjectURL(data);
     ensureDrawingBlobCacheEntry(cacheKey, blobUrl);
     return drawingBlobCache.get(cacheKey)?.blobUrl ?? blobUrl;

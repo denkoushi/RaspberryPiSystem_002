@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { Profiler } from 'react';
+import { Profiler, type ComponentProps } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -512,7 +512,7 @@ it('opens screens from the menu and keeps setup photos and schedule navigation i
     expect(screen.queryByRole('dialog', { name: 'ほかの画面' })).not.toBeInTheDocument();
   };
   const menu = await openMenu();
-  expect(within(menu).getAllByRole('button')).toHaveLength(9);
+  expect(within(menu).getAllByRole('button')).toHaveLength(10);
   expect(more).toHaveAttribute('aria-pressed', 'true');
   expect(serverGets()).toEqual([]);
   fireEvent.mouseDown(menu);
@@ -566,6 +566,12 @@ it('opens screens from the menu and keeps setup photos and schedule navigation i
   // A shelf being added is still there after checking another screen.
   await select('棚マスタ');
   expect(screen.getByRole('form', { name: '棚' })).toBeInTheDocument();
+  // 閲覧アプリはルーターの外でも動くので、自主検査はページを移って開く。
+  const assign = vi.fn();
+  vi.stubGlobal('location', { ...window.location, assign });
+  fireEvent.click(within(await openMenu()).getByRole('button', { name: '自主検査' }));
+  expect(assign).toHaveBeenCalledWith('/kiosk/viewer/self-inspection');
+  vi.unstubAllGlobals();
 }, 15000);
 
 describe('KioskViewerPage stocktake', () => {
@@ -966,5 +972,83 @@ describe('KioskViewerPage stocktake targets', () => {
     fireEvent.click(toggle);
     expect(await screen.findByRole('alert')).toHaveTextContent('保存できません');
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('KioskViewerPage start page', () => {
+  beforeEach(() => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, enabled: true, mailDomain: null } });
+  });
+  afterEach(() => localStorage.clear());
+  const open = (startPage?: ComponentProps<typeof KioskViewerPage>['startPage']) => mount(() => <KioskViewerPage startPage={startPage} />);
+  const current = () => screen.queryByRole('button', { name: 'この画面が開始ページです' });
+
+  it.each(['haizen', 'history', 'stocktake', 'verify', 'place', 'purchase', 'parts', 'schedule', 'pallet', 'zero2w', 'shelfMaster'] as const)(
+    'shows %s from the first render', (page) => {
+      localStorage.setItem('viewer-start-page', page);
+      open(page);
+      expect(current()).toHaveAttribute('aria-pressed', 'true');
+    });
+
+  it('shows the screen contents without any press', async () => {
+    open('history');
+    expect(await screen.findByText('9988776')).toBeTruthy();
+    cleanup();
+    open('verify');
+    expect(await screen.findByRole('region', { name: '棚の写真' })).toBeInTheDocument();
+  });
+
+  it.each(['inspectionDrawing', 'setupPhotos'] as const)('opens %s with its own home button', async (page) => {
+    localStorage.setItem('viewer-start-page', page);
+    open(page);
+    expect(await screen.findByRole('button', { name: 'この画面が開始ページです' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('stays on the shelf list without a start page', () => {
+    open();
+    expect(screen.getByRole('button', { name: '配膳の場所' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('saves the setup photos as the start page', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { rows: [], limit: 20, offset: 0, hasMore: false } });
+    open('setupPhotos');
+    fireEvent.click(await screen.findByRole('button', { name: 'この画面を開始ページにする' }));
+    expect(await screen.findByText('起動時に「段取写真」を開きます')).toBeInTheDocument();
+    expect(localStorage.getItem('viewer-start-page')).toBe('setupPhotos');
+  });
+
+  it('stays on the stocktake while it is enabled', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><KioskViewerPage startPage="stocktake" /></QueryClientProvider>);
+    await waitFor(() => {
+      const states = client.getQueryCache().getAll().filter(query => query.state.data && query.queryKey.join().includes('stocktake'));
+      expect(states.length).toBeGreaterThan(0);
+    });
+    expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('stays on the stocktake when it is disabled', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { targets: [], completed: 0, enabled: false, mailDomain: null } });
+    open('stocktake');
+    await waitFor(() => expect(screen.getByRole('button', { name: '有効' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: '有効' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '棚卸' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('saves the shown view, undoes it, and hides the button inside a shelf', async () => {
+    open();
+    fireEvent.click(screen.getByRole('button', { name: '照合の記録' }));
+    fireEvent.click(screen.getByRole('button', { name: 'この画面を開始ページにする' }));
+    expect(await screen.findByText('起動時に「照合の記録」を開きます')).toBeInTheDocument();
+    expect(localStorage.getItem('viewer-start-page')).toBe('history');
+    expect(current()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '元に戻す' }));
+    expect(await screen.findByText('開始ページを元に戻しました')).toBeInTheDocument();
+    expect(localStorage.getItem('viewer-start-page')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '配膳の場所' }));
+    fireEvent.click(await screen.findByRole('button', { name: '棚 ロボドリル北' }));
+    expect(current()).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'この画面を開始ページにする' })).not.toBeInTheDocument();
   });
 });

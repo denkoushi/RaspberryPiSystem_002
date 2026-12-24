@@ -6,7 +6,7 @@ import { resolveNextRequiredSelfInspectionEntryIndex } from '../../features/part
 import { listDirtySelfInspectionEntryIndices, selfInspectionEntryPageCountForSession, selfInspectionEntryPageForEntryIndex, selfInspectionEntrySlotsForPage } from '../../features/part-measurement/selfInspectionEntryDraft';
 import { inspectorSlotStateForEntry, resolveFirstInspectorUsableEntryIndex } from '../../features/part-measurement/selfInspectionInspectorSlotState';
 import { buildSelfInspectionMeasurementStatusOverrides, resolveSelfInspectionOutOfToleranceUiState } from '../../features/part-measurement/selfInspectionOutOfToleranceUiState';
-import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
+import { KIOSK_SELF_INSPECTION_LIST_PATH } from '../../features/part-measurement/selfInspectionRoutes';
 import {
   hasDirtySelfInspectionDrafts,
   resolveSelfInspectionCompleteActionState,
@@ -25,7 +25,7 @@ import type { SelfInspectionValueCommitPayload } from '../../features/part-measu
 import type { SelfInspectionLotEntryDto } from '../../features/part-measurement/types';
 
 
-export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeof useSelfInspectionSessionContext>) {
+export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeof useSelfInspectionSessionContext>, listPath = KIOSK_SELF_INSPECTION_LIST_PATH) {
   const {
     isInspectorMode, resolvedSessionId, navigate, session, entryIndexPage, isSessionIdentityReady, inspectorSlotStates,
     selectedEntryIndex, setSelectedEntryIndex, setEntryIndexPage, setActionError,
@@ -233,18 +233,21 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     },
     [isEntryFreshnessPending, isInspectorMode, isSessionIdentityReady, session, sessionActionContext, sessionEmployeeGateReady]
   );
+  // On name-auth devices the worker picker itself is the gate; an NFC prompt would be wrong.
+  const reasonMessage = (reason: Parameters<typeof selfInspectionActionReasonMessage>[0]) =>
+    sessionContext.nameAuthDevice && reason === 'session_employee_gate' ? null : selfInspectionActionReasonMessage(reason);
   const completeActionHint = isInspectorMode
     ? completeActionState.enabled
       ? null
       : completeActionState.reason === 'session_employee_gate'
-        ? selfInspectionActionReasonMessage(completeActionState.reason)
+        ? reasonMessage(completeActionState.reason)
         : completeActionState.reason === 'pending_review'
           ? '測定者側でNGだった全測定点に最終OK／NGを入力してください。'
           : '検査員の必要件数をすべて保存すると最終判定を確定できます。'
-    : selfInspectionActionReasonMessage(completeActionState.reason);
+    : reasonMessage(completeActionState.reason);
   const saveReasonMessage = saveActionState.enabled
     ? null
-    : selfInspectionActionReasonMessage(saveActionState.reason);
+    : reasonMessage(saveActionState.reason);
   const visibleCompleteHint =
     (completeActionState.reason === 'record_approval_required' || (isInspectorMode && usesInspectorFinalJudgement))
       ? completeActionHint
@@ -299,7 +302,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
           requestId: crypto.randomUUID()
         }
       });
-      navigate(kioskSelfInspectionSessionPath(result.newSession.id), { replace: true });
+      navigate(sessionContext.sessionPath(result.newSession.id), { replace: true });
     } catch (error: unknown) {
       setActionError(getSelfInspectionApiErrorMessage(error, '初期化に失敗しました。'));
     }
@@ -393,10 +396,15 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     }
   };
 
-  const persistCurrentEntry = async () => {
+  /** onSaved を渡すと、保存に成功したとき次の件へ自動で進まず、それを呼ぶ。 */
+  const persistCurrentEntry = async (onSaved?: () => void) => {
     if (!saveActionState.enabled || !activeDraft) return;
     const savedEntry = await persistEntry(activeDraft.entryIndex);
     if (!savedEntry) return;
+    if (onSaved) {
+      onSaved();
+      return;
+    }
 
     const baseSession = latestSessionRef.current ?? session;
     const sessionSnapshot = baseSession
@@ -434,7 +442,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
       setActionError(null);
       try {
         await completeSessionMutation.mutateAsync(session.id);
-        navigate('/kiosk/part-measurement/self-inspection');
+        navigate(listPath);
       } catch (error: unknown) {
         setActionError(getSelfInspectionApiErrorMessage(error, '最終判定の確定に失敗しました。'));
       }
@@ -445,7 +453,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
       session.recordApprovalRequiredAt &&
       !session.recordApproval
     ) {
-      navigate('/kiosk/part-measurement/self-inspection');
+      navigate(listPath);
       return;
     }
     setActionError(null);
@@ -604,7 +612,8 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
 
   return {
     sessionHeaderNotice, resumeGuideActionState, resetDisabled, resetDestructiveDescriptionText,
-    runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
+    hasUnsavedDraftChanges: hasUnsavedDraftChangesForReset,
+    commitAcknowledgedValue, runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
     selectedPoint, selectedSavedEntry, visibleEntrySlots, selectedSlotLabel, entryPageCount,
     selectedItem, isSessionInputLocked, onValuePanelCommit, selectedOutOfToleranceState,
     fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,

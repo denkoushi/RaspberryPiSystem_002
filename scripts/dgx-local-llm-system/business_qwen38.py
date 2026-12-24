@@ -29,12 +29,16 @@ RUNTIME_IDENTITY = 'vllm:qwen38_fp8_tp2:38083'
 _rank_exit_lock = threading.Lock()
 
 
-def sharing_evidence(generation: str) -> dict:
-    return {'generation': generation, 'weightsRevision': WEIGHTS_REVISION,
-            'runtimeIdentity': RUNTIME_IDENTITY, 'prefixCaching': True,
+def build_sharing_evidence(generation: str, weights_revision: str, runtime_identity: str) -> dict:
+    return {'generation': generation, 'weightsRevision': weights_revision,
+            'runtimeIdentity': runtime_identity, 'prefixCaching': True,
             'prefixCacheIsolation': 'salt+owner-exclusive-reset', 'mmProcessorCacheGiB': 0,
             'logDriver': 'none', 'requestResponseLogging': False,
             'persistsConversations': False, 'ownerExclusive': True}
+
+
+def sharing_evidence(generation: str) -> dict:
+    return build_sharing_evidence(generation, WEIGHTS_REVISION, RUNTIME_IDENTITY)
 
 
 def sharing_launch_contract(profile, rank):

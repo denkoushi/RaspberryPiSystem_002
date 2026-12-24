@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   membershipUpsert: vi.fn(),
   otherRuns: [] as { id: string; kind: string; status: string; meetingDate: Date; autoRegisteredSeibans: { planningBoards: Record<string, string[]>; searchHistory: string[] } }[],
   previous: null as null | { autoRegisteredSeibans: { planningBoards: Record<string, string[]>; searchHistory: string[] } },
+  cutting: {} as Record<string, { seibanOrder: string[]; uncheckedFseibans?: string[] }>,
   boards: {} as Record<string, { id: string; seibanOrder: string[]; uncheckedFseibans?: string[]; version: number }>,
   history: [] as string[],
   historyVersion: 1, sites: ['A', 'B'],
@@ -58,7 +59,7 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   productionScheduleDScheduleMinutesKindMembership: { findMany: vi.fn(({ where }: { where: { kind: string; lastSourceRunId: string } }) =>
     mocks.memberships.filter((row) => row.kind === where.kind && row.lastSourceRunId === where.lastSourceRunId)) },
   site: { findMany: () => mocks.sites.map((key) => ({ key })) },
-  productionScheduleGrindingPlanningBoardState: { findMany: () => Object.entries(mocks.boards).map(([siteKey, board]) => ({ siteKey, seibanOrder: board.seibanOrder })) }
+  productionScheduleGrindingPlanningBoardProcessState: { findMany: () => Object.entries(mocks.boards).map(([siteKey, board]) => ({ siteKey, seibanOrder: board.seibanOrder })) }
 } }));
 vi.mock('../grinding-planning-board/source.js', () => ({
   readWinnerRowsByFseibans: (...args: unknown[]) => mocks.readWinners(...args),
@@ -79,7 +80,11 @@ vi.mock('../policies/resource-category-policy.service.js', async (original) => (
     : { grindingResourceCds: [], cuttingExcludedResourceCds: ['10', 'MSZ', '305'] })
 }));
 vi.mock('../grinding-planning-board/state.js', () => ({
-  getOrCreateState: (...args: unknown[]) => mocks.readBoard(...args),
+  getOrCreateState: async (site: string) => {
+    const board = await mocks.readBoard(site);
+    mocks.cutting[site] ??= structuredClone(board);
+    return { ...board, processStates: { grinding: board, cutting: mocks.cutting[site] } };
+  },
   boardRevision: (state: { version: number }) => String(state.version),
   stateOrder: (state: { seibanOrder: string[] }) => state.seibanOrder,
   stateUncheckedFseibans: (state: { uncheckedFseibans?: string[] }) => state.uncheckedFseibans ?? []
@@ -101,18 +106,19 @@ beforeEach(() => {
   mocks.run = { id: 'current', kind: 'D_COMPANY', status: 'APPLIED', warnings: [], autoRegisteredSeibans: { planningBoards: {}, searchHistory: [], metrics: undefined } };
   mocks.otherRuns = []; mocks.minutes = []; mocks.newer = false; mocks.previous = null; mocks.rawRows = []; mocks.readWinners.mockResolvedValue([]);
   mocks.memberships = []; mocks.previousMinutes = null;
+  mocks.cutting = {};
   mocks.boards = { A: { id: 'A', seibanOrder: ['MANUAL-A'], version: 1 }, B: { id: 'B', seibanOrder: ['MANUAL-B'], version: 1 } };
   mocks.history = ['MANUAL-H']; mocks.historyVersion = 1; mocks.sites = ['A', 'B'];
   mocks.readBoard.mockImplementation((key: string) => mocks.boards[key]);
   mocks.readHistory.mockImplementation(() => ({ state: { history: mocks.history }, etag: String(mocks.historyVersion) }));
   mocks.writeBoard.mockImplementation(async (...args: Parameters<typeof updateGrindingPlanningBoardSeibanOrder>) => {
-    const [{ siteKey, fseibans, newUncheckedFseibans = [], recheckedFseibans }, saveProgress] = args;
-    const board = mocks.boards[siteKey];
+    const [{ siteKey, process, fseibans, newUncheckedFseibans = [], recheckedFseibans }, saveProgress] = args;
+    const board = process === 'cutting' ? mocks.cutting[siteKey] : mocks.boards[siteKey];
     board.uncheckedFseibans = [
       ...(board.uncheckedFseibans ?? []).filter((fseiban) => !recheckedFseibans?.has(fseiban)),
       ...newUncheckedFseibans.filter((fseiban) => !board.seibanOrder.includes(fseiban))
     ];
-    mocks.boards[siteKey].seibanOrder = fseibans; mocks.boards[siteKey].version++;
+    board.seibanOrder = fseibans; mocks.boards[siteKey].version++;
     await saveProgress?.(prisma);
   });
   mocks.writeHistory.mockImplementation(({ incomingHistory }: { incomingHistory: string[] }) => { mocks.history = incomingHistory; mocks.historyVersion++; });
@@ -209,7 +215,7 @@ describe('D schedule automatic registration', () => {
     }
     expect(run.warnings).toHaveLength(4);
     expect(run.status).toBe('SUCCESS');
-    expect(mocks.readBoard).toHaveBeenCalledTimes(2);
+    expect(mocks.readBoard).toHaveBeenCalledTimes(4);
     expect(mocks.readHistory).toHaveBeenCalledTimes(2);
     expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A']);
     expect(mocks.boards.B.seibanOrder).toEqual(['MANUAL-B']);
@@ -345,7 +351,7 @@ describe('D schedule automatic registration', () => {
     expect(mocks.boards.B.seibanOrder).toEqual(['MANUAL-B', 'MAIN', 'ALIAS']);
     expect(mocks.history).toEqual(['MANUAL-H', 'MAIN', 'ALIAS']);
     expect(run.autoRegisteredSeibans).toEqual({
-      planningBoards: { A: ['MAIN', 'ALIAS'], B: ['MAIN', 'ALIAS'] },
+      planningBoards: { A: ['MAIN', 'ALIAS'], B: ['MAIN', 'ALIAS'] }, cuttingPlanningBoards: { A: ['MAIN', 'ALIAS'], B: ['MAIN', 'ALIAS'] },
       searchHistory: ['MAIN', 'ALIAS'],
       metrics: { seibansRead: 3, dateChanged: 3, unchanged: 0, registeredSeibans: ['MAIN', 'ALIAS'], unregisteredSeibans: [],
         firstPartsCompleteDateFseibans: ['SUPERSEDED', 'MAIN', 'ALIAS'] }
@@ -435,7 +441,7 @@ describe('D schedule automatic registration', () => {
     expect(mocks.boards.A.uncheckedFseibans).toEqual(['PROMOTED', 'MANUALLY-UNCHECKED']);
     expect(mocks.boards.B.uncheckedFseibans).toEqual(['MANUALLY-UNCHECKED']);
     expect(Object.values(mocks.boards).map((board) => board.seibanOrder)).toEqual(orders);
-    expect(mocks.writeBoard.mock.calls.map(([params]) => params.siteKey)).toEqual(['A', 'B', 'B']);
+    expect(mocks.writeBoard.mock.calls.map(([params]) => params.siteKey)).toEqual(['A', 'A', 'A', 'B', 'B']);
     expect(mocks.writeHistory).not.toHaveBeenCalled();
   });
 
@@ -491,13 +497,26 @@ describe('D schedule automatic registration', () => {
     expect(mocks.run.autoRegisteredSeibans.metrics).toEqual({ seibansRead: 1, dateChanged: 1, unchanged: 0, registeredSeibans: ['MAIN'], unregisteredSeibans: ['STALE'] });
   });
 
+  it('keeps independent manual entries and automatic ownership in each process', async () => {
+    mocks.cutting.A = { seibanOrder: ['CUT', 'MAIN'], uncheckedFseibans: ['CUT'] };
+    await register([block('MAIN')]);
+    expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A', 'MAIN']);
+    expect(mocks.cutting.A.seibanOrder).toEqual(['CUT', 'MAIN']);
+    expect(mocks.run.autoRegisteredSeibans).toMatchObject({ planningBoards: { A: ['MAIN'] }, cuttingPlanningBoards: { A: [] } });
+    mocks.previous = { autoRegisteredSeibans: structuredClone(mocks.run.autoRegisteredSeibans) };
+    mocks.run = { ...mocks.run, status: 'APPLIED', autoRegisteredSeibans: { planningBoards: {}, searchHistory: [], metrics: undefined } };
+    await register([block('NEXT')]);
+    expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A', 'NEXT']);
+    expect(mocks.cutting.A).toMatchObject({ seibanOrder: ['CUT', 'MAIN', 'NEXT'], uncheckedFseibans: ['CUT'] });
+  });
+
   it('adds main/alias to every site and shared history, excluding NOT_IN_SCHEDULE', async () => {
     mocks.run.warnings = [{ code: 'NOT_IN_SCHEDULE', seiban: 'MISSING', cell: null, rawText: null }];
     await register([block('MAIN', undefined, ['ALIAS']), block('MISSING')]);
     expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A', 'MAIN', 'ALIAS']);
     expect(mocks.boards.B.seibanOrder).toEqual(['MANUAL-B', 'MAIN', 'ALIAS']);
     expect(mocks.history).toEqual(['MANUAL-H', 'MAIN', 'ALIAS']);
-    expect(mocks.run.autoRegisteredSeibans).toEqual({ planningBoards: { A: ['MAIN', 'ALIAS'], B: ['MAIN', 'ALIAS'] }, searchHistory: ['MAIN', 'ALIAS'] });
+    expect(mocks.run.autoRegisteredSeibans).toEqual({ planningBoards: { A: ['MAIN', 'ALIAS'], B: ['MAIN', 'ALIAS'] }, cuttingPlanningBoards: { A: ['MAIN', 'ALIAS'], B: ['MAIN', 'ALIAS'] }, searchHistory: ['MAIN', 'ALIAS'] });
   });
 
   it('removes absent auto entries from boards and history while retaining manual entries', async () => {
@@ -531,7 +550,7 @@ describe('D schedule automatic registration', () => {
     expect(mocks.run.autoRegisteredSeibans.searchHistory).toEqual(['KEEP']);
   });
 
-  it('retains ownership of shared auto entries copied into a newly initialized site', async () => {
+  it('retains ownership of shared auto entries copied into both processes of a newly initialized site', async () => {
     mocks.previous = { autoRegisteredSeibans: { planningBoards: {}, searchHistory: ['STALE'] } };
     mocks.history.push('STALE'); mocks.sites.push('NEW');
     mocks.readBoard.mockImplementation((key: string) => {
@@ -540,7 +559,10 @@ describe('D schedule automatic registration', () => {
     });
     await register([block('MAIN')]);
     expect(mocks.boards.NEW.seibanOrder).toEqual(['MANUAL-H', 'MAIN']);
-    expect(mocks.run.autoRegisteredSeibans.planningBoards.NEW).toEqual(['MAIN']);
+    expect(mocks.cutting.NEW.seibanOrder).toEqual(['MANUAL-H', 'MAIN']);
+    expect(mocks.run.autoRegisteredSeibans).toMatchObject({
+      planningBoards: { NEW: ['MAIN'] }, cuttingPlanningBoards: { NEW: ['MAIN'] }
+    });
   });
 
   it('is a no-op on replay, also across a new message with unchanged entries', async () => {
@@ -560,7 +582,7 @@ describe('D schedule automatic registration', () => {
     await register([block('MAIN')]);
     expect(mocks.boards.A.seibanOrder).toEqual(['MANUAL-A', 'CONCURRENT-A', 'MAIN']);
     expect(mocks.history).toEqual(['MANUAL-H', 'CONCURRENT-H', 'MAIN']);
-    expect(mocks.readBoard).toHaveBeenCalledTimes(3);
+    expect(mocks.readBoard).toHaveBeenCalledTimes(5);
     expect(mocks.readHistory).toHaveBeenCalledTimes(3);
   });
 

@@ -7,9 +7,10 @@ import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSc
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isOlderPlanningBoardRevision } from './planningBoardPageModel';
-import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
 
+import type { laneAlternation } from './gantt/planningBoardAlternateOrder';
 import type { ResourceOrderHistory } from './planningBoardPageModel';
 import type { PlanningBoardWriteContext, PlanningBoardWriteResult, usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
@@ -38,8 +39,9 @@ export type PlanningBoardTestBarControls = {
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after', fromShelf?: true) => void;
   disabled: boolean;
 };
-export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [], enqueue, remember, disabled, testBarTiming }: {
+export function usePlanningBoardTestBars({ data, alternate, scope, items = data?.items ?? [], enqueue, remember, disabled, testBarTiming }: {
   data: Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor'> | undefined;
+  alternate?: ReturnType<typeof laneAlternation>;
   scope?: string;
   items?: GrindingPlanningBoardItem[];
   enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
@@ -47,7 +49,7 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
   remember: (item: GrindingPlanningBoardTestBar, action: 'delete' | 'restore', restoreAfterItemId?: string | null) => void;
   disabled: boolean;
 }): PlanningBoardTestBarControls {
-  const { enabled: offlineEnabled, refreshRead } = usePlanningBoardOffline();
+  const { enabled: offlineEnabled, refreshRead, localOperationEnabled, outbox } = usePlanningBoardOffline();
   const queryClient = useContext(QueryClientContext);
   const refreshCandidates = () => {
     void queryClient?.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardTestBarPartCandidates().slice(0, 1) });
@@ -59,7 +61,7 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
   const copying = useRef(new Set<string>());
   const clearPending = (id: number) => setPending((writes) => writes.filter((write) => write.id !== id));
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const read = testBarTiming?.read;
+  const read = localOperationEnabled ? undefined : testBarTiming?.read;
   const sourceRevision = read?.board.sourceRevision ?? data?.sourceRevision;
   const activeOverlay = overlay && data && sourceRevision && overlay.siteKey === data.siteKey && overlay.scope === scope && (!read || overlay.read === read) &&
     (overlay.stale.has(sourceRevision) || overlay.revision === sourceRevision || isOlderPlanningBoardRevision(sourceRevision, overlay.revision)) ? overlay : null;
@@ -71,7 +73,8 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
     ? activeOverlay.bars : read?.board.testBars ?? data?.testBars ?? activeOverlay?.bars ?? EMPTY;
   useEffect(() => { testBarTiming?.reconcile(baseBars); }, [baseBars, testBarTiming]);
   const pendingBars = pendingHere.reduce((bars, write) => write.apply(bars), baseBars);
-  const bars = testBarTiming?.project(pendingBars) ?? pendingBars;
+  const visibleBars = localOperationEnabled ? pendingBars.filter(b => !b.deletedAt) : pendingBars;
+  const bars = testBarTiming?.project(visibleBars) ?? visibleBars;
   const nextSequence = Math.max(activeOverlay?.next ?? read?.board.nextTestBarSequence ?? data?.nextTestBarSequence ?? 1, ...pendingHere.map((write) => write.next ?? 1));
   const accept = (result: PlanningBoardWriteResult) => {
     if (!result.testBars) return;
@@ -85,8 +88,21 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
       revision: result.sourceRevision ?? '', bars, read: latest.current.read,
       next: result.nextTestBarSequence ?? latest.current.activeOverlay?.next ?? nextSequence }));
   };
-  const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBarMutationResponse) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName' | 'mountedPalletNo'> = {}) => {
+  const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBar) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName' | 'mountedPalletNo'> = {}) => {
     if (disabled || isPendingPlanningTestBar(item)) return false;
+    if (localOperationEnabled) {
+      if (!data) return false;
+      const id = item.itemId.slice(5);
+      const mapped = outbox?.testBarIds?.[id]?.serverItemId ?? item.itemId;
+      const current = data.testBars?.find(b => b.itemId === mapped) ?? item;
+      const intent = action === 'mount' || action === 'unmount' || action === 'complete' || action === 'incomplete' ? action : undefined;
+      const operationType = action === 'rename' ? 'test-bar/name' : action === 'complete' || action === 'incomplete' ? 'test-bar/completion'
+        : action === 'mount' || action === 'unmount' ? 'test-bar/mount' : action === 'delete' ? 'test-bar/delete'
+        : action === 'restore' ? 'test-bar/restore' : 'test-bar/minutes';
+      return enqueue({ label: 'テスト加工', laneResources: [item.resourceCd], itemIds: [current.itemId, ...changes.restoreAfterItemId ? [changes.restoreAfterItemId] : []],
+        localRequest: { operationType, payload: { ...changes, id: action === 'delete' ? id : current.itemId.slice(5), intent, expectedVersion: action === 'delete' ? item.version : current.version, sourceRevision: data.sourceRevision } },
+        seibans: [], order: true, apply: display => display, save: async () => ({}), onSaved: () => onSaved?.(current) });
+    }
     const id = ++pendingId.current;
     setPending((writes) => [...writes, { id, siteKey: data?.siteKey ?? '', apply: (bars) => action === 'delete'
       ? bars.filter((bar) => bar.itemId !== item.itemId)
@@ -107,18 +123,16 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
           dueSource: latest.current.data?.dueSource, sourceRevision: context.sourceRevision,
           ...context.laneGuard(latest.current.data?.category, [item.resourceCd]) });
         return saved;
-      }, onSaved: (result) => { clearPending(id); accept(result); if (saved) onSaved?.(saved); },
+      }, onSaved: (result) => { clearPending(id); accept(result); if (saved) onSaved?.(saved.testBar); },
       onFailed: () => clearPending(id), onDiscarded: () => clearPending(id)
     });
     if (!queued) clearPending(id);
     return queued;
   };
+  const rankedLane = (resource: string) => planningBoardLaneBars(resource, items, bars, data?.seibanOrder ?? [], data);
   const insertionLane = (resource: string) => {
-    const normal = sortGrindingPlanningBoardItems(items.filter((item) => !item.standardHoursMissing && !item.isCompleted &&
-      resolveGrindingPlanningBoardResource(item, 'alternate') === resource), data?.seibanOrder ?? [], 'resource', 'alternate');
-    const lane: GrindingPlanningBoardBar[] = [...normal, ...bars.filter((bar) => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === resource)];
-    sortMixedPlanningBoardLane(lane);
-    return lane;
+    const ranked = rankedLane(resource);
+    return alternate?.(ranked, resource) ?? ranked;
   };
   const currentTestBar = (context: PlanningBoardWriteContext, bar: GrindingPlanningBoardTestBar) => {
     const saved = acknowledged.current;
@@ -137,7 +151,21 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
         ...(current ? { afterItem: { itemId: current.itemId, itemRevision: current.itemRevision, overrideVersion: current.version } } : {})
       });
     };
-  return { bars, insertionLane, selectedId, selectedBar: bars.find((item) => item.itemId === selectedId) ?? null,
+  const enqueueCreate = (resourceCd: string, minutes: number, partName: string | null, after?: GrindingPlanningBoardBar) => {
+    if (!data) return;
+    const tempId = 'local-' + crypto.randomUUID();
+    const itemId = 'test:' + tempId;
+    const bar: GrindingPlanningBoardTestBar = { kind: 'test', itemId, itemRevision: itemId + ':1', version: 1, sequence: nextSequence,
+      partName, name: partName || 'テスト' + nextSequence, resourceCd, minutes, alternateRank: 1, isCompleted: false, completedAt: null, deletedAt: null };
+    const accepted = enqueue({ label: 'テスト加工', laneResources: [resourceCd], itemIds: [itemId, ...after ? [after.itemId] : []],
+      localRequest: { operationType: 'test-bar/create', payload: { tempId, resourceCd, minutes, partName, sourceRevision: data.sourceRevision,
+        afterItem: after && { itemId: after.itemId, itemRevision: after.itemRevision, overrideVersion: after.version } } },
+      seibans: [], order: true, apply: display => display, save: async () => ({}),
+      onSaved: () => { setSelectedId(itemId); remember(bar, 'delete'); } });
+    return accepted ? bar : undefined;
+  };
+  const selected = selectedId && outbox?.testBarIds?.[selectedId.slice(5)]?.serverItemId || selectedId;
+  return { bars, insertionLane, selectedId: selected, selectedBar: bars.find((item) => item.itemId === selected) ?? null,
     nextSequence, disabled,
     previewRanks: ranks => {
       const id = ++pendingId.current;
@@ -154,7 +182,13 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
     create: async (resourceCd, minutes, after, partName = null) => {
       if (disabled || after?.kind !== 'test' && after?.standardHoursMissing || (after && isPendingPlanningTestBar(after))) return false;
       const id = ++pendingId.current;
-      const lane = insertionLane(resourceCd);
+      const lane = rankedLane(resourceCd);
+      // The API inserts after a stored rank. Translate the displayed slot back to its owner.
+      if (after && alternate) {
+        const index = alternate(lane, resourceCd).findIndex(bar => bar.itemId === after?.itemId);
+        after = lane[index] ?? after;
+      }
+      if (localOperationEnabled) return Boolean(enqueueCreate(resourceCd, minutes, partName, after));
       const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
       const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
       const at = !after ? 0 : planningBoardRankBand(after, enteredFirst) === testBand
@@ -180,6 +214,12 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
       if (disabled) return;
       const tails = new Map<string, GrindingPlanningBoardTestBar>();
       for (const { source, after } of copies) {
+        if (localOperationEnabled) {
+          const created = enqueueCreate(source.resourceCd, source.minutes, source.partName, tails.get(source.resourceCd) ?? after);
+          if (!created) break;
+          tails.set(source.resourceCd, created);
+          continue;
+        }
         if (copying.current.has(source.itemId)) continue;
         copying.current.add(source.itemId);
         const done = () => copying.current.delete(source.itemId);
@@ -204,12 +244,12 @@ export function usePlanningBoardTestBars({ data, scope, items = data?.items ?? [
       }
     },
     remove: (item) => {
-      const lane = insertionLane(item.resourceCd);
+      const lane = rankedLane(item.resourceCd);
       const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
       const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
       const at = unbanded.findIndex((bar) => bar.itemId === item.itemId);
       const restoreAfterItemId = at < 0 ? undefined : unbanded[at - 1]?.itemId ?? null;
-      mutate(item, 'delete', (result) => { remember(result.testBar, 'restore', restoreAfterItemId); setSelectedId(null); });
+      mutate(item, 'delete', (result) => { remember(result, 'restore', restoreAfterItemId); setSelectedId(null); });
     },
     complete: (item, intent) => { mutate(item, intent); },
     setMount: (item, mounted, mountedPalletNo) => !item.isCompleted &&

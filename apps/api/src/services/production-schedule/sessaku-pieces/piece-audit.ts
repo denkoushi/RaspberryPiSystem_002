@@ -1,3 +1,4 @@
+import type { BoardOperation } from '../grinding-planning-board/board-transaction.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { encodeSessakuPieceKey, isGrindingPieceKey, supportsSessakuPieceRelations, sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './piece-key.js';
@@ -36,6 +37,7 @@ export type PieceOperationTiming = {
 };
 
 export type PieceAuditContext = {
+  boardOperation?: BoardOperation;
   requestId?: string; siteKey?: string; actorClientDeviceId?: string; actorDeviceName?: string;
   action: string; fseiban?: string; parentItemId?: string; pieceIds?: string[]; resultPieceIds?: string[];
   requestedQuantities?: number[]; timing?: PieceOperationTiming;
@@ -105,7 +107,7 @@ export async function runSessakuPieceOperation<T>(context: PieceAuditContext, op
     ...context.timing, expectedVersion: data.expectedVersion, resultVersion: data.resultVersion
   }, 'Sessaku piece operation');
   // A successful run that changed nothing needs no audit row (the automatic split runs every minute per site).
-  if (!failed && options?.skipSuccessRow?.(result as T)) return result as T;
+  if (!failed && (context.boardOperation?.replayed || options?.skipSuccessRow?.(result as T))) return result as T;
   try {
     // Manual audits survive rollback; automatic successes belong to their lot SAVEPOINT.
     if (!failed || !options?.successOnly) await (options?.tx ?? prisma).productionScheduleSessakuPieceAuditLog.create({ data });

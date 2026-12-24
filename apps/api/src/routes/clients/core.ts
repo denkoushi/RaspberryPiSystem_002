@@ -47,9 +47,10 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
 
   app.post('/clients/heartbeat', async (request) => {
     const clientKey = requireClientKey(request.headers['x-client-key']);
-    clientHeartbeatBodySchema.parse(request.body ?? {});
+    const { inventory } = clientHeartbeatBodySchema.parse(request.body ?? {});
     const client = await touchClientHeartbeat({
       clientKey,
+      inventory,
     });
     return { client };
   });
@@ -89,7 +90,9 @@ export async function registerClientCoreRoutes(app: FastifyInstance): Promise<vo
       haizenScanMode: body.haizenScanMode,
       shelfLayoutEditEnabled: body.shelfLayoutEditEnabled,
       procedureBoardEnabled: body.procedureBoardEnabled,
+      selfInspectionNameAuthEnabled: body.selfInspectionNameAuthEnabled,
       planningBoardOfflineEnabled: body.planningBoardOfflineEnabled,
+      localOperationEnabled: body.localOperationEnabled,
       siteKey: body.siteKey,
       isSignage: body.isSignage,
       signagePreviewTargetDeviceId: body.signagePreviewTargetDeviceId,

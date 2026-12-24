@@ -68,7 +68,7 @@ describe('commit review queue', () => {
     await expect(stat(filename('progress', older))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await json('done', newer)).toMatchObject({ sha: newer });
     expect(complete).toHaveBeenCalledTimes(2);
-    expect(complete.mock.calls[0]![0]).toMatchObject({ useCase: 'security_review', maxTokens: 2000, timeoutMs: 120_000, background: true });
+    expect(complete.mock.calls[0]![0]).toMatchObject({ useCase: 'security_review', maxTokens: 4000, timeoutMs: 120_000, background: true });
     expect(await queueCounts(root)).toEqual({ pending: 0, claimed: 0, failed: 0, invalid: 0, oldestPendingCommittedAt: null });
   });
 
@@ -82,6 +82,7 @@ describe('commit review queue', () => {
     expect(inputs[0]).toBe(text);
     expect(inputs[1]! + inputs[2]!).toBe(text);
     expect(inputs[1]!.endsWith('\n')).toBe(true);
+    expect(complete.mock.calls.map(([request]) => /"materialPart":"([^"]+)"/.exec(request.messages[1]!.content)?.[1])).toEqual([undefined, 'part 1 of 2', 'part 2 of 2']);
     expect(inputs.slice(1).every(input => Buffer.byteLength(input) >= 1024 && Buffer.byteLength(input) < Buffer.byteLength(text))).toBe(true);
     expect(await json('done', sha)).toMatchObject({ units: 2, failedUnits: [] });
   });
@@ -313,6 +314,9 @@ describe('commit review queue', () => {
     expect(data[0]!.filesReviewedSeparately).toEqual(['large.ts']);
     expect(data[1]!.filesReviewedSeparately).toEqual(['small.ts', 'large.ts']);
     expect(data[2]!.filesReviewedSeparately).toEqual(['small.ts', 'large.ts']);
+    // The model refused the first piece of a split file until it was told that it is a piece.
+    expect(data.map(item => item.materialPart)).toEqual([undefined, 'part 1 of 2', 'part 2 of 2']);
+    expect(complete.mock.calls.map(([request]) => request.messages[0]!.content.includes('never set refusedOrVague because the rest is not shown'))).toEqual([false, true, true]);
     await enqueue('d'.repeat(40));
     complete.mockClear();
     await tick();

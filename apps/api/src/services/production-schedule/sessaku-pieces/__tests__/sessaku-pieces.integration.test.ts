@@ -104,6 +104,17 @@ async function external(value: boolean) {
     await synchronizeSessakuPieceSources(tx, [key()], new Set([encodeSessakuPieceKey(key())]));
   });
 }
+async function setCuttingOrder(siteKey: string, seibanOrder: string[]) {
+  const key = { csvDashboardId: dashboardId, siteKey };
+  await prisma.productionScheduleGrindingPlanningBoardState.upsert({
+    where: { csvDashboardId_siteKey: key }, create: { ...key, seibanOrder: [] }, update: {}
+  });
+  const where = { ...key, process: 'cutting' };
+  await prisma.productionScheduleGrindingPlanningBoardProcessState.upsert({
+    where: { csvDashboardId_siteKey_process: where }, create: { ...where, seibanOrder }, update: { seibanOrder }
+  });
+}
+
 describeDatabase('sessaku pieces persistence and concurrency', () => {
   beforeEach(async () => {
     vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'true');
@@ -113,7 +124,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const row = await prisma.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, rowData, occurredAt: new Date(), dataHash: site } }); rowId = row.id;
     nextRowId = (await prisma.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, rowData: { ...rowData, FKOJUN: '2', FSIGENCD: '2' }, occurredAt: new Date(), dataHash: `${site}-next` } })).id;
     await prisma.productionScheduleOrderSupplement.create({ data: { csvDashboardId: dashboardId, csvDashboardRowId: rowId, sourceCsvDashboardId: site, productNo: '123', resourceCd: '1', processOrder: '1', plannedQuantity: 5 } });
-    await prisma.productionScheduleGrindingPlanningBoardState.createMany({ data: [site, other].map((siteKey) => ({ csvDashboardId: dashboardId, siteKey, seibanOrder: [seiban] })) });
+    for (const siteKey of [site, other]) await setCuttingOrder(siteKey, [seiban]);
   });
   afterEach(async () => {
     await prisma.productionScheduleSameModelResourceGroup.deleteMany({ where: { siteKey: { in: [site, other] } } });
@@ -343,7 +354,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         csvDashboardId: dashboardId, csvDashboardRowId: row.id, sourceCsvDashboardId: `${site}-other-lot`,
         productNo: '123', resourceCd: '1', processOrder: '1', plannedQuantity: 1
       } });
-      await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: { in: [site, other] } },
+      await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: { siteKey: { in: [site, other] } },
         data: { seibanOrder: [lot, seiban] } });
       const ids = [`piece:${set.pieces[0].id}`, `pieceops:${set.pieces[0].id}:${fromOpNo}`];
       await prisma.productionScheduleGrindingPlanningBoardOverride.createMany({ data: [site, other].flatMap((siteKey) =>
@@ -681,7 +692,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     if (productionSeiban) {
       seiban = productionSeiban;
       rowData = { ...rowData, FSEIBAN: seiban };
-      await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: { in: [site, other] } }, data: { seibanOrder: [seiban] } });
+      await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: { siteKey: { in: [site, other] } }, data: { seibanOrder: [seiban] } });
     }
     rowData = { ...rowData, FHINCD: fhincd, FSIGENCD: '021', FKOJUN: '200' };
     await prisma.csvDashboardRow.update({ where: { id: rowId }, data: { rowData } });
@@ -714,7 +725,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const otherKey = await createLot(untargeted, 'UNTARGETED', '9001');
     const heldKey = await createLot(seiban, 'HELD', '9002');
     const linkedKey = await createLot(seiban, 'LINKED', '9003');
-    await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: site }, data: { seibanOrder: [untargeted, seiban] } });
+    await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: { siteKey: site }, data: { seibanOrder: [untargeted, seiban] } });
     const held = await prisma.productionScheduleSessakuPieceSet.create({ data: { ...heldKey, csvDashboardId: dashboardId,
       plannedQuantity: 5, autoUnitSplitHeldAt: new Date(), pieces: { create: { position: 1, quantity: 5 } } }, include: { pieces: true } });
     await prisma.productionScheduleSessakuPieceSet.create({ data: { ...linkedKey, csvDashboardId: dashboardId,
@@ -772,10 +783,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       })) });
       for (const [index, targetSite] of sites.entries()) {
         const order = [...seibans.slice(index * 10), ...seibans.slice(0, index * 10), seiban];
-        await prisma.productionScheduleGrindingPlanningBoardState.upsert({
-          where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: targetSite } },
-          create: { csvDashboardId: dashboardId, siteKey: targetSite, seibanOrder: order }, update: { seibanOrder: order }
-        });
+        await setCuttingOrder(targetSite, order);
         const ranks = new Map<string, number>();
         if (placement === 'head') {
           const targets = await prisma.csvDashboardRow.findMany({ where: { csvDashboardId: dashboardId, rowData: { path: ['FSEIBAN'], equals: seiban } } });
@@ -797,7 +805,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         const sqlTimes: number[] = [];
         const cachedSqlTimes: number[] = [];
         for (const targetSite of sites) {
-          const state = await prisma.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: targetSite } } });
+          const state = await prisma.productionScheduleGrindingPlanningBoardProcessState.findUniqueOrThrow({ where: { csvDashboardId_siteKey_process: { csvDashboardId: dashboardId, siteKey: targetSite, process: 'cutting' } } });
           const sql = autoUnitSplitCandidateSql(targetSite, state.seibanOrder as string[], policy);
           const start = performance.now();
           expect(await prisma.$queryRaw(Prisma.sql`${sql} LIMIT 6`)).toHaveLength(1);
@@ -955,10 +963,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         const orderedRows = placement === 'head' ? [...targets, ...rows] : [...rows, ...targets];
         for (const targetSite of sites) {
           const order = placement === 'head' ? [seiban, ...seibans] : [...seibans, seiban];
-          await prisma.productionScheduleGrindingPlanningBoardState.upsert({
-            where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: targetSite } },
-            create: { csvDashboardId: dashboardId, siteKey: targetSite, seibanOrder: order }, update: { seibanOrder: order }
-          });
+          await setCuttingOrder(targetSite, order);
           const ranks = new Map<string, number>();
           await prisma.productionScheduleGrindingPlanningBoardOverride.createMany({ data: orderedRows.map((row) => {
             const resource = row.rowData.FSIGENCD;
@@ -1106,8 +1111,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         processOrder: row.rowData.FKOJUN, productNo: row.rowData.ProductNo, plannedQuantity: targets.some((target) => target.id === row.id) ? 5 : 1 })) });
       for (const targetSite of sites) {
         const order = [seiban, ...seibans];
-        await prisma.productionScheduleGrindingPlanningBoardState.upsert({ where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: targetSite } },
-          create: { csvDashboardId: dashboardId, siteKey: targetSite, seibanOrder: order }, update: { seibanOrder: order } });
+        await setCuttingOrder(targetSite, order);
         const ranks = new Map<string, number>();
         await prisma.productionScheduleGrindingPlanningBoardOverride.createMany({ data: [...targets, ...rows].map((row) => {
           const resource = row.rowData.FSIGENCD; const rank = (ranks.get(resource) ?? 0) + 1; ranks.set(resource, rank);
@@ -1205,11 +1209,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       await prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey: { in: sites } } });
       for (const targetSite of sites) {
         const order = options.differentSiteScopes && targetSite !== site ? [seiban, ...seibans] : [...targetSeibans, ...seibans];
-        await prisma.productionScheduleGrindingPlanningBoardState.upsert({
-          where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: targetSite } },
-          create: { csvDashboardId: dashboardId, siteKey: targetSite, seibanOrder: order },
-          update: { seibanOrder: order }
-        });
+        await setCuttingOrder(targetSite, order);
         const ranks = new Map<string, number>();
         await prisma.productionScheduleGrindingPlanningBoardOverride.createMany({ data: [...targets, ...rows].map((row) => {
           const resource = row.rowData.FSIGENCD;
@@ -1848,8 +1848,10 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   it('does not auto-split an order unregistered before the board lock, and splits it once registered again', async () => {
     await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId,
       siteKey: site, itemKey: (await parent()).itemId, overrideResourceCd: '021' } });
-    const register = (seibanOrder: string[]) => reader.productionScheduleGrindingPlanningBoardState.updateMany({
-      where: { siteKey: site }, data: { seibanOrder, version: { increment: 1 } } });
+    const register = (seibanOrder: string[]) => reader.$transaction([
+      reader.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: site }, data: { version: { increment: 1 } } }),
+      reader.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: { siteKey: site, process: 'cutting' }, data: { seibanOrder } })
+    ]);
     const original = capacities.getGrindingPlanningBoardResourceCapacity;
     const spy = vi.spyOn(capacities, 'getGrindingPlanningBoardResourceCapacity').mockImplementationOnce(async (...args) => {
       await register([]);
@@ -2380,7 +2382,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     await prisma.productionScheduleSessakuPieceOpCompletion.createMany({
       data: [1, 2].map((opNo) => ({ pieceId, opNo }))
     });
-    await prisma.productionScheduleGrindingPlanningBoardState.updateMany({
+    await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({
       where: { csvDashboardId: dashboardId, siteKey: { in: [site, other] } }, data: { seibanOrder: [] }
     });
     if (missingRows) {
@@ -2407,7 +2409,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const result = await split();
     const pieceId = result.pieces[0].pieceId!;
     await prisma.productionScheduleSessakuPieceOpCompletion.createMany({ data: [1, 2].map((opNo) => ({ pieceId, opNo })) });
-    await prisma.productionScheduleGrindingPlanningBoardState.updateMany({
+    await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({
       where: { csvDashboardId: dashboardId, siteKey: { in: [site, other] } }, data: { seibanOrder: [] }
     });
     expect((await prisma.productionScheduleGrindingPlanningBoardOverride.updateMany({
@@ -2524,7 +2526,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     await prisma.csvDashboardRow.update({ where: { id: rowId }, data: { rowData } });
     const result = await split();
     await prisma.productionScheduleSessakuPieceOpCompletion.create({ data: { pieceId: result.pieces[0].pieceId!, opNo: 9 } });
-    await prisma.productionScheduleGrindingPlanningBoardState.update({ where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: other } }, data: { seibanOrder: [] } });
+    await prisma.productionScheduleGrindingPlanningBoardProcessState.update({ where: { csvDashboardId_siteKey_process: { process: 'cutting', csvDashboardId: dashboardId, siteKey: other } }, data: { seibanOrder: [] } });
     await updateGrindingPlanningBoardResourcePartMinutes({ siteKey: other, resourceCd: '1', fhincd: '\u3000PART-A\t', perUnitMinutes: 1, setupMinutes: 0, ops: [{ opNo: 2, minutes: 1 }] });
     expect(await prisma.productionScheduleSessakuPieceOpCompletion.count({ where: { pieceId: result.pieces[0].pieceId!, opNo: 9 } })).toBe(0);
     await updateGrindingPlanningBoardResourcePartMinutes({ siteKey: site, resourceCd: '1', fhincd: '\u3000PART-A\t', perUnitMinutes: 1, setupMinutes: 0, ops: [{ opNo: 2, minutes: 1 }] });
@@ -2613,7 +2615,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     await prisma.productionScheduleGrindingPlanningBoardOverride.updateMany({
       where: { itemKey: `piece:${pieceId}`, siteKey: other }, data: { overrideResourceCd: '021' }
     });
-    await prisma.productionScheduleGrindingPlanningBoardState.update({ where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: site } }, data: { seibanOrder: [] } });
+    await prisma.productionScheduleGrindingPlanningBoardProcessState.update({ where: { csvDashboardId_siteKey_process: { process: 'cutting', csvDashboardId: dashboardId, siteKey: site } }, data: { seibanOrder: [] } });
     await updateGrindingPlanningBoardResourcePartMinutes({ siteKey: site, resourceCd: '021', fhincd: 'PART-A', perUnitMinutes: 1, setupMinutes: 0, ops: [{ opNo: 2, minutes: 1 }] });
     expect(await prisma.productionScheduleSessakuPieceOpCompletion.count({ where: { pieceId, opNo: 9 } })).toBe(0);
     await prisma.productionScheduleSessakuPieceOpCompletion.create({ data: { pieceId, opNo: 9 } });
@@ -2672,7 +2674,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           alternateRank: true, orderPinned: true, specialDueKind: true, specialDueExpiresAt: true, version: true }
       }),
       states: await client.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: dashboardId, siteKey: { in: sites } },
-        select: { siteKey: true, version: true, seibanOrder: true }, orderBy: { siteKey: 'asc' } }),
+        select: { siteKey: true, version: true, processStates: { select: { seibanOrder: true } } }, orderBy: { siteKey: 'asc' } }),
       pieceSets: await client.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: dashboardId, fseiban: { in: pieceKeys } },
         select: { fseiban: true, fhincd: true, fsigencd: true, fkojun: true, version: true, plannedQuantity: true, nextPosition: true, quantityWarning: true,
           pieces: { select: { id: true, sourcePieceId: true, position: true, quantity: true, isCompleted: true, completedAt: true }, orderBy: { position: 'asc' } } },
@@ -2737,10 +2739,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const p = await parent();
       const laterParentId = buildGrindingPlanningBoardRowItemId({ ...rowData, FKOJUN: '2', FSIGENCD: '2' });
       for (const [index, targetSite] of sites.entries()) {
-        await prisma.productionScheduleGrindingPlanningBoardState.upsert({
-          where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: targetSite } },
-          create: { csvDashboardId: dashboardId, siteKey: targetSite, seibanOrder: orders[index] }, update: { seibanOrder: orders[index] }
-        });
+        await setCuttingOrder(targetSite, orders[index]);
         await prisma.productionScheduleOrderAssignment.createMany({ data: rows.map((row, i) => ({
           csvDashboardId: dashboardId, csvDashboardRowId: row.id, siteKey: targetSite, location: targetSite,
           resourceCd: row.rowData.FSIGENCD, orderNumber: rows.length - i
@@ -2906,7 +2905,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       return result;
     };
     await prisma.csvDashboardRow.createMany({ data: neighbours });
-    await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: { in: [site, other] } }, data: { seibanOrder: [neighbourSeiban, seiban] } });
+    await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: { siteKey: { in: [site, other] } }, data: { seibanOrder: [neighbourSeiban, seiban] } });
     await prisma.productionScheduleGrindingPlanningBoardOverride.createMany({ data: [site, other].flatMap((siteKey) => [
       { csvDashboardId: dashboardId, siteKey, itemKey: p.itemId, overrideResourceCd: emptyResource, alternateRank: 2 },
       { csvDashboardId: dashboardId, siteKey, itemKey: inboundId, overrideResourceCd: emptyResource, alternateRank: 1 }
@@ -3430,8 +3429,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const query = vi.spyOn(tx, '$queryRaw');
       try {
         const result = await callback(tx);
-        expect(execute.mock.calls.length).toBeGreaterThan(0); // legacy parent locks still execute
-        expect(execute.mock.calls.some((args) => args.some((value) => typeof value === 'string' && value.startsWith('sessaku')))).toBe(false);
+        const locks = execute.mock.calls.filter(([sql]) => !String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"'));
+        expect(locks.length).toBeGreaterThan(0); // legacy parent locks still execute
+        expect(locks.some((args) => args.some((value) => typeof value === 'string' && value.startsWith('sessaku')))).toBe(false);
         expect(query.mock.calls.some((args) => { const sql = JSON.stringify(args[0]); return sql.includes('ProductionScheduleGrindingPlanningBoardState') && sql.includes('FOR UPDATE'); })).toBe(true); // lane rewrites also rewrite piece-free rows
         checked = true;
         return result;
@@ -3505,6 +3505,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   });
 
   describe('linked later process pieces', () => {
+    const registerGrinding = (...sites: string[]) => prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({
+      where: { csvDashboardId: dashboardId, siteKey: { in: sites }, process: 'grinding' }, data: { seibanOrder: [seiban] }
+    });
     const laterKey = (productNo = key().productNo) => ({ ...key(), productNo, fsigencd: '2', fkojun: '2' });
     // The old order number has process state X: it is marked superseded and its data is carried over in the caller's transaction.
     const supersedeOrder = (tx: Prisma.TransactionClient, fkojun: string, fsigencd: string, productNo = '123') =>
@@ -3538,6 +3541,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(later?.pieces.map((piece) => piece.sourcePieceId)).toEqual(source.pieces.map((piece) => piece.id));
     };
     it('auto-splits cutting across an intervening grinding process without mirroring it', async () => {
+      await registerGrinding(site);
       rowData = { ...rowData, FSIGENCD: '021' };
       await prisma.csvDashboardRow.update({ where: { id: rowId }, data: { rowData } });
       const grinding = await addGrinding();
@@ -3610,7 +3614,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const removable = await seed(grinding.key);
       const itemIds = removable.pieces.map(({ id }) => `piece:${id}`);
       const parentId = sessakuPieceParentItemId(grinding.key);
-      await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: site },
+      await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: { siteKey: site },
         data: { seibanOrder: [seiban, ...itemIds, `pieceops:${removable.pieces[0].id}:7`] } });
       await prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { siteKey: other } });
       for (const [siteKey, resource] of [[site, '587'], [other, '588']]) {
@@ -3651,10 +3655,11 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(overrides.map(({ itemKey, overrideResourceCd, alternateRank, orderPinned }) =>
         [itemKey, overrideResourceCd, alternateRank, orderPinned])).toEqual([[parentId, '587', 1, true], [parentId, '588', 1, true]]);
       const state = () => prisma.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({
+        include: { processStates: { orderBy: { process: 'asc' } } },
         where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: site } }
       });
       const savedState = await state();
-      expect(savedState.seibanOrder).toEqual([seiban]);
+      expect(savedState.processStates.map((row) => row.seibanOrder)).toEqual([[seiban], [seiban]]);
       expect(await readRetained()).toEqual(before);
       expect(await prisma.productionScheduleSessakuPieceOpCompletion.count({ where: { pieceId: completedOps } })).toBe(1);
       expect(await prisma.productionScheduleSessakuPiece.count({ where: { id: completed, isCompleted: true } })).toBe(1);
@@ -3840,6 +3845,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       }
     });
     it.each([false, true])('replaces every detached later piece and clears overrides on full merge (cancelled completion=%s)', async (cancelled) => {
+      await registerGrinding(site, other);
       let r = await splitThree();
       if (cancelled) {
         await complete((await laterItems())[2]);
@@ -4002,7 +4008,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       rowData = { ...rowData, FSEIBAN: seiban };
       await prisma.csvDashboardRow.update({ where: { id: rowId }, data: { rowData } });
       await prisma.csvDashboardRow.update({ where: { id: nextRowId }, data: { rowData: { ...rowData, FSIGENCD: '2', FKOJUN: '2' } } });
-      await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey: { in: [site, other] } }, data: { seibanOrder: [seiban] } });
+      await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: { siteKey: { in: [site, other] } }, data: { seibanOrder: [seiban] } });
       await splitThree(); await laterQuantity(0);
       await setProductionScheduleRowCompletionIntent({ rowId: nextRowId, locationKey: site, intent: 'complete' });
       const savedDashboard = await prisma.csvDashboard.findUniqueOrThrow({ where: { id: dashboardId } });
@@ -4051,6 +4057,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       await quantity(2); // A repeated import must not be stuck on the FK again.
     });
     it.each(['split', 'merge'])('retains detached identity, quantity and placement after cancellation when the later winner returns (%s)', async (operation) => {
+      await registerGrinding(site);
       const r = await splitThree();
       await complete((await laterItems())[2]);
       const done = (await readSessakuPieceSet(prisma, laterKey()))!.pieces[2];
@@ -4271,7 +4278,13 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       let r = await splitThree(); await assertAudit('split');
       r = await resplit(r); await assertAudit('split');
       await prisma.productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: nextRowId }, data: { plannedQuantity: 7 } });
+      const { boardTarget } = await import('@raspi-system/shared-types');
+      const { readBoardTimes } = await import('../../grinding-planning-board/target-changes.js');
+      const parent = boardTarget('piece', r.parentItemId);
+      const targets = r.pieces.map(i => boardTarget('completion', i.itemId));
+      const before = await readBoardTimes(site, [parent]);
       r = await complete(r.pieces[0]); await assertAudit('complete');
+      expect((await readBoardTimes(site, [parent, ...targets])).times).toEqual({ ...before.times, [targets[0]]: expect.any(Number) });
       await prisma.productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: nextRowId }, data: { plannedQuantity: 5 } });
       r = await complete(r.pieces[0], 'incomplete'); await assertAudit('uncomplete');
       const laterIds = (await readSessakuPieceSet(prisma, laterKey()))!.pieces.map((piece) => piece.id);
@@ -4786,7 +4799,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     });
     it('updates a site with only a later override even when the seiban is not registered there', async () => {
       const laterParent = (await laterItems())[0];
-      await prisma.productionScheduleGrindingPlanningBoardState.update({ where: { csvDashboardId_siteKey: { csvDashboardId: dashboardId, siteKey: other } }, data: { seibanOrder: [] } });
+      await prisma.productionScheduleGrindingPlanningBoardProcessState.update({ where: { csvDashboardId_siteKey_process: { process: 'cutting', csvDashboardId: dashboardId, siteKey: other } }, data: { seibanOrder: [] } });
       await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: { csvDashboardId: dashboardId, siteKey: other, itemKey: laterParent.itemId, overrideResourceCd: '581', alternateRank: 1 } });
       const r = await splitThree(); const set = await readSessakuPieceSet(prisma, laterKey());
       expect(r.affectedItemIds).toContain(laterParent.itemId);

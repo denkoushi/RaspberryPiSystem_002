@@ -285,6 +285,7 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
      - `power-dispatcher.yml`: `prepare-pi5-power-dispatcher.yml`(`-e pi5_power_dispatcher_delivery_approved=true`)
      - `wifi-reconnect.yml`: `prepare-pi5-wifi-reconnect.yml`(`-e pi5_wifi_reconnect_delivery_approved=true`)
      - `time-server.yml`(chrony と UDP 123): `prepare-pi5-time-server.yml`(`-e pi5_time_server_delivery_approved=true`)。監視の許可ポートの 123 は `harden-server-ports.yml` で届くので先に流す
+     - `hang-record.yml`(固まったときのカーネルの記録): `prepare-pi5-hang-record.yml`(`-e pi5_hang_record_delivery_approved=true`)。手順は[固まったときのカーネルの記録](#固まったときのカーネルの記録pi5)
      - `status-agent.yml` のサービス定義(`status-agent-service.yml`): #3524 から `release_pi5` が呼ぶので、標準の反映で届く。単独では `deploy-pi5-status-agent-service.yml` でも届く。
      - `status-agent.yml` の残り(設定ファイル、timer)、`wayvnc.yml`、`ssh-loopback-authorized.yml`: 今は本番へ届ける手段が無い。専用 playbook が無く、server ロールを full で流す playbook も無い(`server-config-release.yml` は host-config-only で、これらを飛ばす)。届けるには専用 playbook を足す PR が要る。
      - `main.yml` の `.env` の書き出しなど host-config-only の部分: `server-config-release.yml` で届く。標準の入口からは呼ばれない。
@@ -296,6 +297,10 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
    - kiosk ロールで届くのは、`release_kiosk` が `tasks_from` で呼ぶ task(`clamav`、`package-integrity`、`display-self-heal`、`wifi-self-heal`、`usb-audio-input`、`rpi-swap-upgrade`、`resolve-browser`。`ibus` は `--first-install` のときだけ)。`roles/kiosk/tasks/main.yml` が直接持つ物(`firefox-chrome.yml`、`diagnose-ime.yml` など)は今の入口から動かない。
    - 届け方: 手で当てず、`release_kiosk` から呼ぶように直す(#2386、#2408 の方式)。
 7. Pi5 の API・Web に渡す inventory の値: `release_pi5` の環境の束ね(`business-hermes-chat-prepare.yml` など)に足した値だけが届く。新しい値はそこへ足す(#2963 の方式)。`business-hermes-chat-prepare.yml` は、新しい版を入れる反映(`release_pi5_route == 'fresh'`)で、`business_hermes_chat_enabled` が有効なときだけ流れる。
+   - vault(`host_vars/raspberrypi5/vault.yml`)の値だけを変えるときは、暗号化した vault を PR で main に入れ、その commit を標準の反映で流す。image を変えるためだけの変更は要らない。vault だけの commit でも main の CI が API・Web の image を作り直し、image ID が変わるので、反映は `settled` ではなく `fresh` になり、API は新しい側で作り直されて束ねた値を読む。
+   - 実例: 2026-12-14 09:02 JST の反映(#3690)。直前に反映した commit との差は vault と文書だけで、`fresh` の切り替えが行われた。
+   - 手元で vault を書き換えただけで同じ commit を流し直しても届かない。vault は git で配るので Pi5 には古い値のままあり、反映も `settled` になって API を作り直さない。
+   - 反映の後は、API コンテナの env でその値を確かめる(秘密の値は表示しない)。値が無いときは、環境の束ねにその値があるかを先に見る。
 
 ### 今の本番の状態(2026-12-12 確認、読み取りだけ)
 
@@ -312,6 +317,26 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
 - 再起動は Ansible では行わない。反映されたあとに、操作する人が Pi5 を手で再起動する。
 - 再起動後の確認: `/sys/fs/cgroup/cgroup.controllers` に `memory` が含まれること、`docker stats` に各コンテナの上限が出ること。
 - 同じ反映で、Pi3 のサイネージは `vm.swappiness=100` を設定し、Pi4 のキオスクは `rpi-swap` が 1.2.4 より古いときだけ `rpi-swap` 1つを更新する(他のパッケージが動くなら更新せず報告)。どちらも失敗してもリリースは戻さない。
+
+### 固まったときのカーネルの記録(Pi5)
+
+- 目的: Pi5 が固まり、1分の見張り(systemd の `RuntimeWatchdogSec`)で強制再起動したときに、直前のカーネルの記録を次の起動で読めるようにする。
+- 入る設定(`roles/server/tasks/hang-record.yml`、値は `roles/server/defaults/main.yml`)
+  - `/boot/firmware/config.txt` の `[all]` に `dtoverlay=ramoops-pi5,total-size=0x40000,console-size=0x20000`。メモリの 256KiB を取り置き、半分をふだんのコンソールの記録、残りを異常停止の記録に使う。効くのは次の起動から。
+  - `/etc/sysctl.d/99-raspi-hang-record.conf` に `kernel.hung_task_timeout_secs=20`、`kernel.hung_task_check_interval_secs=5`、`kernel.hung_task_warnings=-1`。すぐ効く。待ったまま進まない処理を約25秒までに記録する。見張りへの合図は30秒ごとなので、固まってから最短で約30秒で再起動がありうる。間隔を指定しないと検査は20秒ごとになり、記録は最長で約40秒後になる。回数の既定は起動ごとに10回で、使い切ると以後は出ないので `-1`(無制限)にする。見つけても自動では再起動しない(`hung_task_panic` は入れない)。
+  - 同じファイルに `kernel.printk=4 4 1 3`。待ったままの処理の行(ERR)をコンソールの記録に残す。OS 標準の `/etc/sysctl.d/98-rpi.conf` が先頭を 3 にするので、それより後に読まれる `99-` の名前にする。
+- 適用: Pi5 で `prepare-pi5-hang-record.yml` を `-e pi5_hang_record_delivery_approved=true --limit raspberrypi5` で、まず `--check --diff`、次に本適用する。Ansible は再起動しない。config.txt の控えは `/var/backups/config.txt.<epoch>`。
+- 導入前の実機(2026-12-23): カーネル 6.18.60、`overlays/README` に上の項目があり、`dtmerge` の試しで値が正しく入った。config.txt は `[all]` で終わり ramoops の行は無し。3つの値は既定(120、0、10)。`systemd-pstore` は有効化済みなので設定は足していない。
+- 1回目の再起動(2026-12-23): 記録の置き場所と3つの値は有効。printk は 3 で不合格。このときの設定に printk が無く、`98-rpi.conf` の値になったため。値を足して名前を `90-` から `99-` に変え、2回目の再起動は見送った。
+- 再起動後の確認
+  - `cat /sys/module/pstore/parameters/backend` が `ramoops`。
+  - `sysctl kernel.hung_task_timeout_secs kernel.hung_task_check_interval_secs kernel.hung_task_warnings` が 20、5、-1。
+  - `cat /proc/sys/kernel/printk` の先頭が 4。3 だと、待ったままの処理の行がコンソールの記録に残らない。
+  - 正常な再起動をまたいで残るか: 置き場所は1回目の再起動でできるので、2回目の再起動で確かめる。直前に `echo '<3>hang-record marker' | sudo tee /dev/kmsg` で目印を1行書き、起動後に `sudo grep marker /var/lib/systemd/pstore/console-ramoops-0` で見る。
+- 記録の読み方: 標準の `systemd-pstore` が、起動時に `/var/lib/systemd/pstore/` へ移す(`console-ramoops-0` は毎回上書き)。過去の分は `sudo journalctl -u systemd-pstore -o verbose` で読む。
+- 残るのは ERR 以上の行だけ。待ったままの処理の名前は残り、呼び出し経路は残らない。カーネル全体が止まったときは、約15秒でハードウェアが再起動するので、待ったままの処理の記録は出ない。
+- 強制再起動でもメモリの記録が残るかは未確認(わざと固まらせる試験はしていない)。
+- 戻し方: 同じ playbook に `-e pi5_hang_record_state=absent` を足して流す。config.txt の1行と drop-in を消し、値を導入前(120、0、10、printk は `98-rpi.conf` の `3 4 1 3`)に戻す。メモリの取り置きは次の再起動で外れる。
 
 ## 履歴
 

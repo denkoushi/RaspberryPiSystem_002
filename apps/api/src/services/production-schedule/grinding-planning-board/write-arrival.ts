@@ -1,4 +1,7 @@
-import { PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS } from '../production-schedule-write-tx-options.js';
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './target-changes.js';
+import { BoardRevisionError } from './board-revision-error.js';
+import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import type { GrindingPlanningBoardArrivalRequest, GrindingPlanningBoardArrivalResponse, GrindingPlanningBoardFirstProcessArrivalRequest, GrindingPlanningBoardFirstProcessArrivalResponse, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -8,7 +11,7 @@ import { acquireProductionScheduleParentRowLockInTransaction } from '../order-as
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { acquireSessakuPieceLogicalLocks } from '../sessaku-pieces/piece-key.js';
-import { assertItemRevision, planningBoardArrivalDate } from './shared.js';
+import { assertItemRevision, planningBoardArrivalDate, resolveFirstProcessState } from './shared.js';
 import { ensurePlanningBoardState, lockState } from './state.js';
 import { readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 import { discoverSourceRows } from './write-source.js';
@@ -20,12 +23,12 @@ function siblingPieceKeys(items: Iterable<GrindingPlanningBoardItem>, item: Grin
 
 export async function updateGrindingPlanningBoardArrival(params: GrindingPlanningBoardArrivalRequest & {
   siteKey: string; recorded: boolean;
-}): Promise<GrindingPlanningBoardArrivalResponse> {
+}, op?: BoardOperation): Promise<GrindingPlanningBoardArrivalResponse> {
   const sourceRowIds = await discoverSourceRows([params.itemId]);
   await ensurePlanningBoardState(params.siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
-  return prisma.$transaction(async (client) => {
+  return boardTransaction(op, async (client) => {
     const sourceRowId = sourceRowIds.get(params.itemId)!;
     await acquireSessakuPieceLogicalLocks(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, params.siteKey);
@@ -38,6 +41,18 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
     let arrivalDate: string | null = null;
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       itemKey: item.itemId };
+    {
+      const current = await client.productionScheduleGrindingPlanningBoardArrival.findFirst({
+        where: { ...key, itemKey: { in: item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId] } },
+        orderBy: { arrivalDate: 'desc' }, select: { arrivalDate: true }
+      });
+      const date = current?.arrivalDate.toISOString().slice(0, 10) ?? null;
+      if (params.expectedManualArrivalDate !== undefined && date !== params.expectedManualArrivalDate) {
+        throw new BoardRevisionError('到着状態が更新されています', 'STALE_PLANNING_BOARD', 'arrival:' + item.itemId, JSON.stringify(date));
+      }
+      if (Boolean(date) !== params.recorded) await recordChanges(client, params.siteKey, 'arrival', [boardTarget('arrival', item.itemId)]);
+      if (params.expectedManualArrivalDate !== undefined && params.recorded && date) return { itemId: item.itemId, manualArrivalDate: date };
+    }
     if (params.recorded) {
       const existing = await client.productionScheduleGrindingPlanningBoardArrival.findFirst({
         where: key, orderBy: { arrivalDate: 'desc' }, select: { arrivalDate: true }
@@ -65,17 +80,17 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
       }
     }
     return { itemId: params.itemId, manualArrivalDate: arrivalDate };
-  }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
+  }).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }
 
 export async function updateGrindingPlanningBoardFirstProcessArrival(params: GrindingPlanningBoardFirstProcessArrivalRequest & {
   siteKey: string;
-}): Promise<GrindingPlanningBoardFirstProcessArrivalResponse> {
+}, op?: BoardOperation): Promise<GrindingPlanningBoardFirstProcessArrivalResponse> {
   const sourceRowIds = await discoverSourceRows([params.itemId]);
   await ensurePlanningBoardState(params.siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
-  return prisma.$transaction(async (client) => {
+  return boardTransaction(op, async (client) => {
     const sourceRowId = sourceRowIds.get(params.itemId)!;
     await acquireSessakuPieceLogicalLocks(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, params.siteKey);
@@ -92,6 +107,24 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
     if (!arrival?.isFirstProcess) throw new ApiError(409, '最初の工程ではありません', undefined, 'NOT_FIRST_PROCESS');
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       itemKey: item.itemId };
+    {
+      const manual = await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirst({
+        where: { ...key, itemKey: { in: item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId] } },
+        orderBy: { recordedAt: 'desc' }, select: { state: true, recordedAt: true }
+      });
+      const product = item.productNo.trim();
+      const [latestPlaced, latestVerified] = manual?.state === 'excluded' && product ? await Promise.all([
+        client.orderPlacementBranchState.findFirst({ where: { slipKind: 'manufacturing_order',
+          manufacturingOrderBarcodeRaw: product }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
+        client.mobileSlipVerifyRecord.findFirst({ where: { outcome: 'match', transferOrderBarcodeRaw: product },
+          orderBy: { verifiedAt: 'desc' }, select: { verifiedAt: true } })
+      ]) : [null, null];
+      const state = resolveFirstProcessState(manual, latestPlaced?.updatedAt, latestVerified?.verifiedAt);
+      if (state !== params.state) await recordChanges(client, params.siteKey, 'first-process-arrival', [boardTarget('first-process-arrival', item.itemId)]);
+      if (params.expectedFirstProcessState !== undefined && state !== params.expectedFirstProcessState) {
+        throw new BoardRevisionError('初工程到着状態が更新されています', 'STALE_PLANNING_BOARD', 'first-process-arrival:' + item.itemId, JSON.stringify(state));
+      }
+    }
     if (params.state !== null) {
       const data = { state: params.state, recordedAt: new Date() };
       await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.upsert({
@@ -120,5 +153,5 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
       }
     }
     return { itemId: params.itemId, firstProcessState: params.state };
-  }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
+  }).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
 }

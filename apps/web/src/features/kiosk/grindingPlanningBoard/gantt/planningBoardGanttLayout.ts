@@ -4,21 +4,24 @@ import { DAY_MS, JST_OFFSET_MS } from '../../../../lib/time-constants';
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
+  planningBoardPartFields,
   sortMixedPlanningBoardLane,
   comparePlanningBoardItemPosition,
   comparePlanningBoardPieceSlot,
   compareProcessOrder,
   sortPlanningBoardResources,
   resolveGrindingPlanningBoardDueDate,
+  activePlanningBoardItem,
   resolveGrindingPlanningBoardResource,
   sortGrindingPlanningBoardItems
 } from '../sortGrindingPlanningBoardItems';
 
+import { laneAlternation } from './planningBoardAlternateOrder';
 import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { OpSegment } from './planningBoardUnitSegments';
 import type { PlanningBoardAllocation } from '../types';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
 export { DAY_MS };
 export const NO_PREDECESSORS: readonly string[] = [];
@@ -39,7 +42,7 @@ export const isWeekend = (day: number): boolean => [0, 6].includes(weekdayOf(day
 // Same identity as the projection: every manufacturing order (productNo) is its own part.
 export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
   if (item.kind === 'test') return item.itemId;
-  return [item.fseiban.trim(), item.fhincd.trim(), item.productNo.trim()].join('\0');
+  return planningBoardPartFields(item).join('\0');
 }
 
 export function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
@@ -85,6 +88,7 @@ export type GanttBar = {
   lateDays?: number;
   arrivalPending?: boolean;
   mountedHead?: boolean;
+  alternateIndex?: number;
   mountedHeadMinutes?: number | null;
 };
 function markOperationSplitBars(bars: GanttBar[], items: readonly GrindingPlanningBoardItem[]) {
@@ -137,6 +141,7 @@ export type GanttLayoutOptions = {
   resources: readonly string[];
   category?: GrindingPlanningBoardCategory;
   resourceMinutes?: GrindingPlanningBoardResourceMinutesResponse;
+  processStates?: GrindingPlanningBoardResponse['processStates'];
   resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
   runsThroughBreaks?: ReadonlySet<string>;
   dailyHoursByResource: Readonly<Record<string, GrindingPlanningBoardResourceDailyHours>>;
@@ -145,6 +150,8 @@ export type GanttLayoutOptions = {
   mode?: 'forward' | 'backward';
   now?: Date;
   laneOrder?: Record<string, string[]>;
+  alternatePartKeys?: readonly string[];
+  alternateRows?: AlternateRows;
   arrivalFilterEnabled?: boolean;
 };
 
@@ -165,7 +172,8 @@ export function buildPlanningBoardGanttLayout(options: GanttLayoutOptions): Gant
   if (options.mode === 'forward') return buildForwardPlanningBoardGanttLayout(options);
   const { items, allocation, view, seibanOrder, resources, dailyHoursByResource, scale } = options;
   const today = dateToDay(options.today);
-  const sorted = sortGrindingPlanningBoardItems(items.filter((item) => isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled))), seibanOrder, view, allocation);
+  const active = activePlanningBoardItem(options);
+  const sorted = sortGrindingPlanningBoardItems(items.filter((item) => active(item) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled))), seibanOrder, view, allocation, options);
   const parts = new Map<string, NormalGanttBar[]>();
   let processCounts: Map<string, number> | undefined;
   const setupByResource = unitSetupMinutesByResource(options.resourceMinutes);
@@ -231,8 +239,13 @@ export function buildPlanningBoardGanttLayout(options: GanttLayoutOptions): Gant
           flagged: chain.some((bar) => bar.flagged), connectors: connectors.get(key) ?? [] })) });
     }
   } else {
+    const alternate = laneAlternation(options);
     for (const resource of sortPlanningBoardResources([...new Set([...resources, ...bars.map((bar) => bar.resource)])], options.category, options.resourceCategories)) {
-      const members = bars.filter((bar) => bar.resource === resource);
+      let members = bars.filter((bar) => bar.resource === resource);
+      if (alternate) {
+        const byItem = new Map(members.map(bar => [bar.item.itemId, bar]));
+        members = alternate(members.map(bar => bar.item), resource).map(item => byItem.get(item.itemId)!);
+      }
       groups.push({ key: resource, label: resource, resource,
         category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined,
         rows: members.map((bar) => ({ key: bar.item.itemId, label: bar.item.fhinmei || bar.item.fhincd,
@@ -352,7 +365,8 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   const { allocation, view, seibanOrder, resources, dailyHoursByResource, scale } = options;
   const now = jstDay(options.now ?? new Date());
   const today = Math.floor(now);
-  const sorted = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), seibanOrder, 'resource', allocation);
+  const active = activePlanningBoardItem(options);
+  const sorted = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted && active(item)), seibanOrder, 'resource', allocation, options);
   const mixed: GrindingPlanningBoardBar[] = [...sorted, ...(view === 'resource' ? (options.testBars ?? []).filter((item) => !item.isCompleted && !item.deletedAt) : [])];
   const visible = (item: GrindingPlanningBoardBar) => item.kind === 'test' || isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
   const schedulingItems = mixed.filter(visible);
@@ -364,6 +378,9 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     if (queue) queue.push(item);
     else allLanes.set(resource, [item]);
   }
+  const alternate = laneAlternation(options);
+  const alternated = new Set<string>();
+  const countingHeads = new Map<string, GrindingPlanningBoardBar | undefined>();
   for (const [resource, queue] of allLanes) {
     if (queue.some((item) => item.kind === 'test')) {
       if (allocation === 'alternate') sortMixedPlanningBoardLane(queue);
@@ -384,10 +401,20 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
         queue.splice(0, queue.length, ...slots.flat());
       }
     }
+    // Automatic completion on the server uses stored ranks for mounted work.
+    const countingHead = () => firstCountingPlanningBoardBar(queue, bar => bar.mountedResourceCd === resource);
     const order = options.laneOrder?.[resource];
-    if (!order) continue;
-    const ranks = new Map(order.map((id, index) => [id, index]));
-    queue.sort((a, b) => (ranks.get(a.itemId) ?? Infinity) - (ranks.get(b.itemId) ?? Infinity));
+    const storedHead = alternate && order ? countingHead() : undefined;
+    if (order) {
+      const ranks = new Map(order.map((id, index) => [id, index]));
+      queue.sort((a, b) => (ranks.get(a.itemId) ?? Infinity) - (ranks.get(b.itemId) ?? Infinity));
+    }
+    const reordered = alternate?.(queue, resource);
+    if (reordered && reordered !== queue) {
+      allLanes.set(resource, [...reordered]);
+      alternated.add(resource);
+    }
+    countingHeads.set(resource, order && alternated.has(resource) ? storedHead : countingHead());
   }
   const lanes = new Map([...allLanes].map(([resource, queue]) => [resource,
     queue.filter(visible)]));
@@ -418,7 +445,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     // The physical machine runs on wall-clock time, including breaks. Until the server completes it,
     // the head stays visible up to the next working moment instead of falling behind "now".
     const wallClock = countingStart !== undefined && countingMinutes != null;
-    const mountedHead = firstCountingPlanningBoardBar(allLanes.get(resource) ?? [], (bar) => bar.mountedResourceCd === resource) === item && item.mountedResourceCd === resource;
+    const mountedHead = countingHeads.get(resource) === item && item.mountedResourceCd === resource;
     let timing;
     if (wallClock) {
       const end = Math.max(countingStart + countingMinutes / 1440, cursor);
@@ -441,7 +468,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     cursors.set(resource, Math.max(now, timing.end));
   };
   for (const [resource, queue] of lanes) {
-    const head = firstCountingPlanningBoardBar(allLanes.get(resource) ?? [], (bar) => bar.mountedResourceCd === resource);
+    const head = countingHeads.get(resource);
     if (!head || !queue.includes(head) || head.mountedResourceCd !== resource || !head.countingStartedAt) continue;
     const start = jstDay(new Date(head.countingStartedAt));
     if (Number.isFinite(start)) place(head, resource, start);
@@ -506,6 +533,15 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     }
   }
   const bars = options.laneOrder ? [...scheduled.values()] : schedulingItems.map((item) => scheduled.get(item.itemId)!);
+  if (!options.laneOrder && alternated.size) {
+    const placed = new Map<string, GanttBar[]>();
+    for (const resource of alternated) placed.set(resource, []);
+    for (const bar of scheduled.values()) placed.get(bar.resource)?.push(bar);
+    for (let i = bars.length - 1; i >= 0; i--) {
+      const lane = placed.get(bars[i]!.resource);
+      if (lane) bars[i] = lane.pop()!;
+    }
+  }
   // Keep pending items in their ranked slots while arrived items follow actual scheduling (including fillers).
   const forwardQueue = options.arrivalFilterEnabled ? [...allLanes].flatMap(([resource, queue]) => {
     const byId = new Map(queue.map((item): [string, GanttBar] => [item.itemId, scheduled.get(item.itemId) ?? {
@@ -517,6 +553,9 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       .map((bar) => bar.item.itemId);
     return mergeVisibleResourceOrder(queue.map((item) => item.itemId), visibleOrder).map((id) => byId.get(id)!);
   }) : undefined;
+  if (alternated.size) (forwardQueue ?? bars).forEach((bar, index) => {
+    if (alternated.has(bar.resource)) bar.alternateIndex = index;
+  });
   const row = (key: string, label: string, detail: string, members: GanttBar[]): GanttRow => ({
     key, label, detail, bars: members, flagged: false,
     connectors: members.filter((bar) => bar.waitFrom != null).map((bar) => ({ start: bar.waitFrom!, end: bar.start! }))

@@ -14,6 +14,8 @@ export type ImageOverlayFrameProps = {
   imageUrl: string | null | undefined;
   alt?: string;
   protectedImage?: boolean;
+  onImageError?: () => void;
+  onImageLoad?: () => void;
   overlays?: OverlayElement[];
   assets?: OverlayAssetMap;
   selectedOverlayId?: string | null;
@@ -66,6 +68,8 @@ export function ImageOverlayFrame({
   imageUrl,
   alt = '',
   protectedImage = true,
+  onImageError,
+  onImageLoad,
   overlays = [],
   assets,
   selectedOverlayId,
@@ -115,10 +119,12 @@ export function ImageOverlayFrame({
       >
         <img
           src={resolvedUrl}
+          onError={onImageError}
           alt={alt}
           className="pointer-events-none block h-full w-full select-none object-contain"
           draggable={false}
           onLoad={(event) => {
+            onImageLoad?.();
             const image = event.currentTarget;
             if (image.naturalWidth > 0 && image.naturalHeight > 0) setNatural({ width: image.naturalWidth, height: image.naturalHeight });
           }}

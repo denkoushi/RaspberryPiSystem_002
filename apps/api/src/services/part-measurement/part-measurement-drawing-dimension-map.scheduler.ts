@@ -6,6 +6,7 @@ import {
   getPartMeasurementDrawingDimensionMapService,
   type PartMeasurementDrawingDimensionMapService
 } from './part-measurement-drawing-dimension-map.service.js';
+import { getPartMeasurementDrawingBaselinePlacementService } from './part-measurement-drawing-baseline-placement.service.js';
 import {
   getPartMeasurementDrawingPlacementService,
   type PlacementReorderProvider
@@ -40,7 +41,8 @@ export class PartMeasurementDrawingDimensionMapScheduler {
     private readonly discoverLimit = DEFAULT_DISCOVER_LIMIT,
     private readonly reorderProvider?: PlacementReorderProvider | null,
     private readonly placementService = getPartMeasurementDrawingPlacementService(),
-    private readonly siblingMatchBatchSize = DEFAULT_SIBLING_MATCH_BATCH_SIZE
+    private readonly siblingMatchBatchSize = DEFAULT_SIBLING_MATCH_BATCH_SIZE,
+    private readonly baselineService = getPartMeasurementDrawingBaselinePlacementService()
   ) {}
 
   start(): void {
@@ -83,6 +85,11 @@ export class PartMeasurementDrawingDimensionMapScheduler {
         log.info({ placement }, '[PartMeasurementDrawingDimensionMapScheduler] placement finished');
       } catch (error) {
         log.warn({ err: error }, '[PartMeasurementDrawingDimensionMapScheduler] placement failed');
+      }
+      try {
+        await this.baselineService.backfill({ signal: this.abort.signal });
+      } catch (error) {
+        log.warn({ err: error }, '[PartMeasurementDrawingDimensionMapScheduler] baseline placement failed');
       }
       log.info({ discovery, batch }, '[PartMeasurementDrawingDimensionMapScheduler] run finished');
     } finally {

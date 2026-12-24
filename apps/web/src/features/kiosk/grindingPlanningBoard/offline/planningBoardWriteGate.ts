@@ -3,6 +3,9 @@ export class PlanningBoardWriteBlockedError extends Error {
 }
 export interface PlanningBoardWriteGate {
   canWrite(): boolean;
+  canAcceptLocal(): boolean;
+  attemptLocal(): boolean;
+  hasInFlight(): boolean;
   assertCanWrite(): void;
   attempt(): boolean;
   generation(): number;
@@ -12,12 +15,14 @@ export interface PlanningBoardWriteGate {
   close(): void;
 }
 export function createPlanningBoardWriteGate(
-  canWrite: () => boolean, generation: () => number, rejected: () => void
+  canWrite: () => boolean, generation: () => number, rejected: () => void, local?: () => boolean
 ): PlanningBoardWriteGate {
   const pending = new Set<Promise<unknown>>();
   const listeners = new Set<() => void>();
   const gate: PlanningBoardWriteGate = {
-    canWrite, generation,
+    canAcceptLocal: local ?? canWrite,
+    attemptLocal() { if (gate.canAcceptLocal()) return true; rejected(); return false; },
+    canWrite, generation, hasInFlight: () => pending.size > 0,
     assertCanWrite() { if (!canWrite()) { rejected(); throw new PlanningBoardWriteBlockedError(); } },
     attempt() { if (canWrite()) return true; rejected(); return false; },
     async run(operation) {
@@ -48,3 +53,7 @@ export function createPlanningBoardWriteGate(
   return gate;
 }
 export const passThroughPlanningBoardWriteGate = createPlanningBoardWriteGate(() => true, () => 0, () => undefined);
+
+export function isPlanningBoardWriteBlocked(frozen: boolean, gate: Pick<PlanningBoardWriteGate, 'canAcceptLocal'>) {
+  return frozen && !gate.canAcceptLocal();
+}

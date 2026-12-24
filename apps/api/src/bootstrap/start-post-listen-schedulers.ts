@@ -1,3 +1,4 @@
+import { operationLedgerScheduler } from '../services/production-schedule/grinding-planning-board/operation-ledger.scheduler.js';
 import { getProcedureDocumentFeedbackLearningScheduler } from '../services/assembly/procedure-document-feedback-learning.scheduler.js';
 import { getProcedureDocumentFeedbackScheduler } from '../services/assembly/procedure-document-feedback.scheduler.js';
 import { getProductionSchedulePartNameLookupScheduler } from '../services/production-schedule/production-schedule-part-name-lookup.scheduler.js';
@@ -208,6 +209,7 @@ export function buildPostListenSchedulerDefinitions(app: FastifyInstance): Sched
       setGrindingPlanningBoardWarmListener(undefined);
       return grindingPlanningBoardWarmup.stop();
     } },
+    { name: 'planning-board-ledger-retention', ...operationLedgerScheduler },
     { name: 'grinding-planning-board-mount-auto-completion', ...planningBoardMountAutoCompletionScheduler },
     { name: 'sessaku-auto-unit-split', start: () => sessakuAutoUnitSplit.start(), stop: () => sessakuAutoUnitSplit.stop() },
     { name: 'procedure-term-learning', start: () => getProcedureTermLearningScheduler().start(),

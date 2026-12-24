@@ -1,0 +1,4 @@
+# Managed by Ansible (roles/server/tasks/hang-record.yml).
+{% for name, value in pi5_hang_record_sysctls.items() %}
+{{ name }}={{ value.present }}
+{% endfor %}

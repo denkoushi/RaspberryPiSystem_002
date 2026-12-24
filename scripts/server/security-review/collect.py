@@ -312,11 +312,12 @@ def requeue_failed(config, now, reasons, dry_run=False, git_call=git):
         return counts
 
 
-def log_lines(patterns, since=None):
+def log_lines(patterns, since=None, oldest_first=False):
     import glob
     found = False
     for pattern in patterns:
-        for filename in sorted(glob.glob(pattern)):
+        # oldest_first reads x.log.1 right before x.log, so a run split by rotation stays whole.
+        for filename in sorted(glob.glob(pattern), reverse=oldest_first):
             found = True
             # A rotated file last written before the window holds nothing in it.
             if since is not None and os.path.getmtime(filename) < since.timestamp():
@@ -538,7 +539,7 @@ def collect(config, mode='nightly'):
         errors.append('monitor_unavailable')
     for scan in config['scans']:
         try:
-            completed = latest_completed_scan(log_lines(scan['paths']), scan['start'], scan['end'], now.tzinfo)
+            completed = latest_completed_scan(log_lines(scan['paths'], oldest_first=True), scan['start'], scan['end'], now.tzinfo)
             if completed is None:
                 errors.append(scan['name'] + '_no_completed_scan')
             else:

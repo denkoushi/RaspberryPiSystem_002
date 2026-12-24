@@ -1,3 +1,4 @@
+import { assertFeedbackClient } from '../../services/part-measurement/part-measurement-drawing-placement-feedback.js';
 import type { FastifyInstance } from 'fastify';
 import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 
@@ -30,6 +31,7 @@ export function registerProductionTemplateCreateRoutes(app: FastifyInstance, dep
 
     app.post('/part-measurement/templates', { preHandler: allowWriteKiosk }, async (request) => {
       const body = createTemplateBodySchema.parse(request.body);
+      if (body.placementFeedback) await assertFeedbackClient(request.headers['x-client-key']);
       const processGroup = apiProcessGroupToPrisma(body.processGroup);
       const templateScope =
         body.templateScope === 'fhincd_resource'
@@ -45,6 +47,7 @@ export function registerProductionTemplateCreateRoutes(app: FastifyInstance, dep
         fkojun: body.fkojun,
         name: body.name,
         items: body.items,
+        placementFeedback: body.placementFeedback,
         visualTemplateId: body.visualTemplateId ?? null,
         templateScope,
         candidateFhinmei: body.candidateFhinmei,

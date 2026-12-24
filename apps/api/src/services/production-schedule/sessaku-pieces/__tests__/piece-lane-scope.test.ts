@@ -63,13 +63,15 @@ describe('sessaku affected lane discovery', () => {
       $executeRaw: vi.fn(),
       productionScheduleOrderAssignment: { findMany: vi.fn().mockResolvedValue([]) },
       productionScheduleSameModelResourceGroup: { findMany: vi.fn().mockResolvedValue([]) },
-      productionScheduleGrindingPlanningBoardState: { findMany: vi.fn().mockResolvedValue(states), findUniqueOrThrow: vi.fn().mockResolvedValue(states[0]) },
+      productionScheduleGrindingPlanningBoardState: { findMany: vi.fn().mockResolvedValue(states.map(state => ({ siteKey: state.siteKey, processStates: [state] }))) },
+      productionScheduleGrindingPlanningBoardProcessState: { findUnique: vi.fn().mockResolvedValue(states[0]) },
       productionScheduleGrindingPlanningBoardOverride: { findMany: vi.fn(async (query) => {
         if (query.select?.siteKey) return sites.map((siteKey) => ({ siteKey }));
         if (query.where.itemKey) return overrides.filter((o) => query.where.itemKey.in.includes(o.itemKey));
         return overrides.filter((o) => o.overrideResourceCd != null);
       }) },
       productionScheduleGrindingPlanningBoardResourceMinutesSource: { findMany: vi.fn().mockResolvedValue([]) },
+      productionScheduleGrindingPlanningBoardSettingsVersion: { findUnique: vi.fn().mockResolvedValue(null) },
       productionScheduleGrindingPlanningBoardResourcePartMinutes: { findMany: vi.fn().mockResolvedValue([]) },
       productionScheduleGrindingPlanningBoardResourceCapacity: { findMany: vi.fn().mockResolvedValue([]) },
       productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },

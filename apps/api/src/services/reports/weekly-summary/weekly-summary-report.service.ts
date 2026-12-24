@@ -1,5 +1,5 @@
 import { prisma } from '../../../lib/prisma.js';
-import { autoFields, loadClientInventories, networkFields } from '../../clients/network-device.service.js';
+import { autoFields, inventoryKey, loadClientInventories, networkFields } from '../../clients/network-device.service.js';
 import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
 import { loadDailyInspections } from './daily-inspection.service.js';
 import { loadInventoryUsage } from './inventory-usage.service.js';
@@ -19,8 +19,7 @@ const toDisplayName = (resourceCd: string, names: string[] | undefined): string 
 export async function loadDeviceLedger(): Promise<DeviceLedger> {
   const [devices, byClient, network] = await Promise.all([
     prisma.clientDevice.findMany({
-      where: { statusClientId: { not: null } },
-      select: { name: true, statusClientId: true, isSignage: true },
+      select: { id: true, name: true, statusClientId: true, isSignage: true },
       orderBy: { name: 'asc' },
     }),
     loadClientInventories(),
@@ -30,12 +29,11 @@ export async function loadDeviceLedger(): Promise<DeviceLedger> {
     }),
   ]);
   const clients: DeviceLedger['clients'] = [];
-  for (const { name, statusClientId, isSignage } of devices) {
-    if (!statusClientId) continue;
-    const fields = byClient.get(statusClientId);
+  for (const { id, name, statusClientId, isSignage } of devices) {
+    const fields = byClient.get(inventoryKey({ id, statusClientId }));
     if (!fields) continue;
     // Ansible の status_agent_client_id 末尾の用途を参照する。
-    const group = isSignage ? 'サイネージ' : statusClientId.endsWith('-server') ? 'サーバー' : 'キオスク';
+    const group = isSignage ? 'サイネージ' : statusClientId?.endsWith('-server') ? 'サーバー' : 'キオスク';
     clients.push({ group, name, ...fields });
   }
   return { clients, network: network.filter(device => device.role?.trim()).map(device => networkFields(device, autoFields(device.radios))) };
@@ -49,7 +47,10 @@ export async function loadWeeklySummaryPageData(sendDateYmd: string): Promise<We
     loadInventoryUsage(sendDateYmd),
     loadDeviceLedger(),
   ]);
-  const resourceCds = [...new Set(self.parts.map((p) => p.insight.key.resourceCd))];
+  const resourceCds = [...new Set([
+    ...self.parts.map((p) => p.insight.key.resourceCd),
+    ...coverage.machines.flatMap((m) => m.columns.map((c) => c.resourceCd)),
+  ])];
   const nameMap = await getResourceNameMapByResourceCds(resourceCds);
   const resourceNames = new Map<string, string>();
   for (const cd of resourceCds) {

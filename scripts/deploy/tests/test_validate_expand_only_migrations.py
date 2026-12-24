@@ -215,6 +215,20 @@ class SqlAllowListTests(unittest.TestCase):
             with self.subTest(statement=statement):
                 self.assert_allowed(statement)
 
+    def test_record_approval_tag_snapshot_nullability_drop_is_allowed(self) -> None:
+        self.assert_allowed(
+            'ALTER TABLE "SelfInspectionRecordApproval" '
+            'ALTER COLUMN "approverEmployeeNfcTagUidSnapshot" DROP NOT NULL;'
+        )
+        for statement in [
+            'ALTER TABLE "SelfInspectionRecordApproval" '
+            'ALTER COLUMN "approverEmployeeNameSnapshot" DROP NOT NULL;',
+            'ALTER TABLE "SelfInspectionRecordApproval" '
+            'ALTER COLUMN "approverEmployeeNfcTagUidSnapshot" SET NOT NULL;',
+        ]:
+            with self.subTest(statement=statement):
+                self.assert_disallowed(statement)
+
     def test_near_miss_nullability_drops_remain_rejected(self) -> None:
         statements = [
             'ALTER TABLE "OtherTorqueWrenchConfirmation" '

@@ -138,7 +138,9 @@ class GrindingActivity : ComponentActivity() {
         window.navigationBarColor = window.statusBarColor
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        screen = GrindingScreen(this)
+        screen = GrindingScreen(this, canOpenPhotos = { auto == Auto.IDLE }) {
+            startActivity(Intent(this, MainActivity::class.java))
+        }
         voice = GrindingVoiceChat(this, main, screen, beeper) {
             idle.active(SystemClock.elapsedRealtime())
             if (voice.foreground) checkIdle()
@@ -160,6 +162,7 @@ class GrindingActivity : ComponentActivity() {
             prefs.edit().putString("pending", saved).commit()
         }
         clientKey = prefs.getString("clientKey", "").orEmpty()
+        LocalDataPrefetchWorker.setClientKey(this, clientKey)
         sendBlocked = prefs.getBoolean("sendBlocked", false)
         connectivity = getSystemService(ConnectivityManager::class.java)
         online = connectivity.activeNetwork != null
@@ -197,6 +200,7 @@ class GrindingActivity : ComponentActivity() {
                 field.error = "クライアントキーを入力してください"
             } else if (prefs.edit().putString("clientKey", entered).remove("sendBlocked").commit()) {
                 clientKey = entered
+                LocalDataPrefetchWorker.setClientKey(this, clientKey)
                 keyGeneration++
                 sendBlocked = false
                 dialog.dismiss()
@@ -301,7 +305,7 @@ class GrindingActivity : ComponentActivity() {
     }
 
     private fun onBarcode(orders: List<String>) {
-        if (idle.asleep) return
+        if (!voice.foreground || idle.asleep) return
         val now = SystemClock.elapsedRealtime()
         val order = orders.filter { cooldown.accept(it, now) }.firstOrNull() ?: return
         idle.active(now)

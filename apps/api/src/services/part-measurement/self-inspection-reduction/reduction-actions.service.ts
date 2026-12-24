@@ -15,15 +15,14 @@ import { parseSelfInspectionModeDto } from '../self-inspection-config.js';
 
 import type { ReductionPartKeyFilter } from './reduction-insights.service.js';
 import { getSelfInspectionReductionInsights } from './reduction-insights.service.js';
-import { getSelfInspectionReductionPolicy, requireActiveEmployeeByTag } from './reduction-policy.service.js';
+import { getSelfInspectionReductionPolicy, requireActiveEmployeeByName, requireActiveEmployeeByTag } from './reduction-policy.service.js';
 
 export async function recordSelfInspectionChangePoint(input: {
   key: ReductionPartKeyFilter;
   kind: SelfInspectionChangePointKind;
-  employeeTagUid: string;
   clientDeviceId: string | null;
-}) {
-  const employee = await requireActiveEmployeeByTag(input.employeeTagUid);
+} & ({ employeeTagUid: string } | { employeeId: string })) {
+  const employee = 'employeeId' in input ? await requireActiveEmployeeByName(input) : await requireActiveEmployeeByTag(input.employeeTagUid);
   const row = await prisma.selfInspectionChangePoint.create({
     data: {
       fhincd: input.key.fhincd,
@@ -54,10 +53,9 @@ export async function recordSelfInspectionLevelDecision(input: {
   expectedTarget: SelfInspectionReductionLevel;
   periodDays: number;
   cpkThreshold: SelfInspectionReductionCpkThreshold;
-  approverEmployeeTagUid: string;
   clientDeviceId: string | null;
-}) {
-  const employee = await requireActiveEmployeeByTag(input.approverEmployeeTagUid);
+} & ({ approverEmployeeTagUid: string } | { employeeId: string })) {
+  const employee = 'employeeId' in input ? await requireActiveEmployeeByName(input) : await requireActiveEmployeeByTag(input.approverEmployeeTagUid);
   const approvers = await prisma.selfInspectionReductionApprover.findMany({ select: { employeeId: true } });
   if (approvers.length === 0) {
     throw new ApiError(409, '承認できる人が設定されていません。判定設定で追加してください');

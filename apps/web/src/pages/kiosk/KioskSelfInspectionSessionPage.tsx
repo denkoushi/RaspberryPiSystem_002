@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 
+import { useKioskConfig } from '../../api/hooks';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { InspectionDrawingCanvas, InspectionDrawingPointSummaryList, InspectionDrawingValuePanel, inspectionDrawingCanvasColumnClassName } from '../../features/part-measurement/inspection-drawing';
 import { SelfInspectionAutosaveBadge } from '../../features/part-measurement/SelfInspectionAutosaveBadge';
@@ -14,14 +15,19 @@ import { SelfInspectionOutOfToleranceControl } from '../../features/part-measure
 import { KIOSK_SELF_INSPECTION_LIST_PATH } from '../../features/part-measurement/selfInspectionRoutes';
 import { selfInspectionDrawingZoomEnabled } from '../../features/part-measurement/selfInspectionSessionDrawingPanelState';
 import { SelfInspectionSessionHeader } from '../../features/part-measurement/SelfInspectionSessionHeader';
+import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 
+import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
 import { useSelfInspectionSessionActions } from './useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from './useSelfInspectionSessionContext';
 
 import type { SelfInspectionSessionPageProps } from './useSelfInspectionSessionContext';
 
 export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageProps) {
-  const sessionContext = useSelfInspectionSessionContext(props);
+  const nameEnabled = useKioskConfig({ select: config => config.selfInspectionNameAuthEnabled === true }).data;
+  const byName = props.nameAuthDevice ?? (props.mode === 'inspector' && nameEnabled === true);
+  const sessionContext = useSelfInspectionSessionContext({ ...props, nameAuthDevice: byName });
+  const pathFor = useSelfInspectionPath();
   const {
     resolvedSessionId, resolveMutation, startState, resolveError, sessionQuery, session,
     isSessionIdentityReady, isInspectorMode, requiredEntryCount, measurementActorLabel,
@@ -50,7 +56,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
     persistCurrentEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
-  } = useSelfInspectionSessionActions(sessionContext);
+  } = useSelfInspectionSessionActions(sessionContext, pathFor(KIOSK_SELF_INSPECTION_LIST_PATH));
 
   if (!resolvedSessionId && resolveMutation.isPending) {
     return <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-900 text-white">セッション作成中…</div>;
@@ -76,7 +82,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-slate-900 p-4 text-center text-amber-200">
         <p role="alert">検査記録を表示できません。</p>
-        <SelfInspectionKioskButton size="compact" onClick={() => navigate(KIOSK_SELF_INSPECTION_LIST_PATH)}>
+        <SelfInspectionKioskButton size="compact" onClick={() => navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH))}>
           一覧へ
         </SelfInspectionKioskButton>
       </div>
@@ -120,7 +126,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           fitToView();
         }}
         onResumeGuide={resumeGuided}
-        onBackToList={() => navigate(KIOSK_SELF_INSPECTION_LIST_PATH)}
+        onBackToList={() => navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH))}
         onReset={isInspectorMode ? undefined : () => setResetPhase('destructive')}
         resetDisabled={resetDisabled}
         workbenchCameraEnabled={workbenchCameraEnabled}
@@ -207,7 +213,12 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               onCommit={onFingerCommit}
             />
           )}
-          {!sessionEmployeeGateReady ? (
+          {!sessionEmployeeGateReady && byName ? (
+            <WorkerPicker key={session.id} inspector sessionId={session.id} onAuthenticated={({ id, employee }) => {
+              sessionContext.setActiveMeasurementActorAuthentication({ id, employeeDisplayName: employee.displayName });
+              setActionError(null);
+            }} />
+          ) : !sessionEmployeeGateReady ? (
             <div
               className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/75 p-4"
               data-self-inspection-employee-gate
@@ -229,13 +240,13 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           className="flex min-h-0 min-w-0 shrink-0 flex-col gap-1.5 xl:w-[360px]"
           data-testid="self-inspection-session-right-pane"
         >
-          <SelfInspectionNfcRegistrationPanel
+          {!byName && <SelfInspectionNfcRegistrationPanel
             registration={registration}
             requireMeasuringInstrumentTag={requireMeasuringInstrumentTag}
             instrumentUsages={selectedSavedEntry?.instrumentUsages ?? []}
             messagePlacement="external"
             compact
-          />
+          />}
 
           <SelfInspectionEntrySlotSelector
             slots={visibleEntrySlots}

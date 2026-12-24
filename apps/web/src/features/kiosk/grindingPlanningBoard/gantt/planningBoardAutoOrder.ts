@@ -1,7 +1,8 @@
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
 
-import { sortMixedPlanningBoardLane, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItems';
+import { activePlanningBoardItem, sortMixedPlanningBoardLane, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItems';
 
+import { laneAlternation, type LaneSelection } from './planningBoardAlternateOrder';
 import { NO_PREDECESSORS, forwardPlanningBoardPredecessors, jstDay, nextWorkingStart, placeForward } from './planningBoardGanttLayout';
 
 import type { GanttLayout, GanttLayoutOptions } from './planningBoardGanttLayout';
@@ -16,9 +17,15 @@ export function planningBoardOrderMetrics(layout: GanttLayout, includeSetup = fa
     waitMinutes: Math.round(bars.reduce((sum, bar) => sum + (bar.start != null && bar.waitFrom != null ? Math.max(0, bar.start - bar.waitFrom) * 1440 : 0), 0)) };
 }
 
-export function planningBoardLaneOrder(options: Pick<GanttLayoutOptions, 'items' | 'testBars' | 'seibanOrder' | 'allocation' | 'laneOrder'>): Record<string, string[]> {
+function activeOrderItems(options: LaneSelection & Pick<GanttLayoutOptions, 'items'>) {
+  const active = activePlanningBoardItem(options);
+  return sortGrindingPlanningBoardItems(options.items.filter(item => !item.isCompleted && active(item)),
+    options.seibanOrder, 'resource', options.allocation, options);
+}
+
+export function planningBoardLaneOrder(options: LaneSelection & Pick<GanttLayoutOptions, 'items' | 'testBars' | 'laneOrder'>): Record<string, string[]> {
   const lanes: Record<string, string[]> = {};
-  for (const item of sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), options.seibanOrder, 'resource', options.allocation)) {
+  for (const item of activeOrderItems(options)) {
     const resource = resolveGrindingPlanningBoardResource(item, options.allocation) ?? '未設定';
     (lanes[resource] ??= []).push(item.itemId);
   }
@@ -26,20 +33,23 @@ export function planningBoardLaneOrder(options: Pick<GanttLayoutOptions, 'items'
     if (!item.isCompleted && !item.deletedAt) (lanes[item.resourceCd] ??= []).push(item.itemId);
   }
   const byId = new Map<string, GrindingPlanningBoardBar>([...options.items, ...options.testBars ?? []].map((item) => [item.itemId, item]));
+  const alternate = laneAlternation(options);
   for (const [resource, lane] of Object.entries(lanes)) {
-    if (lane.some((id) => byId.get(id)?.kind === 'test')) lanes[resource] = sortMixedPlanningBoardLane(lane.map(id => byId.get(id)!)).map(item => item.itemId);
+    const members = lane.map(id => byId.get(id)!);
+    if (members.some(item => item.kind === 'test')) sortMixedPlanningBoardLane(members);
     const explicit = options.laneOrder?.[resource];
     if (explicit) {
       const ranks = new Map(explicit.map((id, index) => [id, index]));
-      lanes[resource]!.sort((a, b) => (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity));
+      members.sort((a, b) => (ranks.get(a.itemId) ?? Infinity) - (ranks.get(b.itemId) ?? Infinity));
     }
+    lanes[resource] = (alternate?.(members, resource) ?? members).map(item => item.itemId);
   }
   return lanes;
 }
 
 /** Schedule ready work across every lane, leaving pinned slots at their current indices. */
 export function planningBoardAutoOrder(options: GanttLayoutOptions, pinnedItemIds: ReadonlySet<string>): Record<string, string[]> {
-  const normal = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted), options.seibanOrder, 'resource', options.allocation);
+  const normal = activeOrderItems(options);
   const tests = (options.testBars ?? []).filter((item) => !item.isCompleted && !item.deletedAt);
   const sorted: GrindingPlanningBoardBar[] = [...normal, ...tests];
   pinnedItemIds = new Set([...pinnedItemIds, ...normal.filter(item => item.entered).map(item => item.itemId), ...tests.map((item) => item.itemId)]);

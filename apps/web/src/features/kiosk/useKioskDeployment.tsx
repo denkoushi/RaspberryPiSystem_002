@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { acknowledgeDeployStatus, type DeployStatus } from '../../api/domains/system';
 import { KioskDeployPreNotice } from '../../components/kiosk/KioskDeployPreNotice';
 import { readProductionBuildConfig } from '../../config/productionBuildConfig';
-import { isMobileAppShellPath, isOfflineMobileAppShell } from '../mobile-app-shell/registerMobileAppShell';
+import { isMobileAppShellPath, isOfflineMobileAppShell, isOfflinePlanningBoardAppShell, isPlanningBoardPath } from '../mobile-app-shell/registerMobileAppShell';
 
 import { resolveKioskReadyChallenge } from './kioskReleaseIdentity';
 import { advanceKioskWebActivation, kioskWebNavigation } from './kioskWebActivation';
+import { isKioskLocalOperationTerminal } from './offlineShell/registerKioskOfflineShell';
 import { useKioskSeamlessWebUpdate } from './useKioskSeamlessWebUpdate';
 
 export function useKioskDeployment(
@@ -151,10 +152,12 @@ export function useKioskDeployment(
   // that page (for example window.prompt) block the event loop before this
   // layout can observe a verifying release and acknowledge it. Keep the
   // application route fail-closed until the deployment authority is known.
-  // The mobile shell must mount offline or after an API failure; Pi kiosks stay fail-closed.
+  // Only mobile routes and the enabled planning board can start without status.
   const mobileShellWithoutStatus = isOfflineMobileAppShell(pathname) ||
     (isMobileAppShellPath(pathname) && deployStatusError);
-  const showMaintenance = (deployStatus === undefined && !mobileShellWithoutStatus) || deployIsMaintenance;
+  const boardShellWithoutStatus = isPlanningBoardPath(pathname) && isKioskLocalOperationTerminal() &&
+    (isOfflinePlanningBoardAppShell(pathname) || deployStatusError);
+  const showMaintenance = deployIsMaintenance || (deployStatus === undefined && !mobileShellWithoutStatus && !boardShellWithoutStatus);
 
   const preNoticeRunId = deployStatus?.preNotice ? deployStatus.runId : undefined;
   const locallyAcknowledgedScheduledAt = noticeScheduledAt && noticeScheduledAt.runId === preNoticeRunId

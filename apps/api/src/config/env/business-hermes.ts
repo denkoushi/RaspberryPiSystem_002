@@ -23,7 +23,7 @@ export const businessHermesEnvShape = {
   BUSINESS_HERMES_API_KEY: optionalTrimmed,
   BUSINESS_HERMES_MODEL: optionalTrimmed,
   // Native consultation Responses may perform multiple read-only tool calls.
-  // Keep their bounded investigation deadline separate from the 8s guide.
+  // Keep their bounded investigation deadline separate from the short guide deadline.
   BUSINESS_HERMES_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(8_000),
   BUSINESS_HERMES_CHAT_TIMEOUT_MS: z.coerce.number().int().min(500).max(300_000).default(180_000),
   /** Dedicated native Responses/MCP Hermes instance for consultation cases. */
@@ -37,6 +37,8 @@ export const businessHermesEnvShape = {
   BUSINESS_HERMES_ANSWER_CACHE_TOKEN: optionalTrimmed,
   BUSINESS_HERMES_NIGHTLY_ENABLED: z.enum(['true', 'false']).default('false'),
   BUSINESS_HERMES_BACKGROUND_ENABLED: z.enum(['true', 'false']).default('false'),
+  /** Thinking for answers grounded in a user-selected source; 'off' disables model reasoning. */
+  BUSINESS_HERMES_PREPARED_ANSWER_THINKING: z.enum(['off', 'low']).default('off'),
   BUSINESS_HERMES_NIGHTLY_DATA_DIR: optionalTrimmed,
   /** Directory of docs/kiosk-operation-guide inside the image; unset hides the system_operation_guide source. */
   KIOSK_OPERATION_GUIDE_DIR: optionalTrimmed,

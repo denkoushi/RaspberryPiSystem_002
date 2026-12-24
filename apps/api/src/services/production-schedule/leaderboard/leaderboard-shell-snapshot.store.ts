@@ -13,6 +13,8 @@ export type LeaderboardShellSnapshotRecord = {
   readonly siteKey: string | undefined;
   /** Optional response payload retained by consumers that need cheap cursor continuation. */
   readonly payload?: unknown;
+  /** Drops the snapshot this long after its last read; the default lifetime still caps it. */
+  readonly idleTtlMs?: number;
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
 };
@@ -38,6 +40,7 @@ export interface LeaderboardShellSnapshotStore {
     locationKey: string;
     siteKey: string | undefined;
     payload?: unknown;
+    idleTtlMs?: number;
   }): string;
 
   /**
@@ -60,7 +63,7 @@ export interface LeaderboardShellSnapshotStore {
   withContinueLock<T>(snapshotId: string, fn: () => Promise<T>): Promise<T>;
 }
 
-type MutableRecord = LeaderboardShellSnapshotRecord;
+type MutableRecord = LeaderboardShellSnapshotRecord & { lastReadAtMs: number };
 
 /**
  * Map 化された Promise チェーンで、同一キーの非同期処理を直列化する。
@@ -91,10 +94,13 @@ export function createInMemoryLeaderboardShellSnapshotStore(
   const map = new Map<string, MutableRecord>();
   const withLock = createContinueLocker();
 
+  const isExpired = (rec: MutableRecord, now: number) =>
+    rec.expiresAtMs < now || (rec.idleTtlMs !== undefined && rec.lastReadAtMs + rec.idleTtlMs < now);
+
   function gc(): void {
     const now = Date.now();
     for (const [id, rec] of map) {
-      if (rec.expiresAtMs < now) {
+      if (isExpired(rec, now)) {
         map.delete(id);
       }
     }
@@ -113,7 +119,9 @@ export function createInMemoryLeaderboardShellSnapshotStore(
         locationKey: record.locationKey,
         siteKey: record.siteKey,
         ...(record.payload === undefined ? {} : { payload: record.payload }),
+        ...(record.idleTtlMs === undefined ? {} : { idleTtlMs: record.idleTtlMs }),
         createdAtMs: now,
+        lastReadAtMs: now,
         expiresAtMs: now + defaultTtlMs
       });
       return id;
@@ -137,10 +145,7 @@ export function createInMemoryLeaderboardShellSnapshotStore(
       gc();
       const rec = map.get(snapshotId);
       if (!rec) return undefined;
-      if (rec.expiresAtMs < Date.now()) {
-        map.delete(snapshotId);
-        return undefined;
-      }
+      rec.lastReadAtMs = Date.now();
       return rec;
     },
     delete(snapshotId) {

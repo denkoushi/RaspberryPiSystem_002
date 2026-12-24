@@ -37,6 +37,8 @@ import { inspectorSlotStateForEntry, presentSelfInspectionInspectorSlotState } f
 import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
 import { resolveSelfInspectionDrawingPanelPhase } from '../../features/part-measurement/selfInspectionSessionDrawingPanelState';
 import { resolveSelfInspectionRequiredEntryCount } from '../../features/part-measurement/selfInspectionSessionEntryCount';
+import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
+import { useTabletInspection } from '../../features/part-measurement/tabletInspectionContext';
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useSelfInspectionEntryDrafts } from '../../features/part-measurement/useSelfInspectionEntryDrafts';
 import { useSelfInspectionGuidedFocus } from '../../features/part-measurement/useSelfInspectionGuidedFocus';
@@ -79,10 +81,16 @@ type ActiveMeasurementActorAuthentication = {
 
 export type SelfInspectionSessionPageProps = {
   mode?: 'operator' | 'inspector';
+  sessionPath?: (id: string) => string;
+  drawingWidth?: number;
+  /** 名前確認の端末(aiwa タブレット)。サーバーと同じく測定器の使用前点検を求めない。 */
+  nameAuthDevice?: boolean;
 };
 
-export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspectionSessionPageProps) {
+export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath = kioskSelfInspectionSessionPath, drawingWidth, nameAuthDevice = false }: SelfInspectionSessionPageProps) {
+  const tablet = useTabletInspection();
   const isInspectorMode = mode === 'inspector';
+  const pathFor = useSelfInspectionPath();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -147,10 +155,10 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   const lastActorNfcEventKeyRef = useRef<string | null>(null);
   const isActiveRoute = useMatch(
     isInspectorMode
-      ? '/kiosk/part-measurement/self-inspection/sessions/:sessionId/inspector'
+      ? pathFor('/kiosk/part-measurement/self-inspection/sessions/:sessionId/inspector')
       : '/kiosk/part-measurement/self-inspection/sessions/:sessionId'
   );
-  const nfcEvent = useNfcStream(Boolean(isActiveRoute));
+  const nfcEvent = useNfcStream(Boolean(isActiveRoute) && !nameAuthDevice);
 
   useEffect(() => {
     if (sessionId) {
@@ -167,12 +175,13 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     entryIndex: selectedEntryIndex
   });
   const sessionQuery = isInspectorMode ? inspectorSessionQuery : operatorSessionQuery;
-  const registrationPolicyQuery = useSelfInspectionRegistrationPolicy();
+  const registrationPolicyQuery = useSelfInspectionRegistrationPolicy(tablet ? { enabled: false } : undefined);
   const requireMeasuringInstrumentTag =
-    registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false;
+    !nameAuthDevice && (registrationPolicyQuery.data?.requireMeasuringInstrumentTag ?? false);
   const session = sessionQuery.data;
   const isSessionPlaceholderData = sessionQuery.isPlaceholderData;
-  const isEntryFocusFetching = sessionQuery.isFetching && isSessionPlaceholderData;
+  const verifyingLocal = Boolean(tablet?.data.isVerifyingTabletSession(sessionQuery));
+  const isEntryFocusFetching = verifyingLocal || (sessionQuery.isFetching && isSessionPlaceholderData);
   // 未保存 slot をキャッシュから仮表示中。入力は許可し、書き込みは最新取得の完了まで待つ。
   const isEntryFreshnessPending = !isInspectorMode && operatorSessionQuery.isSeedPending;
   const requiredEntryCount = session ? resolveSelfInspectionRequiredEntryCount(session) : 0;
@@ -230,7 +239,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     session,
     selectedEntryIndex,
     nfcEvent,
-    enabled: Boolean(isActiveRoute && session && !isSessionReadOnly && activeMeasurementActorAuthentication),
+    enabled: Boolean(!nameAuthDevice && isActiveRoute && session && !isSessionReadOnly && activeMeasurementActorAuthentication),
     requireMeasuringInstrumentTag,
     ignoreEmployeeTags: true,
     onInstrumentTagResolved: handleInstrumentTagResolvedForPreUseInspection
@@ -247,7 +256,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   }, [isActiveRoute, isInspectorMode, session?.id]);
 
   useEffect(() => {
-    if (!session || !isActiveRoute || isSessionReadOnly || !nfcEvent?.uid) return;
+    if (nameAuthDevice || !session || !isActiveRoute || isSessionReadOnly || !nfcEvent?.uid) return;
     const eventKey = nfcEvent.eventKey ?? `${nfcEvent.eventId ?? ''}:${nfcEvent.uid}:${nfcEvent.timestamp}`;
     if (lastActorNfcEventKeyRef.current === eventKey) return;
     lastActorNfcEventKeyRef.current = eventKey;
@@ -286,6 +295,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     isActiveRoute,
     isInspectorMode,
     measurementActorLabel,
+    nameAuthDevice,
     isSessionReadOnly,
     nfcEvent,
     session
@@ -320,7 +330,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
     selectedEntryIndex,
     isSessionIdentityReady,
     isInspectorMode,
-    isSessionReadOnly,
+    isSessionReadOnly: isSessionReadOnly || verifyingLocal,
     sessionEmployeeGateReady,
     isSessionPlaceholderData,
     isInspectorSessionFetching: inspectorSessionQuery.isFetching,
@@ -334,7 +344,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   beforeInstrumentNavigation.current = preserveInspectorDraftsForBorrow;
   flushBeforeActorChange.current = flushAutosave;
 
-  const { camera: fingerCamera, enabled: fingerInputEnabled, setEnabled: setFingerInputEnabled } = useFingerInput()!;
+  const { camera: fingerCamera, enabled: fingerInputEnabled, setEnabled: setFingerInputEnabled } = useFingerInput() ?? { camera: undefined, enabled: false, setEnabled: () => undefined };
   const { workbenchCameraEnabled, toggleWorkbenchCamera: toggleCamera } = useSelfInspectionWorkbenchCameraExperiment({
     onLog: (cameraMetrics) => {
       console.debug('[self-inspection workbench camera experiment]', cameraMetrics);
@@ -353,7 +363,8 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
   const { zoom, zoomIn, zoomOut, fitToView, fitGeneration, setZoomLevel } = useInspectionDrawingZoom();
   const drawingPath = session?.template.visualTemplate?.drawingImageRelativePath ?? null;
   const { blobUrl: drawingBlobUrl, error: drawingLoadError } = usePartMeasurementDrawingBlobUrl(drawingPath, {
-    displayWidth: resolveKioskDrawingDisplayWidth()
+    tablet, drawingVersion: session?.template.visualTemplate?.updatedAt,
+    displayWidth: drawingWidth ?? resolveKioskDrawingDisplayWidth()
   });
   const drawingPanelPhase = resolveSelfInspectionDrawingPanelPhase({
     drawingPath,
@@ -421,26 +432,27 @@ export function useSelfInspectionSessionContext({ mode = 'operator' }: SelfInspe
       })
       .then((nextSession) => {
         setResolveError(null);
-        navigate(kioskSelfInspectionSessionPath(nextSession.id), { replace: true });
+        navigate(sessionPath(nextSession.id), { replace: true });
       })
       .catch((error: unknown) => {
         setResolveError(getSelfInspectionApiErrorMessage(error, '自主検査セッションの開始に失敗しました。'));
       });
-  }, [isInspectorMode, navigate, resolvedSessionId, startState, startStateKey, resolveMutation]);
+  }, [isInspectorMode, navigate, resolvedSessionId, startState, startStateKey, resolveMutation, sessionPath]);
 
   return {
-    startState, isInspectorMode, resolvedSessionId,
+    sessionPath, nameAuthDevice, setSelectedPointId, isDraftReadyForGuidedFocus, startState, isInspectorMode, resolvedSessionId,
     resolveMutation, navigate, session, entryIndexPage, isSessionIdentityReady, inspectorSlotStates,
     selectedEntryIndex, setSelectedEntryIndex, setEntryIndexPage, setActionError,
     draftValuesByEntryIndex, selectedPointId, outOfToleranceAcknowledgedByEntryIndex,
     sessionEmployeeGateReady, selectedInspectorSlotBlocked, requireMeasuringInstrumentTag,
     registration, inspectorJudgementsByValueId, savedDraftByEntryIndex, createEntryMutation,
     updateEntryMutation, createInspectorEntryMutation, updateInspectorEntryMutation,
-    saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending,
+    saveInspectorJudgementsMutation, completeSessionMutation, isEntryFreshnessPending: isEntryFreshnessPending || verifyingLocal,
     resetSessionMutation, isSessionReadOnly, isDrawingCanvasReady, guideMode, guideActionsEnabled,
-    registrationDirty, actionError, guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
+    registrationDirty, actionError: verifyingLocal && sessionQuery.isError ? '最新を確認できません。' : actionError,
+    guideHint, hasUnsavedRegistrationDrafts, isEntryFocusFetching,
     setResetPhase, isSessionPlaceholderData, persistInFlightRef, getDraftForSave, waitForAutosaveIdle,
-    activeMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
+    activeMeasurementActorAuthentication, setActiveMeasurementActorAuthentication, recordSavedDraft, latestSessionRef,
     enterManualAfterPersist, prepareAutoAdvanceToEntry, setPendingOutOfToleranceCommit,
     handleCommitValue, pendingOutOfToleranceCommit, setOutOfToleranceAcknowledgedByEntryIndex,
     resolveError, sessionQuery, requiredEntryCount, measurementActorLabel, drawingBlobUrl,

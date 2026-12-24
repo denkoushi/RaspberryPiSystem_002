@@ -12,6 +12,10 @@ type RecheckFields = Pick<HaizenVerifyRecord, 'result' | 'recheckOutcome'>;
 /** The result shown in filters and counts: the automatic recheck wins over the original. */
 export const effectiveVerifyResult = (record: RecheckFields): HaizenVerifyRecord['result'] => record.recheckOutcome ?? record.result;
 
+/** Records with the given effective result (or all), newest verification first. */
+export const filterVerifyRecordsByResult = <T extends RecheckFields & Pick<HaizenVerifyRecord, 'verifiedAt'>>(records: T[], result: 'all' | HaizenVerifyRecord['result']): T[] =>
+  records.filter(record => result === 'all' || effectiveVerifyResult(record) === result).sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
+
 const badgeSize = { sm: 'h-5 w-5 text-xs -bottom-1.5 -right-1.5', lg: 'h-[26px] w-[26px] text-[15px] -bottom-2 -right-2' };
 
 export function RecheckBadge({ outcome, size }: { outcome: HaizenVerifyRecord['recheckOutcome']; size: keyof typeof badgeSize }) {

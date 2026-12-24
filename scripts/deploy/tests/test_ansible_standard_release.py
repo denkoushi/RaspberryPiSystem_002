@@ -667,9 +667,15 @@ class StandardReleaseAnsibleTests(unittest.TestCase):
         self.assertIn("inspection_drawing_semantic_placement_enabled | default(true)", bindings["INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED"])
         self.assertIn("inspection_drawing_layout_placement_enabled | default(true)", bindings["INSPECTION_DRAWING_LAYOUT_PLACEMENT_ENABLED"])
         self.assertIn("inspection_drawing_baseline_placement_clients | default('*')", bindings["INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS"])
+        self.assertIn("inspection_drawing_baseline_placement_compute_enabled | default(false)", bindings["INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_ENABLED"])
+        self.assertIn("inspection_drawing_baseline_placement_compute_limit | default(10)", bindings["INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT"])
+        self.assertIn("inspection_drawing_baseline_placement_compute_timeout_ms | default(1200000)", bindings["INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_TIMEOUT_MS"])
+        self.assertIn("inspection_drawing_baseline_placement_compute_max_run_ms | default(2400000)", bindings["INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_MAX_RUN_MS"])
+        self.assertIn("inspection_drawing_baseline_placement_compute_max_pixels | default(130000000)", bindings["INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_MAX_PIXELS"])
         # The business GLM/DeepSeek switch flag reaches the API the same way, off unless the inventory sets it
         self.assertIn("api_business_deepseek_switch_enabled | default(false)", bindings["BUSINESS_DEEPSEEK_SWITCH_ENABLED"])
         self.assertIn("api_business_qwen38_switch_enabled | default(false)", bindings["BUSINESS_QWEN38_SWITCH_ENABLED"])
+        self.assertIn("api_business_ds41f_1214_switch_enabled | default(false)", bindings["BUSINESS_DS41F_1214_SWITCH_ENABLED"])
         # The sessaku piece creation gate reaches the API the same way, off unless the inventory sets it
         self.assertIn("api_sessaku_pieces_create_enabled | default(false)", bindings["SESSAKU_PIECES_CREATE_ENABLED"])
         # The DGX backup notice flag reaches the API the same way, off unless the inventory sets it
@@ -4500,12 +4506,8 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
             for task in runtime
             if task["name"] == "Define the expected Business Hermes runtime environment"
         )["ansible.builtin.set_fact"]["business_hermes_candidate_env_expected_service_lines"]
-        self.assertTrue(
-            any(
-                line.startswith("BUSINESS_HERMES_TIMEOUT_MS=")
-                for line in expected
-            )
-        )
+        # The guide deadline is read only by the API, so changing it must not block a release.
+        self.assertFalse(any(line.startswith("BUSINESS_HERMES_TIMEOUT_MS=") for line in expected))
         self.assertFalse(any(line.startswith("BUSINESS_HERMES_CHAT_TIMEOUT_MS=") for line in expected))
         self.assertFalse(any(line.startswith("BUSINESS_HERMES_EGRESS_TIMEOUT_MS=") for line in expected))
 

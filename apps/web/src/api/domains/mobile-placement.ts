@@ -3,7 +3,7 @@ import { api } from '../http';
 import type { ProductionScheduleListResponse } from './production-schedule';
 import type { MachineFactory } from './tools';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
-import type { GrindingPlanningBoardScheduleSource, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
+import type { PlanningBoardLocalOperationType, GrindingPlanningBoardScheduleSource, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
 /** 配膳スマホ: 生産スケジュール一覧（`/api/mobile-placement/schedule`、x-client-key 必須） */
 /** GET /api/mobile-placement/registered-shelves（登録済み棚番候補） */
 export type MobilePlacementRegisteredShelfEntry = RegisteredShelfEntryDto;
@@ -70,6 +70,9 @@ export type MobilePlacementClientCapabilities = {
   shelfLayoutEditEnabled: boolean;
   haizenEdgeEnabled: boolean;
   planningBoardOfflineEnabled?: boolean;
+  localOperationEnabled?: boolean;
+  planningBoardSiteKey?: string;
+  planningBoardSupportedOperations?: readonly PlanningBoardLocalOperationType[];
 };
 
 export async function getMobilePlacementClientCapabilities() {

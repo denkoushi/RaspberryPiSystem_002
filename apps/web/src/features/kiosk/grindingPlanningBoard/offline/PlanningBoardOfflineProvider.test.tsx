@@ -58,6 +58,7 @@ describe('PlanningBoardOfflineProvider', () => {
     view.rerender(<PlanningBoardOfflineProvider config={config}><StatefulChild /></PlanningBoardOfflineProvider>);
     await flush(); await advance(5_000);
     expect(current.enabled).toBe(true);
+    expect(current.persistence).toBeNull();
     expect(screen.getByRole('dialog')).toBe(dialog);
     view.rerender(<PlanningBoardOfflineProvider config={initial}><StatefulChild /></PlanningBoardOfflineProvider>);
     await flush();
@@ -104,6 +105,22 @@ describe('PlanningBoardOfflineProvider', () => {
     expect(await result).toBe(false);
     expect(commit).not.toHaveBeenCalled();
   });
+  it.each(['resolve', 'reject'])('ignores an older same-key refresh that finishes last (%s)', async (mode) => {
+    await online();
+    let finish!: () => void;
+    const first = new Promise<string>((resolve, reject) => {
+      finish = () => mode === 'resolve' ? resolve('old') : reject(new Error('late failure'));
+    });
+    const read = vi.fn().mockReturnValueOnce(first).mockResolvedValueOnce('new');
+    const commit = vi.fn();
+    current.registerRead('test', { read, commit });
+    const older = current.refreshRead('test');
+    expect(await current.refreshRead('test')).toBe(true);
+    finish();
+    expect(await older).toBe(false);
+    expect(commit).toHaveBeenCalledExactlyOnceWith('new');
+  });
+
   it('preserves read failures as rejections without committing', async () => {
     await online();
     const error = new Error('read failed');

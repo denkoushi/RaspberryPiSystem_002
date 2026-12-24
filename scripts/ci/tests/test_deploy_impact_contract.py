@@ -129,6 +129,44 @@ class DeployImpactContractTests(unittest.TestCase):
         self.assertEqual(result.inferred_targets, frozenset())
         self.assertEqual(result.deploy_components, tuple())
 
+    def test_dgx_local_llm_system_has_no_runtime_target(self) -> None:
+        for path, surfaces in (
+            ("scripts/dgx-local-llm-system/control-server.py", {"ci"}),
+            ("scripts/dgx-local-llm-system/systemd/dgx-llm-control.service", {"ci", "systemd"}),
+        ):
+            with self.subTest(path=path):
+                result = assess(
+                    parse_table(
+                        table(
+                            Risk="db-auth-systemd-deploy",
+                            **{
+                                "Changed surfaces": ", ".join(sorted(surfaces)),
+                                "Required files/artifacts": "DGX local LLM tools",
+                            },
+                        )
+                    ),
+                    actual_classification(path),
+                )
+                self.assertEqual(result.inferred_surfaces, frozenset(surfaces))
+                self.assertEqual(result.inferred_risk, "db-auth-systemd-deploy")
+                self.assertEqual(result.inferred_targets, frozenset())
+                self.assertEqual(result.deploy_components, tuple())
+
+    def test_part_measurement_is_an_api_change_on_the_server(self) -> None:
+        result = assess(
+            parse_table(
+                table(
+                    Risk="api-agent-config",
+                    **{"Target machines": "pi5", "Changed surfaces": "api"},
+                )
+            ),
+            actual_classification("scripts/part-measurement/baseline_placement/pipeline.py"),
+        )
+        self.assertEqual(result.inferred_surfaces, frozenset({"api"}))
+        self.assertEqual(result.inferred_risk, "api-agent-config")
+        self.assertEqual(result.inferred_targets, frozenset({"pi5"}))
+        self.assertEqual(result.deploy_components, ("server-app",))
+
     def test_classifier_and_lifecycle_changes_keep_runtime_targets_empty(self) -> None:
         changes = classify_changes(
             [

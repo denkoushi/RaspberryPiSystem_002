@@ -4,6 +4,7 @@ import { INSPECTION_DRAWING_PLACE_POINTER_MOVE_THRESHOLD_PX } from '../../part-m
 
 import { ghostOffset } from './gantt/usePlanningBoardSharedDrag';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { pageZoom } from './pageZoom';
 
 const HOLD_MS = 450;
@@ -61,7 +62,8 @@ export function usePlanningBoardPaneOrder(
   disabled: boolean,
   { startOnMove = false }: { startOnMove?: boolean } = {}
 ) {
-  const { gate, frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   // Browser-local storage deliberately keeps each kiosk's layout independent.
   const key = `kiosk.planning-board.resource-panes:${scope}`;
   const [saved, setSaved] = useState(() => ({ key, order: readOrder(key) }));
@@ -104,7 +106,7 @@ export function usePlanningBoardPaneOrder(
   }, [clear, disabled, frozen, resources]);
 
   const save = useCallback((next: string[]) => {
-    if (!gate.attempt()) return;
+    if (!gate.attemptLocal()) return;
     // Keep temporarily absent resources so filtering does not erase their saved position.
     let index = 0;
     const persisted = storedOrder.map((resource) => order.includes(resource) ? next[index++]! : resource);
@@ -150,7 +152,7 @@ export function usePlanningBoardPaneOrder(
   }, [paneAtPoint]);
 
   const start = useCallback((drag: PaneDrag) => {
-    if (pending.current !== drag || drag.ghost || !gate.canWrite()) return;
+    if (pending.current !== drag || drag.ghost || !gate.canAcceptLocal()) return;
     if (drag.timer !== null) clearTimeout(drag.timer);
     drag.timer = null;
     const ghost = document.createElement('div');
@@ -189,7 +191,7 @@ export function usePlanningBoardPaneOrder(
   }, [flush, gate, paneAtPoint]);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>, resource: string) => {
-    if (!gate.attempt()) return;
+    if (!gate.attemptLocal()) return;
     if (disabled || pending.current || event.button !== 0 || event.isPrimary === false) return;
     const handle = event.currentTarget;
     let scrollParent = handle.parentElement;
@@ -238,7 +240,7 @@ export function usePlanningBoardPaneOrder(
   const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>, resource: string) => {
     if (event.key === 'Escape') clear();
     if (disabled || !event.altKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    if (!gate.attempt()) return;
+    if (!gate.attemptLocal()) return;
     const direction = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
     const target = order[order.indexOf(resource) + direction];
     if (target) move(resource, target);

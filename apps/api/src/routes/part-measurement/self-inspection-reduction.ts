@@ -71,14 +71,15 @@ const policyBodySchema = z.object({
   accessPassword: accessPasswordSchema
 });
 
-const addApproverBodySchema = z.object({ employeeTagUid: tagUidSchema, accessPassword: accessPasswordSchema });
+const byName = z.object({ employeeId: z.string().guid() });
+const employeeSchema = z.xor([z.object({ employeeTagUid: tagUidSchema }), byName]);
+const addApproverBodySchema = z.object({ accessPassword: accessPasswordSchema }).and(employeeSchema);
 const removeApproverBodySchema = z.object({ accessPassword: accessPasswordSchema });
 const approverIdParamsSchema = z.object({ id: z.string().guid() });
 
 const changePointBodySchema = partKeySchema.extend({
-  kind: z.enum(['TOOL_CHANGE', 'SETUP_CHANGE', 'MATERIAL_LOT', 'MACHINE_REPAIR', 'PROGRAM_CHANGE', 'OTHER']),
-  employeeTagUid: tagUidSchema
-});
+  kind: z.enum(['TOOL_CHANGE', 'SETUP_CHANGE', 'MATERIAL_LOT', 'MACHINE_REPAIR', 'PROGRAM_CHANGE', 'OTHER'])
+}).and(employeeSchema);
 
 const decisionBodySchema = partKeySchema.extend({
   direction: z.enum(['reduce', 'restore']),
@@ -87,9 +88,8 @@ const decisionBodySchema = partKeySchema.extend({
     z.object({ mode: z.enum(['full', 'first_last', 'single']), fixedCount: z.null() })
   ]),
   periodDays: periodDaysSchema,
-  cpkThreshold: cpkThresholdSchema,
-  approverEmployeeTagUid: tagUidSchema
-});
+  cpkThreshold: cpkThresholdSchema
+}).and(z.xor([z.object({ approverEmployeeTagUid: tagUidSchema }), byName]));
 
 function toKey(body: z.infer<typeof partKeySchema>) {
   return {
@@ -145,7 +145,10 @@ export function registerSelfInspectionReductionRoutes(app: FastifyInstance, deps
     async (request) => {
       const body = addApproverBodySchema.parse(request.body);
       const addedBy = await requireSettingsAccess(request, body.accessPassword);
-      return { approvers: await addSelfInspectionReductionApprover(body.employeeTagUid, addedBy) };
+      return { approvers: await addSelfInspectionReductionApprover(
+        'employeeId' in body ? { employeeId: body.employeeId, clientDeviceId: await tryGetClientDeviceId(request.headers) } : body.employeeTagUid,
+        addedBy
+      ) };
     }
   );
 
@@ -168,7 +171,7 @@ export function registerSelfInspectionReductionRoutes(app: FastifyInstance, deps
       const changePoint = await recordSelfInspectionChangePoint({
         key: toKey(body),
         kind: body.kind,
-        employeeTagUid: body.employeeTagUid,
+        ...('employeeId' in body ? { employeeId: body.employeeId } : { employeeTagUid: body.employeeTagUid }),
         clientDeviceId: (await tryGetClientDeviceId(request.headers)) ?? null
       });
       return { changePoint };
@@ -186,7 +189,7 @@ export function registerSelfInspectionReductionRoutes(app: FastifyInstance, deps
         expectedTarget: body.expectedTarget,
         periodDays: body.periodDays,
         cpkThreshold: body.cpkThreshold,
-        approverEmployeeTagUid: body.approverEmployeeTagUid,
+        ...('employeeId' in body ? { employeeId: body.employeeId } : { approverEmployeeTagUid: body.approverEmployeeTagUid }),
         clientDeviceId: (await tryGetClientDeviceId(request.headers)) ?? null
       });
       return { decision };

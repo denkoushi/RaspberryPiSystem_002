@@ -1,3 +1,4 @@
+import { GRINDING_PLANNING_BOARD_PROCESSES } from '@raspi-system/shared-types';
 import { Prisma } from '@prisma/client';
 
 import { isMachineSectionAssigned } from './machine-section-assignee.js';
@@ -16,7 +17,7 @@ import type { DScheduleMinutesBlock, DScheduleMinutesWarning } from './parse-d-s
 
 import type { DScheduleMinutesMetrics } from './import-summary.js';
 
-type RegistrationOwnership = { planningBoards: Record<string, string[]>; searchHistory: string[]; metrics?: DScheduleMinutesMetrics };
+type RegistrationOwnership = { planningBoards: Record<string, string[]>; cuttingPlanningBoards?: Record<string, string[]>; searchHistory: string[]; metrics?: DScheduleMinutesMetrics };
 
 /** Run after persistence; no scheduler or HTTP entry point is installed here. */
 export async function autoRegisterDScheduleMinutes(input: { runId: string; blocks: DScheduleMinutesBlock[] }): Promise<void> {
@@ -50,6 +51,8 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
         orderBy: [{ meetingDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }]
       });
       const otherOwnership = (otherRun?.autoRegisteredSeibans ?? { planningBoards: {}, searchHistory: [] }) as RegistrationOwnership;
+      // Before the split, both orders inherited the same automatic registrations.
+      ownership = { ...ownership, cuttingPlanningBoards: ownership.cuttingPlanningBoards ?? ownership.planningBoards };
       const otherFile = new Set(otherRun ? (await prisma.productionScheduleDScheduleMinutesKindMembership.findMany({
         where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, kind: otherRun.kind, lastSourceRunId: otherRun.id },
         select: { fseiban: true }
@@ -68,8 +71,8 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
       ).flatMap((block) => [block.seiban, ...block.aliasSeibans]).filter((seiban) => !unavailable.has(seiban)))];
       const [sites, existingBoards, sharedState] = await Promise.all([
         prisma.site.findMany({ select: { key: true }, orderBy: { key: 'asc' } }),
-        prisma.productionScheduleGrindingPlanningBoardState.findMany({
-          where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }, select: { siteKey: true, seibanOrder: true }
+        prisma.productionScheduleGrindingPlanningBoardProcessState.findMany({
+          where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, process: { in: [...GRINDING_PLANNING_BOARD_PROCESSES] } }, select: { siteKey: true, seibanOrder: true }
         }),
         getProductionScheduleSearchState('shared')
       ]);
@@ -144,32 +147,38 @@ export async function autoRegisterDScheduleMinutes(input: { runId: string; block
       };
 
       const existingBoardKeys = new Set(existingBoards.map((board) => board.siteKey));
-      for (const siteKey of new Set([...sites.map((site) => site.key), ...existingBoards.map((board) => board.siteKey)])) {
-        // A new board is seeded from shared history by the existing state service.
+      for (const siteKey of new Set([...sites.map((site) => site.key), ...existingBoardKeys])) {
+        // Both processes of a new board start with the same shared history.
         const inherited = existingBoardKeys.has(siteKey) ? [] : previousOwnership.searchHistory;
         const otherInherited = existingBoardKeys.has(siteKey) ? [] : otherOwnership.searchHistory;
-        // The ownership checkpoint also marks boards already reconciled by this run.
-        const needsReconciliation = existingBoardKeys.has(siteKey) && !Object.hasOwn(ownership.planningBoards, siteKey);
-        const recheckBoard = needsReconciliation && rechecked.size > 0;
-        const repositionBoard = needsReconciliation && firstPartsDates.size > 0;
-        const checkpointBoard = recheckBoard || repositionBoard;
-        await reconcile(previousOwnership.planningBoards[siteKey] ?? inherited, ownership.planningBoards[siteKey] ?? [],
-        otherOwnership.planningBoards[siteKey] ?? otherInherited, async () => {
-          const state = await getOrCreateState(siteKey);
-          const entries = stateOrder(state);
-          const needsWrite = recheckBoard && (state.uncheckedFseibans == null ? entries : stateUncheckedFseibans(state))
-            .some((fseiban) => rechecked.has(fseiban));
-          return { entries, revision: boardRevision(state), needsWrite };
-        }, async (fseibans, sourceRevision, saveProgress, additions) => {
-          const nonMachineAdditions = additions.filter((fseiban) => nonMachineAssignees.has(fseiban));
-          const completion = await readMachiningCompletionBySeiban(siteKey, nonMachineAdditions);
-          const newUncheckedFseibans = nonMachineAdditions.filter((fseiban) => completion.get(fseiban) !== 'unfinished');
-          await updateGrindingPlanningBoardSeibanOrder({
-            siteKey, fseibans, sourceRevision, newUncheckedFseibans,
-            ...(recheckBoard ? { recheckedFseibans: rechecked } : {})
-          }, checkpointBoard ? saveProgress : undefined);
-          if (!checkpointBoard) await saveProgress(prisma);
-        }, (owned) => ({ planningBoards: { ...ownership.planningBoards, [siteKey]: owned } }), repositionBoard);
+        let checked: { key: string; result: Awaited<ReturnType<typeof readMachiningCompletionBySeiban>> } | undefined;
+        for (const process of GRINDING_PLANNING_BOARD_PROCESSES) {
+          const field = process === 'grinding' ? 'planningBoards' : 'cuttingPlanningBoards';
+          const needsReconciliation = existingBoardKeys.has(siteKey) && !Object.hasOwn(ownership[field]!, siteKey);
+          const recheckBoard = needsReconciliation && rechecked.size > 0;
+          const repositionBoard = needsReconciliation && firstPartsDates.size > 0;
+          const checkpointBoard = recheckBoard || repositionBoard;
+          await reconcile((previousOwnership[field] ?? previousOwnership.planningBoards)[siteKey] ?? inherited, ownership[field]?.[siteKey] ?? [],
+            (otherOwnership[field] ?? otherOwnership.planningBoards)[siteKey] ?? otherInherited, async () => {
+            const board = await getOrCreateState(siteKey);
+            const state = board.processStates[process];
+            const entries = stateOrder(state);
+            const needsWrite = recheckBoard && (state.legacyUnchecked ? entries : stateUncheckedFseibans(state))
+              .some((fseiban) => rechecked.has(fseiban));
+            return { entries, revision: boardRevision(board), needsWrite };
+          }, async (fseibans, sourceRevision, saveProgress, additions) => {
+            const nonMachineAdditions = additions.filter((fseiban) => nonMachineAssignees.has(fseiban));
+            const key = JSON.stringify(nonMachineAdditions);
+            const completion = checked?.key === key ? checked.result : await readMachiningCompletionBySeiban(siteKey, nonMachineAdditions);
+            checked = { key, result: completion };
+            const newUncheckedFseibans = nonMachineAdditions.filter((fseiban) => completion.get(fseiban) !== 'unfinished');
+            await updateGrindingPlanningBoardSeibanOrder({
+              siteKey, process, fseibans, sourceRevision, newUncheckedFseibans,
+              ...(recheckBoard ? { recheckedFseibans: rechecked } : {})
+            }, checkpointBoard ? saveProgress : undefined);
+            if (!checkpointBoard) await saveProgress(prisma);
+          }, (owned) => ({ [field]: { ...ownership[field], [siteKey]: owned } }), repositionBoard);
+        }
       }
       await reconcile(previousOwnership.searchHistory, ownership.searchHistory, otherOwnership.searchHistory, async () => {
         const state = await getProductionScheduleSearchState('shared');

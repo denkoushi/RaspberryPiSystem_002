@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../../lib/sha256.js';
 import sharp from 'sharp';
 
 import type { GmailMessage, GmailMessagePart } from '../backup/gmail-api-client.js';
@@ -64,10 +64,6 @@ function isJsonPart(part: Pick<AttachmentPart, 'filename' | 'mimeType'>): boolea
 
 function decodeInlineData(data: string): Buffer {
   return Buffer.from(data, 'base64url');
-}
-
-function sha256(value: Buffer | string): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 function stableJson(value: unknown): string {
@@ -213,14 +209,14 @@ export async function resolveItemInventoryGmailPacket(params: {
     if (metadata.format?.toLowerCase() !== 'jpeg' && metadata.format?.toLowerCase() !== 'jpg') {
       throw new ItemInventoryManifestError(`Referenced image ${reference.image} must be a JPEG image`);
     }
-    photos.push({ index: reference.index, filename: reference.image, buffer, sha256: sha256(buffer) });
+    photos.push({ index: reference.index, filename: reference.image, buffer, sha256: sha256Hex(buffer) });
   }
   const warnings = parts
     .filter((part) => part !== manifestPart)
     .map((part) => normalizeFilename(part.filename))
     .filter((name) => name && !referenced.has(name))
     .map((name) => `Unreferenced attachment ignored: ${name}`);
-  const contentHash = sha256(`${stableJson(manifest)}\n${photos
+  const contentHash = sha256Hex(`${stableJson(manifest)}\n${photos
     .slice()
     .sort((left, right) => left.index - right.index)
     .map((photo) => `${photo.index}\t${photo.filename}\t${photo.sha256}`)

@@ -1,3 +1,5 @@
+import { DS1214_PROFILE } from '../../inference/config/dgx-active-model-runtime-state.js';
+import { isBusinessProfileSwitchEnabled } from '../../inference/config/business-profile-intent.js';
 import {
   asString,
   asStringArray,
@@ -82,7 +84,7 @@ export type DgxModelRuntimeProfile = {
 
 export type DgxResourceSharedState = {
   owner: 'business' | 'private' | 'experiment' | 'unknown';
-  status: 'preparing' | 'ready' | 'released' | 'unknown';
+  status: 'preparing' | 'ready' | 'released' | 'failed' | 'unknown';
   updatedAt: string;
   action: string;
   reason: string | null;
@@ -179,7 +181,7 @@ export function parseDgxResourceSharedState(value: unknown): DgxResourceSharedSt
   const backend = asString(value.backend);
   return {
     owner: owner === 'business' || owner === 'private' || owner === 'experiment' ? owner : 'unknown',
-    status: status === 'preparing' || status === 'ready' || status === 'released' ? status : 'unknown',
+    status: status === 'preparing' || status === 'ready' || status === 'released' || status === 'failed' ? status : 'unknown',
     updatedAt: asString(value.updatedAt) ?? '',
     action: asString(value.action) ?? '',
     reason: asString(value.reason) ?? null,
@@ -216,7 +218,7 @@ export function normalizeDgxModelProfile(value: unknown): DgxBusinessModelProfil
     recommended: value.recommended === true,
     ...(typeof value.censored === 'boolean' ? { censored: value.censored } : {}),
     businessOrchestrationEligible: value.businessOrchestrationEligible !== false,
-    enabled: value.enabled !== false,
+    enabled: id === DS1214_PROFILE ? value.enabled === true : value.enabled !== false,
     status: status === 'available' || status === 'unavailable' ? status : 'unknown',
     ...(asString(value.descriptionJa) ? { descriptionJa: asString(value.descriptionJa)! } : {}),
     ...(asString(value.sourceModelRef) ? { sourceModelRef: asString(value.sourceModelRef)! } : {}),
@@ -282,6 +284,7 @@ export async function fetchDgxModelProfilesOverview(input: {
   timeoutMs: number;
   businessDeepseekSwitchEnabled?: boolean;
   businessQwen38SwitchEnabled?: boolean;
+  businessDs41f1214SwitchEnabled?: boolean;
 }): Promise<DgxModelProfilesOverview> {
   if (!input.baseUrl || !input.sharedToken) {
     return enrichModelProfilesOverview({
@@ -327,8 +330,7 @@ export async function fetchDgxModelProfilesOverview(input: {
       : [];
     const visibleProfiles = profiles.filter((profile) =>
       (profile.id !== 'business_deepseek_v41_flash_tp2' || input.businessDeepseekSwitchEnabled) &&
-      (profile.id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' ||
-        (input.businessDeepseekSwitchEnabled && input.businessQwen38SwitchEnabled)));
+      isBusinessProfileSwitchEnabled(profile.id, input));
 
     const activeProfileId = asString(body.activeProfileId) ?? null;
     const activeStateBackend = parseActiveStateBackend(body.state);
@@ -371,21 +373,21 @@ export async function fetchBusinessModelSwitchCapability(input: {
   sharedToken?: string;
   fetchImpl: typeof fetch;
   timeoutMs: number;
-  modelProfileId?: string;
-}): Promise<boolean> {
-  if (!input.baseUrl || !input.sharedToken) return false;
+}): Promise<(id: string) => boolean> {
+  if (!input.baseUrl || !input.sharedToken) return () => false;
   const { signal, cleanup } = createTimeoutSignal(input.timeoutMs);
   try {
     const response = await input.fetchImpl(new URL('/system/business-model-switch-capability', input.baseUrl), {
       method: 'GET', headers: { 'X-LLM-Token': input.sharedToken }, signal,
     });
-    if (!response.ok) return false;
+    if (!response.ok) return () => false;
     const value: unknown = await response.json();
-    return isRecord(value) && value.enabled === true && value.contractVersion === 1 &&
-      (input.modelProfileId !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' ||
-        asStringArray(value.supportedBusinessProfileIds).includes(input.modelProfileId));
+    if (!isRecord(value) || value.enabled !== true || value.contractVersion !== 1) return () => false;
+    const supported = asStringArray(value.supportedBusinessProfileIds);
+    return (id) => (id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' &&
+      id !== DS1214_PROFILE) || supported.includes(id);
   } catch {
-    return false;
+    return () => false;
   } finally {
     cleanup();
   }

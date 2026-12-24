@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import * as browserPool from '../../../signage/loan-grid/playwright/playwright-browser-pool.js';
 import { aggregateInventoryUsage, inventoryPeriod } from '../inventory-usage.js';
-import { buildLabels } from '../page-data.js';
+import { assembleWeeklySummaryPageData, buildLabels } from '../page-data.js';
 import { buildWeeklySummaryHtml, renderWeeklySummaryPdf } from '../weekly-summary-pdf.js';
 import { EMPTY, makePageData, NORMAL, type FixtureSize } from './page-fixture.js';
 
@@ -99,6 +99,88 @@ const count = (text: string, token: string) => text.split(token).length - 1;
 
 describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
   afterAll(browserPool.closeSharedChromium);
+
+  it('状況表の直前に切削・研削の順で各2図を置き、区画内に名前を描く', async () => {
+    const data = makePageData(NORMAL);
+    for (const machine of data.coverage.machines) {
+      machine.cols[0]!.pg = 'A';
+      machine.cols[1]!.nm = 'ＷＷＷＷＷＷＷＷ 長い部品の名前';
+    }
+    const browser = await browserPool.getSharedChromium();
+    const pdf = await renderWeeklySummaryPdf(browser, data);
+    const page = await browser.newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(data));
+      const result = await page.evaluate(`(() => {
+        const maps = [...document.querySelectorAll('section.covmap')];
+        return {
+          pages: document.querySelectorAll('section.page').length,
+          order: maps.map(s => s.querySelector('.sub').textContent.split(' ')[0]),
+          next: maps.map(s => s.nextElementSibling.querySelector('h1').textContent),
+          diagrams: maps.flatMap(s => [...s.querySelectorAll('svg')].map(svg => {
+            const cells = [...svg.querySelectorAll('rect:not(.frame)')];
+            return cells.length;
+          })),
+          fits: maps.every(s => s.querySelector('.area') && [...s.querySelectorAll('.area')].every(g =>
+            g.getBBox().width <= +g.dataset.width + 0.1 && g.getBBox().height <= +g.dataset.height + 0.1)),
+        };
+      })()`);
+      expect(result).toEqual({
+        pages: pageCount(pdf), order: ['切削', '研削'], next: ['機種別自主検査マップ', '機種別自主検査状況'],
+        diagrams: [15, 15, 66, 66], fits: true,
+      });
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('件数の少ない区画があっても、大きい区画のマスは潰れない', async () => {
+    const data = makePageData(NORMAL);
+    data.coverage.machines = [{
+      m: 'A-1',
+      cols: [{ nm: '大', h: '', pg: 'A', dr: true }, { nm: '小', h: '', pg: 'B', dr: true }],
+      rows: Array.from({ length: 300 }, (_, i) => ({ s: String(i), cells: ['todo', i === 0 ? 'done' : 'none'] })),
+    }];
+    const browser = await browserPool.getSharedChromium();
+    const page = await browser.newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(assembleWeeklySummaryPageData(data as never)));
+      const widths = await page.evaluate(`(() => {
+        const svg = document.querySelector('section.covmap svg');
+        return [...svg.querySelectorAll('rect:not(.frame)')].map(c => +c.getAttribute('width'));
+      })()`) as number[];
+      expect(widths).toHaveLength(301);
+      expect(Math.max(...widths)).toBeGreaterThan(15);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('1つの図の中では、マスの大きさが同じで、全部のマスが共通のマス目に乗る', async () => {
+    const data = makePageData(NORMAL);
+    data.coverage.machines = Array.from({ length: 5 }, (_, m) => ({
+      m: `M${m}-1`,
+      cols: Array.from({ length: 4 + m * 3 }, (_, c) => ({ nm: `部品${c}`, h: `H${c}`, pg: `R${m}${c % 3}`, dr: true })),
+      rows: Array.from({ length: 6 + m * 4 }, (_, r) => ({ s: String(r), cells: Array.from({ length: 4 + m * 3 }, (_, c) => ['done', 'missm', 'nd', 'todo', 'none'][(r + c * m) % 5]!) })),
+    }));
+    const browser = await browserPool.getSharedChromium();
+    const page = await browser.newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(assembleWeeklySummaryPageData(data as never)));
+      const grids = await page.evaluate(`[...document.querySelectorAll('section.covmap svg')].map(svg => {
+        const cells = [...svg.querySelectorAll('rect:not(.frame)')].map(c => ['x', 'y', 'width'].map(k => +c.getAttribute(k)));
+        const xs = [...new Set(cells.map(c => c[0]))].sort((a, b) => a - b), ys = [...new Set(cells.map(c => c[1]))].sort((a, b) => a - b);
+        const step = Math.min(...xs.slice(1).map((x, i) => x - xs[i])), span = xs.at(-1) - xs[0];
+        const pitch = span / Math.round(span / step); // 座標は 0.1px に丸めてあるので、端から端の幅で刻みを求める
+        const onGrid = v => v.length < 2 || !isFinite(pitch) || v.every(x => Math.abs(x - v[0] - Math.round((x - v[0]) / pitch) * pitch) < 0.2);
+        return { cells: cells.length, sizes: new Set(cells.map(c => c[2])).size, grid: onGrid(xs) && onGrid(ys) };
+      })`) as { cells: number; sizes: number; grid: boolean }[];
+      expect(grids.length).toBeGreaterThan(0);
+      for (const grid of grids) expect(grid).toMatchObject({ sizes: 1, grid: true });
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
 
   it('(a) 普通の件数: ページ数が一致し、PDF に動くものが無い', async () => {
     const { pdf, sections } = await renderReal(NORMAL);

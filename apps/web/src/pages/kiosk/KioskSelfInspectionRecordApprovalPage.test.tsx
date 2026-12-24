@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +12,7 @@ import {
 
 import { KioskSelfInspectionRecordApprovalPage } from './KioskSelfInspectionRecordApprovalPage';
 
+const mockNameEnabled = vi.fn();
 const mockUseSelfInspectionRegistrationPolicy = vi.fn();
 const mockUpdateRegistrationPolicy = vi.fn();
 const mockUseSelfInspectionRecordApprovals = vi.fn();
@@ -31,6 +33,10 @@ vi.mock('../../api/client', () => ({
 }));
 
 vi.mock('../../api/hooks', () => ({
+  useKioskConfig: () => ({ data: mockNameEnabled() }),
+  useKioskEmployees: () => ({
+    data: [{ id: 'employee-1', displayName: '承認者A', department: '製造部', section: '機械課' }]
+  }),
   useSelfInspectionRegistrationPolicy: (...args: unknown[]) =>
     mockUseSelfInspectionRegistrationPolicy(...args),
   useUpdateSelfInspectionRegistrationPolicy: () => ({
@@ -114,11 +120,16 @@ function makeDetail(session: ReturnType<typeof makeSession>) {
 function renderPage(
   initialEntry = '/kiosk/part-measurement/self-inspection/record-approvals'
 ) {
+  const client = new QueryClient();
   const page = () => (
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route
           path="/kiosk/part-measurement/self-inspection/record-approvals"
+          element={<KioskSelfInspectionRecordApprovalPage />}
+        />
+        <Route
+          path="/kiosk/viewer/self-inspection/record-approvals"
           element={<KioskSelfInspectionRecordApprovalPage />}
         />
         <Route
@@ -128,7 +139,9 @@ function renderPage(
       </Routes>
     </MemoryRouter>
   );
-  const view = render(page());
+  const view = render(page(), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  });
   return { ...view, rerenderPage: () => view.rerender(page()) };
 }
 
@@ -146,6 +159,7 @@ async function scanApproverTag(view: ReturnType<typeof renderPage>, uid: string)
 
 describe('KioskSelfInspectionRecordApprovalPage', () => {
   beforeEach(() => {
+    mockNameEnabled.mockReturnValue(false);
     mockUseSelfInspectionRegistrationPolicy.mockReset();
     mockUpdateRegistrationPolicy.mockReset();
     mockUseSelfInspectionRecordApprovals.mockReset();
@@ -383,6 +397,49 @@ describe('KioskSelfInspectionRecordApprovalPage', () => {
     expect(screen.getByRole('cell', { name: '基準 12' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'OK/NG判定' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: '19 - 21' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['許可端末', '/kiosk/part-measurement/self-inspection/record-approvals', true],
+    ['設定取得前のタブレット', '/kiosk/viewer/self-inspection/record-approvals', undefined]
+  ] as const)('%sでは名前を選んで社員IDで承認する', async (_, path, enabled) => {
+    mockNameEnabled.mockReturnValue(enabled);
+    const session = makeSession('approvable', { recordApprovalState: 'approvable' });
+    mockUseSelfInspectionRecordApprovals.mockReturnValue({ data: { sessions: [session] } });
+    mockUseSelfInspectionRecordApprovalSession.mockReturnValue({ data: makeDetail(session) });
+    const approve = vi.fn().mockResolvedValue(undefined);
+    mockUseApproveRecordApproval.mockReturnValue({ mutateAsync: approve });
+
+    renderPage(path);
+    fireEvent.click(screen.getByRole('button', { name: '承認を開始' }));
+    expect(screen.queryByRole('button', { name: '承認を開始' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '承認者A' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '承認して完了' })); });
+    expect(nfcState.enabledCalls).not.toContain(true);
+    expect(approve).toHaveBeenCalledExactlyOnceWith({
+      sessionId: session.id, employeeId: 'employee-1', comment: null
+    });
+  });
+
+  it('許可のないキオスクでは名簿を出さず社員タグで承認する', async () => {
+    const session = makeSession('approvable', { recordApprovalState: 'approvable' });
+    mockUseSelfInspectionRecordApprovals.mockReturnValue({ data: { sessions: [session] } });
+    mockUseSelfInspectionRecordApprovalSession.mockReturnValue({ data: makeDetail(session) });
+    const resolve = vi.fn().mockResolvedValue(employeeTag('A'));
+    mockUseResolveApprover.mockReturnValue({ mutateAsync: resolve });
+    const approve = vi.fn().mockResolvedValue(undefined);
+    mockUseApproveRecordApproval.mockReturnValue({ mutateAsync: approve });
+
+    const view = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '承認を開始' }));
+    expect(screen.queryByRole('button', { name: '承認者A' })).toBeNull();
+    expect(nfcState.enabledCalls.at(-1)).toBe(true);
+    await scanApproverTag(view, 'A');
+    expect(resolve).toHaveBeenCalledWith({ uid: 'A' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '承認して完了' })); });
+    expect(approve).toHaveBeenCalledExactlyOnceWith({
+      sessionId: session.id, approverEmployeeTagUid: 'A', comment: null
+    });
   });
 
   it('keeps NFC off until approval is explicitly started and disables it while resolving a tag', async () => {

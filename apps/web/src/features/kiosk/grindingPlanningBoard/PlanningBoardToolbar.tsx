@@ -8,6 +8,7 @@ import { PlanningBoardPinIcon } from './gantt/PlanningBoardPinIcon';
 import { PlanningBoardSeibanDrawerButton } from './gantt/planningBoardSeibanDrawer';
 import { GANTT_SCALES, ganttScaleLabel } from './gantt/usePersistedPlanningBoardGanttScale';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { pageZoom } from './pageZoom';
 import { PlanningBoardDropdown } from './PlanningBoardDropdown';
 import { PlanningBoardOrderScan } from './PlanningBoardOrderScan';
@@ -127,6 +128,7 @@ export type PlanningBoardToolbarProps = {
   canUndoOrder?: boolean;
   overlapCount?: number;
   onNextOverlap?: () => void;
+  localBase?: import('./offline/planningBoardOutbox').Confirmed;
   plant?: PlanningBoardPlant;
   onPlantChange?: (plant: PlanningBoardPlant) => void;
   scheduleSource?: GrindingPlanningBoardScheduleSource;
@@ -157,7 +159,7 @@ export type PlanningBoardToolbarProps = {
 
 const formatWait = (minutes: number) => `${Math.floor(minutes / 60)}時間${String(minutes % 60).padStart(2, '0')}分`;
 
-export function PlanningBoardToolbar({
+export function PlanningBoardToolbar({ localBase,
   plant = 'mishima', onPlantChange, scheduleSource = 'both', onScheduleSourceChange,
   onOrderScan, focusedSeiban = null, onClearSeibanFocus,
   largeScreen = false, onToggleLargeScreen,
@@ -213,7 +215,8 @@ export function PlanningBoardToolbar({
     setRequestedMode(next);
     startModeTransition(() => onGanttModeChange?.(next));
   };
-  const { frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const [pairsOpen, setPairsOpen] = useState(false);
   const pairsButton = category === 'grinding' && <button type="button" aria-haspopup="dialog" disabled={frozen || Boolean(orderPreview)}
     onClick={() => setPairsOpen(true)}
@@ -333,7 +336,7 @@ export function PlanningBoardToolbar({
       {!orderPreview && <button type="button" aria-pressed={scawEnabled} disabled={scopeDisabled} onClick={onToggleScawMode}
         className={clsx('grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border text-[11px] font-bold', scawEnabled ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>SCAW</button>}
       {(!onToggleGantt || !ganttEnabled) && pairsButton}
-      {pairsOpen && <PlanningBoardPairsDialog plant={plant} onClose={() => setPairsOpen(false)} />}
+      {pairsOpen && <PlanningBoardPairsDialog localBase={localBase} plant={plant} onClose={() => setPairsOpen(false)} />}
       {onOrderScan && <PlanningBoardOrderScan onScan={onOrderScan} />}
       {!ganttEnabled && focusedSeiban && <div className="flex shrink-0 items-center gap-1 rounded-md border border-slate-600 pl-2 text-sm">
         <span>製番 {focusedSeiban}</span>

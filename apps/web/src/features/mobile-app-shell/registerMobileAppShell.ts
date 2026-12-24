@@ -1,5 +1,6 @@
 import { readProductionBuildConfig } from '../../config/productionBuildConfig';
 import { isKioskOfflineShellTerminal } from '../kiosk/offlineShell/registerKioskOfflineShell';
+import { tabletInspectionList } from '../part-measurement/selfInspectionTabletPath';
 
 let registrationRequested = false;
 let persistenceRequested = false;
@@ -17,7 +18,21 @@ export function isMobileAppShellPath(pathname: string): boolean {
     isKioskViewerPath(pathname) ||
     pathname === '/kiosk/viewer/inspection-drawing' ||
     pathname.startsWith('/kiosk/viewer/inspection-drawing/') ||
+    pathname === tabletInspectionList ||
+    pathname.startsWith(`${tabletInspectionList}/`) ||
     pathname === '/kiosk/purchase-order-lookup' || pathname === '/kiosk/purchase-order-lookup/';
+}
+
+export function isPlanningBoardPath(pathname: string): boolean {
+  return pathname === '/kiosk/production-schedule/planning-board' ||
+    pathname === '/kiosk/production-schedule/planning-board/';
+}
+
+export function isOfflinePlanningBoardAppShell(pathname: string): boolean {
+  return isPlanningBoardPath(pathname) && (
+    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+    (typeof document !== 'undefined' && document.querySelector('meta[name="kiosk-planning-board-offline"]') !== null)
+  );
 }
 
 export function isOfflineMobileAppShell(pathname: string): boolean {
@@ -28,7 +43,8 @@ export function isOfflineMobileAppShell(pathname: string): boolean {
 
 export function registerMobileAppShell(pathname: string): void {
   if (readProductionBuildConfig().isDevelopment) return;
-  if (isKioskViewerPath(pathname) && typeof indexedDB !== 'undefined' && !inspectionDrawingResumeRequested) {
+  // 自主検査の一覧は開始ページにできるので、/kiosk/viewer を通らない起動がある。
+  if ((isKioskViewerPath(pathname) || pathname === tabletInspectionList || pathname === `${tabletInspectionList}/`) && typeof indexedDB !== 'undefined' && !inspectionDrawingResumeRequested) {
     inspectionDrawingResumeRequested = true;
     // Android opens the viewer after restart, before the user visits the editor.
     void import('../part-measurement/inspection-drawing/tabletInspectionDrawingOutbox')

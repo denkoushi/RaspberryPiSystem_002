@@ -47,6 +47,7 @@ vi.mock('../../api/hooks', () => ({
         canProxyOtherDevices: true,
         procedureBoardEnabled: true,
         planningBoardOfflineEnabled: true,
+        localOperationEnabled: false,
         kioskInitialRoute: 'assembly',
         createdAt: '2026-09-26T00:00:00Z',
         updatedAt: '2026-09-26T00:00:00Z'
@@ -59,6 +60,7 @@ vi.mock('../../api/hooks', () => ({
         canProxyOtherDevices: false,
         procedureBoardEnabled: null,
         planningBoardOfflineEnabled: false,
+        localOperationEnabled: true,
         statusClientId: 'raspi4-sessaku-01',
         createdAt: '2026-09-26T00:00:00Z',
         updatedAt: '2026-09-26T00:00:00Z'
@@ -383,18 +385,23 @@ describe('ClientsPage', () => {
 
   it('shows, preserves and submits the planning board offline capability', async () => {
     render(<ClientsPage />);
+    expect(screen.getByTitle('圏外表示')).toHaveTextContent(/^圏外$/);
+    expect(screen.getByTitle('ローカル運用')).toHaveTextContent(/^ローカル$/);
     expect(settings().getByRole('switch', { name: '圏外表示を許可' })).toBeChecked();
+    expect(settings().getByRole('switch', { name: 'ローカル運用を許可' })).not.toBeChecked();
     fireEvent.change(settings().getByLabelText('起動先'), { target: { value: 'borrow_tag' } });
     fireEvent.click(settings().getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ id: 'mac', payload: expect.objectContaining({ planningBoardOfflineEnabled: true }) }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ id: 'mac', payload: expect.objectContaining({ planningBoardOfflineEnabled: true, localOperationEnabled: false }) }));
+    fireEvent.click(settings().getByRole('switch', { name: 'ローカル運用を許可' }));
+    expect(settings().getByRole('switch', { name: '圏外表示を許可' })).toBeChecked();
     fireEvent.click(settings().getByRole('switch', { name: '圏外表示を許可' }));
     fireEvent.click(screen.getByRole('button', { name: /raspi4-sessaku-01/ }));
     expect(settings().getByRole('switch', { name: '圏外表示を許可' })).not.toBeChecked();
     expect(settings().getByRole('button', { name: '保存' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /Mac.*未保存/ }));
-    expect(settings().getByRole('switch', { name: '圏外表示を許可' })).not.toBeChecked();
+    expect(settings().getByRole('switch', { name: 'ローカル運用を許可' })).toBeChecked();
     fireEvent.click(settings().getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(mutateAsync).toHaveBeenLastCalledWith({ id: 'mac', payload: expect.objectContaining({ planningBoardOfflineEnabled: false }) }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenLastCalledWith({ id: 'mac', payload: expect.objectContaining({ planningBoardOfflineEnabled: false, localOperationEnabled: true }) }));
   });
 
   it('joins the status report to its device and lists reports without a device', () => {

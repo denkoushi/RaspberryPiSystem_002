@@ -37,6 +37,7 @@
     mode: '0600'
   loop:
     - {key: PROCEDURE_DOCUMENT_FEEDBACK_ENABLED, value: "{{ procedure_document_feedback_enabled | default(false) | bool | ternary('true', 'false') }}"}
+    - {key: PROCEDURE_DOCUMENT_REVIEW_ENABLED, value: "{{ procedure_document_review_enabled | default(false) | bool | ternary('true', 'false') }}"}
     - {key: PROCEDURE_DOCUMENT_FEEDBACK_LEARNING_CRON, value: "{{ procedure_document_feedback_learning_cron | default('40 5 * * *') }}"}
     - {key: PROCEDURE_DOCUMENT_FEEDBACK_LEARNING_MIN_RATINGS, value: "{{ procedure_document_feedback_learning_min_ratings | default(20) }}"}
     - {key: PROCEDURE_DOCUMENT_FEEDBACK_LEARNING_MAX_DOCUMENTS, value: "{{ procedure_document_feedback_learning_max_documents | default(10) }}"}

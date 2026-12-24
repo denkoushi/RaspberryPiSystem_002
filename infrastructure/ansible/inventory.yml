@@ -75,13 +75,15 @@ all:
           business_hermes_web_base_url: "https://gateway"
           api_business_hermes_api_key: "{{ business_hermes_api_key }}"
           api_business_hermes_model: "{{ business_hermes_model }}"
-          api_business_hermes_timeout_ms: "8000"
+          api_business_hermes_timeout_ms: "30000"
           api_business_hermes_chat_timeout_ms: "180000"
           # Independent consultation Hermes. It is opt-in so the existing
           # assembly-guide service keeps its current behavior. Enabled by the approved rollout.
           # Dedicated domain-separated keys derive from the existing Vault secret unless overridden.
           business_hermes_chat_enabled: "{{ vault_business_hermes_chat_enabled | default(true) }}"
           business_hermes_answer_cache_enabled: true
+          # Measured 2026-12-23 on DeepSeek V4.1 Flash 1214; set to "off" to revert (keep quoted).
+          business_hermes_prepared_answer_thinking: "low"
           hermes_knowledge_enabled: true
           # Nightly inspection-drawing dimension map on the DGX background lane (00:20-05:20 JST).
           part_measurement_drawing_dimension_map_enabled: true
@@ -142,6 +144,7 @@ all:
           api_dgx_resource_metrics_url: "{{ vault_api_dgx_resource_metrics_url | default('') }}"
           api_business_deepseek_switch_enabled: "{{ vault_api_business_deepseek_switch_enabled | default(false) }}"
           api_business_qwen38_switch_enabled: "{{ vault_api_business_qwen38_switch_enabled | default(false) }}"
+          api_business_ds41f_1214_switch_enabled: "{{ vault_api_business_ds41f_1214_switch_enabled | default(false) }}"
           api_dgx_resource_embedding_health_url: "{{ vault_api_dgx_resource_embedding_health_url | default('') }}"
           api_dgx_resource_spark_host_status_url: "{{ vault_api_dgx_resource_spark_host_status_url | default('') }}"
           api_dgx_resource_probe_timeout_ms: "{{ vault_api_dgx_resource_probe_timeout_ms | default('10000') }}"
@@ -620,6 +623,7 @@ all:
               # 仙台工場 1号機(Pi4 9台目、SSD 起動)
               ansible_host: "{{ current_network.raspi4_sendai_01_ip | default(local_network.raspi4_sendai_01_ip) }}"
               ansible_user: raspi4-sendai-01
+              kiosk_storage_type: ssd
               client_agents_hardened: true
               # 画面のセッションを sudo の無い専用ユーザーで動かす(初回導入の後に有効化)
               kiosk_unprivileged_session_enabled: true

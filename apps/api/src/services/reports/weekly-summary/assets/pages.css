@@ -141,3 +141,13 @@ table.t .n1{display:block}
 .idle span{flex:1;min-width:0}.idle small{color:var(--sub);font-size:7.5pt}
 .idle div span{white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.25}
 .mc span{white-space:nowrap;overflow:hidden}
+
+/* 機種別自主検査マップ */
+.covmap{--done:var(--ok);--miss:var(--ng);--nd:var(--warn);--todo:#8b939c}
+.covmap .legend{font-size:10pt;gap:18px}
+.covmap .legend i{width:13px;height:13px}
+.covmap .legend b{margin-left:5px;color:var(--ink)}
+.covmap svg{display:block;width:100%;height:430px;margin-top:4px}
+.covmap .frame{fill:#f3f4f2;stroke:#dcdfdb}
+.covmap .model{font-size:13px;font-weight:700;fill:var(--ink)}
+.covmap .area{font-weight:900;text-anchor:middle;fill:white;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:3px;stroke-linejoin:round}

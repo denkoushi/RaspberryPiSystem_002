@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { buttonClassName } from '../../../components/ui/Button';
 import { KIOSK_SELF_INSPECTION_LIST_PATH, KIOSK_SELF_INSPECTION_REDUCTION_PATH } from '../selfInspectionRoutes';
+import { useSelfInspectionPath } from '../selfInspectionTabletRoutes';
 
 import {
   SELF_INSPECTION_RECORD_APPROVAL_FILTERS,
@@ -45,6 +46,7 @@ export function SelfInspectionRecordApprovalToolbar({
   plantControl
 }: SelfInspectionRecordApprovalToolbarProps) {
   const policyDisabled = policyLoading || policyUpdatePending;
+  const pathFor = useSelfInspectionPath();
 
   return (
     <div className="flex min-h-[60px] flex-wrap items-center gap-2.5 rounded-lg border border-white/15 bg-slate-900/70 py-2 pl-4 pr-2">
@@ -151,14 +153,14 @@ export function SelfInspectionRecordApprovalToolbar({
 
       <span className="mx-1 h-7 w-px bg-white/15" aria-hidden="true" />
       <Link
-        to={KIOSK_SELF_INSPECTION_LIST_PATH}
+        to={pathFor(KIOSK_SELF_INSPECTION_LIST_PATH)}
         aria-label="自主検査画面へ戻る"
         className={buttonClassName('ghostOnDark', 'inline-flex h-11 items-center justify-center whitespace-nowrap')}
       >
         自主検査へ
       </Link>
       <Link
-        to={KIOSK_SELF_INSPECTION_REDUCTION_PATH}
+        to={pathFor(KIOSK_SELF_INSPECTION_REDUCTION_PATH)}
         className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-lg bg-sky-300 px-4 font-bold text-[#06243a] transition hover:brightness-110"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">

@@ -45,7 +45,9 @@ export class OpenAiCompatibleTextAdapter implements TextCompletionPort {
           temperature: request.temperature,
           chat_template_kwargs: {
             enable_thinking: request.enableThinking,
+            ...(request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort }),
           },
+          ...(request.thinkingTokenBudget === undefined ? {} : { thinking_token_budget: request.thinkingTokenBudget }),
         }),
         signal: request.signal ? AbortSignal.any([signal, request.signal]) : signal,
       });

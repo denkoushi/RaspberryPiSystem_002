@@ -4,19 +4,23 @@ import type { ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/cli
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 
-const mocks = vi.hoisted(() => ({ categoryResource: vi.fn(() => true), master: vi.fn(), transaction: vi.fn(), winnerRows: vi.fn(), executeRaw: vi.fn(), queryRaw: vi.fn(), current: vi.fn(), save: vi.fn(), project: vi.fn(),
+import { boardTarget } from '@raspi-system/shared-types';
+const mocks = vi.hoisted(() => ({ categoryResource: vi.fn(() => true), master: vi.fn(), transaction: vi.fn(), winnerRows: vi.fn(), changes: vi.fn(), executeRaw: vi.fn(), queryRaw: vi.fn(), current: vi.fn(), save: vi.fn(), project: vi.fn(),
   details: vi.fn(), completionFlags: vi.fn(), overrides: vi.fn(), overrideRecords: vi.fn(), pieceSets: vi.fn(), pieces: vi.fn(),
   progressRows: vi.fn(),
   partNames: { findMany: vi.fn(), upsert: vi.fn() },
   table: { groupBy: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
-  state: { findUniqueOrThrow: vi.fn(), update: vi.fn() } }));
+  board: { id: 'board', seibanOrder: ['lot', 'other'], processStates: { grinding: { seibanOrder: ['lot'] }, cutting: { seibanOrder: ['other'] } } },
+  state: { update: vi.fn() } }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $queryRaw: mocks.queryRaw, $transaction: mocks.transaction, productionScheduleGrindingPlanningBoardState: mocks.state,
   productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardTestBarPartName: mocks.partNames, productionScheduleSessakuPieceSet: { findMany: async () => [] }
 } }));
 vi.mock('../grinding-planning-board/state.js', () => ({
-  ensurePlanningBoardState: vi.fn(), lockState: async () => ({ id: 'board', seibanOrder: ['lot'] }),
-  assertBoardRevision: vi.fn(), stateOrder: () => ['lot'], boardRevision: () => 'r2'
+  checkedSeibanOrder: ({ seibanOrder, uncheckedFseibans }: { seibanOrder: string[]; uncheckedFseibans?: string[] }) =>
+    seibanOrder.filter(value => !(uncheckedFseibans ?? []).includes(value)),
+  getOrCreateState: async () => mocks.board, lockState: async () => mocks.board,
+  assertBoardRevision: vi.fn(), stateOrder: () => mocks.board.seibanOrder, boardRevision: () => 'r2'
 }));
 vi.mock('../grinding-planning-board/source.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/source.js')>(),
@@ -28,7 +32,11 @@ vi.mock('../resource-master.service.js', async (original) => ({
   readResourcePlantCodes: async () => ({ codes: new Set(await mocks.master()), sendai: new Set<string>() }), getSendaiResourceCds: async () => new Set<string>()
 }));
 vi.mock('../grinding-planning-board/write.js', () => ({
-  resolveCurrentProjectionInTransaction: mocks.current, writeOverrideIfChanged: mocks.save, projectCurrentItems: mocks.project
+  resolveCurrentProjectionInTransaction: mocks.current, projectCurrentItems: mocks.project
+}));
+vi.mock('../grinding-planning-board/override-batch-write.js', async (original) => ({
+  ...await original<typeof import('../grinding-planning-board/override-batch-write.js')>(),
+  writeRankOverrides: async (tx: unknown, saved: unknown, changed: unknown[]) => changed.length ? mocks.save(tx, saved, changed) : saved
 }));
 vi.mock('../grinding-planning-board/shared.js', async (original) => ({
   ...await original<typeof import('../grinding-planning-board/shared.js')>(),
@@ -74,20 +82,21 @@ beforeEach(() => {
   mocks.queryRaw.mockImplementation(async (_sql, _dashboardId?: string, ids?: string[]) => (Array.isArray(ids) ? ids : []).map((id) => ({ id })));
   items = [normal('a1', 1, band), normal('a2', 2, band), normal('n1', 1), normal('n2', 2), normal('n3', 3)];
   rows = []; overrides = new Map();
-  mocks.state.findUniqueOrThrow.mockResolvedValue({}); mocks.state.update.mockResolvedValue({});
+  mocks.state.update.mockResolvedValue({ version: 2 });
   mocks.table.groupBy.mockResolvedValue([]); mocks.partNames.findMany.mockResolvedValue([]); mocks.partNames.upsert.mockResolvedValue({});
   mocks.table.findMany.mockImplementation(async () => rows);
   mocks.table.findFirst.mockImplementation(async ({ where }) => { const row = rows.find((row) => row.id === where.id); return row ? { ...row } : null; });
   mocks.table.create.mockImplementation(async ({ data }) => { const row = { ...data, id: 'uuid', version: 1, completedAt: null, deletedAt: null }; rows.push(row); return row; });
   mocks.table.update.mockImplementation(async ({ where, data }) => { const row = rows.find((row) => row.id === where.id)!; Object.assign(row, { ...data, version: row.version + 1 }); return row; });
   mocks.table.findUniqueOrThrow.mockImplementation(async () => rows[0]);
-  mocks.transaction.mockImplementation(async (run) => run({ $executeRaw: mocks.executeRaw, $queryRaw: mocks.queryRaw,
+  mocks.transaction.mockImplementation(async (run) => run({ $executeRaw: (sql: unknown, ...args: unknown[]) =>
+    String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"') ? mocks.changes(args.at(-1)) : mocks.executeRaw(sql, ...args), $queryRaw: mocks.queryRaw,
     csvDashboardIngestRun: { findMany: async () => [] },
     productionScheduleGrindingPlanningBoardTestBar: mocks.table, productionScheduleGrindingPlanningBoardTestBarPartName: mocks.partNames, productionScheduleGrindingPlanningBoardState: mocks.state,
     productionScheduleGrindingPlanningBoardOverride: { findMany: mocks.overrideRecords },
     productionScheduleSessakuPieceSet: { findMany: mocks.pieceSets }, productionScheduleSessakuPiece: { findMany: mocks.pieces } }));
-  mocks.current.mockImplementation(async () => ({ state: { id: 'board' }, byItemId: new Map(items.map((item) => [item.itemId, { ...item, alternateRank: overrides.get(item.itemId)?.alternateRank ?? item.alternateRank }])), overrides, masterResourceCds: new Set(['761']) }));
-  mocks.save.mockImplementation(async (_tx, _site, _id, _previous, data) => data);
+  mocks.current.mockImplementation(async () => ({ state: mocks.board, byItemId: new Map(items.map((item) => [item.itemId, { ...item, alternateRank: overrides.get(item.itemId)?.alternateRank ?? item.alternateRank }])), overrides, masterResourceCds: new Set(['761']) }));
+  mocks.save.mockImplementation(async (_tx, saved, changed) => { for (const row of changed) saved.set(row.itemKey, row); return saved; });
   mocks.project.mockImplementation(() => new Map(items.map((item) => [item.itemId, item])));
 });
 const ids = (lane: GrindingPlanningBoardBar[]) => lane.map((item) => item.itemId);
@@ -95,6 +104,13 @@ const expectBands = () => {
   expect(ids(lane()).slice(0, 2)).toEqual(['a1', 'a2']);
   expect(lane().map((item) => item.alternateRank)).toEqual([1, 2, 1, 2, 3, 4]);
 };
+
+it.each([['grinding', ['lot']], ['cutting', ['other']], ['all', ['lot', 'other']]] as const)(
+  'loads the displayed registrations for a %s lane', async (laneCategory, order) => {
+    await createPlanningTestBar({ ...request, laneCategory, resourceCd: '761', minutes: 30 });
+    expect(mocks.winnerRows).toHaveBeenCalledWith(expect.anything(), order, expect.anything());
+  }
+);
 
 describe('test bar special due bands', () => {
   it.each([undefined, 'a1', 'n1'])('creates within the unbanded lane after %s and preserves per-band ranks', async (after) => {
@@ -172,7 +188,7 @@ it('reads row data, overrides and piece sets only for the lane candidates, even 
   expect(mocks.pieceSets).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({
     OR: [sessakuPieceKeyFromRow(inside.rowData)]
   }) }));
-  expect(mocks.progressRows).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['lot'], [sessakuPieceKeyFromRow(inside.rowData)]);
+  expect(mocks.progressRows).toHaveBeenCalledExactlyOnceWith(expect.anything(), mocks.board.seibanOrder, [sessakuPieceKeyFromRow(inside.rowData)]);
 });
 
 it('hydrates details only for lane parents, including rows, pieces and operation ranges moved into the lane', async () => {
@@ -232,6 +248,7 @@ describe('test bar minutes', () => {
     await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
     const target = rows[0]!;
     await mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: target.version, action: 'minutes', minutes: 45 });
+    expect(mocks.changes).toHaveBeenLastCalledWith([boardTarget('test-bar', 'test:' + target.id, 'minutes')]);
     expect(rows[0]).toMatchObject({ minutes: 45, version: 2 });
     await expect(mutatePlanningTestBar({ ...request, id: target.id, expectedVersion: 1, action: 'minutes', minutes: 50 })).rejects.toMatchObject({ statusCode: 409 });
     rows[0]!.deletedAt = new Date();
@@ -302,6 +319,7 @@ describe('test bar part names', () => {
     const mutation = { ...request, action: 'rename' as const, id: rows[0]!.id, expectedVersion: testBar.version };
     const result = await mutatePlanningTestBar({ ...mutation, partName: ' 試作名 ' });
     expect(rows[0]).toMatchObject({ partName: '試作名', version: 2, minutes: 30, alternateRank: testBar.alternateRank });
+    expect(mocks.changes).toHaveBeenLastCalledWith([boardTarget('test-bar', testBar.itemId, 'name')]);
     expect(result.testBar).toMatchObject({ name: '試作名', partName: '試作名', version: 2 });
     expect(result.testBar.itemRevision).not.toBe(testBar.itemRevision);
     await expect(mutatePlanningTestBar({ ...mutation, partName: '上書き' })).rejects.toMatchObject({ statusCode: 409, code: 'STALE_TEST_BAR' });

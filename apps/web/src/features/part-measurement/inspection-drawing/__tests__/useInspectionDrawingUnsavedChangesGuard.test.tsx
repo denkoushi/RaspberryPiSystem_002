@@ -2,7 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { BrowserRouter, Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { installPopStateGuards } from '../../../navigation/popStateGuards';
 import { useInspectionDrawingUnsavedChangesGuard } from '../useInspectionDrawingUnsavedChangesGuard';
+
+// 本番(main.tsx)と同じく、BrowserRouter より先に登録する。
+installPopStateGuards();
 
 function GuardFixture({ shouldBlock }: { shouldBlock: boolean }) {
   useInspectionDrawingUnsavedChangesGuard(shouldBlock);

@@ -29,6 +29,7 @@ import {
   SELF_INSPECTION_RECORD_APPROVAL_SCOPE_COMPLETED_RECORDS,
   type SelfInspectionRecordApprovalScope
 } from '../record-approval-filter.js';
+import { requireNameAuthDevice } from '../measurement-actor-authentication.js';
 import { assertActiveEmployee } from '../../active-employee.js';
 
 export async function listSelfInspectionRecordApprovalSessions(query: {
@@ -123,14 +124,15 @@ export async function resolveSelfInspectionRecordApprovalApprover(
 
 export async function approveSelfInspectionRecordApproval(
   sessionId: string,
-  input: {
-    approverEmployeeTagUid: string;
+  input: ({ approverEmployeeTagUid: string } | { employeeId: string }) & {
     comment?: string | null;
     clientDeviceId?: string | null;
   }
 ) {
   const comment = input.comment?.trim() || null;
   const session = await prisma.$transaction(async (tx) => {
+    const byName = 'employeeId' in input;
+    if (byName) await requireNameAuthDevice(tx, input.clientDeviceId);
     await lockSessionRow(tx, sessionId);
     const existing = await tx.selfInspectionSession.findUnique({
       where: { id: sessionId },
@@ -160,10 +162,11 @@ export async function approveSelfInspectionRecordApproval(
       );
     }
     const approver = await tx.employee.findFirst({
-      where: { nfcTagUid: input.approverEmployeeTagUid.trim() },
+      where: byName ? { id: input.employeeId } : { nfcTagUid: input.approverEmployeeTagUid.trim() },
       select: { id: true, employeeCode: true, displayName: true, nfcTagUid: true, status: true }
     });
-    if (!approver?.nfcTagUid) {
+    if (!approver || (!byName && !approver.nfcTagUid)) {
+      if (byName) throw new ApiError(404, '従業員が登録されていません');
       throw new ApiError(404, '承認者の社員NFCタグが登録されていません');
     }
     assertActiveEmployee(approver, '有効な社員のみ承認できます');
@@ -178,7 +181,7 @@ export async function approveSelfInspectionRecordApproval(
     ) {
       throw new ApiError(403, '同じ人は承認できません', undefined, 'RECORD_APPROVAL_SAME_PERSON');
     }
-    const duplicateInstrumentTag = await tx.measuringInstrumentTag.findUnique({
+    const duplicateInstrumentTag = !byName && approver.nfcTagUid && await tx.measuringInstrumentTag.findUnique({
       where: { rfidTagUid: approver.nfcTagUid },
       select: { id: true }
     });
@@ -211,7 +214,7 @@ export async function approveSelfInspectionRecordApproval(
         approverEmployeeId: approver.id,
         approverEmployeeCodeSnapshot: approver.employeeCode,
         approverEmployeeNameSnapshot: approver.displayName,
-        approverEmployeeNfcTagUidSnapshot: approver.nfcTagUid,
+        approverEmployeeNfcTagUidSnapshot: byName ? null : approver.nfcTagUid,
         comment,
         clientDeviceId: clientDevice?.id ?? null,
         clientDeviceNameSnapshot: clientDevice?.name ?? null

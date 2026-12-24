@@ -1,11 +1,18 @@
+import type { AlternateRows } from '../planning-board-alternate-rows.js';
+
 export const PLANNING_BOARD_MAX_DUE_OFFSET_DAYS = 3650;
 /** Items one resource-order or resource-move request may carry for a single resource (a busy cutting machine can hold several hundred). */
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT = 2000;
+export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT = 10_000;
+/** Items one overrides request may change, such as bars that an automatic reorder moves to another resource. */
+export const GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT = 2000;
 export const GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT = 1000;
 
 /** キオスク研削順位ボードのページ専用API契約。既存順位ボードの順位・割当とは別管理。 */
 export type GrindingPlanningBoardView = 'seiban' | 'resource';
-export type GrindingPlanningBoardCategory = 'grinding' | 'cutting' | 'all';
+export const GRINDING_PLANNING_BOARD_PROCESSES = ['grinding', 'cutting'] as const;
+export type GrindingPlanningBoardProcess = (typeof GRINDING_PLANNING_BOARD_PROCESSES)[number];
+export type GrindingPlanningBoardCategory = GrindingPlanningBoardProcess | 'all';
 export const GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES = ['general', 'dCompany', 'both'] as const;
 export type GrindingPlanningBoardScheduleSource = (typeof GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES)[number];
 
@@ -68,6 +75,8 @@ export interface GrindingPlanningBoardDueDetail {
 }
 
 export interface GrindingPlanningBoardDueScopeSnapshot {
+  cleared?: Pick<GrindingPlanningBoardDueDetail, 'dueDate' | 'processingTypeDueDates'>;
+  protectedProcessingTypes?: string[];
   original: GrindingPlanningBoardDueDetail;
   alternate: GrindingPlanningBoardDueDetail;
   sourceGenerationToken: string;
@@ -252,7 +261,16 @@ export interface GrindingPlanningBoardResponse {
   /** Registered order restricted to the selected plant for the seiban drawer. */
   plantRegisteredFseibans?: string[];
   excelNonMachineFseibans?: string[];
+  processStates?: Record<GrindingPlanningBoardProcess, {
+    registeredFseibans: string[];
+    uncheckedFseibans: string[];
+    alternatePartKeys: string[];
+    alternateRows?: AlternateRows;
+  }>;
   uncheckedFseibans: string[];
+  /** JSON-encoded [fseiban, fhincd, productNo, resourceCd] tuples. */
+  alternatePartKeys?: string[];
+  alternateRows?: AlternateRows;
   seibanOrder: string[];
   resources: string[];
   resourceCategories?: Record<string, 'grinding' | 'cutting'>;
@@ -295,6 +313,7 @@ export const GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS: GrindingPlann
 
 /** 既定値(8時間)以外が保存された資源CDだけを返す。 */
 export interface GrindingPlanningBoardResourceCapacityResponse {
+  settingsVersion?: number;
   dailyHoursByResource: Record<string, GrindingPlanningBoardResourceDailyHours>;
   runsThroughBreaksResources: string[];
   /** 021/022 and stored resources; absent 021/022 default to true, other absent resources to false. */
@@ -310,11 +329,15 @@ export interface ProductionScheduleSameModelResourceGroup {
   resourceCds: string[];
 }
 export interface ProductionScheduleSameModelResourceGroupsResponse {
+  settingsVersion?: number;
+  resourceMinutes?: GrindingPlanningBoardResourceMinutesResponse;
   siteKey: string;
   groups: ProductionScheduleSameModelResourceGroup[];
   resources: Array<{ resourceCd: string; resourceName: string }>;
 }
 export interface GrindingPlanningBoardResourceMinutesResponse {
+  settingsVersion?: number;
+  previousSettingsVersion?: number;
   siteKey?: string;
   sameModelResourceGroups?: ProductionScheduleSameModelResourceGroup[];
   ownSourceResourceCds: string[];

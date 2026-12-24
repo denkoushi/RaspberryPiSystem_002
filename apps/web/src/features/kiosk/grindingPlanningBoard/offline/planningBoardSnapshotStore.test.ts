@@ -1,0 +1,218 @@
+import { deleteDB, openDB } from 'idb';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { getResolvedClientKey } from '../../../../api/client';
+import { reportKioskException } from '../../errorTelemetry';
+
+import { clearPlanningBoardLocalSnapshots, createPlanningBoardSnapshotStore, MAX_SAVED_PLANNING_BOARD_SCOPES, normalizeScope } from './planningBoardSnapshotStore';
+import { mockSnapshotDb } from './planningBoardSnapshotTestDb';
+
+import type { BoardSnapshot } from './planningBoardSnapshotStore';
+
+vi.mock('idb', () => ({ openDB: vi.fn(), deleteDB: vi.fn() }));
+vi.mock('../../../../api/client', () => ({ getResolvedClientKey: vi.fn() }));
+vi.mock('../../errorTelemetry', () => ({ reportKioskException: vi.fn() }));
+const key = 'client-key-private-device';
+let db: ReturnType<typeof mockSnapshotDb>;
+let store: ReturnType<typeof createPlanningBoardSnapshotStore>;
+const snapshot = (snapshotId: string, siteKey = 'site-a', category: BoardSnapshot['scope']['category'] = 'grinding'): BoardSnapshot => ({
+  scope: normalizeScope({ category, view: 'resource', includePieces: true }),
+  board: { snapshotId, siteKey, category, view: 'resource', boardVersion: 1, sourceRevision: 'v1', nextCursor: null,
+    items: [], registeredFseibans: [], uncheckedFseibans: [], resources: [], seibanOrder: [], seibanProgress: {}, load: [], unknownRequiredMinutesCount: 0 },
+  complete: true, fetchedAt: 1000, auxiliary: {}, hasUnconfirmedWrites: false,
+  display: { displayedAt: 1000, renderNowMs: 1200, ganttEnabled: true, view: 'resource', allocation: 'alternate',
+    scale: 2, mode: 'forward', arrivalFilterEnabled: true, colorBySeiban: false, largeScreen: false, singleResourceCd: null, focusedFseiban: null, scroll: {} }
+});
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getResolvedClientKey).mockReturnValue(key);
+  db = mockSnapshotDb();
+  store = createPlanningBoardSnapshotStore();
+});
+afterEach(async () => { await clearPlanningBoardLocalSnapshots(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+it('closes the database and prevents stale saves after opt-out', async () => {
+  await store.save(snapshot('one'));
+  const connection = await vi.mocked(openDB).mock.results[0].value;
+  await clearPlanningBoardLocalSnapshots();
+  expect(connection.close).toHaveBeenCalledOnce();
+  expect(deleteDB).toHaveBeenCalledWith('kiosk-planning-board-offline');
+  await store.save(snapshot('two'));
+  expect(openDB).toHaveBeenCalledOnce();
+});
+it('reuses one shared database connection across store instances', async () => {
+  await store.save(snapshot('one'));
+  const nextStore = createPlanningBoardSnapshotStore();
+  expect((await nextStore.restore())?.board.snapshotId).toBe('one');
+  expect(openDB).toHaveBeenCalledOnce();
+});
+it('keys the atomic pair by digest and normalized scope, excluding pagination and the client key', async () => {
+  const input = snapshot('one');
+  expect(normalizeScope({ ...input.scope, pageSize: 2, cursor: 3, fseibans: ['b', 'a', 'b'] }))
+    .toEqual({ ...input.scope, scheduleSource: 'both', completionFilter: 'all', dueSource: 'excel', fseibans: ['a', 'b'] });
+  await store.save(input);
+  expect(openDB).toHaveBeenCalledWith('kiosk-planning-board-offline', 1, expect.anything());
+  expect(db.transaction).toHaveBeenCalledWith(['snapshots', 'lastDisplayed'], 'readwrite');
+  expect(db.digest).toHaveBeenCalledWith('SHA-256', expect.anything());
+  expect(db.current().devicePartition).toMatch(/^[0-9a-f]{64}$/);
+  expect(JSON.stringify([[...db.snapshots], [...db.lastDisplayed]])).not.toContain(key);
+  expect(await store.restore()).toMatchObject(input);
+});
+it('preserves the complete generation through partial fetches and promotes only a completed response', async () => {
+  await store.save(snapshot('one'));
+  const { board, scope, fetchedAt } = snapshot('two');
+  await store.save({ board: { ...board, nextCursor: '160' }, scope, fetchedAt, complete: false, cursor: 0, pageSize: 160, count: 160 });
+  expect([...db.snapshots.values()]).toContainEqual(expect.objectContaining({ complete: false, count: 160 }));
+  expect((await store.restore())?.board.snapshotId).toBe('one');
+  await store.save(snapshot('two'));
+  expect([...db.snapshots.values()].every(v => v.complete)).toBe(true);
+  expect((await store.restore())?.board.snapshotId).toBe('two');
+});
+it.each(['schemaVersion', 'origin', 'devicePartition', 'siteKey', 'fetchedAt', 'board'] as const)('falls back inside the partition on corrupt %s', async field => {
+  await store.save(snapshot('one'));
+  await store.save(snapshot('two'));
+  Object.assign(db.current(), { [field]: 'invalid' });
+  expect((await store.restore())?.board.snapshotId).toBe('one');
+});
+it('rejects mismatched pointers, switched devices and old sites even on corruption', async () => {
+  await store.save(snapshot('one'));
+  vi.mocked(getResolvedClientKey).mockReturnValue('new-key');
+  expect(await createPlanningBoardSnapshotStore().restore()).toBeUndefined();
+  vi.mocked(getResolvedClientKey).mockReturnValue(key);
+  await store.confirmSite('site-b');
+  expect(await store.restore()).toBeUndefined();
+  await store.save(snapshot('two', 'site-b'));
+  db.current().display.renderNowMs = NaN;
+  expect(await store.restore()).toBeUndefined();
+  Object.assign([...db.lastDisplayed.values()][0]!, { origin: 'other' });
+  expect(await store.restore()).toBeUndefined();
+});
+it('keeps the current pair plus only the latest generation of other scopes', async () => {
+  for (const category of ['grinding', 'cutting', 'all'] as const) {
+    for (const id of ['a', 'b', 'c']) await store.save(snapshot(category + id, 'site-a', category));
+  }
+  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toEqual(['grindingc', 'cuttingc', 'allb', 'allc']);
+});
+it('retries opening and rolls back both writes when quota is exhausted without reporting data', async () => {
+  vi.mocked(openDB).mockRejectedValueOnce(new Error(key));
+  await store.save(snapshot('failed'));
+  await store.save(snapshot('one'));
+  db.beforePut.mockImplementation((name: string) => { if (name === 'lastDisplayed') throw new DOMException(key, 'QuotaExceededError'); });
+  await store.save(snapshot('two'));
+  expect((await store.restore())?.board.snapshotId).toBe('one');
+  expect(db.snapshots.size).toBe(1);
+  expect(reportKioskException).toHaveBeenCalledTimes(2);
+  for (const call of vi.mocked(reportKioskException).mock.calls) expect(call).toEqual(['window_error', new Error('Planning board snapshot save failed')]);
+});
+it('skips empty keys and missing Web Crypto', async () => {
+  vi.mocked(getResolvedClientKey).mockReturnValue('');
+  await createPlanningBoardSnapshotStore().save(snapshot('one'));
+  vi.mocked(getResolvedClientKey).mockReturnValue(key);
+  vi.stubGlobal('crypto', {});
+  expect(await store.restore()).toBeUndefined();
+  expect(openDB).not.toHaveBeenCalled();
+});
+it('rejects an older save which reaches IndexedDB late after a remount', async () => {
+  let release!: (digest: ArrayBuffer) => void;
+  db.digest.mockImplementationOnce(() => new Promise<ArrayBuffer>(resolve => { release = resolve; }));
+  const delayed = store.save(snapshot('old'));
+  await createPlanningBoardSnapshotStore().save(snapshot('new'));
+  release(new Uint8Array(32).fill(1).buffer);
+  await delayed;
+  expect((await store.restore())?.board.snapshotId).toBe('new');
+});
+it.each(['denied', 'exception'])('persists new generations when persistence is %s', async reason => {
+  const persist = vi.fn(async () => {
+    if (reason === 'exception') throw new Error(key);
+    return false;
+  });
+  vi.stubGlobal('navigator', { storage: { persist } });
+  await store.save(snapshot('good'));
+  await store.save(snapshot('new'));
+  expect((await store.restore())?.board.snapshotId).toBe('new');
+  expect(persist).toHaveBeenCalledTimes(1);
+  expect(reportKioskException).toHaveBeenCalledTimes(1);
+  expect(reportKioskException).toHaveBeenCalledWith('window_error', new Error('Planning board persistent storage denied'));
+  db.current().fetchedAt = NaN;
+  expect((await store.restore())?.board.snapshotId).toBe('good');
+});
+it('updates only the display pointer and keeps the previous generation independent', async () => {
+  await store.save(snapshot('old'));
+  await store.save(snapshot('new'));
+  const keys = [...db.snapshots.keys()];
+  db.beforePut.mockClear();
+  const display = { ...db.current().display, largeScreen: true, scroll: { gantt: [320, 50] as [number, number] } };
+  await store.saveDisplay(display);
+  expect(db.transaction).toHaveBeenLastCalledWith('lastDisplayed', 'readwrite');
+  expect(db.beforePut.mock.calls).toEqual([['lastDisplayed']]);
+  expect([...db.snapshots.keys()]).toEqual(keys);
+  expect(db.current().display.scroll).toEqual({});
+  expect((await store.restore())?.display).toEqual(display);
+  db.current().display.displayedAt = Infinity;
+  expect(await store.restore()).toMatchObject(snapshot('old'));
+});
+it('updates lastDisplayed when switching to another saved scope offline', async () => {
+  const cutting = snapshot('cut-1', 'site-a', 'cutting');
+  const grinding = snapshot('grind-1', 'site-a', 'grinding');
+  await store.save(cutting);
+  await store.save(grinding);
+  expect((await store.restore())?.board.snapshotId).toBe('grind-1');
+  await store.selectScope(JSON.stringify(cutting.scope));
+  expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('cut-1');
+});
+it('caps retained distinct scopes per site while protecting current and previous generations', async () => {
+  const total = MAX_SAVED_PLANNING_BOARD_SCOPES + 3;
+  for (let i = 0; i < total; i += 1) {
+    const base = snapshot(`scope-${i}`, 'site-a', 'grinding');
+    await store.save({ ...base, fetchedAt: 1000 + i, scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: [`S-${i}`] }) });
+  }
+  expect(db.snapshots.size).toBe(MAX_SAVED_PLANNING_BOARD_SCOPES);
+  const kept = [...db.snapshots.values()].map(v => v.board.snapshotId);
+  expect(kept).toContain(`scope-${total - 1}`);
+  expect(kept).toContain(`scope-${total - 2}`);
+  expect(kept).not.toContain('scope-0');
+});
+it('restores the previous generation and keeps saving after a power cut damaged the current one', async () => {
+  await store.save(snapshot('one'));
+  await store.save(snapshot('two'));
+  db.lost.add([...db.lastDisplayed.values()][0]!.current);
+  store = createPlanningBoardSnapshotStore();
+  expect((await store.restore())?.board.snapshotId).toBe('one');
+  await store.save(snapshot('three'));
+  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toEqual(['one', 'three']);
+  expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('three');
+  expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
+});
+it('stores a completed board while a later page or scope change starts during its check', async () => {
+  const cutting = snapshot('cut-1', 'site-a', 'cutting');
+  await store.save(cutting);
+  await store.save(snapshot('one'));
+  const { board, scope, fetchedAt } = snapshot('three');
+  const partial = { board: { ...board, nextCursor: '160' }, scope, fetchedAt, complete: false as const, cursor: 0, pageSize: 160, count: 160 };
+  await Promise.all([store.save(snapshot('two')), store.save(partial)]);
+  expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('two');
+  expect([...db.snapshots.values()]).toContainEqual(expect.objectContaining({ complete: false, count: 160 }));
+  await store.restore();
+  await Promise.all([store.save(snapshot('three')), store.selectScope(JSON.stringify(cutting.scope))]);
+  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toContain('three');
+  expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('cut-1');
+  expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
+});
+it('removes a damaged snapshot when the next save is for another scope', async () => {
+  const other = { ...snapshot('two'), scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: ['S-1'] }) };
+  await store.save(snapshot('one'));
+  await store.save(other);
+  db.lost.add([...db.lastDisplayed.values()][0]!.current);
+  await store.save({ ...snapshot('three'), scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: ['S-2'] }) });
+  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toEqual(['one', 'three']);
+});
+it('drops a damaged scope first when the retained scopes exceed the cap', async () => {
+  const scoped = (i: number): BoardSnapshot => ({ ...snapshot(`scope-${i}`), fetchedAt: 1000 + i,
+    scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: [`S-${i}`] }) });
+  for (let i = 0; i < MAX_SAVED_PLANNING_BOARD_SCOPES; i += 1) await store.save(scoped(i));
+  db.lost.add([...db.snapshots].find(([, v]) => v.board.snapshotId === 'scope-3')![0]);
+  await store.save(scoped(MAX_SAVED_PLANNING_BOARD_SCOPES));
+  const kept = [...db.snapshots.values()].map(v => v.board.snapshotId);
+  expect(kept).toHaveLength(MAX_SAVED_PLANNING_BOARD_SCOPES);
+  expect(kept).toContain('scope-0');
+  expect(kept).not.toContain('scope-3');
+});

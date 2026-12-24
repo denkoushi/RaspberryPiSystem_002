@@ -48,6 +48,8 @@ COPY packages ./packages
 # invalidate or enter the API image.
 COPY scripts/deploy/deploy-status-state.py ./scripts/deploy/deploy-status-state.py
 COPY scripts/part-measurement/drawing-local-rapidocr-worker.py ./scripts/part-measurement/drawing-local-rapidocr-worker.py
+COPY scripts/part-measurement/drawing-baseline-placement-worker.py ./scripts/part-measurement/drawing-baseline-placement-worker.py
+COPY scripts/part-measurement/baseline_placement ./scripts/part-measurement/baseline_placement
 COPY scripts/server/add-cert-backup-target.mjs ./scripts/server/add-cert-backup-target.mjs
 COPY scripts/hermes-search ./scripts/hermes-search
 # Kiosk operation guide: read-only business Hermes source (KIOSK_OPERATION_GUIDE_DIR).
@@ -127,6 +129,8 @@ RUN echo "apt refresh ${APT_CACHE_BUST}" \
   && python3 -m pip install --no-cache-dir --break-system-packages "protobuf>=6.33.5,<7" "pillow>=13.0.0,<14" "lxml>=6.1.0,<7" \
   # Keep oauthlib (pulled in by ndlocr-lite's GUI dependency flet) on the CVE-2026-49272 fix; the API uses the CLI only.
   && python3 -m pip install --no-cache-dir --break-system-packages "oauthlib>=4.0.0,<5" \
+  # ndlocr-lite pins pypdf 6.21.4 for its GUI only; the CLI never imports it. Keep it on the CVE-2026-150312 fix.
+  && python3 -m pip install --no-cache-dir --break-system-packages "pypdf>=7.2.0,<8" \
   && python3 -m pip install --no-cache-dir --break-system-packages "rapidocr==3.8.4" "onnxruntime==1.20.1" \
   # Bundled package test suites are never imported at runtime; dropping them keeps the image within its budget.
   && find /usr/local/lib/python3*/dist-packages -depth -type d -name tests -exec rm -rf {} + \
@@ -142,6 +146,7 @@ RUN echo "apt refresh ${APT_CACHE_BUST}" \
   && rm -rf /tmp/ndl-model-cache /tmp/ndl-warmup.png /tmp/ndl-warmup-out \
   && python3 -c "from rapidocr import RapidOCR; print('rapidocr-ok')" \
   && python3 -c "import oauthlib; assert int(oauthlib.__version__.split('.')[0]) >= 4, oauthlib.__version__" \
+  && python3 -c "import pypdf; assert tuple(map(int, pypdf.__version__.split('.')[:2])) >= (7, 2), pypdf.__version__" \
   && apt-get purge -y python3-pip curl gpg \
   && apt-get autoremove -y \
   && rm -rf /var/lib/apt/lists/*
@@ -163,6 +168,7 @@ WORKDIR /app
 # Prisma 7 は全データベース用のクエリコンパイラ(wasm)を同梱する。PostgreSQL 以外と
 # source map は使わないため、install と同じ層で消して API イメージの圧縮サイズ予算に収める。
 # pnpm 12 が書く取得メタデータのキャッシュ(約450MB)と npm のキャッシュも同じ層で消す。
+# Prisma がエンジンを取得した回だけ残すキャッシュ(約23MB)も消す。実行時は node_modules 内の写しを使う。
 # frozen install は workspace の固定版で行う。同じ層で tar 8 同梱版に入れ替え、
 # イメージ内のマニフェストだけを実行用 pnpm の版に合わせる。
 RUN --mount=type=cache,id=raspi-pnpm-store,target=/pnpm/store,sharing=locked \
@@ -181,7 +187,7 @@ RUN --mount=type=cache,id=raspi-pnpm-store,target=/pnpm/store,sharing=locked \
   && runtime_pnpm_version=12.25.1 \
   && npm install -g "pnpm@${runtime_pnpm_version}" \
   && npm pkg set "engines.pnpm=${runtime_pnpm_version}" \
-  && rm -rf /root/.cache/pnpm /root/.npm
+  && rm -rf /root/.cache/pnpm /root/.cache/prisma /root/.npm
 
 # packageManager と lockfile の固定版への切り替えを実行用イメージ内で無効にする。
 ENV pnpm_config_pm_on_fail=ignore
@@ -237,6 +243,9 @@ COPY --from=build /app/docs/kiosk-operation-guide ./docs/kiosk-operation-guide
 
 WORKDIR /app/apps/api
 RUN nice -n 10 pnpm prisma generate
+# Fail the build, not the nightly job, when the drawing worker's libraries do not load in this image.
+RUN cd /app/scripts/part-measurement \
+  && python3 -B -c "import sys; sys.path[:0] = ['baseline_placement', 'baseline_placement/outline']; import pipeline, harness5, harness"
 
 # Release provenance is image metadata only. Keep it after every filesystem
 # mutation so a new release SHA/config hash can reuse unchanged runtime layers.

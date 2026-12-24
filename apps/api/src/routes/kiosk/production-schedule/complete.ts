@@ -1,3 +1,15 @@
+import { withBoardActor } from '../../../services/production-schedule/grinding-planning-board/target-changes.js';
+import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
+import { z } from 'zod';
+import { boardTransaction, type BoardOperation } from '../../../services/production-schedule/grinding-planning-board/board-transaction.js';
+import { boardOperation, classifyBoardError, replayOrWrite } from '../../../services/production-schedule/grinding-planning-board/operation-ledger.js';
+import { savedPlanningLaneRevisions, planningBarResource } from '../../../services/production-schedule/grinding-planning-board/lane-revisions.js';
+import { readPlanningLanes, readPlanningTestBars } from '../../../services/production-schedule/grinding-planning-board/test-bars.js';
+import { assertItemRevision } from '../../../services/production-schedule/grinding-planning-board/shared.js';
+import { boardRevision, ensurePlanningBoardState } from '../../../services/production-schedule/grinding-planning-board/state.js';
+import { resolveCurrentProjectionInTransaction } from '../../../services/production-schedule/grinding-planning-board/write.js';
+import { getResourceCategoryPolicy } from '../../../services/production-schedule/policies/resource-category-policy.service.js';
+import { ApiError } from '../../../lib/errors.js';
 import type { FastifyInstance } from 'fastify';
 
 import { alignPlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
@@ -25,11 +37,11 @@ export async function registerProductionScheduleCompleteRoute(
     const debugSessionId = typeof debugSessionHeader === 'string' ? debugSessionHeader : undefined;
     const assignmentLocationKey = resolveProductionScheduleCompletionLocationKey(locationScopeContext);
 
-    const result = await completeProductionScheduleRow({
+    const result = await withBoardActor(request, clientDevice.id, 'completion', () => completeProductionScheduleRow({
       rowId: params.rowId,
       locationKey: assignmentLocationKey,
       debugSessionId
-    });
+    }));
     await alignPlanningBoardMountTiming(locationScopeContext.siteKey);
     return result;
   });
@@ -44,12 +56,68 @@ export async function registerProductionScheduleCompleteRoute(
     const debugSessionId = typeof debugSessionHeader === 'string' ? debugSessionHeader : undefined;
     const assignmentLocationKey = resolveProductionScheduleCompletionLocationKey(locationScopeContext);
 
-    const result = await setProductionScheduleRowCompletionIntent({
+    const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
+    const raw = request.body as Record<string, unknown>;
+    if (header !== undefined || ['expectedCompleted', 'itemRevision', 'overrideVersion'].some(key => key in raw)) {
+      const expected = productionScheduleCompletionIntentBodySchema.extend({
+        itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200),
+        overrideVersion: z.number().int().nonnegative(), expectedCompleted: z.boolean(),
+        laneCategory: z.enum(['grinding', 'cutting', 'all']).optional(),
+        dueSource: z.enum(['excel', 'scaw']).optional()
+      }).parse(raw);
+      const { siteKey } = locationScopeContext;
+      const { rowId } = params;
+      const write = async (op?: BoardOperation) => {
+        await ensurePlanningBoardState(siteKey);
+        const policy = await getResourceCategoryPolicy({ siteKey });
+        const afterCommit: (() => Promise<void>)[] = [];
+        const saved = await boardTransaction(op, async tx => {
+          const read = async () => {
+            // Completion only supports unsplit rows. Resolve by row so a missing item has its own conflict code.
+            const current = await resolveCurrentProjectionInTransaction({ client: tx, siteKey, policy, dueSource: expected.dueSource,
+              sourceRowIds: [rowId], itemIds: [] });
+            const item = current.byItemId.get(expected.itemId);
+            if (!item) throw new ApiError(409, '対象の工程が見つかりません', undefined, 'SOURCE_ITEM_MISSING');
+            const resource = planningBarResource(item);
+            const resources = resource == null ? [] : [resource];
+            const lane = await readPlanningLanes(tx, siteKey, current.state, policy, expected.dueSource, resources, [],
+              { extraRowIds: [rowId], placementOnly: true, category: expected.laneCategory });
+            const { testBars } = await readPlanningTestBars(tx, siteKey, resources);
+            const laneRevisions = savedPlanningLaneRevisions(lane, lane.byItemId.values(), testBars, [resource], expected.laneCategory);
+            return { item, laneRevisions, state: current.state };
+          };
+          let previousLaneRevisions: Record<string, string> | undefined;
+          const result = await withBoardActor(request, clientDevice.id, 'completion', () => setProductionScheduleRowCompletionIntent({
+            rowId, locationKey: assignmentLocationKey, intent: body.intent, debugSessionId, expectedUnsplit: true,
+            boardWrite: { tx, siteKey, afterCommit, verify: async () => {
+              const { item, laneRevisions } = await read();
+              previousLaneRevisions = laneRevisions;
+              assertItemRevision(expected.itemRevision, item, expected.overrideVersion);
+              if (item.isCompleted !== expected.expectedCompleted) {
+                throw new ApiError(409, '完了状態が更新されています', undefined, 'STALE_PLANNING_BOARD_COMPLETION');
+              }
+            } }
+          }));
+          await alignPlanningBoardMountTiming(siteKey, tx);
+          const current = await read();
+          const { item, laneRevisions } = current;
+          return { ...result, previousLaneRevisions, laneRevisions, sourceRevision: boardRevision(current.state), itemId: item.itemId, itemRevision: item.itemRevision,
+            overrideVersion: item.version, isCompleted: item.isCompleted };
+        });
+        if (!op?.replayed) for (const record of afterCommit) await record();
+        return saved;
+      };
+      if (header === undefined) return write();
+      const op = boardOperation(header, siteKey, clientDevice.id, { operationType: 'completion', method: request.method,
+        routePath: request.routeOptions.url!, body: { rowId, body: raw } }, expected);
+      return replayOrWrite(op, write).catch(error => classifyBoardError(error, op));
+    }
+    const result = await withBoardActor(request, clientDevice.id, 'completion', () => setProductionScheduleRowCompletionIntent({
       rowId: params.rowId,
       locationKey: assignmentLocationKey,
       intent: body.intent,
       debugSessionId
-    });
+    }));
     // A completed head lets the next mounted bar start counting without waiting for the scheduler.
     await alignPlanningBoardMountTiming(locationScopeContext.siteKey);
     return result;

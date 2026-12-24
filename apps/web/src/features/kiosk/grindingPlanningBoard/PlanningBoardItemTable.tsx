@@ -9,6 +9,7 @@ import { normalizeMachineName } from '../productionSchedule/machineName';
 
 import { planningBoardPartKey } from './gantt/planningBoardGanttLayout';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { PlanningBoardCompletionButton } from './PlanningBoardCompletionButton';
 import { formatPlanningBoardDate as formatDate } from './planningBoardDateLabel';
 import { formatPlanningBoardItemMinutes } from './planningBoardLoad';
@@ -112,7 +113,8 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
   specialDueEnabled,
   specialDueExpired
 }: PlanningBoardItemTableRowProps) {
-  const { gate, frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const chipNodes = useMemo(() => processChips ? <KioskResourceProcessChips processes={processChips} className="mt-0.5" /> : null, [processChips]);
   const currentResource = resolveGrindingPlanningBoardResource(item, allocation);
   const currentDue = resolveGrindingPlanningBoardDueDate(item, allocation);
@@ -301,7 +303,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
                   onClick={(event) => {
                     event.stopPropagation();
                     if (!rankDisabled && allocation !== 'original' && !item.isCompleted && onRankChange) {
-                      if (!gate.attempt()) return;
+                      if (!gate.attemptLocal()) return;
                       setRankPickerOpen((open) => !open);
                     }
                   }}

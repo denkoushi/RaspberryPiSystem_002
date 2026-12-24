@@ -1,4 +1,4 @@
-import { savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, grindingPlanningBoardLaneKey, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { resolveGrindingPlanningBoardDueDate } from './sortGrindingPlanningBoardItems';
@@ -29,7 +29,7 @@ export type CompletionOverlay = {
   staleSnapshotId?: string;
 };
 
-export type ResourceOrderSnapshot = { resourceCd: string; itemIds: string[] };
+export type ResourceOrderSnapshot = { movedIds?: string[]; resourceCd: string; itemIds: string[]; pin?: { itemId: string; pinned: boolean } };
 export function planningBoardOverrideResources(items: readonly GrindingPlanningBoardItem[], patches: ReadonlyMap<string, GrindingPlanningBoardOverrideItemRequest>) {
   return items.flatMap(item => {
     const target = patches.get(item.itemId)?.resourceCd;
@@ -63,7 +63,65 @@ export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string
 
 export type ResourceOrderHistory = { testBarUndo?: { item: import('@raspi-system/shared-types').GrindingPlanningBoardTestBar; action: 'delete' | 'restore'; restoreAfterItemId?: string | null }; id: number; scope: string; orders: ResourceOrderSnapshot[];
   enteredUndo?: EnteredOrderPatch[]; shelfItemId?: string; shelfOnly?: true;
-  restoreResources?: { itemId: string; resourceCd: string | null }[] };
+  // With alternateRank, the lane is restored by that rank alone: a move leaves the other ranks there unchanged.
+  restoreResources?: ResourceRestore[] };
+
+type ResourceRestore = { itemId: string; resourceCd: string | null; alternateRank?: number | null };
+
+export function resourceOrderLimit(revisions: GrindingPlanningBoardResponse['laneRevisions'], ...resources: (string | null)[]) {
+  return resources.every(cd => revisions?.[grindingPlanningBoardLaneKey(cd)]) ? GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT : GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
+}
+
+/** Records the rank only when the source lane is too long to resend and the API accepts a rank for the item (cutting only). */
+export function resourceRestore(item: GrindingPlanningBoardItem, resourceCd: string | null, laneSize: number, category: GrindingPlanningBoardCategory | undefined, revisions?: GrindingPlanningBoardResponse['laneRevisions']): ResourceRestore {
+  const byRank = laneSize > resourceOrderLimit(revisions, resourceCd) && (category === 'cutting' || item.alternateRank == null);
+  return { itemId: item.itemId, resourceCd, ...(byRank ? { alternateRank: item.alternateRank ?? null } : {}) };
+}
+
+/** An unranked item needs no rank in the request: changing the resource already clears it. */
+export function resourceRestoreRequest(restore: ResourceRestore, item: GrindingPlanningBoardItem): GrindingPlanningBoardOverrideItemRequest {
+  return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, resourceCd: restore.resourceCd,
+    ...(restore.alternateRank == null ? {} : { alternateRank: restore.alternateRank }) };
+}
+
+/** The API accepts ranks in an override only when the write is marked as an order write. */
+export function rankedOverrideMark(requests: readonly GrindingPlanningBoardOverrideItemRequest[]): { entryOrder?: true; movedIds?: string[] } {
+  const movedIds = requests.filter((request) => request.alternateRank != null).map((request) => request.itemId);
+  return movedIds.length ? { entryOrder: true, movedIds } : {};
+}
+
+/** Puts the item back between its original neighbours in its origin lane, and takes it out of any other lane. */
+export function returnItemToOrigin(snapshot: ResourceOrderSnapshot, origin: ResourceOrderSnapshot, itemId: string): ResourceOrderSnapshot {
+  const itemIds = snapshot.itemIds.filter((id) => id !== itemId);
+  if (snapshot.resourceCd === origin.resourceCd) {
+    const index = origin.itemIds.indexOf(itemId);
+    const members = new Set(itemIds);
+    const next = origin.itemIds.slice(index + 1).find((id) => members.has(id));
+    const prior = origin.itemIds.slice(0, index).filter((id) => members.has(id)).at(-1);
+    itemIds.splice(next ? itemIds.indexOf(next) : prior ? itemIds.indexOf(prior) + 1 : index, 0, itemId);
+  }
+  return { ...snapshot, itemIds, movedIds: [itemId] };
+}
+
+/** Drops the shelf drop that was returned, and keeps the returned item in its origin lane for later undos. */
+export function forgetShelfReturn(history: ResourceOrderHistory[], returned: ResourceOrderHistory, itemId: string): ResourceOrderHistory[] {
+  return history.flatMap((entry) => {
+    if (entry.id === returned.id) return [];
+    if (entry.id < returned.id || entry.scope !== returned.scope || !entry.orders.length) return [entry];
+    const orders = entry.orders.map((order) => returnItemToOrigin(order, returned.orders[0]!, itemId)).filter((order) => order.itemIds.length);
+    const restoreResources = entry.restoreResources?.filter((move) => move.itemId !== itemId);
+    return orders.length || restoreResources?.length ? [{ ...entry, orders, restoreResources }] : [];
+  });
+}
+
+/** Drops the resource restores that were saved, along with the lanes they already put back by rank. */
+export function forgetRestoredResources(history: ResourceOrderHistory[], id: number, lanesByRank: ReadonlySet<string>): ResourceOrderHistory[] {
+  return history.flatMap((entry) => {
+    if (entry.id !== id) return [entry];
+    const orders = entry.orders.filter((order) => !lanesByRank.has(order.resourceCd));
+    return orders.length ? [{ ...entry, orders, restoreResources: undefined }] : [];
+  });
+}
 
 export function appendResourceOrderHistory(history: ResourceOrderHistory[], entry: ResourceOrderHistory): ResourceOrderHistory[] {
   const undoable = [...history.filter((previous) => !previous.shelfOnly), entry];
@@ -138,8 +196,9 @@ function resolveResourceChange<S extends ResourceSeen>(seen: S, request: Pick<Gr
 
 /** A move or removal drops the mount, so it carries the mount the user saw; a screen that missed another screen's mount is refused instead of erasing it. */
 export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideItemRequest, 'mountedResourceCd' | 'resourceCd' | 'entered' | 'expectedMountedResourceCd'>>(
-  request: T, seen: ResourceSeen & { mountedResourceCd?: string | null }
+  request: T, seen: ResourceSeen & { mountedResourceCd?: string | null }, requireExpected = false
 ): T & { expectedMountedResourceCd?: string | null } {
+  if (requireExpected && request.expectedMountedResourceCd === undefined) return { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null };
   if (request.mountedResourceCd !== undefined || request.expectedMountedResourceCd !== undefined) return request;
   const { resourceChanged } = resolveResourceChange(seen, request);
   if (!resourceChanged && request.entered !== false) return request;

@@ -20,6 +20,7 @@ const id = randomUUID();
 const storageKey = 'work-instruction-assets/' + id;
 const assetPath = '/work-instructions/assets/' + id;
 const search = '/work-instructions/setup-photos';
+const manifest = search + '/manifest';
 const headers = { 'x-client-key': 'test-terminal' };
 const metadata = {
   id: 'row', partNumber: null, partsName: 'ベース_1', machine: 'M1', target: '研削',
@@ -62,6 +63,55 @@ function build(store?: LocalDurableFileStore) {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('setup photo routes', () => {
+  it('returns ordered full rows for a changed manifest without a page limit', async () => {
+    const { app, get, query, legacy } = build();
+    const old = { ...metadata, id: 'old' };
+    query.mockResolvedValueOnce([{ version: 'new' }]).mockResolvedValueOnce([metadata, old]);
+    legacy.mockResolvedValue([{ id: 'old', sourceItemId: 2n, steps: [] }]);
+    try {
+      const response = await get(manifest + '?version=previous');
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        version: 'new',
+        rows: [
+          { ...metadata, photos: [{ assetId: id, memo: '基準面', overlays: [], overlayAssets: {} }] },
+          { ...old, photos: [] }
+        ]
+      });
+      const sql = query.mock.calls[1][0].sql;
+      expect(sql).toContain('ORDER BY date DESC, "sourceModified" DESC, id DESC');
+      expect(sql).not.toMatch(/LIMIT|OFFSET/);
+    } finally { await app.close(); }
+  });
+
+  it('checks only publication, image and legacy stamps for an unchanged snapshot', async () => {
+    const { app, get, query, publications, legacy } = build();
+    query.mockResolvedValueOnce([{ version: 'same' }]);
+    try {
+      const response = await get(manifest + '?version=same');
+      expect(response.statusCode).toBe(304);
+      expect(response.body).toBe('');
+      expect(query).toHaveBeenCalledOnce();
+      const sql = query.mock.calls[0][0].sql;
+      expect(sql).toContain('"publishedVersionId"');
+      expect(sql).toContain('"publishedRevisionId"');
+      expect(sql).toContain('"imageAssetId"');
+      expect(sql).toContain('"WorkInstructionEditAsset"');
+      expect(sql).toContain('"WorkInstructionStep"');
+      expect(sql).not.toMatch(/rawManifest|latestVersionId|regexp_match/);
+      expect(publications).not.toHaveBeenCalled();
+      expect(legacy).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
+  it('publishes an empty snapshot after the last row disappears', async () => {
+    const { app, get, query } = build();
+    query.mockResolvedValueOnce([{ version: 'empty' }]);
+    try {
+      expect((await get(manifest)).json()).toEqual({ version: 'empty', rows: [] });
+    } finally { await app.close(); }
+  });
+
   it('pages by row in descending date order and searches part, name and machine without requiring a part number', async () => {
     const { app, get, query, publications, legacy } = build();
     const row = { ...metadata, photos: [{ assetId: id, memo: '基準面', overlays: [], overlayAssets: {} }] };
@@ -157,11 +207,12 @@ describe('setup photo routes', () => {
     } finally { await app.close(); }
   });
 
-  it('uses canRead for both endpoints and rejects an unregistered device before reading', async () => {
+  it('uses canRead for all endpoints and rejects an unregistered device before reading', async () => {
     const { app, device, get, query, asset } = build();
     device.mockResolvedValue(null);
     try {
       expect((await get(search)).statusCode).toBe(401);
+      expect((await get(manifest)).statusCode).toBe(401);
       expect((await get(assetPath + '/thumbnail?width=320')).statusCode).toBe(401);
       expect(query).not.toHaveBeenCalled();
       expect(asset).not.toHaveBeenCalled();
@@ -171,7 +222,7 @@ describe('setup photo routes', () => {
   it('rejects invalid filters, page sizes and thumbnail widths', async () => {
     const { app, get, query, asset } = build();
     try {
-      for (const url of [search + '?target=other', search + '?limit=101', search + '?offset=-1', assetPath + '/thumbnail?width=8192']) {
+      for (const url of [manifest + '?version=' + 'v'.repeat(129), search + '?target=other', search + '?limit=101', search + '?offset=-1', assetPath + '/thumbnail?width=8192']) {
         expect((await get(url)).statusCode).toBe(400);
       }
       expect(query).not.toHaveBeenCalled();

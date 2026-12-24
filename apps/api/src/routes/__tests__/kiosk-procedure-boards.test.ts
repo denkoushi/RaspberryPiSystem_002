@@ -46,7 +46,13 @@ describe('Kiosk procedure board HTTP contract', () => {
     const capabilities = await vi.importActual<typeof import('../../services/mobile-placement/client-capabilities.service.js')>('../../services/mobile-placement/client-capabilities.service.js');
     for (const value of [null, false, true]) {
       mocks.device.findUniqueOrThrow.mockResolvedValue({ shelfLayoutEditEnabled: false, haizenEdgeEnabled: false, procedureBoardEnabled: value });
-      expect(await capabilities.getClientCapabilities('device-1')).toEqual({ shelfLayoutEditEnabled: false, haizenEdgeEnabled: false, procedureBoardEnabled: value === true, planningBoardOfflineEnabled: false });
+      expect(await capabilities.getClientCapabilities('device-1')).toEqual({ shelfLayoutEditEnabled: false, haizenEdgeEnabled: false, procedureBoardEnabled: value === true, planningBoardOfflineEnabled: false, localOperationEnabled: false, planningBoardSupportedOperations: [
+        'resource-order/bulk', 'resource-order', 'rank', 'pins',
+        'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion',
+        'due-scope', 'test-bar/create', 'test-bar/delete', 'test-bar/restore', 'test-bar/completion', 'test-bar/mount',
+        'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete',
+        'piece/split', 'piece/merge', 'piece/completion', 'piece/op-completion', 'piece/ops-configure', 'piece/ops-clear', 'piece/ops-split', 'piece/ops-merge', 'resource-minutes/value', 'resource-minutes/source', 'resource-capacity', 'same-model-resource-groups'
+      ] });
       if (value === true) await expect(capabilities.requireProcedureBoardEnabled('device-1')).resolves.toBeUndefined();
       else await expect(capabilities.requireProcedureBoardEnabled('device-1')).rejects.toMatchObject({ statusCode: 403, code: 'PROCEDURE_BOARD_FORBIDDEN' });
     }

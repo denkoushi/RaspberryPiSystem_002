@@ -174,11 +174,13 @@ def _path_surfaces(path: str) -> set[str]:
         surfaces.add("ci")
     if lower.startswith("scripts/git_lifecycle/"):
         surfaces.add("ci")
+    if lower.startswith("scripts/dgx-local-llm-system/"):
+        surfaces.add("ci")
     if lower.startswith("scripts/google_drive_dr/"):
         surfaces.add("deploy")
     if lower.startswith("scripts/pi4_sd_backup/"):
         surfaces.add("deploy")
-    if lower.startswith("apps/api/"):
+    if lower.startswith(("apps/api/", "scripts/part-measurement/")):
         surfaces.add("api")
     if lower.startswith("apps/web/"):
         surfaces.add("web")

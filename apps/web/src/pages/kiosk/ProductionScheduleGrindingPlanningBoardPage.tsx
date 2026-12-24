@@ -1,6 +1,5 @@
 import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS } from '@raspi-system/shared-types';
 import { useQueryClient } from '@tanstack/react-query';
-import { isAxiosError } from 'axios';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -11,22 +10,23 @@ import {
   useUpdateKioskGrindingPlanningBoardResourceOrderBulk, useUpdateKioskGrindingPlanningBoardSeibanOrder, useUpdateKioskGrindingPlanningBoardSeibanChecks
 } from '../../api/hooks';
 import { planningBoardDataQueries, productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
-import { reportSessakuPieceError } from '../../features/kiosk/errorTelemetry';
 import { createPlanningBoardSeibanActions, plantDrawerFseibans } from '../../features/kiosk/grindingPlanningBoard/createPlanningBoardSeibanActions';
 import { PlanningBoardUnitOpMutationContext, usePlanningBoardUnitOpMutation } from '../../features/kiosk/grindingPlanningBoard/gantt/usePlanningBoardUnitOpMutation';
 import { usePlanningBoardOffline, useFrozenValue } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineMinutesProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineMinutesProvider';
 import { PlanningBoardOfflineProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
 import { usePlanningBoardPageQueries, usePlanningBoardPageChips } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineQueries';
+import { NO_ALTERNATE_ROWS } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSeibanEdits';
+import { isPlanningBoardWriteBlocked } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardWriteGate';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
 import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
+import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOutbox';
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
-import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
+import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, rankedOverrideMark, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
-import { runPieceOpMutation } from '../../features/kiosk/grindingPlanningBoard/planningBoardPieceOps';
-import { PieceOperationBlockedError, PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
+import { PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import { buildPlanningBoardPlacementByPart, buildPlanningBoardProcessChipsByPart, collectPlanningBoardProcessChipParts } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChips';
 import { samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
@@ -35,30 +35,27 @@ import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
-import { usePersistedPlanningBoardScawMode } from '../../features/kiosk/grindingPlanningBoard/usePersistedPlanningBoardScawMode';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
-import { usePlanningBoardCategory } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCategory';
 import { usePlanningBoardPageChainItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChainItems';
+import { usePlanningBoardChecks } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChecks';
 import { usePlanningBoardCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCompletion';
 import { usePlanningBoardDueActions } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardDueActions';
-import { usePlanningBoardLargeScreen } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardLargeScreen';
 import { usePlanningBoardNotices } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardNotices';
 import { usePlanningBoardPageData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageData';
 import { usePlanningBoardPageGantt } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageGantt';
-import { usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
+import { usePlanningBoardItemFilters, usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
+import { usePlanningBoardPagePreferences } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPagePreferences';
+import { LocalPieceBase, usePieceChanges } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPieceActions';
 import { usePlanningBoardQueryData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
-import { usePlanningBoardScheduleSource } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 import { PlanningBoardShelfCompletionContext, usePlanningBoardShelfCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardShelfCompletion';
 import { usePlanningBoardSplitRefresh } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardSplitRefresh';
 import { usePlanningBoardWriteQueue } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
-import { isVisibleByArrival } from '../../features/kiosk/isVisibleByArrival';
-import { useKioskPlant } from '../../features/kiosk/plant/useKioskPlant';
 import { useUnsavedChangesGuard } from '../../features/navigation/useUnsavedChangesGuard';
 import { useSingleFlight } from '../../hooks/useSingleFlight';
 
 import type { OrderPreview, ResourceOrderSnapshot, ResourceOrderHistory, DueMode, ResourceChoice, FeedbackKind, DuePickerState, PendingDueScopeUpdate } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import type { PlanningBoardSeibanDrawerHandle } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
-import type { PlanningBoardAllocation, PlanningBoardStatus } from '../../features/kiosk/grindingPlanningBoard/types';
+import type { PLANNING_BOARD_DUE_SOURCES } from '../../features/kiosk/grindingPlanningBoard/types';
 import type { PlanningBoardDisplayItem } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
 import type {
   GrindingPlanningBoardResponse, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardDueRequest, GrindingPlanningBoardSpecialDueKind
@@ -67,10 +64,10 @@ import type {
 export function ProductionScheduleGrindingPlanningBoardPage() { return <PlanningBoardOfflineProvider config={usePlanningBoardOfflineConfig()}><PlanningBoardPage /></PlanningBoardOfflineProvider>; }
 
 export function PlanningBoardPage() {
-  const [plant, changePlant] = useKioskPlant();
-  const offline = usePlanningBoardOffline(); const { gate } = offline;
-  const { category, changeCategory } = usePlanningBoardCategory();
-  const { scheduleSource, changeScheduleSource } = usePlanningBoardScheduleSource();
+  const offline = usePlanningBoardOffline(); const { gate, restored } = offline;
+  const { plant, changePlant, category, changeCategory, scheduleSource, changeScheduleSource, largeScreen, changeLargeScreen,
+    colorBySeiban, setColorBySeiban, ganttEnabled, setGanttEnabled, view, setView, status, setStatus, allocation, setAllocation,
+    focusedFseiban, setFocusedFseiban, scawEnabled, toggleScawMode } = usePlanningBoardPagePreferences();
   const [pinMode, setPinMode] = useState(false);
   const [orderPreview, setOrderPreview] = useState<OrderPreview | null>(null);
   const [focusedSeiban, setFocusedSeiban] = useState<string | null>(null);
@@ -84,15 +81,8 @@ export function PlanningBoardPage() {
     document.addEventListener('keydown', clear);
     return () => document.removeEventListener('keydown', clear);
   }, [focusedSeiban]);
-  const [colorBySeiban, setColorBySeiban] = useState(true);
-  const { largeScreen, changeLargeScreen } = usePlanningBoardLargeScreen();
-  const [ganttEnabled, setGanttEnabled] = useState(true);
-  const [view, setView] = useState<'seiban' | 'resource'>('resource');
-  const [status, setStatus] = useState<PlanningBoardStatus>('incomplete');
-  const [allocation, setAllocation] = useState<PlanningBoardAllocation>('alternate');
   const drawerRef = useRef<PlanningBoardSeibanDrawerHandle>(null);
   const openDrawer = useCallback(() => drawerRef.current?.open(), []);
-  const [focusedFseiban, setFocusedFseiban] = useState<string | null>(null);
   const [openFseibans, setOpenFseibans] = useState<ReadonlySet<string>>(new Set());
   const [selectedItemIdsByCategory, setSelectedItemIdsByCategory] = useState<Record<string, ReadonlySet<string>>>({});
   const [openInitialized, setOpenInitialized] = useState(false);
@@ -127,12 +117,12 @@ export function PlanningBoardPage() {
   const registeredServerFseibansRef = useRef<Set<string> | null>(null);
   const boardSiteKeyRef = useRef<string | null>(null);
 
-  const { scawEnabled, toggleScawMode } = usePersistedPlanningBoardScawMode();
-  const dueSource: 'excel' | 'scaw' = scawEnabled ? 'scaw' : 'excel';
+  const dueSource: typeof PLANNING_BOARD_DUE_SOURCES[number] = scawEnabled ? 'scaw' : 'excel';
   const queryClient = useQueryClient();
   const pieceMutations = useKioskSessakuPieceMutations(dueSource, true);
   const boardRefreshPaused = editorOpen || Boolean(orderPreview);
-  const { boardQuery, loadQuery, resourcesQuery, dueDetailQuery } = usePlanningBoardPageQueries({ plant, scheduleSource, category, view, completionFilter: status, dueSource, includePieces: true },
+  const boardScope = { plant, scheduleSource, category, view, completionFilter: status, dueSource, includePieces: true };
+  const { boardQuery, loadQuery, resourcesQuery, dueDetailQuery } = usePlanningBoardPageQueries(boardScope,
     { refetchIntervalMs: boardRefreshPaused ? false : undefined, dueDetailFseiban });
   const { mutateAsync: updatePinsAsync } = useUpdateKioskGrindingPlanningBoardPins({ invalidateOnSuccess: false, dueSource });
   const { mutateAsync: updateOverridesAsync } = useUpdateKioskGrindingPlanningBoardOverrides({ invalidateOnSuccess: false, dueSource });
@@ -175,31 +165,26 @@ export function PlanningBoardPage() {
     if (feedbackTimerRef.current != null) clearTimeout(feedbackTimerRef.current);
   }, []);
 
-  const handleError = useCallback((error: unknown) => {
-    notify(planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。'), 'error');
-  }, [notify]);
+  const handleError = useCallback((error: unknown) =>
+    notify(planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。'), 'error'), [notify]);
 
-  const { response, data } = usePlanningBoardPageData(boardQuery.data, `${plant}:${category}:${scheduleSource}:${view}:${status}:${dueSource}`);
-  const { chainItems, onChainPartChange } = usePlanningBoardPageChainItems({ plant, scheduleSource, category, view, completionFilter: status, dueSource }, data?.items);
+  const { localBase, projected } = useProjectedBoard(offline.outbox, boardQuery.data,
+    boardQuery.isComplete && boardQuery.scopeReady && !restored?.hasUnconfirmedWrites, boardScope, offline.refreshRead);
+  const { response, data } = usePlanningBoardPageData(projected, `${plant}:${category}:${scheduleSource}:${view}:${status}:${dueSource}`);
+  const { chainItems, onChainPartChange } = usePlanningBoardPageChainItems(boardScope, data?.items);
   const scopeReady = boardQuery.scopeReady; const bulkReady = scopeReady && boardQuery.isComplete;
   const interactionLocked = !scopeReady || Boolean(orderPreview);
   const sourceRevision = data?.sourceRevision ?? '';
   const rankScopeKey = `${data?.siteKey ?? ''}\0${plant}\0${category}\0${scheduleSource}\0${status}`;
-  const rankMutationReady = Boolean(
-    data && data.category === category && data.view === view &&
-    boardQuery.hasStableData &&
-    !boardQuery.isLoading &&
-    !boardQuery.isError &&
-    !boardQuery.isPlaceholderData
-  );
+  const writeScope = `${rankScopeKey}:${dueSource}`;
+  const rankMutationReady = Boolean(data && data.category === category && data.view === view &&
+    boardQuery.hasStableData && !boardQuery.isLoading && !boardQuery.isError && !boardQuery.isPlaceholderData);
   const invalidateBoard = () => { void queryClient.invalidateQueries({ ...planningBoardDataQueries, refetchType: 'none' }); };
   const refreshLoad = () => offline.enabled ? loadQuery.refetch() : queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
   const writeQueue = usePlanningBoardWriteQueue({
-    invalidateBoard,
-    scope: `${rankScopeKey}:${dueSource}`,
-    items: data?.items ?? EMPTY_ITEMS,
-    order: data?.registeredFseibans ?? EMPTY_ORDER,
-    uncheckedFseibans: data?.uncheckedFseibans ?? data?.excelNonMachineFseibans ?? EMPTY_ORDER,
+    localBase, dueSource, invalidateBoard, refreshLoad, scope: writeScope,
+    items: data?.items ?? EMPTY_ITEMS, order: data?.registeredFseibans ?? EMPTY_ORDER,
+    alternatePartKeys: data?.alternatePartKeys, alternateRows: data?.alternateRows, uncheckedFseibans: data?.uncheckedFseibans ?? data?.excelNonMachineFseibans ?? EMPTY_ORDER,
     sourceRevision, snapshotId: response?.snapshotId, laneRevisions: data?.laneRevisions,
     refresh: async (affectsLoad = true, savedSourceRevision?: string) => {
       invalidateBoard();
@@ -217,8 +202,11 @@ export function PlanningBoardPage() {
   });
   const { enqueue: enqueueWrite, viewedLaneRevisions, hasPendingSeiban, runItemWrite, hasPendingItem, exclusiveItemIds, acceptRefreshedState, recoverConflict } = writeQueue;
   const scopeChanges = useRef(new Map<'plant' | 'source' | 'category' | 'status' | 'allocation' | 'due', () => void>());
-  const requestScopeChange = (key: Parameters<typeof scopeChanges.current.set>[0], change: () => void) => {
-    if (offline.frozen && !gate.attempt()) return;
+  const requestScopeChange = (key: Parameters<typeof scopeChanges.current.set>[0], change: () => void, target?: Partial<typeof boardScope>) => {
+    if (offline.frozen) {
+      if (!target || !offline.switchScope({ ...boardScope, ...target })) gate.attempt();
+      return;
+    }
     if (writeQueue.pending) {
       if (key !== 'due' || !scopeChanges.current.delete(key)) scopeChanges.current.set(key, change);
     }
@@ -230,8 +218,12 @@ export function PlanningBoardPage() {
     scopeChanges.current.clear();
     if (!offline.frozen) changes.forEach((change) => change());
   }, [writeQueue.pending, offline.frozen]);
-  const { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, changeArrival, changeFirstProcessArrival, arrivalPending, arrivalError } = usePlanningBoardArrival(response, nowMs, dueSource, async (message) => { notify(message, 'error'); await recoverConflict(); });
-  const queuedItems = useFrozenValue(writeQueue.items); const registeredFseibans = useFrozenValue(writeQueue.order); const uncheckedFseibans = useFrozenValue(writeQueue.uncheckedFseibans);
+  const { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, changeArrival, changeFirstProcessArrival, arrivalPending, arrivalError } = usePlanningBoardArrival(response, nowMs, dueSource, async (message) => { notify(message, 'error'); await recoverConflict(); }, localBase);
+  const queuedItems = useFrozenValue(writeQueue.items); const heldOrder = useFrozenValue(writeQueue.order); const heldUnchecked = useFrozenValue(writeQueue.uncheckedFseibans);
+  const registeredFseibans = restored?.frozenDisplay?.order ?? heldOrder;
+  const uncheckedFseibans = restored?.frozenDisplay?.uncheckedFseibans ?? heldUnchecked;
+  const heldAlternate = useFrozenValue(writeQueue.alternatePartKeys); const alternatePartKeys = restored?.frozenDisplay?.alternatePartKeys ?? heldAlternate ?? EMPTY_ORDER;
+  const heldRows = useFrozenValue(writeQueue.alternateRows); const alternateRows = restored?.frozenDisplay?.alternateRows ?? heldRows ?? NO_ALTERNATE_ROWS;
   const drawerFseibans = useMemo(() => plantDrawerFseibans(registeredFseibans, data?.plantRegisteredFseibans, data?.registeredFseibans), [registeredFseibans, data?.plantRegisteredFseibans, data?.registeredFseibans]);
   const activeFseibans = useMemo(() => new Set(registeredFseibans.filter((fseiban) => !uncheckedFseibans.includes(fseiban))), [registeredFseibans, uncheckedFseibans]);
   const onCompleted = useCallback((item: GrindingPlanningBoardItem, opNo?: number) => {
@@ -242,11 +234,12 @@ export function PlanningBoardPage() {
   }, [setCompletionNotice]);
   const onIncomplete = useCallback(() => setCompletionNotice(null), [setCompletionNotice]);
   const { displayItems: liveDisplayItems, hiddenCompletedItems, completionPendingParentIds, completionPendingItemIds, toggleCompletion, mountActions, clearPieceCompletion } = usePlanningBoardCompletion({
-    data: response, boardQuery, category, plant, scheduleSource, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
+    localBase, data: response, boardQuery, category, plant, scheduleSource, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, saveMount: updateOverridesAsync, notify, onCompleted, onIncomplete
   });
-  const displayItems = useFrozenValue(liveDisplayItems); const shelfCompletion = usePlanningBoardShelfCompletion({ plant, scheduleSource, category, view, completionFilter: status, dueSource }, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
-  const arrivalItems = useMemo(() => displayItems.filter((item) => isVisibleByArrival(item, arrivalFilterEnabled)), [displayItems, arrivalFilterEnabled]); const ganttItems = useMemo(() => displayItems.filter((item) => view === 'seiban' && focusedFseiban ? item.fseiban === focusedFseiban : activeFseibans.has(item.fseiban)), [displayItems, view, focusedFseiban, activeFseibans]);
+  const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
+  const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
+    arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
 
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);
@@ -329,7 +322,7 @@ export function PlanningBoardPage() {
 
   const clearSelection = useCallback(() => setSelectedItemIdsByCategory((current) => current[category]?.size ? { ...current, [category]: new Set<string>() } : current), [category]);
   const toggleItem = useCallback((item: GrindingPlanningBoardItem, selected: boolean) => {
-    if (!gate.attempt()) return; if (!scopeReady || item.standardHoursMissing || item.isCompleted) return;
+    if (!gate.attemptLocal()) return; if (!scopeReady || item.standardHoursMissing || item.isCompleted) return;
     setSelectedItemIdsByCategory((current) => {
       const next = new Set(current[category] ?? []);
       if (selected) next.add(item.itemId); else next.delete(item.itemId);
@@ -339,55 +332,9 @@ export function PlanningBoardPage() {
   const unitOpMutation = usePlanningBoardUnitOpMutation({
     notify, runItemWrite, blocked: !bulkReady || interactionLocked || writeBlocked, refreshRequired
   });
-  const splitPieces = pieceMutations.split.mutateAsync; const mergePieces = pieceMutations.merge.mutateAsync;
-  const changePieces = useCallback(async (items: GrindingPlanningBoardItem[], quantities?: number[], opMutation?: { fromOpNo?: number }) => {
-    if (!gate.attempt()) return;
-    if (!bulkReady || interactionLocked || writeBlocked) throw new PieceOperationBlockedError(refreshRequired
-      ? '最新状態を取得できませんでした。再試行してください。' : '保存中…', refreshRequired);
-    const item = items[0];
-    if (!item) throw new Error('Missing piece item');
-    const parentItemId = item.parentItemId ?? item.itemId;
-    const generation = gate.generation();
-    try {
-      const { target, affectedItemIds } = await runItemWrite(item, async (context) => {
-        const previousItems = currentItemsRef.current;
-        const current = context.item(item);
-        if (opMutation) return runPieceOpMutation({ item: current, fromOpNo: opMutation.fromOpNo, previousItems,
-          opSplit: pieceMutations.opSplit.mutateAsync, opMerge: pieceMutations.opMerge.mutateAsync });
-        const response = quantities
-          ? await splitPieces({ parentItemId, ...(item.kind === 'piece' ? { targetPieceId: item.pieceId } : {}), quantities,
-            expectedPieceSetVersion: current.pieceSetVersion ?? 0, itemRevision: current.itemRevision })
-          : await mergePieces({ parentItemId, pieceIds: items.map((piece) => {
-            if (!piece.pieceId) throw new Error('Missing piece ID');
-            return piece.pieceId;
-          }), expectedPieceSetVersion: current.pieceSetVersion!,
-            itemRevisions: Object.fromEntries(items.map((piece) => [piece.itemId, context.item(piece).itemRevision])) });
-        const previousIds = new Set(previousItems.map((candidate) => candidate.itemId));
-        return { response: { ...response, parentItemId },
-          affectedItemIds: [...(response.affectedItemIds ?? []), ...previousItems.filter((piece) => piece.parentItemId === parentItemId).map((piece) => piece.itemId)],
-          target: { itemId: response.pieces.find((piece) => !piece.isCompleted && !previousIds.has(piece.itemId))?.itemId ?? parentItemId, parentItemId } };
-      }, { pieceSet: (result) => result.response, refreshLanes: true, refreshOnFailure: () => true, recover: (error) => isPlanningBoardWriteConflict(error) ||
-        (isAxiosError(error) && error.response?.data?.errorCode === 'PIECE_QUANTITY_CONFLICT') });
-      if (generation !== gate.generation()) return;
-      clearPieceCompletion(parentItemId);
-      setCompletionNotice((current) => current && (current.item.parentItemId ?? current.item.itemId) === parentItemId ? null : current);
-      const affectedIds = new Set([...affectedItemIds, parentItemId, ...items.map((piece) => piece.itemId)]);
-      const kept = (key: string, ids: Iterable<string>) => new Set([...[...ids].filter((id) => !affectedIds.has(id)), ...(opMutation && key === category ? [target.itemId] : [])]);
-      setSelectedItemIdsByCategory((current) => ({ ...Object.fromEntries(Object.entries(current).map(([key, ids]) => [key, kept(key, ids)])), ...(opMutation ? { [category]: kept(category, current[category] ?? []) } : {}) }));
-      pieceFocusItemIdRef.current = target;
-      setPieceFocusRevision((revision) => revision + 1);
-    } catch (error) {
-      if (generation !== gate.generation()) return;
-      if (error instanceof PieceOperationBlockedError) throw error;
-      reportSessakuPieceError(quantities || opMutation?.fromOpNo != null ? 'split' : 'merge', item, error);
-      const quantityConflict = isAxiosError(error) && error.response?.data?.errorCode === 'PIECE_QUANTITY_CONFLICT';
-      const message = quantityConflict ? planningBoardStaleWriteMessage : planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。');
-      notify(message, 'error');
-      if (!quantityConflict && !isPlanningBoardWriteConflict(error)) throw new Error(message);
-    }
-  }, [interactionLocked, writeBlocked, runItemWrite, notify, splitPieces, mergePieces, pieceMutations.opSplit, pieceMutations.opMerge, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, gate]);
+  const changePieces = usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase });
   const toggleAll = useCallback((items: readonly GrindingPlanningBoardItem[], selected: boolean) => {
-    if (!gate.attempt()) return; if (!bulkReady) return;
+    if (!gate.attemptLocal()) return; if (!bulkReady) return;
     setSelectedItemIdsByCategory((current) => {
       const next = new Set(current[category] ?? []);
       for (const item of items) {
@@ -408,16 +355,17 @@ export function PlanningBoardPage() {
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
     label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
   ) => {
-    if (!gate.attempt()) return false; if (writeBlocked || originals.some((item) => item.standardHoursMissing || hasPendingSeiban(item.fseiban, true))) return false;
+    if (!gate.attemptLocal()) return false; if (writeBlocked || originals.some((item) => item.standardHoursMissing || hasPendingSeiban(item.fseiban, true))) return false;
     if (requests.some((request) => {
       if (request.resourceCd === undefined) return false;
       const item = originals.find((candidate) => candidate.itemId === request.itemId);
       return !item || !canMoveResource(item, request.resourceCd ?? item.originalResourceCd ?? '');
     })) return false;
-    const seenRequests = requests.map((request) => { const seen = originals.find((candidate) => candidate.itemId === request.itemId); return seen ? withExpectedMount(request, seen) : request; });
+    const seenRequests = requests.map((request) => { const seen = originals.find((candidate) => candidate.itemId === request.itemId); return seen ? withExpectedMount(request, seen, offline.localOperationEnabled) : request; });
     const patches = new Map(requests.map((request) => [request.itemId, request]));
     const moveResources = planningBoardOverrideResources(originals, patches);
     return enqueueWrite({
+      localRequest: { operationType: 'overrides', payload: { sourceRevision: snapshot?.sourceRevision ?? sourceRevision, ...rankedOverrideMark(requests), items: seenRequests } },
       label, itemIds: originals.map((item) => item.itemId), seibans: [...new Set(originals.map((item) => item.fseiban))],
       laneResources: moveResources, laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onDiscarded, onSaved: onSaved ?? orderAction?.onSaved,
       apply: (display) => ({ ...display, items: display.items.map((item) => {
@@ -425,7 +373,7 @@ export function PlanningBoardPage() {
         return request ? applyOptimisticOverride(item, request) : item;
       }) }),
       save: async (context) => updateOverridesAsync({ sourceRevision: snapshot?.sourceRevision ?? context.sourceRevision,
-        ...context.laneGuard(category, moveResources),
+        ...context.laneGuard(category, moveResources), ...rankedOverrideMark(requests),
         items: seenRequests.map((request) => {
           const original = originals.find((candidate) => candidate.itemId === request.itemId);
           if (!original) throw new Error('Missing planning board item');
@@ -434,10 +382,10 @@ export function PlanningBoardPage() {
         }) }),
       onFailed
     });
-  }, [enqueueWrite, updateOverridesAsync, writeBlocked, hasPendingSeiban, canMoveResource, gate, category]);
+  }, [offline.localOperationEnabled, sourceRevision, enqueueWrite, updateOverridesAsync, writeBlocked, hasPendingSeiban, canMoveResource, gate, category]);
 
   const updateSpecialDue = useCallback((original: GrindingPlanningBoardItem) => {
-    if (!gate.attempt()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId) ?? original;
+    if (!gate.attemptLocal()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId) ?? original;
     const mode = specialDueModeRef.current;
     if (!scopeReady || !rankMutationReady || allocation === 'original' || !mode || item.isCompleted || hasPendingSeiban(item.fseiban)) return;
     const preview = item as PlanningBoardDisplayItem;
@@ -448,7 +396,7 @@ export function PlanningBoardPage() {
   }, [allocation, enqueueOverrides, hasPendingSeiban, rankMutationReady, scopeReady, gate]);
 
   const openEditor = useCallback((items: readonly GrindingPlanningBoardItem[]) => {
-    if (!gate.attempt()) return; if (!scopeReady || writeBlocked || items.some((item) => hasPendingSeiban(item.fseiban, true))) return;
+    if (!gate.attemptLocal()) return; if (!scopeReady || writeBlocked || items.some((item) => hasPendingSeiban(item.fseiban, true))) return;
     const target = items.filter((item) => !item.standardHoursMissing && !item.isCompleted);
     if (target.length === 0) return;
     if (!data) return;
@@ -475,7 +423,7 @@ export function PlanningBoardPage() {
   });
 
   const applyEditor = () => runEditor(async () => {
-    if (!gate.attempt()) return; if (!editorSnapshot || allocation === 'original' || editorItems.length === 0) return;
+    if (!gate.attemptLocal()) return; if (!editorSnapshot || allocation === 'original' || editorItems.length === 0) return;
     const offset = Number(offsetDays);
     if (dueMode === 'offsetDays' && (!Number.isInteger(offset) || offset < 1 || offset > PLANNING_BOARD_MAX_DUE_OFFSET_DAYS)) {
       setEditorError(`加算日数は1以上${PLANNING_BOARD_MAX_DUE_OFFSET_DAYS}以下の整数で入力してください。`);
@@ -513,13 +461,13 @@ export function PlanningBoardPage() {
   });
 
   const moveResourceByDrag = useCallback((item: GrindingPlanningBoardItem, targetResource: string) => {
-    if (!gate.attempt()) return; if (!data || !scopeReady || !rankMutationReady || allocation === 'original' || item.isCompleted ||
+    if (!gate.attemptLocal()) return; if (!data || !scopeReady || !rankMutationReady || allocation === 'original' || item.isCompleted ||
       !data.resources.includes(targetResource) || !canMoveResource(item, targetResource) || resolveGrindingPlanningBoardResource(item, allocation) === targetResource) return;
     enqueueOverrides([item], [{ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, resourceCd: targetResource }], '資源CD');
   }, [allocation, data, enqueueOverrides, rankMutationReady, scopeReady, canMoveResource, gate]);
 
   const moveDueByDrag = useCallback((original: GrindingPlanningBoardItem, date: string) => {
-    if (!gate.attempt()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId);
+    if (!gate.attemptLocal()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId);
     if (!item || !data || !scopeReady || !rankMutationReady || writeBlocked || allocation !== 'alternate' || item.isCompleted) return;
     const before = displayedDue(item, allocation);
     if (!before || date === before || (date < before && date < todayJst())) return;
@@ -537,23 +485,38 @@ export function PlanningBoardPage() {
   }, [historyScope]);
   const snapshotResourceOrder = useCallback((resource: string): ResourceOrderSnapshot => ({ resourceCd: resource,
     itemIds: sortGrindingPlanningBoardItems(currentItemsRef.current.filter((candidate) => !candidate.standardHoursMissing && !candidate.isCompleted &&
-      (resolveGrindingPlanningBoardResource(candidate, 'alternate') ?? '未設定') === resource), registeredFseibans, 'resource', 'alternate').map((candidate) => candidate.itemId)
-  }), [registeredFseibans]);
+      (resolveGrindingPlanningBoardResource(candidate, 'alternate') ?? '未設定') === resource), registeredFseibans, 'resource', 'alternate', data).map((candidate) => candidate.itemId)
+  }), [registeredFseibans, data]);
+
+  const {
+    focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
+    reorderAlternate, ganttMoves, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
+  } = usePlanningBoardPageGantt({ localBase,
+    focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
+    data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
+    plant, resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
+    setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
+    scopeReady, pinMode, canMoveResource, snapshotResourceOrder, notify, resourceOrderHistoryId, enqueueOverrides,
+    setResourceOrderHistory, rememberResourceOrder, setPinMode, setOrderPreview, sourceRevision, updatePinsAsync
+  });
 
   const reorderResourceByDrag = useCallback((item: GrindingPlanningBoardItem, targetItem: GrindingPlanningBoardItem,
     placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => {
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
-    if (!gate.attempt()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
+    if (!gate.attemptLocal()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
       !resource || resource !== resolveGrindingPlanningBoardResource(targetItem, allocation) ||
       !samePlanningBoardReorderBand(item, targetItem) ||
-      hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true)) return;
+      hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true) || reorderAlternate?.(item, targetItem, placement, fromShelf)) return;
     const affected = currentItemsRef.current.filter((candidate) => resolveGrindingPlanningBoardResource(candidate, allocation) === resource);
     const before = snapshotResourceOrder(resource);
     const proposed = before.itemIds.filter((id) => id !== item.itemId);
     proposed.splice(proposed.indexOf(targetItem.itemId) + (placement === 'after' ? 1 : 0), 0, item.itemId);
     if (proposed.every((id, index) => id === before.itemIds[index])) return;
     const historyId = ++resourceOrderHistoryId.current;
-    enqueueWrite({ skipBoardRefresh: true, affectsLoad: false, label: '資源CD内の順序', itemIds: affected.map((candidate) => candidate.itemId),
+    enqueueWrite({ localRequest: { operationType: 'resource-order', payload: { scheduleSource, sourceRevision: data.sourceRevision,
+      itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, placement,
+      targetItemId: targetItem.itemId, targetItemRevision: targetItem.itemRevision, targetOverrideVersion: targetItem.version } },
+      skipBoardRefresh: true, affectsLoad: false, label: '資源CD内の順序', itemIds: affected.map((candidate) => candidate.itemId),
       seibans: [...new Set(affected.map((candidate) => candidate.fseiban))], order: true, laneResources: [resource],
       onSaved: () => { if (ganttEnabled) rememberResourceOrder(historyId, before, fromShelf ? item.itemId : undefined); },
       apply: (display) => {
@@ -562,7 +525,7 @@ export function PlanningBoardPage() {
         if (!source || !target) return display;
         const ordered = sortGrindingPlanningBoardItems(display.items.filter((candidate) =>
           resolveGrindingPlanningBoardResource(candidate, allocation) === resolveGrindingPlanningBoardResource(source, allocation) &&
-          samePlanningBoardReorderBand(candidate, source)), display.order, 'resource', 'alternate');
+          samePlanningBoardReorderBand(candidate, source)), display.order, 'resource', 'alternate', data);
         const from = ordered.findIndex((candidate) => candidate.itemId === source.itemId);
         if (from < 0 || !ordered.some((candidate) => candidate.itemId === target.itemId)) return display;
         const [moved] = ordered.splice(from, 1);
@@ -583,11 +546,13 @@ export function PlanningBoardPage() {
         affected.forEach((candidate) => context.item(candidate)); return response;
       }
     });
-  }, [allocation, data, enqueueWrite, rankMutationReady, scopeReady, scheduleSource, updateResourceOrderAsync, writeBlocked, hasPendingSeiban, ganttEnabled, rememberResourceOrder, snapshotResourceOrder, gate]);
+  }, [allocation, data, enqueueWrite, rankMutationReady, scopeReady, scheduleSource, updateResourceOrderAsync, writeBlocked, hasPendingSeiban, ganttEnabled, rememberResourceOrder, snapshotResourceOrder, reorderAlternate, gate]);
 
   const changeRank = useCallback((item: GrindingPlanningBoardItem, rank: number | null) => {
-    if (!gate.attempt()) return; if (!data || !rankMutationReady || allocation === 'original' || item.isCompleted || writeBlocked || hasPendingSeiban(item.fseiban, true)) return;
-    enqueueWrite({ affectsLoad: false, label: '個別順位', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate')], itemIds: [item.itemId], seibans: [item.fseiban],
+    if (!gate.attemptLocal()) return; if (!data || !rankMutationReady || allocation === 'original' || item.isCompleted || writeBlocked || hasPendingSeiban(item.fseiban, true)) return;
+    enqueueWrite({ localRequest: { operationType: 'rank', payload: { sourceRevision: data.sourceRevision,
+      itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, alternateRank: rank } },
+      affectsLoad: false, label: '個別順位', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate')], itemIds: [item.itemId], seibans: [item.fseiban],
       apply: (display) => ({ ...display, items: display.items.map((candidate) => candidate.itemId === item.itemId ? { ...candidate, alternateRank: rank } : candidate) }),
       save: async (context) => {
         const current = context.item(item);
@@ -600,42 +565,34 @@ export function PlanningBoardPage() {
     });
   }, [allocation, data, enqueueWrite, rankMutationReady, updateRankAsync, writeBlocked, hasPendingSeiban, gate]);
 
-  const {
-    focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
-    ganttMoves, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
-  } = usePlanningBoardPageGantt({
-    focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
-    data, registeredFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
-    plant, resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
-    setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
-    scopeReady, pinMode, canMoveResource, snapshotResourceOrder, notify, resourceOrderHistoryId, enqueueOverrides,
-    setResourceOrderHistory, rememberResourceOrder, setPinMode, setOrderPreview, sourceRevision, updatePinsAsync
+  useLayoutEffect(() => {
+    if (!scopeReady || offline.frozen || !offline.persistence) return;
+    offline.persistence.present({
+      preferences: { ganttEnabled, view, allocation, scale: gantt.scale, mode: gantt.mode, arrivalFilterEnabled,
+        colorBySeiban, largeScreen, singleResourceCd: gantt.singleResourceCd, focusedFseiban, renderNowMs: nowMs },
+      projection: { items: displayItems, order: registeredFseibans, uncheckedFseibans, alternatePartKeys, alternateRows },
+      pending: writeQueue.pending || arrivalPending || completionPendingItemIds.size > 0 || (offline.outbox?.pendingCount ?? 0) > 0
+    }, offline.displayedAt);
   });
-  const scheduleSplitRefresh = usePlanningBoardSplitRefresh(`${rankScopeKey}:${dueSource}`, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
-  const persistChecks = (nextUncheckedFseibans: string[]) => {
-    if (!gate.attempt()) return; if (!data || interactionLocked || writeBlocked) return; const checked = uncheckedFseibans.filter((value) => !nextUncheckedFseibans.includes(value));
-    enqueueWrite({ affectsLoad: false, label: '製番チェック', itemIds: [], seibans: checked, order: true, guardOrder: true,
-      apply: (display) => ({ ...display, uncheckedFseibans: nextUncheckedFseibans }), save: (context) => updateChecks.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), uncheckedFseibans: nextUncheckedFseibans }),
-      onSaved: checked.length ? () => scheduleSplitRefresh(checked) : undefined
-    });
-  };
+  const scheduleSplitRefresh = usePlanningBoardSplitRefresh(writeScope, boardRefreshPaused || offline.frozen, boardQuery.refetch, gantt.unitSplitEnabledByResource);
+  const orderReadOnly = category === 'all' || data?.category !== category || allocation === 'original' || interactionLocked;
+  const checks = usePlanningBoardChecks({ scope: writeScope, process: category, sourceRevision, registeredFseibans, uncheckedFseibans,
+    saveChecks: updateChecks.mutateAsync, onChecked: scheduleSplitRefresh,
+    enqueue: (write) => !orderReadOnly && gate.attemptLocal() && !writeBlocked && enqueueWrite(write) });
+  const changeSingleResource = (resource: string | null) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); };
 
-  const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban } = createPlanningBoardSeibanActions({
-    gate, data, scopeReady, writeBlocked, allocation, setOrderRegistrationError: (error) => drawerRef.current?.setRegistrationError(error),
+  const { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban, placeSeiban } = createPlanningBoardSeibanActions({
+    gate, data, scopeReady: scopeReady && !orderReadOnly, writeBlocked, allocation, setOrderRegistrationError: (error) => drawerRef.current?.setRegistrationError(error),
     enqueueWrite: (write) => enqueueWrite({ ...write, affectsLoad: false }),
     registeredFseibans, drawerFseibans, updateOrder, notify, boardQuery,
     acceptRefreshedState, setOpenFseibans, scheduleSplitRefresh
   });
 
   const openEditorForItem = useCallback((item: GrindingPlanningBoardItem) => openEditor([item]), [openEditor]);
-  const returnFromFocus = useCallback(() => setFocusedFseiban(null), []);
+  const returnFromFocus = useCallback(() => setFocusedFseiban(null), [setFocusedFseiban]);
   const toggleFocusAll = useCallback((selected: boolean) => toggleAll(focusItems, selected), [focusItems, toggleAll]);
   const paneActionsBySeiban = useMemo(() => {
-    const actions = new Map<string, {
-      onToggleOpen: () => void;
-      onFocus: () => void;
-      onToggleAll: (selected: boolean) => void;
-    }>();
+    const actions = new Map<string, { onToggleOpen: () => void; onFocus: () => void; onToggleAll: (selected: boolean) => void }>();
     for (const [fseiban, group] of itemsBySeiban) {
       actions.set(fseiban, {
         onToggleOpen: () => setOpenFseibans((current) => {
@@ -648,7 +605,7 @@ export function PlanningBoardPage() {
       });
     }
     return actions;
-  }, [itemsBySeiban, toggleAll]);
+  }, [itemsBySeiban, setFocusedFseiban, toggleAll]);
   const pieceActions = usePlanningBoardPieceActions({
     createEnabled: data?.pieceCapabilities?.createEnabled === true,
     enabled: data?.pieceCapabilities?.includePieces === true,
@@ -665,11 +622,11 @@ export function PlanningBoardPage() {
     ? selectedVisibleItems.filter((item) => item.fseiban === focusedFseiban)
     : selectedVisibleItems;
   return (
-    <PlanningBoardOfflineMinutesProvider dueSource={dueSource}><PlanningBoardNonconformitiesProvider><PlanningBoardProcessChipsContext.Provider value={chipsByPart}>
+    <LocalPieceBase.Provider value={localBase}><PlanningBoardOfflineMinutesProvider dueSource={dueSource}><PlanningBoardNonconformitiesProvider><PlanningBoardProcessChipsContext.Provider value={chipsByPart}>
     <PlanningBoardPlacementContext.Provider value={placementByPart}>
     <PlanningBoardUnitOpMutationContext.Provider value={unitOpMutation}><PlanningBoardPiecesContext.Provider value={pieceActions}><PlanningBoardShelfCompletionContext.Provider value={shelfCompletion}>
     <main className="group/board relative min-h-0 w-full shrink-0 overflow-hidden bg-slate-950 px-2 py-2 text-white sm:px-3">
-      <PlanningBoardToolbar arrivalFilterEnabled={arrivalFilterEnabled} onToggleArrivalFilter={toggleArrivalFilter} scawEnabled={scawEnabled} onToggleScawMode={() => requestScopeChange('due', toggleScawMode)}
+      <PlanningBoardToolbar localBase={localBase} arrivalFilterEnabled={arrivalFilterEnabled} onToggleArrivalFilter={toggleArrivalFilter} scawEnabled={scawEnabled} onToggleScawMode={() => requestScopeChange('due', toggleScawMode, { dueSource: scawEnabled ? 'excel' : 'scaw' })}
         largeScreen={largeScreen} onToggleLargeScreen={() => changeLargeScreen(!largeScreen)}
         colorBySeiban={colorBySeiban} onToggleColorBySeiban={() => setColorBySeiban((enabled) => !enabled)}
         onOrderScan={handleOrderScan} focusedSeiban={focusedSeiban} onClearSeibanFocus={() => setFocusedSeiban(null)}
@@ -678,14 +635,14 @@ export function PlanningBoardPage() {
         singleResourceNameMap={resourcesQuery.data?.resourceNameMap ?? {}}
         singleResourcePickerAnchor={gantt.singleResourcePickerAnchor} onOpenSingleResourcePicker={gantt.openSingleResourcePicker}
         onCloseSingleResourcePicker={gantt.closeSingleResourcePicker}
-        onSingleResourceChange={(resource) => { if (resource) setView('resource'); gantt.changeSingleResource(resource); }}
+        onSingleResourceChange={changeSingleResource}
         onToggleGantt={() => { setFocusedSeiban(null); setPinMode(false); setGanttEnabled((enabled) => !enabled); }}
         ganttScale={gantt.scale} onGanttScaleChange={gantt.changeScale}
         ganttMode={gantt.mode} onGanttModeChange={(mode) => { setPinMode(false); gantt.changeMode(mode); }}
         lateCount={gantt.singleResourceCd ? ganttLayout.groups.filter((group) => planningBoardResourceMatches(gantt.singleResourceCd!, group.resource ?? '', gantt.singleResourceLanes)).flatMap((group) => group.rows.flatMap((row) => row.bars)).filter((bar) => bar.tone === 'late').length : ganttLayout.lateCount} onNextLate={gantt.scrollToNextLate}
-        pinMode={pinMode} onTogglePinMode={() => { if (gate.attempt()) setPinMode((value) => !value); }}
+        pinMode={pinMode} onTogglePinMode={() => { if (gate.attemptLocal()) setPinMode((value) => !value); }}
         orderPreview={orderPreview} previewPending={writeQueue.pending || writeQueue.blocked}
-        onChangeOrderMethod={changeOrderMethod} onApplyOrder={applyResourceOrder} onCancelOrder={() => { if (gate.attempt()) setOrderPreview(null); }}
+        onChangeOrderMethod={changeOrderMethod} onApplyOrder={applyResourceOrder} onCancelOrder={() => { if (gate.attemptLocal()) setOrderPreview(null); }}
         onProposeOrder={proposeResourceOrder} onSortDue={sortResourceOrdersByDue} onUndoOrder={undoResourceOrder}
         orderDisabled={orderActionsDisabled} canUndoOrder={Boolean(lastResourceOrder)} overlapCount={ganttLayout.overlapCount} onNextOverlap={gantt.scrollToNextOverlap}
         plant={plant} onPlantChange={(value) => requestScopeChange('plant', () => {
@@ -696,20 +653,20 @@ export function PlanningBoardPage() {
           setFocusedFseiban(null);
           setSelectedItemIdsByCategory({});
         })}
-        scheduleSource={scheduleSource} category={category} view={view} onScheduleSourceChange={(value) => requestScopeChange('source', () => changeScheduleSource(value))}
+        scheduleSource={scheduleSource} category={category} view={view} onScheduleSourceChange={(value) => requestScopeChange('source', () => changeScheduleSource(value), { scheduleSource: value })}
         status={status} allocation={allocation}
         selectedCount={toolbarSelectedItems.length}
         scopeDisabled={Boolean(orderPreview)}
         bulkDisabled={allocation === 'original' || toolbarSelectedItems.length === 0 || !bulkReady || writeBlocked}
         registeredCount={drawerFseibans.length}
         onOpenDrawer={openDrawer}
-        onCategoryChange={(value) => requestScopeChange('category', () => changeCategory(value))}
-        onViewChange={(next) => { if (offline.frozen && !gate.attempt()) return; setPinMode(false); if (next !== 'resource') gantt.changeSingleResource(null); setView(next); }}
-        onStatusChange={(value) => requestScopeChange('status', () => setStatus(value))}
-        onAllocationChange={(value) => requestScopeChange('allocation', () => setAllocation(value))}
+        onCategoryChange={(value) => requestScopeChange('category', () => changeCategory(value), { category: value })}
+        onViewChange={(next) => { if (offline.frozen && !gate.attemptLocal()) return; setPinMode(false); if (next !== 'resource') gantt.changeSingleResource(null); setView(next); }}
+        onStatusChange={(value) => requestScopeChange('status', () => setStatus(value), { completionFilter: value })}
+        onAllocationChange={(value) => { if (!offline.frozen) requestScopeChange('allocation', () => setAllocation(value)); else if (gate.attemptLocal()) setAllocation(value); }}
         onOpenDueEditor={() => openEditor(toolbarSelectedItems)}
         specialDueMode={view === 'resource' ? specialDueMode : null}
-        onSpecialDueModeChange={view === 'resource' ? (mode) => { if (gate.attempt()) setSpecialDueMode(mode); } : undefined}
+        onSpecialDueModeChange={view === 'resource' ? (mode) => { if (gate.attemptLocal()) setSpecialDueMode(mode); } : undefined}
         specialDueDisabled={allocation === 'original' || interactionLocked || resourceDragDisabled}
         notice={offline.notification ? <div role="status" className="flex h-full items-center rounded-md bg-amber-950 px-2 text-xs text-amber-200">{offline.notification}</div> : feedback || refreshRequired ? (
           <div className={`flex h-full min-w-0 items-center gap-1 rounded-md px-2 text-xs ${
@@ -733,7 +690,7 @@ export function PlanningBoardPage() {
       {completionNotice && <div role="status" className="fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-3 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">
         <span>完了にしました</span>
         <button type="button" className="min-h-7 rounded border border-emerald-300 px-2 disabled:opacity-60" disabled={interactionLocked || writeBlocked || completionPendingItemIds.has(completionNotice.item.itemId)}
-          onClick={() => { if (!gate.attempt()) return; void toggleCompletion(completionNotice.item, 'incomplete', completionNotice.opNo); setCompletionNotice(null); }}>↶ 戻す</button>
+          onClick={() => { if (!gate.attemptLocal()) return; void toggleCompletion(completionNotice.item, 'incomplete', completionNotice.opNo); setCompletionNotice(null); }}>↶ 戻す</button>
       </div>}
       {scanNotice && <p role="status" className="pointer-events-none fixed left-1/2 top-16 z-[90] -translate-x-1/2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">{scanNotice.text}</p>}
       {boardQuery.isError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
@@ -757,30 +714,30 @@ export function PlanningBoardPage() {
       <PlanningBoardSeibanDrawerController
         ref={drawerRef}
         plant={plant}
-        category={category}
+        category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
+          resourceLocked: Boolean(orderPreview) || isPlanningBoardWriteBlocked(offline.frozen, gate), onResourceChange: changeSingleResource, alternatePartKeys, alternateRows, onAlternateChange: checks.changeAlternate, onAlternateMove: checks.moveAlternate } : undefined}
         registeredFseibans={drawerFseibans}
+        searchItems={displayItems}
         selectedFseibans={activeFseibans}
         dueDetailTargetFseiban={dueDetailTargetFseiban ?? [...activeFseibans].find((value) => drawerFseibans.includes(value)) ?? null}
         machineNameBySeiban={machineNames}
         onOpenDueDetail={openDueDetail}
         onRefreshOrder={refreshRequired ? () => void refreshAfterOrderConflict() : undefined}
-        onRegister={allocation === 'original' || !scopeReady ? async () => false : addSeiban}
-        onRegisterMany={allocation === 'original' || !scopeReady ? async () => false : addSeibans}
+        onRegister={orderReadOnly || !scopeReady ? async () => false : addSeiban} onRegisterMany={orderReadOnly || !scopeReady ? async () => false : addSeibans}
         onToggle={(fseiban) => {
-          if (!gate.attempt() || interactionLocked) return;
+          if (orderReadOnly || !gate.attemptLocal()) return;
           setDueDetailTargetFseiban(fseiban);
-          persistChecks(activeFseibans.has(fseiban)
-            ? [...uncheckedFseibans, fseiban]
-            : uncheckedFseibans.filter((value) => value !== fseiban));
+          checks.toggle(fseiban);
         }}
-        onClear={() => {
-          if (gate.attempt() && !interactionLocked) {
-            persistChecks(registeredFseibans.filter((value) => uncheckedFseibans.includes(value) || drawerFseibans.includes(value)));
+        onClear={(shown) => {
+          if (!orderReadOnly && gate.attemptLocal()) {
+            checks.clear(shown);
             setDueDetailTargetFseiban(null);
           }
         }}
-        onMove={allocation === 'original' || writeBlocked || interactionLocked ? () => undefined : moveSeiban}
-        orderReadOnly={allocation === 'original' || interactionLocked}
+        onMove={orderReadOnly || writeBlocked ? () => undefined : moveSeiban}
+          onPlace={orderReadOnly || writeBlocked ? undefined : placeSeiban}
+        orderReadOnly={orderReadOnly}
         orderBusy={writeBlocked || interactionLocked}
         orderStatus={interactionLocked ? (boardQuery.isError ? '一覧を読み込めませんでした。' : '一覧を読み込み中…') : null}
       />
@@ -795,11 +752,11 @@ export function PlanningBoardPage() {
         editorOpen={editorOpen} editorPending={editorPending} setEditorOpen={setEditorOpen} editorItems={editorItems}
         editorError={editorError}
         allocation={allocation} writeBlocked={writeBlocked} editorSnapshot={editorSnapshot}
-        canMoveResource={canMoveResource} data={data} resourceChoice={resourceChoice} setResourceChoice={(value) => { if (gate.attempt()) setResourceChoice(value); }}
-        loadQuery={loadQuery} dueMode={dueMode} setDueMode={(value) => { if (gate.attempt()) setDueMode(value); }} dueDate={dueDate} setDueDate={(value) => { if (gate.attempt()) setDueDate(value); }}
-        offsetDays={offsetDays} setOffsetDays={(value) => { if (gate.attempt()) setOffsetDays(value); }} applyEditor={applyEditor}
+        canMoveResource={canMoveResource} data={data} resourceChoice={resourceChoice} setResourceChoice={(value) => { if (gate.attemptLocal()) setResourceChoice(value); }}
+        loadQuery={loadQuery} dueMode={dueMode} setDueMode={(value) => { if (gate.attemptLocal()) setDueMode(value); }} dueDate={dueDate} setDueDate={(value) => { if (gate.attemptLocal()) setDueDate(value); }}
+        offsetDays={offsetDays} setOffsetDays={(value) => { if (gate.attemptLocal()) setOffsetDays(value); }} applyEditor={applyEditor}
       />
     </main>
-    </PlanningBoardShelfCompletionContext.Provider></PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpMutationContext.Provider></PlanningBoardPlacementContext.Provider></PlanningBoardProcessChipsContext.Provider></PlanningBoardNonconformitiesProvider></PlanningBoardOfflineMinutesProvider>
+    </PlanningBoardShelfCompletionContext.Provider></PlanningBoardPiecesContext.Provider></PlanningBoardUnitOpMutationContext.Provider></PlanningBoardPlacementContext.Provider></PlanningBoardProcessChipsContext.Provider></PlanningBoardNonconformitiesProvider></PlanningBoardOfflineMinutesProvider></LocalPieceBase.Provider>
   );
 }

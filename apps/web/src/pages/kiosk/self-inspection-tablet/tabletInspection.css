@@ -1,0 +1,323 @@
+.tsi {
+  height: 100dvh;
+  min-height: 0;
+  background: #0b1220;
+  color: #e2e8f0;
+  color-scheme: dark;
+  line-height: 1.4;
+  overflow: hidden;
+}
+.tsi button { touch-action: manipulation; }
+.tsi button:disabled, .tsi-btn:disabled { opacity: .4; cursor: default; }
+.tsi [role=alert], .tsi-gate [role=alert] { padding: 6px; background: #881337; color: white; }
+.tsi-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  font-weight: 700;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.tsi input, .tsi select {
+  min-width: 0;
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #0b1220;
+  padding: 0 10px;
+  font-size: 15px;
+}
+.tsi-list { display: flex; flex-direction: column; }
+.tsi-list header, .tsi-filters {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #0f172a;
+}
+.tsi-list header { height: 56px; padding: 0 8px; border-bottom: 1px solid #1e293b; }
+.tsi-filters { flex: 1; min-width: 0; }
+.tsi-filters input:first-child { width: 280px; }
+.tsi-plant { min-height: 36px; padding: 0 12px; border-radius: 7px; font-size: 14px; font-weight: 800; color: #94a3b8; }
+.tsi-plant[aria-pressed=true], .tsi-toggle[aria-pressed=true] { background: #67e8f9; color: #083344; }
+.tsi-keys {
+  display: grid;
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 5px;
+  padding: 6px 8px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+}
+.tsi-keys button {
+  height: 48px;
+  border-radius: 10px;
+  border: 1px solid #334155;
+  background: #020617;
+  font-size: 21px;
+  font-weight: 900;
+}
+.tsi-keys button:disabled { opacity: .18; }
+.tsi-resources {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 5px;
+  padding: 6px 8px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+}
+.tsi-resources button {
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #0b1220;
+  font-size: 16px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.tsi-resources small { font-size: 12px; font-weight: 600; color: #94a3b8; }
+.tsi-resources button[aria-pressed=true] { background: #67e8f9; border-color: #67e8f9; color: #083344; }
+.tsi-resources button[aria-pressed=true] small { color: #155e75; }
+/* 横は9列で、資源だけ名称を下に置く。縦は資源と製番、品名と機種名、状態と測定者をそれぞれ2段に積む */
+.tsi-row {
+  display: grid;
+  grid-template-columns: 218px minmax(0, 1fr) 102px 210px 88px 90px 94px 100px 76px;
+  column-gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border-bottom: 1px solid #1e293b;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.tsi-row:active { background: #083344; }
+.tsi-row * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tsi-row > span { display: contents; }
+.tsi-row small { font-size: 13px; color: #a8b5c8; }
+.tsi-row strong { font-size: 16px; font-weight: 700; }
+.tsi-row b { font-size: 18px; font-weight: 800; }
+.tsi-row > b { text-align: right; }
+.tsi-row > b[data-long] { font-size: 14px; }
+.tsi-row > .tsi-row-resource { display: grid; line-height: 1.25; }
+.tsi-row-resource b { color: #a5f3fc; }
+.tsi-row-stage > span { font-size: 14px; }
+.tsi-row em {
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid #475569;
+  border-radius: 5px;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 1.35;
+  color: #a8b5c8;
+}
+.tsi-row em[data-stage=測定中] { border-color: transparent; background: #fcd34d; color: #422006; }
+.tsi-row em[data-stage=検査員待ち] { border-color: transparent; background: #38bdf8; color: #082f49; }
+.tsi-row em[data-stage=最終判定待ち], .tsi-row em[data-stage=承認待ち] { border-color: transparent; background: #fda4af; color: #4c0519; }
+@media (orientation: portrait) {
+  .tsi-list header { flex-wrap: wrap; height: auto; padding-top: 6px; gap: 6px 8px; }
+  .tsi-filters { order: 1; flex: 0 0 100%; padding: 8px 0; border-top: 1px solid #1e293b; }
+  .tsi-filters input:first-child { width: 300px; }
+  .tsi-keys { grid-template-columns: repeat(13, minmax(0, 1fr)); }
+  .tsi-resources button { padding: 0 6px; }
+  .tsi-row { grid-template: auto auto / 268px minmax(0, 1fr) 100px 73.5px; align-content: center; column-gap: 7px; height: 54px; }
+  .tsi-row > .tsi-row-resource, .tsi-row > .tsi-row-order { display: flex; gap: 8px; align-items: baseline; grid-column: 1; line-height: 1.35; }
+  .tsi-row > .tsi-row-order { grid-row: 2; }
+  .tsi-row-resource b { flex: none; }
+  .tsi-row-resource small { font-size: 12px; }
+  .tsi-row > .tsi-row-part { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: baseline; grid-area: 1 / 2 / 3; line-height: 1.35; }
+  .tsi-row-part small:last-child { grid-column: 1 / -1; min-height: 1.35em; }
+  .tsi-row > .tsi-row-stage { display: grid; grid-area: 1 / 3 / 3; }
+  .tsi-row > b { grid-area: 1 / 4 / 3; }
+}
+
+.tsi-session {
+  display: grid;
+  grid-template-rows: 52px minmax(0, 1fr) 51px 232px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tsi-session header, .tsi-controls, .tsi-point, .tsi-slots, .tsi-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.tsi-session header, .tsi-controls { padding: 0 6px; background: #0f172a; }
+.tsi-session .tsi-btn { min-height: 42px; padding: 0 12px; }
+.tsi-meta, .tsi-point { flex: 1; min-width: 0; font-size: 16px; }
+.tsi-meta { gap: 10px; align-items: baseline; overflow: hidden; }
+.tsi-meta span, .tsi-point span, .tsi-point b { overflow: hidden; text-overflow: ellipsis; }
+.tsi-meta span { font-size: 14px; color: #94a3b8; }
+.tsi-more { position: relative; }
+.tsi-session .tsi-save:enabled { background: #451a03; border-color: #f59e0b; color: #fde68a; }
+.tsi-work { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tsi-drawing { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.tsi-points {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 6px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  background: #0f172a;
+  border-top: 1px solid #1e293b;
+}
+.tsi-points button {
+  display: flex;
+  flex: none;
+  min-width: 110px;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 3px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  background: #111a2e;
+}
+.tsi-points i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font: 800 13px system-ui;
+}
+.tsi-points b { flex: 1; overflow: hidden; color: #64748b; font: 800 15px ui-monospace, monospace; text-align: right; white-space: nowrap; }
+.tsi-points [data-status=ok] b { color: #fde68a; }
+.tsi-points [data-status=ng] { border-color: #7f1d1d; background: #3b1219; }
+.tsi-points [data-status=ng] b { color: #fca5a5; }
+.tsi-points [aria-pressed=true] { outline: 3px solid #67e8f9; outline-offset: -1px; }
+.tsi-drawing [role=alert] { position: absolute; top: 0; }
+.tsi-marker {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 15px;
+  font-weight: 800;
+  border: 2px solid white;
+  box-shadow: 0 1px 3px #0006;
+}
+.tsi-marker, .tsi-points i { color: white; background: #e11d48; }
+.tsi-marker[data-status=ok], .tsi-points [data-status=ok] i { background: #059669; }
+.tsi-marker[data-status=ng], .tsi-points [data-status=ng] i { background: #b45309; }
+.tsi-marker[aria-pressed=true] { background: #0891b2; outline: 3px solid #67e8f9; }
+.tsi-gate { position: absolute; z-index: 30; inset: 0; background: #020617d0; display: grid; place-items: center; grid-template-rows: 100%; }
+.tsi-gate > div {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  justify-items: center;
+  gap: 10px;
+  padding: 14px;
+  max-height: 92%;
+  max-width: 96%;
+  background: #0f172a;
+  border: 1px solid #22d3ee80;
+  border-radius: 12px;
+}
+.tsi-controls { border-top: 1px solid #1e293b; }
+.tsi-slots { gap: 4px; }
+.tsi-slots button {
+  min-width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #111a2e;
+  font-weight: 800;
+}
+.tsi-slots button[data-done=saved] { background: #064e3b; border-color: #10b981; color: #a7f3d0; }
+.tsi-slots button[data-done=draft] { background: #451a03; border-color: #f59e0b; color: #fde68a; }
+.tsi-slots button[aria-pressed=true] { outline: 3px solid #67e8f9; outline-offset: 1px; }
+.tsi-point span { font-size: 14px; color: #cbd5e1; }
+.tsi-point output { margin-left: auto; font: 800 24px ui-monospace, monospace; min-width: 5ch; text-align: right; }
+.tsi-input { min-height: 0; padding: 6px; display: flex; flex-direction: column; overflow: auto; }
+.tsi-direct { display: grid; grid-template-columns: 1fr 280px; gap: 8px; align-items: start; }
+.tsi-direct label { display: grid; gap: 2px; font-size: 13px; font-weight: 600; color: #cbd5e1; }
+.tsi-direct select, .tsi-direct input { height: 48px; font: 600 18px ui-monospace, monospace; }
+.tsi-direct [role=group] { gap: 6px; max-width: none; }
+.tsi-direct [role=group] button { height: 52px; font-size: 24px; border-color: #334155; background: #1e293b; }
+.tsi-fraction {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  padding: 4px;
+  gap: 4px 6px;
+  border: 1px solid #ffffff1a;
+  background: #02061766;
+  border-radius: 8px;
+}
+.tsi-fraction i { width: 22px; height: 28px; border-bottom: 2px solid #475569; font-style: normal; text-align: center; }
+.tsi-fraction i[data-current=true] { border-color: #fde68a; }
+.tsi-fraction button { height: 46px; border-radius: 8px; border: 1px solid #334155; background: #111a2e; font-size: 22px; font-weight: 800; }
+.tsi-board {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  gap: 6px;
+  font: 800 min(18px, 2.1vw)/1.1 ui-monospace, monospace;
+}
+.tsi-values > * { grid-row: var(--row); grid-column: var(--digit, 1); }
+.tsi-board b { display: grid; place-items: center; color: #94a3b8; font-size: 15px; }
+.tsi-board button {
+  min-height: 0;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  white-space: pre-line;
+}
+.tsi-board [data-nominal=true] { border: 2px solid #94a3b8; }
+.tsi-board [data-out=true] { border-color: #7f1d1d; background: #3b1219; color: #fca5a5; }
+.tsi-board [aria-pressed=true] { outline: 4px solid #ef4444; outline-offset: 2px; }
+.tsi-board button:active { background: #38bdf8; color: #0f172a; }
+.tsi-groups { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.tsi-judgement { grid-template-columns: 1fr 1fr; gap: 12px; font-size: 56px; }
+
+@media (orientation: landscape) {
+  .tsi-session {
+    grid-template-columns: minmax(0, 1fr) 420px;
+    grid-template-rows: 96px 110px minmax(0, 1fr);
+    background: #0f172a;
+  }
+  .tsi-work { grid-column: 1; grid-row: 1 / -1; }
+  .tsi-session header { flex-wrap: wrap; padding-top: 6px; }
+  .tsi-meta { flex-basis: calc(100% - 150px); }
+  .tsi-more { order: 0; }
+  .tsi-guide, .tsi-session header > :nth-child(n+5) { order: 1; }
+  .tsi-save { margin-left: auto; }
+  .tsi-session header > .tsi-btn { padding: 0 8px; }
+  .tsi-session header > .truncate {
+    width: 108px;
+    padding: 2px 3px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    line-height: 15px;
+    white-space: normal;
+    word-break: keep-all;
+  }
+  .tsi-controls { border: none; flex-wrap: wrap; padding-top: 6px; }
+  .tsi-point { order: 1; flex-basis: 100%; padding: 0 2px; }
+  .tsi-point output { font-size: 36px; line-height: 56px; }
+  .tsi-toggle { margin-left: auto; }
+  .tsi-input { justify-content: safe flex-end; }
+  .tsi-direct { grid-template-columns: minmax(0, 1fr); }
+  .tsi-direct select, .tsi-direct input { height: 52px; }
+  .tsi-direct [role=group] button { height: 50px; }
+  .tsi-fraction button { height: 60px; }
+  .tsi-board { gap: 4px; }
+  .tsi-values {
+    grid-template-columns: repeat(var(--rows), minmax(0, 1fr));
+    grid-template-rows: auto repeat(10, minmax(0, 1fr));
+  }
+  .tsi-values > * { grid-column: var(--column); grid-row: calc(13 - var(--digit, 12)); }
+  .tsi-groups { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(var(--pairs), minmax(40px, 1fr)); overflow-y: auto; }
+}

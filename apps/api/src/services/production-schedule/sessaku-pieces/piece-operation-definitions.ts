@@ -27,8 +27,8 @@ export async function lockOperationDefinitionPieces(tx: Prisma.TransactionClient
   if (!keys.length) return keys;
   const locked = await acquireSessakuPieceLogicalLocks(tx, keys);
   await acquireSessakuPieceBoardStateLocks(tx);
-  const states = await tx.productionScheduleGrindingPlanningBoardState.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }
+  const states = await tx.productionScheduleGrindingPlanningBoardProcessState.findMany({
+    where: { process: 'cutting', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }
   });
   const displayedSeibans = new Set(states.flatMap(stateOrder));
   const boardSeibans = [...new Set(keys.filter((key) => displayedSeibans.has(key.fseiban.trim())).map((key) => key.fseiban))];
@@ -115,8 +115,8 @@ export async function reconcileOperationDefinitionPieces(tx: Prisma.TransactionC
   keys: SessakuPieceLogicalKey[], opNos: number[], previousOpNos: number[] = []) {
   keys = keys.filter((key) => !isGrindingPieceKey(key));
   if (!keys.length) return;
-  const states = await tx.productionScheduleGrindingPlanningBoardState.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }
+  const states = await tx.productionScheduleGrindingPlanningBoardProcessState.findMany({
+    where: { process: 'cutting', csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }
   });
   const scopes = new Map(states.map((state) => [state.siteKey, new Set(stateOrder(state))]));
   const displayedSeibans = new Set([...scopes.values()].flatMap((scope) => [...scope]));

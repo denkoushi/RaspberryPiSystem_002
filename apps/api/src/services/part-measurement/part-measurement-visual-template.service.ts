@@ -8,6 +8,16 @@ import { prisma } from '../../lib/prisma.js';
 
 const VISUAL_TEMPLATE_MISSING_MESSAGE = 'visual template が見つからないか無効です';
 
+/** どのテンプレからも使われていない図面を消す。配置案の記録は保存に至らなかったものだけを消し、保存済みは外部キーで守る */
+export async function deleteUnreferencedVisualTemplate(tx: Prisma.TransactionClient, visualTemplateId: string) {
+  if (await tx.partMeasurementTemplate.count({ where: { visualTemplateId } }) > 0) return false;
+  await tx.partMeasurementDrawingPlacementFeedback.deleteMany({
+    where: { templateId: null, run: { visualTemplateId } }
+  });
+  await tx.partMeasurementVisualTemplate.delete({ where: { id: visualTemplateId } });
+  return true;
+}
+
 /** テンプレ紐付けと未使用削除が同じ visual 行で直列化されるようロックする */
 export async function lockActiveVisualTemplateForBindingInTransaction(
   tx: Prisma.TransactionClient,
@@ -167,14 +177,10 @@ export class PartMeasurementVisualTemplateService {
         return 'not_found' as const;
       }
 
-      const referenceCount = await tx.partMeasurementTemplate.count({
-        where: { visualTemplateId }
-      });
-      if (referenceCount > 0) {
+      if (!await deleteUnreferencedVisualTemplate(tx, visualTemplateId)) {
         return 'in_use' as const;
       }
 
-      await tx.partMeasurementVisualTemplate.delete({ where: { id: visualTemplateId } });
       drawingPath = visual.drawingImageRelativePath;
       drawingSourceKey = visual.drawingSourceStorageKey;
       return 'deleted' as const;

@@ -1,4 +1,4 @@
-import { isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT, isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 
 import { planningBoardLaneOrder } from './gantt/planningBoardAutoOrder';
 import { planEnteredOrder } from './gantt/planningBoardEnteredOrder';
@@ -6,6 +6,7 @@ import { applyOptimisticOverride, withExpectedMount } from './planningBoardPageM
 import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar } from './usePlanningBoardTestBars';
 
+import type { LaneSelection } from './gantt/planningBoardAlternateOrder';
 import type { EnteredOrderAction, EnteredOrderPatch } from './gantt/planningBoardEnteredOrder';
 import type { PlanningBoardTestBarControls } from './usePlanningBoardTestBars';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
@@ -14,9 +15,10 @@ import type {
   GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardTestBar
 } from '@raspi-system/shared-types';
 
-export function planningBoardEnteredOrderActions({ only, disabled, tests, savedTests, currentItems, enqueue, save, seibanOrder,
+export function planningBoardEnteredOrderActions({ only, sourceRevision, disabled, tests, savedTests, currentItems, enqueue, save, seibanOrder, selection,
   canMoveResource, hasPendingSeiban, remember, notify }: {
   only: boolean;
+  sourceRevision?: string;
   disabled: boolean;
   /** A save is running; only entered-order saves may queue behind another one. */
   tests: PlanningBoardTestBarControls;
@@ -26,6 +28,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
   enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
   save: (request: GrindingPlanningBoardOverridesRequest) => Promise<GrindingPlanningBoardOverridesResponse>;
   seibanOrder: readonly string[];
+  selection?: LaneSelection;
   canMoveResource: (item: GrindingPlanningBoardItem, resource: string) => boolean;
   hasPendingSeiban: ReturnType<typeof usePlanningBoardWriteQueue>['hasPendingSeiban'];
   remember: (previous: EnteredOrderPatch[]) => void;
@@ -35,7 +38,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
     const saved = savedTests.get(bar.itemId);
     return saved && saved.version > bar.version ? saved : bar;
   };
-  const enqueuePatches = (patches: readonly EnteredOrderPatch[], onSaved: (previous: EnteredOrderPatch[]) => void, label: string) => {
+  const enqueuePatches = (patches: readonly EnteredOrderPatch[], onSaved: (previous: EnteredOrderPatch[]) => void, label: string, movedIds?: string[]) => {
     if (!patches.length || disabled) return false;
     const byId = new Map([...currentItems(), ...tests.bars].map(item => [item.itemId, item]));
     const byPatch = new Map(patches.map(patch => [patch.itemId, patch]));
@@ -47,7 +50,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
       return item.standardHoursMissing || hasPendingSeiban(item.fseiban, true) ||
         (resource !== undefined && !canMoveResource(item, resource ?? item.originalResourceCd ?? ''));
     });
-    if (patches.length > 2000 || members.length !== patches.length || invalid) {
+    if (patches.length > GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT || members.length !== patches.length || invalid) {
       notify('対象の片を更新できません。表示を確認してください。', 'error');
       return false;
     }
@@ -69,6 +72,9 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
     };
     let clearPreview: (() => void) | undefined;
     const queued = enqueue({
+      localRequest: { operationType: 'overrides', payload: { entryOrder: true, movedIds, sourceRevision: sourceRevision ?? '',
+        items: members.map(item => ({ ...byPatch.get(item.itemId)!, itemRevision: item.itemRevision, overrideVersion: item.version,
+          expectedMountedResourceCd: item.kind === 'test' ? null : item.mountedResourceCd ?? null })) } },
       label, itemIds: [...byPatch.keys()], seibans: [...new Set(members.flatMap(item => item.kind === 'test' ? [] : [item.fseiban]))],
       order: true, quiet: true, laneResources: members.flatMap(laneResources), affectsLoad: patches.some(patch => patch.resourceCd !== undefined),
       apply: display => ({ ...display, items: display.items.map(item => {
@@ -76,7 +82,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
         return patch ? applyOptimisticOverride(item, { ...patch, itemRevision: item.itemRevision }) : item;
       }) }),
       save: ({ item, sourceRevision, laneGuard }) => save({
-        entryOrder: true, sourceRevision,
+        entryOrder: true, movedIds, sourceRevision,
         ...laneGuard('cutting', members.flatMap(original => laneResources(original.kind === 'test' ? newerTest(original) : item(original)))),
         items: members.map(original => {
           const current = original.kind === 'test' ? newerTest(original) : item(original);
@@ -95,7 +101,7 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
       if (disabled && only) return true;
       const items = currentItems().filter(item => !item.standardHoursMissing && !item.isCompleted);
       const testBars = tests.bars.filter(bar => !bar.isCompleted && !bar.deletedAt);
-      const order = planningBoardLaneOrder({ items, testBars, seibanOrder, allocation: 'alternate' });
+      const order = planningBoardLaneOrder({ ...selection, items, testBars, seibanOrder, allocation: 'alternate' });
       const patches = planEnteredOrder([...items, ...testBars], order, action, only);
       if (patches === null) return false;
       const selected = new Set(action.ids);
@@ -117,7 +123,8 @@ export function planningBoardEnteredOrderActions({ only, disabled, tests, savedT
         if (!reveal) return;
         if (action.kind === 'drop' && action.drop.targetId === null) reveal(action.ids.slice(-1));
         if (action.kind === 'again') reveal([...addedTails().values()].map(item => item.itemId));
-      }, '入れた分');
+      }, '入れた分', action.kind === 'again' ? patches.filter(p => p.entered).map(p => p.itemId)
+        : action.kind === 'drop' ? [...action.ids] : undefined);
       if (copies.length && (!patches.length || queued)) {
         const byId = new Map<string, GrindingPlanningBoardBar>([...items, ...testBars].map(item => [item.itemId, item]));
         const tails = new Map<string | null, GrindingPlanningBoardBar>();

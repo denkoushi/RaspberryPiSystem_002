@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   prisma: {
+    partMeasurementDrawingBaselineFailure: { updateMany: vi.fn() },
     partMeasurementVisualTemplate: { findFirst: vi.fn() },
-    partMeasurementDrawingPlacementRun: { findUnique: vi.fn(), upsert: vi.fn() },
+    partMeasurementDrawingPlacementRun: { findMany: vi.fn(), create: vi.fn() },
     partMeasurementDrawingPlacementProposal: { count: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     $transaction: vi.fn(),
     $queryRaw: vi.fn()
@@ -32,8 +33,9 @@ const getFingerprint = async () => 'hash-a';
 beforeEach(() => {
   vi.resetAllMocks();
   db.partMeasurementVisualTemplate.findFirst.mockResolvedValue({ id: 'vt-1' });
-  db.partMeasurementDrawingPlacementRun.findUnique.mockResolvedValue(null);
-  db.partMeasurementDrawingPlacementRun.upsert.mockResolvedValue({ id: 'run-1' });
+  db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([]);
+  db.$queryRaw.mockResolvedValue([{}]);
+  db.partMeasurementDrawingPlacementRun.create.mockResolvedValue({ id: 'run-1' });
   db.partMeasurementDrawingPlacementProposal.count.mockResolvedValue(0);
   db.$transaction.mockImplementation(async (callback) => callback(db));
 });
@@ -44,21 +46,21 @@ describe('importBaselinePlacementProposals', () => {
     expect(summary).toMatchObject({ apply: false, created: 1, replaced: 0, skipped: 0,
       drawings: [{ visualTemplateId: 'vt-1', proposals: 2, result: 'create' }] });
     expect(db.$transaction).not.toHaveBeenCalled();
-    expect(db.partMeasurementDrawingPlacementRun.upsert).not.toHaveBeenCalled();
+    expect(db.partMeasurementDrawingPlacementRun.create).not.toHaveBeenCalled();
     expect(db.partMeasurementDrawingPlacementProposal.createMany).not.toHaveBeenCalled();
   });
 
-  it('apply upserts the baseline run and replaces its proposals in one transaction', async () => {
+  it('apply creates the baseline run and inserts its proposals in one transaction', async () => {
     const summary = await importBaselinePlacementProposals(input(), { apply: true, getFingerprint });
     expect(summary).toMatchObject({ created: 1, skipped: 0 });
     expect(db.$transaction).toHaveBeenCalledTimes(1);
-    expect(db.partMeasurementDrawingPlacementRun.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: expect.objectContaining({
+    expect(db.partMeasurementDrawingPlacementRun.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
         visualTemplateId: 'vt-1', drawingImageFingerprint: 'hash-a', placementVersion: 'baseline-v1', rankingMethod: 'baseline',
         sourceVisualTemplateId: null, sourceTemplateId: null, proposalCount: 2
       })
     }));
-    expect(db.partMeasurementDrawingPlacementProposal.deleteMany).toHaveBeenCalledWith({ where: { runId: 'run-1' } });
+    expect(db.partMeasurementDrawingPlacementProposal.deleteMany).not.toHaveBeenCalled();
     const { data } = db.partMeasurementDrawingPlacementProposal.createMany.mock.calls[0][0];
     expect(data).toHaveLength(2);
     expect(data[0]).toMatchObject({
@@ -69,11 +71,18 @@ describe('importBaselinePlacementProposals', () => {
     expect(data[1]).toMatchObject({ sourceItemId: 'baseline-v1:2', decimalPlaces: 3, dimension: { leader: [0.1, 0.2] } });
   });
 
-  it('is idempotent: a second run replaces the same run', async () => {
-    db.partMeasurementDrawingPlacementRun.findUnique.mockResolvedValue({ id: 'run-1' });
-    const summary = await importBaselinePlacementProposals(input(), { apply: true, getFingerprint });
-    expect(summary).toMatchObject({ created: 0, replaced: 1 });
-    expect(db.partMeasurementDrawingPlacementRun.upsert).toHaveBeenCalledTimes(1);
+  it.each([true, false])('leaves undecided runs intact (apply=%s)', async (apply) => {
+    db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([{ placementVersion: 'baseline-v1', proposals: [] }]);
+    const summary = await importBaselinePlacementProposals(input(), { apply, getFingerprint });
+    expect(summary.drawings[0]).toMatchObject({ result: 'skipped', reason: 'already-exists' });
+    expect(db.partMeasurementDrawingPlacementRun.create).not.toHaveBeenCalled();
+    expect(db.partMeasurementDrawingPlacementProposal.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('adds the requested version beside an undecided run of another version', async () => {
+    db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([{ placementVersion: 'baseline-v1', proposals: [] }]);
+    await importBaselinePlacementProposals({ ...input(), version: 'baseline-v2' }, { apply: true, getFingerprint });
+    expect(db.partMeasurementDrawingPlacementRun.create.mock.calls[0][0].data.placementVersion).toBe('baseline-v2');
   });
 
   it('skips a drawing whose current fingerprint differs', async () => {
@@ -89,13 +98,13 @@ describe('importBaselinePlacementProposals', () => {
   });
 
   it('does not overwrite a run that has decided proposals (apply and dry-run)', async () => {
-    db.partMeasurementDrawingPlacementRun.findUnique.mockResolvedValue({ id: 'run-1', proposals: [{ id: 'p' }] });
+    db.partMeasurementDrawingPlacementRun.findMany.mockResolvedValue([{ placementVersion: 'baseline-v0', proposals: [{ id: 'p' }] }]);
     db.partMeasurementDrawingPlacementProposal.count.mockResolvedValue(1);
     const dry = await importBaselinePlacementProposals(input(), { apply: false, getFingerprint });
     expect(dry.drawings[0]).toMatchObject({ result: 'skipped', reason: 'has-decided-proposals' });
     const applied = await importBaselinePlacementProposals(input(), { apply: true, getFingerprint });
     expect(applied.drawings[0]).toMatchObject({ result: 'skipped', reason: 'has-decided-proposals' });
-    expect(db.partMeasurementDrawingPlacementRun.upsert).not.toHaveBeenCalled();
+    expect(db.partMeasurementDrawingPlacementRun.create).not.toHaveBeenCalled();
     expect(db.partMeasurementDrawingPlacementProposal.deleteMany).not.toHaveBeenCalled();
   });
 });

@@ -316,6 +316,10 @@ class ReleaseImageWorkflowTests(unittest.TestCase):
             "./scripts/deploy/deploy-status-state.py",
             "COPY scripts/part-measurement/drawing-local-rapidocr-worker.py "
             "./scripts/part-measurement/drawing-local-rapidocr-worker.py",
+            "COPY scripts/part-measurement/drawing-baseline-placement-worker.py "
+            "./scripts/part-measurement/drawing-baseline-placement-worker.py",
+            "COPY scripts/part-measurement/baseline_placement "
+            "./scripts/part-measurement/baseline_placement",
             "COPY scripts/server/add-cert-backup-target.mjs "
             "./scripts/server/add-cert-backup-target.mjs",
         )

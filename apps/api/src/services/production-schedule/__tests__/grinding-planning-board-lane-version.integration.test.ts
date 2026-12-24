@@ -24,6 +24,8 @@ import {
 import { saveGrindingPlanningBoardResourcePartMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { replaceMissingStandardHoursProcesses } from '../missing-standard-hours-process.js';
 import { mapToCreateInputs, runSeibanMachineNameSupplementReplacementTransaction } from '../seiban-machine-name-supplement-sync.pipeline.js';
+import { lockSettings } from '../grinding-planning-board/settings-version.js';
+import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { lockOperationDefinitionPieces } from '../sessaku-pieces/piece-operation-definitions.js';
 import { sessakuPieceKeyFromRow } from '../sessaku-pieces/piece-key.js';
 import { lockSessakuPieceSourceRows, synchronizeSessakuPieceSources } from '../sessaku-pieces/piece-sync.js';
@@ -190,6 +192,21 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { uncheckedFseibans: ['SEIBAN-A'] } }));
     await expectBump(f, [], () => model.update({ where, data: { version: { increment: 1 }, updatedAt: nextDay } }));
     await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { seibanOrder: ['SEIBAN-B'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.delete({ where }));
+  }));
+
+  it.each(['grinding', 'cutting'])('ProcessState bumps all lanes only at its site for %s', process => withFixture(async f => {
+    const { tx, site } = f;
+    const model = tx.productionScheduleGrindingPlanningBoardProcessState;
+    const where = { csvDashboardId_siteKey_process: { ...site, process } };
+    await tx.productionScheduleGrindingPlanningBoardState.create({ data: { ...site, seibanOrder: [] } });
+    await model.delete({ where });
+    await expectBump(f, laneKeys(lanes), () => model.create({ data: { ...site, process, seibanOrder: ['A', 'B'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { seibanOrder: ['B', 'A'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { uncheckedFseibans: ['B'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { alternatePartKeys: ['["A","PART","1","MAIN"]'] } }));
+    await expectBump(f, laneKeys(lanes), () => model.update({ where, data: { alternateRows: { B: ['["A","PART","1","MAIN"]'] } } }));
+    await expectBump(f, [], () => model.update({ where, data: { updatedAt: nextDay } }));
     await expectBump(f, laneKeys(lanes), () => model.delete({ where }));
   }));
 
@@ -497,9 +514,15 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     });
     try {
       await laneVersions.create({ data: { csvDashboardId, siteKey, resourceCd: 'MAIN' } });
-      const state = await states.create({ data: { csvDashboardId, siteKey, seibanOrder: ['SEIBAN-A'], uncheckedFseibans: [] } });
+      const process = 'grinding';
+      await states.create({ data: { csvDashboardId, siteKey, seibanOrder: [] } });
+      await dbClient.productionScheduleGrindingPlanningBoardProcessState.update({
+        where: { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process } },
+        data: { seibanOrder: ['SEIBAN-A'], uncheckedFseibans: [] }
+      });
       vi.doMock('../../../lib/prisma.js', () => ({ prisma: dbClient }));
-      const { boardRevision } = await import('../grinding-planning-board/state.js');
+      const { boardRevision, getOrCreateState } = await import('../grinding-planning-board/state.js');
+      const state = await getOrCreateState(siteKey, dbClient, process);
       const { updateGrindingPlanningBoardSeibanOrder } = await import('../grinding-planning-board/write.js');
       await blocker.connect();
       await blocker.query('BEGIN');
@@ -509,7 +532,7 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
 
       const writer = Promise.withResolvers<number>();
       saved = updateGrindingPlanningBoardSeibanOrder({
-        siteKey, sourceRevision: boardRevision(state), fseibans: []
+        siteKey, process, sourceRevision: boardRevision(state), fseibans: []
       }, async (tx) => {
         const [row] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
         writer.resolve(row.pid);
@@ -524,7 +547,7 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
       const error = await saved;
       expect(error).toBeInstanceOf(ApiError);
       expect(error).toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ORDER' });
-      expect(await states.findUnique({ where: { id: state.id } })).toMatchObject({ version: state.version, seibanOrder: ['SEIBAN-A'] });
+      expect(await getOrCreateState(siteKey, dbClient, process)).toMatchObject({ version: state.version, seibanOrder: ['SEIBAN-A'] });
     } finally {
       await blocker.end();
       await saved;
@@ -1298,8 +1321,10 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   },
   ProductionScheduleGrindingPlanningBoardOverride: a1Handler,
   ProductionScheduleGrindingPlanningBoardState: a1Handler,
+  ProductionScheduleGrindingPlanningBoardProcessState: a1Handler,
   ProductionScheduleGrindingPlanningBoardTestBar: a1Handler,
   ProductionScheduleGrindingPlanningBoardLaneVersion: { excluded: 'Output of the flush and lane registration.' },
+  PlanningBoardTargetChange: { excluded: 'Change timestamps only, with no effect on board projection or lane versions.' },
   PlanningBoardLaneChange: { excluded: 'Transaction-local flush signal with a separately checked deferred trigger.' },
   ProductionScheduleDScheduleMinutes: a2Handler,
   ProductionScheduleDScheduleMinutesKindMembership: a2Handler,
@@ -1349,6 +1374,12 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   ProductionScheduleGlobalRank: { excluded: 'Legacy rank; planning reads OrderAssignment.' },
   ProductionScheduleGlobalRankTemporaryOverride: { excluded: 'Legacy temporary rank; planning reads OrderAssignment.' },
   ProductionScheduleGlobalRowRank: { excluded: 'Legacy row rank; planning reads OrderAssignment.' },
+  ProductionScheduleGrindingPlanningBoardOperationLedger: {
+    excluded: 'Idempotency replay ledger and conflict-origin bookkeeping per client operationId; not read by the projection.'
+  },
+  ProductionScheduleGrindingPlanningBoardSettingsVersion: {
+    excluded: 'Optimistic-concurrency settings version counter per site and setting scope; projection reads the underlying settings tables.'
+  },
   ProductionScheduleGrindingPlanningBoardTestBarPartName: { excluded: 'Name suggestions; the saved bar name is on TestBar.' },
   ProductionScheduleLoadBalanceClass: { excluded: 'Separate load-balancing settings.' },
   ProductionScheduleLoadBalanceTransferRule: { excluded: 'Separate load-balancing settings.' },
@@ -1486,7 +1517,7 @@ it('requires a dependency inventory decision for Prisma and fixed SQL in the boa
   expect([...missing].sort()).toEqual([]);
   expect([...referenced]).toEqual(expect.arrayContaining([
     'ProductionScheduleSessakuPieceOpSplit', 'ProductionScheduleSameModelResourceMember', 'CsvDashboardRow',
-    'ProductionScheduleGrindingPlanningBoardResourcePartOpMinutes', 'MobileSlipVerifyRecord'
+    'ProductionScheduleGrindingPlanningBoardResourcePartOpMinutes', 'MobileSlipVerifyRecord', 'ProductionScheduleGrindingPlanningBoardProcessState'
   ]));
 });
 
@@ -1681,11 +1712,13 @@ describeDatabase('A3 planning board lane sources (PostgreSQL)', () => {
         ops: { create: { opNo: 2, minutes: 4 } } }
     });
     await expectBumpAndRollback(f, laneKeys(['MAIN', 'NEXT', 'LATER']), async () => {
+      await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+      const currentSettingsVersion = await lockSettings(tx, site.siteKey, 'resource_minutes_source');
       const keys = await lockOperationDefinitionPieces(tx, sourceData.FHINCD);
       const result = await saveGrindingPlanningBoardResourcePartMinutes(tx, {
         siteKey: site.siteKey, resourceCd: '021', fhincd: sourceData.FHINCD,
         perUnitMinutes: 5, setupMinutes: 0, ops: [{ opNo: 2, minutes: 5 }]
-      }, keys);
+      }, keys, currentSettingsVersion);
       expect(result.minutes?.ops).toEqual([{ opNo: 2, minutes: 5, setupMinutes: null }]);
     });
   }));

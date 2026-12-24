@@ -1391,6 +1391,21 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByTestId('planning-board-seiban-26-1044')).toBeInTheDocument();
   });
 
+  it('keeps registered seibans readable and disables editing in all', () => {
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'all' }));
+    renderSeibanBoard();
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = within(screen.getByRole('dialog', { name: '製番登録' }));
+    for (const name of [/^26-1042 /, '全て解除', '製番26-1042を上へ', '製番26-1041を下へ']) {
+      const button = drawer.getByRole('button', { name });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    expect(drawer.queryByRole('button', { name: '交互' })).toBeNull();
+    expect(mocks.order).not.toHaveBeenCalled();
+    expect(mocks.checks).not.toHaveBeenCalled();
+  });
+
   it('persists optimistic toggles and clear-all through the write queue, with no remove control', async () => {
     let finish!: (result: { sourceRevision: string; uncheckedFseibans: string[] }) => void;
     mocks.checks.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -1400,11 +1415,11 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(within(drawer).queryByRole('button', { name: /登録を解除/ })).not.toBeInTheDocument();
     fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
     expect(screen.queryByTestId('planning-board-seiban-26-1042')).not.toBeInTheDocument();
-    expect(mocks.checks).toHaveBeenCalledWith({ sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'] });
+    expect(mocks.checks).toHaveBeenCalledWith({ process: 'grinding', sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'] });
     fireEvent.click(within(drawer).getByRole('button', { name: '全て解除' }));
     expect(mocks.checks).toHaveBeenCalledTimes(1);
     await act(async () => finish({ sourceRevision: 'checks-2', uncheckedFseibans: ['26-1042'] }));
-    expect(mocks.checks).toHaveBeenLastCalledWith({ sourceRevision: 'checks-2', uncheckedFseibans: ['26-1041', '26-1042'] });
+    expect(mocks.checks).toHaveBeenLastCalledWith({ process: 'grinding', sourceRevision: 'checks-2', uncheckedFseibans: ['26-1041', '26-1042'] });
     expect(mocks.order).not.toHaveBeenCalled();
   });
 
@@ -1431,7 +1446,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     ['register', 'editor open', 0]
   ] as const)('refreshes after %s and %s only when the saved split is relevant', async (action, outcome, expected) => {
     vi.useFakeTimers();
-    const data = { ...fixture(), uncheckedFseibans: action === 'check' ? ['26-1042'] : [] };
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
+    const data = { ...fixture(), category: 'cutting', uncheckedFseibans: action === 'check' ? ['26-1042'] : [] };
     mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
     const save = action === 'register' ? mocks.order : mocks.checks;
     if (outcome === 'failure') save.mockRejectedValueOnce(new Error('save failed'));
@@ -2090,6 +2106,59 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it.each(['up', 'down', 'clear'])('limits the drawer action %s to visible seibans on the selected resource', async action => {
+    const base = fixture();
+    const order = ['26-1041', '26-1042', '26-1043'];
+    const data = { ...base, category: 'cutting', resources: ['021', '099'], registeredFseibans: order, seibanOrder: order,
+      items: order.map((fseiban, index) => ({ ...base.items[index]!, fseiban, originalResourceCd: index === 1 ? '021' : '099' })) };
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    const swapped = ['26-1043', '26-1042', '26-1041'];
+    mocks.order.mockResolvedValueOnce({ sourceRevision: 'next', seibanOrder: swapped, uncheckedFseibans: [] });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = within(screen.getByRole('dialog', { name: '製番登録' }));
+    fireEvent.click(drawer.getByRole('button', { name: '資源' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '資源CD' })).getByRole('button', { name: '099' }));
+    expect(drawer.queryByRole('button', { name: '製番26-1042を上へ' })).toBeNull();
+    expect(drawer.getByRole('button', { name: '製番26-1041を上へ' })).toBeDisabled();
+    expect(drawer.getByRole('button', { name: '製番26-1043を下へ' })).toBeDisabled();
+    const name = action === 'clear' ? '全て解除' : action === 'up' ? '製番26-1043を上へ' : '製番26-1041を下へ';
+    fireEvent.click(drawer.getByRole('button', { name }));
+    if (action === 'clear') {
+      await waitFor(() => expect(mocks.checks).toHaveBeenCalledWith(expect.objectContaining({ uncheckedFseibans: ['26-1041', '26-1043'] })));
+    } else {
+      await waitFor(() => expect(mocks.order).toHaveBeenCalledWith(expect.objectContaining({ process: 'cutting', fseibans: swapped })));
+    }
+  });
+
+  it('shares cutting resource selection with the drawer and persists an alternate delta independently', async () => {
+    const base = fixture();
+    const data = { ...base, category: 'cutting', resources: ['021', '099'], uncheckedFseibans: ['26-1042'],
+      items: base.items.map(item => ({ ...item, kind: 'piece', unitRequiredMinutes: 10, originalResourceCd: item.itemId === 'a' ? '099' : '021' })) };
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    const key = JSON.stringify(['26-1041', 'PART-a', 'PRODUCT-a', '099']);
+    mocks.checks.mockResolvedValueOnce({ sourceRevision: 'next', uncheckedFseibans: ['26-1042'], alternatePartKeys: [key] });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getByRole('button', { name: '1台', exact: true }));
+    fireEvent.click(within(screen.getByRole('group', { name: '1台の資源CD' })).getByRole('button', { name: '099' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = within(screen.getByRole('dialog', { name: '製番登録' }));
+    expect(drawer.getByRole('button', { name: '資源' })).toHaveTextContent('099');
+    fireEvent.click(drawer.getByRole('button', { name: '交互' }));
+    const check = drawer.getByRole('checkbox', { name: '製番26-1041を交互' });
+    fireEvent.click(check);
+    await waitFor(() => expect(mocks.checks).toHaveBeenCalledWith({
+      process: 'cutting', sourceRevision: 'board-1', uncheckedFseibans: ['26-1042'], alternateChange: { keys: [key], checked: true,
+        rows: { '26-1041': [key, JSON.stringify(['26-1041', 'PART-b', 'PRODUCT-b', '021'])] } }
+    }));
+    expect(check).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(drawer.getByRole('button', { name: '資源' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '資源CD' })).getByRole('button', { name: '021' }));
+    expect(screen.getByRole('button', { name: '099+021 2台表示をやめる' })).toBeInTheDocument();
+  });
+
   it('scans only entered bars in the entered-only cutting Gantt', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-05T08:00:00+09:00'));
@@ -2557,6 +2626,21 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled());
     expect(laneIds(previousResource)).toEqual(['b', 'a']);
     expect(laneIds('584')).toEqual(['c', 'd']);
+  });
+
+  it.each([
+    { name: 'marks an override that carries a rank as an order write', rank: { alternateRank: 6 }, mark: { entryOrder: true, movedIds: ['a'] } },
+    { name: 'sends a resource override without the order mark', rank: {}, mark: {} }
+  ])('$name', async ({ rank, mark }) => {
+    const gantt = vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt');
+    const data = fixture();
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const request = { itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2, resourceCd: '584', ...rank };
+    act(() => { gantt.mock.lastCall![0].enqueueOverrides([data.items[0]!], [request], '資源CDを戻す'); });
+    await waitFor(() => expect(mocks.overrides).toHaveBeenCalledOnce());
+    const { entryOrder, movedIds, items } = mocks.overrides.mock.calls[0]![0];
+    expect({ entryOrder, movedIds, items }).toEqual({ ...mark, items: [expect.objectContaining(request)] });
   });
 
   it.each(['special band', 'empty lane', 'move failure', 'order failure', 'unlisted resource', 'different category'])('handles gantt resource movement with %s', async (scenario) => {
@@ -3154,6 +3238,44 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       window.dispatchEvent(savedUnload);
       expect(savedUnload.defaultPrevented).toBe(false);
     });
+  });
+
+  it('drops before the displayed alternating block in resource view and persists that lane order', async () => {
+    const base = fixture();
+    const items = base.items.map((item, index) => ({
+      ...item, kind: 'piece', pieceId: item.itemId, pieceSetVersion: 1, piecePosition: index === 1 ? 2 : 1,
+      unitRequiredMinutes: 20, alternateRank: index + 1,
+      parentItemId: index < 2 ? 'first' : `parent-${item.itemId}`, processOrder: '10',
+      fhincd: index < 2 ? 'PART-a' : item.fhincd, productNo: index < 2 ? 'PRODUCT-a' : item.productNo
+    }));
+    const alternatePartKeys = [items[0]!, items[2]!].map(item =>
+      JSON.stringify([item.fseiban, item.fhincd, item.productNo, item.originalResourceCd]));
+    const data = { ...base, category: 'cutting', items, alternatePartKeys, resourceCategories: { '305': 'cutting' } };
+    localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, category: 'cutting' }));
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    mocks.resourceOrderBulk.mockImplementation(async payload => ({ sourceRevision: data.sourceRevision,
+      items: payload.items.map((request: { itemId: string; orderPinned?: boolean }, index: number) => ({
+        ...items.find(item => item.itemId === request.itemId), alternateRank: index + 1, version: 3, itemRevision: `saved-${request.itemId}`,
+        ...('orderPinned' in request ? { orderPinned: request.orderPinned } : {})
+      })) }));
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    openListView();
+    const order = () => [...screen.getByTestId('planning-board-resource-view').querySelectorAll<HTMLElement>('tbody tr')]
+      .map(row => row.dataset.planningBoardItemId);
+    expect(order()).toEqual(['a', 'c', 'b', 'd']);
+    const source = within(screen.getByTestId('planning-board-item-d')).getByRole('button', { name: '資源CD 305を変更' });
+    const pane = source.closest('[data-planning-board-resource-pane]')!;
+    const target = screen.getByTestId('planning-board-item-a');
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: vi.fn(() => [target]) });
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 140, height: 40 } as DOMRect);
+    fireEvent.pointerDown(source, { pointerId: 22, button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(pane, { pointerId: 22, clientX: 10, clientY: 21 });
+    fireEvent.pointerUp(pane, { pointerId: 22, clientX: 10, clientY: 110 });
+    expect(order()).toEqual(['d', 'a', 'c', 'b']);
+    await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1));
+    expect(mocks.resourceOrderBulk.mock.calls[0]![0].items.map((item: { itemId: string }) => item.itemId)).toEqual(order());
+    expect(mocks.resourceOrderBulk.mock.calls[0]![0].items[0]).toMatchObject({ itemId: 'd', orderPinned: true });
+    expect(mocks.resourceOrder).not.toHaveBeenCalled();
   });
 
   it.each([true, false])('drag retains full-pane behavior and unique ranks with arrival filter %s', async (arrivalEnabled) => {
@@ -4405,7 +4527,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.order).toHaveBeenCalledTimes(1);
     resolveOrder?.({ sourceRevision: 'board-2', seibanOrder: ['26-1042', '26-1041'] });
     await waitFor(() => expect(mocks.order).toHaveBeenCalledTimes(2));
-    expect(mocks.order.mock.calls[1]?.[0]).toEqual({ sourceRevision: 'board-2', fseibans: ['26-1041', '26-1042'] });
+    expect(mocks.order.mock.calls[1]?.[0]).toEqual({ process: 'grinding', sourceRevision: 'board-2', fseibans: ['26-1041', '26-1042'], movedIds: ['26-1041'] });
   });
 
   it('製番登録成功後に古いsnapshotで追加製番を消さない', async () => {
@@ -4427,7 +4549,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: '登録' }));
 
     await waitFor(() => expect(mocks.order).toHaveBeenCalledWith({
-      sourceRevision: 'board-1',
+      process: 'grinding', sourceRevision: 'board-1',
       fseibans: ['26-1043'], addByDueDate: true
     }));
     await waitFor(() => expect(within(drawer).getAllByRole('button', { name: /26-1043/ }).length).toBeGreaterThan(0));
@@ -4450,7 +4572,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
 
     await act(async () => finish({ sourceRevision: 'board-2', seibanOrder: ['26-1043', '26-1041', '26-1042'] }));
     expect(mocks.order).toHaveBeenLastCalledWith({
-      sourceRevision: 'board-2', fseibans: ['26-1043', '26-1042', '26-1041']
+      process: 'grinding', sourceRevision: 'board-2', fseibans: ['26-1043', '26-1042', '26-1041'], movedIds: ['26-1042']
     });
   });
 

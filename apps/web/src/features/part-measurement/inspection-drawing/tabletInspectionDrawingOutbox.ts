@@ -15,6 +15,7 @@ import { tabletDrawingStorageKey } from './tabletInspectionDrawingData';
 
 import type { PartMeasurementTemplateDto } from '../types';
 import type { InspectionDrawingSaveRequest } from './inspectionDrawingCreateSave';
+import type { InspectionDrawingPoint } from './types';
 
 export function tabletDrawingRevision(template: PartMeasurementTemplateDto) {
   return JSON.stringify([
@@ -32,6 +33,8 @@ export type TabletDrawingSaveRecord = {
   draftId: string;
   base: { id: string; revision: string } | null;
   request: InspectionDrawingSaveRequest;
+  sentPoints?: InspectionDrawingPoint[];
+  attempted?: boolean;
 } & (
   | { status: 'pending' | 'needs_check'; reason?: string }
   | { status: 'sent'; saved: PartMeasurementTemplateDto }
@@ -46,6 +49,7 @@ export function retainTabletDrawingOutbox() {
   if (owners++ === 0) {
     const unregister = registerSyncJob({
       name: 'inspection-drawing-outbox',
+      lane: 'drawing',
       run: () => flushTabletDrawingOutbox(getResolvedClientKey()),
       hasPendingWork: async () => (await tabletDrawingOutbox.list()).some((entry) => entry.status === 'pending')
     });
@@ -62,7 +66,7 @@ async function flushTabletDrawingOutbox(clientKey: string | undefined) {
     const { base, request } = record;
     let saved: PartMeasurementTemplateDto | undefined;
     try {
-      if (base) {
+      if (base && !(record.attempted && request.body.placementFeedback)) {
         const current = await mobileRequest(() => getKioskInspectionDrawingTemplate(base.id, clientKey));
         if (!current.isActive || tabletDrawingRevision(current) !== base.revision) {
           await tabletDrawingOutbox.put({ ...record, status: 'needs_check', reason: tabletDrawingConflictMessage });
@@ -70,6 +74,10 @@ async function flushTabletDrawingOutbox(clientKey: string | undefined) {
         }
       }
       if (!canSyncNow()) break;
+      if (request.body.placementFeedback && !record.attempted) {
+        record.attempted = true;
+        await tabletDrawingOutbox.put(record);
+      }
       // Let Axios time out the request before the mobile wrapper can offer it for retry.
       saved = await mobileRequest(() => sendInspectionDrawingSave(request, clientKey),
         { timeoutMs: readViteApiTimeoutMs() + 1000 });

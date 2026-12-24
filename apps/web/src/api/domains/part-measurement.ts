@@ -1,10 +1,11 @@
 import { api, apiBase } from '../http';
 
 export { invalidatePartMeasurementSheet } from './part-measurement-invalidation';
+export { createInspectionDrawingEvaluationSheet, createInspectionDrawingEvaluationTemplate } from './part-measurement-evaluation';
 export { getInspectionDrawingPlacementProposals, postInspectionDrawingPlacementDecisions } from './part-measurement-placement';
 
 import type {
-  FindOrOpenPartMeasurementResponse,
+  FindOrOpenPartMeasurementResponse, PlacementFeedback, PlacementOrigin,
   InspectionDrawingCalloutDim, KioskInspectionDrawingTemplateSummaryDto,
   PartMeasurementProcessGroup,
   PartMeasurementSheetDto,
@@ -792,7 +793,7 @@ export async function approveSelfInspectionOutOfToleranceReview(
 
 export async function approveSelfInspectionRecordApproval(
   sessionId: string,
-  body: { approverEmployeeTagUid: string; comment?: string | null }
+  body: ({ approverEmployeeTagUid: string } | { employeeId: string }) & { comment?: string | null }
 ): Promise<SelfInspectionSessionSummaryDto> {
   const { data } = await api.post<{ session: SelfInspectionSessionSummaryDto }>(
     `/part-measurement/self-inspection/sessions/${sessionId}/record-approval/approve`,
@@ -1009,6 +1010,7 @@ export async function changeKioskInspectionDrawingTemplateProcessGroup(
 export async function reviseKioskInspectionDrawingTemplate(
   templateId: string,
   body: {
+    placementFeedback?: PlacementFeedback;
     name: string;
     visualTemplateId?: string | null;
     selfInspectionMode?: 'full' | 'single' | 'first_last' | 'fixed_count' | 'sample';
@@ -1016,6 +1018,7 @@ export async function reviseKioskInspectionDrawingTemplate(
     selfInspectionSampleSize?: number | null;
     detachFromSiblingGroup?: boolean;
     items: Array<{
+      placementOrigin?: PlacementOrigin;
       sortOrder: number;
       datumSurface: string;
       measurementPoint: string;
@@ -1050,6 +1053,7 @@ export async function reviseKioskInspectionDrawingTemplate(
 
 export async function createKioskInspectionDrawingTemplateGroup(
   body: {
+    placementFeedback?: PlacementFeedback;
     fhincd: string;
     processGroup: PartMeasurementProcessGroup;
     resourceCds: string[];
@@ -1061,6 +1065,7 @@ export async function createKioskInspectionDrawingTemplateGroup(
     selfInspectionFixedCount?: number | null;
     selfInspectionSampleSize?: number | null;
     items: Array<{
+      placementOrigin?: PlacementOrigin;
       sortOrder: number;
       datumSurface: string;
       measurementPoint: string;
@@ -1095,12 +1100,15 @@ export async function createKioskInspectionDrawingTemplateGroup(
 export async function reviseKioskInspectionDrawingTemplateGroup(
   siblingGroupId: string,
   body: {
+    sourceTemplateId?: string;
+    placementFeedback?: PlacementFeedback;
     name: string;
     visualTemplateId?: string | null;
     selfInspectionMode?: 'full' | 'single' | 'first_last' | 'fixed_count' | 'sample';
     selfInspectionFixedCount?: number | null;
     selfInspectionSampleSize?: number | null;
     items: Array<{
+      placementOrigin?: PlacementOrigin;
       sortOrder: number;
       datumSurface: string;
       measurementPoint: string;
@@ -1343,6 +1351,7 @@ export async function previewPartMeasurementDrawing(
 
 export async function createPartMeasurementTemplate(
   body: {
+    placementFeedback?: PlacementFeedback;
     templateScope?: PartMeasurementTemplateScope;
     fhincd: string;
     processGroup: PartMeasurementProcessGroup;
@@ -1358,6 +1367,7 @@ export async function createPartMeasurementTemplate(
     /** true のとき同一キーに active があると API が 409 */
     failIfActiveExists?: boolean;
     items: Array<{
+      placementOrigin?: PlacementOrigin;
       sortOrder: number;
       datumSurface: string;
       measurementPoint: string;
@@ -1387,69 +1397,11 @@ export async function createPartMeasurementTemplate(
 }
 
 /** 検査図面 MVP: 評価用テンプレ（図面＋テンプレを一括保存。本番 active テンプレを差し替えない） */
-export async function createInspectionDrawingEvaluationTemplate(
-  body: {
-    referenceFhincd: string;
-    referenceResourceCd: string;
-    referenceProcessGroup: PartMeasurementProcessGroup;
-    name: string;
-    file: File;
-    items: Array<{
-      sortOrder: number;
-      datumSurface: string;
-      measurementPoint: string;
-      measurementLabel: string;
-      displayMarker?: string | null;
-      unit?: string | null;
-      allowNegative?: boolean;
-      decimalPlaces?: number;
-      markerXRatio?: number | null;
-      markerYRatio?: number | null;
-      calloutTipXRatio?: number | null;
-      calloutTipYRatio?: number | null;
-      depthMode?: 'measured' | 'through';
-      valueKind?: 'numeric' | 'judgement';
-      nominalValue?: number | null;
-      lowerLimit?: number | null;
-      upperLimit?: number | null;
-      calloutDims?: InspectionDrawingCalloutDim[] | null;
-    }>;
-  },
-  clientKey?: string
-): Promise<{ template: PartMeasurementTemplateDto; sheet: PartMeasurementSheetDto }> {
-  const form = new FormData();
-  form.append('referenceFhincd', body.referenceFhincd.trim());
-  form.append('referenceResourceCd', body.referenceResourceCd.trim());
-  form.append('referenceProcessGroup', body.referenceProcessGroup);
-  form.append('name', body.name.trim());
-  form.append('items', JSON.stringify(body.items));
-  form.append('file', body.file);
-  const { data } = await api.post<{
-    template: PartMeasurementTemplateDto;
-    sheet: PartMeasurementSheetDto;
-  }>('/part-measurement/inspection-drawing/evaluation-templates', form, {
-    headers: clientKey ? { 'x-client-key': clientKey } : undefined
-  });
-  return { template: data.template, sheet: data.sheet };
-}
-
-/** 評価用テンプレのみ既にある場合の記録表作成（通常は evaluation-templates が sheet も返す） */
-export async function createInspectionDrawingEvaluationSheet(
-  templateId: string,
-  clientKey?: string
-): Promise<PartMeasurementSheetWithSession> {
-  const { data } = await api.post<PartMeasurementSheetWithSession>(
-    '/part-measurement/inspection-drawing/evaluation-sheets',
-    { templateId },
-    { headers: clientKey ? { 'x-client-key': clientKey } : undefined }
-  );
-  return data;
-}
-
 /** 有効テンプレの系譜固定で次版を作成（FHINMEI_ONLY のとき候補キーも変更可） */
 export async function revisePartMeasurementTemplate(
   templateId: string,
   body: {
+    placementFeedback?: PlacementFeedback;
     name: string;
     detachFromSiblingGroup?: boolean;
     visualTemplateId?: string | null;
@@ -1458,6 +1410,7 @@ export async function revisePartMeasurementTemplate(
     selfInspectionFixedCount?: number | null;
     selfInspectionSampleSize?: number | null;
     items: Array<{
+      placementOrigin?: PlacementOrigin;
       sortOrder: number;
       datumSurface: string;
       measurementPoint: string;

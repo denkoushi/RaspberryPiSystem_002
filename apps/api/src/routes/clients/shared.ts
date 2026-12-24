@@ -22,6 +22,7 @@ export const registerClientBodySchema = z.object({
 /** 端末 POST /clients/heartbeat 用（x-client-key 必須・本文は任意） */
 export const clientHeartbeatBodySchema = z.object({
   location: z.string().max(100).optional().nullable(),
+  inventory: z.unknown().optional(),
 });
 
 export const metricSchema = z.object({
@@ -88,7 +89,9 @@ export const updateClientSchema = z.object({
   haizenScanMode: z.enum(['shelf', 'grinding_arrival']).optional(),
   shelfLayoutEditEnabled: z.boolean().optional(),
   procedureBoardEnabled: z.boolean().optional(),
+  selfInspectionNameAuthEnabled: z.boolean().optional(),
   planningBoardOfflineEnabled: z.boolean().optional(),
+  localOperationEnabled: z.boolean().optional(),
   /** 明示拠点（Site.key）。null で未設定（location 文字列からの推測）に戻す */
   siteKey: z.string().trim().min(1).max(50).optional().nullable(),
   isSignage: z.boolean().optional(),

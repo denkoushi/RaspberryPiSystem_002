@@ -1,6 +1,7 @@
 import { env } from '../../../config/env.js';
 import { ApiError } from '../../../lib/errors.js';
-import { resolveBusinessRuntimeStartProfile } from '../../inference/config/business-profile-intent.js';
+import { businessSwitchFlagsFromEnv, isBusinessProfileSwitchEnabled, resolveBusinessRuntimeStartProfile } from '../../inference/config/business-profile-intent.js';
+import { DS1214_PROFILE, DS1214_READY_MS } from '../../inference/config/business-runtime-readiness.js';
 import { getBusinessProfileIntentStore } from '../../inference/config/business-profile-intent-store.js';
 import { readPhotoToolEmbeddingHealth } from '../../tools/photo-tool-label/photo-tool-embedding-health.js';
 
@@ -42,6 +43,7 @@ export type DgxResourceOverview = {
     backendLabel: 'vLLM' | 'llama.cpp' | null;
     quantizationLabel: string | null;
     requiredBytes: number | null;
+    expectedColdStartSec?: number;
     fitAvailableBytes: number | null;
     censored: boolean | null;
     unavailableKind: 'no_storage' | 'disabled' | 'insufficient_memory' | null;
@@ -89,11 +91,16 @@ export type DgxResourceServiceDeps = {
   metricsUrl?: string;
 };
 
+function businessSwitchFlags() {
+  return businessSwitchFlagsFromEnv(env);
+}
+
 function switchProfileAllowed(id: string): boolean {
-  if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2') {
-    return env.BUSINESS_DEEPSEEK_SWITCH_ENABLED && env.BUSINESS_QWEN38_SWITCH_ENABLED;
+  const flags = businessSwitchFlags();
+  if (id === 'business_qwen38_flash_next_orcarouter_fp8_tp2' || id === DS1214_PROFILE) {
+    return isBusinessProfileSwitchEnabled(id, flags);
   }
-  return !env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ||
+  return !flags.businessDeepseekSwitchEnabled ||
     id === 'business_glm53_flash_fp4_tp2' || id === 'business_deepseek_v41_flash_tp2';
 }
 
@@ -103,10 +110,27 @@ function displayName(profile: DgxBusinessModelProfile): string {
 }
 
 const UNPREPARED_REASON = '準備ができていないため起動できません';
+function failed1214(reason?: string): string {
+  switch (reason) {
+    case 'business_rank_exited': return '起動中に DGX の推論プロセスが終了しました。';
+    case 'business_runtime_generation_mismatch': return '起動したコンテナの識別情報が一致しません。';
+    case 'business_rank_state_inconsistent': return '2 台の DGX の起動状態が一致しません。';
+    case 'business_api_listener_closed': return '推論 API が接続を受け付けていません。';
+    case 'business_runtime_start_failed': return '業務 LLM の起動処理に失敗しました。';
+    case 'business_kit_start_failed': return 'DeepSeek の起動処理に失敗しました。';
+    case 'business_runtime_guard_or_listener_mismatch': return 'メモリ監視または接続先を確認できませんでした。';
+    case 'business_runtime_stop_unverified': return '業務 LLM の停止を確認できませんでした。';
+    case 'business_control_restarted': return '起動中に制御サービスが再起動しました。';
+    case 'business_readiness_timeout': return '応答確認が時間内に終わりませんでした。';
+    default: return 'DeepSeek 1214 の起動に失敗しました。';
+  }
+}
+
 function startFailureReason(error: unknown): string {
   const body = error instanceof ApiError && error.details && typeof error.details === 'object'
     ? String((error.details as { body?: unknown }).body ?? '') : '';
-  if (body.includes('business_deepseek_unprepared') || body.includes('business_qwen38_unprepared')) {
+  if (body.includes('business_deepseek_unprepared') || body.includes('business_qwen38_unprepared') ||
+      body.includes('business_ds41f_1214_unprepared')) {
     return `${UNPREPARED_REASON}。`;
   }
   if (body.includes('business_kit_layout_mismatch')) return `${UNPREPARED_REASON}(起動用の部品の配置が合っていません)。`;
@@ -133,17 +157,15 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
     const config = deps.getAdminLocalLlmRuntimeConfig();
     return fetchDgxModelProfilesOverview({
       baseUrl: config.baseUrl, sharedToken: config.sharedToken,
-      businessDeepseekSwitchEnabled: env.BUSINESS_DEEPSEEK_SWITCH_ENABLED,
-      businessQwen38SwitchEnabled: env.BUSINESS_QWEN38_SWITCH_ENABLED,
+      ...businessSwitchFlags(),
       fetchImpl: deps.fetchImpl, timeoutMs: deps.probeTimeoutMs,
     });
   };
-  const selectionAvailable = (modelProfileId?: string) => {
-    if (modelProfileId === 'business_qwen38_flash_next_orcarouter_fp8_tp2' && !switchProfileAllowed(modelProfileId)) return Promise.resolve(false);
-    if (!env.BUSINESS_DEEPSEEK_SWITCH_ENABLED) return Promise.resolve(true);
+  const fetchSelectionCapability = async () => {
+    if (!env.BUSINESS_DEEPSEEK_SWITCH_ENABLED) return () => true;
     const config = deps.getAdminLocalLlmRuntimeConfig();
     return fetchBusinessModelSwitchCapability({ baseUrl: config.baseUrl, sharedToken: config.sharedToken,
-      fetchImpl: deps.fetchImpl, timeoutMs: deps.probeTimeoutMs, modelProfileId });
+      fetchImpl: deps.fetchImpl, timeoutMs: deps.probeTimeoutMs });
   };
   const fetchMetrics = async () => {
     const config = deps.getAdminLocalLlmRuntimeConfig();
@@ -196,21 +218,24 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
     }
   };
   const finishReturn = async (profile: DgxBusinessModelProfile) => {
+    const signal = profile.id === DS1214_PROFILE ? store.watchStart() : undefined;
     try {
       const start = async (reason: string) => {
         store.setReturnPhase('starting');
-        await executeGatewayRuntimeStartStop(deps, 'start', reason, profile.id);
+        await executeGatewayRuntimeStartStop(deps, 'start', reason, profile.id, signal);
+        signal?.throwIfAborted();
         store.setReturnPhase('checking');
       };
       await start(env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ? 'business-model-selection' : 'return_to_business');
       const ready = await waitBusinessReadiness({
-        collect, modelProfileId: profile.id,
-        timeoutMs: env.LOCAL_LLM_RUNTIME_READY_TIMEOUT_MS,
+        collect, modelProfileId: profile.id, signal,
+        timeoutMs: profile.id === DS1214_PROFILE ? DS1214_READY_MS : env.LOCAL_LLM_RUNTIME_READY_TIMEOUT_MS,
         pollIntervalMs: env.LOCAL_LLM_RUNTIME_HEALTH_POLL_INTERVAL_MS,
         retryStart: () => start(env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ? 'business-model-selection' : 'return_to_business_retry'),
       });
-      if (!ready) {
-        const reason = 'モデルの準備が時間内に終わりませんでした。状態を確認して、もう一度お試しください。';
+      if (signal?.aborted) return;
+      if (ready !== true) {
+        const reason = ready ? failed1214(ready.failureReason) : 'モデルの準備が時間内に終わりませんでした。状態を確認して、もう一度お試しください。';
         store.finishReturn(reason);
         store.appendEvent(`モデルを起動できませんでした。${reason}`);
         return;
@@ -219,20 +244,21 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       store.finishReturn(null);
       store.appendEvent(`「${displayName(profile)}」に切り替えました。`);
     } catch (error) {
+      if (signal?.aborted) return;
       const reason = startFailureReason(error);
       store.finishReturn(reason);
       store.appendEvent(`モデルを起動できませんでした。${reason}`);
     } finally {
-      store.release();
+      if (!signal?.aborted) store.release();
     }
   };
 
   return {
     getEvents: (limit) => store.getEvents(Math.min(limit, 20)),
     async getOverview() {
-      const [snapshot, metrics, canSelect, canSelectQwen, embeddingProbe] = await Promise.all([collect(), fetchMetrics(), selectionAvailable(),
-        env.BUSINESS_DEEPSEEK_SWITCH_ENABLED && env.BUSINESS_QWEN38_SWITCH_ENABLED
-          ? selectionAvailable('business_qwen38_flash_next_orcarouter_fp8_tp2') : Promise.resolve(false), probeEmbedding()]);
+      const [snapshot, metrics, canSelect, embeddingProbe] = await Promise.all([
+        collect(), fetchMetrics(), fetchSelectionCapability(), probeEmbedding(),
+      ]);
       const profiles = enrichDgxModelProfilesStartupFit(snapshot.modelProfiles, metrics);
       const intendedId = env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ? profiles.activeRuntimeState?.selectedBusinessProfileId : resolveBusinessRuntimeStartProfile({
         businessRuntimeStartProfileId: env.INFERENCE_BUSINESS_RUNTIME_START_PROFILE_ID,
@@ -260,6 +286,17 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
         && Number.isFinite(changedAt) && resourceState.modelProfileId && changedName
         ? { at: new Date(changedAt).toISOString(), message: `「${changedName}」に切り替わりました。` } : null;
       const businessReturn = store.getBusinessReturn();
+      const observed = profiles.activeRuntimeState;
+      if (businessReturn.state !== 'in_progress' && intendedId === DS1214_PROFILE && switchProfileAllowed(intendedId) &&
+          (observed?.businessTransition === 'failed' || observed?.businessTransition === 'loading')) {
+        const loading = observed.businessTransition === 'loading';
+        businessReturn.profileId = intendedId;
+        businessReturn.state = loading ? 'in_progress' : 'failed';
+        businessReturn.phase = loading ? 'checking' : null;
+        const reason = resourceState?.status === 'failed' && resourceState.modelProfileId === intendedId
+          ? resourceState.reason : null;
+        businessReturn.failureReasonJa = loading ? null : failed1214(observed.businessFailureReason ?? reason ?? undefined);
+      }
       const state: DgxResourceOverview['business']['state'] = businessReturn.state === 'in_progress' ? 'returning'
         : snapshot.llmState === 'unconfigured' ? 'unconfigured'
           : snapshot.llmState === 'down' ? 'down'
@@ -287,6 +324,8 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
         },
         modelProfiles: profiles.available.filter((profile) => profile.businessOrchestrationEligible).map((profile) => ({
           id: profile.id, displayName: displayName(profile),
+          ...(profile.id === DS1214_PROFILE && profile.expectedColdStartSec
+            ? { expectedColdStartSec: profile.expectedColdStartSec } : {}),
           backendLabel: isVllmProfile(profile) ? 'vLLM' as const
             : profile.runtimeProfile?.engine === 'llama.cpp' ? 'llama.cpp' as const : null,
           quantizationLabel: profile.quantization ?? profile.runtimeProfile?.vllm?.quantization
@@ -298,18 +337,22 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
           isRecommended: profile.recommended,
           startupFit: profile.startupFit?.status === 'fits' ? 'fits' as const
             : profile.startupFit?.status === 'insufficient' ? 'insufficient' as const : 'unknown' as const,
-          startable: canSelect && (profile.id !== 'business_qwen38_flash_next_orcarouter_fp8_tp2' || canSelectQwen) && switchProfileAllowed(profile.id) && unavailableReason(profile) === null, unavailableReasonJa: unavailableReason(profile),
+          startable: canSelect(profile.id) && switchProfileAllowed(profile.id) && unavailableReason(profile) === null,
+          unavailableReasonJa: unavailableReason(profile),
           deletable: profile.deleteProtection?.canDelete === true && !profile.deleteProtection.protected && profiles.activeProfileId !== profile.id,
         })),
         modelProfilesAvailable: profiles.status === 'ok', businessReturn, lastDgxChange, alerts,
       };
     },
     async executeAction(body) {
-      acquire();
+      const stop1214 = body.type === 'STOP_BUSINESS_LLM' && store.getBusinessReturn().profileId === DS1214_PROFILE;
+      const interrupted = stop1214 && store.interruptStart();
+      if (!interrupted) acquire();
       let backgroundOwnsLock = false;
       try {
         if (body.type === 'RETURN_TO_BUSINESS') {
-          if (!(await selectionAvailable(body.modelProfileId))) {
+          if (!isBusinessProfileSwitchEnabled(body.modelProfileId, businessSwitchFlags()) ||
+              !(await fetchSelectionCapability())(body.modelProfileId)) {
             throw new ApiError(409, 'DGX のモデル切替が利用できません。', undefined, 'DGX_BUSINESS_SWITCH_UNAVAILABLE');
           }
           const [catalog, metrics] = await Promise.all([fetchProfiles(), fetchMetrics()]);
@@ -331,6 +374,7 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
         if (body.type === 'STOP_BUSINESS_LLM') {
           store.appendEvent('業務 LLM を止めています。');
           await executeGatewayRuntimeStartStop(deps, 'stop_force', 'stop_business_llm');
+          if (stop1214) store.clearReturn();
           store.appendEvent('業務 LLM を止めました。');
           return { ok: true, message: '業務 LLM を止めました。' };
         }
@@ -355,6 +399,7 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
         const message = body.type === 'RETURN_TO_BUSINESS' ? 'モデルの起動を開始できませんでした。'
           : body.type === 'STOP_BUSINESS_LLM' ? '業務 LLM を止められませんでした。'
             : 'モデル保存先の操作を完了できませんでした。';
+        if (interrupted) store.finishReturn(message);
         store.appendEvent(message);
         throw error;
       } finally {

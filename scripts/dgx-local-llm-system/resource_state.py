@@ -206,3 +206,5 @@ if __name__ == "__main__":
         from business_tensorfold import TARGET
         verify_rank_stopped(sys.argv[2])
         verify_rank_stopped("system-prod-trtllm-rank1", TARGET)
+        from business_ds41f_1214 import verify_unmarked_stop
+        verify_unmarked_stop()

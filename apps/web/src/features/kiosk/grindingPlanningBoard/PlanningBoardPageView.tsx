@@ -6,6 +6,7 @@ import { updateKioskGrindingPlanningBoardMountTiming } from '../../../api/domain
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
 import { planningBoardLaneResources } from './gantt/planningBoardGanttLayout';
 import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
+import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
@@ -93,6 +94,7 @@ export function PlanningBoardPageView({
     && !isProductionScheduleGrindingResourceCd(resourceCd) && data?.resourceCategories?.[resourceCd] !== 'grinding'
     && !(resourcesQuery.data?.resourceItems ?? []).some((item) => item.resourceCd === resourceCd && item.excluded);
   const { enqueue } = writeQueue;
+  const { outbox } = usePlanningBoardOffline();
   // The server may clamp a move; a move queued behind it then starts from the saved time and keeps its own step.
   const savedShifts = useRef(new Map<string, { requested: string; saved: string }>());
   const shiftHead = useCallback((item: GrindingPlanningBoardBar, countingStartedAt: string) => {
@@ -100,6 +102,8 @@ export function PlanningBoardPageView({
     if (!optimisticStart) return;
     const { itemId } = item;
     enqueue({
+      localRequest: { operationType: 'mount-timing', payload: { itemId, expectedCountingStartedAt: optimisticStart, countingStartedAt,
+        ...(item.kind === 'test' ? {} : { sourceRowId: item.sourceRowId }) } },
       quiet: true, label: '加工開始時刻', affectsLoad: false, itemIds: [itemId], seibans: item.kind === 'test' ? [] : [item.fseiban],
       testBarMountTiming: item.kind === 'test' ? { itemId, expectedCountingStartedAt: optimisticStart, countingStartedAt } : undefined,
       apply: (display) => item.kind === 'test' ? display : ({ ...display, items: display.items.map((entry) =>
@@ -155,7 +159,7 @@ export function PlanningBoardPageView({
             shiftDisabled: !bulkReady || writeBlocked || Boolean(orderPreview) }}
           resourceMove={{ onResourceReorder: (item, target, ...args) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, ...args); else reorderResourceByDrag(item, target, ...args); },
             ...ganttMoves, canMoveResource: (item, resource) => (item as GrindingPlanningBoardBar).kind !== 'test' && data.resources.includes(resource) && canMoveResource(item, resource) }}
-          resourceOrderPending={writeQueue.pending}
+          resourceOrderPending={writeQueue.pending || outbox?.saving}
           pieceDisabled={allocation === 'original' || writeBlocked || Boolean(specialDueMode)}
           disabled={interactionLocked || (pinMode && writeQueue.pending)} dragDisabled={allocation !== 'alternate' || writeBlocked || interactionLocked || !rankMutationReady} />
       ) : data && view === 'seiban' && focusedFseiban && focusItems.length > 0 ? (
@@ -213,6 +217,9 @@ export function PlanningBoardPageView({
           <PlanningBoardResourceView
             preferenceScope={`${data.siteKey}:${category}`}
             items={visibleItems}
+            alternatePartKeys={gantt.alternatePartKeys}
+            alternateRows={gantt.alternateRows}
+            processStates={data.processStates}
             focusedSeiban={focusedSeiban}
             scanFocusKey={scanFocusKey}
             seibanOrder={registeredFseibans}

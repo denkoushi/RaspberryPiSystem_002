@@ -3,6 +3,7 @@ import { forwardRef, memo, useCallback, useContext, useEffect, useImperativeHand
 
 import { ASCENDING_DIGIT_KEYS, KioskDigitTenkey } from '../../KioskDigitTenkey';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
+import { isPlanningBoardWriteBlocked } from '../offline/planningBoardWriteGate';
 import { pageZoom } from '../pageZoom';
 import { PLANNING_BOARD_KEY_CLASS } from '../planningBoardKeyClass';
 import { comparePlanningBoardBarOrder, comparePlanningBoardItemPosition } from '../sortGrindingPlanningBoardItems';
@@ -11,6 +12,7 @@ import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCom
 
 import { invalidateForwardDropCache, resolveForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars } from './planningBoardForwardQueue';
+import { LONG_PRESS_MS } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
@@ -39,9 +41,10 @@ export const Chevron = ({ direction }: { direction: keyof typeof CHEVRON_PATHS }
 
 export type ShelfSearchMode = (typeof SEARCH_MODES)[number];
 
-export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string) {
+export function filterShelfColumns(columns: readonly SeibanShelfColumn[], remaining: boolean, searchMode: ShelfSearchMode, searchValue: string, unplacedOnly = false) {
   return columns.filter(column => {
-    if (remaining && !column.blinking && column.placed >= column.total) return false;
+    if (remaining && !column.blinking && (unplacedOnly ? column.placed >= column.total
+      : column.parts.every(part => part.units.every(unit => unit.every(tile => tile.item.isCompleted))))) return false;
     if (!searchValue) return true;
     const searchText = searchMode === '製番' ? column.seiban : column.modelDigits;
     return searchText.includes(searchValue);
@@ -160,14 +163,15 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const [savingArrival, setSavingArrival] = useState(false);
   const canRecordArrival = category === 'grinding' && Boolean(onArrivalChange);
   const canRecordFirstProcessArrival = category === 'grinding' && Boolean(onFirstProcessArrivalChange);
-  const { gate, frozen } = usePlanningBoardOffline();
+  const { gate, frozen: offline } = usePlanningBoardOffline();
+  const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const bars = useMemo(() => new Map(columns.flatMap(column => column.parts.flatMap(part => part.units.flat().map(tile => {
     const canRecord = !tile.item.standardHoursMissing && (tile.item.isFirstProcess ? canRecordFirstProcessArrival : canRecordArrival);
     // Shelf drops use the arrived bar's placement rules when the shelf can record arrival first.
     const arrivalPending = !canRecord && (tile.arrivalPending || (category === 'grinding' && !tile.placed));
     const bar: GanttBar = { item: tile.item, resource: tile.resource ?? '未設定', partKey: part.key,
       arrivalPending, due: column.due, start: null, end: null, unknown: true, tone: tile.late ? 'late' : 'planned', overlaps: [], flagged: false };
-    return [tile.item.itemId, bar] as const;
+    return [tile.item.itemId, { ...bar, laneIndex: tile.laneIndex }] as const;
   })))), [columns, category, canRecordArrival, canRecordFirstProcessArrival]);
   const placedIds = useMemo(() => new Set(columns.flatMap(column => column.parts.flatMap(part => part.units.flat()
     .filter(tile => tile.placed).map(tile => tile.item.itemId)))), [columns]);
@@ -204,7 +208,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useLayoutEffect(() => { previousSelection.current = selectedBySeiban; }, [selectedBySeiban]);
   const highlightedBar = highlightedItemId ? bars.get(highlightedItemId) : undefined;
   const highlightedSeiban = highlightedBar && highlightedBar.item.kind !== 'test' ? highlightedBar.item.fseiban : null;
-  const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue), [columns, remaining, searchMode, searchValue]);
+  const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue, enteredOnly), [columns, remaining, searchMode, searchValue, enteredOnly]);
   const { viewport: shelfViewport, range: shelfWindow, reveal: revealSeiban, scrollPage } = usePlanningBoardShelfWindow(visibleColumns, open, focusedSeiban, highlightedSeiban ?? null, highlightedItemId);
   // Filtering can shorten the strip before the window measures the new content.
   const windowStart = Math.min(shelfWindow.start, visibleColumns.length);
@@ -224,7 +228,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   // after the write controls unlock; this preserves the write queue's acknowledgement and failure paths.
   const atDestination = (bar: GanttBar, batch: Placement) => {
     if (bar.resource !== batch.resource) return false;
-    const order = [...bars.values()].filter(value => value.resource === batch.resource && !value.item.isCompleted).sort((a, b) => comparePlanningBoardBarOrder(a.item, b.item) ||
+    const order = [...bars.values()].filter(value => value.resource === batch.resource && !value.item.isCompleted).sort((a, b) =>
+      (a.laneIndex ?? Infinity) - (b.laneIndex ?? Infinity) || comparePlanningBoardBarOrder(a.item, b.item) ||
       (a.item.kind !== 'test' && b.item.kind !== 'test' ? comparePlanningBoardItemPosition(a.item, b.item) : 0));
     const index = order.findIndex(value => value.item.itemId === bar.item.itemId);
     const targetIndex = batch.targetId ? order.findIndex(value => value.item.itemId === batch.targetId) : -1;
@@ -256,7 +261,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       const target = batch.targetId ? bars.get(batch.targetId) : null;
       if (!bar || bar.item.kind === 'test' || bar.item.isCompleted || batch.targetId && !target) { cancelPlacement(); return; }
       if (atDestination(bar, batch)) { setSelected(current => { const next = new Set(current); next.delete(id); return next; }); continue; }
-      if (!gate.attempt()) { cancelPlacement(); return; }
+      if (!gate.attemptLocal()) { cancelPlacement(); return; }
       batch.waiting = { id, signature: signature(bar) };
       batch.sawPending = false;
       // Cutting has no arrival; grinding remembers the origin only when placing recorded no arrival to undo.
@@ -341,18 +346,30 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       ((category === 'grinding' && bar.item.arrived === false) || !atDestination(bar, { ids: [], resource: selectionDrop!.resource,
         targetId: selectionDrop!.bar?.item.itemId ?? null, placement: selectionDrop!.placement }));
   }));
-  const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement; longPress?: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
   const clearDrag = useCallback(() => {
     const previous = drag.current;
     drag.current = null;
+    clearTimeout(previous?.longPress);
     if (previous?.active) onDragPreview?.(null);
     if (previous?.element.hasPointerCapture?.(previous.pointerId)) previous.element.releasePointerCapture(previous.pointerId);
   }, [onDragPreview]);
   useEffect(() => {
     const cancel = () => { if (drag.current) suppressClick.current = true; clearDrag(); };
+    // A long press may end without a click, so the next press must not inherit its suppression.
+    const release = (event: Event) => {
+      if (!drag.current && (event as globalThis.PointerEvent).isPrimary !== false) suppressClick.current = false;
+    };
     window.addEventListener('blur', cancel);
-    return () => { cancel(); window.removeEventListener('blur', cancel); };
+    window.addEventListener('pointerdown', release, true);
+    window.addEventListener('keydown', release, true);
+    return () => {
+      cancel();
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('pointerdown', release, true);
+      window.removeEventListener('keydown', release, true);
+    };
   }, [clearDrag]);
   useEffect(() => { clearDrag(); }, [disabled, frozen, open, clearDrag]);
   // Folding the shelf mid-drag removes the handle before its pointerup arrives.
@@ -367,19 +384,32 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useEffect(() => gate.subscribeReadOnly(clearDrag), [gate, clearDrag]);
   const startDrag = (event: PointerEvent<HTMLButtonElement>, id: string, single = false) => {
     suppressClick.current = false;
+    clearTimeout(drag.current?.longPress);
     if (event.button !== 0 || disabled || frozen || pending.current || !getDrop || !onDragPreview) return;
     const source = bars.get(id);
     if (!source || source.item.isCompleted) return;
     const ids = !single && activeSelected.has(id) ? [...bars.keys()].filter(id => activeSelected.has(id)) : [id];
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, source, ids,
-      allowed: allowedFor(ids), moving: new Set(ids), active: false, element: event.currentTarget };
+      allowed: allowedFor(ids), moving: new Set(ids), active: false, element: event.currentTarget,
+      longPress: single || event.isPrimary === false ? undefined : setTimeout(() => latestHandlers.current.completePressed(), LONG_PRESS_MS) };
     event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const completable = (item: GanttBar['item']): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId);
+  /** Holding a chip completes that chip alone, even when it is part of a larger selection. */
+  const completePressed = () => {
+    const current = drag.current;
+    const item = current && bars.get(current.source.item.itemId)?.item;
+    if (!current || current.active || !item || item.isCompleted || !completable(item) || completion.disabled || !completion.onComplete) return;
+    suppressClick.current = true;
+    clearDrag();
+    setSelected(selection => new Set([...selection].filter(id => id !== item.itemId)));
+    void completion.onComplete([item]);
   };
   const moveDrag = (event: PointerEvent<HTMLButtonElement>) => {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId || !getDrop || !onDragPreview) return;
     if (!current.active && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 8) return;
-    if (!current.active && !gate.attempt()) { suppressClick.current = true; clearDrag(); return; }
+    if (!current.active && !gate.attemptLocal()) { suppressClick.current = true; clearDrag(); return; }
     const starting = !current.active;
     current.active = true;
     suppressClick.current = true;
@@ -412,7 +442,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   };
   const selectOnly = (id: string) => setSelected(current => current.size === 1 && current.has(id) ? new Set() : new Set([id]));
   // Column event props keep their identity while reading the current placement/drag state.
-  const handlers = { startDrag, moveDrag, endDrag, clearDrag, toggle,
+  const handlers = { startDrag, completePressed, moveDrag, endDrag, clearDrag, toggle,
     placeSelected: () => { if (selectionDrop) place([...activeSelected], selectionDrop); },
     cancelDrag: () => { suppressClick.current = true; clearDrag(); },
     clickTile: (id: string) => {
@@ -457,7 +487,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const selectionCount = barCount || activeSelected.size;
   const unavailable = disabled || frozen;
   const completableSelected = [...activeSelected].map(id => bars.get(id)!.item)
-    .filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId));
+    .filter(completable);
   const defaultShelfHeight = `min(calc(min(420px, 39dvh) + var(--shelf-extra-chip-height)), ${DEFAULT_MAX_WINDOW_RATIO * 100}dvh, ${maxShelfHeightPx}px)`;
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
     const element = shelfViewport.current;

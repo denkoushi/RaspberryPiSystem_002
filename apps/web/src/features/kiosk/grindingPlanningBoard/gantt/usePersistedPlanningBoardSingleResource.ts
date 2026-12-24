@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
+import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { planningBoardResourceAvailable } from '../planningBoardTwoMachine';
 
 import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
@@ -14,8 +15,9 @@ function readResource(key: string): string | null {
 }
 
 export function usePersistedPlanningBoardSingleResource(scope: string, resources: readonly string[], plant: ProductionSchedulePlant = 'mishima') {
+  const initial = usePlanningBoardOffline().restored?.display.singleResourceCd;
   const key = `kiosk.planning-board.single-resource:${scope}${plant === 'sendai' ? ':sendai' : ''}`;
-  const [saved, setSaved] = useState(() => ({ key, resourceCd: readResource(key) }));
+  const [saved, setSaved] = useState(() => ({ key, resourceCd: initial === undefined ? readResource(key) : initial }));
   const stored = useMemo(() => saved.key === key ? saved.resourceCd : readResource(key), [key, saved]);
   const resourceCd = stored && planningBoardResourceAvailable(stored, resources) ? stored : null;
   const changeResource = useCallback((next: string | null) => {

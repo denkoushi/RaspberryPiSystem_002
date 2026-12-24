@@ -26,6 +26,16 @@ it('selects the viewer entry for the exact path with or without a trailing slash
 });
 
 describe('mobile app shell registration', () => {
+  it.each(['/kiosk/viewer/self-inspection', '/kiosk/viewer/self-inspection/'])('resumes the unsent drawings on %s', async (path) => {
+    const retain = vi.fn();
+    vi.stubGlobal('indexedDB', {});
+    vi.doMock('../part-measurement/inspection-drawing/tabletInspectionDrawingOutbox', () => ({ retainTabletDrawingOutbox: retain }));
+    const { registerMobileAppShell } = await import('./registerMobileAppShell');
+    registerMobileAppShell(path);
+    await vi.waitFor(() => expect(retain).toHaveBeenCalledOnce());
+    vi.doUnmock('../part-measurement/inspection-drawing/tabletInspectionDrawingOutbox');
+  });
+
   it('does not register or request persistence in development', async () => {
     vi.stubEnv('DEV', true);
     const { registerMobileAppShell } = await import('./registerMobileAppShell');
@@ -102,4 +112,26 @@ describe('mobile app shell registration', () => {
     expect(isOfflineMobileAppShell('/kiosk/mobile-placement')).toBe(true);
     expect(isOfflineMobileAppShell('/kiosk/tag')).toBe(false);
   });
+});
+
+it('keeps the board separate from mobile registration on SD terminals', async () => {
+  const shell = await import('./registerMobileAppShell');
+  const board = '/kiosk/production-schedule/planning-board';
+  const paths = [board, board + '/', board + '//', board + '/child', board + '-other', '/kiosk/production-schedule', '/kiosk/viewer'];
+  expect(paths.map(shell.isPlanningBoardPath)).toEqual([true, true, false, false, false, false, false]);
+  expect(shell.isOfflinePlanningBoardAppShell(board)).toBe(false);
+  for (const path of [board, board + '/']) {
+    shell.registerMobileAppShell(path);
+    expect(shell.isMobileAppShellPath(path)).toBe(false);
+  }
+  expect(register).not.toHaveBeenCalled();
+  const meta = document.createElement('meta');
+  meta.name = 'kiosk-planning-board-offline';
+  document.head.append(meta);
+  try {
+    expect(paths.map(shell.isOfflinePlanningBoardAppShell)).toEqual(paths.map(shell.isPlanningBoardPath));
+    expect(shell.isOfflineMobileAppShell(board)).toBe(false);
+  } finally { meta.remove(); }
+  vi.stubGlobal('navigator', { onLine: false });
+  expect(paths.map(shell.isOfflinePlanningBoardAppShell)).toEqual(paths.map(shell.isPlanningBoardPath));
 });

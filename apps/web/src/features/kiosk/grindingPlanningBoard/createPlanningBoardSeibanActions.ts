@@ -1,5 +1,6 @@
-import { uniqueNonEmpty } from '@raspi-system/shared-types';
+import { movedBoardIds, uniqueNonEmpty } from '@raspi-system/shared-types';
 
+import { reinsert } from './offline/planningBoardSeibanEdits';
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { PlanningBoardWriteGate } from './offline/planningBoardWriteGate';
@@ -46,26 +47,38 @@ export function mergeDrawerSeibanOrder(order: string[], visible: ReadonlySet<str
   });
 }
 
+/** The moves that turn `order` into `next`. Keeping the hidden slots can move more than the seiban the user took. */
+function seibanMoves(order: string[], next: string[], fseiban: string): string[] {
+  return JSON.stringify(reinsert(order, next, [fseiban])) === JSON.stringify(next) ? [fseiban] : movedBoardIds(order, next);
+}
+
 export function createPlanningBoardSeibanActions({
   data, scopeReady, writeBlocked, allocation, setOrderRegistrationError, enqueueWrite,
   registeredFseibans, drawerFseibans = registeredFseibans, updateOrder, notify, boardQuery,
   acceptRefreshedState, setOpenFseibans, gate, scheduleSplitRefresh
 }: Options) {
   const persistOrder = (
-    projectOrder: (order: string[]) => string[], additions?: string[],
+    projectOrder: (order: string[]) => string[], { additions, moved }: { additions?: string[]; moved?: string },
     onAccepted?: () => void, onRejected?: () => void
   ): Promise<boolean> => {
-    if (gate && !gate.attempt()) return Promise.resolve(false);
-    if (!data || !scopeReady || writeBlocked || allocation === 'original') return Promise.resolve(false);
+    if (gate && !gate.attemptLocal()) return Promise.resolve(false);
+    const process = data?.category;
+    if (!process || process === 'all' || !scopeReady || writeBlocked || allocation === 'original') return Promise.resolve(false);
     setOrderRegistrationError(null);
+    const change = (order: string[]) => {
+      const fseibans = projectOrder(order);
+      return { movedIds: moved === undefined ? undefined : seibanMoves(order, fseibans, moved), fseibans };
+    };
     return new Promise((resolve) => {
-      const nextOrder = projectOrder(registeredFseibans);
-      const accepted = enqueueWrite({ label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
+      const { fseibans: nextOrder, movedIds } = change(registeredFseibans);
+      const accepted = enqueueWrite({ localRequest: { operationType: 'seiban-order', payload: { process, movedIds, sourceRevision: data.sourceRevision,
+        expectedUncheckedFseibans: data.uncheckedFseibans ?? data.excelNonMachineFseibans ?? [],
+        fseibans: additions ?? nextOrder, addByDueDate: Boolean(additions) } }, label: '製番順', itemIds: [], seibans: [...new Set([...registeredFseibans, ...nextOrder])], order: true, guardOrder: true,
         apply: (display) => ({ ...display, order: projectOrder(display.order) }),
         save: async (context) => {
-          const save = () => updateOrder.mutateAsync({ sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : { fseibans: projectOrder(context.order) }) });
+          const save = () => updateOrder.mutateAsync({ process, sourceRevision: context.sourceRevision, ...(context.expectedUncheckedFseibans ? { expectedUncheckedFseibans: context.expectedUncheckedFseibans } : {}), ...(additions ? { fseibans: additions, addByDueDate: true } : change(context.order)) });
           const result = await (gate ? gate.run(save) : save());
-          return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans };
+          return { sourceRevision: result.sourceRevision, order: result.seibanOrder, uncheckedFseibans: result.uncheckedFseibans, alternatePartKeys: result.alternatePartKeys, alternateRows: result.alternateRows };
         },
         onSaved: () => resolve(true), onDiscarded: () => resolve(false),
         onFailed: (error) => {
@@ -88,23 +101,30 @@ export function createPlanningBoardSeibanActions({
   const addSeibans = async (fseibans: readonly string[]): Promise<boolean> => {
     const additions = uniqueNonEmpty(fseibans).filter((value) => !registeredFseibans.includes(value));
     if (!additions.length) return true;
-    const saved = await persistOrder((order) => [...new Set([...order, ...additions])], additions, () => {
+    const saved = await persistOrder((order) => [...new Set([...order, ...additions])], { additions }, () => {
       setOpenFseibans((current) => new Set([...additions, ...current]));
     }, () => {
       setOpenFseibans((current) => new Set([...current].filter((value) => !additions.includes(value))));
     });
-    if (saved) scheduleSplitRefresh(additions);
+    if (saved && data?.category === 'cutting') scheduleSplitRefresh(additions);
     return saved;
   };
   const addSeiban = async (fseiban: string): Promise<boolean> => {
     if (!fseiban.trim()) return false;
     return addSeibans([fseiban]);
   };
-  const moveSeiban = (fseiban: string, direction: 'up' | 'down') => {
-    const visible = new Set(drawerFseibans);
+  const moveSeiban = (fseiban: string, direction: 'up' | 'down' | 'top', shown: readonly string[] = drawerFseibans) => {
+    if (direction === 'top') {
+      if (registeredFseibans.indexOf(fseiban) <= 0) return;
+      void persistOrder((order) => order.indexOf(fseiban) <= 0
+        ? order
+        : [fseiban, ...order.filter(value => value !== fseiban)], { moved: fseiban });
+      return;
+    }
+    const visible = new Set(shown);
     const step = direction === 'up' ? -1 : 1;
-    const index = drawerFseibans.indexOf(fseiban);
-    if (index < 0 || !drawerFseibans[index + step]) return;
+    const index = shown.indexOf(fseiban);
+    if (index < 0 || !shown[index + step]) return;
     // Recompute the neighbour against the saved order after any pending date-based insertion.
     void persistOrder((order) => {
       const next = order.filter((value) => visible.has(value));
@@ -113,8 +133,20 @@ export function createPlanningBoardSeibanActions({
       if (from < 0 || !next[to]) return order;
       [next[from], next[to]] = [next[to], next[from]];
       return mergeDrawerSeibanOrder(order, visible, next);
-    });
+    }, { moved: fseiban });
   };
 
-  return { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban };
+  /** A drag puts this seiban right after `previous` in the shown list, or first without one, in one save. */
+  const placeSeiban = (fseiban: string, previous: string | undefined, shown: readonly string[] = drawerFseibans) => {
+    if (!shown.includes(fseiban)) return;
+    const visible = new Set(shown);
+    void persistOrder((order) => {
+      const next = order.filter((value) => visible.has(value) && value !== fseiban);
+      if (!order.includes(fseiban) || (previous !== undefined && !next.includes(previous))) return order;
+      next.splice(previous === undefined ? 0 : next.indexOf(previous) + 1, 0, fseiban);
+      return mergeDrawerSeibanOrder(order, visible, next);
+    }, { moved: fseiban });
+  };
+
+  return { refreshAfterOrderConflict, addSeibans, addSeiban, moveSeiban, placeSeiban };
 }

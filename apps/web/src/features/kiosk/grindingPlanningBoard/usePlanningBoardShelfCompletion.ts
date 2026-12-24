@@ -157,7 +157,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const ids = useMemo(() => new Set(visibleBlinks.map(item => item.itemId)), [visibleBlinks]);
   const dismiss = useCallback((id?: string) => {
     const selected = id === undefined ? visibleBlinks : visibleBlinks.filter(item => item.itemId === id);
-    if (!selected.length || !gate.attempt()) return;
+    if (!selected.length || !gate.attemptLocal()) return;
     setDismissed(current => new Set([...current, ...selected.map(blinkEvent)]));
     void (async () => {
       for (let offset = 0; offset < selected.length; offset += GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT) {
@@ -182,9 +182,22 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
     })();
   }, [client, enabled, gate, offlineEnabled, params, refreshRead, visibleBlinks]);
   const onToggle = useCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); }, [toggleCompletion]);
+  const latestToggle = useRef(toggleCompletion);
+  useEffect(() => { latestToggle.current = toggleCompletion; });
+  const completing = useRef(new Map<string, { ids: Set<string>; done: Promise<void> }>());
   const onComplete = useCallback(async (targets: readonly GrindingPlanningBoardItem[]) => {
-    for (const item of targets) await toggleCompletion(item, 'complete');
-  }, [toggleCompletion]);
+    for (const item of targets) {
+      // Pieces of one parent save one at a time; a second request waits instead of being dropped.
+      const key = item.parentItemId ?? item.itemId;
+      const previous = completing.current.get(key);
+      if (previous?.ids.has(item.itemId)) { await previous.done; continue; }
+      const run = () => latestToggle.current(item, 'complete');
+      const entry = { ids: new Set([...(previous?.ids ?? []), item.itemId]), done: previous ? previous.done.then(run, run) : run() };
+      completing.current.set(key, entry);
+      try { await entry.done; }
+      finally { if (completing.current.get(key) === entry) completing.current.delete(key); }
+    }
+  }, []);
   const { refetch } = query;
   useEffect(() => {
     if (!canRead) return;

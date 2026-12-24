@@ -169,7 +169,7 @@ clamav_server_enabled: true
 clamav_server_scan_paths:
   - "/opt/RaspberryPiSystem_002"
   - "/opt/backups"
-clamav_server_scan_cron: "0 3 * * *"
+nightly_security_scan_cron: "30 23 * * *"
 clamav_server_log_dir: "/var/log/clamav"
 clamav_server_log_file: "clamav-scan.log"
 clamav_kiosk_enabled: true
@@ -192,8 +192,6 @@ trivy_package_state: "latest"
 trivy_enabled: true
 trivy_scan_target: "/opt/RaspberryPiSystem_002"
 trivy_scan_timeout: "30m"
-trivy_scan_cron: "30 3 * * *"
-trivy_image_scan_cron: "0 4 * * *"
 trivy_log_dir: "/var/log/trivy"
 trivy_log_file: "trivy-scan.log"
 trivy_version: "0.54.1"
@@ -377,7 +375,6 @@ security_scan_io_device: "/"
 security_scan_io_bandwidth_max: "30M"
 
 package_integrity_enabled: true
-package_integrity_cron: "0 4 * * *"
 package_integrity_log_dir: "/var/log/package-integrity"
 package_integrity_log_file: "package-integrity-scan.log"
 package_integrity_allowed_paths:
@@ -521,3 +518,8 @@ kiosk_unprivileged_session_groups: []
 kiosk_gui_user: "{{ kiosk_unprivileged_session_user if (kiosk_unprivileged_session_enabled | bool) else ansible_user }}"
 kiosk_gui_home: "{{ getent_passwd[kiosk_gui_user][4] if (kiosk_unprivileged_session_enabled | bool) else '/home/' ~ ansible_user }}"
 kiosk_gui_uid: "{{ getent_passwd[kiosk_gui_user][1] }}"
+
+# Allowed values for per-host kiosk_storage_type (kept in sync with scripts/pi4_sd_backup/plan.py).
+kiosk_valid_storage_types:
+  - sd
+  - ssd

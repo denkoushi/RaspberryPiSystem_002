@@ -127,6 +127,8 @@
     - { key: BUSINESS_HERMES_CHAT_MODEL, value: "{{ business_hermes_chat_model }}" }
     - { key: BUSINESS_HERMES_MCP_API_KEY, value: "{{ business_hermes_chat_mcp_api_key }}" }
     - { key: BUSINESS_HERMES_CHAT_TIMEOUT_MS, value: "{{ api_business_hermes_chat_timeout_ms }}" }
+    # 手順ガイドの待ち時間。1214 は512トークンに約15秒かかるため 30 秒(2026-12-20)
+    - { key: BUSINESS_HERMES_TIMEOUT_MS, value: "{{ api_business_hermes_timeout_ms }}" }
     # compose.env は前回の自分をコピーして作るため、Vault の新しい値はここで渡さないと API に届かない
     - { key: BACKUP_ENCRYPTION_KEY, value: "{{ backup_encryption_key | default('') }}" }
     # 写真持出ギャラリーの埋め込みモデルとしきい値。DGX の埋め込みサーバーと組で変える（ADR-20261007）
@@ -155,11 +157,17 @@
     - { key: INSPECTION_DRAWING_REFERENCE_PLACEMENT_ENABLED, value: "{{ inspection_drawing_reference_placement_enabled | default(false) | bool | ternary('true', 'false') }}" }
     - { key: INSPECTION_DRAWING_SEMANTIC_PLACEMENT_ENABLED, value: "{{ inspection_drawing_semantic_placement_enabled | default(true) | bool | ternary('true', 'false') }}" }
     - { key: INSPECTION_DRAWING_LAYOUT_PLACEMENT_ENABLED, value: "{{ inspection_drawing_layout_placement_enabled | default(true) | bool | ternary('true', 'false') }}" }
-    # 試験端末だけに baseline-v1 の丸数字案を出す。ClientDevice の name / statusClientId をカンマ区切りで並べる(秘密情報は入れない)
+    # 許可端末に baseline の丸数字案を出す。ClientDevice の name / statusClientId をカンマ区切りで並べる(秘密情報は入れない)
     - { key: INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS, value: "{{ inspection_drawing_baseline_placement_clients | default('*') }}" }
+    - { key: INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_ENABLED, value: "{{ inspection_drawing_baseline_placement_compute_enabled | default(false) | bool | ternary('true', 'false') }}" }
+    - { key: INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT, value: "{{ inspection_drawing_baseline_placement_compute_limit | default(10) | int }}" }
+    - { key: INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_TIMEOUT_MS, value: "{{ inspection_drawing_baseline_placement_compute_timeout_ms | default(1200000) | int }}" }
+    - { key: INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_MAX_RUN_MS, value: "{{ inspection_drawing_baseline_placement_compute_max_run_ms | default(2400000) | int }}" }
+    - { key: INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_MAX_PIXELS, value: "{{ inspection_drawing_baseline_placement_compute_max_pixels | default(130000000) | int }}" }
     # 業務LLMの GLM/DeepSeek 切り替え(既定 OFF)。inventory の値はここで渡さないと API に届かない
     - { key: BUSINESS_DEEPSEEK_SWITCH_ENABLED, value: "{{ api_business_deepseek_switch_enabled | default(false) | bool | ternary('true', 'false') }}" }
     - { key: BUSINESS_QWEN38_SWITCH_ENABLED, value: "{{ api_business_qwen38_switch_enabled | default(false) | bool | ternary('true', 'false') }}" }
+    - { key: BUSINESS_DS41F_1214_SWITCH_ENABLED, value: "{{ api_business_ds41f_1214_switch_enabled | default(false) | bool | ternary('true', 'false') }}" }
     # 製番ボードの切削の片の新規分割・再分割(既定 OFF)。inventory の値はここで渡さないと API に届かない
     - { key: SESSAKU_PIECES_CREATE_ENABLED, value: "{{ api_sessaku_pieces_create_enabled | default(false) | bool | ternary('true', 'false') }}" }
     # DGX バックアップ失敗のお知らせ(既定 OFF)。inventory の値はここで渡さないと API に届かない

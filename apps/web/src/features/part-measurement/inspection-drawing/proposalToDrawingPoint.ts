@@ -1,5 +1,7 @@
 import { isInspectionDrawingGaugeLabel, isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 
+import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
+
 import { nextAvailableMarkerNo, templateItemToDrawingPoint } from './markerNumbering';
 import { buildInspectionDrawingMeasurementPoint, normalizeInspectionDrawingSupplementText } from './measurementPointSupplement';
 import { formatToleranceRawNumber } from './toleranceFields';
@@ -20,7 +22,7 @@ export function proposalToDrawingPoint(
   const anchorY = hasAnchor ? proposal.anchorYRatio! : yRatio;
   const point = templateItemToDrawingPoint({
     ...row,
-    id: crypto.randomUUID(),
+    id: createHaizenClientRecordId(),
     sortOrder: markerNo - 1,
     displayMarker: String(markerNo),
     measurementPoint: row.measurementPoint ?? '',
@@ -60,6 +62,7 @@ export function filterExistingPlacementRows<T extends DrawingPlacementRow>(
   points: InspectionDrawingPoint[]
 ): T[] {
   return rows.filter((row) => !points.some((point) => {
+    if (point.placementOrigin) return point.placementOrigin.proposalId === row.id;
     if (point.name !== row.measurementLabel) return false;
     const nominal = point.nominalRaw.trim();
     const isGaugeLabel = isInspectionDrawingGaugeLabel(point.name);

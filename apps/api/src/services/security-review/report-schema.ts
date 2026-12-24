@@ -12,7 +12,8 @@ export const securityReviewFindingSchema = z.object({
 }).strict();
 export const securityReviewChunkAnswerSchema = z.object({
   findings: z.array(securityReviewFindingSchema).max(20),
-  refusedOrVague: z.boolean(),
+  // Some models omit the flag on a plain answer; a missing flag is not a refusal.
+  refusedOrVague: z.boolean().default(false),
   vagueReason: bounded(200).optional(),
 }).strict();
 const deviceFields = { clientId: bounded(200), device: bounded(500) };

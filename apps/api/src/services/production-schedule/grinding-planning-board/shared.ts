@@ -2,8 +2,9 @@ import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, uniqueNonEmpty } from '@raspi-syste
 import { z } from 'zod';
 import type { SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardProcess, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardCategory, GrindingPlanningBoardDueRequest, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
+import { BoardRevisionError } from './board-revision-error.js';
 import { prisma } from '../../../lib/prisma.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { productionSchedulePlantSchema, type ProductionSchedulePlant } from '../plant.js';
@@ -14,6 +15,25 @@ import type { GrindingPlanningBoardProjectionRanks, GrindingPlanningBoardProgres
 
 // SQL BTRIM characters matching ECMAScript String.trim(), used by board keys/definitions.
 export const STRING_TRIM_CHARACTERS = '\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+
+const partField = z.string().trim().max(100).refine(value => !value.includes('\0'));
+const alternatePart = z.tuple([partField.min(1), partField.min(1), partField, partField.min(1).max(20)]);
+const partKey = z.string().max(2000).refine(key => {
+  try {
+    const parsed = alternatePart.safeParse(JSON.parse(key));
+    return parsed.success && JSON.stringify(parsed.data) === key;
+  } catch { return false; }
+});
+const seibanName = z.string().min(1).max(100);
+export const alternateChangeSchema = z.object({
+  keys: z.array(partKey).min(1).max(2000),
+  checked: z.boolean(),
+  rows: z.record(seibanName, z.array(partKey).max(2000)).optional()
+});
+export const alternateMoveSchema = z.object({ key: partKey, host: seibanName, keys: alternateChangeSchema.shape.keys })
+  .refine(({ key, keys }) => keys.includes(key) && new Set(keys).size === keys.length);
+export const alternateOrderSchema = z.object({ movedIds: alternateChangeSchema.shape.keys.optional(), keys: alternateChangeSchema.shape.keys, expectedKeys: alternateChangeSchema.shape.keys.optional() });
+export type AlternateChange = z.infer<typeof alternateChangeSchema>;
 
 export const DEFAULT_PAGE_SIZE = 160;
 export const MAX_PAGE_SIZE = 640;
@@ -64,12 +84,19 @@ export type RankRow = {
   siteKey: string;
   location: string;
 };
-export type PlanningState = {
+export type PlanningProcessState = {
+  legacyUnchecked?: boolean;
+  seibanOrder: string[];
+  uncheckedFseibans: string[];
+  alternatePartKeys: string[];
+  alternateRows?: AlternateRows;
+};
+export type PlanningState = PlanningProcessState & {
+  siteKey: string;
+  processStates: Record<GrindingPlanningBoardProcess, PlanningProcessState>;
   id: string;
   version: number;
   updatedAt?: Date | null;
-  seibanOrder: Prisma.JsonValue;
-  uncheckedFseibans?: Prisma.JsonValue;
 };
 export type PlanningSnapshotGenerationDetails = {
   generationToken: string;
@@ -248,10 +275,25 @@ export function planningBoardArrivalDate(now = new Date()): string {
   return new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+/** Shared between board reads and optimistic-lock checks so first-process arrival expectations always match the viewed state. */
+export function resolveFirstProcessState(
+  manual: { state: string; recordedAt: Date } | null | undefined,
+  latestPlacedAt: Date | null | undefined,
+  latestVerifiedAt: Date | null | undefined
+): GrindingPlanningBoardFirstProcessState | null {
+  if (!manual) return null;
+  if (manual.state === 'arrived') return 'arrived';
+  if (manual.state !== 'excluded') return null;
+  const recordedMs = manual.recordedAt.getTime();
+  const newerPlacement = (latestPlacedAt != null && latestPlacedAt.getTime() > recordedMs) ||
+    (latestVerifiedAt != null && latestVerifiedAt.getTime() > recordedMs);
+  return newerPlacement ? null : 'excluded';
+}
+
 export const grindingPlanningBoardDueSourceSchema = z.enum(['excel', 'scaw']).default('excel');
 
 export function assertItemRevision(expected: string, item: GrindingPlanningBoardItem, expectedVersion?: number): void {
-  if (expected !== item.itemRevision || (expectedVersion != null && expectedVersion !== item.version)) throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
+  if (expected !== item.itemRevision || (expectedVersion != null && expectedVersion !== item.version)) throw new BoardRevisionError('対象アイテムが更新されています。再読み込みしてください', 'STALE_PLANNING_BOARD_ITEM', 'item:' + item.itemId, item.itemRevision);
 }
 
 /** The resource-order lane named in a request: `未設定` is the lane without a resource. */

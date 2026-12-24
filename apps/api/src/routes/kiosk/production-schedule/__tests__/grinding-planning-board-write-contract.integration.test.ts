@@ -305,7 +305,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     // Simulate losing the acknowledgement: resend the original, unmodified preconditions.
     const retry = await saveMinutes(payload);
     expect(retry.statusCode, retry.body).toBe(200);
-    expect(retry.json()).toEqual(saved);
+    expect(retry.json()).toEqual({ ...saved, previousSettingsVersion: saved.settingsVersion });
     expect((await minutes('B')).values).toEqual(saved.values);
   });
 
@@ -473,8 +473,12 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       expect(mounted.mountedResourceCd).toBe('1');
       if (action === 'toggle') {
         await prisma.productionScheduleGrindingPlanningBoardState.create({ data: {
-          csvDashboardId: dashboardId, siteKey: `${site}-other`, seibanOrder: [seiban]
+          csvDashboardId: dashboardId, siteKey: `${site}-other`, seibanOrder: []
         } });
+        await prisma.productionScheduleGrindingPlanningBoardProcessState.update({
+          where: { csvDashboardId_siteKey_process: { csvDashboardId: dashboardId, siteKey: `${site}-other`, process: 'cutting' } },
+          data: { seibanOrder: [seiban] }
+        });
         expect(itemFor(await board('excel', false, 'C')).mountedResourceCd).toBe('1');
       }
 
@@ -636,10 +640,10 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     const historyWhere = { csvDashboardId_location: { csvDashboardId: dashboardId, location: 'shared' } };
     const savedHistory = await prisma.kioskProductionScheduleSearchState.findUnique({ where: historyWhere });
     const boardsBefore = new Map((await prisma.productionScheduleGrindingPlanningBoardState.findMany({
-      where: { csvDashboardId: dashboardId, siteKey: { not: site } }, select: { siteKey: true, seibanOrder: true, uncheckedFseibans: true }
+      where: { csvDashboardId: dashboardId, siteKey: { not: site } }, select: { siteKey: true, processStates: true }
     })).map((board) => [board.siteKey, board]));
     try {
-      await prisma.productionScheduleGrindingPlanningBoardState.update({ where, data: { seibanOrder: [], uncheckedFseibans: [] } });
+      await prisma.productionScheduleGrindingPlanningBoardProcessState.updateMany({ where: where.csvDashboardId_siteKey, data: { seibanOrder: [], uncheckedFseibans: [] } });
       // A far-future meeting date keeps leftover runs from making this one stale.
       const run = await prisma.productionScheduleDScheduleMinutesImportRun.update({
         where: { gmailMessageId_kind: { gmailMessageId: site, kind: 'D_COMPANY' } },
@@ -665,9 +669,12 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       const finished = await prisma.productionScheduleDScheduleMinutesImportRun.findUniqueOrThrow({ where: { id: run.id } });
       expect(finished.status).toBe('SUCCESS');
       expect(finished.autoRegisteredSeibans).not.toHaveProperty('autoRegistrationSkipped');
-      const state = await prisma.productionScheduleGrindingPlanningBoardState.findUniqueOrThrow({ where });
-      expect(state.seibanOrder).toEqual([seiban, done]);
-      expect(state.uncheckedFseibans).toEqual([done]);
+      const states = await prisma.productionScheduleGrindingPlanningBoardProcessState.findMany({ where: where.csvDashboardId_siteKey });
+      expect(states).toHaveLength(2);
+      for (const state of states) {
+        expect(state.seibanOrder).toEqual([seiban, done]);
+        expect(state.uncheckedFseibans).toEqual([done]);
+      }
     } finally {
       await prisma.productionScheduleDScheduleMinutes.deleteMany({ where: { csvDashboardId: dashboardId, fseiban: done } });
       // Registration also reached every other board and the shared history; restore them as they were.
@@ -678,9 +685,22 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
           await prisma.productionScheduleGrindingPlanningBoardState.delete({ where: { id: other.id } });
           continue;
         }
-        await prisma.productionScheduleGrindingPlanningBoardState.update({ where: { id: other.id }, data: {
-          seibanOrder: before.seibanOrder as Prisma.InputJsonValue, uncheckedFseibans: before.uncheckedFseibans ?? Prisma.DbNull
-        } });
+        const scope = { csvDashboardId: dashboardId, siteKey: other.siteKey };
+        for (const process of ['grinding', 'cutting']) {
+          const previous = before.processStates.find(row => row.process === process);
+          const key = { ...scope, process };
+          if (!previous) {
+            await prisma.productionScheduleGrindingPlanningBoardProcessState.deleteMany({ where: key });
+            continue;
+          }
+          await prisma.productionScheduleGrindingPlanningBoardProcessState.update({
+            where: { csvDashboardId_siteKey_process: key }, data: {
+              seibanOrder: previous.seibanOrder as Prisma.InputJsonValue,
+              uncheckedFseibans: previous.uncheckedFseibans ?? Prisma.DbNull,
+              alternatePartKeys: previous.alternatePartKeys ?? Prisma.DbNull
+            }
+          });
+        }
       }
       if (savedHistory) {
         await prisma.kioskProductionScheduleSearchState.update({ where: historyWhere, data: { state: savedHistory.state as object } });
@@ -983,31 +1003,31 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
 
     it('checks the viewed checkbox set even when a local lane save advanced the board revision', async () => {
       const initial = await board('excel', true);
-      const changed = await request('PUT', '/seiban-checks', { sourceRevision: initial.sourceRevision, uncheckedFseibans: [seiban] }, 'B');
+      const changed = await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision: initial.sourceRevision, uncheckedFseibans: [seiban] }, 'B');
       expect(changed.statusCode, changed.body).toBe(200);
       const added = await request('POST', '/test-bars', { sourceRevision: initial.sourceRevision,
-        laneRevisions: initial.laneRevisions, resourceCd: '1', minutes: 10 });
+        laneCategory: initial.category, laneRevisions: initial.laneRevisions, resourceCd: '1', minutes: 10 });
       expect(added.statusCode, added.body).toBe(200);
       const sourceRevision = added.json<GrindingPlanningBoardTestBarMutationResponse>().sourceRevision;
-      expectConflict(await request('PUT', '/seiban-checks', { sourceRevision,
+      expectConflict(await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision,
         expectedUncheckedFseibans: [], uncheckedFseibans: [] }), 'STALE_PLANNING_BOARD_ORDER');
-      expectConflict(await request('PUT', '/seiban-order', { sourceRevision,
+      expectConflict(await request('PUT', '/seiban-order', { process: 'cutting', sourceRevision,
         expectedUncheckedFseibans: [], fseibans: [] }), 'STALE_PLANNING_BOARD_ORDER');
-      const ordered = await request('PUT', '/seiban-order', { sourceRevision, expectedUncheckedFseibans: [seiban], fseibans: [] });
+      const ordered = await request('PUT', '/seiban-order', { process: 'cutting', sourceRevision, expectedUncheckedFseibans: [seiban], fseibans: [] });
       expect(ordered.statusCode, ordered.body).toBe(200);
     });
 
     it('still rejects whole-list writes when another terminal changes the checks or order', async () => {
       const initial = await board();
-      const checked = await request('PUT', '/seiban-checks', { sourceRevision: initial.sourceRevision, uncheckedFseibans: [seiban] }, 'B');
+      const checked = await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision: initial.sourceRevision, uncheckedFseibans: [seiban] }, 'B');
       expect(checked.statusCode, checked.body).toBe(200);
-      expectConflict(await request('PUT', '/seiban-checks', { sourceRevision: initial.sourceRevision, uncheckedFseibans: [] }), 'STALE_PLANNING_BOARD_ORDER');
-      expectConflict(await request('PUT', '/seiban-order', { sourceRevision: initial.sourceRevision, fseibans: [seiban] }), 'STALE_PLANNING_BOARD_ORDER');
+      expectConflict(await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision: initial.sourceRevision, uncheckedFseibans: [] }), 'STALE_PLANNING_BOARD_ORDER');
+      expectConflict(await request('PUT', '/seiban-order', { process: 'cutting', sourceRevision: initial.sourceRevision, fseibans: [seiban] }), 'STALE_PLANNING_BOARD_ORDER');
       const current = await board();
       expect(current.uncheckedFseibans).toEqual([seiban]);
-      const ordered = await request('PUT', '/seiban-order', { sourceRevision: current.sourceRevision, fseibans: [] });
+      const ordered = await request('PUT', '/seiban-order', { process: 'cutting', sourceRevision: current.sourceRevision, fseibans: [] });
       expect(ordered.statusCode, ordered.body).toBe(200);
-      expectConflict(await request('PUT', '/seiban-order', { sourceRevision: current.sourceRevision, fseibans: [seiban] }), 'STALE_PLANNING_BOARD_ORDER');
+      expectConflict(await request('PUT', '/seiban-order', { process: 'cutting', sourceRevision: current.sourceRevision, fseibans: [seiban] }), 'STALE_PLANNING_BOARD_ORDER');
     });
   });
 

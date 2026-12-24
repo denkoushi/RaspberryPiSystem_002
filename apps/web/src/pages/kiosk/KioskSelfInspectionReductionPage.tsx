@@ -14,6 +14,7 @@ import {
   useRecordSelfInspectionChangePoint,
   useRecordSelfInspectionLevelDecision,
   useRemoveSelfInspectionReductionApprover,
+  useKioskConfig,
   useSelfInspectionReductionInsights,
   useSelfInspectionReductionSettings,
   useUpdateSelfInspectionReductionPolicy
@@ -42,7 +43,10 @@ import {
   KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH,
   KIOSK_SELF_INSPECTION_REDUCTION_PATH
 } from '../../features/part-measurement/selfInspectionRoutes';
+import { tabletInspectionPath, useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 import { useNfcStream } from '../../hooks/useNfcStream';
+
+import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
 
 import type { SelfInspectionChangePointKind, SelfInspectionReductionPeriodDays } from '../../api/client';
 
@@ -65,6 +69,9 @@ const PROCESS_OPTIONS: ReadonlyArray<{ value: ReductionProcessFilter; label: str
  */
 export function KioskSelfInspectionReductionPage() {
   const location = useLocation();
+  const pathFor = useSelfInspectionPath();
+  const nameEnabled = useKioskConfig({ select: config => config.selfInspectionNameAuthEnabled === true }).data;
+  const byName = pathFor === tabletInspectionPath || nameEnabled === true;
   const [periodDays, setPeriodDays] = useState<SelfInspectionReductionPeriodDays>(90);
   const [process, setProcess] = useState<ReductionProcessFilter>('all');
   const [query, setQuery] = useState('');
@@ -145,8 +152,8 @@ export function KioskSelfInspectionReductionPage() {
     lastNfcKeyRef.current = null;
   }, []);
 
-  const isActiveRoute = location.pathname.startsWith(KIOSK_SELF_INSPECTION_REDUCTION_PATH);
-  const nfcEvent = useNfcStream(isActiveRoute && nfcPurpose != null && !nfcBusy);
+  const isActiveRoute = location.pathname.startsWith(pathFor(KIOSK_SELF_INSPECTION_REDUCTION_PATH));
+  const nfcEvent = useNfcStream(!byName && isActiveRoute && nfcPurpose != null && !nfcBusy);
 
   useEffect(() => {
     const approval = approvalRequestRef.current?.request;
@@ -155,12 +162,8 @@ export function KioskSelfInspectionReductionPage() {
     }
   }, [disarm, periodDays, policy.cpkThreshold]);
 
-  useEffect(() => {
-    if (!nfcPurpose || nfcBusy || !nfcEvent?.uid) return;
-    const key = `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}`;
-    if (lastNfcKeyRef.current === key) return;
-    lastNfcKeyRef.current = key;
-    const uid = nfcEvent.uid;
+  const submitEmployee = useCallback((identity: { employeeId: string } | { employeeTagUid: string }) => {
+    if (!nfcPurpose || nfcBusy) return;
     const purpose = nfcPurpose;
     setNfcBusy(true);
 
@@ -168,7 +171,7 @@ export function KioskSelfInspectionReductionPage() {
     const approval = approvalRequestRef.current;
     if (purpose === 'approve' && approval && selectedRow?.id === approval.rowId) {
       task = decisionMutation
-        .mutateAsync({ ...approval.request, approverEmployeeTagUid: uid })
+        .mutateAsync({ ...approval.request, ...('employeeId' in identity ? identity : { approverEmployeeTagUid: identity.employeeTagUid }) })
         .then((decision) => {
           setApprovalMessage(`承認を記録しました：${decision.fromLabel} → ${decision.toLabel}（${decision.approverName}）`);
           disarm();
@@ -176,7 +179,7 @@ export function KioskSelfInspectionReductionPage() {
         .catch((error: unknown) => setApprovalMessage(readApiErrorMessage(error, '承認を記録できませんでした')));
     } else if (purpose === 'changePoint' && selectedRow && changePointKind) {
       task = changePointMutation
-        .mutateAsync({ ...selectedRow.part.key, kind: changePointKind, employeeTagUid: uid })
+        .mutateAsync({ ...selectedRow.part.key, kind: changePointKind, ...identity })
         .then(() => {
           setChangePointMessage(null);
           setChangePointKind(null);
@@ -186,7 +189,7 @@ export function KioskSelfInspectionReductionPage() {
         .catch((error: unknown) => setChangePointMessage(readApiErrorMessage(error, '変化点を記録できませんでした')));
     } else if (purpose === 'addApprover') {
       task = addApproverMutation
-        .mutateAsync({ employeeTagUid: uid, accessPassword: settingsPasswordRef.current })
+        .mutateAsync({ ...identity, accessPassword: settingsPasswordRef.current })
         .then(() => {
           setSettingsMessage(null);
           disarm();
@@ -204,10 +207,25 @@ export function KioskSelfInspectionReductionPage() {
     decisionMutation,
     disarm,
     nfcBusy,
-    nfcEvent,
     nfcPurpose,
     selectedRow
   ]);
+
+  useEffect(() => {
+    if (byName || !nfcPurpose || nfcBusy || !nfcEvent?.uid) return;
+    const key = `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}`;
+    if (lastNfcKeyRef.current === key) return;
+    lastNfcKeyRef.current = key;
+    submitEmployee({ employeeTagUid: nfcEvent.uid });
+  }, [byName, nfcBusy, nfcEvent, nfcPurpose, submitEmployee]);
+
+  const picker = byName && nfcPurpose ? (
+    <WorkerPicker pending={nfcBusy} onSelect={({ id }) => submitEmployee({ employeeId: id })}
+      onCancel={() => {
+        if (nfcPurpose === 'changePoint') setChangePointKind(null);
+        disarm();
+      }} />
+  ) : null;
 
   const selectRow = useCallback(
     (id: string) => {
@@ -257,7 +275,7 @@ export function KioskSelfInspectionReductionPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 bg-[#0e1621] p-4 text-[#e8eef6]">
       <div className="flex h-[52px] shrink-0 items-center gap-3">
-        <Link to={KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH} className={kioskButtonClass}>
+        <Link to={pathFor(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH)} className={kioskButtonClass}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
           </svg>
@@ -374,6 +392,7 @@ export function KioskSelfInspectionReductionPage() {
             if (nfcPurpose === 'approve') disarm();
           }}
           approval={{
+            picker,
             armed: nfcPurpose === 'approve',
             pending: decisionMutation.isPending,
             message: approvalMessage,
@@ -400,6 +419,7 @@ export function KioskSelfInspectionReductionPage() {
       </div>
 
       <ReductionChangePointDialog
+        picker={picker}
         part={changePointOpen ? (selectedRow?.part ?? null) : null}
         selectedKind={changePointKind}
         pending={changePointMutation.isPending}
@@ -415,6 +435,8 @@ export function KioskSelfInspectionReductionPage() {
       />
 
       <ReductionSettingsDialog
+        byName={byName}
+        picker={picker}
         open={settingsOpen}
         policy={savedPolicy}
         approvers={settingsQuery.data?.approvers ?? []}

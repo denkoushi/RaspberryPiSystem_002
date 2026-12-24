@@ -1,9 +1,13 @@
-import { boardRevision } from '../../../../services/production-schedule/grinding-planning-board/state.js';
+import Fastify from 'fastify';
+import compress from '@fastify/compress';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../../lib/errors.js';
 import { prisma } from '../../../../lib/prisma.js';
+import type { StandardLocationScopeContext } from '../../../../lib/location-scope-resolver.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../../services/production-schedule/constants.js';
+import { createInMemoryLeaderboardShellSnapshotStore } from '../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js';
+import { registerProductionScheduleGrindingPlanningBoardRoute } from '../grinding-planning-board.js';
 
 const mocks = vi.hoisted(() => ({
   createTestBar: vi.fn(), mutateTestBar: vi.fn(),
@@ -71,7 +75,7 @@ vi.mock('../../../../services/production-schedule/leaderboard/leaderboard-part-f
   buildLeaderboardFooterChipsByPartKeyForScheduleRows: mocks.processChips
 }));
 
-vi.mock('../../../../services/production-schedule/grinding-planning-board/write.js', () => ({ updateGrindingPlanningBoardResourceMove: mocks.updateResourceMove }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board/resource-move.js', () => ({ updateGrindingPlanningBoardResourceMove: mocks.updateResourceMove }));
 vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({ updatePlanningBoardMountTiming: mocks.updateMountTiming, alignPlanningBoardMountTiming: mocks.alignMountTiming }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board.service.js', () => ({
@@ -121,6 +125,36 @@ describe('planning board write due source', () => {
     ['arrival', 'updateArrival', { itemId: 'a', itemRevision: 'r1' }],
     ['first-process-arrival', 'updateFirstProcessArrival', { itemId: 'a', itemRevision: 'r1', state: 'arrived' }]
   ] as const;
+  it.each(cases.filter(([endpoint]) => ['pins', 'rank', 'resource-order', 'resource-order/bulk'].includes(endpoint)))('validates and scopes operation IDs for %s', async (endpoint, mock, payload) => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const lookup = vi.spyOn(prisma.productionScheduleGrindingPlanningBoardOperationLedger, 'findUnique').mockResolvedValue(null);
+    const send = (id: string, data: object = payload) => app.inject({ method: 'PUT', url: `/kiosk/production-schedule/grinding-planning-board/${endpoint}`,
+      headers: { 'x-planning-board-operation-id': id }, payload: data });
+    try {
+      for (const invalid of ['', 'bad/id', 'x'.repeat(129)]) {
+        const response = await send(invalid);
+        expect(response.statusCode).toBe(400);
+        expect(response.json().code).toBe('INVALID_OPERATION_ID');
+      }
+      expect(lookup).not.toHaveBeenCalled();
+      mocks[mock].mockResolvedValue({ items: [] });
+      mocks.alignMountTiming.mockRejectedValueOnce(new Error('alignment failed'));
+      expect((await send('terminal:1.a-b_c')).statusCode).toBe(200);
+      expect(mocks[mock]).toHaveBeenCalledWith(expect.objectContaining({ siteKey: 'site-a' }),
+        expect.objectContaining({ operationId: 'terminal:1.a-b_c', operationType: endpoint, clientDeviceId: 'device-1' }));
+      const op = mocks[mock].mock.calls[0]![1];
+      lookup.mockResolvedValue({ ...op, id: 'ledger', createdAt: new Date(), targetKeys: [], resultRevisions: {},
+        responseStatus: 201, responseBody: { saved: true } });
+      const replay = await send('terminal:1.a-b_c');
+      expect(replay.statusCode).toBe(201);
+      expect(replay.json()).toEqual({ saved: true });
+      const explicit = await send('terminal:1.a-b_c', { ...payload, dueSource: 'excel' });
+      expect(explicit.statusCode).toBe(409);
+      expect(explicit.json().code).toBe('OPERATION_ID_REUSED');
+      expect(mocks[mock]).toHaveBeenCalledTimes(1);
+      expect(mocks.alignMountTiming).toHaveBeenCalledTimes(1);
+    } finally { lookup.mockRestore(); await app.close(); }
+  });
   it.each(cases)('validates and forwards dueSource for %s', async (endpoint, mock, payload) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     mocks[mock].mockResolvedValue({ items: [] });
@@ -368,7 +402,7 @@ describe('grinding planning board route scope', () => {
     { path: 'resource-order', write: mocks.updateResourceOrder, payload: { sourceRevision: 'revision', ...item, targetItemId: 'item-2', targetItemRevision: 'revision-2', placement: 'before' } },
     { path: 'resource-move', write: mocks.updateResourceMove, payload: { sourceRevision: 'revision', move: { ...item, resourceCd: '305' }, items: [item] } },
     { path: 'resource-order/bulk', write: mocks.updateResourceOrderBulk, payload: { sourceRevision: 'revision', resourceCd: '305', items: [item] } },
-    { path: 'seiban-order', write: mocks.updateOrder, payload: { sourceRevision: 'revision', fseibans: ['ORDER-A'] } },
+    { path: 'seiban-order', write: mocks.updateOrder, payload: { process: 'grinding', sourceRevision: 'revision', fseibans: ['ORDER-A'] } },
     { path: 'seiban/ORDER-A/due-scope', write: mocks.updateDueScope, payload: { sourceGenerationToken: 'generation', scopeRevision: 'a'.repeat(64), scope: { kind: 'seiban' }, dueDate: '2026-10-20' } }
   ];
 
@@ -542,11 +576,11 @@ describe('grinding planning board route scope', () => {
         method,
         url: '/kiosk/production-schedule/grinding-planning-board/seiban-order',
         headers: { 'x-client-key': 'key-1' },
-        payload: { sourceRevision: 'client-revision', fseibans: ['ORDER-1'], siteKey: 'foreign-site' }
+        payload: { process: 'grinding', sourceRevision: 'client-revision', fseibans: ['ORDER-1'], siteKey: 'foreign-site' }
       });
       expect(response.statusCode).toBe(200);
       expect(mocks.updateOrder).toHaveBeenCalledWith({
-        siteKey: 'site-a', sourceRevision: 'client-revision', fseibans: ['ORDER-1'],
+        siteKey: 'site-a', process: 'grinding', sourceRevision: 'client-revision', fseibans: ['ORDER-1'],
         ...(method === 'POST' ? { addByDueDate: true } : {})
       });
       expect(response.json()).toEqual({ sourceRevision: 'next', seibanOrder: ['ORDER-1'] });
@@ -685,6 +719,24 @@ describe('grinding planning board route scope', () => {
 
 
 describe('bulk resource order route', () => {
+  it.each([true, false])('forwards orderPinned=%s with the ranked item on both routes', async orderPinned => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const ref = { itemId: 'a', itemRevision: 'r1', overrideVersion: 2 };
+    const items = [{ ...ref, orderPinned }];
+    try {
+      for (const [path, save, fields] of [
+        ['resource-order/bulk', mocks.updateResourceOrderBulk, { resourceCd: '305' }],
+        ['resource-move', mocks.updateResourceMove, { move: { ...ref, resourceCd: '305' } }]
+      ] as const) {
+        save.mockResolvedValue({ sourceRevision: 'board-1', items: [] });
+        const response = await app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/' + path,
+          payload: { ...fields, sourceRevision: 'board-1', items } });
+        expect(response.statusCode).toBe(200);
+        expect(save).toHaveBeenCalledWith(expect.objectContaining({ items }));
+      }
+    } finally { await app.close(); }
+  });
+
   const payload = { sourceRevision: 'board-1', resourceCd: '305', items: [{ itemId: 'a', itemRevision: 'r1', overrideVersion: 2 }] };
   it('uses authenticated scope and returns the ordered revisions', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
@@ -813,6 +865,43 @@ describe('grinding planning board arrival', () => {
 describe('planning board seiban checks', () => {
   afterEach(() => mocks.updateChecks.mockReset());
   const url = '/kiosk/production-schedule/grinding-planning-board/seiban-checks';
+  const key = JSON.stringify(['A', 'P', '', '099']);
+  it('passes the validated alternate change to the authenticated board', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [], alternateChange: { keys: [key], checked: true } };
+    const result = { sourceRevision: 'next', uncheckedFseibans: [], alternatePartKeys: [key] };
+    mocks.updateChecks.mockResolvedValue(result);
+    try {
+      const response = await app.inject({ method: 'PUT', url, payload });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(result);
+      expect(mocks.updateChecks).toHaveBeenCalledWith({ ...payload, siteKey: 'site-a' });
+    } finally { await app.close(); }
+  });
+  it('passes the validated alternate move and rejects two alternate edits at once', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [], alternateMove: { key, host: 'B', keys: [key] } };
+    mocks.updateChecks.mockResolvedValue({ sourceRevision: 'next', uncheckedFseibans: [], alternateRows: { B: [key] } });
+    try {
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(200);
+      expect(mocks.updateChecks).toHaveBeenCalledWith({ ...payload, siteKey: 'site-a' });
+      const both = { ...payload, alternateOrder: { keys: [key] } };
+      expect((await app.inject({ method: 'PUT', url, payload: both })).statusCode).toBe(400);
+      expect(mocks.updateChecks).toHaveBeenCalledTimes(1);
+    } finally { await app.close(); }
+  });
+  it.each([
+    { keys: [], checked: true }, { keys: [key], checked: 'false' }, { keys: ['invalid'], checked: true },
+    { keys: ['["A","P",""]'], checked: false }, { keys: ['["A","P","",""]'], checked: true },
+    { keys: ['[" A","P","","021"]'], checked: true }
+  ])('rejects invalid alternate changes %j', async alternateChange => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    try {
+      const payload = { process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [], alternateChange };
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
+      expect(mocks.updateChecks).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
   it('writes checks using the authenticated board scope', async () => {
     const auth = vi.fn(async () => ({ id: 'device-1' }));
     const app = await createApp(auth);
@@ -820,22 +909,22 @@ describe('planning board seiban checks', () => {
     mocks.updateChecks.mockResolvedValue(result);
     try {
       const response = await app.inject({ method: 'PUT', url, headers: { 'x-client-key': 'key-1' },
-        payload: { siteKey: 'foreign', sourceRevision: 'current', uncheckedFseibans: [' A '] } });
+        payload: { siteKey: 'foreign', process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [' A '] } });
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual(result);
       expect(auth).toHaveBeenCalledWith('key-1');
-      expect(mocks.updateChecks).toHaveBeenCalledWith({ siteKey: 'site-a', sourceRevision: 'current', uncheckedFseibans: ['A'] });
+      expect(mocks.updateChecks).toHaveBeenCalledWith({ siteKey: 'site-a', process: 'cutting', sourceRevision: 'current', uncheckedFseibans: ['A'] });
     } finally { await app.close(); }
   });
   it('returns 409 on a concurrent update', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     mocks.updateChecks.mockRejectedValue(Object.assign(new Error('stale'), { statusCode: 409 }));
     try {
-      const response = await app.inject({ method: 'PUT', url, payload: { sourceRevision: 'stale', uncheckedFseibans: [] } });
+      const response = await app.inject({ method: 'PUT', url, payload: { process: 'cutting', sourceRevision: 'stale', uncheckedFseibans: [] } });
       expect(response.statusCode).toBe(409);
     } finally { await app.close(); }
   });
-  it.each([{ sourceRevision: '', uncheckedFseibans: [] }, { sourceRevision: 'r', uncheckedFseibans: [''] }])('rejects invalid checks: %j', async (payload) => {
+  it.each([{ process: 'cutting', sourceRevision: '', uncheckedFseibans: [] }, { process: 'cutting', sourceRevision: 'r', uncheckedFseibans: [''] }])('rejects invalid checks: %j', async (payload) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     try {
       expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(400);
@@ -845,7 +934,7 @@ describe('planning board seiban checks', () => {
   it('requires client authentication', async () => {
     const app = await createApp(async () => { throw Object.assign(new Error('unauthorized'), { statusCode: 401 }); });
     try {
-      expect((await app.inject({ method: 'PUT', url, payload: { sourceRevision: 'r', uncheckedFseibans: [] } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'PUT', url, payload: { process: 'cutting', sourceRevision: 'r', uncheckedFseibans: [] } })).statusCode).toBe(401);
       expect(mocks.updateChecks).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
@@ -854,10 +943,34 @@ describe('planning board seiban checks', () => {
 describe('automatic split after a seiban save', () => {
   const base = '/kiosk/production-schedule/grinding-planning-board';
 
+  it.each(['seiban-order', 'seiban-checks'])('requires a writable process for %s', async path => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { sourceRevision: 'current', fseibans: ['A'], uncheckedFseibans: [] };
+    try {
+      const url = `${base}/${path}`;
+      expect((await app.inject({ method: 'PUT', url, payload })).statusCode).toBe(409);
+      expect((await app.inject({ method: 'PUT', url, payload: { ...payload, process: 'all' } })).statusCode).toBe(400);
+      expect(mocks.getBoardState).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
+  it('never starts cutting splits after a grinding registration or recheck', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const payload = { process: 'grinding', sourceRevision: 'current', fseibans: ['A'], uncheckedFseibans: [] };
+    mocks.updateOrder.mockResolvedValueOnce({ seibanOrder: ['A'] });
+    mocks.updateChecks.mockResolvedValueOnce({ uncheckedFseibans: [] });
+    try {
+      for (const path of ['seiban-order', 'seiban-checks']) {
+        expect((await app.inject({ method: 'PUT', url: `${base}/${path}`, payload })).statusCode).toBe(200);
+      }
+      expect(mocks.splitForSeibans).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
   it.each(['split', 'reorder', 'split error'])('responds to a seiban order save with %s', async (mode) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const own = { id: 'board', version: 41, seibanOrder: ['B', 'A'], uncheckedFseibans: ['A'] };
-    const saved = { sourceRevision: boardRevision(own), seibanOrder: own.seibanOrder, uncheckedFseibans: own.uncheckedFseibans };
+    const saved = { sourceRevision: 'saved-revision', seibanOrder: own.seibanOrder, uncheckedFseibans: own.uncheckedFseibans };
     mocks.rewarm.mockClear();
     mocks.getBoardState.mockResolvedValue({ seibanOrder: mode === 'reorder' ? ['A', 'B'] : ['A'] });
     mocks.updateOrder.mockResolvedValueOnce(saved);
@@ -867,7 +980,7 @@ describe('automatic split after a seiban save', () => {
     });
     try {
       const response = await app.inject({ method: 'PUT', url: `${base}/seiban-order`,
-        payload: { sourceRevision: 'current', fseibans: saved.seibanOrder } });
+        payload: { process: 'cutting', sourceRevision: 'current', fseibans: saved.seibanOrder } });
       expect(response.statusCode).toBe(200);
       if (mode === 'reorder') expect(mocks.splitForSeibans).not.toHaveBeenCalled();
       else expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['B'] }));
@@ -882,11 +995,11 @@ describe('automatic split after a seiban save', () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     const uncheckedFseibans = mode === 'check and uncheck' ? ['B', 'C'] : mode === 'uncheck only' ? ['A', 'B', 'C'] : ['A', 'B'];
     const own = { id: 'board', version: 42, seibanOrder: ['A', 'B', 'C'], uncheckedFseibans };
-    const saved = { sourceRevision: boardRevision(own), uncheckedFseibans };
+    const saved = { sourceRevision: 'saved-revision', uncheckedFseibans };
     mocks.getBoardState.mockResolvedValue({ seibanOrder: ['A', 'B', 'C'], uncheckedFseibans: ['A', 'B'] });
     mocks.updateChecks.mockResolvedValueOnce(saved);
     try {
-      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-checks`, payload: { sourceRevision: 'current', uncheckedFseibans } });
+      const response = await app.inject({ method: 'PUT', url: `${base}/seiban-checks`, payload: { process: 'cutting', sourceRevision: 'current', uncheckedFseibans } });
       expect(response.statusCode).toBe(200);
       if (mode === 'check and uncheck') {
         expect(mocks.splitForSeibans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ siteKey: 'site-a', fseibans: ['A'] }));
@@ -1027,6 +1140,19 @@ describe('resource move route', () => {
       expect(response.json()).toEqual(result);
       expect(mocks.updateResourceMove).toHaveBeenCalledExactlyOnceWith({ ...payload, siteKey: 'site-a' });
       expect(mocks.rewarm).toHaveBeenCalledOnce();
+    } finally { await app.close(); }
+  });
+  it.each([true, false, undefined])('allows skipping a cut board read only with unchanged counting starts (%s)', async changed => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const items = [{ ...item, effectiveResourceCd: '581' },
+      { itemId: 'left', mountedResourceCd: '305', countingStartedAt: null }];
+    mocks.updateResourceMove.mockResolvedValueOnce({ sourceRevision: 'board', completeLaneItems: true, items });
+    mocks.alignMountTiming.mockResolvedValueOnce(changed);
+    try {
+      const response = await app.inject({ method: 'PUT', url: '/kiosk/production-schedule/grinding-planning-board/resource-move',
+        payload: { ...payload, laneCategory: 'cutting', laneRevisions: { '305': 'a'.repeat(64), '581': 'b'.repeat(64) } } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ sourceRevision: 'board', items, ...(changed === false ? { completeLaneItems: true } : {}) });
     } finally { await app.close(); }
   });
   it.each([null, '305'])('keeps the mount the screen saw (%s) on the move', async (expectedMountedResourceCd) => {
@@ -1207,4 +1333,113 @@ describe('test bar parts route', () => {
       }
     } finally { await app.close(); }
   });
+});
+
+describe('planning board conditional GET', () => {
+  const url = '/kiosk/production-schedule/grinding-planning-board?cursor=0&pageSize=1';
+  const page = { items: [{ itemId: 'a', arrived: false }], nextCursor: 1, snapshotId: 'old' };
+  const optIn = { 'x-planning-board-conditional': '1' };
+  let app: Awaited<ReturnType<typeof createApp>>;
+
+  beforeEach(async () => {
+    mocks.get.mockReset().mockResolvedValue(page);
+    app = await createApp(async () => ({ id: 'device-1' }), 'site-a');
+  });
+
+  afterEach(async () => {
+    await app.close();
+    vi.resetAllMocks();
+  });
+
+  it('skips validators for ordinary clients, even when If-None-Match is sent without opt-in', async () => {
+    for (const headers of [undefined, { 'if-none-match': 'W/"pb-00000000000000000000000000000000"' }]) {
+      const response = await app.inject({ url, headers });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(page);
+      expect(response.headers.etag).toBeUndefined();
+      expect(response.headers['x-planning-board-snapshot-id']).toBeUndefined();
+    }
+  });
+
+  it('returns a fresh continuation handle even on 304 and invalidates when page content or query changes', async () => {
+    const first = await app.inject({ url, headers: optIn });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual(page);
+    const etag = String(first.headers.etag);
+    expect(etag).toMatch(/^W\/"pb-[0-9a-f]{32}"$/);
+    mocks.get.mockResolvedValueOnce({ ...page, snapshotId: 'new' });
+    const headers = { ...optIn, 'if-none-match': etag };
+    const same = await app.inject({ url, headers });
+    expect(same.statusCode).toBe(304);
+    expect(same.body).toBe('');
+    for (const response of [first, same]) {
+      expect(response.headers).toMatchObject({
+        etag, 'cache-control': 'no-cache, no-store',
+        'x-planning-board-snapshot-id': response === first ? 'old' : 'new'
+      });
+      expect(response.headers.vary).toContain('x-client-key');
+      expect(response.headers.vary).toContain('x-planning-board-conditional');
+      expect(response.headers.vary).toContain('accept-encoding');
+    }
+    expect(same.headers.vary).toBe(first.headers.vary);
+    const next = await app.inject({ url: `/kiosk/production-schedule/grinding-planning-board?cursor=1&snapshotId=${same.headers['x-planning-board-snapshot-id']}` });
+    expect(next.statusCode).toBe(200);
+    expect(mocks.get).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 1, snapshotId: 'new' }));
+    mocks.get.mockResolvedValueOnce({ ...page, items: [{ itemId: 'a', arrived: true }] });
+    const changed = await app.inject({ url, headers });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.headers.etag).not.toBe(etag);
+    expect(changed.json().items[0].arrived).toBe(true);
+    const other = await app.inject({ url: url + '&includeMountedSeibans=true', headers });
+    expect(other.statusCode).toBe(200);
+    expect(other.headers.etag).not.toBe(etag);
+  });
+
+  it('keeps Vary identical between compressed 200 and 304 responses while preserving existing Vary values', async () => {
+    const compressedApp = Fastify();
+    await compressedApp.register(compress, { global: true, threshold: 1024, encodings: ['gzip', 'br'] });
+    compressedApp.addHook('onRequest', async (_request, reply) => {
+      reply.header('Vary', 'Origin');
+    });
+    const clientDevice = { id: 'device-1', apiKey: 'key-1', name: 'terminal-1', location: 'site-a', statusClientId: null };
+    const scope = { deviceScopeKey: 'site-a - terminal-1', siteKey: 'site-a', deviceName: 'terminal-1', infraHost: 'terminal-1', credentialIdentity: { clientDeviceId: 'device-1', apiKey: 'key-1', statusClientId: null }, canProxyOtherDevices: false } as unknown as StandardLocationScopeContext;
+    await registerProductionScheduleGrindingPlanningBoardRoute(compressedApp, {
+      requireClientDevice: async (rawClientKey) => ({ clientKey: String(rawClientKey ?? ''), clientDevice }),
+      resolveLocationScopeContext: () => scope,
+      resolveTargetLocation: ({ actorLocation }) => actorLocation,
+      leaderboardShellSnapshotStore: createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 })
+    });
+    const largePage = { items: Array.from({ length: 80 }, (_, index) => ({ itemId: `item-${index}`, note: 'x'.repeat(30) })), nextCursor: null, snapshotId: 'snap-1' };
+    mocks.get.mockResolvedValue(largePage);
+    try {
+      const first = await compressedApp.inject({ url, headers: { ...optIn, 'accept-encoding': 'gzip' } });
+      expect(first.statusCode).toBe(200);
+      expect(first.headers['content-encoding']).toBe('gzip');
+      const same = await compressedApp.inject({ url, headers: { ...optIn, 'accept-encoding': 'gzip', 'if-none-match': String(first.headers.etag) } });
+      expect(same.statusCode).toBe(304);
+      expect(first.headers.vary).toBe(same.headers.vary);
+      expect(String(same.headers.vary).toLowerCase().split(',').map((v) => v.trim())).toEqual([
+        'origin', 'x-client-key', 'x-planning-board-conditional', 'accept-encoding'
+      ]);
+    } finally {
+      await compressedApp.close();
+    }
+  });
+});
+
+it('authenticates target time lookups and ignores a supplied site', async () => {
+  const app = await createApp(async key => {
+    if (key !== 'key-1') throw new ApiError(401, 'Unauthorized');
+    return { id: 'device-1' };
+  }, 'site-a');
+  const query = vi.spyOn(prisma, '$queryRaw').mockResolvedValue([{ targetKey: 'k', operatedAt: new Date(1234) }]);
+  const req = { method: 'POST' as const, url: '/kiosk/production-schedule/grinding-planning-board/target-times',
+    payload: { siteKey: 'site-b', keys: ['k'] } };
+  try {
+    expect((await app.inject(req)).statusCode).toBe(401);
+    expect(query).not.toHaveBeenCalled();
+    expect((await app.inject({ ...req, headers: { 'x-client-key': 'key-1' } })).json())
+      .toEqual({ siteKey: 'site-a', serverTime: expect.any(Number), times: { k: 1234 }, own: [] });
+    expect(query.mock.calls[0].slice(1)).toEqual(['site-a', ['k']]);
+  } finally { query.mockRestore(); await app.close(); }
 });

@@ -52,7 +52,7 @@ function sortByMarkerNo(points: InspectionDrawingPoint[]): InspectionDrawingPoin
   return [...points].sort((a, b) => a.markerNo - b.markerNo);
 }
 
-function displayRaw(raw: string): string {
+export function displayRaw(raw: string): string {
   const t = raw.trim();
   if (t === 'PASS') return 'OK';
   if (t === 'FAIL') return 'NG';

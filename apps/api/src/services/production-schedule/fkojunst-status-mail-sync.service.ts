@@ -1,8 +1,7 @@
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
 import {
-  dedupeFkojunstMailRowsByLatest,
-  loadFkojunstMailSourceRows,
+  loadFkojunstMailSyncSnapshot,
   runFkojunstMailClearTransaction,
   runFkojunstMailReplacementTransaction,
 } from './fkojunst-status-mail-sync.pipeline.js';
@@ -39,8 +38,10 @@ export class ProductionScheduleFkojunstMailStatusSyncService {
 
   async syncFromStatusMailDashboard(): Promise<ProductionScheduleFkojunstMailStatusSyncResult> {
     const { externalCompletionSyncService, orderAssignmentReconciliationService } = this.mailStatusSyncEffects;
-    const { scanned, normalizedRows, skippedInvalidStatus, skippedUnparseableDate, rowsRevision } =
-      await loadFkojunstMailSourceRows(prisma);
+    const snapshot = await loadFkojunstMailSyncSnapshot(prisma, (rows) =>
+      buildProcessChangeResidualEvidenceCreateInputs(buildProcessChangeResidualStrongEvidenceFromDedupedRows(rows))
+    );
+    const { scanned, normalized, dedupedRows, skippedInvalidStatus, skippedUnparseableDate, rowsRevision } = snapshot;
 
     // 順序は「印の付け直し → 状態の付与」。状態は印の無い行すべてに付く
     if (scanned > 0) {
@@ -51,7 +52,7 @@ export class ProductionScheduleFkojunstMailStatusSyncService {
       }
     }
 
-    if (normalizedRows.length === 0) {
+    if (normalized === 0) {
       const result = await runFkojunstMailClearTransaction(
         prisma,
         scanned,
@@ -68,19 +69,8 @@ export class ProductionScheduleFkojunstMailStatusSyncService {
       return result;
     }
 
-    const dedupedRows = dedupeFkojunstMailRowsByLatest(normalizedRows);
-    const processChangeResidualMaterialization =
-      buildProcessChangeResidualStrongEvidenceFromDedupedRows(dedupedRows);
-    const processChangeResidualEvidenceInputs = buildProcessChangeResidualEvidenceCreateInputs(
-      processChangeResidualMaterialization
-    );
-
     const { externalCompletionSynced, ...result } = await runFkojunstMailReplacementTransaction(prisma, {
-      scanned,
-      dedupedRows,
-      skippedInvalidStatus,
-      skippedUnparseableDate,
-      processChangeResidualEvidenceInputs,
+      ...snapshot,
       sourceRowsRevision: rowsRevision,
     });
 
@@ -101,11 +91,11 @@ export class ProductionScheduleFkojunstMailStatusSyncService {
       await orderAssignmentReconciliationService.reconcileStaleAssignments();
       return result;
     }
-    const extResult = await externalCompletionSyncService.syncFromDedupedStatusMailRows(dedupedRows);
+    const extResult = await externalCompletionSyncService.syncFromDedupedStatusMailRows(dedupedRows, undefined, snapshot);
     if (!extResult.skipped) {
       logger.info(
         {
-          dedupedStatusMailRows: dedupedRows.length,
+          dedupedStatusMailRows: normalized,
         },
         '[ProductionScheduleFkojunstMailStatusSyncService] external completion sync completed'
       );

@@ -1,5 +1,6 @@
 import { NightlySourceEvidence } from './business-hermes-nightly-source-evidence.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { sha256Hex } from '../../lib/sha256.js';
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -109,8 +110,7 @@ export class BusinessHermesNightlyService {
       const holdout = holdoutText === null ? null : evaluationSchema.parse(JSON.parse(holdoutText));
       const sourceOnly = holdout === null;
       const learningEvents = sourceOnly ? [] : state.events;
-      const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-      const evaluationHashes = { referenceSha256: sha256(referenceText), holdoutSha256: holdoutText === null ? null : sha256(holdoutText) };
+      const evaluationHashes = { referenceSha256: sha256Hex(referenceText), holdoutSha256: holdoutText === null ? null : sha256Hex(holdoutText) };
       const protectedQuestions = [...reference.cases, ...(holdout?.cases || [])].map(c => c.question);
       const evidence = new NightlySourceEvidence();
       const sources = await exportBusinessHermesSources(this.details, signal, record => evidence.add(record));
@@ -160,8 +160,8 @@ export class BusinessHermesNightlyService {
       }
       await atomicJson(path.join(job, 'fact-evidence.json'), { version: 1, records: detailPackets });
       await atomicJson(path.join(job, 'fact-candidate.json'), { version: 1, cases: factCases });
-      const factEvidenceSha256 = sha256(await readFile(path.join(job, 'fact-evidence.json'), 'utf8'));
-      let factCandidateSha256 = sha256(await readFile(path.join(job, 'fact-candidate.json'), 'utf8'));
+      const factEvidenceSha256 = sha256Hex(await readFile(path.join(job, 'fact-evidence.json'), 'utf8'));
+      let factCandidateSha256 = sha256Hex(await readFile(path.join(job, 'fact-candidate.json'), 'utf8'));
       const modelDocuments = sourceOnly ? [] : documents;
       const runtime = getLocalLlmRuntimeController();
       let held = false;
@@ -200,7 +200,7 @@ export class BusinessHermesNightlyService {
             attempts[selected.key] = { sha256: selected.sha256, attemptedAt: Date.now() };
           }
           await atomicJson(path.join(job, 'fact-candidate.json'), { version: 1, cases: factCases });
-          factCandidateSha256 = sha256(await readFile(path.join(job, 'fact-candidate.json'), 'utf8'));
+          factCandidateSha256 = sha256Hex(await readFile(path.join(job, 'fact-candidate.json'), 'utf8'));
         }
         // Only source evidence enters this prompt. Evaluation questions/answers never do.
         for (const selected of modelDocuments) {
@@ -293,7 +293,7 @@ export class BusinessHermesNightlyService {
             await this.request('cancel', { runId }, signal);
             return { runId, status: 'deferred' }; // Updated, removed or hidden data needs a new batch.
           }
-          await this.request('authorize', { runId, sourceSha256: sha256(await readFile(path.join(job, 'sources.json'), 'utf8')) }, signal);
+          await this.request('authorize', { runId, sourceSha256: sha256Hex(await readFile(path.join(job, 'sources.json'), 'utf8')) }, signal);
           result = await this.request<Report>('status', { runId }, signal);
         }
         if (result.status === 'deferred') return result;

@@ -140,11 +140,7 @@ export class SelfInspectionService {
 
   async approveRecordApproval(
     sessionId: string,
-    input: {
-      approverEmployeeTagUid: string;
-      comment?: string | null;
-      clientDeviceId?: string | null;
-    }
+    input: Parameters<typeof approveSelfInspectionRecordApproval>[1]
   ) {
     return approveSelfInspectionRecordApproval(sessionId, input);
   }
@@ -234,11 +230,7 @@ export class SelfInspectionService {
 
   async authenticateMeasurementActor(
     sessionId: string,
-    input: {
-      employeeTagUid: string;
-      measurementMode: 'operator' | 'inspector';
-      clientDeviceId?: string | null;
-    }
+    input: Parameters<typeof authenticateMeasurementActorUseCase>[1]
   ) {
     return authenticateMeasurementActorUseCase(sessionId, input);
   }

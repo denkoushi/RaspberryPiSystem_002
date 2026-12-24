@@ -1,4 +1,6 @@
+import type { AlternateCheckChange, AlternateMove, AlternateRows } from '../planning-board-alternate-rows.js';
 import type {
+  GrindingPlanningBoardProcess,
   GrindingPlanningBoardScheduleSource,
   GrindingPlanningBoardCategory,
   GrindingPlanningBoardDueScope,
@@ -11,11 +13,24 @@ import type {
   SessakuPieceQuantityWarning,
   GrindingPlanningBoardRequiredMinutesSource,
   ProductionScheduleSameModelResourceGroup,
+  GrindingPlanningBoardResourceMinutesResponse,
   GrindingPlanningBoardResourcePartMinutesSnapshot,
   GrindingPlanningBoardResourcePartOpMinutes,
 } from './production-schedule-grinding-planning-board.js';
 
+export type PlanningPairMembership = { partCode: string; pairId: string | null; partner: string | null };
+export type PlanningPairRecord = { id: string; firstPartCode: string; firstPartName: string; secondPartCode: string; secondPartName: string };
+export type PlanningPairWrite = { expectedMemberships?: PlanningPairMembership[] };
+export interface GrindingPlanningBoardDueScopeResponse {
+  success: true;
+  sourceGenerationToken: string;
+  scopeRevision: string;
+  items: (GrindingPlanningBoardItem & { overrideVersion: number; previousItemRevision: string; previousOverrideVersion: number })[];
+  laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
+}
 export interface GrindingPlanningBoardDueScopeRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   sourceGenerationToken: string;
   scopeRevision: string;
   scope: GrindingPlanningBoardDueScope;
@@ -118,6 +133,7 @@ export interface GrindingPlanningBoardOverrideItemRequest {
 
 export interface GrindingPlanningBoardOverridesRequest {
   entryOrder?: true;
+  movedIds?: string[];
   dueSource?: 'excel' | 'scaw';
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
@@ -172,13 +188,14 @@ export interface GrindingPlanningBoardResourceOrderRequest {
 }
 
 export interface GrindingPlanningBoardResourceOrderBulkRequest {
+  movedIds?: string[];
   dueSource?: 'excel' | 'scaw';
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   sourceRevision: string;
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   resourceCd: string;
-  items: { itemId: string; itemRevision: string; overrideVersion?: number }[];
+  items: { itemId: string; itemRevision: string; overrideVersion?: number; orderPinned?: boolean }[];
 }
 
 export interface GrindingPlanningBoardResourceMoveRequest {
@@ -188,10 +205,33 @@ export interface GrindingPlanningBoardResourceMoveRequest {
   laneCategory?: GrindingPlanningBoardCategory;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   move: { itemId: string; itemRevision: string; overrideVersion?: number; resourceCd: string; expectedMountedResourceCd?: string | null };
-  items: { itemId: string; itemRevision: string; overrideVersion?: number }[];
+  items: { itemId: string; itemRevision: string; overrideVersion?: number; orderPinned?: boolean }[];
 }
 
+// Wire format only. Local operations always keep the full item references.
+export const GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH = 12;
+/** The end of an item revision, enough to notice a change after display. Test bar revisions end with their version. */
+export const grindingPlanningBoardItemRevisionTag = (itemRevision: string) => itemRevision.slice(-GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH);
+
+export type GrindingPlanningBoardCompactOrder = {
+  itemIds: string[];
+  /** One tag per item in `itemIds`, in the same order. */
+  itemRevisionTags: string[];
+  itemChecks: GrindingPlanningBoardResourceOrderBulkRequest['items'];
+  laneCategory: GrindingPlanningBoardCategory;
+  laneRevisions: GrindingPlanningBoardLaneRevisions;
+};
+
+export type GrindingPlanningBoardResourceOrderBulkBody = GrindingPlanningBoardResourceOrderBulkRequest |
+  (Omit<GrindingPlanningBoardResourceOrderBulkRequest, 'items' | 'movedIds'> & GrindingPlanningBoardCompactOrder & {
+    movedIds?: string[] | 'all';
+  });
+export type GrindingPlanningBoardResourceMoveBody = GrindingPlanningBoardResourceMoveRequest |
+  (Omit<GrindingPlanningBoardResourceMoveRequest, 'items'> & GrindingPlanningBoardCompactOrder);
+
 export interface GrindingPlanningBoardResourceMoveResponse {
+  /** Both guarded lanes were projected with the same display fields as the board read. */
+  completeLaneItems?: true;
   sourceRevision: string;
   laneRevisions?: GrindingPlanningBoardLaneRevisions;
   items: GrindingPlanningBoardItem[];
@@ -205,23 +245,58 @@ export interface GrindingPlanningBoardResourceOrderResponse {
 }
 
 export interface GrindingPlanningBoardSeibanOrderRequest {
+  movedIds?: string[];
+  process: GrindingPlanningBoardProcess;
+  expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];
   sourceRevision: string;
   fseibans: string[];
 }
 
 export interface GrindingPlanningBoardSeibanChecksRequest {
+  process: GrindingPlanningBoardProcess;
+  expectedAlternatePartKeys?: string[];
+  expectedSeibanOrder?: string[];
   expectedUncheckedFseibans?: string[];
   sourceRevision: string;
   uncheckedFseibans: string[];
+  /** When present only these parts change. Board visibility is preserved. */
+  alternateChange?: AlternateCheckChange;
+  /** expectedKeys: the same parts' order the terminal saw, so a newer order from another terminal is not overwritten. */
+  alternateOrder?: { movedIds?: string[]; keys: string[]; expectedKeys?: string[] };
+  alternateMove?: AlternateMove;
+}
+
+/** Whether the saved relative order of the viewed parts is still what the terminal saw. */
+export function alternateOrderUnchanged(current: readonly string[], expected: readonly string[]) {
+  const saved = new Set(current);
+  const viewed = expected.filter(key => saved.has(key));
+  const wanted = new Set(viewed);
+  const actual = current.filter(key => wanted.has(key));
+  return actual.length === viewed.length && actual.every((key, index) => key === viewed[index]);
+}
+
+/** Replace only the slots of registered, still-checked parts in the submitted order. */
+export function reorderAlternatePartKeys(current: readonly string[], requested: readonly string[], registered: readonly string[]) {
+  const seibans = new Set(registered);
+  const positions = new Map(current.map((key, index) => [key, index]));
+  const keys = [...new Set(requested)].filter(key => positions.has(key) && seibans.has((JSON.parse(key) as unknown[])[0] as string));
+  const slots = keys.map(key => positions.get(key)!).sort((a, b) => a - b);
+  const next = [...current];
+  slots.forEach((slot, index) => { next[slot] = keys[index]!; });
+  return next;
 }
 
 export interface GrindingPlanningBoardSeibanChecksResponse {
+  seibanOrder?: string[];
   sourceRevision: string;
   uncheckedFseibans: string[];
+  alternatePartKeys?: string[];
+  alternateRows?: AlternateRows;
 }
 
 export interface GrindingPlanningBoardResourceCapacityRequest {
+  expectedSettingsVersion?: number;
   resourceCd: string;
   dailyHours?: GrindingPlanningBoardResourceDailyHours;
   runsThroughBreaks?: boolean;
@@ -229,6 +304,7 @@ export interface GrindingPlanningBoardResourceCapacityRequest {
 }
 
 export interface GrindingPlanningBoardArrivalRequest {
+  expectedManualArrivalDate?: string | null;
   dueSource?: 'excel' | 'scaw';
   itemId: string;
   itemRevision: string;
@@ -236,6 +312,7 @@ export interface GrindingPlanningBoardArrivalRequest {
 }
 
 export interface GrindingPlanningBoardFirstProcessArrivalRequest extends GrindingPlanningBoardArrivalRequest {
+  expectedFirstProcessState?: GrindingPlanningBoardFirstProcessState;
   state: GrindingPlanningBoardFirstProcessState;
 }
 
@@ -249,6 +326,7 @@ export interface GrindingPlanningBoardArrivalResponse {
   manualArrivalDate: string | null;
 }
 export interface SessakuPiecesSplitRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   dueSource?: 'excel' | 'scaw';
   parentItemId: string;
   targetPieceId?: string;
@@ -257,6 +335,7 @@ export interface SessakuPiecesSplitRequest {
   itemRevision: string;
 }
 export interface SessakuPiecesMergeRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   dueSource?: 'excel' | 'scaw';
   parentItemId: string;
   pieceIds: string[];
@@ -264,6 +343,7 @@ export interface SessakuPiecesMergeRequest {
   itemRevisions: Record<string, string>;
 }
 export interface SessakuPieceOpSplitRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   dueSource?: 'excel' | 'scaw';
   itemId: string;
   fromOpNo: number;
@@ -275,6 +355,7 @@ export interface SessakuPieceOpsConfigureRequest extends SessakuPieceOpMergeRequ
   resourceCd: string;
   minutes: number[];
   expectedOpIds: string[];
+  expectedSettingsVersion?: number;
   expectedMinutes: Exclude<GrindingPlanningBoardResourcePartMinutesRequest['expectedMinutes'], undefined>;
 }
 export interface SessakuPieceOpsClearRequest extends SessakuPieceOpMergeRequest {
@@ -286,6 +367,7 @@ export type SessakuPieceOpSplitResponse = SessakuPiecesMutationResponse;
 export type SessakuPieceOpMergeResponse = SessakuPiecesMutationResponse;
 
 export interface SessakuPieceCompletionRequest {
+  laneCategory?: GrindingPlanningBoardCategory;
   itemId?: string;
   dueSource?: 'excel' | 'scaw';
   intent: 'complete' | 'incomplete';
@@ -293,6 +375,11 @@ export interface SessakuPieceCompletionRequest {
   itemRevision: string;
 }
 export interface SessakuPiecesMutationResponse {
+  laneRevisions?: GrindingPlanningBoardLaneRevisions;
+  previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
+  resourceMinutes?: GrindingPlanningBoardResourceMinutesResponse;
+  previousItemRevisions?: Record<string, string>;
+  parentItem?: GrindingPlanningBoardItem;
   /** 変更前の ID（選択を外すためのもの） */
   affectedItemIds?: string[];
   parentItemId: string;
@@ -303,6 +390,7 @@ export interface SessakuPiecesMutationResponse {
   sourceRowId: string;
 }
 export interface KioskSameModelResourceGroupsRequest {
+  expectedSettingsVersion?: number;
   groups: ProductionScheduleSameModelResourceGroup[];
   resolutions?: Record<string, string>;
 }
@@ -315,6 +403,7 @@ export interface ProductionScheduleSameModelMinutesConflictDetails {
   }>>;
 }
 export interface GrindingPlanningBoardResourceMinutesSourceRequest {
+  expectedSettingsVersion?: number;
   resourceCd: string;
   source: GrindingPlanningBoardRequiredMinutesSource;
 }
@@ -326,6 +415,7 @@ export interface GrindingPlanningBoardResourcePartMinutesRequest {
   ops?: GrindingPlanningBoardResourcePartOpMinutes[];
   expectedOpIds?: string[];
   /** Saved values when editing began; null means unregistered, omission keeps legacy behavior. */
+  expectedSettingsVersion?: number;
   expectedMinutes?: GrindingPlanningBoardResourcePartMinutesSnapshot | null;
 }
 export interface SessakuPiecesAutoUnitSplitResponse {

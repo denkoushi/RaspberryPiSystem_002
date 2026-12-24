@@ -1,12 +1,16 @@
 import { z } from 'zod';
 
+// 業務モデルの切り替えフラグ。api コンテナを作り直したときだけ読み込まれる(同じ image の再反映 settled では入らない)。
+const modelSwitchEnabled = z
+  .preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(['true', 'false', '1', '0']).default('false'))
+  .transform((v) => v === 'true' || v === '1');
+
 export const dgxResourceEnvShape = {
   DGX_BACKUP_NOTICE_ENABLED: z
     .preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(['true', 'false']).default('false'))
     .transform((v) => v === 'true'),
-  BUSINESS_QWEN38_SWITCH_ENABLED: z
-    .preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(['true', 'false', '1', '0']).default('false'))
-    .transform((v) => v === 'true' || v === '1'),
+  BUSINESS_QWEN38_SWITCH_ENABLED: modelSwitchEnabled,
+  BUSINESS_DS41F_1214_SWITCH_ENABLED: modelSwitchEnabled,
   BUSINESS_DEEPSEEK_SWITCH_ENABLED: z
     .preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(['true', 'false']).default('false'))
     .transform((v) => v === 'true'),

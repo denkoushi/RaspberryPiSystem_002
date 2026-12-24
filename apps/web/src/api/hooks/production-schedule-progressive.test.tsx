@@ -128,7 +128,7 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     await waitFor(() => expect(hook.result.current.load.data?.unknownRequiredMinutesCount).toBe(2));
     expect(mocks.getLoad).toHaveBeenCalledTimes(2);
     const beforeMutation = mocks.getLoad.mock.calls.length;
-    await act(async () => { await hook.result.current.mutation.mutateAsync({ sourceRevision: 'revision-1', fseibans: ['26-1041'] }); });
+    await act(async () => { await hook.result.current.mutation.mutateAsync({ process: 'grinding', sourceRevision: 'revision-1', fseibans: ['26-1041'] }); });
     await waitFor(() => expect(mocks.getLoad.mock.calls.length).toBeGreaterThan(beforeMutation));
     expect(mocks.getLoad).toHaveBeenCalledWith('grinding', undefined, 'sendai');
   });
@@ -721,7 +721,7 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     mocks.updateOrder.mockResolvedValue({ sourceRevision: 'revision-2', seibanOrder: ['26-1041'] });
     const result = renderHook(() => useUpdateKioskGrindingPlanningBoardSeibanOrder(), { wrapper: wrapper(client) });
     let settled = false;
-    const mutation = result.result.current.mutateAsync({ sourceRevision: 'revision-1', fseibans: ['26-1041'] }).then(() => { settled = true; });
+    const mutation = result.result.current.mutateAsync({ process: 'grinding', sourceRevision: 'revision-1', fseibans: ['26-1041'] }).then(() => { settled = true; });
 
     await waitFor(() => expect(mocks.updateOrder).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(settled).toBe(true));

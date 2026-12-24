@@ -67,7 +67,7 @@ export function TabletInspectionDrawingLocalRows({ clientKey, EditorLink }: {
               if (current.some((record) => record.status === 'sent' && record.clientRecordId === receipt.clientRecordId &&
                 record.draftId === receipt.draftId)) await tabletDrawingOutbox.remove(receipt.clientRecordId);
             }
-          });
+          }, 'drawing');
         }
       } catch (err) {
         if (active && typeof indexedDB !== 'undefined') {

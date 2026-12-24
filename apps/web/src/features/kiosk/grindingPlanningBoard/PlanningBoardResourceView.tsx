@@ -4,15 +4,16 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { INSPECTION_DRAWING_PLACE_POINTER_MOVE_THRESHOLD_PX } from '../../part-measurement/inspection-drawing/inspectionDrawingCanvasPointer';
 import { formatResourceCdWithJapaneseNames } from '../leaderOrderBoard/formatResourceCdWithJapaneseNames';
 
-import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { laneAlternation } from './gantt/planningBoardAlternateOrder';
+import { usePlanningBoardOffline, useResourceViewport } from './offline/planningBoardOfflineContext';
 import { pageZoom } from './pageZoom';
 import { PlanningBoardItemTable } from './PlanningBoardItemTable';
 import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
-import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortPlanningBoardResources } from './sortGrindingPlanningBoardItems';
+import { planningBoardResourceState, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortPlanningBoardResources } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardPaneOrder } from './usePlanningBoardPaneOrder';
 
 import type { PlanningBoardAllocation } from './types';
-import type {
+import type { AlternateRows,
   GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardItem,
   GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardSpecialDueKind
 } from '@raspi-system/shared-types';
@@ -22,6 +23,7 @@ export type PlanningBoardResourceViewProps = {
   focusedSeiban?: string | null;
   scanFocusKey?: number;
   seibanOrder: readonly string[];
+  alternatePartKeys?: readonly string[]; alternateRows?: AlternateRows; processStates?: GrindingPlanningBoardResponse['processStates'];
   resources: readonly string[];
   category?: GrindingPlanningBoardCategory;
   resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
@@ -147,7 +149,7 @@ export function PlanningBoardResourceView({
   items,
   focusedSeiban = null,
   scanFocusKey = 0,
-  seibanOrder,
+  seibanOrder, alternatePartKeys, alternateRows, processStates,
   resources,
   category, resourceCategories, canMoveResource,
   resourceNameMap,
@@ -170,7 +172,8 @@ export function PlanningBoardResourceView({
   bulkDisabled = false
 }: PlanningBoardResourceViewProps) {
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
-  const { gate } = usePlanningBoardOffline(); const pendingResourceDragRef = useRef<PendingResourceDrag | null>(null);
+  const { gate } = usePlanningBoardOffline();
+  const resourceViewport = useResourceViewport(); const pendingResourceDragRef = useRef<PendingResourceDrag | null>(null);
   const suppressedResourceClickPointerIdRef = useRef<number | null>(null);
   const validResources = useMemo(() => new Set(resources), [resources]);
 
@@ -341,7 +344,7 @@ export function PlanningBoardResourceView({
     event: React.PointerEvent<HTMLButtonElement>,
     item: GrindingPlanningBoardItem, currentResource: string | null
   ) => {
-    if (event.button !== 0 || pendingResourceDragRef.current || !gate.attempt()) return;
+    if (event.button !== 0 || pendingResourceDragRef.current || !gate.attemptLocal()) return;
     suppressedResourceClickPointerIdRef.current = null;
     const buttonElement = event.currentTarget;
     pendingResourceDragRef.current = {
@@ -381,7 +384,7 @@ export function PlanningBoardResourceView({
       Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY)
     );
     if (!drag.dragging && drag.maxMovementPx < INSPECTION_DRAWING_PLACE_POINTER_MOVE_THRESHOLD_PX) return;
-    if (!gate.attempt()) { clearResourceDrag(drag.pointerId); return; }
+    if (!gate.attemptLocal()) { clearResourceDrag(drag.pointerId); return; }
     drag.dragging = true;
     createResourceDragGhost(drag);
     drag.pendingClientX = event.clientX;
@@ -421,7 +424,7 @@ export function PlanningBoardResourceView({
       event.preventDefault();
       event.stopPropagation();
     }
-    if ((shouldDrop || shouldReorder) && !gate.attempt()) return;
+    if ((shouldDrop || shouldReorder) && !gate.attemptLocal()) return;
     if (shouldDrop) onResourceDrop?.(item, targetResource);
     else if (shouldReorder && placement != null) onResourceReorder?.(item, targetItem, placement);
   }, [clearResourceDrag, gate, items, onResourceDrop, onResourceReorder, validTargets]);
@@ -447,13 +450,13 @@ export function PlanningBoardResourceView({
       suppressedResourceClickPointerIdRef.current = null;
       return;
     }
-    if (gate.attempt()) onResourceClick(item);
+    if (gate.attemptLocal()) onResourceClick(item);
   }, [gate, onResourceClick]);
 
-  const seibanRankByFseiban = useMemo(
-    () => new Map(seibanOrder.map((fseiban, index) => [fseiban, index + 1] as const)),
-    [seibanOrder]
-  );
+  const seibanRanks = useMemo(() => {
+    const orders = [seibanOrder, ...Object.values(processStates ?? {}).map(state => state.registeredFseibans)];
+    return new Map(orders.map(order => [order, new Map(order.map((fseiban, index) => [fseiban, index + 1]))]));
+  }, [seibanOrder, processStates]);
   const groups = useMemo(() => {
     const byResource = new Map<string, GrindingPlanningBoardItem[]>();
     for (const resource of resources) byResource.set(resource, []);
@@ -463,12 +466,12 @@ export function PlanningBoardResourceView({
       group.push(item);
       byResource.set(resource, group);
     }
-    return [...byResource.entries()]
-      .map(([resource, resourceItems]) => [
-        resource,
-        sortGrindingPlanningBoardItems(resourceItems, seibanOrder, 'resource', allocation)
-      ] as const);
-  }, [allocation, items, resources, seibanOrder]);
+    const selection = { seibanOrder, allocation, category, alternatePartKeys, alternateRows, processStates, resourceCategories }, alternate = laneAlternation(selection);
+    return [...byResource.entries()].map(([resource, resourceItems]) => {
+      const sorted = sortGrindingPlanningBoardItems(resourceItems, seibanOrder, 'resource', allocation, selection);
+      return [resource, alternate?.(sorted, resource) ?? sorted] as const;
+    });
+  }, [allocation, items, resources, seibanOrder, category, alternatePartKeys, alternateRows, processStates, resourceCategories]);
 
   const paneResources = useMemo(() => groups.map(([resource]) => resource), [groups]);
   const paneResourceSet = useMemo(() => new Set(paneResources), [paneResources]);
@@ -599,7 +602,7 @@ export function PlanningBoardResourceView({
                     <span aria-hidden="true">{isExpanded ? '↥' : '↧'}</span>
                   </button>
                 </header>
-                <div className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: 'stable' }} data-resource-scroll>
+                <div className="min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: 'stable' }} data-resource-scroll {...resourceViewport(resource)}>
                   <PlanningBoardItemTable
                     virtualize
                     scanFocusKey={scanFocusKey}
@@ -623,7 +626,7 @@ export function PlanningBoardResourceView({
                     bulkDisabled={bulkDisabled}
                     showRank
                     showSeiban
-                    seibanRankByFseiban={seibanRankByFseiban}
+                    seibanRankByFseiban={seibanRanks.get(planningBoardResourceState({ category, processStates, resourceCategories }, resource)?.registeredFseibans ?? seibanOrder)}
                     showColumnHeaders={false}
                     tableLabel={`資源CD ${resource}の工程アイテム`}
                   />

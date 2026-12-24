@@ -11,6 +11,8 @@ export type TextCompletionRequest = {
   maxTokens: number;
   temperature: number;
   enableThinking: boolean;
+  reasoningEffort?: 'low';
+  thinkingTokenBudget?: number;
   signal?: AbortSignal;
   jsonOutput?: boolean;
   background?: boolean;

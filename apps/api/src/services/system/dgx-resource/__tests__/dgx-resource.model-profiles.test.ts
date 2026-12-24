@@ -243,18 +243,21 @@ describe('business switch contract', () => {
     [404, {}, false], [503, {}, false],
   ])('capability status %s and body %j -> %s', async (status, body, enabled) => {
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(body, { status }));
-    expect(await fetchBusinessModelSwitchCapability({ baseUrl: 'http://cp.test', sharedToken: 'business-principal',
-      fetchImpl, timeoutMs: 1000 })).toBe(enabled);
+    const canSelect = await fetchBusinessModelSwitchCapability({ baseUrl: 'http://cp.test', sharedToken: 'business-principal',
+      fetchImpl, timeoutMs: 1000 });
+    expect(canSelect('business_glm53_flash_fp4_tp2')).toBe(enabled);
     expect(String(fetchImpl.mock.calls[0]?.[0])).toBe('http://cp.test/system/business-model-switch-capability');
     expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ headers: { 'X-LLM-Token': 'business-principal' } });
   });
   it('closes capability on unreachable, malformed or unauthenticated CP', async () => {
     for (const fetchImpl of [vi.fn(async () => { throw new Error('unreachable'); }),
       vi.fn(async () => new Response('not-json'))]) {
-      expect(await fetchBusinessModelSwitchCapability({ baseUrl: 'http://cp.test', sharedToken: 't', fetchImpl, timeoutMs: 1000 })).toBe(false);
+      const canSelect = await fetchBusinessModelSwitchCapability({ baseUrl: 'http://cp.test', sharedToken: 't', fetchImpl, timeoutMs: 1000 });
+      expect(canSelect('business_glm53_flash_fp4_tp2')).toBe(false);
     }
     const fetchImpl = vi.fn();
-    expect(await fetchBusinessModelSwitchCapability({ baseUrl: 'http://cp.test', fetchImpl, timeoutMs: 1000 })).toBe(false);
+    const canSelect = await fetchBusinessModelSwitchCapability({ baseUrl: 'http://cp.test', fetchImpl, timeoutMs: 1000 });
+    expect(canSelect('business_glm53_flash_fp4_tp2')).toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
   it('hides the new manifest when off and preserves DGX selection when on', async () => {
@@ -272,27 +275,30 @@ describe('business switch contract', () => {
 });
 
 
-describe('business Qwen contract', () => {
-  const qwen = 'business_qwen38_flash_next_orcarouter_fp8_tp2';
+describe.each([
+  ['business_qwen38_flash_next_orcarouter_fp8_tp2', 'businessQwen38SwitchEnabled', '業務 Qwen3.8', false],
+  ['business_deepseek_v41_flash_1214_tp2', 'businessDs41f1214SwitchEnabled', '業務 DeepSeek 1214', true],
+] as const)('business contract %s', (id, flag, displayNameJa, censored) => {
   it.each([[false, false], [false, true], [true, false], [true, true]])(
-    'requires both flags (DeepSeek=%s Qwen=%s)', async (deepseek, qwenEnabled) => {
-      const fetchImpl = vi.fn(async () => Response.json({ activeProfileId: qwen,
-        profiles: [{ id: qwen, displayNameJa: '業務 Qwen3.8', backend: 'blue', censored: false,
+    'requires both flags (DeepSeek=%s model=%s)', async (deepseek, enabled) => {
+      const fetchImpl = vi.fn(async () => Response.json({ activeProfileId: id,
+        profiles: [{ id, displayNameJa, backend: 'blue', censored,
           enabled: true, status: 'available', declaredCapabilities: ['text'] }],
-        state: { selectedBusinessProfileId: qwen, selectionRevision: 12, businessTransition: 'ready' } }));
+        state: { selectedBusinessProfileId: id, selectionRevision: 12, businessTransition: 'ready' } }));
       const overview = await fetchDgxModelProfilesOverview({ baseUrl: 'http://cp.test', sharedToken: 't',
-        fetchImpl, timeoutMs: 1000, businessDeepseekSwitchEnabled: deepseek, businessQwen38SwitchEnabled: qwenEnabled });
-      expect(overview.available.map((p) => p.id)).toEqual(deepseek && qwenEnabled ? [qwen] : []);
-      expect(overview.activeRuntimeState).toMatchObject({ selectedBusinessProfileId: qwen, selectionRevision: 12 });
-      if (deepseek && qwenEnabled) expect(overview.available[0]).toMatchObject({ censored: false, declaredCapabilities: ['text'] });
+        fetchImpl, timeoutMs: 1000, businessDeepseekSwitchEnabled: deepseek, [flag]: enabled });
+      expect(overview.available.map((p) => p.id)).toEqual(deepseek && enabled ? [id] : []);
+      expect(overview.activeRuntimeState).toMatchObject({ selectedBusinessProfileId: id, selectionRevision: 12 });
+      if (deepseek && enabled) expect(overview.available[0]).toMatchObject({ censored, declaredCapabilities: ['text'] });
     });
-  it.each([undefined, [], ['business_glm53_flash_fp4_tp2'], [qwen], qwen])(
-    'requires advertised Qwen support: %j', async (supportedBusinessProfileIds) => {
+  it.each([undefined, [], ['business_glm53_flash_fp4_tp2'], [id], id])(
+    'requires advertised model support: %j', async (supportedBusinessProfileIds) => {
       const fetchImpl = vi.fn(async () => Response.json({ enabled: true, contractVersion: 1, supportedBusinessProfileIds }));
-      const input = { baseUrl: 'http://cp.test', sharedToken: 't', fetchImpl, timeoutMs: 1000 };
-      expect(await fetchBusinessModelSwitchCapability({ ...input, modelProfileId: qwen }))
-        .toBe(Array.isArray(supportedBusinessProfileIds) && supportedBusinessProfileIds.includes(qwen));
-      expect(await fetchBusinessModelSwitchCapability({ ...input, modelProfileId: 'business_glm53_flash_fp4_tp2' })).toBe(true);
-      expect(await fetchBusinessModelSwitchCapability({ ...input, modelProfileId: 'business_deepseek_v41_flash_tp2' })).toBe(true);
+      const canSelect = await fetchBusinessModelSwitchCapability({
+        baseUrl: 'http://cp.test', sharedToken: 't', fetchImpl, timeoutMs: 1000,
+      });
+      expect(canSelect(id)).toBe(Array.isArray(supportedBusinessProfileIds) && supportedBusinessProfileIds.includes(id));
+      expect(canSelect('business_glm53_flash_fp4_tp2')).toBe(true);
+      expect(canSelect('business_deepseek_v41_flash_tp2')).toBe(true);
     });
 });

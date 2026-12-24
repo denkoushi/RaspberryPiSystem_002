@@ -178,8 +178,23 @@ def is_pi4_kiosk_release_file(path: str) -> bool:
         _has_prefix(normalized, prefix) for prefix in PI4_KIOSK_RELEASE_PREFIXES
     )
 POLICY_PATHS = frozenset({".gitleaksignore"})
-WEB_UNIT_TEST_FILE = re.compile(r"\.test\.[cm]?[jt]sx?$")
+UNIT_TEST_FILE = re.compile(r"\.test\.[cm]?[jt]sx?$")
+# What the planning board reads and writes on the server. Terminals read it in two
+# ways (ordinary and local operation) and only E2E runs both against the real API.
+PLANNING_BOARD_SERVER_PREFIXES = (
+    "apps/api/src/services/production-schedule",
+    "apps/api/src/routes/kiosk/production-schedule",
+)
+PLANNING_BOARD_SHARED_TYPES = re.compile(r"^packages/shared-types/src/(?:.+/)?[^/]*planning-board[^/]*$")
+DGX_LOCAL_LLM_SYSTEM_PREFIX = "scripts/dgx-local-llm-system"
+# Developer / DGX host tools that are never copied into Pi images or Ansible roles.
+REPO_POLICY_ONLY_TOOL_PREFIXES = (
+    "scripts/git_lifecycle",
+    DGX_LOCAL_LLM_SYSTEM_PREFIX,
+)
+JS_TS_CODEQL_EXTENSIONS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 HERMES_SEARCH_PREFIX = "scripts/hermes-search"
+PART_MEASUREMENT_PREFIX = "scripts/part-measurement"
 # Dockerfile.api copies this guide into the API image, and Hermes reads it at
 # run time, so it is an image input even though it lives under docs/.
 KIOSK_OPERATION_GUIDE_PREFIX = "docs/kiosk-operation-guide"
@@ -358,6 +373,16 @@ def pi4_agent_publish_matrix() -> list[dict[str, str]]:
     ]
 
 
+def is_planning_board_contract_file(path: str) -> bool:
+    """Whether a server or shared-type source can change what a planning board terminal reads."""
+    normalized = _normalize_path(path)
+    if UNIT_TEST_FILE.search(normalized) or "/__tests__/" in normalized:
+        return False
+    return PLANNING_BOARD_SHARED_TYPES.search(normalized) is not None or any(
+        _has_prefix(normalized, prefix) for prefix in PLANNING_BOARD_SERVER_PREFIXES
+    )
+
+
 def _base_categories_for_path(path: str) -> frozenset[str] | None:
     """Return categories for a known path, or ``None`` for an unknown path."""
     normalized = _normalize_path(path)
@@ -380,7 +405,9 @@ def _base_categories_for_path(path: str) -> frozenset[str] | None:
         )
     if _has_prefix(normalized, "scripts/ci"):
         return FULL_SUITE
-    if _has_prefix(normalized, "scripts/git_lifecycle"):
+    if any(
+        _has_prefix(normalized, prefix) for prefix in REPO_POLICY_ONLY_TOOL_PREFIXES
+    ):
         return frozenset({"repo_policy"})
     if normalized in GLOBAL_PATHS:
         return FULL_SUITE
@@ -419,19 +446,21 @@ def _base_categories_for_path(path: str) -> frozenset[str] | None:
     if _has_prefix(normalized, "apps/api/prisma"):
         return frozenset({"repo_policy", "workspace_quality", "api", "db_infra"})
     if _has_prefix(normalized, "apps/api"):
-        return frozenset({"repo_policy", "workspace_quality", "api"})
+        api = frozenset({"repo_policy", "workspace_quality", "api"})
+        return api | {"e2e"} if is_planning_board_contract_file(normalized) else api
     if _has_prefix(normalized, "apps/web"):
         web = frozenset({"repo_policy", "workspace_quality", "web", "kiosk_sop"})
         # Web-only PRs used to skip E2E, so a broken spec surfaced only on the
         # next full-suite PR: #1632 and #1620 both broke main this way on 2026-10-02.
         # Unit test files and generated SOP artifacts cannot change what E2E sees.
-        if WEB_UNIT_TEST_FILE.search(normalized) or _has_prefix(
+        if UNIT_TEST_FILE.search(normalized) or _has_prefix(
             normalized, "apps/web/src/generated/kiosk-sop"
         ):
             return web
         return web | {"e2e"}
     if _has_prefix(normalized, "packages"):
-        return frozenset({"repo_policy", "workspace_quality", "api", "web", "kiosk_sop"})
+        shared = frozenset({"repo_policy", "workspace_quality", "api", "web", "kiosk_sop"})
+        return shared | {"e2e"} if is_planning_board_contract_file(normalized) else shared
 
     if _has_prefix(normalized, "scripts/kiosk-sop"):
         return frozenset({"repo_policy", "kiosk_sop"})
@@ -441,6 +470,9 @@ def _base_categories_for_path(path: str) -> frozenset[str] | None:
     # own tests on every event.
     if _has_prefix(normalized, HERMES_SEARCH_PREFIX):
         return frozenset({"repo_policy", "api", "docker_security"})
+    # Dockerfile.api copies the drawing workers; the client job runs their tests.
+    if _has_prefix(normalized, PART_MEASUREMENT_PREFIX):
+        return frozenset({"repo_policy", "api", "client", "docker_security"})
 
     if _has_prefix(normalized, "clients") or _has_prefix(normalized, "scripts/client"):
         return frozenset({"repo_policy", "client"})
@@ -556,6 +588,10 @@ def codeql_for_path(path: str) -> bool:
         return False
     return (
         normalized.endswith(".py")
+        or (
+            _has_prefix(normalized, DGX_LOCAL_LLM_SYSTEM_PREFIX)
+            and normalized.endswith(JS_TS_CODEQL_EXTENSIONS)
+        )
         or _has_prefix(normalized, "apps/api")
         or _has_prefix(normalized, "apps/web")
         or _has_prefix(normalized, "packages")
@@ -599,6 +635,7 @@ def docker_images_for_path(path: str) -> frozenset[str]:
     if (
         normalized == "infrastructure/docker/Dockerfile.api"
         or _has_prefix(normalized, HERMES_SEARCH_PREFIX)
+        or _has_prefix(normalized, PART_MEASUREMENT_PREFIX)
         or _has_prefix(normalized, KIOSK_OPERATION_GUIDE_PREFIX)
     ):
         return frozenset({"api"})
@@ -639,7 +676,9 @@ def release_pair_for_path(path: str) -> bool:
         return False
     if _signage_artifact_exclusive_path(normalized):
         return False
-    if _has_prefix(normalized, "scripts/git_lifecycle"):
+    if any(
+        _has_prefix(normalized, prefix) for prefix in REPO_POLICY_ONLY_TOOL_PREFIXES
+    ):
         return False
     if normalized in GLOBAL_PATHS:
         return True

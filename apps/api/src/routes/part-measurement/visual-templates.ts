@@ -1,11 +1,11 @@
+import {
+  assertFeedbackClient, feedbackEventsSchema, recordPlacementEvents, resolveBaselineClientIdentifiers
+} from '../../services/part-measurement/part-measurement-drawing-placement-feedback.js';
 import type { FastifyInstance } from 'fastify';
 import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import type { MultipartFile } from '@fastify/multipart';
 import { z } from 'zod';
-import { env } from '../../config/env.js';
-import { baselinePlacementNeedsClientIdentity } from '../../config/env/inspection-drawing-baseline-clients.js';
 import { ApiError, DomainHttpError } from '../../lib/errors.js';
-import { findClientDeviceByApiKey, parseKioskApiClientKeyHeader } from '../../services/clients/client-device-auth.service.js';
 import {
   deleteImportedDrawing,
   importDrawingAndSave,
@@ -52,7 +52,8 @@ export const updateVisualTemplateNameBodySchema = z.object({
   name: z.string().trim().min(1).max(200)
 });
 export const drawingPlacementProposalsQuerySchema = z.object({ processGroup: processGroupSchema.default('cutting') });
-export const drawingPlacementDecisionsBodySchema = z.object({
+export const drawingPlacementDecisionsBodySchema = z.union([feedbackEventsSchema, z.object({
+  events: z.never().optional(), runId: z.never().optional(),
   approvedIds: z.array(z.string().guid()).max(200).optional().default([]),
   approvedPositions: z.array(z.object({
     id: z.string().guid(),
@@ -61,15 +62,7 @@ export const drawingPlacementDecisionsBodySchema = z.object({
   })).max(200).optional(),
   rejectedIds: z.array(z.string().guid()).max(200).optional().default([]),
   processGroup: processGroupSchema.optional()
-});
-
-// Non-secret identifiers of the calling kiosk (never the raw key). Skipped while the allowlist is empty or `*` (every caller).
-async function resolveBaselineClientIdentifiers(rawClientKey: unknown): Promise<string[]> {
-  if (!baselinePlacementNeedsClientIdentity(env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS)) return [];
-  const key = parseKioskApiClientKeyHeader(rawClientKey);
-  const device = key ? await findClientDeviceByApiKey(key) : null;
-  return device ? [device.name, device.statusClientId].filter((id): id is string => typeof id === 'string' && id !== '') : [];
-}
+})]);
 
 export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMeasurementRouteDeps): void {
   const {
@@ -208,7 +201,12 @@ export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMea
       { preHandler: allowWriteKiosk, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } },
       async (request) => {
         const { id } = z.object({ id: z.string().guid() }).parse(request.params);
-        const { processGroup, ...body } = drawingPlacementDecisionsBodySchema.parse(request.body);
+        const parsed = drawingPlacementDecisionsBodySchema.parse(request.body);
+        if (parsed.events) {
+          await assertFeedbackClient(request.headers['x-client-key']);
+          return recordPlacementEvents(id, parsed);
+        }
+        const { processGroup, ...body } = parsed;
         return drawingPlacementService.recordDecisions(id, {
           ...body,
           processGroup: processGroup ? apiProcessGroupToPrisma(processGroup) : undefined

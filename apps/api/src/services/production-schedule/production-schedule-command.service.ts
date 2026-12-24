@@ -1,3 +1,6 @@
+import { boardTarget } from '@raspi-system/shared-types';
+import { recordChanges } from './grinding-planning-board/target-changes.js';
+import type { Prisma } from '@prisma/client';
 import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
 import { deleteEmptyRowNote } from './empty-row-note.js';
 import { isValidDueDateText } from './due-date-writeback.service.js';
@@ -9,7 +12,7 @@ import { lockState } from './grinding-planning-board/state.js';
 import { lockPlanningSourceRows } from './grinding-planning-board/source-row-lock.js';
 import type { MountCompletionGuard } from './grinding-planning-board/shared.js';
 import { acquireProductionScheduleSeibanDueDateLock, runDueDateTransaction } from './due-date-transaction.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, findSessakuPieceWinner, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, findSessakuPieceWinner, sessakuPieceItemIds, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
 import { reconcileSessakuPieceQuantities } from './sessaku-pieces/piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './sessaku-pieces/piece-completion.js';
 import { readLaterProcesses } from './sessaku-pieces/piece-later-processes.js';
@@ -123,6 +126,7 @@ export async function driveProductionScheduleRowCompletion(params: {
   debugSessionId?: string;
   verifyMount?: MountCompletionGuard;
   expectedUnsplit?: true;
+  boardWrite?: { tx: Prisma.TransactionClient; siteKey: string; verify: MountCompletionGuard; afterCommit: (() => Promise<void>)[] };
 }): Promise<ProductionScheduleCompletionResult> {
   const { rowId, locationKey, drive, debugSessionId } = params;
   const debugEnabled = debugSessionId === '30be23';
@@ -130,7 +134,7 @@ export async function driveProductionScheduleRowCompletion(params: {
   const eventLoop = debugEnabled ? snapshotEventLoopObservability() : null;
 
   const tFindRowStart = performance.now();
-  const row = await prisma.csvDashboardRow.findFirst({
+  const row = await (params.boardWrite?.tx ?? prisma).csvDashboardRow.findFirst({
     where: { id: rowId, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
     select: { id: true, rowData: true }
   });
@@ -156,7 +160,7 @@ export async function driveProductionScheduleRowCompletion(params: {
   let pieceHandled = false;
   let pieceAudit: PieceAuditContext | undefined;
   const key = sessakuPieceKeyFromRow(current);
-  await prisma.$transaction(async (tx) => {
+  const write = async (tx: Prisma.TransactionClient) => {
       // The logical group also serializes ordinary completion with first split creation.
       await acquireSessakuPieceLogicalLocks(tx, [key]);
       const set = await readSessakuPieceSet(tx, key);
@@ -165,6 +169,7 @@ export async function driveProductionScheduleRowCompletion(params: {
           OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }, select: { id: true }
       }) : [];
       if (set?.pieces.length || set?.sourcePieceSetId || related.length) await acquireSessakuPieceBoardStateLocks(tx);
+      else if (params.boardWrite) await lockState(tx, params.boardWrite.siteKey);
       else if (params.verifyMount) await lockState(tx, locationKey);
       const completionRowIds = [row.id];
       if (set?.pieces.length && related.some((pieceSet) => pieceSet.id !== set.id)) {
@@ -178,6 +183,7 @@ export async function driveProductionScheduleRowCompletion(params: {
       `;
       if (lockedRow?.supersededAt) throw new ApiError(409, '元行が更新されています', undefined, 'SOURCE_ITEM_MISSING');
       await params.verifyMount?.(tx, row.id);
+      await params.boardWrite?.verify(tx, row.id);
       const tFindAssignmentStart = performance.now();
       currentAssignment = await tx.productionScheduleOrderAssignment.findUnique({
         where: {
@@ -213,7 +219,8 @@ export async function driveProductionScheduleRowCompletion(params: {
           const override = resolvePieceOverrideBase(overrides, `piece:${piece.id}`, parentId);
           return { id: piece.id, isCompleted: piece.isCompleted, opSplits: piece.opSplits, effectiveResourceCd: (override?.overrideResourceCd ?? key.fsigencd).trim(), fhincd: key.fhincd };
         }), nextIsCompleted);
-        const changed = set.pieces.some((piece) => piece.isCompleted !== nextIsCompleted);
+        const changedPieces = set.pieces.filter(piece => piece.isCompleted !== nextIsCompleted);
+        const changed = changedPieces.length > 0;
         if (operationChanged && !changed) await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { version: { increment: 1 } } });
         if (changed) {
           await tx.productionScheduleSessakuPiece.updateMany({ where: { pieceSetId: set.id }, data: { isCompleted: nextIsCompleted, completedAt: nextIsCompleted ? new Date() : null } });
@@ -223,6 +230,7 @@ export async function driveProductionScheduleRowCompletion(params: {
         await reconcileSessakuPieceQuantities(tx, key, supplement?.plannedQuantity ?? null);
         const result = await reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true });
         nextIsCompleted = result?.parentIsCompleted ?? false;
+        await recordChanges(tx, siteKey, 'completion', changedPieces.flatMap(sessakuPieceItemIds).map(id => boardTarget('completion', id)));
         unchanged = !changed && !operationChanged && nextIsCompleted === isCompleted;
         const saved = await readSessakuPieceSet(tx, key);
         if (saved) Object.assign(pieceAudit, { resultPieceIds: saved.pieces.map((piece) => piece.id), resultVersion: saved.version,
@@ -251,8 +259,12 @@ export async function driveProductionScheduleRowCompletion(params: {
         },
         update: { isCompleted: nextIsCompleted }
       });
+      await recordChanges(tx, params.boardWrite?.siteKey ?? resolveSiteKeyForScopeKey(locationKey), 'completion',
+        [boardTarget('completion', sessakuPieceParentItemId(key))]);
       txUpdateRowMs = performance.now() - tUpdateRowStart;
-    }, { timeout: 30000, maxWait: 15000 });
+    };
+  if (params.boardWrite) await write(params.boardWrite.tx);
+  else await prisma.$transaction(write, { timeout: 30000, maxWait: 15000 });
   const txMs = performance.now() - txStart;
   // Match piece APIs: audit persistence is best effort and outside the committed business transaction.
   if (pieceAudit) await runSessakuPieceOperation(pieceAudit, async () => undefined);
@@ -268,23 +280,27 @@ export async function driveProductionScheduleRowCompletion(params: {
         : nextIsCompleted
           ? 'manual_complete_set'
           : 'manual_incomplete_set';
-    try {
-      await dueManagementLearningEventRepository.saveOutcomeEvent({
-        locationKey,
-        eventType,
-        csvDashboardRowId: row.id,
-        fseiban: fseiban.length > 0 ? fseiban : null,
-        isCompleted: nextIsCompleted,
-        occurredAt: new Date(),
-        metadata: {
-          from: params.verifyMount ? 'planning_board_mount_scheduler'
-            : drive.mode === 'toggle' ? 'kiosk_complete_toggle' : 'kiosk_complete_intent',
-          ...(drive.mode === 'intent' ? { intent: drive.intent } : {})
-        }
-      });
-    } catch (err) {
-      logger.warn({ err, rowId: row.id, locationKey, eventType }, 'Production schedule completion learning event write failed');
-    }
+    const record = async () => {
+      try {
+        await dueManagementLearningEventRepository.saveOutcomeEvent({
+          locationKey,
+          eventType,
+          csvDashboardRowId: row.id,
+          fseiban: fseiban.length > 0 ? fseiban : null,
+          isCompleted: nextIsCompleted,
+          occurredAt: new Date(),
+          metadata: {
+            from: params.verifyMount ? 'planning_board_mount_scheduler'
+              : drive.mode === 'toggle' ? 'kiosk_complete_toggle' : 'kiosk_complete_intent',
+            ...(drive.mode === 'intent' ? { intent: drive.intent } : {})
+          }
+        });
+      } catch (err) {
+        logger.warn({ err, rowId: row.id, locationKey, eventType }, 'Production schedule completion learning event write failed');
+      }
+    };
+    if (params.boardWrite) params.boardWrite.afterCommit.push(record);
+    else await record();
   }
 
   const totalMs = performance.now() - tTotalStart;
@@ -332,6 +348,7 @@ export async function setProductionScheduleRowCompletionIntent(params: {
   debugSessionId?: string;
   verifyMount?: MountCompletionGuard;
   expectedUnsplit?: true;
+  boardWrite?: { tx: Prisma.TransactionClient; siteKey: string; verify: MountCompletionGuard; afterCommit: (() => Promise<void>)[] };
 }): Promise<ProductionScheduleCompletionResult> {
   const { intent, ...completion } = params;
   return driveProductionScheduleRowCompletion({

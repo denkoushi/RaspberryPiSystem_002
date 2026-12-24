@@ -10,8 +10,8 @@ android {
         minSdk = 26
         targetSdk = 34
         buildConfigField("String", "HAIZEN_ORIGIN", "\"https://raspberrypi.tail7312a3.ts.net:8443\"")
-        versionCode = 11
-        versionName = "0.11"
+        versionCode = 12
+        versionName = "0.12"
     }
     flavorDimensions += "app"
     productFlavors {
@@ -24,8 +24,8 @@ android {
         create("viewer") {
             dimension = "app"
             applicationId = "jp.raspisystem.haizen.viewer"
-            versionCode = 12
-            versionName = "0.12"
+            versionCode = 14
+            versionName = "0.14"
             resValue("string", "app_name", "閲覧")
             buildConfigField("String", "HAIZEN_START_PATH", "\"/kiosk/viewer\"")
             buildConfigField("boolean", "HAIZEN_VIEWER", "true")
@@ -33,8 +33,8 @@ android {
         create("grinding") {
             dimension = "app"
             applicationId = "jp.raspisystem.haizen.grinding"
-            versionCode = 23
-            versionName = "0.23"
+            versionCode = 26
+            versionName = "0.26"
             resValue("string", "app_name", "研削")
             // Silero silence that ends a voice question: before 1.5 s of speech, and after it.
             // Override at build time, e.g. -PgrindingQuestionEndSilenceMs=800.

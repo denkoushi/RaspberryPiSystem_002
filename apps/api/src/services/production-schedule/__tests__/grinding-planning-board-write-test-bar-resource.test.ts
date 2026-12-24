@@ -4,7 +4,7 @@ import { mutatePlanningTestBar } from '../grinding-planning-board/test-bars.js';
 import type { GrindingPlanningBoardTestBarAction } from '@raspi-system/shared-types';
 
 const mocks = vi.hoisted(() => ({
-  tx: { productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn(), findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'board' }) }, $queryRaw: vi.fn().mockResolvedValue([]), $transaction: vi.fn(),
+  tx: { $executeRaw: vi.fn(), productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn(), findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'board' }) }, $queryRaw: vi.fn().mockResolvedValue([]), $transaction: vi.fn(),
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
     productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) } },
   source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn().mockResolvedValue([]), readWinnerRowsByLogicalKeyFseibans: vi.fn(),
@@ -15,7 +15,11 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
 vi.mock('../grinding-planning-board/source.js', () => mocks.source);
 vi.mock('../grinding-planning-board/schedule-source.js', async (original) => ({ ...await original<typeof import('../grinding-planning-board/schedule-source.js')>(), readScheduleSourceExcludedFseibans: vi.fn().mockResolvedValue([]) }));
 vi.mock('../grinding-planning-board/state.js', () => ({
-  ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: [] }), lockState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: [] }), readState: vi.fn().mockResolvedValue({ seibanOrder: [] }),
+  checkedSeibanOrder: ({ seibanOrder, uncheckedFseibans }: { seibanOrder: string[]; uncheckedFseibans?: string[] }) =>
+    seibanOrder.filter(value => !(uncheckedFseibans ?? []).includes(value)),
+  ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: [] }),
+  lockState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: [], processStates: { grinding: { seibanOrder: [] }, cutting: { seibanOrder: [] } } }),
+  readState: vi.fn().mockResolvedValue({ seibanOrder: [] }),
   readStateUncheckedFseibans: vi.fn().mockResolvedValue([]), stateUncheckedFseibans: () => [],
   stateOrder: () => [], boardRevision: () => 'board', assertBoardRevision: vi.fn()
 }));

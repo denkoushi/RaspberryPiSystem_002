@@ -156,7 +156,7 @@ async function readQuantitySource(tx: Prisma.TransactionClient, key: SessakuPiec
 
 /** Import callers have no site; use the resources new pieces inherit on boards displaying this lot. */
 async function readUnitSplitEnabled(tx: Prisma.TransactionClient, set: SessakuPieceSet): Promise<boolean> {
-  const states = await tx.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: set.csvDashboardId } });
+  const states = await tx.productionScheduleGrindingPlanningBoardProcessState.findMany({ where: { process: 'cutting', csvDashboardId: set.csvDashboardId } });
   const sites = states.filter((state) => stateOrder(state).includes(set.fseiban.trim())).map((state) => state.siteKey);
   if (!sites.length) return false;
   const parentId = sessakuPieceParentItemId(set);

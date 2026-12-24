@@ -81,6 +81,7 @@ function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, re
     templateId,
     search,
     tabletDraftKey: draftKey,
+    aiOpen,
     drawingDisplayWidth: KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH,
     onTemplateVersionChange: (id, result) => {
       if (id !== templateId) void navigate(tabletEditorPaths.edit(id), { replace: true, state: { savedMessage: result } });

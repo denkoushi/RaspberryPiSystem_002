@@ -1,4 +1,4 @@
-import type { NetworkDevice, NetworkRadio } from '@prisma/client';
+import type { ClientDevice, NetworkDevice, NetworkRadio } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { z } from 'zod';
 
@@ -31,6 +31,9 @@ const inventorySchema = z.object({
 
 const radioIdentity = { bssid: true, ssid: true, deviceId: true } as const;
 const sameMiddleBytes = (bssid: string) => ({ contains: bssid.slice(2, 15) });
+
+/** 機器台帳のキー。監視用の端末 ID が無い端末(閲覧タブレット)は登録 ID を使う。 */
+export const inventoryKey = (device: Pick<ClientDevice, 'id' | 'statusClientId'>) => device.statusClientId ?? device.id;
 
 export async function saveInventory(clientId: string, report: unknown, receivedAt: Date) {
   const parsed = inventorySchema.safeParse(report);

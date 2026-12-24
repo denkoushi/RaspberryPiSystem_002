@@ -10,27 +10,32 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 START = 'Starting kiosk package integrity summary'
 END = 'Kiosk package integrity summary completed.'
+# Weekly scan plus one day; a rotated log must not hide a scan that stopped.
+MAX_RUN_AGE = timedelta(days=8)
+MAX_CLOCK_LEAD = timedelta(days=1)
 ALERT_NAME = re.compile(r'alert-\d{8}-\d{6}(?:[ -][A-Za-z0-9_-]+)?\.json\Z')
 # All remote inputs are JSON on stdin, never shell syntax. Only read operations.
 REMOTE = r'''
 import json, pathlib, re, sys
 q = json.load(sys.stdin)
 result = {'log': '', 'alerts': []}
-try:
-    with open(q['log_path'], 'rb') as f:
-        f.seek(0, 2)
-        size = f.tell()
-        f.seek(max(0, size - q['log_byte_cap']))
-        data = f.read(q['log_byte_cap'])
-        if size > q['log_byte_cap']:
-            data = data.partition(b'\n')[2]
-        result['log'] = data.decode('utf-8', 'replace')
-except FileNotFoundError:
-    pass
+# The weekly scan is rotated within a day; join both, latest_run picks the run.
+for path in (q['log_path'] + '.1', q['log_path']):
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - q['log_byte_cap']))
+            data = f.read(q['log_byte_cap'])
+            if size > q['log_byte_cap']:
+                data = data.partition(b'\n')[2]
+    except FileNotFoundError:
+        continue
+    result['log'] += data.decode('utf-8', 'replace')
 pattern = re.compile(r'alert-\d{8}-\d{6}(?:[ -][A-Za-z0-9_-]+)?\.json\Z')
 directory = pathlib.Path(q['alerts_dir'])
 names = sorted(p.name for p in directory.iterdir() if pattern.fullmatch(p.name) and p.is_file()) if directory.is_dir() else []
@@ -92,7 +97,7 @@ def atomic_write(path, text, mode=0o640):
             os.unlink(temporary)
 
 
-def latest_run(text):
+def latest_run(text, now=None):
     current = None
     latest = None
     for line in text.splitlines():
@@ -103,7 +108,9 @@ def latest_run(text):
             if match:
                 try:
                     at = datetime.fromisoformat(match[1]).replace(tzinfo=timezone.utc)
-                    if latest is None or at > latest[0]:
+                    # A run logged while the clock was ahead must not hide the real latest run.
+                    ahead = now is not None and at.replace(tzinfo=None) - now.replace(tzinfo=None) > MAX_CLOCK_LEAD
+                    if not ahead and (latest is None or at > latest[0]):
                         latest = (at, match[1], current)
                 except ValueError:
                     pass
@@ -151,10 +158,13 @@ def fetch(config, runner=ssh_runner, now=None):
                        'alert_byte_cap', 'alerts_per_host')}
             request['watermark'] = watermark
             result = runner(host, request, config['host_timeout_seconds'], config['host_byte_cap'])
-            latest = latest_run(result['log'])
+            latest = latest_run(result['log'], now)
             status = 'ok' if latest else 'no_completed_run'
             if latest:
-                _, completed, body = latest
+                at, completed, body = latest
+                # Scan logs carry local time without an offset.
+                if now.replace(tzinfo=None) - at.replace(tzinfo=None) > MAX_RUN_AGE:
+                    status = 'stale_completed_run'
             if watermark is None:
                 atomic_write(state, result['newest'], 0o600)
             else:

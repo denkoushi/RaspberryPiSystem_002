@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { productionFixture } from './__perf__/fixture';
 import { planningBoardLaneOrder, planningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
 import { buildForwardPlanningBoardGanttLayout } from './gantt/planningBoardGanttLayout';
+import * as offline from './offline/planningBoardOfflineContext';
+import { createPlanningBoardWriteGate } from './offline/planningBoardWriteGate';
 import { applyOptimisticOverride, planningBoardOverrideResources } from './planningBoardPageModel';
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
@@ -28,7 +30,7 @@ vi.mock('./gantt/usePlanningBoardGantt', async () => {
   return { usePlanningBoardGantt: (options: Parameters<typeof usePlanningBoardGantt>[0]) => ({
   mode: 'forward', scale: selection.scale, capacityPending: false, dailyHoursByResource: {}, runsThroughBreaks: new Set(),
   singleResourceCd: selection.resource, singleResourceLanes: ['021', '022', '023'], resourceMinutes: undefined,
-  layout: actual.buildForwardPlanningBoardGanttLayout({ items: options.items, testBars: options.testBars, seibanOrder: options.seibanOrder,
+  layout: actual.buildForwardPlanningBoardGanttLayout({ alternatePartKeys: options.alternatePartKeys, items: options.items, testBars: options.testBars, seibanOrder: options.seibanOrder,
     resources: ['021', '022', '023'], allocation: 'alternate', view: 'resource', dailyHoursByResource: {}, today: '2026-11-11', scale: selection.scale })
 }) }; });
 const noop = () => {};
@@ -54,7 +56,7 @@ function bandFixture() {
   return { ...input, testBars: [testBar()] };
 }
 function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[]; laneRevisions?: GrindingPlanningBoardLaneRevisions;
-  scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
+  category?: Options['category']; alternatePartKeys?: string[]; scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
   const calls: { kind: 'order' | 'override' | 'move'; move?: GrindingPlanningBoardResourceMoveRequest['move']; sourceRevision: string; resourceCd?: string; laneRevisions?: GrindingPlanningBoardLaneRevisions;
     items: (GrindingPlanningBoardOverrideItemRequest | GrindingPlanningBoardResourceOrderBulkRequest['items'][number])[];
     resolve: (value: PlanningBoardWriteResult) => void; reject: (error: Error) => void }[] = [];
@@ -70,10 +72,12 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
   const overrideRef: { current?: Options['enqueueOverrides'] } = {};
   const enqueueOverrides = vi.fn<Options['enqueueOverrides']>((...args) => overrideRef.current!(...args));
   const notify = vi.fn(), onSuccess = vi.fn();
+  const localRequests: Parameters<Options['enqueueWrite']>[0]['localRequest'][] = [];
+  const refreshLoad = vi.fn().mockResolvedValue(undefined);
   const refresh = vi.fn().mockResolvedValue({ isError: false });
   const hook = renderHook((props?: { scope: string }) => {
     const queue = usePlanningBoardWriteQueue({ scope: props?.scope ?? 'unit', items: input.items, order: input.seibans,
-      sourceRevision: 'source-0', laneRevisions: input.laneRevisions, refresh, onStart: noop, onSuccess, onError: noop });
+      sourceRevision: 'source-0', laneRevisions: input.laneRevisions, refreshLoad, refresh, onStart: noop, onSuccess, onError: noop });
     const currentItemsRef = useRef(queue.items);
     currentItemsRef.current = queue.items;
     const [preview, setPreview] = useState<OrderPreview | null>(null);
@@ -93,26 +97,29 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
         }), context.laneGuard('cutting', planningBoardOverrideResources(originals, byId)).laneRevisions) });
     };
+    const [pinMode, setPinMode] = useState(false);
     const page = usePlanningBoardPageGantt({
       focusedFseiban: null, sortedItemsBySeiban: new Map(), view: 'resource', visibleItems: queue.items, ganttItems: queue.items,
-      arrivalFilterEnabled: true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: 'cutting',
+      arrivalFilterEnabled: true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: input.category ?? 'cutting',
       data: { resources: input.resources, siteKey: 'test', sourceRevision: 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
-      bulkReady: true, rankMutationReady: true, writeBlocked: false, writeQueue: queue, orderPreview: preview,
+      alternatePartKeys: input.alternatePartKeys, bulkReady: true, rankMutationReady: true, writeBlocked: false, writeQueue: queue, orderPreview: preview,
       resourceOrderHistory: history, historyScope: 'unit', currentItemsRef,
-      hasPendingSeiban: (seiban, wholeOnly) => pending.has(seiban) || queue.hasPendingSeiban(seiban, wholeOnly), enqueueWrite: queue.enqueue,
+      hasPendingSeiban: (seiban, wholeOnly) => pending.has(seiban) || queue.hasPendingSeiban(seiban, wholeOnly),
+      enqueueWrite: write => { localRequests.push(write.localRequest); return queue.enqueue(write); },
       updateResourceMoveAsync: saveMove as Options['updateResourceMoveAsync'],
       updateResourceOrderBulkAsync: saveOrder as Options['updateResourceOrderBulkAsync'], setColorBySeiban: noop,
       setFocusedFseiban: noop, setOpenFseibans: noop, setFocusedSeiban: noop, setScanFocusKey: noop, setScanNotice: noop,
-      scopeReady: true, pinMode: false, canMoveResource: item => item.itemId !== 'blocked', snapshotResourceOrder, notify,
+      scopeReady: true, pinMode, canMoveResource: item => item.itemId !== 'blocked', snapshotResourceOrder, notify,
       resourceOrderHistoryId: historyId, enqueueOverrides, setResourceOrderHistory: setHistory,
       rememberResourceOrder: (id, snapshot) => setHistory(previous => {
         const existing = previous.find(entry => entry.id === id);
         return existing ? previous.map(entry => entry === existing ? { ...entry, orders: [...entry.orders, snapshot] } : entry)
           : [...previous, { id, scope: 'unit', orders: [snapshot] }];
-      }), setPinMode: noop, setOrderPreview: setPreview, sourceRevision: 'source-0',
-      updatePinsAsync: vi.fn(), scheduleSource: input.scheduleSource
+      }), setPinMode, setOrderPreview: setPreview, sourceRevision: 'source-0',
+      updatePinsAsync: async ({ pinned, items }) => ({ sourceRevision: 'unpin',
+        items: currentItemsRef.current.filter(item => items.some(ref => ref.itemId === item.itemId)).map(item => ({ ...item, orderPinned: pinned })) }), scheduleSource: input.scheduleSource
     });
-    return { page, queue, preview, history, setPreview };
+    return { page, queue, preview, history, setPreview, setPinMode };
   });
   const acknowledge = async (index: number, laneRevisions?: GrindingPlanningBoardLaneRevisions,
     previousLaneRevisions?: GrindingPlanningBoardLaneRevisions) => {
@@ -128,11 +135,264 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
         itemRevision: `saved-${index}-${item.itemId}`, version: (request.overrideVersion ?? 0) + 1 }];
     }) }));
   };
-  return { ...hook, calls, saveOrder, saveMove, saveOverrides, enqueueOverrides, acknowledge, notify, refresh, onSuccess };
+  return { ...hook, calls, localRequests, saveOrder, saveMove, saveOverrides, enqueueOverrides, acknowledge, notify, refreshLoad, refresh, onSuccess };
 }
 beforeEach(() => { selection.resource = '021'; selection.scale = 14; vi.clearAllMocks(); });
 
 describe('unit order preview and writes', () => {
+  function alternatingFixture() {
+    const input = fixture(5);
+    input.seibans = ['A', 'B', 'X'];
+    input.items = input.items.map((item, index) => {
+      const part = ['A', 'A', 'B', 'B', 'X'][index]!;
+      return { ...item, fseiban: part, fhincd: part, productNo: part, parentItemId: part,
+        piecePosition: index % 2 + 1, itemId: part + (index % 2 + 1) };
+    });
+    return { ...input, alternatePartKeys: ['B', 'A'].map(id => JSON.stringify([id, id, id, '021'])) };
+  }
+
+  it('maps the displayed test insertion after B1 to the same stored slot after A2', async () => {
+    const input = alternatingFixture();
+    const h = setup(input);
+    const made = { ...testBar(), alternateRank: 3 };
+    api.create.mockResolvedValueOnce({ sourceRevision: 'created', testBar: made, testBars: [made], items: [] });
+    const controls = h.result.current.page.gantt.testBarControls;
+    expect(controls.insertionLane!('021').map(item => item.itemId)).toEqual(['A1', 'B1', 'A2', 'B2', 'X1']);
+    await act(async () => { await controls.create('021', 30, input.items[2]!); });
+    expect(api.create.mock.calls[0]![0].afterItem.itemId).toBe('A2');
+    h.unmount();
+  });
+
+  it('uses the displayed alternating lane for the toolbar comparison, drop, save and undo', async () => {
+    const input = alternatingFixture();
+    const h = setup(input);
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    const initial = ['A1', 'B1', 'A2', 'B2', 'X1'];
+    expect(shown()).toEqual(initial);
+    act(() => h.result.current.page.proposeResourceOrder());
+    const preview = h.result.current.preview!;
+    expect(preview.current['021']).toEqual(initial);
+    expect(preview.proposal['021']).toEqual(shown());
+    expect(preview.before).toEqual(preview.after);
+    act(() => h.result.current.setPreview(null));
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[0]!, 'before'); });
+    const dropped = ['X1', 'A1', 'B1', 'A2', 'B2'];
+    expect(shown()).toEqual(dropped);
+    expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(dropped);
+    expect(h.calls[0]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    await h.acknowledge(0);
+    expect(shown()).toEqual(dropped);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.calls[1]!.items.map(item => item.itemId)).toEqual(initial);
+    expect(h.calls[1]!.items[4]).toMatchObject({ itemId: 'X1', orderPinned: false });
+    await h.acknowledge(1);
+    expect(shown()).toEqual(initial);
+    h.unmount();
+  });
+
+  it('saves the displayed lane and pin when only one part is checked', async () => {
+    const base = alternatingFixture();
+    const input = { ...base, alternatePartKeys: [JSON.stringify(['B', 'B', 'B', '021'])] };
+    const h = setup(input);
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    const initial = ['B1', 'B2', 'A1', 'A2', 'X1'];
+    expect(shown()).toEqual(initial);
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[2]!, 'before'); });
+    const dropped = ['X1', 'B1', 'B2', 'A1', 'A2'];
+    expect(shown()).toEqual(dropped);
+    expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(dropped);
+    expect(h.calls[0]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.calls[1]!.items.map(item => item.itemId)).toEqual(initial);
+    await h.acknowledge(1);
+    expect(shown()).toEqual(initial);
+    h.unmount();
+  });
+
+  it('pins a checked piece at its new index and restores both rank and pin on undo', async () => {
+    const input = alternatingFixture();
+    const h = setup(input);
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    act(() => { h.result.current.page.reorderAlternate!(input.items[3]!, input.items[0]!, 'after'); });
+    expect(shown()).toEqual(['A1', 'B2', 'B1', 'A2', 'X1']);
+    expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(shown());
+    expect(h.calls[0]!.items[1]).toMatchObject({ itemId: 'B2', orderPinned: true });
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.calls[1]!.items[3]).toMatchObject({ itemId: 'B2', orderPinned: false });
+    await h.acknowledge(1);
+    expect(shown()).toEqual(['A1', 'B1', 'A2', 'B2', 'X1']);
+    expect(h.result.current.queue.items.find(item => item.itemId === 'B2')?.orderPinned).toBe(false);
+    h.unmount();
+  });
+
+  it.each([
+    { name: 'checked', id: 'B2', away: ['A1', 'after'], pinnedLane: ['A1', 'B2', 'B1', 'A2', 'X1'], back: ['A2', 'after'] },
+    { name: 'unchecked', id: 'X1', away: ['A1', 'before'], pinnedLane: ['X1', 'A1', 'B1', 'A2', 'B2'], back: ['B2', 'after'] }
+  ] as const)('releases the pin when a $name piece is dragged back to its alternating place', async ({ id, away, pinnedLane, back }) => {
+    const h = setup(alternatingFixture());
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    const item = (itemId: string) => h.result.current.queue.items.find(entry => entry.itemId === itemId)!;
+    const drop = ([target, placement]: typeof away | typeof back) =>
+      act(() => { h.result.current.page.reorderAlternate!(item(id), item(target), placement); });
+    const initial = ['A1', 'B1', 'A2', 'B2', 'X1'];
+    drop(away);
+    await h.acknowledge(0);
+    expect(shown()).toEqual(pinnedLane);
+    expect(item(id).orderPinned).toBe(true);
+    drop(back);
+    expect(shown()).toEqual(initial);
+    expect(h.calls[1]!.items.map(entry => entry.itemId)).toEqual(initial);
+    expect(h.calls[1]!.items.find(entry => entry.itemId === id)).toMatchObject({ orderPinned: false });
+    expect(item(id).orderPinned).toBe(false);
+    await h.acknowledge(1);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(shown()).toEqual(pinnedLane);
+    expect(item(id).orderPinned).toBe(true);
+    h.unmount();
+  });
+
+  it('keeps the pin when a pinned piece moves to another place alternation would not give it', () => {
+    // Stored ranks differ from the displayed lane, so the drop is saved in bulk.
+    const input = alternatingFixture();
+    input.items = input.items.map(entry => entry.itemId === 'X1' ? { ...entry, orderPinned: true } : entry);
+    const h = setup(input);
+    const item = (itemId: string) => h.result.current.queue.items.find(entry => entry.itemId === itemId)!;
+    act(() => { h.result.current.page.reorderAlternate!(item('X1'), item('B1'), 'after'); });
+    expect(h.calls[0]!.items.map(entry => entry.itemId)).toEqual(['A1', 'B1', 'X1', 'A2', 'B2']);
+    expect(item('X1').orderPinned).toBe(true);
+    h.unmount();
+  });
+
+  it('keeps a manual pin on a lane without checked parts', () => {
+    const input = { ...alternatingFixture(), alternatePartKeys: [JSON.stringify(['Z', 'Z', 'Z', '021'])] };
+    input.items = input.items.map(entry => entry.itemId === 'X1' ? { ...entry, orderPinned: true } : entry);
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(input.items[4]!, '022', null, 'after'));
+    expect(h.calls[0]!.kind).toBe('move');
+    expect(h.result.current.queue.items.find(entry => entry.itemId === 'X1')?.orderPinned).toBe(true);
+    h.unmount();
+  });
+
+  it.each([true, false])('pins a drop from another resource (fromShelf=%s)', async fromShelf => {
+    const input = alternatingFixture();
+    const moved = input.items[4]!;
+    moved.effectiveResourceCd = '022';
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(moved, '021', input.items[2]!, 'after', fromShelf || undefined));
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]!.kind).toBe('move');
+    expect(h.calls[0]!.items[2]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    await h.acknowledge(0);
+    expect(h.result.current.page.ganttLayout.groups.find(group => group.resource === '021')!.rows[0]!.bars.map(bar => bar.item.itemId))
+      .toEqual(['A1', 'B1', 'X1', 'A2', 'B2']);
+    act(() => h.result.current.page.undoResourceOrder());
+    await h.acknowledge(1);
+    expect(h.calls[2]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: false });
+    await h.acknowledge(2);
+    await h.acknowledge(3);
+    expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
+      effectiveResourceCd: '022', orderPinned: false
+    });
+    h.unmount();
+  });
+
+  it('releases the pin on a drop from another resource to its alternating place, and restores it on undo', async () => {
+    const input = alternatingFixture();
+    const moved = input.items[4]!;
+    Object.assign(moved, { effectiveResourceCd: '022', orderPinned: true });
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(moved, '021', input.items[3]!, 'after'));
+    expect(h.calls[0]!.kind).toBe('move');
+    expect(h.calls[0]!.items.map(item => item.itemId)).toEqual(['A1', 'B1', 'A2', 'B2', 'X1']);
+    expect(h.calls[0]!.items[4]).toMatchObject({ itemId: 'X1', orderPinned: false });
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    await h.acknowledge(1);
+    expect(h.calls[2]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    await h.acknowledge(2);
+    await h.acknowledge(3);
+    expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
+      effectiveResourceCd: '022', orderPinned: true
+    });
+    h.unmount();
+  });
+
+  it('restores the pin on undo when the source lane is over the item limit and is restored by rank', async () => {
+    const input = alternatingFixture();
+    const bulk = fixture(2001).items.map((item, index) => ({ ...item, itemId: `C${index}`, fseiban: 'X', effectiveResourceCd: '022', alternateRank: index + 2 }));
+    const moved = input.items[4]!;
+    Object.assign(moved, { effectiveResourceCd: '022', orderPinned: true, alternateRank: 1 });
+    input.items = [...input.items, ...bulk];
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(moved, '021', input.items[3]!, 'after'));
+    expect(h.calls[0]!.items.at(-1)).toMatchObject({ itemId: 'X1', orderPinned: false });
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.calls[1]!.items).toEqual([expect.objectContaining({ itemId: 'X1', resourceCd: '022', alternateRank: 1 })]);
+    await h.acknowledge(1);
+    await h.acknowledge(2);
+    expect(h.calls.map(call => call.resourceCd)).toEqual([undefined, undefined, '021']);
+    expect(h.localRequests.at(-2)).toMatchObject({ operationType: 'pins', payload: { pinned: true, items: [{ itemId: 'X1' }] } });
+    expect(h.result.current.queue.items.find(item => item.itemId === 'X1')).toMatchObject({
+      effectiveResourceCd: '022', alternateRank: 1, orderPinned: true
+    });
+    expect(h.result.current.history).toEqual([]);
+    expect(h.notify).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  it('keeps the pin in the locally stored request for a drop from another resource to the front of the block', () => {
+    const input = alternatingFixture();
+    const moved = input.items[4]!;
+    moved.effectiveResourceCd = '022';
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(moved, '021', input.items[0]!, 'before'));
+    expect(h.calls[0]!.items[0]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    expect(h.localRequests).toMatchObject([{ operationType: 'resource-move', payload: {
+      items: [{ itemId: 'X1', orderPinned: true }, { itemId: 'A1' }, { itemId: 'B1' }, { itemId: 'A2' }, { itemId: 'B2' }] } }]);
+    h.unmount();
+  });
+
+  it('pins a same-resource shelf drop even when ranks already alternate, then releases it via togglePin', async () => {
+    const input = alternatingFixture();
+    input.items.forEach((item, index) => { item.alternateRank = [1, 3, 2, 4, 5][index]!; });
+    const h = setup(input);
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[2]!, 'before', true); });
+    expect(h.calls[0]!.items[1]).toMatchObject({ itemId: 'X1', orderPinned: true });
+    await h.acknowledge(0);
+    expect(shown()).toEqual(['A1', 'X1', 'B1', 'A2', 'B2']);
+    act(() => h.result.current.setPinMode(true));
+    await act(async () => h.result.current.page.togglePin(input.items[4]!));
+    expect(shown()).toEqual(['A1', 'B1', 'A2', 'B2', 'X1']);
+    h.unmount();
+  });
+
+  it('rolls back both rank and pin when the bulk write fails', async () => {
+    const input = alternatingFixture();
+    const h = setup(input);
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[2]!, 'before'); });
+    expect(h.result.current.queue.items.find(item => item.itemId === 'X1')?.orderPinned).toBe(true);
+    await act(async () => h.calls[0]!.reject(new Error('409 conflict')));
+    expect(h.result.current.queue.items.find(item => item.itemId === 'X1')?.orderPinned).toBeFalsy();
+    expect(h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId))
+      .toEqual(['A1', 'B1', 'A2', 'B2', 'X1']);
+    expect(h.result.current.history).toHaveLength(0);
+    h.unmount();
+  });
+
+  it('keeps an unsplit lot unpinned inside the alternating block', () => {
+    const input = alternatingFixture();
+    input.items[4]!.unitRequiredMinutes = undefined;
+    const h = setup(input);
+    act(() => { h.result.current.page.reorderAlternate!(input.items[4]!, input.items[2]!, 'before'); });
+    expect(h.calls[0]!.items[1]!.itemId).toBe('X1');
+    expect(h.calls[0]!.items[1]).not.toHaveProperty('orderPinned');
+    h.unmount();
+  });
+
   it.each(['round', 'balance'] as const)('shares the initial layout and metrics without a third build (%s)', method => {
     selection.resource = '021+022';
     const h = setup(bandFixture());
@@ -545,6 +805,75 @@ describe('unit order preview and writes', () => {
     expect(h.saveOrder).not.toHaveBeenCalled();
     expect(h.notify).toHaveBeenCalledExactlyOnceWith('資源CDは変更済み、順番は未保存', 'error');
     expect(h.onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('refreshes only load on an online offline-enabled grinding terminal and blocks read-only moves', async () => {
+    let online = true;
+    const gate = createPlanningBoardWriteGate(() => online, () => 0, noop);
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({
+      ...useOffline(), enabled: true, localOperationEnabled: false, gate
+    }));
+    try {
+      const input = { ...fixture(2), category: 'grinding' as const, laneRevisions: { '021': 'a', '022': 'b' } };
+      const h = setup(input);
+      const [first, second] = input.items;
+      act(() => h.result.current.page.moveResourceInGantt(first!, '022', null, 'after'));
+      const moved = { ...first!, effectiveResourceCd: '022', version: first!.version + 1, itemRevision: 'moved' };
+      await act(async () => h.calls[0]!.resolve({ sourceRevision: 'source-0', completeLaneItems: true,
+        laneRevisions: { '021': 'a1', '022': 'b1' }, items: [moved, second!] }));
+      expect(h.refresh).not.toHaveBeenCalled();
+      expect(h.refreshLoad).toHaveBeenCalledOnce();
+      online = false;
+      act(() => gate.close());
+      expect(h.result.current.queue.items[0]).toEqual(moved);
+      act(() => h.result.current.page.moveResourceInGantt(second!, '022', null, 'after'));
+      expect(h.saveMove).toHaveBeenCalledOnce();
+    } finally { spy.mockRestore(); }
+  });
+
+  it('uses both full lanes, drops obsolete unit and mount fields and reads load once after two moves', async () => {
+    const input = { ...fixture(3), laneRevisions: { '021': 'a', '022': 'b' } };
+    input.items[0] = { ...input.items[0]!, mountedResourceCd: '021', mountedPalletNo: 4 };
+    const [first, second, third] = input.items;
+    const h = setup(input);
+    act(() => h.result.current.page.moveResourceInGantt(first!, '022', null, 'after'));
+    act(() => h.result.current.page.moveResourceInGantt(second!, '022', null, 'after'));
+    const moved = { ...first!, version: first!.version + 1, itemRevision: 'first', effectiveResourceCd: '022', requiredMinutes: 75 };
+    delete moved.unitRequiredMinutes;
+    delete moved.mountedResourceCd;
+    delete moved.mountedPalletNo;
+    const origin = { ...third!, arrived: false, mountedResourceCd: '021', mountedPalletNo: 3 };
+    const revisions = { '021': 'a1', '022': 'b1' };
+    await act(async () => h.calls[0]!.resolve({ sourceRevision: 'source-0', completeLaneItems: true,
+      laneRevisions: revisions, items: [moved, second!, origin] }));
+    expect(h.refreshLoad).not.toHaveBeenCalled();
+    expect(h.calls[1]!.laneRevisions).toEqual(revisions);
+    expect(h.calls[1]!.items).toContainEqual(expect.objectContaining({ itemRevision: 'first', overrideVersion: moved.version }));
+    const latest = { '021': 'a2', '022': 'b2' };
+    const next = { ...second!, effectiveResourceCd: '022', itemRevision: 'second', version: second!.version + 1,
+      unitRequiredMinutes: 60, requiredMinutes: 65, setupMinutes: 5 };
+    await act(async () => h.calls[1]!.resolve({ sourceRevision: 'source-0', completeLaneItems: true,
+      laneRevisions: latest, items: [moved, next, origin] }));
+    expect(h.refresh).not.toHaveBeenCalled();
+    expect(h.refreshLoad).toHaveBeenCalledOnce();
+    expect(h.result.current.queue.viewedLaneRevisions()).toEqual(latest);
+    expect(h.result.current.queue.items).toEqual([moved, next, origin]);
+  });
+
+  it.each(['legacy', 'test bars', 'conflict'] as const)('reads the board and load after a move with %s', async reason => {
+    const input = { ...fixture(2), laneRevisions: { '021': 'a', '022': 'b' } };
+    const h = setup({ ...input, testBars: reason === 'test bars' ? [testBar()] : [] });
+    h.refresh.mockResolvedValue({ isError: false, data: { ...input, sourceRevision: 'source-0' } });
+    act(() => h.result.current.page.moveResourceInGantt(input.items[0]!, '022', null, 'after'));
+    await act(async () => {
+      if (reason === 'conflict') h.calls[0]!.reject(Object.assign(new Error(), { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } }));
+      else h.calls[0]!.resolve({ sourceRevision: 'source-0', laneRevisions: { '021': 'a1', '022': 'b1' },
+        items: [{ ...input.items[0]!, effectiveResourceCd: '022' }] });
+    });
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(h.refresh.mock.calls[0]![0]).toBe(true);
+    expect(h.refreshLoad).not.toHaveBeenCalled();
   });
 
   it('saves two queued moves into the same lane with the previous save’s hashes', async () => {

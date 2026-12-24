@@ -115,6 +115,31 @@ class ClassifyChangesTests(unittest.TestCase):
         )
         self.assertIn("deploy_contract", self.selected(migration))
 
+    def test_planning_board_server_source_selects_e2e_but_its_unit_tests_do_not(self) -> None:
+        api_only = {"repo_policy", "workspace_quality", "api"}
+        shared_only = api_only | {"web", "kiosk_sop"}
+        # Both terminal modes read these, and board PRs without web changes, such as #3890 and #3931, used to skip E2E.
+        for path, expected in (
+            ("apps/api/src/services/production-schedule/grinding-planning-board/read.ts", api_only),
+            ("apps/api/src/services/production-schedule/sessaku-pieces/sessaku-pieces.service.ts", api_only),
+            ("apps/api/src/services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.ts", api_only),
+            ("apps/api/src/routes/kiosk/production-schedule/grinding-planning-board.ts", api_only),
+            ("packages/shared-types/src/common/production-schedule-grinding-planning-board.ts", shared_only),
+            ("packages/shared-types/src/planning-board-conflict.ts", shared_only),
+        ):
+            with self.subTest(path=path):
+                result = self.classify(Change("M", path))
+                self.assertEqual(self.selected(result), expected | {"e2e"})
+                self.assertFalse(result["fullSuite"])
+
+        for path, expected in (
+            ("apps/api/src/services/production-schedule/grinding-planning-board/pairs.test.ts", api_only),
+            ("apps/api/src/services/production-schedule/__tests__/legacy/planning-board-gantt-minutes.ts", api_only),
+            ("packages/shared-types/src/planning-board-alternate-rows.test.ts", shared_only),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.selected(self.classify(Change("M", path))), expected)
+
     def test_web_source_selects_e2e_but_unit_tests_and_generated_sop_do_not(self) -> None:
         web_only = {"repo_policy", "workspace_quality", "web", "kiosk_sop"}
         # The two changes that broke E2E on main without running it (#1632, #1620).
@@ -158,6 +183,24 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertTrue(result["releasePair"])
                 self.assertTrue(result["runtimeRehearsal"])
                 self.assertEqual(result["pi4AgentMatrix"], [])
+
+    def test_part_measurement_is_an_api_image_input_with_client_tests(self) -> None:
+        for path in (
+            "scripts/part-measurement/drawing-local-rapidocr-worker.py",
+            "scripts/part-measurement/baseline_placement/pipeline.py",
+            "scripts/part-measurement/tests/fixtures/drawing-baseline/manifest.json",
+        ):
+            with self.subTest(path=path):
+                result = self.classify(Change("M", path))
+                self.assertEqual(
+                    self.selected(result),
+                    {"repo_policy", "api", "client", "docker_security"},
+                )
+                self.assertFalse(result["fullSuite"])
+                self.assertEqual(result["failClosedReasons"], [])
+                self.assertTrue(result["dockerApi"])
+                self.assertFalse(result["dockerWeb"])
+                self.assertTrue(result["releasePair"])
 
     def test_kiosk_operation_guide_is_an_api_image_input_not_docs_only(self) -> None:
         # Dockerfile.api copies docs/kiosk-operation-guide and Hermes reads it at
@@ -302,6 +345,40 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertFalse(result["releasePair"])
                 self.assertFalse(result["runtimeRehearsal"])
                 self.assertEqual(result["pi4AgentMatrix"], [])
+
+    def test_dgx_local_llm_system_paths_select_repo_policy_only(self) -> None:
+        for status, relative_path, codeql in (
+            ("M", "control-server.py", True),
+            ("A", "tests/test_control_server.py", True),
+            ("M", "control-server.mjs", True),
+            ("M", "example.js", True),
+            ("M", "example.jsx", True),
+            ("M", "example.cjs", True),
+            ("M", "example.ts", True),
+            ("M", "example.tsx", True),
+            ("M", "example.mts", True),
+            ("M", "example.cts", True),
+            ("M", "README.md", False),
+            ("M", "Dockerfile.embedding-eg2", False),
+            ("M", "compose.yaml.example", False),
+            ("M", "start-gateway-server.sh", False),
+            ("M", "systemd/dgx-llm-control.service", False),
+            ("M", "model-registry.examples/business_deepseek_v41_flash_1214_tp2/manifest.json", False),
+        ):
+            path = f"scripts/dgx-local-llm-system/{relative_path}"
+            with self.subTest(status=status, path=path):
+                result = self.classify(Change(status, path))
+                self.assertEqual(self.selected(result), {"repo_policy"})
+                self.assertFalse(result["fullSuite"])
+                self.assertEqual(result["failClosedReasons"], [])
+                self.assertEqual(result["codeql"], codeql)
+                self.assertFalse(result["dockerApi"])
+                self.assertFalse(result["dockerWeb"])
+                self.assertFalse(result["releasePair"])
+                self.assertFalse(result["runtimeRehearsal"])
+                self.assertFalse(result["torqueComposition"])
+                self.assertEqual(result["pi4AgentMatrix"], [])
+                self.assertEqual(result["pi4AgentServices"], [])
 
     def test_pi4_agent_dockerfiles_select_client_image_contracts_only(self) -> None:
         expected = {
@@ -662,6 +739,9 @@ class ClassifyChangesTests(unittest.TestCase):
             "apps/web/src/generated/kiosk-sop/inspection-drawing/manual.html",
             "scripts/deploy/deploy-status-state.py",
             "scripts/part-measurement/drawing-local-rapidocr-worker.py",
+            "scripts/part-measurement/drawing-baseline-placement-worker.py",
+            "scripts/part-measurement/baseline_placement/pipeline.py",
+            "scripts/part-measurement/baseline_placement/lines/segment.onnx",
         ):
             with self.subTest(path=path):
                 self.assertTrue(

@@ -160,8 +160,8 @@ export function createSessakuAutoUnitSplitScheduler() {
       const sites: Array<{ siteKey: string; fseibans?: string[]; audit?: SplitAudit }> = priorityRound
         ? [...priority].map(([siteKey, entry]) => ({ siteKey, ...entry }))
         : await prisma.$queryRaw<Array<{ siteKey: string }>>(Prisma.sql`
-        SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardState"
-        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardProcessState"
+        WHERE "process" = 'cutting' AND "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         UNION
         SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}

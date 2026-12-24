@@ -1,3 +1,4 @@
+import { BoardRevisionError } from '../grinding-planning-board/board-revision-error.js';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
 import { isForeignKeyViolation } from '../../../lib/prisma-errors.js';
@@ -148,7 +149,7 @@ export async function resolveSessakuPieceItemKeys(client: SessakuPieceClient, it
     const key = pieceId ? byId.get(pieceId) : decodeSessakuPieceParentItemId(id);
     if (!key) {
       if (options.allowMissing) continue;
-      throw new ApiError(409, '片が更新されています。再読み込みしてください', undefined, 'STALE_SESSAKU_PIECES');
+      throw new BoardRevisionError('片が更新されています。再読み込みしてください', 'STALE_SESSAKU_PIECES', 'item:' + id, 'deleted');
     }
     resolved.set(id, key);
   }

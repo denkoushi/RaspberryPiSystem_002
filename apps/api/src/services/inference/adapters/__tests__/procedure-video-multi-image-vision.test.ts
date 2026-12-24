@@ -51,3 +51,14 @@ describe('procedure-video multi image inference', () => {
     const cancelled = expect(second).rejects.toMatchObject({ name: 'AbortError' }); controller.abort(); await cancelled;
   });
 });
+
+it('prepends system text and omits missing and empty labels', async () => {
+  const { fetch, adapter } = setup();
+  const image = { mimeType: 'image/jpeg' as const, imageBytes: Buffer.from('a') };
+  await adapter.completeMany({ userText: 'question', systemText: 'rules', images: [image, { ...image, label: '' }] });
+  const url = { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,YQ==' } };
+  expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).messages).toEqual([
+    { role: 'system', content: 'rules' },
+    { role: 'user', content: [{ type: 'text', text: 'question' }, url, url] }
+  ]);
+});

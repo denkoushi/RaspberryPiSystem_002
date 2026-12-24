@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { issueSelfInspectionPaperReport, resolveSelfInspectionNfcTagUid } from '../../api/client';
@@ -21,6 +15,7 @@ import { useKeyboardWedgeScan } from '../../features/barcode-scan';
 import { normalizeInspectionDrawingProcessGroup } from '../../features/part-measurement/inspection-drawing/inspectionDrawingCreateDraft';
 import { kioskInspectionDrawingPaperReportPrintPath } from '../../features/part-measurement/inspection-drawing/kioskInspectionDrawingRoutes';
 import { MANUFACTURING_ORDER_DIGIT_LENGTH, normalizeManufacturingOrderScanText } from '../../features/part-measurement/manufacturingOrderScan';
+import { KIOSK_SELF_INSPECTION_LIST_PATH } from '../../features/part-measurement/selfInspectionRoutes';
 import { buildProductFilterOptions, buildResourceFilterOptions, presentSelfInspectionCandidateRow, presentSelfInspectionSessionRow } from '../../features/part-measurement/selfInspectionTableModel';
 import { type SelfInspectionWorkflowTarget } from '../../features/part-measurement/SelfInspectionWorkflowModal';
 import { discardInspectorBorrowDrafts } from '../../features/part-measurement/useSelfInspectionEntryDrafts';
@@ -95,7 +90,7 @@ function nfcResolveErrorMessage(kind: 'duplicate' | 'instrument' | 'instrument_u
   return '未登録の氏名タグです。';
 }
 
-export function useSelfInspectionList(plant: ProductionSchedulePlant) {
+export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?: (path: string) => string) {
   useEffect(discardInspectorBorrowDrafts, []);
   const navigate = useNavigate();
   const location = useLocation();
@@ -109,7 +104,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
   const [nameScanArmed, setNameScanArmed] = useState(false);
   const [employeeFilter, setEmployeeFilter] = useState<EmployeeFilter | null>(null);
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
-  const [inspectionWorkflowTarget, setInspectionWorkflowTarget] = useState<SelfInspectionCandidateRow | null>(null);
+  const [inspectionWorkflowTarget, setInspectionWorkflowTarget] = useState<SelfInspectionWorkflowTarget | null>(null);
   const paperIssueInFlight = useRef(false);
   const [isIssuingPaper, setIsIssuingPaper] = useState(false);
   useEffect(() => () => { paperIssueInFlight.current = false; }, []);
@@ -215,7 +210,8 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
 
   const resourceWipSearch = hasResourceFilter && hasSearchInput;
   const wipResourceCd = resourceWipSearch ? trimmedResourceCd : undefined;
-  const wipSessionOptions = { enabled: !hasSearchInput || resourceWipSearch, refetchIntervalMs: WIP_REFETCH_INTERVAL_MS };
+  // タブレットは検索結果の行にも測定の進みを出すので、検索中も更新を続ける
+  const wipSessionOptions = { enabled: Boolean(entryPath) || !hasSearchInput || resourceWipSearch, refetchIntervalMs: WIP_REFETCH_INTERVAL_MS };
   const wipSessionsQuery = useSelfInspectionSessions({ plant, status: 'in_progress', resourceCd: wipResourceCd }, wipSessionOptions);
   const reviewPendingSessionsQuery = useSelfInspectionSessions({ plant, status: 'review_pending', resourceCd: wipResourceCd }, wipSessionOptions);
 
@@ -496,15 +492,20 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
       });
   }, [nameScanArmed, nfcEvent]);
 
+  const openInspectionRow = useCallback((row: SelfInspectionWorkflowTarget & { status: SelfInspectionStatus | null }) => {
+    if (!entryPath || !row.status || row.status === 'not_started') setInspectionWorkflowTarget(row);
+    else if (row.selfInspectionEntryPath) navigate(entryPath(row.selfInspectionEntryPath));
+  }, [entryPath, navigate]);
+
   useEffect(() => {
-    if (!hasScannedProductFilter || !trimmedResourceCd || scheduleQuery.isFetching || resourceWipPending || paperIssueInFlight.current) return;
-    if (rows.length !== 1 || resourceWipRows.length > 0) return;
+    if (!hasScannedProductFilter || (!trimmedResourceCd && !entryPath) || scheduleQuery.isFetching || resourceWipPending || paperIssueInFlight.current) return;
+    if (rows.length !== 1 || resourceWipRows.length > 0 || (entryPath && (hasMore || page !== 1 || scheduleQuery.isError))) return;
     const row = rows[0];
     const autoOpenKey = `${exactScannedProductNo}\0${trimmedResourceCd}\0${row.id}`;
     if (autoOpenedScanKeyRef.current === autoOpenKey) return;
     autoOpenedScanKeyRef.current = autoOpenKey;
-    setInspectionWorkflowTarget(row);
-  }, [exactScannedProductNo, hasScannedProductFilter, resourceWipPending, resourceWipRows.length, rows, scheduleQuery.isFetching, trimmedResourceCd]);
+    openInspectionRow(row);
+  }, [openInspectionRow, entryPath, hasMore, page, scheduleQuery.isError, exactScannedProductNo, hasScannedProductFilter, resourceWipPending, resourceWipRows.length, rows, scheduleQuery.isFetching, trimmedResourceCd]);
 
   const handleOpenInspectionDigitalInput = useCallback(
     (target: SelfInspectionWorkflowTarget, selectedResourceCd: string) => {
@@ -515,12 +516,12 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
         const url = new URL(path, window.location.origin);
         url.searchParams.set('resourceCd', selectedResourceCd);
         if (target.selfInspectionTemplateId) url.searchParams.set('templateId', target.selfInspectionTemplateId);
-        navigate(`${url.pathname}${url.search}`);
+        navigate((entryPath ?? String)(`${url.pathname}${url.search}`));
       } else {
-        navigate(path);
+        navigate((entryPath ?? String)(path));
       }
     },
-    [navigate]
+    [entryPath, navigate]
   );
 
   const inspectionPaperPrintReturnTo = useMemo(
@@ -547,11 +548,8 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
         });
         if (!paperIssueInFlight.current) return;
         setInspectionWorkflowTarget(null);
-        navigate(
-          kioskInspectionDrawingPaperReportPrintPath(paper.report.id, {
-            returnTo: inspectionPaperPrintReturnTo
-          })
-        );
+        navigate(entryPath ? entryPath(`${KIOSK_SELF_INSPECTION_LIST_PATH}/paper-reports/${paper.report.id}/print`)
+          : kioskInspectionDrawingPaperReportPrintPath(paper.report.id, { returnTo: inspectionPaperPrintReturnTo }));
       } catch (error) {
         if (paperIssueInFlight.current) window.alert(getApiErrorMessage(error, '紙帳票の発行に失敗しました。', { responseOnly: true }));
       } finally {
@@ -561,7 +559,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
         }
       }
     },
-    [inspectionPaperPrintReturnTo, navigate]
+    [entryPath, inspectionPaperPrintReturnTo, navigate]
   );
 
   const handleClear = useCallback(() => {
@@ -622,6 +620,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
   );
 
   return {
+    handleMovementScan, filteredWipSessions, resourceNameMap, acceptPartScan, clearWorkInstructions,
     isIssuingPaper, movementScanArmed, setHidScanTarget, setScanStatus, handleStartMovementScan,
     nameScanArmed, setNameScanArmed, handleStartNameScan, navigate, productNo, productOptions,
     handleProductFilterChange, resourceCd, resourceOptions, handleResourceFilterChange, handleClear,
@@ -630,7 +629,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant) {
     canShortenPartNumber, shortenPartNumber, canRestorePartNumber, restorePartNumber, partScanArmed,
     handleStartPartScan, hasSearchInput, isTextSearchTooShort, candidateSearchPending,
     resourceWipPending, hasListFilters, rows, page, hasMore, searchTableRows,
-    handleOpenInvalidation, setInspectionWorkflowTarget, hasScannedProductFilter,
+    handleOpenInvalidation, openInspectionRow, setInspectionWorkflowTarget, hasScannedProductFilter,
     exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipListPending,
     employeeFilter, wipTableRows, instructionTarget,
     instructionPartNumber, instructionGroupQuery, instructionManualSequence,

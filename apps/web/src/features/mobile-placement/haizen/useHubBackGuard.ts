@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 
+import { addPopStateGuard } from '../../navigation/popStateGuards';
+
 const hubPath = '/kiosk/mobile-placement';
 const sentinelKey = '__haizenHubSentinel';
 
@@ -24,7 +26,7 @@ export function useHubBackGuard(enabled: boolean, closeOverlay: (() => void) | n
     const state = { ...window.history.state, [sentinelKey]: true };
     if (!armed.current && !window.history.state?.[sentinelKey] && !location.state?.[sentinelKey]) {
       // Keep BrowserRouter's usr/key/idx intact. This duplicate is invisible to
-      // the router; the capture listener consumes only the corresponding POP.
+      // the router; the popstate guard consumes only the corresponding POP.
       window.history.pushState(state, '', window.location.href);
     } else if (!window.history.state?.[sentinelKey]) {
       // A router REPLACE (e.g. consuming shelf return state) drops custom keys.
@@ -44,7 +46,6 @@ export function useHubBackGuard(enabled: boolean, closeOverlay: (() => void) | n
       window.history.pushState(sentinel.current.state, '', sentinel.current.url);
       closeOverlayRef.current?.();
     };
-    window.addEventListener('popstate', onPopState, true);
-    return () => window.removeEventListener('popstate', onPopState, true);
+    return addPopStateGuard(onPopState);
   }, [enabled, location.pathname]);
 }

@@ -104,6 +104,7 @@ operator は配置先 manifest の head/worker model path、SSH target、master 
 不備は旧モデル停止前に `business_qwen38_unprepared` で拒否する。所有 profile の変更では停止中も含め両 rank を再作成し、
 要求ログを有効にしない。gateway は選択・active・ready・世代と upstream の業務 alias を確認し、private alias のみなら拒否する。
 Qwen の `chat_template_kwargs.enable_thinking` は未指定なら false。GLM / DeepSeek の要求変換を適用しない。
+DeepSeek V4.1 Flash 1214 の業務要求（私用の共用要求を除く `/chat/completions`）も、`enable_thinking` が未指定なら false を入れる（`max_tokens` が小さいと思考で使い切り、答えが空になるため）。手順ガイドの業務 Hermes と同じ `reasoning_effort: xhigh`・`max_tokens: 512` に `enable_thinking: false` を足した実測（2026-12-20）は、答え 970 字・思考 0 字・12.3 秒で、`enable_thinking: false` が `reasoning_effort` より優先される。
 Qwen の共用は control / gateway の `DGX_PRIVATE_SHARED_QWEN38_ENABLED=true` と両 rank の実設定の証明が必要（既定 off）。
 runtimeIdentity は `vllm:qwen38_fp8_tp2:38083`、weightsRevision は manifest の固定 Hub revision
 `5638ef95592d5c0b6a83791f55b09051565cfd9b`。両 rank は dev mode、mm processor cache 0、Docker log driver none とし、
@@ -120,6 +121,37 @@ prefix / mm / encoder reset 全体の期限は10秒（prefix の false は0.5秒
 取得元は起動中の `docker attach`。`ready` の公開前に attach を終了し、蓄積した末尾を破棄する。
 rollback はフラグを維持して停止証明→GLM 選択→ready 確認の後に CP / 業務フラグを無効にする。
 Qwen フラグを切る前に、画面で GLM か DeepSeek に切り替えておく（Qwen 選択のまま切ると業務 LLM は自動では戻らず 503 になる）。
+
+業務 DeepSeek V4.1 Flash 1214 (`business_deepseek_v41_flash_1214_tp2`) は
+`BUSINESS_DS41F_1214_SWITCH_ENABLED=false` が既定。Pi5 と DGX の両方でこのフラグと
+`BUSINESS_DEEPSEEK_SWITCH_ENABLED` を有効にし、CP の `supportedBusinessProfileIds` に
+1214 があり、プロファイルが `enabled=true` かつ `available` の場合に選択できる。
+Pi5 では Vault の `vault_api_business_ds41f_1214_switch_enabled`（既定 `false`）で 1214 のフラグを設定する。
+起動受付後の待ち上限はキット60分、業務65分、CP 68分、Pi5 69分。CP の予約は75分。
+制御要求の既定は業務360秒、gateway 390秒、CP 405秒、Pi5 420秒。フラグを切る前に別の業務モデルの ready を確認する。
+
+1214 の共用は既定で無効。初回も再準備時も次の順序を守る。
+
+1. CP の共用を閉じ、control、gateway、CP の `DGX_PRIVATE_SHARED_DS41F_1214_WEIGHTS_REVISION` と
+   `DGX_PRIVATE_SHARED_DS41F_1214_RUNTIME_IDENTITY` を両方空にする。共用する場合は control と gateway の
+   `DGX_PRIVATE_SHARED_DS41F_1214_ENABLED` を有効にする。
+2. 両台の停止を確認し、node1 で control と同じ切り替え・共用フラグを使って
+   `python3 /srv/dgx/system-prod/bin/business_ds41f_1214.py prepare NODE1_SNAPSHOT NODE2_SNAPSHOT` を実行する。
+   起動時は旧モデルを止める前にキットの計画表示を確認する。リセット用の dev mode はループバック限定。
+3. 両 rank が ready になったら業務推論を確認する。共用する場合だけ node1 で同じフラグを使い
+   `python3 /srv/dgx/system-prod/bin/business_ds41f_1214.py runtime-identity` を実行する。
+4. 合成入力で両台の `/cache` に入力由来の情報が残らないこと、利用記録消失時の prefix 消去と失敗時の拒否、
+   salt と消去による CED の分離、priority 1・10・20 の受理を実機で検証する。未確認なら共用を閉じたままにする。
+   全項目合格時だけ、管理者が worker marker と同じディレクトリの `ds41f-1214-identity.json` の
+   `assets`、`weightsRevision`、`runtimeIdentity` に検証結果 `noRequestPersistence`、`prefixResetVerified`、
+   `cedIsolationVerified`、`priorityVerified`（各 JSON 真偽値）を加え、別ファイル `ds41f-1214-isolation.json` に記録する。
+   再 prepare 後は再検証する。
+5. 出力された `weightsRevision` と `runtimeIdentity` を手順1の変数に control、gateway、CP の順で反映し、最後に CP の共用を有効にする。
+
+フラグを有効にして起動した世代で、両 rank の vLLM 直接起動、dev mode、prefix caching、mm processor cache 0、Docker log driver none、
+起動ログの書き込み終了と ready を確認してから、認証済み gateway の `GET /system/resource-state` に `businessRuntime.privateSharing` が出る。
+私用は世代と選択リビジョンが一致するモデル一覧とチャットのみ。Qwen と同じ私用 salt と交代時の3種のキャッシュ消去を使い、
+1214 は消去失敗時に私用への交代を409、業務への交代を503で止める。無効化は CP 側の共用を閉じてから 1214 を停止し、両フラグを切る。
 
 業務DeepSeek（tensorfold）は `response_format` / `guided_*` を受け付けない。gatewayは業務DeepSeek宛ての
 `/chat/completions` からこれらを外し、JSONオブジェクトだけで答える指示（schemaがあれば併記）をsystemに足す。

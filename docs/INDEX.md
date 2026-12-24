@@ -52,8 +52,10 @@
 ## 🎯 目的別インデックス
 
 - 製番ボードの即時表示と順次保存: [ExecPlan](./plans/planning-board-background-writes.md)
+- 製番ボードの読み取りを、変わった製番だけの読み直しに替える: [ExecPlan](./plans/planning-board-incremental-read-execplan.md)
 
 - SharePoint作業要領の受信・ラズパイ側統合・参照API: [ExecPlan](./plans/sharepoint-work-instructions-execplan.md)
+- 段取写真の端末同期: [ExecPlan](./plans/setup-photo-local-sync-execplan.md)
 - 自主検査 作業要領UI/UX: [ExecPlan](./plans/self-inspection-work-instruction-uiux.md)
 - 減らせる検査（自主検査の記録から検査を1段ずつ減らす判定・Cpk基準切替・変化点・承認記録）: [ExecPlan](./plans/self-inspection-reduction-insights-execplan.md)
 - 設備稼働（信号灯センサーの日報から停止・異常・悪化傾向を出すキオスク画面と、センサー設定・過去分取り込み）: [ExecPlan](./plans/machine-signal-uptime-execplan.md)

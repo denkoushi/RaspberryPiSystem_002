@@ -5,6 +5,8 @@ import {
   PRODUCTION_SCHEDULE_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
 } from '../constants.js';
+import { loadExistingSupplementsByKey, runOrderSupplementReplacementTransaction } from '../order-supplement-sync.pipeline.js';
+import { splitSupplementUpdates } from '../order-supplement-sync.updates.js';
 import { ProductionScheduleOrderSupplementSyncService } from '../order-supplement-sync.service.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
@@ -88,6 +90,92 @@ describe('order-supplement-sync.service (integration)', () => {
   afterAll(async () => {
     await cleanupFixtures();
     await prisma.$disconnect();
+  });
+
+  async function createPair(productNo: string) {
+    const key = { ProductNo: productNo, FSIGENCD: '503', FKOJUN: '200' };
+    const occurredAt = new Date();
+    const main = await prisma.csvDashboardRow.create({
+      data: {
+        csvDashboardId: MAIN_DASHBOARD_ID, occurredAt, dataHash: `${DATA_HASH_PREFIX}-main-${productNo}`,
+        rowData: { ...key, FSEIBAN: 'SYNC-CHANGE', FHINCD: productNo },
+      },
+    });
+    const source = await prisma.csvDashboardRow.create({
+      data: {
+        csvDashboardId: SUPPLEMENT_DASHBOARD_ID, occurredAt, dataHash: `${DATA_HASH_PREFIX}-source-${productNo}`,
+        rowData: { ...key, plannedQuantity: '5', plannedEndDate: '2030-01-10' },
+      },
+    });
+    const read = () => prisma.productionScheduleOrderSupplement.findUniqueOrThrow({
+      where: { csvDashboardRowId: main.id },
+    });
+    return { source, key, read };
+  }
+
+  it('再同期は全行の lastSeenAt だけを進め、数量変更時はその行だけ updatedAt も進める', async () => {
+    const a = await createPair('9000000001');
+    const b = await createPair('9000000002');
+    const service = new ProductionScheduleOrderSupplementSyncService();
+    await service.syncFromSupplementDashboard();
+    const first = await Promise.all([a.read(), b.read()]);
+    expect(await service.syncFromSupplementDashboard()).toMatchObject({ matched: 2, upserted: 2 });
+    const second = await Promise.all([a.read(), b.read()]);
+    for (const [index, row] of second.entries()) {
+      expect(row.lastSeenAt.getTime()).toBeGreaterThan(first[index]!.lastSeenAt.getTime());
+      expect(row).toEqual({ ...first[index], lastSeenAt: row.lastSeenAt });
+    }
+
+    await prisma.csvDashboardRow.update({
+      where: { id: a.source.id },
+      data: { rowData: { ...a.key, plannedQuantity: '7', plannedEndDate: '2030-01-10' } },
+    });
+    expect(await service.syncFromSupplementDashboard()).toMatchObject({ matched: 2, upserted: 2 });
+    const [changed, same] = await Promise.all([a.read(), b.read()]);
+    expect(changed.plannedQuantity).toBe(7);
+    expect(changed.updatedAt.getTime()).toBeGreaterThan(second[0].updatedAt.getTime());
+    expect(same.lastSeenAt).toEqual(changed.lastSeenAt);
+    expect(same.lastSeenAt.getTime()).toBeGreaterThan(second[1].lastSeenAt.getTime());
+    expect(same).toEqual({ ...second[1], lastSeenAt: same.lastSeenAt });
+  });
+
+  it('別工程に片がある部品は同じ数量でも通常更新する', async () => {
+    const productNo = '9000000003';
+    const pair = await createPair(productNo);
+    const service = new ProductionScheduleOrderSupplementSyncService();
+    await service.syncFromSupplementDashboard();
+    const before = await pair.read();
+    const set = await prisma.productionScheduleSessakuPieceSet.create({
+      data: {
+        csvDashboardId: MAIN_DASHBOARD_ID, fseiban: 'SYNC-CHANGE', fhincd: productNo,
+        fsigencd: '1', fkojun: '100', productNo, pieces: { create: { position: 1, quantity: 5 } },
+      },
+    });
+    try {
+      await service.syncFromSupplementDashboard();
+      const after = await pair.read();
+      expect(after.plannedQuantity).toBe(before.plannedQuantity);
+      expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+    } finally {
+      await prisma.productionScheduleSessakuPieceSet.delete({ where: { id: set.id } });
+    }
+  });
+
+  it('同じ id の最後の更新が元の値でも入力順に書き戻す', async () => {
+    const pair = await createPair('9000000004');
+    await new ProductionScheduleOrderSupplementSyncService().syncFromSupplementDashboard();
+    const { id } = await pair.read();
+    const now = new Date();
+    const inputs = [7, 5].map((plannedQuantity) => ({ id, data: { plannedQuantity, lastSeenAt: now } }));
+    const { updateInputs, lastSeenOnly } = await splitSupplementUpdates(
+      prisma, inputs, await loadExistingSupplementsByKey(prisma), new Map(), now
+    );
+    expect(updateInputs).toEqual(inputs);
+    expect(lastSeenOnly.count).toBe(0);
+    await runOrderSupplementReplacementTransaction(prisma, {
+      scanned: 2, normalized: 2, matched: 2, unmatched: 0, createInputs: [], updateInputs, lastSeenOnly,
+    });
+    expect((await pair.read()).plannedQuantity).toBe(5);
   });
 
   it('旧片が残っていても親の plannedQuantity のみ更新する', async () => {

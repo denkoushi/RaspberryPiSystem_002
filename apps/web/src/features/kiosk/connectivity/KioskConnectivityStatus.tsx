@@ -7,6 +7,7 @@ import { PLANNING_BOARD_NO_CACHE_HEADERS } from '../grindingPlanningBoard/offlin
 import { usePlanningBoardOfflineConfig } from '../grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 
 import { KIOSK_CONNECTIVITY_BAND_HEIGHT, KioskConnectivityBand } from './KioskConnectivityBand';
+import { setKioskOffline } from './kioskConnectivityState';
 import { setKioskInputLocked, useKioskInputLocked } from './kioskInputLock';
 
 import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planningBoardOfflineConfig';
@@ -15,12 +16,16 @@ import type { BoardOfflineConfig } from '../grindingPlanningBoard/offline/planni
  * Offline band for the kiosk screens. Stays mounted while hidden (the planning board shows its own band),
  * so moving between screens keeps the state and the time the connection was lost.
  */
-export function KioskConnectivityStatus({ hidden }: { hidden: boolean }) {
+export function KioskConnectivityStatus({ hidden, allowInteraction = false, allowInteractionWhenLocalOperation = false }: {
+  hidden: boolean;
+  allowInteraction?: boolean;
+  allowInteractionWhenLocalOperation?: boolean;
+}) {
   const config = usePlanningBoardOfflineConfig();
-  return config.enabled ? <Monitor config={config} hidden={hidden} /> : null;
+  return config.enabled ? <Monitor config={config} hidden={hidden} allowInteraction={allowInteraction || (allowInteractionWhenLocalOperation && config.localOperationEnabled === true)} /> : null;
 }
 
-function Monitor({ config, hidden }: { config: BoardOfflineConfig; hidden: boolean }) {
+function Monitor({ config, hidden, allowInteraction }: { config: BoardOfflineConfig; hidden: boolean; allowInteraction: boolean }) {
   const lastSuccessAt = useRef(Date.now());
   const runtime = useMemo(() => ({
     lifecycle: 0,
@@ -57,12 +62,16 @@ function Monitor({ config, hidden }: { config: BoardOfflineConfig; hidden: boole
 
   // Refreshing lasts only until the effect above reports it; counting it avoids a frame without the band.
   const offline = phase === 'offline' || phase === 'refreshing';
-  // Only Pi4 kiosks enable this monitor, so every screen they open stops taking input while offline,
-  // including the phone screens reachable from them. Focus is left alone: blurring would commit half-typed values.
   useLayoutEffect(() => {
-    setKioskInputLocked(offline);
-    return () => { setKioskInputLocked(false); };
+    setKioskOffline(offline);
+    return () => { setKioskOffline(false); };
   }, [offline]);
+  // The planning board guards writes itself and keeps reading controls available.
+  const shouldLock = offline && !allowInteraction;
+  useLayoutEffect(() => {
+    setKioskInputLocked(shouldLock);
+    return () => { setKioskInputLocked(false); };
+  }, [shouldLock]);
   const locked = useKioskInputLocked();
   const shown = !hidden && (offline || recoveredUntil !== null);
   // Same contract as the phone band: the layout and the phones' fixed frames start below this height.

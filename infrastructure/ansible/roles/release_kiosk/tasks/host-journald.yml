@@ -8,6 +8,21 @@
 # lifecycle, so a failure here never rolls back the kiosk; it only reports.
 - name: Keep the Pi4 system journal across reboots
   block:
+    - name: Validate kiosk_storage_type before configuring persistent journald
+      ansible.builtin.assert:
+        that:
+          - >-
+            (kiosk_storage_type is not defined)
+            or (kiosk_storage_type is none)
+            or (
+              kiosk_storage_type is string
+              and kiosk_storage_type in kiosk_valid_storage_types
+            )
+        fail_msg: >-
+          Invalid kiosk_storage_type for {{ inventory_hostname }}:
+          {{ kiosk_storage_type | default('undefined') | to_json }}
+          (expected one of {{ kiosk_valid_storage_types | join(', ') }})
+
     - name: Ensure the journald drop-in directory exists
       ansible.builtin.file:
         path: /etc/systemd/journald.conf.d
@@ -29,7 +44,7 @@
           # Managed by Ansible (roles/release_kiosk/tasks/host-journald.yml).
           [Journal]
           Storage=persistent
-          SystemMaxUse=200M
+          SystemMaxUse={{ '2G' if (kiosk_storage_type | default('sd', true)) == 'ssd' else '200M' }}
           SystemKeepFree=1G
           SyncIntervalSec=5m
       register: release_kiosk_journald_dropin

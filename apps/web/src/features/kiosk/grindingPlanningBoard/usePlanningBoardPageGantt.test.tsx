@@ -60,6 +60,7 @@ describe('planning board mixed test-bar order', () => {
     const { fixture, data, test, order } = mixedLane();
     const h = setup(fixture, { data });
     act(() => h.result.current.page.gantt.testBarControls.reorder!(test, fixture.items[3]!, 'before'));
+    expect(h.requests[0].request).toMatchObject({ movedIds: [test.itemId] });
     expect(h.requests[0].request.items.map((item) => item.itemId)).toEqual(order);
     h.unmount();
   });
@@ -125,7 +126,7 @@ describe('planning board due order', () => {
     h.unmount();
   });
 
-  it.each([2000, 2001])('preserves the per-resource 2000-item limit (%i items)', (count) => {
+  it.each([2000, 2001])('preserves the unguarded per-resource 2000-item limit (%i items)', (count) => {
     const h = setup(productionFixture(count, 1));
     act(() => h.result.current.page.sortResourceOrdersByDue());
     expect(h.save).toHaveBeenCalledTimes(count === 2000 ? 1 : 0);
@@ -316,7 +317,7 @@ describe('planning board order edge cases', () => {
     expect(ids.map((id) => h.result.current.queue.items.find((item) => item.itemId === id)!.alternateRank)).toEqual(ids.map((_, index) => index + 1));
     h.unmount();
   });
-  it('refuses a gantt move into a lane that already holds the item limit', () => {
+  it('refuses a gantt move into an unguarded lane that already holds the item limit', () => {
     const limit = GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
     const fixture = productionFixture(limit + 1, 2);
     fixture.items = fixture.items.map((item, index) => ({ ...item, specialDue: null, originalResourceCd: index === 0 ? '300' : '301', effectiveResourceCd: null }));
@@ -327,6 +328,74 @@ describe('planning board order edge cases', () => {
     expect(notify).toHaveBeenCalledExactlyOnceWith(`移動する対象は資源ごとに${limit}件までです。表示を確認してください。`, 'error');
     expect(move).not.toHaveBeenCalled(); expect(enqueueOverrides).not.toHaveBeenCalled(); expect(h.save).not.toHaveBeenCalled();
     h.unmount();
+  });
+  describe('moving out of an unguarded lane that holds more than the item limit', () => {
+    const limit = GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
+    // The first `limit + 1` items fill lane 300; the last two sit in lane 301.
+    function largeLane(fromShelf?: true, category: 'cutting' | 'grinding' = 'cutting') {
+      const fixture = productionFixture(limit + 3, 2);
+      fixture.items = fixture.items.map((item, index) => ({ ...item, specialDue: null, alternateRank: index + 1,
+        originalResourceCd: index > limit ? '301' : '300', effectiveResourceCd: null }));
+      const moved = fixture.items[5]!, stay = fixture.items.slice(limit + 1);
+      const move = vi.fn(async (payload: GrindingPlanningBoardResourceMoveRequest) => ({ sourceRevision: 'source-0',
+        items: payload.items.map((ref, index) => ({ ...fixture.items.find((item) => item.itemId === ref.itemId)!,
+          effectiveResourceCd: '301', alternateRank: index + 1, version: 3, itemRevision: `saved-${ref.itemId}` })) }));
+      const enqueueOverrides = vi.fn<NonNullable<PageOptions['enqueueOverrides']>>().mockReturnValue(true);
+      const notify = vi.fn();
+      const h = setup(fixture, { data: { ...boardData(fixture), resourceCategories: { 300: category, 301: category } }, notify, updateResourceMoveAsync: move, enqueueOverrides });
+      const drop = () => act(async () => h.result.current.page.moveResourceInGantt(moved, '301', stay[0]!, 'after', fromShelf));
+      return { ...h, moved, stay, move, enqueueOverrides, notify, drop };
+    }
+    it('sends only the destination lane with the moved item', async () => {
+      const h = largeLane();
+      await h.drop();
+      expect(h.notify).not.toHaveBeenCalled();
+      expect(h.move.mock.calls[0]![0].items.map((item) => item.itemId)).toEqual([h.stay[0]!.itemId, h.moved.itemId, h.stay[1]!.itemId]);
+      h.unmount();
+    });
+    it('undoes the move by restoring the original rank, without resending the source lane', async () => {
+      const h = largeLane();
+      await h.drop();
+      act(() => h.result.current.page.undoResourceOrder());
+      expect(h.notify).not.toHaveBeenCalled();
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ itemId: h.moved.itemId, resourceCd: '300', alternateRank: 6 })]);
+      expect(h.requests.map(({ request }) => [request.resourceCd, request.items.map((item) => item.itemId)]))
+        .toEqual([['301', h.stay.map((item) => item.itemId)]]);
+      act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
+      await h.acknowledge(0);
+      expect(h.result.current.history).toEqual([]);
+      h.unmount();
+    });
+    it('does not keep an undo that can never be sent when the rank cannot be restored', async () => {
+      const h = largeLane(undefined, 'grinding');
+      await h.drop();
+      act(() => h.result.current.page.undoResourceOrder());
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.not.objectContaining({ alternateRank: expect.anything() })]);
+      expect(h.notify).toHaveBeenCalledExactlyOnceWith('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error');
+      act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
+      await h.acknowledge(0);
+      expect(h.result.current.history).toEqual([]);
+      h.unmount();
+    });
+    it('returns the item to the shelf the same way', async () => {
+      const h = largeLane(true);
+      await h.drop();
+      act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(h.moved)).toBe(true); });
+      expect(h.notify).not.toHaveBeenCalled(); expect(h.requests).toEqual([]);
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ resourceCd: '300', alternateRank: 6 })]);
+      act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
+      expect(h.result.current.history).toEqual([]);
+      h.unmount();
+    });
+    it('keeps the shelf return retryable until the resource is saved when the rank cannot be restored', async () => {
+      const h = largeLane(true, 'grinding');
+      await h.drop();
+      act(() => { h.result.current.page.ganttMoves.onShelfReturn(h.moved); });
+      expect(h.result.current.history).toHaveLength(1);
+      act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
+      expect(h.result.current.history).toEqual([]);
+      h.unmount();
+    });
   });
   it('returns a shelf item to its original position between its neighbours', () => {
     const fixture = productionFixture(4, 1);

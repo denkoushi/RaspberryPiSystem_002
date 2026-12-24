@@ -17,6 +17,7 @@ import { KioskConnectivityStatus } from '../features/kiosk/connectivity/KioskCon
 import { hasOwnOfflineIndicator } from '../features/kiosk/connectivity/kioskInputLock';
 import { FingerPointerProvider } from '../features/kiosk/finger-pointer/FingerPointer';
 import { PLANNING_BOARD_BANNER_SLOT } from '../features/kiosk/grindingPlanningBoard/offline/PlanningBoardConnectivityBanner';
+import { PlanningBoardDeployConfirmed } from '../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { useInventoryOutboxReplay } from '../features/kiosk/inventory/offline/useInventoryOutboxReplay';
 import { InventoryNfcRouter } from '../features/kiosk/InventoryNfcRouter';
 import {
@@ -29,10 +30,12 @@ import {
 import { usesKioskImmersiveLayout } from '../features/kiosk/kioskImmersiveLayoutPolicy';
 import { useLoanOutboxReplay } from '../features/kiosk/loan/offline/useLoanOutboxReplay';
 import { usePalletOutboxReplay } from '../features/kiosk/pallet-visualization/offline/usePalletOutboxReplay';
+import { usePhotoBorrowOutboxReplay } from '../features/kiosk/photoBorrow/offline/usePhotoBorrowOutboxReplay';
 import { KioskPortalControls } from '../features/kiosk/portal/KioskPortalControls';
 import { useKioskPortalLargeScreen } from '../features/kiosk/portal/useKioskPortalLargeScreen';
 import { useKioskDeployment } from '../features/kiosk/useKioskDeployment';
 import { useKioskSessionBootstrap } from '../features/kiosk/useKioskSessionBootstrap';
+import { isPlanningBoardPath } from '../features/mobile-app-shell/registerMobileAppShell';
 import {
   proveNfcRuntimeReady,
   resolveNfcRuntimeContract
@@ -49,6 +52,7 @@ export function KioskLayout() {
   useInventoryOutboxReplay();
   useLoanOutboxReplay();
   usePalletOutboxReplay();
+  usePhotoBorrowOutboxReplay();
   const clientKey = getResolvedClientKey();
   const callTargetsQuery = useKioskCallTargets();
   const selfClientId = callTargetsQuery.data?.selfClientId ?? '';
@@ -58,7 +62,8 @@ export function KioskLayout() {
   const isPortal = location.pathname.replace(/\/$/, '') === KIOSK_INITIAL_ROUTE_PATHS.portal;
   const { largeScreen: portalLargeScreen, toggleLargeScreen } = useKioskPortalLargeScreen();
   const immersiveKioskLayout = usesKioskImmersiveLayout(location.pathname);
-  const planningBoardRoute = location.pathname.replace(/\/$/, '') === '/kiosk/production-schedule/planning-board';
+  const photoBorrowRoute = location.pathname.replace(/\/$/, '') === '/kiosk/photo';
+  const planningBoardRoute = isPlanningBoardPath(location.pathname);
   const headerRef = useRef<HTMLElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
   // キーボードでドック内を操作している間は、マウスが離れても自動では閉じない。
@@ -110,7 +115,7 @@ export function KioskLayout() {
       )}
     >
       {planningBoardRoute && <div id={PLANNING_BOARD_BANNER_SLOT} className="relative z-[100] shrink-0" />}
-      <KioskConnectivityStatus hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} />
+      <KioskConnectivityStatus hidden={planningBoardRoute || hasOwnOfflineIndicator(location.pathname)} allowInteraction={planningBoardRoute} allowInteractionWhenLocalOperation={photoBorrowRoute} />
       {/* 設定変更を監視してリダイレクト */}
       <KioskRedirect />
       <InventoryNfcRouter />
@@ -168,7 +173,9 @@ export function KioskLayout() {
       </header>
       <main className={clsx('flex min-h-0 flex-1 flex-col', isPortal || [KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH, KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH].includes(location.pathname.replace(/\/$/, '')) ? 'overflow-hidden' : 'gap-4 overflow-auto px-4 py-4')}>
         <h1 className="sr-only">キオスク</h1>
-        <Outlet context={{ portalLargeScreen }} />
+        <PlanningBoardDeployConfirmed.Provider value={deployStatusQuery.data !== undefined && deployStatusQuery.data.isMaintenance !== true}>
+          <Outlet context={{ portalLargeScreen }} />
+        </PlanningBoardDeployConfirmed.Provider>
       </main>
     </div>
   );

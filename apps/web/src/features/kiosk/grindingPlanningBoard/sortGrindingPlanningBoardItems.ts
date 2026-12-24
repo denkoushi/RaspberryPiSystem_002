@@ -3,7 +3,7 @@ import { compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } fr
 import { planningBoardItemResource } from './planningBoardItemResource';
 
 import type { PlanningBoardAllocation } from './types';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
 
 export function sortPlanningBoardResources(
@@ -73,6 +73,10 @@ export function planningBoardMachineIndex(item: GrindingPlanningBoardBar, resour
   return resource === null ? -1 : resources.indexOf(resource);
 }
 
+export function planningBoardPartFields(item: GrindingPlanningBoardItem) {
+  return [item.fseiban.trim(), item.fhincd.trim(), item.productNo.trim()];
+}
+
 export function comparePlanningBoardDueThenProduct(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
   return resolveGrindingPlanningBoardSortDueDate(left, 'alternate').localeCompare(resolveGrindingPlanningBoardSortDueDate(right, 'alternate')) ||
     (left.productNo ?? '').localeCompare(right.productNo ?? '');
@@ -100,7 +104,8 @@ export function compareGrindingPlanningBoardItems(
   right: GrindingPlanningBoardItem,
   seibanOrder: ReadonlyMap<string, number>,
   allocation: PlanningBoardAllocation,
-  view: GrindingPlanningBoardView = 'seiban'
+  view: GrindingPlanningBoardView = 'seiban',
+  rightOrder = seibanOrder
 ): number {
   if (view === 'resource' && allocation === 'alternate') {
     const band = compareNullableIsoDate(planningBoardRankBand(left, true), planningBoardRankBand(right, true));
@@ -111,7 +116,7 @@ export function compareGrindingPlanningBoardItems(
   }
 
   const leftSeibanOrder = seibanOrder.get(left.fseiban) ?? UNKNOWN_ORDER;
-  const rightSeibanOrder = seibanOrder.get(right.fseiban) ?? UNKNOWN_ORDER;
+  const rightSeibanOrder = rightOrder.get(right.fseiban) ?? UNKNOWN_ORDER;
   if (leftSeibanOrder !== rightSeibanOrder) return leftSeibanOrder - rightSeibanOrder;
 
   // Keep unregistered serials from interleaving by date or rank.
@@ -139,16 +144,65 @@ export function compareGrindingPlanningBoardItems(
   );
 }
 
+type ProcessOrders = Partial<Pick<GrindingPlanningBoardResponse, 'category' | 'resourceCategories' | 'processStates'>>;
+
+export function planningBoardResourceState(board: ProcessOrders | undefined, resource: string) {
+  const process = board?.category === 'all' ? board.resourceCategories?.[resource] : undefined;
+  return process && board?.processStates?.[process];
+}
+
+export function activePlanningBoardItem(board: ProcessOrders & {
+  allocation: PlanningBoardAllocation; activeFseibans?: ReadonlySet<string>;
+}) {
+  const fallback = (item: GrindingPlanningBoardItem) => board.activeFseibans?.has(item.fseiban) ?? true;
+  if (board.category !== 'all' || !board.processStates) return fallback;
+  const checked = new Map(Object.values(board.processStates).map(state => {
+    const active = new Set(state.registeredFseibans);
+    for (const value of state.uncheckedFseibans) active.delete(value);
+    return [state, active] as const;
+  }));
+  return (item: GrindingPlanningBoardItem) => {
+    const resource = resolveGrindingPlanningBoardResource(item, board.allocation);
+    const state = resource && planningBoardResourceState(board, resource);
+    return state ? checked.get(state)!.has(item.fseiban) : fallback(item);
+  };
+}
+
 export function sortGrindingPlanningBoardItems(
   items: readonly GrindingPlanningBoardItem[],
   seibanOrder: readonly string[],
   view: GrindingPlanningBoardView,
-  allocation: PlanningBoardAllocation
+  allocation: PlanningBoardAllocation,
+  board?: ProcessOrders
 ): GrindingPlanningBoardItem[] {
-  const orderBySeiban = new Map(seibanOrder.map((fseiban, index) => [fseiban, index] as const));
-  return items
-    .slice()
-    .sort((left, right) => {
-      return compareGrindingPlanningBoardItems(left, right, orderBySeiban, allocation, view);
-    })
+  const ranks = (order: readonly string[]) => new Map(order.map((fseiban, index) => [fseiban, index] as const));
+  const merged = ranks(seibanOrder);
+  if (view !== 'resource' || board?.category !== 'all' || !board.processStates) {
+    return items.slice().sort((left, right) => compareGrindingPlanningBoardItems(left, right, merged, allocation, view));
+  }
+  const byOrder = new Map<readonly string[], Map<string, number>>();
+  const itemRanks = (item: GrindingPlanningBoardItem) => {
+    const resource = resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定';
+    const order = planningBoardResourceState(board, resource)?.registeredFseibans;
+    if (!order) return merged;
+    if (!byOrder.has(order)) byOrder.set(order, ranks(order));
+    return byOrder.get(order)!;
+  };
+  return items.slice().sort((left, right) =>
+    compareGrindingPlanningBoardItems(left, right, itemRanks(left), allocation, view, itemRanks(right)));
+}
+
+/** The unfinished bars of one machine in the order its lane shows them. */
+export function planningBoardLaneBars(
+  resourceCd: string,
+  items: readonly GrindingPlanningBoardItem[],
+  testBars: readonly GrindingPlanningBoardTestBar[] | undefined,
+  seibanOrder: readonly string[],
+  board?: ProcessOrders,
+  allocation: PlanningBoardAllocation = 'alternate'
+): GrindingPlanningBoardBar[] {
+  const normal = sortGrindingPlanningBoardItems(items.filter(item => !item.isCompleted && !item.standardHoursMissing &&
+    (resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定') === resourceCd), seibanOrder, 'resource', allocation, board);
+  const tests = testBars?.filter(bar => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === resourceCd);
+  return tests?.length ? sortMixedPlanningBoardLane([...normal, ...tests]) : normal;
 }

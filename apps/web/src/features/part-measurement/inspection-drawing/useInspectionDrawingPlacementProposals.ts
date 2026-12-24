@@ -1,13 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { listPartMeasurementDrawingOcrCandidates } from '../../../api/domains/part-measurement';
 import {
   getInspectionDrawingPlacementProposals,
   postInspectionDrawingPlacementDecisions
 } from '../../../api/domains/part-measurement-placement';
+import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
 
 import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
+import { recordPlacementEvents, retryPlacementEvents } from './inspectionDrawingPlacementEvents';
 import { filterExistingPlacementRows, numberPlacementProposals, proposalToDrawingPoint } from './proposalToDrawingPoint';
 import { round6 } from './toleranceFields';
 
@@ -43,11 +45,14 @@ function emptySession(visualTemplateId: string | null, processGroup: PartMeasure
 
 export function useInspectionDrawingPlacementProposals({
   visualTemplateId, processGroup, enabled, clientKey, points, selectedPointId, onPointsChange, onSelectPoint, onPlaceMode,
-  onUndoableAction
+  onUndoableAction, markersVisible = true, savedRunId, restoredSession
 }: {
   visualTemplateId: string | null;
   processGroup: PartMeasurementProcessGroup;
   enabled: boolean;
+  markersVisible?: boolean;
+  savedRunId?: string;
+  restoredSession?: InspectionDrawingPoint['placedDuring'];
   clientKey?: string;
   points: InspectionDrawingPoint[];
   selectedPointId: string | null;
@@ -109,6 +114,46 @@ export function useInspectionDrawingPlacementProposals({
   );
   const unplaced = unplacedRows.filter((row) => !current.positions[row.id]);
 
+  const restoredRunId = restoredSession?.visualTemplateId === visualTemplateId && restoredSession.processGroup === processGroup
+    ? restoredSession.runId : undefined;
+  const runId = savedRunId ?? query.data?.runId ?? restoredRunId;
+  const tracking = useMemo(() => runId && visualTemplateId ? { runId, visualTemplateId, processGroup } : undefined,
+    [runId, visualTemplateId, processGroup]);
+  // A saved or restored run can differ from the run (or sibling drawing) whose proposals are on screen.
+  const proposalTracking = tracking && data?.runId === tracking.runId ? tracking : undefined;
+  const observed = useRef(new Set<string>());
+  useEffect(() => {
+    const retry = () => { void retryPlacementEvents(clientKey); };
+    retry();
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [clientKey]);
+  useEffect(() => {
+    if (!data?.runId || !tracking) return;
+    const key = tracking.runId + ':' + processGroup;
+    const first = !observed.current.has(key);
+    observed.current.add(key);
+    const shown = markersVisible && proposalTracking ? proposals.filter(({ id }) => {
+      const marker = key + ':' + id;
+      if (observed.current.has(marker)) return false;
+      observed.current.add(marker);
+      return true;
+    }) : [];
+    recordPlacementEvents(tracking, clientKey, [
+      ...(first ? [{ eventKey: createHaizenClientRecordId(), action: 'OPENED' as const }] : []),
+      ...shown.map(({ id }) => ({ eventKey: createHaizenClientRecordId(), action: 'SHOWN' as const, proposalId: id }))
+    ]);
+  }, [tracking, proposalTracking, clientKey, data, processGroup, markersVisible, proposals]);
+
+  const discard = (removed: InspectionDrawingPoint[]) => {
+    for (const { placementOrigin, pendingApproval, placedDuring } of removed) {
+      if (!placementOrigin?.proposalId || !pendingApproval || !placedDuring) continue;
+      recordPlacementEvents(placedDuring, clientKey, [{
+        action: 'DISCARDED_BEFORE_SAVE', eventKey: createHaizenClientRecordId(),
+        pointKey: placementOrigin.pointKey, proposalId: placementOrigin.proposalId, ...pendingApproval
+      }]);
+    }
+  };
   const isReading = (id: string) => Boolean(current.overrides[id]?.reading || readingRequests.current.has(id));
   const setTab = (tab: DrawingProposalTab) =>
     setSession((previous) => ({ ...previous, tab, armedId: null, selectedId: tab === 'proposals' ? previous.selectedId : null }));
@@ -193,8 +238,12 @@ export function useInspectionDrawingPlacementProposals({
       // Keep the saved point and the human-approved position identical.
       point.xRatio = position?.xRatio ?? row.markerXRatio;
       point.yRatio = position?.yRatio ?? row.markerYRatio;
+      if (proposalTracking) {
+        point.placementOrigin = { pointKey: createHaizenClientRecordId(), proposalId: row.id };
+        point.placedDuring = proposalTracking;
+        point.pendingApproval = { xRatio: point.xRatio, yRatio: point.yRatio };
+      } else if (!('reason' in row)) pending[row.id] = point.id;
       next.push(point);
-      if (!('reason' in row)) pending[row.id] = point.id;
       dismissed.push(row.id);
     }
     if (next.length === points.length) return;
@@ -208,6 +257,10 @@ export function useInspectionDrawingPlacementProposals({
     setSession((previous) => ({ ...previous, dismissed: [...previous.dismissed, row.id], selectedId: null }));
     const commit = () => {
       if ('reason' in row) return;
+      if (proposalTracking) {
+        recordPlacementEvents(proposalTracking, clientKey, [{ action: 'REJECTED', eventKey: createHaizenClientRecordId(), proposalId: row.id }]);
+        return;
+      }
       void postInspectionDrawingPlacementDecisions(visualTemplateId, { rejectedIds: [row.id], processGroup }, clientKey)
         .catch((error: unknown) => console.warn('AI案の却下記録に失敗しました。', error));
     };
@@ -258,12 +311,12 @@ export function useInspectionDrawingPlacementProposals({
       ? { ...previous, pending: {} }
       : previous);
     if (!visualTemplateId || !approvedIds.length) return;
-    void postInspectionDrawingPlacementDecisions(visualTemplateId, { approvedIds, approvedPositions }, clientKey)
+    void postInspectionDrawingPlacementDecisions(visualTemplateId, { processGroup, approvedIds, approvedPositions }, clientKey)
       .catch((error: unknown) => console.warn('AI案の承認記録に失敗しました。', error));
   };
 
   return {
-    proposals, unplaced, sourceDrawingName: data?.sourceDrawingName ?? null,
+    tracking, discard, proposals, unplaced, sourceDrawingName: data?.sourceDrawingName ?? null,
     selectedProposalId: current.selectedId, armedId: current.armedId, tab: current.tab,
     setTab, selectProposal, moveProposal, isReading, approve: (row: DrawingPlacementProposal) => approveRows([row]),
     approveAll: () => approveRows(proposals, true), reject, arm, placeArmed, flushApprovals

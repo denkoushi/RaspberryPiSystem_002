@@ -24,7 +24,10 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {
 } }));
 vi.mock('./state.js', async (original) => ({
   ...await original<typeof import('./state.js')>(),
-  getOrCreateState: async () => ({ version: 0, seibanOrder: ['lot'] }),
+  getOrCreateState: async () => {
+    const row = { seibanOrder: ['lot'], uncheckedFseibans: [], alternatePartKeys: [] };
+    return { version: 0, ...row, processStates: { grinding: row, cutting: row } };
+  },
   readPlanningSnapshotGenerationDetails: async () => ({ generationToken: 'generation' }),
   isPlanningStateAlignedWithGeneration: () => true,
   boardRevision: () => 'board',
@@ -94,7 +97,7 @@ beforeEach(() => {
   mocks.findPair.mockReset().mockResolvedValue(null);
   mocks.createPair.mockReset();
   mocks.transaction.mockReset().mockImplementation((run: (tx: unknown) => unknown) => run({
-    $queryRaw: mocks.raw,
+    $executeRaw: vi.fn(), $queryRaw: mocks.raw,
     productionScheduleGrindingPlanningBoardPair: { findFirst: mocks.findPair, create: mocks.createPair }
   }));
   mocks.unarrived.clear();

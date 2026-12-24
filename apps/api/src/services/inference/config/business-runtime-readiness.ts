@@ -1,11 +1,35 @@
 import type { LocalLlmRuntimeUseCase } from '../runtime/local-llm-runtime-control.port.js';
 
 import {
+  DS1214_PROFILE,
   type DgxActiveModelRuntimeState,
   parseDgxActiveModelRuntimeState,
 } from './dgx-active-model-runtime-state.js';
 
 export type { DgxActiveModelRuntimeState };
+
+export { DS1214_PROFILE };
+export const DS1214_READY_MS = 69 * 60_000;
+// Control 360s < gateway 390s < CP 405s < Pi5 420s. CP waits 68 min for readiness.
+export const DS1214_REQUEST_MS = 420_000;
+
+export async function postBusinessStart(fetchImpl: typeof fetch, url: string, init: RequestInit, signal: AbortSignal) {
+  for (;;) {
+    signal.throwIfAborted();
+    const response = await fetchImpl(url, { ...init, signal });
+    if (response.status !== 202) return response;
+    const pending = await response.json().catch(() => null);
+    if (pending?.action !== 'business-preemption-pending') throw new Error('Unexpected DGX start response');
+    const seconds = Number(response.headers.get('Retry-After'));
+    const delay = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, DS1214_REQUEST_MS) : 1000;
+    await new Promise<void>((resolve, reject) => {
+      signal.throwIfAborted();
+      const abort = () => { clearTimeout(timer); reject(signal.reason); };
+      const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, delay);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+  }
+}
 
 export const CAPABILITY_VISION = 'vision';
 

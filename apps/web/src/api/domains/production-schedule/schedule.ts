@@ -1,8 +1,9 @@
+import { boardHeaders, type BoardRequestId , PlanningBoardOperationRequest, ProductionSchedulePlant, ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
+
 import { api } from '../../http';
 
 import type { PlanningBoardPlant } from './grinding-planning-board';
 import type { SelfInspectionStatus } from '../../../features/part-measurement/types';
-import type { ProductionSchedulePlant , ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
 
 export interface ProductionScheduleRow {
   id: string;
@@ -128,6 +129,16 @@ export type KioskProductionScheduleCompletionIntent = 'complete' | 'incomplete';
  * キオスク生産日程: 完了状態を明示設定する（非トグル）。
  * 順位ボード・一覧の主経路。
  */
+export async function savePlanningBoardCompletion(
+  { rowId, ...body }: Extract<PlanningBoardOperationRequest, { operationType: 'completion' }>['payload'], operationId: BoardRequestId
+) {
+  const { data } = await api.put<{ itemId: string; itemRevision: string; overrideVersion: number; isCompleted: boolean;
+    sourceRevision: string; laneRevisions: Record<string, string>; previousLaneRevisions: Record<string, string> }>(
+    `/kiosk/production-schedule/${encodeURIComponent(rowId)}/completion`, body,
+    boardHeaders(operationId));
+  return data;
+}
+
 export async function setKioskProductionScheduleRowCompletion(
   rowId: string,
   intent: KioskProductionScheduleCompletionIntent

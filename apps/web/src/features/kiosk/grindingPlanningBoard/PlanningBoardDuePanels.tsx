@@ -36,7 +36,7 @@ export function PlanningBoardDuePanels({
           onClick={closeDueDetail}
         />
       ) : null}
-      <div className="fixed inset-y-0 right-0 z-50 flex max-w-full">
+      <div className="fixed bottom-0 right-0 top-[var(--planning-board-top-band,0px)] z-50 flex max-w-full">
         <LeaderBoardDueAssistPanel
           isOpen={dueDetailFseiban !== null}
           selectedFseiban={dueDetailFseiban}

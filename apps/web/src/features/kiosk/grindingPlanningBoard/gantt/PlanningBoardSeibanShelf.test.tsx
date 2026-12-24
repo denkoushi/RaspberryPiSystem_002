@@ -1,6 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { Profiler, createRef, useState } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
@@ -83,7 +83,7 @@ it('shows an entered count and dashed remaining tiles, then places the whole par
   expect(place).toHaveBeenCalledExactlyOnceWith(['b', 'c'], { resource: '022', bar: null, placement: 'after', left: 0 });
 });
 
-it('selects only the first unplaced tile from a part header, then deselects it, and filters only unplaced tiles', () => {
+it('selects only the first unplaced tile from a part header, then deselects it, and keeps placed tiles under 残り', () => {
   render(<PlanningBoardSeibanShelf {...props} />);
   fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
   fireEvent.click(screen.getByRole('button', { name: 'フランジ P1 ×2' }));
@@ -94,13 +94,11 @@ it('selects only the first unplaced tile from a part header, then deselects it, 
   expect(screen.queryByText('1件')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'フランジ P1 ×2' }));
   fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
-  expect(screen.queryByTestId('planning-shelf-tile-a')).not.toBeInTheDocument();
+  expect(screen.getByTestId('planning-shelf-tile-a')).toBeVisible();
   expect(screen.getByTestId('planning-shelf-tile-b')).toBeVisible();
   expect(screen.getByText('1件')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '選択を外す' }));
   expect(screen.queryByText('1件')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'すべて', exact: true }));
-  expect(screen.getByTestId('planning-shelf-tile-a')).toBeVisible();
 });
 
 it('filters by a substring of the seiban and retains a hidden selection', () => {
@@ -200,14 +198,32 @@ it('deletes the last digit and resets the search', () => {
   expect(screen.getByRole('button', { name: 'S30', exact: true })).toBeVisible();
 });
 
-it('shows only columns that match both the search and the remaining filter', () => {
-  render(<PlanningBoardSeibanShelf {...searchProps} />);
+it('shows only columns that match both the search and the remaining filter, hiding only fully completed columns', () => {
+  const completedOthers = searchableItems.map(item => item.fseiban === 'S1' ? item : { ...item, isCompleted: true });
+  render(<PlanningBoardSeibanShelf {...searchProps} columns={buildPlanningBoardSeibanShelf(completedOthers, [], ['021'], searchableColors)} />);
   pressShelfDigits('1');
   expect(screen.getByRole('button', { name: 'S21', exact: true })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
   expect(screen.getByRole('button', { name: 'S1', exact: true })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'S21', exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'S30', exact: true })).not.toBeInTheDocument();
+});
+
+it('keeps a column whose tiles are all placed but not completed under 残り', () => {
+  render(<PlanningBoardSeibanShelf {...searchProps} />);
+  expect(screen.getByRole('button', { name: 'S21', exact: true })).toHaveTextContent('1/1');
+  fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
+  expect(screen.getByTestId('planning-shelf-tile-d')).toBeVisible();
+});
+
+it('hides only the completed tile of a partly completed column under 残り', () => {
+  const partly = items.map(item => item.itemId === 'c' ? { ...item, isCompleted: true } : item);
+  render(<PlanningBoardSeibanShelf {...props} columns={buildPlanningBoardSeibanShelf(partly, [], ['021'], colors)} />);
+  fireEvent.click(screen.getByRole('button', { name: '残り', exact: true }));
+  expect(screen.getByRole('button', { name: 'S1', exact: true })).toBeVisible();
+  expect(screen.getByTestId('planning-shelf-tile-a')).toBeVisible();
+  expect(screen.getByTestId('planning-shelf-tile-b')).toBeVisible();
+  expect(screen.queryByTestId('planning-shelf-tile-c')).not.toBeInTheDocument();
 });
 
 it('keeps only one tile selected: a second tile replaces the first and a pressed tile deselects', () => {
@@ -484,8 +500,8 @@ it('retains offscreen tile selections across window unmounts and reopening', asy
 
 it('reveals a pressed overscan header and adjusts the window on resize and filtering near the end', async () => {
   const width = measureShelf();
-  const partlyPlaced = manyItems.map((item, index) => index < 10 ? { ...item, originalResourceCd: '021' } : item);
-  const columns = buildPlanningBoardSeibanShelf(partlyPlaced, [], ['021'], manyColors);
+  const partlyCompleted = manyItems.map((item, index) => index < 10 ? { ...item, isCompleted: true } : item);
+  const columns = buildPlanningBoardSeibanShelf(partlyCompleted, [], ['021'], manyColors);
   render(<PlanningBoardSeibanShelf {...manyProps} columns={columns} />);
   const strip = screen.getByRole('group', { name: '製番の棚' });
   fireEvent.click(screen.getByRole('button', { name: 'S3', exact: true }));
@@ -688,15 +704,16 @@ it('underlines the seiban in the title only while one of its shown tiles has the
   expectUnderlined('S21');
   fireEvent.click(screen.getByRole('button', { name: '機種名' }));
   expectUnderlined('S21');
-  // 残り hides the placed tile, so nothing in S1 has the frame any more.
-  rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId="a" />);
+  // 残り hides the completed tile, so nothing in S1 has the frame any more.
+  const completedA = { ...searchProps, columns: buildPlanningBoardSeibanShelf(searchableItems.map(item => item.itemId === 'a' ? { ...item, isCompleted: true } : item), [], ['021'], searchableColors) };
+  rerender(<PlanningBoardSeibanShelf {...completedA} highlightedItemId="a" />);
   expect(title('S1')).toHaveClass('z-[2]', 'motion-safe:animate-seiban-float-blink');
   fireEvent.click(screen.getByRole('button', { name: '残り' }));
   expect(screen.queryByTestId('planning-shelf-tile-a')).toBeNull();
   expect(title('S1')).not.toHaveClass('z-[2]');
   fireEvent.click(screen.getByRole('button', { name: 'すべて' }));
   expectUnderlined('S1');
-  rerender(<PlanningBoardSeibanShelf {...searchProps} highlightedItemId={null} />);
+  rerender(<PlanningBoardSeibanShelf {...completedA} highlightedItemId={null} />);
   expectUnderlined();
 });
 
@@ -762,4 +779,112 @@ it('caps the default shelf height with the drag ceiling, so dragging up from it 
   fireEvent.pointerMove(handle, { pointerId: 1, clientY: 450 });
   expect(viewport.style.height).toBe('322px');
   vi.unstubAllGlobals();
+});
+
+function renderHoldable(overrides: Partial<ComponentProps<typeof PlanningBoardSeibanShelf>> = {}, completion: Record<string, unknown> = {}, members: GrindingPlanningBoardItem[] = items) {
+  const onComplete = vi.fn().mockResolvedValue(undefined);
+  const onDragPreview = vi.fn();
+  const value = { items: [], onToggle: vi.fn(), onComplete, pendingIds: new Set<string>(), disabled: false, refresh: vi.fn(), ...completion };
+  render(<PlanningBoardShelfCompletionContext.Provider value={value}><PlanningBoardSeibanShelf {...props}
+    columns={buildPlanningBoardSeibanShelf(members, [], ['021', '503'], colors)}
+    resources={['021', '503']} actions={{ canMove: () => true, move: vi.fn(), reorder: vi.fn() }}
+    getDrop={() => null} onDragPreview={onDragPreview} {...overrides} /></PlanningBoardShelfCompletionContext.Provider>);
+  return { onComplete, onDragPreview };
+}
+const press = { button: 0, pointerId: 1, isPrimary: true, clientX: 10, clientY: 10 };
+
+describe('holding a chip', () => {
+  // jsdom has no PointerEvent, so button, position and isPrimary would be dropped.
+  class TestPointerEvent extends MouseEvent {
+    readonly pointerId: number;
+    readonly isPrimary: boolean;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 1;
+      this.isPrimary = init.isPrimary ?? true;
+    }
+  }
+  beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal('PointerEvent', TestPointerEvent); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('completes that chip once at 500ms, and the release does not select it', () => {
+    const { onComplete } = renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    fireEvent.pointerDown(chip, press);
+    act(() => { vi.advanceTimersByTime(499); });
+    expect(onComplete).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ itemId: 'a' })]);
+    fireEvent.pointerUp(chip, press);
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'false');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onComplete).toHaveBeenCalledOnce();
+    fireEvent.pointerDown(chip, press);
+    fireEvent.pointerUp(chip, press);
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each([
+    ['pointer', () => fireEvent.pointerDown(document.body, press)],
+    ['key', () => fireEvent.keyDown(document.body, { key: 'Enter' })]
+  ])('does not swallow the next %s press when the hold ended without a click', (_name, next) => {
+    renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    fireEvent.pointerDown(chip, press);
+    act(() => { vi.advanceTimersByTime(500); });
+    fireEvent.pointerUp(chip, press);
+    next();
+    fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
+    expect(screen.getByTestId('planning-shelf-tile-b')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('completes only the held chip of a larger selection and leaves the others selected', () => {
+    const { onComplete } = renderHoldable({ entered: { only: true, place: vi.fn(), selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() } });
+    fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
+    fireEvent.click(screen.getByTestId('planning-shelf-tile-b'));
+    fireEvent.pointerDown(screen.getByTestId('planning-shelf-tile-a'), press);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ itemId: 'a' })]);
+    expect(screen.getByTestId('planning-shelf-tile-a')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('planning-shelf-tile-b')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each([
+    ['released early', (chip: HTMLElement) => fireEvent.pointerUp(chip, press)],
+    ['dragged 8px', (chip: HTMLElement) => fireEvent.pointerMove(chip, { ...press, clientX: 18 })],
+    ['cancelled', (chip: HTMLElement) => fireEvent.pointerCancel(chip, press)],
+    ['window blurred', () => fireEvent.blur(window)]
+  ])('does not complete when %s', (_name, interrupt) => {
+    const { onComplete } = renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    fireEvent.pointerDown(chip, press);
+    act(() => { vi.advanceTimersByTime(300); });
+    interrupt(chip);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('does not complete from a second finger or from the part heading', () => {
+    const { onComplete } = renderHoldable({ entered: { only: true, place: vi.fn(), selectedBars: new Set(), clearBars: vi.fn(), again: vi.fn() } });
+    fireEvent.pointerDown(screen.getByTestId('planning-shelf-tile-a'), { ...press, isPrimary: false });
+    act(() => { vi.advanceTimersByTime(1000); });
+    fireEvent.pointerDown(screen.getByRole('button', { name: /フランジ.*P1/ }), press);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Parameters<typeof renderHoldable>]>([
+    ['the shelf is disabled', [{ disabled: true }]],
+    ['completion is disabled', [{}, { disabled: true }]],
+    ['the chip is being saved', [{}, { pendingIds: new Set(['a']) }]],
+    ['the chip is already completed', [{}, {}, items.map(item => ({ ...item, isCompleted: true }))]],
+    ['the standard hours are missing', [{}, {}, items.map(item => ({ ...item, standardHoursMissing: true }))]]
+  ])('does not complete when %s', (_name, args) => {
+    const { onComplete } = renderHoldable(...args);
+    fireEvent.pointerDown(screen.getByTestId('planning-shelf-tile-a'), press);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
 });

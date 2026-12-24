@@ -13,7 +13,7 @@ import {
 } from '../../api/hooks';
 import { productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
 import { KioskDatePickerModal } from '../../components/kiosk/KioskDatePickerModal';
-import { KioskKeyboardModal } from '../../components/kiosk/KioskKeyboardModal';
+import { KioskKeyboardDraftModal } from '../../components/kiosk/KioskKeyboardModal';
 import { KioskNoteModal } from '../../components/kiosk/KioskNoteModal';
 import { ManualOrderLowerPaneCollapsibleToolbar } from '../../components/kiosk/manualOrder/ManualOrderLowerPaneCollapsibleToolbar';
 import { ProductionOrderSearchModal } from '../../components/kiosk/ProductionOrderSearchModal';
@@ -186,7 +186,6 @@ export function ProductionSchedulePage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(1200);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
-  const [keyboardValue, setKeyboardValue] = useState('');
   const [selectedOrderNumbers, setSelectedOrderNumbers] = useState<string[]>([]);
   const {
     normalizedActiveQueries,
@@ -597,12 +596,11 @@ export function ProductionSchedulePage() {
   };
 
   const openKeyboard = () => {
-    setKeyboardValue(inputQuery);
     setIsKeyboardOpen(true);
   };
 
-  const confirmKeyboard = () => {
-    setSearchConditions({ inputQuery: keyboardValue });
+  const confirmKeyboard = (value: string) => {
+    setSearchConditions({ inputQuery: value });
     setIsKeyboardOpen(false);
   };
 
@@ -841,10 +839,9 @@ export function ProductionSchedulePage() {
         onCancel={closeNoteModal}
         onCommit={commitNote}
       />
-      <KioskKeyboardModal
+      <KioskKeyboardDraftModal
         isOpen={isKeyboardOpen}
-        value={keyboardValue}
-        onChange={setKeyboardValue}
+        initialValue={inputQuery}
         onCancel={() => setIsKeyboardOpen(false)}
         onConfirm={confirmKeyboard}
       />

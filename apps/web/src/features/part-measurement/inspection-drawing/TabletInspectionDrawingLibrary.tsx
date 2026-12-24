@@ -1,11 +1,12 @@
 import clsx from 'clsx';
-import { useState } from 'react';
+import { createContext, memo, useContext, useDeferredValue, useEffect, useState } from 'react';
 import { Link, useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { getResolvedClientKey } from '../../../api/client';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { invButton, invButtonDanger, invButtonPrimary, invField, invSeg, invTag } from '../../kiosk/inventory/inventoryUi';
 import { formatResourceCdWithJapaneseNames } from '../../kiosk/leaderOrderBoard/formatResourceCdWithJapaneseNames';
+import { ViewerStartPageButton } from '../../kiosk/viewer/ViewerStartPageButton';
 import { selfInspectionModeDisplayLabel } from '../selfInspectionModeDisplayLabel';
 
 import { inspectionDrawingLineageGroupKey } from './inspectionDrawingLineageGroupKey';
@@ -20,13 +21,14 @@ import { tabletEditorPaths, useTabletDrawingRotation } from './tabletInspectionD
 import { useInspectionDrawingLibrary } from './useInspectionDrawingLibrary';
 import { useInspectionDrawingVisualLibrary } from './useInspectionDrawingVisualLibrary';
 
-import type { PartMeasurementVisualTemplateDto } from '../types';
-import type { ReactNode } from 'react';
+import type { KioskInspectionDrawingTemplateSummaryDto, PartMeasurementProcessGroup, PartMeasurementVisualTemplateDto } from '../types';
+import type { ComponentType, ReactNode } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 const processOptions = [['cutting', '切削'], ['grinding', '研削']] as const;
 const tabOptions = [['templates', 'テンプレート'], ['visuals', '図面ライブラリ']] as const;
-const row = 'flex min-h-[60px] items-center gap-2 border-b border-inv-line px-2 py-1.5 max-sm:flex-wrap';
+// 画面の外の行は、見える所まで来てから配置を計算する。48px は余白と枠線を除いた1行の高さ。
+const row = '[content-visibility:auto] [contain-intrinsic-size:auto_48px] flex min-h-[60px] items-center gap-2 border-b border-inv-line px-2 py-1.5 max-sm:flex-wrap';
 const details = 'flex min-w-0 flex-1 flex-col gap-0.5';
 const rowMeta = 'flex flex-wrap items-center gap-x-2 text-xs font-semibold text-inv-muted';
 const touch = 'min-h-12 min-w-12';
@@ -36,6 +38,8 @@ const dangerAction = clsx(invButtonDanger, touch, '!px-2.5');
 const field = clsx(invField, touch);
 const pane = 'min-h-0 min-w-0 flex-1 overflow-y-auto';
 const notice = 'px-3 py-2 text-sm font-semibold text-inv-muted';
+const FIRST_ROWS = 20;
+const firstRows = <T,>(rows: T[]) => rows.length > FIRST_ROWS ? rows.slice(0, FIRST_ROWS) : rows;
 
 export function TabletInspectionDrawingLibraryRoute() {
   return (
@@ -60,6 +64,84 @@ function EditorAnchor({ to, children, ...props }: { to: string; children: ReactN
   return <a href={to} {...props}>{children}</a>;
 }
 
+type EditorLinkType = ComponentType<{ to: string; children: ReactNode; className?: string; title?: string }>;
+
+const VisualRow = memo(function VisualRow({ visual, processGroups, EditorLink, onRename }: {
+  visual: PartMeasurementVisualTemplateDto;
+  processGroups: PartMeasurementProcessGroup[] | undefined;
+  EditorLink: EditorLinkType;
+  onRename: (visual: PartMeasurementVisualTemplateDto) => void;
+}) {
+  return (
+    <div className={row}>
+      <div className={details}>
+        <span className="truncate font-semibold" title={visual.name}>{visual.name}</span>
+        <div className={rowMeta}>登録 {formatVisualLibraryTimestamp(visual.createdAt)}</div>
+      </div>
+      <div className="flex shrink-0 gap-1">
+        {processOptions.map(([process, label]) =>
+          processGroups?.includes(process) ? (
+            <button key={process} type="button" className={action} disabled>{label}</button>
+          ) : (
+            <EditorLink key={process} className={primaryAction} to={tabletEditorPaths.create(visual.id, process)}
+              title={`${label}で新規作成`}>{label}</EditorLink>
+          )
+        )}
+        <button type="button" className={action} onClick={() => onRename(visual)}>名称</button>
+      </div>
+    </div>
+  );
+});
+
+// 読込中の切り替えで行全体を描き直さず、このボタンだけを変える。
+const BusyContext = createContext(false);
+
+function RetireButton({ active, onClick }: { active: boolean; onClick: () => void }) {
+  const busy = useContext(BusyContext);
+  return <button type="button" className={dangerAction} disabled={busy || !active} onClick={onClick}>無効</button>;
+}
+
+const TemplateRow = memo(function TemplateRow({ template, resourceNameMap, EditorLink, onHistory, onRetire }: {
+  template: KioskInspectionDrawingTemplateSummaryDto;
+  resourceNameMap: Record<string, string[]>;
+  EditorLink: EditorLinkType;
+  onHistory: (groupKey: string) => void;
+  onRetire: (template: KioskInspectionDrawingTemplateSummaryDto) => Promise<void>;
+}) {
+  const name = template.visualTemplate?.name ?? '未設定';
+  const process = processOptions.find(([value]) => value === template.processGroup)?.[1] ?? '—';
+  const resources = activeResourceCdsForTemplate(template);
+  return (
+    <div className={row}>
+      <div className={details}>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <b>{template.fhincd}</b>
+          <span className="truncate" title={name}>{name}</span>
+        </div>
+        <div className={rowMeta}>
+          <span className={invTag}>{process}</span>
+          <span title={resources.map((cd) => formatResourceCdWithJapaneseNames(cd, resourceNameMap)).join(' / ')}>
+            資源 {resources.join(', ')}
+          </span>
+          <span>点 {template.itemCount}</span>
+          <span>更新 {formatVisualLibraryTimestamp(template.updatedAt)}</span>
+          <span>{selfInspectionModeDisplayLabel(template.selfInspectionMode, template.selfInspectionFixedCount)}</span>
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap gap-1">
+        <EditorLink to={tabletEditorPaths.edit(template.id)} className={primaryAction}>編集</EditorLink>
+        {INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED && (
+          <a href={kioskInspectionDrawingTemplatePrintPath(template.id)} target="_blank" rel="noopener noreferrer" className={action}>帳票</a>
+        )}
+        {template.isActive && <EditorLink to={tabletEditorPaths.draft(template.id)} className={action}>雛形</EditorLink>}
+        <button type="button" className={action}
+          onClick={() => onHistory(inspectionDrawingLineageGroupKey(template))}>履歴</button>
+        <RetireButton active={template.isActive} onClick={() => { void onRetire(template); }} />
+      </div>
+    </div>
+  );
+});
+
 function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: NavigateFunction }) {
   useTabletDrawingRotation();
   const EditorLink = navigate ? Link : EditorAnchor;
@@ -70,7 +152,21 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
   const library = useInspectionDrawingLibrary({ tablet: true });
   const drawings = useInspectionDrawingVisualLibrary({ clientKey, tablet: true });
   const { filters, loading, error, setVisualName, setFhincd, setResourceCd, setProcessFilter } = library.templateLibrary;
+  // 行の描き直しは入力や切り替えに順番を譲る。
+  const deferredTemplates = useDeferredValue(library.visibleTemplateRows);
+  const deferredVisuals = useDeferredValue(drawings.visuals);
+  const deferredResourceNameMap = useDeferredValue(library.resourceNameMap);
+  // 最初の表示は先頭だけ描き、残りは後回しの描画で続ける。
+  const templates = library.visibleTemplateRows.length && deferredTemplates.length
+    ? deferredTemplates : firstRows(library.visibleTemplateRows);
+  const visuals = drawings.visuals.length && deferredVisuals.length ? deferredVisuals : firstRows(drawings.visuals);
   const busy = loading || library.retireBusy;
+  // 新しい一覧に無い行の「履歴」を押したときは、空の履歴を出さない。
+  const { historyGroupKey, setHistoryGroupKey } = library;
+  const hasHistory = library.activeHistoryTemplates.length > 0;
+  useEffect(() => {
+    if (historyGroupKey && !hasHistory) setHistoryGroupKey(null);
+  }, [hasHistory, historyGroupKey, setHistoryGroupKey]);
   const reload = () => {
     library.reloadTemplatesAndVisualAvailability();
     void drawings.reload();
@@ -124,6 +220,7 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
           {library.showInactiveTemplates ? '無効ON' : '無効OFF'}
         </button>
         <button type="button" className={action} disabled={busy || drawings.loading} onClick={reload}>再読込</button>
+        <ViewerStartPageButton page="inspectionDrawing" noticeBottom={16} />
       </div>
 
       <TabletInspectionDrawingLocalRows clientKey={clientKey} EditorLink={EditorLink} />
@@ -135,24 +232,9 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
             <p className={notice}>{drawings.loading ? '読込中…' : drawings.debouncedQuery
               ? '条件に合う図面はありません。' : '登録済み図面はありません。'}</p>
           )}
-          {drawings.visuals.map((visual) => (
-            <div key={visual.id} className={row}>
-              <div className={details}>
-                <span className="truncate font-semibold" title={visual.name}>{visual.name}</span>
-                <div className={rowMeta}>登録 {formatVisualLibraryTimestamp(visual.createdAt)}</div>
-              </div>
-              <div className="flex shrink-0 gap-1">
-                {processOptions.map(([process, label]) =>
-                  library.processGroupsByVisualId[visual.id]?.includes(process) ? (
-                    <button key={process} type="button" className={action} disabled>{label}</button>
-                  ) : (
-                    <EditorLink key={process} className={primaryAction} to={tabletEditorPaths.create(visual.id, process)}
-                      title={`${label}で新規作成`}>{label}</EditorLink>
-                  )
-                )}
-                <button type="button" className={action} onClick={() => setRenameTarget(visual)}>名称</button>
-              </div>
-            </div>
+          {visuals.map((visual) => (
+            <VisualRow key={visual.id} visual={visual} processGroups={library.processGroupsByVisualId[visual.id]}
+              EditorLink={EditorLink} onRename={setRenameTarget} />
           ))}
         </section>
 
@@ -161,51 +243,23 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
           {library.visibleTemplateRows.length === 0 && !error && (
             <p className={notice}>{loading ? '読込中…' : '条件に合う検査図面はありません。'}</p>
           )}
-          {library.visibleTemplateRows.map((template) => {
-            const name = template.visualTemplate?.name ?? '未設定';
-            const process = processOptions.find(([value]) => value === template.processGroup)?.[1] ?? '—';
-            const resources = activeResourceCdsForTemplate(template);
-            return (
-              <div key={inspectionDrawingLineageGroupKey(template)} className={row}>
-                <div className={details}>
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <b>{template.fhincd}</b>
-                    <span className="truncate" title={name}>{name}</span>
-                  </div>
-                  <div className={rowMeta}>
-                    <span className={invTag}>{process}</span>
-                    <span title={resources.map((cd) => formatResourceCdWithJapaneseNames(cd, library.resourceNameMap)).join(' / ')}>
-                      資源 {resources.join(', ')}
-                    </span>
-                    <span>点 {template.itemCount}</span>
-                    <span>更新 {formatVisualLibraryTimestamp(template.updatedAt)}</span>
-                    <span>{selfInspectionModeDisplayLabel(template.selfInspectionMode, template.selfInspectionFixedCount)}</span>
-                  </div>
-                </div>
-                <div className="flex shrink-0 flex-wrap gap-1">
-                  <EditorLink to={tabletEditorPaths.edit(template.id)} className={primaryAction}>編集</EditorLink>
-                  {INSPECTION_DRAWING_PRINT_PRODUCTION_ENABLED && (
-                    <a href={kioskInspectionDrawingTemplatePrintPath(template.id)} target="_blank" rel="noopener noreferrer" className={action}>帳票</a>
-                  )}
-                  {template.isActive && <EditorLink to={tabletEditorPaths.draft(template.id)} className={action}>雛形</EditorLink>}
-                  <button type="button" className={action}
-                    onClick={() => library.setHistoryGroupKey(inspectionDrawingLineageGroupKey(template))}>履歴</button>
-                  <button type="button" className={dangerAction} disabled={busy || !template.isActive}
-                    onClick={() => void library.handleRetireTemplate(template)}>無効</button>
-                </div>
-              </div>
-            );
-          })}
+          <BusyContext.Provider value={busy || templates !== library.visibleTemplateRows}>
+            {templates.map((template) => (
+              <TemplateRow key={inspectionDrawingLineageGroupKey(template)} template={template}
+                resourceNameMap={deferredResourceNameMap} EditorLink={EditorLink}
+                onHistory={setHistoryGroupKey} onRetire={library.handleRetireTemplate} />
+            ))}
+          </BusyContext.Provider>
         </section>
       </div>
 
       <InspectionDrawingTemplateHistoryDialog
-        isOpen={Boolean(library.historyGroupKey)}
+        isOpen={hasHistory}
         templateName={library.activeHistoryTitle}
         templates={library.activeHistoryTemplates}
-        onClose={() => library.setHistoryGroupKey(null)}
+        onClose={() => setHistoryGroupKey(null)}
         onOpen={(template) => {
-          library.setHistoryGroupKey(null);
+          setHistoryGroupKey(null);
           const path = tabletEditorPaths.edit(template.id);
           if (navigate) void navigate(path);
           else window.location.assign(path);

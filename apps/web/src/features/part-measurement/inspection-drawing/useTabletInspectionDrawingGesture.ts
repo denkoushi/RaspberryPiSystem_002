@@ -2,7 +2,6 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   constrainDrawingView,
-  drawingInverseScale,
   drawingRatiosAt,
   fitDrawingView,
   focusDrawingView,
@@ -10,10 +9,9 @@ import {
   pinchDrawingView,
   resizeDrawingView,
   resolveDrawingGesture,
-  TABLET_DRAWING_HOLD_MS,
-  TABLET_DRAWING_LIVE_INVERSE_STEP,
-  TABLET_DRAWING_RELAYER_RATIO
+  TABLET_DRAWING_HOLD_MS
 } from './tabletInspectionDrawingGesture';
+import { useDrawingLayerPaint } from './useDrawingLayerPaint';
 
 import type {
   DrawingBounds, DrawingDrag, DrawingGesture, DrawingPosition, DrawingRatios, DrawingView
@@ -68,39 +66,12 @@ export function useTabletInspectionDrawingGesture(
   onImageTap: (ratios: DrawingRatios) => void
 ) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const layerRef = useRef<HTMLDivElement>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
+  const { layerRef, overlayRef, paintView, dropLayers } = useDrawingLayerPaint();
   const viewRef = useRef<DrawingView | null>(null);
   const previousBounds = useRef<DrawingBounds | null>(null);
   const [committedView, setCommittedView] = useState<DrawingView | null>(null);
-  const painted = useRef<DrawingView | null>(null);
-  const rasterScale = useRef<number | null>(null);
-  const inverse = useRef<ReturnType<typeof drawingInverseScale> | null>(null);
   const session = useRef<Session | null>(null);
   const frame = useRef<number | null>(null);
-
-  const paintView = useCallback((view: DrawingView, live = false) => {
-    const layer = layerRef.current;
-    if (!layer) return;
-    // Own GPU layers only while fingers move, so the drawing is redrawn sharp at the final zoom.
-    // Markers and lines get a layer of their own, so resizing them does not redraw the drawing image.
-    // The layer's white background keeps Chrome from treating it as a bare image and redrawing it mid-zoom.
-    // A layer keeps the detail of the zoom it was made at; after zooming far out, drop it for one frame so it is remade coarser.
-    const keep = live && !(rasterScale.current && view.scale < rasterScale.current * TABLET_DRAWING_RELAYER_RATIO);
-    rasterScale.current = keep ? rasterScale.current ?? view.scale : null;
-    for (const style of [layer.style, overlayRef.current?.style]) {
-      if (keep) style?.setProperty('will-change', 'transform');
-      else style?.removeProperty('will-change');
-    }
-    overlayRef.current?.toggleAttribute('data-drawing-live', keep);
-    if (painted.current?.x !== view.x || painted.current.y !== view.y || painted.current.scale !== view.scale) {
-      layer.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-      painted.current = view;
-    }
-    const next = drawingInverseScale(inverse.current, view.scale, live ? TABLET_DRAWING_LIVE_INVERSE_STEP : 0);
-    if (next !== inverse.current) layer.style.setProperty('--drawing-inverse-scale', String(next.inverse));
-    inverse.current = next;
-  }, []);
 
   const schedulePaint = () => {
     if (frame.current !== null) return;
@@ -120,10 +91,7 @@ export function useTabletInspectionDrawingGesture(
   const clearSession = useCallback(() => {
     if (frame.current !== null) window.cancelAnimationFrame(frame.current);
     frame.current = null;
-    rasterScale.current = null;
-    layerRef.current?.style.removeProperty('will-change');
-    overlayRef.current?.style.removeProperty('will-change');
-    overlayRef.current?.removeAttribute('data-drawing-live');
+    dropLayers();
     const current = session.current;
     session.current = null;
     if (!current) return;
@@ -133,7 +101,7 @@ export function useTabletInspectionDrawingGesture(
     for (const id of current.contacts.keys()) {
       if (viewport?.hasPointerCapture?.(id)) viewport.releasePointerCapture(id);
     }
-  }, []);
+  }, [dropLayers]);
 
   const commitView = useCallback((view: DrawingView) => {
     viewRef.current = view;
