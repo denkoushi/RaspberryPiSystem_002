@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { prelockPlanningSourceWrites } from '../grinding-planning-board/source-row-lock.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, findSessakuPieceWinner, isGrindingPieceKey, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, findSessakuPieceWinner, isGrindingPieceKey, lockSessakuPieceParts, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './piece-key.js';
 import { reconcileSessakuPieceQuantities } from './piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
 
@@ -44,10 +44,10 @@ export async function synchronizeSessakuPieceSources(tx: Prisma.TransactionClien
 }
 export async function lockAllSessakuPieceSets(tx: Prisma.TransactionClient, mailCriticalLocked = false) {
   const sets = await tx.productionScheduleSessakuPieceSet.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }, include: { pieces: true }
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }
   });
   if (sets.length && !mailCriticalLocked) await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-  await acquireSessakuPieceLogicalLocks(tx, sets);
+  await lockSessakuPieceParts(tx, sets);
   return sets;
 }
 

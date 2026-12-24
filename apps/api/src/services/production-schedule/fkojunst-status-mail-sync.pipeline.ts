@@ -37,8 +37,8 @@ const CREATE_MANY_CHUNK_SIZE = 200;
 const PROCESS_CHANGE_RESIDUAL_EVIDENCE_CREATE_MANY_CHUNK_SIZE = 200;
 // Pi5 で100万行以上のソートと分割読みを許す。共通ロックの外で読む。
 const MAIL_READ_TX_TIMEOUT_MS = 900_000;
-// Pi5で約8万行の世代確認と全件置換が60秒を超えるため、同一原子処理の上限を確保する。
-const REPLACEMENT_TX_TIMEOUT_MS = 300_000;
+// Pi5で約8万行の世代確認と全件置換に、分割した組の外部完了の作り直しが続く。途中で切ると全部を取り消してやり直し、鍵を持つ時間がかえって延びる(KB-458)。
+const REPLACEMENT_TX_TIMEOUT_MS = 600_000;
 const REPLACEMENT_TX_MAX_WAIT_MS = 15_000;
 
 const ALLOWED_STATUS = new Set(['C', 'P', 'S', 'R', 'X', 'O']);

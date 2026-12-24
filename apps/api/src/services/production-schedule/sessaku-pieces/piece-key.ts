@@ -63,14 +63,17 @@ const LOCK_SLOTS = 2048;
  */
 export async function acquireSessakuPieceLogicalLocks(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[], options: { onlyPartsWithSets?: boolean } = {}): Promise<ReadonlySet<string>> {
   const related = await readRelatedSessakuPieceKeys(tx, keys, options.onlyPartsWithSets);
-  const lockedKeys = new Set(related.map(encodeSessakuPieceKey));
-  const locks = [...new Set(related.map(sessakuPieceLockName))].sort();
-  if (!locks.length) return lockedKeys;
+  await lockSessakuPieceParts(tx, related);
+  return new Set(related.map(encodeSessakuPieceKey));
+}
+/** Same locks without collecting the related keys, for callers that already hold every piece set. */
+export async function lockSessakuPieceParts(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[]): Promise<void> {
+  const locks = [...new Set(keys.map(sessakuPieceLockName))].sort();
+  if (!locks.length) return;
   // The subquery fixes one global slot order, so two overlapping calls cannot deadlock.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sessaku-pieces'), slot)
     FROM (SELECT DISTINCT (hashtextextended(k, 0) & ${LOCK_SLOTS - 1})::int AS slot
       FROM unnest(${locks}::text[]) AS k ORDER BY slot) AS logical_locks`;
-  return lockedKeys;
 }
 export function sessakuPieceLockName({ fseiban, fhincd }: SessakuPieceLogicalKey) {
   return `sessaku-pieces:${PRODUCTION_SCHEDULE_DASHBOARD_ID}:${JSON.stringify([fseiban, fhincd])}`;

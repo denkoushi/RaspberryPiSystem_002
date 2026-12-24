@@ -115,6 +115,8 @@ function winnerCompletionCtes(excludedResourceCds: string[]): Prisma.Sql {
   `;
 }
 
+const PIECE_READ_SEIBANS = 100;
+
 /**
  * FKOJUNST_Status の厳密一致 C/X と、付け替え先の C を外部完了に反映する。
  * 未完了の付け替え先も負荷集計用に保存する。手動完了は集計時に除外する。
@@ -136,13 +138,13 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
   if (sets.length) {
     const rows = await executor.$queryRaw<Array<SessakuPieceLogicalKey & { id: string; external: boolean | null }>>`
       WITH ranked AS (${buildMaxProductNoRankedRowsSql({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, withRowData: true })})
-      SELECT r."id", COALESCE(r."rowData"->>'FSEIBAN', '') AS fseiban,
-        COALESCE(r."rowData"->>'FHINCD', '') AS fhincd,
-        COALESCE(r."rowData"->>'FSIGENCD', '') AS fsigencd,
-        COALESCE(r."rowData"->>'FKOJUN', '') AS fkojun,
-        COALESCE(r."rowData"->>'ProductNo', '') AS "productNo",
-        e."isExternallyCompleted" AS external
-      FROM ranked r LEFT JOIN "ProductionScheduleExternalCompletion" e ON e."csvDashboardRowId" = r."id"
+      SELECT r."id", s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo", e."isExternallyCompleted" AS external
+      FROM ranked r
+      JOIN "ProductionScheduleSessakuPieceSet" s ON s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        AND s."fseiban" = COALESCE(r."rowData"->>'FSEIBAN', '') AND s."fhincd" = COALESCE(r."rowData"->>'FHINCD', '')
+        AND s."fsigencd" = COALESCE(r."rowData"->>'FSIGENCD', '') AND s."fkojun" = COALESCE(r."rowData"->>'FKOJUN', '')
+        AND s."productNo" = COALESCE(r."rowData"->>'ProductNo', '')
+      LEFT JOIN "ProductionScheduleExternalCompletion" e ON e."csvDashboardRowId" = r."id"
       WHERE r."rn" = 1 ORDER BY r."id"`;
     for (const row of rows) {
       const key = encodeSessakuPieceKey(row);
@@ -219,11 +221,6 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
       OR "ProductionScheduleExternalCompletion"."externallyCompletedFromScheduleCsvDisappeared" IS DISTINCT FROM FALSE
   `;
   if (!sets.length) return written;
-  const live = await executor.productionScheduleSessakuPieceSet.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] },
-    include: { pieces: { include: { opCompletions: { select: { opNo: true } }, opSplits: { select: { fromOpNo: true, sourceResourceCd: true } } } } }
-  });
-  for (const set of live) set.pieces.sort((a, b) => a.position - b.position);
   const where = { csvDashboardRowId: { in: winnerIds } };
   const external = await executor.productionScheduleExternalCompletion.findMany({
     where, select: { csvDashboardRowId: true, isExternallyCompleted: true }
@@ -247,7 +244,20 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
     if (supplement && supplement.csvDashboardId !== PRODUCTION_SCHEDULE_DASHBOARD_ID) continue;
     winners.set(key, { id, external: externalCompleted, plannedQuantity: supplement?.plannedQuantity ?? null, previousCompleted: completed.get(id) });
   }
-  await synchronizeSessakuPieceSources(executor, filterPieceSyncKeys(sets, live, winners, changed), changed, winners);
+  // Pieces are read a few seibans at a time: holding all of them at once has exhausted the API heap (KB-467).
+  // A part never spans two seibans, so every part is judged with all of its sets.
+  const needed = new Set<SessakuPieceLogicalKey>();
+  const fseibans = [...new Set(sets.map(set => set.fseiban))];
+  for (let i = 0; i < fseibans.length; i += PIECE_READ_SEIBANS) {
+    const chunk = new Set(fseibans.slice(i, i + PIECE_READ_SEIBANS));
+    const live = await executor.productionScheduleSessakuPieceSet.findMany({
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: [...chunk] }, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] },
+      include: { pieces: { include: { opCompletions: { select: { opNo: true } }, opSplits: { select: { fromOpNo: true, sourceResourceCd: true } } } } }
+    });
+    for (const set of live) set.pieces.sort((a, b) => a.position - b.position);
+    for (const key of filterPieceSyncKeys(sets.filter(set => chunk.has(set.fseiban)), live, winners, changed)) needed.add(key);
+  }
+  await synchronizeSessakuPieceSources(executor, sets.filter(set => needed.has(set)), changed, winners);
   return written;
 }
 
