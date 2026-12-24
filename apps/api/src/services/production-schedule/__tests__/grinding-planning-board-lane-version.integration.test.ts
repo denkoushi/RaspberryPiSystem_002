@@ -1324,6 +1324,8 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   ProductionScheduleGrindingPlanningBoardProcessState: a1Handler,
   ProductionScheduleGrindingPlanningBoardTestBar: a1Handler,
   ProductionScheduleGrindingPlanningBoardLaneVersion: { excluded: 'Output of the flush and lane registration.' },
+  ProductionSchedulePlanningSourceChange: { excluded: 'Output of the source change triggers; records which seiban changed and is not a board input.' },
+  ProductionSchedulePlanningSourceCleanup: { excluded: 'Cleanup bookkeeping for the source change records.' },
   PlanningBoardTargetChange: { excluded: 'Change timestamps only, with no effect on board projection or lane versions.' },
   PlanningBoardLaneChange: { excluded: 'Transaction-local flush signal with a separately checked deferred trigger.' },
   ProductionScheduleDScheduleMinutes: a2Handler,
