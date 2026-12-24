@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
-const mocks = vi.hoisted(() => ({ query: vi.fn(), states: vi.fn(), shelves: vi.fn(), csv: vi.fn(), filter: vi.fn(), progress: vi.fn() }));
+const mocks = vi.hoisted(() => ({ query: vi.fn(), states: vi.fn(), shelves: vi.fn(), csv: vi.fn(), filter: vi.fn(), progress: vi.fn(), runs: vi.fn() }));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   $queryRaw: mocks.query,
   orderPlacementBranchState: { findMany: mocks.states },
   mobilePlacementShelf: { findMany: mocks.shelves },
   csvDashboardRow: { findMany: mocks.csv },
+  csvDashboardIngestRun: { findMany: mocks.runs },
 } }));
 vi.mock('../placement-completion.service.js', () => ({ filterActivePlacements: mocks.filter }));
 vi.mock('../mobile-placement-registered-shelves.service.js', () => ({ parseStructuredShelfCode: () => ({ isStructured: true, areaId: 'west', lineId: 'north', slot: 1 }) }));
@@ -21,6 +22,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.filter.mockImplementation(async rows => rows.filter((row: { id: string }) => !row.id.startsWith('done')));
   mocks.shelves.mockResolvedValue([]);
+  mocks.runs.mockResolvedValue([]);
   mocks.progress.mockResolvedValue([]);
 });
 describe('shared completion filtering in shelf readers', () => {

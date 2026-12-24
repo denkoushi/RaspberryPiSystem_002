@@ -75,6 +75,7 @@ export class ProductionScheduleCleanupService {
    * 1年超過行をDBから削除する（カスケード削除前提）。
    * - basisDate = max(rowData.updatedAt, occurredAt) が threshold 未満の行が対象
    * - まず occurredAt で候補を絞ってから、TS側で updatedAt をパースして最終判定する
+   * - 中身が同じ行は取り込みで書き直さず occurredAt が遅れるので、最後に載っていた日時が threshold 以降の行は残す
    */
   async deleteExpiredRowsOneYear(params: {
     csvDashboardId: string;
@@ -107,6 +108,7 @@ export class ProductionScheduleCleanupService {
           id: true,
           occurredAt: true,
           rowData: true,
+          dataHash: true,
         },
         orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
         take: batchSize,
@@ -119,13 +121,17 @@ export class ProductionScheduleCleanupService {
       const last = candidates[candidates.length - 1];
       cursor = last ? { occurredAt: last.occurredAt, id: last.id } : undefined;
 
-      const idsToDelete: string[] = [];
-      for (const row of candidates) {
-        const basisDateUtc = computeBasisDateUtc({ rowData: row.rowData, occurredAtUtc: row.occurredAt });
-        if (basisDateUtc.getTime() < thresholdUtc.getTime()) {
-          idsToDelete.push(row.id);
-        }
-      }
+      const expired = candidates.filter((row) =>
+        computeBasisDateUtc({ rowData: row.rowData, occurredAtUtc: row.occurredAt }).getTime() < thresholdUtc.getTime());
+      const recentlySeen = expired.length === 0 ? [] : await prisma.productionScheduleRowSeen.findMany({
+        where: {
+          dataHash: { in: expired.flatMap((row) => row.dataHash ?? []) },
+          lastSeenAt: { gte: thresholdUtc },
+        },
+        select: { dataHash: true },
+      });
+      const recentHashes = new Set<string | null>(recentlySeen.map((row) => row.dataHash));
+      const idsToDelete = expired.filter((row) => !recentHashes.has(row.dataHash)).map((row) => row.id);
 
       if (idsToDelete.length > 0) {
         const result = await prisma.csvDashboardRow.deleteMany({

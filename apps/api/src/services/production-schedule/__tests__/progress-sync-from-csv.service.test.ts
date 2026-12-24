@@ -60,6 +60,17 @@ describe('ProgressSyncFromCsvService', () => {
     expect(prisma.csvDashboardRow.findMany.mock.invocationCallOrder[0]).toBeGreaterThan(prisma.$executeRaw.mock.invocationCallOrder[0]);
   });
 
+  it.each([
+    ['arrived later than the stored row', '2026-02-25', '2026-02-01', '2026-02-25'],
+    ['stored row was refreshed by a newer import', '2026-02-01', '2026-02-25', '2026-02-25']
+  ])('without a CSV timestamp uses the later arrival: %s', async (_label, arrived, stored, expected) => {
+    const rowData = { progress: '完了' };
+    vi.mocked(prisma.csvDashboardRow.findMany).mockResolvedValue([{ id: 'row-1', rowData, occurredAt: new Date(stored) }] as never);
+    vi.mocked(prisma.productionScheduleProgress.findMany).mockResolvedValue([{ csvDashboardRowId: 'row-1', isCompleted: false, updatedAt: new Date('2026-02-10') }] as never);
+    await service.sync({ candidates: [{ rowId: 'row-1', rowData, occurredAt: new Date(arrived) }] });
+    expect(prisma.productionScheduleProgress.upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ update: { isCompleted: true, updatedAt: new Date(expected) } }));
+  });
+
   it('does not write a row whose key changed before locking', async () => {
     vi.mocked(prisma.csvDashboardRow.findMany).mockResolvedValue([{ ...persisted, rowData: { ...candidate.rowData, FSEIBAN: 'changed' } }] as never);
     await service.sync({ candidates: [candidate] });

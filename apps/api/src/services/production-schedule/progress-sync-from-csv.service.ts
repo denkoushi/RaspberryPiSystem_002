@@ -77,7 +77,9 @@ export class ProgressSyncFromCsvService {
           }
           if (!hasProgressColumn) continue;
           const rowData = row.rowData as Record<string, unknown> | null;
-          const csvUpdatedAt = resolveUpdatedAt(row.rowData, row.occurredAt);
+          // 中身が同じ行は DB の occurredAt を書き直さないので、今回届いた時刻と新しい方を使う。
+          const occurredAt = candidate.occurredAt > row.occurredAt ? candidate.occurredAt : row.occurredAt;
+          const csvUpdatedAt = resolveUpdatedAt(row.rowData, occurredAt);
           const existing = progressById.get(row.id);
           // 同時刻は本システム側優先（CSVは上書きしない）
           if (existing && csvUpdatedAt.getTime() <= existing.updatedAt.getTime()) continue;

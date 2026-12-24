@@ -22,6 +22,7 @@ import {
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../production-schedule/fkojunst-status-mail-critical-lock.js';
 import { prelockPlanningSourceWrites } from '../production-schedule/grinding-planning-board/source-row-lock.js';
 import { refreshDroppedProductionScheduleResources } from '../production-schedule/dropped-resource-marker.js';
+import { recordScheduleRowsSeen } from '../production-schedule/schedule-row-seen.service.js';
 import { ProductionScheduleCleanupService } from '../production-schedule/retention/index.js';
 import { ProgressSyncFromCsvService } from '../production-schedule/progress-sync-from-csv.service.js';
 import { ProgressSyncEligibilityPolicy } from '../production-schedule/progress-sync-eligibility.policy.js';
@@ -45,6 +46,7 @@ import {
 import { SCAW_STFUTEKIGO_DASHBOARD_ID } from '../scaw-stfutekigo/constants.js';
 
 const UNCHANGED_ROW_REFRESH_DASHBOARD_IDS = new Set([
+  PRODUCTION_SCHEDULE_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID,
 ]);
@@ -157,17 +159,7 @@ export class CsvDashboardIngestor {
 
       if (isProductionScheduleDashboard) {
         const hashes = [...new Set(normalizedRows.map((row) => calculateProductionScheduleDataHash(row.data)))];
-        const lastSeenAt = ingestRun.sourceReceivedAt ?? ingestRun.startedAt;
-        for (let offset = 0; offset < hashes.length; offset += 1000) {
-          const values = hashes.slice(offset, offset + 1000).map((hash) => Prisma.sql`(${hash}, ${lastSeenAt}, NOW())`);
-          await prisma.$executeRaw(Prisma.sql`
-            INSERT INTO "ProductionScheduleRowSeen" ("dataHash", "lastSeenAt", "updatedAt")
-            VALUES ${Prisma.join(values)}
-            ON CONFLICT ("dataHash") DO UPDATE
-            SET "lastSeenAt" = GREATEST("ProductionScheduleRowSeen"."lastSeenAt", EXCLUDED."lastSeenAt"),
-                "updatedAt" = NOW()
-          `);
-        }
+        await recordScheduleRowsSeen(hashes, ingestRun.sourceReceivedAt ?? ingestRun.startedAt);
       }
 
       // production schedule (DEDUP) のみ: 1年超過行は保存しない（取り込み時点で除外）
@@ -257,6 +249,7 @@ export class CsvDashboardIngestor {
             })
           : [];
 
+        const skipUnchangedRowsWithinRefreshWindow = UNCHANGED_ROW_REFRESH_DASHBOARD_IDS.has(dashboardId);
         const diff = computeCsvDashboardDedupDiff({
           dashboardId,
           incomingRows: ingestRows,
@@ -266,6 +259,7 @@ export class CsvDashboardIngestor {
             ? {
                 maxProductNoWins: true,
                 productNoColumn: PRODUCTION_SCHEDULE_PRODUCT_NO_COLUMN,
+                skipUnchangedRowsWithinRefreshWindow,
               }
             : dashboardId === PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID
               ? {
@@ -274,10 +268,10 @@ export class CsvDashboardIngestor {
                   preferLaterUnparseableDuplicate: true
                 }
               : {
-                  skipUnchangedRowsWithinRefreshWindow: UNCHANGED_ROW_REFRESH_DASHBOARD_IDS.has(dashboardId)
+                  skipUnchangedRowsWithinRefreshWindow
                 }
         });
-        const { rowsToCreate, updates } = diff;
+        const { rowsToCreate, updates, unchangedRows } = diff;
         dedupCounts = {
           rowsCreated: rowsToCreate.length,
           rowsUpdated: updates.length,
@@ -355,14 +349,16 @@ export class CsvDashboardIngestor {
               ], PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS);
             }
           }
-          if (isProductionScheduleDashboard) {
-            progressSyncCandidates.push(
-              ...updates.map((u) => ({
-                rowId: u.id,
-                rowData: u.rowData as Prisma.JsonValue,
-                occurredAt: u.occurredAt,
-              }))
-            );
+        }
+
+        if (isProductionScheduleDashboard) {
+          // 書かなかった行も、分割した片と進捗の突き合わせには毎回渡す。
+          for (const row of [...updates, ...unchangedRows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+            progressSyncCandidates.push({
+              rowId: row.id,
+              rowData: row.rowData as Prisma.JsonValue,
+              occurredAt: row.occurredAt,
+            });
           }
         }
 

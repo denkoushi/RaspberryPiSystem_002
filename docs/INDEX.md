@@ -52,6 +52,7 @@
 ## 🎯 目的別インデックス
 
 - 製番ボードの即時表示と順次保存: [ExecPlan](./plans/planning-board-background-writes.md)
+- 製番ボードの読み取りを、変わった製番だけの読み直しに替える: [ExecPlan](./plans/planning-board-incremental-read-execplan.md)
 
 - SharePoint作業要領の受信・ラズパイ側統合・参照API: [ExecPlan](./plans/sharepoint-work-instructions-execplan.md)
 - 段取写真の端末同期: [ExecPlan](./plans/setup-photo-local-sync-execplan.md)

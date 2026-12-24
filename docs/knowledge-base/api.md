@@ -4577,8 +4577,10 @@ docker compose -f docker-compose.server.yml restart api
   - 10/25 の実施結果: 08:20〜09:52 JST（日曜）。消す行の書き出し 2分、削除 444回で 2,221,099 行を約15分（1回の最長 6.4秒、エラー無し）、`dataHash` 書き込みと VACUUM が約18分、索引8本の作り直しが各2〜3分。表は 9.5GB→4.4GB、索引は 6.0GB→0.96GB。作業中も API の health は 200、取り込みは続き、以後の取り込みは同じ点検をすべて重複として飛ばしている（208件中208件）。
 - **9) DEDUP 取り込みが中身の同じ行を毎回書き直す（2026-11-14）**:
   - 原因: DEDUP の `dataHash` はキー列だけから作り、既存行は `resolveUpdatedAt`（`rowData.updatedAt`、無ければ `occurredAt`）が新しければ UPDATE する。日付列の無いダッシュボードは `occurredAt` が毎回「今」になるので、中身が同じでも全行を UPDATE していた（OrderSupplement 約2.5万行/回、FKOBAINO 約0.7万行/回）。`CsvDashboardRow` は索引19本で HOT 更新が効かず重い。
-  - 対策: `computeCsvDashboardDedupDiff` の `skipUnchangedRowsWithinRefreshWindow`。既存行が読み手から見え（取り込み回が null か COMPLETED）、`rowData` が同じ（キー順に依存しない比較）で、`occurredAt` が行ごとの期限（`dataHash` から決まる 23〜37 日）より新しければ書かない。対象は `csv-dashboard-ingestor.ts` の `UNCHANGED_ROW_REFRESH_DASHBOARD_IDS`（OrderSupplement と FKOBAINO）。生産日程（Mishima）は効果を見てから足す。FKOJUNST_Status は取り込み回を世代として読むので対象外。
-  - 約束: 対象ダッシュボードの `occurredAt` は「CSV に最後に出てきた日時」から最大 37 日遅れる。`occurredAt` で古い行を消す処理は、37 日より十分長い期限にする（FKOBAINO の古い行削除は 90 日）。表示期間の短い可視化に対象ダッシュボードを使わない。
+  - 対策: `computeCsvDashboardDedupDiff` の `skipUnchangedRowsWithinRefreshWindow`。既存行が読み手から見え（取り込み回が null か COMPLETED）、`rowData` が同じ（キー順に依存しない比較）で、`occurredAt` が行ごとの期限（`dataHash` から決まる 23〜37 日）より新しければ書かない。対象は `csv-dashboard-ingestor.ts` の `UNCHANGED_ROW_REFRESH_DASHBOARD_IDS`（OrderSupplement、FKOBAINO、生産日程（Mishima、2026-12-23 に追加））。FKOJUNST_Status は取り込み回を世代として読むので対象外。
+  - 生産日程で書かなかった行も、分割した片と進捗の突き合わせ（`ProgressSyncFromCsvService`）には毎回渡す。CSV の側に時刻が無い行の新旧は、DB の `occurredAt` と今回届いた時刻の新しい方で比べる。
+  - 部品検索（`part-search.service.ts`）の生産日程の候補は、`occurredAt` の新しい順だけだと消えた注文が今の注文より先に来る。`ProductionScheduleRowSeen` で今も載っている注文を先に出す。
+  - 約束: 対象ダッシュボードの `occurredAt` は「CSV に最後に出てきた日時」から最大 37 日遅れる。`occurredAt` で古い行を消す処理は、37 日より十分長い期限にする（FKOBAINO の古い行削除は 90 日）。生産日程の1年保持の削除は、受信日時（`ProductionScheduleRowSeen.lastSeenAt`）も見て、行が早く消えないようにしている。表示期間の短い可視化に対象ダッシュボードを使わない。生産日程は表示期間が1日の設定だが、2026-12-23 時点でサイネージの予定から使われていない（本番で0件）。管理画面のプレビューには、その日に書いた行だけが出る。 前々年分の共通の定期削除（`csv-dashboard-retention-sweep.ts`）は生産日程を対象にしない。
   - 効果の確かめ方: 取り込み完了ログ `[CsvDashboardIngestor] CSV ingestion completed` の `rowsCreated` / `rowsUpdated` / `rowsSkippedUnchanged`。
 - **10) 追記（APPEND）取り込みの生の行が溜まり続ける（2026-11-14）**:
   - 原因: APPEND は毎回 CSV の全行を `CsvDashboardRow` に足すだけで、古い行を消さない。本番 11/14 は吊具点検 119,108 行（中身の違う行は 3,167）、製番の機種名補足 71,771 行、CustomerSCAW 35,772 行。各同期は「その回に作った行」だけを createdAt の窓で読むので、古い行は使われていない。
