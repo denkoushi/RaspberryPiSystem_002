@@ -138,6 +138,8 @@ export class SignageRenderer {
     string,
     Promise<SelfInspectionMachineBoardRotationViewModel>
   > | null = null;
+  /** 1回の更新の間だけ、同じ中身の持出一覧の絵を端末どうしで使い回す */
+  private toolsImageCache: Map<string, Buffer> | null = null;
   private readonly csvDashboardPageState = new Map<string, { lastPageNumber: number; lastRenderedAt: number }>();
   private lastCpuSample: { idle: number; total: number } | null = null;
   private readonly csvDashboardTemplateRenderer = new CsvDashboardTemplateRenderer();
@@ -169,10 +171,12 @@ export class SignageRenderer {
     clientKeysRendered: number;
   }> {
     this.selfInspectionMachineBoardViewModelCache = new Map();
+    this.toolsImageCache = new Map();
     try {
       return await this.renderCurrentContentInner();
     } finally {
       this.selfInspectionMachineBoardViewModelCache = null;
+      this.toolsImageCache = null;
     }
   }
 
@@ -616,11 +620,17 @@ export class SignageRenderer {
       ...tool,
       isOver12Hours: isOver12Hours(tool.borrowedAt),
     }));
+    const cacheKey = JSON.stringify([metricsText, enrichedTools]);
+    const cached = this.toolsImageCache?.get(cacheKey);
+    if (cached) return cached;
+
     const svg = await this.buildToolsScreenSvg(enrichedTools, metricsText);
-    return await sharp(Buffer.from(svg), { density: 300 })
+    const image = await sharp(Buffer.from(svg), { density: 300 })
       .resize(WIDTH, HEIGHT, { fit: 'fill' })
       .jpeg({ quality: 90, mozjpeg: true })
       .toBuffer();
+    this.toolsImageCache?.set(cacheKey, image);
+    return image;
   }
 
   private async renderSplit(tools: ToolItem[], pdfOptions?: SplitPdfOptions, swapSides = false): Promise<Buffer> {

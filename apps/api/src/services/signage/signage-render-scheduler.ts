@@ -10,6 +10,15 @@ import { SchedulerStepStateAmbiguousError } from '../../bootstrap/scheduler-erro
 export const SIGNAGE_RENDER_WORKER_READY = 'signage-render-worker-ready';
 
 /**
+ * 描画で使う大きなメモリ(1回で数十MB)を、使い終わったらすぐ OS に返させる glibc の設定。
+ * 既定ではしきい値が自動で上がり、返されないまま数百MB たまる(KB-274)。
+ */
+const WORKER_MALLOC_ENV = {
+  MALLOC_MMAP_THRESHOLD_: '131072',
+  MALLOC_TRIM_THRESHOLD_: '131072',
+} as const;
+
+/**
  * サイネージレンダリングの定期実行を管理するクラス
  */
 export class SignageRenderScheduler {
@@ -59,6 +68,7 @@ export class SignageRenderScheduler {
           stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
           env: {
             ...process.env,
+            ...WORKER_MALLOC_ENV,
             // 子プロセス側は自分自身でレンダリング実行するため in_process 固定
             SIGNAGE_RENDER_RUNNER: 'in_process',
             SIGNAGE_RENDER_INTERVAL_SECONDS: String(interval),

@@ -19,7 +19,9 @@ describe('piece identity and scoped generation', () => {
     await readSessakuPieceSet(client, key);
     expect(findUnique.mock.calls[0][0].include).toEqual({ pieces: { orderBy: { position: 'asc' }, include: { opSplits: { orderBy: { fromOpNo: 'asc' } } } } });
     await readSessakuPieceSetsByKeys(client, [key]);
-    expect(findMany.mock.calls[0][0].include.pieces.include).toEqual({ opCompletions: { select: { opNo: true } }, opSplits: { orderBy: { fromOpNo: 'asc' } }, sourcePiece: { select: { opSplits: { select: { fromOpNo: true }, orderBy: { fromOpNo: 'desc' }, take: 1 } } } });
+    // Any ordering here makes Prisma fail once the pieces exceed PostgreSQL's 32,767 bind values.
+    expect(findMany.mock.calls[0][0].include).toEqual({ pieces: { include: { opCompletions: { select: { opNo: true } }, opSplits: true,
+      sourcePiece: { select: { opSplits: { select: { fromOpNo: true } } } } } } });
   });
   it('resolves all interval IDs to their original piece logical locks', async () => {
     const key = { fseiban: 'S', fhincd: 'P', fsigencd: '021', fkojun: '1', productNo: '' };
