@@ -1146,3 +1146,28 @@ Change: `BUSINESS_HERMES_PREPARED_ANSWER_THINKING=low` in production; the code d
 Not compared: `high` and `max` were not run on this path, so "low" is shown to be better than "off", not best of all levels. Low made no error on the non-matching records, which leaves only its 3 needless questions in 64 for a deeper level to improve; that is too few to tell from the run-to-run spread (29 and 32), and a deeper level costs more tokens.
 
 Limits: the 2,000 budget is a guard against runaway thinking, not a tuned value. The longest low answer used 736 tokens in total, so the budget was never reached and its effect is not shown. If thinking ever fills the whole limit, the reply is not valid JSON and the turn fails; it does not become a wrong answer. Only this model was measured. The Qwen and GLM runtime image accepts the budget when a reasoning parser is set (read in its source, not run), and the gateway turns the request into its own effort setting for GLM. Measure again after a model switch, or set the value to `off`.
+
+## 2026-12-24: low-effort thinking for the other business LLM uses (not adopted)
+
+Question: does low-effort thinking also help the agent turn of Business Hermes Chat, the voice routing, and the rewrite of spoken words into work instructions?
+
+Rule, written before the runs: a setting that does not fit the production time limit is dropped without scoring. A setting is adopted only if it adds no new failure and is better in both runs. A difference of one or two questions is not a reason to change. Setup: DeepSeek V4.1 Flash 1214 through the production gateway. "Off" is no thinking, which is what production does today: the gateway turns thinking off when a call does not ask for it, so `reasoning_effort` in the Hermes config has no effect. "Low" is `reasoning_effort: low` with `thinking_token_budget: 2000` and 2,000 more output tokens.
+
+Agent turn: 116 past questions with their recorded evidence, two runs per setting. No search was run, so this measures only how the answer is written from given records. The same model judged each pair twice, with the setting names hidden and the order swapped.
+
+| | Off, runs 1 / 2 | Low, runs 1 / 2 |
+| --- | --- | --- |
+| Judged wrong in both passes | 2 / 1 | 0 / 0 |
+| Judged wrong, first and second pass | 4, 2 / 3, 1 | 0, 0 / 0, 0 |
+| Judged correct, first and second pass | 107, 110 / 109, 111 | 112, 112 / 112, 112 |
+| Bad format, cut off, or record ID not given | 0 / 0 | 0 / 0 |
+| Mean output tokens | 133 / 128 | 439 / 430 |
+| Seconds, median | 5.4 / 5.6 | 12.7 / 11.9 |
+| Seconds, maximum | 20.8 / 24.1 | 120.1 / 74.7 |
+
+Decision: keep "off". Low was worse on no question, but the gap is two questions in run 1 and one in run 2, which the rule does not accept. The questions that "off" got wrong in both passes were different in the two runs. The judge also called low "better" more often (38 to 9 and 36 to 8), but in run 1 the longer answer won 42 of those 47, so that count was not used.
+
+- Voice routing: low took 3.3 to 10.5 seconds on all 6 samples, over the 3-second limit. Not scored; stays "off".
+- Spoken words to work instructions (16 cases with a known answer, two runs): 12 the same, 2 better with low, 2 worse, no lost numbers in either. Stays "off".
+
+Not measured: `high` on these uses (the rule runs it only where low clearly wins), the record search itself, the kiosk operation guide, image reading, summaries, other work-instruction drafts, and drawing marks. They keep their current settings.
