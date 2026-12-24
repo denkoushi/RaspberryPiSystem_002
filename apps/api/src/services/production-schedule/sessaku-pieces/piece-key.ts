@@ -183,6 +183,13 @@ export type PieceIndex = {
   links: [string, string][];
 };
 
+/** The generation fingerprint hashes these columns; whoever looks for the changed sets must compare the same ones. */
+export const SESSAKU_PIECE_GENERATION_SELECT = {
+  fseiban: true, fhincd: true, fsigencd: true, fkojun: true, productNo: true, id: true, version: true
+} as const satisfies Prisma.ProductionScheduleSessakuPieceSetSelect;
+export const SESSAKU_PIECE_GENERATION_COLUMNS = Object.keys(SESSAKU_PIECE_GENERATION_SELECT) as (keyof typeof SESSAKU_PIECE_GENERATION_SELECT)[];
+const generationColumnsSql = Prisma.raw(SESSAKU_PIECE_GENERATION_COLUMNS.map(column => `s."${column}"`).join(', '));
+
 export async function readSessakuPieceGeneration(client: Pick<SessakuPieceClient, '$queryRaw'>, scope?: SessakuPieceGenerationScope, collect?: (index: PieceIndex) => void): Promise<string> {
   // Progress reads all processes of the selected seibans, regardless of display category.
   // Winner selection preserves logical-key partitions, so any raw row with the same key avoids ranking/hydration.
@@ -221,7 +228,7 @@ export async function readSessakuPieceGeneration(client: Pick<SessakuPieceClient
       SELECT "id" FROM parents
       ${referencedSets}
     )
-    SELECT md5(COALESCE(string_agg(jsonb_build_array(s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo", s."id", s."version")::text, ',' ORDER BY s."id" COLLATE "C"), '')) AS "fingerprint" ${index}
+    SELECT md5(COALESCE(string_agg(jsonb_build_array(${generationColumnsSql})::text, ',' ORDER BY s."id" COLLATE "C"), '')) AS "fingerprint" ${index}
     FROM "ProductionScheduleSessakuPieceSet" s JOIN dependencies d ON d."id" = s."id"
     WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
   `);

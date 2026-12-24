@@ -4,7 +4,8 @@ import { readAsOf } from './read-as-of.js';
 import type { readPlanningSnapshotGenerationDetails } from './state.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import type { LoadReplacement, LoadSource } from './load-source.js';
+import { SESSAKU_PIECE_GENERATION_COLUMNS, SESSAKU_PIECE_GENERATION_SELECT } from '../sessaku-pieces/piece-key.js';
+import { trimLoadSeiban, type LoadReplacement, type LoadSource } from './load-source.js';
 
 // One process-local source for readAsOf's singleton client and production dashboard.
 // Never publish a transaction's source or compact results until COMMIT succeeds.
@@ -50,7 +51,7 @@ type PieceSets = Awaited<ReturnType<typeof readPieceSets>>;
 async function readPieceSets(client: Prisma.TransactionClient) {
   const rows = await client.productionScheduleSessakuPieceSet.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
-    select: { id: true, version: true, fseiban: true, fhincd: true, fsigencd: true, fkojun: true, productNo: true }
+    select: SESSAKU_PIECE_GENERATION_SELECT
   });
   return new Map(rows.map(row => [row.id, row]));
 }
@@ -58,17 +59,15 @@ async function readPieceSets(client: Prisma.TransactionClient) {
 // sourcePieceSetId と sourcePieceId の参照は同じ製番内で閉じるため、製番単位で差し替える。
 function changedSeibans(before: PieceSets, after: PieceSets) {
   const changed = new Set<string>();
-  const btrim = (value: string) => value.replace(/^ +| +$/g, '');
   for (const [id, row] of before) {
     const next = after.get(id);
-    if (!next || row.version !== next.version || row.fseiban !== next.fseiban || row.fhincd !== next.fhincd ||
-        row.fsigencd !== next.fsigencd || row.fkojun !== next.fkojun || row.productNo !== next.productNo) {
-      changed.add(btrim(row.fseiban));
-      if (next) changed.add(btrim(next.fseiban));
+    if (!next || SESSAKU_PIECE_GENERATION_COLUMNS.some(column => row[column] !== next[column])) {
+      changed.add(trimLoadSeiban(row.fseiban));
+      if (next) changed.add(trimLoadSeiban(next.fseiban));
     }
   }
   for (const [id, row] of after) {
-    if (!before.has(id)) changed.add(btrim(row.fseiban));
+    if (!before.has(id)) changed.add(trimLoadSeiban(row.fseiban));
   }
   // The fingerprints differ, so finding no change means this comparison misses a column: read everything.
   if (changed.size && !changed.has('') && changed.size <= 400) return changed;

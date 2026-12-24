@@ -27,6 +27,10 @@ export type LoadSource = {
   byChild: Map<string, Item>;
 };
 
+// The seiban of a load row, in SQL and in JS: only ASCII spaces are trimmed, as the expression index does.
+export const loadSeibanSql = (fseiban: Prisma.Sql) => Prisma.sql`BTRIM(${fseiban})`;
+export const trimLoadSeiban = (fseiban: string) => fseiban.replace(/^ +| +$/g, '');
+
 function add(counts: Counts, group: Group, delta: number) {
   counts.set(group, (counts.get(group) ?? 0) + delta);
 }
@@ -126,7 +130,7 @@ export async function readLoadSource(client: JitControlledClient, items: Prisma.
   const parents = await readWithoutJit(client, tx => tx.$queryRaw<Parent[]>(Prisma.sql`
     ${items}
     SELECT "fseiban", "productNo", "fhincd", "processOrder", "originalResourceCd", "resourceSwapCd",
-      COALESCE(BTRIM("fseiban"), '') AS seiban, UPPER(BTRIM("originalResourceCd")) AS normalized,
+      COALESCE(${loadSeibanSql(Prisma.sql`"fseiban"`)}, '') AS seiban, UPPER(BTRIM("originalResourceCd")) AS normalized,
       UPPER(BTRIM(COALESCE("originalResourceCd", ''), ${STRING_TRIM_CHARACTERS})) AS "plantCode",
       json_agg(json_build_array("pieceId", "quantity", "requiredMinutes", "includeSetup",
         "opBarFromOpNo", "opBarToOpNo", "opBarSourceResourceCd", "completedOpNos")) AS children

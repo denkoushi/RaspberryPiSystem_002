@@ -1,4 +1,4 @@
-import { loadAggregates, loadItemsSql, PIECE_TOTAL_QUANTITY_SQL, readLoadSource } from './grinding-planning-board/load-source.js';
+import { loadAggregates, loadItemsSql, loadSeibanSql, PIECE_TOTAL_QUANTITY_SQL, readLoadSource } from './grinding-planning-board/load-source.js';
 import type { LoadKey, LoadRead } from './grinding-planning-board/load-source-cache.js';
 import type { PlanningBoardPlant } from './grinding-planning-board/shared.js';
 import { buildScheduleRowPresenceCondition } from './schedule-row-presence.service.js';
@@ -460,7 +460,7 @@ async function readBaseGrindingPlanningBoardLoadSummary(
       replacement => readLoadSource(params.client, loadItemsSql({
         dashboardId, rowPresenceCutoff: params.rowPresenceCutoff,
         leaderboardMaterializedBaseWhere: replacement
-          ? Prisma.sql`(${source.where}) AND BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') = ANY(${[...replacement.seibans]}::text[])`
+          ? Prisma.sql`(${source.where}) AND ${loadSeibanSql(Prisma.sql`"CsvDashboardRow"."rowData"->>'FSEIBAN'`)} = ANY(${[...replacement.seibans]}::text[])`
           : source.where
       }), replacement),
       async data => {
