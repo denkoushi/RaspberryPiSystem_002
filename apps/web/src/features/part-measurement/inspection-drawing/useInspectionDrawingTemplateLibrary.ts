@@ -86,18 +86,22 @@ export function useInspectionDrawingTemplateLibrary({
     setLoading(true);
     setError(null);
 
-    void (tablet ? loadTabletDrawingTemplates : listKioskInspectionDrawingTemplates)({
+    const params = {
       includeInactive: filters.includeInactive || showInactiveTemplates,
       fhincd: debouncedTextFilters.fhincd || undefined,
       visualName: debouncedTextFilters.visualName || undefined,
       digitQuery: digitQuery || undefined,
       processGroup: filters.processFilter === 'all' ? undefined : filters.processFilter,
       resourceCd: filters.resourceCd || undefined
-    })
-      .then((list) => {
-        if (requestSeqRef.current !== requestSeq) return;
-        setTemplates(list);
-      })
+    };
+    const apply = (list: KioskInspectionDrawingTemplateSummaryDto[]) => {
+      if (requestSeqRef.current !== requestSeq) return;
+      // タブレットは保存分と返事が同じなら、行を描き直さない。
+      setTemplates((current) => tablet && JSON.stringify(current) === JSON.stringify(list) ? current : list);
+    };
+
+    void (tablet ? loadTabletDrawingTemplates(params, apply) : listKioskInspectionDrawingTemplates(params))
+      .then(apply)
       .catch((e: unknown) => {
         if (requestSeqRef.current !== requestSeq) return;
         setError(getApiErrorMessage(e, '検査図面テンプレートの取得に失敗しました。', { responseMessageOnly: true }));

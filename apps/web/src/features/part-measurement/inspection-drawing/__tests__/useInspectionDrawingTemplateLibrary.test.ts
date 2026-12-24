@@ -2,12 +2,15 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listKioskInspectionDrawingTemplates } from '../../../../api/client';
+import { resetMobileConnectivityForTests } from '../../../mobile-placement/connectivity';
+import { mobileLocalDataStore } from '../../../mobile-placement/local-data/mobileLocalDataStore';
 import { useInspectionDrawingTemplateLibrary } from '../useInspectionDrawingTemplateLibrary';
 
 import type { KioskInspectionDrawingTemplateSummaryDto } from '../../types';
 
 vi.mock('../../../../api/client', () => ({
-  listKioskInspectionDrawingTemplates: vi.fn()
+  listKioskInspectionDrawingTemplates: vi.fn(),
+  getResolvedClientKey: () => 'client-key'
 }));
 
 const templateA: KioskInspectionDrawingTemplateSummaryDto = {
@@ -193,4 +196,102 @@ describe('useInspectionDrawingTemplateLibrary', () => {
     });
     expect(result.current.templates).toEqual([templateB]);
   });
+});
+
+describe('useInspectionDrawingTemplateLibrary (tablet)', () => {
+  const store = new Map<string, unknown>();
+
+  beforeEach(() => {
+    resetMobileConnectivityForTests();
+    store.clear();
+    vi.spyOn(mobileLocalDataStore, 'readFeatureData').mockImplementation(async <T,>(key: string) => store.get(key) as T);
+    vi.spyOn(mobileLocalDataStore, 'writeFeatureData').mockImplementation(async (key, value) => {
+      store.set(key, value);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  const render = (processFilter: 'all' | 'grinding' = 'all') =>
+    renderHook(() => useInspectionDrawingTemplateLibrary({ tablet: true, initialFilters: { processFilter } }));
+
+  // 一度開いて返事を受け、端末に保存させる。
+  const seed = async (list: KioskInspectionDrawingTemplateSummaryDto[], processFilter?: 'grinding') => {
+    listTemplatesMock.mockResolvedValueOnce(list);
+    const view = render(processFilter);
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    view.unmount();
+  };
+
+  const holdResponse = () => {
+    let respond: (list: KioskInspectionDrawingTemplateSummaryDto[]) => void = () => undefined;
+    listTemplatesMock.mockImplementationOnce(() => new Promise((resolve) => { respond = resolve; }));
+    return async (list: KioskInspectionDrawingTemplateSummaryDto[]) => {
+      await act(async () => respond(list));
+    };
+  };
+
+  it('shows the stored list before the response and then replaces it', async () => {
+    await seed([templateA]);
+    const respond = holdResponse();
+    const { result } = render();
+
+    await waitFor(() => expect(result.current.templates).toEqual([templateA]));
+    expect(result.current.loading).toBe(true);
+
+    await respond([templateB]);
+    await waitFor(() => expect(result.current.templates).toEqual([templateB]));
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('keeps the same reference when the response matches the stored list', async () => {
+    await seed([templateA]);
+    const respond = holdResponse();
+    const { result } = render();
+    await waitFor(() => expect(result.current.templates).toEqual([templateA]));
+    const stored = result.current.templates;
+
+    await respond([{ ...templateA }]);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.templates).toBe(stored);
+  });
+
+  it('does not show a list stored for other conditions', async () => {
+    await seed([templateA]);
+    vi.mocked(mobileLocalDataStore.readFeatureData).mockClear();
+    holdResponse();
+    const { result } = render('grinding');
+
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+    expect(mobileLocalDataStore.readFeatureData).toHaveBeenCalled();
+    expect(result.current.templates).toEqual([]);
+  });
+
+  it('falls back to the list stored for the same conditions when the request fails', async () => {
+    await seed([templateA]);
+    await seed([templateB], 'grinding');
+    listTemplatesMock.mockRejectedValueOnce(new Error('failed'));
+    const { result } = render();
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.templates).toEqual([templateA]);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('does not store a response that arrives after the timeout', async () => {
+    await seed([templateB]);
+    const respond = holdResponse();
+    const { result } = render();
+    await waitFor(() => expect(result.current.loading).toBe(false), { timeout: 5000 });
+    const before = new Map(store);
+
+    await respond([templateA]);
+    expect(store).toEqual(before);
+    expect(result.current.templates).toEqual([templateB]);
+  }, 10_000);
 });

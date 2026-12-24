@@ -72,8 +72,37 @@ export async function loadTabletDrawingVisuals(
   }
 }
 
-export function loadTabletDrawingTemplates(params: Parameters<typeof listKioskInspectionDrawingTemplates>[0]) {
-  return readTabletInspectionDrawingData('template-list', () => listKioskInspectionDrawingTemplates(params));
+type TabletTemplateList = Awaited<ReturnType<typeof listKioskInspectionDrawingTemplates>>;
+
+export async function loadTabletDrawingTemplates(
+  params: Parameters<typeof listKioskInspectionDrawingTemplates>[0], onStored?: (list: TabletTemplateList) => void
+) {
+  const fetchList = () => listKioskInspectionDrawingTemplates(params);
+  if (params?.fhincd || params?.visualName || params?.digitQuery) {
+    return readTabletInspectionDrawingData('template-list', fetchList);
+  }
+  const key = `template-list:${JSON.stringify([!!params?.includeInactive, params?.processGroup ?? null, params?.resourceCd ?? null])}`;
+  const lastKey = tabletDrawingStorageKey('template-list');
+  let settled = false;
+  void mobileLocalDataStore.readFeatureData<TabletTemplateList>(tabletDrawingStorageKey(key)).then((list) => {
+    if (!settled && list) onStored?.(list);
+  }).catch(() => undefined);
+  try {
+    let reply: TabletTemplateList | undefined;
+    const list = await readTabletInspectionDrawingData(key, async () => {
+      reply = await fetchList().finally(() => { settled = true; });
+      return reply;
+    });
+    // 絞り込み中や、同じ組の保存が無いときの控え。時間切れの後に届いた返事は、新しい控えを上書きするので書かない。
+    if (reply) void mobileLocalDataStore.writeFeatureData(lastKey, reply).catch(() => undefined);
+    return list;
+  } catch (error) {
+    const last = await mobileLocalDataStore.readFeatureData<TabletTemplateList>(lastKey).catch(() => undefined);
+    if (last !== undefined) return last;
+    throw error;
+  } finally {
+    settled = true;
+  }
 }
 
 export async function loadTabletDrawingVisual(id: string, clientKey?: string) {
