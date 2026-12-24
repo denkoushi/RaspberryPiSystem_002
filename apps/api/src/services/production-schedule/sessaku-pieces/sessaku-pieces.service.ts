@@ -81,8 +81,9 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
     timed(audit, 'ranksMs', () => tx.productionScheduleOrderAssignment.findMany({ where: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: { in: source.rows.map((row) => row.id) },
       OR: [{ siteKey: { in: projectionSites } }, { location: { in: projectionSites } }]
-    }, select: { csvDashboardRowId: true, resourceCd: true, orderNumber: true, updatedAt: true, siteKey: true, location: true },
-    orderBy: { updatedAt: 'desc' } }))
+    }, select: { csvDashboardRowId: true, resourceCd: true, orderNumber: true, updatedAt: true, siteKey: true, location: true }
+    // Ordered here because Prisma cannot split an ordered read over 32,767 bind values.
+    }).then((rows) => rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())))
   ]);
   const before = new Map<string, Awaited<ReturnType<typeof projection>>>();
   const siteRanks = new Map<string, Awaited<ReturnType<typeof readRanks>>>();
