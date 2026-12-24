@@ -18,7 +18,7 @@ import { readAsOf } from './read-as-of.js';
 
 const enqueuePlanningLoad = createPayloadBuildQueue<
   Parameters<typeof getGrindingPlanningBoardLoad>[0], GrindingPlanningBoardLoadResponse
->(createBuildLimiter(1));
+>(createBuildLimiter(2));
 let planningLoadOrder = 0;
 
 export async function getGrindingPlanningBoardLoad(params: {

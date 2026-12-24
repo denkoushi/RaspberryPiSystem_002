@@ -1539,9 +1539,10 @@ describe('grinding planning board service orchestration', () => {
       return { result, release };
     };
 
-    it('keeps both board permits and cache hits available while one load runs and another waits', async () => {
+    it('keeps both board permits and cache hits available while two loads run and another waits', async () => {
       const warm = await getGrindingPlanningBoardLoad(request);
       const running = await pauseLoadBuild({ ...request, plant: 'sendai' });
+      const blocker = await pauseLoadBuild({ ...request, siteKey: 'site-z' });
       const { $transaction, ...client } = mocks.prisma;
       let active = 0;
       $transaction.mockImplementation(async callback => {
@@ -1567,13 +1568,15 @@ describe('grinding planning board service orchestration', () => {
         a.release();
         b.release();
         running.release();
-        await Promise.all([first, second, hit, miss, running.result]);
+        blocker.release();
+        await Promise.all([first, second, hit, miss, running.result, blocker.result]);
       }
       expect(active).toBe(0);
     });
 
     it('combines only waiting loads with matching site, plant, source and category', async () => {
       const running = await pauseLoadBuild(request);
+      const blocker = await pauseLoadBuild({ ...request, siteKey: 'site-z' });
       const waiting = [
         getGrindingPlanningBoardLoad(request),
         getGrindingPlanningBoardLoad({ ...request, plant: 'mishima' }),
@@ -1586,15 +1589,18 @@ describe('grinding planning board service orchestration', () => {
       await new Promise<void>(resolve => setImmediate(resolve));
       running.release();
       const [first, next, plant, source, ...others] = await Promise.all([running.result, ...waiting]);
+      blocker.release();
+      await blocker.result;
       expect(next).not.toBe(first);
       expect(plant).toBe(next);
       expect(source).toBe(next);
       expect(new Set([next, ...others]).size).toBe(5);
-      expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(8 + 6); // probes + builds
+      expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(9 + 7); // probes + builds
     });
 
     it('requeues only the joined load once after the waiting build fails', async () => {
       const running = await pauseLoadBuild(request);
+      const blocker = await pauseLoadBuild({ ...request, siteKey: 'site-z' });
       const owner = getGrindingPlanningBoardLoad(request);
       const joined = getGrindingPlanningBoardLoad(request);
       const results = Promise.allSettled([owner, joined]);
@@ -1603,11 +1609,14 @@ describe('grinding planning board service orchestration', () => {
       mocks.prisma.$transaction.mockRejectedValueOnce(failure);
       running.release();
       await running.result;
-      expect(await results).toMatchObject([
+      const settled = await results;
+      blocker.release();
+      await blocker.result;
+      expect(settled).toMatchObject([
         { status: 'rejected', reason: failure },
         { status: 'fulfilled', value: { load: expect.any(Array) } }
       ]);
-      expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(3 + 3);
+      expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(4 + 4);
     });
 
     it('keeps the newer payload when an earlier read finishes last', async () => {
