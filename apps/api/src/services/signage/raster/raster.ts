@@ -9,14 +9,14 @@ type Job = SharpJob | HtmlJob;
 type Scope = { run?: (job: Job) => Promise<Buffer> };
 const scope = new AsyncLocalStorage<Scope>();
 
-async function execute(job: Job, onIncomplete?: () => void): Promise<Buffer> {
+async function execute(job: Job, onIncomplete?: () => void, sharp = executeSharp): Promise<Buffer> {
   if ('html' in job) {
     const { renderHtml } = await import('../loan-grid/playwright/render-html.js');
     const { png, complete } = await renderHtml(job);
     if (!complete) onIncomplete?.();
     return png;
   }
-  return executeSharp(job);
+  return sharp(job);
 }
 
 export function drawRaster(job: Job): Promise<Buffer> {
@@ -54,7 +54,7 @@ function readThreadCpu(previous?: NodeJS.CpuUsage) {
 export class ScheduledRaster {
   private previous = new Map<string, Promise<Buffer>>();
 
-  async measure(render: () => Promise<unknown>) {
+  async measure(render: () => Promise<unknown>, sharp = executeSharp) {
     const current = new Map<string, Promise<Buffer>>();
     const incomplete = new Set<string>();
     const metrics = { rasterCount: 0, rasterReuseCount: 0, rasterDurationMs: 0 };
@@ -69,7 +69,7 @@ export class ScheduledRaster {
         } else {
           metrics.rasterCount++;
           const start = performance.now();
-          result = execute(job, () => incomplete.add(key)).catch((error) => {
+          result = execute(job, () => incomplete.add(key), sharp).catch((error) => {
             current.delete(key);
             throw error;
           }).finally(() => {
@@ -84,11 +84,13 @@ export class ScheduledRaster {
     try {
       await scope.run(context, render);
       const usage = cpu && readThreadCpu(cpu);
+      const keys = [...current.keys()];
       const kept = await Promise.allSettled(current.values());
       return {
         ...metrics,
         rasterIncompleteCount: incomplete.size,
-        rasterKeptBytes: kept.reduce((sum, item) => sum + (item.status === 'fulfilled' ? item.value.length : 0), 0),
+        rasterKeptBytes: kept.reduce((sum, item, index) =>
+          item.status === 'fulfilled' && !incomplete.has(keys[index]) ? sum + item.value.length : sum, 0),
         ...(usage && { threadCpuMs: (usage.user + usage.system) / 1000 }),
         eventLoopDelayMaxMs: delay.max / 1e6,
       };

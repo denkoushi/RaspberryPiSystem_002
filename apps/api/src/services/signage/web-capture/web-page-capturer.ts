@@ -1,7 +1,7 @@
 import type { Browser } from 'playwright';
 
 import { logger } from '../../../lib/logger.js';
-import { getSharedChromium } from '../loan-grid/playwright/playwright-browser-pool.js';
+import { withSignageChromium } from '../loan-grid/playwright/playwright-browser-pool.js';
 
 export type WebCaptureWaitMode = 'network_idle' | 'fixed_delay';
 
@@ -79,11 +79,15 @@ export function buildHideStyle(selectors: string[]): string {
  * - 読み取り以外のリクエストはすべて中断し、撮影経路からデータが変わらないようにする
  */
 export class PlaywrightWebPageCapturer implements WebPageCapturer {
-  constructor(private readonly getBrowser: () => Promise<Browser> = getSharedChromium) {}
+  constructor(private readonly getBrowser?: () => Promise<Browser>) {}
 
   async capture(request: WebPageCaptureRequest): Promise<WebPageCaptureResult> {
+    return withSignageChromium(get => this.capturePage(request, this.getBrowser ?? get));
+  }
+
+  private async capturePage(request: WebPageCaptureRequest, getBrowser: () => Promise<Browser>) {
     const startedAt = Date.now();
-    const browser = await this.getBrowser();
+    const browser = await getBrowser();
     const context = await browser.newContext({
       viewport: { width: request.viewportWidth, height: request.viewportHeight },
       deviceScaleFactor: 1,

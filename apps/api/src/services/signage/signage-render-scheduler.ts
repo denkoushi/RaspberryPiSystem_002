@@ -1,3 +1,5 @@
+import { SharpProcess } from './raster/sharp-process.js';
+import { signageBusy, withSignageChromium } from './loan-grid/playwright/playwright-browser-pool.js';
 import { ScheduledRaster } from './raster/raster.js';
 import cron from 'node-cron';
 import { fork, type ChildProcess } from 'node:child_process';
@@ -23,6 +25,7 @@ const WORKER_MALLOC_ENV = {
  * サイネージレンダリングの定期実行を管理するクラス
  */
 export class SignageRenderScheduler {
+  private sharp?: SharpProcess;
   private readonly raster = new ScheduledRaster();
   private renderer: SignageRenderer;
   private cronJob: cron.ScheduledTask | null = null;
@@ -61,7 +64,6 @@ export class SignageRenderScheduler {
     // 既存のジョブ/worker があれば停止
     this.stop();
 
-    // 本番はデフォルトで worker（別プロセス）に逃がし、APIのイベントループ詰まりを避ける
     let startedWorker = false;
     if (env.SIGNAGE_RENDER_RUNNER === 'worker') {
       try {
@@ -207,10 +209,10 @@ export class SignageRenderScheduler {
     const deadline = Date.now() + timeoutMs;
     const workerExited = this.workerExited;
     this.stop();
-    while (this.isRendering && Date.now() < deadline) {
+    while ((this.isRendering || signageBusy()) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    if (this.isRendering) throw new Error('Timed out waiting for in-process signage rendering to stop');
+    if (this.isRendering || signageBusy()) throw new Error('Timed out waiting for in-process signage rendering to stop');
     if (workerExited) {
       await this.waitForWorkerExit(workerExited, deadline);
     }
@@ -310,7 +312,7 @@ export class SignageRenderScheduler {
   }
 
   getTelemetrySnapshot(): {
-    runner: 'in_process' | 'worker';
+    runner: typeof env.SIGNAGE_RENDER_RUNNER;
     isRunning: boolean;
     isRendering: boolean;
     workerPid: number | null;
@@ -323,7 +325,7 @@ export class SignageRenderScheduler {
       runner: env.SIGNAGE_RENDER_RUNNER,
       isRunning: this.isRunning(),
       isRendering: this.isRendering,
-      workerPid: this.worker?.pid ?? null,
+      workerPid: this.worker?.pid ?? this.sharp?.pid ?? null,
       skipCount: this.skipCount,
       lastRenderDurationMs: this.lastRenderDurationMs,
       lastRenderTrigger: this.lastRenderTrigger,
@@ -344,27 +346,36 @@ export class SignageRenderScheduler {
 
     this.isRendering = true;
     const startedAt = Date.now();
+    const sharp = env.SIGNAGE_RENDER_RUNNER === 'on_demand' ? new SharpProcess(WORKER_MALLOC_ENV) : undefined;
+    this.sharp = sharp;
     try {
-      logger.info({ trigger }, 'Running scheduled signage render');
-      if (this.preRenderTask) {
+      const metrics = await withSignageChromium(async () => {
         try {
-          await this.preRenderTask();
-        } catch (error) {
-          logger.warn({ err: error, trigger }, 'Signage pre-render task failed; continuing with render');
+          logger.info({ trigger }, 'Running scheduled signage render');
+          if (this.preRenderTask) {
+            try {
+              await this.preRenderTask();
+            } catch (error) {
+              logger.warn({ err: error, trigger }, 'Signage pre-render task failed; continuing with render');
+            }
+          }
+          return await this.raster.measure(() => this.renderer.renderCurrentContent(), sharp?.execute.bind(sharp));
+        } finally {
+          await sharp?.close();
         }
-      }
-      const metrics = await this.raster.measure(() => this.renderer.renderCurrentContent());
+      });
       const durationMs = Date.now() - startedAt;
       this.lastRenderDurationMs = durationMs;
       this.lastRenderTrigger = trigger;
       this.lastRenderCompletedAtMs = Date.now();
-      logger.info({ trigger, durationMs, skipCount: this.skipCount, ...metrics }, 'Scheduled signage render completed');
+      logger.info({ trigger, durationMs, skipCount: this.skipCount, ...metrics, ...sharp?.metrics }, 'Scheduled signage render completed');
     } catch (error) {
       const durationMs = Date.now() - startedAt;
       this.lastRenderDurationMs = durationMs;
       this.lastRenderTrigger = trigger;
-      logger.error({ err: error, trigger, durationMs, skipCount: this.skipCount }, 'Failed to run scheduled signage render');
+      logger.error({ err: error, ...sharp?.metrics, trigger, durationMs, skipCount: this.skipCount }, 'Failed to run scheduled signage render');
     } finally {
+      this.sharp = undefined;
       this.isRendering = false;
     }
   }

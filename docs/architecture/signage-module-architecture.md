@@ -33,7 +33,7 @@ API (Pi5)  SignageRenderScheduler が一定間隔で端末ごとに画像を描�
 端末 (Pi3)  /api/signage/current-image を定期的に取得して表示
 ```
 
-- 描画の間隔は既定 30 秒(`SIGNAGE_RENDER_INTERVAL_SECONDS`、10〜3600 秒)。本番では子プロセスの worker で描画します(`SIGNAGE_RENDER_RUNNER`)。
+- 描画の間隔は既定 30 秒(`SIGNAGE_RENDER_INTERVAL_SECONDS`、10〜3600 秒)。本番(`SIGNAGE_RENDER_RUNNER=on_demand`)では、何を表示するかは API 本体がまとめ、絵にする処理だけを、変わった絵がある更新の間だけ起こす子プロセス(`signage/raster/sharp-child.ts`)で行います。
 - 画像は端末ごとに作られ、既定サイズは 1920x1080 です。
 - 配備中は描画を一時停止し、終われば再開します(`bootstrap/start-post-listen-schedulers.ts`)。
 
