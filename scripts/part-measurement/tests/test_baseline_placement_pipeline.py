@@ -37,6 +37,13 @@ class NoText:
 ocr.local_engine = NoText
 data = json.loads(sys.stdin.read())
 pipeline.MAX_CALLS = data['max_calls']
+if data['killed']:
+    import subprocess
+    sys.path.insert(0, str(pipeline.HERE / 'outline'))
+    import harness
+    def killed(folder, script, *args):
+        raise subprocess.TimeoutExpired(script, 300) if data['killed'] == 'timeout' else ValueError(script)
+    harness.run = killed
 folder = Path(data['folder'])
 def ask(state, paths):
     assert all(Path(p).is_file() for p in paths)
@@ -86,7 +93,7 @@ def test_places_the_overall_sizes_written_on_a_made_up_drawing(tmp_path):
         assert 0 < p['markerXRatio'] < 1 and 0 < p['markerYRatio'] < 1
 
 
-def read_made_up_drawing(tmp_path, reply, max_calls=48, turned=False, extra=False):
+def read_made_up_drawing(tmp_path, reply, max_calls=48, turned=False, extra=False, killed=None):
     """The whole calculation from the image; only the OCR and the LLM are stand-ins."""
     cv2 = pytest.importorskip('cv2')
     np = pytest.importorskip('numpy')
@@ -112,7 +119,8 @@ def read_made_up_drawing(tmp_path, reply, max_calls=48, turned=False, extra=Fals
         Image.fromarray(image).save(tmp_path / 'sheet.png', exif=exif)
     else:
         cv2.imwrite(str(tmp_path / 'sheet.png'), image)
-    data = {'folder': str(tmp_path), 'reply': reply, 'extra': extra, 'max_calls': max_calls, 'ocr': {'size': [WIDTH, HEIGHT], 'seconds': 0, 'text': texts},
+    data = {'folder': str(tmp_path), 'reply': reply, 'extra': extra, 'max_calls': max_calls, 'killed': killed,
+            'ocr': {'size': [WIDTH, HEIGHT], 'seconds': 0, 'text': texts},
             'payload': {'image': {'width': WIDTH, 'height': HEIGHT}, 'dimensions': []}}
     done = subprocess.run([sys.executable, '-c', RUN], input=json.dumps(data), capture_output=True, text=True,
                           env={**os.environ, 'PYTHONPATH': str(PACKAGE)}, check=False)
@@ -141,7 +149,15 @@ def test_an_unreadable_view_does_not_cost_the_other_marks(tmp_path):
     result = read_made_up_drawing(tmp_path, {'use': []}, max_calls=1)
     assert [view['closed'] for view in result['evidence']['views']] == [False, False]
     assert all('calls' in view['note'] for view in result['evidence']['views'])
+    assert result['evidence']['brokenViews'] == []
     assert ('全幅', 120) in {(p['measurementLabel'], p['nominalValue']) for p in result['proposals']}
+
+
+@pytest.mark.parametrize('killed', ['timeout', 'exit'])
+def test_a_broken_calculation_is_not_an_open_outline(tmp_path, killed):
+    evidence = read_made_up_drawing(tmp_path, {'use': []}, killed=killed)['evidence']
+    assert evidence['brokenViews'] == [view['view'] for view in evidence['views']]
+    assert not any(view['closed'] for view in evidence['views'])
 
 
 def test_a_question_too_many_does_not_undo_a_closed_outline(tmp_path):

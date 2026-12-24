@@ -3593,6 +3593,7 @@ model PartMeasurementVisualTemplate {
   dimensionMaps            PartMeasurementDrawingDimensionMap[]
   siblingMatches           PartMeasurementDrawingSiblingMatch[]
   placementRuns            PartMeasurementDrawingPlacementRun[] @relation("PlacementTarget")
+  baselineFailures         PartMeasurementDrawingBaselineFailure[]
   sourcedPlacementRuns     PartMeasurementDrawingPlacementRun[] @relation("PlacementSource")
   placementProposals       PartMeasurementDrawingPlacementProposal[]
 
@@ -3704,6 +3705,7 @@ model PartMeasurementDrawingPlacementRun {
   sourceVisualTemplateId  String?
   sourceTemplateId        String?
   rankingMethod           String
+  outlineEvidence         Json?
   proposalCount           Int @default(0)
   unplacedCount           Int @default(0)
   createdAt               DateTime @default(now())
@@ -3714,6 +3716,24 @@ model PartMeasurementDrawingPlacementRun {
 
   @@unique([visualTemplateId, drawingImageFingerprint, analysisVersion, placementVersion], map: "PMDrawingPlacementRun_unique_visual_hash_versions")
   @@index([sourceVisualTemplateId])
+}
+
+model PartMeasurementDrawingBaselineFailure {
+  visualTemplateId        String
+  drawingImageFingerprint String
+  analysisVersion         String
+  placementVersion        String
+  attemptCount            Int @default(1)
+  lastFailedAt            DateTime
+  reasonCode              String
+  checks                  Json?
+  nextAttemptAt           DateTime?
+  resolvedAt              DateTime?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+  visualTemplate          PartMeasurementVisualTemplate @relation(fields: [visualTemplateId], references: [id], onDelete: Cascade)
+
+  @@id([visualTemplateId, drawingImageFingerprint, analysisVersion, placementVersion])
 }
 
 model PartMeasurementDrawingPlacementProposal {

@@ -14,6 +14,7 @@ import {
   PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION
 } from '../../services/part-measurement/part-measurement-drawing-dimension-map-payload.js';
 import { FINAL_NO_MATCH_METHOD, SIBLING_MATCH_VERSION } from '../../services/part-measurement/part-measurement-drawing-sibling-match.js';
+import { PartMeasurementDrawingBaselinePlacementService } from '../../services/part-measurement/part-measurement-drawing-baseline-placement.service.js';
 import { importBaselinePlacementProposals } from '../../services/part-measurement/part-measurement-drawing-baseline-placement-import.js';
 import { PartMeasurementDrawingPlacementService, getPartMeasurementDrawingPlacementService } from '../../services/part-measurement/part-measurement-drawing-placement.service.js';
 
@@ -317,11 +318,34 @@ describe('placement proposals API / Postgres', () => {
   });
 
   const baselineInput = () => ({
-    version: 'baseline-v1' as const,
+    version: 'baseline-v2' as const,
     drawings: [{ visualTemplateId: targetId, imageSha256: fingerprint(), proposals: [{
       sortOrder: 1, kind: '外寸', measurementLabel: '外径', reason: 'Φ10', nominalValue: 10, lowerLimit: 9.9, upperLimit: 10.1,
       markerXRatio: 0.4, markerYRatio: 0.3, anchorXRatio: 0.3, anchorYRatio: 0.35, leader: null
     }] }]
+  });
+
+  it('computes a drawing whose image was reverted to one with an older map', async () => {
+    const reverted = await completedMap(targetId);
+    await prisma.partMeasurementDrawingDimensionMap.update({ where: { id: reverted.id }, data: { createdAt: new Date(0) } });
+    await completedMap(targetId, 'replaced-image');
+    const others = await prisma.partMeasurementVisualTemplate.findMany({ where: { isActive: true, id: { not: targetId } }, select: { id: true } });
+    const view = { view: 'a', roi: null, closed: true, note: '', dangling: 0, bridges: 0, ink_bad: 0, components: 1, n_main: 1, n_circles: 0 };
+    const compute = vi.fn().mockResolvedValue({ proposals: [], evidence: { views: [view], outlineBoxes: [], holes: [], invalidReplies: [], brokenViews: [] } });
+    const enabled = env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_ENABLED;
+    env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_ENABLED = true;
+    try {
+      await prisma.partMeasurementVisualTemplate.updateMany({ where: { id: { in: others.map(({ id }) => id) } }, data: { isActive: false } });
+      const service = new PartMeasurementDrawingBaselinePlacementService({ compute }, () => Date.parse('2026-01-01T06:00:00+09:00'));
+      expect(await service.backfill()).toMatchObject({ created: 1, stale: 1, failed: 0 });
+      expect(await service.backfill()).toMatchObject({ created: 0, stale: 1, failed: 0 });
+    } finally {
+      env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_ENABLED = enabled;
+      await prisma.partMeasurementVisualTemplate.updateMany({ where: { id: { in: others.map(({ id }) => id) } }, data: { isActive: true } });
+    }
+    expect(await prisma.partMeasurementDrawingPlacementRun.findMany({
+      where: { visualTemplateId: targetId, rankingMethod: 'baseline' }, select: { drawingImageFingerprint: true }
+    })).toEqual([{ drawingImageFingerprint: fingerprint() }]);
   });
 
   it('serves precomputed baseline proposals only to allowlisted devices and saves their decisions', async () => {
@@ -330,10 +354,10 @@ describe('placement proposals API / Postgres', () => {
     const before = (await app.inject({ method: 'GET', url: url(), headers })).json();
     const dry = await importBaselinePlacementProposals(baseline, { apply: false });
     expect(dry.drawings[0].result).toBe('create');
-    expect(await prisma.partMeasurementDrawingPlacementRun.count({ where: { visualTemplateId: targetId, placementVersion: 'baseline-v1' } })).toBe(0);
+    expect(await prisma.partMeasurementDrawingPlacementRun.count({ where: { visualTemplateId: targetId, placementVersion: 'baseline-v2' } })).toBe(0);
     await importBaselinePlacementProposals(baseline, { apply: true });
     await importBaselinePlacementProposals(baseline, { apply: true });
-    expect(await prisma.partMeasurementDrawingPlacementProposal.count({ where: { visualTemplateId: targetId, run: { placementVersion: 'baseline-v1' } } })).toBe(1);
+    expect(await prisma.partMeasurementDrawingPlacementProposal.count({ where: { visualTemplateId: targetId, run: { placementVersion: 'baseline-v2' } } })).toBe(1);
     const original = env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS;
     try {
       env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = [];
@@ -351,6 +375,8 @@ describe('placement proposals API / Postgres', () => {
       expect(decision.json()).toEqual({ updated: 1 });
       const skipped = await importBaselinePlacementProposals(baseline, { apply: true });
       expect(skipped.drawings[0]).toMatchObject({ result: 'skipped', reason: 'has-decided-proposals' });
+      const otherVersion = await importBaselinePlacementProposals({ ...baseline, version: 'baseline-v1' }, { apply: true });
+      expect(otherVersion.drawings[0]).toMatchObject({ result: 'skipped', reason: 'has-decided-proposals' });
     } finally {
       env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = original;
     }

@@ -58,13 +58,16 @@ export class RoutedVisionCompletionAdapter implements VisionCompletionPort, Mult
           headers: { 'Content-Type': 'application/json', 'X-LLM-Token': provider.sharedToken },
           body: JSON.stringify({
             model: modelName,
-            messages: [{ role: 'user', content: [
-              { type: 'text', text: input.userText },
-              ...input.images.flatMap((image) => [
-                { type: 'text', text: image.label },
-                { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.imageBytes.toString('base64')}` } },
-              ]),
-            ] }],
+            messages: [
+              ...(input.systemText === undefined ? [] : [{ role: 'system', content: input.systemText }]),
+              { role: 'user', content: [
+                { type: 'text', text: input.userText },
+                ...input.images.flatMap((image) => [
+                  ...(image.label ? [{ type: 'text', text: image.label }] : []),
+                  { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.imageBytes.toString('base64')}` } },
+                ]),
+              ] },
+            ],
             max_tokens: input.maxTokens ?? this.deps.getMaxTokens(),
             temperature: input.temperature ?? this.deps.getTemperature(),
             chat_template_kwargs: { enable_thinking: false },

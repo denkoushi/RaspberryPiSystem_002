@@ -82,7 +82,7 @@ def hole_groups(truth):
 
 def read_outline(image_path, ask, folder):
     """Trace the main lines of every view. Returns (rows, outline boxes of the closed views, hole groups,
-    where the LLM gave an invalid reply)."""
+    where the LLM gave an invalid reply, views where a calculation broke)."""
     sys.path.insert(0, str(HERE / 'outline'))
     import harness5
     from harness import Drawing
@@ -112,7 +112,7 @@ def read_outline(image_path, ask, folder):
     drawing = Drawing(folder)
     with drawing.base:
         harness5.process(drawing, limited)
-        return drawing.rows, *convert(folder, drawing.rows), invalid
+        return drawing.rows, *convert(folder, drawing.rows), invalid, drawing.broken
 
 
 def convert(folder, rows):
@@ -178,8 +178,8 @@ def run(image_path, payload, ask, folder, ocr=None, stage1=None):
             ocr = recognize(local_engine(), image_path)
         # The stored inputs went through JSON; keep the same number and key types.
         stage1 = json.loads(json.dumps(parse_sheet(KEY, image_path, ocr), default=float))
-    rows, boxes, holes, invalid = read_outline(image_path, ask, folder / 'outline')
+    rows, boxes, holes, invalid, broken = read_outline(image_path, ask, folder / 'outline')
     proposals = place_marks(image_path, payload, stage1, boxes, holes, folder / 'marks')
     return {'proposals': proposals, 'evidence': {
         'views': [{name: row[name] for name in CHECKS} for row in rows], 'outlineBoxes': boxes, 'holes': holes,
-        'invalidReplies': invalid}}
+        'invalidReplies': invalid, 'brokenViews': broken}}
