@@ -13,6 +13,8 @@ export type LeaderboardShellSnapshotRecord = {
   readonly siteKey: string | undefined;
   /** Optional response payload retained by consumers that need cheap cursor continuation. */
   readonly payload?: unknown;
+  /** Optional request-side values that every continuation of this snapshot must repeat. */
+  readonly continuation?: unknown;
   /** Drops the snapshot this long after its last read; the default lifetime still caps it. */
   readonly idleTtlMs?: number;
   readonly createdAtMs: number;
@@ -40,6 +42,7 @@ export interface LeaderboardShellSnapshotStore {
     locationKey: string;
     siteKey: string | undefined;
     payload?: unknown;
+    continuation?: unknown;
     idleTtlMs?: number;
   }): string;
 
@@ -119,6 +122,7 @@ export function createInMemoryLeaderboardShellSnapshotStore(
         locationKey: record.locationKey,
         siteKey: record.siteKey,
         ...(record.payload === undefined ? {} : { payload: record.payload }),
+        ...(record.continuation === undefined ? {} : { continuation: record.continuation }),
         ...(record.idleTtlMs === undefined ? {} : { idleTtlMs: record.idleTtlMs }),
         createdAtMs: now,
         lastReadAtMs: now,
