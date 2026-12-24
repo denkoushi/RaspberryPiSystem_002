@@ -127,6 +127,7 @@ export interface GrindingPlanningBoardOverrideItemRequest {
   resourceCd?: string | null;
   due?: GrindingPlanningBoardDueRequest;
   entered?: boolean;
+  restoreRank?: number;
   alternateRank?: number | null;
   specialDue?: GrindingPlanningBoardSpecialDueKind | null;
 }
@@ -188,6 +189,7 @@ export interface GrindingPlanningBoardResourceOrderRequest {
 }
 
 export interface GrindingPlanningBoardResourceOrderBulkRequest {
+  arrivedIds?: string[];
   movedIds?: string[];
   dueSource?: 'excel' | 'scaw';
   scheduleSource?: GrindingPlanningBoardScheduleSource;
@@ -425,10 +427,11 @@ export interface SessakuPiecesAutoUnitSplitResponse {
 }
 export type SessakuPieceOpCompletionRequest = SessakuPieceCompletionRequest;
 
-/** The alternate rank saved with an override: an explicit rank wins; a resource change, or a due change of an item not yet entered, clears it. */
+/** The alternate rank saved with an override: an explicit rank wins. A resource change restores the supplied rank or clears it. */
 export function savedPlanningBoardAlternateRank(params: {
-  requested: number | null | undefined; resourceChanged: boolean; dueChanged: boolean; entered: boolean | undefined; current: number | null;
+  restoreRank?: number; requested: number | null | undefined; resourceChanged: boolean; dueChanged: boolean; entered: boolean | undefined; current: number | null;
 }): number | null {
   if (params.requested !== undefined) return params.requested;
-  return params.resourceChanged || params.dueChanged && !params.entered ? null : params.current;
+  if (params.resourceChanged) return params.restoreRank ?? null;
+  return params.dueChanged && !params.entered ? null : params.current;
 }

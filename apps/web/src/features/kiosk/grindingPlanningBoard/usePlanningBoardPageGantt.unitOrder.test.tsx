@@ -330,7 +330,7 @@ describe('unit order preview and writes', () => {
     expect(h.calls[0]!.items.at(-1)).toMatchObject({ itemId: 'X1', orderPinned: false });
     await h.acknowledge(0);
     act(() => h.result.current.page.undoResourceOrder());
-    expect(h.calls[1]!.items).toEqual([expect.objectContaining({ itemId: 'X1', resourceCd: '022', alternateRank: 1 })]);
+    expect(h.calls[1]!.items).toEqual([expect.objectContaining({ itemId: 'X1', resourceCd: '022', restoreRank: 1 })]);
     await h.acknowledge(1);
     await h.acknowledge(2);
     expect(h.calls.map(call => call.resourceCd)).toEqual([undefined, undefined, '021']);
@@ -562,7 +562,7 @@ describe('unit order preview and writes', () => {
 
   it('previews destination bars, batches only changed pieces once, waits for acknowledgement, and undoes all moves', async () => {
     selection.resource = '021+022';
-    const h = setup();
+    const h = setup({ ...fixture(), scheduleSource: 'general' });
     act(() => h.result.current.page.proposeResourceOrder());
     act(() => h.result.current.page.changeOrderMethod('balance'));
     const preview = h.result.current.preview!;
@@ -588,7 +588,12 @@ describe('unit order preview and writes', () => {
     act(() => h.result.current.page.undoResourceOrder());
     expect(h.enqueueOverrides).toHaveBeenCalledTimes(2);
     expect(h.calls[3]!.kind).toBe('override');
+    const arrivedIds = changes.map(change => change.itemId);
+    expect(h.saveOrder).toHaveBeenCalledWith(expect.objectContaining({ resourceCd: '022', arrivedIds }));
+    expect(h.localRequests).toContainEqual(expect.objectContaining({ operationType: 'resource-order/bulk',
+      payload: expect.objectContaining({ resourceCd: '022', arrivedIds }) }));
     expect(h.calls[3]!.items).toHaveLength(changes.length);
+    expect(h.calls[3]!.items).toEqual(changes.map(() => expect.objectContaining({ restoreRank: expect.any(Number) })));
     expect(h.calls[3]!.items.every(item => 'resourceCd' in item && item.resourceCd === '021')).toBe(true);
     await h.acknowledge(3);
     expect(h.calls[4]!.sourceRevision).toBe('source-4');
@@ -770,7 +775,8 @@ describe('unit order preview and writes', () => {
           { itemId: input.testBars[0]!.itemId, itemRevision: 'test-r1', overrideVersion: 1 }])
       }));
       if (filtered) {
-        expect(h.saveOrder.mock.calls[0]![0]).toMatchObject({ scheduleSource: 'general' });
+        expect(h.saveOrder.mock.calls[0]![0]).toMatchObject({ scheduleSource: 'general', arrivedIds: [moved.itemId] });
+        expect(h.localRequests.at(-1)).toMatchObject({ payload: { arrivedIds: [moved.itemId] } });
         expect(h.saveOrder.mock.calls[0]![0]).not.toHaveProperty('laneRevisions');
       } else {
         expect(h.saveOrder.mock.calls[0]![0].laneRevisions).toEqual({ '022': 'target-after' });
@@ -908,7 +914,7 @@ describe('unit order preview and writes', () => {
     expect(h.result.current.queue.items[0]).toMatchObject({ effectiveResourceCd: '022', alternateRank: 1 });
     expect(h.result.current.history).toEqual([]);
     await h.acknowledge(0);
-    expect(h.result.current.history[0]!.restoreResources).toEqual([{ itemId: input.items[0]!.itemId, resourceCd: '021' }]);
+    expect(h.result.current.history[0]!.restoreResources).toEqual([{ itemId: input.items[0]!.itemId, resourceCd: '021', restoreRank: 1 }]);
     act(() => h.result.current.page.undoResourceOrder());
     expect(h.enqueueOverrides).toHaveBeenCalledOnce();
     await h.acknowledge(1);

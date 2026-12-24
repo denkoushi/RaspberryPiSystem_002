@@ -105,6 +105,18 @@ function expectHiddenKept(before: GrindingPlanningBoardItem[][], after: Grinding
   expect(after.map(hidden)).toEqual(before.map(hidden));
 }
 
+/** 資源CDの変更を消し、順位を最初の並びに戻す。 */
+async function seedRanks() {
+  const { buildGrindingPlanningBoardRowItemId } = await import('../../../../services/production-schedule/grinding-planning-board-projection.js');
+  await db.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey } });
+  await db.productionScheduleGrindingPlanningBoardOverride.createMany({ data: rows.map((row, i) => ({
+    csvDashboardId, siteKey, itemKey: buildGrindingPlanningBoardRowItemId(row.rowData), alternateRank: seeds[i]!.rank })) });
+}
+
+/** 段ごとに、移動前と違う棒がある位置の数。 */
+const misplaced = (before: GrindingPlanningBoardItem[][], after: GrindingPlanningBoardItem[][]) =>
+  before.map((lane, i) => lane.filter((item, at) => after[i]![at]?.itemId !== item.itemId).length + Math.abs(after[i]!.length - lane.length));
+
 async function get(category: Category, scheduleSource: Source | 'both') {
   const query = { category, scheduleSource, view: 'resource', includePieces: 'true', pageSize: String(GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE) };
   const items: GrindingPlanningBoardItem[] = [];
@@ -140,9 +152,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       meetingDate: new Date('2026-11-10'), receivedAt: new Date('2026-11-10'), status: 'COMPLETED', warnings: [], autoRegisteredSeibans: [] } });
     await db.productionScheduleDScheduleMinutesKindMembership.createMany({ data: (['dCompany', 'general'] as const).map(source => ({
       csvDashboardId, fseiban: seibans[source], kind: source === 'general' ? 'INTERNAL' : 'D_COMPANY', lastSourceRunId: runId, lastMeetingDate: new Date('2026-11-10') })) });
-    const { buildGrindingPlanningBoardRowItemId } = await import('../../../../services/production-schedule/grinding-planning-board-projection.js');
-    await db.productionScheduleGrindingPlanningBoardOverride.createMany({ data: rows.map((row, i) => ({
-      csvDashboardId, siteKey, itemKey: buildGrindingPlanningBoardRowItemId(row.rowData), alternateRank: seeds[i]!.rank })) });
+    await seedRanks();
     await db.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId, siteKey, seibanOrder: [] } });
     for (const process of ['cutting', 'grinding'] as const) {
       const seibanOrder = Object.values(seibans);
@@ -186,6 +196,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     it.each(combos.flatMap(combo => [{ ...combo, from: 1, to: 0 }, { ...combo, from: 0, to: 1 }])
       .flatMap(move => [true, false].map(queued => ({ ...move, queued }))))(
       'moves lane $from to lane $to and undoes: $category $source queued=$queued', async ({ category, source, from, to, queued }) => {
+        await seedRanks();
         const screen = await openScreen(category, source, queued);
         const cds = [screen.a, screen.b], member = screen.initial[from]!.at(-2)!;
         const target = [...screen.initial[to]!];
@@ -195,16 +206,42 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         const moved = await saved(category);
         expect(screen.visible(moved.bars[to]!)).toEqual(target);
         expect(screen.visible(moved.bars[from]!)).toEqual(screen.initial[from]!.filter(id => id !== member));
-        expectHiddenKept(screen.first.bars, moved.bars, source);
+        // 動かした棒を除けば、どちらの段も隠れた棒との前後が変わらない。
+        const others = (bars: GrindingPlanningBoardItem[][]) => bars.map(lane => lane.filter(item => item.itemId !== member));
+        expect.soft(misplaced(others(screen.first.bars), others(moved.bars)), 'after the move').toEqual([0, 0]);
         // 画面の「戻す」: 資源CDを overrides で戻してから、移動前の2段の並びを送る。
         await screen.send('overrides', { sourceRevision: screen.revision(), ...screen.guard(screen.a, screen.b),
-          items: [{ ...screen.ref(member), resourceCd: cds[from], expectedMountedResourceCd: null }] });
+          items: [{ ...screen.ref(member), resourceCd: cds[from], restoreRank: screen.first.bars[from]!.find(item => item.itemId === member)!.alternateRank!, expectedMountedResourceCd: null }] });
         expectHiddenKept(screen.first.bars, (await saved(category)).bars, source);
         for (const lane of [from, to]) await screen.reorder(cds[lane]!, screen.initial[lane]!);
         const undone = await saved(category);
         expect(undone.bars.map(screen.visible)).toEqual(screen.initial);
-        expectHiddenKept(screen.first.bars, undone.bars, source);
+        // 隠れた棒との前後も含めて、段全体が移動前と同じ並びに戻る。
+        expect.soft(misplaced(screen.first.bars, undone.bars), 'after the undo').toEqual([0, 0]);
       }, 60000);
+
+    it('moves lane via automatic overrides and accepts legacy undo: cutting general', async () => {
+      await seedRanks();
+      const screen = await openScreen('cutting', 'general');
+      const member = screen.initial[0]![1]!;
+      const change = (resourceCd: string) => screen.send('overrides', {
+        sourceRevision: screen.revision(), ...screen.guard(screen.a, screen.b),
+        items: [{ ...screen.ref(member), resourceCd, expectedMountedResourceCd: null }]
+      });
+      await change(screen.b);
+      const target = [member, ...screen.initial[1]!];
+      await screen.send('resource-order/bulk', { ...screen.bulk(screen.b, target), arrivedIds: [member] });
+      const moved = await saved('cutting');
+      expect(screen.visible(moved.bars[1]!)).toEqual(target);
+      expect(moved.bars[1]!.filter(item => item.itemId !== member).map(item => item.itemId))
+        .toEqual(screen.first.bars[1]!.map(item => item.itemId));
+      await change(screen.a);
+      await screen.reorder(screen.a, screen.initial[0]!);
+      await screen.reorder(screen.b, screen.initial[1]!);
+      const undone = await saved('cutting');
+      expect(undone.bars.map(screen.visible)).toEqual(screen.initial);
+      expectHiddenKept(screen.first.bars, undone.bars, 'general');
+    }, 60000);
 
     it.each(combos)('rejects revisions from before a hidden bar was reordered: $category $source', async ({ category, source }) => {
       const screen = await openScreen(category, source);

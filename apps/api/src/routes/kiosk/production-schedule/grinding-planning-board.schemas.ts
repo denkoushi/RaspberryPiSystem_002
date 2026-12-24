@@ -84,6 +84,7 @@ export const overridesBodySchema = z.object({
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
+    restoreRank: z.number().int().min(1).max(2_147_483_647).optional(),
     alternateRank: z.number().int().min(1).max(2_147_483_647).nullable().optional()
   })).min(1).max(overrideLimit)
 });
@@ -164,8 +165,8 @@ function validChecks(value: { itemIds: string[]; itemRevisionTags: string[]; ite
 
 const resourceCd = z.string().trim().min(1).max(20);
 export const resourceOrderBulkBodySchema = z.union([
-  z.object({ ...originalOrder, resourceCd, movedIds: z.array(orderId).max(itemLimit).optional() }),
-  z.object({ ...compactOrder, resourceCd, movedIds: z.union([z.array(orderId).max(idLimit), z.literal('all')]).optional() })
+  z.object({ ...originalOrder, resourceCd, arrivedIds: z.array(orderId).max(itemLimit).optional(), movedIds: z.array(orderId).max(itemLimit).optional() }),
+  z.object({ ...compactOrder, resourceCd, arrivedIds: z.array(orderId).max(idLimit).optional(), movedIds: z.union([z.array(orderId).max(idLimit), z.literal('all')]).optional() })
     .refine(value => validChecks(value, value.movedIds === 'all' ? [] : value.movedIds))
 ]);
 

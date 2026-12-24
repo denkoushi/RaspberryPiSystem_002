@@ -120,7 +120,7 @@ function assertSamePlant(current: Pick<CurrentProjection, 'sendaiResourceCds'>, 
   }
 }
 
-async function applyOverridesInTransaction(params: { strictLanes?: boolean; entryOrder?: true; lockedCurrent?: CurrentProjection; dueSource?: 'excel' | 'scaw'; pieceKeys: readonly SessakuPieceLogicalKey[]; client: Prisma.TransactionClient; siteKey: string; sourceRevision: string; laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions; testRanks?: readonly OverrideRequest[]; requests: readonly OverrideRequest[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; workCalendarModeByResource: ReadonlyMap<string, WorkCalendarMode> }): Promise<AppliedOverrides & { lanes?: CheckedLanes }> {
+async function applyOverridesInTransaction(params: { strictLanes?: boolean; entryOrder?: true; lockedCurrent?: CurrentProjection; dueSource?: 'excel' | 'scaw'; pieceKeys: readonly SessakuPieceLogicalKey[]; client: Prisma.TransactionClient; siteKey: string; sourceRevision: string; laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions; testRanks?: readonly OverrideRequest[]; requests: readonly (OverrideRequest & { restoreRank?: number })[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; workCalendarModeByResource: ReadonlyMap<string, WorkCalendarMode> }): Promise<AppliedOverrides & { lanes?: CheckedLanes }> {
   const rowsToLock = Array.from(new Set(params.sourceRowIds.values())).sort();
   const itemIds = params.requests.map((request) => request.itemId);
   let lanes: CheckedLanes | undefined;
@@ -133,7 +133,7 @@ async function applyOverridesInTransaction(params: { strictLanes?: boolean; entr
   }
   const current = params.lockedCurrent ?? await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client: params.client, siteKey: params.siteKey, sourceRowIds: rowsToLock, itemIds, policy: params.policy });
   // Position edits also check the neighbours, whose item revisions may be unchanged.
-  const legacyOrderCheck = params.entryOrder || params.requests.some((request) => request.entered !== undefined || request.alternateRank !== undefined);
+  let legacyOrderCheck = params.entryOrder || params.requests.some((request) => request.entered !== undefined || request.alternateRank !== undefined);
   const desired: Array<{ request: OverrideRequest; currentOverride: ProductionScheduleGrindingPlanningBoardOverride | undefined; inherited?: ProductionScheduleGrindingPlanningBoardOverride; next: { overrideResourceCd: string | null; overrideDueDate: Date | null; dueDateCleared: boolean | null; alternateRank: number | null; orderPinned?: boolean; entered?: boolean; overrideDueDateSetAt?: Date | null } & PersistedSpecialDue }> = [];
   const clearedMounts: Array<{ sourceRowId: string; itemKey: string; resourceCd: string }> = [];
   for (const request of params.requests) {
@@ -198,6 +198,7 @@ async function applyOverridesInTransaction(params: { strictLanes?: boolean; entr
       }
     }
     const resourceChanged = request.resourceCd !== undefined && (nextOverrideResource ?? item.originalResourceCd) !== item.effectiveResourceCd;
+    if (resourceChanged && request.restoreRank !== undefined) legacyOrderCheck = true;
     if (request.mountedResourceCd !== undefined &&
         (!isCategoryResource(item.originalResourceCd, 'cutting', params.policy) ||
           request.mountedResourceCd !== null && (resourceChanged || request.entered === false || request.mountedResourceCd !== item.effectiveResourceCd))) {
@@ -208,7 +209,7 @@ async function applyOverridesInTransaction(params: { strictLanes?: boolean; entr
     if (item.effectiveResourceCd && (resourceChanged || request.entered === false || request.mountedResourceCd === null)) {
       clearedMounts.push({ sourceRowId: item.sourceRowId, itemKey: item.itemId, resourceCd: item.effectiveResourceCd });
     }
-    desired.push({ request, currentOverride, inherited: currentOverride ? undefined : placement, next: { overrideDueDateSetAt: nextOverrideDueSetAt, orderPinned: request.orderPinned ?? placement?.orderPinned, entered: request.entered, overrideResourceCd: nextOverrideResource, overrideDueDate: nextOverrideDue, dueDateCleared: nextDueDateCleared, alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: placement?.alternateRank ?? null }), specialDueKind: nextSpecialDueKind, specialDueExpiresAt: nextSpecialDueExpiresAt } });
+    desired.push({ request, currentOverride, inherited: currentOverride ? undefined : placement, next: { overrideDueDateSetAt: nextOverrideDueSetAt, orderPinned: request.orderPinned ?? placement?.orderPinned, entered: request.entered, overrideResourceCd: nextOverrideResource, overrideDueDate: nextOverrideDue, dueDateCleared: nextDueDateCleared, alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, restoreRank: request.restoreRank, resourceChanged, dueChanged, entered: item.entered, current: placement?.alternateRank ?? null }), specialDueKind: nextSpecialDueKind, specialDueExpiresAt: nextSpecialDueExpiresAt } });
   }
   if (!params.laneRevisions && legacyOrderCheck) assertBoardRevision(params.sourceRevision, current.state);
   if (lanes && (params.strictLanes || legacyOrderCheck)) assertLaneRevisions(params.laneRevisions, lanes.current, lanes.testBars, lanes.resources, lanes.category);
@@ -521,8 +522,11 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
           alternateRank: item.effectiveResourceCd === resource ? item.alternateRank : null } : item);
         const pane = sortGrindingPlanningBoardProjectionItems(paneItems.filter((item) =>
           isCategoryResource(item.originalResourceCd, category, policy) && planningBarResource(item) === resource), resourceSeibanOrder(state, policy)(resource), 'resource', 'alternate');
-        const requested = new Set(itemIds); rankedItemIds = mergeScheduleSourceOrder(pane.map((item) => item.itemId), itemIds);
+        const requested = new Set(itemIds);
         if (pane.filter((item) => requested.has(item.itemId)).length !== itemIds.length) throw new ApiError(409, '同じ資源CDの中でのみ並べ替えできます', undefined, 'RESOURCE_ORDER_PANE_MISMATCH');
+        const arrived = move ? (planningBarResource(fullPane.byItemId.get(move.itemId)!) === resource ? [] : [move.itemId]) : params.arrivedIds;
+        rankedItemIds = mergeScheduleSourceOrder(pane.map(item => item.itemId), itemIds, arrived,
+          id => planningBoardRankBand(fullPane.byItemId.get(id)!, true));
       }
       const pane = fullPane;
       const rowsToLock = [...new Set(pane ? rankedItemIds.map((id) => {

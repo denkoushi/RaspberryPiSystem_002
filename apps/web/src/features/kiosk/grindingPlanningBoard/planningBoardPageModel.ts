@@ -29,7 +29,7 @@ export type CompletionOverlay = {
   staleSnapshotId?: string;
 };
 
-export type ResourceOrderSnapshot = { movedIds?: string[]; resourceCd: string; itemIds: string[]; pin?: { itemId: string; pinned: boolean } };
+export type ResourceOrderSnapshot = { arrivedIds?: string[]; movedIds?: string[]; resourceCd: string; itemIds: string[]; pin?: { itemId: string; pinned: boolean } };
 export function planningBoardOverrideResources(items: readonly GrindingPlanningBoardItem[], patches: ReadonlyMap<string, GrindingPlanningBoardOverrideItemRequest>) {
   return items.flatMap(item => {
     const target = patches.get(item.itemId)?.resourceCd;
@@ -63,31 +63,22 @@ export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string
 
 export type ResourceOrderHistory = { testBarUndo?: { item: import('@raspi-system/shared-types').GrindingPlanningBoardTestBar; action: 'delete' | 'restore'; restoreAfterItemId?: string | null }; id: number; scope: string; orders: ResourceOrderSnapshot[];
   enteredUndo?: EnteredOrderPatch[]; shelfItemId?: string; shelfOnly?: true;
-  // With alternateRank, the lane is restored by that rank alone: a move leaves the other ranks there unchanged.
   restoreResources?: ResourceRestore[] };
 
-type ResourceRestore = { itemId: string; resourceCd: string | null; alternateRank?: number | null };
+type ResourceRestore = { itemId: string; resourceCd: string | null; restoreRank?: number; skipBulk?: boolean };
 
 export function resourceOrderLimit(revisions: GrindingPlanningBoardResponse['laneRevisions'], ...resources: (string | null)[]) {
   return resources.every(cd => revisions?.[grindingPlanningBoardLaneKey(cd)]) ? GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT : GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT;
 }
 
-/** Records the rank only when the source lane is too long to resend and the API accepts a rank for the item (cutting only). */
-export function resourceRestore(item: GrindingPlanningBoardItem, resourceCd: string | null, laneSize: number, category: GrindingPlanningBoardCategory | undefined, revisions?: GrindingPlanningBoardResponse['laneRevisions']): ResourceRestore {
-  const byRank = laneSize > resourceOrderLimit(revisions, resourceCd) && (category === 'cutting' || item.alternateRank == null);
-  return { itemId: item.itemId, resourceCd, ...(byRank ? { alternateRank: item.alternateRank ?? null } : {}) };
+export function resourceRestore(item: GrindingPlanningBoardItem, resourceCd: string | null, skipBulk = false): ResourceRestore {
+  return { itemId: item.itemId, resourceCd, ...(item.alternateRank == null ? {} : { restoreRank: item.alternateRank }),
+    ...(skipBulk ? { skipBulk } : {}) };
 }
 
-/** An unranked item needs no rank in the request: changing the resource already clears it. */
 export function resourceRestoreRequest(restore: ResourceRestore, item: GrindingPlanningBoardItem): GrindingPlanningBoardOverrideItemRequest {
   return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, resourceCd: restore.resourceCd,
-    ...(restore.alternateRank == null ? {} : { alternateRank: restore.alternateRank }) };
-}
-
-/** The API accepts ranks in an override only when the write is marked as an order write. */
-export function rankedOverrideMark(requests: readonly GrindingPlanningBoardOverrideItemRequest[]): { entryOrder?: true; movedIds?: string[] } {
-  const movedIds = requests.filter((request) => request.alternateRank != null).map((request) => request.itemId);
-  return movedIds.length ? { entryOrder: true, movedIds } : {};
+    ...(restore.restoreRank == null ? {} : { restoreRank: restore.restoreRank }) };
 }
 
 /** Puts the item back between its original neighbours in its origin lane, and takes it out of any other lane. */
@@ -231,7 +222,7 @@ export function applyOptimisticOverride(
     ...(resourceChanged || request.entered === false ? { mountedResourceCd: null } : {}),
     effectiveDueDate: nextDue,
     ...(request.entered === undefined ? {} : { entered: request.entered }),
-    alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
+    alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, restoreRank: request.restoreRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
     specialDue: request.specialDue === null ? null : item.specialDue,
     ...(request.specialDue !== undefined ? { pendingSpecialDue: request.specialDue } : {})
   };

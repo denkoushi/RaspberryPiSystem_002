@@ -202,7 +202,7 @@ describe('gantt atomic resource move', () => {
     expect(h.result.current.history).toHaveLength(0);
     await h.finish();
     expect(h.result.current.history).toHaveLength(1);
-    expect(h.result.current.history[0].restoreResources).toEqual([{ itemId: item.itemId, resourceCd: '300' }]);
+    expect(h.result.current.history[0].restoreResources).toEqual([{ itemId: item.itemId, resourceCd: '300', restoreRank: item.alternateRank }]);
     expect(h.refresh).toHaveBeenCalledExactlyOnceWith(true, 'source-0');
     h.unmount();
   });
@@ -358,7 +358,7 @@ describe('planning board order edge cases', () => {
       await h.drop();
       act(() => h.result.current.page.undoResourceOrder());
       expect(h.notify).not.toHaveBeenCalled();
-      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ itemId: h.moved.itemId, resourceCd: '300', alternateRank: 6 })]);
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ itemId: h.moved.itemId, resourceCd: '300', restoreRank: 6 })]);
       expect(h.requests.map(({ request }) => [request.resourceCd, request.items.map((item) => item.itemId)]))
         .toEqual([['301', h.stay.map((item) => item.itemId)]]);
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
@@ -366,12 +366,12 @@ describe('planning board order edge cases', () => {
       expect(h.result.current.history).toEqual([]);
       h.unmount();
     });
-    it('does not keep an undo that can never be sent when the rank cannot be restored', async () => {
+    it('also restores grinding by rank and clears the undo', async () => {
       const h = largeLane(undefined, 'grinding');
       await h.drop();
       act(() => h.result.current.page.undoResourceOrder());
-      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.not.objectContaining({ alternateRank: expect.anything() })]);
-      expect(h.notify).toHaveBeenCalledExactlyOnceWith('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error');
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ restoreRank: 6 })]);
+      expect(h.notify).not.toHaveBeenCalled();
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
       await h.acknowledge(0);
       expect(h.result.current.history).toEqual([]);
@@ -382,12 +382,12 @@ describe('planning board order edge cases', () => {
       await h.drop();
       act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(h.moved)).toBe(true); });
       expect(h.notify).not.toHaveBeenCalled(); expect(h.requests).toEqual([]);
-      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ resourceCd: '300', alternateRank: 6 })]);
+      expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ resourceCd: '300', restoreRank: 6 })]);
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
       expect(h.result.current.history).toEqual([]);
       h.unmount();
     });
-    it('keeps the shelf return retryable until the resource is saved when the rank cannot be restored', async () => {
+    it('keeps the shelf return retryable until the resource is saved for grinding', async () => {
       const h = largeLane(true, 'grinding');
       await h.drop();
       act(() => { h.result.current.page.ganttMoves.onShelfReturn(h.moved); });

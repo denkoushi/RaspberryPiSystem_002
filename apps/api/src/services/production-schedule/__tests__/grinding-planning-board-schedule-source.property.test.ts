@@ -17,6 +17,25 @@ describe('mergeScheduleSourceOrder properties', () => {
     }), { numRuns: 200 });
   });
 
+  it('inserts consecutive arrivals without moving existing bars across hidden ones', () => {
+    fc.assert(fc.property(fullAndRequested, ([order, requested]) => {
+      const visible = order.filter(id => requested.includes(id));
+      const wanted = [...visible];
+      wanted.splice(Math.floor(visible.length / 2), 0, 'b', 'a');
+      const result = mergeScheduleSourceOrder([...order, 'a', 'b'], wanted, ['a', 'b']);
+      expect(result.filter(id => wanted.includes(id))).toEqual(wanted);
+      expect(result.filter(id => order.includes(id))).toEqual(order);
+    }));
+  });
+
+  it('prefers the next neighbour, then the previous one, then the existing slot within the band', () => {
+    const order = ['p', 'hidden', 'a', 'hidden2', 'n'];
+    const merge = (same: string[]) => mergeScheduleSourceOrder(order, ['p', 'a', 'n'], ['a'], id => same.includes(id) ? null : id);
+    expect(merge(['a', 'p', 'n'])).toEqual(['p', 'hidden', 'hidden2', 'a', 'n']);
+    expect(merge(['a', 'p'])).toEqual(['p', 'a', 'hidden', 'hidden2', 'n']);
+    expect(merge(['a'])).toEqual(order);
+  });
+
   it('is idempotent, and requesting the current relative order changes nothing', () => {
     fc.assert(fc.property(fullAndRequested, ([order, requested]) => {
       const once = mergeScheduleSourceOrder(order, requested);
