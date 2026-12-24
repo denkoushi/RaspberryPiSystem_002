@@ -79,8 +79,9 @@ all:
           # The API's A2UI renderer follows the active Blue/Green web slot through
           # the stable internal gateway; this is not a Mac localhost setting.
           business_hermes_web_base_url: "https://gateway"
-          api_business_hermes_api_key: "{{ business_hermes_api_key }}"
-          api_business_hermes_model: "{{ business_hermes_model }}"
+          # The API refuses to start unless URL, key and model are all set or all empty.
+          api_business_hermes_api_key: "{{ business_hermes_api_key if (business_hermes_enabled | bool) else '' }}"
+          api_business_hermes_model: "{{ business_hermes_model if (business_hermes_enabled | bool) else '' }}"
           api_business_hermes_timeout_ms: "30000"
           api_business_hermes_chat_timeout_ms: "180000"
           # Independent consultation Hermes. It is opt-in so the existing

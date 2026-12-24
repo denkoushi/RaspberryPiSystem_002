@@ -126,9 +126,8 @@
     - { key: BUSINESS_HERMES_ENABLED, value: "{{ business_hermes_enabled | default(false) | bool | ternary('true', 'false') }}" }
     - { key: BUSINESS_HERMES_PROVIDER, value: "{{ business_hermes_provider | default('dgx') }}" }
     - { key: BUSINESS_HERMES_BASE_URL, value: "{{ api_business_hermes_base_url | default('') }}" }
-    # API は URL・鍵・モデルの3つが揃わないと起動しないので、案内が無効なら3つとも空にする
-    - { key: BUSINESS_HERMES_API_KEY, value: "{{ (api_business_hermes_api_key | default('')) if (business_hermes_enabled | default(false) | bool) else '' }}" }
-    - { key: BUSINESS_HERMES_MODEL, value: "{{ (api_business_hermes_model | default('')) if (business_hermes_enabled | default(false) | bool) else '' }}" }
+    - { key: BUSINESS_HERMES_API_KEY, value: "{{ api_business_hermes_api_key | default('') }}" }
+    - { key: BUSINESS_HERMES_MODEL, value: "{{ api_business_hermes_model | default('') }}" }
     - { key: BUSINESS_HERMES_CHAT_BASE_URL, value: "{{ api_business_hermes_chat_base_url }}" }
     - { key: BUSINESS_HERMES_CHAT_API_KEY, value: "{{ business_hermes_chat_api_key }}" }
     - { key: BUSINESS_HERMES_CHAT_MODEL, value: "{{ business_hermes_chat_model }}" }

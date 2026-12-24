@@ -78,7 +78,7 @@ class BusinessHermesChatConfigTests(unittest.TestCase):
                        business_hermes_guide_shared_base_url=env.from_string(
                            host["business_hermes_guide_shared_base_url"]).render(
                            api_business_hermes_chat_base_url="http://business-hermes-chat:8642"),
-                       api_business_hermes_api_key="key", api_business_hermes_model="model")
+                       business_hermes_api_key="key", business_hermes_model="model")
             for key in ("business_hermes_guide_profile", "business_hermes_guide_in_chat_effective"):
                 ctx[key] = env.compile_expression(host[key][2:-2])(**ctx)
             self.assertIs(ctx["business_hermes_guide_in_chat_effective"], shared)
@@ -89,6 +89,8 @@ class BusinessHermesChatConfigTests(unittest.TestCase):
                              "http://business-hermes:8642" if enabled else "")
             # The API refuses to start unless URL, key and model are all set or all empty.
             for key, value in (("API_KEY", "key"), ("MODEL", "model")):
+                name = "api_business_hermes_" + key.lower()
+                ctx[name] = env.from_string(host[name]).render(ctx)
                 self.assertEqual(env.from_string(delivered["BUSINESS_HERMES_" + key]).render(ctx),
                                  value if enabled else "")
 
