@@ -122,7 +122,7 @@ describe('load generation token', () => {
     expect(after.generationToken).not.toBe(before.generationToken);
   });
 
-  it('uses one scoped, order-independent SQL fingerprint including null resource rows', async () => {
+  it('uses one scoped, order-independent SQL fingerprint for assignments before checking masked children', async () => {
     await readPlanningLoadGenerationToken('site-a');
     expect(mocks.prisma.$queryRaw).toHaveBeenCalledTimes(1);
     const [query] = mocks.prisma.$queryRaw.mock.calls[0] as [Prisma.Sql];
@@ -138,7 +138,9 @@ describe('load generation token', () => {
     }
     expect(query.values).toEqual([...Array(8).fill(PRODUCTION_SCHEDULE_DASHBOARD_ID), 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
       PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a']);
-    expect(query.sql.split('FROM "ProductionScheduleGrindingPlanningBoardOverride"')[1]).not.toMatch(/IS NOT NULL|alternateRank|pinned|overrideDueDate/);
+    // Resource assignments now use the partial range of the resource index.
+    expect(query.sql).toContain('"overrideResourceCd" IS NOT NULL');
+    expect(query.sql.split('FROM "ProductionScheduleGrindingPlanningBoardOverride"')[1]).not.toMatch(/alternateRank|pinned|overrideDueDate/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-2' }]);
     const after = await readPlanningSnapshotGenerationDetails('site-a');
     expect(JSON.parse(after.loadGenerationToken).overrideResourceFingerprint).toBe('override-resources-2');
@@ -209,6 +211,12 @@ describe.skipIf(!hasDedicatedDatabase)('override load fingerprint SQL', () => {
       ($1, 'site-a', 'pieceops:resource', 'G-03'), ($1, 'other-site', 'row:other', 'G-99'),
       ('other-dashboard', 'site-a', 'row:other', 'G-99'), ($1, 'site-a', 'split:legacy', 'G-99')`,
     [PRODUCTION_SCHEDULE_DASHBOARD_ID]);
+    // The load token reuses the list count. Model that query against the same temporary table.
+    mocks.prisma.productionScheduleGrindingPlanningBoardOverride.aggregate.mockImplementation(async () => ({
+      _count: { _all: (await db.query(`SELECT COUNT(*)::int AS n FROM "ProductionScheduleGrindingPlanningBoardOverride"
+        WHERE "csvDashboardId" = $1 AND "siteKey" = 'site-a' AND "itemKey" ~ '^(row|piece|pieceops):'`,
+      [PRODUCTION_SCHEDULE_DASHBOARD_ID])).rows[0].n }, _max: { updatedAt: null }
+    }));
     mocks.prisma.$queryRaw.mockImplementation(async (query: Prisma.Sql) =>
       (await db.query(query.text, query.values)).rows);
   });

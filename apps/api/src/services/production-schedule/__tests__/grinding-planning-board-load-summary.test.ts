@@ -264,8 +264,8 @@ describe('grinding-planning-board-load-summary', () => {
     expect(aggregateSql).toContain('WHEN b."pieceId" IS NULL THEN b."requiredMinutes"');
     expect(aggregateSql).toContain('THEN b."requiredMinutes" * b."pieceQuantity" / b."pieceTotalQuantity" ELSE NULL');
     expect(aggregateSql).not.toMatch(/FLOOR\(|ROUND\(/i);
-    expect(aggregateSql).toContain('SUM("requiredMinutes")');
-    expect(aggregateSql).not.toMatch(/SUM\([^)]*ORDER BY/i);
+    // Ordered SUM prevents parallel partial sums from changing the last bit.
+    expect(aggregateSql).toContain('SUM("requiredMinutes" ORDER BY "requiredMinutes")');
   });
 
   it('uses matching C-collated deduplication keys and keeps the original source row tie-breaker', async () => {
@@ -277,7 +277,8 @@ describe('grinding-planning-board-load-summary', () => {
     });
 
     const aggregateSql = (queryRaw.mock.calls[1]?.[0] as Prisma.Sql).sql;
-    const deduplication = aggregateSql.match(/SELECT DISTINCT ON \(([\s\S]*?)\) "items"\.\*\s+FROM "items"\s+ORDER BY ([\s\S]*?)\s*\),\s*"overrides" AS/);
+    // The shared CTE ends with a newline before the full path appends its comma.
+    const deduplication = aggregateSql.match(/SELECT DISTINCT ON \(([\s\S]*?)\) "items"\.\*\s+FROM "items"\s+ORDER BY ([\s\S]*?)\s*\)\s*,\s*"overrides" AS/);
     expect(deduplication).not.toBeNull();
     const keys = [
       `(COALESCE("items"."fseiban", '') COLLATE "C")`,
