@@ -30,17 +30,15 @@ const mockGmail = {
   }
 };
 
-vi.mock('googleapis', () => {
+vi.mock('googleapis/build/src/apis/gmail/index.js', () => {
   return {
-    google: {
-      gmail: vi.fn(() => ({
-        users: {
-          getProfile: mockGetProfile,
-          messages: mockGmailMessages,
-          labels: mockGmailLabels
-        }
-      }))
-    }
+    gmail: vi.fn(() => ({
+      users: {
+        getProfile: mockGetProfile,
+        messages: mockGmailMessages,
+        labels: mockGmailLabels
+      }
+    }))
   };
 });
 
