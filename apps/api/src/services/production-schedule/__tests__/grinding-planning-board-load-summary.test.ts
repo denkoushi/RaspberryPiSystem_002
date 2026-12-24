@@ -292,6 +292,19 @@ describe('grinding-planning-board-load-summary', () => {
     expect(normalizeWhitespace(deduplication![1])).toBe(keys);
     expect(normalizeWhitespace(deduplication![2])).toBe(`${keys}, "items"."sourceRowId"`);
   });
+
+  it('joins row overrides without an itemKind filter that misleads the planner', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    await readGrindingPlanningBoardLoadSummary({ missingStandardHoursRows: [],
+      client: { $executeRaw: vi.fn(), $queryRaw: queryRaw } as never,
+      siteKey: 'site-a', category: 'grinding', leaderboardMaterializedBaseWhere: Prisma.sql`TRUE`,
+      isResourceInCategory: () => true
+    });
+
+    const aggregateSql = (queryRaw.mock.calls[1]?.[0] as Prisma.Sql).sql;
+    expect(aggregateSql).toContain('LEFT JOIN "overrides" AS "rowOverrides"');
+    expect(aggregateSql).not.toContain('"rowOverrides"."itemKind"');
+  });
 });
 
 describe('materialized load aggregate cache', () => {
@@ -395,6 +408,88 @@ describe('materialized load aggregate cache', () => {
     // The drifted aggregate is not kept, so the same key computes again.
     await readGrindingPlanningBoardLoadSummary(drifted);
     expect(aggregateCalls()).toBe(2);
+  });
+
+  function baseReads(oversized = false) {
+    const { params, queryRaw, readGenerationToken } = setup();
+    const paths: string[] = [];
+    let failure: Error | undefined;
+    queryRaw.mockImplementation(async (query: Prisma.Sql) => {
+      if (!query.sql.includes('effectiveItems')) return [];
+      const path = query.sql.includes('packedBase') ? 'pack' : query.sql.includes('"baseRows"') ? 'full' : 'cached';
+      paths.push(path);
+      if (path === 'cached' && failure) throw failure;
+      if (path !== 'pack') return [];
+      const columns = Array(14).fill('{}');
+      if (oversized) columns[0] = 'a'.repeat(16 * 1024 * 1024);
+      return [{ packedBase: JSON.stringify(columns) }] as never;
+    });
+    const token = (fingerprint: string, revision = '1') => JSON.stringify({
+      leaderboardGeneration: JSON.stringify({ rowsRevision: revision }), overrideResourceFingerprint: fingerprint
+    });
+    const read = (before: string, after = before, siteKey = 'site-a') => {
+      readGenerationToken.mockResolvedValue(after);
+      return readGrindingPlanningBoardLoadSummary({ ...params, siteKey, missingStandardHoursRows: [],
+        cache: { ...params.cache, generationToken: before } });
+    };
+    return { paths, read, token, fail: (error: Error) => { failure = error; } };
+  }
+
+  it('keeps six scopes across moves', async () => {
+    const { paths, read, token } = baseReads();
+    for (let i = 0; i < 6; i++) await read(token('a'), token('a'), String(i));
+    await read(token('b'), token('b'), '0');
+    expect(paths).toEqual([...Array(6).fill('pack'), 'cached']);
+  });
+
+  it('skips oversized packs until the base generation changes', async () => {
+    const { paths, read, token } = baseReads(true);
+    await read(token('a'));
+    await read(token('b'));
+    await read(token('c', '2'));
+    expect(paths).toEqual(['pack', 'full', 'pack']);
+  });
+
+  it('evicts a failed base and retries once without packing', async () => {
+    const { paths, read, token, fail } = baseReads();
+    await read(token('a'));
+    fail(new Error('unnest failed'));
+    await read(token('b'));
+    await read(token('c'));
+    expect(paths).toEqual(['pack', 'cached', 'full', 'pack']);
+  });
+
+  it('does not retry a stale cached read', async () => {
+    const { paths, read, token, fail } = baseReads();
+    const { ApiError } = await import('../../../lib/errors.js');
+    await read(token('a'));
+    const stale = new ApiError(409, 'stale', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
+    fail(stale);
+    await expect(read(token('b'))).rejects.toBe(stale);
+    expect(paths).toEqual(['pack', 'cached']);
+  });
+
+  it('discards the cold base when source rows drift', async () => {
+    const { paths, read, token } = baseReads();
+    await read(token('a'), token('a', '2'));
+    await read(token('b'));
+    expect(paths).toEqual(['pack', 'pack']);
+  });
+
+  it('keeps the base across a cold move conflict without renewing its lifetime', async () => {
+    const { paths, read, token } = baseReads();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+    try {
+      await expect(read(token('a'), token('b'))).rejects.toMatchObject({ statusCode: 409 });
+      await read(token('b'));
+      now.mockReturnValue(12 * 60 * 60 * 1000);
+      await read(token('d'));
+      now.mockReturnValue(12 * 60 * 60 * 1000 + 1);
+      await read(token('d'));
+      expect(paths).toEqual(['pack', 'cached', 'cached', 'pack']);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('recomputes a completed aggregate after its fixed lifetime', async () => {
