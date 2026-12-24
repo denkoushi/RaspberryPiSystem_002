@@ -1,6 +1,6 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/client';
 import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
@@ -8,6 +8,7 @@ import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
+import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 import type { PlanningBoardWriteResult } from '../usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -16,7 +17,8 @@ import type { AxiosResponse } from 'axios';
 const items = [{ itemId: 'a', itemRevision: 'a-0', version: 0, fseiban: 'a', alternateRank: null } as GrindingPlanningBoardItem];
 const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
 const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 describe('offline queue generations', () => {
   it.each(['resolve', 'reject'] as const)('discards unsent writes and ignores a late %s without changing the frozen projection', async (settlement) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });

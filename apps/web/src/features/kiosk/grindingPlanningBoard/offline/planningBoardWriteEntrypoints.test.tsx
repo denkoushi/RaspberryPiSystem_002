@@ -7,6 +7,7 @@ import { usePlanningBoardDueActions } from '../usePlanningBoardDueActions';
 import { usePlanningBoardPageGantt } from '../usePlanningBoardPageGantt';
 import { usePlanningBoardPaneOrder } from '../usePlanningBoardPaneOrder';
 
+import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 import { createPlanningBoardWriteGate } from './planningBoardWriteGate';
 
 import type { PlanningBoardWriteGate } from './planningBoardWriteGate';
@@ -25,11 +26,12 @@ let generation: number;
 let online: boolean;
 let rejected: ReturnType<typeof vi.fn>;
 beforeEach(() => {
+  setPlanningBoardRefreshPhaseForTest(0);
   vi.useFakeTimers(); generation = 0; online = true; rejected = vi.fn();
   state.offline = { gate: createPlanningBoardWriteGate(() => online, () => generation, rejected), frozen: false };
   state.save.mockReset().mockResolvedValue({ ownSourceResourceCds: [], values: [] });
 });
-afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); localStorage.clear(); });
 function goOffline() { online = false; generation++; state.offline.frozen = true; state.offline.gate.close(); }
 function sheet(part: string) { return <PlanningBoardResourceMinutesSheet resourceCd="305" items={[item(part)]} values={[]} disabled={false} />; }
 
