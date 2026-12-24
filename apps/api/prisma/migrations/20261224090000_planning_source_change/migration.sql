@@ -1,5 +1,6 @@
 BEGIN;
-SET LOCAL lock_timeout='1s';
+-- Longer than deadlock_timeout (1s): only then does PostgreSQL cancel an autovacuum that holds the table.
+SET LOCAL lock_timeout='2s';
 SET LOCAL statement_timeout='10min';
 
 -- Empty fseiban means all. NULL previousSeenAt requires an unconditional reread.
