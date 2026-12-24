@@ -30,7 +30,7 @@ describe('leaderboard-shell-snapshot-generation SQL', () => {
     expect(source).not.toContain('mainRowStats');
     expect(source).not.toContain('rowsLatestUpdatedAt');
     expect(source).toContain('fkojunstStatusMailRowsRevision');
-    expect(source).toContain('fetchFkojunstStatusMailGenerationRevision(prisma)');
+    expect(source).toContain('fetchFkojunstStatusMailGenerationRevision(client)');
     expect(source).not.toContain('fkojunstStatusMailRowsCount');
     expect(source).not.toContain('"CsvDashboardIngestRun"');
     const tokenObject = source.slice(

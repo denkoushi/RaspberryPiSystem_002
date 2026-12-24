@@ -9,6 +9,7 @@ import { sessakuPieceSqlState } from '../piece-db-error.js';
 import * as capacities from '../../grinding-planning-board-resource-capacity.service.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../../grinding-planning-board-resource-capacity.service.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../../policies/resource-category-policy.service.js';
+import { PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT, readScheduleRowPresence } from '../../schedule-row-presence.service.js';
 import { autoUnitSplitCandidates, autoSplitSessakuUnits, AUTO_UNIT_SPLIT_BUDGET_MS, AUTO_UNIT_SPLIT_MAX_LOTS } from '../auto-unit-split.service.js';
 import { updateGrindingPlanningBoardResourcePartMinutes, getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource } from '../../grinding-planning-board-resource-minutes.service.js';
 import Fastify from 'fastify';
@@ -733,6 +734,31 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     }
     return rows;
   }
+  it.each([['the row itself', ''], ['a later process', '-450-MSZ']])('skips orders missing from the schedule and splits once %s is listed at the cutoff', async (_name, suffix) => {
+    const dataHash = `${site}${suffix}`;
+    await productionLot(seiban, 5);
+    const now = new Date();
+    const messageIds = Array.from({ length: PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT }, () => randomUUID());
+    await prisma.csvDashboardIngestRun.createMany({ data: messageIds.map(messageId => ({
+      csvDashboardId: dashboardId, status: 'COMPLETED' as const, messageId, sourceReceivedAt: now, rowSeenRecordedAt: now
+    })) });
+    try {
+      const { cutoff } = await readScheduleRowPresence();
+      expect(cutoff).not.toBeNull();
+      const run = () => autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits);
+      expect(await run()).toMatchObject({ splitCount: 0 });
+      await prisma.productionScheduleRowSeen.create({ data: { dataHash: site, lastSeenAt: new Date(cutoff!.getTime() - 1) } });
+      expect(await autoSplitSessakuUnits({ siteKey: site, fseibans: [seiban] }, correctnessSplitLimits)).toMatchObject({ splitCount: 0 });
+      expect(await run()).toMatchObject({ splitCount: 0 });
+      expect(await readSessakuPieceSet(prisma, key())).toBeNull();
+      await prisma.productionScheduleRowSeen.upsert({ where: { dataHash }, create: { dataHash, lastSeenAt: cutoff! }, update: { lastSeenAt: cutoff! } });
+      expect(await run()).toMatchObject({ splitCount: 1 });
+      expect((await readSessakuPieceSet(prisma, key()))!.pieces.map(piece => piece.quantity)).toEqual([1, 1, 1, 1, 1]);
+    } finally {
+      await prisma.csvDashboardIngestRun.deleteMany({ where: { csvDashboardId: dashboardId, messageId: { in: messageIds } } });
+      await prisma.productionScheduleRowSeen.deleteMany({ where: { dataHash: { in: [site, dataHash] } } });
+    }
+  });
   it('splits only selected seibans, leaves held and source-linked pieces intact, and is idempotent', async () => {
     await productionLot('TARGET', 5);
     const untargeted = `${seiban}-other`;

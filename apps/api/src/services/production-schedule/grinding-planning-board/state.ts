@@ -13,7 +13,7 @@ import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard/lead
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 import { completeRowInputGeneration, rowInputColumns, type RowInputColumns } from './row-input-generation.js';
-import { type DbClient, type PlanningSnapshotGenerationDetails, type PlanningSnapshotPayload, type PlanningProcessState, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
+import { type DbClient, type PlanningSnapshotPayload, type PlanningProcessState, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
 
 const PLANNING_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 export { isSamePlanningGenerationIgnoringScheduleImport } from './generation-compare.js';
@@ -314,18 +314,6 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
 
 export async function readPlanningSnapshotGenerationToken(siteKey: string, pieceScope?: SessakuPieceGenerationScope): Promise<string> {
   return (await readPlanningSnapshotGenerationDetails(siteKey, pieceScope)).generationToken;
-}
-
-export async function readPlanningLoadGenerationToken(siteKey: string, pieceScope?: SessakuPieceGenerationScope): Promise<string> {
-  return (await readPlanningSnapshotGenerationDetails(siteKey, pieceScope)).loadGenerationToken;
-}
-
-export function isPlanningStateAlignedWithGeneration(
-  state: PlanningState,
-  generation: PlanningSnapshotGenerationDetails
-): boolean {
-  const stateUpdatedAt = state.updatedAt instanceof Date ? state.updatedAt.toISOString() : '';
-  return state.version === generation.boardVersion && stateUpdatedAt === generation.boardUpdatedAt;
 }
 
 export async function ensurePlanningBoardState(siteKey: string): Promise<void> {

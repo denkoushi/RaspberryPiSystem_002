@@ -73,6 +73,11 @@ describe('SignageRenderScheduler worker readiness', () => {
     });
     await Promise.resolve();
     expect(forkMock).toHaveBeenCalledOnce();
+    expect(forkMock.mock.calls[0]?.[2]?.env).toMatchObject({
+      SIGNAGE_RENDER_RUNNER: 'in_process',
+      MALLOC_MMAP_THRESHOLD_: '131072',
+      MALLOC_TRIM_THRESHOLD_: '131072',
+    });
     expect(forkMock.mock.calls[0]?.[2]).toMatchObject({
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
     });

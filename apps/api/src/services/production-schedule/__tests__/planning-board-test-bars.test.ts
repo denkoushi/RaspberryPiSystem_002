@@ -214,7 +214,7 @@ it('hydrates details only for lane parents, including rows, pieces and operation
   ]));
   mocks.pieceSets.mockResolvedValue([
     { ...sessakuPieceKeyFromRow(split.rowData), pieces: [{ id: 'p', position: 1, quantity: 1, opSplits: [{ fromOpNo: 2, sourceResourceCd: '762' }] }] },
-    { ...sessakuPieceKeyFromRow(piece.rowData), pieces: [{ id: 'q', position: 1, quantity: 1 }] }
+    { ...sessakuPieceKeyFromRow(piece.rowData), pieces: [{ id: 'q', position: 1, quantity: 1, opSplits: [] }] }
   ]);
   mocks.details.mockImplementation(async (_tx, rowIds: string[]) => new Map(rowIds.map((id) => [id, { orderSupplements: [], rowNotes: [] }])));
   mocks.completionFlags.mockResolvedValue(new Map([['outbound', true]]));

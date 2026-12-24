@@ -29,7 +29,6 @@ vi.mock('./state.js', async (original) => ({
     return { version: 0, ...row, processStates: { grinding: row, cutting: row } };
   },
   readPlanningSnapshotGenerationDetails: async () => ({ generationToken: 'generation' }),
-  isPlanningStateAlignedWithGeneration: () => true,
   boardRevision: () => 'board',
   stateOrder: () => ['lot'],
   stateUncheckedFseibans: () => []

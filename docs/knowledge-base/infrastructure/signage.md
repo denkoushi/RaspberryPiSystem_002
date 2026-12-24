@@ -2150,6 +2150,13 @@ xset s noblank || echo "$(date): WARNING: xset s noblank failed, continuing..."
 - 🔄 **LIKELY**: worker 側高負荷の早期検知は `skip_total` と eventLoop 指標の併読で改善する見込み
 - ⚪ **INCONCLUSIVE**: 長時間連続稼働（24h超）でのメモリ上振れ再発率は追加観測が必要
 
+**Follow-up（使い終わったメモリを返させる, 2026-12-24）**:
+- Pi5 の実測(12/24 15:59 JST、smaps): 子プロセスは実メモリ 約870MB + swap 約43MB。うち約590MB は画像処理が使う C 側(glibc)の置き場で、JS は約170MB。使い終わったメモリが OS に返らずにたまっていた。
+- 対策1: 子プロセスの起動時だけ `MALLOC_MMAP_THRESHOLD_` と `MALLOC_TRIM_THRESHOLD_` を 131072 に固定する。API 本体には効かせない。`MALLOC_ARENA_MAX` は差が誤差内だったので入れない。
+- 対策2: 1回の更新の間、同じ中身の持出一覧の絵を使い回す(12/24 は19台中17台が同じ絵だった)。
+- Mac のコンテナでの比較(本番の arm64 イメージ、本番の写しの DB、30秒間隔、4周、各1回。描いた直後 / 最大 / 1周の CPU): 前 832MB / 1006MB / 3.9秒、対策1だけ 466MB / 776MB / 5.3秒、対策1と2 366MB / 654MB / 3.0秒。
+- Pi5 での効果は反映後に測る。
+
 **関連ファイル**:
 - `apps/api/src/services/signage/signage-render-scheduler.ts`
 - `apps/api/src/services/visualization/visualization.service.ts`

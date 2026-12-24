@@ -449,8 +449,8 @@ async function readAggregatedLoadSummary(params: {
 
 async function readMaterializedLoadAggregates(
   params: ReadGrindingPlanningBoardLoadSummaryParams & { leaderboardMaterializedBaseWhere: Prisma.Sql },
-  dashboardId: string
-): Promise<LoadSummaryAggregateRow[]> {
+  dashboardId: string, cacheOnly: boolean
+): Promise<LoadSummaryAggregateRow[] | undefined> {
   const compute = async () => {
     const overrideRows = await params.client.$queryRaw<LoadSummaryOverrideRow[]>(Prisma.sql`
       SELECT "itemKey", "overrideResourceCd"
@@ -465,7 +465,7 @@ async function readMaterializedLoadAggregates(
     }));
   };
   const context = params.cache;
-  if (!context) return compute();
+  if (!context) return cacheOnly ? undefined : compute();
   let caches = aggregateCaches.get(context.owner ?? params.client);
   if (!caches) {
     caches = { completed: new Map(), inFlight: new Map() };
@@ -492,11 +492,13 @@ async function readMaterializedLoadAggregates(
       values: params.leaderboardMaterializedBaseWhere.values.map((value) => Array.isArray(value) ? [...value].sort() : value)
     }
   });
-  const existing = completed.get(key) ?? inFlight.get(key);
-  if (existing && (!context.snapshot || (existing.snapshot &&
-      (await readSourceDelta(params.client, existing.snapshot, context.presenceKey ?? ''))?.changed.size === 0))) {
-    return context.performance.measure('loadSummaryCacheHit', () => existing.promise);
-  }
+  const isCurrent = async (entry: AggregateCacheEntry) => !context.snapshot || (entry.snapshot &&
+    (await readSourceDelta(params.client, entry.snapshot, context.presenceKey ?? ''))?.changed.size === 0);
+  const existing = completed.get(key);
+  if (existing && await isCurrent(existing)) return context.performance.measure('loadSummaryCacheHit', () => existing.promise);
+  if (cacheOnly) return;
+  const running = inFlight.get(key);
+  if (running && await isCurrent(running)) return context.performance.measure('loadSummaryCacheHit', () => running.promise).catch(compute);
   const entry: AggregateCacheEntry = {
     snapshot: context.snapshot,
     siteKey: params.siteKey, dashboardId, generationToken: context.generationToken,
@@ -523,8 +525,9 @@ async function readMaterializedLoadAggregates(
  * No full rowData, note, rank, or machine metadata is selected.
  */
 async function readBaseGrindingPlanningBoardLoadSummary(
-  params: ReadGrindingPlanningBoardLoadSummaryParams
-): Promise<GrindingPlanningBoardLoadSummary> {
+  params: ReadGrindingPlanningBoardLoadSummaryParams, cacheOnly: boolean
+): Promise<GrindingPlanningBoardLoadSummary | undefined> {
+  if (cacheOnly && !params.leaderboardMaterializedBaseWhere) return;
   const winnerRowIds = uniqueNonEmpty(params.winnerRowIds ?? []).sort();
   if (params.leaderboardMaterializedBaseWhere === undefined && winnerRowIds.length === 0) {
     return addPlanningTestBarLoad({ load: [], unknownRequiredMinutesCount: 0 }, params);
@@ -532,7 +535,8 @@ async function readBaseGrindingPlanningBoardLoadSummary(
   const dashboardId = params.dashboardId ?? PRODUCTION_SCHEDULE_DASHBOARD_ID;
   const resourceMinutes = params.resourceMinutes ?? await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey });
   if (params.leaderboardMaterializedBaseWhere !== undefined) {
-    const rows = await readMaterializedLoadAggregates({ ...params, resourceMinutes, leaderboardMaterializedBaseWhere: params.leaderboardMaterializedBaseWhere }, dashboardId);
+    const rows = await readMaterializedLoadAggregates({ ...params, resourceMinutes, leaderboardMaterializedBaseWhere: params.leaderboardMaterializedBaseWhere }, dashboardId, cacheOnly);
+    if (!rows) return;
     return addPlanningTestBarLoad(buildGrindingPlanningBoardLoadSummaryFromAggregates(rows, params), params);
   }
   const rows: LoadSummarySourceRow[] = [];
@@ -608,10 +612,14 @@ async function readBaseGrindingPlanningBoardLoadSummary(
   return addPlanningTestBarLoad(buildGrindingPlanningBoardLoadSummary(summaryRows), params);
 }
 
-export async function readGrindingPlanningBoardLoadSummary(params: ReadGrindingPlanningBoardLoadSummaryParams): Promise<GrindingPlanningBoardLoadSummary> {
+export function readGrindingPlanningBoardLoadSummary(params: ReadGrindingPlanningBoardLoadSummaryParams, cacheOnly: boolean): Promise<GrindingPlanningBoardLoadSummary | undefined>;
+export function readGrindingPlanningBoardLoadSummary(params: ReadGrindingPlanningBoardLoadSummaryParams): Promise<GrindingPlanningBoardLoadSummary>;
+export async function readGrindingPlanningBoardLoadSummary(params: ReadGrindingPlanningBoardLoadSummaryParams, cacheOnly = false) {
+  const base = readBaseGrindingPlanningBoardLoadSummary(params, cacheOnly);
+  if (cacheOnly && !(await base)) return;
   const [summary, missing] = await Promise.all([
-    readBaseGrindingPlanningBoardLoadSummary(params),
+    base,
     params.missingStandardHoursRows ?? readMissingStandardHoursBoardRows(params.client)
   ]);
-  return addMissingStandardHoursLoad(summary, missing, params);
+  return addMissingStandardHoursLoad(summary!, missing, params);
 }

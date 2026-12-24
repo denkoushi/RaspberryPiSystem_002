@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { STRING_TRIM_CHARACTERS } from '../grinding-planning-board/shared.js';
 import type { ResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
+import { buildScheduleRowPresenceValue } from '../schedule-row-presence.service.js';
 import { buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
 
 // Only this bounded decimal subset is safe to prefilter numerically in PostgreSQL.
@@ -22,7 +23,7 @@ export type AutoUnitSplitRejectedInput = { parentId: string; inputVersion: strin
 
 /** The same predicate is executable in pre-deploy counts and SQL/TS contract integration tests. */
 export function autoUnitSplitCandidateSql(siteKey: string, order: string[], policy: ResourceCategoryPolicy, excludedParentIds: readonly string[] = [],
-  rejectedInputs: readonly AutoUnitSplitRejectedInput[] = [], options: { includeInputVersion?: boolean; parentIds?: readonly string[]; after?: AutoUnitSplitCursor } = {}): Prisma.Sql {
+  rejectedInputs: readonly AutoUnitSplitRejectedInput[] = [], options: { cutoff?: Date | null; includeInputVersion?: boolean; parentIds?: readonly string[]; after?: AutoUnitSplitCursor } = {}): Prisma.Sql {
   const includeInputVersion = options.includeInputVersion !== false || rejectedInputs.length > 0;
   const trim = (value: Prisma.Sql) => Prisma.sql`BTRIM(COALESCE(${value}, ''), ${STRING_TRIM_CHARACTERS})`;
   const resource = trim(Prisma.sql`r."rowData"->>'FSIGENCD'`);
@@ -78,6 +79,15 @@ export function autoUnitSplitCandidateSql(siteKey: string, order: string[], poli
   const exclusion = excludedParentIds.length ? Prisma.sql`AND (${parentId}) <> ALL(${[...excludedParentIds]}::text[])` : Prisma.empty;
   const selection = options.parentIds === undefined ? Prisma.empty
     : Prisma.sql`AND (${parentId}) = ANY(${[...options.parentIds]}::text[])`;
+  // Orders the board does not show stay unsplit. A hidden first process still splits while
+  // another process of the same order is shown, because later processes take over its pieces.
+  // Placed after splittable_rows: probing the last-seen table for every row is several times slower.
+  const onSchedule = options.cutoff == null ? Prisma.empty : Prisma.sql`AND (
+    ${buildScheduleRowPresenceValue(Prisma.sql`r."dataHash"`, options.cutoff)}
+    OR EXISTS (SELECT 1 FROM "CsvDashboardRow" e WHERE e."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+      AND e."rowData"->>'FSEIBAN' = r."rowData"->>'FSEIBAN' AND e."rowData"->>'FHINCD' = r."rowData"->>'FHINCD'
+      AND COALESCE(e."rowData"->>'ProductNo', '') = COALESCE(r."rowData"->>'ProductNo', '')
+      AND ${buildScheduleRowPresenceValue(Prisma.sql`e."dataHash"`, options.cutoff)}))`;
   const after = options.after;
   const continuation = after ? Prisma.sql`WHERE
     (array_position(${order}::text[], "fseiban"), "fseiban" COLLATE "C", "parentId" COLLATE "C", "id") >
@@ -121,6 +131,7 @@ export function autoUnitSplitCandidateSql(siteKey: string, order: string[], poli
       AND ${trim(Prisma.sql`r."rowData"->>'FSEIBAN'`)} NOT IN ('', '********') AND ${part} <> '' AND ${process} <> ''
       ${selection}
       AND ${resource} <> '' AND UPPER(${resource}) <> ALL(${[...policy.grindingResourceCds, ...policy.cuttingExcludedResourceCds]}::text[])
+      ${onSchedule}
       ${exclusion}
       ${rejected}
       AND s."sourcePieceSetId" IS NULL AND s."autoUnitSplitHeldAt" IS NULL AND s."quantityWarning" IS NULL AND q."plannedQuantity" BETWEEN 2 AND 50
