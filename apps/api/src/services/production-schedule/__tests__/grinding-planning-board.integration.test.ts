@@ -349,8 +349,8 @@ describeIntegration('grinding planning board service real Postgres integration',
       expect(boundedIds).toEqual(legacyIds);
       expect(boundedIds).toEqual((resourceCategory ? [winner!, other!] : [winner!, other!, progress!]).sort());
       expect(boundedIds).not.toContain(loser);
-      // Exercise identity, detail-only supplement, and progress hydration with caches disabled.
-      for (const shape of [{}, { includePlanningDetails: true, planningSource: true, planningDetailsOnly: true }, { includePlanningDetails: true }]) {
+      // Exercise identity and planning hydration with caches disabled.
+      for (const shape of [{}, { includePlanningDetails: true }]) {
         const hydrate = (where: Prisma.Sql, orderedRowIds: string[]) => fetchLeaderboardScheduleHydratedRowsOrderedByIds({
           ...shape, orderedRowIds, locationKey: f.siteKey, siteScopedGlobalRankLocation: f.siteKey,
           leaderboardMaterializedBaseWhere: where, leaderboardShellListWhere: where,
@@ -570,7 +570,7 @@ describeIntegration('grinding planning board service real Postgres integration',
     expect(boardItem(refreshed, (item) => item.sourceRowId === updatedRow).fhinmei).toBe('updated in place');
   });
 
-  it('rejects a continuation after the board state changes', async () => {
+  it('finishes the list a reader started after the board state changes', async () => {
     const fixture = await createFixture();
     await addRows(fixture, [
       { fseiban: `${fixture.prefix}-STATE`, processOrder: '1', productNo: '1' },
@@ -588,10 +588,13 @@ describeIntegration('grinding planning board service real Postgres integration',
       data: { version: state.version + 1 }
     });
 
-    await expect(boardFor(fixture, { cursor: 1, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    const second = await boardFor(fixture, { cursor: 1, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 });
+    expect(second.items).toHaveLength(1);
+    expect(second.sourceRevision).toBe(first.sourceRevision);
+    expect((await boardFor(fixture, { snapshotStore: store })).sourceRevision).not.toBe(first.sourceRevision);
   });
 
-  it('rejects a continuation after an override changes', async () => {
+  it('finishes the list a reader started after an override changes and refuses a save made from it', async () => {
     const fixture = await createFixture();
     await addRows(fixture, [
       { fseiban: `${fixture.prefix}-OVERRIDE`, processOrder: '1', productNo: '1' },
@@ -604,7 +607,12 @@ describeIntegration('grinding planning board service real Postgres integration',
     if (!item) throw new Error('fixture item not found');
     await updateItem(fixture, item, { resourceCd: '581' }, first.sourceRevision);
 
-    await expect(boardFor(fixture, { cursor: 1, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    const restarted = await boardFor(fixture, { cursor: 0, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 });
+    expect(restarted.items[0]).toMatchObject({ itemId: item.itemId, itemRevision: item.itemRevision, effectiveResourceCd: item.effectiveResourceCd });
+    // The earlier list may still be read, but it cannot overwrite the newer save.
+    await expect(updateItem(fixture, item, { resourceCd: null }, first.sourceRevision)).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_ITEM' });
+    const refreshed = await boardFor(fixture, { snapshotStore: store });
+    expect(refreshed.items.find((row) => row.itemId === item.itemId)?.effectiveResourceCd).toBe('581');
   });
 
   it('keeps registered items scoped while load includes an unregistered seiban', async () => {

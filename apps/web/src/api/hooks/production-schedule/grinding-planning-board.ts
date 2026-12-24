@@ -1,3 +1,4 @@
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useCallback,
@@ -294,7 +295,7 @@ export function useKioskGrindingPlanningBoardProgressive(
           const page = await getKioskGrindingPlanningBoard({
             ...stableParams!,
             cursor: nextCursor,
-            pageSize: 640,
+            pageSize: GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE,
             snapshotId: initial.snapshotId
           });
           if (cancelled || runId !== runIdRef.current) return;

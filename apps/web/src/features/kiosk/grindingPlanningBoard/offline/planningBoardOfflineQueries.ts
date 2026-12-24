@@ -1,3 +1,4 @@
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
@@ -50,7 +51,6 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
 }
 
 const INITIAL_BOARD_PAGE_SIZE = 160;
-const NEXT_BOARD_PAGE_SIZE = 640;
 const PARTIAL_SAVE_PAGE_STRIDE = 4;
 
 // Each participant has its own signal, including all pages/batches of that read.
@@ -223,9 +223,9 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
         const fetchedAt = responses.get(signal)?.fetchedAt;
         if (fetchedAt !== undefined && pageIndex % PARTIAL_SAVE_PAGE_STRIDE === 0) {
           void persistence?.store.save({ complete: false, board: { ...first, items: [...items], nextCursor: cursor },
-            scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? NEXT_BOARD_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
+            scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
         }
-        const page = await readPage(next, NEXT_BOARD_PAGE_SIZE, first.snapshotId);
+        const page = await readPage(next, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, first.snapshotId);
         if (page.snapshotId !== first.snapshotId || page.sourceRevision !== first.sourceRevision || page.siteKey !== first.siteKey || page.category !== first.category || page.view !== first.view) throw new BoardPageMismatch('Changed snapshot');
         for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
         previous = next; cursor = page.nextCursor; pageIndex += 1;
