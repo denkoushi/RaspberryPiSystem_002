@@ -53,9 +53,10 @@ describe('SignageRenderer client rendering isolation', () => {
       a: [],
       b: [],
       c: [{ id: 'tool-1', name: 'トルクレンチ' }],
+      d: [],
     };
     const signageService = {
-      listSignageRenderClientDeviceIds: vi.fn().mockResolvedValue(['a', 'b', 'c']),
+      listSignageRenderClientDeviceIds: vi.fn().mockResolvedValue(['a', 'b', 'c', 'd']),
       getContent: vi.fn(async ({ clientDeviceId }: { clientDeviceId: string }) => ({
         contentType: 'TOOLS',
         displayMode: 'SINGLE',
@@ -67,7 +68,11 @@ describe('SignageRenderer client rendering isolation', () => {
       getClientSystemMetricsText(): Promise<string | null>;
       buildToolsScreenSvg(tools: unknown[], metricsText: string | null): Promise<string>;
     };
-    vi.spyOn(internals, 'getClientSystemMetricsText').mockResolvedValue('CPU 5%');
+    vi.spyOn(internals, 'getClientSystemMetricsText')
+      .mockResolvedValue('CPU 5%')
+      .mockResolvedValueOnce('CPU 5%').mockResolvedValueOnce('CPU 5%').mockResolvedValueOnce('CPU 5%')
+      // d だけ、描く間に指標が変わった
+      .mockResolvedValueOnce('CPU 9%');
     const buildSvg = vi.spyOn(internals, 'buildToolsScreenSvg').mockImplementation(async (tools) =>
       `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="${tools.length ? 'red' : 'blue'}"/></svg>`);
     const saved = new Map<string, Buffer>();
@@ -78,11 +83,12 @@ describe('SignageRenderer client rendering isolation', () => {
 
     await renderer.renderCurrentContent();
 
-    expect(buildSvg).toHaveBeenCalledTimes(2);
+    expect(buildSvg).toHaveBeenCalledTimes(3);
+    expect(buildSvg).toHaveBeenLastCalledWith([], 'CPU 9%');
     expect(saved.get('b')).toEqual(saved.get('a'));
     expect(saved.get('c')).not.toEqual(saved.get('a'));
 
     await renderer.renderCurrentContent();
-    expect(buildSvg).toHaveBeenCalledTimes(4);
+    expect(buildSvg).toHaveBeenCalledTimes(5);
   });
 });
