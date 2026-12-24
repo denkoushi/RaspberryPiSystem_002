@@ -80,21 +80,23 @@ export async function restoreLanes(client: Prisma.TransactionClient, siteKey: st
   const tests = await readPlanningTestBars(client, siteKey);
   for (const cd of new Set([...positions.keys()].map(id => planningBarResource(current.byItemId.get(id)!)))) {
     const lane = orderedLane(current, tests.testBars, cd);
-    const staying = lane.filter(bar => !positions.has(bar.itemId));
+    const present = new Set(lane.flatMap(bar => positions.has(bar.itemId) ? [] : [bar.itemId]));
+    const found = (id: string | null) => id === null || present.has(id);
+    // Without either neighbour the bar keeps its unanchored place: a conflict would repeat on every retry.
+    const anchored = new Map([...positions].filter(([, pos]) => found(pos.before) || found(pos.after)));
+    const staying = lane.filter(bar => !anchored.has(bar.itemId));
     const indices = new Map(staying.map((bar, index) => [bar.itemId, index]));
     const slots = new Map<number, typeof lane>();
     for (const bar of lane) {
-      const pos = positions.get(bar.itemId);
+      const pos = anchored.get(bar.itemId);
       if (!pos) continue;
-      const previous = pos.after === null ? -1 : indices.get(pos.after);
-      const at = pos.before === null ? staying.length : indices.get(pos.before)
-        ?? (previous !== undefined ? previous + 1 : staying.length ? undefined : 0);
-      if (at === undefined) throw new ApiError(409, '資源CD内の順番が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_LANE');
+      const at = pos.before === null ? staying.length
+        : indices.get(pos.before) ?? (pos.after === null ? 0 : indices.get(pos.after)! + 1);
       const group = slots.get(at) ?? [];
       group.push(bar);
       slots.set(at, group);
     }
-    for (const group of slots.values()) group.sort((a,b) => positions.get(a.itemId)!.sequence - positions.get(b.itemId)!.sequence);
+    for (const group of slots.values()) group.sort((a, b) => anchored.get(a.itemId)!.sequence - anchored.get(b.itemId)!.sequence);
     const order = staying.flatMap((bar, i) => [...slots.get(i) ?? [], bar]).concat(slots.get(staying.length) ?? []);
     // An unranked lane falls back into place by itself; ranking it would freeze its due-date order.
     if (order.some((bar, i) => bar !== lane[i])) await saveLane(client, siteKey, current, order, tests.nameUsedAt);

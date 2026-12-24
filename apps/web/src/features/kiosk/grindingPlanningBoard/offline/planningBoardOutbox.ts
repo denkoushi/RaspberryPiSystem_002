@@ -528,7 +528,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                   effectiveDueDate: updated.effectiveDueDate, alternateRank: updated.alternateRank };
                 if (full) return updated;
                 const proved = provedItems.get(i.itemId);
-                return proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
+                return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||
+                  proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
               }),
               laneRevisions: full && !checkedLanes ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
               testBars: full && result.testBar?.deletedAt

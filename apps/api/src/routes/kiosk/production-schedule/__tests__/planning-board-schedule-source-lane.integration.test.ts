@@ -264,7 +264,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         expect(misplaced(s.first.bars, (await saved(category)).bars)).toEqual([0, 0]);
       }, 60000);
 
-    it.each(['undo sort', 'inbound', 'refresh', 'missing neighbour', 'stale unranked'])(
+    it.each(['undo sort', 'inbound', 'refresh', 'missing neighbour', 'missing neighbours', 'stale unranked'])(
       'restores against the current full lane: %s', async scenario => {
         await seedRanks();
         const category = 'cutting', source = 'general';
@@ -290,9 +290,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           const other = await openScreen(category, 'dCompany', false);
           const hidden = other.initial[0]!;
           const changed = [...hidden].reverse();
-          const response = scenario === 'missing neighbour'
+          const gone = scenario === 'missing neighbours' ? [position.before!, position.after!] : [position.before!];
+          const response = scenario.startsWith('missing')
             ? await put('overrides', { sourceRevision: other.revision(), ...other.guard(s.a,s.b),
-              items: [{ ...other.ref(position.before!), resourceCd: s.b }] }, 'B', false)
+              items: gone.map(id => ({ ...other.ref(id), resourceCd: s.b })) }, 'B', false)
             : await put('resource-order/bulk', other.bulk(s.a, changed), 'B', false);
           expect(response.statusCode).toBe(200);
           if (scenario !== 'stale unranked') s = await openScreen(category, source, false);
@@ -305,9 +306,11 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           expect(await saved(category)).toEqual(before);
           return;
         }
+        const kept = (await saved(category)).bars[0]!.map(item => item.itemId);
         await s.send('overrides', undo);
         const actual = (await saved(category)).bars[0]!.map(item => item.itemId);
         if (scenario === 'missing neighbour') expect(actual[actual.indexOf(x) - 1]).toBe(position.after);
+        else if (scenario === 'missing neighbours') expect(actual.filter(id => id !== x)).toEqual(kept);
         else if (scenario === 'refresh') expect(actual[actual.indexOf(x) + 1]).toBe(position.before);
         else expect(actual.filter(id => id !== inbound)).toEqual(initial[0]!.map(item => item.itemId));
       }, 60000);
