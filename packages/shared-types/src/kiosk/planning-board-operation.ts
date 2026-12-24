@@ -92,8 +92,8 @@ export type PlanningBoardSettingsRequest =
   | { operationType: 'resource-capacity'; payload: GrindingPlanningBoardResourceCapacityRequest & { expectedSettingsVersion: number } }
   | { operationType: 'same-model-resource-groups'; payload: KioskSameModelResourceGroupsRequest & { expectedSettingsVersion: number } };
 export type PlanningBoardOperationRequest = PlanningBoardSettingsRequest | PlanningBoardPieceRequest | PlanningBoardAdvancedRequest
-  | { operationType: 'resource-move'; payload: GrindingPlanningBoardResourceMoveRequest }
-  | { operationType: 'overrides'; payload: GrindingPlanningBoardOverridesRequest }
+  | { operationType: 'resource-move'; moveKey?: string; payload: GrindingPlanningBoardResourceMoveRequest }
+  | { operationType: 'overrides'; moveKey?: string; restoresMove?: string; payload: GrindingPlanningBoardOverridesRequest }
   | { operationType: 'seiban-checks'; payload: GrindingPlanningBoardSeibanChecksRequest }
   | { operationType: 'seiban-order'; payload: GrindingPlanningBoardSeibanOrderRequest & { addByDueDate?: boolean } }
   | { operationType: 'arrival'; payload: GrindingPlanningBoardArrivalRequest & { recorded: boolean } }

@@ -11,7 +11,7 @@ import { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
-import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, forgetShelfReturn, planningBoardItemCategory, resourceOrderLimit, resourceRestore, resourceRestoreRequest, returnItemToOrigin, todayJst, withExpectedMount } from './planningBoardPageModel';
+import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, forgetShelfReturn, resourceOrderLimit, resourceRestore, resourceRestoreRequest, returnItemToOrigin, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
 import { planningBoardLaneBars, sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
@@ -78,7 +78,7 @@ type Options = {
   enqueueOverrides: (
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
     label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>,
-    orderAction?: { onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
+    orderAction?: { moveKey?: string; restoresMove?: string; onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
     onSaved?: () => void, onDiscarded?: () => void
   ) => boolean;
   setResourceOrderHistory: Dispatch<SetStateAction<ResourceOrderHistory[]>>;
@@ -219,15 +219,16 @@ export function usePlanningBoardPageGantt({ localBase,
     if (!items.length || items.length > limit(snapshot.resourceCd, baseline?.laneRevisions) || items.some((item) => !item || isPendingPlanningTestBar(item) || item.isCompleted ||
       (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') !== snapshot.resourceCd || (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)))) return false;
     const members = items as GrindingPlanningBoardBar[];
+    const arrivedIds = scheduleSource && scheduleSource !== 'both' && snapshot.arrivedIds?.length ? snapshot.arrivedIds : undefined;
     const ranks = new Map(snapshot.itemIds.map((id, index) => [id, index + 1]));
     return enqueueWrite({ localRequest: { operationType: 'resource-order/bulk', payload: {
-      scheduleSource, sourceRevision: baseline?.sourceRevision ?? sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds,
+      scheduleSource, sourceRevision: baseline?.sourceRevision ?? sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds, arrivedIds,
       items: members.map(item => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, ...pinChange(snapshot, item.itemId) }))
     } }, label, laneResources: [snapshot.resourceCd], itemIds: snapshot.itemIds, seibans: [...new Set(members.flatMap((item) => item.kind === 'test' ? [] : [item.fseiban]))], order: true, affectsLoad: false, laneBaseline: baseline?.laneRevisions,
       apply: (display) => ({ ...display, items: display.items.map((item) => ranks.has(item.itemId) ? { ...item, alternateRank: ranks.get(item.itemId)!, ...pinChange(snapshot, item.itemId) } : item) }),
-      save: (context) => gate.run(() => updateResourceOrderBulkAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: baseline?.sourceRevision ?? context.sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds,
+      save: (context) => gate.run(() => updateResourceOrderBulkAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: baseline?.sourceRevision ?? context.sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds, arrivedIds,
         ...context.laneGuard(category, [snapshot.resourceCd]),
-        items: members.map((original) => { const item = original.kind === 'test' ? tests.bars.find((item) => item.itemId === original.itemId) ?? original : context.item(original); return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, ...pinChange(snapshot, item.itemId) }; }) })),
+        items: members.map((original) => { const item = original.kind === 'test' ? tests.currentTestBar(context, original) : context.item(original); return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, ...pinChange(snapshot, item.itemId) }; }) })),
       onSaved: (result) => { tests.accept(result); onSaved(); }, onFailed, reportFailure,
       onDiscarded: reportFailure
     });
@@ -290,9 +291,9 @@ export function usePlanningBoardPageGantt({ localBase,
     const movedItem = applyOptimisticOverride(item, request);
     lane.splice(target ? before[1]!.itemIds.indexOf(target.itemId) + Number(placement === 'after') : lane.length, 0, movedItem);
     const order = sameBand ? droppedOrder(targetResource, lane, movedItem, before[0]!) : null;
-    const rememberMove = () => setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: before,
-      shelfItemId: fromShelf ? item.itemId : undefined, restoreResources: [resourceRestore(item, previousResource, before[0]!.itemIds.length,
-        planningBoardItemCategory(data.resourceCategories, item) ?? category, writeQueue.viewedLaneRevisions())] }));
+    const moveKey = localOperationEnabled ? crypto.randomUUID() : undefined;
+    const rememberMove = (saved?: PlanningBoardWriteResult) => setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, moveKey, scope: historyScope, orders: before,
+      shelfItemId: fromShelf ? item.itemId : undefined, restoreResources: [resourceRestore(item, previousResource, before[0]!.itemIds.length > limit(before[0]!.resourceCd), saved?.restorePositions?.[item.itemId])] }));
     if (order && !tests.bars.some((bar) => bar.resourceCd === targetResource && !bar.isCompleted && !bar.deletedAt)) {
       const byId = new Map(currentItemsRef.current.map((candidate) => [candidate.itemId, candidate]));
       const proposed = order.itemIds;
@@ -302,7 +303,7 @@ export function usePlanningBoardPageGantt({ localBase,
       const ranks = new Map(proposed.map((itemId, index) => [itemId, index + 1]));
       enqueueWrite({ skipBoardRefresh: bulkReady && !localOperationEnabled &&
         !tests.bars.some(bar => !bar.deletedAt && (bar.resourceCd === previousResource || bar.resourceCd === targetResource)),
-        localRequest: { operationType: 'resource-move', payload: { scheduleSource, sourceRevision,
+        localRequest: { operationType: 'resource-move', moveKey, payload: { scheduleSource, sourceRevision,
         move: { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null },
         items: members.map(member => ({ itemId: member!.itemId, itemRevision: member!.itemRevision, overrideVersion: member!.version, ...pinChange(order, member!.itemId) }))
       } }, label: '資源CD', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate'), targetResource], successLabel: '資源CDと順番', itemIds: proposed,
@@ -330,9 +331,10 @@ export function usePlanningBoardPageGantt({ localBase,
       reported = true;
       notify('資源CDは変更済み、順番は未保存', 'error');
     };
-    enqueueOverrides([item], [request], '資源CD', undefined, undefined, { onSaved: (saved, sentLanes) => {
-      if (!order || fromShelf) rememberMove();
+    enqueueOverrides([item], [request], '資源CD', undefined, undefined, { moveKey, onSaved: (saved, sentLanes) => {
+      if (!order || fromShelf) rememberMove(saved);
       if (!order) return;
+      order.arrivedIds = [item.itemId];
       if (localOperationEnabled) {
         const projected = members.map(member => member.itemId === item.itemId ? applyOptimisticOverride(member, request) : member);
         if (!enqueueResourceOrder(order, '資源CDと順番', fromShelf ? () => {} : rememberMove, undefined, reportPartial, projected, reportPartial)) reportPartial();
@@ -342,7 +344,7 @@ export function usePlanningBoardPageGantt({ localBase,
       const after = movedLaneRevision(targetResource, saved, sentLanes);
       const baseline = after ? { laneRevisions: { [targetResource]: after } } : undefined;
       if (moved && (baseline || !data.laneRevisions && !sentLanes?.has(targetResource)) &&
-        enqueueResourceOrder(order, '資源CDと順番', fromShelf ? () => {} : rememberMove, baseline,
+        enqueueResourceOrder(order, '資源CDと順番', fromShelf ? () => {} : () => rememberMove(saved), baseline,
           reportPartial, members.map((candidate) => candidate.itemId === moved.itemId ? moved : candidate), reportPartial)) return;
       reportPartial();
       void writeQueue.recoverConflict([targetResource]);
@@ -454,7 +456,7 @@ export function usePlanningBoardPageGantt({ localBase,
       if (resources.some(resource => fullProposal[resource]!.length > limit(resource, preview.laneRevisions)) || changes.length > overrideLimit) {
         notify(`並べ替える対象は資源ごとに${changes.length > overrideLimit ? overrideLimit : resourceOrderLimit(preview.laneRevisions, ...resources)}件までです。表示を確認してください。`, 'error'); return;
       }
-      const members = originals as GrindingPlanningBoardItem[];
+      const members = originals as GrindingPlanningBoardItem[], moveKey = localOperationEnabled ? crypto.randomUUID() : undefined;
       const requests = members.map((item, index) => ({ itemId: item.itemId, itemRevision: item.itemRevision,
         overrideVersion: item.version, resourceCd: changes[index]!.resourceCd }));
       let reported = false;
@@ -464,9 +466,9 @@ export function usePlanningBoardPageGantt({ localBase,
         reported = true;
         notify('資源CDは変更済み、順番は未保存', 'error');
       };
-      if (!enqueueOverrides(members, requests, '資源CDと並べ替え', () => setOrderPreview(null), preview, { onSaved: (saved, sentLanes) => {
-        setResourceOrderHistory(history => appendResourceOrderHistory(history, { id, scope: historyScope, orders: before,
-          restoreResources: changes.map(change => ({ itemId: change.itemId, resourceCd: change.previousResourceCd })) }));
+      if (!enqueueOverrides(members, requests, '資源CDと並べ替え', () => setOrderPreview(null), preview, { moveKey, onSaved: (saved, sentLanes) => {
+        setResourceOrderHistory(history => appendResourceOrderHistory(history, { id, moveKey, scope: historyScope, orders: before,
+          restoreResources: changes.map((change, i) => resourceRestore(members[i]!, change.previousResourceCd, false, saved?.restorePositions?.[change.itemId])) }));
         const orderResources = resources.filter(resource => fullProposal[resource]!.length);
         const savedRevisions = resources.map(resource => [resource, localOperationEnabled ? preview.laneRevisions?.[resource] : movedLaneRevision(resource, saved, sentLanes)] as const);
         if ((preview.laneRevisions || data?.laneRevisions || sentLanes?.size) && savedRevisions.some(([, revision]) => !revision)) {
@@ -482,7 +484,7 @@ export function usePlanningBoardPageGantt({ localBase,
         if (!remaining) setOrderPreview(null);
         for (const resourceCd of orderResources) {
           const laneBaseline = laneRevisions[resourceCd] ? { laneRevisions: { [resourceCd]: laneRevisions[resourceCd]! } } : undefined;
-          if (!enqueueResourceOrder({ resourceCd, itemIds: fullProposal[resourceCd]! }, '並べ替え', () => {
+          if (!enqueueResourceOrder({ resourceCd, itemIds: fullProposal[resourceCd]!, arrivedIds: changes.filter(c => c.resourceCd === resourceCd).map(c => c.itemId) }, '並べ替え', () => {
             if (--remaining === 0) setOrderPreview(null);
           }, laneBaseline, reportPartial, sourceItems, reportPartial)) {
             reportPartial();
@@ -534,9 +536,9 @@ export function usePlanningBoardPageGantt({ localBase,
     if (previous.enteredUndo) { enteredOrder.undo(previous.enteredUndo, forget); return; }
     if (previous.testBarUndo) { tests.undo(previous, forget); return; }
     let restoredItems = currentItemsRef.current;
-    const lanesByRank = new Set(previous.restoreResources?.flatMap(restore => restore.alternateRank === undefined ? [] : [restore.resourceCd ?? '未設定']));
+    const lanesWithoutBulk = new Set(previous.restoreResources?.flatMap(restore => !restore.skipBulk ? [] : [restore.resourceCd ?? '未設定']));
     const orders = shelf ? [shelf.order] : previous.orders;
-    const pin = orders.find(snapshot => lanesByRank.has(snapshot.resourceCd))?.pin;
+    const pin = orders.find(snapshot => lanesWithoutBulk.has(snapshot.resourceCd))?.pin;
     if (previous.restoreResources?.length) {
       const restores = new Map(previous.restoreResources.map(restore => [restore.itemId, restore]));
       const items = restoredItems.filter(item => restores.has(item.itemId));
@@ -544,15 +546,15 @@ export function usePlanningBoardPageGantt({ localBase,
         notify('対象の工程が変わったため移動を戻せません。表示を確認してください。', 'error'); return;
       }
       const requests = items.map(item => resourceRestoreRequest(restores.get(item.itemId)!, item));
-      const restored = shelf && (lanesByRank.size || shelf.order.itemIds.length > limit(shelf.order.resourceCd)) ? shelf.onSaved : () => setResourceOrderHistory((history) => forgetRestoredResources(history, previous.id, lanesByRank));
-      if (!enqueueOverrides(items, requests, '資源CDを戻す', undefined, undefined, { onSaved: pin ? () => {} : restored })) return;
+      const restored = shelf && (lanesWithoutBulk.size || shelf.order.itemIds.length > limit(shelf.order.resourceCd)) ? shelf.onSaved : () => setResourceOrderHistory((history) => forgetRestoredResources(history, previous.id, lanesWithoutBulk));
+      if (!enqueueOverrides(items, requests, '資源CDを戻す', undefined, undefined, { restoresMove: previous.moveKey, onSaved: result => { if (result) tests.accept(result); if (!pin) restored(); } })) return;
       const pinItem = pin && items.find(item => item.itemId === pin.itemId);
       if (pinItem) enqueuePin(pinItem, pin.pinned, restored);
       const byId = new Map(requests.map(request => [request.itemId, request]));
       restoredItems = restoredItems.map(item => byId.has(item.itemId) ? applyOptimisticOverride(item, byId.get(item.itemId)!) : item);
     }
     for (const snapshot of orders) {
-      if (lanesByRank.has(snapshot.resourceCd)) continue;
+      if (lanesWithoutBulk.has(snapshot.resourceCd)) continue;
       const saved = shelf?.onSaved ?? (() => setResourceOrderHistory((history) => history.flatMap((entry) => {
         if (entry.id !== previous.id) return [entry];
         const orders = entry.orders.filter((order) => order !== snapshot);
@@ -580,8 +582,8 @@ export function usePlanningBoardPageGantt({ localBase,
     if (!entry || !origin || index < 0 || !item || item.isCompleted) return false;
     const resourceCd = origin.resourceCd === '未設定' ? null : origin.resourceCd;
     const currentResource = resolveGrindingPlanningBoardResource(item, allocation);
-    const saved = entry.restoreResources?.find((move) => move.itemId === itemId && move.alternateRank !== undefined);
-    return restoreResourceOrder({ ...entry, restoreResources: saved ? [saved] : currentResource === resourceCd ? undefined : [{ itemId, resourceCd }] }, {
+    const saved = entry.restoreResources?.find((move) => move.itemId === itemId);
+    return restoreResourceOrder({ ...entry, restoreResources: currentResource === resourceCd ? undefined : [saved ?? { itemId, resourceCd }] }, {
       order: returnItemToOrigin({ ...snapshotResourceOrder(origin.resourceCd), pin: origin.pin }, origin, itemId),
       onSaved: () => setResourceOrderHistory((history) => forgetShelfReturn(history, entry, itemId))
     }) === true;
