@@ -1,9 +1,6 @@
 {
   "schemaVersion": 1,
-  "trivy": [
-    { "id": "CVE-2026-38754", "owner": "platform-maintainers", "reason": "busybox 1.37.0-r32 in the alpine:3.24 web image; the fixed 1.37.0-r33+ is published for x86_64 but not yet for aarch64 (2026-12-18 09:20 JST). Temporary so Pi5/Pi4 deploys can proceed; remove once the aarch64 index has the fix.", "expiresOn": "2026-12-25" },
-    { "id": "CVE-2026-124747", "owner": "platform-maintainers", "reason": "busybox 1.37.0-r32 in the alpine:3.24 web image (wget FTP resume heap overflow); the fixed 1.37.0-r35 is published for x86_64 but not yet for aarch64 (2026-12-19 05:40 JST). Temporary so Pi5/Pi4 deploys can proceed; remove once the aarch64 index has the fix.", "expiresOn": "2026-12-26" }
-  ],
+  "trivy": [],
   "pnpmOverrides": [
     { "id": "glob", "owner": "platform-maintainers", "reason": "Without this pin archiver-utils 2.x/3.x and rimraf 2.x pull glob 7.2.3 (deprecated, inflight memory leak); keep until archiver drops them.", "expiresOn": "2027-01-31" },
     { "id": "minimatch", "owner": "platform-maintainers", "reason": "Without this pin eslint, @typescript-eslint and readdir-glob pull minimatch 3.1.5/5.1.9/9.0.9 with older brace-expansion; keep until they require minimatch 10.", "expiresOn": "2027-01-31" },
