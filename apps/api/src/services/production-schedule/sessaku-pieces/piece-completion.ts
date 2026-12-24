@@ -32,7 +32,8 @@ export async function reconcileSessakuPieceProgress(tx: Prisma.TransactionClient
   ]);
   if (!set.pieces.length && set.sourcePieceSetId && previous?.isCompleted) return { sourceRowId: winner.id, parentIsCompleted: true };
   const isCompleted = aggregateSessakuPieceCompletion(set.pieces, external?.isExternallyCompleted === true, supplement?.plannedQuantity ?? set.plannedQuantity);
-  if (!set.pieces.length && set.sourcePieceSetId && !previous && !isCompleted) return { sourceRowId: winner.id, parentIsCompleted: false };
+  // No record already means incomplete. Creating one on every split would only force the board to read all rows again.
+  if (!previous && !isCompleted) return { sourceRowId: winner.id, parentIsCompleted: false };
   if (previous?.isCompleted !== isCompleted) {
     // Release the order slots before changing Progress and clearing the mount.
     const assignments = isCompleted

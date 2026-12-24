@@ -138,7 +138,7 @@ import {
 import * as planningSource from '../grinding-planning-board/planning-source.js';
 import * as loadSummary from '../grinding-planning-board-load-summary.js';
 import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-board/startup-warmup.js';
-import { clearLeaderboardCanonicalRowCacheForTests } from '../leaderboard/leaderboard-canonical-row-cache.js';
+import { clearPlanningSourcesForTests } from '../grinding-planning-board/planning-source-cache.js';
 import { isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
 import { planningGenerationToken } from './planning-generation-token.js';
 
@@ -401,6 +401,7 @@ describe('grinding planning board service orchestration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLeaderboardMaterializedWinnerCacheForTests();
+    clearPlanningSourcesForTests();
     configurePersistence();
     mocks.prisma.productionScheduleDScheduleMinutes.findMany.mockResolvedValue([]);
     mocks.findMaterialArrivalStatusByPart.mockResolvedValue(new Map());
@@ -431,7 +432,7 @@ describe('grinding planning board service orchestration', () => {
       expect(result.items.map((item) => item.fseiban)).toEqual(visible);
       expect(result.seibanOrder).toEqual(visible);
       expect(result.registeredFseibans).toEqual(registered);
-      expect(source).toHaveBeenCalledWith(expect.objectContaining({ fseibans: visible }));
+      expect(source).toHaveBeenCalledWith(expect.objectContaining({ fseibans: registered }));
       if (scheduleSource === 'both') expect(mocks.listKinds).not.toHaveBeenCalled();
       // A cursor cannot cross the schedule-source boundary, even when CSV/state generations match.
       await expect(getGrindingPlanningBoard({ ...params, scheduleSource: scheduleSource === 'general' ? 'dCompany' : 'general', snapshotId: result.snapshotId, cursor: 1 }))
@@ -981,7 +982,9 @@ describe('grinding planning board service orchestration', () => {
       expect(withVisible.seibanOrder).toEqual(['VISIBLE', 'MOUNTED']);
       const mountedOnly = await getGrindingPlanningBoard(params);
       expect(mountedOnly.seibanOrder).toEqual(['MOUNTED']);
-      expect(source).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['MOUNTED'] }));
+      expect(source).toHaveBeenLastCalledWith(expect.objectContaining({
+        fseibans: ['MOUNTED'], registeredFseibans: ['VISIBLE', 'MOUNTED', 'UNRELATED']
+      }));
       expect(readBlinkSeibans).toHaveBeenLastCalledWith(expect.stringMatching(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"[\s\S]+b\."dismissedAt" IS NULL/));
     } finally { source.mockRestore(); }
   });
@@ -1371,7 +1374,6 @@ describe('grinding planning board service orchestration', () => {
 
   describe('first-page background rewarm', () => {
     beforeEach(() => {
-      clearLeaderboardCanonicalRowCacheForTests();
       vi.spyOn(planningSource, 'readPlanningSource');
     });
     afterEach(() => vi.mocked(planningSource.readPlanningSource).mockRestore());

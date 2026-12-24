@@ -24,7 +24,8 @@ import { replaceAllWinnerExternalCompletionStatesFromMailSync } from '../../exte
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../../fkojunst-status-mail-critical-lock.js';
 import { getGrindingPlanningBoardDueScope, updateGrindingPlanningBoardDueScope } from '../../grinding-planning-board-due-scope.service.js';
 import { createPlanningTestBar } from '../../grinding-planning-board/test-bars.js';
-import { readPlanningSnapshotGenerationToken } from '../../grinding-planning-board/state.js';
+import { readPlanningSnapshotGenerationDetails, readPlanningSnapshotGenerationToken } from '../../grinding-planning-board/state.js';
+import { canReuseRows } from '../../grinding-planning-board/planning-source-cache.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
@@ -610,6 +611,27 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect(await prisma.productionScheduleSessakuPieceOpSplit.count({ where: { pieceId } })).toBe(2);
     await prisma.productionScheduleSessakuPiece.delete({ where: { id: pieceId } });
     expect(await prisma.productionScheduleSessakuPieceOpSplit.count({ where: { pieceId } })).toBe(0);
+  });
+  it('notices a completion saved with an older time than the newest one', async () => {
+    const rows = await prisma.csvDashboardRow.findMany({ where: { csvDashboardId: dashboardId }, select: { id: true }, take: 2 });
+    const save = (id: string, isCompleted: boolean, updatedAt: Date) => prisma.productionScheduleProgress.upsert({
+      where: { csvDashboardRowId: id }, create: { csvDashboardRowId: id, csvDashboardId: dashboardId, isCompleted, updatedAt }, update: { isCompleted, updatedAt } });
+    await save(rows[0].id, true, new Date('2099-01-02T00:00:00Z'));
+    await save(rows[1].id, true, new Date('2026-01-01T00:00:00Z'));
+    const before = await readPlanningSnapshotGenerationDetails(site);
+    await save(rows[1].id, true, new Date('2026-01-01T00:00:01Z'));
+    const after = await readPlanningSnapshotGenerationDetails(site);
+    expect(after.components.progressUpdatedAt).toEqual(before.components.progressUpdatedAt);
+    expect(canReuseRows(before.components, after.components)).toBe(false);
+  });
+  it('lets the board reuse its rows after an automatic split', async () => {
+    await productionLot(seiban, 5);
+    await prisma.productionScheduleProgress.deleteMany({ where: { csvDashboardRowId: rowId } });
+    const before = await readPlanningSnapshotGenerationDetails(site);
+    expect(await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).toMatchObject({ splitCount: 1 });
+    const after = await readPlanningSnapshotGenerationDetails(site);
+    expect(after.components.pieceSetFingerprint).not.toBe(before.components.pieceSetFingerprint);
+    expect(canReuseRows(before.components, after.components)).toBe(true);
   });
   it.each(['partial', 'all'] as const)('keeps a %s manual merge held across automatic calls and permits manual split', async (mode) => {
     await productionLot(seiban, 5);
