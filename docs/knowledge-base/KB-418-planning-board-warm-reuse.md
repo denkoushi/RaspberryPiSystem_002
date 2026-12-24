@@ -191,6 +191,12 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Local measurement on a production copy (cutting / grinding, three interleaved rounds, busy Mac): continuation pages went from 3.1-4.2 s / 4.9-6.4 s to 2.3-2.7 s / 2.4-3.0 s in total, with 3 / 4 pages instead of 17 / 19. No items are dropped. The production effect is not measured yet.
 - An older web page that still sends 640 keeps working. The older API rejects 3,840 with 400, so roll the API and the web back together.
 
+### One pass for the board source rows (2026-12-23)
+
+- A cold first page read every board row twice in batches of 900: once for the basic columns and once for the planning details. The planning source now reads both in one pass. Machine display names are read with one query instead of batches of 100.
+- Local measurement on a production copy with 1,430 registered seibans (eight interleaved rounds, busy Mac): median cold build went from 6.9 s to 5.5 s for cutting and from 5.5 s to 4.0 s for grinding. The response content was identical before and after. The production effect is not measured yet.
+- The detail read still runs in serial batches of 900. If `source` stays the longest stage after deploy, look there next.
+
 ## Open Items
 
 - The first open after CSV imports, process restart, cache expiry or a filter outside the three rewarm candidates still requires a cold build. Board writes now schedule rewarm, but the Pi5 latency benefit has not yet been measured in production. The `/load` generation contract is unchanged.

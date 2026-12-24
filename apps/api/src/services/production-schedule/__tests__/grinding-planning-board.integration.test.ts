@@ -349,8 +349,8 @@ describeIntegration('grinding planning board service real Postgres integration',
       expect(boundedIds).toEqual(legacyIds);
       expect(boundedIds).toEqual((resourceCategory ? [winner!, other!] : [winner!, other!, progress!]).sort());
       expect(boundedIds).not.toContain(loser);
-      // Exercise identity, detail-only supplement, and progress hydration with caches disabled.
-      for (const shape of [{}, { includePlanningDetails: true, planningSource: true, planningDetailsOnly: true }, { includePlanningDetails: true }]) {
+      // Exercise identity and planning hydration with caches disabled.
+      for (const shape of [{}, { includePlanningDetails: true }]) {
         const hydrate = (where: Prisma.Sql, orderedRowIds: string[]) => fetchLeaderboardScheduleHydratedRowsOrderedByIds({
           ...shape, orderedRowIds, locationKey: f.siteKey, siteScopedGlobalRankLocation: f.siteKey,
           leaderboardMaterializedBaseWhere: where, leaderboardShellListWhere: where,

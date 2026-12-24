@@ -60,10 +60,6 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
   includePlanningDetails?: boolean;
   /** 順位の LATERAL JOIN が不要な全体 source 読みでは false にする */
   includeRank?: boolean;
-  /** planning source は表示用 FK/status/processing JOIN を省き、必要列だけ hydrate する */
-  planningSource?: boolean;
-  /** cached identity rowsへの補足時はrowDataを再取得せずplanning detailだけ読む */
-  planningDetailsOnly?: boolean;
 }): Promise<LeaderboardScheduleRowSql[]> {
   const {
     orderedRowIdsChunk,
@@ -72,9 +68,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
     leaderboardMaterializedBaseWhere,
     leaderboardShellListWhere,
     includePlanningDetails = false,
-    includeRank = true,
-    planningSource = false,
-    planningDetailsOnly = false
+    includeRank = true
   } = params;
 
   if (orderedRowIdsChunk.length === 0) {
@@ -113,19 +107,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
       ) AS "planningDetail"`
     : Prisma.empty;
 
-  const rowDataSelect = planningDetailsOnly
-    ? Prisma.sql`NULL::jsonb`
-    : planningSource
-    ? Prisma.sql`jsonb_build_object(
-        'ProductNo', "CsvDashboardRow"."rowData"->>'ProductNo',
-        'FSEIBAN', "CsvDashboardRow"."rowData"->>'FSEIBAN',
-        'FHINCD', "CsvDashboardRow"."rowData"->>'FHINCD',
-        'FHINMEI', "CsvDashboardRow"."rowData"->>'FHINMEI',
-        'FSIGENCD', "CsvDashboardRow"."rowData"->>'FSIGENCD',
-        'FSIGENSHOYORYO', "CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO',
-        'FKOJUN', "CsvDashboardRow"."rowData"->>'FKOJUN'
-      )`
-    : Prisma.sql`jsonb_build_object(
+  const rowDataSelect = Prisma.sql`jsonb_build_object(
         'ProductNo', "CsvDashboardRow"."rowData"->>'ProductNo',
         'FSEIBAN', "CsvDashboardRow"."rowData"->>'FSEIBAN',
         'FHINCD', "CsvDashboardRow"."rowData"->>'FHINCD',
@@ -136,15 +118,9 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
         'FKOJUNST', ( ${buildFkojunstProductionScheduleListRowDataFkojunstSql()} ),
         'progress', (CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN ${COMPLETED_PROGRESS_VALUE} ELSE '' END)
       )`;
-  const noteSelect = planningSource || planningDetailsOnly
-    ? Prisma.sql`NULL::text AS "note"`
-    : Prisma.sql`NULLIF(TRIM("n"."note"), '') AS "note"`;
-  const processingTypeSelect = planningSource || planningDetailsOnly
-    ? Prisma.sql`NULL::text AS "processingType"`
-    : Prisma.sql`COALESCE("pp"."processingType", "n"."processingType") AS "processingType"`;
-  const planningOptionalJoins = planningSource || planningDetailsOnly
-    ? Prisma.empty
-    : Prisma.sql`
+  const noteSelect = Prisma.sql`NULLIF(TRIM("n"."note"), '') AS "note"`;
+  const processingTypeSelect = Prisma.sql`COALESCE("pp"."processingType", "n"."processingType") AS "processingType"`;
+  const displayFieldJoins = Prisma.sql`
     LEFT JOIN "ProductionSchedulePartProcessingType" AS "pp"
       ON "pp"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
       AND "pp"."fhincd" = ("CsvDashboardRow"."rowData"->>'FHINCD')
@@ -154,9 +130,6 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
     LEFT JOIN "ProductionScheduleFkojunstMailStatus" AS "fkmail"
       ON "fkmail"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "fkmail"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}`;
-
-  const orderedIdParts = orderedRowIdsChunk.map((id) => Prisma.sql`${id}`);
-  const orderedIdArraySql = Prisma.sql`ARRAY[${Prisma.join(orderedIdParts)}]::text[]`;
 
   return prisma.$queryRaw<LeaderboardScheduleRowSql[]>`
     SELECT
@@ -187,12 +160,11 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
       ON "supplement"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "supplement"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
     ${BOARD_DUE_JOINS_SQL}
-    ${planningOptionalJoins}
+    ${displayFieldJoins}
     ${rankJoins.orderAssignmentJoin}
     ${rankJoins.globalRankJoin}
     WHERE ${rowScopeWhere}
-      AND "CsvDashboardRow"."id"::text IN (${Prisma.join(orderedIdParts)})
-    ORDER BY array_position(${orderedIdArraySql}, "CsvDashboardRow"."id"::text)
+      AND "CsvDashboardRow"."id" = ANY(${orderedRowIdsChunk}::text[])
   `;
 }
 
@@ -210,18 +182,12 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
   leaderboardShellListWhere?: Prisma.Sql;
   includePlanningDetails?: boolean;
   includeRank?: boolean;
-  planningSource?: boolean;
-  planningDetailsOnly?: boolean;
   canonicalSourceGenerationToken?: string;
   canonicalSourceSiteKey?: string;
   /** planning source のように通常表示上限を超える bounded source read 用 */
   maxRows?: number;
 }): Promise<LeaderboardScheduleRowSql[]> {
-  const { locationKey, siteScopedGlobalRankLocation, leaderboardShellListWhere, includePlanningDetails, includeRank, planningSource, planningDetailsOnly, maxRows } = params;
-  // Rank coverage is also consumed by the legacy board, so it must retain the
-  // complete identity projection even when a planning caller requested a light
-  // source shape. Planning-only reads use planningSource below.
-  const effectivePlanningSource = includeRank === true ? false : planningSource;
+  const { locationKey, siteScopedGlobalRankLocation, leaderboardShellListWhere, includePlanningDetails, includeRank, maxRows } = params;
 
   const uniqueOrdered = normalizeLeaderboardDisplayRowIdScope(params.orderedRowIds, maxRows);
   if (uniqueOrdered.length === 0) {
@@ -271,9 +237,7 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
       leaderboardMaterializedBaseWhere,
       leaderboardShellListWhere,
       includePlanningDetails,
-      includeRank,
-      planningSource: effectivePlanningSource,
-      planningDetailsOnly
+      includeRank
     });
     for (const row of batch) {
       const previous = byId.get(row.id);

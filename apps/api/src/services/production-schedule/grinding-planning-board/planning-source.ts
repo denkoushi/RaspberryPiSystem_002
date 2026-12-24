@@ -101,18 +101,20 @@ export async function readPlanningSource(params: {
 
   // Every hydrate ID comes from the winner-filtered selector above. Under the
   // explicit ID predicate, dashboard-only WHERE is equivalent to baseWhere.
-  const [identityRows, progressRows] = await Promise.all([loadLeaderboardCanonicalRows({
+  const [plannedRows, progressRows] = await Promise.all([loadLeaderboardCanonicalRows({
     key: { ...cacheKey, rankContext: 'none' },
     rowIds: orderedRowIds,
-    coverage: 'identity',
+    coverage: 'planning',
     load: async (missingIds) => {
       if (missingIds.length === 0) return [];
+      // Other boards reuse these rows from the canonical cache, so read the full row data here.
       return fetchLeaderboardScheduleHydratedRowsOrderedByIds({
         orderedRowIds: missingIds,
         locationKey: params.siteKey,
         siteScopedGlobalRankLocation: params.siteKey,
         leaderboardMaterializedBaseWhere: dashboardWhere,
         leaderboardShellListWhere: dashboardWhere,
+        includePlanningDetails: true,
         includeRank: false,
         canonicalSourceGenerationToken: generationToken,
         canonicalSourceSiteKey: params.siteKey,
@@ -124,35 +126,13 @@ export async function readPlanningSource(params: {
     rowIds: scopedRows.map((row) => row.id),
     load: (missingIds) => fetchLeaderboardPlanningProgressRows(missingIds, dashboardWhere)
   })]);
-  // The detail-only loader relies on the identity cache populated above.
-  const [plannedRows, pieceSets] = await Promise.all([loadLeaderboardCanonicalRows({
-    key: cacheKey,
-    rowIds: orderedRowIds,
-    coverage: 'planning',
-    load: async (missingIds) => {
-      if (missingIds.length === 0) return [];
-      return fetchLeaderboardScheduleHydratedRowsOrderedByIds({
-        orderedRowIds: missingIds,
-        locationKey: params.siteKey,
-        siteScopedGlobalRankLocation: params.siteKey,
-        leaderboardMaterializedBaseWhere: dashboardWhere,
-        leaderboardShellListWhere: dashboardWhere,
-        includePlanningDetails: true,
-        includeRank: false,
-        planningSource: true,
-        planningDetailsOnly: true,
-        canonicalSourceGenerationToken: generationToken,
-        canonicalSourceSiteKey: params.siteKey,
-        maxRows: missingIds.length
-      });
-    }
-  }), readSessakuPieceSets(prisma, identityRows)]);
+  const pieceSets = await readSessakuPieceSets(prisma, plannedRows);
   const details = new Map(plannedRows.map((row) => [row.id, planningDetailToRowDetail(row)]));
   return {
     baseWhere,
     plantRegisteredFseibans: plantScope && registeredSeibansForPlant(registered, seibanResources, plantScope, policy),
     generationToken,
-    rows: identityRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
+    rows: plannedRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
     details,
     pieceSets,
     progressRows: buildPlanningProgressRows(progressRows, policy.cuttingExcludedResourceCds, plantScope)
