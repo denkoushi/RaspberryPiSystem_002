@@ -1,4 +1,4 @@
-import { readSourceDelta, readSourceSnapshot } from './planning-source-delta.js';
+import { isSourceUnchanged, readSourceSnapshot } from './planning-source-delta.js';
 import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
 import { activePlanningItem, boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
@@ -184,7 +184,7 @@ async function findReusablePlanningPayload(client: Prisma.TransactionClient, con
   const candidate = reusablePayloads.get(filterFingerprint);
   if (!candidate || candidate.siteKey !== params.siteKey || candidate.expiresAtMs <= Date.now() ||
     candidate.generationToken !== generationBeforeRead.generationToken ||
-    (await readSourceDelta(client, candidate.snapshot, generationBeforeRead.components.rowPresenceKey))?.changed.size !== 0) return;
+    !await isSourceUnchanged(client, candidate.snapshot, generationBeforeRead.components.rowPresenceKey)) return;
   // Still current as of this request, so the next one need not compare the same records again.
   candidate.snapshot = context.snapshot;
   return candidate;
@@ -292,7 +292,7 @@ async function readPlanningPayload(params: PlanningPayloadRequest, perf: Plannin
     const running = queue.runningToken(key);
     const [runningToken, runningSnapshot]: string[] = running ? JSON.parse(running) : [];
     const joins = runningToken === token &&
-      (await readSourceDelta(client, runningSnapshot!, context.generationBeforeRead.components.rowPresenceKey))?.changed.size === 0;
+      await isSourceUnchanged(client, runningSnapshot!, context.generationBeforeRead.components.rowPresenceKey);
     const build = queue(key, { order: context.readOrder, token: joins ? running! : JSON.stringify([token, context.snapshot]), context: { context, lastUsedAtMs } }, (request, immediate) => {
       if (immediate) return buildReusablePlanningPayload(client, request);
       return readAsOf(async tx => buildReusablePlanningPayload(tx, {

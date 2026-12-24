@@ -37,6 +37,11 @@ export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$q
   return collectDelta(rows, presence);
 }
 
+/** False also when the records cannot tell, so callers read again. */
+export async function isSourceUnchanged(...args: Parameters<typeof readSourceDelta>) {
+  return (await readSourceDelta(...args))?.changed.size === 0;
+}
+
 export function collectDelta(rows: Change[], presence: string): Delta | undefined {
   const changed = new Set<string>();
   const tables = new Set<string>();

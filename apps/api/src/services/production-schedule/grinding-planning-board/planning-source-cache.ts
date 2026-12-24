@@ -1,5 +1,5 @@
 import { logger } from '../../../lib/logger.js';
-import { MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash } from './planning-source-delta.js';
+import { isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash } from './planning-source-delta.js';
 import { preparePlanningPieces, clearPlanningPiecesForTests } from './planning-piece-cache.js';
 import { prisma } from '../../../lib/prisma.js';
 import { isRecord } from '../../../lib/type-guards.js';
@@ -81,7 +81,7 @@ const pending = new Map<string, { generation: Generation; result: Promise<Entry>
 // Terminals poll every five minutes, so a lifetime near that makes one of them read every row in each cycle.
 const fresh = (entry: Entry) => Date.now() - entry.started < REUSABLE_PLANNING_PAYLOAD_TTL_MS;
 const MAX_KEYS = 6; // plant x category x policy contents (currently two plants x three categories x one policy)
-// Stay within the old eight 40,000-entry progress maps, including detail rows.
+// Rows plus progress rows. Three categories at three times today's volume need about 440,000.
 const MAX_ROWS = 12 * 40_000;
 
 export function clearPlanningSourcesForTests() {
@@ -137,7 +137,7 @@ export async function readMovedSource(siteKey: string, category: Request['catego
   const current = { ...entry.generation, leaderboardGeneration, rowPresenceKey: presence.key };
   if (canReuseRows(entry.generation, current) &&
       canReuseRows(entry.generation, { ...current, ...await readRowInputGeneration() }) && fresh(entry) &&
-      (await readSourceDelta(prisma, entry.snapshot, presence.key))?.changed.size === 0) {
+      await isSourceUnchanged(prisma, entry.snapshot, presence.key)) {
     const source = filterRows(entry.source, new Set(fseibans));
     return { ...source, generationToken: leaderboardGeneration, pieceSets: await readSessakuPieceSets(prisma, source.rows) };
   }

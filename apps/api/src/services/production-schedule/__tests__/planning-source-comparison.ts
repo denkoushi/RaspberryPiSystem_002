@@ -188,8 +188,8 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
 
   if (scenario === 'transactions') {
     const readSource = source.readPlanningSource;
-    const compareSnapshots = delta.readSourceDelta;
-    const joined = vi.spyOn(delta, 'readSourceDelta');
+    const compareSnapshots = delta.isSourceUnchanged;
+    const joined = vi.spyOn(delta, 'isSourceUnchanged');
     let second: ReturnType<typeof pages> | undefined;
     clearPlanningSourcesForTests();
     const shared = store();

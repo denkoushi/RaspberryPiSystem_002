@@ -1,4 +1,4 @@
-import { readSourceDelta } from './grinding-planning-board/planning-source-delta.js';
+import { isSourceUnchanged } from './grinding-planning-board/planning-source-delta.js';
 import { loadAggregates, loadItemsSql, loadSeibanSql, PIECE_TOTAL_QUANTITY_SQL, readLoadSource } from './grinding-planning-board/load-source.js';
 import type { LoadKey, LoadRead } from './grinding-planning-board/load-source-cache.js';
 import type { PlanningBoardPlant } from './grinding-planning-board/shared.js';
@@ -420,7 +420,7 @@ async function readMaterializedLoadAggregates(
     }
   });
   const isCurrent = async (entry: AggregateCacheEntry) => !context.snapshot || (entry.snapshot &&
-    (await readSourceDelta(params.client, entry.snapshot, context.presenceKey ?? ''))?.changed.size === 0);
+    await isSourceUnchanged(params.client, entry.snapshot, context.presenceKey ?? ''));
   const existing = completed.get(key);
   if (existing && await isCurrent(existing)) return context.performance.measure('loadSummaryCacheHit', () => existing.promise);
   if (cacheOnly) return;
