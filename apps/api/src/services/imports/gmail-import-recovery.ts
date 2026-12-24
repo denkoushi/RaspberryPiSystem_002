@@ -1,4 +1,4 @@
-import { JST_OFFSET_MS } from '../../lib/jst-date.js';
+import { DAY_MS, JST_OFFSET_MS } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { buildCsvImportCrons, expandCronField } from './import-schedule-policy.js';
@@ -6,7 +6,6 @@ import { GMAIL_RECOVERY_STOPPED, isImportFailureMessage } from './import-alert.s
 import { STALE_PROCESSING_MINUTES } from './import-history.service.js';
 
 const STALE_MS = STALE_PROCESSING_MINUTES * 60_000;
-const DAY_MS = 24 * 60 * 60_000;
 
 export function dailyDueAt(now: Date, ...args: Parameters<typeof buildCsvImportCrons>): Date | undefined {
   const jst = new Date(now.getTime() + JST_OFFSET_MS);
