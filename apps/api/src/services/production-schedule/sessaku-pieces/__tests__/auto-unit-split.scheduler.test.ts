@@ -18,6 +18,29 @@ describe('sessaku background splitting', () => {
     scheduler = createSessakuAutoUnitSplitScheduler();
   });
   afterEach(async () => { await scheduler.stop(); vi.useRealTimers(); vi.unstubAllEnvs(); });
+  it('pauses ordinary rounds, allows priority and resumes after import', async () => {
+    let busy = true;
+    scheduler = createSessakuAutoUnitSplitScheduler(() => busy);
+    scheduler.start();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(mocks.query).not.toHaveBeenCalled();
+    prioritizeSessakuAutoUnitSplit('site-a', ['abc']);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mocks.split).toHaveBeenCalledOnce();
+    expect(mocks.split.mock.calls[0][0].fseibans).toEqual(['abc']);
+    busy = false;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split).toHaveBeenCalledTimes(3);
+  });
+  it('stops waiting after two hours even if import hangs', async () => {
+    scheduler = createSessakuAutoUnitSplitScheduler(() => true);
+    scheduler.start();
+    await vi.advanceTimersByTimeAsync(30000);
+    vi.setSystemTime(Date.now() + 7200000 - 1000);
+    expect(mocks.split).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split).toHaveBeenCalledTimes(2);
+  });
   it('advances without a page, repeats hasMore quickly, then polls slowly for newly eligible lots', async () => {
     mocks.split.mockResolvedValueOnce({ splitCount: 1, skippedCount: 0, hasMore: true });
     scheduler.start(); scheduler.start();

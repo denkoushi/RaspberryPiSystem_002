@@ -128,7 +128,7 @@ export async function startSchedulerStepGroup(
 
 export function buildPostListenSchedulerDefinitions(app: FastifyInstance): SchedulerStepDefinition[] {
   const definitions: SchedulerStepDefinition[] = [];
-  const sessakuAutoUnitSplit = createSessakuAutoUnitSplitScheduler();
+  const sessakuAutoUnitSplit = createSessakuAutoUnitSplitScheduler(() => getCsvImportScheduler().isScheduledGmailRunning());
   const grindingPlanningBoardWarmup = createGrindingPlanningBoardStartupWarmup({
     enabled: env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED,
     delayMs: env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS,

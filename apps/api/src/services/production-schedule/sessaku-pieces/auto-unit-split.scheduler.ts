@@ -48,7 +48,8 @@ export async function splitSessakuUnitsForSeibans(
   return { splitCount: 0, hasMore: true };
 }
 
-export function createSessakuAutoUnitSplitScheduler() {
+export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean = () => false) {
+  let waitingSince: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let scheduledAt = Infinity;
   let running: Promise<void> | undefined;
@@ -88,6 +89,14 @@ export function createSessakuAutoUnitSplitScheduler() {
     timer = setTimeout(() => {
       timer = undefined;
       scheduledAt = Infinity;
+      if (!importRunning()) waitingSince = undefined;
+      else if (![...priorityExpiresAt.values()].some(expiry => expiry > Date.now())) {
+        waitingSince ??= Date.now();
+        if (Date.now() - waitingSince < 2 * 60 * 60 * 1000) {
+          schedule(ACTIVE_INTERVAL_MS);
+          return;
+        }
+      }
       running = run();
     }, delayMs);
     timer.unref();

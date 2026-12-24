@@ -292,6 +292,23 @@ describe('CSV feed freshness evaluator', () => {
     await evaluateCsvFeedFreshness(now);
     expect(mocks.deliver.mock.calls.map(([notice]) => notice.repeatMs)).toEqual([1, undefined]);
   });
+  it('reports stopped retries on the next evaluation and recovers after success', async () => {
+    const { findPersistentImportFailure, GMAIL_RECOVERY_STOPPED } =
+      await vi.importActual<typeof import('../../imports/import-alert.service.js')>('../../imports/import-alert.service.js');
+    const rows = [{ startedAt: new Date(+now - 3600000), errorMessage: GMAIL_RECOVERY_STOPPED }];
+    const db = { csvImportHistory: {
+      findFirst: vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ startedAt: now }),
+      findMany: vi.fn(({ where }) => rows.filter(row => row.startedAt > where.startedAt.gt))
+    } } as never;
+    mocks.failure.mockImplementation(() => findPersistentImportFailure(db, 's1', now));
+    mocks.query.mockResolvedValue([run('c', 0), run('b', 1), run('a', 2)]);
+    await evaluateCsvFeedFreshness(now);
+    notice('open');
+    expect(mocks.deliver.mock.calls[0][0].body).toContain(GMAIL_RECOVERY_STOPPED);
+    mocks.deliver.mockClear();
+    await evaluateCsvFeedFreshness(now);
+    notice('recovered');
+  });
   it('delivers exactly one recovered notice when everything is clear', async () => {
     mocks.query.mockResolvedValueOnce([run('c', 0), run('b', 1), run('a', 2)]);
     await evaluateCsvFeedFreshness(now);

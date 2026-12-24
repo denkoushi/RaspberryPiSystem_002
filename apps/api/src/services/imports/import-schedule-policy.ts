@@ -54,7 +54,7 @@ function expandCronPart(part: string, min: number, max: number): number[] | null
   return [value];
 }
 
-function expandCronField(field: string, min: number, max: number): Set<number> | null {
+export function expandCronField(field: string, min: number, max: number): Set<number> | null {
   const stepped = field.match(/^(.+)\/(\d+)$/);
   const base = stepped?.[1] ?? field;
   const step = stepped ? Number(stepped[2]) : 1;
