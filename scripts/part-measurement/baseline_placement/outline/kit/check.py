@@ -140,8 +140,8 @@ json.dump(dict(segs=[(k,[list(map(float,p)) for p in pts],n) for k,pts,n in segs
 print(json.dumps(res,ensure_ascii=False,default=int,indent=0)[:3000])
 # 図
 # 書き出す範囲と描くもの全部が入る所だけをカラーにする(線を切り抜きの端で切ると画素が変わるため)
-pad=40;tx=range(X0,X1,600);ty=range(Y0,Y1,500)
-ext=[(X0-pad,Y0-pad),(X1+pad,Y1+pad),(max(tx,default=X0)+620,max(ty,default=Y0)+520)]+[p for _,pts,_ in segs for p in pts]+[(cx+d*r,cy+d*r) for cx,cy,r in circles for d in(-1,1)]
+pad=40;tw,th=620,520;tx=range(X0,X1,600);ty=range(Y0,Y1,500)
+ext=[(X0-pad,Y0-pad),(X1+pad,Y1+pad),(max(tx,default=X0)+tw,max(ty,default=Y0)+th)]+[p for _,pts,_ in segs for p in pts]+[(cx+d*r,cy+d*r) for cx,cy,r in circles for d in(-1,1)]
 ox,oy=(max(0,int(n)-16) for n in np.min(ext,0));ex,ey=(int(n)+16 for n in np.max(ext,0))
 v=(255-(255-np.arange(256))*0.35).astype(np.uint8)[g[oy:ey,ox:ex]];v=cv2.cvtColor(v,cv2.COLOR_GRAY2BGR)  # 明るさごとの対応表(画像全体を小数に広げない)
 col={'main':(0,0,230),'conn':(0,140,255),'unsure':(0,200,230)}
@@ -154,4 +154,4 @@ for k,(p,c) in res['bridges'].items(): cv2.circle(v,(p[0]-ox,p[1]-oy),12,(200,0,
 cv2.imwrite('overlay_full.png',v[max(0,Y0-pad)-oy:Y1+pad-oy,max(0,X0-pad)-ox:X1+pad-ox])
 for i,yy in enumerate(ty):
     for j,xx in enumerate(tx):
-        cv2.imwrite(f'ov_tile{i}{j}.png',cv2.resize(v[yy-oy:yy-oy+520,xx-ox:xx-ox+620],None,fx=2,fy=2,interpolation=cv2.INTER_NEAREST))
+        cv2.imwrite(f'ov_tile{i}{j}.png',cv2.resize(v[yy-oy:yy-oy+th,xx-ox:xx-ox+tw],None,fx=2,fy=2,interpolation=cv2.INTER_NEAREST))

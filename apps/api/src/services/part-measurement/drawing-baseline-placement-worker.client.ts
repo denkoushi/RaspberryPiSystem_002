@@ -18,10 +18,10 @@ const SCRIPT_NAME = 'scripts/part-measurement/drawing-baseline-placement-worker.
 // Drawings with smaller views peak lower (798, 1289 and 2159 MB for the same three).
 // The start margin is well above the running floor, so that a drawing admitted with just enough memory is not stopped
 // by its own peak. The rest is headroom left for the API.
-const BASE_MEMORY_MB = 700;
+export const BASE_MEMORY_MB = 700;
 const MEMORY_MB_PER_MEGAPIXEL = 22;
-const START_MARGIN_MB = 700;
-const MIN_RUNNING_AVAILABLE_MB = 450;
+export const START_MARGIN_MB = 700;
+export const MIN_RUNNING_AVAILABLE_MB = 450;
 const MEMORY_CHECK_MS = 2000;
 
 // Null where /proc/meminfo cannot be read (macOS etc.), which turns the memory guard off.
