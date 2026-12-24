@@ -198,7 +198,7 @@ describe('shared error classification preserves responses and logs', () => {
     ...['P2025', 'P2002', 'P2003', 'P2010'].map((code) => [known(code), code === 'P2025' ? 404 : 400, code, code]),
     ...['08006', '40001', '40P01', '53200', '55P03', '57014', '57P01'].map((code) => [known('P2010', { code }), 503, 'P2010', 'P2010']),
     [known('P2010', { driverAdapterError: { cause: { originalCode: '53200' } } }), 503, 'P2010', 'P2010'],
-    ...['23505', '42601'].map((code) => [known('P2010', { code }), 400, 'P2010', 'P2010']),
+    ...['23505', '42601', '08P01'].map((code) => [known('P2010', { code }), 400, 'P2010', 'P2010']),
     [known('P2010', { driverAdapterError: { cause: { kind: 'DatabaseNotReachable' } } }), 503, 'P2010', 'P2010'],
     ...['P1001', 'P1008', 'P1017', 'P2024', 'P2028', 'P2034', 'P2037'].map((code) => [known(code), 503, code, code]),
     ...['P2025', 'P2002', 'P2003'].map((code) => [Object.assign(new Error('fallback'), { code }), code === 'P2025' ? 404 : 400, code, code]),
