@@ -2024,6 +2024,12 @@ describe('grinding planning board service orchestration', () => {
       expect(isSamePlanningGenerationIgnoringScheduleImport('before', 'after')).toBe(false);
       expect(isSamePlanningGenerationIgnoringScheduleImport('same', 'same')).toBe(true);
     });
+    it('ignores an import that only records rows as seen', () => {
+      const load = (rowSeenRecordedAt: number, overrideResourceFingerprint = 'o') =>
+        JSON.stringify({ leaderboardGeneration: JSON.stringify({ rowsRevision: '1' }), rowSeenRecordedAt, overrideResourceFingerprint });
+      expect(isSamePlanningGenerationIgnoringScheduleImport(load(1), load(2))).toBe(true);
+      expect(isSamePlanningGenerationIgnoringScheduleImport(load(1), load(2, 'moved'))).toBe(false);
+    });
   });
 
   it('keeps the default at 160 and reads generation once per continuation capped at 640', async () => {
