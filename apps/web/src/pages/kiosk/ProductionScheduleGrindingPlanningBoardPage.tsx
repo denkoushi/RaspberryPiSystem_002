@@ -24,7 +24,7 @@ import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/of
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
-import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, rankedOverrideMark, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
+import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
 import { PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import { buildPlanningBoardPlacementByPart, buildPlanningBoardProcessChipsByPart, collectPlanningBoardProcessChipParts } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
@@ -353,7 +353,7 @@ export function PlanningBoardPage() {
 
   const enqueueOverrides = useCallback((
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
-    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
+    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { moveKey?: string; restoresMove?: string; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
   ) => {
     if (!gate.attemptLocal()) return false; if (writeBlocked || originals.some((item) => item.standardHoursMissing || hasPendingSeiban(item.fseiban, true))) return false;
     if (requests.some((request) => {
@@ -364,16 +364,18 @@ export function PlanningBoardPage() {
     const seenRequests = requests.map((request) => { const seen = originals.find((candidate) => candidate.itemId === request.itemId); return seen ? withExpectedMount(request, seen, offline.localOperationEnabled) : request; });
     const patches = new Map(requests.map((request) => [request.itemId, request]));
     const moveResources = planningBoardOverrideResources(originals, patches);
+    const reorderSource = orderAction && (snapshot && scheduleSource || 'both');
     return enqueueWrite({
-      localRequest: { operationType: 'overrides', payload: { sourceRevision: snapshot?.sourceRevision ?? sourceRevision, ...rankedOverrideMark(requests), items: seenRequests } },
+      localRequest: { operationType: 'overrides', moveKey: orderAction?.moveKey, restoresMove: orderAction?.restoresMove,
+        payload: { reorderSource, sourceRevision: snapshot?.sourceRevision ?? sourceRevision, items: seenRequests } },
       label, itemIds: originals.map((item) => item.itemId), seibans: [...new Set(originals.map((item) => item.fseiban))],
       laneResources: moveResources, laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onDiscarded, onSaved: onSaved ?? orderAction?.onSaved,
       apply: (display) => ({ ...display, items: display.items.map((item) => {
         const request = patches.get(item.itemId);
         return request ? applyOptimisticOverride(item, request) : item;
       }) }),
-      save: async (context) => updateOverridesAsync({ sourceRevision: snapshot?.sourceRevision ?? context.sourceRevision,
-        ...context.laneGuard(category, moveResources), ...rankedOverrideMark(requests),
+      save: async (context) => updateOverridesAsync({ reorderSource, sourceRevision: snapshot?.sourceRevision ?? context.sourceRevision,
+        ...context.laneGuard(category, moveResources),
         items: seenRequests.map((request) => {
           const original = originals.find((candidate) => candidate.itemId === request.itemId);
           if (!original) throw new Error('Missing planning board item');
@@ -382,7 +384,7 @@ export function PlanningBoardPage() {
         }) }),
       onFailed
     });
-  }, [offline.localOperationEnabled, sourceRevision, enqueueWrite, updateOverridesAsync, writeBlocked, hasPendingSeiban, canMoveResource, gate, category]);
+  }, [offline.localOperationEnabled, sourceRevision, enqueueWrite, updateOverridesAsync, writeBlocked, hasPendingSeiban, canMoveResource, gate, category, scheduleSource]);
 
   const updateSpecialDue = useCallback((original: GrindingPlanningBoardItem) => {
     if (!gate.attemptLocal()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId) ?? original;

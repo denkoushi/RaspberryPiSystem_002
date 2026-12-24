@@ -107,12 +107,12 @@ export function planLaterProcessPieceQuantities(pieces: readonly LinkedQuantityP
   return { ...plan, pieces: linked };
 }
 
-async function saveQuantityPlan(tx: Prisma.TransactionClient, set: SessakuPieceSet, plan: ReturnType<typeof planSessakuPieceQuantities>, nextTotal: number | null, sources?: Map<string, string | null>, deferRemoval = false) {
+async function saveQuantityPlan(tx: Prisma.TransactionClient, set: SessakuPieceSet, plan: ReturnType<typeof planSessakuPieceQuantities>, nextTotal: number | null, sources?: Map<string, string | null>, deferRemoval = false, sourcePieceSetId?: string) {
   plan = { ...plan, pieces: plan.pieces.filter((piece) => piece.quantity > 0) };
   const plannedQuantity = nextTotal != null && Number.isSafeInteger(nextTotal) && nextTotal >= 0 && nextTotal <= 2_147_483_647 ? nextTotal : null;
   const ids = new Set(plan.pieces.map((piece) => piece.id));
   const removed = set.pieces.filter((piece) => !ids.has(piece.id)).map((piece) => piece.id);
-  const changed = removed.length > 0 || plan.pieces.some((piece) => {
+  const changed = !!sourcePieceSetId || removed.length > 0 || plan.pieces.some((piece) => {
     const old = set.pieces.find((old) => old.id === piece.id);
     return old?.quantity !== piece.quantity || old?.position !== piece.position;
   }) || plannedQuantity !== set.plannedQuantity || plan.quantityWarning !== set.quantityWarning;
@@ -128,7 +128,7 @@ async function saveQuantityPlan(tx: Prisma.TransactionClient, set: SessakuPieceS
   }
   if (added.length) await tx.productionScheduleSessakuPiece.createMany({ data: added.map((piece) => ({ ...piece,
     completedAt: piece.isCompleted ? new Date() : null, pieceSetId: set.id, sourcePieceId: sources?.get(piece.id) })) });
-  await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { plannedQuantity, quantityWarning: plan.quantityWarning, nextPosition: plan.nextPosition, version: { increment: 1 } } });
+  await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { sourcePieceSetId, plannedQuantity, quantityWarning: plan.quantityWarning, nextPosition: plan.nextPosition, version: { increment: 1 } } });
   return true;
 }
 async function removeQuantityPieces(tx: Prisma.TransactionClient, csvDashboardId: string, ids: string[]) {
@@ -200,12 +200,11 @@ export async function reconcileSessakuPieceQuantities(tx: Prisma.TransactionClie
       ? await tx.productionScheduleSessakuPieceSet.findUnique({ where: { id: set.sourcePieceSetId }, include: { pieces: { orderBy: { position: 'asc' } } } })
       : (await tx.productionScheduleSessakuPiece.findFirst({ where: { id: linked[0].sourcePieceId! }, include: { pieceSet: { include: { pieces: { orderBy: { position: 'asc' } } } } } }))?.pieceSet;
     if (!cutting) return false;
-    if (!set.sourcePieceSetId) await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { sourcePieceSetId: cutting.id } });
     const cuttingSource = await readQuantitySource(tx, cutting);
     const total = nextTotal ?? cuttingSource.plannedQuantity ?? cutting.pieces.reduce((sum, piece) => sum + piece.quantity, 0);
     const plan = planLaterProcessPieceQuantities(set.pieces, cutting.pieces, total, source.external, set.nextPosition, consolidateUnfinished, protectedIds);
     if (!set.pieces.length && source.manualCompleted) plan.pieces = plan.pieces.map((piece) => ({ ...piece, isCompleted: true }));
-    return saveQuantityPlan(tx, set, plan, total, new Map(plan.pieces.map((piece) => [piece.id, piece.sourcePieceId])));
+    return saveQuantityPlan(tx, set, plan, total, new Map(plan.pieces.map((piece) => [piece.id, piece.sourcePieceId])), false, set.sourcePieceSetId ? undefined : cutting.id);
   }
   const later = await tx.productionScheduleSessakuPieceSet.findMany({
     where: { csvDashboardId: set.csvDashboardId, OR: [{ sourcePieceSetId: set.id }, { pieces: { some: { sourcePieceId: { in: set.pieces.map((piece) => piece.id) } } } }] },
@@ -266,11 +265,10 @@ export async function reconcileSessakuPieceQuantities(tx: Prisma.TransactionClie
       }
       continue;
     }
-    if (!process.sourcePieceSetId) await tx.productionScheduleSessakuPieceSet.update({ where: { id: process.id }, data: { sourcePieceSetId: set.id } });
     const total = detail.plannedQuantity ?? nextTotal ?? plan.pieces.reduce((sum, piece) => sum + piece.quantity, 0);
     const laterPlan = planLaterProcessPieceQuantities(process.pieces as LinkedQuantityPiece[], plan.pieces, total, detail.external, process.nextPosition, false, protectedIds);
     if (!process.pieces.length && detail.manualCompleted) laterPlan.pieces = laterPlan.pieces.map((piece) => ({ ...piece, isCompleted: true }));
-    await saveQuantityPlan(tx, process, laterPlan, total, new Map(laterPlan.pieces.map((piece) => [piece.id, piece.sourcePieceId])));
+    await saveQuantityPlan(tx, process, laterPlan, total, new Map(laterPlan.pieces.map((piece) => [piece.id, piece.sourcePieceId])), false, process.sourcePieceSetId ? undefined : set.id);
     await reconcileSessakuPieceProgress(tx, process, { emptyIsIncomplete: true });
   }
   if (removed.length) await removeQuantityPieces(tx, set.csvDashboardId, removed);

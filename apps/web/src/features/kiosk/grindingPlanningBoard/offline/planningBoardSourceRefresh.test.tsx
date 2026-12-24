@@ -9,6 +9,7 @@ import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineCon
 import { usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
 import { useOfflineBoard, useOfflineLoad } from './planningBoardOfflineQueries';
+import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardResourceMinutesSourceRequest } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
@@ -54,8 +55,8 @@ async function flush() {
     for (let i = 0; i < 30; i++) await Promise.resolve();
   });
 }
-beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); window.localStorage.clear(); });
-afterEach(() => { vi.useRealTimers(); });
+beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.clearAllMocks(); window.localStorage.clear(); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); });
 
 // Real provider, offline reads, Gantt source-change callback and scoped mutation.
 // Only the HTTP boundary is mocked; completion order is controlled explicitly.

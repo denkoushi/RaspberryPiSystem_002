@@ -1,4 +1,6 @@
 import { readSourceDelta } from './grinding-planning-board/planning-source-delta.js';
+import { loadAggregates, loadItemsSql, loadSeibanSql, PIECE_TOTAL_QUANTITY_SQL, readLoadSource } from './grinding-planning-board/load-source.js';
+import type { LoadKey, LoadRead } from './grinding-planning-board/load-source-cache.js';
 import type { PlanningBoardPlant } from './grinding-planning-board/shared.js';
 import { buildScheduleRowPresenceCondition } from './schedule-row-presence.service.js';
 import { addMinutes, addMissingStandardHoursLoad, buildGrindingPlanningBoardLoadSummary } from './grinding-planning-board-load-items.js';
@@ -26,13 +28,6 @@ import { normalizeProductionScheduleResourceCd } from './policies/resource-categ
 import { chunk } from '../../lib/chunk.js';
 import { addPlanningTestBarLoad } from './grinding-planning-board-load-test-bars.js';
 import { readWithoutJit, type JitControlledClient, type JitControlledQueryClient } from './grinding-planning-board-load-without-jit.js';
-
-/**
- * A piece's denominator for splitting its row's minutes, as the board does: the row's order quantity, or for a
- * linked later-process piece set (by set or by piece) without one, the set's quantity.
- */
-const PIECE_TOTAL_QUANTITY_SQL = Prisma.sql`CASE WHEN pc."id" IS NULL THEN NULL ELSE COALESCE("supplement"."plannedQuantity",
-          CASE WHEN ps."sourcePieceSetId" IS NOT NULL OR pc."sourcePieceId" IS NOT NULL THEN ps."plannedQuantity" END) END AS "pieceTotalQuantity"`;
 
 export type GrindingPlanningBoardLoadSummaryRow = {
   /** Stable logical item id. Duplicate rows with this id are counted once. */
@@ -67,6 +62,7 @@ export type ReadGrindingPlanningBoardLoadSummaryParams = {
   category: GrindingPlanningBoardCategory;
   isResourceInCategory: (resourceCd: string, category: GrindingPlanningBoardCategory) => boolean;
   isResourceInPlant?: (resourceCd: string) => boolean;
+  source?: { access: LoadRead; key: LoadKey; summaryKey: string; where: Prisma.Sql; inPlant: (cd: string) => boolean };
   cache?: {
     plant?: PlanningBoardPlant;
     scheduleSource?: GrindingPlanningBoardScheduleSource;
@@ -309,82 +305,8 @@ async function readAggregatedLoadSummary(params: {
     return binding == null ? [] : [binding];
   });
 
-  // DISTINCT ON keeps the first sourceRowId per item (no ROW_NUMBER() underestimate). C keys keep the
-  // groups (deterministic collation equality is byte equality); SUM needs no ORDER BY (GROUP BY key).
   const aggregateRows = await params.client.$queryRaw<LoadSummaryAggregateRow[]>(Prisma.sql`
-    WITH "baseRows" AS (
-      SELECT
-        "CsvDashboardRow"."id",
-        "CsvDashboardRow"."rowData"->>'FSEIBAN' AS "fseiban",
-        "CsvDashboardRow"."rowData"->>'ProductNo' AS "productNo",
-        "CsvDashboardRow"."rowData"->>'FHINCD' AS "fhincd",
-        "CsvDashboardRow"."rowData"->>'FSIGENCD' AS "resourceCd",
-        "ext"."loadResourceCdFromFkojunstResourceSwap" AS "resourceSwapCd",
-        "CsvDashboardRow"."rowData"->>'FKOJUN' AS "processOrder",
-        CASE
-          WHEN ("CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO') ~ '^\\s*-?\\d+(\\.\\d+)?\\s*$'
-            AND (("CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO'))::numeric >= 0
-          THEN (("CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO'))::double precision
-          ELSE NULL
-        END AS "requiredMinutes",
-        ${SESSAKU_PIECE_INCLUDE_SETUP_SQL},
-        op_bars.*,
-        "supplement"."plannedQuantity", pc."id" AS "pieceId", pc."quantity" AS "pieceQuantity", ps."quantityWarning",
-        ${PIECE_TOTAL_QUANTITY_SQL}
-      FROM "CsvDashboardRow"
-      LEFT JOIN "ProductionScheduleProgress" AS "p"
-        ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
-        AND "p"."csvDashboardId" = ${params.dashboardId}
-      LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
-        ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
-        AND "ext"."csvDashboardId" = ${params.dashboardId}
-      LEFT JOIN "ProductionScheduleOrderSupplement" AS "supplement"
-        ON "supplement"."csvDashboardRowId" = "CsvDashboardRow"."id"
-        AND "supplement"."csvDashboardId" = ${params.dashboardId}
-        AND "supplement"."productNo" = BTRIM(COALESCE("CsvDashboardRow"."rowData"->>'ProductNo', ''))
-      ${SESSAKU_PIECE_LOAD_JOINS_SQL}
-      ${OP_BAR_LOAD_JOINS_SQL}
-      WHERE ${params.leaderboardMaterializedBaseWhere}
-        AND ${buildScheduleRowPresenceCondition(params.rowPresenceCutoff ?? null)}
-        AND NOT (COALESCE("ext"."isExternallyCompleted", FALSE)
-          OR CASE WHEN pc."id" IS NULL THEN COALESCE("p"."isCompleted", FALSE) ELSE pc."isCompleted" END)
-    ),
-    "items" AS (
-      SELECT
-        b."id" AS "sourceRowId", b."pieceId", b."includeSetup",
-        b."opBarFromOpNo", b."opBarToOpNo", b."opBarSourceResourceCd", b."completedOpNos", b."fseiban",
-        b."productNo",
-        b."fhincd",
-        b."processOrder",
-        b."resourceCd" AS "originalResourceCd",
-        b."resourceSwapCd",
-        CASE WHEN b."pieceId" IS NULL THEN b."plannedQuantity" ELSE b."pieceQuantity" END AS "quantity",
-        'row'::text AS "itemKind",
-        CASE WHEN b."pieceId" IS NULL THEN b."requiredMinutes"
-          WHEN b."requiredMinutes" > 0 AND b."pieceTotalQuantity" > 0 AND COALESCE(b."quantityWarning", '') <> 'INVALID_PLANNED_QUANTITY'
-          THEN b."requiredMinutes" * b."pieceQuantity" / b."pieceTotalQuantity" ELSE NULL END AS "requiredMinutes"
-      FROM "baseRows" AS b
-    ),
-    "deduplicatedItems" AS (
-      SELECT DISTINCT ON (
-        (COALESCE("items"."fseiban", '') COLLATE "C"),
-        (COALESCE("items"."productNo", '') COLLATE "C"),
-        (COALESCE("items"."fhincd", '') COLLATE "C"),
-        (COALESCE("items"."processOrder", '') COLLATE "C"),
-        (COALESCE("items"."originalResourceCd", '') COLLATE "C"),
-        ("items"."pieceId" COLLATE "C"),
-        "items"."opBarFromOpNo"
-      ) "items".*
-      FROM "items"
-      ORDER BY (COALESCE("items"."fseiban", '') COLLATE "C"),
-        (COALESCE("items"."productNo", '') COLLATE "C"),
-        (COALESCE("items"."fhincd", '') COLLATE "C"),
-        (COALESCE("items"."processOrder", '') COLLATE "C"),
-        (COALESCE("items"."originalResourceCd", '') COLLATE "C"),
-        ("items"."pieceId" COLLATE "C"),
-        "items"."opBarFromOpNo",
-        "items"."sourceRowId"
-    ),
+    ${loadItemsSql(params)},
     "overrides" AS MATERIALIZED (
       SELECT *
       FROM jsonb_to_recordset(${JSON.stringify(overrideBindings)}::jsonb) AS "overrideRows"(
@@ -438,10 +360,13 @@ async function readAggregatedLoadSummary(params: {
       "opBarFromOpNo", "opBarToOpNo", "opBarSourceResourceCd", "completedOpNos",
       COUNT(*)::bigint AS "itemCount",
       COUNT(*) FILTER (WHERE "requiredMinutes" IS NULL)::bigint AS "unknownItemCount",
-      SUM("requiredMinutes")::double precision AS "requiredMinutesSum"
+      SUM("requiredMinutes" ORDER BY "requiredMinutes")::double precision AS "requiredMinutesSum"
     FROM "effectiveItems"
     GROUP BY "resourceSwapCd", "originalResourceCd", "effectiveResourceCd", "fhincd", "quantity", "requiredMinutes", "includeSetup"
       , "opBarFromOpNo", "opBarToOpNo", "opBarSourceResourceCd", "completedOpNos"
+    ORDER BY "effectiveItems"."resourceSwapCd" COLLATE "C", "effectiveItems"."originalResourceCd" COLLATE "C",
+      "effectiveItems"."effectiveResourceCd" COLLATE "C", "fhincd" COLLATE "C", "quantity", "requiredMinutes",
+      "includeSetup", "opBarFromOpNo", "opBarToOpNo", "opBarSourceResourceCd" COLLATE "C", "completedOpNos"
   `);
 
   return resolveOpBarLoadAggregates(aggregateRows, params.resourceMinutes);
@@ -457,6 +382,8 @@ async function readMaterializedLoadAggregates(
       FROM "ProductionScheduleGrindingPlanningBoardOverride"
       WHERE "csvDashboardId" = ${dashboardId}
         AND "siteKey" = ${params.siteKey}
+        AND "overrideResourceCd" IS NOT NULL
+        AND "itemKey" LIKE 'row:%'
     `);
     return readWithoutJit(params.client, (client) => readAggregatedLoadSummary({
       rowPresenceCutoff: params.rowPresenceCutoff,
@@ -534,6 +461,24 @@ async function readBaseGrindingPlanningBoardLoadSummary(
   }
   const dashboardId = params.dashboardId ?? PRODUCTION_SCHEDULE_DASHBOARD_ID;
   const resourceMinutes = params.resourceMinutes ?? await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey });
+  const source = params.source;
+  if (source) {
+    const summary = await source.access.get(source.key, source.summaryKey, cacheOnly,
+      replacement => readLoadSource(params.client, loadItemsSql({
+        dashboardId, rowPresenceCutoff: params.rowPresenceCutoff,
+        leaderboardMaterializedBaseWhere: replacement
+          ? Prisma.sql`(${source.where}) AND ${loadSeibanSql(Prisma.sql`"CsvDashboardRow"."rowData"->>'FSEIBAN'`)} = ANY(${[...replacement.seibans]}::text[])`
+          : source.where
+      }), replacement),
+      async data => {
+        const rows = await loadAggregates(data, params.client, dashboardId, params.siteKey, new Set(params.excludedFseibans), source.inPlant);
+        const resolved = resolveOpBarLoadAggregates(rows, resourceMinutes);
+        const forCategory = (category: GrindingPlanningBoardCategory) =>
+          buildGrindingPlanningBoardLoadSummaryFromAggregates(resolved, { ...params, category });
+        return { grinding: forCategory('grinding'), cutting: forCategory('cutting'), all: forCategory('all') };
+      });
+    return summary && addPlanningTestBarLoad(summary[params.category], params);
+  }
   if (params.leaderboardMaterializedBaseWhere !== undefined) {
     const rows = await readMaterializedLoadAggregates({ ...params, resourceMinutes, leaderboardMaterializedBaseWhere: params.leaderboardMaterializedBaseWhere }, dashboardId, cacheOnly);
     if (!rows) return;

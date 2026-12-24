@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { env } from '../../../config/env.js';
+import { loadSourceKey, readLoadSourceChanges, readWithLoadSource, type LoadRead } from './load-source-cache.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readScheduleSourceExcludedFseibans, withScheduleSourceWhere } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
@@ -10,8 +13,8 @@ import { getResourceCategoryPolicy } from '../policies/resource-category-policy.
 import { getCachedPlanningWinners, resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
-import { type PlanningBoardPlant, isCategoryResource } from './shared.js';
-import { readPlanningResourceCandidates } from './source.js';
+import { planningPlantScope, type PlanningBoardPlant, isCategoryResource } from './shared.js';
+import { readResourcePlantCodes } from '../resource-master.service.js';
 import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
 import { readSourceSnapshot } from './planning-source-delta.js';
 import { readPlanningSnapshotGenerationDetails } from './state.js';
@@ -19,7 +22,7 @@ import { readAsOf } from './read-as-of.js';
 
 const enqueuePlanningLoad = createPayloadBuildQueue<
   Parameters<typeof getGrindingPlanningBoardLoad>[0], GrindingPlanningBoardLoadResponse
->(createBuildLimiter(1));
+>(createBuildLimiter(2));
 let planningLoadOrder = 0;
 
 export async function getGrindingPlanningBoardLoad(params: {
@@ -28,14 +31,17 @@ export async function getGrindingPlanningBoardLoad(params: {
   siteKey: string;
   category: GrindingPlanningBoardCategory;
 }): Promise<GrindingPlanningBoardLoadResponse> {
-  const cached = await readAsOf(client => readPlanningLoad(client, params, true));
+  const run = (context: typeof params, cacheOnly: boolean) => env.GRINDING_PLANNING_BOARD_LOAD_SOURCE_CACHE_ENABLED
+    ? readWithLoadSource((client, access) => readPlanningLoad(client, context, cacheOnly, access))
+    : readAsOf(client => readPlanningLoad(client, context, cacheOnly));
+  const cached = await run(params, true);
   if (cached) return cached;
   const key = JSON.stringify([params.siteKey, params.plant ?? 'mishima', params.scheduleSource ?? 'both', params.category]);
   const enqueue = () => {
     // A unique token allows joining only a waiting build, before its readAsOf starts.
     const order = ++planningLoadOrder;
     return enqueuePlanningLoad(key, { order, token: String(order), context: params },
-      async context => (await readAsOf(client => readPlanningLoad(client, context, false)))!);
+      async context => (await run(context, false))!);
   };
   const { promise, shared } = enqueue();
   try {
@@ -46,24 +52,33 @@ export async function getGrindingPlanningBoardLoad(params: {
   }
 }
 
-async function readPlanningLoad(client: Prisma.TransactionClient, params: Parameters<typeof getGrindingPlanningBoardLoad>[0], cacheOnly: boolean) {
-  const snapshot = await readSourceSnapshot(client);
+async function readPlanningLoad(client: Prisma.TransactionClient, params: Parameters<typeof getGrindingPlanningBoardLoad>[0], cacheOnly: boolean, access?: LoadRead) {
+  const snapshot = access ? undefined : await readSourceSnapshot(client);
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/load');
   const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, undefined, client));
   const generationBefore = generationBeforeRead.loadGenerationToken;
   const cached = getCachedPlanningWinners(generationBeforeRead.leaderboardGenerationToken);
   if (cacheOnly && !cached) return;
-  const [winners, policy, plantScope] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
+  const [winners, policy, { sendai }] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
     cached ?? resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { planningSnapshot: true, generationToken: generationBeforeRead.leaderboardGenerationToken }),
-    getResourceCategoryPolicy({ siteKey: params.siteKey }, client), readPlanningResourceCandidates(client, params.plant)
+    getResourceCategoryPolicy({ siteKey: params.siteKey }, client), readResourcePlantCodes(client)
   ]));
   const excludedFseibans = await readScheduleSourceExcludedFseibans(params.scheduleSource, undefined, client);
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, client);
   const loadPresence = await readScheduleRowPresence(client);
+  const where = buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winners.winnerRowIds], { useCCollation: true });
+  const plantScope = planningPlantScope(sendai, params.plant);
+  const plant = plantScope.where();
+  const source = access && {
+    access, where, key: loadSourceKey(generationBeforeRead, await readLoadSourceChanges(client)),
+    summaryKey: createHash('sha256').update(JSON.stringify([params.siteKey, generationBefore,
+      plant.values, policy, excludedFseibans, resourceMinutes])).digest('hex'),
+    inPlant: plantScope.includes
+  };
   const summary = await perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
-    resourceMinutes, rowPresenceCutoff: loadPresence.cutoff,
+    source, resourceMinutes, rowPresenceCutoff: loadPresence.cutoff,
     client,
-    leaderboardMaterializedBaseWhere: Prisma.sql`${withScheduleSourceWhere(buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winners.winnerRowIds], { useCCollation: true }), excludedFseibans)} ${plantScope.where()}`,
+    leaderboardMaterializedBaseWhere: Prisma.sql`${withScheduleSourceWhere(where, excludedFseibans)} ${plant}`,
     excludedFseibans,
     siteKey: params.siteKey,
     category: params.category,

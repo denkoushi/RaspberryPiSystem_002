@@ -5,6 +5,7 @@ import { createRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionFixture } from '../__perf__/fixture';
+import { setPlanningBoardRefreshPhaseForTest } from '../offline/planningBoardRefreshPhase';
 import { PlanningBoardPageView } from '../PlanningBoardPageView';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
 import { PlanningBoardToolbar } from '../PlanningBoardToolbar';
@@ -44,7 +45,8 @@ vi.mock('../../../../api/hooks/production-schedule', async importOriginal => ({
   useKioskSameModelResourceGroups: () => ({ data: undefined }),
   useReplaceKioskSameModelResourceGroups: () => ({ mutateAsync: vi.fn(), isPending: false })
 }));
-afterEach(() => { vi.restoreAllMocks(); capacityState.data = undefined; });
+beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.restoreAllMocks(); capacityState.data = undefined; });
 
 function props(mode: 'forward' | 'backward', empty = false): PlanningBoardGanttProps & Pick<PlanningBoardGanttProps['capacity'], 'onCapacityChange'> {
   const fixture = productionFixture(3, 1);

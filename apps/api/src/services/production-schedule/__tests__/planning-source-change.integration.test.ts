@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { prisma } from '../../../lib/prisma.js';
 import {
@@ -198,20 +198,53 @@ if (process.env.MEASURE_PLANNING_CHANGES === '1') {
   });
 }
 
+async function sourceReader(tx: Tx) {
+  const { clearPlanningSourcesForTests, preparePlanningSource } = await import('../grinding-planning-board/planning-source-cache.js');
+  const { readSourceSnapshot } = await import('../grinding-planning-board/planning-source-delta.js');
+  const { readPlanningSnapshotGenerationDetails } = await import('../grinding-planning-board/state.js');
+  const source = await import('../grinding-planning-board/planning-source.js');
+  const siteKey = 'psc-recovery';
+  let readOrder = 0;
+  clearPlanningSourcesForTests();
+  return {
+    clear: clearPlanningSourcesForTests,
+    async read(order: string[], expected: string[], partial = false) {
+      const snapshot = await readSourceSnapshot(tx);
+      const { components } = await readPlanningSnapshotGenerationDetails(siteKey, undefined, tx);
+      const spy = vi.spyOn(source, 'readPlanningSource');
+      try {
+        const prepared = await preparePlanningSource({ client: tx, siteKey, category: 'grinding', order,
+          selected: order, snapshot, generation: components, readOrder: ++readOrder });
+        expect(spy.mock.calls.map(([p]) => [p.fseibans, p.scopedWinners])).toEqual([[expected, partial]]);
+        prepared.retain();
+      } finally { spy.mockRestore(); }
+    }
+  };
+}
+
 it('falls back for restored future xids and resumes after clearing both restored tables', () => isolated(async tx => {
   const { readSourceDelta, readSourceSnapshot } = await import('../grinding-planning-board/planning-source-delta.js');
   await tx.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceChange"`;
   await tx.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceCleanup"`;
   const snapshot = await readSourceSnapshot(tx);
+  const reader = await sourceReader(tx);
+  const order = ['A', 'B'];
+  await reader.read(order, order);
   await tx.$executeRaw`INSERT INTO "ProductionSchedulePlanningSourceChange" (xid, source, fseiban)
     VALUES ('9000000000000', 'CsvDashboardRow', 'A')`;
   expect(await readSourceDelta(tx, snapshot, 'none')).toBeUndefined();
+  await reader.read(order, order);
   await tx.$executeRaw`INSERT INTO "ProductionSchedulePlanningSourceCleanup" ("deletedThrough") VALUES ('9000000000001')`;
   await tx.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceChange"`;
   expect(await readSourceDelta(tx, snapshot, 'none')).toBeUndefined();
+  await reader.read(order, order);
   await tx.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceCleanup"`;
+  reader.clear();
   const restarted = await readSourceSnapshot(tx);
   expect((await readSourceDelta(tx, restarted, 'none'))?.changed.size).toBe(0);
+  await reader.read(order, order);
+  await reader.read([...order, 'C'], ['C'], true);
+  reader.clear();
 }));
 
 it('rejects a snapshot spanning cleanup even when the highest deleted xid was visible', async () => {
@@ -224,8 +257,13 @@ it('rejects a snapshot spanning cleanup even when the highest deleted xid was vi
       await tx.$executeRaw`INSERT INTO "ProductionSchedulePlanningSourceChange" (xid, source, fseiban, "recordedAt")
         VALUES (${later!.xid}::xid8, 'test', 'B', now() - interval '2 days')`;
       expect((await readSourceDelta(tx, snapshot, 'none'))?.changed.size).toBe(0);
+      const reader = await sourceReader(tx);
+      const order = ['A', 'B'];
+      await reader.read(order, order);
       await new ProductionScheduleCleanupService().deleteExpiredPlanningChanges(new Date(), tx);
       expect(await readSourceDelta(tx, snapshot, 'none')).toBeUndefined();
+      await reader.read(order, order);
+      reader.clear();
     });
   });
 });

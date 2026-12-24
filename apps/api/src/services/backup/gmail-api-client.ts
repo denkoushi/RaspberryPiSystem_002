@@ -1,4 +1,5 @@
-import { google } from 'googleapis';
+// 'googleapis' 本体は全サービスの部品を読み込み、APIの常駐メモリが約100MB増える。Gmailの部品だけを読む。
+import { gmail, type gmail_v1 } from 'googleapis/build/src/apis/gmail/index.js';
 import { OAuth2Client } from 'google-auth-library';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
@@ -36,7 +37,7 @@ export interface GmailTrashCleanupResult {
  * Gmail APIを使用してメール検索、添付ファイル取得、メールアーカイブを行う
  */
 export class GmailApiClient {
-  private gmail: ReturnType<typeof google.gmail>;
+  private gmail: gmail_v1.Gmail;
   private readonly gate: GmailRequestGateService;
   private readonly allowWait: boolean;
   private readonly requestTimeoutMs: number;
@@ -61,7 +62,7 @@ export class GmailApiClient {
       requestTimeoutMs?: number;
     }
   ) {
-    this.gmail = google.gmail({ version: 'v1', auth: oauth2Client });
+    this.gmail = gmail({ version: 'v1', auth: oauth2Client });
     this.gate = opts?.gate ?? new GmailRequestGateService();
     this.allowWait = opts?.allowWait ?? false;
     const configuredTimeoutMs =

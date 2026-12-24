@@ -1,7 +1,7 @@
 import { GRINDING_PLANNING_BOARD_PROCESSES, pruneAlternateRows, type AlternateRows, type GrindingPlanningBoardCategory, type GrindingPlanningBoardProcess } from '@raspi-system/shared-types';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
-import { readSessakuPieceGeneration, type SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
+import { readSessakuPieceGeneration, type PieceIndex, type SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
@@ -13,7 +13,7 @@ import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard/lead
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 import { completeRowInputGeneration, rowInputColumns, type RowInputColumns } from './row-input-generation.js';
-import { type DbClient, type PlanningSnapshotPayload, type PlanningProcessState, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
+import { decodeRowItemId, type DbClient, type PlanningSnapshotPayload, type PlanningProcessState, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
 
 const PLANNING_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 export { isSamePlanningGenerationIgnoringScheduleImport } from './generation-compare.js';
@@ -203,12 +203,41 @@ export function isPlanningSnapshotPayload(value: unknown): value is PlanningSnap
     Array.isArray(payload.resources);
 }
 
-export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>, client: Prisma.TransactionClient = prisma) {
-  const boardInputs = client.$queryRaw<Array<RowInputColumns & { fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
+// A NULL child masks an assigned parent. Only probe children of assigned logical keys.
+async function maskedLoadOverrides(client: Prisma.TransactionClient, site: string, parents: string[]) {
+  const keys = parents.flatMap(id => {
+    const key = decodeRowItemId(id);
+    return key ? [JSON.parse(key)] : [];
+  });
+  if (!keys.length) return '';
+  const [row] = await client.$queryRaw<{ stamp: string }[]>(Prisma.sql`
+    WITH children AS (
+      SELECT p."id" FROM jsonb_array_elements(${JSON.stringify(keys)}::jsonb) AS k(value)
+      JOIN "ProductionScheduleSessakuPieceSet" s ON s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        AND s."fseiban" = k.value->>0 AND s."fhincd" = k.value->>1 AND s."fsigencd" = k.value->>2
+        AND s."fkojun" = k.value->>3 AND s."productNo" = k.value->>4
+      JOIN "ProductionScheduleSessakuPiece" p ON p."pieceSetId" = s."id"
+    ), keys AS (
+      SELECT 'piece:' || "id" AS key FROM children
+      UNION ALL
+      SELECT 'pieceops:' || c."id" || ':' || op."fromOpNo" FROM children c
+      JOIN "ProductionScheduleSessakuPieceOpSplit" op ON op."pieceId" = c."id"
+    )
+    SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended("itemKey", 0)), 0)::text AS stamp
+    FROM "ProductionScheduleGrindingPlanningBoardOverride"
+    WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${site}
+      AND "itemKey" = ANY(ARRAY(SELECT key FROM keys)) AND "overrideResourceCd" IS NULL`);
+  return ':' + row?.stamp;
+}
+
+export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>, client: Prisma.TransactionClient = prisma, includePieceIndex = false) {
+  let pieceIndex: PieceIndex | undefined;
+  const boardInputs = client.$queryRaw<Array<RowInputColumns & { parents: string[] | null; fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
       -- Order-independent: sorting ~20k rows for string_agg cost ~45ms per check in production (2026-12).
       SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, 0
       )), 0)::text AS "fingerprint",
+      array_agg("itemKey") FILTER (WHERE "itemKey" LIKE 'row:%') AS parents,
       ${rowInputColumns},
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
@@ -228,7 +257,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "missingStandardHoursGeneration"
       FROM "ProductionScheduleGrindingPlanningBoardOverride"
       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey}
-        AND ("itemKey" LIKE 'row:%' OR "itemKey" LIKE 'piece:%' OR "itemKey" LIKE 'pieceops:%')
+        AND "overrideResourceCd" IS NOT NULL AND ("itemKey" LIKE 'row:%' OR "itemKey" LIKE 'piece:%' OR "itemKey" LIKE 'pieceops:%')
     `);
   const [leaderboardGeneration, state, overrides, loadOverrides, rowGeneration, pieces, minuteSources, partMinutes, capacity, presence, sameModelGroups] = await Promise.all([
     readGrindingPlanningBoardSnapshotGenerationToken(client),
@@ -243,7 +272,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
     }),
     boardInputs,
     completeRowInputGeneration(boardInputs, client),
-    Promise.resolve(pieceScope).then((scope) => readSessakuPieceGeneration(client, scope)),
+    Promise.resolve(pieceScope).then((scope) => readSessakuPieceGeneration(client, scope, includePieceIndex ? index => { pieceIndex = index; } : undefined)),
     client.productionScheduleGrindingPlanningBoardResourceMinutesSource.aggregate({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey },
       _count: { _all: true }, _max: { updatedAt: true }
@@ -288,7 +317,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
     payloadFormat: 9
   };
   return {
-    components,
+    pieceIndex, components,
     generationToken: JSON.stringify(components),
     // Only inputs to the persisted load aggregate, before category filtering.
     loadGenerationToken: JSON.stringify({
@@ -296,7 +325,9 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       leaderboardGeneration,
       rowPresenceKey: presence.key,
       missingStandardHoursGeneration: loadOverrides[0]?.missingStandardHoursGeneration ?? '',
-      overrideResourceFingerprint: loadOverrides[0]?.fingerprint ?? '',
+      // Preserve invalidation on insertion/deletion using the count already read for the list.
+      overrideCount: overrides._count._all,
+      overrideResourceFingerprint: (loadOverrides[0]?.fingerprint ?? '') + await maskedLoadOverrides(client, siteKey, loadOverrides[0]?.parents ?? []),
       pieceSetFingerprint: pieces,
       sameModelGroupCount: sameModelGroups._count._all,
       sameModelGroupUpdatedAt: sameModelGroups._max.updatedAt?.toISOString() ?? '',

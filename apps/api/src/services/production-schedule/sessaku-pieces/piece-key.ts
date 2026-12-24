@@ -104,12 +104,14 @@ export async function readSessakuPieceSet(client: SessakuPieceClient, key: Sessa
 export async function readSessakuPieceSets(client: SessakuPieceClient, rows: readonly { rowData: unknown }[]): Promise<Map<string, SessakuPieceSet>> {
   return readSessakuPieceSetsByKeys(client, rows.map((row) => sessakuPieceKeyFromRow(row.rowData)));
 }
-export async function readSessakuPieceSetsByKeys(client: SessakuPieceClient, scheduleRowKeys: readonly SessakuPieceLogicalKey[], options: { exact?: boolean } = {}): Promise<Map<string, SessakuPieceSet>> {
+export async function readSessakuPieceSetsByKeys(client: SessakuPieceClient, scheduleRowKeys: readonly SessakuPieceLogicalKey[], options: { exact?: boolean; ids?: string[] } = {}): Promise<Map<string, SessakuPieceSet>> {
   const keys = new Map(scheduleRowKeys.map((key) => [encodeSessakuPieceKey(key), key]));
   if (!keys.size) return new Map();
   const values = [...keys.values()];
   const filters: Prisma.ProductionScheduleSessakuPieceSetWhereInput[] = [];
-  if (options.exact) {
+  if (options.ids) {
+    for (let i = 0; i < options.ids.length; i += 5000) filters.push({ id: { in: options.ids.slice(i, i + 5000) } });
+  } else if (options.exact) {
     for (let i = 0; i < values.length; i += RELATED_KEY_CHUNK) filters.push({ OR: values.slice(i, i + RELATED_KEY_CHUNK) });
   } else {
     filters.push({ fseiban: { in: [...new Set(values.map((key) => key.fseiban))] } });
@@ -176,7 +178,19 @@ export function sessakuPieceConflict(error: unknown, options: { preserveSerializ
 /** Undefined covers the whole load population; an empty list covers no parents. */
 export type SessakuPieceGenerationScope = { fseibans: readonly string[] };
 
-export async function readSessakuPieceGeneration(client: Pick<SessakuPieceClient, '$queryRaw'>, scope?: SessakuPieceGenerationScope): Promise<string> {
+export type PieceIndex = {
+  sets: [string, number, string, string, string, string, string][];
+  links: [string, string][];
+};
+
+/** The generation fingerprint hashes these columns; whoever looks for the changed sets must compare the same ones. */
+export const SESSAKU_PIECE_GENERATION_SELECT = {
+  fseiban: true, fhincd: true, fsigencd: true, fkojun: true, productNo: true, id: true, version: true
+} as const satisfies Prisma.ProductionScheduleSessakuPieceSetSelect;
+export const SESSAKU_PIECE_GENERATION_COLUMNS = Object.keys(SESSAKU_PIECE_GENERATION_SELECT) as (keyof typeof SESSAKU_PIECE_GENERATION_SELECT)[];
+const generationColumnsSql = Prisma.raw(SESSAKU_PIECE_GENERATION_COLUMNS.map(column => `s."${column}"`).join(', '));
+
+export async function readSessakuPieceGeneration(client: Pick<SessakuPieceClient, '$queryRaw'>, scope?: SessakuPieceGenerationScope, collect?: (index: PieceIndex) => void): Promise<string> {
   // Progress reads all processes of the selected seibans, regardless of display category.
   // Winner selection preserves logical-key partitions, so any raw row with the same key avoids ranking/hydration.
   // Probe the logical-key index per parent: collecting every row of the selected seibans read their rowData
@@ -190,25 +204,35 @@ export async function readSessakuPieceGeneration(client: Pick<SessakuPieceClient
       AND COALESCE(r."rowData"->>'ProductNo', '') = s."productNo"
       AND r."rowData"->>'FSEIBAN' IS NOT NULL
   )` : Prisma.empty;
-  const referencedSets = scope ? Prisma.sql`
+  const links = collect ? Prisma.sql`, links AS (
+    SELECT "id" AS parent, "sourcePieceSetId" AS source_id FROM parents WHERE "sourcePieceSetId" IS NOT NULL
+    UNION SELECT piece."pieceSetId", source."pieceSetId" FROM "ProductionScheduleSessakuPiece" piece
+      JOIN parents ON parents."id" = piece."pieceSetId"
+      JOIN "ProductionScheduleSessakuPiece" source ON source."id" = piece."sourcePieceId"
+  )` : Prisma.empty;
+  const referencedSets = !scope ? Prisma.empty : collect ? Prisma.sql`UNION SELECT source_id FROM links` : Prisma.sql`
       UNION SELECT "sourcePieceSetId" FROM parents WHERE "sourcePieceSetId" IS NOT NULL
       UNION SELECT source."pieceSetId" FROM "ProductionScheduleSessakuPiece" piece
         JOIN parents ON parents."id" = piece."pieceSetId"
         JOIN "ProductionScheduleSessakuPiece" source ON source."id" = piece."sourcePieceId"
-  ` : Prisma.empty;
+  `;
+  const index = collect ? Prisma.sql`,
+      COALESCE(json_agg(json_build_array(s."id", s."version", s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo")), '[]') AS sets,
+      COALESCE((SELECT json_agg(json_build_array(parent, source_id) ORDER BY source_id) FROM links), '[]') AS links` : Prisma.empty;
   // Hash in Postgres so the whole-load generation never transfers every piece set to the API.
-  const [row] = await client.$queryRaw<Array<{ fingerprint: string }>>(Prisma.sql`
+  const [row] = await client.$queryRaw<Array<{ fingerprint: string } & PieceIndex>>(Prisma.sql`
     WITH parents AS (
       SELECT s."id", s."sourcePieceSetId" FROM "ProductionScheduleSessakuPieceSet" s
       WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} ${parentScope}
-    ), dependencies AS (
+    ) ${links}, dependencies AS (
       SELECT "id" FROM parents
       ${referencedSets}
     )
-    SELECT md5(COALESCE(string_agg(jsonb_build_array(s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo", s."id", s."version")::text, ',' ORDER BY s."id" COLLATE "C"), '')) AS "fingerprint"
+    SELECT md5(COALESCE(string_agg(jsonb_build_array(${generationColumnsSql})::text, ',' ORDER BY s."id" COLLATE "C"), '')) AS "fingerprint" ${index}
     FROM "ProductionScheduleSessakuPieceSet" s JOIN dependencies d ON d."id" = s."id"
     WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
   `);
+  if (row?.sets) collect?.(row);
   return row?.fingerprint ?? '';
 }
 

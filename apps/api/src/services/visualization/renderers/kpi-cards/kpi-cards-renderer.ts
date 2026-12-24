@@ -1,5 +1,5 @@
 import { hexColorSchema } from '../../../signage/signage-canvas.js';
-import sharp from 'sharp';
+import { drawRaster } from '../../../signage/raster/raster.js';
 import type { Renderer } from '../renderer.interface.js';
 import type { KpiVisualizationData, RenderConfig, RenderOutput, VisualizationData } from '../../visualization.types.js';
 import { createMd3Tokens } from '../_design-system/index.js';
@@ -33,7 +33,7 @@ export class KpiCardsRenderer implements Renderer {
   async render(data: VisualizationData, config: RenderConfig): Promise<RenderOutput> {
     if (data.kind !== 'kpi') {
       const svg = buildMessageSvg('可視化データが不正です', config.width, config.height);
-      const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+      const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
       return { buffer, contentType: 'image/jpeg' };
     }
 
@@ -116,7 +116,7 @@ export class KpiCardsRenderer implements Renderer {
       </svg>
     `;
 
-    const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+    const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
     return { buffer, contentType: 'image/jpeg' };
   }
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { usePlanningBoardOffline, useFrozenValue } from './planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
+import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), board: vi.fn(), aux: vi.fn(), commit: vi.fn() }));
 vi.mock('../../../../api/client', () => ({ api: { get: mocks.get }, getResolvedClientKey: () => 'test-device' }));
@@ -37,12 +38,13 @@ async function online() {
 }
 async function offline() { await online(); await advance(15000); expect(screen.getByTestId('phase')).toHaveTextContent('offline'); }
 beforeEach(() => {
+  setPlanningBoardRefreshPhaseForTest(0);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   mocks.get.mockReset().mockResolvedValue(capacity);
   mocks.board.mockReset().mockResolvedValue('initial'); mocks.aux.mockReset().mockResolvedValue('initial'); mocks.commit.mockReset();
   const slot = document.createElement('div'); slot.id = 'planning-board-connectivity-slot'; document.body.appendChild(slot);
 });
-afterEach(() => { document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('PlanningBoardOfflineProvider', () => {
   it('preserves child state when offline support is enabled and disabled', async () => {

@@ -6,6 +6,7 @@ import { dismissKioskGrindingPlanningBoardMountBlinks, getKioskGrindingPlanningB
 import { LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../leaderOrderBoard/performance/leaderBoardRefetchPolicy';
 
 import { beginForwardDropCache, endForwardDropCache } from './gantt/planningBoardForwardDrop';
+import { setPlanningBoardRefreshPhaseForTest } from './offline/planningBoardRefreshPhase';
 import { usePlanningBoardShelfCompletion } from './usePlanningBoardShelfCompletion';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -51,7 +52,8 @@ function renderShelf(shown: GrindingPlanningBoardItem[]) {
 }
 
 it('defers shelf polling during a drag and catches up once after release', async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ now: 1_800_000_000_000 });
+  setPlanningBoardRefreshPhaseForTest(0);
   const shelf = renderShelf([]);
   try {
     act(beginForwardDropCache);
@@ -63,6 +65,7 @@ it('defers shelf polling during a drag and catches up once after release', async
   } finally {
     shelf.unmount();
     endForwardDropCache();
+    setPlanningBoardRefreshPhaseForTest();
     vi.useRealTimers();
   }
 });

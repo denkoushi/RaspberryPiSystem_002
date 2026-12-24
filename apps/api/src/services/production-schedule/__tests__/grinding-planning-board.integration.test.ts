@@ -313,13 +313,17 @@ describeIntegration('grinding planning board service real Postgres integration',
   });
 
 
-  it.each(['edits', 'presence', 'transactions', 'random'] as const)(
+  it.each(['edits', 'presence', 'transactions', 'random', 'general', 'dCompany', 'registration'] as const)(
     'matches every cold page and conditional hash across %s', async scenario => {
       const { compareIncrementalBoard } = await import('./planning-source-comparison.js');
       const f = await createFixture();
       const a = randomUUID().slice(0, 12);
       const b = randomUUID().slice(0, 12);
-      await addRows(f, [{ fseiban: a, fhincd: a }, { fseiban: b }, { fseiban: a }, { fseiban: b }]);
+      if (scenario === 'registration') {
+        await addRows(f, Array.from({ length: 4 }, () => ({ fseiban: randomUUID().slice(0, 12) })));
+      } else {
+        await addRows(f, [{ fseiban: a, fhincd: a }, { fseiban: b }, { fseiban: a }, { fseiban: b }]);
+      }
       await compareIncrementalBoard(db(), f, snapshotStore, scenario);
     });
 
@@ -1659,7 +1663,7 @@ describeIntegration('grinding planning board service real Postgres integration',
     it.each(['auto', 'completion', 'override'] as const)('reads all pages and deferred load as of the start across %s', async change => {
       const { f } = await setup(change === 'auto' ? '761' : '305', false);
       const { siteKey } = f;
-      const pieces = await import('../sessaku-pieces/piece-key.js');
+      const pieces = await import('../grinding-planning-board/planning-piece-cache.js');
       const source = await import('../grinding-planning-board/source.js');
       const state = await import('../grinding-planning-board/state.js');
       const loads = await import('../grinding-planning-board-load-summary.js');
@@ -1699,14 +1703,15 @@ describeIntegration('grinding planning board service real Postgres integration',
         });
         const deferred = load();
         await Promise.race([waiting, deferred.then(() => { throw new Error('load missed the barrier'); })]);
-        const { readSessakuPieceSets } = pieces;
+        const { preparePlanningPieces } = pieces;
+        let splitDuringRead = 0;
         const { readOverrides } = source;
         const { readPlanningSnapshotGenerationDetails } = state;
         if (change === 'auto') {
-          vi.spyOn(pieces, 'readSessakuPieceSets').mockImplementationOnce(async (...args) => {
+          vi.spyOn(pieces, 'preparePlanningPieces').mockImplementationOnce(async (...args) => {
             const { autoSplitSessakuUnits } = await import('../sessaku-pieces/auto-unit-split.service.js');
-            expect((await autoSplitSessakuUnits({ siteKey })).splitCount).toBe(1);
-            return readSessakuPieceSets(...args);
+            splitDuringRead = (await autoSplitSessakuUnits({ siteKey })).splitCount;
+            return preparePlanningPieces(...args);
           });
         } else if (change === 'completion') {
           vi.spyOn(state, 'readPlanningSnapshotGenerationDetails').mockImplementationOnce(async (...args) => {
@@ -1723,6 +1728,7 @@ describeIntegration('grinding planning board service real Postgres integration',
           });
         }
         const first = await read(f, params).finally(release);
+        expect(splitDuringRead).toBe(change === 'auto' ? 1 : 0);
         expect(first.nextCursor).toBe('1');
         const second = await read(f, { ...params, cursor: 1, snapshotId: first.snapshotId });
         expect(second.snapshotId).toBe(first.snapshotId);

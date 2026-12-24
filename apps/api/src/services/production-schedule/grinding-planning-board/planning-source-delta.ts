@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
+import { isLastSeenWithinCutoff, scheduleRowPresenceCutoff } from '../schedule-row-presence.service.js';
 import type { PlanningSource } from './shared.js';
+
+/** Above this many changed seibans, one full read is cheaper than the scoped ones. */
+export const MAX_CHANGED_SEIBANS = 400;
 
 type Change = { source: string; fseiban: string; previousSeenAt: Date | null };
 export type Delta = { tables: Set<string>; changed: Set<string> };
@@ -12,12 +16,14 @@ export async function readSourceSnapshot(client: Prisma.TransactionClient) {
 
 export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$queryRaw'>, snapshot: string, presence: string) {
   // A concurrent build can have published a newer snapshot. Never apply changes backwards.
+  // One row per table and seiban, however often it changed. A null or older timestamp anywhere means it must be read.
   // xmin, not visibility of the maximum alone, covers every deleted xid including late commits.
   const rows = await client.$queryRaw<Change[]>`
     WITH previous AS (SELECT ${snapshot}::pg_snapshot AS snap)
-    SELECT source, fseiban, "previousSeenAt"
+    SELECT source, fseiban, CASE WHEN bool_and("previousSeenAt" IS NOT NULL) THEN MIN("previousSeenAt") END AS "previousSeenAt"
     FROM "ProductionSchedulePlanningSourceChange", previous
     WHERE xid >= pg_snapshot_xmin(snap) AND NOT pg_visible_in_snapshot(xid, snap)
+    GROUP BY source, fseiban
     UNION ALL
     SELECT '', '', NULL FROM previous
     WHERE pg_snapshot_xmax(snap) > pg_snapshot_xmax(pg_current_snapshot())
@@ -34,17 +40,17 @@ export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$q
 export function collectDelta(rows: Change[], presence: string): Delta | undefined {
   const changed = new Set<string>();
   const tables = new Set<string>();
-  const cutoff = Date.parse(presence + 'T00:00:00+09:00');
+  const cutoff = scheduleRowPresenceCutoff(presence);
   for (const { source, fseiban, previousSeenAt } of rows) {
     if (!fseiban) return;
     tables.add(source);
     // The trigger stores the oldest prior timestamp per statement/transaction.
     // Never discard an earlier return because a later overlapping import saw it present.
     if (source === 'ProductionScheduleRowSeen' && previousSeenAt &&
-        (presence === 'none' || previousSeenAt.getTime() >= cutoff)) continue;
+        (!cutoff || isLastSeenWithinCutoff(previousSeenAt, cutoff))) continue;
     // Same normalization as uniqueNonEmpty on registered seibans.
     changed.add(fseiban.trim());
-    if (changed.size > 400) return;
+    if (changed.size > MAX_CHANGED_SEIBANS) return;
   }
   return { changed, tables };
 }
@@ -72,7 +78,6 @@ export function recorded(key: string, before: unknown, after: unknown, tables: S
     return a && b && ['progress', 'rowNote', 'seibanDueDate', 'seibanProcessingDueDate']
       .every((name, i) => a[i] === b[i] || tables.has(sources[name]![0]!));
   }
-  // The raw status mail dashboard has no source trigger.
   return sources[key.replace(/(UpdatedAt|Count)$/, '')]?.some(table => tables.has(table));
 }
 

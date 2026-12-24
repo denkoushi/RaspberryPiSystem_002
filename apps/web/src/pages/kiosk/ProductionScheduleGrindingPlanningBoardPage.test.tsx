@@ -10,6 +10,7 @@ import * as dialog from '../../components/ui/Dialog';
 import * as errorTelemetry from '../../features/kiosk/errorTelemetry';
 import * as chipStrips from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardChipStrips';
 import * as ganttLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
+import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardRefreshPhase';
 import * as piecePopover from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import * as planningBoardSorting from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
@@ -1498,6 +1499,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ dueSource: 'excel' }), expect.anything());
   });
   beforeEach(() => {
+    setPlanningBoardRefreshPhaseForTest(0);
     vi.stubGlobal('PointerEvent', TestPointerEvent);
     localStorage.removeItem('kiosk-planning-board-scaw-mode');
     localStorage.removeItem('kiosk-planning-board-arrival-filter');
@@ -1563,6 +1565,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   afterEach(() => {
+    setPlanningBoardRefreshPhaseForTest();
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -2628,19 +2631,16 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(laneIds('584')).toEqual(['c', 'd']);
   });
 
-  it.each([
-    { name: 'marks an override that carries a rank as an order write', rank: { alternateRank: 6 }, mark: { entryOrder: true, movedIds: ['a'] } },
-    { name: 'sends a resource override without the order mark', rank: {}, mark: {} }
-  ])('$name', async ({ rank, mark }) => {
+  it('sends a resource override without the order mark', async () => {
     const gantt = vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt');
     const data = fixture();
     mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
     render(<ProductionScheduleGrindingPlanningBoardPage />);
-    const request = { itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2, resourceCd: '584', ...rank };
+    const request = { itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2, resourceCd: '584' };
     act(() => { gantt.mock.lastCall![0].enqueueOverrides([data.items[0]!], [request], '資源CDを戻す'); });
     await waitFor(() => expect(mocks.overrides).toHaveBeenCalledOnce());
     const { entryOrder, movedIds, items } = mocks.overrides.mock.calls[0]![0];
-    expect({ entryOrder, movedIds, items }).toEqual({ ...mark, items: [expect.objectContaining(request)] });
+    expect({ entryOrder, movedIds, items }).toEqual({ items: [expect.objectContaining(request)] });
   });
 
   it.each(['special band', 'empty lane', 'move failure', 'order failure', 'unlisted resource', 'different category'])('handles gantt resource movement with %s', async (scenario) => {

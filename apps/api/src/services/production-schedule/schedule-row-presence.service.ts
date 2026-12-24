@@ -25,7 +25,7 @@ export function resolveScheduleRowPresence(runs: readonly PresenceRun[]): { key:
   }
   const day = [...messagesByDay].filter(([, messages]) => messages.size === PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT)
     .map(([day]) => day).sort().at(-1);
-  return day ? { key: day, cutoff: new Date(`${day}T00:00:00+09:00`) } : { key: 'none', cutoff: null };
+  return day ? { key: day, cutoff: scheduleRowPresenceCutoff(day) } : { key: 'none', cutoff: null };
 }
 
 export async function readScheduleRowPresence(client: Pick<Prisma.TransactionClient, 'csvDashboardIngestRun'> = prisma) {
@@ -34,6 +34,10 @@ export async function readScheduleRowPresence(client: Pick<Prisma.TransactionCli
     select: { status: true, messageId: true, rowSeenRecordedAt: true, sourceReceivedAt: true, startedAt: true }
   });
   return resolveScheduleRowPresence(runs);
+}
+
+export function scheduleRowPresenceCutoff(key: string): Date | null {
+  return key === 'none' ? null : new Date(`${key}T00:00:00+09:00`);
 }
 
 /** 最後に載っていた日時が、今の生産日程に載っていると数える範囲にあるか。境界はここと下の SQL 版だけで決め、2つをそろえる。 */

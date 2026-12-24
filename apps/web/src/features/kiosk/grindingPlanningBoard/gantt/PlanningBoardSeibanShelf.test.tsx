@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, within } from '@testing-lib
 import { Profiler, createRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setPlanningBoardRefreshPhaseForTest } from '../offline/planningBoardRefreshPhase';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
@@ -48,8 +49,8 @@ const pressShelfDigits = (...digits: string[]) => {
   const tenkey = within(screen.getByRole('group', { name: '数字テンキー' }));
   for (const digit of digits) fireEvent.click(tenkey.getByRole('button', { name: digit, exact: true }));
 };
-beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); columnRenders.length = 0; });
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); localStorage.clear(); vi.clearAllMocks(); columnRenders.length = 0; });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.restoreAllMocks(); });
 
 it('renders model, due, counts, linked operation tiles, resources, and lateness', () => {
   render(<PlanningBoardSeibanShelf {...props} />);

@@ -37,7 +37,7 @@ beforeEach(() => {
 it('covers exactly the components of both serialized objects', () => {
   type Keys = Exclude<keyof Request['generation'], 'leaderboardGeneration'> | keyof LeaderboardGenerationParts;
   expectTypeOf<keyof typeof effects>().toEqualTypeOf<Keys>();
-  expect(effects.fkojunstStatusMailRowsRevision).toBe('rows');
+  expect(effects.fkojunstStatusMailRowsRevision).toBe('projection');
   expect(effects.rowPresenceKey).toBe('full');
   for (const [key, effect] of Object.entries(effects)) {
     expect(canReuseRows(generation, { ...generation, [key]: 2 })).toBe(['projection', 'individual'].includes(effect));
@@ -88,7 +88,7 @@ it('shares selected subsets and reads only additions, hiding removed rows withou
 it('refreshes only pieces on a piece version change', async () => {
   (await prepare(1)).retain();
   await prepare(2, { generation: { ...generation, pieceSetFingerprint: 'b' } });
-  expect(readSessakuPieceSets).toHaveBeenCalledTimes(1);
+  expect(readSessakuPieceSets).toHaveBeenCalledTimes(2);
   expect(readPlanningSource).toHaveBeenCalledTimes(1);
   expect(resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(1);
 });
@@ -109,9 +109,7 @@ it('shares reordered policies across sites but separates both policy fields, cat
   vi.mocked(getResourceCategoryPolicy).mockResolvedValue(policy);
   (await prepare(2, { siteKey: 'B', generation: { ...generation, boardVersion: 2, overrideCount: 4 } })).retain();
   expect(readPlanningSource).toHaveBeenCalledOnce();
-  expect(readSessakuPieceSets).toHaveBeenCalledTimes(1);
   await prepare(3, { siteKey: 'B', includeLoad: true });
-  expect(readSessakuPieceSets).toHaveBeenCalledTimes(2);
   await prepare(4, { category: 'cutting' });
   await prepare(5, { plant: 'sendai' });
   vi.mocked(getResourceCategoryPolicy).mockResolvedValueOnce({ ...policy, grindingResourceCds: [] });

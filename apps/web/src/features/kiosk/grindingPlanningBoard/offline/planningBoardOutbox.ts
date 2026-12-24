@@ -8,6 +8,7 @@ import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sa
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
 import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
+import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 import { readOrStartOver } from './planningBoardStoredRead';
 
@@ -83,7 +84,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
     if ('scopeRevision' in next.expected) next.expected.scopeRevision = result.scopeRevision;
   }
   const sameLaneScope = next.plant === prior.plant && next.category === prior.category;
-  const sharedLane = sameLaneScope && (prior.operationType.startsWith('test-bar/') || prior.operationType === 'resource-order' || !!result.testBar) && 'laneRevisions' in p && Boolean(p.laneRevisions) &&
+  const sharedLane = sameLaneScope && (prior.operationType.startsWith('test-bar/') || prior.operationType === 'resource-order' || (prior.operationType === 'overrides' && !!prior.restoresMove) || !!result.testBar) && 'laneRevisions' in p && Boolean(p.laneRevisions) &&
     Object.entries(p.laneRevisions!).some(([key, value]) => value === prior.expected.laneRevisions?.[key]);
   if (next.operationType === 'seiban-order' || next.operationType === 'seiban-checks') {
     const payload = next.payload;
@@ -142,9 +143,9 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
     const expected = prior.expected.items.find(i => i.itemId === ref.itemId);
     const provedByDue = prior.operationType === 'due-scope' && 'previousItemRevision' in row && 'previousOverrideVersion' in row &&
       row.previousItemRevision === ref.itemRevision && row.previousOverrideVersion === ref.overrideVersion;
-    const provedByPiece = 'fhincd' in prior.payload && result.previousItemRevisions?.[ref.itemId] !== undefined &&
+    const provedByRevision = ('fhincd' in prior.payload || prior.operationType === 'overrides') && result.previousItemRevisions?.[ref.itemId] !== undefined &&
       result.previousItemRevisions[ref.itemId] === ref.itemRevision;
-    const provedByExpected = provedByPiece || provedByDue || Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
+    const provedByExpected = provedByRevision || provedByDue || Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
     const before = !provedByExpected && sharedLane
       ? (base.items.find(i => i.itemId === ref.itemId) ?? base.testBars?.find(i => i.itemId === ref.itemId))
       : undefined;
@@ -192,7 +193,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   next.updatedAt = Date.now();
 }
 
-export type OutboxData = PieceData & AdvancedData & { resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
+export type OutboxData = PieceData & AdvancedData & { movedPositions?: Record<string, MovedPositions>; resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
 type PairParts = Array<{ partName: string; partCode: string }>;
 interface OutboxDB extends DBSchema {
   devices: { key: string; value: OutboxData | PairParts };
@@ -346,6 +347,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         } else delete data.baseQueries?.[key];
       }
       data.operations.push(op);
+      rewriteRestorePositions(data);
     });
   }
   async function replay(): Promise<void> {
@@ -420,6 +422,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               d.operations = d.operations.filter(o => o !== current);
               remember(d, log);
             }
+            rewriteRestorePositions(d);
           });
           if (!retry) { reportDecision(log); continue; }
           op = data.operations.find(o => o.sequence === sequence)!;
@@ -482,6 +485,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           if (log) remember(d, log);
           delete d.originals?.[sequence];
           const base = d.bases[key];
+          if ('moveKey' in op && op.moveKey && result.restorePositions) (d.movedPositions ??= {})[op.moveKey] = result.restorePositions;
           if (op.operationType === 'resource-minutes/value') {
             const stale = (d.staleBoardParts ??= {})[op.siteKey] ??= {};
             stale[op.payload.fhincd.trim()] = ++d.sequence;
@@ -524,7 +528,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                   effectiveDueDate: updated.effectiveDueDate, alternateRank: updated.alternateRank };
                 if (full) return updated;
                 const proved = provedItems.get(i.itemId);
-                return proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
+                return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||
+                  proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
               }),
               laneRevisions: full && !checkedLanes ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
               testBars: full && result.testBar?.deletedAt
@@ -544,6 +549,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           const timing = op.operationType === 'mount-timing' && result.countingStartedAt
             ? { from: op.payload.countingStartedAt, to: result.countingStartedAt } : undefined;
           for (const next of d.operations) if (next.sequence > op.sequence) advance(next, op, result, base, timing);
+          rewriteRestorePositions(d);
         });
         if (log) reportDecision(log);
       }

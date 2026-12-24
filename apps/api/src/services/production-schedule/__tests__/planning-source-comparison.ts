@@ -16,7 +16,7 @@ type Store = NonNullable<Request['snapshotStore']>;
 type Fixture = { siteKey: string; seibans: string[]; rowIds: string[] };
 
 export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, store: () => Store,
-  scenario: 'edits' | 'random' | 'presence' | 'transactions') {
+  scenario: 'edits' | 'random' | 'presence' | 'transactions' | 'general' | 'dCompany' | 'registration') {
   const { siteKey } = f;
   const a = f.seibans[0]!, b = f.seibans[1]!;
   const id = f.rowIds[0]!;
@@ -67,6 +67,32 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
   }
 
   clearPlanningSourcesForTests();
+  async function checkScoped(options: Partial<Request>, expected: string[]) {
+    const read = vi.spyOn(source, 'readPlanningSource');
+    const winners = await import('../row-resolver/max-product-no-winner-materialization.js');
+    const all = vi.spyOn(winners, 'fetchMaxProductNoWinnerRowIdsForDashboard');
+    try {
+      const actual = await pages(warm, options);
+      expect(read.mock.calls.map(([p]) => [p.fseibans, p.scopedWinners])).toEqual(expected.map(f => [[f], true]));
+      expect(all).not.toHaveBeenCalled();
+      expect(actual).toEqual(await cold(options));
+      return actual;
+    } finally { read.mockRestore(); all.mockRestore(); }
+  }
+
+  if (scenario === 'registration') {
+    const options = { includeLoad: false };
+    for (let count = 1; count <= f.seibans.length; count++) {
+      const seibanOrder = f.seibans.slice(0, count);
+      await db.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey },
+        data: { seibanOrder, version: { increment: 1 } } });
+      const result = count === 1 ? await check(options) : await checkScoped(options, [seibanOrder[count - 1]!]);
+      expect(result[0]!.page.registeredFseibans).toEqual(seibanOrder);
+      expect(result).toHaveLength(count);
+    }
+    return;
+  }
+
   const start = await check();
   expect(start).toHaveLength(4);
   expect(start[0]!.page.laneRevisions).toBeDefined();
@@ -75,6 +101,44 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
     create: { ...row, isCompleted }, update: { isCompleted } });
   const note = (dueDate: Date) => db.productionScheduleRowNote.updateMany({ where: row, data: { dueDate } });
   const change = (FSEIBAN: string) => db.csvDashboardRow.update({ where: { id }, data: { rowData: { ...data, FSEIBAN } } });
+
+  if (scenario === 'general' || scenario === 'dCompany') {
+    const options = { scheduleSource: scenario, includeLoad: false } as const;
+    const meetingDate = new Date('2026-09-09');
+    const run = await db.productionScheduleDScheduleMinutesImportRun.create({ data: {
+      gmailMessageId: siteKey, subject: siteKey, filename: siteKey, meetingDate, receivedAt: meetingDate,
+      status: 'COMPLETED', warnings: [], autoRegisteredSeibans: [],
+      kindMemberships: { create: [a, b].map(fseiban => ({ csvDashboardId, fseiban, lastMeetingDate: meetingDate,
+        kind: (fseiban === a) === (scenario === 'general') ? 'D_COMPANY' : 'INTERNAL' })) }
+    } });
+    try {
+      const lane = (results: Awaited<ReturnType<typeof pages>>) => {
+        expect(results.flatMap(r => r.page.items.map(item => item.fseiban))).toEqual([b, b]);
+        const revision = results[0]!.page.laneRevisions?.['305'];
+        expect(revision).toBeDefined();
+        return revision;
+      };
+      let previous = lane(await check(options));
+      async function changed(expected: string[]) {
+        const next = lane(await checkScoped(options, expected));
+        expect(next).not.toBe(previous);
+        previous = next;
+      }
+      await complete(true);
+      await changed([a]);
+      await db.csvDashboardRow.update({ where: { id }, data: { rowData: { ...data, FKOJUN: '9' } } });
+      await changed([a]);
+      await db.productionScheduleSessakuPieceSet.create({ data: {
+        csvDashboardId, fseiban: a, fhincd: a, fsigencd: '305', fkojun: '9', productNo: '1',
+        pieces: { create: [{ position: 1, quantity: 2 }, { position: 2, quantity: 3 }] }
+      } });
+      await changed([]);
+    } finally {
+      await db.productionScheduleDScheduleMinutesKindMembership.deleteMany({ where: { lastSourceRunId: run.id } });
+      await db.productionScheduleDScheduleMinutesImportRun.delete({ where: { id: run.id } });
+    }
+    return;
+  }
 
   if (scenario === 'random') {
     let seed = 12345;
@@ -123,6 +187,31 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
   }
 
   if (scenario === 'transactions') {
+    const readSource = source.readPlanningSource;
+    const compareSnapshots = delta.readSourceDelta;
+    const joined = vi.spyOn(delta, 'readSourceDelta');
+    let second: ReturnType<typeof pages> | undefined;
+    clearPlanningSourcesForTests();
+    const shared = store();
+    const firstRead = vi.spyOn(source, 'readPlanningSource').mockImplementationOnce(async params => {
+      await db.$executeRaw`SELECT pg_current_xact_id()`;
+      const compared = new Promise<void>(resolve => {
+        joined.mockImplementationOnce(async (...args) => {
+          const result = await compareSnapshots(...args);
+          setTimeout(resolve, 50);
+          return result;
+        });
+      });
+      second = pages(shared, { pageSize: 100 });
+      await compared;
+      return readSource(params);
+    });
+    try {
+      const first = await pages(shared, { pageSize: 100 });
+      expect(await second).toEqual(first);
+      expect(firstRead).toHaveBeenCalledTimes(1);
+    } finally { firstRead.mockRestore(); joined.mockRestore(); }
+    await check();
     const blue = clearPlanningSourcesForTests();
     const green = store();
     await pages(green, {});
@@ -169,16 +258,7 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
   const noLoad = { includeLoad: false };
   await check(noLoad);
   await complete(true);
-  const read = vi.spyOn(source, 'readPlanningSource');
-  const winners = await import('../row-resolver/max-product-no-winner-materialization.js');
-  const all = vi.spyOn(winners, 'fetchMaxProductNoWinnerRowIdsForDashboard');
-  try {
-    const actual = await pages(warm, noLoad);
-    expect(read.mock.calls.map(([p]) => p.fseibans)).toEqual([[a]]);
-    expect(read.mock.calls[0]![0].scopedWinners).toBe(true);
-    expect(all).not.toHaveBeenCalled();
-    expect(actual).toEqual(await cold(noLoad));
-  } finally { read.mockRestore(); all.mockRestore(); }
+  await checkScoped(noLoad, [a]);
   await check();
   await complete(false);
   await check();

@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { drawRaster } from '../../../signage/raster/raster.js';
 import type { Renderer } from '../renderer.interface.js';
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
 import { estimateMaxCharsPerLine, truncateToFit } from '../_text/text-fit.js';
@@ -152,7 +152,7 @@ export class ProgressListRenderer implements Renderer {
   async render(data: VisualizationData, config: RenderConfig): Promise<RenderOutput> {
     if (data.kind !== 'table') {
       const svg = buildMessageSvg('可視化データが不正です', config.width, config.height);
-      const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+      const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
       return { buffer, contentType: 'image/jpeg' };
     }
 
@@ -175,7 +175,7 @@ export class ProgressListRenderer implements Renderer {
 
     if (rows.length === 0) {
       const svg = buildMessageSvg('登録製番がありません', width, height);
-      const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+      const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
       return { buffer, contentType: 'image/jpeg' };
     }
 
@@ -463,7 +463,7 @@ export class ProgressListRenderer implements Renderer {
       </svg>
     `;
 
-    const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+    const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
     return { buffer, contentType: 'image/jpeg' };
   }
 }
