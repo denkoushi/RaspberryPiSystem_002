@@ -70,18 +70,18 @@ describe('drawing baseline worker', () => {
   });
 
   it('does not start a drawing that needs more memory than is available, while a small one runs', async () => {
-    const large = { ...request('ok'), dimensionMap: { image: { width: 10000, height: 10000 }, dimensions: ['ok'] } };
+    const large = { ...request('ok'), dimensionMap: { image: { width: 100_000, height: 100_000 }, dimensions: ['ok'] } };
     // A missing interpreter would fail with 'spawn' if the child were started.
-    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => 2000);
+    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => 50_000);
     await expect(missing.compute(large)).rejects.toMatchObject({ code: 'memory' });
-    const full = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => 1349);
+    const full = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => 0);
     await expect(full.compute(request('ok'))).rejects.toMatchObject({ code: 'memory-none' });
-    const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, () => 2000);
+    const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, () => 50_000);
     await expect(guarded.compute(request('ok'))).resolves.toMatchObject({ proposals: ['start!!'] });
   });
 
   it('stops a running worker when available memory drops', async () => {
-    const readAvailableMb = vi.fn(() => 449).mockReturnValueOnce(2000);
+    const readAvailableMb = vi.fn(() => 0).mockReturnValueOnce(50_000);
     const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, readAvailableMb);
     await expect(guarded.compute(request('hang'))).rejects.toMatchObject({ code: 'memory-running' });
   });
