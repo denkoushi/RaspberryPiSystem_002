@@ -4,6 +4,9 @@ import type { SharpJob } from './sharp-executor.js';
 
 type Reply = { id: number; buffer: Buffer } | { id: number; error: string } | { maxRSS: number };
 
+/** The child died, hung or could not start. Keep the terminal's previous image instead of drawing without the lost part. */
+export class SharpProcessError extends Error {}
+
 // One instance per scheduled update. A failed child owns only its own pending requests.
 export class SharpProcess {
   private active?: ReturnType<SharpProcess['start']>;
@@ -18,7 +21,7 @@ export class SharpProcess {
   }
 
   async execute(job: SharpJob): Promise<Buffer> {
-    if (this.closed) throw new Error('Sharp update already finished');
+    if (this.closed) throw new SharpProcessError('Sharp update already finished');
     this.active ??= this.start();
     return this.active.send(job);
   }
@@ -26,7 +29,7 @@ export class SharpProcess {
   async close() {
     this.closed = true;
     const active = this.active;
-    const timer = active && setTimeout(() => active.abort(new Error('Sharp shutdown timed out')), 5000);
+    const timer = active && setTimeout(() => active.abort(new SharpProcessError('Sharp shutdown timed out')), 5000);
     try {
       if (active?.child.connected) active.child.send('stop', active.onSend);
     } catch (error) {
@@ -59,9 +62,10 @@ export class SharpProcess {
     }>();
     const fail = (error: Error) => {
       if (this.active?.child === child) this.active = undefined;
+      const reason = error instanceof SharpProcessError ? error : new SharpProcessError(error.message, { cause: error });
       for (const task of pending.values()) {
         clearTimeout(task.timer);
-        task.reject(error);
+        task.reject(reason);
       }
       pending.clear();
     };
@@ -79,11 +83,11 @@ export class SharpProcess {
         if (child.pid === undefined) resolve();
       });
       child.once('exit', () => {
-        fail(new Error('Sharp child exited'));
+        fail(new SharpProcessError('Sharp child exited'));
         resolve();
       });
       child.once('close', () => {
-        fail(new Error('Sharp child closed'));
+        fail(new SharpProcessError('Sharp child closed'));
         resolve();
       });
     }));
@@ -101,7 +105,7 @@ export class SharpProcess {
     });
     const send = (job: SharpJob) => new Promise<Buffer>((resolve, reject) => {
       const id = ++sequence;
-      const timer = setTimeout(() => abort(new Error('Sharp job timed out')), 60_000);
+      const timer = setTimeout(() => abort(new SharpProcessError('Sharp job timed out')), 60_000);
       pending.set(id, { resolve, reject, timer });
       try {
         child.send({ id, job }, onSend);

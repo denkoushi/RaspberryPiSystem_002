@@ -8,9 +8,12 @@ import { env } from '../../../config/env.js';
 import { logger } from '../../../lib/logger.js';
 import { closeSharedChromium, getSharedChromium, withSignageChromium } from '../loan-grid/playwright/playwright-browser-pool.js';
 import { SignageRenderScheduler } from '../signage-render-scheduler.js';
-import { drawRaster } from './raster.js';
+import { drawRaster, ScheduledRaster } from './raster.js';
 import { executeSharp, type SharpJob } from './sharp-executor.js';
-import { SharpProcess } from './sharp-process.js';
+import { SharpProcess, SharpProcessError } from './sharp-process.js';
+import { signageCanvasLayoutSchema } from '../signage-canvas.js';
+import { SignageRenderer } from '../signage.renderer.js';
+import { prisma } from '../../../lib/prisma.js';
 
 const original = env.SIGNAGE_RENDER_RUNNER;
 const job = { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="5"/></svg>', format: 'png' } as const;
@@ -68,7 +71,7 @@ it.each(['crash', 'timeout'])('rejects all pending work on %s and restarts for t
       vi.advanceTimersByTime(1);
     } else process.kill(pid, 'SIGKILL');
     vi.useRealTimers();
-    expect((await results).map(x => x.status)).toEqual(['rejected', 'rejected']);
+    expect((await results).map(x => x.status === 'rejected' && x.reason instanceof SharpProcessError)).toEqual([true, true]);
     expect(await child.execute(job)).toEqual(await executeSharp(job));
     expect(child.metrics.sharpProcessStarts).toBe(2);
   } finally {
@@ -162,4 +165,48 @@ it('holds rendering through browser shutdown, drains on pause and resumes', asyn
     await scheduler.pauseForDeploy();
   }
   expect(renderCurrentContent).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['lost child', new SharpProcessError('Sharp child exited'), true],
+  ['broken picture', new Error('unsupported image format'), false],
+])('keeps the previous image only when a part is missing because of a %s', async (_name, error, fails) => {
+  vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const renderer = new SignageRenderer({} as never);
+  renderer['visualizationService'].renderToBuffer = async () => { throw error; };
+  const visualization = { kind: 'visualization', id: 'v', x: 0, y: 0, width: 100, height: 100, title: '進捗', dataSourceType: 'production_schedule', dataSourceConfig: { view: 'kpi' }, rendererType: 'kpi_cards', rendererConfig: {} };
+  const sharp = async (input: SharpJob) => {
+    if ('path' in input) throw error;
+    return Buffer.from('drawn');
+  };
+  const draw = (render: () => Promise<unknown>) => new ScheduledRaster().measure(render, sharp).then(() => 'drawn', reason => reason);
+  const file = new URL('./sharp-child.ts', import.meta.url).pathname;
+  expect(await draw(() => renderer['encodeLocalImageAsBase64'](file, 10, 10, 'contain'))).toBe(fails ? error : 'drawn');
+  const layout = signageCanvasLayoutSchema.parse({ layout: 'CANVAS', width: 1920, height: 1080, backgroundColor: '#000000', elements: [visualization] });
+  expect(await draw(() => renderer['renderCanvasLayout'](layout))).toBe(fails ? error : 'drawn');
+});
+
+it('waits for both split panes before reporting that one failed', async () => {
+  vi.spyOn(prisma.visualizationDashboard, 'findUnique').mockImplementation((({ where }: { where: { id: string } }) =>
+    Promise.resolve({ id: where.id, enabled: true, rendererType: where.id === 'left' ? 'measuring_instrument_loan_inspection' : 'uninspected_machines' })) as never);
+  const renderer = new SignageRenderer({} as never);
+  let finished = false;
+  renderer['renderVisualizationDashboard'] = async (id: string) => {
+    if (id === 'left') throw new Error('left failed');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    finished = true;
+    return Buffer.from('right');
+  };
+  await expect(renderer['renderSplitWithPanes'](
+    { kind: 'visualization', visualizationDashboardId: 'left' }, { kind: 'visualization', visualizationDashboardId: 'right' },
+  )).rejects.toThrow('left failed');
+  expect(finished).toBe(true);
+});
+
+it('keeps a finished picture when closing Chromium fails', async () => {
+  vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  const capture = browser();
+  capture.close.mockRejectedValueOnce(new Error('close failed'));
+  vi.mocked(chromium.launch).mockResolvedValueOnce(capture as unknown as Browser);
+  await expect(withSignageChromium(async get => { await get(); return 'picture'; })).resolves.toBe('picture');
 });

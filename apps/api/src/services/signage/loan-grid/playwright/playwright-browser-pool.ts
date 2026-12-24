@@ -1,3 +1,4 @@
+import { logger } from '../../../../lib/logger.js';
 import { chromium, type Browser } from 'playwright';
 
 let browserInstance: Browser | null = null;
@@ -40,7 +41,10 @@ export async function withSignageChromium<T>(use: (getBrowser: () => Promise<Bro
       signage = undefined;
       closing++;
       try {
+        // Playwright kills the browser itself when a graceful close takes too long.
         await (await last).close();
+      } catch (error) {
+        logger.warn({ err: error }, 'Failed to close signage Chromium');
       } finally {
         closing--;
       }
