@@ -188,7 +188,7 @@ describe('Prisma constraint violations (P2002 / P2003)', () => {
 });
 
 describe('shared error classification preserves responses and logs', () => {
-  const known = (code: string) => new PrismaClientKnownRequestError('database failure', { code, clientVersion: 'test' });
+  const known = (code: string, meta?: Record<string, unknown>) => new PrismaClientKnownRequestError('database failure', { code, clientVersion: 'test', meta });
   it.each([
     [new ApiError(409, 'conflict', undefined, 'CONFLICT'), 409, 'CONFLICT', 'CONFLICT'],
     [new ApiError(403, 'disabled'), 403, 'API_ERROR_403', undefined],
@@ -196,6 +196,11 @@ describe('shared error classification preserves responses and logs', () => {
     [z.string().safeParse(null).error, 400, 'VALIDATION_ERROR', 'VALIDATION_ERROR'],
     [Object.assign(new Error('schema'), { validation: [] }), 400, 'SCHEMA_VALIDATION_ERROR', 'SCHEMA_VALIDATION_ERROR'],
     ...['P2025', 'P2002', 'P2003', 'P2010'].map((code) => [known(code), code === 'P2025' ? 404 : 400, code, code]),
+    ...['08006', '40001', '40P01', '53200', '55P03', '57014', '57P01'].map((code) => [known('P2010', { code }), 503, 'P2010', 'P2010']),
+    [known('P2010', { driverAdapterError: { cause: { originalCode: '53200' } } }), 503, 'P2010', 'P2010'],
+    ...['23505', '42601'].map((code) => [known('P2010', { code }), 400, 'P2010', 'P2010']),
+    [known('P2010', { driverAdapterError: { cause: { kind: 'DatabaseNotReachable' } } }), 503, 'P2010', 'P2010'],
+    ...['P1001', 'P1008', 'P1017', 'P2024', 'P2028', 'P2034', 'P2037'].map((code) => [known(code), 503, code, code]),
     ...['P2025', 'P2002', 'P2003'].map((code) => [Object.assign(new Error('fallback'), { code }), code === 'P2025' ? 404 : 400, code, code]),
     [Object.assign(new Error('limited'), { statusCode: 429, code: 'FST_LIMIT' }), 429, 'HTTP_429', 'HTTP_429'],
     [Object.assign(new Error('unknown Prisma-like'), { code: 'P2010' }), 500, 'UNHANDLED_ERROR', 'UNHANDLED_ERROR'],
