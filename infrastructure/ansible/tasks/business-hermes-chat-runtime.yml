@@ -63,8 +63,8 @@
     - { src: "{{ playbook_dir }}/../templates/business-hermes-chat/SOUL.md.j2", dest: "{{ business_hermes_chat_soul_file }}", mode: '0644' }
     - { src: "{{ playbook_dir }}/../templates/business-hermes-chat/CONTEXT.md.j2", dest: "{{ business_hermes_chat_context_file }}", mode: '0644' }
     - { src: "{{ playbook_dir }}/../templates/business-hermes-chat/skills/business-consultation/SKILL.md.j2", dest: "{{ business_hermes_chat_skills_dir }}/business-consultation/SKILL.md", mode: '0644' }
-    - { src: "{{ playbook_dir }}/../templates/business-hermes-config.yaml.j2", dest: "{{ business_hermes_chat_runtime_env_file | dirname }}/guide-config.yaml", mode: '0644', guide: true }
-    - { src: "{{ playbook_dir }}/../templates/business-hermes-guide-env.j2", dest: "{{ business_hermes_chat_runtime_env_file | dirname }}/guide.env", mode: '0400', owner: '10000', guide: true }
+    - { src: "{{ playbook_dir }}/../templates/business-hermes-config.yaml.j2", dest: "{{ business_hermes_chat_guide_config_file }}", mode: '0644', guide: true }
+    - { src: "{{ playbook_dir }}/../templates/business-hermes-guide-env.j2", dest: "{{ business_hermes_chat_guide_env_file }}", mode: '0400', owner: '10000', guide: true }
   vars:
     guide_profile: "{{ item.guide | default(false) }}"
   register: business_hermes_chat_rendered_files

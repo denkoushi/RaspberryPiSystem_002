@@ -99,4 +99,5 @@ gateway:
     host: 0.0.0.0
     port: 8642
     model_name: business-hermes-chat
-    max_concurrent_runs: 2
+    # The cap covers every profile on this listener, so keep both former allowances.
+    max_concurrent_runs: {{ 4 if business_hermes_guide_profile | default(false) else 2 }}

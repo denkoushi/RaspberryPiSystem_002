@@ -36,4 +36,6 @@
 
 - name: Verify the guide after consultation startup
   ansible.builtin.include_tasks: business-hermes-guide-check.yml
+  vars:
+    release_pi5_guide_check_api_id: "{{ release_pi5_api_id }}"
   when: business_hermes_guide_profile | default(false) | bool

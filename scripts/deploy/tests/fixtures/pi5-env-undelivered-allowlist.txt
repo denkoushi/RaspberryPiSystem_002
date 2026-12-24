@@ -23,6 +23,8 @@ BUSINESS_HERMES_CHAT_CONTEXT_FILE  # Pi5 API 以外向け(VITE_*、compose 用 P
 BUSINESS_HERMES_CHAT_EGRESS_IMAGE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_EGRESS_TIMEOUT_MS  # 本番に無い。コード既定が雛形と同じ 60000 なので影響なし
 BUSINESS_HERMES_CHAT_ENABLED  # 本番に無い。API はこの値を読まない(compose 用)ので影響なし
+BUSINESS_HERMES_CHAT_GUIDE_CONFIG_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
+BUSINESS_HERMES_CHAT_GUIDE_ENV_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_IMAGE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_NO_BUNDLED_SKILLS_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_RUNTIME_ENV_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)

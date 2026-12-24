@@ -400,13 +400,13 @@ services:
     volumes:
       - business-hermes-chat-data:/opt/data
       - type: bind
-        source: /etc/raspi-business-hermes-chat/guide-config.yaml
+        source: ${BUSINESS_HERMES_CHAT_GUIDE_CONFIG_FILE:-/etc/raspi-business-hermes-chat/guide-config.yaml}
         target: /run/guide-profile/config.yaml
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /etc/raspi-business-hermes-chat/guide.env
+        source: ${BUSINESS_HERMES_CHAT_GUIDE_ENV_FILE:-/etc/raspi-business-hermes-chat/guide.env}
         target: /run/guide-profile/.env
         read_only: true
         bind:

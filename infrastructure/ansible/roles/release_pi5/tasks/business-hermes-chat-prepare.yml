@@ -126,8 +126,9 @@
     - { key: BUSINESS_HERMES_ENABLED, value: "{{ business_hermes_enabled | default(false) | bool | ternary('true', 'false') }}" }
     - { key: BUSINESS_HERMES_PROVIDER, value: "{{ business_hermes_provider | default('dgx') }}" }
     - { key: BUSINESS_HERMES_BASE_URL, value: "{{ api_business_hermes_base_url | default('') }}" }
-    - { key: BUSINESS_HERMES_API_KEY, value: "{{ api_business_hermes_api_key | default('') }}" }
-    - { key: BUSINESS_HERMES_MODEL, value: "{{ api_business_hermes_model | default('') }}" }
+    # API は URL・鍵・モデルの3つが揃わないと起動しないので、案内が無効なら3つとも空にする
+    - { key: BUSINESS_HERMES_API_KEY, value: "{{ (api_business_hermes_api_key | default('')) if (business_hermes_enabled | default(false) | bool) else '' }}" }
+    - { key: BUSINESS_HERMES_MODEL, value: "{{ (api_business_hermes_model | default('')) if (business_hermes_enabled | default(false) | bool) else '' }}" }
     - { key: BUSINESS_HERMES_CHAT_BASE_URL, value: "{{ api_business_hermes_chat_base_url }}" }
     - { key: BUSINESS_HERMES_CHAT_API_KEY, value: "{{ business_hermes_chat_api_key }}" }
     - { key: BUSINESS_HERMES_CHAT_MODEL, value: "{{ business_hermes_chat_model }}" }
@@ -190,4 +191,4 @@
 - name: Bind consultation Compose paths and persistent candidate environment
   ansible.builtin.set_fact:
     release_pi5_candidate_env_file: "{{ release_pi5_chat_env_file }}"
-    release_pi5_compose_environment: "{{ release_pi5_compose_environment | combine({'PI5_ENV_FILE': release_pi5_chat_env_file, 'BUSINESS_HERMES_CHAT_RUNTIME_ENV_FILE': business_hermes_chat_runtime_env_file, 'BUSINESS_HERMES_CHAT_CONFIG_FILE': business_hermes_chat_config_file, 'BUSINESS_HERMES_CHAT_SOUL_FILE': business_hermes_chat_soul_file, 'BUSINESS_HERMES_CHAT_CONTEXT_FILE': business_hermes_chat_context_file, 'BUSINESS_HERMES_CHAT_SKILLS_DIR': business_hermes_chat_skills_dir, 'BUSINESS_HERMES_CHAT_NO_BUNDLED_SKILLS_FILE': business_hermes_chat_no_bundled_skills_file, 'BUSINESS_HERMES_CHAT_IMAGE': business_hermes_chat_image, 'BUSINESS_HERMES_CHAT_EGRESS_IMAGE': business_hermes_chat_egress_image}) }}"
+    release_pi5_compose_environment: "{{ release_pi5_compose_environment | combine({'PI5_ENV_FILE': release_pi5_chat_env_file, 'BUSINESS_HERMES_CHAT_RUNTIME_ENV_FILE': business_hermes_chat_runtime_env_file, 'BUSINESS_HERMES_CHAT_CONFIG_FILE': business_hermes_chat_config_file, 'BUSINESS_HERMES_CHAT_GUIDE_CONFIG_FILE': business_hermes_chat_guide_config_file, 'BUSINESS_HERMES_CHAT_GUIDE_ENV_FILE': business_hermes_chat_guide_env_file, 'BUSINESS_HERMES_CHAT_SOUL_FILE': business_hermes_chat_soul_file, 'BUSINESS_HERMES_CHAT_CONTEXT_FILE': business_hermes_chat_context_file, 'BUSINESS_HERMES_CHAT_SKILLS_DIR': business_hermes_chat_skills_dir, 'BUSINESS_HERMES_CHAT_NO_BUNDLED_SKILLS_FILE': business_hermes_chat_no_bundled_skills_file, 'BUSINESS_HERMES_CHAT_IMAGE': business_hermes_chat_image, 'BUSINESS_HERMES_CHAT_EGRESS_IMAGE': business_hermes_chat_egress_image}) }}"

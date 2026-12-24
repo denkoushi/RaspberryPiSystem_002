@@ -66,6 +66,7 @@ all:
           business_hermes_guide_in_chat_effective: >-
             {{ (business_hermes_guide_in_chat is true) and (business_hermes_chat_enabled | bool)
                and (business_hermes_guide_profile | bool) }}
+          business_hermes_guide_shared_base_url: "{{ api_business_hermes_chat_base_url }}/p/guide"
           business_hermes_provider: "{{ vault_business_hermes_provider | default('dgx') }}"
           business_hermes_dgx_token: "{{ vault_api_local_llm_shared_token | default('') }}"
           business_hermes_api_key: "{{ vault_business_hermes_api_key | default('') }}"
@@ -74,7 +75,7 @@ all:
           business_hermes_egress_image: "node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54"
           business_hermes_runtime_env_file: "/etc/raspi-business-hermes/runtime.env"
           business_hermes_model: "{{ inference_photo_label_model if (business_hermes_provider | default('dgx')) == 'dgx' else (vault_business_hermes_model | default('')) }}"
-          api_business_hermes_base_url: "{{ 'http://business-hermes-chat:8642/p/guide' if (business_hermes_guide_in_chat_effective | bool) else 'http://business-hermes:8642' if (business_hermes_enabled | bool) else '' }}"
+          api_business_hermes_base_url: "{{ business_hermes_guide_shared_base_url if (business_hermes_guide_in_chat_effective | bool) else 'http://business-hermes:8642' if (business_hermes_enabled | bool) else '' }}"
           # The API's A2UI renderer follows the active Blue/Green web slot through
           # the stable internal gateway; this is not a Mac localhost setting.
           business_hermes_web_base_url: "https://gateway"
@@ -113,6 +114,8 @@ all:
           business_hermes_chat_egress_image: "node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54"
           business_hermes_chat_runtime_env_file: "/etc/raspi-business-hermes-chat/runtime.env"
           business_hermes_chat_config_file: "/etc/raspi-business-hermes-chat/config.yaml"
+          business_hermes_chat_guide_config_file: "/etc/raspi-business-hermes-chat/guide-config.yaml"
+          business_hermes_chat_guide_env_file: "/etc/raspi-business-hermes-chat/guide.env"
           business_hermes_chat_soul_file: "/etc/raspi-business-hermes-chat/SOUL.md"
           business_hermes_chat_context_file: "/etc/raspi-business-hermes-chat/AGENTS.md"
           business_hermes_chat_skills_dir: "/etc/raspi-business-hermes-chat/skills"
