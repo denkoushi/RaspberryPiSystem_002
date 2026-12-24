@@ -890,9 +890,10 @@ describe('grinding planning board service orchestration', () => {
     const key = sessakuPieceKeyFromRow(row.rowData);
     const [detail] = await mocks.prisma.csvDashboardRow.findMany();
     const pieceSets = new Map([[encodeSessakuPieceKey(key), { ...key, version: 1, quantityWarning: null,
-      pieces: [{ id: 'p', position: 1, quantity: 1, isCompleted: false }] }]]) as Awaited<ReturnType<typeof planningSource.readPlanningSource>>['pieceSets'];
+      pieces: [{ id: 'p', position: 1, quantity: 1, isCompleted: false, opSplits: [] }] }]]) as Awaited<ReturnType<typeof planningSource.readPlanningSource>>['pieceSets'];
     const source = vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValue({ baseWhere: {} as never,
       generationToken: 'test', rows: [row], details: new Map([[row.id, detail]]), pieceSets, progressRows: [] });
+    mocks.prisma.productionScheduleSessakuPieceSet.findMany.mockResolvedValue([...pieceSets!.values()]);
     const override = { itemKey: 'piece:p', overrideResourceCd: '581', version: 3, alternateRank: 1 };
     mocks.prisma.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValue([override]);
     mocks.prisma.productionScheduleGrindingPlanningBoardResourceCapacity.findMany.mockResolvedValue([{ resourceCd: '581', unitSplitEnabled: true }]);
@@ -1021,11 +1022,12 @@ describe('grinding planning board service orchestration', () => {
     const second = makeRange(3, 3, [3]);
     const [detail] = await mocks.prisma.csvDashboardRow.findMany();
     const time = (day: number) => new Date(Date.UTC(2026, 11, day));
-    const pieceSets = new Map([['parent', { pieces: [
-      { id: 'single', completedAt: time(1) }, { id: 'split', completedAt: null }
-    ] }]]) as Awaited<ReturnType<typeof planningSource.readPlanningSource>>['pieceSets'];
+    const { sessakuPieceKeyFromRow } = await import('../sessaku-pieces/piece-key.js');
+    mocks.prisma.productionScheduleSessakuPieceSet.findMany.mockResolvedValue([{ ...sessakuPieceKeyFromRow(mocks.sourceRow.rowData), pieces: [
+      { id: 'single', completedAt: time(1), opSplits: [] }, { id: 'split', completedAt: null, opSplits: [] }
+    ] }]);
     vi.spyOn(planningSource, 'readPlanningSource').mockResolvedValueOnce({ baseWhere: { strings: ['TRUE'], values: [] } as never,
-      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, detail]]), progressRows: [], pieceSets });
+      generationToken: 'generation', rows: [mocks.sourceRow], details: new Map([[mocks.sourceRow.id, detail]]), progressRows: [] });
     mocks.projectGrindingPlanningBoard.mockReturnValue({ ...projected, items: [piece, first, second] });
     mocks.prisma.productionScheduleSessakuPieceOpCompletion.findMany.mockResolvedValueOnce([
       { pieceId: 'split', opNo: 2, completedAt: time(2) },
