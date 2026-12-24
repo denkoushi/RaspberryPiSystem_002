@@ -48,18 +48,22 @@ inkf=ink[Y0:Y1,X0:X1].astype(np.float32)
 def ring(r,w=0.7):
     k=int(math.ceil(r+2));yy,xx=np.mgrid[-k:k+1,-k:k+1];d=np.hypot(xx,yy)
     m=(np.abs(d-r)<=w).astype(np.float32);return m/m.sum()
-best=np.zeros_like(inkf);bestr=np.zeros_like(inkf)
+# 小数の配列は図の範囲の広さになるので、使い終えたらすぐ捨てて、同時に持つ枚数を減らす(用紙いっぱいの図でも見積もりに収めるため)
+best=np.zeros(inkf.shape,np.float32);bestr=np.zeros(inkf.shape,np.float16)
 for r in np.arange(*getattr(spec,'HOLE_R',(2.5,9.1)),0.5):
-    on=cv2.filter2D(inkf,-1,ring(r))
-    inner=cv2.filter2D(inkf,-1,ring(r-1.6,0.5)) if r>3 else np.zeros_like(inkf)
-    outer=cv2.filter2D(inkf,-1,ring(r+1.6,0.5))
-    s_=on-0.5*np.maximum(inner,outer); s_[on<0.85]=0
-    upd=s_>best;best[upd]=s_[upd];bestr[upd]=r
+    side=cv2.filter2D(inkf,-1,ring(r+1.6,0.5))
+    if r>3: np.maximum(side,cv2.filter2D(inkf,-1,ring(r-1.6,0.5)),out=side)
+    else: np.maximum(side,0,out=side)
+    side*=0.5
+    on=cv2.filter2D(inkf,-1,ring(r)); low=on<0.85
+    on-=side; del side; on[low]=0
+    np.greater(on,best,out=low); np.copyto(best,on,where=low); bestr[low]=r; del on,low
 mx=cv2.dilate(best,np.ones((9,9),np.uint8))
-ys,xs=np.where((best==mx)&(best>0.45))
+hit=best==mx; del mx; hit&=best>0.45
+ys,xs=np.where(hit); rs=bestr[ys,xs]; del inkf,best,bestr,hit
 ib=ink>0;circles=[]
-for x,y in zip(xs,ys):
-    r=float(bestr[y,x]);x=int(x+X0);y=int(y+Y0);d=int(round(r))+3
+for x,y,r in zip(xs,ys,rs):
+    r=float(r);x=int(x+X0);y=int(y+Y0);d=int(round(r))+3
     arms=[ib[y-1:y+2,x+d-1:x+d+2].any(),ib[y-1:y+2,x-d-1:x-d+2].any(),ib[y+d-1:y+d+2,x-1:x+2].any(),ib[y-d-1:y-d+2,x-1:x+2].any()]
     if all(arms) and all(abs(x-a)+abs(y-b)>6 for a,b in getattr(spec,'HOLE_DROP',[])): circles.append((float(x),float(y),r))
 circles+= [tuple(map(float,c)) for c in getattr(spec,'HOLE_ADD',[])]

@@ -14,12 +14,12 @@ import { logger } from '../../lib/logger.js';
 const log = logger.child({ component: 'drawingBaselinePlacementWorker' });
 const SCRIPT_NAME = 'scripts/part-measurement/drawing-baseline-placement-worker.py';
 // Upper bound of the peak of the worker, its subprocesses and its temporary files together, measured with the production
-// image on a Mac: 959 MB at 16 MP, 1892 MB at 62 MP and 3117 MB at 124 MP when whole-sheet colour images were built.
-// The views are now cropped (824, 1392 and 2160 MB), but a view that fills its sheet still needs the full amount.
+// image on a Mac for a view that fills its sheet: 1008 MB at 16 MP, 1889 MB at 62 MP and 3419 MB at 124 MP.
+// Drawings with smaller views peak lower (798, 1289 and 2159 MB for the same three).
 // The start margin is well above the running floor, so that a drawing admitted with just enough memory is not stopped
 // by its own peak. The rest is headroom left for the API.
 const BASE_MEMORY_MB = 700;
-const MEMORY_MB_PER_MEGAPIXEL = 20;
+const MEMORY_MB_PER_MEGAPIXEL = 22;
 const START_MARGIN_MB = 700;
 const MIN_RUNNING_AVAILABLE_MB = 450;
 const MEMORY_CHECK_MS = 2000;
