@@ -203,8 +203,8 @@ export function isPlanningSnapshotPayload(value: unknown): value is PlanningSnap
     Array.isArray(payload.resources);
 }
 
-export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>) {
-  const boardInputs = prisma.$queryRaw<Array<RowInputColumns & { fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
+export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>, client: Prisma.TransactionClient = prisma) {
+  const boardInputs = client.$queryRaw<Array<RowInputColumns & { fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
       -- Order-independent: sorting ~20k rows for string_agg cost ~45ms per check in production (2026-12).
       SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, 0
@@ -231,33 +231,33 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
         AND ("itemKey" LIKE 'row:%' OR "itemKey" LIKE 'piece:%' OR "itemKey" LIKE 'pieceops:%')
     `);
   const [leaderboardGeneration, state, overrides, loadOverrides, rowGeneration, pieces, minuteSources, partMinutes, capacity, presence, sameModelGroups] = await Promise.all([
-    readGrindingPlanningBoardSnapshotGenerationToken(),
-    prisma.productionScheduleGrindingPlanningBoardState.findUnique({
+    readGrindingPlanningBoardSnapshotGenerationToken(client),
+    client.productionScheduleGrindingPlanningBoardState.findUnique({
       where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } },
       select: { version: true, updatedAt: true }
     }),
-    prisma.productionScheduleGrindingPlanningBoardOverride.aggregate({
+    client.productionScheduleGrindingPlanningBoardOverride.aggregate({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, OR: [{ itemKey: { startsWith: 'row:' } }, { itemKey: { startsWith: 'piece:' } }, { itemKey: { startsWith: 'pieceops:' } }] },
       _count: { _all: true },
       _max: { updatedAt: true }
     }),
     boardInputs,
-    completeRowInputGeneration(boardInputs),
-    Promise.resolve(pieceScope).then((scope) => readSessakuPieceGeneration(prisma, scope)),
-    prisma.productionScheduleGrindingPlanningBoardResourceMinutesSource.aggregate({
+    completeRowInputGeneration(boardInputs, client),
+    Promise.resolve(pieceScope).then((scope) => readSessakuPieceGeneration(client, scope)),
+    client.productionScheduleGrindingPlanningBoardResourceMinutesSource.aggregate({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey },
       _count: { _all: true }, _max: { updatedAt: true }
     }),
-    prisma.productionScheduleGrindingPlanningBoardResourcePartMinutes.aggregate({
+    client.productionScheduleGrindingPlanningBoardResourcePartMinutes.aggregate({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey },
       _count: { _all: true }, _max: { updatedAt: true }
     }),
-    prisma.productionScheduleGrindingPlanningBoardResourceCapacity.aggregate({
+    client.productionScheduleGrindingPlanningBoardResourceCapacity.aggregate({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey },
       _count: { _all: true }, _max: { updatedAt: true }
     }),
-    readScheduleRowPresence(),
-    prisma.productionScheduleSameModelResourceGroup.aggregate({
+    readScheduleRowPresence(client),
+    client.productionScheduleSameModelResourceGroup.aggregate({
       where: { siteKey }, _count: { _all: true }, _max: { updatedAt: true }
     })
   ]);
@@ -354,10 +354,10 @@ export async function lockState(client: Prisma.TransactionClient, siteKey: strin
   return planningState(rows[0], await readProcessStates(client, { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey }));
 }
 
-export async function readState(client: Prisma.TransactionClient, siteKey: string): Promise<PlanningState> {
+export async function readState(client: Prisma.TransactionClient, siteKey: string, category: GrindingPlanningBoardCategory = 'all'): Promise<PlanningState> {
   const state = await client.productionScheduleGrindingPlanningBoardState.findUnique({
     where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } }, select: headerSelect
   });
   if (!state) throw new ApiError(409, 'ボード状態が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD');
-  return planningState(state, await readProcessStates(client, { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey }));
+  return planningState(state, await readProcessStates(client, { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey }), category);
 }

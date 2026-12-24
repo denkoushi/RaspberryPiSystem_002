@@ -188,10 +188,10 @@ export async function readLeaderboardShellSnapshotGenerationTokenDetails(
 /**
  * 製番 planning board 用の世代 token（shell と同じ永続 raw mail revision を使う）。
  */
-export async function readGrindingPlanningBoardSnapshotGenerationTokenDetails(): Promise<LeaderboardShellSnapshotGenerationTokenDetails> {
+export async function readGrindingPlanningBoardSnapshotGenerationTokenDetails(client: Prisma.TransactionClient = prisma): Promise<LeaderboardShellSnapshotGenerationTokenDetails> {
   const [mainRows, fkojunstStatusMailGenerationRevision] = await Promise.all([
-    readMainAndAuxGenerationRow(),
-    fetchFkojunstStatusMailGenerationRevision(prisma)
+    readMainAndAuxGenerationRow(client),
+    fetchFkojunstStatusMailGenerationRevision(client)
   ]);
   const row = mainRows[0];
   return {
@@ -203,6 +203,6 @@ export async function readGrindingPlanningBoardSnapshotGenerationTokenDetails():
   };
 }
 
-export async function readGrindingPlanningBoardSnapshotGenerationToken(): Promise<string> {
-  return (await readGrindingPlanningBoardSnapshotGenerationTokenDetails()).generationToken;
+export async function readGrindingPlanningBoardSnapshotGenerationToken(client: Prisma.TransactionClient = prisma): Promise<string> {
+  return (await readGrindingPlanningBoardSnapshotGenerationTokenDetails(client)).generationToken;
 }

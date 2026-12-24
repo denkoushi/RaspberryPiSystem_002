@@ -44,12 +44,12 @@ export async function resolveSeibanMachineDisplayNames(rawFseibans: string[]): P
   return resolveMachineNames(normalizeSeibanMachineDisplayNameInputs(rawFseibans));
 }
 
-async function resolveMachineNames(fseibans: string[]): Promise<{ machineNames: Record<string, string | null> }> {
+async function resolveMachineNames(fseibans: string[], client: Prisma.TransactionClient = prisma): Promise<{ machineNames: Record<string, string | null> }> {
   if (fseibans.length === 0) {
     return { machineNames: {} };
   }
 
-  const rows = await prisma.$queryRaw<Array<{ fseiban: string | null; machineName: string | null }>>`
+  const rows = await client.$queryRaw<Array<{ fseiban: string | null; machineName: string | null }>>`
     SELECT
       ("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
       MIN(("CsvDashboardRow"."rowData"->>'FHINMEI')) AS "machineName"
@@ -71,7 +71,7 @@ async function resolveMachineNames(fseibans: string[]): Promise<{ machineNames: 
     if (key.length > 0 && key in machineNames) machineNames[key] = row.machineName ?? null;
   }
 
-  const supplement = await findSupplementMachineNamesForMissing(Object.entries(machineNames));
+  const supplement = await findSupplementMachineNamesForMissing(Object.entries(machineNames), client);
   for (const [f, name] of supplement) {
     if (f in machineNames) machineNames[f] = name;
   }
@@ -89,10 +89,10 @@ async function resolveMachineNames(fseibans: string[]): Promise<{ machineNames: 
  * 大量製番向け: 件数の上限なしで、{@link resolveSeibanMachineDisplayNames} と同じ解決を 1 回のクエリで行う。
  * （MH/SH -> 補完テーブル -> 機種名未登録）
  */
-export async function resolveSeibanMachineDisplayNamesBatched(rawFseibans: string[]): Promise<{
+export async function resolveSeibanMachineDisplayNamesBatched(rawFseibans: string[], client: Prisma.TransactionClient = prisma): Promise<{
   machineNames: Record<string, string | null>;
 }> {
-  return resolveMachineNames(normalizeSeibanMachineDisplayNameInputs(rawFseibans, null));
+  return resolveMachineNames(normalizeSeibanMachineDisplayNameInputs(rawFseibans, null), client);
 }
 
 /**

@@ -327,12 +327,11 @@ describeIntegration('grinding planning board lightweight load summary integratio
       id: randomUUID(), csvDashboardId, status: 'COMPLETED' as const, messageId: randomUUID(),
       rowSeenRecordedAt: recorded, sourceReceivedAt: recorded
     }));
-    const readGenerationToken = () => readPlanningLoadGenerationToken(siteKey);
     const read = async () => summaryReader()({
       client: db(), siteKey, category: 'grinding', rowPresenceCutoff: cutoff,
       leaderboardMaterializedBaseWhere: Prisma.sql`"CsvDashboardRow"."id" = ANY(${ids}::text[])`,
       isResourceInCategory: cd => cd.startsWith('G-'),
-      cache: { generationToken: await readGenerationToken(), readGenerationToken,
+      cache: { generationToken: await readPlanningLoadGenerationToken(siteKey),
         performance: createGrindingPlanningBoardPerformance('test') }
     });
     try {
@@ -429,11 +428,10 @@ describeIntegration('grinding planning board lightweight load summary integratio
           })) as PrismaClient['$transaction']
       };
       const compare = async (category: 'grinding' | 'cutting') => {
-        const readGenerationToken = () => readPlanningLoadGenerationToken(siteKey);
-        const generationToken = await readGenerationToken();
+        const generationToken = await readPlanningLoadGenerationToken(siteKey);
         const direct = await summaryReader()({ ...params, category, client: db() });
         const cached = await summaryReader()({ ...params, category, client, cache: {
-          generationToken, readGenerationToken, performance: createGrindingPlanningBoardPerformance('test')
+          generationToken, performance: createGrindingPlanningBoardPerformance('test')
         } });
         expect(cached).toEqual(direct);
         return cached.load;

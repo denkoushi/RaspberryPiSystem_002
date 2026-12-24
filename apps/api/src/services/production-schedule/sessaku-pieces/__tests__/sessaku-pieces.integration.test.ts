@@ -4756,6 +4756,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const transaction = prisma.$transaction.bind(prisma);
       let count = 0;
       const spy = vi.spyOn(prisma, '$transaction').mockImplementation((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => {
+        // Board reads run in their own read-only transaction and are not one of the two competing writes.
+        if ((options as { isolationLevel?: string } | undefined)?.isolationLevel === 'RepeatableRead') return transaction(callback, options);
         const index = count++;
         return transaction(async (tx) => {
           const execute = tx.$executeRaw.bind(tx);
