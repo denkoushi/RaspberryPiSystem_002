@@ -37,6 +37,7 @@ export class CsvImportScheduler {
   private isRunning = false;
   private generation = 0;
   private leaderSession = 0;
+  private recoveredSession = -1;
   private runningImports: Set<string> = new Set(); // 実行中のインポートID
   private historyService: ImportHistoryService;
   private alertService: ImportAlertService;
@@ -280,7 +281,7 @@ export class CsvImportScheduler {
     return this.gmailOrchestrator.isRunning();
   }
 
-  async start(reloading = false): Promise<void> {
+  async start(): Promise<void> {
     if (this.isRunning) {
       logger?.warn('[CsvImportScheduler] Already running');
       return;
@@ -292,6 +293,8 @@ export class CsvImportScheduler {
     const { config } = await loadBackupConfigWithFkojunstImportScheduleEnsured();
     if (!this.isRunning || generation !== this.generation) return;
     const now = new Date();
+    const recover = this.recoveredSession !== session;
+    this.recoveredSession = session;
     this.gmailOrchestrator.resume(config);
     const recoveries: Promise<void>[] = [];
     // 各CSVインポートスケジュールを設定
@@ -361,11 +364,13 @@ export class CsvImportScheduler {
       }));
 
       this.tasks.set(taskId, tasks);
-      if (!reloading && this.isGmailCsvDashboardSchedule(config, importSchedule)) {
+      if (recover && this.isGmailCsvDashboardSchedule(config, importSchedule)) {
         const due = dailyDueAt(now, importSchedule.schedule, importSchedule.night);
-        if (due) recoveries.push(recoverGmailImport(taskId, due,
-          () => session === this.leaderSession && !this.runningImports.has(taskId),
-          () => void this.gmailOrchestrator.enqueue(taskId)));
+        if (due) recoveries.push(recoverGmailImport(taskId, due, {
+          active: () => session === this.leaderSession,
+          running: () => this.runningImports.has(taskId),
+          enqueue: () => void this.gmailOrchestrator.enqueue(taskId)
+        }));
       }
       logger?.info(
         { taskId, name: importSchedule.name, schedule: importSchedule.schedule },
@@ -784,7 +789,8 @@ export class CsvImportScheduler {
    */
   stop(reloading = false): void {
     if (!reloading) this.leaderSession++;
-    this.gmailOrchestrator.stop();
+    // Another leader takes over the schedule, so runs waiting here would be duplicates later.
+    this.gmailOrchestrator.stop(!reloading);
     if (!this.isRunning) {
       return;
     }
@@ -831,7 +837,7 @@ export class CsvImportScheduler {
   async reload(): Promise<void> {
     if (!this.isRunning) return;
     this.stop(true);
-    await this.start(true);
+    await this.start();
   }
 
   /**

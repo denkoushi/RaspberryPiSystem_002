@@ -39,8 +39,9 @@ export class GmailImportOrchestrator {
     return this.running;
   }
 
-  stop() {
+  stop(discardWaiting = true) {
     this.stopped = true;
+    if (discardWaiting) this.waiting.length = 0;
   }
 
   resume(config?: BackupConfig) {
@@ -75,7 +76,7 @@ export class GmailImportOrchestrator {
       try {
         const gateState = await this.gate.getStateSnapshot()
           .catch(() => ({ state: 'NORMAL', cooldownUntil: null, relockLevel: 0 }));
-        if (this.stopped) return;
+        if (this.stopped || this.waiting[0]?.id !== id) continue;
         this.waiting.shift();
         const config = this.config;
         const triggerSchedule = config.csvImports?.find(schedule => schedule.id === id);

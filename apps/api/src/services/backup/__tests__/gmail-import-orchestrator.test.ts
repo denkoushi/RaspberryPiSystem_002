@@ -111,13 +111,26 @@ describe('scheduled Gmail queue', () => {
     expect(queue.isRunning()).toBe(false);
   });
 
-  it('pauses on stop, resumes once with current settings and drops disabled entries', async () => {
+  it('drops waiting runs when another leader takes over', async () => {
+    const { queue, run, config, calls, release } = setup();
+    const done = run('A');
+    await vi.waitFor(() => expect(calls).toEqual(['A']));
+    await run('B');
+    queue.stop();
+    release();
+    await done;
+    queue.resume(config as any);
+    await run('C');
+    expect(calls).toEqual(['A', 'C']);
+  });
+
+  it('pauses on reload, resumes once with current settings and drops disabled entries', async () => {
     const { queue, run, config, calls, release } = setup();
     const done = run('A');
     await vi.waitFor(() => expect(calls).toEqual(['A']));
     await run('B');
     await run('C');
-    queue.stop();
+    queue.stop(false);
     release();
     await done;
     expect(calls).toEqual(['A']);

@@ -70,6 +70,13 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
     priorityExpiresAt.delete(siteKey);
     priorityStartedAt.delete(siteKey);
   };
+  const dropExpiredPriority = (now: number) => {
+    for (const [siteKey, expiresAt] of priorityExpiresAt) {
+      if (expiresAt > now) continue;
+      dropPriority(siteKey);
+      logger.info({ event: 'sessaku_piece.auto_unit_split_priority_expired', siteKey }, 'Automatic unit split priority expired');
+    }
+  };
   let backoffMs = 0;
   let holding = false;
   let splitEnabled = false;
@@ -89,8 +96,9 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
     timer = setTimeout(() => {
       timer = undefined;
       scheduledAt = Infinity;
+      dropExpiredPriority(Date.now());
       if (!importRunning()) waitingSince = undefined;
-      else if (![...priorityExpiresAt.values()].some(expiry => expiry > Date.now())) {
+      else if (priority.size === 0) {
         waitingSince ??= Date.now();
         if (Date.now() - waitingSince < 2 * 60 * 60 * 1000) {
           schedule(ACTIVE_INTERVAL_MS);
@@ -131,11 +139,7 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
     let restoreVisited = 0;
     const roundStarted = Date.now();
     let alignMs = 0;
-    for (const [siteKey, expiresAt] of priorityExpiresAt) {
-      if (expiresAt > roundStarted) continue;
-      dropPriority(siteKey);
-      logger.info({ event: 'sessaku_piece.auto_unit_split_priority_expired', siteKey }, 'Automatic unit split priority expired');
-    }
+    dropExpiredPriority(roundStarted);
     const priorityRound = priority.size > 0;
     try {
       if (!priorityRound && roundStarted >= restoreNextAt) {

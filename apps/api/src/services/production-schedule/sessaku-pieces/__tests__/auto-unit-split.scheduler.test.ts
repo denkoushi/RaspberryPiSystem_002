@@ -32,6 +32,19 @@ describe('sessaku background splitting', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.split).toHaveBeenCalledTimes(3);
   });
+  it('gives a new priority request its own window after the old one expired during an import', async () => {
+    mocks.split.mockResolvedValue({ splitCount: 0, hasMore: true });
+    scheduler = createSessakuAutoUnitSplitScheduler(() => true);
+    scheduler.start();
+    prioritizeSessakuAutoUnitSplit('site-a', ['abc']);
+    await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
+    const before = mocks.split.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60 * 1000);
+    expect(mocks.split).toHaveBeenCalledTimes(before);
+    prioritizeSessakuAutoUnitSplit('site-a', ['abc']);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mocks.split.mock.calls.length).toBeGreaterThan(before);
+  });
   it('stops waiting after two hours even if import hangs', async () => {
     scheduler = createSessakuAutoUnitSplitScheduler(() => true);
     scheduler.start();

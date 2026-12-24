@@ -10,10 +10,15 @@ import { GMAIL_RECOVERY_STOPPED } from '../import-alert.service.js';
 const now = new Date('2026-12-23T17:00:00Z');
 const due = new Date('2026-12-23T15:00:00Z');
 const enqueue = vi.fn();
-const check = () => recoverGmailImport('a', due, () => true, enqueue);
-const stale = { startedAt: due, status: 'PROCESSING' };
+let running = false;
+const check = () => recoverGmailImport('a', due, { active: () => true, running: () => running, enqueue });
+const stale = { id: 'x', startedAt: due, status: 'PROCESSING', errorMessage: null };
+const failed = (errorMessage: string) => ({ ...stale, status: 'FAILED', errorMessage });
+const NO_MAIL = 'No matching Gmail message found for CSV dashboard import';
+const DEFERRED = 'Gmail API is rate limited; deferred until later';
 beforeEach(() => {
   vi.resetAllMocks();
+  running = false;
   vi.useFakeTimers();
   vi.setSystemTime(now);
 });
@@ -30,27 +35,39 @@ describe('Gmail startup recovery', () => {
   it.each(['30 2 * * *', '*/30 * * * *', '0 0,1 * * *', '0 0 * * 3'])('ignores %s', cron => {
     expect(dailyDueAt(now, cron)).toBeUndefined();
   });
-  it.each([[], [stale], [{ ...stale, status: 'FAILED' }]].map(rows => ({ rows })))('queues once for $rows', async ({ rows }) => {
+  it.each([[], [stale], [failed('timeout')], [failed(NO_MAIL), failed('timeout')], [failed(DEFERRED), stale]]
+    .map(rows => ({ rows })))('queues once for $rows', async ({ rows }) => {
     db.findMany.mockResolvedValue(rows);
     await check();
     expect(db.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { scheduleId: 'a', startedAt: { gte: due } } }));
     expect(enqueue).toHaveBeenCalledOnce();
+    expect(db.updateMany).not.toHaveBeenCalled();
   });
   it('leaves a completed run alone', async () => {
     db.findMany.mockResolvedValue([stale, { status: 'COMPLETED' }]);
     await check();
     expect(enqueue).not.toHaveBeenCalled();
     expect(db.updateMany).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
-  it('marks only stale processing rows after the second interruption', async () => {
-    db.findMany.mockResolvedValue([stale, stale]);
+  it.each([
+    [stale, GMAIL_RECOVERY_STOPPED],
+    [failed('timeout'), `${GMAIL_RECOVERY_STOPPED} timeout`]
+  ])('marks only the last run after the retry ends as %o', async (last, errorMessage) => {
+    db.findMany.mockResolvedValueOnce([stale]).mockResolvedValue([last, stale]);
     await check();
-    expect(enqueue).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledOnce();
-    expect(db.updateMany).toHaveBeenCalledWith({
-      where: { scheduleId: 'a', status: 'PROCESSING', startedAt: { gte: due, lt: new Date(+now - 3600000) } },
-      data: { status: 'FAILED', completedAt: now, errorMessage: GMAIL_RECOVERY_STOPPED }
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(db.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'x', status: last.status },
+      data: { status: 'FAILED', completedAt: new Date(+now + 3600000), errorMessage }
     });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('does not mark twice', async () => {
+    db.findMany.mockResolvedValue([failed(GMAIL_RECOVERY_STOPPED), stale]);
+    await check();
+    expect(db.updateMany).not.toHaveBeenCalled();
   });
   it('rechecks a recent run before retrying', async () => {
     db.findMany.mockResolvedValue([{ ...stale, startedAt: now }]);
@@ -58,6 +75,17 @@ describe('Gmail startup recovery', () => {
     expect(enqueue).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(3600001);
     expect(enqueue).toHaveBeenCalledOnce();
+  });
+  it('never touches a run this process is still executing, however long it takes', async () => {
+    db.findMany.mockResolvedValue([stale, stale]);
+    running = true;
+    await check();
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(db.updateMany).not.toHaveBeenCalled();
+    running = false;
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(db.updateMany).toHaveBeenCalledOnce();
   });
   it('does not fail a run finished by the outgoing leader', async () => {
     db.findMany.mockResolvedValueOnce([{ ...stale, startedAt: now }, stale]).mockResolvedValue([{ status: 'COMPLETED' }, stale]);
