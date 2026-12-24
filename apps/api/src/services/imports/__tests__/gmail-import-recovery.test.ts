@@ -64,6 +64,19 @@ describe('Gmail startup recovery', () => {
     });
     expect(vi.getTimerCount()).toBe(0);
   });
+  it('checks again after a database error', async () => {
+    db.findMany.mockRejectedValueOnce(new Error('db')).mockResolvedValue([stale]);
+    await check();
+    expect(enqueue).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(enqueue).toHaveBeenCalledOnce();
+  });
+  it('gives up when the next day\'s run is due', async () => {
+    db.findMany.mockResolvedValue([stale]);
+    await check();
+    await vi.advanceTimersByTimeAsync(24 * 3600000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it('does not mark twice', async () => {
     db.findMany.mockResolvedValue([failed(GMAIL_RECOVERY_STOPPED), stale]);
     await check();

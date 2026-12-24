@@ -1,6 +1,9 @@
 import { prisma } from '../../lib/prisma.js';
 import { ImportStatus, Prisma } from '@prisma/client';
 
+/** A PROCESSING history older than this is treated as interrupted. */
+export const STALE_PROCESSING_MINUTES = 60;
+
 export interface ImportSummary {
   employees?: {
     processed: number;
@@ -203,7 +206,7 @@ export class ImportHistoryService {
     staleMinutes?: number;
     reason?: string;
   }): Promise<number> {
-    const staleMinutes = params?.staleMinutes ?? 60;
+    const staleMinutes = params?.staleMinutes ?? STALE_PROCESSING_MINUTES;
     const reason = params?.reason ?? ImportHistoryService.DEFAULT_STALE_PROCESSING_REASON;
     const threshold = new Date(Date.now() - staleMinutes * 60_000);
 

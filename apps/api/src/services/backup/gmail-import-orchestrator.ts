@@ -69,15 +69,18 @@ export class GmailImportOrchestrator {
   private async drain() {
     if (this.running) return;
     while (!this.stopped && this.config && this.waiting.length) {
-      const { id, queuedAt } = this.waiting[0];
-      if (this.deps.runningImports?.has(id)) return;
+      // A manual run of one id must not hold the others.
+      const next = this.waiting.find(entry => !this.deps.runningImports?.has(entry.id));
+      if (!next) return;
+      const { id, queuedAt } = next;
       this.running = true;
       this.deps.runningImports?.add(id);
       try {
         const gateState = await this.gate.getStateSnapshot()
           .catch(() => ({ state: 'NORMAL', cooldownUntil: null, relockLevel: 0 }));
-        if (this.stopped || this.waiting[0]?.id !== id) continue;
-        this.waiting.shift();
+        const index = this.waiting.indexOf(next);
+        if (this.stopped || index < 0) continue;
+        this.waiting.splice(index, 1);
         const config = this.config;
         const triggerSchedule = config.csvImports?.find(schedule => schedule.id === id);
         if (!triggerSchedule?.enabled || !hasCsvDashboardTarget(triggerSchedule)

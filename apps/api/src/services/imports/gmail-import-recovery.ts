@@ -1,12 +1,15 @@
+import { JST_OFFSET_MS } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { buildCsvImportCrons, expandCronField } from './import-schedule-policy.js';
 import { GMAIL_RECOVERY_STOPPED, isImportFailureMessage } from './import-alert.service.js';
+import { STALE_PROCESSING_MINUTES } from './import-history.service.js';
 
-const HOUR = 3_600_000;
+const STALE_MS = STALE_PROCESSING_MINUTES * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
 
 export function dailyDueAt(now: Date, ...args: Parameters<typeof buildCsvImportCrons>): Date | undefined {
-  const jst = new Date(now.getTime() + 9 * HOUR);
+  const jst = new Date(now.getTime() + JST_OFFSET_MS);
   const crons = buildCsvImportCrons(...args);
   let time: [number, number] | undefined;
   for (const cron of crons ?? []) {
@@ -23,17 +26,18 @@ export function dailyDueAt(now: Date, ...args: Parameters<typeof buildCsvImportC
   }
   if (!time) return;
   const [minute, hour] = time;
-  const due = new Date(jst.setUTCHours(hour - 9, minute, 0, 0));
+  const due = new Date(jst.setUTCHours(hour, minute, 0, 0) - JST_OFFSET_MS);
   if (due < now) return due;
 }
 
-/** One retry per day. The check repeats every hour until a run completes or the retry has ended without completing. */
+/** One retry per day. The check repeats until a run completes or the retry has ended without completing. */
 export async function recoverGmailImport(scheduleId: string, due: Date, deps: {
   active: () => boolean; running: () => boolean; enqueue: () => void;
 }): Promise<void> {
   const recheck = (delay: number) => {
     setTimeout(() => {
-      if (deps.active()) void recoverGmailImport(scheduleId, due, deps);
+      // The next day's run replaces this one.
+      if (deps.active() && Date.now() < due.getTime() + DAY_MS) void recoverGmailImport(scheduleId, due, deps);
     }, delay).unref();
   };
   try {
@@ -42,14 +46,14 @@ export async function recoverGmailImport(scheduleId: string, due: Date, deps: {
       select: { id: true, status: true, startedAt: true, errorMessage: true }, orderBy: { startedAt: 'desc' }
     })).filter(row => row.status !== 'FAILED' || isImportFailureMessage(row.errorMessage));
     if (!deps.active() || rows.some(row => row.status === 'COMPLETED')) return;
-    if (deps.running()) return recheck(HOUR);
+    if (deps.running()) return recheck(STALE_MS);
     // A recently started run can still belong to the outgoing leader. Recheck after the watchdog window.
     const [last] = rows;
-    const delay = last?.status === 'PROCESSING' ? last.startedAt.getTime() + HOUR + 1 - Date.now() : 0;
+    const delay = last?.status === 'PROCESSING' ? last.startedAt.getTime() + STALE_MS + 1 - Date.now() : 0;
     if (delay > 0) return recheck(delay);
     if (rows.length < 2) {
       deps.enqueue();
-      return recheck(HOUR);
+      return recheck(STALE_MS);
     }
     if (last.errorMessage?.startsWith(GMAIL_RECOVERY_STOPPED)) return;
     logger.warn({ scheduleId, due }, '[CsvImportScheduler] Gmail startup retry limit reached');
@@ -60,5 +64,6 @@ export async function recoverGmailImport(scheduleId: string, due: Date, deps: {
     });
   } catch (err) {
     logger.warn({ err, scheduleId }, '[CsvImportScheduler] Gmail startup recovery failed');
+    recheck(STALE_MS);
   }
 }

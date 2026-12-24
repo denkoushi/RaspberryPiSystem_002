@@ -141,15 +141,16 @@ describe('scheduled Gmail queue', () => {
     await vi.waitFor(() => expect(calls).toEqual(['A', 'C']));
   });
 
-  it('waits for a manual run of the same id', async () => {
+  it('waits only for a manual run of the same id', async () => {
     const { queue, run, calls, runningImports, release } = setup();
     runningImports.add('A');
-    await run('A');
-    await run('B');
-    expect(calls).toEqual([]);
-    runningImports.delete('A');
     release();
+    await run('A');
+    expect(calls).toEqual([]);
+    await run('B');
+    expect(calls).toEqual(['B']);
+    runningImports.delete('A');
     queue.resume();
-    await vi.waitFor(() => expect(calls).toEqual(['A', 'B']));
+    await vi.waitFor(() => expect(calls).toEqual(['B', 'A']));
   });
 });

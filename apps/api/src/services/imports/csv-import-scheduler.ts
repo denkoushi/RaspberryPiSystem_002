@@ -3,7 +3,7 @@ import cron, { validate } from 'node-cron';
 import type { BackupConfig } from '../backup/backup-config.js';
 import { BackupHistoryService } from '../backup/backup-history.service.js';
 import { logger } from '../../lib/logger.js';
-import { ImportHistoryService } from './import-history.service.js';
+import { ImportHistoryService, STALE_PROCESSING_MINUTES } from './import-history.service.js';
 import { buildCsvImportCrons, extractIntervalMinutes, MIN_CSV_IMPORT_INTERVAL_MINUTES } from './import-schedule-policy.js';
 import { ImportAlertService } from './import-alert.service.js';
 import { CsvDashboardRetentionService } from '../csv-dashboard/csv-dashboard-retention.service.js';
@@ -386,7 +386,7 @@ export class CsvImportScheduler {
     await Promise.all(recoveries);
     if (!this.isRunning || generation !== this.generation) return;
     try {
-      await this.historyService.failStaleProcessingHistory?.({ staleMinutes: 60 });
+      await this.historyService.failStaleProcessingHistory?.({ staleMinutes: STALE_PROCESSING_MINUTES });
     } catch (error) {
       logger?.warn({ err: error }, '[CsvImportScheduler] Failed to auto-fail stale PROCESSING histories on startup');
     }
@@ -451,7 +451,7 @@ export class CsvImportScheduler {
 
         let staleFailedCount: number | undefined;
         try {
-          staleFailedCount = await this.historyService.failStaleProcessingHistory?.({ staleMinutes: 60 });
+          staleFailedCount = await this.historyService.failStaleProcessingHistory?.({ staleMinutes: STALE_PROCESSING_MINUTES });
         } catch (error) {
           logger?.warn({ err: error }, '[CsvImportScheduler] Failed to auto-fail stale PROCESSING histories');
         }
