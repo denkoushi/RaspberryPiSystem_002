@@ -1,8 +1,9 @@
+import type { PieceSyncWinner } from './piece-sync-filter.js';
 import type { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { dueManagementLearningEventRepository } from '../due-management-learning-event.repository.js';
 import { releaseOrderAssignmentAtLocation } from '../order-assignment/order-assignment-release.repository.js';
-import { findSessakuPieceWinner, isGrindingPieceKey, readSessakuPieceSet, type SessakuPieceLogicalKey } from './piece-key.js';
+import { findSessakuPieceWinner, isGrindingPieceKey, readSessakuPieceSet, type SessakuPieceSet, type SessakuPieceLogicalKey } from './piece-key.js';
 
 export function aggregateSessakuPieceCompletion(pieces: readonly { isCompleted: boolean; quantity: number }[], externalCompleted: boolean, plannedQuantity: number | null = null): boolean {
   if (!pieces.length) return false;
@@ -11,30 +12,35 @@ export function aggregateSessakuPieceCompletion(pieces: readonly { isCompleted: 
   if (plannedQuantity != null && Number.isSafeInteger(plannedQuantity) && plannedQuantity <= 2_147_483_647 && pieces.reduce((total, piece) => total + piece.quantity, 0) < plannedQuantity) return false;
   return pieces.every((piece) => piece.isCompleted);
 }
+
+export function pieceProgressPlan(set: SessakuPieceSet, external: boolean, previous: boolean | undefined, plannedQuantity: number | null) {
+  if (!set.pieces.length && set.sourcePieceSetId && previous) return { isCompleted: true, write: false };
+  const isCompleted = aggregateSessakuPieceCompletion(set.pieces, external, plannedQuantity ?? set.plannedQuantity);
+  // No record already means incomplete.
+  return { isCompleted, write: (previous ?? false) !== isCompleted };
+}
+
 /** Caller holds the logical lock. All piece-derived Progress writes go through this function. */
-export async function reconcileSessakuPieceProgress(tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey, options: { emptyIsIncomplete?: boolean; source?: {
+export async function reconcileSessakuPieceProgress(tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey, options: { winner?: PieceSyncWinner; emptyIsIncomplete?: boolean; source?: {
   set: Awaited<ReturnType<typeof readSessakuPieceSet>>; rowId: string; externallyCompleted: boolean;
   previousCompleted: boolean | null; plannedQuantity: number | null;
 } } = {}) {
   // Split/merge already read these facts under the same logical and parent-row locks.
   const set = options.source ? options.source.set : await readSessakuPieceSet(tx, key);
   if (set && !set.pieces.length && isGrindingPieceKey(key)) return null;
-  const winner = options.source ? { id: options.source.rowId } : await findSessakuPieceWinner(tx, key);
+  const winner = options.source ? { id: options.source.rowId } : options.winner ?? await findSessakuPieceWinner(tx, key);
   if (!set || !winner || (!set.pieces.length && !options.emptyIsIncomplete)) return null;
   const [external, previous, supplement] = options.source ? [
     { isExternallyCompleted: options.source.externallyCompleted },
     options.source.previousCompleted === null ? null : { isCompleted: options.source.previousCompleted },
     { plannedQuantity: options.source.plannedQuantity }
   ] as const : await Promise.all([
-    tx.productionScheduleExternalCompletion.findUnique({ where: { csvDashboardRowId: winner.id } }),
+    options.winner ? { isExternallyCompleted: options.winner.external } : tx.productionScheduleExternalCompletion.findUnique({ where: { csvDashboardRowId: winner.id } }),
     tx.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: winner.id } }),
-    tx.productionScheduleOrderSupplement.findUnique({ where: { csvDashboardRowId: winner.id }, select: { plannedQuantity: true } })
+    options.winner ?? tx.productionScheduleOrderSupplement.findUnique({ where: { csvDashboardRowId: winner.id }, select: { plannedQuantity: true } })
   ]);
-  if (!set.pieces.length && set.sourcePieceSetId && previous?.isCompleted) return { sourceRowId: winner.id, parentIsCompleted: true };
-  const isCompleted = aggregateSessakuPieceCompletion(set.pieces, external?.isExternallyCompleted === true, supplement?.plannedQuantity ?? set.plannedQuantity);
-  // No record already means incomplete. Creating one on every split would only force the board to read all rows again.
-  if (!previous && !isCompleted) return { sourceRowId: winner.id, parentIsCompleted: false };
-  if (previous?.isCompleted !== isCompleted) {
+  const { isCompleted, write } = pieceProgressPlan(set, external?.isExternallyCompleted === true, previous?.isCompleted, supplement?.plannedQuantity ?? null);
+  if (write) {
     // Release the order slots before changing Progress and clearing the mount.
     const assignments = isCompleted
       ? await tx.productionScheduleOrderAssignment.findMany({ where: { csvDashboardRowId: winner.id }, orderBy: { location: 'asc' } })

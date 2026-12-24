@@ -54,15 +54,29 @@ export function decodeSessakuPieceParentItemId(value: string): SessakuPieceLogic
 export function sessakuPieceSetWhere(key: SessakuPieceLogicalKey) {
   return { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: key.fseiban, fhincd: key.fhincd, fsigencd: key.fsigencd, fkojun: key.fkojun, productNo: key.productNo };
 }
+// Every advisory lock occupies the shared lock table until COMMIT, and that table holds about 6,400 in production.
+const LOCK_SLOTS = 2048;
+
+/**
+ * Locks whole parts (FSEIBAN and FHINCD), because the related keys of a part are always locked together.
+ * Parts share a fixed number of slots, so even locking every piece set cannot exhaust the lock table (KB-458).
+ */
 export async function acquireSessakuPieceLogicalLocks(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[], options: { onlyPartsWithSets?: boolean } = {}): Promise<ReadonlySet<string>> {
-  const lockedKeys = new Set((await readRelatedSessakuPieceKeys(tx, keys, options.onlyPartsWithSets)).map(encodeSessakuPieceKey));
-  const locks = [...lockedKeys].sort()
-    .map((encoded) => `sessaku-pieces:${PRODUCTION_SCHEDULE_DASHBOARD_ID}:${encoded}`);
-  if (!locks.length) return lockedKeys;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(k, 0))
-    FROM unnest(${locks}::text[]) WITH ORDINALITY AS logical_locks(k, ordinal)
-    ORDER BY ordinal`;
-  return lockedKeys;
+  const related = await readRelatedSessakuPieceKeys(tx, keys, options.onlyPartsWithSets);
+  await lockSessakuPieceParts(tx, related);
+  return new Set(related.map(encodeSessakuPieceKey));
+}
+/** Same locks without collecting the related keys, for callers that already hold every piece set. */
+export async function lockSessakuPieceParts(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[]): Promise<void> {
+  const locks = [...new Set(keys.map(sessakuPieceLockName))].sort();
+  if (!locks.length) return;
+  // The subquery fixes one global slot order, so two overlapping calls cannot deadlock.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sessaku-pieces'), slot)
+    FROM (SELECT DISTINCT (hashtextextended(k, 0) & ${LOCK_SLOTS - 1})::int AS slot
+      FROM unnest(${locks}::text[]) AS k ORDER BY slot) AS logical_locks`;
+}
+export function sessakuPieceLockName({ fseiban, fhincd }: SessakuPieceLogicalKey) {
+  return `sessaku-pieces:${PRODUCTION_SCHEDULE_DASHBOARD_ID}:${JSON.stringify([fseiban, fhincd])}`;
 }
 export function supportsSessakuPieceRelations(key: SessakuPieceLogicalKey) {
   return [key.fseiban, key.fhincd, key.fsigencd, key.fkojun].every((value) => value.trim().length > 0) && key.fseiban.trim() !== '********';
