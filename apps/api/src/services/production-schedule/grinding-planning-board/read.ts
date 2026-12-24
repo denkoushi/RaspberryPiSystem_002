@@ -1,5 +1,4 @@
 import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
-import { TRANSACTION_TIMEOUT_MS, TRANSACTION_MAX_WAIT_MS } from '../grinding-planning-board-load-without-jit.js';
 import { activePlanningItem, boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows, type MissingStandardHoursBoardRow } from '../missing-standard-hours-process.js';
@@ -16,7 +15,7 @@ import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import { type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -27,7 +26,7 @@ import { findMaterialArrivalStatusByPart, materialArrivalLookupKey } from '../..
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { buildGrindingPlanningBoardLogicalKey, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionInput } from '../grinding-planning-board-projection-input.types.js';
-import { getCachedPlanningWinners, resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
+import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
@@ -38,7 +37,9 @@ import { preparePlanningSource, readMovedSource } from './planning-source-cache.
 import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
 import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, ensurePlanningBoardState, readState, isPlanningSnapshotPayload, readPlanningSnapshotGenerationDetails, reusablePlanningPayloads, stateOrder } from './state.js';
+import { readAsOf } from './read-as-of.js';
 
+export { getGrindingPlanningBoardLoad } from './read-load.js';
 
 function includesCutting(category: GrindingPlanningBoardCategory): boolean {
   return category === 'cutting' || category === 'all';
@@ -257,13 +258,6 @@ function retainPlanningPayload(entries: Map<string, OrderedPayload>, key: string
   entries.delete(key);
   entries.set(key, entry);
   if (entries.size > MAX_REUSABLE_PLANNING_PAYLOADS) entries.delete(entries.keys().next().value!);
-}
-
-function readAsOf<T>(read: (client: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-  return prisma.$transaction(async client => {
-    await client.$executeRaw`SET TRANSACTION READ ONLY`;
-    return read(client);
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: TRANSACTION_TIMEOUT_MS, maxWait: TRANSACTION_MAX_WAIT_MS });
 }
 
 async function buildReusablePlanningPayload(client: Prisma.TransactionClient, { context, lastUsedAtMs }: PlanningPayloadBuildRequest): Promise<PlanningPayloadBuild> {
@@ -610,54 +604,4 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     snapshotId,
     nextCursor: cursor + page.length < orderedItems.length ? String(cursor + page.length) : null
   };
-}
-
-export async function getGrindingPlanningBoardLoad(params: {
-  plant?: PlanningBoardPlant;
-  scheduleSource?: GrindingPlanningBoardScheduleSource;
-  siteKey: string;
-  category: GrindingPlanningBoardCategory;
-}): Promise<GrindingPlanningBoardLoadResponse> {
-  const cached = await readAsOf(client => readPlanningLoad(client, params, true));
-  if (cached) return cached;
-  await planningPayloadBuildLimiter.acquire();
-  try {
-    return (await readAsOf(client => readPlanningLoad(client, params, false)))!;
-  } finally {
-    planningPayloadBuildLimiter.release();
-  }
-}
-
-async function readPlanningLoad(client: Prisma.TransactionClient, params: Parameters<typeof getGrindingPlanningBoardLoad>[0], cacheOnly: boolean) {
-  const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/load');
-  const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, undefined, client));
-  const generationBefore = generationBeforeRead.loadGenerationToken;
-  const cached = getCachedPlanningWinners(generationBeforeRead.leaderboardGenerationToken);
-  if (cacheOnly && !cached) return;
-  const [winners, policy, plantScope] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
-    cached ?? resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { planningSnapshot: true, generationToken: generationBeforeRead.leaderboardGenerationToken }),
-    getResourceCategoryPolicy({ siteKey: params.siteKey }, client), readPlanningResourceCandidates(client, params.plant)
-  ]));
-  const excludedFseibans = await readScheduleSourceExcludedFseibans(params.scheduleSource, undefined, client);
-  const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, client);
-  const loadPresence = await readScheduleRowPresence(client);
-  const summary = await perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
-    resourceMinutes, rowPresenceCutoff: loadPresence.cutoff,
-    client,
-    leaderboardMaterializedBaseWhere: Prisma.sql`${withScheduleSourceWhere(buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winners.winnerRowIds], { useCCollation: true }), excludedFseibans)} ${plantScope.where()}`,
-    excludedFseibans,
-    siteKey: params.siteKey,
-    category: params.category,
-    isResourceInPlant: plantScope.includes,
-    isResourceInCategory: (resourceCd, category) => plantScope.includes(resourceCd) && isCategoryResource(resourceCd, category, policy),
-    cache: {
-      plant: params.plant ?? 'mishima',
-      scheduleSource: params.scheduleSource ?? 'both',
-      generationToken: generationBefore,
-      owner: prisma,
-      performance: perf
-    }
-  }, cacheOnly));
-  perf.flush();
-  return summary;
 }
