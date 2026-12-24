@@ -11,7 +11,8 @@ import { getSqlState } from '../../../lib/serialization-failure.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID, PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
+import { completeRowInputGeneration, rowInputColumns, type RowInputColumns } from './row-input-generation.js';
 import { type DbClient, type PlanningSnapshotGenerationDetails, type PlanningSnapshotPayload, type PlanningProcessState, type PlanningState, type ReusablePlanningPayload, uniqueFseibans } from './shared.js';
 
 const PLANNING_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
@@ -203,31 +204,12 @@ export function isPlanningSnapshotPayload(value: unknown): value is PlanningSnap
 }
 
 export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>) {
-  const [leaderboardGeneration, state, overrides, loadOverrides, resources, machineNames, pieces, minuteSources, partMinutes, capacity, presence, sameModelGroups] = await Promise.all([
-    readGrindingPlanningBoardSnapshotGenerationToken(),
-    prisma.productionScheduleGrindingPlanningBoardState.findUnique({
-      where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } },
-      select: { version: true, updatedAt: true }
-    }),
-    prisma.productionScheduleGrindingPlanningBoardOverride.aggregate({
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, OR: [{ itemKey: { startsWith: 'row:' } }, { itemKey: { startsWith: 'piece:' } }, { itemKey: { startsWith: 'pieceops:' } }] },
-      _count: { _all: true },
-      _max: { updatedAt: true }
-    }),
-    prisma.$queryRaw<Array<{ fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string;
-      partProcessingTypeUpdatedAt: Date | null; partProcessingTypeCount: number;
-      completedProgressCount: number; fkmailCount: number; seibanDueDateCount: number; seibanProcessingDueDateCount: number }>>(Prisma.sql`
+  const boardInputs = prisma.$queryRaw<Array<RowInputColumns & { fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
       -- Order-independent: sorting ~20k rows for string_agg cost ~45ms per check in production (2026-12).
       SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended(
         jsonb_build_array("itemKey", "overrideResourceCd")::text, 0
       )), 0)::text AS "fingerprint",
-      (SELECT COUNT(*)::int FROM "ProductionSchedulePartProcessingType" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "partProcessingTypeCount",
-      -- A completion committed after a newer one moves neither the row count nor MAX(updatedAt).
-      (SELECT COUNT(*)::int FROM "ProductionScheduleProgress" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "isCompleted") AS "completedProgressCount",
-      (SELECT COUNT(*)::int FROM "ProductionScheduleFkojunstMailStatus" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "fkmailCount",
-      (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanDueDate" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "seibanDueDateCount",
-      (SELECT COUNT(*)::int FROM "ProductionScheduleSeibanProcessingDueDate" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "seibanProcessingDueDateCount",
-      (SELECT MAX("updatedAt") FROM "ProductionSchedulePartProcessingType" WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "partProcessingTypeUpdatedAt",
+      ${rowInputColumns},
       (SELECT md5(COALESCE(string_agg(
           jsonb_build_array("itemKey", "sourceRowId", "resourceCd", "palletNo", "siteKey", "countingStartedAt")::text, ',' ORDER BY "sourceRowId", "itemKey" COLLATE "C"
         ), '')) FROM "ProductionScheduleGrindingPlanningBoardMount") || ':' ||
@@ -247,16 +229,20 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
       FROM "ProductionScheduleGrindingPlanningBoardOverride"
       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey}
         AND ("itemKey" LIKE 'row:%' OR "itemKey" LIKE 'piece:%' OR "itemKey" LIKE 'pieceops:%')
-    `),
-    prisma.productionScheduleResourceMaster.aggregate({
+    `);
+  const [leaderboardGeneration, state, overrides, loadOverrides, rowGeneration, pieces, minuteSources, partMinutes, capacity, presence, sameModelGroups] = await Promise.all([
+    readGrindingPlanningBoardSnapshotGenerationToken(),
+    prisma.productionScheduleGrindingPlanningBoardState.findUnique({
+      where: { csvDashboardId_siteKey: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey } },
+      select: { version: true, updatedAt: true }
+    }),
+    prisma.productionScheduleGrindingPlanningBoardOverride.aggregate({
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, OR: [{ itemKey: { startsWith: 'row:' } }, { itemKey: { startsWith: 'piece:' } }, { itemKey: { startsWith: 'pieceops:' } }] },
       _count: { _all: true },
       _max: { updatedAt: true }
     }),
-    prisma.productionScheduleSeibanMachineNameSupplement.aggregate({
-      where: { sourceCsvDashboardId: PRODUCTION_SCHEDULE_SEIBAN_MACHINE_NAME_SUPPLEMENT_DASHBOARD_ID },
-      _count: { _all: true },
-      _max: { updatedAt: true }
-    }),
+    boardInputs,
+    completeRowInputGeneration(boardInputs),
     Promise.resolve(pieceScope).then((scope) => readSessakuPieceGeneration(prisma, scope)),
     prisma.productionScheduleGrindingPlanningBoardResourceMinutesSource.aggregate({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey },
@@ -277,14 +263,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
   ]);
   const boardVersion = state?.version ?? 0;
   const boardUpdatedAt = state?.updatedAt?.toISOString() ?? '';
-  const rowTables = {
-    partProcessingTypeUpdatedAt: loadOverrides[0]?.partProcessingTypeUpdatedAt?.toISOString() ?? '',
-    partProcessingTypeCount: loadOverrides[0]?.partProcessingTypeCount ?? 0,
-    completedProgressCount: loadOverrides[0]?.completedProgressCount ?? 0,
-    fkmailCount: loadOverrides[0]?.fkmailCount ?? 0,
-    seibanDueDateCount: loadOverrides[0]?.seibanDueDateCount ?? 0,
-    seibanProcessingDueDateCount: loadOverrides[0]?.seibanProcessingDueDateCount ?? 0
-  };
+  const { resourceCount, resourceUpdatedAt, machineNameCount, machineNameUpdatedAt, ...rowTables } = rowGeneration;
   const components = {
     leaderboardGeneration,
     ...rowTables,
@@ -296,10 +275,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
     overrideUpdatedAt: overrides._max.updatedAt?.toISOString() ?? '',
     mountFingerprint: loadOverrides[0]?.mountFingerprint ?? '',
     completionBlinkFingerprint: loadOverrides[0]?.completionBlinkFingerprint ?? '',
-    resourceCount: resources._count._all,
-    resourceUpdatedAt: resources._max.updatedAt?.toISOString() ?? '',
-    machineNameCount: machineNames._count._all,
-    machineNameUpdatedAt: machineNames._max.updatedAt?.toISOString() ?? '',
+    resourceCount, resourceUpdatedAt, machineNameCount, machineNameUpdatedAt,
     pieceSetFingerprint: pieces,
     sameModelGroupCount: sameModelGroups._count._all,
     sameModelGroupUpdatedAt: sameModelGroups._max.updatedAt?.toISOString() ?? '',

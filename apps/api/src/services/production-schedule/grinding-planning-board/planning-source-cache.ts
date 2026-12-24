@@ -6,7 +6,8 @@ import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-displ
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
-import { readLaneRowGeneration, readPlanningSource } from './planning-source.js';
+import { readPlanningSource } from './planning-source.js';
+import { readRowInputGeneration } from './row-input-generation.js';
 import { asRowData, valueAsString, type PlanningBoardPlant, type PlanningSource } from './shared.js';
 import type { readPlanningSnapshotGenerationDetails } from './state.js';
 
@@ -21,13 +22,12 @@ export const effects = {
   partProcessingTypeCount: 'full', partProcessingTypeUpdatedAt: 'full',
   rowsRevision: 'rows', excelDueUpdatedAt: 'rows', excelDueCount: 'rows',
   rowNoteCount: 'rows', rowNoteUpdatedAt: 'rows',
-  progressCount: 'rows', progressUpdatedAt: 'rows', completedProgressCount: 'rows',
+  progressCount: 'rows', progressUpdatedAt: 'rows', rowEditFingerprint: 'rows',
   externalCompletionCount: 'rows', externalCompletionUpdatedAt: 'rows',
   // findLslhSurface reads the raw mail dashboard directly.
   fkojunstStatusMailRowsRevision: 'rows', fkmailCount: 'rows', fkmailUpdatedAt: 'rows',
   orderSupplementCount: 'rows', orderSupplementUpdatedAt: 'rows',
-  seibanDueDateCount: 'rows', seibanDueDateUpdatedAt: 'rows',
-  seibanProcessingDueDateCount: 'rows', seibanProcessingDueDateUpdatedAt: 'rows',
+  seibanDueDateUpdatedAt: 'rows', seibanProcessingDueDateUpdatedAt: 'rows',
   machineNameCount: 'rows', machineNameUpdatedAt: 'rows',
   orderAssignmentUpdatedAt: 'projection', globalRowRankUpdatedAt: 'projection',
   overrideCount: 'projection', overrideUpdatedAt: 'projection',
@@ -74,7 +74,8 @@ type Entry = {
 
 const entries = new Map<string, Entry>();
 const pending = new Map<string, { generation: Generation; result: Promise<Entry> }>();
-const fresh = (entry: Entry) => Date.now() - entry.started < 5 * 60_000;
+// Terminals poll every five minutes, so a lifetime near that makes one of them read every row in each cycle.
+const fresh = (entry: Entry) => Date.now() - entry.started < 60 * 60_000;
 const MAX_KEYS = 6; // plant x category x policy contents (currently two plants x three categories x one policy)
 // Stay within the old eight 40,000-entry progress maps, including detail rows.
 const MAX_ROWS = 8 * 40_000;
@@ -121,7 +122,7 @@ export async function readMovedSource(siteKey: string, category: Request['catego
   ]);
   const current = { ...entry.generation, leaderboardGeneration, rowPresenceKey: presence.key };
   if (canReuseRows(entry.generation, current) &&
-      canReuseRows(entry.generation, { ...current, ...await readLaneRowGeneration() }) && fresh(entry)) {
+      canReuseRows(entry.generation, { ...current, ...await readRowInputGeneration() }) && fresh(entry)) {
     const source = filterRows(entry.source, new Set(fseibans));
     return { ...source, generationToken: leaderboardGeneration, pieceSets: await readSessakuPieceSets(prisma, source.rows) };
   }

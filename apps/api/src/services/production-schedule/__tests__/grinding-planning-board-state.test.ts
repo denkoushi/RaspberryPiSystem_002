@@ -128,10 +128,13 @@ describe('load generation token', () => {
     expect(query.sql).toContain('jsonb_build_array("itemKey", "overrideResourceCd")::text, 0');
     expect(query.sql).toContain('"csvDashboardId" = ? AND "siteKey" = ?');
     for (const prefix of ['row:', 'piece:', 'pieceops:']) expect(query.sql).toContain(`"itemKey" LIKE '${prefix}%'`);
-    for (const table of ['PartProcessingType', 'FkojunstMailStatus', 'SeibanDueDate', 'SeibanProcessingDueDate']) {
+    for (const table of ['PartProcessingType', 'FkojunstMailStatus']) {
       expect(query.sql).toContain(`COUNT(*)::int FROM "ProductionSchedule${table}"`);
     }
-    expect(query.values).toEqual([...Array(7).fill(PRODUCTION_SCHEDULE_DASHBOARD_ID), 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
+    for (const table of ['Progress', 'RowNote', 'SeibanDueDate', 'SeibanProcessingDueDate']) {
+      expect(query.sql).toContain(`SUM(hashtextextended(ROW(t.*)::text, 0)) FROM "ProductionSchedule${table}" t`);
+    }
+    expect(query.values).toEqual([...Array(8).fill(PRODUCTION_SCHEDULE_DASHBOARD_ID), 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
       PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a']);
     expect(query.sql.split('FROM "ProductionScheduleGrindingPlanningBoardOverride"')[1]).not.toMatch(/IS NOT NULL|alternateRank|pinned|overrideDueDate/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-2' }]);
