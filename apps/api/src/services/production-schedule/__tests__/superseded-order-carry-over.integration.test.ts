@@ -151,6 +151,15 @@ describe('refreshSupersededProductionScheduleRows carry-over (real PostgreSQL)',
     expect(await prisma.productionScheduleSessakuPieceHistory.count()).toBe(2);
   });
 
+  it('引き継ぎ先が分割済みなら、進捗の行が無くても古い行の完了を移さない', async () => {
+    await prisma.productionScheduleProgress.create({ data: { csvDashboardRowId: 'old', csvDashboardId: D, isCompleted: true } });
+    await prisma.productionScheduleSessakuPieceSet.create({ data: { ...pieceKey('0004000002'), pieces: { create: [{ position: 1, quantity: 1 }] } } });
+
+    const result = await refreshSupersededProductionScheduleRows(prisma, { statusByKey: xStatus('0004000001') });
+    expect(result.carriedOver).toMatchObject({ progress: 0 });
+    expect((await prisma.productionScheduleProgress.findMany()).map((r) => r.csvDashboardRowId)).toEqual(['old']);
+  });
+
   it('同じ引き継ぎ先に古い番号が2つあっても、切削のセットは1つだけ移り一意制約に当たらない', async () => {
     await prisma.productionScheduleSessakuPieceSet.create({ data: pieceKey('0004000001') });
     await prisma.productionScheduleSessakuPieceSet.create({ data: pieceKey('0004000000') });
