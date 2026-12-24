@@ -158,7 +158,7 @@ async function preparePlanningPayload(client: Prisma.TransactionClient, params: 
     const selected = order.filter((value) => (!requested || requested.has(value)) && !excluded.has(value));
     return { excludedFseibans, selected, pieceScope: includeLoad ? undefined : { fseibans: selected } };
   });
-  const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope), client));
+  const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope), client, true));
   const { excludedFseibans, selected } = await selection;
   const includeLaneRevisions = !requestedFseibans && !includeMountedSeibans && params.includePieces === true && (params.scheduleSource == null || params.scheduleSource === 'both');
   // The resolved selection replaces the requested one: different requests with the same rows share a payload.
@@ -196,7 +196,7 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
   const [plantScope, prepared, missingStandardHoursRows] = await Promise.all([scope,
     perf.measure('source', () => preparePlanningSource({ client,
       siteKey: params.siteKey, category: params.category, plant: params.plant, plantScope: scope,
-      generation: generationBeforeRead.components, readOrder: context.readOrder, order, selected, includeLoad
+      pieceIndex: generationBeforeRead.pieceIndex, generation: generationBeforeRead.components, readOrder: context.readOrder, order, selected, includeLoad
     })),
     perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(client))
   ]);

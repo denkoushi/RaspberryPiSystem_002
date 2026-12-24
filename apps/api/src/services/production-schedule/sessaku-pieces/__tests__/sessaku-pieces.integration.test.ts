@@ -559,7 +559,10 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const headOverrides = await prisma.productionScheduleGrindingPlanningBoardOverride.findMany({
         where: { itemKey: sibling.ids[0] }, orderBy: { siteKey: 'asc' }
       });
+      const siblingSet = () => prisma.productionScheduleSessakuPieceSet.findFirstOrThrow({ where: { pieces: { some: { id: sibling.pieceId } } } });
+      const siblingVersion = (await siblingSet()).version;
       await configure(result.pieces[0].itemId, [12, 18]);
+      expect((await siblingSet()).version).toBe(siblingVersion + 1);
       expect(await prisma.productionScheduleSessakuPiece.findUniqueOrThrow({ where: { id: sibling.pieceId } }))
         .toMatchObject({ isCompleted: true, completedAt });
       expect(await prisma.productionScheduleSessakuPieceOpSplit.findMany({ where: { pieceId: sibling.pieceId } })).toEqual([retainedSplit]);
@@ -4136,6 +4139,19 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(completed.pieces.find((piece) => piece.id === done.id)).toMatchObject({ sourcePieceId: null, quantity: 2, isCompleted: true, completedAt: expect.any(Date) });
       expect(completed.pieces.reduce((sum, piece) => sum + piece.quantity, 0)).toBe(5);
       expect(await prisma.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey: site, itemKey } })).toEqual(overrides);
+    });
+    it.each(['cutting', 'later'])('advances the later version only when its missing source link is restored (%s sync)', async (direction) => {
+      await splitThree();
+      const sync = () => direction === 'cutting' ? quantity(5) : laterQuantity(5);
+      await sync();
+      const linked = (await readSessakuPieceSet(prisma, laterKey()))!;
+      await sync();
+      expect((await readSessakuPieceSet(prisma, laterKey()))!.version).toBe(linked.version);
+      await prisma.productionScheduleSessakuPieceSet.update({ where: { id: linked.id }, data: { sourcePieceSetId: null } });
+      await sync();
+      expect(await readSessakuPieceSet(prisma, laterKey())).toMatchObject({ sourcePieceSetId: linked.sourcePieceSetId, version: linked.version + 1 });
+      await sync();
+      expect((await readSessakuPieceSet(prisma, laterKey()))!.version).toBe(linked.version + 1);
     });
     it.each(['cutting', 'later'])('retains detached completed quantities when the later winner returns (%s sync)', async (direction) => {
       await splitThree();

@@ -1,7 +1,7 @@
 import { GRINDING_PLANNING_BOARD_PROCESSES, pruneAlternateRows, type AlternateRows, type GrindingPlanningBoardCategory, type GrindingPlanningBoardProcess } from '@raspi-system/shared-types';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
-import { readSessakuPieceGeneration, type SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
+import { readSessakuPieceGeneration, type PieceIndex, type SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
@@ -203,7 +203,8 @@ export function isPlanningSnapshotPayload(value: unknown): value is PlanningSnap
     Array.isArray(payload.resources);
 }
 
-export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>, client: Prisma.TransactionClient = prisma) {
+export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>, client: Prisma.TransactionClient = prisma, includePieceIndex = false) {
+  let pieceIndex: PieceIndex | undefined;
   const boardInputs = client.$queryRaw<Array<RowInputColumns & { fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
       -- Order-independent: sorting ~20k rows for string_agg cost ~45ms per check in production (2026-12).
       SELECT COUNT(*)::text || ':' || COALESCE(SUM(hashtextextended(
@@ -243,7 +244,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
     }),
     boardInputs,
     completeRowInputGeneration(boardInputs, client),
-    Promise.resolve(pieceScope).then((scope) => readSessakuPieceGeneration(client, scope)),
+    Promise.resolve(pieceScope).then((scope) => readSessakuPieceGeneration(client, scope, includePieceIndex ? index => { pieceIndex = index; } : undefined)),
     client.productionScheduleGrindingPlanningBoardResourceMinutesSource.aggregate({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey },
       _count: { _all: true }, _max: { updatedAt: true }
@@ -288,7 +289,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
     payloadFormat: 9
   };
   return {
-    components,
+    pieceIndex, components,
     generationToken: JSON.stringify(components),
     // Only inputs to the persisted load aggregate, before category filtering.
     loadGenerationToken: JSON.stringify({
