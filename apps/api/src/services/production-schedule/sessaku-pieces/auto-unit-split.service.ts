@@ -12,6 +12,7 @@ import { buildGrindingPlanningBoardRowItemId, isGrindingPlanningBoardRowComplete
 import { readOverrides, readRanks, readRowDetails, readWinnerRowsByFseibans } from '../grinding-planning-board/source.js';
 import { ensurePlanningBoardState, stateOrder } from '../grinding-planning-board/state.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../policies/resource-category-policy.service.js';
+import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { autoUnitSplitCandidateSql, isFirstAutoUnitSplitProcess, type AutoUnitSplitRejectedInput, type AutoUnitSplitCursor } from './auto-unit-split-candidates.js';
 import { runSessakuPieceOperation, pieceTimingStage, type PieceAuditContext } from './piece-audit.js';
 import { sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId, isGrindingPieceKey, readSessakuPieceSets } from './piece-key.js';
@@ -180,6 +181,8 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
   await setPreprocessingStatementTimeout(runner, runnerDeadline);
   const capacity = await getGrindingPlanningBoardResourceCapacity(params, runner);
   assertRunnerDeadline(runnerDeadline);
+  const { cutoff } = await readScheduleRowPresence(runner);
+  assertRunnerDeadline(runnerDeadline);
   const excludedParentIds = new Set<string>();
   for (const [key, deferred] of deferredLots) {
     if (deferred.expiresAt + 300000 <= performance.now()) deferredLots.delete(key);
@@ -223,7 +226,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
       let windowAfter = after;
       while (scanned < scanOrder.length && rows.length <= AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS) {
         const scanWindow = scanOrder.slice(scanned, scanned + AUTO_UNIT_SPLIT_SCAN_WINDOW);
-        rows.push(...await runner.$queryRaw<AutoUnitSplitCursor[]>(Prisma.sql`SELECT "id", "fseiban", "parentId" FROM (${autoUnitSplitCandidateSql(params.siteKey, scanWindow, policy, [...excludedParentIds], cachedRejections, { includeInputVersion: false, after: windowAfter })}) AS lock_candidates LIMIT ${AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 - rows.length}`));
+        rows.push(...await runner.$queryRaw<AutoUnitSplitCursor[]>(Prisma.sql`SELECT "id", "fseiban", "parentId" FROM (${autoUnitSplitCandidateSql(params.siteKey, scanWindow, policy, [...excludedParentIds], cachedRejections, { cutoff, includeInputVersion: false, after: windowAfter })}) AS lock_candidates LIMIT ${AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 - rows.length}`));
         scanned += scanWindow.length;
         windowAfter = undefined;
         // Targeted runs keep no cursor, so only the background traversal may stop part-way.
@@ -257,7 +260,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
         let page;
         try {
           page = await (async () => {
-            const candidateSql = autoUnitSplitCandidateSql(params.siteKey, lockedCandidateOrder, policy, [...excludedParentIds], cachedRejections, { parentIds });
+            const candidateSql = autoUnitSplitCandidateSql(params.siteKey, lockedCandidateOrder, policy, [...excludedParentIds], cachedRejections, { cutoff, parentIds });
             if (!await setPreprocessingStatementTimeout(runner, pageDeadline, preserveCompletedLots)) return;
             let candidateRows: Array<{ id: string; fseiban: string; parentId: string; inputVersion: string }>;
             const candidateStarted = performance.now();

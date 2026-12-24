@@ -6,6 +6,17 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../constants.js';
 import { STRING_TRIM_CHARACTERS } from '../../grinding-planning-board/shared.js';
 
 describe('automatic candidate SQL contract', () => {
+  it.each([false, true])('filters schedule presence after splittable_rows only with a cutoff (fingerprints=%s)', includeInputVersion => {
+    const query = (cutoff: Date | null) => autoUnitSplitCandidateSql('site', ['S'],
+      { grindingResourceCds: [], cuttingExcludedResourceCds: [] }, [], [], { cutoff, includeInputVersion });
+    const cutoff = new Date();
+    const { sql, values } = query(cutoff);
+    const eligible = sql.slice(sql.indexOf('eligible AS MATERIALIZED'));
+    expect(sql.slice(0, sql.indexOf('eligible AS MATERIALIZED'))).not.toContain('ProductionScheduleRowSeen');
+    expect(eligible).toContain('s."dataHash" = r."dataHash"');
+    expect(values).toContain(cutoff);
+    expect(query(null).sql).not.toContain('ProductionScheduleRowSeen');
+  });
   it.each([false, true])('excludes held sets in both SQL gates (fingerprints=%s)', includeInputVersion => {
     const { sql } = autoUnitSplitCandidateSql('site', ['S'], { grindingResourceCds: [], cuttingExcludedResourceCds: [] },
       [], [], { includeInputVersion });

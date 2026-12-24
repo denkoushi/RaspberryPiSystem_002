@@ -65,6 +65,7 @@ describe('automatic unit split', () => {
         ? sql.join('').includes('pg_blocking_pids') ? Promise.resolve([{ waiting: false }]) : sql.join('').includes('set_config') ? mocks.timeout(sql, ...values) : mocks.tryLock(sql, ...values)
         : mocks.query(sql),
       $executeRaw: (sql: TemplateStringsArray) => { mocks.execute(sql.join('')); return Promise.resolve(0); },
+      csvDashboardIngestRun: { findMany: async () => [] },
       productionScheduleGrindingPlanningBoardProcessState: { findUnique: mocks.state },
       productionScheduleSessakuPieceSet: { findMany: mocks.sets },
       productionScheduleSessakuPieceHistory: { findMany: mocks.history }
