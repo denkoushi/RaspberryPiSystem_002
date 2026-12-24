@@ -1,3 +1,4 @@
+import { preparePlanningPieces, clearPlanningPiecesForTests } from './planning-piece-cache.js';
 import { prisma } from '../../../lib/prisma.js';
 import { isRecord } from '../../../lib/type-guards.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
@@ -62,21 +63,11 @@ export function canReuseRows(previous: Generation, current: Generation): boolean
   }
 }
 
-export function canReuseRowsAcross(before: string, after: string): boolean {
-  if (before === after) return true;
-  try {
-    return canReuseRows(JSON.parse(before), JSON.parse(after));
-  } catch {
-    return false;
-  }
-}
-
 type Entry = {
   started: number;
   generation: Generation;
   readOrder: number;
   registered: Set<string>;
-  pieceScope: string;
   source: PlanningSource;
   names: Record<string, string | null>;
 };
@@ -90,15 +81,17 @@ const MAX_KEYS = 6; // plant x category x policy contents (currently two plants 
 const MAX_ROWS = 8 * 40_000;
 
 export function clearPlanningSourcesForTests() {
+  clearPlanningPiecesForTests();
   entries.clear();
   pending.clear();
 }
 
-type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'category' | 'plantScope'> & {
+type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'category' | 'plantScope' | 'client'> & {
   plant?: PlanningBoardPlant;
   order: string[];
   selected: string[];
   includeLoad?: boolean;
+  pieceIndex?: Parameters<typeof preparePlanningPieces>[2];
   generation: Generation;
   readOrder: number;
 };
@@ -139,15 +132,14 @@ export async function readMovedSource(siteKey: string, category: Request['catego
 }
 
 export async function preparePlanningSource(params: Request) {
-  const { siteKey, category, plantScope, generation, readOrder, order, selected } = params;
-  const policy = await getResourceCategoryPolicy({ siteKey });
+  const { client = prisma, siteKey, category, plantScope, generation, readOrder, order, selected } = params;
+  const policy = await getResourceCategoryPolicy({ siteKey }, client);
   const key = sourceKey(params.plant ?? 'mishima', category, policy);
-  const pieceScope = JSON.stringify([siteKey, params.includeLoad, selected]);
   const last = entries.get(key);
   let previous = last && fresh(last) && canReuseRows(last.generation, generation) ? last : undefined;
   const running = pending.get(key);
   if (!previous && running && canReuseRows(running.generation, generation)) {
-    // Adoption is independent: these rows match our generation and we recheck it after projection.
+    // Adoption is independent: only row-equivalent generations may share this immutable source.
     const shared = await running.result.catch(() => undefined);
     if (shared && fresh(shared)) previous = shared;
   }
@@ -157,14 +149,12 @@ export async function preparePlanningSource(params: Request) {
   const missing = previous ? order.filter(f => !previous.registered.has(f)) : order;
   async function load(): Promise<Entry> {
     const started = Date.now();
-    const deferPieces = !!previous || (!narrow && selected.length !== order.length);
     const [source, resolved] = await Promise.all([
-      readPlanningSource({ siteKey, category, plantScope, policy, deferPieces, registeredFseibans: missing,
+      readPlanningSource({ client, siteKey, category, plantScope, policy, deferPieces: true, registeredFseibans: missing,
         fseibans: narrow ? selected : missing, leaderboardGenerationToken: generationToken }),
-      resolveSeibanMachineDisplayNamesBatched(missing)
+      resolveSeibanMachineDisplayNamesBatched(missing, client)
     ]);
-    return { started, generation, readOrder, registered: new Set(missing), pieceScope: deferPieces ? '' : pieceScope,
-      source, names: resolved.machineNames };
+    return { started, generation, readOrder, registered: new Set(missing), source, names: resolved.machineNames };
   }
 
   let base: Entry;
@@ -196,16 +186,14 @@ export async function preparePlanningSource(params: Request) {
   const siteNames = Object.fromEntries(order.map(f => [f, names[f] ?? null]));
   const plantRegisteredFseibans = order.filter(f => plant.has(f));
   const visible = selected.length === registered.size ? source : filterRows(source, new Set(selected));
-  // Keep pieces only for the last returned rows. Equal digests can cover different parents.
-  const pieceSets = base.pieceScope === pieceScope &&
-    base.generation.pieceSetFingerprint === generation.pieceSetFingerprint
-    ? base.source.pieceSets : await readSessakuPieceSets(prisma, visible.rows);
-  const entry = { started: base.started, generation, readOrder, registered, pieceScope, source: { ...source, pieceSets }, names };
+  const pieces = await preparePlanningPieces(client, visible.rows, params.pieceIndex);
+  const entry = { started: base.started, generation, readOrder, registered, source, names };
   return {
     policy,
     names: siteNames,
-    source: { ...visible, generationToken, plantRegisteredFseibans, pieceSets },
+    source: { ...visible, generationToken, plantRegisteredFseibans, pieceSets: pieces.pieceSets },
     retain() {
+      pieces.retain();
       if (narrow || !fresh(entry) || (entries.get(key)?.readOrder ?? -1) >= readOrder) return;
       entries.delete(key);
       entries.set(key, entry);

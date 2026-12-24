@@ -25,8 +25,10 @@ vi.mock('../leaderboard/leaderboard-shell-snapshot-generation.js', () => ({
 vi.mock('../sessaku-pieces/piece-key.js', () => ({ readSessakuPieceGeneration: vi.fn() }));
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
-import { readPlanningLoadGenerationToken, readPlanningSnapshotGenerationDetails } from '../grinding-planning-board/state.js';
+import { readPlanningSnapshotGenerationDetails } from '../grinding-planning-board/state.js';
 import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
+
+const readPlanningLoadGenerationToken = async (siteKey: string) => (await readPlanningSnapshotGenerationDetails(siteKey)).loadGenerationToken;
 
 beforeEach(() => {
   vi.resetAllMocks();

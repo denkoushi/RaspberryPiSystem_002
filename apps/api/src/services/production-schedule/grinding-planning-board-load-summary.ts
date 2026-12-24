@@ -9,7 +9,6 @@ import { resolveRequiredMinutes } from './grinding-planning-board-required-minut
 import { SESSAKU_PIECE_INCLUDE_SETUP_SQL, SESSAKU_PIECE_LOAD_JOINS_SQL } from './sessaku-pieces/piece-load.sql.js';
 import { Prisma } from '@prisma/client';
 import { uniqueNonEmpty } from '@raspi-system/shared-types';
-import { isSamePlanningGenerationIgnoringScheduleImport } from './grinding-planning-board/generation-compare.js';
 import type {
   GrindingPlanningBoardResourceMinutesResponse,
   GrindingPlanningBoardCategory,
@@ -18,7 +17,6 @@ import type {
   GrindingPlanningBoardScheduleSource
 } from '@raspi-system/shared-types';
 
-import { ApiError } from '../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { PRODUCTION_SCHEDULE_ROW_KEY_COLUMNS } from './row-resolver/constants.js';
 import type { GrindingPlanningBoardPerformance } from './grinding-planning-board-performance.js';
@@ -72,7 +70,7 @@ export type ReadGrindingPlanningBoardLoadSummaryParams = {
     plant?: PlanningBoardPlant;
     scheduleSource?: GrindingPlanningBoardScheduleSource;
     generationToken: string;
-    readGenerationToken: () => Promise<string>;
+    owner?: GrindingPlanningBoardLoadSummaryDbClient;
     performance: GrindingPlanningBoardPerformance;
   };
 };
@@ -123,8 +121,6 @@ type AggregateCacheEntry = {
   generationToken: string;
   promise: Promise<LoadSummaryAggregateRow[]>;
   completedAtMs?: number;
-  /** Computed while the schedule import moved the generation: served once, never kept. */
-  drifted?: boolean;
 };
 const aggregateCaches = new WeakMap<GrindingPlanningBoardLoadSummaryDbClient, {
   completed: Map<string, AggregateCacheEntry>;
@@ -449,8 +445,8 @@ async function readAggregatedLoadSummary(params: {
 
 async function readMaterializedLoadAggregates(
   params: ReadGrindingPlanningBoardLoadSummaryParams & { leaderboardMaterializedBaseWhere: Prisma.Sql },
-  dashboardId: string
-): Promise<LoadSummaryAggregateRow[]> {
+  dashboardId: string, cacheOnly: boolean
+): Promise<LoadSummaryAggregateRow[] | undefined> {
   const compute = async () => {
     const overrideRows = await params.client.$queryRaw<LoadSummaryOverrideRow[]>(Prisma.sql`
       SELECT "itemKey", "overrideResourceCd"
@@ -458,7 +454,6 @@ async function readMaterializedLoadAggregates(
       WHERE "csvDashboardId" = ${dashboardId}
         AND "siteKey" = ${params.siteKey}
     `);
-    // The cache stays keyed by the root client; only the aggregate runs in the JIT-off transaction.
     return readWithoutJit(params.client, (client) => readAggregatedLoadSummary({
       rowPresenceCutoff: params.rowPresenceCutoff,
       client, dashboardId, siteKey: params.siteKey, overrideRows, resourceMinutes: params.resourceMinutes!,
@@ -466,11 +461,11 @@ async function readMaterializedLoadAggregates(
     }));
   };
   const context = params.cache;
-  if (!context) return compute();
-  let caches = aggregateCaches.get(params.client);
+  if (!context) return cacheOnly ? undefined : compute();
+  let caches = aggregateCaches.get(context.owner ?? params.client);
   if (!caches) {
     caches = { completed: new Map(), inFlight: new Map() };
-    aggregateCaches.set(params.client, caches);
+    aggregateCaches.set(context.owner ?? params.client, caches);
   }
   const { completed, inFlight } = caches;
   // Only completed entries are purged here: a late request of an older
@@ -493,24 +488,19 @@ async function readMaterializedLoadAggregates(
       values: params.leaderboardMaterializedBaseWhere.values.map((value) => Array.isArray(value) ? [...value].sort() : value)
     }
   });
-  const existing = completed.get(key) ?? inFlight.get(key);
+  const existing = completed.get(key);
   if (existing) return context.performance.measure('loadSummaryCacheHit', () => existing.promise);
+  if (cacheOnly) return;
+  const running = inFlight.get(key);
+  if (running) return context.performance.measure('loadSummaryCacheHit', () => running.promise).catch(compute);
   const entry: AggregateCacheEntry = {
     siteKey: params.siteKey, dashboardId, generationToken: context.generationToken,
-    promise: context.performance.measure('loadSummaryCompute', async () => {
-      const rows = await compute();
-      const generationAfter = await context.readGenerationToken();
-      if (!isSamePlanningGenerationIgnoringScheduleImport(context.generationToken, generationAfter)) {
-        throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
-      }
-      entry.drifted = generationAfter !== context.generationToken;
-      return rows;
-    })
+    promise: context.performance.measure('loadSummaryCompute', compute)
   };
   inFlight.set(key, entry);
   try {
     const rows = await entry.promise;
-    if (inFlight.get(key) === entry && !entry.drifted) {
+    if (inFlight.get(key) === entry) {
       entry.completedAtMs = Date.now();
       completed.set(key, entry);
       if (completed.size > MAX_LOAD_SUMMARY_CACHE_ENTRIES) completed.delete(completed.keys().next().value!);
@@ -528,8 +518,9 @@ async function readMaterializedLoadAggregates(
  * No full rowData, note, rank, or machine metadata is selected.
  */
 async function readBaseGrindingPlanningBoardLoadSummary(
-  params: ReadGrindingPlanningBoardLoadSummaryParams
-): Promise<GrindingPlanningBoardLoadSummary> {
+  params: ReadGrindingPlanningBoardLoadSummaryParams, cacheOnly: boolean
+): Promise<GrindingPlanningBoardLoadSummary | undefined> {
+  if (cacheOnly && !params.leaderboardMaterializedBaseWhere) return;
   const winnerRowIds = uniqueNonEmpty(params.winnerRowIds ?? []).sort();
   if (params.leaderboardMaterializedBaseWhere === undefined && winnerRowIds.length === 0) {
     return addPlanningTestBarLoad({ load: [], unknownRequiredMinutesCount: 0 }, params);
@@ -537,7 +528,8 @@ async function readBaseGrindingPlanningBoardLoadSummary(
   const dashboardId = params.dashboardId ?? PRODUCTION_SCHEDULE_DASHBOARD_ID;
   const resourceMinutes = params.resourceMinutes ?? await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey });
   if (params.leaderboardMaterializedBaseWhere !== undefined) {
-    const rows = await readMaterializedLoadAggregates({ ...params, resourceMinutes, leaderboardMaterializedBaseWhere: params.leaderboardMaterializedBaseWhere }, dashboardId);
+    const rows = await readMaterializedLoadAggregates({ ...params, resourceMinutes, leaderboardMaterializedBaseWhere: params.leaderboardMaterializedBaseWhere }, dashboardId, cacheOnly);
+    if (!rows) return;
     return addPlanningTestBarLoad(buildGrindingPlanningBoardLoadSummaryFromAggregates(rows, params), params);
   }
   const rows: LoadSummarySourceRow[] = [];
@@ -613,10 +605,14 @@ async function readBaseGrindingPlanningBoardLoadSummary(
   return addPlanningTestBarLoad(buildGrindingPlanningBoardLoadSummary(summaryRows), params);
 }
 
-export async function readGrindingPlanningBoardLoadSummary(params: ReadGrindingPlanningBoardLoadSummaryParams): Promise<GrindingPlanningBoardLoadSummary> {
+export function readGrindingPlanningBoardLoadSummary(params: ReadGrindingPlanningBoardLoadSummaryParams, cacheOnly: boolean): Promise<GrindingPlanningBoardLoadSummary | undefined>;
+export function readGrindingPlanningBoardLoadSummary(params: ReadGrindingPlanningBoardLoadSummaryParams): Promise<GrindingPlanningBoardLoadSummary>;
+export async function readGrindingPlanningBoardLoadSummary(params: ReadGrindingPlanningBoardLoadSummaryParams, cacheOnly = false) {
+  const base = readBaseGrindingPlanningBoardLoadSummary(params, cacheOnly);
+  if (cacheOnly && !(await base)) return;
   const [summary, missing] = await Promise.all([
-    readBaseGrindingPlanningBoardLoadSummary(params),
+    base,
     params.missingStandardHoursRows ?? readMissingStandardHoursBoardRows(params.client)
   ]);
-  return addMissingStandardHoursLoad(summary, missing, params);
+  return addMissingStandardHoursLoad(summary!, missing, params);
 }
