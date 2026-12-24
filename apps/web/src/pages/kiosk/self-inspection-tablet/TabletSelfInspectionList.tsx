@@ -165,7 +165,8 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
           {session && <time dateTime={session.updatedAt}>{formatTokyoDateTime(new Date(session.updatedAt)).slice(5).replace('-', '/')}</time>}
           <span className="tsi-row-stage"><em data-stage={stage}>{stage}</em>
             <span>{participantLabel(session?.participantEmployeeNames)}</span></span>
-          <b>{session && `${session.completedEntryCount}/${session.requiredEntryCount}`}</b>
+          <b data-long={session && session.requiredEntryCount > 999 ? true : undefined}>
+            {session && `${session.completedEntryCount}/${session.requiredEntryCount}`}</b>
         </button>;
       })}
       {paged && <div className="mt-2 flex justify-center gap-2">
