@@ -3,7 +3,9 @@ import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { alignPlanningBoardMountTimingForActiveSites } from '../grinding-planning-board/mount-auto-completion.js';
-import { AUTO_UNIT_SPLIT_BUDGET_MS, autoSplitSessakuUnits } from './auto-unit-split.service.js';
+import { isSourceUnchanged, readSourceSnapshot } from '../grinding-planning-board/planning-source-delta.js';
+import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
+import { AUTO_UNIT_SPLIT_BUDGET_MS, autoSplitSessakuUnits, hasPendingAutoSplitInputs } from './auto-unit-split.service.js';
 import { restoreGrindingLaterPieceSets } from './piece-grinding-restore.js';
 
 const START_DELAY_MS = 30000;
@@ -48,6 +50,45 @@ export async function splitSessakuUnitsForSeibans(
   return { splitCount: 0, hasMore: true };
 }
 
+// The deferred flush only updates existing lanes. New resources can have no lane yet,
+// and A3 explicitly ignores autoUnitSplitHeldAt. Keep shared probes uncorrelated so
+// PostgreSQL can compute them once per sweep, even when several sites are active.
+// The overrides are the largest table here, so one pass also yields the site list.
+export async function readAutoSplitSites() {
+  const dashboard = PRODUCTION_SCHEDULE_DASHBOARD_ID;
+  const digest = Prisma.sql`jsonb_build_array(count(*), sum(hash_record_extended(t, 0)))`;
+  const local = Prisma.sql`t."csvDashboardId" = ${dashboard} AND t."siteKey" = s."siteKey"`;
+  return prisma.$queryRaw<Array<{ siteKey: string; fingerprint: string }>>(Prisma.sql`
+    WITH overrides AS (
+      SELECT "siteKey", ${digest} AS digest FROM "ProductionScheduleGrindingPlanningBoardOverride" t
+      WHERE "csvDashboardId" = ${dashboard} GROUP BY "siteKey"
+    ), sites AS (
+      SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardProcessState"
+      WHERE "process" = 'cutting' AND "csvDashboardId" = ${dashboard}
+      UNION SELECT "siteKey" FROM overrides
+    )
+    SELECT s."siteKey", jsonb_build_array(
+      (SELECT ${digest} FROM "ProductionScheduleSessakuPieceSet" t WHERE "csvDashboardId" = ${dashboard}),
+      (SELECT ${digest} FROM "ProductionScheduleSessakuPiece" t),
+      (SELECT ${digest} FROM "ProductionScheduleSessakuPieceOpCompletion" t),
+      (SELECT ${digest} FROM "ProductionScheduleSessakuPieceOpSplit" t),
+      (SELECT ${digest} FROM "ProductionScheduleGrindingPlanningBoardLaneVersion" t WHERE ${local}),
+      (SELECT "seibanOrder" FROM "ProductionScheduleGrindingPlanningBoardProcessState" t WHERE ${local} AND process = 'cutting'),
+      (SELECT digest FROM overrides o WHERE o."siteKey" = s."siteKey"),
+      (SELECT ${digest} FROM "ProductionScheduleGrindingPlanningBoardResourceCapacity" t WHERE ${local}),
+      (SELECT ${digest} FROM "ProductionScheduleSameModelResourceGroup" t WHERE t."siteKey" = s."siteKey"),
+      (SELECT ${digest} FROM "ProductionScheduleSameModelResourceMember" t WHERE t."siteKey" = s."siteKey"),
+      (SELECT ${digest} FROM "ProductionScheduleGrindingPlanningBoardResourceMinutesSource" t WHERE ${local}),
+      (SELECT ${digest} FROM "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" t WHERE ${local}),
+      (SELECT jsonb_build_array(count(*), sum(hash_record_extended(op, 0)))
+        FROM "ProductionScheduleGrindingPlanningBoardResourcePartOpMinutes" op
+        JOIN "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" t ON t.id = op."partMinutesId" WHERE ${local}),
+      (SELECT ${digest} FROM "ProductionScheduleResourceCategoryConfig" t
+        WHERE "csvDashboardId" = ${dashboard} AND location IN (btrim(s."siteKey"), 'shared'))
+    )::text AS fingerprint FROM sites s ORDER BY s."siteKey"
+  `);
+}
+
 export function createSessakuAutoUnitSplitScheduler() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let scheduledAt = Infinity;
@@ -72,6 +113,24 @@ export function createSessakuAutoUnitSplitScheduler() {
   let backoffMs = 0;
   let holding = false;
   let splitEnabled = false;
+  const emptySites = new Map<string, { fingerprint: string; checkedAt: number; snapshot: string; key: string }>();
+  const jstDay = (ms: number) => Math.floor((ms + 9 * 3600000) / 86400000);
+  const refreshEnabled = () => {
+    const enabled = process.env.SESSAKU_PIECES_CREATE_ENABLED === 'true';
+    if (enabled === splitEnabled) return;
+    splitEnabled = enabled;
+    emptySites.clear();
+    if (enabled) {
+      activeWake = wake;
+      activePrioritize = prioritize;
+    } else {
+      priority.clear();
+      priorityStartedAt.clear();
+      priorityExpiresAt.clear();
+      if (activeWake === wake) activeWake = undefined;
+      if (activePrioritize === prioritize) activePrioritize = undefined;
+    }
+  };
   let restoreAfter: string | undefined;
   let restoreNextAt = 0;
   // A restore page continues after a short pacing delay. Without its own due time, that round
@@ -120,6 +179,7 @@ export function createSessakuAutoUnitSplitScheduler() {
     let delayed = false;
     let splitCount = 0;
     let restoreVisited = 0;
+    refreshEnabled();
     const roundStarted = Date.now();
     let alignMs = 0;
     for (const [siteKey, expiresAt] of priorityExpiresAt) {
@@ -128,6 +188,7 @@ export function createSessakuAutoUnitSplitScheduler() {
       logger.info({ event: 'sessaku_piece.auto_unit_split_priority_expired', siteKey }, 'Automatic unit split priority expired');
     }
     const priorityRound = priority.size > 0;
+    if (priorityRound) emptySites.clear();
     try {
       if (!priorityRound && roundStarted >= restoreNextAt) {
         try {
@@ -157,23 +218,39 @@ export function createSessakuAutoUnitSplitScheduler() {
       // Any failure below leaves the sweep due, so the next round retries it.
       if (!priorityRound) splitDueAt = 0;
       let splitMore = false;
-      const sites: Array<{ siteKey: string; fseibans?: string[]; audit?: SplitAudit }> = priorityRound
+      const source = priorityRound ? undefined : {
+        key: (await readScheduleRowPresence()).key,
+        snapshot: await readSourceSnapshot(prisma)
+      };
+      const checks = new Map<string, boolean>();
+      const sites: Array<{ siteKey: string; fingerprint?: string; fseibans?: string[]; audit?: SplitAudit }> = priorityRound
         ? [...priority].map(([siteKey, entry]) => ({ siteKey, ...entry }))
-        : await prisma.$queryRaw<Array<{ siteKey: string }>>(Prisma.sql`
-        SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardProcessState"
-        WHERE "process" = 'cutting' AND "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        UNION
-        SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
-        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        ORDER BY "siteKey"
-      `);
-      for (const { siteKey, fseibans, audit } of sites) {
+        : await readAutoSplitSites();
+      for (const { siteKey, fseibans, audit, fingerprint } of sites) {
         if (stopped) return;
         if (!siteKey.trim()) continue;
         let yieldReason: string | null = null;
         try {
-          const result = await autoSplitSessakuUnits({ siteKey, ...(fseibans && { fseibans }), ...(audit && { audit }),
-            onYield: reason => { yieldReason = reason; } }, BACKGROUND_LIMITS);
+          const previous = emptySites.get(siteKey);
+          const checkedAt = roundStarted;
+          let unchanged = false;
+          if (source && previous && previous.key === source.key && previous.fingerprint === fingerprint && !delayed
+            && jstDay(checkedAt) === jstDay(previous.checkedAt) && checkedAt - previous.checkedAt < 3600000
+            && !hasPendingAutoSplitInputs(siteKey)) {
+            unchanged = checks.get(previous.snapshot) ?? await isSourceUnchanged(prisma, previous.snapshot, source.key, {
+              tables: ['CsvDashboardRow', 'ProductionScheduleRowSeen', 'ProductionScheduleOrderSupplement',
+                'ProductionScheduleProgress', 'ProductionScheduleExternalCompletion']
+            });
+            checks.set(previous.snapshot, unchanged);
+            if (unchanged) previous.snapshot = source.snapshot;
+            if (stopped) return;
+          }
+          if (!unchanged) emptySites.delete(siteKey);
+          const result = unchanged ? { splitCount: 0, skippedCount: 0, hasMore: false }
+            : await autoSplitSessakuUnits({ siteKey, ...(fseibans && { fseibans }), ...(audit && { audit }),
+              onYield: reason => { yieldReason = reason; } }, BACKGROUND_LIMITS);
+          if (!unchanged && source && fingerprint && result.splitCount === 0 && !result.hasMore && yieldReason === null
+            && !hasPendingAutoSplitInputs(siteKey)) emptySites.set(siteKey, { fingerprint, checkedAt, ...source });
           if (fseibans) {
             if (!result.hasMore && !yieldReason && priority.get(siteKey)?.fseibans === fseibans) {
               dropPriority(siteKey);
@@ -185,7 +262,7 @@ export function createSessakuAutoUnitSplitScheduler() {
           const runnerBusy = yieldReason === 'runner_busy';
           delayed ||= yieldReason !== null && !(priorityRound && runnerBusy)
             && !['human_write', 'AUTO_UNIT_SPLIT_BUDGET', 'disabled'].includes(yieldReason);
-          logger.info({ event: 'sessaku_piece.auto_unit_split_background', siteKey, ...result, yieldReason },
+          logger.info({ event: 'sessaku_piece.auto_unit_split_background', siteKey, ...result, yieldReason, skippedUnchanged: unchanged },
             'Automatic unit split background round');
           // Another process owns the global runner lock, so do not probe more sites now.
           if (runnerBusy) break;
@@ -209,6 +286,7 @@ export function createSessakuAutoUnitSplitScheduler() {
       logger.warn({ event: 'sessaku_piece.auto_unit_split_background_error', err },
         'Automatic unit split site discovery failed');
     } finally {
+      if (delayed) emptySites.clear();
       running = undefined;
       let delayMs: number;
       holding = false;
@@ -246,11 +324,7 @@ export function createSessakuAutoUnitSplitScheduler() {
     start() {
       if (started || stopped) return;
       started = true;
-      splitEnabled = process.env.SESSAKU_PIECES_CREATE_ENABLED === 'true';
-      if (splitEnabled) {
-        activeWake = wake;
-        activePrioritize = prioritize;
-      }
+      refreshEnabled();
       schedule(START_DELAY_MS);
     },
     async stop() {
