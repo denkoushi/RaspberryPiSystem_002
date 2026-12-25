@@ -381,14 +381,13 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     await expectBump(f, laneKeys(['MAIN', 'NEXT', 'THIRD']), () => upsert('THIRD'));
   }));
 
-  // 100 rows are resolved one by one and end as all lanes; 101 rows stop early with the same result.
-  it.each([100, 101])('marks all lanes for a %i-row Override write', (count) => withFixture(async (f) => {
+  // An item without a source row marks its whole site. More than 100 changed rows skip resolving and mark every site.
+  it.each([100, 101])('resolves lanes for up to 100 changed Override rows (%i)', (count) => withFixture(async (f) => {
     const { tx, csvDashboardId, site, row } = f;
     const model = tx.productionScheduleGrindingPlanningBoardOverride;
-    const allLanes = laneKeys(lanes, [primarySite, otherSite]);
-    const rows = Array.from({ length: count }, (_, index) => ({ ...sourceData, ProductNo: `bulk-${index}` }));
-    await tx.csvDashboardRow.createMany({ data: rows.map((rowData) => ({ csvDashboardId, occurredAt: day, rowData })) });
-    const itemKeys = rows.map(buildGrindingPlanningBoardRowItemId);
+    const marked = laneKeys(lanes, count > 100 ? [primarySite, otherSite] : [primarySite]);
+    const missing = Array.from({ length: count - 1 }, (_, index) => ({ ...sourceData, ProductNo: `missing-${index}` }));
+    const itemKeys = [row.itemKey, ...missing.map(buildGrindingPlanningBoardRowItemId)];
     const upsert = (rank: number) => tx.$executeRaw`
       INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"
         (id, "csvDashboardId", "siteKey", "itemKey", "alternateRank", "updatedAt")
@@ -397,15 +396,19 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
       ON CONFLICT ("csvDashboardId", "siteKey", "itemKey")
       DO UPDATE SET "alternateRank" = EXCLUDED."alternateRank", version = "ProductionScheduleGrindingPlanningBoardOverride".version + 1
     `;
-    const renumber = () => model.updateMany({ where: site, data: { alternateRank: { increment: 1 } } });
-    await expectBump(f, allLanes, () => upsert(1));
-    await expectBump(f, allLanes, () => upsert(2));
-    await expectBump(f, allLanes, renumber);
+    await expectBump(f, marked, () => upsert(1));
+    await expectBump(f, marked, () => upsert(2));
     await expectBump(f, [], () => model.updateMany({ where: site, data: { version: { increment: 1 }, updatedAt: nextDay } }));
-    // A later Override write in the same transaction must not advance the lanes a second time.
-    await expectBump(f, allLanes, async () => {
-      await renumber();
-      await model.create({ data: { ...site, itemKey: row.itemKey, overrideResourceCd: 'NEXT' } });
+    // Every row is written, but only one of them changes.
+    await expectBump(f, laneKeys(['MAIN']), () => tx.$executeRaw`
+      UPDATE "ProductionScheduleGrindingPlanningBoardOverride"
+      SET version = version + 1, "alternateRank" = CASE WHEN "itemKey" = ${row.itemKey} THEN 3 ELSE "alternateRank" END
+      WHERE "csvDashboardId" = ${csvDashboardId} AND "siteKey" = ${site.siteKey}
+    `);
+    // A later write in the same transaction must not advance the lanes a second time.
+    await expectBump(f, marked, async () => {
+      await model.updateMany({ where: site, data: { alternateRank: { increment: 1 } } });
+      await model.updateMany({ where: { ...site, itemKey: row.itemKey }, data: { overrideResourceCd: 'NEXT' } });
     });
   }));
 
