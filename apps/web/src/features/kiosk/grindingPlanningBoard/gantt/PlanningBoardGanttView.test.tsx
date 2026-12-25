@@ -3338,8 +3338,8 @@ describe('forward PlanningBoardGanttView', () => {
   describe('queue window over a long lane', () => {
     const COUNT = 15_000;
     const FOCUS = 7_500;
-    function mountLongQueue() {
-      const values = forwardProps(Array.from({ length: COUNT }, (_, index) => item({ itemId: `j${index}`, fhincd: `P${index}`, requiredMinutes: 10, alternateRank: index + 1 })));
+    function mountLongQueue(override: (index: number) => Partial<GrindingPlanningBoardItem> = () => ({})) {
+      const values = forwardProps(Array.from({ length: COUNT }, (_, index) => item({ itemId: `j${index}`, fhincd: `P${index}`, requiredMinutes: 10, alternateRank: index + 1, ...override(index) })));
       const hovered = values.layout.groups[0]!.rows.flatMap((row) => row.bars).find((bar) => bar.item.itemId === `j${FOCUS}`)!;
       const handle = createRef<ForwardQueueHandle>();
       const anchor = document.createElement('button');
@@ -3394,6 +3394,12 @@ describe('forward PlanningBoardGanttView', () => {
       fireEvent.pointerUp(grabbed, { clientX: x });
       expect(values.resourceMove.onResourceReorder).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ itemId: `j${FOCUS}` }), expect.objectContaining({ itemId: target }), placement);
+    });
+    it('keeps the tallest card mounted wherever the strip is scrolled', async () => {
+      const { scrollTo } = mountLongQueue((index) => index === 12_000 ? { isFirstProcess: true } : {});
+      expect(screen.getByTestId('planning-forward-queue-card-j12000')).toBeInTheDocument();
+      await scrollTo(3000, 'j3000');
+      expect(screen.getByTestId('planning-forward-queue-card-j12000')).toHaveAttribute('data-queue-position', '12001');
     });
     it('drops against the card under the pointer when the strip scrolled in the same frame', () => {
       const { values, panel, strip } = mountLongQueue();
