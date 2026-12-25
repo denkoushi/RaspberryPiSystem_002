@@ -164,6 +164,11 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
     const height = cardExtraHeight(bar, Boolean(chipsByPart.get(planningBoardPartKey(bar.item))?.length));
     return height > tallest.height ? { index, height } : tallest;
   }, { index: -1, height: 0 }).index, [cards, chipsByPart]);
+  // A test bar's name wraps instead of truncating, so the longest one can be the tallest card.
+  const longestTestIndex = useMemo(() => cards.reduce((longest, { bar: { item } }, index) => {
+    const length = item.kind === 'test' ? normalizeFullMachineName(item.name).length : 0;
+    return length > longest.length ? { index, length } : longest;
+  }, { index: -1, length: 0 }).index, [cards]);
   // The drag arrow points at the insertion mark, which its target card carries.
   const dropIndex = useMemo(() => drop ? cards.findIndex(({ bar }) => bar.item.itemId === drop.bar.item.itemId) : -1, [cards, drop]);
   const { range, measure } = usePlanningBoardForwardQueueWindow(scroll, cards.length, open, focusIndex);
@@ -284,7 +289,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
     resolveForwardDrop(starting, resolve);
     return null;
   };
-  const mounted = [...new Set([grabbedIndex, tallestIndex, dropIndex, ...Array.from({ length: range.end - range.start }, (_, offset) => range.start + offset)])]
+  const mounted = [...new Set([grabbedIndex, tallestIndex, longestTestIndex, dropIndex, ...Array.from({ length: range.end - range.start }, (_, offset) => range.start + offset)])]
     .filter((index) => index >= 0).sort((a, b) => a - b);
   const unmounted = cards.length - 1 - (mounted[mounted.length - 1] ?? -1);
   const resourceLabel = ganttResourceLabel(openBar.resource, resourceNameMap[openBar.resource]);
