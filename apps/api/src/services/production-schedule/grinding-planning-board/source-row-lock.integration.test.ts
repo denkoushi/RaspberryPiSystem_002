@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../constants.js';
-import { upsertProductionScheduleNote, upsertProductionScheduleProcessingType } from '../production-schedule-command.service.js';
+import { autoRankProductionScheduleOrder } from '../production-schedule-auto-rank.service.js';
+import { upsertProductionScheduleDueDate, upsertProductionScheduleNote, upsertProductionScheduleOrder, upsertProductionScheduleProcessingType } from '../production-schedule-command.service.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 
 const dedicated = await vi.hoisted(async () => {
@@ -15,16 +16,19 @@ const dedicated = await vi.hoisted(async () => {
 
 describe.skipIf(!dedicated)('planning source row locks', () => {
   const ids = Array.from({ length: 64 }, () => randomUUID()).sort();
+  const locationKey = randomUUID(), resourceCd = 'T01';
   beforeAll(async () => {
     await prisma.csvDashboard.upsert({ where: { id: csvDashboardId }, update: {}, create: {
       id: csvDashboardId, name: randomUUID(), columnDefinitions: [], templateType: 'TABLE',
       templateConfig: {}, ingestMode: 'DEDUP', dedupKeyColumns: ['FSEIBAN'], enabled: true
     } });
     await prisma.csvDashboardRow.createMany({ data: ids.map(id => ({
-      id, csvDashboardId, rowData: { FSEIBAN: id }, occurredAt: new Date(), dataHash: randomUUID()
+      id, csvDashboardId, rowData: { FSEIBAN: 'ROW-LOCK-TEST', FSIGENCD: resourceCd }, occurredAt: new Date(), dataHash: randomUUID()
     })) });
   });
   afterAll(async () => {
+    await prisma.dueManagementOutcomeEvent.deleteMany({ where: { csvDashboardRowId: { in: ids } } });
+    await prisma.productionScheduleDueDateAuditLog.deleteMany({ where: { csvDashboardRowId: { in: ids } } });
     await prisma.csvDashboardRow.deleteMany({ where: { id: { in: ids } } });
     vi.unstubAllEnvs();
   });
@@ -42,26 +46,21 @@ describe.skipIf(!dedicated)('planning source row locks', () => {
     });
   });
 
-  it.each(['note', 'processingType'])('blocks %s until the batch commits', async field => {
-    const rowId = ids.at(-1)!;
-    const params = { rowId, locationKey: 'site' };
-    let pending: Promise<unknown> | undefined;
-    try {
-      await prisma.$transaction(async tx => {
-        await lockPlanningSourceRows(tx, ids);
-        pending = field === 'note' ? upsertProductionScheduleNote({ ...params, note: 'saved' })
-          : upsertProductionScheduleProcessingType({ ...params, processingType: '' });
-        await Promise.race([
-          pending.then(() => { throw new Error('write finished before unlock'); }),
-          vi.waitFor(async () => {
-            expect(await tx.$queryRaw`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted
-              AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`).toEqual([{ waiting: true }]);
-          }, { timeout: 3000 })
-        ]);
-      });
-    } finally {
-      await pending;
-    }
-    await expect(pending).resolves.toMatchObject({ success: true });
+  // Imports and lane writes hold these locks for up to minutes; the saves below touch none of what they write.
+  it.each([
+    ['note', (rowId: string) => upsertProductionScheduleNote({ rowId, locationKey, note: 'saved' })],
+    ['processing type', (rowId: string) => upsertProductionScheduleProcessingType({ rowId, locationKey, processingType: '' })],
+    ['due date', (rowId: string) => upsertProductionScheduleDueDate({ rowId, locationKey, dueDateText: '2026-12-26' })],
+    ['order', (rowId: string) => upsertProductionScheduleOrder({ rowId, locationKey, resourceCd, orderNumber: 1 })],
+    ['order removal', (rowId: string) => upsertProductionScheduleOrder({ rowId, locationKey, resourceCd, orderNumber: null })],
+    ['auto rank', (rowId: string) => autoRankProductionScheduleOrder({ locationKey, resourceCd, assignments: [{ rowId, orderNumber: 2 }] })]
+  ])('saves %s while an import is writing the same rows', async (name, save) => {
+    await prisma.$transaction(async tx => {
+      await lockPlanningSourceRows(tx, ids);
+      await tx.csvDashboardRow.updateMany({ where: { id: { in: ids } }, data: { rowData: { FSEIBAN: 'ROW-LOCK-TEST', FSIGENCD: resourceCd, imported: name } } });
+      const saved = save(ids.at(-1)!);
+      await Promise.race([saved, new Promise((_, reject) => setTimeout(() => reject(new Error('save waited for the rows')), 3000))]);
+      await saved;
+    });
   });
 });

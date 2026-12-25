@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import type { SessakuPieceSet } from '../piece-key.js';
 
-const mocks = vi.hoisted(() => ({ critical: vi.fn(), logical: vi.fn(), board: vi.fn(),
+const mocks = vi.hoisted(() => ({ critical: vi.fn(), logical: vi.fn(), board: vi.fn(), rowLock: vi.fn(),
   quantities: vi.fn(), progress: vi.fn(), rows: vi.fn(), details: vi.fn(), overrides: vi.fn(), overrideSites: vi.fn() }));
 vi.mock('../../../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: {} }));
 vi.mock('../piece-quantity.js', () => ({ reconcileSessakuPieceQuantities: mocks.quantities }));
 vi.mock('../piece-completion.js', () => ({ reconcileSessakuPieceProgress: mocks.progress }));
 vi.mock('../../fkojunst-status-mail-critical-lock.js', () => ({ acquireFkojunstStatusMailCriticalTransactionLock: mocks.critical }));
+vi.mock('../../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLocksInTransaction: mocks.rowLock }));
 vi.mock('../../grinding-planning-board/source.js', () => ({ readOverrides: mocks.overrides, readRowDetails: mocks.details, readWinnerRowsByLogicalKeyFseibans: mocks.rows }));
 vi.mock('../piece-key.js', async (importOriginal) => ({ ...await importOriginal<typeof import('../piece-key.js')>(),
   acquireSessakuPieceLogicalLocks: mocks.logical, acquireSessakuPieceBoardStateLocks: mocks.board
@@ -109,10 +110,10 @@ describe('operation definition replacement', () => {
   it('uses the piece edit lock order before a definition can be written', async () => {
     tx.$queryRaw.mockResolvedValueOnce([key]).mockResolvedValue([]);
     expect(await lockOperationDefinitionPieces(client, '\tPART\u3000')).toEqual([key]);
-    const calls = [mocks.critical, mocks.logical, mocks.board].map((fn) => fn.mock.invocationCallOrder[0]);
+    const calls = [mocks.critical, mocks.logical, mocks.board, mocks.rowLock].map((fn) => fn.mock.invocationCallOrder[0]);
     expect(calls).toEqual([...calls].sort((a, b) => a - b));
-    expect(tx.$queryRaw.mock.calls[1][1]).toEqual(['row']);
-    expect(tx.$queryRaw.mock.invocationCallOrder[1]).toBeGreaterThan(calls[2]);
+    expect(mocks.rowLock).toHaveBeenCalledWith(client, ['row']);
+    expect(tx.$queryRaw.mock.invocationCallOrder[1]).toBeGreaterThan(calls[3]);
     expect(tx.$queryRaw.mock.calls[0].slice(1)).toContain('PART');
     expect(tx.$queryRaw.mock.calls[0].slice(1)).toEqual(expect.arrayContaining([expect.stringContaining('\u3000')]));
   });
@@ -121,6 +122,7 @@ describe('operation definition replacement', () => {
     mocks.rows.mockResolvedValue([{ ...row, id: 'z' }, { ...row, id: 'a' },
       { id: 'ignored', rowData: { ...row.rowData, FHINCD: 'OTHER' } }]);
     await lockOperationDefinitionPieces(client, 'PART');
+    expect(mocks.rowLock).toHaveBeenCalledExactlyOnceWith(client, ['a', 'z']);
     expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
     expect(tx.$queryRaw.mock.calls[1][0].join('')).toContain('= ANY(::text[]) ORDER BY "id" FOR NO KEY UPDATE');
     expect(tx.$queryRaw.mock.calls[1][1]).toEqual(['a', 'z']);
@@ -137,6 +139,7 @@ describe('operation definition replacement', () => {
     expect(await lockOperationDefinitionPieces(client, 'PART')).toEqual([key]);
     expect(mocks.logical).toHaveBeenCalledExactlyOnceWith(client, [key]);
     expect(mocks.rows).not.toHaveBeenCalled();
+    expect(mocks.rowLock).not.toHaveBeenCalled();
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
   });
   it('locks all logical keys together but reads winners and locks parents only for displayed seibans', async () => {
@@ -149,7 +152,7 @@ describe('operation definition replacement', () => {
     expect(await lockOperationDefinitionPieces(client, 'PART')).toEqual(keys);
     expect(mocks.logical).toHaveBeenCalledExactlyOnceWith(client, keys);
     expect(mocks.rows).toHaveBeenCalledExactlyOnceWith(client, [displayed.fseiban]);
-    expect(tx.$queryRaw.mock.calls[1][1]).toEqual(['row']);
+    expect(mocks.rowLock).toHaveBeenCalledExactlyOnceWith(client, ['row']);
   });
   it('reads winners and details only for displayed seibans when reconciling mixed keys', async () => {
     const offBoard = { ...set, id: 'off', fseiban: 'OFF', pieces: [{ ...set.pieces[0], id: 'off-p', pieceSetId: 'off' }] };

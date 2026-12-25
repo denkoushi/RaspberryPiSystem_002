@@ -14,6 +14,7 @@ export function prelockPlanningSourceWrites(client: Pick<Prisma.TransactionClien
 
 /** Lock parent rows in sorted order; 409 when any row has vanished. */
 // Not FOR UPDATE: imports hold the foreign-key KEY SHARE on these rows before taking part and board locks, so it would deadlock.
+// Order saves take only the parent advisory lock: a caller that can release order assignments must take that lock first.
 export async function lockPlanningSourceRows(client: Prisma.TransactionClient, sortedRowIds: readonly string[]): Promise<void> {
   if (!sortedRowIds.length) return;
   const ids = [...sortedRowIds];

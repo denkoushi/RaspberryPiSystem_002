@@ -81,6 +81,5 @@ export async function refreshDroppedProductionScheduleResources(
         "updatedAt" = NOW()
     FROM changed c
     WHERE r."id" = c."id"
-      AND c.dropped <> COALESCE(r."supersededReason" IN ('DROPPED_RESOURCE', 'ORDER_STATUS_X_AND_DROPPED_RESOURCE'), FALSE)
   `);
 }

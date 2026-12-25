@@ -9,7 +9,7 @@ import type { SessakuPieceSet } from './sessaku-pieces/piece-key.js';
 import { syncWholePiecesOperationCompletions } from './sessaku-pieces/piece-operation-definitions.js';
 import { readOverrides } from './grinding-planning-board/source.js';
 import { lockState } from './grinding-planning-board/state.js';
-import { lockPlanningSourceRows, prelockPlanningSourceWrites } from './grinding-planning-board/source-row-lock.js';
+import { lockPlanningSourceRows } from './grinding-planning-board/source-row-lock.js';
 import type { MountCompletionGuard } from './grinding-planning-board/shared.js';
 import { acquireProductionScheduleSeibanDueDateLock, runDueDateTransaction } from './due-date-transaction.js';
 import { acquireSessakuPieceBoardStateLocks, lockSessakuPieceParts, findSessakuPieceWinner, sessakuPieceItemIds, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
@@ -29,7 +29,7 @@ import { prelockOrderAssignmentReleaseSlots, releaseOrderAssignmentAtLocation } 
 import { getProductionScheduleProcessingTypeOptions } from './production-schedule-settings.service.js';
 import { sharedScheduleFieldsRepository } from './shared-schedule-fields.repository.js';
 import { assignProductionScheduleOrderInTransaction } from './production-schedule-auto-rank.service.js';
-import { acquireProductionScheduleParentRowLockInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
+import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 import { snapshotEventLoopObservability } from '../system/event-loop-observability.js';
 
 const isValidProcessingType = async (locationKey: string, processingType: string): Promise<boolean> => {
@@ -171,14 +171,16 @@ export async function driveProductionScheduleRowCompletion(params: {
       if (set?.pieces.length || set?.sourcePieceSetId || related.length) await acquireSessakuPieceBoardStateLocks(tx);
       else if (params.boardWrite) await lockState(tx, params.boardWrite.siteKey);
       else if (params.verifyMount) await lockState(tx, locationKey);
-      // Take the parent advisory lock before any physical row, including later processes.
-      await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
       const completionRowIds = [row.id];
       if (set?.pieces.length && related.some((pieceSet) => pieceSet.id !== set.id)) {
         const later = await readLaterProcesses(tx, key, set, false);
         completionRowIds.push(...later.flatMap(({ rowId }) => rowId ? [rowId] : []));
-        await lockPlanningSourceRows(tx, [...new Set(completionRowIds)].sort());
+        const completionIds = [...new Set(completionRowIds)].sort();
+        // Completing may release these rows' order assignments, so exclude order saves before locking the rows.
+        await acquireProductionScheduleParentRowLocksInTransaction(tx, completionIds);
+        await lockPlanningSourceRows(tx, completionIds);
       }
+      await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
       const [lockedRow] = await tx.$queryRaw<Array<{ supersededAt: Date | null }>>`
         SELECT "id", "supersededAt" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR NO KEY UPDATE
       `;
@@ -375,7 +377,6 @@ export async function upsertProductionScheduleNote(params: {
   const trimmedNote = note.slice(0, 100).trim();
   await runDueDateTransaction(async (tx) => {
     await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
-    await prelockPlanningSourceWrites(tx, [row.id]);
     if (!trimmedNote) {
       await sharedScheduleFieldsRepository.updateRowNoteFields(row.id, { note: '' }, tx);
       await deleteEmptyRowNote(tx, row.id);
@@ -413,7 +414,6 @@ export async function upsertProductionScheduleDueDate(params: {
     const { fseiban } = sessakuPieceKeyFromRow(row.rowData);
     await acquireProductionScheduleSeibanDueDateLock(tx, fseiban);
     await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
-    await prelockPlanningSourceWrites(tx, [row.id]);
     // Read Committed sees the preceding lock holder's commit in this new statement.
     const existing = await sharedScheduleFieldsRepository.findRowNoteByRowId(row.id, tx);
     if (!dueDate) {
@@ -469,7 +469,6 @@ export async function upsertProductionScheduleProcessingType(params: {
 
   await runDueDateTransaction(async (tx) => {
     await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
-    await prelockPlanningSourceWrites(tx, [row.id]);
     if (!incomingType) {
       await sharedScheduleFieldsRepository.updateRowNoteFields(row.id, { processingType: null }, tx);
       await deleteEmptyRowNote(tx, row.id);
@@ -512,7 +511,6 @@ export async function upsertProductionScheduleOrder(params: {
   if (orderNumber === null) {
     await prisma.$transaction(async (tx) => {
       await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
-      await prelockPlanningSourceWrites(tx, [row.id]);
       const currentRow = await tx.csvDashboardRow.findFirst({
         where: { id: row.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
         select: { id: true, rowData: true }

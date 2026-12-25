@@ -6,7 +6,6 @@ import { ApiError } from '../../lib/errors.js';
 import { resolveSiteKeyForScopeKey } from '../../lib/site-directory.js';
 import { COMPLETED_PROGRESS_VALUE, PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { dueManagementLearningEventRepository } from './due-management-learning-event.repository.js';
-import { prelockPlanningSourceWrites } from './grinding-planning-board/source-row-lock.js';
 import { acquireProductionScheduleParentRowLockInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 import {
   acquireUnifiedOrderSlotLockInTransaction,
@@ -22,15 +21,10 @@ export async function assignProductionScheduleOrderInTransaction(tx: Prisma.Tran
   actorLocationKey?: string;
   onlyIfUnassigned?: boolean;
 }): Promise<void> {
-  await acquireProductionScheduleParentRowLockInTransaction(tx, params.rowId);
-  await prelockPlanningSourceWrites(tx, [params.rowId]);
-  await assignLockedOrder(tx, params);
-}
-
-async function assignLockedOrder(tx: Prisma.TransactionClient, params: Parameters<typeof assignProductionScheduleOrderInTransaction>[1]) {
   const { rowId, resourceCd, orderNumber, locationKey, actorLocationKey } = params;
   const siteKey = resolveSiteKeyForScopeKey(locationKey.trim());
   const isSiteCanonicalLocation = locationKey === siteKey;
+  await acquireProductionScheduleParentRowLockInTransaction(tx, rowId);
   const currentRow = await tx.csvDashboardRow.findFirst({
     where: { id: rowId, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
     select: { id: true, rowData: true }
@@ -138,16 +132,14 @@ export async function autoRankProductionScheduleOrder(params: ProductionSchedule
   const assignments = [...params.assignments].sort((a, b) => a.rowId.localeCompare(b.rowId));
   await prisma.$transaction(async (tx) => {
     // Take every parent lock before slot locks, then every slot in a fixed order.
-    const rowIds = [...new Set(assignments.map(a => a.rowId))].sort();
-    for (const rowId of rowIds) {
+    for (const { rowId } of assignments) {
       await acquireProductionScheduleParentRowLockInTransaction(tx, rowId);
     }
-    if (rowIds.length) await prelockPlanningSourceWrites(tx, rowIds);
     await acquireUnifiedOrderSlotLocksInTransaction(tx, assignments.map(({ orderNumber }) => ({
       locationKey: params.locationKey, resourceCd: params.resourceCd, orderNumber
     })));
     for (const assignment of assignments) {
-      await assignLockedOrder(tx, {
+      await assignProductionScheduleOrderInTransaction(tx, {
         ...params, ...assignment, onlyIfUnassigned: true
       });
     }
