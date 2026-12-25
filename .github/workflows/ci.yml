@@ -463,15 +463,25 @@ jobs:
           echo "API_PID=$API_PID" >> "$GITHUB_ENV"
           timeout=30
           elapsed=0
-          until curl -s http://localhost:8080/api/system/health > /dev/null 2>&1; do
-            if [ "$elapsed" -ge "$timeout" ]; then
+          until curl -sf http://localhost:8080/api/system/health > /dev/null 2>&1; do
+            if [ "$elapsed" -ge "$timeout" ] || ! kill -0 "$API_PID" 2>/dev/null; then
               cat /tmp/api-server.log || true
               exit 1
             fi
             sleep 1
             elapsed=$((elapsed + 1))
           done
+          # Background jobs start after the first answer, and a failure there ends the API.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            sleep 1
+            if ! kill -0 "$API_PID" 2>/dev/null || ! curl -sf http://localhost:8080/api/system/health > /dev/null 2>&1; then
+              echo "API did not keep running after startup"
+              cat /tmp/api-server.log || true
+              exit 1
+            fi
+          done
         env:
+          BACKUP_CONFIG_PATH: /tmp/ci-api-backup.json
           JWT_ACCESS_SECRET: ci-prod-access-secret-0123456789-abcdefghijklmnopqrstuvwxyz
           JWT_REFRESH_SECRET: ci-prod-refresh-secret-0123456789-abcdefghijklmnopqrstuvwxyz
           PORT: 8080
@@ -482,10 +492,13 @@ jobs:
 
       - name: Test monitoring scripts
         run: |
-          API_URL=http://localhost:8080/api pnpm test:monitor || {
+          set -o pipefail
+          # The script skips its API checks when the API is unreachable, so a skip must fail here.
+          if ! API_URL=http://localhost:8080/api pnpm test:monitor | tee /tmp/monitor-test.log ||
+            grep -q 'APIサーバーが起動してい' /tmp/monitor-test.log; then
             cat /tmp/api-server.log || true
             exit 1
-          }
+          fi
 
       - name: Cleanup DB/infra services
         if: always()

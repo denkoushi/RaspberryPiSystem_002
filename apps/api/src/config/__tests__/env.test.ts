@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe('env secret policy', () => {
-  it('defaults grinding planning startup warmup to enabled after 45 seconds', async () => {
+  it('defaults grinding planning startup warmup to enabled with a 45-second delay for remaining work', async () => {
     delete process.env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED;
     delete process.env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS;
     const { env } = await loadEnvModule();
@@ -23,7 +23,7 @@ describe('env secret policy', () => {
     expect(env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS).toBe(45_000);
   });
 
-  it.each([['true', true], ['false', false], [' TRUE ', true]])('parses grinding startup warmup flag %s', async (raw, enabled) => {
+  it.each([['true', true], ['false', false], [' TRUE ', true], [' FALSE ', false]])('parses grinding startup warmup flag %s', async (raw, enabled) => {
     process.env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED = raw;
     process.env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS = '60000';
     const { env } = await loadEnvModule();
@@ -41,7 +41,7 @@ describe('env secret policy', () => {
     await expect(loadEnvModule()).rejects.toThrow(/GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED/);
   });
 
-  it.each([['true', true], ['false', false], [' TRUE ', true]])(
+  it.each([['true', true], ['false', false], [' TRUE ', true], [' FALSE ', false]])(
     'parses ADMIN_MFA_REQUIRED=%s', async (raw, expected) => {
       process.env.ADMIN_MFA_REQUIRED = raw;
       const { env } = await loadEnvModule();

@@ -2,17 +2,11 @@ vi.mock('../../config/env/load-dotenv.js', () => ({}));
 import { describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { env } from '../../config/env.js';
-import { leaderboardShellSnapshotStore } from '../../services/production-schedule/leaderboard/kiosk-leaderboard-snapshot-store.js';
-import { createGrindingPlanningBoardStartupWarmup } from '../../services/production-schedule/grinding-planning-board/startup-warmup.js';
-
 const knowledge = vi.hoisted(() => ({
   documents: { initialize: vi.fn() }, ensureReferenceData: vi.fn(),
   worker: { start: vi.fn(), stop: vi.fn() }, procedureWorker: { start: vi.fn(), stop: vi.fn() }, procedureBoardWorker: { start: vi.fn(), stop: vi.fn() },
 }));
 vi.mock('../../services/knowledge/knowledge-runtime.js', () => ({ getKnowledgeRuntime: () => knowledge }));
-vi.mock('../../services/production-schedule/grinding-planning-board/startup-warmup.js', () => ({
-  createGrindingPlanningBoardStartupWarmup: vi.fn(() => ({ start: vi.fn(), stop: vi.fn() }))
-}));
 const weeklySummary = vi.hoisted(() => ({ start: vi.fn(async () => {}), stop: vi.fn(async () => {}) }));
 vi.mock('../../services/reports/weekly-summary/weekly-summary.scheduler.js', () => ({ weeklySummaryScheduler: weeklySummary }));
 import {
@@ -82,19 +76,15 @@ describe('start-post-listen-schedulers fail-closed group', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  it('wires warmup to the kiosk route snapshot store and registers its shutdown', async () => {
-    const definition = buildPostListenSchedulerDefinitions({} as FastifyInstance)
+  it('only starts and drains the remaining warmup on leadership', async () => {
+    const planningBoardWarmup = { start: vi.fn(), startRemaining: vi.fn(), stopRemaining: vi.fn() };
+    const definition = buildPostListenSchedulerDefinitions({ planningBoardWarmup } as unknown as FastifyInstance)
       .find((step) => step.name === 'grinding-planning-board-startup-warmup')!;
-    expect(createGrindingPlanningBoardStartupWarmup).toHaveBeenCalledWith({
-      enabled: env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED,
-      delayMs: env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS,
-      snapshotStore: leaderboardShellSnapshotStore
-    });
-    const warmup = vi.mocked(createGrindingPlanningBoardStartupWarmup).mock.results.at(-1)!.value;
     await definition.start();
     await definition.stop();
-    expect(warmup.start).toHaveBeenCalledOnce();
-    expect(warmup.stop).toHaveBeenCalledOnce();
+    expect(planningBoardWarmup.start).not.toHaveBeenCalled();
+    expect(planningBoardWarmup.startRemaining).toHaveBeenCalledOnce();
+    expect(planningBoardWarmup.stopRemaining).toHaveBeenCalledOnce();
   });
 
   it('includes backup and csv-import in the registered scheduler group', () => {
