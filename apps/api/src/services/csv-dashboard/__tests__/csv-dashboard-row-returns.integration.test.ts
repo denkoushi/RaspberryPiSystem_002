@@ -51,8 +51,8 @@ describe('生産日程から消えた注文が同じ中身で戻る取り込み 
 
   it('advances the row revision only when the order comes back', async () => {
     await ingest('2026-12-20T00:00:00Z', order, other);
-    // 4通そろった 12/22 には order が無く、ボードから外れる。
-    for (let i = 0; i < 4; i += 1) await ingest('2026-12-22T00:00:00Z', other);
+    const day = await ingest('2026-12-22T00:00:00Z', other);
+    await prisma.csvDashboardIngestRun.update({ where: { id: day.ingestRunId }, data: { scheduleDayCompletedAt: new Date() } });
     const dropped = await revision();
 
     const returned = await ingest('2026-12-23T00:00:00Z', order, other);

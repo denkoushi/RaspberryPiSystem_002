@@ -201,8 +201,8 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
         ...target, fsezono: siteKey, fkojun: '2', fkoteicd: '761', statusCode: 'S', sourceUpdatedAt: today
       } });
       await query();
-      await db.csvDashboardIngestRun.createMany({ data: ids.slice(0, 4).map(messageId => ({
-        csvDashboardId, messageId, status: 'COMPLETED' as const, sourceReceivedAt: today, rowSeenRecordedAt: today
+      await db.csvDashboardIngestRun.createMany({ data: ids.slice(0, 1).map(messageId => ({
+        csvDashboardId, messageId, status: 'COMPLETED' as const, sourceReceivedAt: today, scheduleDayCompletedAt: today
       })) });
       const absent = await query();
       await recordScheduleRowsSeen([hashes[0]!], today);

@@ -68,7 +68,7 @@ describe('planning source bounded winner scope', () => {
 
   it('never sends the 107k winner array in category/progress selection or hydrate, and retains source fields', async () => {
     const cutoff = new Date('2026-11-13T15:00:00Z');
-    mocks.seenRuns.mockResolvedValue(Array.from({ length: 4 }, (_, i) => ({ status: 'COMPLETED', messageId: `${i}`, rowSeenRecordedAt: updatedAt, sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: updatedAt })));
+    mocks.seenRuns.mockResolvedValue([{ sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: updatedAt }]);
     const allWinnerIds = [...winnerIds, ...Array.from({ length: 107_000 }, (_, i) => `unrelated-${i}`)];
     const queries: Prisma.Sql[] = [];
     let manualCompletion = true;

@@ -24,7 +24,7 @@ import type { FkojunstSyncResult } from '../production-schedule/fkojunst-sync.pi
 import type { FkojunstMailSyncResult } from '../production-schedule/fkojunst-status-mail-sync.pipeline.js';
 import type { CustomerScawSyncResult } from '../production-schedule/customer-scaw-sync.pipeline.js';
 import type { SeibanMachineNameSupplementSyncResult } from '../production-schedule/seiban-machine-name-supplement-sync.pipeline.js';
-import { refreshSupersededProductionScheduleRows } from '../production-schedule/superseded-order-marker.js';
+import { advanceScheduleDay, refreshSupersededProductionScheduleRows } from '../production-schedule/superseded-order-marker.js';
 import { prisma } from '../../lib/prisma.js';
 import { resetMachineNameFseibanMatchCaches } from '../production-schedule/machine-name-fseiban-match.service.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../part-measurement/self-inspection-machine-board-cache-invalidation.js';
@@ -72,6 +72,7 @@ type ProductionScheduleStatusSync = {
   fkojunstSyncService: Pick<ProductionScheduleFkojunstSyncService, 'syncFromFkojunstDashboard'>;
   fkojunstMailStatusSyncService: Pick<ProductionScheduleFkojunstMailStatusSyncService, 'syncFromStatusMailDashboard'>;
   externalCompletionSyncService: Pick<FkojunstExternalCompletionSyncService, 'syncFromCurrentStatusMailDashboard'>;
+  advanceScheduleDay: () => Promise<unknown>;
   refreshSupersededRows: () => Promise<unknown>;
 };
 
@@ -103,6 +104,7 @@ export class CsvDashboardPostIngestService {
       fkojunstSyncService: productionScheduleStatusSync.fkojunstSyncService ?? new ProductionScheduleFkojunstSyncService(),
       fkojunstMailStatusSyncService: productionScheduleStatusSync.fkojunstMailStatusSyncService ?? new ProductionScheduleFkojunstMailStatusSyncService(),
       externalCompletionSyncService: productionScheduleStatusSync.externalCompletionSyncService ?? new FkojunstExternalCompletionSyncService(),
+      advanceScheduleDay: productionScheduleStatusSync.advanceScheduleDay ?? (() => advanceScheduleDay(prisma)),
       refreshSupersededRows: productionScheduleStatusSync.refreshSupersededRows ?? (() => refreshSupersededProductionScheduleRows(prisma)),
     };
   }
@@ -222,6 +224,11 @@ export class CsvDashboardPostIngestService {
       } catch (error) {
         // 次の取り込み・工程状態の同期で付け直される。失敗しても取り込みは止めない。
         logger.error({ err: error, dashboardId: params.dashboardId }, '[CsvDashboardPostIngestService] superseded mark refresh failed');
+      }
+      try {
+        await this.productionScheduleStatusSync.advanceScheduleDay();
+      } catch (error) {
+        logger.error({ err: error, dashboardId: params.dashboardId }, '[CsvDashboardPostIngestService] schedule day review failed');
       }
       markProductionScheduleResourceCdsCacheStale();
       const externalCompletionSync = await this.productionScheduleStatusSync.externalCompletionSyncService.syncFromCurrentStatusMailDashboard();
