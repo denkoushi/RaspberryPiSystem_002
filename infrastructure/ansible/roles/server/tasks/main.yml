@@ -639,10 +639,6 @@
   ansible.builtin.import_tasks: security.yml
   when: server_release_mode == 'full'
 
-- name: Configure wayvnc VNC server
-  ansible.builtin.import_tasks: wayvnc.yml
-  when: server_release_mode == 'full'
-
 - name: Apply malware protection tasks
   ansible.builtin.import_tasks: malware.yml
   when: server_release_mode == 'full'

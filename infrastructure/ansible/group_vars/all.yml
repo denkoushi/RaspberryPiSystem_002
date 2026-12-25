@@ -103,10 +103,8 @@ admin_allow_nets:
   - "192.168.128.0/24"
   - "100.64.0.0/10"
   - "127.0.0.1/32"
-# VNCポート（信頼ネットワークからのみ許可）
-# 複数のローカルネットワークに対応（会社: 192.168.10.0/24、自宅: 192.168.128.0/24）
-# Tailscale経由でのアクセスも許可（100.64.0.0/10）
-ufw_vnc_allowed_networks:
+# 遠隔画面(VNC)は使わない。5900 の許可は残さない
+ufw_vnc_retired_networks:
   - "192.168.10.0/24"
   - "192.168.128.0/24"
   - "100.64.0.0/10"
@@ -114,15 +112,6 @@ ufw_vnc_allowed_networks:
 pi5_time_server_allowed_networks:
   - "192.168.10.0/24"
 ufw_logging_level: "medium"
-
-# wayvnc設定（Pi5サーバー側のVNCサーバー）
-wayvnc_use_relative_paths: true
-wayvnc_address: "0.0.0.0"  # IPv4/IPv6両対応（IPv6のみの場合は "::"）
-wayvnc_enable_auth: true
-wayvnc_enable_pam: true
-wayvnc_private_key_file: "tls_key.pem"
-wayvnc_certificate_file: "tls_cert.pem"
-wayvnc_rsa_private_key_file: "rsa_key.pem"
 
 caddy_log_dir: "/var/log/caddy"
 alert_script_path: "/opt/RaspberryPiSystem_002/scripts/generate-alert.sh"
@@ -163,6 +152,8 @@ server_unused_systemd_units_to_mask:
   - avahi-daemon.service
   - exim4.service
   - cups.service
+  - wayvnc.service
+  - wayvnc-control.service
 
 # マルウェア対策設定
 clamav_server_enabled: true
@@ -463,7 +454,7 @@ security_monitor_timer_oncalendar: "*:0/15"
 # security-monitor（ports-unexpected）設定
 # - systemd unitから環境変数として注入し、監視ロジックをホスト/環境ごとに調整可能にする
 # - いずれも「空白区切り」を前提とする（bash側の扱いを単純化）
-security_monitor_allowed_listen_ports: "22 80 443 5900 123/udp"
+security_monitor_allowed_listen_ports: "22 80 443 123/udp"
 security_monitor_ignore_processes: "tailscaled"
 security_monitor_ignore_addr_prefixes: "127.0.0.1 ::1 100. fd7a: fe80:"
 
