@@ -3,10 +3,13 @@ import type { Prisma } from '@prisma/client';
 import { readWithLoadSource } from '../grinding-planning-board/load-source-cache.js';
 import { buildLoadSource, type LoadReplacement, type LoadSource } from '../grinding-planning-board/load-source.js';
 
-const tx = vi.hoisted(() => ({ commit: vi.fn(), findMany: vi.fn(async () => [] as { id: string; fseiban: string; version: number }[]) }));
+const tx = vi.hoisted(() => ({ commit: vi.fn(), delta: vi.fn(() => [] as unknown[]), findMany: vi.fn(async () => [] as { id: string; fseiban: string; version: number }[]) }));
 vi.mock('../grinding-planning-board/read-as-of.js', () => ({
   readAsOf: async (read: (client: unknown) => Promise<unknown>) => {
-    const result = await read({ productionScheduleSessakuPieceSet: { findMany: tx.findMany } });
+    const result = await read({
+      $queryRaw: (sql: TemplateStringsArray) => sql[0]!.includes('SELECT pg_current_snapshot()')
+        ? [{ snapshot: '100:100:' }] : tx.delta(),
+      productionScheduleSessakuPieceSet: { findMany: tx.findMany } });
     tx.commit();
     return result;
   }
@@ -24,8 +27,10 @@ const summarize = async (data: LoadSource) => {
   const summary = { load: [], unknownRequiredMinutesCount: Number([...data.bySeiban.keys()][0]) };
   return { all: summary, grinding: summary, cutting: summary };
 };
+const keyFor = (rowPresenceKey: string, pieceSetFingerprint: string, changes = '0') =>
+  ({ rowPresenceKey, pieceSetFingerprint, changes, rows: {} });
 const run = (key: string, build: (client: Prisma.TransactionClient) => Promise<LoadSource>, summary = key) =>
-  readWithLoadSource((client, access) => access.get({ base: key, pieceSetFingerprint: key }, summary, false, () => build(client), summarize));
+  readWithLoadSource((client, access) => access.get(keyFor(key, key), summary, false, () => build(client), summarize));
 
 describe('load source sharing', () => {
   it('does not publish a delayed older build over a newer one', async () => {
@@ -54,7 +59,7 @@ describe('load source sharing', () => {
     const earlier = readWithLoadSource(async (_, access) => {
       started.release();
       await ready.wait;
-      return access.get({ base: 'same', pieceSetFingerprint: 'same' }, 'same', false, build, summarize);
+      return access.get(keyFor('same', 'same'), 'same', false, build, summarize);
     });
     await started.wait;
     const later = run('same', build);
@@ -96,7 +101,7 @@ describe('load source sharing', () => {
 
 const piece = (fseiban: string, version = 1) => ({ id: 'set', fseiban, version });
 const read = (base: string, pieceSetFingerprint: string, build: (change?: LoadReplacement) => Promise<LoadSource>, probe = false) =>
-  readWithLoadSource((_, access) => access.get({ base, pieceSetFingerprint }, 'site', probe, build, summarize));
+  readWithLoadSource((_, access) => access.get(keyFor(base, pieceSetFingerprint), 'site', probe, build, summarize));
 
 it.each([false, true])('waits for a different fingerprint before building (commit fails: %s)', async fail => {
   const entered = gate();
@@ -126,7 +131,7 @@ it('patches an older snapshot from the newer entry without replacing it', async 
   const build = vi.fn(async () => source(1));
   const older = readWithLoadSource(async (_, access) => {
     await blocked.wait;
-    return access.get({ base: 'reverse', pieceSetFingerprint: 'old' }, 'site', false, build, summarize);
+    return access.get(keyFor('reverse', 'old'), 'site', false, build, summarize);
   });
   tx.findMany.mockResolvedValueOnce([piece('X')]);
   const newer = await read('reverse', 'new', async () => source(2));
@@ -185,4 +190,72 @@ it('preserves the original source and shares untouched items even under a mixed 
   expect(next.byChild.get('piece:B')).toBe(kept);
   expect(next.byChild.has('piece:A')).toBe(false);
   expect(next.totals.get(kept!.group)).toBe(1);
+});
+
+const change = (source: string, fseiban: string, previousSeenAt: Date | null = null) =>
+  ({ source, fseiban, previousSeenAt });
+const rowRead = (presence: string, changes: string, build: (change?: LoadReplacement) => Promise<LoadSource>,
+  pieceFingerprint = 'same') => readWithLoadSource((_, access) =>
+    access.get(keyFor(presence, pieceFingerprint, changes), 'site', false, build, summarize));
+
+it('waits for another row generation and patches rows and pieces together', async () => {
+  const entered = gate();
+  const blocked = gate();
+  tx.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([piece('B')]);
+  const first = rowRead('wait-rows', '1', async () => {
+    entered.release();
+    await blocked.wait;
+    return source(1);
+  });
+  await entered.wait;
+  tx.delta.mockReturnValueOnce([
+    change('ProductionSchedulePartProcessingType', ''),
+    ...Array.from({ length: 401 }, (_, i) => change('ProductionScheduleRowNote', String(i))),
+    change('ProductionScheduleProgress', '　A　')
+  ]);
+  const build = vi.fn(async () => source(2));
+  const second = rowRead('wait-rows', '2', build, 'new');
+  await new Promise(resolve => setImmediate(resolve));
+  expect(build).not.toHaveBeenCalled();
+  blocked.release();
+  await first;
+  await second;
+  expect(build).toHaveBeenCalledExactlyOnceWith({ source: source(1), seibans: new Set(['　A　', 'B', '']) });
+});
+
+it('reads all rows in an older transaction without publishing over the newer source', async () => {
+  const blocked = gate();
+  const build = vi.fn(async () => source(1));
+  const older = readWithLoadSource(async (_, access) => {
+    await blocked.wait;
+    return access.get(keyFor('backwards', 'same', '1'), 'site', false, build, summarize);
+  });
+  const latest = await rowRead('backwards', '2', async () => source(2));
+  tx.delta.mockReturnValueOnce([change('', '')]);
+  blocked.release();
+  expect((await older)?.all.unknownRequiredMinutesCount).toBe(1);
+  expect(build).toHaveBeenCalledExactlyOnceWith(undefined);
+  expect(await rowRead('backwards', '2', build)).toBe(latest);
+});
+
+it('reuses the same source with fresh summaries when no seibans changed', async () => {
+  const original = source(1);
+  const presence = '2026-12-24';
+  await rowRead(presence, '1', async () => original);
+  tx.delta.mockReturnValueOnce([change('ProductionScheduleRowSeen', 'A', new Date('2026-12-25'))]);
+  const build = vi.fn();
+  const aggregate = vi.fn(summarize);
+  await readWithLoadSource((_, access) =>
+    access.get(keyFor(presence, 'same', '2'), 'site', false, build, aggregate));
+  expect(build).not.toHaveBeenCalled();
+  expect(aggregate.mock.calls[0]![0]).toBe(original);
+});
+
+it('limits the union of changed rows and pieces to 400 seibans', async () => {
+  await rowRead('union', '1', async () => source(1));
+  tx.findMany.mockResolvedValueOnce([piece('extra')]);
+  tx.delta.mockReturnValueOnce(Array.from({ length: 400 }, (_, i) => change('CsvDashboardRow', String(i))));
+  const build = vi.fn(async () => source(2));
+  await rowRead('union', '2', build, 'new');
+  expect(build).toHaveBeenCalledExactlyOnceWith(undefined);
 });

@@ -11,7 +11,8 @@ import { prisma } from '../../../lib/prisma.js';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { getCachedPlanningWinners, resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
-import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
+import { loadSeibanSql } from './load-source.js';
+import { fetchMaxProductNoWinnerRowIdsForDashboard, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { planningPlantScope, type PlanningBoardPlant, isCategoryResource } from './shared.js';
 import { readResourcePlantCodes } from '../resource-master.service.js';
@@ -57,16 +58,35 @@ async function readPlanningLoad(client: Prisma.TransactionClient, params: Parame
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/load');
   const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, undefined, client));
   const generationBefore = generationBeforeRead.loadGenerationToken;
-  const cached = getCachedPlanningWinners(generationBeforeRead.leaderboardGenerationToken);
-  if (cacheOnly && !cached) return;
+  const cached = access ? undefined : getCachedPlanningWinners(generationBeforeRead.leaderboardGenerationToken);
+  if (!access && cacheOnly && !cached) return;
   const [winners, policy, { sendai }] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
-    cached ?? resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { planningSnapshot: true, generationToken: generationBeforeRead.leaderboardGenerationToken }),
+    access ? undefined : cached ?? resolveWinners(),
     getResourceCategoryPolicy({ siteKey: params.siteKey }, client), readResourcePlantCodes(client)
   ]));
   const excludedFseibans = await readScheduleSourceExcludedFseibans(params.scheduleSource, undefined, client);
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, client);
   const loadPresence = await readScheduleRowPresence(client);
-  const where = buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winners.winnerRowIds], { useCCollation: true });
+  function resolveWinners() {
+    return resolveLeaderboardMaterializedWinnersWithGenerationCache(client, {
+      planningSnapshot: true, generationToken: generationBeforeRead.leaderboardGenerationToken
+    });
+  }
+  const baseWhere = (ids: string[]) => buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(
+    PRODUCTION_SCHEDULE_DASHBOARD_ID, ids, { useCCollation: true });
+  async function where(seibans?: Set<string>) {
+    if (!seibans) return baseWhere([...(await resolveWinners()).winnerRowIds]);
+    const keys = [...seibans];
+    const matches = (column: Prisma.Sql) => {
+      const value = loadSeibanSql(column);
+      return Prisma.sql`(${value} = ANY(${keys}::text[])${seibans.has('') ? Prisma.sql` OR ${value} IS NULL` : Prisma.empty})`;
+    };
+    const ids = await fetchMaxProductNoWinnerRowIdsForDashboard({
+      prisma: client, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+      filter: matches(Prisma.sql`"r"."rowData"->>'FSEIBAN'`)
+    });
+    return Prisma.sql`(${baseWhere(ids)}) AND ${matches(Prisma.sql`"CsvDashboardRow"."rowData"->>'FSEIBAN'`)}`;
+  }
   const plantScope = planningPlantScope(sendai, params.plant);
   const plant = plantScope.where();
   const source = access && {
@@ -78,7 +98,7 @@ async function readPlanningLoad(client: Prisma.TransactionClient, params: Parame
   const summary = await perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
     source, resourceMinutes, rowPresenceCutoff: loadPresence.cutoff,
     client,
-    leaderboardMaterializedBaseWhere: Prisma.sql`${withScheduleSourceWhere(where, excludedFseibans)} ${plant}`,
+    leaderboardMaterializedBaseWhere: winners && Prisma.sql`${withScheduleSourceWhere(baseWhere([...winners.winnerRowIds]), excludedFseibans)} ${plant}`,
     excludedFseibans,
     siteKey: params.siteKey,
     category: params.category,

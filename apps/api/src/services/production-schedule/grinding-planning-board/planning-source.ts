@@ -1,4 +1,4 @@
-import { buildMaxProductNoRankedRowsSql, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
+import { fetchMaxProductNoWinnerRowIdsForDashboard, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readScheduleRowPresence, buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { Prisma } from '@prisma/client';
@@ -57,12 +57,11 @@ export function registeredSeibansForPlant(
 }
 
 async function scopedWinners(client: Prisma.TransactionClient, registered: readonly string[]) {
-  const ranked = buildMaxProductNoRankedRowsSql({
+  const ids = await fetchMaxProductNoWinnerRowIdsForDashboard({
+    prisma: client,
     csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
     filter: Prisma.sql`BTRIM("r"."rowData"->>'FSEIBAN') = ANY(${[...registered]}::text[])`
   });
-  const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`WITH ranked AS (${ranked}) SELECT "id" FROM ranked WHERE "rn" = 1`);
-  const ids = rows.map(row => row.id);
   return { winnerRowIds: new Set(ids),
     baseWhere: buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, ids) };
 }

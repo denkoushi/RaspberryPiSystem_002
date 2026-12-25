@@ -3,6 +3,7 @@ import { isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, rec
 import { preparePlanningPieces, clearPlanningPiecesForTests } from './planning-piece-cache.js';
 import { prisma } from '../../../lib/prisma.js';
 import { isRecord } from '../../../lib/type-guards.js';
+import type { GrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
@@ -105,6 +106,7 @@ type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'categ
   generation: Generation;
   snapshot: string;
   readOrder: number;
+  perf?: GrindingPlanningBoardPerformance;
 };
 
 const seiban = (row: PlanningSource['rows'][number]) => valueAsString(asRowData(row.rowData), 'FSEIBAN');
@@ -170,11 +172,13 @@ export async function preparePlanningSource(params: Request) {
   const narrow = !params.includeLaneRevisions && !previous && selected.length * 2 < order.length;
   async function load(missing = order, partial = false): Promise<Entry> {
     const started = Date.now();
-    const [source, resolved] = await Promise.all([
+    const read = () => Promise.all([
       readPlanningSource({ client, siteKey, category, plantScope, policy, deferPieces: true, registeredFseibans: missing,
         scopedWinners: partial || !!audit, fseibans: narrow ? selected : missing, leaderboardGenerationToken: generationToken }),
       resolveSeibanMachineDisplayNamesBatched(missing, client)
     ]);
+    const phase = partial ? 'sourceChangedSeibans' : narrow ? 'sourceSelectedSeibans' : 'sourceAllRows';
+    const [source, resolved] = await (params.perf?.measure(phase, read) ?? read());
     return { started, generation, snapshot: params.snapshot, readOrder, registered: new Set(missing), source, names: resolved.machineNames };
   }
 
