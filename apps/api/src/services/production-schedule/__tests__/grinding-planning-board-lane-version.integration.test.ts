@@ -1466,7 +1466,8 @@ it('requires a dependency inventory decision for Prisma and fixed SQL in the boa
     const ctes = new Set([...code.matchAll(/("?[A-Za-z_]\w*"?)\s*(?:\([^()]*\)\s*)?\bAS\s+(?:(?:NOT\s+)?MATERIALIZED\s+)?\(/gi)]
       .map(([, name]) => name.replaceAll('"', '').toLowerCase()));
     const scanSql = (sql: string, fixedQuery: boolean) => {
-      const relations = /\b(FROM|JOIN|UPDATE|INTO|TRUNCATE(?:\s+TABLE)?)\s+(?:(?:ONLY|LATERAL)\s+)?(?:(?:"?\w+"?)\s*\.\s*)?("[\w]+"|\w+)(?![\w"])/gi;
+      // `FOR UPDATE OF alias` names a row lock target, not a table.
+      const relations = /\b(FROM|JOIN|UPDATE(?!\s+OF\b)|INTO|TRUNCATE(?:\s+TABLE)?)\s+(?:(?:ONLY|LATERAL)\s+)?(?:(?:"?\w+"?)\s*\.\s*)?("[\w]+"|\w+)(?![\w"])/gi;
 
       const relationSql = sql.replace(/\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM\b/gi, 'IS DISTINCT');
       for (const match of relationSql.matchAll(relations)) {
