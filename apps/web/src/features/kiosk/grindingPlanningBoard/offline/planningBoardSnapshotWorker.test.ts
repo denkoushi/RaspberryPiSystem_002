@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { reportKioskException } from '../../errorTelemetry';
 
-import { clearPlanningBoardLocalSnapshots, createPlanningBoardSnapshotStore, normalizeScope } from './planningBoardSnapshotStore';
+import { normalizeScope } from './planningBoardSnapshotStore';
 import { mockSnapshotDb } from './planningBoardSnapshotTestDb';
 
-import type { BoardSnapshot } from './planningBoardSnapshotStore';
+import type { BoardSnapshot, createPlanningBoardSnapshotStore } from './planningBoardSnapshotStore';
 
 vi.mock('idb', () => ({ openDB: vi.fn(), deleteDB: vi.fn() }));
 vi.mock('../../../../api/client', () => ({ getResolvedClientKey: () => 'test-device' }));
@@ -25,15 +25,21 @@ const snapshot = (snapshotId: string, siteKey = 'site-a', category: BoardSnapsho
     scale: 2, mode: 'forward', arrivalFilterEnabled: true, colorBySeiban: false, largeScreen: false, singleResourceCd: null, focusedFseiban: null, scroll: {} }
 });
 
+let clear: () => Promise<boolean>;
 beforeEach(async () => {
+  // A worker failure lasts as long as the page, so each test loads its own copy.
+  vi.resetModules();
+  vi.mocked(reportKioskException).mockClear();
   db = mockSnapshotDb();
-  store = createPlanningBoardSnapshotStore();
+  const module = await import('./planningBoardSnapshotStore');
+  clear = module.clearPlanningBoardLocalSnapshots;
+  store = module.createPlanningBoardSnapshotStore();
   await store.save(snapshot('one'));
 });
 afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  await clearPlanningBoardLocalSnapshots();
+  await clear();
 });
 
 it('keeps the last commit readable while a stalled worker is stopped and the save retries', async () => {
@@ -86,4 +92,20 @@ it('checks the current snapshot on the main thread when worker creation is block
   expect(db.current().board.snapshotId).toBe('two');
   db.lost.add([...db.lastDisplayed.values()][0]!.current);
   expect((await store.restore())?.board.snapshotId).toBe('one');
+});
+
+it('rechecks on the main thread when the worker could not check, and stops using it', async () => {
+  const created = vi.fn();
+  vi.stubGlobal('Worker', class {
+    onmessage!: (event: MessageEvent) => void;
+    constructor() { created(); }
+    terminate() {}
+    postMessage() { this.onmessage(new MessageEvent('message', { data: null })); }
+  });
+  await store.save(snapshot('two'));
+  await store.save(snapshot('three'));
+  expect(created).toHaveBeenCalledOnce();
+  expect(vi.mocked(reportKioskException).mock.calls.filter(([, error]) => String(error).includes('snapshot worker'))).toHaveLength(1);
+  db.lost.add([...db.lastDisplayed.values()][0]!.current);
+  expect((await store.restore())?.board.snapshotId).toBe('two');
 });

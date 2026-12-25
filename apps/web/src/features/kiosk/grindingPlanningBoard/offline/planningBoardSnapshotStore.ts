@@ -73,9 +73,10 @@ function begin(id: string, generation: number) {
 // A save reads stored snapshots before its transaction, so hold later starts until it ends.
 const writes = new Map<string, Promise<void>>();
 
-let workerFailureReported = false;
+// After one failure this page checks on the main thread: another 15-second wait would hold every queued save.
+let workerFailed = false;
 async function checkCurrent(db: IDBPDatabase<SnapshotDB>, ref: string, identity: Identity) {
-  if (typeof Worker !== 'undefined') {
+  if (typeof Worker !== 'undefined' && !workerFailed) {
     let worker: Worker | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -95,10 +96,8 @@ async function checkCurrent(db: IDBPDatabase<SnapshotDB>, ref: string, identity:
       clearTimeout(timer);
       worker?.terminate();
     }
-    if (!workerFailureReported) {
-      workerFailureReported = true;
-      reportKioskException('window_error', new Error('Planning board snapshot worker unavailable'));
-    }
+    workerFailed = true;
+    reportKioskException('window_error', new Error('Planning board snapshot worker unavailable'));
   }
   return checkStoredSnapshot(db, ref, identity);
 }
