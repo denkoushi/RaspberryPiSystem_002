@@ -568,16 +568,30 @@ class RepositoryGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "additions only"):
             self.validate(base, candidate)
 
-    def test_copied_migration_is_rejected(self) -> None:
+    def test_copied_migration_is_checked_as_an_addition(self) -> None:
         source = self.repo.write_migration(
-            "202607140009_source", 'CREATE TABLE "Widget" ("id" INTEGER);\n'
+            "202607140009_source", 'CREATE TABLE "Widget" ("id" INTEGER);\n' * 9
         )
-        source_checksum = hashlib.sha256(source.read_bytes()).hexdigest()
+        applied = {"202607140009_source": hashlib.sha256(source.read_bytes()).hexdigest()}
         base = self.repo.commit("base")
-        self.repo.write_migration("202607140009_copy", source.read_text(encoding="utf-8"))
-        candidate = self.repo.commit("copy migration")
-        with self.assertRaisesRegex(ValueError, "additions only"):
-            self.validate(base, candidate, {"202607140009_source": source_checksum})
+        copy = self.repo.write_migration("202607140009_copy", source.read_text(encoding="utf-8"))
+        self.validate(base, self.repo.commit("copy migration"), applied)
+        copy.write_text(copy.read_text(encoding="utf-8") + 'DROP TABLE "Widget";\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "not allowed|DROP"):
+            self.validate(base, self.repo.commit("copy with a drop"), applied)
+
+    def test_copy_does_not_hide_a_changed_or_moved_source(self) -> None:
+        sql = 'CREATE TABLE "Widget" ("id" INTEGER);\n' * 9
+        source = self.repo.write_migration("202607140009_source", sql)
+        base = self.repo.commit("base")
+        self.repo.write_migration("202607140009_copy", sql)
+        source.write_text(sql + 'CREATE TABLE "Other" ("id" INTEGER);\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "additions only: M "):
+            self.validate(base, self.repo.commit("copy and change the source"))
+        self.repo.write_migration("202607140009_copy2", sql)
+        source.unlink()
+        with self.assertRaisesRegex(ValueError, "additions only: R"):
+            self.validate(base, self.repo.commit("copy twice and remove the source"))
 
     def test_git_diff_error_fails_closed(self) -> None:
         candidate = self.repo.commit("base")

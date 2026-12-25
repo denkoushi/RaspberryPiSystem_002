@@ -569,9 +569,8 @@ def validate_diff_contract(
             "diff",
             "--name-status",
             "-z",
+            # A copy leaves its source untouched, so it is an addition like any other.
             "--find-renames",
-            "--find-copies",
-            "--find-copies-harder",
             "--no-ext-diff",
             "--no-textconv",
             base_commit,
