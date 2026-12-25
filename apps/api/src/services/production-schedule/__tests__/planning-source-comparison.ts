@@ -163,8 +163,8 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
       await seen.createMany({ data: hashes.map(dataHash => ({ dataHash,
         lastSeenAt: dataHash === initial.dataHash ? earlier : midnight })) });
       await check();
-      await db.csvDashboardIngestRun.createMany({ data: hashes.map(messageId => ({
-        csvDashboardId, status: 'COMPLETED', messageId, sourceReceivedAt: midnight, rowSeenRecordedAt: midnight
+      await db.csvDashboardIngestRun.createMany({ data: hashes.slice(0, 1).map(messageId => ({
+        csvDashboardId, status: 'COMPLETED', messageId, sourceReceivedAt: midnight, scheduleDayCompletedAt: midnight
       })) });
       expect(await check()).toHaveLength(3);
       // An ongoing import must not affect the earlier reader.

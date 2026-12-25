@@ -61,6 +61,7 @@ beforeEach(() => {
     $queryRaw: async (query: TemplateStringsArray, _dashboardId: string, ids: unknown) =>
       query.join?.('?').includes('FOR NO KEY UPDATE') && Array.isArray(ids) ? ids.map((id) => ({ id })) : [{ itemKey: sourceItemId }],
     productionScheduleGrindingPlanningBoardTestBar: { count: mocks.count },
+    csvDashboardIngestRun: { findMany: async () => [] },
     productionScheduleSessakuPieceSet: { findMany: async () => [] }
   }));
   mocks.legacy.mockRejectedValue(legacyReached);

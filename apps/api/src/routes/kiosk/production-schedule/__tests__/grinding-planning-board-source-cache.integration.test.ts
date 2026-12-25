@@ -261,8 +261,8 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     await compare('none');
     await db.csvDashboardRow.deleteMany({ where: { dataHash: mailHash } });
     await compare('none');
-    await db.csvDashboardIngestRun.createMany({ data: messages.map(messageId => ({
-      csvDashboardId, messageId, status: 'COMPLETED' as const, rowSeenRecordedAt: now, sourceReceivedAt: new Date('2099-01-01')
+    await db.csvDashboardIngestRun.createMany({ data: messages.slice(0, 1).map(messageId => ({
+      csvDashboardId, messageId, status: 'COMPLETED' as const, scheduleDayCompletedAt: now, sourceReceivedAt: new Date('2099-01-01')
     })) });
     expect((await compare('all')).items).toHaveLength(0);
   } finally {
