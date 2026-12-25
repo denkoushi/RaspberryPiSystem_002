@@ -44,6 +44,8 @@ async function fixture(run: (f: Fixture) => Promise<void>) {
       for (const id of [dashboardId, mailDashboardId]) {
         await tx.csvDashboard.upsert({ where: { id }, create: { id, name: `mail-changed-only-${id}`, columnDefinitions: [], templateConfig: {} }, update: {} });
       }
+      // ほかの試験が残した行も1通目で「消えた行」として記録されるので、空から始める。
+      await tx.productionScheduleFkojunstMailStatus.deleteMany({ where: { sourceCsvDashboardId: mailDashboardId } });
       const prefix = randomUUID().slice(-12);
       const seiban = (name: string) => `${prefix}-${name}`;
       const addProduct = async (name: string, resourceCd = '021') => (await tx.csvDashboardRow.create({ data: {
