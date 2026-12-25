@@ -172,6 +172,17 @@ describe('BusinessHermesService', () => {
     expect(result).toMatchObject({ status: 'unknown', reasonCode: 'HERMES_RESPONSE_UNKNOWN', message: null, targetKey: null });
   });
 
+  it('shows guidance that repeats a numeric product number', async () => {
+    const session = { ...createSession(), productNo: '20261225' };
+    const service = new BusinessHermesService({
+      sessionService: { getDetail: vi.fn().mockResolvedValue(session) } as unknown as AssemblyWorkSessionService,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ known: true, message: '製番 20261225 の丸数字1を10 N·mで締めます。', targetKey: 'current-bolt' }) } }] }), { status: 200 })),
+      config: { provider: 'dgx', baseUrl: 'https://business-hermes.test', apiKey: 'secret', model: 'model', timeoutMs: 1000 }
+    });
+
+    await expect(service.guide({ sessionId: 'session-1', clientDeviceId: 'device-a', uiRevision: 'r1', eventCode: 'USER_REQUEST' })).resolves.toMatchObject({ status: 'ready' });
+  });
+
   it('hides guidance whose torque is neither official nor in the procedure body', async () => {
     const service = new BusinessHermesService({
       sessionService: { getDetail: vi.fn().mockResolvedValue(createSession()) } as unknown as AssemblyWorkSessionService,

@@ -36,7 +36,14 @@ describe('hasUnsupportedTorque', () => {
     '締付トルクは24±3 N·mです。',
     '締付トルクは24 kgf·cmです。',
     '締付トルクは24 kN·mです。',
-    '締付トルクは24 lbf·ftです。'
+    '締付トルクは24 lbf·ftです。',
+    '締付トルクは25 N×mです。',
+    '範囲は22 N·m-25 N·mです。',
+    '範囲は22 Nm-25です。',
+    '範囲は22 N-m-25です。',
+    '25 N/mで締めます。',
+    '25 newton metersで締めます。',
+    '締付トルクは24 ft·lbです。'
   ])('裏付けの無いトルクを見つける: %s', (message) => {
     expect(hasUnsupportedTorque(message, bolt(), '目次')).toBe(true);
   });
@@ -49,6 +56,9 @@ describe('hasUnsupportedTorque', () => {
     '締付トルクは24±2 N·mです。',
     'ボルトM8x25 - 24 N·mで締め付けます。',
     'M8x25 を対角の順に締め、トルクを2回確認し、4本とも合いマークを見ます。',
+    '範囲は22 N·m-26 N·mです。',
+    '次の値で締めます。 - 24 N·m',
+    '2つの部品を3点で支え、1周目は仮締め、2周目に24 N·mで締めます。',
     '対象を確認してください。'
   ])('正しい案内は通す: %s', (message) => {
     expect(hasUnsupportedTorque(message, bolt(), '目次')).toBe(false);
@@ -65,6 +75,13 @@ describe('hasUnsupportedTorque', () => {
     expect(hasUnsupportedTorque('締付トルクは25 N·mです。', bolt(), body)).toBe(true);
     expect(hasUnsupportedTorque('24 N·mです。25で締めます。', bolt(), body)).toBe(true);
     expect(hasUnsupportedTorque('24 N·mで締めます。使用温度は25 ℃以上です。', bolt(), body)).toBe(false);
+  });
+
+  it('案内役に渡した製番や文書名の数は認めるが、トルクの裏付けにはしない', () => {
+    const context = ['20261225', '2号機', '手順書 25'];
+    expect(hasUnsupportedTorque('製番 20261225 の対象です。24 N·mで締めます。', bolt(), '目次', context)).toBe(false);
+    expect(hasUnsupportedTorque('製番 20261299 の対象です。24 N·mで締めます。', bolt(), '目次', context)).toBe(true);
+    expect(hasUnsupportedTorque('締付トルクは25です。', bolt(), '目次', context)).toBe(true);
   });
 
   it('正式値が kgf·cm のときも同じ単位で照合する', () => {

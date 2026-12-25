@@ -541,7 +541,9 @@ export class BusinessHermesService {
       if (!parsed || !parsed.known || parsed.targetKey !== 'current-bolt') {
         return { status: 'unknown', uiRevision: input.uiRevision, message: null, targetKey: null, evidence, reasonCode: 'HERMES_RESPONSE_UNKNOWN' };
       }
-      if (hasUnsupportedTorque(parsed.message, context.bolt, context.procedureBody)) {
+      const { session, evidence: { documentTitle, pageIndex } } = context;
+      const otherContext = [session.productNo, session.targetUnit, session.currentAreaId ?? '', session.currentBoltId ?? '', documentTitle, String(pageIndex)];
+      if (hasUnsupportedTorque(parsed.message, context.bolt, context.procedureBody, otherContext)) {
         logger.warn({ reasonCode: 'HERMES_TORQUE_MISMATCH', sessionId: input.sessionId, rejectedMessage: parsed.message }, 'Business Hermes guide torque rejected');
         return { status: 'unknown', uiRevision: input.uiRevision, message: null, targetKey: null, evidence, reasonCode: 'HERMES_TORQUE_MISMATCH' };
       }
