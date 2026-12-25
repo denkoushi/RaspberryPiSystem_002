@@ -1,0 +1,154 @@
+---
+# 遠隔画面 (wayvnc) は Tailscale と localhost からだけ受ける。
+# 再起動後に active でなければ drop-in を戻して失敗させる。
+- name: Check whether wayvnc is installed
+  ansible.builtin.command: systemctl cat wayvnc.service
+  register: kiosk_vnc_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: tailscale_enabled | default(false)
+
+- name: Report that wayvnc is not installed
+  ansible.builtin.debug:
+    msg: "wayvnc が無いので適用しない: {{ inventory_hostname }}"
+  when:
+    - tailscale_enabled | default(false)
+    - kiosk_vnc_unit.rc | default(1) != 0
+
+- name: Check whether the wayvnc drop-in already exists
+  ansible.builtin.stat:
+    path: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf
+  register: kiosk_vnc_dropin_before
+  when:
+    - tailscale_enabled | default(false)
+    - kiosk_vnc_unit.rc | default(1) == 0
+
+- name: Limit wayvnc to the tailnet
+  when:
+    - tailscale_enabled | default(false)
+    - kiosk_vnc_unit.rc | default(1) == 0
+  block:
+    - name: Verify that the kernel enforces IPAddressDeny
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --quiet
+          - --wait
+          - --collect
+          - -p
+          - IPAddressDeny=any
+          - /usr/bin/python3
+          - -c
+          # exit 0 only when the connection to its own listener is blocked
+          - >-
+            import socket,sys;
+            s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen();
+            c=socket.socket(); c.settimeout(2);
+            sys.exit(0 if c.connect_ex(s.getsockname()) else 1)
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Check whether wayvnc is running
+      ansible.builtin.command: systemctl is-active wayvnc.service
+      register: kiosk_vnc_active_before
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Ensure the wayvnc drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/wayvnc.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Back up the existing wayvnc drop-in
+      ansible.builtin.copy:
+        src: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf
+        dest: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf.bak
+        remote_src: true
+        mode: "0644"
+      when: kiosk_vnc_dropin_before.stat.exists
+
+    - name: Deploy the wayvnc drop-in
+      ansible.builtin.copy:
+        content: |
+          [Service]
+          IPAddressDeny=any
+          IPAddressAllow=localhost {{ ufw_vnc_allowed_networks | default([]) | join(' ') }}
+        dest: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: kiosk_vnc_dropin
+
+    - name: Reload systemd for the wayvnc drop-in
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: kiosk_vnc_dropin is changed
+
+    - name: Restart the running wayvnc to apply the drop-in
+      ansible.builtin.systemd:
+        name: wayvnc.service
+        state: restarted
+      when:
+        - kiosk_vnc_dropin is changed
+        - kiosk_vnc_active_before.rc | default(1) == 0
+
+    - name: Verify wayvnc is active after the restart
+      ansible.builtin.command: systemctl is-active wayvnc.service
+      register: kiosk_vnc_active_after
+      changed_when: false
+      until: kiosk_vnc_active_after.rc == 0
+      retries: 5
+      delay: 2
+      when:
+        - kiosk_vnc_dropin is changed
+        - kiosk_vnc_active_before.rc | default(1) == 0
+
+    - name: Remove the wayvnc drop-in backup
+      ansible.builtin.file:
+        path: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf.bak
+        state: absent
+  rescue:
+    - name: Restore the previous wayvnc drop-in
+      ansible.builtin.copy:
+        src: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf.bak
+        dest: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf
+        remote_src: true
+        mode: "0644"
+      when:
+        - kiosk_vnc_dropin | default({}) is changed
+        - kiosk_vnc_dropin_before.stat.exists | default(false)
+
+    - name: Remove the new wayvnc drop-in
+      ansible.builtin.file:
+        path: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf
+        state: absent
+      when:
+        - kiosk_vnc_dropin | default({}) is changed
+        - not (kiosk_vnc_dropin_before.stat.exists | default(false))
+
+    - name: Reload systemd with the previous settings
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: kiosk_vnc_dropin | default({}) is changed
+
+    - name: Restart wayvnc with the previous settings
+      ansible.builtin.systemd:
+        name: wayvnc.service
+        state: restarted
+      when:
+        - kiosk_vnc_dropin | default({}) is changed
+        - kiosk_vnc_active_before.rc | default(1) == 0
+
+    - name: Remove the wayvnc drop-in backup after rollback
+      ansible.builtin.file:
+        path: /etc/systemd/system/wayvnc.service.d/10-tailnet-only.conf.bak
+        state: absent
+
+    - name: Fail because the wayvnc drop-in was rolled back
+      ansible.builtin.fail:
+        msg: "wayvnc tailnet limit failed and was rolled back: {{ (ansible_failed_result.msg | default('unknown') | string)[:300] }}"

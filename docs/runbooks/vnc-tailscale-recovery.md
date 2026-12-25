@@ -122,7 +122,7 @@ ssh -N \
 |---------|------|
 | Tailscale接続 | `tailscale status`（Pi5で実行）。Pi4/Pi3が`offline`なら端末復旧を先に |
 | VNCサービス | Pi5経由でSSH→Pi4/Pi3し、`systemctl status wayvnc` または `systemctl status vncserver-x11-serviced` |
-| UFW（Pi4/Pi3） | Pi4/Pi3でUFW有効時は `100.64.0.0/10` からの5900を許可する必要あり |
+| UFW（Pi4/Pi3） | キオスクは wayvnc の drop-in で Tailscale だけを受ける。Pi4/Pi3でUFW有効時は `100.64.0.0/10` からの5900を許可する必要あり |
 
 ---
 

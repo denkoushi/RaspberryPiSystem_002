@@ -294,7 +294,7 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
 5. Pi5 の起動設定(メモリ cgroup): [ホストの調整](#ホストの調整メモリ-cgroupswap)(`PI5_CGROUP_MEMORY_ENABLE=true` と手での再起動)。
 6. Pi4・Pi3 の kiosk / client / signage / common ロール
    - common は `distrusted-intermediates` と `restore-mptcp`、signage は `kms-preflight` と `display-mode` だけが標準の経路から呼ばれる。client ロール(`haizen-agent.yml`、`nfc-agent.yml`、`barcode-agent.yml`、`network.yml` など)と、signage・common のほかの task は標準の経路から呼ばれない。
-   - kiosk ロールで届くのは、`release_kiosk` が `tasks_from` で呼ぶ task(`clamav`、`package-integrity`、`display-self-heal`、`wifi-self-heal`、`usb-audio-input`、`rpi-swap-upgrade`、`resolve-browser`。`ibus` は `--first-install` のときだけ)。`roles/kiosk/tasks/main.yml` が直接持つ物(`firefox-chrome.yml`、`diagnose-ime.yml` など)は今の入口から動かない。
+   - kiosk ロールで届くのは、`release_kiosk` が `tasks_from` で呼ぶ task(`clamav`、`package-integrity`、`display-self-heal`、`wifi-self-heal`、`usb-audio-input`、`rpi-swap-upgrade`、`resolve-browser`、`ssh-hardening`、`vnc-tailnet-only`。`ibus` は `--first-install` のときだけ)。`ssh-hardening` は `release_signage` からも呼ぶので signage にも届く。`roles/kiosk/tasks/main.yml` が直接持つ物(`firefox-chrome.yml`、`diagnose-ime.yml` など)は今の入口から動かない。
    - 届け方: 手で当てず、`release_kiosk` から呼ぶように直す(#2386、#2408 の方式)。
 7. Pi5 の API・Web に渡す inventory の値: `release_pi5` の環境の束ね(`business-hermes-chat-prepare.yml` など)に足した値だけが届く。新しい値はそこへ足す(#2963 の方式)。`business-hermes-chat-prepare.yml` は、新しい版を入れる反映(`release_pi5_route == 'fresh'`)で、`business_hermes_chat_enabled` が有効なときだけ流れる。
    - vault(`host_vars/raspberrypi5/vault.yml`)の値だけを変えるときは、暗号化した vault を PR で main に入れ、その commit を標準の反映で流す。image を変えるためだけの変更は要らない。vault だけの commit でも main の CI が API・Web の image を作り直し、image ID が変わるので、反映は `settled` ではなく `fresh` になり、API は新しい側で作り直されて束ねた値を読む。

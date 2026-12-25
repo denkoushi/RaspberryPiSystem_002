@@ -164,6 +164,11 @@
         - zero-edge-agent.service
         - status-agent.timer
 
+    - name: Apply the shared kiosk SSH hardening
+      ansible.builtin.include_role:
+        name: kiosk
+        tasks_from: ssh-hardening
+
   handlers:
     - name: Restart zero-edge-agent
       ansible.builtin.systemd:

@@ -30,16 +30,14 @@ ufw_ssh_allowed_networks:
   - "<社内 LAN のアドレス帯>"    # ローカルネットワーク
   - "100.64.0.0/10"      # Tailscaleネットワーク
 ufw_vnc_allowed_networks:
-  - "<社内 LAN のアドレス帯>"
-  - "<社内 LAN のアドレス帯>"
-  - "100.64.0.0/10"    # Tailscaleネットワーク（2026-02-28追加）
+  - "100.64.0.0/10"    # Tailscaleネットワーク
 ```
 
 **UFWの動作**:
 - ✅ **デフォルトポリシー**: 全着信を拒否（`deny`）
 - ✅ **許可ポート**: HTTP（80）、HTTPS（443）のみ
 - ✅ **SSH（22）**: 信頼ネットワークのみ許可（ローカル/Tailscale）
-- ✅ **VNC（5900）**: 信頼ネットワークのみ許可（ローカル/Tailscale）
+- ✅ **VNC（5900）**: Tailscale からだけ受ける（Pi5 の UFW は標準の反映では届かないので `harden-server-ports.yml` を流す。手順は [deployment.md](../guides/deployment.md#種類と届け方)）
 - ✅ **PostgreSQL（5432）**: UFWで**ブロック**されている（許可リストにない）
 - ✅ **API（8080）**: UFWで**ブロック**されている（許可リストにない）
 
