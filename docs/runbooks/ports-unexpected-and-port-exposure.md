@@ -59,9 +59,10 @@ systemctl list-timers --no-pager | grep security-monitor || true
 
 1. **不要サービス由来**（例: rpcbind/avahi/exim4/cups など）
    - 方針: **stop + disable + mask**（LISTEN自体を消す）
-2. **必要だが露出経路を限定すべき**（例: VNCなど）
+   - 遠隔画面(VNC)は使わない。サービスは止めて mask している。
+2. **必要だが露出経路を限定すべき**
    - 方針: bind先の制限 + UFW制限（LAN限定等）
-3. **必要で、運用上の“想定内”露出**（例: 22/80/443/5900など）
+3. **必要で、運用上の“想定内”露出**（例: 22/80/443など）
    - 方針: `ALLOWED_LISTEN_PORTS` へ追加（systemd Environment / Ansible変数で管理）
 4. **Tailscale/loopback/link-local等のノイズ**
    - 方針: `SECURITY_MONITOR_IGNORE_*` の設定で除外（Ansible変数で管理）

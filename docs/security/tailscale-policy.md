@@ -121,11 +121,7 @@ Tailscale SSHを使う場合は（有料プランでの利用を検討する場�
 
 ### Stage 1: 最小Allowlist（まず壊さない）- grants形式（推奨）
 
-**VNC接続（RealVNC経由）**:
-
-- **標準運用**: `tag:admin -> tag:server: tcp:5900` のみを許可し、Pi5を運用入口にする
-- **Pi4/Pi3へのVNC**: `tag:server -> tag:kiosk/signage: tcp:5900` を許可し、Macからは **Pi5経由のSSHトンネル** で接続する（`tag:admin -> tag:kiosk/signage` の直接許可は行わない）
-- 2026-03-06実機検証: 上記ACL追加後、Pi5からPi4×2/Pi3の5900に到達可能。MacでSSHトンネルを張り、RealVNCで3台とも表示可能を確認
+遠隔画面(VNC)は使わない。サービスは止めて mask している。5900 は許可しない。
 
 ```json
 {
@@ -133,7 +129,7 @@ Tailscale SSHを使う場合は（有料プランでの利用を検討する場�
     {
       "src": ["tag:admin"],
       "dst": ["tag:server"],
-      "ip": ["tcp:22", "tcp:443", "tcp:5900", "tcp:8443"]
+      "ip": ["tcp:22", "tcp:443", "tcp:8443"]
     },
     {
       "src": ["tag:kiosk", "tag:signage"],
@@ -144,16 +140,6 @@ Tailscale SSHを使う場合は（有料プランでの利用を検討する場�
       "src": ["tag:server"],
       "dst": ["tag:kiosk", "tag:signage"],
       "ip": ["tcp:22"]
-    },
-    {
-      "src": ["tag:server"],
-      "dst": ["tag:kiosk"],
-      "ip": ["tcp:5900"]
-    },
-    {
-      "src": ["tag:server"],
-      "dst": ["tag:signage"],
-      "ip": ["tcp:5900"]
     },
     {
       "src": ["tag:server"],

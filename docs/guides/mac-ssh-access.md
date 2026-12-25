@@ -404,6 +404,8 @@ sudo tailscale up --advertise-tags=tag:server
 
 ## RealVNC経由でのPi5アクセス（Tailscale経由）
 
+VNC は 2026-12-25 に廃止。以下は過去の記録。
+
 ### 概要
 
 SSH接続が失敗した場合（fail2ban Banなど）、RealVNC経由でPi5のデスクトップにアクセスして復旧作業を行うことができます。
@@ -511,6 +513,8 @@ SSH接続が失敗した場合（fail2ban Banなど）、RealVNC経由でPi5の�
 ---
 
 ## RealVNC経由でのPi4/Pi3アクセス（Pi5経由SSHトンネル）
+
+VNC は 2026-12-25 に廃止。以下は過去の記録。
 
 採用方式: Pi5経由SSHトンネル。
 手順と復旧は [vnc-tailscale-recovery.md](../runbooks/vnc-tailscale-recovery.md) の 1・3.4・3.5・4 を参照。

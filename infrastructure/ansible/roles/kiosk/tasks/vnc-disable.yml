@@ -1,0 +1,22 @@
+---
+# 遠隔画面(VNC)は使わない。wayvnc は止めて mask する(パッケージは残す)。
+- name: List the installed system unit files for wayvnc
+  ansible.builtin.command:
+    argv: [systemctl, list-unit-files, --no-legend, --no-pager]
+  register: kiosk_vnc_unit_files
+  changed_when: false
+  check_mode: false
+
+- name: Pick the wayvnc units that exist
+  ansible.builtin.set_fact:
+    kiosk_vnc_existing_units: >-
+      {{ ['wayvnc.service', 'wayvnc-control.service']
+      | intersect(kiosk_vnc_unit_files.stdout_lines | map('regex_replace', '\s.*$', '') | list) }}
+
+- name: Stop, disable and mask wayvnc
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: "{{ kiosk_vnc_existing_units }}"
