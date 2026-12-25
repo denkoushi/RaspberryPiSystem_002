@@ -11,6 +11,7 @@ if __package__:
     from .docker_image_retention_model import (
         ALLOWED_REPOSITORIES,
         ANSWER_CACHE_REPOSITORIES,
+        HERMES_PREVIOUS_REFERENCE,
         HERMES_REPOSITORIES,
         IMAGE_ID_RE,
         MAXIMUM_CANDIDATES_PER_RUN,
@@ -32,6 +33,7 @@ else:
     from docker_image_retention_model import (
         ALLOWED_REPOSITORIES,
         ANSWER_CACHE_REPOSITORIES,
+        HERMES_PREVIOUS_REFERENCE,
         HERMES_REPOSITORIES,
         IMAGE_ID_RE,
         MAXIMUM_CANDIDATES_PER_RUN,
@@ -110,9 +112,10 @@ def _superseded_hermes_ids(snapshot: DockerSnapshot) -> frozenset[str]:
     """Return the Hermes versions that are older than the previous one.
 
     Hermes is pinned by digest, so it has no release SHA to match against the
-    retention record.  Every deploy pulls the pinned version again and updates
-    LastTagTime, so the last pulled older version is the previous one that a
-    ``--pull never`` rollback uses.
+    retention record.  A deploy tags the version it replaced, which a
+    ``--pull never`` rollback uses.  The last pulled older version is kept too,
+    for replacements made before that tag or by an interrupted deploy.  This
+    assumes every pull updates LastTagTime, as the Pi5 containerd store does.
     """
 
     hermes = [
@@ -129,7 +132,11 @@ def _superseded_hermes_ids(snapshot: DockerSnapshot) -> frozenset[str]:
         (image for image in hermes if image.created < oldest_current),
         key=lambda image: (image.arrived_at, image.image_id),
     )
-    return frozenset(image.image_id for image in older[:-1])
+    return frozenset(
+        image.image_id
+        for image in older[:-1]
+        if HERMES_PREVIOUS_REFERENCE not in image.repo_tags
+    )
 
 
 def _candidate_images(

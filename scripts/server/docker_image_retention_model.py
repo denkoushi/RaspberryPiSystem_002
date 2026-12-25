@@ -61,6 +61,8 @@ ANSWER_CACHE_REPOSITORIES = frozenset(
     for owner in (GITHUB_OWNER, *HISTORICAL_GITHUB_OWNERS)
 )
 HERMES_REPOSITORIES = frozenset({"nousresearch/hermes-agent"})
+# Tag a deploy puts on the version it replaced.
+HERMES_PREVIOUS_REFERENCE = "nousresearch/hermes-agent:raspisys-previous"
 ALLOWED_REPOSITORIES = (
     API_REPOSITORIES
     | WEB_REPOSITORIES

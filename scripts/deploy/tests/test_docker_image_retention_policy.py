@@ -36,8 +36,9 @@ def cache(number: int, sha: str | None = None, **values):
     return image(f"cache-{sha}", f"{CACHE}:{sha}", **values)
 
 
-def hermes(version: str, created: datetime, arrived: datetime):
-    return image(version, f"{HERMES}:{version}", created=created, arrived=arrived)
+def hermes(version: str, created: datetime, arrived: datetime, *tags: str):
+    references = (f"{HERMES}:{version}", *tags)
+    return image(version, *references, created=created, arrived=arrived)
 
 
 def release_state():
@@ -113,6 +114,30 @@ class DockerImageRetentionPolicyTests(unittest.TestCase):
         self.assertEqual(candidates, {oldest.image_id})
         self.assertEqual(reasons[previous.image_id], "retainedHermesVersion")
         self.assertEqual(reasons[failed.image_id], "retainedHermesVersion")
+
+    def test_hermes_keeps_the_replaced_version_after_a_failed_update(self) -> None:
+        older = hermes("1.0.1", day(9, 1), day(9, 2))
+        tag = model.HERMES_PREVIOUS_REFERENCE
+        # Tagging at the successful deploy moves LastTagTime past the failed pull.
+        replaced = hermes("1.0.3", day(10, 1), day(12, 2), tag)
+        failed = hermes("1.0.5", day(11, 1), day(11, 2))
+        used = hermes("1.0.7", day(12, 1), day(12, 2))
+        candidates, reasons = select([older, replaced, failed, used], used=[used])
+        self.assertEqual(candidates, {older.image_id, failed.image_id})
+        self.assertEqual(reasons[replaced.image_id], "retainedHermesVersion")
+
+    def test_hermes_tagged_version_is_kept_after_an_older_one_is_pulled(self) -> None:
+        repulled = hermes("a", day(9, 1), day(12, 3))
+        other = hermes("b", day(9, 15), day(9, 16))
+        replaced = hermes("c", day(10, 1), day(10, 2), model.HERMES_PREVIOUS_REFERENCE)
+        another = hermes("d", day(11, 1), day(11, 2))
+        used = hermes("e", day(12, 1), day(12, 2))
+        candidates, reasons = select(
+            [repulled, other, replaced, another, used], used=[used]
+        )
+        self.assertEqual(candidates, {other.image_id, another.image_id})
+        self.assertEqual(reasons[repulled.image_id], "retainedHermesVersion")
+        self.assertEqual(reasons[replaced.image_id], "retainedHermesVersion")
 
     def test_hermes_without_a_container_is_never_removed(self) -> None:
         versions = [hermes(str(month), day(month, 1), day(month, 2)) for month in (8, 9, 10)]

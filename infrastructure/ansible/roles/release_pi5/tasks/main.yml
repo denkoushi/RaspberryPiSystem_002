@@ -71,6 +71,22 @@
       ansible.builtin.import_tasks: gateway-recreate.yml
       when: lookup('ansible.builtin.env', 'PI5_GATEWAY_RECREATE') == 'true'
 
+    # Image metadata cannot tell the version that was running from a newer one
+    # whose update failed, so mark the replaced version for daily retention.
+    - name: Tag the replaced business Hermes version for image retention
+      ansible.builtin.command:
+        argv: [docker, image, tag, "{{ item }}", "nousresearch/hermes-agent:raspisys-previous"]
+      loop: >-
+        {{
+          ([release_pi5_business_hermes_existing_image | default('')]
+           + (release_pi5_chat_before | default([]) | selectattr('service', 'equalto', 'business-hermes-chat')
+              | map(attribute='image') | list))
+          | reject('in', ['', release_pi5_business_hermes_image, business_hermes_chat_image | default('')])
+          | unique | list
+        }}
+      changed_when: true
+      when: release_pi5_healthy | default(false) | bool
+
     - name: Retire the separate guide and proxy after successful fresh commit without volumes
       ansible.builtin.command:
         argv: "{{ release_pi5_compose_argv + ['--profile', 'business-hermes', 'rm', '--stop', '--force', 'business-hermes', 'business-hermes-egress'] }}"
