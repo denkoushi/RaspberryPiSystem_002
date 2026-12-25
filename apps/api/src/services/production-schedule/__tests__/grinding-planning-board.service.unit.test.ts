@@ -1407,16 +1407,17 @@ describe('grinding planning board service orchestration', () => {
       return { entered, release };
     };
 
+    const listOnlySite = (siteKey: string) => {
+      const query = mocks.prisma.$queryRaw.getMockImplementation()!;
+      mocks.prisma.$queryRaw.mockImplementation(async (sql: unknown) =>
+        JSON.stringify(sql).includes('UNION') && JSON.stringify(sql).includes('ProductionScheduleGrindingPlanningBoardState')
+          ? [{ siteKey }] : query(sql));
+    };
+
     it('hits startup payload and load caches through the real readers with the UI request keys', async () => {
       vi.useFakeTimers();
       const snapshotStore = createStore();
-      const query = mocks.prisma.$queryRaw.getMockImplementation()!;
-      mocks.prisma.$queryRaw.mockImplementation(async (sql: unknown) => {
-        if (JSON.stringify(sql).includes('UNION') && JSON.stringify(sql).includes('ProductionScheduleGrindingPlanningBoardState')) {
-          return [{ siteKey: 'site-a' }];
-        }
-        return query(sql);
-      });
+      listOnlySite('site-a');
       const warmup = createGrindingPlanningBoardStartupWarmup({ enabled: true, delayMs: 45_000, snapshotStore });
       const create = vi.spyOn(snapshotStore, 'create');
       try {
@@ -1463,10 +1464,7 @@ describe('grinding planning board service orchestration', () => {
 
     it('keeps a warmed payload and announces its site when the arrivals cannot be read', async () => {
       vi.useFakeTimers();
-      const query = mocks.prisma.$queryRaw.getMockImplementation()!;
-      mocks.prisma.$queryRaw.mockImplementation(async (sql: unknown) =>
-        JSON.stringify(sql).includes('UNION') && JSON.stringify(sql).includes('ProductionScheduleGrindingPlanningBoardState')
-          ? [{ siteKey: 'site-a' }] : query(sql));
+      listOnlySite('site-a');
       mocks.findMaterialArrivalStatusByPart.mockRejectedValueOnce(new Error('connection lost'));
       const warmed = vi.fn(async () => undefined);
       setGrindingPlanningBoardWarmListener(warmed);
