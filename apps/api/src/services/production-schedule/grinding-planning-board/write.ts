@@ -1,6 +1,6 @@
 import { orderChanges, recordChanges } from './target-changes.js';
 import { advanceVersion } from './seiban-write.js';
-import { changedOverrideValues, changedRankOverride, writeRankOverrides, type NextOverride } from './override-batch-write.js';
+import { changedOrderRows, changedOverrideValues, writeRankOverrides, type NextOverride } from './override-batch-write.js';
 import { activePlanningItem, resourceSeibanOrder, assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { savedItemsWithLaterBars } from './saved-items.js';
 import { departurePositions, restoreLanes, readOverrideLanes, type CheckedLanes } from './override-lanes.js';
@@ -8,13 +8,13 @@ import { boardTarget, planningBoardRankBand, savedPlanningBoardAlternateRank } f
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
 import { discoverSourceRows } from './write-source.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
-import { clearedTestBarMount, hasPlanningTestBars, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
+import { clearedTestBarMount, hasPlanningTestBars, mixedPlanningLane, readPlanningLaneResource, readPlanningLanes, readPlanningTestBars, reorderPlanningTestBarLane } from './test-bars.js';
 import { resolvePieceOverrideBase } from './piece-override-base.js';
 import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, sessakuPieceKeyFromRow, sessakuPieceIdFromItemId, sessakuPieceItemIds, readSessakuPieceSets, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardRankRequest, GrindingPlanningBoardRankResponse, GrindingPlanningBoardOverridesRequest, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceMoveBody, GrindingPlanningBoardResourceOrderBulkBody, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardResourceCapacityResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardTestBar, GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardRankRequest, GrindingPlanningBoardRankResponse, GrindingPlanningBoardOverridesRequest, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceMoveBody, GrindingPlanningBoardResourceOrderBulkBody, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardResourceCapacityResponse } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
@@ -303,12 +303,22 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
         }
       }
       if (params.entryOrder) {
-        const rows = [...applied.current.byItemId.values(), ...previousTests ?? []];
-        const ranks = params.items.filter(i => i.alternateRank != null);
-        for (const cd of new Set(ranks.map(i => i.resourceCd ?? planningBarResource(rows.find(r => r.itemId === i.itemId)!)))) {
-          const lane = ranks.filter(i => (i.resourceCd ?? planningBarResource(rows.find(r => r.itemId === i.itemId)!)) === cd);
-          const old = rows.filter(i => planningBarResource(i) === cd && lane.some(r => r.itemId === i.itemId)).sort((x,y) => (x.alternateRank ?? Infinity) - (y.alternateRank ?? Infinity));
-          await recordChanges(client, params.siteKey, 'entryOrder', orderChanges(old, lane.sort((x,y) => x.alternateRank! - y.alternateRank!).map(i => i.itemId), params.movedIds));
+        // The request may hold only the bars whose numbers change, so compare the order of the whole lane.
+        const lane = applied.lanes?.current ?? applied.current;
+        const items = [...lane.byItemId.values()], tests = previousTests ?? [];
+        const requested = new Map(params.items.map(i => [i.itemId, i]));
+        const rankOf = (bar: GrindingPlanningBoardBar) => {
+          const rank = requested.get(bar.itemId)?.alternateRank;
+          return rank === undefined ? bar.alternateRank : rank;
+        };
+        const nextItems = items.map(i => ({ ...i, alternateRank: rankOf(i), entered: requested.get(i.itemId)?.entered ?? i.entered,
+          effectiveResourceCd: requested.get(i.itemId)?.resourceCd ?? planningBarResource(i) }));
+        const nextTests = tests.map(i => ({ ...i, alternateRank: rankOf(i) ?? i.alternateRank, resourceCd: requested.get(i.itemId)?.resourceCd ?? i.resourceCd }));
+        const ranked = [...nextItems, ...nextTests].filter(i => requested.get(i.itemId)?.alternateRank != null);
+        for (const cd of new Set(ranked.map(planningBarResource))) {
+          const order = (rows: readonly GrindingPlanningBoardItem[], bars: readonly GrindingPlanningBoardTestBar[]) =>
+            mixedPlanningLane(rows, bars, resourceSeibanOrder(lane.state, policy)(cd), cd).filter(i => requested.get(i.itemId)?.alternateRank !== null);
+          await recordChanges(client, params.siteKey, 'entryOrder', orderChanges(order(items, tests), order(nextItems, nextTests).map(i => i.itemId), params.movedIds));
         }
       }
       let projectedItems = projectCurrentItems(applied.current, applied.overrides);
@@ -456,7 +466,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       await recordChanges(client, params.siteKey, 'resource-order', [boardTarget('order', source.itemId)]);
       const bandItems = ordered.filter((item) => planningBoardRankBand(item, true) === sourceSpecialDueBand);
       if (bandItems.length > MAX_ALTERNATE_RANK) throw new ApiError(400, '資源CD内のアイテム数が上限を超えています', undefined, 'RESOURCE_ORDER_LIMIT_EXCEEDED');
-      const changed = bandItems.flatMap((item, index) => changedRankOverride(params.siteKey, current.overrides, item.itemId, item.parentItemId, index + 1) ?? []);
+      const changed = changedOrderRows(params.siteKey, current.overrides, bandItems);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
       const projectedItems = projectCurrentItems(current, overrides);
       return { sourceRevision: boardRevision(lockedState),
@@ -588,8 +598,10 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
         resourceSeibanOrder(state, policy)(resource), 'resource', 'alternate');
       const pins = new Map(items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]));
       await recordChanges(client, params.siteKey, 'resource-order/bulk', orderChanges(before, itemIds, move ? [move.itemId] : params.movedIds === 'all' ? itemIds : params.movedIds, pins));
-      const changed = rankedItemIds.flatMap((itemId, index) =>
-        changedRankOverride(params.siteKey, current.overrides, itemId, current.byItemId.get(itemId)?.parentItemId, index + 1, pins.get(itemId)) ?? []);
+      const ranked = new Set(rankedItemIds);
+      const wholeLane = pane !== undefined && ![...current.byItemId.values()].some(item => !ranked.has(item.itemId) && !item.isCompleted &&
+        item.alternateRank != null && planningBarResource(item) === resource && registered.has(item.fseiban));
+      const changed = changedOrderRows(params.siteKey, current.overrides, rankedItemIds.map(id => current.byItemId.get(id)!), pins, wholeLane);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
       const projected = projectCurrentItems(current, overrides);
       const result = { restorePositions, sourceRevision: boardRevision(state),

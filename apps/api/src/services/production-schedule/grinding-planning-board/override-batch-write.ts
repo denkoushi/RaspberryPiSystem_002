@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { CONTIGUOUS_RANKS, resourceOrderRanks, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
@@ -67,6 +68,21 @@ export function changedRankOverride(
 ): OverrideBatchRow | undefined {
   const values = changedOverrideValues(itemKey, overrides.get(itemKey), rankOverride(overrides, itemKey, parentItemId, alternateRank, orderPinned));
   return values && { id: randomUUID(), siteKey, itemKey, ...values };
+}
+
+/** The rows an order save must write: bars whose shown rank or pin changes. */
+export function changedOrderRows(
+  siteKey: string, overrides: CurrentProjection['overrides'], items: GrindingPlanningBoardItem[],
+  pins?: ReadonlyMap<string, boolean | undefined>, wholeLane = true
+): OverrideBatchRow[] {
+  // Bars outside the request keep their ranks, so the request can reuse ranks only when it holds the whole lane.
+  const ranks = wholeLane ? resourceOrderRanks(items.map(item => item.alternateRank), CONTIGUOUS_RANKS) : items.map((_, index) => index + 1);
+  return items.flatMap((item, index) => {
+    const pin = pins?.get(item.itemId);
+    // Compare the displayed placement first so an unchanged piece can keep inheriting its parent.
+    if (item.alternateRank === ranks[index] && (pin === undefined || pin === item.orderPinned)) return [];
+    return changedRankOverride(siteKey, overrides, item.itemId, item.parentItemId, ranks[index]!, pin) ?? [];
+  });
 }
 
 /** The item's placement (its own or the parent piece's) with the requested rank and optional pin. */

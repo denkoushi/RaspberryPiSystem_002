@@ -148,7 +148,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       console.info({ path, withId, count: refs.length, bytes, ms: Math.round(performance.now() - start) });
       const saved = response.json<GrindingPlanningBoardResourceOrderResponse>();
       const after = new Map(saved.items.map(i => [i.itemId, i]));
-      expect(itemIds.every((key, i) => after.get(key)?.alternateRank === i + 1)).toBe(true);
+      // Bars that already sort correctly keep their ranks, so only the first ten equal their position.
+      const ranks = itemIds.map(key => after.get(key)?.alternateRank ?? 0);
+      expect(ranks.slice(0, 10)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+      expect(ranks.every((rank, i) => i === 0 || rank > ranks[i - 1]!)).toBe(true);
       if (moving) expect(after.get(mover.itemId)?.effectiveResourceCd).toBe('021');
       else expect(after.get(itemIds[0]!)?.orderPinned).toBe(true);
       const persisted = await db.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey }, orderBy: { alternateRank: 'asc' } });
@@ -167,6 +170,52 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         }
       }
     }, 60000);
+
+  // A terminal that still runs the older screen numbers every bar by its position, so it sends the whole lane after a gap.
+  describe('entered orders from the older screen on a lane with gaps', () => {
+    const ids = (refs: readonly { itemId: string }[]) => refs.map(i => i.itemId);
+    const olderOrder = async () => {
+      const { lane: full } = await snapshot();
+      await db.productionScheduleGrindingPlanningBoardOverride.updateMany({
+        where: { siteKey, itemKey: { in: ids(full.slice(-6)) } }, data: { alternateRank: { increment: 100 }, version: { increment: 1 } }
+      });
+      const { body, lane } = await snapshot();
+      const head = lane.slice(0, -6);
+      const tail = lane.slice(-6);
+      const order = [tail[5]!, ...tail.slice(0, 5)];
+      const payload = { sourceRevision: 'board', entryOrder: true, movedIds: [order[0]!.itemId], laneCategory: 'cutting',
+        laneRevisions: { '021': body.laneRevisions['021'] },
+        items: order.map((ref, i) => ({ ...ref, alternateRank: head.length + i + 1, expectedMountedResourceCd: null })) };
+      return { payload, before: ids(lane), expected: ids([...head, ...order]) };
+    };
+
+    it('saves the requested order, and only once for a repeated operation ID', async () => {
+      const { payload, before, expected } = await olderOrder();
+      expect(expected).not.toEqual(before);
+      const id = randomUUID();
+      const first = await put('overrides', payload, id);
+      expect(first.statusCode, first.body.slice(0, 500)).toBe(200);
+      const saved = await snapshot();
+      expect(ids(saved.lane)).toEqual(expected);
+      const repeated = await put('overrides', payload, id);
+      expect(repeated.statusCode).toBe(200);
+      expect(repeated.json()).toEqual(first.json());
+      expect((await snapshot()).lane).toEqual(saved.lane);
+    }, 60000);
+
+    it('rejects a queued order after another terminal moved a bar, and keeps that move', async () => {
+      const { payload } = await olderOrder();
+      const { body, lane } = await snapshot();
+      const refs = [lane.at(-1)!, ...lane.slice(0, -1)];
+      const other = await put(bulk, { ...body, itemIds: ids(refs), itemRevisionTags: tags(refs), movedIds: [refs[0]!.itemId], itemChecks: [refs[0]] }, randomUUID(), 'B');
+      expect(other.statusCode, other.body.slice(0, 500)).toBe(200);
+      const moved = await snapshot();
+      const queued = await put('overrides', payload, randomUUID());
+      expect(queued.statusCode).toBe(409);
+      expect((await snapshot()).lane).toEqual(moved.lane);
+      expect(ids(moved.lane)).toEqual(ids(refs));
+    }, 60000);
+  });
 
   it.each([bulk, 'resource-move'])('rejects %s when another terminal pinned an unmoved bar', async path => {
     const { body, lane, others } = await snapshot();
@@ -200,7 +249,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
 
   it('reorders a test bar while retaining the other slots', async () => {
     await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
-      csvDashboardId, siteKey, sequence: 1, resourceCd: '021', minutes: 30, alternateRank: 3103
+      csvDashboardId, siteKey, sequence: 1, resourceCd: '021', minutes: 30, alternateRank: 9000
     } });
     const { body, testBars } = await snapshot();
     const test = testBars[0]!;

@@ -276,6 +276,66 @@ describe('atomic resource move with real item projection', () => {
     return { request, lanes, leftKey: buildGrindingPlanningBoardRowItemId(left.rowData) };
   }
 
+  async function gappedLane() {
+    const { planningLaneRevisions } = await import('../grinding-planning-board/lane-revisions.js');
+    const { sessakuPieceKeyFromRow } = await import('../sessaku-pieces/piece-key.js');
+    const rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 19].map(rank => ({ ...row, id: String(rank), rowData: { ...row.rowData, FHINCD: 'P' + rank } }));
+    const keys = rows.map(r => buildGrindingPlanningBoardRowItemId(r.rowData));
+    overrides = new Map(rows.map((r, i) => [keys[i]!, savedOverride({ itemKey: keys[i], alternateRank: Number(r.id) })]));
+    const details = new Map(rows.map(r => [r.id, detail]));
+    mocks.source.readWinnerRowsByIds.mockResolvedValue(rows);
+    mocks.source.readWinnerRowsByFseibans.mockResolvedValue(rows);
+    mocks.source.readWinnerRowsByLogicalKeyFseibans.mockResolvedValue(rows);
+    mocks.source.readRowDetails.mockResolvedValue(details);
+    mockLockedRows(...rows.map(r => r.id));
+    const read = () => projectGrindingPlanningBoard({ rows, details, overrides, ranks: { rows: new Map() },
+      seibanOrder: ['S'], category: 'grinding', isResourceInCategory: () => true }).items;
+    const save = (order: number[]) => {
+      const before = read();
+      mocks.source.readLaneCandidateKeys.mockResolvedValueOnce(rows.map(r => sessakuPieceKeyFromRow(r.rowData)));
+      return updateGrindingPlanningBoardResourceOrderBulk({ siteKey: 'site', sourceRevision: 'board', resourceCd: '305',
+        laneCategory: 'grinding', laneRevisions: planningLaneRevisions(before, [], () => ['S'], ['305']),
+        items: order.map(i => ref(before.find(item => item.itemId === keys[i])!)) });
+    };
+    const lanes = () => planningLaneRevisions(read(), [], () => ['S'], ['305']);
+    return { keys, first: keys.slice(0, 10).map((_, i) => i), read, save, lanes };
+  }
+
+  it('writes only the displaced row in a gapped lane and restores the order on undo', async () => {
+    const { keys, first, read, save } = await gappedLane();
+    for (const order of [[...first, 10, 12, 11, 13], [...first, 10, 11, 12, 13]]) {
+      const saved = await save(order);
+      const after = read().sort((a, b) => a.alternateRank! - b.alternateRank!);
+      expect(after.map(item => item.itemId)).toEqual(order.map(i => keys[i]));
+      expect(saved.items.map(ref)).toEqual(after.map(ref));
+      expect(saved.items.map(item => item.alternateRank)).toEqual(after.map(item => item.alternateRank));
+    }
+    expect(writeRanks.mock.calls.map(([sql]) => sql.values[4])).toEqual([[keys[12]], [keys[12]]]);
+  });
+
+  it('records the dragged bar even when its number is the only one sent', async () => {
+    const { boardTarget } = await import('@raspi-system/shared-types');
+    mocks.cutting.mockReturnValue(true);
+    try {
+      const { keys, read, lanes } = await gappedLane();
+      const dragged = read().find(item => item.itemId === keys[10])!;
+      await updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', entryOrder: true, movedIds: [keys[10]!],
+        laneRevisions: lanes(), items: [{ ...ref(dragged), alternateRank: 16 }] });
+      const recorded = mocks.tx.$executeRaw.mock.calls.filter(([sql]) =>
+        String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"')).map(call => call.at(-1));
+      expect(recorded).toEqual([[boardTarget('order', keys[10]!)]]);
+    } finally {
+      mocks.cutting.mockReturnValue(false);
+    }
+  });
+
+  it('numbers a partial request from one because unsent bars keep their ranks', async () => {
+    const { keys, read, save } = await gappedLane();
+    await save([13, 10]);
+    const ranks = new Map(read().map(item => [item.itemId, item.alternateRank]));
+    expect(keys.map(key => ranks.get(key))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 2, 14, 15, 1]);
+  });
+
   it('returns both guarded lanes including untouched origin rows with the saved versions and display fields', async () => {
     const { readMovedLaneItems } = await import('../grinding-planning-board/read.js');
     const { request, lanes } = await guardedMove();
