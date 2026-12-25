@@ -756,7 +756,7 @@ describe('unit order preview and writes', () => {
     expect(h.result.current.history).toHaveLength(1);
     const displayed = () => planningBoardLaneBars('021', h.result.current.queue.items, [], input.seibans);
     expect(displayed().map(item => item.itemId)).toEqual(sourceIds);
-    expect(displayed()[1]!.alternateRank).toBe(20.5);
+    expect(displayed()[1]).toMatchObject({ alternateRank: null, displayRank: 20.5 });
     expect(h.calls[1]!.items[0]).not.toHaveProperty('alternateRank');
     await act(async () => h.calls[1]!.resolve({ sourceRevision: 'source-2', items: [{ ...moved, itemRevision: 'restored', version: moved.version + 2 }] }));
     expect(displayed()[1]!.alternateRank).toBe(17);

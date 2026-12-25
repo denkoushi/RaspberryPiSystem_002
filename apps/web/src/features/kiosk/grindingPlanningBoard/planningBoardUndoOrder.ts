@@ -59,7 +59,7 @@ export function planningBoardUndoOrder({ resourceCd, ids, items, previous, arriv
     after: (before === null ? remaining.at(-1) : remaining[remaining.indexOf(before) - 1]) ?? null }));
   if (runs.length) {
     const ranks = restoreDisplayRanks(items, runs);
-    const displayed = laneBars(items.map(item => ranks.has(item.itemId) ? { ...item, alternateRank: ranks.get(item.itemId)! } : item));
+    const displayed = laneBars(items.map(item => ranks.has(item.itemId) ? { ...item, displayRank: ranks.get(item.itemId)! } : item));
     if (displayed.length !== target.length || displayed.some((item, i) => item.itemId !== target[i])) return { itemIds };
   }
   return { itemIds, runs };

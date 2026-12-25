@@ -1,7 +1,7 @@
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, grindingPlanningBoardLaneKey, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from './planningBoardItemResource';
-import { resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
+import { resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardRank, resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
 
 import type { PlanningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
 import type { EnteredOrderPatch } from './gantt/planningBoardEnteredOrder';
@@ -209,7 +209,7 @@ export function restoreDisplayRanks(items: readonly GrindingPlanningBoardItem[],
   for (const run of runs) {
     const rankOf = (id: string | null) => {
       const item = id === null ? undefined : neighbours.get(id);
-      return item && (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') === run.resourceCd ? item.alternateRank : null;
+      return item && (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') === run.resourceCd ? resolveGrindingPlanningBoardRank(item, 'alternate') : null;
     };
     const after = rankOf(run.after), before = rankOf(run.before);
     if (after == null && before == null) continue;
@@ -247,7 +247,9 @@ export function applyOptimisticOverride(
     ...(resourceChanged || request.entered === false ? { mountedResourceCd: null } : {}),
     effectiveDueDate: nextDue,
     ...(request.entered === undefined ? {} : { entered: request.entered }),
-    alternateRank: displayRank ?? savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
+    alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
+    // A conflict may have dropped the return itself from the request.
+    displayRank: resourceChanged ? displayRank : undefined,
     specialDue: request.specialDue === null ? null : item.specialDue,
     ...(request.specialDue !== undefined ? { pendingSpecialDue: request.specialDue } : {})
   };
