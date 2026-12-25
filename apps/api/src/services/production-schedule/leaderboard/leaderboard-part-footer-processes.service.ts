@@ -81,30 +81,15 @@ export async function buildLeaderboardFooterChipsByPartKeyForScheduleRows(params
     deviceScopeKey: locationKey
   });
 
-  const targetKeyRows = uniquePartKeysInDisplayOrder.map((key) => {
+  const targets = uniquePartKeysInDisplayOrder.map((key) => {
     const t = tripleByPartKey.get(key);
     if (!t) {
       throw new Error('[leaderboard-footer] internal: part key missing in triple map');
     }
-    return Prisma.sql`(${t.seibanJoinKey}, ${t.productNo}, ${t.fhincd})`;
+    return t;
   });
 
-  const sqlRows = await readFooterProcessRows(prisma, Prisma.sql`
-    WITH "targetKeys" ("seibanJoinKey", "productNo", "fhincd") AS (
-      VALUES ${Prisma.join(targetKeyRows, ',')}
-    ),
-    "matchedRows" AS (
-      SELECT "CsvDashboardRow".*
-      FROM "CsvDashboardRow"
-      INNER JOIN "targetKeys"
-        ON BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') = "targetKeys"."seibanJoinKey"
-        AND "targetKeys"."seibanJoinKey" <> ''
-        AND COALESCE(NULLIF(BTRIM("CsvDashboardRow"."rowData"->>'ProductNo'), ''), '') = "targetKeys"."productNo"
-        AND BTRIM("CsvDashboardRow"."rowData"->>'FHINCD') = "targetKeys"."fhincd"
-        AND "targetKeys"."fhincd" <> ''
-      WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        AND "CsvDashboardRow"."supersededAt" IS NULL
-    )`, preferDisplayedRowSql);
+  const sqlRows = await readFooterProcessRows(prisma, targets, preferDisplayedRowSql);
 
   const resourceNameMap = await getResourceNameMapByResourceCds(sqlRows.map((r) => r.fsigencd));
 
@@ -165,10 +150,25 @@ export async function buildLeaderboardFooterChipsByPartKeyForScheduleRows(params
 
 export function readFooterProcessRows(
   client: Prisma.TransactionClient,
-  matchedRows: Prisma.Sql,
+  targets: ReadonlyArray<{ seibanJoinKey: string; productNo: string; fhincd: string }>,
   preferDisplayedRowSql = Prisma.empty
 ) {
-  return client.$queryRaw<FooterSqlRow[]>(Prisma.sql`${matchedRows},
+  return client.$queryRaw<FooterSqlRow[]>(Prisma.sql`
+    WITH "targetKeys" ("seibanJoinKey", "productNo", "fhincd") AS (
+      VALUES ${Prisma.join(targets.map((t) => Prisma.sql`(${t.seibanJoinKey}, ${t.productNo}, ${t.fhincd})`), ',')}
+    ),
+    "matchedRows" AS (
+      SELECT "CsvDashboardRow".*
+      FROM "CsvDashboardRow"
+      INNER JOIN "targetKeys"
+        ON BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') = "targetKeys"."seibanJoinKey"
+        AND "targetKeys"."seibanJoinKey" <> ''
+        AND COALESCE(NULLIF(BTRIM("CsvDashboardRow"."rowData"->>'ProductNo'), ''), '') = "targetKeys"."productNo"
+        AND BTRIM("CsvDashboardRow"."rowData"->>'FHINCD') = "targetKeys"."fhincd"
+        AND "targetKeys"."fhincd" <> ''
+      WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        AND "CsvDashboardRow"."supersededAt" IS NULL
+    ),
     "winnerRows" AS (
       SELECT DISTINCT ON (
         COALESCE("matchedRows"."rowData"->>'FSEIBAN', ''),

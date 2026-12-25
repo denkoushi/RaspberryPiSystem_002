@@ -1,12 +1,12 @@
 import { expect, it, vi } from 'vitest';
 import { readPlanningBoardProcessChips } from './process-chips.js';
 
-const { query, delta } = vi.hoisted(() => ({ query: vi.fn(), delta: vi.fn() }));
+const { query, delta, taken } = vi.hoisted(() => ({ query: vi.fn(), delta: vi.fn(), taken: { count: 0 } }));
 vi.mock('../../../lib/prisma.js', () => ({
   prisma: { $transaction: (run: (tx: unknown) => unknown) => run({ $queryRaw: query }) }
 }));
 vi.mock('./planning-source-delta.js', () => ({
-  readSourceSnapshot: async () => 'snapshot',
+  readSourceSnapshot: async () => `snapshot ${taken.count += 1}`,
   readSourceDelta: delta
 }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
@@ -18,7 +18,7 @@ vi.mock('../policies/resource-category-policy.service.js', () => ({
 vi.mock('../resource-master.service.js', () => ({ getResourceNameMapByResourceCds: async () => ({}) }));
 vi.mock('../progress-overview-query.service.js', () => ({ resolveProgressOverviewResourceNames: () => undefined }));
 
-const parts = new Map(['A', 'B'].map(fseiban => [fseiban + '\0\0P', { fseiban }]));
+const parts = new Map(['A', 'B'].map(fseiban => [fseiban + '\0\0P', { fseiban, productNo: '', fhincd: 'P' }]));
 const row = { fseiban: 'A', productNo: '', fhincd: 'P', fsigencd: '021', fkojun: '1', rowId: 'r', isCompleted: false };
 
 async function warm(siteKey: string) {
@@ -59,9 +59,49 @@ it('answers a cached request while another one is still loading', async () => {
   delta.mockResolvedValue({ changed: new Set() });
   let release!: (rows: unknown[]) => void;
   query.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
-  const loading = readPlanningBoardProcessChips({ parts: new Map([['C\0\0P', { fseiban: 'C' }]]), siteKey: 'queue', locationKey: 'queue' });
+  const loading = readPlanningBoardProcessChips({ parts: new Map([['C\0\0P', { fseiban: 'C', productNo: '', fhincd: 'P' }]]), siteKey: 'queue', locationKey: 'queue' });
   await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());
   expect(await read()).toEqual(initial);
   release([]);
   expect(await loading).toEqual({ 'C\0\0P': [] });
+});
+
+it('reads only the parts it has not read yet, also within a cached seiban', async () => {
+  const { read, initial } = await warm('parts');
+  delta.mockResolvedValue({ changed: new Set() });
+  query.mockResolvedValueOnce([{ ...row, fhincd: 'Q', rowId: 'q' }]);
+  const more = new Map([...parts, ['A\0\0Q', { fseiban: 'A', productNo: '', fhincd: 'Q' }]]);
+  expect(await readPlanningBoardProcessChips({ parts: more, siteKey: 'parts', locationKey: 'parts' }))
+    .toEqual({ ...initial, 'A\0\0Q': [{ rowId: 'q', resourceCd: '021', isCompleted: false }] });
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(query.mock.calls[0]![0].values).toContain('Q');
+  expect(query.mock.calls[0]![0].values).not.toContain('P');
+  expect(await read()).toEqual(initial);
+  expect(query).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { name: 'keeps the chips of both', since: undefined, reads: 0 },
+  { name: 'does not keep chips that changed after they were read', since: 'D', reads: 1 }
+])('loads two requests side by side and $name', async ({ since, reads }) => {
+  const siteKey = `together ${since}`;
+  await warm(siteKey);
+  delta.mockReset().mockResolvedValue({ changed: new Set() });
+  const only = (fseiban: string) => readPlanningBoardProcessChips({
+    parts: new Map([[fseiban + '\0\0P', { fseiban, productNo: '', fhincd: 'P' }]]), siteKey, locationKey: siteKey
+  });
+  const release: ((rows: unknown[]) => void)[] = [];
+  query.mockReset().mockImplementation(() => new Promise(resolve => { release.push(resolve); }));
+  const first = only('C'), second = only('D');
+  await vi.waitFor(() => expect(release).toHaveLength(2));
+  release[0]!([{ ...row, fseiban: 'C' }]);
+  await first;
+  if (since) delta.mockResolvedValueOnce({ changed: new Set([since]) });
+  release[1]!([{ ...row, fseiban: 'D' }]);
+  expect((await second)['D\0\0P']).toHaveLength(1);
+  query.mockReset().mockResolvedValue([{ ...row, fseiban: 'D', isCompleted: true }]);
+  expect((await only('C'))['C\0\0P']).toMatchObject([{ isCompleted: false }]);
+  expect(query).not.toHaveBeenCalled();
+  expect((await only('D'))['D\0\0P']).toMatchObject([{ isCompleted: Boolean(since) }]);
+  expect(query).toHaveBeenCalledTimes(reads);
 });

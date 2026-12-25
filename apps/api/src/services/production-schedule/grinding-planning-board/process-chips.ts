@@ -1,6 +1,5 @@
-import { Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildLeaderboardPartFooterChipLookupKey } from '../leaderboard/leaderboard-part-footer-chip-key.js';
 import {
   parseProcessOrder, readFooterProcessRows, type LeaderboardPartFooterProcessItem as Chip
@@ -12,11 +11,12 @@ import { resolveProgressOverviewResourceNames } from '../progress-overview-query
 import { getResourceNameMapByResourceCds } from '../resource-master.service.js';
 import { readSourceDelta, readSourceSnapshot } from './planning-source-delta.js';
 
-type Parts = Map<string, Chip[]>;
+type Chips = Map<string, Chip[]>;
+type Parts = ReadonlyMap<string, { fseiban: string; productNo: string; fhincd: string }>;
 type Cache = {
   snapshot?: string;
-  entries: Map<string, { time: number; parts: Parts }>;
-  pending: Promise<void>;
+  /** Per seiban, the chips of the parts that were requested. */
+  entries: Map<string, { time: number; parts: Chips }>;
 };
 const policies = new Map<string, Cache>();
 const ttl = 12 * 60 * 60 * 1000;
@@ -44,50 +44,35 @@ function prune() {
   }
 }
 
-async function load(client: Prisma.TransactionClient, missing: string[], policy: ResourceCategoryPolicy) {
-  const result = new Map(missing.map(key => [key, new Map<string, Chip[]>()]));
-  if (!missing.length) return result;
-  const rows = await readFooterProcessRows(client, Prisma.sql`
-    WITH "matchedRows" AS (
-      SELECT * FROM "CsvDashboardRow"
-      WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        AND "supersededAt" IS NULL
-        AND BTRIM("rowData"->>'FSEIBAN') IN (${Prisma.join(missing)})
-        AND BTRIM("rowData"->>'FHINCD') <> ''
-    )
-  `);
+async function load(client: Prisma.TransactionClient, missing: Parts, policy: ResourceCategoryPolicy) {
+  const result: Chips = new Map([...missing.keys()].map(key => [key, []]));
+  if (!missing.size) return result;
+  const rows = await readFooterProcessRows(client, [...missing.values()].map(({ fseiban, productNo, fhincd }) => ({ seibanJoinKey: fseiban, productNo, fhincd })));
   const orders = new Map<string, number>();
   for (const row of rows) {
-    const seibanJoinKey = row.fseiban.trim();
-    const productNo = row.productNo.trim();
-    const fhincd = row.fhincd.trim();
-    // The request schema trims all whitespace, but the original SQL matches BTRIM (spaces only).
-    if (productNo !== row.productNo.replace(/^ +| +$/g, '') || fhincd !== row.fhincd.replace(/^ +| +$/g, '')) continue;
     const resourceCd = row.fsigencd.trim();
-    if (!resourceCd || isProductionScheduleExcludedCuttingResourceCd(resourceCd, policy)) continue;
-    const key = buildLeaderboardPartFooterChipLookupKey({ seibanJoinKey, productNo, fhincd });
-    const parts = result.get(seibanJoinKey)!;
-    const chips = parts.get(key) ?? [];
+    const chips = result.get(buildLeaderboardPartFooterChipLookupKey({
+      seibanJoinKey: row.fseiban.trim(), productNo: row.productNo.trim(), fhincd: row.fhincd.trim()
+    }));
+    if (!chips || !resourceCd || isProductionScheduleExcludedCuttingResourceCd(resourceCd, policy)) continue;
     orders.set(row.rowId, parseProcessOrder(row.fkojun) ?? Number.MAX_SAFE_INTEGER);
     chips.push({ rowId: row.rowId, resourceCd, isCompleted: row.isCompleted });
-    parts.set(key, chips);
   }
-  for (const parts of result.values()) {
-    for (const chips of parts.values()) {
-      chips.sort((a, b) => orders.get(a.rowId)! - orders.get(b.rowId)! || a.rowId.localeCompare(b.rowId));
-    }
+  for (const chips of result.values()) {
+    chips.sort((a, b) => orders.get(a.rowId)! - orders.get(b.rowId)! || a.rowId.localeCompare(b.rowId));
   }
   return result;
 }
 
-/** Undefined unless every seiban is cached and unchanged. These requests never wait for another one's load. */
-async function readCached(cache: Cache, seibans: string[]) {
+/** Undefined unless every part is cached and unchanged. */
+async function readCached(cache: Cache, parts: Parts) {
   const base = cache.snapshot;
-  const found = new Map<string, Parts>();
-  for (const key of seibans) {
-    const entry = cache.entries.get(key);
-    if (!entry || entry.time <= Date.now() - ttl) return;
-    found.set(key, entry.parts);
+  const found: Chips = new Map();
+  for (const [key, { fseiban }] of parts) {
+    const entry = cache.entries.get(fseiban);
+    const chips = entry && entry.time > Date.now() - ttl ? entry.parts.get(key) : undefined;
+    if (!chips) return;
+    found.set(key, chips);
   }
   if (!base) return;
   const { snapshot, delta } = await prisma.$transaction(async client => ({
@@ -99,59 +84,72 @@ async function readCached(cache: Cache, seibans: string[]) {
     for (const key of delta.changed) cache.entries.delete(key);
     cache.snapshot = snapshot;
   }
-  return seibans.some(key => delta.changed.has(key)) ? undefined : found;
+  return [...parts.values()].some(({ fseiban }) => delta.changed.has(fseiban)) ? undefined : found;
 }
 
-async function read(cache: Cache, seibans: string[], policy: ResourceCategoryPolicy) {
-  const found = new Map<string, Parts>();
-  // Taken before the transaction: readCached may advance the cache past this transaction's snapshot.
+/** Requests load side by side, as they would without a cache, so a request never waits for the parts of another one. */
+async function read(cache: Cache, parts: Parts, policy: ResourceCategoryPolicy) {
+  const found: Chips = new Map();
+  // Taken before the transaction: another request may advance the cache past this transaction's snapshot.
   const base = cache.snapshot;
   const { snapshot, delta, added } = await prisma.$transaction(async client => {
     const snapshot = await readSourceSnapshot(client);
     const delta = base ? await readSourceDelta(client, base, '', deltaOptions) : undefined;
-    const missing: string[] = [];
-    for (const key of seibans) {
-      const entry = cache.entries.get(key);
-      if (delta && !delta.changed.has(key) && entry && entry.time > Date.now() - ttl) found.set(key, entry.parts);
-      else missing.push(key);
+    const missing = new Map(parts);
+    if (delta) for (const [key, { fseiban }] of parts) {
+      const entry = cache.entries.get(fseiban);
+      const chips = !delta.changed.has(fseiban) && entry && entry.time > Date.now() - ttl ? entry.parts.get(key) : undefined;
+      if (chips) {
+        found.set(key, chips);
+        missing.delete(key);
+      }
     }
+    // Only the missing parts of this request, so a cold cache reads no more rows than a request without one.
     return { snapshot, delta, added: await load(client, missing, policy) };
   }, transaction);
 
-  if (!delta) cache.entries.clear();
-  else for (const key of delta.changed) cache.entries.delete(key);
-  cache.snapshot = snapshot;
+  for (const [key, chips] of added) found.set(key, chips);
+  let changed: ReadonlySet<string> | undefined = new Set();
+  if (cache.snapshot === base) {
+    if (!delta) cache.entries.clear();
+    else for (const key of delta.changed) cache.entries.delete(key);
+    cache.snapshot = snapshot;
+  } else if (added.size) {
+    // Another request advanced the cache meanwhile. Keep only the parts that did not change since they were read,
+    // and none when the cache advances once more, because this check may then be older than the cache.
+    const current = cache.snapshot;
+    const later = await prisma.$transaction(client => readSourceDelta(client, snapshot, '', deltaOptions), transaction);
+    changed = cache.snapshot === current ? later?.changed : undefined;
+  }
+  if (!changed) return found;
   const time = Date.now();
-  for (const [key, parts] of added) {
-    cache.entries.delete(key);
-    cache.entries.set(key, { time, parts });
-    found.set(key, parts);
+  for (const [key, chips] of added) {
+    const { fseiban } = parts.get(key)!;
+    if (changed.has(fseiban)) continue;
+    const entry = cache.entries.get(fseiban);
+    if (entry && entry.time > time - ttl) entry.parts.set(key, chips);
+    else {
+      cache.entries.delete(fseiban);
+      cache.entries.set(fseiban, { time, parts: new Map([[key, chips]]) });
+    }
   }
   prune();
   return found;
 }
 
 export async function readPlanningBoardProcessChips(params: {
-  parts: ReadonlyMap<string, { fseiban: string }>;
+  parts: Parts;
   locationKey: string;
   siteKey?: string;
 }): Promise<Record<string, Chip[]>> {
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey, deviceScopeKey: params.locationKey });
   const key = JSON.stringify(policy);
-  const cache: Cache = policies.get(key) ?? { entries: new Map(), pending: Promise.resolve() };
+  const cache: Cache = policies.get(key) ?? { entries: new Map() };
   policies.set(key, cache);
   if (policies.size > 4) policies.delete(policies.keys().next().value!);
 
-  const seibans = [...new Set([...params.parts.values()].map(part => part.fseiban))];
-  let found = await readCached(cache, seibans);
-  if (!found) {
-    // Serialize loads through publication per policy. Evicted queues can only update their detached cache.
-    const current = cache.pending.then(() => read(cache, seibans, policy));
-    cache.pending = current.then(() => undefined, () => undefined);
-    found = await current;
-  }
-  const loaded = found;
-  const selected = [...params.parts].map(([key, part]) => [key, loaded.get(part.fseiban)?.get(key) ?? []] as const);
+  const loaded = await readCached(cache, params.parts) ?? await read(cache, params.parts, policy);
+  const selected = [...params.parts.keys()].map(key => [key, loaded.get(key) ?? []] as const);
   const names = await getResourceNameMapByResourceCds(selected.flatMap(([, chips]) => chips.map(c => c.resourceCd)));
   return Object.fromEntries(selected.map(([key, chips]) => [key, chips.map(({ rowId, resourceCd, isCompleted }) => {
     const resourceNames = resolveProgressOverviewResourceNames(resourceCd, names);

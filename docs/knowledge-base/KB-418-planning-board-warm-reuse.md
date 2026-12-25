@@ -195,9 +195,10 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 
 - Symptom: `process-chips` took 0.28 s at the median and up to 4.5 s in production, and one screen sends dozens of them in a row.
 - Cause: every request read all schedule rows of its seibans.
-- Fix: `process-chips.ts` keeps the chips per seiban (up to 6,000 seibans, 12 hours) and uses `ProductionSchedulePlanningSourceChange` to reread only the seibans that changed. Requests that the cache can answer do not wait for a load in progress.
+- Fix: `process-chips.ts` keeps the chips of the requested parts per seiban (up to 6,000 seibans, 12 hours) and uses `ProductionSchedulePlanningSourceChange` to reread only the seibans that changed. A request reads only its own missing parts, and requests do not wait for each other. When another request advanced the cache meanwhile, a load keeps only the parts that did not change since it read them.
+- Rejected: loading all parts of a seiban at once, one load at a time. Later requests hit more often, but the first request after a start or an import took up to 5 times as long as before.
 - Limit: requests that together cover more than 6,000 seibans evict each other and read the rows again.
-- Measured on a production copy: 6 requests for 5,367 parts of 521 seiban took 0.04 s instead of 0.64 s when nothing had changed, 0.06 s instead of 1.14 s right after one completion, and 0.32 s instead of 1.31 s for 4 terminals at once. Every reply matched the old one. Filling the cache is slower than the old read: 1.33 s instead of 0.68 s after a start, and 2.36 s instead of 1.27 s after 450 seiban changed at once.
+- Measured on a production copy, two runs, 6 requests for 5,367 parts of 521 seiban: 0.04-0.09 s instead of 0.60-0.81 s when nothing had changed, 0.06-0.07 s instead of 0.76-0.89 s right after one completion, and 0.09-0.11 s instead of 1.08-1.29 s for 4 terminals at once. Every reply matched the old one. When nothing is cached the time stays about the same: 0.73-0.88 s instead of 0.71-0.76 s after a start, and 0.63-1.00 s instead of 0.67-0.78 s after 450 seiban changed at once.
 
 ### One pass for the board source rows (2026-12-23)
 
