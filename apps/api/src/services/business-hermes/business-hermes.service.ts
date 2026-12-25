@@ -10,6 +10,7 @@ import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
 import { getImageOcrLayoutPort } from '../ocr/image-ocr-runtime.js';
 import type { ImageOcrLayoutResult } from '../ocr/ports/image-ocr-layout.port.js';
+import { hasUnsupportedTorque } from './business-hermes-guide-torque.js';
 
 export const BUSINESS_HERMES_EVENT_CODES = ['USER_REQUEST', 'TORQUE_NG', 'PROCEDURE_LOAD_ERROR', 'CHECK_REQUIRED'] as const;
 export type BusinessHermesEventCode = (typeof BUSINESS_HERMES_EVENT_CODES)[number];
@@ -306,7 +307,8 @@ function parseChatIntent(raw: unknown): BusinessHermesChatIntent | null {
   return { scope, partNumber, shootingTarget, clarificationQuestion };
 }
 
-function buildPrompt(input: {
+/** 案内役に渡す項目。答えの数の照合にも同じものを使う。 */
+function buildPromptInput(input: {
   eventCode: BusinessHermesEventCode;
   session: {
     productNo: string;
@@ -324,8 +326,8 @@ function buildPrompt(input: {
   };
   evidence: ProcedureEvidence;
   procedureBody: string;
-}): string {
-  return JSON.stringify({
+}) {
+  return {
     eventCode: input.eventCode,
     currentStatus: {
       productNo: input.session.productNo,
@@ -345,7 +347,14 @@ function buildPrompt(input: {
       pageIndex: input.evidence.pageIndex,
       body: input.procedureBody
     }
-  });
+  };
+}
+
+/** 答えに出てよい番号や名前。手順本文は別に渡す。 */
+function promptContext({ currentStatus, procedureReference }: ReturnType<typeof buildPromptInput>): string[] {
+  return Object.entries({ ...currentStatus, ...procedureReference })
+    .filter(([key]) => key !== 'body')
+    .map(([, value]) => String(value));
 }
 
 export class BusinessHermesService {
@@ -497,6 +506,7 @@ export class BusinessHermesService {
     if (!isConfigured(config)) return this.unavailable(input, evidence, 'HERMES_NOT_CONFIGURED');
 
     const tokenBeforeCall = stateToken(context.session);
+    const promptInput = buildPromptInput({ eventCode: input.eventCode, ...context });
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     const runtime = config.provider === 'dgx' ? this.localLlmRuntime : null;
     let runtimeHeld = false;
@@ -530,7 +540,7 @@ export class BusinessHermesService {
               role: 'system',
               content: 'あなたは業務手順の案内役です。与えられた手順本文と現在状態だけを根拠に、日本語で短く説明してください。手順本文がOCR由来の場合、その読み取り値を正式値として扱わず、数値はcurrentStatusの正式値を使い、OCR本文との矛盾がある場合はknown=falseとしてください。現在の対象を確認できる場合はknown=true、messageは空でない案内、targetKeyは必ず"current-bolt"にしてください。根拠が足りない、または現在の対象を確認できない場合はknown=false、messageは空文字列、targetKeyはnullにしてください。推測や断定をしないでください。JSONのみを返してください。有効な回答例は {"known":true,"message":"現在の対象を正式値で案内します。","targetKey":"current-bolt"} です。形式は {"known":boolean,"message":string,"targetKey":"current-bolt"|null} です。'
             },
-            { role: 'user', content: buildPrompt({ eventCode: input.eventCode, session: context.session, bolt: context.bolt, evidence: context.evidence, procedureBody: context.procedureBody }) }
+            { role: 'user', content: JSON.stringify(promptInput) }
           ]
         }),
         signal: requestController.signal
@@ -539,6 +549,10 @@ export class BusinessHermesService {
       const parsed = parseAssistantOutput(readAssistantContent(await response.json()));
       if (!parsed || !parsed.known || parsed.targetKey !== 'current-bolt') {
         return { status: 'unknown', uiRevision: input.uiRevision, message: null, targetKey: null, evidence, reasonCode: 'HERMES_RESPONSE_UNKNOWN' };
+      }
+      if (hasUnsupportedTorque(parsed.message, context.bolt, context.procedureBody, promptContext(promptInput))) {
+        logger.warn({ reasonCode: 'HERMES_TORQUE_MISMATCH', sessionId: input.sessionId, rejectedMessage: parsed.message }, 'Business Hermes guide torque rejected');
+        return { status: 'unknown', uiRevision: input.uiRevision, message: null, targetKey: null, evidence, reasonCode: 'HERMES_TORQUE_MISMATCH' };
       }
       const latest = await this.sessionService.getDetail(input.sessionId);
       if (!latest || stateToken(latest) !== tokenBeforeCall) {

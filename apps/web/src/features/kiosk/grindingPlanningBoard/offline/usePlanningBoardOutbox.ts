@@ -17,6 +17,7 @@ import { isMinutesWrite, isSettings } from './planningBoardOutboxSettings';
 import { readTimes } from './planningBoardResolution';
 import { partition } from './planningBoardSnapshotStore';
 
+import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
 import type { PlanningBoardWriteGate } from './planningBoardWriteGate';
 import type {
@@ -130,7 +131,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
         },
         changed(data) {
           const source = store;
-          if (!disposed && source) setState(old => old?.store === source && JSON.stringify(old.data) === JSON.stringify(data)
+          if (!disposed && source) setState(old => old?.store === source && old.data === data
             ? old : { data, devicePartition, store: source });
         }
       });
@@ -163,7 +164,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
           setFailed(false);
           setBlocked(online && data.operations.some(op => op.siteKey === site));
           setState(old =>
-            old?.store === store && JSON.stringify(old.data) !== JSON.stringify(data) ? { ...old, data } : old);
+            old?.store === store && old.data !== data ? { ...old, data } : old);
         }).catch(() => { if (!disposed && store === active.current) setFailed(true); });
       }
     }, interval);
@@ -299,7 +300,7 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
 export function enqueueLocalPlanningBoardWrite(params: {
   outbox: ReturnType<typeof usePlanningBoardOutbox> | null;
   base: Confirmed | undefined;
-  local: PlanningBoardOperationRequest;
+  local: PlanningBoardOperationRequest & RestoreDisplay;
   dueSource: 'excel' | 'scaw' | undefined;
   laneResources: readonly (string | null)[] | undefined;
   laneBaseline: GrindingPlanningBoardLaneRevisions | undefined;

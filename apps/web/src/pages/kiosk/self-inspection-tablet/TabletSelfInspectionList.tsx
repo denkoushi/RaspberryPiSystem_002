@@ -16,6 +16,7 @@ import { KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH, kioskSelfInspectionSession
 import { selfInspectionStageLabel } from '../../../features/part-measurement/selfInspectionTableModel';
 import { tabletInspectionPath } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 import { SelfInspectionWorkflowModal } from '../../../features/part-measurement/SelfInspectionWorkflowModal';
+import { showTouchPress } from '../../../features/part-measurement/touchPress';
 import { WorkInstructionTargetChips } from '../../../features/work-instructions/WorkInstructionTargetChips';
 import { WorkInstructionViewerDialog } from '../../../features/work-instructions/WorkInstructionViewerDialog';
 import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
@@ -113,7 +114,7 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
     list.handleProductFilterChange(value);
   };
 
-  return <section className="tsi tsi-list" inert={list.isIssuingPaper}>
+  return <section className="tsi tsi-list" inert={list.isIssuingPaper} onPointerDown={showTouchPress}>
     <header>
       <button className="tsi-btn" onClick={() => window.location.assign('/kiosk/viewer')}>戻る</button>
       <h1 className="mx-1 text-xl font-bold">自主検査</h1>

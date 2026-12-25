@@ -19,28 +19,38 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
   let closing = false;
   let leaderStopped = true;
   const pending = new Set<string>();
+  const earlySites = new Set<string>();
 
   const run = async (priority: boolean) => {
     const stopped = () => closing || (!priority && leaderStopped);
     try {
-      const sites = await prisma.$queryRaw<Array<{ siteKey: string }>>(Prisma.sql`
-        SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardState"
-        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        UNION
-        SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
-        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        ORDER BY "siteKey"
+      const allSites = await prisma.$queryRaw<Array<{ siteKey: string; devices: number }>>(Prisma.sql`
+        SELECT site."siteKey",
+          (SELECT count(*)::int FROM "ClientDevice" device WHERE device."siteKey" = site."siteKey") AS "devices"
+        FROM (
+          SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardState"
+          WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          UNION
+          SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
+          WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        ) site
+        ORDER BY "devices" DESC, site."siteKey"
       `);
+      // The switch waits for the early reads, so they cover only sites with devices, most first. Leader work reads the rest.
+      const deviceSites = allSites.filter(site => site.devices > 0);
+      const sites = priority && deviceSites.length > 0 ? deviceSites : allSites;
       const categories = [...GRINDING_PLANNING_BOARD_PROCESSES, 'all'] as const;
       for (const plant of PRODUCTION_SCHEDULE_PLANTS) {
         if (priority && plant !== 'mishima') continue;
         const requests = priority
           ? GRINDING_PLANNING_BOARD_PROCESSES.flatMap(category => sites.map(({ siteKey }) => ({ siteKey, category })))
-          : sites.flatMap(({ siteKey }) => categories.filter(category => plant !== 'mishima' || category === 'all')
+          : sites.flatMap(({ siteKey }) => categories
+              .filter(category => plant !== 'mishima' || category === 'all' || !earlySites.has(siteKey))
               .map(category => ({ siteKey, category })));
         for (const { siteKey, category } of requests) {
           if (!siteKey.trim()) continue;
           if (stopped()) return;
+          if (priority) earlySites.add(siteKey);
           try {
             await warmGrindingPlanningBoardPayload({
               siteKey, plant, category, view: 'resource', completionFilter: 'incomplete',
@@ -63,8 +73,7 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
     }
   };
 
-  const runRemaining = async () => {
-    await early;
+  const notifyWarmed = async () => {
     for (const siteKey of pending) {
       if (closing || leaderStopped) return;
       pending.delete(siteKey);
@@ -74,7 +83,13 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
         logger.warn({ err: error, siteKey }, 'Grinding planning board warm notification failed');
       }
     }
+  };
+
+  const runRemaining = async () => {
+    await early;
+    await notifyWarmed();
     if (!closing && !leaderStopped) await run(false);
+    await notifyWarmed();
   };
 
   return {

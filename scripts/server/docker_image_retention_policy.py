@@ -10,7 +10,11 @@ from typing import Any, Mapping
 if __package__:
     from .docker_image_retention_model import (
         ALLOWED_REPOSITORIES,
+        ANSWER_CACHE_REPOSITORIES,
+        HERMES_PREVIOUS_REFERENCE,
+        HERMES_REPOSITORIES,
         IMAGE_ID_RE,
+        MAXIMUM_CANDIDATES_PER_RUN,
         MINIMUM_AGE_SECONDS,
         PLAN_KIND,
         PLAN_SCHEMA_VERSION,
@@ -28,7 +32,11 @@ if __package__:
 else:
     from docker_image_retention_model import (
         ALLOWED_REPOSITORIES,
+        ANSWER_CACHE_REPOSITORIES,
+        HERMES_PREVIOUS_REFERENCE,
+        HERMES_REPOSITORIES,
         IMAGE_ID_RE,
+        MAXIMUM_CANDIDATES_PER_RUN,
         MINIMUM_AGE_SECONDS,
         PLAN_KIND,
         PLAN_SCHEMA_VERSION,
@@ -43,6 +51,17 @@ else:
         timestamp,
         validate_string,
     )
+
+
+RETAINED_REASONS = (
+    "containerReferenced",
+    "retainedImage",
+    "retainedReleaseSetRevision",
+    "retainedAnswerCacheRevision",
+    "retainedHermesVersion",
+    "youngerThan24Hours",
+)
+EXCLUSION_REASONS = (*RETAINED_REASONS, "deferredByRunLimit", "notAllowlisted")
 
 
 @dataclass(frozen=True)
@@ -89,6 +108,49 @@ def _image_is_allowlisted(image: ImageRecord) -> bool:
     return bool(repositories) and repositories.issubset(ALLOWED_REPOSITORIES)
 
 
+def _superseded_hermes_ids(snapshot: DockerSnapshot) -> frozenset[str]:
+    """Return the Hermes versions that are older than the previous one.
+
+    Hermes is pinned by digest, so it has no release SHA to match against the
+    retention record.  A deploy tags the version it replaced, which a
+    ``--pull never`` rollback uses.  The last pulled older version is kept too,
+    for replacements made before that tag or by an interrupted deploy.  This
+    assumes every pull updates LastTagTime, as the Pi5 containerd store does.
+    """
+
+    hermes = [
+        image
+        for image in snapshot.images
+        if image.repositories and image.repositories.issubset(HERMES_REPOSITORIES)
+    ]
+    current = [image.created for image in hermes if image.image_id in snapshot.container_image_ids]
+    if not current:
+        # Without a container the current version is unknown.
+        return frozenset()
+    oldest_current = min(current)
+    older = sorted(
+        (image for image in hermes if image.created < oldest_current),
+        key=lambda image: (image.arrived_at, image.image_id),
+    )
+    return frozenset(
+        image.image_id
+        for image in older[:-1]
+        if HERMES_PREVIOUS_REFERENCE not in image.repo_tags
+    )
+
+
+def _retained_release_reason(image: ImageRecord, state: RetentionState) -> str | None:
+    """Return why a retained release keeps this image, or None if it does not."""
+
+    if not image.release_revisions.intersection(state.retained_release_shas):
+        return None
+    if image.repositories.intersection(RELEASE_SET_REPOSITORIES):
+        return "retainedReleaseSetRevision"
+    if image.repositories.intersection(ANSWER_CACHE_REPOSITORIES):
+        return "retainedAnswerCacheRevision"
+    return None
+
+
 def _candidate_images(
     snapshot: DockerSnapshot,
     state: RetentionState,
@@ -98,13 +160,8 @@ def _candidate_images(
     cutoff = now.astimezone(_datetime.timezone.utc) - _datetime.timedelta(
         seconds=MINIMUM_AGE_SECONDS
     )
-    excluded: dict[str, list[str]] = {
-        "containerReferenced": [],
-        "retainedImage": [],
-        "retainedReleaseSetRevision": [],
-        "youngerThan24Hours": [],
-        "notAllowlisted": [],
-    }
+    excluded: dict[str, list[str]] = {reason: [] for reason in EXCLUSION_REASONS}
+    superseded_hermes_ids = _superseded_hermes_ids(snapshot)
     candidates: list[ImageRecord] = []
     for image in snapshot.images:
         if not _image_is_allowlisted(image):
@@ -116,16 +173,32 @@ def _candidate_images(
         if image.image_id in state.retained_image_ids:
             excluded["retainedImage"].append(image.image_id)
             continue
-        if (
-            image.repositories.intersection(RELEASE_SET_REPOSITORIES)
-            and image.release_revisions.intersection(state.retained_release_shas)
-        ):
-            excluded["retainedReleaseSetRevision"].append(image.image_id)
+        release_reason = _retained_release_reason(image, state)
+        if release_reason is not None:
+            excluded[release_reason].append(image.image_id)
             continue
-        if image.created > cutoff:
+        if (
+            image.repositories.intersection(HERMES_REPOSITORIES)
+            and image.image_id not in superseded_hermes_ids
+        ):
+            excluded["retainedHermesVersion"].append(image.image_id)
+            continue
+        if image.arrived_at > cutoff:
             excluded["youngerThan24Hours"].append(image.image_id)
             continue
         candidates.append(image)
+    # Answer caches are by far the most numerous, so they wait behind the rest.
+    candidates.sort(
+        key=lambda image: (
+            bool(image.repositories.intersection(ANSWER_CACHE_REPOSITORIES)),
+            image.arrived_at,
+            image.image_id,
+        )
+    )
+    excluded["deferredByRunLimit"].extend(
+        image.image_id for image in candidates[MAXIMUM_CANDIDATES_PER_RUN:]
+    )
+    del candidates[MAXIMUM_CANDIDATES_PER_RUN:]
     for key in excluded:
         excluded[key].sort()
     return tuple(sorted(candidates, key=lambda image: image.image_id)), excluded
@@ -154,6 +227,18 @@ def build_plan(
     _ensure_retention_ids_present(state, snapshot)
     candidates, excluded = _candidate_images(snapshot, state, now=observed_at)
     candidate_documents = [image.as_document() for image in candidates]
+    images_by_id = {image.image_id: image for image in snapshot.images}
+    retained = [
+        {
+            "id": image_id,
+            "reason": reason,
+            "references": list(
+                images_by_id[image_id].repo_tags or images_by_id[image_id].repo_digests
+            ),
+        }
+        for reason in RETAINED_REASONS
+        for image_id in excluded[reason]
+    ]
     payload: dict[str, Any] = {
         "schemaVersion": PLAN_SCHEMA_VERSION,
         "kind": PLAN_KIND,
@@ -167,6 +252,7 @@ def build_plan(
         "containerReferencedImageIds": sorted(snapshot.container_image_ids),
         "runningContainerImageIds": sorted(snapshot.running_container_image_ids),
         "excluded": excluded,
+        "retained": retained,
         "candidates": candidate_documents,
         "candidateIds": [image.image_id for image in candidates],
         "candidateCount": len(candidates),
@@ -192,6 +278,7 @@ def validate_plan(document: Mapping[str, Any]) -> dict[str, Any]:
         "containerReferencedImageIds",
         "runningContainerImageIds",
         "excluded",
+        "retained",
         "candidates",
         "candidateIds",
         "candidateCount",
@@ -237,14 +324,7 @@ def validate_plan(document: Mapping[str, Any]) -> dict[str, Any]:
     if retained_shas != sorted(set(retained_shas)):
         raise RetentionError("retention plan release SHAs are not canonical", reason="invalid_plan")
     excluded = document["excluded"]
-    excluded_keys = {
-        "containerReferenced",
-        "retainedImage",
-        "retainedReleaseSetRevision",
-        "youngerThan24Hours",
-        "notAllowlisted",
-    }
-    if not isinstance(excluded, dict) or set(excluded) != excluded_keys:
+    if not isinstance(excluded, dict) or set(excluded) != set(EXCLUSION_REASONS):
         raise RetentionError("retention plan exclusions are malformed", reason="invalid_plan")
     for key, value in excluded.items():
         if not isinstance(value, list) or any(
@@ -254,6 +334,19 @@ def validate_plan(document: Mapping[str, Any]) -> dict[str, Any]:
             raise RetentionError(f"retention plan exclusion {key} is malformed", reason="invalid_plan")
         if value != sorted(set(value)):
             raise RetentionError(f"retention plan exclusion {key} is not canonical", reason="invalid_plan")
+    retained = document["retained"]
+    if not isinstance(retained, list) or any(
+        not isinstance(item, dict)
+        or set(item) != {"id", "reason", "references"}
+        or not isinstance(item["references"], list)
+        or any(not isinstance(reference, str) for reference in item["references"])
+        for item in retained
+    ):
+        raise RetentionError("retention plan retained images are malformed", reason="invalid_plan")
+    if [(item["reason"], item["id"]) for item in retained] != [
+        (reason, image_id) for reason in RETAINED_REASONS for image_id in excluded[reason]
+    ]:
+        raise RetentionError("retention plan retained images disagree", reason="invalid_plan")
     candidates = document["candidates"]
     if not isinstance(candidates, list):
         raise RetentionError("retention plan candidates are malformed", reason="invalid_plan")
@@ -264,6 +357,7 @@ def validate_plan(document: Mapping[str, Any]) -> dict[str, Any]:
         expected_candidate_keys = {
             "id",
             "created",
+            "lastTagTime",
             "sizeBytes",
             "repoTags",
             "repoDigests",
@@ -278,6 +372,7 @@ def validate_plan(document: Mapping[str, Any]) -> dict[str, Any]:
                 {
                     "id": candidate["id"],
                     "created": candidate["created"],
+                    "lastTagTime": candidate["lastTagTime"],
                     "size": candidate["sizeBytes"],
                     "repoTags": candidate["repoTags"],
                     "repoDigests": candidate["repoDigests"],

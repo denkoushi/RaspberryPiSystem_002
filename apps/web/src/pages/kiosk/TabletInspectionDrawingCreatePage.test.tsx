@@ -253,6 +253,17 @@ describe('TabletInspectionDrawingCreatePage', () => {
     expect(pointStrip().getAllByRole('button')).toHaveLength(2);
   });
 
+  it('ends the undo opportunity as soon as a number key is touched', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '図面に配置' }));
+    fireEvent.click(button('一点削除'));
+    expect(button('元に戻す')).toBeVisible();
+    fireEvent.pointerDown(tenkey().getByRole('button', { name: 'C', exact: true }));
+    fireEvent.pointerDown(tenkey().getByRole('button', { name: '7', exact: true }));
+    expect(numberField('基準値')).toHaveValue('7');
+    expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull();
+  });
+
   it('undoes AI approval and rejection and records a rejection once the next operation starts', async () => {
     renderPage(tabletEditorPaths.create(visual.id, 'cutting'));
     fireEvent.click(button('閉じる'));
