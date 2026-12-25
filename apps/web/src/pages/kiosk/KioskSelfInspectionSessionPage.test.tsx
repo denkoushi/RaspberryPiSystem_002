@@ -835,34 +835,47 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       measuringInstrumentTagUid: null, values: measurementValues('10.05')
     });
     expect(screen.getByText(message)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '入力を保存' })).toBeEnabled();
+    for (const name of ['入力を保存', '一覧へ']) expect(screen.getByRole('button', { name })).toBeEnabled();
     expect(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ })).toHaveTextContent('10.05');
   });
 
-  it('「入力を保存」から保存が終わるまで測定値と件の番号を止め、押した時の値で1回だけ保存する', async () => {
-    let release!: (entry: SelfInspectionLotEntryDto) => void;
-    apiMocks.upsertDraft.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+  it('「入力を保存」から保存が終わるまで測定値、件の番号、「一覧へ」を止め、押した時の値で1回だけ保存する', async () => {
+    let finishAutosave!: (entry: SelfInspectionLotEntryDto) => void;
+    let finishUpdate!: (entry: SelfInspectionLotEntryDto) => void;
+    apiMocks.upsertDraft.mockReturnValueOnce(new Promise((resolve) => { finishAutosave = resolve; }));
+    apiMocks.updateEntry.mockReturnValueOnce(new Promise((resolve) => { finishUpdate = resolve; }));
     await openAuthenticated();
     enterMeasurements();
     await act(async () => { await vi.advanceTimersByTimeAsync(400); });
     const pointCard = () => within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ });
-    fireEvent.click(pointCard());
-    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
     const field = () => screen.getByRole('textbox', { name: /測定値/ });
     const slot = () => within(document.querySelector<HTMLElement>('[data-self-inspection-entry-slots]')!).getByRole('button');
-    expect(field()).toBeDisabled();
-    expect(slot()).toBeDisabled();
-    expect(pointCard()).toBeEnabled();
+    const back = () => screen.getByRole('button', { name: '一覧へ' });
+    const expectHeld = () => {
+      expect(field()).toBeDisabled();
+      expect(slot()).toBeDisabled();
+      expect(back()).toBeDisabled();
+      expect(pointCard()).toBeEnabled();
+    };
+    fireEvent.click(pointCard());
+    const openedField = field();
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    expectHeld();
     fireEvent.change(field(), { target: { value: '10.07' } });
     expect(field()).toHaveValue('10.05');
-    await act(async () => { release({ ...buildEntry('10.05'), persistenceStatus: 'draft' }); });
+    await act(async () => { finishAutosave({ ...buildEntry('10.05'), persistenceStatus: 'draft' }); });
     await settle();
     expect(apiMocks.updateEntry).toHaveBeenCalledExactlyOnceWith('session-1', 'entry-1', expect.objectContaining({
       values: measurementValues('10.05')
     }));
+    expectHeld();
+    await act(async () => { finishUpdate(buildEntry('10.05')); });
+    await settle();
     expect(apiMocks.createEntry).not.toHaveBeenCalled();
     expect(field()).toBeEnabled();
+    expect(field()).toBe(openedField);
     expect(slot()).toBeEnabled();
+    expect(back()).toBeEnabled();
   });
 
   it('completes an operator session and leaves the refreshed page read-only', async () => {

@@ -33,6 +33,7 @@ type Props = {
   onFitToView: () => void;
   onResumeGuide: () => void;
   onBackToList: () => void;
+  backDisabled?: boolean;
   onReset?: () => void;
   resetDisabled?: boolean;
   workbenchCameraEnabled?: boolean;
@@ -62,6 +63,7 @@ export function SelfInspectionSessionHeader({
   onFitToView,
   onResumeGuide,
   onBackToList,
+  backDisabled = false,
   onReset,
   resetDisabled = false,
   workbenchCameraEnabled = false,
@@ -171,9 +173,15 @@ export function SelfInspectionSessionHeader({
         >
           再開
         </SelfInspectionKioskButton>
-        <SelfInspectionKioskButton type="button" size="compact" onClick={onBackToList}>
+        {/* 速い保存のたびに文字の色が変わって見えないよう、止まった色には替えず、薄さだけを変える。 */}
+        <button
+          type="button"
+          disabled={backDisabled}
+          className={selfInspectionKioskButtonClass({ size: 'compact' })}
+          onClick={onBackToList}
+        >
           一覧へ
-        </SelfInspectionKioskButton>
+        </button>
       </div>
     </div>
   );

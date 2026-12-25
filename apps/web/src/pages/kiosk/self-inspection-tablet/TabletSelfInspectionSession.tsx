@@ -13,6 +13,7 @@ import { tabletInspectionList } from '../../../features/part-measurement/selfIns
 import { resolveSelfInspectionTemplateItemInputStatus } from '../../../features/part-measurement/selfInspectionTemplateItemInputStatus';
 import { showTouchPress } from '../../../features/part-measurement/touchPress';
 import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
+import { useSelfInspectionLeaveLock } from '../useSelfInspectionLeaveLock';
 import { useSelfInspectionSessionActions } from '../useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from '../useSelfInspectionSessionContext';
 
@@ -88,8 +89,9 @@ function Session() {
     if (saveable || editingSaved) confirmLeave(null);
     else ctx.navigate(tabletInspectionList);
   }
-  useBackNavigationGuard(saveable || editingSaved || !!leaving || actions.isAwaitingAutosave, () => {
-    if (!leaving && !actions.isAwaitingAutosave) leaveForList();
+  const isLeaveLocked = useSelfInspectionLeaveLock(actions.isSavingEntry);
+  useBackNavigationGuard(saveable || editingSaved || !!leaving || isLeaveLocked, () => {
+    if (!leaving && !isLeaveLocked) leaveForList();
     return false;
   });
   // 一覧で端末の「戻る」を押したとき、離れたはずの入力画面へ戻らないよう履歴を置き換える。
@@ -101,7 +103,7 @@ function Session() {
     setSavingToLeave(false);
     setLeaving(null);
   }
-  const back = <button className="tsi-btn" disabled={actions.isAwaitingAutosave} onClick={leaveForList}>一覧へ</button>;
+  const back = <button className="tsi-btn" disabled={isLeaveLocked} onClick={leaveForList}>一覧へ</button>;
   if (!session || !ctx.isSessionIdentityReady || !activeDraft || !point || !item) {
     return <div className="tsi flex items-center gap-2">{back}{ctx.resolveError ?? ctx.sessionQuery.error?.message}</div>;
   }

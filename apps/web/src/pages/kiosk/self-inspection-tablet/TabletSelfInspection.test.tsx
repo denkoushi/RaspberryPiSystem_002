@@ -23,7 +23,7 @@ installPopStateGuards();
 const scan = vi.hoisted(() => ({ text: 'MO:２４１２２１０００９' }));
 const api = vi.hoisted(() => ({
   employees: vi.fn(), resources: vi.fn(), schedule: vi.fn(), sessions: vi.fn(), detail: vi.fn(), authenticate: vi.fn(), autosave: vi.fn(),
-  post: vi.fn(), update: vi.fn(), complete: vi.fn()
+  post: vi.fn(), create: vi.fn(), update: vi.fn(), complete: vi.fn()
 }));
 
 const db = vi.hoisted(() => new Map<string, unknown>());
@@ -41,6 +41,7 @@ vi.mock('../../../features/kiosk/offlineImageCache/kioskImageIndexedDb', async i
 vi.mock('../../../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../../../api/client')>(),
   api: { post: api.post },
+  createSelfInspectionEntry: api.create,
   updateSelfInspectionEntry: api.update,
   completeSelfInspectionSession: api.complete,
   getResolvedClientKey: () => 'test',
@@ -357,40 +358,48 @@ async function saveDuringAutosave() {
   return autosave;
 }
 
-it('「入力を保存」の後、自動保存を待つ間は移動と入力を止め、確定の送信中は「一覧へ」だけ使える', async () => {
+it('「入力を保存」から保存が終わるまで移動と入力を止め、押した時の値で1回だけ確定する', async () => {
   const update = held();
   api.update.mockReturnValue(update.promise);
   mount(`${tabletInspectionList}/sessions/one`);
   const autosave = await saveDuringAutosave();
-  for (const name of ['入力を保存', '一覧へ', '2件目', '10.00']) expect(button(name)).toBeDisabled();
-  press('一覧へ');
-  press('2件目');
-  expect(screen.queryByRole('dialog')).toBeNull();
+  const expectHeld = () => {
+    for (const name of ['入力を保存', '一覧へ', '2件目', '10.00']) expect(button(name)).toBeDisabled();
+    press('一覧へ');
+    press('2件目');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  };
+  expectHeld();
   expect(api.update).not.toHaveBeenCalled();
   await autosave.finish(draft);
   await waitFor(() => expect(api.update).toHaveBeenCalled());
-  expect(button('一覧へ')).toBeEnabled();
-  expect(button('2件目')).toBeDisabled();
-  expect(button('10.00')).toBeDisabled();
+  expectHeld();
   await update.finish({ ...draft, persistenceStatus: 'confirmed' });
   await waitFor(() => expect(button('2件目')).toHaveAttribute('aria-pressed', 'true'));
+  expect(button('一覧へ')).toBeEnabled();
   expect(button('10.00')).toBeEnabled();
   expect(api.update).toHaveBeenCalledExactlyOnceWith('one', 'entry1', expect.objectContaining({
     values: [expect.objectContaining({ value: '10.00' })]
   }));
 });
 
-it('確定の送信中の「一覧へ」は、確認せずに一覧へ移る', async () => {
-  api.update.mockReturnValue(held().promise);
+it('自動保存の返事が来なくても5秒で確定を送り、終わらなくても「一覧へ」で離れられる', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  api.create.mockReturnValue(held().promise);
   mount(`${tabletInspectionList}/sessions/one`);
-  await (await saveDuringAutosave()).finish(draft);
-  await waitFor(() => expect(api.update).toHaveBeenCalled());
+  await saveDuringAutosave();
+  await act(() => vi.advanceTimersByTimeAsync(4000));
+  expect(button('一覧へ')).toBeDisabled();
+  expect(api.create).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(api.create).toHaveBeenCalledOnce();
+  expect(button('2件目')).toBeDisabled();
   press('一覧へ');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(listField()).toBeInTheDocument();
 });
 
-it('自動保存を待つ間は、端末の「戻る」でも移らず確認も出さない', async () => {
+it('保存が終わるまでは、端末の「戻る」でも移らず確認も出さない', async () => {
   const { state } = window.history;
   const url = window.location.href;
   window.history.replaceState({ idx: 0 }, '', tabletInspectionList);
