@@ -2,6 +2,8 @@
 
 業務Hermesは、組立キオスクの案内と管理者向けNG提案だけを処理する、業務Pi5上の専用Dockerサービスです。Private Pi5 Hermes、`LOCAL_LLM_*`、`INFERENCE_PROVIDERS_JSON`、Privateの起動停止API、履歴、記憶、skills、認証情報は共有しません。業務APIの専用設定が揃わない場合は案内を `unavailable` とし、締付操作を継続します。本番mockはありません。
 
+案内の文に、作業中のボルトの正式値で裏付けられないトルクが含まれるときは、APIが文を捨てて `unknown`（理由 `HERMES_TORQUE_MISMATCH`）を返します。手順本文だけにあるトルクは、基準値と並べて示すときだけ認めます。通すのは、正式値と等しい数、「2回」「5 mm」のような数え方やトルク以外の量、案内役に渡した番号と名前だけで、ほかの数を含む文は捨てます。力の「500 N」や重さの「2 kg」も、トルクの書き損じと区別できないので捨てます。画面には「根拠を確認できないため案内を表示できません」と出ます。捨てた文はAPIのログの `rejectedMessage` で確かめられます。
+
 業務相談チャットは `business-hermes-chat` という別の固定digestコンテナで提供します。既存の組立ガイド用 `business-hermes` の設定・volume・APIキー・会話履歴は変更せず、相談チャットは専用のAPI_SERVER_KEY、DGXトークン、MCP APIキー、volumeを使います。業務Pi5では承認済みの相談機能を有効にしています。`vault_business_hermes_chat_enabled` で明示的に上書きできます。専用APIキーとMCPキーは、個別のVault値がなければ既存のVault配信済み業務キーから異なる用途ラベルで導出します。秘密値はGitへ保存しません。
 
 ## DGX 案内を相談用 Hermes にまとめる手順
