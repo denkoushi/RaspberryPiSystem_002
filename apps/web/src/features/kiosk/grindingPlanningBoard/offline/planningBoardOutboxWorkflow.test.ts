@@ -27,6 +27,8 @@ const mount = { operationType: 'overrides' as const, payload: { sourceRevision: 
 const completion = (expectedCompleted: boolean): PlanningBoardOperationRequest => ({ operationType: 'completion',
   payload: { ...ref, rowId: 'r', intent: expectedCompleted ? 'incomplete' : 'complete', expectedCompleted } });
 let stored: OutboxData | undefined;
+let version: string | undefined;
+const get = vi.fn(async (key: string) => key === 'd' ? structuredClone(stored) : version);
 const send = vi.fn<(op: PlanningBoardOperation, board: Confirmed['board']) => Promise<Result>>();
 const canSend = vi.fn<(op: PlanningBoardOperation) => Promise<boolean>>();
 const create = () => createPlanningBoardOutbox('d', { send, canSend, current: () => true, changed: vi.fn() });
@@ -37,9 +39,14 @@ beforeEach(() => {
   stored = undefined;
   vi.mocked(api.get).mockResolvedValue({ data: { registeredFseibans: [], laneRevisions: { x: 'l2' }, ...base.board, category: base.category } });
   vi.mocked(api.post).mockImplementation(async () => ({ data: { siteKey: 's', serverTime: Date.now(), times: {} } }));
-  const get = async () => structuredClone(stored);
+  version = undefined;
+  get.mockClear();
   vi.mocked(openDB).mockResolvedValue({ get, transaction: () => ({
-    store: { get, put: async (data: OutboxData) => { stored = structuredClone(data); } }, done: Promise.resolve()
+    store: { get, put: async (data: OutboxData | string, key: string) => {
+      if (typeof data === 'string' && key === 'outbox-version:d') version = data;
+      else if (typeof data !== 'string' && key === 'd') stored = structuredClone(data);
+      else throw new Error('Unexpected outbox key');
+    } }, done: Promise.resolve()
   }) } as unknown as Awaited<ReturnType<typeof openDB>>);
   canSend.mockReset().mockResolvedValue(true);
   send.mockReset().mockImplementation(async (op, board) => {
@@ -47,6 +54,69 @@ beforeEach(() => {
     return { sourceRevision: 's' + op.sequence, laneRevisions: { B: 'b' + op.sequence },
       items: projected.items.map(item => ({ ...item, version: op.sequence, itemRevision: 'v' + op.sequence })) };
   });
+});
+
+it('polls only the marker after draining the queue and keeps the same board reference', async () => {
+  const changed = vi.fn();
+  const box = createPlanningBoardOutbox('d', { send, canSend, current: () => true, changed });
+  await enqueue(move);
+  await box.replay();
+  const data = await box.read();
+  expect(data.operations).toEqual([]);
+  expect(data.bases[scopeKey(base)]).toBeDefined();
+  get.mockClear();
+  changed.mockClear();
+  await box.replay();
+  await box.replay();
+  expect(await box.read()).toBe(data);
+  expect(get.mock.calls).toEqual(Array(3).fill(['outbox-version:d']));
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it('sends another tab’s write on the next poll even after a previous drain', async () => {
+  const box = create();
+  await enqueue(move);
+  await box.replay();
+  const previous = version;
+  await enqueue(completion(false));
+  expect(version).not.toBe(previous);
+  await box.replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['resource-move', 'completion']);
+  expect(stored!.operations).toEqual([]);
+});
+
+it('finds a write from a tab that does not know the marker within the full read interval', async () => {
+  const box = create();
+  await box.replay();
+  await enqueue(move);
+  version = undefined;
+  await box.replay();
+  expect(send).not.toHaveBeenCalled();
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_000);
+  try { await box.replay(); } finally { now.mockRestore(); }
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('replays a legacy queue without a marker and stamps subsequent writes', async () => {
+  await enqueue(move);
+  version = undefined;
+  const box = create();
+  const [pending] = (await box.read()).operations;
+  await box.replay();
+  expect(send.mock.calls[0][0].operationId).toBe(pending.operationId);
+  expect(stored!.operations).toEqual([]);
+  expect(version).toEqual(expect.any(String));
+});
+
+it('reuses the pending queue but still reads the operation before retrying', async () => {
+  const box = create();
+  await box.enqueue({ ...base, ...move, targetIds: ['i'] });
+  canSend.mockResolvedValueOnce(false);
+  get.mockClear();
+  await box.replay();
+  expect(get.mock.calls).toEqual([['outbox-version:d'], ['d']]);
+  await box.replay();
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 it('discards stored seiban edits without a process before projecting or replaying them', async () => {

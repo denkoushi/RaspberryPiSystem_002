@@ -38,15 +38,18 @@ beforeEach(() => {
   changed.mockReset();
   canSend.mockReset().mockResolvedValue(true);
   current.mockReset().mockReturnValue(true);
-  const get = async () => structuredClone(stored);
+  let marker: string | undefined;
+  const get = async (key?: string) => key?.startsWith('outbox-version:') ? marker : structuredClone(stored);
   vi.mocked(openDB).mockResolvedValue({ get, transaction() {
-    let staged = stored;
+    let staged = stored, stagedMarker = marker;
     let aborted = false;
-    return { store: { get, put: async (data: OutboxData) => { staged = structuredClone(data); } },
+    return { store: { get, put: async (data: OutboxData | string) => {
+        if (typeof data === 'string') stagedMarker = data; else staged = structuredClone(data);
+      } },
       abort() { aborted = true; },
       get done() {
         if (quota && staged !== stored) return Promise.reject(new DOMException('full', 'QuotaExceededError'));
-        if (!aborted) stored = staged;
+        if (!aborted) { stored = staged; marker = stagedMarker; }
         return Promise.resolve();
       } };
   } } as unknown as Awaited<ReturnType<typeof openDB>>);

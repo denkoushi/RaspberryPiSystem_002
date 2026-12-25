@@ -130,7 +130,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
         },
         changed(data) {
           const source = store;
-          if (!disposed && source) setState(old => old?.store === source && JSON.stringify(old.data) === JSON.stringify(data)
+          if (!disposed && source) setState(old => old?.store === source && old.data === data
             ? old : { data, devicePartition, store: source });
         }
       });
@@ -163,7 +163,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
           setFailed(false);
           setBlocked(online && data.operations.some(op => op.siteKey === site));
           setState(old =>
-            old?.store === store && JSON.stringify(old.data) !== JSON.stringify(data) ? { ...old, data } : old);
+            old?.store === store && old.data !== data ? { ...old, data } : old);
         }).catch(() => { if (!disposed && store === active.current) setFailed(true); });
       }
     }, interval);
