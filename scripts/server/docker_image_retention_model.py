@@ -33,6 +33,9 @@ PLAN_SCHEMA_VERSION = 1
 PLAN_KIND = "pi5-docker-image-retention-plan"
 SUMMARY_KIND = "pi5-docker-image-retention-summary"
 MINIMUM_AGE_SECONDS = 24 * 60 * 60
+# A plan is read back under a 1 MiB limit, which the first run's ~1,500
+# candidates would exceed.  The rest is removed by later daily runs.
+MAXIMUM_CANDIDATES_PER_RUN = 300
 
 # Derive the allowlist only from the committed owner contract, never runtime state.
 API_REPOSITORIES = frozenset(
@@ -53,7 +56,18 @@ RELEASE_SET_REPOSITORIES = frozenset(
     f"ghcr.io/{owner}/raspisys-release-set"
     for owner in (GITHUB_OWNER, *HISTORICAL_GITHUB_OWNERS)
 )
-ALLOWED_REPOSITORIES = API_REPOSITORIES | WEB_REPOSITORIES | RELEASE_SET_REPOSITORIES
+ANSWER_CACHE_REPOSITORIES = frozenset(
+    f"ghcr.io/{owner}/raspisys-hermes-answer-cache"
+    for owner in (GITHUB_OWNER, *HISTORICAL_GITHUB_OWNERS)
+)
+HERMES_REPOSITORIES = frozenset({"nousresearch/hermes-agent"})
+ALLOWED_REPOSITORIES = (
+    API_REPOSITORIES
+    | WEB_REPOSITORIES
+    | RELEASE_SET_REPOSITORIES
+    | ANSWER_CACHE_REPOSITORIES
+    | HERMES_REPOSITORIES
+)
 RELEASE_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{12,64}$")
@@ -325,6 +339,19 @@ class ImageRecord:
     repo_tags: tuple[str, ...]
     repo_digests: tuple[str, ...]
     labels: Mapping[str, str]
+    last_tag_time: _datetime.datetime | None = None
+
+    @property
+    def arrived_at(self) -> _datetime.datetime:
+        """Return the later of ``Created`` and the last tag time.
+
+        A reused answer-cache build is pulled with an old ``Created``, so
+        ``Created`` alone cannot keep the 24-hour minimum age.
+        """
+
+        if self.last_tag_time is None:
+            return self.created
+        return max(self.created, self.last_tag_time)
 
     @property
     def references(self) -> tuple[str, ...]:
@@ -348,6 +375,7 @@ class ImageRecord:
         return {
             "id": self.image_id,
             "created": timestamp(self.created),
+            "lastTagTime": None if self.last_tag_time is None else timestamp(self.last_tag_time),
             "sizeBytes": self.size_bytes,
             "repoTags": list(self.repo_tags),
             "repoDigests": list(self.repo_digests),
@@ -358,15 +386,23 @@ class ImageRecord:
 
 
 def parse_image_inspect(document: Mapping[str, Any]) -> ImageRecord:
-    expected = {"id", "created", "size", "repoTags", "repoDigests", "labels"}
+    expected = {"id", "created", "lastTagTime", "size", "repoTags", "repoDigests", "labels"}
     if set(document) != expected:
         raise RetentionError("Docker image inspect fields are malformed", reason="invalid_docker")
     image_id = validate_image_id(document["id"], label="Docker inspected image ID")
     created = parse_created(document["created"], label="Docker image Created")
+    last_tag_time = document["lastTagTime"]
+    # Docker reports the zero time for an image it has never tagged locally.
+    if last_tag_time == "0001-01-01T00:00:00Z":
+        last_tag_time = None
+    if last_tag_time is not None:
+        last_tag_time = parse_created(last_tag_time, label="Docker image LastTagTime")
     size = document["size"]
     if type(size) is not int or size < 0 or size > 2**63 - 1:
         raise RetentionError("Docker image size is malformed", reason="invalid_docker")
     repo_tags = normalise_references(document["repoTags"], label="Docker RepoTags")
     repo_digests = normalise_references(document["repoDigests"], label="Docker RepoDigests")
     labels = validate_labels(document["labels"])
-    return ImageRecord(image_id, created, size, repo_tags, repo_digests, labels)
+    return ImageRecord(
+        image_id, created, size, repo_tags, repo_digests, labels, last_tag_time
+    )
