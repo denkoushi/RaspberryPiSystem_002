@@ -60,6 +60,17 @@ it('reuses negative results, overlays live placement and reloads only invalidate
   expect(mocks.material).toHaveBeenCalledTimes(2);
 });
 
+it('keeps a full cache and reads only the rest', async () => {
+  mocks.check.mockResolvedValueOnce([{ snapshot: '1:5:', source: null, fseiban: null, uncertain: true }]);
+  mocks.material.mockReset().mockResolvedValue(new Map());
+  const many = Array.from({ length: 300_001 }, (_, n) => ({ ...page[0], fhincd: String(n) }));
+  const cache = (await prepareArrivalCache())!;
+  await cache.material(many);
+  await cache.material(many);
+  expect(mocks.material).toHaveBeenCalledTimes(2);
+  expect(mocks.material).toHaveBeenLastCalledWith([many.at(-1)]);
+});
+
 it('checks again when another reader moved the baseline first', async () => {
   let release!: (rows: unknown[]) => void;
   mocks.check.mockReset();

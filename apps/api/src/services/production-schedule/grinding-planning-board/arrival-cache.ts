@@ -7,7 +7,9 @@ import { applyProcessOrders, partKey, processOrders, readArrivalProcesses, type 
 import { findLslhSurface } from './arrival-lookups.js';
 import { MAX_CHANGED_SEIBANS } from './planning-source-delta.js';
 
-const limit = 60_000;
+// Per cache. The largest holds 18,583 keys (2026-12-25, all boards read, completed included).
+// Every import empties the caches, so keys that left the boards do not pile up.
+const limit = 300_000;
 const materials = new Map<string, MaterialArrivalResult | undefined>();
 const routing = new Map<string, OutsourcedRoutingArrival>();
 type Steps = Awaited<ReturnType<typeof findLslhSurface>>['stepsByProductNo'];
@@ -72,15 +74,8 @@ export async function prepareArrivalCache(retries = 3): Promise<ArrivalCache | u
   const token = generation;
   function save<V>(cache: Map<string, V>, values: Map<string, V>) {
     if (token !== generation) return;
-    for (const [key, value] of values) cache.set(key, value);
-    if (surfaces.size + parts.size > limit) {
-      surfaces.clear();
-      parts.clear();
-      generation++;
-    } else if (cache.size > limit) {
-      cache.clear();
-      generation++;
-    }
+    // A full cache keeps what it has, so growth past the limit only adds reads for the rest.
+    for (const [key, value] of values) if (cache.size < limit || cache.has(key)) cache.set(key, value);
   }
 
   async function material(page: readonly Item[]) {
