@@ -93,6 +93,12 @@ describe('hasUnsupportedTorque', () => {
     expect(hasUnsupportedTorque('25で締めます。', bolt(), body)).toBe(true);
   });
 
+  it('手順本文のボルトの呼びの書き方が違っても通す', () => {
+    expect(hasUnsupportedTorque('M8×25を24 N·mで締めます。', bolt(), '3 M8×25 24 N·m')).toBe(false);
+    expect(hasUnsupportedTorque('M8 x 25を24 N·mで締めます。', bolt(), 'M8 を締める')).toBe(false);
+    expect(hasUnsupportedTorque('M8×25を25 N·mで締めます。', bolt(), '3 M8×25 24 N·m')).toBe(true);
+  });
+
   it('手順本文のトルクではない数を、トルクの裏付けにしない', () => {
     const body = '3 M8x25 を締める。使用温度の下限25 ℃。';
     expect(hasUnsupportedTorque('締付トルクは25 N·mです。', bolt(), body)).toBe(true);

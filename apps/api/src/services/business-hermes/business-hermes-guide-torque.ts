@@ -39,7 +39,8 @@ const toNewtonMetres = (value: Prisma.Decimal.Value, unit: string) =>
 /** 案内役に渡した番号や名前(製番、対象機、文書名、手順本文の品番など)と、ボルトの呼びを # に置き換える。 */
 function maskKnownNames(text: string, context: string[], procedureBody: string): string {
   const codes = [...context, procedureBody].flatMap((source) => source.match(CODE) ?? []);
-  const names = [...context, ...codes].filter((name) => /\d/.test(name) && !isNumber(name)).sort((a, b) => b.length - a.length);
+  // 「M8」だけを先に置き換えると「M8×25」の 25 が残るので、呼びは THREAD に任せる。
+  const names = [...context, ...codes].filter((name) => /\d/.test(name) && !isNumber(name) && !/^M\d+$/.test(name)).sort((a, b) => b.length - a.length);
   return names
     .reduce((masked, name) => masked.replace(new RegExp(String.raw`(?<![A-Za-z\d])${escapeRegExp(name)}(?![A-Za-z\d]|\.\d|${TORQUE_UNIT})`, 'g'), '#'), text)
     .replace(THREAD, '#');
