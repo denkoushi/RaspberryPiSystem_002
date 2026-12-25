@@ -154,7 +154,7 @@ it('locks only the parent rows of the saved lane, however many rows the board ha
   expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
   expect(mocks.executeRaw.mock.calls[0][1]).toHaveLength(laneRows.length);
   const [sql, , lockedIds] = mocks.queryRaw.mock.calls.at(-1)!;
-  expect(sql.join('?')).toBe('SELECT "id" FROM "CsvDashboardRow" WHERE "csvDashboardId" = ? AND "id" = ANY(?::text[]) ORDER BY "id" FOR UPDATE');
+  expect(sql.join('?')).toBe('SELECT "id" FROM "CsvDashboardRow" WHERE "csvDashboardId" = ? AND "id" = ANY(?::text[]) ORDER BY "id" FOR NO KEY UPDATE');
   expect(lockedIds).toEqual(laneRows);
   expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.queryRaw.mock.invocationCallOrder.at(-1)!);
   expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.save.mock.invocationCallOrder[0]!);
@@ -239,7 +239,7 @@ it('takes no row locks when a test bar is deleted without rewriting a lane', asy
   mocks.executeRaw.mockClear(); mocks.queryRaw.mockClear();
   await mutatePlanningTestBar({ ...request, id: rows[0]!.id, expectedVersion: rows[0]!.version, action: 'delete' });
   expect(mocks.executeRaw).not.toHaveBeenCalled();
-  expect(mocks.queryRaw.mock.calls.some(([sql]) => Array.isArray(sql) && sql.join('?').includes('FOR UPDATE'))).toBe(false);
+  expect(mocks.queryRaw.mock.calls.some(([sql]) => Array.isArray(sql) && /FOR (NO KEY )?UPDATE/.test(sql.join('?')))).toBe(false);
 });
 
 
