@@ -49,7 +49,7 @@ export type PlanningBoardResourceViewProps = {
   disabled?: boolean;
   resourceDragDisabled?: boolean;
   bulkDisabled?: boolean;
-  rankDisabled?: boolean | ((item: GrindingPlanningBoardItem) => boolean);
+  rankDisabled?: boolean | ((item: GrindingPlanningBoardItem) => boolean); displayRanks?: ReadonlyMap<string, number>;
 };
 
 type PendingResourceDrag = {
@@ -169,7 +169,7 @@ export function PlanningBoardResourceView({
   disabled = false,
   resourceDragDisabled = false,
   rankDisabled = false,
-  bulkDisabled = false
+  bulkDisabled = false, displayRanks
 }: PlanningBoardResourceViewProps) {
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const { gate } = usePlanningBoardOffline();
@@ -624,7 +624,7 @@ export function PlanningBoardResourceView({
                     disabled={disabled}
                     rankDisabled={rankDisabled}
                     bulkDisabled={bulkDisabled}
-                    showRank
+                    showRank displayRanks={displayRanks}
                     showSeiban
                     seibanRankByFseiban={seibanRanks.get(planningBoardResourceState({ category, processStates, resourceCategories }, resource)?.registeredFseibans ?? seibanOrder)}
                     showColumnHeaders={false}

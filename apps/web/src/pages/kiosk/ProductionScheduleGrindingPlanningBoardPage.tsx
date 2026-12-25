@@ -22,6 +22,7 @@ import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/
 import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOutbox';
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
+import { planningBoardDisplayRanks } from '../../features/kiosk/grindingPlanningBoard/planningBoardDisplayRanks';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
 import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, restoreDisplayRanks, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
@@ -240,6 +241,7 @@ export function PlanningBoardPage() {
   const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
   const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
+  const displayRanks = useMemo(() => ganttEnabled || !boardQuery.isComplete ? undefined : planningBoardDisplayRanks([...displayItems, ...(data?.testBars ?? [])]), [ganttEnabled, boardQuery.isComplete, displayItems, data?.testBars]);
 
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);
@@ -716,7 +718,7 @@ export function PlanningBoardPage() {
         itemsBySeiban={itemsBySeiban} paneActionsBySeiban={paneActionsBySeiban} sortedItemsBySeiban={sortedItemsBySeiban}
         openFseibans={openFseibans} scanFocusKey={scanFocusKey} visibleItems={visibleItems}
         moveResourceByDrag={moveResourceByDrag} specialDueMode={specialDueMode} updateSpecialDue={updateSpecialDue}
-        nowMs={nowMs} resourceDragDisabled={resourceDragDisabled}
+        nowMs={nowMs} resourceDragDisabled={resourceDragDisabled} displayRanks={displayRanks}
       />
       <PlanningBoardSeibanDrawerController
         ref={drawerRef}

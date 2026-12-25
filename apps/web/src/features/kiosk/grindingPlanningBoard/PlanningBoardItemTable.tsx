@@ -12,6 +12,7 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { PlanningBoardCompletionButton } from './PlanningBoardCompletionButton';
 import { formatPlanningBoardDate as formatDate } from './planningBoardDateLabel';
+import { FIRST_GAPPED_RANK } from './planningBoardDisplayRanks';
 import { formatPlanningBoardItemMinutes } from './planningBoardLoad';
 import { PlanningBoardPiecePopover, PlanningBoardPiecesContext } from './PlanningBoardPiecePopover';
 import { usePlanningBoardProcessChips } from './planningBoardProcessChips';
@@ -45,6 +46,7 @@ export type PlanningBoardItemTableProps = {
   showSeiban?: boolean;
   showColumnHeaders?: boolean;
   seibanRankByFseiban?: ReadonlyMap<string, number>;
+  displayRanks?: ReadonlyMap<string, number>;
   disabled?: boolean;
   bulkDisabled?: boolean;
   rankDisabled?: boolean | ((item: GrindingPlanningBoardItem) => boolean);
@@ -79,6 +81,7 @@ type PlanningBoardItemTableRowProps = {
   showRank: boolean;
   showSeiban: boolean;
   seibanRank?: number;
+  displayRank?: number;
   disabled: boolean;
   rankDisabled: boolean;
   resourceDragDisabled: boolean;
@@ -106,6 +109,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
   showRank,
   showSeiban,
   seibanRank,
+  displayRank,
   disabled,
   rankDisabled,
   resourceDragDisabled,
@@ -118,7 +122,10 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
   const chipNodes = useMemo(() => processChips ? <KioskResourceProcessChips processes={processChips} className="mt-0.5" /> : null, [processChips]);
   const currentResource = resolveGrindingPlanningBoardResource(item, allocation);
   const currentDue = resolveGrindingPlanningBoardDueDate(item, allocation);
-  const rank = allocation === 'alternate' ? item.alternateRank : item.originalRank;
+  const barRank = allocation === 'alternate' ? item.alternateRank : item.originalRank;
+  // These ranks may have gaps; until the display number is known, show none.
+  const gappedRank = allocation === 'alternate' && barRank != null && barRank >= FIRST_GAPPED_RANK;
+  const rank = gappedRank ? displayRank ?? null : barRank;
   const plannedQuantity = useMemo(() => <PlanningBoardPiecePopover item={item} disabled={pieceDisabled || allocation === 'original'} selected={selected} specialDueMode={specialDueEnabled ? 'today' : null} />,
     [item, pieceDisabled, allocation, selected, specialDueEnabled]);
   const requiredTime = item.requiredMinutesKnown && item.requiredMinutes != null
@@ -308,7 +315,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
                     }
                   }}
                 >
-                  {rank ?? '-'}
+                  {gappedRank ? (rank ?? '') : rank ?? '-'}
                 </button>
                 {rankPickerOpen ? <LeaderBoardRankPickerDropdown
                   isOpen={rankPickerOpen && !rankDisabled && allocation !== 'original' && !item.isCompleted && Boolean(onRankChange)}
@@ -319,7 +326,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
                   selectedValue={rank}
                   onSelectValue={(value) => {
                     if (rankPickerAnchorRef.current?.closest('[data-planning-board-pieces-writing="true"]')) return;
-                    onRankChange?.(item, value);
+                    if (value == null || value !== rank) onRankChange?.(item, value);
                     setRankPickerOpen(false);
                   }}
                   onRequestClose={() => setRankPickerOpen(false)}
@@ -362,6 +369,15 @@ function areSelectionStatesEqual(
   return items.every((item) => previous.has(item.itemId) === next.has(item.itemId));
 }
 
+function areDisplayRanksEqual(
+  items: readonly GrindingPlanningBoardItem[],
+  previous: ReadonlyMap<string, number> | undefined,
+  next: ReadonlyMap<string, number> | undefined
+): boolean {
+  if (previous === next) return true;
+  return items.every((item) => previous?.get(item.itemId) === next?.get(item.itemId));
+}
+
 function areTablePropsEqual(previous: PlanningBoardItemTableProps, next: PlanningBoardItemTableProps): boolean {
   return previous.items === next.items &&
     previous.focusedSeiban === next.focusedSeiban &&
@@ -387,7 +403,8 @@ function areTablePropsEqual(previous: PlanningBoardItemTableProps, next: Plannin
     previous.scanFocusKey === next.scanFocusKey &&
     previous.draggedItemId === next.draggedItemId &&
     previous.tableLabel === next.tableLabel &&
-    areSelectionStatesEqual(previous.items, previous.selectedItemIds, next.selectedItemIds);
+    areSelectionStatesEqual(previous.items, previous.selectedItemIds, next.selectedItemIds) &&
+    areDisplayRanksEqual(previous.items, previous.displayRanks, next.displayRanks);
 }
 
 export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
@@ -407,6 +424,7 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
   showSeiban = false,
   showColumnHeaders = true,
   seibanRankByFseiban,
+  displayRanks,
   disabled = false,
   bulkDisabled = false,
   rankDisabled = false,
@@ -498,6 +516,7 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
                   showRank={showRank}
                   showSeiban={showSeiban}
                   seibanRank={seibanRankByFseiban?.get(item.fseiban)}
+                  displayRank={displayRanks?.get(item.itemId)}
                   disabled={disabled}
                   rankDisabled={itemRankDisabled}
                   resourceDragDisabled={resourceDragDisabled || Boolean(completionPendingItemIds?.has(item.itemId))}
