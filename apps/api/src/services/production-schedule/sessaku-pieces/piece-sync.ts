@@ -1,10 +1,11 @@
+import type { PieceSyncWinner } from './piece-sync-filter.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { ApiError } from '../../../lib/errors.js';
 import { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { prelockPlanningSourceWrites } from '../grinding-planning-board/source-row-lock.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, findSessakuPieceWinner, isGrindingPieceKey, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, findSessakuPieceWinner, isGrindingPieceKey, lockSessakuPieceParts, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './piece-key.js';
 import { reconcileSessakuPieceQuantities } from './piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
 
@@ -26,25 +27,27 @@ export async function lockSessakuPieceSourceRows(tx: Prisma.TransactionClient, r
   }
   return keys;
 }
-export async function synchronizeSessakuPieceSources(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[], externalChangedKeys: ReadonlySet<string> = new Set()) {
+export async function synchronizeSessakuPieceSources(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[], externalChangedKeys: ReadonlySet<string> = new Set(),
+  winners?: ReadonlyMap<string, PieceSyncWinner>) {
   for (const key of keys) {
     if (isGrindingPieceKey(key)) continue;
     const set = await readSessakuPieceSet(tx, key);
     if (!set || !set.pieces.length && !set.sourcePieceSetId) continue;
-    const winner = await findSessakuPieceWinner(tx, key);
+    const cached = winners?.get(encodeSessakuPieceKey(key));
+    const winner = cached ?? await findSessakuPieceWinner(tx, key);
     if (!winner) continue;
-    const supplement = await tx.productionScheduleOrderSupplement.findFirst({ where: { csvDashboardRowId: winner.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }, select: { plannedQuantity: true } });
-    const changed = await reconcileSessakuPieceQuantities(tx, key, supplement?.plannedQuantity ?? null);
-    if (set.pieces.length || set.sourcePieceSetId) await reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true });
+    const supplement = cached ?? await tx.productionScheduleOrderSupplement.findFirst({ where: { csvDashboardRowId: winner.id, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID }, select: { plannedQuantity: true } });
+    const changed = await reconcileSessakuPieceQuantities(tx, key, supplement?.plannedQuantity ?? null, false, undefined, winners);
+    if (set.pieces.length || set.sourcePieceSetId) await reconcileSessakuPieceProgress(tx, key, { emptyIsIncomplete: true, winner: cached });
     if (externalChangedKeys.has(encodeSessakuPieceKey(key)) && !changed) await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { version: { increment: 1 } } });
   }
 }
 export async function lockAllSessakuPieceSets(tx: Prisma.TransactionClient, mailCriticalLocked = false) {
   const sets = await tx.productionScheduleSessakuPieceSet.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }, include: { pieces: true }
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }
   });
   if (sets.length && !mailCriticalLocked) await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-  await acquireSessakuPieceLogicalLocks(tx, sets);
+  await lockSessakuPieceParts(tx, sets);
   return sets;
 }
 

@@ -107,8 +107,8 @@ vi.mock('../../../lib/prisma.js', () => ({
 describe('production-schedule-command.service', () => {
   const completionLocks = () => {
     const { calls, invocationCallOrder } = vi.mocked(prisma.$executeRaw).mock;
-    return calls.flatMap(([sql, key], index) =>
-      String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"') ? [] : [{ key, order: invocationCallOrder[index] }]);
+    return calls.flatMap(([sql], index) =>
+      String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"') ? [] : [{ sql, order: invocationCallOrder[index] }]);
   };
   beforeEach(() => {
     vi.clearAllMocks();
@@ -592,7 +592,7 @@ describe('production-schedule-command.service', () => {
     expect(prisma.productionScheduleProgress.upsert).toHaveBeenCalledTimes(1);
     expect(prisma.$transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { timeout: 30000, maxWait: 15000 });
     expect(completionLocks()).toHaveLength(1);
-    expect(String(completionLocks()[0]!.key)).toContain('sessaku-pieces:');
+    expect(String(completionLocks()[0]!.sql)).toContain('logical_locks');
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(set ? 3 : 2);
     expect(String(vi.mocked(prisma.$queryRaw).mock.calls[1][0])).toContain('CsvDashboardRow');
     const logical = completionLocks()[0]!.order;

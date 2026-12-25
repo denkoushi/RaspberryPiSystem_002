@@ -194,7 +194,7 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
   const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions } = context;
   const scope = context.mountScope ?? perf.measure('resources', () => readPlanningResourceCandidates(client, params.plant));
   const [plantScope, prepared, missingStandardHoursRows] = await Promise.all([scope,
-    perf.measure('source', () => preparePlanningSource({ client, snapshot: context.snapshot,
+    perf.measure('source', () => preparePlanningSource({ client, perf, snapshot: context.snapshot,
       siteKey: params.siteKey, category: params.category, plant: params.plant, plantScope: scope,
       pieceIndex: generationBeforeRead.pieceIndex, generation: generationBeforeRead.components, readOrder: context.readOrder, order, selected, includeLaneRevisions, includeLoad
     })),

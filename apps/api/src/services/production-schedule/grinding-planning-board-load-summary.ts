@@ -464,10 +464,13 @@ async function readBaseGrindingPlanningBoardLoadSummary(
   const source = params.source;
   if (source) {
     const summary = await source.access.get(source.key, source.summaryKey, cacheOnly,
-      async replacement => readLoadSource(params.client, loadItemsSql({
-        dashboardId, rowPresenceCutoff: params.rowPresenceCutoff,
-        leaderboardMaterializedBaseWhere: await source.where(replacement?.seibans)
-      }), replacement),
+      replacement => {
+        const read = async () => readLoadSource(params.client, loadItemsSql({
+          dashboardId, rowPresenceCutoff: params.rowPresenceCutoff,
+          leaderboardMaterializedBaseWhere: await source.where(replacement?.seibans)
+        }), replacement);
+        return params.cache ? params.cache.performance.measure(replacement ? 'sourceChangedSeibans' : 'sourceAllRows', read) : read();
+      },
       async data => {
         const rows = await loadAggregates(data, params.client, dashboardId, params.siteKey, new Set(params.excludedFseibans), source.inPlant);
         const resolved = resolveOpBarLoadAggregates(rows, resourceMinutes);

@@ -59,7 +59,7 @@ beforeEach(() => {
   mocks.transaction.mockImplementation(async (run) => run({
     $executeRaw: async () => 0,
     $queryRaw: async (query: TemplateStringsArray, _dashboardId: string, ids: unknown) =>
-      query.join?.('?').includes('FOR UPDATE') && Array.isArray(ids) ? ids.map((id) => ({ id })) : [{ itemKey: sourceItemId }],
+      query.join?.('?').includes('FOR NO KEY UPDATE') && Array.isArray(ids) ? ids.map((id) => ({ id })) : [{ itemKey: sourceItemId }],
     productionScheduleGrindingPlanningBoardTestBar: { count: mocks.count },
     productionScheduleSessakuPieceSet: { findMany: async () => [] }
   }));

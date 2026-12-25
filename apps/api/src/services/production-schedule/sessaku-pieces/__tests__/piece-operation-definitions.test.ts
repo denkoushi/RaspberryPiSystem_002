@@ -124,7 +124,7 @@ describe('operation definition replacement', () => {
     await lockOperationDefinitionPieces(client, 'PART');
     expect(mocks.rowLock).toHaveBeenCalledExactlyOnceWith(client, ['a', 'z']);
     expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
-    expect(tx.$queryRaw.mock.calls[1][0].join('')).toContain('= ANY(::text[]) ORDER BY "id" FOR UPDATE');
+    expect(tx.$queryRaw.mock.calls[1][0].join('')).toContain('= ANY(::text[]) ORDER BY "id" FOR NO KEY UPDATE');
     expect(tx.$queryRaw.mock.calls[1][1]).toEqual(['a', 'z']);
   });
   it('takes no piece locks when the part has no sets', async () => {
