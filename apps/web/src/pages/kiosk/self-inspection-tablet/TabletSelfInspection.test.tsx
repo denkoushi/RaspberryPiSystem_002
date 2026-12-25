@@ -340,26 +340,80 @@ it('自動保存した下書きを同じ認証IDで確定し、全件保存後�
   await waitFor(() => expect(button('自主検査を完了')).toBeDisabled());
 });
 
-it('自動保存の送信中に「入力を保存」を押すとすぐ押せなくなり、自動保存の後に1回だけ確定する', async () => {
-  api.detail.mockResolvedValue({ ...session, plannedQuantity: 1, expectedEntryCount: 1, requiredEntryCount: 1 });
-  let finishAutosave!: (entry: typeof draft) => void;
-  api.autosave.mockReturnValue(new Promise(resolve => { finishAutosave = resolve; }));
-  api.update.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
-  mount(`${tabletInspectionList}/sessions/one`);
+function held() {
+  let resolve!: (value: unknown) => void;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, finish: (value: unknown) => act(async () => resolve(value)) };
+}
+async function saveDuringAutosave() {
+  const autosave = held();
+  api.autosave.mockReturnValue(autosave.promise);
   fireEvent.click(await screen.findByRole('button', { name: '田中' }));
   await screen.findByText(/ · 田中/);
   press('候補');
   press('10.00');
   await waitFor(() => expect(api.autosave).toHaveBeenCalled());
   press('入力を保存');
-  expect(button('入力を保存')).toBeDisabled();
-  expect(api.update).not.toHaveBeenCalled();
+  return autosave;
+}
+
+it('「入力を保存」の後、自動保存を待つ間は移動と入力を止め、確定の送信中は「一覧へ」だけ使える', async () => {
+  const update = held();
+  api.update.mockReturnValue(update.promise);
+  mount(`${tabletInspectionList}/sessions/one`);
+  const autosave = await saveDuringAutosave();
+  for (const name of ['入力を保存', '一覧へ', '2件目', '10.00']) expect(button(name)).toBeDisabled();
   press('一覧へ');
-  expect(button('保存せずに一覧へ')).toBeInTheDocument();
-  press('戻る');
+  press('2件目');
   expect(screen.queryByRole('dialog')).toBeNull();
-  await act(async () => finishAutosave(draft));
-  await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+  expect(api.update).not.toHaveBeenCalled();
+  await autosave.finish(draft);
+  await waitFor(() => expect(api.update).toHaveBeenCalled());
+  expect(button('一覧へ')).toBeEnabled();
+  expect(button('2件目')).toBeDisabled();
+  expect(button('10.00')).toBeDisabled();
+  await update.finish({ ...draft, persistenceStatus: 'confirmed' });
+  await waitFor(() => expect(button('2件目')).toHaveAttribute('aria-pressed', 'true'));
+  expect(button('10.00')).toBeEnabled();
+  expect(api.update).toHaveBeenCalledExactlyOnceWith('one', 'entry1', expect.objectContaining({
+    values: [expect.objectContaining({ value: '10.00' })]
+  }));
+});
+
+it('確定の送信中の「一覧へ」は、確認せずに一覧へ移る', async () => {
+  api.update.mockReturnValue(held().promise);
+  mount(`${tabletInspectionList}/sessions/one`);
+  await (await saveDuringAutosave()).finish(draft);
+  await waitFor(() => expect(api.update).toHaveBeenCalled());
+  press('一覧へ');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(listField()).toBeInTheDocument();
+});
+
+it('自動保存を待つ間は、端末の「戻る」でも移らず確認も出さない', async () => {
+  const { state } = window.history;
+  const url = window.location.href;
+  window.history.replaceState({ idx: 0 }, '', tabletInspectionList);
+  const view = render(<QueryClientProvider client={new QueryClient()}><BrowserRouter>
+    <Routes>
+      <Route path={tabletInspectionList} element={<List />} />
+      <Route path={`${tabletInspectionList}/sessions/:sessionId`} element={<TabletSelfInspectionSession />} />
+    </Routes>
+  </BrowserRouter></QueryClientProvider>);
+  const go = vi.spyOn(window.history, 'go');
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /2412210009/ }));
+    await saveDuringAutosave();
+    window.history.back();
+    await waitFor(() => expect(go).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(window.location.pathname).toBe(`${tabletInspectionList}/sessions/one`));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(listField()).toBeNull();
+  } finally {
+    go.mockRestore();
+    view.unmount();
+    window.history.replaceState(state, '', url);
+  }
 });
 
 it('測定点の一覧で状況を見て点を選べ、飛ばした点に戻り、全点を入れてもその件に留まる', async () => {
@@ -399,6 +453,8 @@ it('「入力を保存」が失敗したらその件に留まり、成功した�
   press('入力を保存');
   await screen.findByRole('alert');
   expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
+  await waitFor(() => expect(button('2件目')).toBeEnabled());
+  expect(button('10.00')).toBeEnabled();
   press('入力を保存');
   await waitFor(() => expect(button('2件目')).toHaveAttribute('aria-pressed', 'true'));
 });

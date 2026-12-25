@@ -37,6 +37,14 @@ body {
   }
 }
 
+/* 保存で止めたものを薄くするのは、0.3秒より長くかかるときだけ(速い保存のたびに、ちらつかせない)。
+   押すと保存が始まるボタン(data-save-button)は、すぐ薄くする。
+   opacity だけにするのは、次の件へ移ったときの色まで遅らせないため。button と select に絞るのは、
+   保存のたびに画面全体の見た目を計算し直させないため。 */
+[data-saving] :is(button, select):disabled:not([data-save-button]) {
+  transition: opacity 0s 0.3s;
+}
+
 @layer utilities {
   .line-clamp-2 {
     display: -webkit-box;
