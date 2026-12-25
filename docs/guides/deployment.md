@@ -287,14 +287,14 @@ PR がこの種類の変更を含むときは、デプロイ影響の表の `Req
      - `time-server.yml`(chrony と UDP 123): `prepare-pi5-time-server.yml`(`-e pi5_time_server_delivery_approved=true`)。監視の許可ポートの 123 は `harden-server-ports.yml` で届くので先に流す
      - `hang-record.yml`(固まったときのカーネルの記録): `prepare-pi5-hang-record.yml`(`-e pi5_hang_record_delivery_approved=true`)。手順は[固まったときのカーネルの記録](#固まったときのカーネルの記録pi5)
      - `status-agent.yml` のサービス定義(`status-agent-service.yml`): #3524 から `release_pi5` が呼ぶので、標準の反映で届く。単独では `deploy-pi5-status-agent-service.yml` でも届く。
-     - `status-agent.yml` の残り(設定ファイル、timer)、`wayvnc.yml`、`ssh-loopback-authorized.yml`: 今は本番へ届ける手段が無い。専用 playbook が無く、server ロールを full で流す playbook も無い(`server-config-release.yml` は host-config-only で、これらを飛ばす)。届けるには専用 playbook を足す PR が要る。
+     - `status-agent.yml` の残り(設定ファイル、timer)、`ssh-loopback-authorized.yml`: 今は本番へ届ける手段が無い。専用 playbook が無く、server ロールを full で流す playbook も無い(`server-config-release.yml` は host-config-only で、これらを飛ばす)。届けるには専用 playbook を足す PR が要る。
      - `main.yml` の `.env` の書き出しなど host-config-only の部分: `server-config-release.yml` で届く。標準の入口からは呼ばれない。
 3. Pi5 の一度きりの準備: `prepare-pi5-database-roles.yml`、`prepare-pi5-runtime-permissions.yml`、`prepare-pi5-admin-network-policy.yml`(それぞれ承認の変数 `-e ..._migration_approved=true` が要る)、DR の写しは `deploy-google-drive-disaster-recovery.yml`。手順は各 Runbook に従う。
 4. Pi5 の gateway の Compose 定義: [Pi5 gatewayの一度限りの再作成](#pi5-gatewayの一度限りの再作成)(`PI5_GATEWAY_RECREATE=true`)。API が数秒止まる。
 5. Pi5 の起動設定(メモリ cgroup): [ホストの調整](#ホストの調整メモリ-cgroupswap)(`PI5_CGROUP_MEMORY_ENABLE=true` と手での再起動)。
 6. Pi4・Pi3 の kiosk / client / signage / common ロール
    - common は `distrusted-intermediates` と `restore-mptcp`、signage は `kms-preflight` と `display-mode` だけが標準の経路から呼ばれる。client ロール(`haizen-agent.yml`、`nfc-agent.yml`、`barcode-agent.yml`、`network.yml` など)と、signage・common のほかの task は標準の経路から呼ばれない。
-   - kiosk ロールで届くのは、`release_kiosk` が `tasks_from` で呼ぶ task(`clamav`、`package-integrity`、`display-self-heal`、`wifi-self-heal`、`usb-audio-input`、`rpi-swap-upgrade`、`resolve-browser`、`ssh-hardening`、`vnc-tailnet-only`。`ibus` は `--first-install` のときだけ)。`ssh-hardening` は `release_signage` からも呼ぶので signage にも届く。`roles/kiosk/tasks/main.yml` が直接持つ物(`firefox-chrome.yml`、`diagnose-ime.yml` など)は今の入口から動かない。
+   - kiosk ロールで届くのは、`release_kiosk` が `tasks_from` で呼ぶ task(`clamav`、`package-integrity`、`display-self-heal`、`wifi-self-heal`、`usb-audio-input`、`rpi-swap-upgrade`、`resolve-browser`、`ssh-hardening`、`vnc-disable`。`ibus` は `--first-install` のときだけ)。`ssh-hardening` は `release_signage` からも呼ぶので signage にも届く。`roles/kiosk/tasks/main.yml` が直接持つ物(`firefox-chrome.yml`、`diagnose-ime.yml` など)は今の入口から動かない。
    - 届け方: 手で当てず、`release_kiosk` から呼ぶように直す(#2386、#2408 の方式)。
 7. Pi5 の API・Web に渡す inventory の値: `release_pi5` の環境の束ね(`business-hermes-chat-prepare.yml` など)に足した値だけが届く。新しい値はそこへ足す(#2963 の方式)。`business-hermes-chat-prepare.yml` は、新しい版を入れる反映(`release_pi5_route == 'fresh'`)で、`business_hermes_chat_enabled` が有効なときだけ流れる。
    - vault(`host_vars/raspberrypi5/vault.yml`)の値だけを変えるときは、暗号化した vault を PR で main に入れ、その commit を標準の反映で流す。image を変えるためだけの変更は要らない。vault だけの commit でも main の CI が API・Web の image を作り直し、image ID が変わるので、反映は `settled` ではなく `fresh` になり、API は新しい側で作り直されて束ねた値を読む。
