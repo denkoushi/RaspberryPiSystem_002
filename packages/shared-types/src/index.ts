@@ -48,4 +48,5 @@ export * from './client-agents/index.js';
 export * from './gmail-import/index.js';
 export * from './planning-board-alternate-rows.js';
 export * from './planning-board-conflict.js';
+export * from './resource-order-ranks.js';
 export * from './kiosk/planning-board-operation.js';

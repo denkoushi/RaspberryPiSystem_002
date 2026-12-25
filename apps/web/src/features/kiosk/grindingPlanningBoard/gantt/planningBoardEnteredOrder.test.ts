@@ -121,6 +121,24 @@ describe('entered rank band', () => {
     expect(drop(50, ['source'], 'all')?.replace).toBeUndefined();
   });
 
+  it('drops an entered piece into a 6,000-bar lane with a missing first rank using only a few patches', () => {
+    const rest = Array.from({ length: 5999 }, (_, i) => piece(String(i), i + 2));
+    const items = [piece('entered', 1, { entered: true }), ...rest];
+    const order = { '021': items.map(item => item.itemId) };
+    const patches = planEnteredOrder(items, order, { kind: 'drop', ids: ['entered'],
+      drop: { resource: '021', targetId: '4', placement: 'after' } }, false)!;
+    expect(patches.length).toBeLessThanOrEqual(30);
+    expect(patches).toContainEqual(expect.objectContaining({ itemId: 'entered', entered: false }));
+    const changes = new Map(patches.map(patch => [patch.itemId, patch]));
+    const updated = items.map(item => {
+      const patch = changes.get(item.itemId);
+      return patch ? applyOptimisticOverride(item, { ...patch, itemRevision: item.itemRevision }) : item;
+    });
+    const expected = rest.map(item => item.itemId);
+    expected.splice(5, 0, 'entered');
+    expect(laneOrder(updated)['021']).toEqual(expected);
+  });
+
   it('does not rerank the 1,060 unentered neighbours when entering the first piece', () => {
     const items = Array.from({ length: 1061 }, (_, index) => piece(String(index), index + 1));
     expect(planEnteredOrder(items, laneOrder(items), { kind: 'drop', ids: ['1060'],

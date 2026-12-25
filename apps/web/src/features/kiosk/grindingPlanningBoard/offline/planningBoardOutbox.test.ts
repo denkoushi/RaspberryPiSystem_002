@@ -450,7 +450,50 @@ it('keeps the changed remote resource and applies only the due date', async () =
     comparisons: [{ accepted: false, key: boardTarget('resourceCd', 'a') }, { accepted: true, key: boardTarget('due', 'a') }] });
 });
 
-it.each([['another machine', 'z', undefined], ['the wanted machine', 'y', 1]])(
+it('replays a sparse swap around untouched bars and preserves the other device’s order', async () => {
+  const box = create();
+  const ids = Array.from({ length: 50 }, (_, i) => String(i + 1));
+  await box.enqueue({ ...base, board: remote(ids), operationType: 'overrides', targetIds: ['3', '50'],
+    payload: { entryOrder: true, movedIds: ['3', '50'], sourceRevision: 'v1', laneRevisions: { x: 'old' }, items: [
+      { itemId: '50', itemRevision: 'new-50', alternateRank: 3 },
+      { itemId: '3', itemRevision: 'new-3', alternateRank: 50 }] } });
+  Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: deviceTime('10:05') });
+  const latest = [...ids];
+  latest.splice(19, 2, '21', '20');
+  const board = remote(latest);
+  board.items.forEach((item, index) => { item.alternateRank = index + 2; });
+  board.items[0]!.itemRevision = 'latest-1';
+  vi.mocked(api.get).mockResolvedValueOnce({ data: board });
+  await box.replay();
+  const { items, movedIds, laneRevisions } = send.mock.calls[0][0].payload;
+  expect(items).toContainEqual(expect.objectContaining({ itemId: '1', itemRevision: 'latest-1', overrideVersion: 4,
+    expectedMountedResourceCd: null, alternateRank: 1 }));
+  expect(movedIds).toEqual(['50', '3']);
+  expect(laneRevisions).toEqual({ x: 'new' });
+  const ranks = new Map(board.items.map(item => [item.itemId, item.alternateRank]));
+  for (const patch of items) ranks.set(patch.itemId, patch.alternateRank);
+  latest[2] = '50';
+  latest[49] = '3';
+  expect([...ranks.keys()].sort((a, b) => ranks.get(a)! - ranks.get(b)!)).toEqual(latest);
+});
+
+it('gives up a rebuilt move that would renumber more bars than one save takes', async () => {
+  const box = create();
+  const ids = Array.from({ length: 2100 }, (_, i) => String(i + 1));
+  await box.enqueue({ ...base, board: remote(ids), operationType: 'overrides', targetIds: ['2100'],
+    payload: { entryOrder: true, movedIds: ['2100'], sourceRevision: 'v1', laneRevisions: { x: 'old' }, items: [
+      { itemId: '2100', itemRevision: 'new-2100', alternateRank: 11 }] } });
+  Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: deviceTime('10:05') });
+  const board = remote(ids);
+  board.items.forEach((item, index) => { item.alternateRank = index + 1; });
+  vi.mocked(api.get).mockResolvedValueOnce({ data: board });
+  await box.replay();
+  expect(send).not.toHaveBeenCalled();
+  expect(stored!.operations).toEqual([]);
+  expect(stored!.decisions).toEqual([expect.objectContaining({ operationType: 'overrides', action: 'cancel', reason: 'too many rank changes' })]);
+});
+
+it.each([['another machine', 'z', undefined], ['the wanted machine', 'y', 1], ['already in position', 'y', undefined]])(
   'keeps the rank of a moved item only in the lane it was made for: %s', async (_, resourceCd, alternateRank) => {
     const box = create();
     const at = (cd: string, revision?: string) => {
@@ -465,7 +508,12 @@ it.each([['another machine', 'z', undefined], ['the wanted machine', 'y', 1]])(
         { itemId: 'a', itemRevision: 'old', resourceCd: 'y', alternateRank: 1, due: { kind: 'date', date: '2027-01-01' } },
         { itemId: 'b', itemRevision: 'old', alternateRank: 2 }] } });
     Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: deviceTime('10:05') });
-    vi.mocked(api.get).mockResolvedValueOnce({ data: at(resourceCd) });
+    const latest = at(resourceCd);
+    if (alternateRank) {
+      latest.items[0].alternateRank = 2;
+      latest.items[1].alternateRank = 1;
+    }
+    vi.mocked(api.get).mockResolvedValueOnce({ data: latest });
     vi.mocked(api.post).mockResolvedValueOnce({ data: { siteKey: 's', serverTime: Date.now(),
       times: { [boardTarget('order', 'a')]: deviceTime('09:20') } } });
     await box.replay();
