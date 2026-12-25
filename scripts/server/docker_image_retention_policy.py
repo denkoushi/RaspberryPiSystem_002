@@ -139,6 +139,18 @@ def _superseded_hermes_ids(snapshot: DockerSnapshot) -> frozenset[str]:
     )
 
 
+def _retained_release_reason(image: ImageRecord, state: RetentionState) -> str | None:
+    """Return why a retained release keeps this image, or None if it does not."""
+
+    if not image.release_revisions.intersection(state.retained_release_shas):
+        return None
+    if image.repositories.intersection(RELEASE_SET_REPOSITORIES):
+        return "retainedReleaseSetRevision"
+    if image.repositories.intersection(ANSWER_CACHE_REPOSITORIES):
+        return "retainedAnswerCacheRevision"
+    return None
+
+
 def _candidate_images(
     snapshot: DockerSnapshot,
     state: RetentionState,
@@ -161,17 +173,9 @@ def _candidate_images(
         if image.image_id in state.retained_image_ids:
             excluded["retainedImage"].append(image.image_id)
             continue
-        if (
-            image.repositories.intersection(RELEASE_SET_REPOSITORIES)
-            and image.release_revisions.intersection(state.retained_release_shas)
-        ):
-            excluded["retainedReleaseSetRevision"].append(image.image_id)
-            continue
-        if (
-            image.repositories.intersection(ANSWER_CACHE_REPOSITORIES)
-            and image.release_revisions.intersection(state.retained_release_shas)
-        ):
-            excluded["retainedAnswerCacheRevision"].append(image.image_id)
+        release_reason = _retained_release_reason(image, state)
+        if release_reason is not None:
+            excluded[release_reason].append(image.image_id)
             continue
         if (
             image.repositories.intersection(HERMES_REPOSITORIES)

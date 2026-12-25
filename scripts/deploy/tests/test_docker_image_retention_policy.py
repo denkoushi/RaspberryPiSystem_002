@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -13,6 +14,7 @@ from scripts.server import docker_image_retention_policy as policy
 from scripts.server import docker_image_retention_runtime as runtime
 
 
+ROOT = Path(__file__).resolve().parents[3]
 NOW = datetime(2026, 12, 26, 18, tzinfo=timezone.utc)
 OLD = datetime(2026, 1, 1, tzinfo=timezone.utc)
 CURRENT_SHA, PREVIOUS_SHA = "1" * 40, "2" * 40
@@ -144,6 +146,15 @@ class DockerImageRetentionPolicyTests(unittest.TestCase):
         candidates, reasons = select(versions)
         self.assertEqual(candidates, set())
         self.assertEqual(set(reasons.values()), {"retainedHermesVersion"})
+
+    def test_answer_cache_repository_is_the_one_a_deploy_pulls(self) -> None:
+        # Not a shared constant: main rebuilds the images of every terminal
+        # whenever standard-ansible-release.py changes.
+        deploy = (ROOT / "scripts/deploy/standard-ansible-release.py").read_text(
+            encoding="utf-8"
+        )
+        (name,) = re.findall(r"\{GHCR_NAMESPACE\}/([\w-]+-answer-cache):", deploy)
+        self.assertIn(f"{GHCR_NAMESPACE}/{name}", model.ANSWER_CACHE_REPOSITORIES)
 
     def test_other_repositories_are_not_allowlisted(self) -> None:
         names = (

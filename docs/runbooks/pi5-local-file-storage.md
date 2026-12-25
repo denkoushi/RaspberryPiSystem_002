@@ -104,7 +104,7 @@ Dockerコマンドは1回300秒で打ち切る。2026-10-22は03:00のClamAV検�
 
 1回に消すのは300個までで、超えた分は翌日以降に回す。計画ファイルは読み戻すときに1 MiBの上限があり、制限しないと初回の約1,500個で計画を読めず、整理全体が毎日失敗するためである。API/Web/release-setと業務Hermes本体を先に選び、残りの枠で回答の控えを取り込みの古い順に選ぶ。
 
-planの標準出力（自動実行では `journalctl -a -u storage-maintenance.service`）には、消す候補が `candidates`、残すものが理由付きで `retained` に、イメージ名で出る。翌日以降に回した分は `excluded.deferredByRunLimit`、対象外は `excluded.notAllowlisted` にIDで出る。
+planの標準出力（自動実行では `journalctl -a -u storage-maintenance.service`）には、消す候補が `candidates`、残すものが理由付きで `retained` に、イメージ名で出る。翌日以降に回した分は `excluded.deferredByRunLimit`、対象外は `excluded.notAllowlisted` にIDで出る。journaldは長い1行を48KBごとの記録に分けるため、自動実行の記録をJSONとして読むときは `-o cat` を付け、改行を除いてつなげる。
 
 手動確認でも、planとapplyの各操作ごとにfleetデプロイ共通ロックとイメージ整理ロックを非ブロッキング取得する。root shellでPi5のデプロイ用checkout（`/opt/RaspberryPiSystem_002`）へ移動してから次を実行し、どちらかのロックが使用中なら終了コード75で中断する。
 
