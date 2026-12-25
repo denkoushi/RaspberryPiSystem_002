@@ -5,7 +5,7 @@ status: superseded
 
 # RealVNC接続不可時の復旧手順（Tailscale ACL）
 
-VNC は 2026-12-25 に廃止。以下は過去の記録。
+VNC は 2026-12-25 に廃止した。
 
 ## 戻し方
 
@@ -19,6 +19,8 @@ sudo systemctl enable --now wayvnc.service
 - Mac からは、SSH のトンネルで端末の `localhost:5900` へつなぐ。UFW と Tailscale の許可は足さない。
 - 使い終わったら `sudo systemctl disable --now wayvnc.service` で止める。Pi4 は次の標準の反映で、Pi5 は `harden-server-ports.yml` を流したときに、また止まって mask される。
 - 恒久的に戻すときは、`roles/kiosk/tasks/vnc-disable.yml` の呼び出しと `server_unused_systemd_units_to_mask` の wayvnc を外す PR を出す。
+
+## 過去の記録
 
 **対象**: MacからRealVNC ViewerでPi5/Pi4/Pi3に接続できない場合
 
