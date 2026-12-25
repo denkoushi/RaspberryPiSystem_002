@@ -11,7 +11,8 @@ export function rewriteRestorePositions(data: OutboxData) {
 
     const positions = data.movedPositions?.[undo.restoresMove];
     for (const patch of undo.payload.items) {
-      if (patch.resourceCd !== undefined) patch.restorePosition = positions?.[patch.itemId];
+      // A move whose answer was lost has no server position; the neighbours this device saw stand in for it.
+      if (patch.resourceCd !== undefined) patch.restorePosition = positions?.[patch.itemId] ?? patch.restorePosition;
     }
   }
   if (data.movedPositions) {

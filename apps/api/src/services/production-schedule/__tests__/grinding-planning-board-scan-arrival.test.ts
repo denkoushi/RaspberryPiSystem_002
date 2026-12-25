@@ -24,7 +24,7 @@ vi.mock('../grinding-planning-board/write-source.js', () => ({ discoverSourceRow
 vi.mock('../grinding-planning-board/write.js', () => ({ readLivePieceKeys: mocks.pieces, resolveCurrentProjectionInTransaction: mocks.projection }));
 vi.mock('../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState: mocks.ensureState, lockState: mocks.stateLock }));
 vi.mock('../sessaku-pieces/piece-key.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../sessaku-pieces/piece-key.js')>(), acquireSessakuPieceLogicalLocks: mocks.pieceLocks
+  ...await importOriginal<typeof import('../sessaku-pieces/piece-key.js')>(), lockSessakuPieceParts: mocks.pieceLocks
 }));
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({
   acquireProductionScheduleParentRowLockInTransaction: mocks.parentLock

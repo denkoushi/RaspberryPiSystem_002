@@ -8,8 +8,8 @@ import { planningBoardLaneOrder, planningBoardOrderMetrics } from './gantt/plann
 import { buildForwardPlanningBoardGanttLayout } from './gantt/planningBoardGanttLayout';
 import * as offline from './offline/planningBoardOfflineContext';
 import { createPlanningBoardWriteGate } from './offline/planningBoardWriteGate';
-import { applyOptimisticOverride, planningBoardOverrideResources } from './planningBoardPageModel';
-import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { applyOptimisticOverride, planningBoardOverrideResources, restoreDisplayRanks } from './planningBoardPageModel';
+import { planningBoardLaneBars, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
@@ -56,7 +56,7 @@ function bandFixture() {
   return { ...input, testBars: [testBar()] };
 }
 function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[]; laneRevisions?: GrindingPlanningBoardLaneRevisions;
-  category?: Options['category']; alternatePartKeys?: string[]; scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
+  arrivalFilterEnabled?: boolean; category?: Options['category']; alternatePartKeys?: string[]; scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
   const calls: { kind: 'order' | 'override' | 'move'; move?: GrindingPlanningBoardResourceMoveRequest['move']; sourceRevision: string; resourceCd?: string; laneRevisions?: GrindingPlanningBoardLaneRevisions;
     items: (GrindingPlanningBoardOverrideItemRequest | GrindingPlanningBoardResourceOrderBulkRequest['items'][number])[];
     resolve: (value: PlanningBoardWriteResult) => void; reject: (error: Error) => void }[] = [];
@@ -92,7 +92,10 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
       return queue.enqueue({ label, itemIds: originals.map(item => item.itemId), seibans: [...new Set(originals.map(item => item.fseiban))],
         laneBaseline: snapshot?.laneRevisions, laneResources: planningBoardOverrideResources(originals, byId), order: Boolean(orderAction),
         onSaved: onSaved ?? orderAction?.onSaved, onFailed, onDiscarded,
-        apply: display => ({ ...display, items: display.items.map(item => byId.has(item.itemId) ? applyOptimisticOverride(item, byId.get(item.itemId)!) : item) }),
+        apply: display => {
+          const ranks = restoreDisplayRanks(display.items, orderAction?.restoreRuns);
+          return { ...display, items: display.items.map(item => byId.has(item.itemId) ? applyOptimisticOverride(item, byId.get(item.itemId)!, ranks.get(item.itemId)) : item) };
+        },
         save: context => saveOverrides(snapshot?.sourceRevision ?? context.sourceRevision, requests.map((request, index) => {
           const item = context.item(originals[index]!);
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
@@ -101,7 +104,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
     const [pinMode, setPinMode] = useState(false);
     const page = usePlanningBoardPageGantt({
       focusedFseiban: null, sortedItemsBySeiban: new Map(), view: 'resource', visibleItems: queue.items, ganttItems: queue.items,
-      arrivalFilterEnabled: true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: input.category ?? 'cutting',
+      arrivalFilterEnabled: input.arrivalFilterEnabled ?? true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: input.category ?? 'cutting',
       data: { resources: input.resources, siteKey: 'test', sourceRevision: 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
       alternatePartKeys: input.alternatePartKeys, bulkReady: true, rankMutationReady: true, writeBlocked: queue.blocked || Boolean(preview), writeQueue: queue, orderPreview: preview,
       resourceOrderHistory: history, historyScope: 'unit', currentItemsRef,
@@ -721,13 +724,28 @@ describe('unit order preview and writes', () => {
     h.unmount();
   });
 
-  it('restores the second bar and clears undo history with a readonly row and arrival filtering enabled', async () => {
+  it('restores hidden neighbours before merging a lane with a test bar', async () => {
+    const input = fixture(4);
+    input.items.forEach((item, i) => Object.assign(item, { arrived: i !== 2, alternateRank: (i + 1) * 10 }));
+    const testBars = [{ ...testBar(), alternateRank: 35 }];
+    const before = planningBoardLaneBars('021', input.items, testBars, input.seibans).map(item => item.itemId);
+    const h = setup({ ...input, testBars });
+    act(() => h.result.current.page.moveResourceInGantt(input.items[1]!, '022', null, 'after'));
+    await h.acknowledge(0);
+    act(() => h.result.current.page.undoResourceOrder());
+    await h.acknowledge(1);
+    expect(h.calls[2]!.items.map(item => item.itemId)).toEqual(before);
+    await h.acknowledge(2);
+    h.unmount();
+  });
+
+  it.each([true, false])('restores the second bar before acknowledgement with a readonly row (filter=%s)', async arrivalFilterEnabled => {
     const input = fixture(5);
-    input.items = input.items.map((item, index) => ({ ...item, arrived: true,
+    input.items = input.items.map((item, index) => ({ ...item, arrived: index !== 2, alternateRank: [10, 17, 31, 42, 1][index]!,
       originalResourceCd: index === 4 ? '022' : '021', standardHoursMissing: index === 3 }));
     const sourceIds = input.items.slice(0, 3).map(item => item.itemId);
     const moved = input.items[1]!;
-    const h = setup(input);
+    const h = setup({ ...input, arrivalFilterEnabled });
     act(() => h.result.current.page.moveResourceInGantt(moved, '022', null, 'after'));
     expect(h.saveMove).toHaveBeenCalledOnce();
     await h.acknowledge(0);
@@ -735,15 +753,14 @@ describe('unit order preview and writes', () => {
     expect(h.result.current.history[0]!.orders[0]!.itemIds).toEqual(sourceIds);
     act(() => h.result.current.page.undoResourceOrder());
     expect(h.calls[1]!.kind).toBe('override');
-    await h.acknowledge(1);
-    expect(h.calls[2]).toMatchObject({ kind: 'order', resourceCd: '021' });
-    const restoredIds = h.calls[2]!.items.map(item => item.itemId);
-    expect(restoredIds).toEqual(sourceIds);
-    expect(restoredIds[1]).toBe(moved.itemId);
-    expect(restoredIds).not.toContain(input.items[3]!.itemId);
-    await h.acknowledge(2);
-    expect(h.calls[3]).toMatchObject({ kind: 'order', resourceCd: '022' });
-    await h.acknowledge(3);
+    expect(h.result.current.history).toHaveLength(1);
+    const displayed = () => planningBoardLaneBars('021', h.result.current.queue.items, [], input.seibans);
+    expect(displayed().map(item => item.itemId)).toEqual(sourceIds);
+    expect(displayed()[1]).toMatchObject({ alternateRank: null, displayRank: 20.5 });
+    expect(h.calls[1]!.items[0]).not.toHaveProperty('alternateRank');
+    await act(async () => h.calls[1]!.resolve({ sourceRevision: 'source-2', items: [{ ...moved, itemRevision: 'restored', version: moved.version + 2 }] }));
+    expect(displayed()[1]!.alternateRank).toBe(17);
+    expect(h.saveOrder).not.toHaveBeenCalled();
     expect(sortGrindingPlanningBoardItems(h.result.current.queue.items.filter(item => !item.standardHoursMissing &&
       resolveGrindingPlanningBoardResource(item, 'alternate') === '021'), input.seibans, 'resource', 'alternate')
       .map(item => item.itemId)).toEqual(sourceIds);
@@ -920,6 +937,34 @@ describe('unit order preview and writes', () => {
     expect(h.onSuccess).toHaveBeenCalledExactlyOnceWith('資源CDと順番');
   });
 
+  it.each([false, true])('advances filtered undo only after the override succeeds (failure=%s)', async failure => {
+    const input = fixture(6);
+    input.items[2]!.arrived = false;
+    const h = setup(input);
+    for (const index of [0, 1]) {
+      act(() => h.result.current.page.moveResourceInGantt(input.items[index]!, '022', null, 'after'));
+      await h.acknowledge(index);
+    }
+    const history = h.result.current.history;
+    expect(history).toHaveLength(2);
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.result.current.history).toEqual(history);
+    if (failure) {
+      await act(async () => h.calls[2]!.reject(new Error('failed')));
+      expect(h.result.current.history).toEqual(history);
+      h.unmount();
+      return;
+    }
+    await h.acknowledge(2);
+    expect(h.result.current.history).toEqual(history.slice(0, 1));
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(h.calls[3]!.items[0]).toMatchObject({ itemId: input.items[0]!.itemId, resourceCd: '021' });
+    await h.acknowledge(3);
+    expect(h.saveOrder).not.toHaveBeenCalled();
+    expect(h.result.current.history).toEqual([]);
+    h.unmount();
+  });
+
   it('saves a single resource move atomically and undoes it through restoreResources', async () => {
     const input = fixture(2);
     const h = setup(input);
@@ -937,10 +982,9 @@ describe('unit order preview and writes', () => {
     act(() => h.result.current.page.undoResourceOrder());
     expect(h.enqueueOverrides).toHaveBeenCalledOnce();
     await h.acknowledge(1);
-    await h.acknowledge(2);
     expect(h.saveMove).toHaveBeenCalledOnce();
     expect(h.saveOverrides).toHaveBeenCalledOnce();
-    expect(h.saveOrder).toHaveBeenCalledOnce();
+    expect(h.saveOrder).not.toHaveBeenCalled();
     expect(h.result.current.history).toEqual([]);
     expect(h.result.current.queue.items[0]!.effectiveResourceCd).toBe('021');
     h.unmount();

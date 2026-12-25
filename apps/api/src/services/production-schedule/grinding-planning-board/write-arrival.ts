@@ -10,7 +10,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { acquireProductionScheduleParentRowLockInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
-import { acquireSessakuPieceLogicalLocks } from '../sessaku-pieces/piece-key.js';
+import { lockSessakuPieceParts } from '../sessaku-pieces/piece-key.js';
 import { assertItemRevision, planningBoardArrivalDate, resolveFirstProcessState } from './shared.js';
 import { prelockPlanningSourceWrites } from './source-row-lock.js';
 import { ensurePlanningBoardState, lockState } from './state.js';
@@ -31,7 +31,7 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
   return boardTransaction(op, async (client) => {
     const sourceRowId = sourceRowIds.get(params.itemId)!;
-    await acquireSessakuPieceLogicalLocks(client, pieceKeys);
+    await lockSessakuPieceParts(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, params.siteKey);
     await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
     if (!pieceKeys.length) await prelockPlanningSourceWrites(client, [sourceRowId]);
@@ -94,7 +94,7 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
   return boardTransaction(op, async (client) => {
     const sourceRowId = sourceRowIds.get(params.itemId)!;
-    await acquireSessakuPieceLogicalLocks(client, pieceKeys);
+    await lockSessakuPieceParts(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, params.siteKey);
     await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
     if (!pieceKeys.length) await prelockPlanningSourceWrites(client, [sourceRowId]);

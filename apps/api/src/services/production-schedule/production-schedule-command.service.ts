@@ -12,7 +12,7 @@ import { lockState } from './grinding-planning-board/state.js';
 import { lockPlanningSourceRows, prelockPlanningSourceWrites } from './grinding-planning-board/source-row-lock.js';
 import type { MountCompletionGuard } from './grinding-planning-board/shared.js';
 import { acquireProductionScheduleSeibanDueDateLock, runDueDateTransaction } from './due-date-transaction.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, findSessakuPieceWinner, sessakuPieceItemIds, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, lockSessakuPieceParts, findSessakuPieceWinner, sessakuPieceItemIds, sessakuPieceParentItemId, readSessakuPieceSet, sessakuPieceKeyFromRow, supportsSessakuPieceRelations } from './sessaku-pieces/piece-key.js';
 import { reconcileSessakuPieceQuantities } from './sessaku-pieces/piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './sessaku-pieces/piece-completion.js';
 import { readLaterProcesses } from './sessaku-pieces/piece-later-processes.js';
@@ -162,7 +162,7 @@ export async function driveProductionScheduleRowCompletion(params: {
   const key = sessakuPieceKeyFromRow(current);
   const write = async (tx: Prisma.TransactionClient) => {
       // The logical group also serializes ordinary completion with first split creation.
-      await acquireSessakuPieceLogicalLocks(tx, [key]);
+      await lockSessakuPieceParts(tx, [key]);
       const set = await readSessakuPieceSet(tx, key);
       const related = supportsSessakuPieceRelations(key) ? await tx.productionScheduleSessakuPieceSet.findMany({
         where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: key.fseiban, fhincd: key.fhincd,

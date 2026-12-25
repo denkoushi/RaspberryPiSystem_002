@@ -67,10 +67,12 @@ class GitHubOwnerConfigTests(unittest.TestCase):
         retained_set = SimpleNamespace(
             image_id="release-set", repositories=frozenset({"ghcr.io/old-company/raspisys-release-set"}),
             release_revisions={sha}, created=datetime(2020, 1, 1, tzinfo=timezone.utc),
+            arrived_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
         )
         obsolete_api = SimpleNamespace(
             image_id="obsolete-api", repositories=frozenset({"ghcr.io/old-company/raspisys-api"}),
             release_revisions={"d" * 40}, created=retained_set.created,
+            arrived_at=retained_set.created,
         )
         snapshot = SimpleNamespace(images=(retained_set, obsolete_api), container_image_ids=frozenset())
         state = SimpleNamespace(retained_image_ids=frozenset(), retained_release_shas={sha})

@@ -91,6 +91,10 @@ class CheckNewMigrationsTests(unittest.TestCase):
         self.repo.migration("20260102000000_del", sql)
         self.assertIn(sha(sql), self.assert_fails(self.run_check()))
 
+    def test_copy_of_a_base_migration_is_still_scanned(self) -> None:
+        self.repo.migration("20260102000000_copy", 'ALTER TABLE "T" DROP COLUMN "c";\n')
+        self.assertIn("20260102000000_copy: destructive", self.assert_fails(self.run_check()))
+
     def test_declared_delete_passes(self) -> None:
         sql = 'DELETE FROM "X";\n'
         self.repo.migration("20260102000000_del", sql)

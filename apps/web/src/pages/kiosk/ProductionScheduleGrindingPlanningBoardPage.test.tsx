@@ -2618,12 +2618,12 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
     expect(laneIds(previousResource)).toEqual(['b', 'a']);
     expect(laneIds('584')).toEqual(['c', 'd']);
-    await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(source === 'shelf' ? 1 : 2));
+    await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1));
     expect(mocks.resourceMove).toHaveBeenCalledTimes(1);
     expect(mocks.overrides).toHaveBeenCalledTimes(1);
     expect(mocks.overrides.mock.calls[0]![0]).toMatchObject({ items: [{ itemId: 'a', resourceCd: previousResource, itemRevision: 'move-a-3', overrideVersion: 3 }] });
     expect(mocks.resourceOrderBulk.mock.calls.map(([request]) => [request.resourceCd, request.items.map((item: { itemId: string }) => item.itemId)])).toEqual([
-      [previousResource, ['b', 'a']], ...(source === 'shelf' ? [] : [['584', ['c', 'd']]])
+      [previousResource, ['b', 'a']]
     ]);
     expect(mocks.resourceOrderBulk.mock.calls[0]![0].items[1]).toMatchObject({ itemId: 'a', itemRevision: 'override-a-4', overrideVersion: 4 });
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled());

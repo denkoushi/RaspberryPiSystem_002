@@ -246,11 +246,11 @@ describe('PlanningBoardOfflineProvider', () => {
     await advance(1); expect(screen.queryByRole('status')).toBeNull();
     expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/resource-capacity'), expect.objectContaining({ timeout: 3000, headers: { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' } }));
   });
-  it('reads chips after the replacement board is staged', async () => {
+  it('excludes chips from the required recovery reads', async () => {
     await offline();
     let finish!: (value: string) => void;
     mocks.board.mockReturnValueOnce(new Promise<string>((resolve) => { finish = resolve; }));
-    const read = vi.fn(async () => current.stagedRead('board'));
+    const read = vi.fn(async () => 'chips');
     current.registerRead('chips', { read, commit: (value) => mocks.commit('chips', value) });
     mocks.commit.mockClear();
     mocks.get.mockResolvedValue(capacity);
@@ -259,8 +259,9 @@ describe('PlanningBoardOfflineProvider', () => {
     expect(read).not.toHaveBeenCalled();
 
     await act(async () => finish('fresh board'));
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(mocks.commit.mock.calls).toEqual([['board', 'fresh board'], ['aux', 'initial'], ['chips', 'fresh board']]);
+    expect(read).not.toHaveBeenCalled();
+    expect(current.gate.canWrite()).toBe(true);
+    expect(mocks.commit.mock.calls).toEqual([['board', 'fresh board'], ['aux', 'initial']]);
   });
   it('aborts pending refresh reads and commits nothing when an independent read fails', async () => {
     await offline();

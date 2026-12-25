@@ -36,7 +36,7 @@ vi.mock('../due-management-location-scope-adapter.service.js', () => ({ getDueMa
 vi.mock('../due-date-writeback.service.js', () => ({ listSeibanRowIdsForWriteback: vi.fn().mockResolvedValue(['row']), isValidDueDateText: () => true }));
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(), readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()),
-  acquireSessakuPieceLogicalLocks: vi.fn()
+  lockSessakuPieceParts: vi.fn()
 }));
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn() }));
 

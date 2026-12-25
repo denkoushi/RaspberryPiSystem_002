@@ -21,7 +21,7 @@ import {
   normalizePurchaseFhinCdForMatching,
   normalizePurchaseFhinCdForScheduleLookup,
 } from '../../purchase-order-lookup/purchase-fhincd-normalize.js';
-import { acquireSessakuPieceLogicalLocks } from '../sessaku-pieces/piece-key.js';
+import { lockSessakuPieceParts } from '../sessaku-pieces/piece-key.js';
 import { asRowData, planningBoardArrivalDate } from './shared.js';
 import { readWinnerRowsByIds } from './source.js';
 import { prelockPlanningSourceWrites } from './source-row-lock.js';
@@ -187,7 +187,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
     const pieceKeys = await readLivePieceKeys(prisma, sourceRowIds);
 
     async function apply(client: Prisma.TransactionClient): Promise<SavedScanArrival> {
-      await acquireSessakuPieceLogicalLocks(client, pieceKeys);
+      await lockSessakuPieceParts(client, pieceKeys);
       if (pieceKeys.length) await lockState(client, siteKey);
       // discoverGrindingScanSourceRowIds returns sorted, unique ids, so this keeps the board's lock order.
       await prelockPlanningSourceWrites(client, sourceRowIds);
@@ -307,7 +307,7 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
     const { saved, written, done } = await readScan(client);
     if (done || !written) return { undone: true };
     const sourceRowId = sourceRowIds.get(itemId)!;
-    await acquireSessakuPieceLogicalLocks(client, pieceKeys);
+    await lockSessakuPieceParts(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, siteKey);
     await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
     if (!pieceKeys.length) await prelockPlanningSourceWrites(client, [sourceRowId]);

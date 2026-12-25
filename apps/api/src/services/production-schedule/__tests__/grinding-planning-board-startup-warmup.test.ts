@@ -62,12 +62,38 @@ describe('grinding planning board startup warmup', () => {
     await warmup.stopRemaining();
     expect(mocks.payload).toHaveBeenCalledWith(expect.objectContaining({
       view: 'resource', completionFilter: 'incomplete', includeLoad: false, includePieces: true
-    }));
+    }), true);
+    // Arrivals are read only before the switch: two sites, grinding and cutting.
+    expect(mocks.payload.mock.calls.map(([, withArrivals]) => withArrivals)).toEqual([...Array(4).fill(true), ...Array(8).fill(false)]);
     expect(mocks.payload.mock.calls.every(([request]) => request.includePieces === true)).toBe(true);
     expect(mocks.load.mock.calls.every(([request]) => !('includePieces' in request))).toBe(true);
     await warmup.stop();
     await vi.advanceTimersByTimeAsync(45_000);
     expect(mocks.query).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads only sites with devices before the switch and the rest as the leader', async () => {
+    mocks.query.mockResolvedValue([
+      { siteKey: 'used-site', devices: 19 }, { siteKey: 'unused-site', devices: 0 }
+    ]);
+    const reads = () => mocks.payload.mock.calls.map(([{ siteKey, plant, category }]) => `${siteKey}:${plant}:${category}`);
+    const warmup = createWarmup();
+    warmup.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(warmup.status).toBe('done');
+    expect(mocks.query.mock.calls[0]![0].sql).toContain('ORDER BY "devices" DESC');
+    expect(reads()).toEqual(['used-site:mishima:grinding', 'used-site:mishima:cutting']);
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    mocks.payload.mockClear();
+    warmup.startRemaining();
+    await vi.advanceTimersByTimeAsync(45_000);
+    await warmup.stopRemaining();
+    expect(reads()).toEqual([
+      'used-site:mishima:all', 'unused-site:mishima:grinding', 'unused-site:mishima:cutting', 'unused-site:mishima:all',
+      ...['used-site', 'unused-site'].flatMap(site => ['grinding', 'cutting', 'all'].map(category => `${site}:sendai:${category}`))
+    ]);
+    expect(mocks.notify.mock.calls).toEqual([['used-site'], ['unused-site']]);
+    await warmup.stop();
   });
 
   it('does no work when disabled or stopped before the delay', async () => {

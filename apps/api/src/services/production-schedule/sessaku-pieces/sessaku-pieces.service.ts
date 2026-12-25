@@ -2,7 +2,8 @@ import { boardTarget } from '@raspi-system/shared-types';
 
 import { lockSettings } from '../grinding-planning-board/settings-version.js';
 import { recordChanges } from '../grinding-planning-board/target-changes.js';
-import { assertRevision, capturePieceRevisions, pieceTransaction, stalePiece } from './piece-operation-ledger.js';
+import { assertRevision, capturePieceRevisions, pieceTransaction } from './piece-operation-ledger.js';
+import { stalePiece } from '../grinding-planning-board/board-revision-error.js';
 import { timed, readProjectionSource, readCuttingBoards, projection, readLaneScope } from './piece-projection.js';
 import { deletePieceArrivalsOf, deletePiecesWithRecords } from './piece-board-records.js';
 import { mutateSessakuPieceOperationConfiguration } from './piece-op-configuration.js';
