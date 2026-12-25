@@ -14,7 +14,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { chunk } from '../../lib/chunk.js';
 import { logger } from '../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './sessaku-pieces/piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, lockSessakuPieceParts, sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './sessaku-pieces/piece-key.js';
 import { buildMaxProductNoWinnerSelectionOrderBySql } from './row-resolver/max-product-no-winner-spec.js';
 
 export type CarryOverClient = Pick<PrismaClient, '$queryRaw' | '$executeRaw'>;
@@ -144,7 +144,7 @@ export async function lockSupersededOrderCarryOverPairs(
   // The caller holds the mail critical lock, which also excludes new piece-set creation.
   const pieceKeys = pairs.filter((pair) => pair.hasPieceData)
     .flatMap(({ oldPieceKey, targetPieceKey }) => [oldPieceKey, targetPieceKey]);
-  if (pieceKeys.length > 0) await acquireSessakuPieceLogicalLocks(tx, pieceKeys);
+  if (pieceKeys.length > 0) await lockSessakuPieceParts(tx, pieceKeys);
   if (day || pairs.length > 0) await acquireSessakuPieceBoardStateLocks(tx);
   return pairs;
 }

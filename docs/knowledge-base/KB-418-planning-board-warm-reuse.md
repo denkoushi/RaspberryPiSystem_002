@@ -174,6 +174,15 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - **Result after deploy** (#2909, merge `bb7e63d1`, deploy run `20261117-231128-4328ba`; one manual `ANALYZE "CsvDashboardRow"` with user approval at 2026-11-17 23:32 UTC): the swap lookup dropped from 1.6–4.6 s to 22–53 ms and uses the new index. Board page median: 4K kiosk 1,650 → 485 ms, HD kiosk 1,939 → 612 ms. `/load` 5.2 → 0.48 s (single sample, for reference).
 - **Rule**: an expression index meant to steer the planner must be non-partial. A new expression index has no statistics until the table is next analyzed; on this table autoanalyze needs about 158k changed rows, and the deploy gate (`validate-expand-only-migrations.py`) rejects `ANALYZE` in migrations, so check `pg_stats` for the index after deploy.
 
+### Repeated reads before an order save (2026-12-25)
+
+- Symptom: saving one drag on machine 021 (about 6,400 bars) took 6.5 s on a production copy (Mac), and 36.8 s on the Pi at 17:55 JST while other work was running. Lock waits were close to zero.
+- Cause: the save looked up the source row of every bar before the transaction, looked up the piece sets of those rows, and then read the same lane again under the locks. The locked read already holds every value the save uses.
+- Fix: a save with lane revisions or a schedule-source filter takes the source row IDs from the locked lane read. Only piece bars are looked up before the transaction, because their part locks must be taken first. Screens that send neither keep the old path.
+- `lockSessakuPieceParts` replaces `acquireSessakuPieceLogicalLocks` where the caller does not use the expanded keys. The lock name depends only on FSEIBAN and FHINCD, so the locks are the same.
+- Error codes are unchanged: a bar that is missing from the lanes is looked up once more, and `STALE_PLANNING_BOARD_ITEM` still wins over a changed lane when its source row is gone. Only when the save fails for a second reason too does the 409 code differ: `STALE_PLANNING_BOARD` (a filtered save without lane revisions) or `RESOURCE_MOVE_TEST_BARS_UNSUPPORTED` now comes first. Nothing is written either way.
+- Measured on a production copy: one bar 3.58 s → 1.88 s (median of 8), an order that rewrites 4,195 rows 3.75–5.71 s → 2.03–2.77 s, 92 → 72 queries. The time until board reads on other screens are back to normal after a save did not change (about 3–7 s).
+
 ### Slow completion with about 1,430 registered orders (2026-12-23)
 
 - **Symptom**: the 08:23 JST import raised the registered orders to about 1,430 (about 10,000 bars). Six completion operations took a median of 8.4 s (max 17.7 s), of which up to 14.6 s was waiting for the board locks.
