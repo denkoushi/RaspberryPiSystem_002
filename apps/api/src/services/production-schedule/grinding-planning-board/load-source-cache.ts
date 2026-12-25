@@ -5,7 +5,7 @@ import type { readPlanningSnapshotGenerationDetails } from './state.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { SESSAKU_PIECE_GENERATION_COLUMNS, SESSAKU_PIECE_GENERATION_SELECT } from '../sessaku-pieces/piece-key.js';
-import { MAX_CHANGED_SEIBANS, readSourceDelta, readSourceSnapshot, recorded } from './planning-source-delta.js';
+import { MAX_CHANGED_SEIBANS, readSourceDelta, readSourceSnapshot, recorded, sources } from './planning-source-delta.js';
 import { trimLoadSeiban, type LoadReplacement, type LoadSource } from './load-source.js';
 
 // One process-local source for readAsOf's singleton client and production dashboard.
@@ -25,8 +25,7 @@ let order = 0;
 let published = 0;
 const pending = new Map<LoadKey, Promise<Entry | undefined>>();
 
-const loadTables = ['CsvDashboardRow', 'ProductionScheduleRowSeen', 'ProductionScheduleProgress',
-  'ProductionScheduleExternalCompletion', 'ProductionScheduleOrderSupplement'];
+const loadTables = ['rowsRevision', 'progress', 'externalCompletion', 'orderSupplement'].flatMap(name => sources[name]!);
 
 /** Counts and MAX("updatedAt") miss a commit older than the current maximum; every commit adds its own log rows. */
 export async function readLoadSourceChanges(client: Prisma.TransactionClient): Promise<string> {

@@ -177,7 +177,8 @@ export async function preparePlanningSource(params: Request) {
         scopedWinners: partial || !!audit, fseibans: narrow ? selected : missing, leaderboardGenerationToken: generationToken }),
       resolveSeibanMachineDisplayNamesBatched(missing, client)
     ]);
-    const [source, resolved] = await (params.perf?.measure(partial ? 'sourceChangedSeibans' : 'sourceAllRows', read) ?? read());
+    const phase = partial ? 'sourceChangedSeibans' : narrow ? 'sourceSelectedSeibans' : 'sourceAllRows';
+    const [source, resolved] = await (params.perf?.measure(phase, read) ?? read());
     return { started, generation, snapshot: params.snapshot, readOrder, registered: new Set(missing), source, names: resolved.machineNames };
   }
 

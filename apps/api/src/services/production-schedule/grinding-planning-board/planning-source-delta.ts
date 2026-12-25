@@ -62,7 +62,7 @@ export function collectDelta(rows: Change[], presence: string, options?: DeltaOp
   return { changed, tables };
 }
 
-const sources: Record<string, string[]> = {
+export const sources: Record<string, string[]> = {
   rowsRevision: ['CsvDashboardRow', 'ProductionScheduleRowSeen'],
   excelDue: ['ProductionScheduleDScheduleMinutes'],
   progress: ['ProductionScheduleProgress'],
