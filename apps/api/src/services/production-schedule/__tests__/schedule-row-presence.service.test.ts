@@ -75,6 +75,11 @@ describe('schedule day notice', () => {
     expect(await scheduleDayNotice(client(false, 9), new Date(due - 1))).toBeNull();
     expect(await scheduleDayNotice(client(false, 9), new Date(due))).toMatch(/2026-12-17 で止まっています。.*10行 10.0%/);
   });
+  it('stays open right after the next incomplete day, including a repeated import', async () => {
+    const later = [mail(2, 0), mail(2, 9)].map(startedAt => ({ messageId: 'later', startedAt, completedAt: startedAt, status: 'COMPLETED',
+      rowsProcessed: 10, rowSeenRecordedAt: startedAt }));
+    expect(await scheduleDayNotice(client(false, 9, later), new Date(+mail(2, 9) + 1))).toContain('2026-12-17 で止まっています');
+  });
   it.each(['FAILED', 'PROCESSING'])('waits for a completed retry of %s mail on the latest day', async status => {
     const pending = { ...failed, status };
     const check = (...extra: (typeof failed)[]) => readScheduleDayReview(client(false, 0, extra, false), base);

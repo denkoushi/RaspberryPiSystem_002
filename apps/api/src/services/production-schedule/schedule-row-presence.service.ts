@@ -1,18 +1,15 @@
 import { Prisma } from '@prisma/client';
+import { jstDate } from '../../lib/jst-date.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
-
-export function scheduleDay(received: Date) {
-  return new Date(+received + 9 * 3600_000).toISOString().slice(0, 10);
-}
 
 export async function completedScheduleDays(client: Pick<Prisma.TransactionClient, 'csvDashboardIngestRun'> = prisma) {
   const runs = await client.csvDashboardIngestRun.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, scheduleDayCompletedAt: { not: null } },
     select: { sourceReceivedAt: true, startedAt: true }
   });
-  return [...new Set(runs.map(run => scheduleDay(run.sourceReceivedAt ?? run.startedAt)))].sort();
+  return [...new Set(runs.map(run => jstDate(run.sourceReceivedAt ?? run.startedAt)))].sort();
 }
 
 export async function readScheduleRowPresence(client: Pick<Prisma.TransactionClient, 'csvDashboardIngestRun'> = prisma) {

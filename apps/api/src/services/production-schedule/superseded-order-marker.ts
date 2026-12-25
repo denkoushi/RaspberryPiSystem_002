@@ -12,8 +12,9 @@
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { jstDate } from '../../lib/jst-date.js';
 import { logger } from '../../lib/logger.js';
-import { readScheduleRowPresence, scheduleDay } from './schedule-row-presence.service.js';
+import { readScheduleRowPresence } from './schedule-row-presence.service.js';
 import { readScheduleDayReview } from './schedule-complete-day.js';
 import { sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './sessaku-pieces/piece-key.js';
 import { buildProductionScheduleCompletionFilterJoinSql, buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
@@ -32,7 +33,7 @@ import {
   dedupeFkojunstMailRowsByLatest,
 } from './fkojunst-status-mail-sync.pipeline.js';
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
-import { carryOverSupersededOrderData, lockSupersededOrderCarryOverPairs, type CarryOverCounts } from './superseded-order-carry-over.js';
+import { carryOverSupersededOrderData, lockSupersededOrderCarryOverPairs, readCarryOverValueIds, type CarryOverCounts } from './superseded-order-carry-over.js';
 
 export const SUPERSEDED_STATUS_CODE = 'X';
 const UPDATE_CHUNK_SIZE = 5000;
@@ -279,29 +280,8 @@ async function prepareHiddenRows(tx: Prisma.TransactionClient, base: Date, cutof
       AND s."lastSeenAt" >= ${base} AND s."lastSeenAt" < ${cutoff}
       AND NOT ${buildProductionScheduleEffectiveCompletedSql()}`;
   if (!hidden.length) return { hidden: 0, pairs: [] };
-  const ids = hidden.map(row => row.id);
   const keys = hidden.map(sessakuPieceParentItemId);
-  async function readValues() {
-    const rows = await tx.$queryRaw<{ id: string }[]>`
-      SELECT "csvDashboardRowId" AS id FROM "ProductionScheduleRowNote" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
-      UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleOrderAssignment" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
-      UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleGlobalRowRank" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
-      UNION ALL SELECT "parentCsvDashboardRowId" FROM "ProductionScheduleOrderSplit" WHERE "parentCsvDashboardRowId" = ANY(${ids}::text[])
-      UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleProgress" WHERE "csvDashboardRowId" = ANY(${ids}::text[])`;
-    const board = await tx.$queryRaw<{ itemKey: string }[]>`
-      SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
-      WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[]) AND (NULLIF("overrideResourceCd",'') IS NOT NULL
-        OR "overrideDueDate" IS NOT NULL OR "dueDateCleared" OR "alternateRank" IS NOT NULL
-        OR "orderPinned" OR "entered" OR NULLIF("specialDueKind",'') IS NOT NULL)
-      UNION ALL SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardArrival"
-      WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[])
-      UNION ALL SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardFirstProcessArrival"
-      WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[])`;
-    const items = new Set(board.map(r => r.itemKey));
-    const values = new Set(rows.map(r => r.id));
-    hidden.forEach((row, i) => { if (items.has(keys[i]!)) values.add(row.id); });
-    return values;
-  }
+  const readValues = () => readCarryOverValueIds(tx, hidden.map((row, i) => ({ id: row.id, itemKey: keys[i]! })));
   const values = await readValues();
   const pieces = await tx.$queryRaw<Array<SessakuPieceLogicalKey & { active: boolean }>>`
     SELECT fseiban, fhincd, fsigencd, fkojun, "productNo", true AS active
@@ -339,7 +319,7 @@ export async function advanceScheduleDay(client: MarkerClient) {
     await tx.csvDashboardIngestRun.update({ where: { id: last.id }, data: { scheduleDayCompletedAt: new Date() } });
     const carriedOver = await carryOverSupersededOrderData(tx, pairs);
     await tx.$executeRaw`SELECT "bump_production_schedule_raw_revision"()`;
-    return { retry: false, result: { before, after: scheduleDay(cutoff), ratios, hidden, carriedOver } };
+    return { retry: false, result: { before, after: jstDate(cutoff), ratios, hidden, carriedOver } };
   };
   let attempt = '$transaction' in client ? await client.$transaction(advance, TRANSACTION_OPTIONS) : await advance(client);
   if ('$transaction' in client) {

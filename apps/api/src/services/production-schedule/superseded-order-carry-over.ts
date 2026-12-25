@@ -149,6 +149,33 @@ export async function lockSupersededOrderCarryOverPairs(
   return pairs;
 }
 
+/** 引き継ぐ値を持つ行の id。carryOverSupersededOrderData が移す表のうち、切削の分割だけは hasPieceData で見る。移す表を増やしたらここにも足す。 */
+export async function readCarryOverValueIds(
+  tx: Prisma.TransactionClient,
+  targets: ReadonlyArray<{ id: string; itemKey: string }>
+): Promise<Set<string>> {
+  const dashboard = PRODUCTION_SCHEDULE_DASHBOARD_ID;
+  const ids = targets.map(row => row.id);
+  const keys = targets.map(row => row.itemKey);
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "csvDashboardRowId" AS id FROM "ProductionScheduleRowNote" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
+    UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleOrderAssignment" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
+    UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleGlobalRowRank" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
+    UNION ALL SELECT "parentCsvDashboardRowId" FROM "ProductionScheduleOrderSplit" WHERE "parentCsvDashboardRowId" = ANY(${ids}::text[])
+    UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleProgress" WHERE "csvDashboardRowId" = ANY(${ids}::text[])`;
+  const board = await tx.$queryRaw<{ itemKey: string }[]>`
+    SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
+    WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[]) AND (NULLIF("overrideResourceCd",'') IS NOT NULL
+      OR "overrideDueDate" IS NOT NULL OR "dueDateCleared" OR "alternateRank" IS NOT NULL
+      OR "orderPinned" OR "entered" OR NULLIF("specialDueKind",'') IS NOT NULL)
+    UNION ALL SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardArrival"
+    WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[])
+    UNION ALL SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardFirstProcessArrival"
+    WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[])`;
+  const items = new Set(board.map(row => row.itemKey));
+  return new Set([...rows.map(row => row.id), ...targets.filter(row => items.has(row.itemKey)).map(row => row.id)]);
+}
+
 const idPairs = (oldIds: readonly string[], targetIds: readonly string[]) =>
   Prisma.sql`unnest(${[...oldIds]}::text[], ${[...targetIds]}::text[]) WITH ORDINALITY AS m("old_id", "target_id", "ord")`;
 
