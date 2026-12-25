@@ -344,7 +344,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
               >
                 {rankChoices.map((option) => (
                   <option key={option ?? 'none'} value={option ?? ''}>
-                    {option == null ? '－' : option}
+                    {option ?? (gappedRank && rank == null ? '' : '－')}
                   </option>
                 ))}
               </select>
