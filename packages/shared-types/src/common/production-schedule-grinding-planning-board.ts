@@ -5,6 +5,7 @@ export const PLANNING_BOARD_MAX_DUE_OFFSET_DAYS = 3650;
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT = 2000;
 /** Items per board page after the first. Each page repeats the per-board data and queries, so few large pages load a board of about 10,000 items faster than many small ones. */
 export const GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE = 3840;
+export const GRINDING_PLANNING_BOARD_FIRST_PAGE_SIZE = 160;
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT = 10_000;
 /** Items one overrides request may change, such as bars that an automatic reorder moves to another resource. */
 export const GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT = 2000;

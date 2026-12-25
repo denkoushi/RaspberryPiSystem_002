@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_FIRST_PAGE_SIZE, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, uniqueNonEmpty } from '@raspi-system/shared-types';
 import { z } from 'zod';
 import type { SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
@@ -35,7 +35,7 @@ export const alternateMoveSchema = z.object({ key: partKey, host: seibanName, ke
 export const alternateOrderSchema = z.object({ movedIds: alternateChangeSchema.shape.keys.optional(), keys: alternateChangeSchema.shape.keys, expectedKeys: alternateChangeSchema.shape.keys.optional() });
 export type AlternateChange = z.infer<typeof alternateChangeSchema>;
 
-export const DEFAULT_PAGE_SIZE = 160;
+export const DEFAULT_PAGE_SIZE = GRINDING_PLANNING_BOARD_FIRST_PAGE_SIZE;
 export const MAX_PAGE_SIZE = GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE;
 export const MAX_ALTERNATE_RANK = 2_147_483_647;
 export const planningBoardPlantSchema = productionSchedulePlantSchema;
@@ -237,6 +237,7 @@ export type PlanningSource = {
   baseWhere: Prisma.Sql;
   generationToken: string;
   rows: WinnerRow[];
+  incompleteLanes?: Set<string>;
   details: Map<string, RowDetail>;
   pieceSets?: Map<string, SessakuPieceSet>;
   progressRows: GrindingPlanningBoardProgressRow[];
