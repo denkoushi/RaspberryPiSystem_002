@@ -10,6 +10,7 @@ import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './pla
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { StaleBoardRead } from './planningBoardPageCache';
 import { createPlanningBoardSnapshotStore, normalizeScope } from './planningBoardSnapshotStore';
+import { isChipKey } from './planningBoardSnapshotValidation';
 import { createPlanningBoardWriteGate, passThroughPlanningBoardWriteGate } from './planningBoardWriteGate';
 import { usePlanningBoardOutbox } from './usePlanningBoardOutbox';
 
@@ -91,20 +92,20 @@ function createPersistence(onSiteChange: (site: string) => void) {
       site = next;
     },
     reset(saved?: BoardSnapshot) {
-      auxiliary = Object.fromEntries(Object.entries(saved?.auxiliary ?? auxiliary).filter(([id]) => id.startsWith('chips:')));
+      auxiliary = Object.fromEntries(Object.entries(saved?.auxiliary ?? auxiliary).filter(([id]) => isChipKey(id)));
       boardData = undefined; presentation = undefined; frozen = false; store.scopes.clear();
     },
     adopt(key: string, scopeKey: string, data: unknown, fetchedAt: number | null) {
       if (key === 'board') {
         const board = data as GrindingPlanningBoardResponse;
         const scope = normalizeScope(JSON.parse(scopeKey));
-        if (boardData && (boardData.scope.category !== scope.category || boardData.board.siteKey !== board.siteKey)) {
-          auxiliary = Object.fromEntries(Object.entries(auxiliary).filter(([id]) => !id.startsWith('chips:')));
+        if (boardData && (JSON.stringify(boardData.scope) !== JSON.stringify(scope) || boardData.board.siteKey !== board.siteKey)) {
+          auxiliary = Object.fromEntries(Object.entries(auxiliary).filter(([id]) => !isChipKey(id)));
         }
         boardData = { board, scope, fetchedAt };
       } else {
         if (key === 'chips') {
-          auxiliary = Object.fromEntries(Object.entries(auxiliary).filter(([id]) => !id.startsWith('chips:')));
+          auxiliary = Object.fromEntries(Object.entries(auxiliary).filter(([id]) => !isChipKey(id)));
         }
         auxiliary = { ...auxiliary, [key + ':' + scopeKey]: { data, fetchedAt } };
       }

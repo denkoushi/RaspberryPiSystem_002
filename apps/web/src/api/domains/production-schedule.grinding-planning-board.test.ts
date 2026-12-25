@@ -99,6 +99,18 @@ describe('grinding planning board requests', () => {
     expect(post).toHaveBeenCalledTimes(8);
   });
 
+  it('aborts the other chip batch on failure and skips the rest', async () => {
+    const parts = Array(3001).fill({ fseiban: '1', productNo: '', fhincd: 'p' });
+    let finish!: () => void;
+    post.mockRejectedValueOnce(new Error('failed')).mockImplementationOnce(() =>
+      new Promise(resolve => { finish = () => resolve({ data: { chipsByPartKey: {} } }); }));
+    await expect(getKioskGrindingPlanningBoardProcessChips({ parts }, 'both', new AbortController().signal)).rejects.toThrow('failed');
+    finish();
+    await Promise.resolve();
+    expect(post.mock.calls[1]?.[2]?.signal.aborted).toBe(true);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
   it('chunks chip requests at 1000 parts and merges their maps', async () => {
     const parts = Array.from({ length: 1001 }, (_, i) => ({ fseiban: `ORDER-${i}`, productNo: '', fhincd: 'PART' }));
     const first = { ['ORDER-0\0\0PART']: [{ rowId: 'a', resourceCd: '305', isCompleted: true }] };

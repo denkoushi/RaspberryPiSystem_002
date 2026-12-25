@@ -5,7 +5,7 @@ import { reportKioskException } from '../../errorTelemetry';
 import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
 
 import SnapshotWorker from './planningBoardSnapshot.worker?worker&inline';
-import { checkStoredSnapshot, DB_NAME, matches, optionalTime, valid, validDisplay } from './planningBoardSnapshotValidation';
+import { checkStoredSnapshot, isChipKey, DB_NAME, matches, optionalTime, valid, validDisplay } from './planningBoardSnapshotValidation';
 import { readStored } from './planningBoardStoredRead';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
@@ -75,19 +75,19 @@ const writes = new Map<string, Promise<void>>();
 
 // After one failure this page checks on the main thread: another 15-second wait would hold every queued save.
 let workerFailed = false;
-async function checkCurrent(db: IDBPDatabase<SnapshotDB>, ref: string, identity: Identity) {
+async function checkCurrent(db: IDBPDatabase<SnapshotDB>, ref: string, identity: Identity, scopeKey?: string) {
   if (typeof Worker !== 'undefined' && !workerFailed) {
     let worker: Worker | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       worker = new SnapshotWorker();
       const active = worker;
-      const result = await new Promise<boolean | undefined>(resolve => {
+      const result = await new Promise<boolean | BoardAuxiliary | undefined>(resolve => {
         const fallback = () => resolve(undefined);
         active.onerror = active.onmessageerror = fallback;
-        active.onmessage = event => resolve(typeof event.data === 'boolean' ? event.data : undefined);
+        active.onmessage = event => resolve(typeof event.data === 'boolean' || (event.data && typeof event.data === 'object') ? event.data : undefined);
         timer = setTimeout(fallback, 15000);
-        active.postMessage({ ref, identity });
+        active.postMessage({ ref, identity, scopeKey });
       });
       // false is a completed check of a damaged or missing snapshot.
       if (result !== undefined) return result;
@@ -99,7 +99,7 @@ async function checkCurrent(db: IDBPDatabase<SnapshotDB>, ref: string, identity:
     workerFailed = true;
     reportKioskException('window_error', new Error('Planning board snapshot worker unavailable'));
   }
-  return checkStoredSnapshot(db, ref, identity);
+  return checkStoredSnapshot(db, ref, identity, scopeKey);
 }
 
 let snapshotGeneration = 0;
@@ -213,8 +213,8 @@ export function createPlanningBoardSnapshotStore() {
       }
       if (current && currentKey) {
         const scopeKey = JSON.stringify(current.scope);
-        if (previous && JSON.stringify(previous.scope) === scopeKey && !Object.keys(current.auxiliary).some(key => key.startsWith('chips:'))) {
-          const chips = Object.entries(previous.auxiliary).filter(([key]) => key.startsWith('chips:'));
+        if (previous && JSON.stringify(previous.scope) === scopeKey && !Object.keys(current.auxiliary).some(isChipKey)) {
+          const chips = Object.entries(previous.auxiliary).filter(([key]) => isChipKey(key));
           current = { ...current, auxiliary: { ...current.auxiliary, ...Object.fromEntries(chips) } };
         }
         scopes.set(scopeKey, current);
@@ -251,7 +251,8 @@ export function createPlanningBoardSnapshotStore() {
   async function write({ db, device, id }: Connection, input: BoardSnapshot | PartialBoard) {
     const identity = { ...device, siteKey: input.board.siteKey };
     const checkedRef = input.complete ? (await db.get('lastDisplayed', id))?.current : undefined;
-    const usable = typeof checkedRef === 'string' && await checkCurrent(db, checkedRef, identity);
+    const missingChips = input.complete && !Object.keys(input.auxiliary).some(isChipKey);
+    const usable = typeof checkedRef === 'string' && await checkCurrent(db, checkedRef, identity, missingChips ? JSON.stringify(input.scope) : undefined);
     if (generation !== snapshotGeneration || key !== getResolvedClientKey()) return;
     if (input.complete) currentRef = undefined;
     const snapshot = { ...input, ...identity };
@@ -274,6 +275,9 @@ export function createPlanningBoardSnapshotStore() {
           typeof pointer.previous === 'string' && pointer.previous.startsWith(sitePrefix) ? pointer.previous : undefined;
         const ref = scope + crypto.randomUUID();
         nextRef = ref;
+        if (snapshot.complete && pointer.current === checkedRef && typeof usable === 'object') {
+          snapshot.auxiliary = { ...usable, ...snapshot.auxiliary };
+        }
         await snapshots.put(snapshot, ref);
         await pointers.put({ ...identity, current: ref, previous, display: input.display }, id);
         for (const other of await snapshots.getAllKeys()) {

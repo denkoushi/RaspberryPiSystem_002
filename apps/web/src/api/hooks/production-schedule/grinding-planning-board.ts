@@ -34,14 +34,23 @@ import type {
 } from '@raspi-system/shared-types';
 
 export function useKioskGrindingPlanningBoardProcessChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, enabled = true, plant?: KioskGrindingPlanningBoardQuery['plant']) {
-  return useQuery({
-    queryKey: productionScheduleQueryKeys.grindingPlanningBoardProcessChips(parts, scheduleSource, plant),
-    queryFn: () => getKioskGrindingPlanningBoardProcessChips({ parts }, scheduleSource),
+  const queryKey = productionScheduleQueryKeys.grindingPlanningBoardProcessChips(parts, scheduleSource, plant);
+  const scope = JSON.stringify(queryKey.slice(3));
+  const result = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => getKioskGrindingPlanningBoardProcessChips({ parts }, scheduleSource, signal),
     enabled: enabled && parts.length > 0,
-    placeholderData: (previous, query) => !plant || query?.queryKey.at(-1) === plant ? previous : undefined,
+    placeholderData: (previous, query) => JSON.stringify(query?.queryKey.slice(3)) === scope ? previous : undefined,
     refetchOnWindowFocus: false,
     refetchInterval: LEADER_BOARD_SCHEDULE_REFETCH_MS
   });
+  // React Query drops placeholder data on the last failed attempt.
+  const last = useRef({ scope, data: result.data });
+  useLayoutEffect(() => {
+    if (result.data || last.current.scope !== scope) last.current = { scope, data: result.data };
+  }, [scope, result.data]);
+  const data = result.data ?? (last.current.scope === scope ? last.current.data : undefined);
+  return result.isError && data ? { ...result, data, isError: false as const } : result;
 }
 
 export function useKioskGrindingPlanningBoard(

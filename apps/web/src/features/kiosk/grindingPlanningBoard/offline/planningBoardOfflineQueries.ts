@@ -13,6 +13,7 @@ import { projectDueDetail } from './planningBoardOutboxTestBars';
 import { BoardPageMismatch, PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
 import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
+import { isChipKey } from './planningBoardSnapshotValidation';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { MachineSignalResourceUptime } from '../../../../api/domains/machine-signal';
@@ -26,7 +27,7 @@ import type {
 
 const base = '/kiosk/production-schedule/grinding-planning-board';
 type Resources = { resources: string[]; resourceItems: { resourceCd: string; excluded: boolean }[]; resourceNameMap: Record<string, string[]> };
-type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant };
+type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant; source?: GrindingPlanningBoardScheduleSource };
 
 export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false, options?: { phaseSlot?: number }) {
   let deferred = false;
@@ -70,12 +71,12 @@ function savedAuxiliary(auxiliary: BoardAuxiliary, key: string, scopeKey: string
   if (exact || key !== 'chips') return exact?.data;
   const requested: ReturnType<typeof chipsScope> = JSON.parse(scopeKey);
   for (const [id, value] of Object.entries(auxiliary)) {
-    if (!id.startsWith('chips:')) continue;
+    if (!isChipKey(id)) continue;
     try {
       const saved = JSON.parse(id.slice(6));
       if (saved?.plant !== requested.plant || saved.scheduleSource !== requested.scheduleSource || !Array.isArray(saved.parts)) continue;
       const parts = new Set(saved.parts);
-      if (requested.parts.every(part => parts.has(part))) return value.data;
+      if (requested.parts.some(part => parts.has(part))) return value.data;
     } catch { /* Ignore malformed stored keys. */ }
   }
 }
@@ -92,12 +93,15 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const inFlight = useRef<AbortController | undefined>(undefined);
   const scopeKey = JSON.stringify(scope);
   const plant = (scope as { plant?: PlanningBoardPlant } | null)?.plant;
+  const source = chips ? (scope as ReturnType<typeof chipsScope>).scheduleSource : undefined;
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [result, setResult] = useState<Result<T>>(() => ({
     data: chips && restored ? savedAuxiliary(restored.auxiliary, key, scopeKey) as T : undefined,
-    ...(chips ? { scopeKey, plant } : {}), isError: false, error: null
+    ...(chips ? { scopeKey, plant, source } : {}), isError: false, error: null
   }));
   const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
-  useLayoutEffect(() => () => inFlight.current?.abort(), [scopeKey, gate, enabled, chipBoard]);
+  const cancel = useCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); }, []);
+  useLayoutEffect(() => cancel, [scopeKey, gate, enabled, chipBoard, cancel]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
   const read = useCallback(async (signal: AbortSignal) => {
@@ -118,37 +122,43 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const commits = useRef(0);
   const commit = useCallback((data: unknown) => {
     commits.current += 1;
-    if (mounted.current) { persist(data); setResult({ data: data as T, isError: false, error: null, scopeKey, plant }); latest.current.publishRead(gate.generation()); }
-  }, [scopeKey, gate, plant, persist]);
+    if (mounted.current) { persist(data); setResult({ data: data as T, isError: false, error: null, scopeKey, plant, source }); latest.current.publishRead(gate.generation()); }
+  }, [scopeKey, gate, plant, source, persist]);
   useLayoutEffect(() => {
     if (!enabled) return;
     return registerRead(key, { read, commit });
   }, [key, scopeKey, enabled, read, commit, registerRead]);
-  useEffect(() => subscribeFreeze(() => inFlight.current?.abort()), [subscribeFreeze]);
-  const refetch = useCallback(async (options?: { cancelRefetch?: boolean }): Promise<Result<T>> => {
-    if (!gate.canWrite()) return { data: undefined, isError: true, error: new Error('Read only') };
+  useEffect(() => subscribeFreeze(cancel), [subscribeFreeze, cancel]);
+  const chipsOnline = chips && offline.snapshot?.phase === 'online';
+  const refetch = useCallback(async (options?: { cancelRefetch?: boolean; attempt?: number }): Promise<Result<T>> => {
+    if (chips ? !chipsOnline : !gate.canWrite()) return { data: undefined, isError: true, error: new Error('Read only') };
     if (options?.cancelRefetch === false && inFlight.current) return { data: undefined, isError: true, error: new Error('Read in progress') };
     const generation = gate.generation(); const commitsAtStart = commits.current;
-    inFlight.current?.abort();
+    cancel();
     const abort = new AbortController(); inFlight.current = abort;
     setFetching(true);
     try {
       const data = await read(abort.signal);
       if (abort.signal.aborted || generation !== gate.generation() || scopeKey !== activeScope.current || commits.current !== commitsAtStart) return { data: undefined, isError: true, error: new Error('Stale read') };
       commits.current += 1;
-      const next = { data, isError: false, error: null, scopeKey, plant }; if (mounted.current) { persist(data); setResult(next); latest.current.publishRead(generation); } return next;
+      const next = { data, isError: false, error: null, scopeKey, plant, source }; if (mounted.current) { persist(data); setResult(next); latest.current.publishRead(generation); } return next;
     } catch (error) {
-      const next = { data: undefined, isError: true, error, scopeKey, plant };
+      const next = { data: undefined, isError: true, error, scopeKey, plant, source };
       if (mounted.current && !abort.signal.aborted && !(error instanceof StaleBoardRead) && generation === gate.generation() && scopeKey === activeScope.current) {
-        setResult((previous) => previous.data && previous.plant === plant && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
+        const attempt = options?.attempt ?? 0;
+        if (chips && attempt < 3) {
+          retry.current = setTimeout(() => {
+            if (generation === gate.generation()) void refetch({ attempt: attempt + 1 });
+          }, 1000 * 2 ** attempt);
+        }
+        setResult((previous) => previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
       }
       return next;
     } finally {
       if (inFlight.current === abort) { inFlight.current = undefined; if (mounted.current) setFetching(false); }
     }
-  }, [gate, read, scopeKey, isolateScope, plant, persist]);
+  }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline]);
   const previousScope = useRef(scopeKey);
-  const chipsOnline = chips && offline.snapshot?.phase === 'online';
   const needsInitialRead = !chips && !result.data && !(isolateScope && result.isError && result.scopeKey === scopeKey);
   useEffect(() => {
     if (!enabled || offline.frozen || (chips && !chipsOnline)) return;
@@ -163,9 +173,9 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     ? JSON.stringify(normalizeScope(scope as KioskGrindingPlanningBoardQuery)) === JSON.stringify(restored.scope) ? restored.board : undefined
     : savedAuxiliary(restored.auxiliary, key, scopeKey));
   const held = useFrozenValue(result);
-  const frozenResult = restored ? { data: saved as T | undefined, scopeKey, plant, isError: false, error: null } : held;
+  const frozenResult = restored ? { data: saved as T | undefined, scopeKey, plant, source, isError: false, error: null } : held;
   const visibleFetching = useFrozenValue(fetching);
-  const visible = frozenResult.plant !== plant || (isolateScope && frozenResult.scopeKey !== scopeKey)
+  const visible = frozenResult.plant !== plant || frozenResult.source !== source || (isolateScope && frozenResult.scopeKey !== scopeKey)
     ? { data: undefined, error: null, isError: false } : frozenResult;
   const isError = visible.isError || (offline.frozen && key === 'board' && !visible.data);
   return { ...visible, isError, refetch, isFetching: visibleFetching, isLoading: !visible.data && !isError,

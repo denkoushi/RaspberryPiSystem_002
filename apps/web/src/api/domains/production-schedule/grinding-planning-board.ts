@@ -75,15 +75,20 @@ export async function readPlanningBoardChipBatches(parts: ChipParts, request: (b
   return { chipsByPartKey };
 }
 
-export async function getKioskGrindingPlanningBoardProcessChips(body: GrindingPlanningBoardProcessChipsRequest, scheduleSource?: GrindingPlanningBoardScheduleSource) {
+export async function getKioskGrindingPlanningBoardProcessChips(body: GrindingPlanningBoardProcessChipsRequest, scheduleSource?: GrindingPlanningBoardScheduleSource, signal?: AbortSignal) {
+  const controller = signal && new AbortController();
+  const abort = () => controller?.abort();
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', abort);
   return readPlanningBoardChipBatches(body.parts, async parts => {
+    controller?.signal.throwIfAborted();
     const { data } = await api.post<GrindingPlanningBoardProcessChipsResponse>(
       '/kiosk/production-schedule/grinding-planning-board/process-chips',
       { parts },
-      ...(scheduleSource == null ? [] : [{ params: { scheduleSource } }])
+      ...(controller ? [{ signal: controller.signal, params: { scheduleSource } }] : scheduleSource == null ? [] : [{ params: { scheduleSource } }])
     );
     return data;
-  });
+  }).catch(error => { abort(); throw error; }).finally(() => signal?.removeEventListener('abort', abort));
 }
 
 export type PlanningBoardPlant = ProductionSchedulePlant;
