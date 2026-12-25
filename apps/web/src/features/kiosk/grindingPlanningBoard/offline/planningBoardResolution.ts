@@ -130,8 +130,10 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
   };
   const keep = (key: string, before: unknown, current: unknown, wanted: unknown) =>
     compare(key, equal(before, current), !equal(current, wanted));
-  const canMove = (id: string, before: string[], current: string[], key = boardTarget('order', id)) =>
-    compare(key, times[key] == null && !movedBoardIds(before, current).includes(id));
+  const canMoveUnless = (id: string, displaced: ReadonlySet<string>, key = boardTarget('order', id)) =>
+    compare(key, times[key] == null && !displaced.has(id));
+  const canMove = (id: string, before: string[], current: string[], key?: string) =>
+    canMoveUnless(id, new Set(movedBoardIds(before, current)), key);
   const expired = op.error === '再送期限超過';
   const invalid = op.error === '未確認の応答';
   const stopped = invalid || (op.state === 'failed' && !expired && !regroupable(op) && !['401','403','404','408','429'].includes(op.error ?? ''));
@@ -357,7 +359,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
             const wanted = [...new Set([...before, ...selected])].sort((a, b) => rank(a) - rank(b));
             const candidates = movedBoardIds(before, wanted, p.movedIds);
             const moved = (candidates.every(id => selected.has(id)) ? candidates : movedBoardIds(before, wanted, [...selected]))
-              .filter(id => selected.has(id) && compare(boardTarget('order', id), !displaced.has(id)));
+              .filter(id => selected.has(id) && canMoveUnless(id, displaced));
             if (!moved.length) continue;
             retained.push(...moved);
             const order = reinsert(current, wanted, moved, p.movedIds?.length ? before : undefined);
@@ -396,7 +398,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         p.items.push({ ...ref(item), expectedMountedResourceCd: item.mountedResourceCd ?? null, alternateRank });
       }
       // The server refuses more than this at once, so the move is given up as the screen itself would.
-      if (p.items.length > GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT) return false;
+      if (p.items.length > GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT) { result.reason = 'too many rank changes'; return false; }
       if (ranks.size) op.targetIds = [...new Set([...op.targetIds, ...ranks.keys()])];
       if (p.movedIds) {
         const rankedIds = new Set(p.items.flatMap(i => i.alternateRank != null ? [i.itemId] : []));
@@ -449,6 +451,6 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
   result.retry = decide();
   if (!result.retry) for (const c of comparisons) c.accepted = false;
   if (result.retry) result.reason = comparisons.some(c => !c.accepted) ? 'partial reapply' : 'reapply';
-  else if (comparisons.length) result.reason = 'no applicable changes';
+  else if (comparisons.length && result.reason === 'unchanged or unavailable') result.reason = 'no applicable changes';
   return result;
 }

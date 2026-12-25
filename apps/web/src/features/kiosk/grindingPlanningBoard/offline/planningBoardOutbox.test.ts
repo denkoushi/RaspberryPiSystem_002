@@ -450,6 +450,22 @@ it('replays a sparse swap around untouched bars and preserves the other deviceâ€
   expect([...ranks.keys()].sort((a, b) => ranks.get(a)! - ranks.get(b)!)).toEqual(latest);
 });
 
+it('gives up a rebuilt move that would renumber more bars than one save takes', async () => {
+  const box = create();
+  const ids = Array.from({ length: 2100 }, (_, i) => String(i + 1));
+  await box.enqueue({ ...base, board: remote(ids), operationType: 'overrides', targetIds: ['2100'],
+    payload: { entryOrder: true, movedIds: ['2100'], sourceRevision: 'v1', laneRevisions: { x: 'old' }, items: [
+      { itemId: '2100', itemRevision: 'new-2100', alternateRank: 11 }] } });
+  Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: deviceTime('10:05') });
+  const board = remote(ids);
+  board.items.forEach((item, index) => { item.alternateRank = index + 1; });
+  vi.mocked(api.get).mockResolvedValueOnce({ data: board });
+  await box.replay();
+  expect(send).not.toHaveBeenCalled();
+  expect(stored!.operations).toEqual([]);
+  expect(stored!.decisions).toEqual([expect.objectContaining({ operationType: 'overrides', action: 'cancel', reason: 'too many rank changes' })]);
+});
+
 it.each([['another machine', 'z', undefined], ['the wanted machine', 'y', 1], ['already in position', 'y', undefined]])(
   'keeps the rank of a moved item only in the lane it was made for: %s', async (_, resourceCd, alternateRank) => {
     const box = create();
