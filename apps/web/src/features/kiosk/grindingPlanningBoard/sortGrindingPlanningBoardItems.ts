@@ -177,19 +177,27 @@ export function sortGrindingPlanningBoardItems(
 ): GrindingPlanningBoardItem[] {
   const ranks = (order: readonly string[]) => new Map(order.map((fseiban, index) => [fseiban, index] as const));
   const merged = ranks(seibanOrder);
-  if (view !== 'resource' || board?.category !== 'all' || !board.processStates) {
+  if (view !== 'resource' || (allocation !== 'alternate' && board?.category !== 'all')) {
     return items.slice().sort((left, right) => compareGrindingPlanningBoardItems(left, right, merged, allocation, view));
   }
   const byOrder = new Map<readonly string[], Map<string, number>>();
   const itemRanks = (item: GrindingPlanningBoardItem) => {
+    if (board?.category !== 'all' || !board.processStates) return merged;
     const resource = resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定';
     const order = planningBoardResourceState(board, resource)?.registeredFseibans;
     if (!order) return merged;
     if (!byOrder.has(order)) byOrder.set(order, ranks(order));
     return byOrder.get(order)!;
   };
-  return items.slice().sort((left, right) =>
-    compareGrindingPlanningBoardItems(left, right, itemRanks(left), allocation, view, itemRanks(right)));
+  // Resolve process-specific orders and the leading resource keys once per item.
+  const keyed = items.map(item => ({
+    item, order: itemRanks(item),
+    band: allocation === 'alternate' ? planningBoardRankBand(item, true) : null,
+    rank: allocation === 'alternate' ? item.alternateRank ?? UNKNOWN_ORDER : 0
+  }));
+  return keyed.sort((a, b) => compareNullableIsoDate(a.band, b.band) || a.rank - b.rank ||
+    compareGrindingPlanningBoardItems(a.item, b.item, a.order, allocation, 'seiban', b.order)
+  ).map(entry => entry.item);
 }
 
 /** The unfinished bars of one machine in the order its lane shows them. */

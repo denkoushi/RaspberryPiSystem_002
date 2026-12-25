@@ -12,6 +12,7 @@ import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
 
 import { isPlanningBoardEscape } from './planningBoardEscape';
 import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
+import { sameGanttValue } from './planningBoardGanttSharing';
 import { usePersistedPlanningBoardEnteredView } from './usePersistedPlanningBoardEnteredView';
 import { usePersistedPlanningBoardGanttMode } from './usePersistedPlanningBoardGanttMode';
 import { usePlanningBoardGanttScale } from './usePersistedPlanningBoardGanttScale';
@@ -147,10 +148,21 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const layoutTests = useMemo(() => only ? options.testBars?.filter(test => pair!.includes(test.resourceCd)) : options.testBars, [only, options.testBars, pair]);
   const effectiveMode = singleResourceCd ? 'forward' : mode;
   const effectiveView = singleResourceCd ? 'resource' : view;
-  const layout = useMemo(() => buildPlanningBoardGanttLayout({
-    testBars: enabled ? layoutTests : undefined,
-    items: enabled ? layoutItems : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder, resourceMinutes: layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled: only ? false : arrivalFilterEnabled
-  }), [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
+  const previous = useRef<{ options: GanttLayoutOptions; layout: ReturnType<typeof buildPlanningBoardGanttLayout> } | null>(null);
+  const computed = useMemo(() => {
+    const inputs: GanttLayoutOptions = {
+      testBars: enabled ? layoutTests : undefined,
+      items: enabled ? layoutItems : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder,
+      resourceMinutes: layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now,
+      category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows,
+      arrivalFilterEnabled: only ? false : arrivalFilterEnabled
+    };
+    const layout = previous.current && sameGanttValue(previous.current.options, inputs)
+      ? previous.current.layout : buildPlanningBoardGanttLayout(inputs);
+    return { options: inputs, layout };
+  }, [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
+  useLayoutEffect(() => { previous.current = computed; }, [computed]);
+  const { layout } = computed;
   const [selectingTestBarPosition, setSelectingTestBarPosition] = useState(false);
   useEffect(() => { setSelectingTestBarPosition(false); }, [enabled, effectiveMode, effectiveView, singleResourceCd, allocation, preferenceScope]);
   const testBarInsertion = { active: selectingTestBarPosition, setActive: setSelectingTestBarPosition };
