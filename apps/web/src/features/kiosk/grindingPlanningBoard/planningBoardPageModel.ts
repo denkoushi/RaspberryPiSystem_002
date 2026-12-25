@@ -221,7 +221,7 @@ export function restoreDisplayRanks(items: readonly GrindingPlanningBoardItem[],
 }
 
 export function applyOptimisticOverride(
-  item: GrindingPlanningBoardItem,
+  item: PlanningBoardDisplayItem,
   request: GrindingPlanningBoardOverrideItemRequest,
   displayRank?: number
 ): PlanningBoardDisplayItem {
@@ -248,8 +248,9 @@ export function applyOptimisticOverride(
     effectiveDueDate: nextDue,
     ...(request.entered === undefined ? {} : { entered: request.entered }),
     alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
-    // A conflict may have dropped the return itself from the request.
-    displayRank: resourceChanged ? displayRank : undefined,
+    // A conflict may have dropped the return itself from the request. Any other edit keeps or clears the place as it would a saved rank.
+    displayRank: resourceChanged ? displayRank : savedPlanningBoardAlternateRank({ requested: request.alternateRank === undefined ? undefined : null,
+      resourceChanged, dueChanged, entered: item.entered, current: item.displayRank ?? null }) ?? undefined,
     specialDue: request.specialDue === null ? null : item.specialDue,
     ...(request.specialDue !== undefined ? { pendingSpecialDue: request.specialDue } : {})
   };

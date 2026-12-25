@@ -109,6 +109,7 @@ export function usePlanningBoardPageGantt({ localBase,
     resourceCategories: data?.resourceCategories, processStates: data?.processStates }),
     [registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled, data?.resourceCategories, data?.processStates]);
   const alternate = useMemo(() => laneAlternation(selection), [selection]);
+  const sourceLimited = Boolean(scheduleSource && scheduleSource !== 'both');
   const tests = usePlanningBoardTestBars({ data, alternate, scope: plant, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
     disabled: !scopeReady || !rankMutationReady || writeBlocked || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
@@ -221,7 +222,7 @@ export function usePlanningBoardPageGantt({ localBase,
     if (!items.length || items.length > limit(snapshot.resourceCd, baseline?.laneRevisions) || items.some((item) => !item || isPendingPlanningTestBar(item) || item.isCompleted ||
       (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') !== snapshot.resourceCd || (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)))) return false;
     const members = items as GrindingPlanningBoardBar[];
-    const arrivedIds = scheduleSource && scheduleSource !== 'both' && snapshot.arrivedIds?.length ? snapshot.arrivedIds : undefined;
+    const arrivedIds = sourceLimited && snapshot.arrivedIds?.length ? snapshot.arrivedIds : undefined;
     const ranks = new Map(snapshot.itemIds.map((id, index) => [id, index + 1]));
     return enqueueWrite({ localRequest: { operationType: 'resource-order/bulk', payload: {
       scheduleSource, sourceRevision: baseline?.sourceRevision ?? sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds, arrivedIds,
@@ -471,7 +472,7 @@ export function usePlanningBoardPageGantt({ localBase,
       };
       if (!enqueueOverrides(members, requests, '資源CDと並べ替え', () => setOrderPreview(null), preview, { moveKey, onSaved: (saved, sentLanes) => {
         setResourceOrderHistory(history => appendResourceOrderHistory(history, { id, moveKey, scope: historyScope, orders: before,
-          appliedOrders: fullProposal, sourceLimited: Boolean(scheduleSource && scheduleSource !== 'both'), restoreResources: changes.map((change, i) => resourceRestore(members[i]!, change.previousResourceCd, false, saved?.restorePositions?.[change.itemId])) }));
+          appliedOrders: fullProposal, sourceLimited, restoreResources: changes.map((change, i) => resourceRestore(members[i]!, change.previousResourceCd, false, saved?.restorePositions?.[change.itemId])) }));
         const orderResources = resources.filter(resource => fullProposal[resource]!.length);
         const savedRevisions = resources.map(resource => [resource, localOperationEnabled ? preview.laneRevisions?.[resource] : movedLaneRevision(resource, saved, sentLanes)] as const);
         if ((preview.laneRevisions || data?.laneRevisions || sentLanes?.size) && savedRevisions.some(([, revision]) => !revision)) {
@@ -543,8 +544,7 @@ export function usePlanningBoardPageGantt({ localBase,
     const orders = shelf ? [shelf.order] : previous.orders;
     const pin = orders.find(snapshot => lanesWithoutBulk.has(snapshot.resourceCd))?.pin;
     const restores = new Map(previous.restoreResources?.map(restore => [restore.itemId, restore] as const));
-    const restoreRuns: RestoreRun[] = [];
-    const prepared = new Map<ResourceOrderSnapshot, string[]>();
+    const restoreRuns: RestoreRun[] = [], prepared = new Map<ResourceOrderSnapshot, string[]>();
     const prepareOrder = (snapshot: ResourceOrderSnapshot) => {
       const ids = snapshot.itemIds.map(id => id.startsWith('test:') ? outbox?.testBarIds?.[id.slice(5)]?.serverItemId ?? id : id);
       if (shelf) return ids;
