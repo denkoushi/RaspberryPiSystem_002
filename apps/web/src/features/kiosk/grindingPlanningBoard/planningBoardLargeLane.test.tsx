@@ -118,9 +118,15 @@ describe.each(variants)('guarded large lane (source: $source, queued: $local)', 
     }
     await act(async () => h.result.current.page.undoResourceOrder());
     expect(h.enqueueOverrides.mock.calls[0][1][0]).not.toHaveProperty('alternateRank');
-    const undo = await h.sent();
-    expect(undo.itemIds).toEqual(displayed);
-    if (!incoming) expect(undo.itemIds.indexOf(h.first.itemId)).toBeGreaterThan(0);
+    if (incoming) {
+      // The other bars kept their order through the move, so taking the bar back out restores the lane without a save.
+      expect(sent.itemIds.filter(id => id !== h.first.itemId)).toEqual(displayed);
+      expect(h.put.mock.calls.filter(([, body]) => (body as { resourceCd?: string }).resourceCd === target && !(body as { move?: unknown }).move)).toEqual([]);
+    } else {
+      const undo = await h.sent();
+      expect(undo.itemIds).toEqual(displayed);
+      expect(undo.itemIds.indexOf(h.first.itemId)).toBeGreaterThan(0);
+    }
     h.unmount();
   });
 });

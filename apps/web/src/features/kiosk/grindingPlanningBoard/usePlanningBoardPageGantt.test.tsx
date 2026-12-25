@@ -192,6 +192,71 @@ describe('gantt atomic resource move', () => {
       });
     } };
   }
+  function filteredMove(count: number, mode: 'legacy' | 'local' | 'online', swapped = false) {
+    const fixture = productionFixture(7, 2);
+    const ids = ['A', 'B', 'C', 'hidden', 'D', 'E', 'F'];
+    const moved = ids.slice(1, 1 + count);
+    fixture.items = fixture.items.map((item, index) => ({ ...item, itemId: ids[index]!, specialDue: null,
+      arrived: index !== 3, alternateRank: swapped && index >= 4 && index <= 5 ? (9 - index + 1) * 10 : (index + 1) * 10,
+      originalResourceCd: index === 6 ? '301' : '300', effectiveResourceCd: moved.includes(ids[index]!) ? '301' : null }));
+    const enqueueOverrides = vi.fn<NonNullable<PageOptions['enqueueOverrides']>>().mockReturnValue(true);
+    const enqueueWrite = vi.fn<(write: PlanningBoardWrite) => boolean>().mockReturnValue(true);
+    const h = setup(fixture, { data: boardData(fixture), arrivalFilterEnabled: true, enqueueOverrides, enqueueWrite,
+      resourceOrderHistory: [{ id: 1, scope: 'perf:grinding', moveKey: mode === 'local' ? 'move' : undefined,
+        orders: [{ resourceCd: '300', itemIds: ids.slice(0, 6) }, { resourceCd: '301', itemIds: ['F'] }],
+        restoreResources: moved.map((itemId, sequence) => ({ itemId, resourceCd: '300',
+          restorePosition: mode === 'online' ? { before: 'hidden', after: 'A', sequence } : undefined })).reverse() }] });
+    act(() => h.result.current.page.undoResourceOrder());
+    expect(enqueueOverrides).toHaveBeenCalledOnce();
+    return { ...h, enqueueWrite, enqueueOverrides };
+  }
+
+  it.each([1, 2])('restores %i visible bars before the hidden neighbour even without server positions', count => {
+    const h = filteredMove(count, 'legacy');
+    const request = h.enqueueWrite.mock.calls[0]![0].localRequest;
+    if (request?.operationType !== 'resource-order/bulk') throw new Error();
+    expect(request.payload.items.map(item => item.itemId)).toEqual(['A', 'B', 'C', 'hidden', 'D', 'E']);
+    h.unmount();
+  });
+
+  it.each(['online', 'local'] as const)('leaves both lanes to the restore and preserves intervening edits (%s)', mode => {
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({
+      ...useOffline(), localOperationEnabled: mode === 'local'
+    }));
+    try {
+      for (const swapped of [false, true]) {
+        const h = filteredMove(2, mode, swapped);
+        expect(h.enqueueOverrides.mock.calls[0]![5]?.restoreRuns).toEqual([{ resourceCd: '300', itemIds: ['B', 'C'], after: 'A', before: 'hidden' }]);
+        expect(h.enqueueOverrides.mock.calls[0]![1].map(request => [request.itemId, request.restorePosition]))
+          .toEqual([['B', { before: 'hidden', after: 'A', sequence: 0 }], ['C', { before: 'hidden', after: 'A', sequence: 1 }]]);
+        if (mode === 'local') expect(h.enqueueOverrides.mock.calls[0]![5]?.restoresMove).toBe('move');
+        expect(h.enqueueWrite).not.toHaveBeenCalled();
+        h.unmount();
+      }
+    } finally { spy.mockRestore(); }
+  });
+
+  it.each([
+    ['the other bars were sorted by the same balance', false, ['A', 'B', 'hidden', 'C']],
+    ['the old neighbour has gone', true, ['A', 'B', 'C']]
+  ] as const)('sends the whole order when %s', (_, gone, expected) => {
+    const fixture = productionFixture(4, 2);
+    const ids = ['A', 'B', 'hidden', 'C'], ranks = gone ? [1, 1, 2, 3] : [1, 1, 3, 2];
+    fixture.items = fixture.items.map((item, index) => ({ ...item, itemId: ids[index]!, specialDue: null, arrived: index !== 2,
+      isCompleted: gone && index === 2, alternateRank: ranks[index]!, originalResourceCd: '300', effectiveResourceCd: index === 1 ? '301' : null }));
+    const enqueueWrite = vi.fn<(write: PlanningBoardWrite) => boolean>().mockReturnValue(true);
+    const h = setup(fixture, { data: boardData(fixture), arrivalFilterEnabled: true, enqueueOverrides: vi.fn().mockReturnValue(true), enqueueWrite,
+      resourceOrderHistory: [{ id: 1, scope: 'perf:grinding', orders: [{ resourceCd: '300', itemIds: ids }],
+        appliedOrders: gone ? undefined : { 300: ['A', 'C', 'hidden'], 301: ['B'] },
+        restoreResources: [{ itemId: 'B', resourceCd: '300', restorePosition: { before: 'hidden', after: 'A', sequence: 0 } }] }] });
+    act(() => h.result.current.page.undoResourceOrder());
+    const request = enqueueWrite.mock.calls[0]![0].localRequest;
+    if (request?.operationType !== 'resource-order/bulk') throw new Error();
+    expect(request.payload.items.map(item => item.itemId)).toEqual(expected);
+    h.unmount();
+  });
+
   it('links the local undo to the move saved in history', () => {
     const useOffline = offline.usePlanningBoardOffline;
     const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({
@@ -371,16 +436,14 @@ describe('planning board order edge cases', () => {
       expect(h.move.mock.calls[0]![0].items.map((item) => item.itemId)).toEqual([h.stay[0]!.itemId, h.moved.itemId, h.stay[1]!.itemId]);
       h.unmount();
     });
-    it('undoes the move by using the original neighbour, without resending the source lane', async () => {
+    it('undoes the move by using the original neighbour, without resending either lane', async () => {
       const h = largeLane();
       await h.drop();
       act(() => h.result.current.page.undoResourceOrder());
       expect(h.notify).not.toHaveBeenCalled();
       expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ itemId: h.moved.itemId, resourceCd: '300', restorePosition: { before: 'hidden', after: null, sequence: 0 } })]);
-      expect(h.requests.map(({ request }) => [request.resourceCd, request.items.map((item) => item.itemId)]))
-        .toEqual([['301', h.stay.map((item) => item.itemId)]]);
+      expect(h.requests).toEqual([]);
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
-      await h.acknowledge(0);
       expect(h.result.current.history).toEqual([]);
       h.unmount();
     });
@@ -389,9 +452,8 @@ describe('planning board order edge cases', () => {
       await h.drop();
       act(() => h.result.current.page.undoResourceOrder());
       expect(h.enqueueOverrides.mock.calls[0]![1]).toEqual([expect.objectContaining({ restorePosition: { before: 'hidden', after: null, sequence: 0 } })]);
-      expect(h.notify).not.toHaveBeenCalled();
+      expect(h.notify).not.toHaveBeenCalled(); expect(h.requests).toEqual([]);
       act(() => h.enqueueOverrides.mock.calls[0]![5]!.onSaved());
-      await h.acknowledge(0);
       expect(h.result.current.history).toEqual([]);
       h.unmount();
     });

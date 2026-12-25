@@ -1,6 +1,6 @@
 import { pruneAlternateRows } from '@raspi-system/shared-types';
 
-import { applyOptimisticOverride } from '../planningBoardPageModel';
+import { applyOptimisticOverride, restoreDisplayRanks, type RestoreDisplay } from '../planningBoardPageModel';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
@@ -19,7 +19,7 @@ export const scopeKey = (s: Scope) => JSON.stringify([s.devicePartition, s.siteK
 export const sameScope = (a: Scope, b: Scope) => scopeKey(a) === scopeKey(b);
 export const jstArrivalDate = (createdAt: number) => new Date(createdAt + 9 * 3600000).toISOString().slice(0, 10);
 
-export function project(confirmed: Confirmed, operations: readonly Operation[]): Board {
+export function project(confirmed: Confirmed, operations: readonly (Operation & RestoreDisplay)[]): Board {
   const seen = new Set<string>();
   let board = confirmed.board;
   for (const op of operations.filter(o => o.operationType === 'resource-minutes/source'
@@ -61,10 +61,11 @@ export function project(confirmed: Confirmed, operations: readonly Operation[]):
         isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null }) };
     } else if (op.operationType === 'overrides') {
       const patches = new Map(op.payload.items.map(i => [i.itemId, i]));
+      const ranks = restoreDisplayRanks(board.items, op.restoreRuns);
       board = { ...board, items: board.items.map(i => {
         const patch = patches.get(i.itemId);
         if (!patch) return i;
-        const updated = applyOptimisticOverride(i, patch);
+        const updated = applyOptimisticOverride(i, patch, ranks.get(i.itemId));
         return patch.mountedResourceCd === undefined ? updated : { ...updated, mountedResourceCd: patch.mountedResourceCd,
           mountedPalletNo: patch.mountedPalletNo ?? null, countingStartedAt: patch.mountedResourceCd ? i.countingStartedAt : null };
       }), testBars: board.testBars?.map(i => {
