@@ -150,12 +150,13 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const effectiveView = singleResourceCd ? 'resource' : view;
   const previous = useRef<{ options: GanttLayoutOptions; layout: ReturnType<typeof buildPlanningBoardGanttLayout> } | null>(null);
   const computed = useMemo(() => {
+    // Cheap values first: a clock tick must not walk every item before it rebuilds.
     const inputs: GanttLayoutOptions = {
-      testBars: enabled ? layoutTests : undefined,
-      items: enabled ? layoutItems : EMPTY_ITEMS, allocation, view: effectiveView, seibanOrder, resources: resourceOrder,
-      resourceMinutes: layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, mode: effectiveMode, now,
-      category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows,
-      arrivalFilterEnabled: only ? false : arrivalFilterEnabled
+      now, today, scale, mode: effectiveMode, view: effectiveView, allocation, category,
+      arrivalFilterEnabled: only ? false : arrivalFilterEnabled,
+      dailyHoursByResource, runsThroughBreaks, resources: resourceOrder, seibanOrder, resourceCategories, processStates,
+      laneOrder, alternatePartKeys, alternateRows, resourceMinutes: layoutMinutes,
+      testBars: enabled ? layoutTests : undefined, items: enabled ? layoutItems : EMPTY_ITEMS
     };
     const layout = previous.current && sameGanttValue(previous.current.options, inputs)
       ? previous.current.layout : buildPlanningBoardGanttLayout(inputs);
