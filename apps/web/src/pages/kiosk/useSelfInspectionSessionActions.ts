@@ -279,13 +279,15 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     );
   }, [draftValuesByEntryIndex, hasUnsavedRegistrationDrafts, savedDraftByEntryIndex, session]);
 
-  const isSessionInputLocked =
+  const isPointSelectionLocked =
     isSessionReadOnly ||
     isCompletingSession ||
     (isInspectorMode && (isSavingEntry || selectedInspectorEntryJudged)) ||
     isEntryFocusFetching ||
     !sessionEmployeeGateReady ||
     selectedInspectorSlotBlocked;
+  // 保存中に入れ直した値が、保存する値に混ざったり、保存済みの件に残ったりしないように、入力は保存中も止める。
+  const isSessionInputLocked = isPointSelectionLocked || isSavingEntry;
 
   const resetDestructiveDescriptionText = hasUnsavedDraftChangesForReset
     ? '入力値と参照図面を初期化し、最新の有効検査図面でやり直します。未保存の入力またはNFC読み取りがあります。リセットすると破棄されます。'
@@ -619,11 +621,11 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     hasUnsavedDraftChanges: hasUnsavedDraftChangesForReset,
     commitAcknowledgedValue, runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
     selectedPoint, selectedSavedEntry, visibleEntrySlots, selectedSlotLabel, entryPageCount,
-    selectedItem, isSessionInputLocked, onValuePanelCommit, selectedOutOfToleranceState,
+    selectedItem, isSessionInputLocked, isPointSelectionLocked, onValuePanelCommit, selectedOutOfToleranceState,
     fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
-    isSavingEntry, isAwaitingAutosave, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
+    isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
     persistCurrentEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
   };

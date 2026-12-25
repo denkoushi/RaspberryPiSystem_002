@@ -384,7 +384,8 @@ export function InspectionDrawingValuePanel({
                     type="button"
                     disabled={readOnly || (!dimensionTenthsBase && !point.testValue.trim())}
                     className={clsx(
-                      'min-w-0 rounded-md border border-white/20 bg-slate-950/60 font-bold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40',
+                      // transition-none は、保存で次の件へ移ったときに、薄くなるのを遅らせないため(index.css の data-saving)。
+                      'min-w-0 rounded-md border border-white/20 bg-slate-950/60 font-bold text-white transition-none hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40',
                       hundredthsKeypadLayout === 'singleRowCompact'
                         ? 'h-[22px] min-h-[22px] text-base leading-none'
                         : 'min-h-11 text-lg',

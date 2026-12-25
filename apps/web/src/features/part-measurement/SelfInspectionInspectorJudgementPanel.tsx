@@ -90,6 +90,7 @@ export function SelfInspectionInspectorJudgementPanel({
       <SelfInspectionKioskButton
         type="button"
         size="actionCompact"
+        data-save-button
         disabled={!canSave || disabled || isSaving}
         highlighted={canSave && !disabled && !isSaving}
         onClick={onSave}

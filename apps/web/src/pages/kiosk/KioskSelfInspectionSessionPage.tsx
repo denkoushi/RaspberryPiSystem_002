@@ -18,6 +18,7 @@ import { SelfInspectionSessionHeader } from '../../features/part-measurement/Sel
 import { useSelfInspectionPath } from '../../features/part-measurement/selfInspectionTabletRoutes';
 
 import { WorkerPicker } from './self-inspection-tablet/WorkerPicker';
+import { useSelfInspectionLeaveLock } from './useSelfInspectionLeaveLock';
 import { useSelfInspectionSessionActions } from './useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from './useSelfInspectionSessionContext';
 
@@ -49,7 +50,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     sessionHeaderNotice, resumeGuideActionState, resetDisabled, resetDestructiveDescriptionText,
     runSessionReset, cancelOutOfToleranceCommit, confirmOutOfToleranceCommit, activeDraft,
     selectedPoint, selectedSavedEntry, visibleEntrySlots, selectedSlotLabel, entryPageCount,
-    selectedItem, isSessionInputLocked, onValuePanelCommit, selectedOutOfToleranceState,
+    selectedItem, isSessionInputLocked, isPointSelectionLocked, onValuePanelCommit, selectedOutOfToleranceState,
     fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
@@ -57,6 +58,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     persistCurrentEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
   } = useSelfInspectionSessionActions(sessionContext, pathFor(KIOSK_SELF_INSPECTION_LIST_PATH));
+  const isLeaveLocked = useSelfInspectionLeaveLock(isSavingEntry);
 
   if (!resolvedSessionId && resolveMutation.isPending) {
     return <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-900 text-white">セッション作成中…</div>;
@@ -94,7 +96,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1 bg-slate-900 p-1 text-white">
+    <div className="flex min-h-0 flex-1 flex-col gap-1 bg-slate-900 p-1 text-white" data-saving={isSavingEntry || undefined}>
       <SelfInspectionSessionHeader
         productNo={session.productNo}
         fhincd={session.fhincd}
@@ -127,6 +129,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
         }}
         onResumeGuide={resumeGuided}
         onBackToList={() => navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH))}
+        backDisabled={isLeaveLocked}
         onReset={isInspectorMode ? undefined : () => setResetPhase('destructive')}
         resetDisabled={resetDisabled}
         workbenchCameraEnabled={workbenchCameraEnabled}
@@ -255,6 +258,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
             sessionEmployeeGateReady={sessionEmployeeGateReady}
             inspectorSlotStates={inspectorSlotStates}
             selectedSlotNotice={selectedInspectorSlotNotice}
+            isSaving={isSavingEntry}
             autosaveBadge={
               !isInspectorMode && sessionEmployeeGateReady ? (
                 <SelfInspectionAutosaveBadge
@@ -326,7 +330,8 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
                   };
                 });
               }}
-              onCommitValue={isSessionInputLocked ? undefined : onValuePanelCommit}
+              // 保存中も渡したままにする。外すと欄が作り直され、カーソルが動く(確定は readOnly で止まる)。
+              onCommitValue={isPointSelectionLocked ? undefined : onValuePanelCommit}
             />
             <SelfInspectionOutOfToleranceControl
               state={selectedOutOfToleranceState}
@@ -360,6 +365,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
                 <SelfInspectionKioskButton
                   type="button"
                   size="actionCompact"
+                  data-save-button
                   disabled={!saveActionState.enabled}
                   highlighted={saveActionState.enabled}
                   onPointerDownCapture={consumeNextBlurGuideAdvance}
@@ -381,6 +387,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               {!isInspectorMode || usesInspectorFinalJudgement ? <SelfInspectionKioskButton
                 type="button"
                 size="actionCompact"
+                data-save-button
                 disabled={!completeActionState.enabled || (isInspectorMode && inspectorActionsBlocked)}
                 highlighted={completeActionState.enabled}
                 title={completeActionHint ?? undefined}
@@ -406,7 +413,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               points={activeDraft?.points ?? []}
               inputStatusByPointId={activeDraft?.inputStatusByPointId}
               selectedPointId={selectedPoint?.id ?? null}
-              disabled={isSessionInputLocked}
+              disabled={isPointSelectionLocked}
               showMeasurementStatus
               operatorValues={operatorValuesByPointId}
               measurementStatusOverrides={measurementStatusOverrides}
