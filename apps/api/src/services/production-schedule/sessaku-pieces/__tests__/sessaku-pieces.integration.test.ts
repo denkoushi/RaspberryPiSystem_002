@@ -1860,6 +1860,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const results = await Promise.allSettled([importing, completing]);
       expect(results.flatMap((result) => result.status === 'rejected' ? [String(result.reason)] : [])).toEqual([]);
       expect(returnedBeforeImport).toBe(true);
+      // Every row was referenced by the import, so the unsplit row really carried its KEY SHARE lock.
+      expect(await importing).toMatchObject({ matched: rows.length });
     } finally {
       await holder.end();
       await Promise.allSettled([importing, completing]);
