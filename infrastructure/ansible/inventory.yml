@@ -61,7 +61,7 @@ all:
           # both credentials in Vault; they are never shared with Private Pi5
           # Hermes or the ordinary API .env beyond the API-side bearer key.
           business_hermes_enabled: "{{ vault_business_hermes_enabled | default(false) }}"
-          business_hermes_guide_in_chat: false
+          business_hermes_guide_in_chat: true
           business_hermes_guide_profile: "{{ (business_hermes_enabled | bool) and business_hermes_provider == 'dgx' }}"
           business_hermes_guide_in_chat_effective: >-
             {{ (business_hermes_guide_in_chat is true) and (business_hermes_chat_enabled | bool)
