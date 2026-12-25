@@ -12,7 +12,7 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { PlanningBoardCompletionButton } from './PlanningBoardCompletionButton';
 import { formatPlanningBoardDate as formatDate } from './planningBoardDateLabel';
-import { FIRST_GAPPED_RANK } from './planningBoardDisplayRanks';
+import { FIRST_GAPPED_RANK, PlanningBoardDisplayRanksContext } from './planningBoardDisplayRanks';
 import { formatPlanningBoardItemMinutes } from './planningBoardLoad';
 import { PlanningBoardPiecePopover, PlanningBoardPiecesContext } from './PlanningBoardPiecePopover';
 import { usePlanningBoardProcessChips } from './planningBoardProcessChips';
@@ -27,7 +27,7 @@ import type { PlanningBoardAllocation } from './types';
 import type { KioskResourceProgressProcessChip } from '../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardSpecialDueKind } from '@raspi-system/shared-types';
 
-const rankOptions = [null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+const rankOptions = [null, ...Array.from({ length: FIRST_GAPPED_RANK - 1 }, (_, index) => index + 1)];
 
 export type PlanningBoardItemTableProps = {
   items: readonly GrindingPlanningBoardItem[];
@@ -46,7 +46,6 @@ export type PlanningBoardItemTableProps = {
   showSeiban?: boolean;
   showColumnHeaders?: boolean;
   seibanRankByFseiban?: ReadonlyMap<string, number>;
-  displayRanks?: ReadonlyMap<string, number>;
   disabled?: boolean;
   bulkDisabled?: boolean;
   rankDisabled?: boolean | ((item: GrindingPlanningBoardItem) => boolean);
@@ -369,15 +368,6 @@ function areSelectionStatesEqual(
   return items.every((item) => previous.has(item.itemId) === next.has(item.itemId));
 }
 
-function areDisplayRanksEqual(
-  items: readonly GrindingPlanningBoardItem[],
-  previous: ReadonlyMap<string, number> | undefined,
-  next: ReadonlyMap<string, number> | undefined
-): boolean {
-  if (previous === next) return true;
-  return items.every((item) => previous?.get(item.itemId) === next?.get(item.itemId));
-}
-
 function areTablePropsEqual(previous: PlanningBoardItemTableProps, next: PlanningBoardItemTableProps): boolean {
   return previous.items === next.items &&
     previous.focusedSeiban === next.focusedSeiban &&
@@ -403,8 +393,7 @@ function areTablePropsEqual(previous: PlanningBoardItemTableProps, next: Plannin
     previous.scanFocusKey === next.scanFocusKey &&
     previous.draggedItemId === next.draggedItemId &&
     previous.tableLabel === next.tableLabel &&
-    areSelectionStatesEqual(previous.items, previous.selectedItemIds, next.selectedItemIds) &&
-    areDisplayRanksEqual(previous.items, previous.displayRanks, next.displayRanks);
+    areSelectionStatesEqual(previous.items, previous.selectedItemIds, next.selectedItemIds);
 }
 
 export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
@@ -424,7 +413,6 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
   showSeiban = false,
   showColumnHeaders = true,
   seibanRankByFseiban,
-  displayRanks,
   disabled = false,
   bulkDisabled = false,
   rankDisabled = false,
@@ -434,6 +422,7 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
   tableLabel
 }: PlanningBoardItemTableProps) {
   const pieceActions = useContext(PlanningBoardPiecesContext);
+  const displayRanks = useContext(PlanningBoardDisplayRanksContext);
   const chipsByPart = usePlanningBoardProcessChips();
   // Match by ID: splitting inserts/removes rows, so array-index sharing is insufficient.
   const previousItems = useRef<readonly GrindingPlanningBoardItem[] | undefined>(undefined);

@@ -78,7 +78,6 @@ type Props = {
   updateSpecialDue: (item: GrindingPlanningBoardItem) => void;
   nowMs: number;
   resourceDragDisabled: boolean;
-  displayRanks?: ReadonlyMap<string, number>;
 };
 
 export function PlanningBoardPageView({
@@ -89,7 +88,7 @@ export function PlanningBoardPageView({
   focusedFseiban, focusItems, machineNames, returnFromFocus, toggleFocusAll, openEditorForItem,
   changeRank, rankDisabled, bulkReady, activeFseibans, itemsBySeiban, paneActionsBySeiban,
   sortedItemsBySeiban, openFseibans, scanFocusKey, visibleItems, moveResourceByDrag, specialDueMode,
-  updateSpecialDue, nowMs, resourceDragDisabled, displayRanks
+  updateSpecialDue, nowMs, resourceDragDisabled
 }: Props) {
   const unitSplitAvailable = (resourceCd: string) => category === 'cutting' && resourceCd !== '未設定'
     && !isProductionScheduleGrindingResourceCd(resourceCd) && data?.resourceCategories?.[resourceCd] !== 'grinding'
@@ -179,7 +178,6 @@ export function PlanningBoardPageView({
             disabled={interactionLocked}
             rankDisabled={rankDisabled}
             bulkDisabled={!bulkReady}
-            displayRanks={displayRanks}
           />
         </div>
       ) : data && view === 'seiban' ? (
@@ -244,7 +242,6 @@ export function PlanningBoardPageView({
             resourceDragDisabled={resourceDragDisabled}
             bulkDisabled={!bulkReady}
             rankDisabled={rankDisabled}
-            displayRanks={displayRanks}
           />
         </div>
       ) : null}

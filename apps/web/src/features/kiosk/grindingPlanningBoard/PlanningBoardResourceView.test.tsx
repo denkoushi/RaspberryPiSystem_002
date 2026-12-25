@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as machineName from '../productionSchedule/machineName';
 
 import { createPlanningBoardWriteGate, passThroughPlanningBoardWriteGate } from './offline/planningBoardWriteGate';
+import { PlanningBoardDisplayRanksContext } from './planningBoardDisplayRanks';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
 
 import type { PlanningBoardWriteGate } from './offline/planningBoardWriteGate';
@@ -328,7 +329,7 @@ describe('PlanningBoardResourceView resource chip drag', () => {
     const renderRank = (displayRanks?: ReadonlyMap<string, number>, rank = 511) => {
       const onRankChange = vi.fn();
       render(
-        <PlanningBoardResourceView
+        <PlanningBoardDisplayRanksContext.Provider value={displayRanks}><PlanningBoardResourceView
           items={[{ ...item('a', '305'), alternateRank: rank }]}
           seibanOrder={['26-1041']}
           resources={['305']}
@@ -338,8 +339,7 @@ describe('PlanningBoardResourceView resource chip drag', () => {
           onToggleItem={vi.fn()}
           onResourceClick={vi.fn()}
           onRankChange={onRankChange}
-          displayRanks={displayRanks}
-        />
+        /></PlanningBoardDisplayRanksContext.Provider>
       );
       return { onRankChange, button: screen.getByRole('button', { name: '部品aの個別指定' }) };
     };

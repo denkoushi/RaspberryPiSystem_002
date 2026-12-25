@@ -43,6 +43,14 @@ describe('planningBoardDisplayRanks', () => {
     ])).toEqual({ a: 11, b: 11, c: 12, d: 11, e: 11, f: 12 });
   });
 
+  it('組をまたぐ通しの番号は、抜けが無ければそのまま出す', () => {
+    const lane = (from: number, to: number, entered: boolean) => Array.from({ length: to - from + 1 }, (_, i) => bar(`${from + i}`, from + i, { entered }));
+    const bars = [...lane(16, 30, false), ...lane(1, 15, true)];
+    expect(ranks(bars)).toEqual(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`${i + 11}`, i + 11])));
+    expect(ranks([...lane(6, 12, false), ...lane(1, 5, true)])).toEqual({ 11: 11, 12: 12 });
+    expect(ranks([...lane(601, 602, false), ...lane(1, 10, true), ...lane(511, 512, true)])).toEqual({ 511: 11, 512: 12, 601: 13, 602: 14 });
+  });
+
   it('テスト加工も数える', () => {
     expect(ranks([bar('a', 11, { entered: true }), testBar('t', 400), bar('b', 500, { entered: true })])).toEqual({ a: 11, t: 12, b: 13 });
   });

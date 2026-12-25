@@ -26,7 +26,6 @@ export type PlanningBoardFocusViewProps = {
   disabled?: boolean;
   rankDisabled?: boolean | ((item: GrindingPlanningBoardItem) => boolean);
   bulkDisabled?: boolean;
-  displayRanks?: ReadonlyMap<string, number>;
 };
 
 export function PlanningBoardFocusView({
@@ -44,8 +43,7 @@ export function PlanningBoardFocusView({
   onRankChange,
   disabled = false,
   rankDisabled = false,
-  bulkDisabled = false,
-  displayRanks
+  bulkDisabled = false
 }: PlanningBoardFocusViewProps) {
   const selectableItems = useMemo(() => items.filter((item) => !item.standardHoursMissing && !item.isCompleted), [items]);
   const selectedSelectableCount = useMemo(
@@ -111,7 +109,6 @@ export function PlanningBoardFocusView({
             disabled={disabled}
             rankDisabled={rankDisabled}
             bulkDisabled={bulkDisabled}
-            displayRanks={displayRanks}
             showRank
             showColumnHeaders={false}
             tableLabel={`${fseiban}集中表示 ${index + 1}`}
