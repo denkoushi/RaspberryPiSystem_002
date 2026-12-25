@@ -1,3 +1,5 @@
+import * as routing from './payload-build-queue.js';
+import * as schedule from './schedule-source.js';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { prisma } from '../../../lib/prisma.js';
@@ -121,5 +123,74 @@ it.skipIf(!dedicated)('matches full pieces, ordered bars and snapshot revisions 
     await prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: state });
     await prisma.csvDashboardRow.deleteMany({ where: { csvDashboardId, dataHash: { startsWith: siteKey } } });
     await prisma.dueManagementOutcomeEvent.deleteMany({ where: { fseiban } });
+  }
+}, 30000);
+
+it.skipIf(!dedicated).each(['grinding', 'cutting'] as const)('matches independent %s payloads before and after completion and raw rank changes', async category => {
+  const siteKey = 'shared-' + randomUUID();
+  const state = { csvDashboardId, siteKey };
+  const order = ['A', 'B', 'C', 'D'].map(letter => letter + siteKey.slice(-9));
+  const resource = category === 'grinding' ? '305' : '021';
+  const store = () => createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60000 });
+  const snapshotStore = store();
+  const params = { siteKey, category, view: 'resource', includePieces: true, includeLoad: false, dueSource: 'excel' } as const;
+  const filters = [
+    { completionFilter: 'incomplete' }, { completionFilter: 'complete' },
+    { completionFilter: 'complete', fseibans: [order[0]!] },
+    { completionFilter: 'complete', fseibans: [order[1]!], includeMountedSeibans: true },
+    { completionFilter: 'complete', scheduleSource: 'dCompany' },
+    { completionFilter: 'incomplete', scheduleSource: 'dCompany' }
+  ] satisfies Partial<Parameters<typeof getGrindingPlanningBoard>[0]>[];
+  const route = vi.spyOn(routing, 'needsFullBoard');
+  const excluded = vi.spyOn(schedule, 'readScheduleSourceExcludedFseibans').mockImplementation(async source =>
+    source === 'dCompany' ? [order[1]!] : []);
+  async function compare() {
+    for (const filter of filters) {
+      const read = async (target: typeof snapshotStore) => {
+        const { snapshotId, ...response } = await getGrindingPlanningBoard({ ...params, ...filter, snapshotStore: target });
+        const { payload, orderedRowIds, generationToken } = target.get(snapshotId!)!;
+        return { response, payload, orderedRowIds, generationToken };
+      };
+      const shared = await read(snapshotStore);
+      // A fresh store and the small-build route exercise the original selection and completion filters.
+      route.mockReturnValueOnce(false);
+      const independent = await read(store());
+      expect(shared).toEqual(independent);
+      expect(JSON.stringify(shared.response)).toBe(JSON.stringify(independent.response));
+    }
+  }
+  try {
+    await prisma.csvDashboard.upsert({ where: { id: csvDashboardId }, create: { id: csvDashboardId, name: 'shared', columnDefinitions: [], templateConfig: {} }, update: {} });
+    await prisma.productionScheduleGrindingPlanningBoardState.create({ data: { ...state, seibanOrder: [] } });
+    await prisma.productionScheduleGrindingPlanningBoardProcessState.upsert({
+      where: { csvDashboardId_siteKey_process: { ...state, process: category } },
+      create: { ...state, process: category, seibanOrder: order }, update: { seibanOrder: order } });
+    for (const fseiban of order) {
+      await prisma.csvDashboardRow.create({ data: { csvDashboardId, dataHash: siteKey + fseiban, occurredAt: new Date(),
+        rowData: { FSEIBAN: fseiban, FHINCD: 'PART', FSIGENCD: resource, FKOJUN: '1', ProductNo: '123', FSIGENSHOYORYO: '30' } } });
+    }
+    await compare();
+    const read = () => getGrindingPlanningBoard({ ...params, snapshotStore });
+    const item = (await read()).items.find(row => row.fseiban === order[0])!;
+    const key = { ...state, itemKey: item.itemId };
+    const overrides = prisma.productionScheduleGrindingPlanningBoardOverride;
+    const original = await overrides.create({ data: { ...key, alternateRank: 1 } });
+    const rank = async () => (await read()).items.find(row => row.itemId === item.itemId)?.alternateRank;
+    expect(await rank()).toBe(1);
+    await prisma.$executeRaw`UPDATE "ProductionScheduleGrindingPlanningBoardOverride" SET "alternateRank" = 7 WHERE id = ${original.id}`;
+    expect(await overrides.findUnique({ where: { id: original.id } })).toEqual({ ...original, alternateRank: 7 });
+    expect(await rank()).toBe(7);
+    await prisma.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: item.sourceRowId, isCompleted: true } });
+    if (category === 'cutting') await prisma.productionScheduleGrindingPlanningBoardCompletionBlink.createMany({
+      data: [{ sourceRowId: item.sourceRowId, itemKey: item.itemId, resourceCd: resource }], skipDuplicates: true });
+    const complete = await getGrindingPlanningBoard({ ...params, snapshotStore, completionFilter: 'complete', fseibans: [order[0]!] });
+    expect(complete.items.map(row => row.itemId)).toContain(item.itemId);
+    await compare();
+  } finally {
+    route.mockRestore();
+    excluded.mockRestore();
+    await prisma.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: state });
+    await prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: state });
+    await prisma.csvDashboardRow.deleteMany({ where: { csvDashboardId, dataHash: { startsWith: siteKey } } });
   }
 }, 30000);
