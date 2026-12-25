@@ -80,14 +80,6 @@ export function ensureSystemCsvImportScheduleInBackupConfig(
     deduped.push(row);
   }
 
-  const idRows = deduped.filter((r) => r.id === scheduleId);
-  if (idRows.length > 1) {
-    const without = deduped.filter((r) => r.id !== scheduleId);
-    deduped.length = 0;
-    deduped.push(...without, idRows[0]!);
-    repaired = true;
-  }
-
   const canonical = buildDefault();
   const idx = deduped.findIndex((r) => r.id === scheduleId);
   if (idx === -1) {
