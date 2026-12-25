@@ -4,7 +4,8 @@ import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import {
   getResourceCategoryPolicy,
-  isProductionScheduleExcludedCuttingResourceCd
+  isProductionScheduleExcludedCuttingResourceCd,
+  type ResourceCategoryPolicy
 } from '../policies/resource-category-policy.service.js';
 import { getResourceNameMapByResourceCds } from '../resource-master.service.js';
 import { resolveProgressOverviewResourceNames } from '../progress-overview-query.service.js';
@@ -12,7 +13,8 @@ import { buildProductionScheduleEffectiveCompletedSql } from '../production-sche
 import { buildLeaderboardPartFooterChipLookupKey } from './leaderboard-part-footer-chip-key.js';
 import {
   collectLeaderboardFooterPartKeysFromRows,
-  resolveLeaderboardFooterPreferredRowIds
+  resolveLeaderboardFooterPreferredRowIds,
+  type LeaderboardFooterPartTriple
 } from './leaderboard-footer-part-key-collector.js';
 
 export type LeaderboardPartFooterProcessItem = {
@@ -33,7 +35,7 @@ type FooterSqlRow = {
   isCompleted: boolean;
 };
 
-export const parseProcessOrder = (value: string): number | null => {
+const parseProcessOrder = (value: string): number | null => {
   const trimmed = value.trim();
   if (!/^\d+$/.test(trimmed)) return null;
   const parsed = Number(trimmed);
@@ -93,64 +95,43 @@ export async function buildLeaderboardFooterChipsByPartKeyForScheduleRows(params
 
   const resourceNameMap = await getResourceNameMapByResourceCds(sqlRows.map((r) => r.fsigencd));
 
-  const processesByPartKey = new Map<
-    string,
-    Array<{ processOrder: number | null; rowId: string; resourceCd: string; resourceNames?: string[]; isCompleted: boolean }>
-  >();
+  const chipsByPartKey = groupFooterProcessChips(sqlRows, resourceCategoryPolicy);
+  return Object.fromEntries(uniquePartKeysInDisplayOrder.map((key) =>
+    [key, nameFooterProcessChips(chipsByPartKey.get(key) ?? [], resourceNameMap)]));
+}
 
-  for (const row of sqlRows) {
-    const fseiban = row.fseiban.trim();
-    const productNo = row.productNo.trim();
-    const fhincd = row.fhincd.trim();
-    if (!fseiban.length || !fhincd.length) continue;
-
-    const partKey = buildLeaderboardPartFooterChipLookupKey({
-      seibanJoinKey: fseiban,
-      productNo,
-      fhincd
-    });
-    if (!tripleByPartKey.has(partKey)) {
-      continue;
-    }
-
+/** The chips of each part in process order, without resource names. Every screen that shows process chips uses this rule. */
+export function groupFooterProcessChips(rows: readonly FooterSqlRow[], policy: ResourceCategoryPolicy) {
+  const parts = new Map<string, Array<{ order: number; chip: LeaderboardPartFooterProcessItem }>>();
+  for (const row of rows) {
     const resourceCd = row.fsigencd.trim();
-    if (!resourceCd.length) continue;
-    if (isProductionScheduleExcludedCuttingResourceCd(resourceCd, resourceCategoryPolicy)) {
-      continue;
-    }
-
-    const list = processesByPartKey.get(partKey) ?? [];
-    list.push({
-      rowId: row.rowId,
-      resourceCd,
-      resourceNames: resolveProgressOverviewResourceNames(resourceCd, resourceNameMap),
-      processOrder: parseProcessOrder(row.fkojun),
-      isCompleted: row.isCompleted
+    if (!resourceCd || isProductionScheduleExcludedCuttingResourceCd(resourceCd, policy)) continue;
+    const key = buildLeaderboardPartFooterChipLookupKey({
+      seibanJoinKey: row.fseiban.trim(), productNo: row.productNo.trim(), fhincd: row.fhincd.trim()
     });
-    processesByPartKey.set(partKey, list);
+    const entry = { order: parseProcessOrder(row.fkojun) ?? Number.MAX_SAFE_INTEGER, chip: { rowId: row.rowId, resourceCd, isCompleted: row.isCompleted } };
+    const list = parts.get(key);
+    if (list) list.push(entry);
+    else parts.set(key, [entry]);
   }
+  return new Map([...parts].map(([key, list]) => [key, list
+    .sort((a, b) => a.order - b.order || a.chip.rowId.localeCompare(b.chip.rowId))
+    .map(({ chip }) => chip)]));
+}
 
-  const out: Record<string, LeaderboardPartFooterProcessItem[]> = {};
-  for (const lookupKey of uniquePartKeysInDisplayOrder) {
-    const procs = (processesByPartKey.get(lookupKey) ?? []).slice().sort((a, b) => {
-      const ao = a.processOrder ?? Number.MAX_SAFE_INTEGER;
-      const bo = b.processOrder ?? Number.MAX_SAFE_INTEGER;
-      if (ao !== bo) return ao - bo;
-      return a.rowId.localeCompare(b.rowId);
-    });
-    out[lookupKey] = procs.map(({ rowId, resourceCd, resourceNames, isCompleted }) =>
-      resourceNames && resourceNames.length > 0
-        ? { rowId, resourceCd, resourceNames, isCompleted }
-        : { rowId, resourceCd, isCompleted }
-    );
-  }
-
-  return out;
+export function nameFooterProcessChips(
+  chips: readonly LeaderboardPartFooterProcessItem[],
+  names: Awaited<ReturnType<typeof getResourceNameMapByResourceCds>>
+): LeaderboardPartFooterProcessItem[] {
+  return chips.map(({ rowId, resourceCd, isCompleted }) => {
+    const resourceNames = resolveProgressOverviewResourceNames(resourceCd, names);
+    return resourceNames?.length ? { rowId, resourceCd, resourceNames, isCompleted } : { rowId, resourceCd, isCompleted };
+  });
 }
 
 export function readFooterProcessRows(
   client: Prisma.TransactionClient,
-  targets: ReadonlyArray<{ seibanJoinKey: string; productNo: string; fhincd: string }>,
+  targets: readonly LeaderboardFooterPartTriple[],
   preferDisplayedRowSql = Prisma.empty
 ) {
   return client.$queryRaw<FooterSqlRow[]>(Prisma.sql`

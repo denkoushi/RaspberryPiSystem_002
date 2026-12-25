@@ -1,13 +1,9 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
-import { buildLeaderboardPartFooterChipLookupKey } from '../leaderboard/leaderboard-part-footer-chip-key.js';
 import {
-  parseProcessOrder, readFooterProcessRows, type LeaderboardPartFooterProcessItem as Chip
+  groupFooterProcessChips, nameFooterProcessChips, readFooterProcessRows, type LeaderboardPartFooterProcessItem as Chip
 } from '../leaderboard/leaderboard-part-footer-processes.service.js';
-import {
-  getResourceCategoryPolicy, isProductionScheduleExcludedCuttingResourceCd, type ResourceCategoryPolicy
-} from '../policies/resource-category-policy.service.js';
-import { resolveProgressOverviewResourceNames } from '../progress-overview-query.service.js';
+import { getResourceCategoryPolicy, type ResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { getResourceNameMapByResourceCds } from '../resource-master.service.js';
 import { readSourceDelta, readSourceSnapshot } from './planning-source-delta.js';
 
@@ -44,24 +40,11 @@ function prune() {
   }
 }
 
-async function load(client: Prisma.TransactionClient, missing: Parts, policy: ResourceCategoryPolicy) {
-  const result: Chips = new Map([...missing.keys()].map(key => [key, []]));
-  if (!missing.size) return result;
+async function load(client: Prisma.TransactionClient, missing: Parts, policy: ResourceCategoryPolicy): Promise<Chips> {
+  if (!missing.size) return new Map();
   const rows = await readFooterProcessRows(client, [...missing.values()].map(({ fseiban, productNo, fhincd }) => ({ seibanJoinKey: fseiban, productNo, fhincd })));
-  const orders = new Map<string, number>();
-  for (const row of rows) {
-    const resourceCd = row.fsigencd.trim();
-    const chips = result.get(buildLeaderboardPartFooterChipLookupKey({
-      seibanJoinKey: row.fseiban.trim(), productNo: row.productNo.trim(), fhincd: row.fhincd.trim()
-    }));
-    if (!chips || !resourceCd || isProductionScheduleExcludedCuttingResourceCd(resourceCd, policy)) continue;
-    orders.set(row.rowId, parseProcessOrder(row.fkojun) ?? Number.MAX_SAFE_INTEGER);
-    chips.push({ rowId: row.rowId, resourceCd, isCompleted: row.isCompleted });
-  }
-  for (const chips of result.values()) {
-    chips.sort((a, b) => orders.get(a.rowId)! - orders.get(b.rowId)! || a.rowId.localeCompare(b.rowId));
-  }
-  return result;
+  const chips = groupFooterProcessChips(rows, policy);
+  return new Map([...missing.keys()].map(key => [key, chips.get(key) ?? []]));
 }
 
 /** Undefined unless every part is cached and unchanged. */
@@ -118,7 +101,8 @@ async function read(cache: Cache, parts: Parts, policy: ResourceCategoryPolicy) 
     // Another request advanced the cache meanwhile. Keep only the parts that did not change since they were read,
     // and none when the cache advances once more, because this check may then be older than the cache.
     const current = cache.snapshot;
-    const later = await prisma.$transaction(client => readSourceDelta(client, snapshot, '', deltaOptions), transaction);
+    // The chips are already read, so a failed check only leaves them out of the cache.
+    const later = await prisma.$transaction(client => readSourceDelta(client, snapshot, '', deltaOptions), transaction).catch(() => undefined);
     changed = cache.snapshot === current ? later?.changed : undefined;
   }
   if (!changed) return found;
@@ -145,14 +129,12 @@ export async function readPlanningBoardProcessChips(params: {
   const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey, deviceScopeKey: params.locationKey });
   const key = JSON.stringify(policy);
   const cache: Cache = policies.get(key) ?? { entries: new Map() };
+  policies.delete(key);
   policies.set(key, cache);
   if (policies.size > 4) policies.delete(policies.keys().next().value!);
 
   const loaded = await readCached(cache, params.parts) ?? await read(cache, params.parts, policy);
   const selected = [...params.parts.keys()].map(key => [key, loaded.get(key) ?? []] as const);
   const names = await getResourceNameMapByResourceCds(selected.flatMap(([, chips]) => chips.map(c => c.resourceCd)));
-  return Object.fromEntries(selected.map(([key, chips]) => [key, chips.map(({ rowId, resourceCd, isCompleted }) => {
-    const resourceNames = resolveProgressOverviewResourceNames(resourceCd, names);
-    return resourceNames ? { rowId, resourceCd, resourceNames, isCompleted } : { rowId, resourceCd, isCompleted };
-  })]));
+  return Object.fromEntries(selected.map(([key, chips]) => [key, nameFooterProcessChips(chips, names)]));
 }

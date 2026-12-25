@@ -105,3 +105,28 @@ it.each([
   expect((await only('D'))['D\0\0P']).toMatchObject([{ isCompleted: Boolean(since) }]);
   expect(query).toHaveBeenCalledTimes(reads);
 });
+
+it.each(['fails', 'finishes after the cache advanced again'])('answers but keeps no chips when the check %s', async (how) => {
+  await warm(how);
+  delta.mockReset().mockResolvedValue({ changed: new Set() });
+  const only = (fseiban: string) => readPlanningBoardProcessChips({
+    parts: new Map([[fseiban + '\0\0P', { fseiban, productNo: '', fhincd: 'P' }]]), siteKey: how, locationKey: how
+  });
+  let release!: (rows: unknown[]) => void;
+  query.mockReset().mockImplementationOnce(() => new Promise(resolve => { release = resolve; })).mockResolvedValue([]);
+  const slow = only('D');
+  await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());
+  await only('C');
+  let check = () => {};
+  delta.mockClear();
+  if (how === 'fails') delta.mockRejectedValueOnce(new Error('timeout'));
+  else delta.mockReturnValueOnce(new Promise(resolve => { check = () => resolve({ changed: new Set() }); }));
+  release([{ ...row, fseiban: 'D' }]);
+  await vi.waitFor(() => expect(delta).toHaveBeenCalledOnce());
+  await only('E');
+  check();
+  expect((await slow)['D\0\0P']).toHaveLength(1);
+  query.mockClear();
+  await only('D');
+  expect(query).toHaveBeenCalledOnce();
+});
