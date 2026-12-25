@@ -264,8 +264,8 @@ describe('grinding-planning-board-load-summary', () => {
     expect(aggregateSql).toContain('WHEN b."pieceId" IS NULL THEN b."requiredMinutes"');
     expect(aggregateSql).toContain('THEN b."requiredMinutes" * b."pieceQuantity" / b."pieceTotalQuantity" ELSE NULL');
     expect(aggregateSql).not.toMatch(/FLOOR\(|ROUND\(/i);
-    expect(aggregateSql).toContain('SUM("requiredMinutes")');
-    expect(aggregateSql).not.toMatch(/SUM\([^)]*ORDER BY/i);
+    // Ordered SUM prevents parallel partial sums from changing the last bit.
+    expect(aggregateSql).toContain('SUM("requiredMinutes" ORDER BY "requiredMinutes")');
   });
 
   it('uses matching C-collated deduplication keys and keeps the original source row tie-breaker', async () => {
@@ -277,7 +277,8 @@ describe('grinding-planning-board-load-summary', () => {
     });
 
     const aggregateSql = (queryRaw.mock.calls[1]?.[0] as Prisma.Sql).sql;
-    const deduplication = aggregateSql.match(/SELECT DISTINCT ON \(([\s\S]*?)\) "items"\.\*\s+FROM "items"\s+ORDER BY ([\s\S]*?)\s*\),\s*"overrides" AS/);
+    // The shared CTE ends with a newline before the full path appends its comma.
+    const deduplication = aggregateSql.match(/SELECT DISTINCT ON \(([\s\S]*?)\) "items"\.\*\s+FROM "items"\s+ORDER BY ([\s\S]*?)\s*\)\s*,\s*"overrides" AS/);
     expect(deduplication).not.toBeNull();
     const keys = [
       `(COALESCE("items"."fseiban", '') COLLATE "C")`,
@@ -301,7 +302,6 @@ describe('materialized load aggregate cache', () => {
       { originalResourceCd: 'C-01', effectiveResourceCd: 'C-01', itemCount: 1n, unknownItemCount: 0n, requiredMinutesSum: 5 }
     ];
     const queryRaw = vi.fn(async (sql: Prisma.Sql) => sql.sql.includes('effectiveItems') ? aggregates : []);
-    const readGenerationToken = vi.fn().mockResolvedValue('generation-1');
     const measure = vi.fn<(phase: string) => void>();
     const params = {
       client: { $executeRaw: vi.fn(), $queryRaw: queryRaw,
@@ -309,7 +309,7 @@ describe('materialized load aggregate cache', () => {
       siteKey: 'site-a', category: 'grinding' as const,
       leaderboardMaterializedBaseWhere: Prisma.sql`"CsvDashboardRow"."id" = ANY(${['row-2', 'row-1']}::text[])`,
       isResourceInCategory: (cd: string, category: GrindingPlanningBoardCategory) => cd.startsWith(category === 'grinding' ? 'G-' : 'C-'),
-      cache: { generationToken: 'generation-1', readGenerationToken, performance: {
+      cache: { generationToken: 'generation-1', performance: {
         async measure<T>(phase: string, work: () => Promise<T>): Promise<T> {
           measure(phase);
           return work();
@@ -318,7 +318,7 @@ describe('materialized load aggregate cache', () => {
       } }
     };
     const aggregateCalls = () => queryRaw.mock.calls.filter(([sql]: [Prisma.Sql]) => sql.sql.includes('effectiveItems')).length;
-    return { params, aggregates, queryRaw, readGenerationToken, measure, aggregateCalls };
+    return { params, aggregates, queryRaw, measure, aggregateCalls };
   }
 
   it('shares concurrent SQL, reduces each category separately and normalizes winner membership order', async () => {
@@ -343,11 +343,9 @@ describe('materialized load aggregate cache', () => {
   });
 
   it('recomputes on generation changes and discards the previous generation', async () => {
-    const { params, readGenerationToken, aggregateCalls } = setup();
+    const { params, aggregateCalls } = setup();
     await readGrindingPlanningBoardLoadSummary(params);
-    readGenerationToken.mockResolvedValue('generation-2');
     await readGrindingPlanningBoardLoadSummary({ missingStandardHoursRows: [], ...params, cache: { ...params.cache, generationToken: 'generation-2' } });
-    readGenerationToken.mockResolvedValue('generation-1');
     await readGrindingPlanningBoardLoadSummary(params);
     expect(aggregateCalls()).toBe(3);
   });
@@ -375,108 +373,36 @@ describe('materialized load aggregate cache', () => {
     expect(results).toEqual([{ status: 'rejected', reason: failure }, { status: 'rejected', reason: failure }]);
     fail = false;
     await readGrindingPlanningBoardLoadSummary(params);
-    expect(aggregateCalls()).toBe(2);
+    expect(aggregateCalls()).toBe(3);
   });
 
-  it('does not retain results when the generation changes during SQL', async () => {
-    const { params, readGenerationToken, aggregateCalls } = setup();
-    readGenerationToken.mockResolvedValueOnce('generation-2');
-    await expect(readGrindingPlanningBoardLoadSummary(params)).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
-    await readGrindingPlanningBoardLoadSummary(params);
-    expect(aggregateCalls()).toBe(2);
-  });
-
-  it('accepts a generation that differs only in the raw row revision', async () => {
-    const { params, readGenerationToken, aggregateCalls } = setup();
-    const token = (rowsRevision: string) => planningGenerationToken(rowsRevision);
-    readGenerationToken.mockResolvedValue(token('2'));
-    const drifted = { ...params, cache: { ...params.cache, generationToken: token('1') } };
-    await expect(readGrindingPlanningBoardLoadSummary(drifted)).resolves.toBeDefined();
-    // The drifted aggregate is not kept, so the same key computes again.
-    await readGrindingPlanningBoardLoadSummary(drifted);
-    expect(aggregateCalls()).toBe(2);
-  });
-
-  function baseReads(oversized = false) {
-    const { params, queryRaw, readGenerationToken } = setup();
-    const paths: string[] = [];
-    let failure: Error | undefined;
-    queryRaw.mockImplementation(async (query: Prisma.Sql) => {
-      if (!query.sql.includes('effectiveItems')) return [];
-      const path = query.sql.includes('packedBase') ? 'pack' : query.sql.includes('"baseRows"') ? 'full' : 'cached';
-      paths.push(path);
-      if (path === 'cached' && failure) throw failure;
-      if (path !== 'pack') return [];
-      const columns = Array(14).fill('{}');
-      if (oversized) columns[0] = 'a'.repeat(16 * 1024 * 1024);
-      return [{ packedBase: JSON.stringify(columns) }] as never;
+  it('recomputes once with the joining client after the aggregate owner fails', async () => {
+    const owner = setup();
+    const joiner = setup();
+    const failure = new Error('owner failed');
+    owner.queryRaw.mockImplementation(async sql => {
+      if (sql.sql.includes('effectiveItems')) throw failure;
+      return [];
     });
-    const token = (fingerprint: string, revision = '1') => JSON.stringify({
-      leaderboardGeneration: JSON.stringify({ rowsRevision: revision }), overrideResourceFingerprint: fingerprint
+    const cache = { ...owner.params.cache, owner: owner.params.client };
+    const first = readGrindingPlanningBoardLoadSummary({ ...owner.params, cache });
+    const second = readGrindingPlanningBoardLoadSummary({ ...joiner.params, cache });
+    await expect(first).rejects.toBe(failure);
+    await expect(second).resolves.toMatchObject({ unknownRequiredMinutesCount: 1 });
+    expect(owner.aggregateCalls()).toBe(1);
+    expect(joiner.aggregateCalls()).toBe(1);
+    expect(owner.measure).toHaveBeenCalledWith('loadSummaryCacheHit');
+  });
+
+  it('reuses a snapshot only under the same raw row revision', async () => {
+    const { params, aggregateCalls } = setup();
+    const read = (revision: string) => readGrindingPlanningBoardLoadSummary({
+      ...params, cache: { ...params.cache, generationToken: planningGenerationToken(revision) }
     });
-    const read = (before: string, after = before, siteKey = 'site-a') => {
-      readGenerationToken.mockResolvedValue(after);
-      return readGrindingPlanningBoardLoadSummary({ ...params, siteKey, missingStandardHoursRows: [],
-        cache: { ...params.cache, generationToken: before } });
-    };
-    return { paths, read, token, fail: (error: Error) => { failure = error; } };
-  }
-
-  it('keeps six scopes across moves', async () => {
-    const { paths, read, token } = baseReads();
-    for (let i = 0; i < 6; i++) await read(token('a'), token('a'), String(i));
-    await read(token('b'), token('b'), '0');
-    expect(paths).toEqual([...Array(6).fill('pack'), 'cached']);
-  });
-
-  it('skips oversized packs until the base generation changes', async () => {
-    const { paths, read, token } = baseReads(true);
-    await read(token('a'));
-    await read(token('b'));
-    await read(token('c', '2'));
-    expect(paths).toEqual(['pack', 'full', 'pack']);
-  });
-
-  it('evicts a failed base and retries once without packing', async () => {
-    const { paths, read, token, fail } = baseReads();
-    await read(token('a'));
-    fail(new Error('unnest failed'));
-    await read(token('b'));
-    await read(token('c'));
-    expect(paths).toEqual(['pack', 'cached', 'full', 'pack']);
-  });
-
-  it('does not retry a stale cached read', async () => {
-    const { paths, read, token, fail } = baseReads();
-    const { ApiError } = await import('../../../lib/errors.js');
-    await read(token('a'));
-    const stale = new ApiError(409, 'stale', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
-    fail(stale);
-    await expect(read(token('b'))).rejects.toBe(stale);
-    expect(paths).toEqual(['pack', 'cached']);
-  });
-
-  it('discards the cold base when source rows drift', async () => {
-    const { paths, read, token } = baseReads();
-    await read(token('a'), token('a', '2'));
-    await read(token('b'));
-    expect(paths).toEqual(['pack', 'pack']);
-  });
-
-  it('keeps the base across a cold move conflict without renewing its lifetime', async () => {
-    const { paths, read, token } = baseReads();
-    const now = vi.spyOn(Date, 'now').mockReturnValue(0);
-    try {
-      await expect(read(token('a'), token('b'))).rejects.toMatchObject({ statusCode: 409 });
-      await read(token('b'));
-      now.mockReturnValue(12 * 60 * 60 * 1000);
-      await read(token('d'));
-      now.mockReturnValue(12 * 60 * 60 * 1000 + 1);
-      await read(token('d'));
-      expect(paths).toEqual(['pack', 'cached', 'cached', 'pack']);
-    } finally {
-      now.mockRestore();
-    }
+    await read('1');
+    await read('1');
+    await read('2');
+    expect(aggregateCalls()).toBe(2);
   });
 
   it('recomputes a completed aggregate after its fixed lifetime', async () => {
@@ -499,8 +425,7 @@ describe('materialized load aggregate cache', () => {
   });
 
   it('keeps a newer in-flight aggregate when an older generation arrives late', async () => {
-    const { params, queryRaw, aggregates, readGenerationToken, aggregateCalls } = setup();
-    readGenerationToken.mockResolvedValue('generation-2');
+    const { params, queryRaw, aggregates, aggregateCalls } = setup();
     let release: (() => void) | undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     queryRaw.mockImplementation(async (sql: Prisma.Sql) => {
@@ -514,7 +439,7 @@ describe('materialized load aggregate cache', () => {
     const second = readGrindingPlanningBoardLoadSummary(newer);
     await vi.waitFor(() => expect(aggregateCalls()).toBe(2));
     release?.();
-    await expect(late).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    await expect(late).resolves.toHaveProperty('load');
     await Promise.all([first, second]);
     expect(aggregateCalls()).toBe(2);
   });

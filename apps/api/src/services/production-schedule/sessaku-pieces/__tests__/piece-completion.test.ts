@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { aggregateSessakuPieceCompletion, reconcileSessakuPieceProgress } from '../piece-completion.js';
 import type { SessakuPieceSet } from '../piece-key.js';
 describe('sessaku piece effective completion', () => {
@@ -7,6 +7,14 @@ describe('sessaku piece effective completion', () => {
     await expect(reconcileSessakuPieceProgress({} as never, set, { emptyIsIncomplete: true, source: {
       set, rowId: 'row', externallyCompleted: false, previousCompleted: true, plannedQuantity: 5
     } })).resolves.toBeNull();
+  });
+  it.each([[null, 0], [true, 1]] as const)('writes an incomplete parent only over a completed record (previous %s)', async (previousCompleted, writes) => {
+    const upsert = vi.fn();
+    const set = { fsigencd: '021', sourcePieceSetId: null, pieces: [{ isCompleted: false, quantity: 1 }] } as unknown as SessakuPieceSet;
+    await expect(reconcileSessakuPieceProgress({ productionScheduleProgress: { upsert } } as never, set, { source: {
+      set, rowId: 'row', externallyCompleted: false, previousCompleted, plannedQuantity: 1
+    } })).resolves.toEqual({ sourceRowId: 'row', parentIsCompleted: false });
+    expect(upsert).toHaveBeenCalledTimes(writes);
   });
   it('does not complete an empty set', () => expect(aggregateSessakuPieceCompletion([], true)).toBe(false));
   it('requires all pieces', () => {

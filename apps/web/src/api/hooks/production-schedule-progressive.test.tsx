@@ -157,7 +157,7 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     expect(result.result.current.data?.items.map((entry) => entry.itemId)).toEqual(['1', '2', '3']);
     expect(mocks.getBoard).toHaveBeenCalledTimes(3);
     expect(mocks.getBoard.mock.calls[0][0].pageSize ?? 160).toBe(160);
-    expect(mocks.getBoard.mock.calls.slice(1).map(([params]) => params.pageSize)).toEqual([640, 640]);
+    expect(mocks.getBoard.mock.calls.slice(1).map(([params]) => params.pageSize)).toEqual([3840, 3840]);
   });
 
   it.each(['refetch', 'invalidate'])('%s中は前の全件とready状態を保持し、最後に一度だけ差し替える', async (trigger) => {
@@ -369,7 +369,7 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
 
     hook.rerender({ category: 'grinding' });
     await waitFor(() => expect(mocks.getBoard).toHaveBeenCalledTimes(5));
-    expect(mocks.getBoard).toHaveBeenLastCalledWith({ ...params, cursor: 160, pageSize: 640, snapshotId: fresh.snapshotId ?? 'snapshot-1' });
+    expect(mocks.getBoard).toHaveBeenLastCalledWith({ ...params, cursor: 160, pageSize: 3840, snapshotId: fresh.snapshotId ?? 'snapshot-1' });
     expect(hook.result.current.data?.items).toEqual([item('4')]);
     expect(hook.result.current.isComplete).toBe(false);
     expect(hook.result.current.isAppending).toBe(true);
@@ -474,7 +474,7 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     expect(hook.result.current.isAppending).toBe(false);
     expect(errors.every((error) => error === null)).toBe(true);
     expect(mocks.getBoard).toHaveBeenNthCalledWith(4, {
-      category: 'grinding', view: 'seiban', cursor: 160, pageSize: 640, snapshotId: 'snapshot-2'
+      category: 'grinding', view: 'seiban', cursor: 160, pageSize: 3840, snapshotId: 'snapshot-2'
     });
     expect(mocks.getBoard).toHaveBeenCalledTimes(4);
   });

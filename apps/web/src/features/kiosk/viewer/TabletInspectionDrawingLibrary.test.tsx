@@ -107,6 +107,24 @@ describe('TabletInspectionDrawingLibrary', () => {
     expect(await screen.findByRole('dialog')).toBeVisible();
   });
 
+  it('前回の図面を先に出している間は名称を変えられない', async () => {
+    setLandscape(true);
+    vi.spyOn(mobileLocalDataStore, 'readFeatureData').mockImplementation(async (key) =>
+      (key.includes('visual-list:') ? [visual] : undefined) as never);
+    const get = vi.mocked(api.get).getMockImplementation()!;
+    let respond = () => {};
+    const waiting = new Promise<void>((resolve) => { respond = resolve; });
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === '/part-measurement/visual-templates') await waiting;
+      return get(url, config);
+    });
+    renderScreen();
+    const rename = await screen.findByRole('button', { name: '名称' });
+    expect(rename).toBeDisabled();
+    respond();
+    await waitFor(() => expect(rename).toBeEnabled());
+  });
+
   it('横向きでは一覧が並び、既存の作成画面へリンクする', async () => {
     setLandscape(true);
     renderScreen();

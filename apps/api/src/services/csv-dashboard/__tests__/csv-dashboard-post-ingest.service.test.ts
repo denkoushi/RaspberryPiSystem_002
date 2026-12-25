@@ -40,8 +40,9 @@ vi.mock('../../production-schedule/grinding-planning-board/mount-auto-completion
   alignPlanningBoardMountTimingForActiveSites: alignMountTiming
 }));
 
+const advanceScheduleDay = vi.hoisted(() => vi.fn());
 const refreshSupersededProductionScheduleRows = vi.hoisted(() => vi.fn());
-vi.mock('../../production-schedule/superseded-order-marker.js', () => ({ refreshSupersededProductionScheduleRows }));
+vi.mock('../../production-schedule/superseded-order-marker.js', () => ({ advanceScheduleDay, refreshSupersededProductionScheduleRows }));
 
 const syncFromSupplementDashboard = vi.fn();
 const syncFromFkojunstDashboard = vi.fn();
@@ -425,7 +426,9 @@ describe('CsvDashboardPostIngestService', () => {
     expect(hit.purchaseOrderLookupSync).toBeNull();
     expect(syncFromCurrentStatusMailDashboard).toHaveBeenCalledTimes(1);
     expect(refreshSupersededProductionScheduleRows).toHaveBeenCalledOnce();
-    expect(refreshSupersededProductionScheduleRows).toHaveBeenCalledBefore(syncFromCurrentStatusMailDashboard);
+    expect(advanceScheduleDay).toHaveBeenCalledOnce();
+    expect(refreshSupersededProductionScheduleRows).toHaveBeenCalledBefore(advanceScheduleDay);
+    expect(advanceScheduleDay).toHaveBeenCalledBefore(syncFromCurrentStatusMailDashboard);
     expect(pruneCompleted).toHaveBeenCalledTimes(1);
     expect(pruneCompleted.mock.invocationCallOrder[0]).toBeGreaterThan(syncFromCurrentStatusMailDashboard.mock.invocationCallOrder[0]);
     expect(alignMountTiming).toHaveBeenCalledOnce();
@@ -456,6 +459,16 @@ describe('CsvDashboardPostIngestService', () => {
       { err: error, dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
       '[CsvDashboardPostIngestService] superseded mark refresh failed',
     );
+  });
+
+  it('continues external completion sync when schedule day advancement fails', async () => {
+    const advance = vi.fn().mockRejectedValue(new Error('rolled back'));
+    const svc = new CsvDashboardPostIngestService(undefined, { advanceScheduleDay: advance });
+    await svc.runAfterSuccessfulIngest({
+      dashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ingestSource: 'gmail', rowsProcessed: 1,
+    });
+    expect(advance).toHaveBeenCalledOnce();
+    expect(advance).toHaveBeenCalledBefore(syncFromCurrentStatusMailDashboard);
   });
 
   it('marks resource codes stale even if a later post-ingest projection fails', async () => {

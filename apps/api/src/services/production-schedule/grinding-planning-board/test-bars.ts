@@ -1,7 +1,7 @@
 import { orderChanges, recordChanges } from './target-changes.js';
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
-import { PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT } from '../schedule-row-presence.service.js';
+import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import { boardTarget, testBarFields, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand, isValidTestBarMinutes, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardRankRequest, GrindingPlanningBoardResourceOrderBulkBody, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
@@ -122,14 +122,7 @@ export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: s
   } = {}) {
   const order = options.category && options.category !== 'all' ? state.processStates[options.category].seibanOrder : state.seibanOrder;
   const inboundKeys = await readLaneCandidateKeys(tx, siteKey, resources, referenceIds);
-  // Compute the cutoff in PostgreSQL so the state lock does not cover transferring and grouping ingest history.
-  const [{ cutoff } = { cutoff: null }] = resources.length || inboundKeys.length ? await tx.$queryRaw<Array<{ cutoff: Date | null }>>`
-    SELECT DATE_TRUNC('day', COALESCE("sourceReceivedAt", "startedAt") + INTERVAL '9 hours') - INTERVAL '9 hours' AS cutoff
-    FROM "CsvDashboardIngestRun"
-    WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND status = 'COMPLETED'
-      AND "rowSeenRecordedAt" IS NOT NULL AND "messageId" IS NOT NULL
-    GROUP BY 1 HAVING COUNT(DISTINCT "messageId") = ${PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT}
-    ORDER BY 1 DESC LIMIT 1` : [];
+  const { cutoff } = resources.length || inboundKeys.length ? await readScheduleRowPresence(tx) : { cutoff: null };
   const winners = resources.length || inboundKeys.length
     ? await readWinnerRowsByFseibans(tx, order, { resourceCds: resources, inboundKeys, presenceCutoff: cutoff }) : [];
   const keys = winners.map((row) => sessakuPieceKeyFromRow(row.rowData));
@@ -196,7 +189,7 @@ function assertReference(reference: GrindingPlanningBoardItemReference, item: Gr
   if (item.isCompleted) throw new ApiError(409, '完了済みの棒は並べ替えできません', undefined, 'COMPLETED_ITEM');
   return item;
 }
-async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
+export async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
   nameUsedAt: ReadonlyMap<string, Date>, pins?: ReadonlyMap<string, boolean | undefined>) {
   const ranks = new Map<string | null, number>();
   const enteredFirst = laneHasEnteredPiece(lane);
@@ -373,7 +366,8 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
     const enteredFirst = laneHasEnteredPiece(lane);
     const band = (item: GrindingPlanningBoardBar) => planningBoardRankBand(item, enteredFirst);
     let order: string[];
-    if ('resourceCd' in params) order = mergeScheduleSourceOrder(lane.map((item) => item.itemId), ids);
+    if ('resourceCd' in params) order = mergeScheduleSourceOrder(lane.map((item) => item.itemId), ids,
+      params.scheduleSource && params.scheduleSource !== 'both' ? params.arrivedIds : undefined, id => band(byId.get(id)!));
     else {
       const [source, target] = members;
       if (band(source!) !== band(target!)) throw new ApiError(409, '特別納期の優先帯をまたいで並べ替えできません', undefined, 'SPECIAL_DUE_ORDER_BAND_MISMATCH');

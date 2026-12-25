@@ -29,7 +29,6 @@ vi.mock('./state.js', async (original) => ({
     return { version: 0, ...row, processStates: { grinding: row, cutting: row } };
   },
   readPlanningSnapshotGenerationDetails: async () => ({ generationToken: 'generation' }),
-  isPlanningStateAlignedWithGeneration: () => true,
   boardRevision: () => 'board',
   stateOrder: () => ['lot'],
   stateUncheckedFseibans: () => []
@@ -78,6 +77,7 @@ async function readFirst(counterparts: GrindingPlanningBoardItem[], options: {
   const category = 'grinding';
   const view = 'resource';
   const items = [own, ...counterparts];
+  const processState = { seibanOrder: ['lot'], uncheckedFseibans: [], alternatePartKeys: [] };
   const snapshotId = snapshotStore.create({
     siteKey, locationKey: siteKey, generationToken: 'generation', partialOrdering: false,
     filterFingerprint: JSON.stringify({ plant: 'mishima', scheduleSource: 'both', excludedFseibans: [], dueSource: 'excel', siteKey,
@@ -85,7 +85,14 @@ async function readFirst(counterparts: GrindingPlanningBoardItem[], options: {
       includeLaneRevisions: includePieces, includeMountedSeibans: false }),
     orderedRowIds: items.filter((row) => completionFilter === 'all' || !row.isCompleted).map((row) => row.itemId),
     payload: { items, pairPieces, load: [], unknownRequiredMinutesCount: 0, seibanProgress: {},
-      resources: ['305', '581'], resourceCategories: { '305': 'grinding', '581': 'grinding' } }
+      resources: ['305', '581'], resourceCategories: { '305': 'grinding', '581': 'grinding' } },
+    continuation: {
+      requestKey: JSON.stringify({ siteKey, plant: 'mishima', scheduleSource: 'both', dueSource: 'excel', category, view,
+        completionFilter, includeLoad: false, includePieces, includeMountedSeibans: false }),
+      state: { ...processState, siteKey, id: siteKey, version: 0, updatedAt: new Date(0),
+        processStates: { grinding: processState, cutting: processState } },
+      order: ['lot'], selected: ['lot']
+    }
   });
   return getGrindingPlanningBoard({ siteKey, category, view, snapshotStore,
     snapshotId, cursor: 0, pageSize: 1, includeLoad: false, includePieces, completionFilter });

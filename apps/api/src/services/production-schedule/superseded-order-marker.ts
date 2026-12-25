@@ -12,6 +12,12 @@
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { jstDate } from '../../lib/jst-date.js';
+import { logger } from '../../lib/logger.js';
+import { readScheduleRowPresence } from './schedule-row-presence.service.js';
+import { readScheduleDayReview } from './schedule-complete-day.js';
+import { sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './sessaku-pieces/piece-key.js';
+import { buildProductionScheduleCompletionFilterJoinSql, buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
 import { chunk } from '../../lib/chunk.js';
 import { toTrimmedString as normalizeToken } from '../../lib/string-normalize.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
@@ -27,7 +33,7 @@ import {
   dedupeFkojunstMailRowsByLatest,
 } from './fkojunst-status-mail-sync.pipeline.js';
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
-import { carryOverSupersededOrderData, lockSupersededOrderCarryOverPairs, type CarryOverCounts } from './superseded-order-carry-over.js';
+import { carryOverSupersededOrderData, lockSupersededOrderCarryOverPairs, readCarryOverValueIds, type CarryOverCounts } from './superseded-order-carry-over.js';
 
 export const SUPERSEDED_STATUS_CODE = 'X';
 const UPDATE_CHUNK_SIZE = 5000;
@@ -168,20 +174,53 @@ async function updateInChunks(client: TxClient, ids: readonly string[], mode: 'm
   return changed;
 }
 
+async function lockRefresh(tx: Prisma.TransactionClient) {
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(
+      hashtext('production-schedule-superseded-refresh'),
+      hashtext(${PRODUCTION_SCHEDULE_DASHBOARD_ID})
+    )
+  `;
+  // Cut operations and mail ingestion use this lock before any piece or row locks.
+  await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+}
+
+async function prepareCarryOver(tx: Prisma.TransactionClient, toMark: string[], becomingVisible: string[],
+  clearIds: string[], day?: Parameters<typeof lockSupersededOrderCarryOverPairs>[3]) {
+  const pairs = day
+    ? await lockSupersededOrderCarryOverPairs(tx, toMark, becomingVisible, day)
+    : await lockSupersededOrderCarryOverPairs(tx, toMark, becomingVisible);
+  // Lock later marker chunks and carry-over FK targets in one ordered batch.
+  const oldIds = day ? pairs.map(pair => pair.oldId) : toMark;
+  const lockIds = [...new Set([...oldIds, ...clearIds, ...pairs.map(pair => pair.targetId)])];
+  if (lockIds.length > 0) await prelockPlanningSourceWrites(tx, lockIds);
+  if (pairs.length > 0) {
+    // A slot shift or a note edit can lock a child without locking its CSV row.
+    const carryIds = [...new Set(pairs.flatMap((pair) => [pair.oldId, pair.targetId]))];
+    await tx.$executeRaw`
+      WITH assignments AS MATERIALIZED (
+        SELECT "id" FROM "ProductionScheduleOrderAssignment" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
+        ORDER BY "id" FOR NO KEY UPDATE
+      ), progress AS MATERIALIZED (
+        SELECT "csvDashboardRowId" FROM "ProductionScheduleProgress" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
+        ORDER BY "csvDashboardRowId" FOR NO KEY UPDATE
+      ), notes AS MATERIALIZED (
+        SELECT "id" FROM "ProductionScheduleRowNote" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
+        ORDER BY "id" FOR NO KEY UPDATE
+      )
+      SELECT (SELECT count(*) FROM assignments), (SELECT count(*) FROM progress), (SELECT count(*) FROM notes)
+    `;
+  }
+  return pairs;
+}
+
 /** 印と引き継ぎを同じトランザクションで更新する。 */
 export async function refreshSupersededProductionScheduleRows(
   client: MarkerClient,
   options?: { statusByKey?: MarkerStatusByKey }
 ): Promise<SupersededRefreshResult> {
   const refresh = async (tx: Prisma.TransactionClient): Promise<SupersededRefreshResult> => {
-    await tx.$executeRaw`
-      SELECT pg_advisory_xact_lock(
-        hashtext('production-schedule-superseded-refresh'),
-        hashtext(${PRODUCTION_SCHEDULE_DASHBOARD_ID})
-      )
-    `;
-    // Cut operations and mail ingestion use this lock before any piece or row locks.
-    await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+    await lockRefresh(tx);
     const rows = await tx.$queryRaw<ScheduleRow[]>(Prisma.sql`
       SELECT
         "id",
@@ -215,28 +254,8 @@ export async function refreshSupersededProductionScheduleRows(
     const toMark = rows.filter((row) => shouldMark.has(row.id) && !row.marked).map((row) => row.id);
     const toClear = rows.filter((row) => !shouldMark.has(row.id) && row.marked);
 
-    const becomingVisible = toClear.filter((row) => !row.resourceDropped).map((row) => row.id);
-    const pairs = await lockSupersededOrderCarryOverPairs(tx, toMark, becomingVisible);
-    // Lock later marker chunks and carry-over FK targets in one ordered batch.
-    const lockIds = [...new Set([...toMark, ...toClear.map((row) => row.id), ...pairs.map((pair) => pair.targetId)])];
-    if (lockIds.length > 0) await prelockPlanningSourceWrites(tx, lockIds);
-    if (pairs.length > 0) {
-      // A slot shift or a note edit can lock a child without locking its CSV row.
-      const carryIds = [...new Set(pairs.flatMap((pair) => [pair.oldId, pair.targetId]))];
-      await tx.$executeRaw`
-        WITH assignments AS MATERIALIZED (
-          SELECT "id" FROM "ProductionScheduleOrderAssignment" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
-          ORDER BY "id" FOR NO KEY UPDATE
-        ), progress AS MATERIALIZED (
-          SELECT "csvDashboardRowId" FROM "ProductionScheduleProgress" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
-          ORDER BY "csvDashboardRowId" FOR NO KEY UPDATE
-        ), notes AS MATERIALIZED (
-          SELECT "id" FROM "ProductionScheduleRowNote" WHERE "csvDashboardRowId" = ANY(${carryIds}::text[])
-          ORDER BY "id" FOR NO KEY UPDATE
-        )
-        SELECT (SELECT count(*) FROM assignments), (SELECT count(*) FROM progress), (SELECT count(*) FROM notes)
-      `;
-    }
+    const pairs = await prepareCarryOver(tx, toMark, toClear.filter(row => !row.resourceDropped).map(row => row.id),
+      toClear.map(row => row.id));
     const newlyMarked = new Set(await updateInChunks(tx, toMark, 'mark'));
     const cleared = await updateInChunks(tx, toClear.map((row) => row.id), 'clear');
     const carriedOver = newlyMarked.size > 0
@@ -247,4 +266,66 @@ export async function refreshSupersededProductionScheduleRows(
   };
 
   return '$transaction' in client ? client.$transaction(refresh, TRANSACTION_OPTIONS) : refresh(client);
+}
+
+async function prepareHiddenRows(tx: Prisma.TransactionClient, base: Date, cutoff: Date) {
+  const dashboard = PRODUCTION_SCHEDULE_DASHBOARD_ID;
+  const hidden = await tx.$queryRaw<Array<SessakuPieceLogicalKey & { id: string }>>`
+    SELECT "CsvDashboardRow".id, COALESCE("rowData"->>'FSEIBAN','') AS fseiban,
+      COALESCE("rowData"->>'FHINCD','') AS fhincd, COALESCE("rowData"->>'FSIGENCD','') AS fsigencd,
+      COALESCE("rowData"->>'FKOJUN','') AS fkojun, COALESCE("rowData"->>'ProductNo','') AS "productNo"
+    FROM "CsvDashboardRow" JOIN "ProductionScheduleRowSeen" s USING ("dataHash")
+    ${buildProductionScheduleCompletionFilterJoinSql('incomplete')}
+    WHERE "CsvDashboardRow"."csvDashboardId" = ${dashboard} AND "supersededAt" IS NULL
+      AND s."lastSeenAt" >= ${base} AND s."lastSeenAt" < ${cutoff}
+      AND NOT ${buildProductionScheduleEffectiveCompletedSql()}`;
+  if (!hidden.length) return { hidden: 0, pairs: [] };
+  const keys = hidden.map(sessakuPieceParentItemId);
+  const readValues = () => readCarryOverValueIds(tx, hidden.map((row, i) => ({ id: row.id, itemKey: keys[i]! })));
+  const values = await readValues();
+  const pieces = await tx.$queryRaw<Array<SessakuPieceLogicalKey & { active: boolean }>>`
+    SELECT fseiban, fhincd, fsigencd, fkojun, "productNo", true AS active
+    FROM "ProductionScheduleSessakuPieceSet" WHERE "csvDashboardId" = ${dashboard}
+    UNION SELECT fseiban, fhincd, fsigencd, fkojun, "productNo", false
+    FROM "ProductionScheduleSessakuPieceHistory" WHERE "csvDashboardId" = ${dashboard}`;
+  const pieceKeys = new Set(pieces.map(sessakuPieceParentItemId));
+  const sets = new Set(pieces.filter(r => r.active).map(sessakuPieceParentItemId));
+  const candidates = hidden.filter((row, i) => values.has(row.id) || pieceKeys.has(keys[i]!));
+  const pairs = await prepareCarryOver(tx, candidates.map(row => row.id), [], [], {
+    cutoff, hasValues: pair => values.has(pair.oldId) || (pair.hasPieceData && !sets.has(pair.targetItemKey))
+  });
+  // 鍵待ち中に値が付いたら、鍵の順番を守るため取引の先頭からやり直す。
+  for (const id of await readValues()) if (!values.has(id)) return null;
+  // 鍵を待つ間に完了した行は今までどおり残るので、移さない。
+  const completed = pairs.length ? await tx.$queryRaw<{ id: string }[]>`SELECT "CsvDashboardRow".id FROM "CsvDashboardRow"
+    ${buildProductionScheduleCompletionFilterJoinSql('complete')}
+    WHERE "CsvDashboardRow".id = ANY(${pairs.map(pair => pair.oldId)}::text[])
+      AND ${buildProductionScheduleEffectiveCompletedSql()}` : [];
+  const kept = new Set(completed.map(row => row.id));
+  return { hidden: hidden.length, pairs: pairs.filter(pair => !kept.has(pair.oldId)) };
+}
+
+export async function advanceScheduleDay(client: MarkerClient) {
+  const start = Date.now();
+  const advance = async (tx: Prisma.TransactionClient) => {
+    await lockRefresh(tx);
+    const { key: before, cutoff: base } = await readScheduleRowPresence(tx);
+    const { last, cutoff, ratios, complete } = await readScheduleDayReview(tx, base);
+    const stopped = { before, after: before, ratios, hidden: 0, carriedOver: null };
+    if (!base || !last || !cutoff || !complete) return { retry: false, result: stopped };
+    const prepared = await prepareHiddenRows(tx, base, cutoff);
+    if (!prepared) return { retry: true, result: stopped };
+    const { hidden, pairs } = prepared;
+    await tx.csvDashboardIngestRun.update({ where: { id: last.id }, data: { scheduleDayCompletedAt: new Date() } });
+    const carriedOver = await carryOverSupersededOrderData(tx, pairs);
+    await tx.$executeRaw`SELECT "bump_production_schedule_raw_revision"()`;
+    return { retry: false, result: { before, after: jstDate(cutoff), ratios, hidden, carriedOver } };
+  };
+  let attempt = '$transaction' in client ? await client.$transaction(advance, TRANSACTION_OPTIONS) : await advance(client);
+  if ('$transaction' in client) {
+    for (let i = 1; attempt.retry && i < 3; i++) attempt = await client.$transaction(advance, TRANSACTION_OPTIONS);
+  }
+  const { result } = attempt;
+  logger.info({ ...result, elapsedMs: Date.now() - start }, 'Production schedule day review');
+  return result;
 }

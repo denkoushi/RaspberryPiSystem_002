@@ -1,5 +1,5 @@
 import { replaceAllWinnerExternalCompletionStatesFromMailSync } from '../external-completion/fkojunst-external-completion-sync.repository.js';
-vi.mock('../external-completion/fkojunst-external-completion-sync.repository.js', () => ({ replaceAllWinnerExternalCompletionStatesFromMailSync: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../external-completion/fkojunst-external-completion-sync.repository.js', () => ({ EXTERNAL_COMPLETION_TX_TIMEOUT_MS: 600_000, replaceAllWinnerExternalCompletionStatesFromMailSync: vi.fn().mockResolvedValue(undefined) }));
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildFkojunstWinnerProcessKey } from '../fkojunst-mail-winner-by-triple.reader.js';
@@ -295,6 +295,8 @@ describe('fkojunst-status-mail-sync.pipeline', () => {
       FUPDTEDT: '04/28/2026 00:00:00',
     };
     expect(toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: 's' }).row?.statusCode).toBe('S');
+    // 一覧と完了の判定は、整えた値が入っている前提で素の列を比べる。
+    expect(toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: ' c ' }).row?.statusCode).toBe('C');
     expect(toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: 'O' }).row?.statusCode).toBe('O');
     expect(toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: '' }).row?.statusCode).toBe('');
     const bad = toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: 'Z' });

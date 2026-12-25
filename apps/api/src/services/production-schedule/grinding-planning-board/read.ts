@@ -1,5 +1,5 @@
+import { isSourceUnchanged, readSourceSnapshot } from './planning-source-delta.js';
 import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
-import { getSendaiResourceCds } from '../resource-master.service.js';
 import { activePlanningItem, boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows, type MissingStandardHoursBoardRow } from '../missing-standard-hours-process.js';
@@ -16,7 +16,7 @@ import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import { type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
@@ -34,11 +34,13 @@ import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-displ
 import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type CurrentProjection, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
-import { readPlanningSource } from './planning-source.js';
+import { preparePlanningSource, readMovedSource } from './planning-source-cache.js';
 import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
 import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
-import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, getOrCreateState, isPlanningSnapshotPayload, isPlanningStateAlignedWithGeneration, isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationDetails, readPlanningLoadGenerationToken, readPlanningSnapshotGenerationToken, reusablePlanningPayloads, stateOrder } from './state.js';
+import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, ensurePlanningBoardState, readState, isPlanningSnapshotPayload, readPlanningSnapshotGenerationDetails, reusablePlanningPayloads, stateOrder } from './state.js';
+import { readAsOf } from './read-as-of.js';
 
+export { getGrindingPlanningBoardLoad } from './read-load.js';
 
 function includesCutting(category: GrindingPlanningBoardCategory): boolean {
   return category === 'cutting' || category === 'all';
@@ -46,22 +48,18 @@ function includesCutting(category: GrindingPlanningBoardCategory): boolean {
 
 type SavedLaneProjection = Pick<CurrentProjection, 'state' | 'policy' | 'overrides' | 'ranks' | 'sendaiResourceCds' | 'resourceMinutes' | 'dueSource'>;
 
-async function projectCurrentBoard(params: { saved?: SavedLaneProjection; missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source: PlanningSource; plantScope: ReturnType<typeof planningPlantScope> }): Promise<{ allItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
+async function projectCurrentBoard(params: { policy?: SavedLaneProjection['policy']; saved?: SavedLaneProjection; missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source: PlanningSource; plantScope: ReturnType<typeof planningPlantScope> }): Promise<{ allItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
   const { source, plantScope } = params;
   const rows = source.rows;
   const [policy, overrides, mounts] = await Promise.all([
-    params.saved?.policy ?? getResourceCategoryPolicy({ siteKey: params.siteKey }), params.saved?.overrides ?? readOverrides(params.client, params.siteKey),
+    params.policy ?? params.saved?.policy ?? getResourceCategoryPolicy({ siteKey: params.siteKey }, params.client), params.saved?.overrides ?? readOverrides(params.client, params.siteKey),
     includesCutting(params.category) && rows.length ? params.client.productionScheduleGrindingPlanningBoardMount.findMany({
       select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true, siteKey: true, countingStartedAt: true }
     }) : []
   ]);
   const details = source.details;
-  const displayRowIds = rows.filter((row) => {
-    if (!params.selectedFseibans) return true;
-    return params.selectedFseibans.has(valueAsString(asRowData(row.rowData), 'FSEIBAN'));
-  }).map((row) => row.id);
   const [ranks, resourceCapacity] = await Promise.all([
-    params.saved?.ranks ?? readRanks(params.client, displayRowIds, params.siteKey),
+    params.saved?.ranks ?? readRanks(params.client, rows.map(row => row.id), params.siteKey),
     params.includePieces ? getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, params.client) : undefined
   ]);
   const input: GrindingPlanningBoardProjectionInput = {
@@ -122,45 +120,54 @@ async function attachCompletedAt(client: DbClient, items: GrindingPlanningBoardI
 }
 
 type PlanningPayloadRequest = { plant?: PlanningBoardPlant; scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; includeMountedSeibans?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };
-type PlanningPayloadBuild = { orderedIds: readonly string[]; payload: PlanningSnapshotPayload; generationToken: string };
+type PlanningPayloadBuild = { orderedIds: readonly string[]; payload: PlanningSnapshotPayload; context: PlanningPayloadContext };
 
 let planningReadSequence = 0;
 
-async function preparePlanningPayload(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
-  const readOrder = ++planningReadSequence;
-  // Capture the state returned by the ensure/read and then compare it with the
-  // state fields in the generation token. A final token after the source/load
-  // work still rejects state or override updates (not schedule-import drift).
-  const stateForRead = await perf.measure('state', () => getOrCreateState(params.siteKey, prisma, params.category));
-  const order = stateOrder(stateForRead);
-  const requestedFseibans = params.fseibans && params.fseibans.length > 0 ? uniqueFseibans(params.fseibans) : undefined;
+/** Everything a continuation repeats from its first page. It needs no current board state. */
+type PlanningContinuation = { resourceCategories?: PlanningSnapshotPayload['resourceCategories']; requestKey: string; state: PlanningState; order: string[]; selected: string[] };
+
+function planningRequest(params: PlanningPayloadRequest): ReusablePlanningPayload['request'] {
   const completionFilter = params.completionFilter ?? 'all';
-  const includeLoad = params.includeLoad !== false;
-  const includeMountedSeibans = params.includeMountedSeibans && includesCutting(params.category) && completionFilter === 'complete';
-  const mountScope = includeMountedSeibans && order.length ? readPlanningResourceCandidates(prisma, params.plant) : undefined;
-  // Capture the other source generations while resolving the selected piece parents,
-  // so a schedule-source update during selection still invalidates the final token.
-  const selection = Promise.all([mountScope?.then(readUndismissedMountSeibans) ?? [], readScheduleSourceExcludedFseibans(params.scheduleSource, includeLoad ? undefined : order)]).then(([mounts, excludedFseibans]) => {
+  return {
+    plant: params.plant ?? 'mishima', scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel',
+    category: params.category, view: params.view,
+    requestedFseibans: params.fseibans && params.fseibans.length > 0 ? uniqueFseibans(params.fseibans) : undefined,
+    completionFilter, includeLoad: params.includeLoad !== false, includePieces: params.includePieces ?? false,
+    includeMountedSeibans: Boolean(params.includeMountedSeibans) && includesCutting(params.category) && completionFilter === 'complete'
+  };
+}
+
+function planningRequestKey(siteKey: string, request: ReusablePlanningPayload['request'], resolved: Record<string, unknown> = {}): string {
+  return JSON.stringify({ siteKey, ...request, ...resolved });
+}
+
+async function preparePlanningPayload(client: Prisma.TransactionClient, params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
+  const readOrder = ++planningReadSequence;
+  const snapshot = await readSourceSnapshot(client);
+  const stateForRead = await perf.measure('state', () => readState(client, params.siteKey, params.category));
+  const order = stateOrder(stateForRead);
+  const request = planningRequest(params);
+  const { requestedFseibans, completionFilter, includeLoad, includeMountedSeibans } = request;
+  const includeLaneRevisions = !requestedFseibans && !includeMountedSeibans && params.includePieces === true;
+  const mountScope = includeMountedSeibans && order.length ? readPlanningResourceCandidates(client, params.plant) : undefined;
+  const selection = Promise.all([mountScope?.then(scope => readUndismissedMountSeibans(scope, client)) ?? [], readScheduleSourceExcludedFseibans(params.scheduleSource, includeLoad ? undefined : order, client)]).then(([mounts, excludedFseibans]) => {
     const excluded = new Set(excludedFseibans);
     const requested = includeMountedSeibans || requestedFseibans ? new Set([...(requestedFseibans ?? []), ...mounts.map(({ fseiban }) => fseiban)]) : undefined;
     const selected = order.filter((value) => (!requested || requested.has(value)) && !excluded.has(value));
-    return { excludedFseibans, selected, pieceScope: includeLoad ? undefined : { fseibans: selected } };
+    return { excludedFseibans, selected, pieceScope: includeLoad ? undefined : { fseibans: includeLaneRevisions ? order : selected } };
   });
-  const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope)));
-  const { excludedFseibans, selected, pieceScope } = await selection;
-  if (!isPlanningStateAlignedWithGeneration(stateForRead, generationBeforeRead)) {
-    throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
-  }
-  const includeLaneRevisions = !requestedFseibans && !includeMountedSeibans && params.includePieces === true && (params.scheduleSource == null || params.scheduleSource === 'both');
-  const filterFingerprint = JSON.stringify({ plant: params.plant ?? 'mishima', scheduleSource: params.scheduleSource ?? 'both', excludedFseibans, dueSource: params.dueSource ?? 'excel', siteKey: params.siteKey, category: params.category, view: params.view, fseibans: selected, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeLaneRevisions, includeMountedSeibans: includeMountedSeibans === true });
+  const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope), client, true));
+  const { excludedFseibans, selected } = await selection;
+  // The resolved selection replaces the requested one: different requests with the same rows share a payload.
+  const filterFingerprint = planningRequestKey(params.siteKey, { ...request, requestedFseibans: undefined }, { fseibans: selected, excludedFseibans, includeLaneRevisions });
   const store = params.snapshotStore ?? fallbackPlanningSnapshotStore;
   let reusablePayloads = reusablePlanningPayloads.get(store);
   if (!reusablePayloads) {
     reusablePayloads = new Map();
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
-  const request: ReusablePlanningPayload['request'] = { plant: params.plant ?? 'mishima', scheduleSource: params.scheduleSource ?? 'both', dueSource: params.dueSource ?? 'excel', category: params.category, view: params.view, requestedFseibans, completionFilter, includeLoad, includePieces: params.includePieces ?? false, includeMountedSeibans };
-  return { readOrder, mountScope, params, perf, stateForRead, generationBeforeRead, pieceScope, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
+  return { snapshot, readOrder, mountScope, params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
@@ -172,34 +179,40 @@ const planningPayloadBuildLimiter = createBuildLimiter(2);
 const PLANNING_SNAPSHOT_IDLE_TTL_MS = 60_000;
 const planningPayloadBuildQueues = new WeakMap<LeaderboardShellSnapshotStore, ReturnType<typeof createPayloadBuildQueue<PlanningPayloadBuildRequest, PlanningPayloadBuild>>>();
 
-async function findReusablePlanningPayload(context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
+async function findReusablePlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
   const { params, reusablePayloads, filterFingerprint, generationBeforeRead } = context;
   const candidate = reusablePayloads.get(filterFingerprint);
-  // generationBeforeRead was read at the start of this request, so the payload is current as of that read.
-  // A second read only narrowed the window of that read (about 300ms in production) and turned it into a 409.
-  return candidate && candidate.siteKey === params.siteKey && candidate.expiresAtMs > Date.now() &&
-    candidate.generationToken === generationBeforeRead.generationToken ? candidate : undefined;
+  if (!candidate || candidate.siteKey !== params.siteKey || candidate.expiresAtMs <= Date.now() ||
+    candidate.generationToken !== generationBeforeRead.generationToken ||
+    !await isSourceUnchanged(client, candidate.snapshot, generationBeforeRead.components.rowPresenceKey)) return;
+  // Still current as of this request, so the next one need not compare the same records again.
+  candidate.snapshot = context.snapshot;
+  return candidate;
 }
 
-async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ orderedIds: readonly string[]; payload: PlanningSnapshotPayload; drifted: boolean }> {
-  const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, pieceScope } = context;
-  const scope = context.mountScope ?? perf.measure('resources', () => readPlanningResourceCandidates(prisma, params.plant));
-  const [plantScope, source, { names, missingStandardHoursRows }] = await Promise.all([scope,
-    perf.measure('source', () => readPlanningSource({ registeredFseibans: order, plantScope: scope, siteKey: params.siteKey, category: params.category, fseibans: selected, leaderboardGenerationToken: generationBeforeRead.leaderboardGenerationToken })),
-    (async () => ({ names: await perf.measure('machineNames', () => resolveSeibanMachineDisplayNamesBatched(order)), missingStandardHoursRows: await perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(prisma)) }))()
+async function buildPlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext): Promise<{ started: number; orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
+  const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions } = context;
+  const scope = context.mountScope ?? perf.measure('resources', () => readPlanningResourceCandidates(client, params.plant));
+  const [plantScope, prepared, missingStandardHoursRows] = await Promise.all([scope,
+    perf.measure('source', () => preparePlanningSource({ client, perf, snapshot: context.snapshot,
+      siteKey: params.siteKey, category: params.category, plant: params.plant, plantScope: scope,
+      pieceIndex: generationBeforeRead.pieceIndex, generation: generationBeforeRead.components, readOrder: context.readOrder, order, selected, includeLaneRevisions, includeLoad
+    })),
+    perf.measure('missingStandardHours', () => readMissingStandardHoursBoardRows(client))
   ]);
+  const { source, names } = prepared;
   // The resource-minutes reader already fans out to three reads internally.
-  const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey });
-  const projection = await perf.measure('projection', () => projectCurrentBoard({ plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client: prisma, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names.machineNames)), source }));
+  const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, client);
+  const projection = await perf.measure('projection', () => projectCurrentBoard({ policy: prepared.policy, plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names)), source }));
   const filtered = completionFilter === 'complete' ? projection.items.filter((item) => item.isCompleted || item.quantityWarning) : completionFilter === 'incomplete' ? projection.items.filter((item) => !item.isCompleted || item.quantityWarning) : projection.items;
-  if (includesCutting(params.category)) await attachPlanningBoardCompletionBlinks(prisma, filtered);
+  if (includesCutting(params.category)) await attachPlanningBoardCompletionBlinks(client, filtered);
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
-  const [loadPresence, loadWinners] = includeLoad ? await Promise.all([readScheduleRowPresence(), resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken: source.generationToken })]) : [];
-  const [tests, loadSummary] = await Promise.all([readPlanningTestBars(prisma, params.siteKey), includeLoad ? perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
+  const [loadPresence, loadWinners] = includeLoad ? await Promise.all([readScheduleRowPresence(client), resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { planningSnapshot: true, generationToken: source.generationToken })]) : [];
+  const [tests, loadSummary] = await Promise.all([readPlanningTestBars(client, params.siteKey), includeLoad ? perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
     resourceMinutes,
     missingStandardHoursRows,
     rowPresenceCutoff: loadPresence?.cutoff,
-    client: prisma,
+    client,
     leaderboardMaterializedBaseWhere: Prisma.sql`${withScheduleSourceWhere(buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, [...loadWinners!.winnerRowIds], { useCCollation: true }), excludedFseibans)} ${plantScope.where()}`,
     excludedFseibans,
     siteKey: params.siteKey,
@@ -209,15 +222,13 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     cache: {
       plant: params.plant ?? 'mishima',
       scheduleSource: params.scheduleSource ?? 'both',
+      snapshot: context.snapshot, presenceKey: generationBeforeRead.components.rowPresenceKey,
       generationToken: generationBeforeRead.loadGenerationToken,
-      readGenerationToken: () => readPlanningLoadGenerationToken(params.siteKey, pieceScope),
+      owner: prisma,
       performance: perf
     }
   })) : { load: [], unknownRequiredMinutesCount: 0 }]);
   const resources = plantScope.resources(params.category, projection.policy);
-  const generation = await perf.measure('generationAfter', () => readPlanningSnapshotGenerationToken(params.siteKey, pieceScope));
-  if (!isSamePlanningGenerationIgnoringScheduleImport(generationBeforeRead.generationToken, generation)) throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
-  const drifted = generation !== generationBeforeRead.generationToken;
   const orderedIds = filtered.map((item) => item.itemId);
   const testBars = tests.testBars.filter((item) => plantScope.includes(item.resourceCd) && isCategoryResource(item.resourceCd, params.category, projection.policy));
   const payload: PlanningSnapshotPayload = {
@@ -228,7 +239,7 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
     load: loadSummary.load,
     unknownRequiredMinutesCount: loadSummary.unknownRequiredMinutesCount,
     seibanProgress: progressMapToRecord(projection.progress.bySeiban),
-    machineNames: names.machineNames,
+    machineNames: names,
     resources,
     resourceCategories: Object.fromEntries([...new Set([...resources, ...filtered.flatMap((item) =>
       [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].flatMap((cd) => {
@@ -236,46 +247,72 @@ async function buildPlanningPayload(context: PlanningPayloadContext): Promise<{ 
       return process ? [[cd, process]] : [];
     }))
   };
-  return { orderedIds, payload, drifted };
+  prepared.retain();
+  return { started: prepared.started, orderedIds, payload };
 }
 
-function retainPlanningPayload(entries: Map<string, ReusablePlanningPayload>, key: string, entry: ReusablePlanningPayload): void {
+type OrderedPayload = ReusablePlanningPayload & { readOrder?: number };
+
+function retainPlanningPayload(entries: Map<string, OrderedPayload>, key: string, entry: OrderedPayload): void {
+  const current = entries.get(key);
+  if (current && current !== entry && (current.readOrder ?? -1) >= (entry.readOrder ?? -1)) return;
   entries.delete(key);
   entries.set(key, entry);
   if (entries.size > MAX_REUSABLE_PLANNING_PAYLOADS) entries.delete(entries.keys().next().value!);
 }
 
-async function buildReusablePlanningPayload({ context, lastUsedAtMs }: PlanningPayloadBuildRequest): Promise<PlanningPayloadBuild> {
+async function buildReusablePlanningPayload(client: Prisma.TransactionClient, { context, lastUsedAtMs }: PlanningPayloadBuildRequest): Promise<PlanningPayloadBuild> {
   const { filterFingerprint, reusablePayloads, params, request } = context;
   const generationToken = context.generationBeforeRead.generationToken;
-  const { orderedIds, payload, drifted } = await buildPlanningPayload(context);
-  // A build that saw schedule-import drift is served once but must not replace a newer reusable entry.
-  if (!drifted) retainPlanningPayload(reusablePayloads, filterFingerprint, {
-    siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload, request,
-    expiresAtMs: Date.now() + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
+  const { started, orderedIds, payload } = await buildPlanningPayload(client, context);
+  retainPlanningPayload(reusablePayloads, filterFingerprint, {
+    readOrder: context.readOrder, siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload, request,
+    snapshot: context.snapshot, expiresAtMs: started + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
   });
-  return { orderedIds, payload, generationToken };
+  return { orderedIds, payload, context };
 }
 
-async function getOrBuildPlanningPayload(context: PlanningPayloadContext, lastUsedAtMs = Date.now()): Promise<PlanningPayloadBuild> {
-  const { store, filterFingerprint, generationBeforeRead: { generationToken } } = context;
+async function readPlanningPayload(params: PlanningPayloadRequest, perf: PlanningPayloadContext['perf'], lastUsedAtMs = Date.now()): Promise<PlanningPayloadBuild> {
+  await ensurePlanningBoardState(params.siteKey);
+  const store = params.snapshotStore ?? fallbackPlanningSnapshotStore;
   let enqueue = planningPayloadBuildQueues.get(store);
   if (!enqueue) {
     enqueue = createPayloadBuildQueue(planningPayloadBuildLimiter);
     planningPayloadBuildQueues.set(store, enqueue);
   }
-  // Board edits get their own key: a caller must not receive a build of another board state.
-  const key = JSON.stringify([filterFingerprint, planningGenerationKeyIgnoringScheduleImport(generationToken)]);
-  const request = { order: context.readOrder, token: generationToken, context: { context, lastUsedAtMs } };
-  const build = enqueue(key, request, buildReusablePlanningPayload);
-  if (!build.shared) return build.promise;
+  const queue = enqueue;
+  const attempt = () => readAsOf(async client => {
+    const context = await preparePlanningPayload(client, params, perf);
+    const reusable = await findReusablePlanningPayload(client, context);
+    if (reusable) return { result: { context, orderedIds: reusable.orderedRowIds, payload: reusable.payload } };
+    const token = context.generationBeforeRead.generationToken;
+    // A queued build resolves the selection again, so only identical requests can share its result.
+    const key = JSON.stringify([planningRequestKey(params.siteKey, context.request), planningGenerationKeyIgnoringScheduleImport(token)]);
+    // Unrelated commits move the snapshot too. Join a running build unless a source change was recorded after it.
+    const running = queue.runningToken(key);
+    const [runningToken, runningSnapshot]: string[] = running ? JSON.parse(running) : [];
+    const joins = runningToken === token &&
+      await isSourceUnchanged(client, runningSnapshot!, context.generationBeforeRead.components.rowPresenceKey);
+    const build = queue(key, { order: context.readOrder, token: joins ? running! : JSON.stringify([token, context.snapshot]), context: { context, lastUsedAtMs } }, (request, immediate) => {
+      if (immediate) return buildReusablePlanningPayload(client, request);
+      return readAsOf(async tx => buildReusablePlanningPayload(tx, {
+        ...request, context: await preparePlanningPayload(tx, request.context.params, request.context.perf)
+      }));
+    });
+    // Only the permit holder keeps its snapshot. Joiners and waiters release the connection first.
+    if (build.immediate) return { result: await build.promise };
+    // A shared build can fail while Prisma is still closing this transaction.
+    void build.promise.catch(() => undefined);
+    return { build };
+  });
+  const first = await attempt();
+  if (first.result) return first.result;
   try {
-    return await build.promise;
+    return await first.build.promise;
   } catch (error) {
-    // The board moved on while it was built, so this caller's context is stale as well: let it read again.
-    if (error instanceof ApiError && error.code === 'STALE_PLANNING_BOARD_SNAPSHOT') throw error;
-    // Another failed shared build must not prevent this caller from trying once. The callers share that retry too.
-    return enqueue(key, request, buildReusablePlanningPayload).promise;
+    if (!first.build.shared) throw error;
+    const retry = await attempt();
+    return retry.result ?? retry.build.promise;
   }
 }
 
@@ -284,8 +321,7 @@ type PlanningRewarm = { promise: Promise<void>; timer?: ReturnType<typeof setTim
 const planningRewarms = new WeakMap<LeaderboardShellSnapshotStore, Map<string, PlanningRewarm>>();
 
 export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRequest): Promise<void> {
-  const context = await preparePlanningPayload(params, createGrindingPlanningBoardPerformance('grinding-planning-board/startup-warmup'));
-  if (!await findReusablePlanningPayload(context)) await getOrBuildPlanningPayload(context);
+  await readPlanningPayload(params, createGrindingPlanningBoardPerformance('grinding-planning-board/startup-warmup'));
 }
 
 const isCompletedList = (entry: ReusablePlanningPayload) => entry.request.completionFilter === 'complete';
@@ -306,8 +342,7 @@ async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSn
   for (const [previousFingerprint, entry] of entries) {
     try {
       const { requestedFseibans, ...request } = entry.request;
-      const context = await preparePlanningPayload({ siteKey, ...request, fseibans: requestedFseibans, snapshotStore: store }, createGrindingPlanningBoardPerformance('grinding-planning-board/rewarm'));
-      if (!await findReusablePlanningPayload(context)) await getOrBuildPlanningPayload(context, entry.lastUsedAtMs);
+      const { context } = await readPlanningPayload({ siteKey, ...request, fseibans: requestedFseibans, snapshotStore: store }, createGrindingPlanningBoardPerformance('grinding-planning-board/rewarm'), entry.lastUsedAtMs);
       if (previousFingerprint !== context.filterFingerprint && context.reusablePayloads.get(previousFingerprint) === entry) {
         context.reusablePayloads.delete(previousFingerprint);
       }
@@ -354,28 +389,37 @@ export function scheduleGrindingPlanningBoardRewarm(params: { siteKey: string; s
 
 export async function readPlanningItemsWithArrival(page: readonly GrindingPlanningBoardItem[], siteKey: string, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
   if (!page.length) return [];
-  // 材料の入荷状況は購買CSVの取込で変わるため、スナップショットや itemRevision に含めず応答のたびに付ける。
-  const materialArrivalByPart = await perf.measure('materialArrival', () => findMaterialArrivalStatusByPart(page));
-  const outsourcedByItemId = await perf.measure('outsourcedRouting', () => findOutsourcedRoutingArrivalByItemId(page));
-  // 配膳先も随時変わるため、保存済みの projection を変更せず応答にだけ付ける。
-  const placementByProductNo = await perf.measure('placement', () => findPlacementByProductNo(page));
-  const arrivalRows = await perf.measure('processArrival', () => enrichRowsWithProcessArrival(page.map((item) => ({
-    id: item.itemId, sourceRowId: item.sourceRowId,
-    rowData: { FSEIBAN: item.fseiban, FHINCD: item.fhincd, ProductNo: item.productNo, FKOJUN: item.processOrder }
-  })), { siteKey: siteKey, locationKey: siteKey, includeFirstProcess: true, placedProductNos: new Set(placementByProductNo.keys()) }));
   const arrivalKeys = [...new Set(page.flatMap((item) => item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId]))];
-  const manualArrivals = page.length ? await perf.measure('manualArrival', () => prisma.productionScheduleGrindingPlanningBoardArrival.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: siteKey,
-      itemKey: { in: arrivalKeys } },
-    select: { itemKey: true, arrivalDate: true }
-  })) : [];
-  const firstProcessArrivals = page.length ? await perf.measure('firstProcessArrival', () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: siteKey,
-      itemKey: { in: arrivalKeys } },
-    select: { itemKey: true, state: true, recordedAt: true }
-  })) : [];
-  const verifyMatchByProductNo = page.length ? await perf.measure('verifyMatch', () => findLatestVerifyMatchByProductNo(
-    [...new Set(arrivalRows.filter((row) => row.isFirstProcess).map((row) => String(row.rowData.ProductNo ?? '').trim()).filter(Boolean))])) : new Map<string, Date>();
+  const arrivalWhere = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: arrivalKeys } };
+  // 材料の入荷状況は購買CSVの取込で変わるため、スナップショットや itemRevision に含めず応答のたびに付ける。
+  // 一番重い工程の入荷と、残りの読み取りの2列だけを同時に進める。DB 接続を使い切って完了操作などを待たせないため、列は増やさない。
+  const [{ placementByProductNo, arrivalRows, verifyMatchByProductNo }, { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations }] = await Promise.all([
+    (async () => {
+      // 配膳先も随時変わるため、保存済みの projection を変更せず応答にだけ付ける。
+      const placementByProductNo = await perf.measure('placement', () => findPlacementByProductNo(page));
+      const arrivalRows = await perf.measure('processArrival', () => enrichRowsWithProcessArrival(page.map((item) => ({
+        id: item.itemId, sourceRowId: item.sourceRowId,
+        rowData: { FSEIBAN: item.fseiban, FHINCD: item.fhincd, ProductNo: item.productNo, FKOJUN: item.processOrder }
+      })), { siteKey: siteKey, locationKey: siteKey, includeFirstProcess: true, placedProductNos: new Set(placementByProductNo.keys()) }));
+      const verifyMatchByProductNo = await perf.measure('verifyMatch', () => findLatestVerifyMatchByProductNo(
+        [...new Set(arrivalRows.filter((row) => row.isFirstProcess).map((row) => String(row.rowData.ProductNo ?? '').trim()).filter(Boolean))]));
+      return { placementByProductNo, arrivalRows, verifyMatchByProductNo };
+    })(),
+    (async () => {
+      const materialArrivalByPart = await perf.measure('materialArrival', () => findMaterialArrivalStatusByPart(page));
+      const outsourcedByItemId = await perf.measure('outsourcedRouting', () => findOutsourcedRoutingArrivalByItemId(page));
+      const manualArrivals = await perf.measure('manualArrival', () => prisma.productionScheduleGrindingPlanningBoardArrival.findMany({
+        where: arrivalWhere, select: { itemKey: true, arrivalDate: true }
+      }));
+      const firstProcessArrivals = await perf.measure('firstProcessArrival', () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
+        where: arrivalWhere, select: { itemKey: true, state: true, recordedAt: true }
+      }));
+      const lslhSurface = await perf.measure('lslhSurface', () => findLslhSurface(page));
+      const destinationCodes = [...new Set([...lslhSurface.stepsByProductNo.values()].flat().flatMap((step) => step.code ? [step.code] : []))];
+      const destinations = destinationCodes.length ? await findDepartmentMasterEntries(destinationCodes, new Date()) : new Map<string, { name: string }>();
+      return { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations };
+    })()
+  ]);
   const firstProcessByKey = new Map(firstProcessArrivals.map((arrival) => [arrival.itemKey, arrival]));
   const manualArrivalDates = new Map<string, string>();
   for (const arrival of manualArrivals) {
@@ -383,9 +427,6 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
     if (date > (manualArrivalDates.get(arrival.itemKey) ?? '')) manualArrivalDates.set(arrival.itemKey, date);
   }
   const arrivalById = new Map(arrivalRows.map((row) => [row.id, row]));
-  const lslhSurface = await perf.measure('lslhSurface', () => findLslhSurface(page));
-  const destinationCodes = [...new Set([...lslhSurface.stepsByProductNo.values()].flat().flatMap((step) => step.code ? [step.code] : []))];
-  const destinations = destinationCodes.length ? await findDepartmentMasterEntries(destinationCodes, new Date()) : new Map<string, { name: string }>();
   return page.map((item) => {
     const arrival = materialArrivalByPart.get(materialArrivalLookupKey(item.fseiban, item.fhincd));
     const placement = placementByProductNo.get(item.productNo.trim());
@@ -455,7 +496,7 @@ export async function readMovedLaneItems(client: DbClient, siteKey: string, cate
   const plantScope = planningPlantScope(saved.sendaiResourceCds, saved.sendaiResourceCds.has(resource) ? 'sendai' : 'mishima');
   const fseibans = [...new Set(rows.map(item => item.fseiban))];
   const [source, names, pairs] = await Promise.all([
-    readPlanningSource({ siteKey, category, fseibans, plantScope }),
+    readMovedSource(siteKey, category, fseibans, plantScope, saved.policy),
     resolveSeibanMachineDisplayNamesBatched(fseibans),
     category === 'cutting' ? [] : readPlanningPairs(siteKey)
   ]);
@@ -477,57 +518,47 @@ export async function readMovedLaneItems(client: DbClient, siteKey: string, cate
     cd => resourceProcess(cd, saved.policy) === 'grinding', perf);
 }
 
+type PlanningSnapshotPage = { snapshotId: string; orderedIds: readonly string[]; payload: PlanningSnapshotPayload; continuation: PlanningContinuation };
+
+/**
+ * Serve the list the reader started with, even if the board changed since. A reader that must match the
+ * current generation on every page never finishes while other terminals or the background split keep writing.
+ * Saves still compare revisions, and the next first page reads the new generation.
+ */
+function continuePlanningSnapshot(params: PlanningPayloadRequest, snapshotId: string): PlanningSnapshotPage {
+  const snapshot = (params.snapshotStore ?? fallbackPlanningSnapshotStore).get(snapshotId);
+  const continuation = snapshot?.continuation as PlanningContinuation | undefined;
+  // A missing snapshot has expired or belongs to another process. A different request must not read this one.
+  if (!snapshot || continuation?.requestKey !== planningRequestKey(params.siteKey, planningRequest(params)) ||
+      snapshot.partialOrdering || !isPlanningSnapshotPayload(snapshot.payload)) {
+    throw new ApiError(409, '一覧が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
+  }
+  snapshot.payload.resourceCategories ??= continuation.resourceCategories;
+  return { snapshotId, orderedIds: snapshot.orderedRowIds, payload: snapshot.payload, continuation };
+}
+
+async function startPlanningSnapshot(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>): Promise<PlanningSnapshotPage> {
+  const { context, orderedIds, payload } = await readPlanningPayload(params, perf);
+  const { stateForRead, generationBeforeRead: { generationToken }, order, selected, filterFingerprint, store, reusablePayloads, request } = context;
+  const continuation: PlanningContinuation = { resourceCategories: payload.resourceCategories, requestKey: planningRequestKey(params.siteKey, request), state: stateForRead, order, selected };
+  // Give every first-page request a full cursor lifetime, even when its
+  // payload was reused. Keep previous IDs valid for readers already paging.
+  const snapshotId = store.create({ orderedRowIds: orderedIds, partialOrdering: false, filterFingerprint, generationToken, locationKey: params.siteKey, siteKey: params.siteKey, payload, continuation, idleTtlMs: PLANNING_SNAPSHOT_IDLE_TTL_MS });
+  // Refresh recency without extending the completed payload's fixed age.
+  const completed = reusablePayloads.get(filterFingerprint);
+  if (completed?.generationToken === generationToken) {
+    completed.lastUsedAtMs = Date.now();
+    completed.request = request;
+    retainPlanningPayload(reusablePayloads, filterFingerprint, completed);
+  }
+  return { snapshotId, orderedIds, payload, continuation };
+}
+
 export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string }): Promise<GrindingPlanningBoardResponse> {
   if ((params.cursor ?? 0) > 0 && !params.snapshotId) throw new ApiError(400, '続きの cursor には snapshotId が必要です', undefined, 'INVALID_PLANNING_BOARD_CURSOR');
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board');
-  const context = await preparePlanningPayload(params, perf);
-  const { stateForRead, generationBeforeRead, order, selected, includeLoad, filterFingerprint, store, reusablePayloads } = context;
-  let snapshotId = params.snapshotId ?? '';
-  let reusablePayload: ReusablePlanningPayload | undefined;
-  if (!snapshotId) {
-    reusablePayload = await findReusablePlanningPayload(context);
-    if (!reusablePayload) reusablePayloads.delete(filterFingerprint);
-  }
-  let orderedIds: readonly string[];
-  let payload: PlanningSnapshotPayload;
-  if (snapshotId) {
-    const snapshot = store.get(snapshotId);
-    const sameScope = snapshot != null && snapshot.siteKey === params.siteKey && snapshot.locationKey === params.siteKey && snapshot.filterFingerprint === filterFingerprint;
-    const generation = generationBeforeRead.generationToken;
-    if (!snapshot || !sameScope || !isSamePlanningGenerationIgnoringScheduleImport(snapshot.generationToken, generation) || snapshot.partialOrdering || !isPlanningSnapshotPayload(snapshot.payload)) {
-      // A binding mismatch may refer to another terminal/site/filter. Do not
-      // let one caller delete a valid snapshot owned by that scope.
-      if (sameScope) store.delete(snapshotId);
-      throw new ApiError(409, '一覧が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
-    }
-    orderedIds = snapshot.orderedRowIds;
-    payload = snapshot.payload;
-  } else if (reusablePayload) {
-    orderedIds = reusablePayload.orderedRowIds;
-    payload = reusablePayload.payload;
-  } else {
-    ({ orderedIds, payload } = await getOrBuildPlanningPayload(context));
-  }
-  if (!params.snapshotId) {
-    // Give every first-page request a full cursor lifetime, even when its
-    // payload was reused. Keep previous IDs valid for readers already paging.
-    snapshotId = store.create({ orderedRowIds: orderedIds, partialOrdering: false, filterFingerprint, generationToken: generationBeforeRead.generationToken, locationKey: params.siteKey, siteKey: params.siteKey, payload, idleTtlMs: PLANNING_SNAPSHOT_IDLE_TTL_MS });
-    // Refresh recency without extending the completed payload's fixed age.
-    const completed = reusablePayloads.get(filterFingerprint);
-    if (completed?.generationToken === generationBeforeRead.generationToken) {
-      completed.lastUsedAtMs = Date.now();
-      completed.request = context.request;
-      retainPlanningPayload(reusablePayloads, filterFingerprint, completed);
-    }
-  }
-  if (!payload.resourceCategories) {
-    const policy = await getResourceCategoryPolicy({ siteKey: params.siteKey });
-    payload.resourceCategories = Object.fromEntries([...new Set([...payload.resources, ...payload.items.flatMap((item) =>
-      [item.originalResourceCd, item.effectiveResourceCd].filter((cd): cd is string => Boolean(cd)))])].flatMap((cd) => {
-      const process = resourceProcess(cd, policy);
-      return process ? [[cd, process]] : [];
-    }));
-  }
+  const { snapshotId, orderedIds, payload, continuation: { state: stateForRead, order, selected } } = params.snapshotId
+    ? continuePlanningSnapshot(params, params.snapshotId) : await startPlanningSnapshot(params, perf);
   const byId = new Map(payload.items.map((item) => [item.itemId, item]));
   const orderedItems = orderedIds.map((id) => byId.get(id)).filter((item): item is GrindingPlanningBoardItem => item != null);
   const cursor = Math.max(params.cursor ?? 0, 0);
@@ -571,7 +602,7 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     laneRevisions: payload.laneRevisions, testBars: payload.testBars ?? [],
     nextTestBarSequence: payload.nextTestBarSequence ?? 1,
     ...(params.category === 'cutting' ? { enteredOrderSupported: true as const } : {}),
-    ...(includeLoad ? {} : { loadDeferred: true }),
+    ...(params.includeLoad !== false ? {} : { loadDeferred: true }),
     load: payload.load,
     unknownRequiredMinutesCount: payload.unknownRequiredMinutesCount,
     seibanProgress: payload.seibanProgress,
@@ -579,44 +610,4 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
     snapshotId,
     nextCursor: cursor + page.length < orderedItems.length ? String(cursor + page.length) : null
   };
-}
-
-export async function getGrindingPlanningBoardLoad(params: {
-  plant?: PlanningBoardPlant;
-  scheduleSource?: GrindingPlanningBoardScheduleSource;
-  siteKey: string;
-  category: GrindingPlanningBoardCategory;
-}): Promise<GrindingPlanningBoardLoadResponse> {
-  const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/load');
-  const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey));
-  const generationBefore = generationBeforeRead.loadGenerationToken;
-  const [winners, policy, sendai] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
-    resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken: generationBeforeRead.leaderboardGenerationToken }),
-    getResourceCategoryPolicy({ siteKey: params.siteKey }), getSendaiResourceCds()
-  ]));
-  const [plantScope, excludedFseibans] = [planningPlantScope(sendai, params.plant), await readScheduleSourceExcludedFseibans(params.scheduleSource)];
-  const loadPresence = await readScheduleRowPresence();
-  const summary = await perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
-    rowPresenceCutoff: loadPresence.cutoff,
-    client: prisma,
-    leaderboardMaterializedBaseWhere: Prisma.sql`${withScheduleSourceWhere(buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winners.winnerRowIds], { useCCollation: true }), excludedFseibans)} ${plantScope.where()}`,
-    excludedFseibans,
-    siteKey: params.siteKey,
-    category: params.category,
-    isResourceInPlant: plantScope.includes,
-    isResourceInCategory: (resourceCd, category) => plantScope.includes(resourceCd) && isCategoryResource(resourceCd, category, policy),
-    cache: {
-      plant: params.plant ?? 'mishima',
-      scheduleSource: params.scheduleSource ?? 'both',
-      generationToken: generationBefore,
-      readGenerationToken: () => readPlanningLoadGenerationToken(params.siteKey),
-      performance: perf
-    }
-  }));
-  const generationAfter = await perf.measure('generationAfter', () => readPlanningLoadGenerationToken(params.siteKey));
-  if (!isSamePlanningGenerationIgnoringScheduleImport(generationBefore, generationAfter)) {
-    throw new ApiError(409, '一覧の元データが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_SNAPSHOT');
-  }
-  perf.flush();
-  return summary;
 }

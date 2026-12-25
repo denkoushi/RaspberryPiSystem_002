@@ -2661,7 +2661,8 @@ esac
                 )
             )
             with self.subTest(role=role):
-                self.assertEqual(len(main), 1)
+                # release_signage adds its post-release SSH hardening block.
+                self.assertEqual(len(main), 1 if role == "release_kiosk" else 2)
                 outer = main[0]
                 prepare_key = "include_tasks" if role == "release_kiosk" else "import_tasks"
                 self.assertEqual(
@@ -4347,6 +4348,39 @@ class Pi5CanonicalStandardRouteTests(unittest.TestCase):
                     task.get("environment"),
                     expected_environment,
                 )
+
+    def test_pi5_fresh_prepare_waits_for_board_then_requires_a_live_candidate(self) -> None:
+        tasks = yaml.safe_load(self.task_text("prepare"))
+        names = [task["name"] for task in tasks]
+        index = names.index("Wait for fresh Pi5 planning board warmup before switching traffic")
+        wait, report, standby = tasks[index : index + 3]
+        # A slow warmup continues with the switch and leaves a record.
+        self.assertEqual(wait["when"], "release_pi5_route == 'fresh'")
+        self.assertIn("release_pi5_warmup.rc == 3", report["when"])
+        # A candidate that died while warming (docker exec: 1 or 137) stops here, before traffic leaves the current API.
+        failed = Environment(undefined=StrictUndefined).compile_expression(wait["failed_when"])
+        for code, stops in ((0, False), (3, False), (1, True), (137, True)):
+            self.assertIs(failed(release_pi5_warmup={"rc": code}), stops, code)
+        self.assertEqual(standby["name"], "Verify fresh Pi5 candidate scheduler standby")
+        self.assertNotIn("failed_when", standby)
+        self.assertNotIn("ignore_errors", standby)
+        main = self.task_text("main")
+        self.assertLess(main.index("import_tasks: prepare.yml"), main.index("import_tasks: switch.yml"))
+        defaults = yaml.safe_load((ANSIBLE / "roles/release_pi5/defaults/main.yml").read_text())
+        self.assertEqual(defaults["release_pi5_warmup_retries"] * defaults["release_pi5_warmup_delay"], 120)
+        template = Environment(undefined=StrictUndefined).from_string(wait["vars"]["release_pi5_warmup_script"])
+        script = template.render(release_pi5_warmup_retries=1, release_pi5_warmup_delay=1)
+        ready = "({json: async () => (%s)})"
+        for answer, code in (
+            (ready % "{}", 0),
+            (ready % '{"planningBoardWarmup": "done"}', 0),
+            (ready % '{"planningBoardWarmup": "disabled"}', 0),
+            (ready % '{"planningBoardWarmup": "warming"}', 3),
+            ("Promise.reject(new Error('API is down'))", 3),
+        ):
+            stub = f"global.fetch = async () => {answer};"
+            result = subprocess.run(["node", "-e", stub + script], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, code, answer + result.stderr)
 
     def test_pi5_fresh_prepare_mutates_only_inactive_services(self) -> None:
         prepare = yaml.safe_load(self.task_text("prepare"))

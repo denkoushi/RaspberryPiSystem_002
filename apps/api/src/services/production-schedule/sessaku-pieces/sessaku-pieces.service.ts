@@ -68,7 +68,8 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
   // Source rows, details and piece sets are site independent and stable under the operation locks.
   const projectionSites = states.map((state) => state.siteKey);
   const laneScope = batch ? undefined : await timed(audit, 'laneDiscoveryMs', () => readLaneScope(tx, sites, key, removed, later));
-  const source = await readProjectionSource(tx, [...new Set([key.fseiban, ...(batch?.keys.map((key) => key.fseiban) ?? []), ...states.flatMap(stateOrder)])], audit, laneScope);
+  // Replacements only touch bars of the locked parents' seibans, so a batch never reads the other registered seibans.
+  const source = await readProjectionSource(tx, [...new Set([key.fseiban, ...(batch ? batch.keys.map((key) => key.fseiban) : states.flatMap(stateOrder))])], audit, laneScope);
   const itemKeys = [...source.rows.map((row) => buildGrindingPlanningBoardRowItemId(row.rowData)),
     ...[...source.pieceSets.values()].flatMap((set) => set.pieces.flatMap(sessakuPieceItemIds))];
   // The same source scope serves every site. Fetch its placements/ranks once and
@@ -80,8 +81,9 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
     timed(audit, 'ranksMs', () => tx.productionScheduleOrderAssignment.findMany({ where: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: { in: source.rows.map((row) => row.id) },
       OR: [{ siteKey: { in: projectionSites } }, { location: { in: projectionSites } }]
-    }, select: { csvDashboardRowId: true, resourceCd: true, orderNumber: true, updatedAt: true, siteKey: true, location: true },
-    orderBy: { updatedAt: 'desc' } }))
+    }, select: { csvDashboardRowId: true, resourceCd: true, orderNumber: true, updatedAt: true, siteKey: true, location: true }
+    // Ordered here because Prisma cannot split an ordered read over 32,767 bind values.
+    }).then((rows) => rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())))
   ]);
   const before = new Map<string, Awaited<ReturnType<typeof projection>>>();
   const siteRanks = new Map<string, Awaited<ReturnType<typeof readRanks>>>();
@@ -169,10 +171,15 @@ const autoUnitSplitBatch = new AsyncLocalStorage<AutoUnitSplitBatch>();
 /** Only the automatic runner shares this transaction; direct/manual splits keep operate's transaction. */
 export async function runAutoUnitSplitBatch<T>(tx: Prisma.TransactionClient,
   parentIds: () => Promise<string[]>, work: (parentIds: readonly string[]) => Promise<T>, audit?: PieceAuditContext, raw: Prisma.TransactionClient = tx): Promise<T> {
-  await tx.$queryRaw`SELECT set_config('lock_timeout', '250ms', true)`;
-  await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-  // Fix the bounded parent scope before locks, preserving critical -> logical -> board -> row.
+  // Discovery reads the whole board order, so it runs before any lock that operators' saves wait for.
+  // `work` re-checks the selected parents under the locks (READ COMMITTED sees the latest rows).
   const selectedParentIds = await parentIds();
+  if (!selectedParentIds.length) return work(selectedParentIds);
+  await tx.$queryRaw`SELECT set_config('lock_timeout', '250ms', true)`;
+  // Lock order stays critical -> logical -> board -> row.
+  await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+  const splitMetrics = autoUnitSplitMetrics.getStore();
+  if (splitMetrics) splitMetrics.lockStarted = performance.now();
   const keys = selectedParentIds.map(decodeSessakuPieceParentItemId);
   const lockedKeys = await acquireSessakuPieceLogicalLocks(tx, keys);
   await acquireSessakuPieceBoardStateLocks(tx);
@@ -181,7 +188,7 @@ export async function runAutoUnitSplitBatch<T>(tx: Prisma.TransactionClient,
   selected.sort((a, b) => a.id.localeCompare(b.id));
   await acquireProductionScheduleParentRowLocksInTransaction(tx, selected.map((row) => row.id));
   if (selected.length) await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CsvDashboardRow"
-    WHERE "id" IN (${Prisma.join(selected.map((row) => row.id))}) ORDER BY "id" FOR UPDATE`);
+    WHERE "id" IN (${Prisma.join(selected.map((row) => row.id))}) ORDER BY "id" FOR NO KEY UPDATE`);
   const batch: AutoUnitSplitBatch = { tx, raw, audit, keys, lockedKeys, rowIds: new Set(selected.map((row) => row.id)) };
   return autoUnitSplitBatch.run(batch, async () => {
     const result = await work(selectedParentIds);
@@ -284,7 +291,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
         await acquireSessakuPieceBoardStateLocks(tx);
         for (const row of [...candidateRows].sort((a, b) => a.id.localeCompare(b.id))) {
           await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
-          await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR UPDATE`;
+          await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR NO KEY UPDATE`;
           lockedRowIds.add(row.id);
         }
       });
@@ -308,7 +315,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
       if (!winner) conflict('SOURCE_ITEM_MISSING');
       if (batch && !batch.rowIds.has(winner.id)) conflict('STALE_SESSAKU_PIECES');
       if (!batch) await timed(params.audit, 'lockWaitMs', async () => {
-        await acquireProductionScheduleParentRowLockInTransaction(tx, winner.id); await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${winner.id} FOR UPDATE`;
+        await acquireProductionScheduleParentRowLockInTransaction(tx, winner.id); await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${winner.id} FOR NO KEY UPDATE`;
         await prelockOrderAssignmentReleaseSlots(tx, [...new Set([...lockedRowIds, winner.id])]); });
       const detail = (await timed(params.audit, 'rowDetailsMs', () => readRowDetails(tx, [winner.id]))).get(winner.id);
       if (params.audit) params.audit.beforeJson = { count: set?.pieces.length ?? 0, quantities: (set?.pieces ?? []).map((p) => p.quantity), pieceIds: (set?.pieces ?? []).map((p) => p.id), completedPieceIds: (set?.pieces ?? []).filter((p) => p.isCompleted).map((p) => p.id), plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null };

@@ -27,7 +27,7 @@ describe('planning board schedule source', () => {
     const result = await readScheduleSourceExcludedFseibans(source, registered);
     expect(result).toEqual(excluded);
     expect(registered.filter((fseiban) => !result.includes(fseiban))).toEqual(visible);
-    expect(listKinds).toHaveBeenCalledExactlyOnceWith({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseibans: registered });
+    expect(listKinds).toHaveBeenCalledExactlyOnceWith({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseibans: registered }, undefined);
   });
 
   it.each([undefined, 'both'] as const)('preserves the original predicate without a membership read for %s', async (source) => {

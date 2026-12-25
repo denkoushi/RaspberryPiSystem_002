@@ -110,9 +110,8 @@ def read_outline(image_path, ask, folder):
         return answer
 
     drawing = Drawing(folder)
-    with drawing.base:
-        harness5.process(drawing, limited)
-        return drawing.rows, *convert(folder, drawing.rows), invalid, drawing.broken
+    harness5.process(drawing, limited)
+    return drawing.rows, *convert(folder, drawing.rows), invalid, drawing.broken
 
 
 def convert(folder, rows):

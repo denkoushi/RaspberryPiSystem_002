@@ -65,6 +65,8 @@ if (process.env['NODE_ENV'] !== 'test') {
       await app.listen({ port: env.PORT, host: env.HOST });
       logger.info({ address: `http://${env.HOST}:${env.PORT}` }, 'API server listening');
 
+      // Every process reads the boards once by itself, before a deploy switches the terminals to it.
+      app.planningBoardWarmup.start(isCandidateValidationMode());
       // Every process that answers voice requests builds its own business vocabulary in the background.
       const stopSpeechVocabulary = env.PROCEDURE_SPEECH_TO_TEXT_HINTS_ENABLED ? startSpeechVocabulary(prisma) : null;
 
@@ -78,7 +80,7 @@ if (process.env['NODE_ENV'] !== 'test') {
         try {
           logger.info({ signal }, 'Shutting down API server');
           stopSpeechVocabulary?.();
-          if (schedulerRuntime !== null) await schedulerRuntime.stop();
+          await Promise.all([app.planningBoardWarmup.stop(), schedulerRuntime?.stop()]);
           await app.close();
         } catch (err) {
           logger.warn({ err, signal }, 'Failed during shutdown');

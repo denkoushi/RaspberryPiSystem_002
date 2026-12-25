@@ -13,9 +13,13 @@ type InflightMaterializedWinnerBuild = {
   promise: Promise<LeaderboardMaterializedWinners>;
 };
 
-/** 単一ダッシュボード向け。世代トークン一致時に winner materialization を再利用する。 */
-let cachedEntry: MaterializedWinnerCacheEntry | undefined;
-let inflightBuild: InflightMaterializedWinnerBuild | undefined;
+type WinnerCache = { cachedEntry?: MaterializedWinnerCacheEntry; inflightBuild?: InflightMaterializedWinnerBuild };
+let planning: WinnerCache = {};
+let other: WinnerCache = {};
+
+export function getCachedPlanningWinners(token: string) {
+  return planning.cachedEntry?.generationToken === token ? planning.cachedEntry : undefined;
+}
 
 /**
  * decorations / planning board / shell / continue の同一世代の winner baseWhere を再利用する。
@@ -33,39 +37,31 @@ export async function resolveLeaderboardMaterializedBaseWhereWithGenerationCache
 /** Planning can intersect bounded SQL candidates without transmitting the full winner array. */
 export async function resolveLeaderboardMaterializedWinnersWithGenerationCache(
   prisma: PrismaClientLike,
-  options?: { generationToken?: string }
+  options?: { generationToken?: string; planningSnapshot?: boolean }
 ): Promise<LeaderboardMaterializedWinners> {
+  // A non-transactional shell read can see winners newer than its token.
   const generationToken = options?.generationToken || await readLeaderboardShellSnapshotGenerationToken();
-
-  if (cachedEntry?.generationToken === generationToken) {
-    return cachedEntry;
-  }
-
-  if (inflightBuild?.generationToken === generationToken) {
-    return inflightBuild.promise;
+  const cache = options?.planningSnapshot ? planning : other;
+  if (cache.cachedEntry?.generationToken === generationToken) return cache.cachedEntry;
+  if (cache.inflightBuild?.generationToken === generationToken) {
+    return cache.inflightBuild.promise.catch(() => buildProductionScheduleLeaderboardMaterializedWinners(prisma));
   }
 
   const promise = buildProductionScheduleLeaderboardMaterializedWinners(prisma)
-    .then((winners) => {
-      cachedEntry = { generationToken, ...winners };
-      if (inflightBuild?.generationToken === generationToken) {
-        inflightBuild = undefined;
-      }
-      return cachedEntry;
+    .then(winners => {
+      const entry = { generationToken, ...winners };
+      if (cache.inflightBuild?.promise === promise) cache.cachedEntry = entry;
+      return entry;
     })
-    .catch((error) => {
-      if (inflightBuild?.generationToken === generationToken) {
-        inflightBuild = undefined;
-      }
-      throw error;
+    .finally(() => {
+      if (cache.inflightBuild?.promise === promise) cache.inflightBuild = undefined;
     });
-
-  inflightBuild = { generationToken, promise };
+  cache.inflightBuild = { generationToken, promise };
   return promise;
 }
 
 /** テスト用 */
 export function clearLeaderboardMaterializedWinnerCacheForTests(): void {
-  cachedEntry = undefined;
-  inflightBuild = undefined;
+  planning = {};
+  other = {};
 }

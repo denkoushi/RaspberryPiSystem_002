@@ -200,13 +200,13 @@ it('資源ボタンで仕掛中の一覧を絞り、機種名は半角で出す'
 it('一覧の行に資源の名称、状態、測定者、進みを出し、検索しても変わらない', async () => {
   api.resources.mockResolvedValue({ resourceItems: [], resourceNameMap: { 581: ['横型加工機'] } });
   api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress' ? [
-    { ...session, completedEntryCount: 2, participantEmployeeNames: ['佐藤', '田中'] },
+    { ...session, completedEntryCount: 2, participantEmployeeNames: ['佐藤', '田中'], updatedAt: '2026-12-23T15:05:00.000Z' },
     { ...session, id: 'two', productNo: '2412180031', resourceCd: '033' }
   ] : [] }));
   mount();
   const measured = await screen.findByRole('button', { name: /2412210009/ });
   await waitFor(() => expect(measured).toHaveTextContent('横型加工機'));
-  for (const text of ['測定中', '佐藤 他1', '2/5']) expect(measured).toHaveTextContent(text);
+  for (const text of ['測定中', '佐藤 他1', '2/5', '12/24 00:05']) expect(measured).toHaveTextContent(text);
   const untouched = button(/2412180031/);
   expect(untouched).toHaveTextContent('未測定');
   expect(within(untouched).getAllByText('033')).toHaveLength(1);
@@ -216,7 +216,7 @@ it('一覧の行に資源の名称、状態、測定者、進みを出し、検�
   press('H');
   await waitFor(() => expect(api.schedule).toHaveBeenCalled());
   await waitFor(() => expect(screen.getAllByRole('button', { name: /2412210009/ })).toHaveLength(1));
-  for (const text of ['測定中', '佐藤 他1', '2/5']) expect(button(/2412210009/)).toHaveTextContent(text);
+  for (const text of ['測定中', '佐藤 他1', '2/5', '12/24 00:05']) expect(button(/2412210009/)).toHaveTextContent(text);
   api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress'
     ? [{ ...session, completedEntryCount: 4, participantEmployeeNames: ['佐藤'] }] : [] }));
   fireEvent.click(button('仙台'));
@@ -225,12 +225,14 @@ it('一覧の行に資源の名称、状態、測定者、進みを出し、検�
 
 it('仕掛中の一覧に無い検査は、検索結果で段階を決めつけない', async () => {
   api.sessions.mockResolvedValue({ sessions: [] });
-  api.schedule.mockResolvedValue({ rows: [{ ...scheduleRow, selfInspectionStatus: 'in_progress' }], hasMore: false });
+  api.schedule.mockResolvedValue({ rows: [{ ...scheduleRow, selfInspectionStatus: 'in_progress', updatedAt: '2026-12-23T15:05:00.000Z' }], hasMore: false });
   mount();
   fireEvent.click(screen.getByRole('textbox', { name: '製造order / 製番 / 品番' }));
   press('S');
   press('H');
-  expect(await screen.findByRole('button', { name: /2412210009/ })).toHaveTextContent('仕掛中');
+  const row = await screen.findByRole('button', { name: /2412210009/ });
+  expect(row).toHaveTextContent('仕掛中');
+  expect(row.querySelector('time')).toBeNull();
 });
 
 it('選択した工場の機械課が0人なら全社員を表示する', async () => {
@@ -336,6 +338,28 @@ it('自動保存した下書きを同じ認証IDで確定し、全件保存後�
   press('自主検査を完了');
   await waitFor(() => expect(api.complete).toHaveBeenCalledWith('one'));
   await waitFor(() => expect(button('自主検査を完了')).toBeDisabled());
+});
+
+it('自動保存の送信中に「入力を保存」を押すとすぐ押せなくなり、自動保存の後に1回だけ確定する', async () => {
+  api.detail.mockResolvedValue({ ...session, plannedQuantity: 1, expectedEntryCount: 1, requiredEntryCount: 1 });
+  let finishAutosave!: (entry: typeof draft) => void;
+  api.autosave.mockReturnValue(new Promise(resolve => { finishAutosave = resolve; }));
+  api.update.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  await waitFor(() => expect(api.autosave).toHaveBeenCalled());
+  press('入力を保存');
+  expect(button('入力を保存')).toBeDisabled();
+  expect(api.update).not.toHaveBeenCalled();
+  press('一覧へ');
+  expect(button('保存せずに一覧へ')).toBeInTheDocument();
+  press('戻る');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await act(async () => finishAutosave(draft));
+  await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
 });
 
 it('測定点の一覧で状況を見て点を選べ、飛ばした点に戻り、全点を入れてもその件に留まる', async () => {

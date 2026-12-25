@@ -390,11 +390,13 @@ class GoogleDriveDisasterRecoveryContractTests(unittest.TestCase):
             with self.subTest(step=step["name"]):
                 self.assertEqual(step.get("when"), "not ansible_check_mode")
 
-    def test_oracle_copy_only_lists_copies_verifies_and_measures(self) -> None:
+    def test_oracle_copy_deletes_only_the_listed_files_after_the_guard(self) -> None:
         script = ORACLE_COPY_SCRIPT.read_text(encoding="utf-8")
         commands = re.findall(r'"\$RCLONE"\s+--config\s+"\$CONF"\s+(\w+)', script)
-        self.assertEqual(commands, ["lsf", "copy", "check", "size"])
-        self.assertNotRegex(script, r"\b(?:sync|delete|purge|move)\b")
+        self.assertEqual(commands, ["lsf", "lsf", "copy", "check", "delete"])
+        self.assertNotRegex(script, r"\b(?:sync|purge|move|deletefile)\b")
+        self.assertLess(script.index("nothing was copied or deleted"), script.index('copy "$SRC"'))
+        self.assertIn('delete "$DEST" --files-from-raw "$work/gone" --max-delete "$gone_count"', script)
         for flag in ('--immutable', '--exclude "locks/**"', '--oos-no-check-bucket', '--fast-list'):
             self.assertIn(flag, script)
 

@@ -1160,7 +1160,7 @@
   no_log: true
   when:
     - release_pi5_route == 'fresh'
-    - release_pi5_search_trial_effective_enabled | default(false) | bool
+    - (release_pi5_search_trial_effective_enabled | default(false) | bool) or (business_hermes_guide_in_chat_effective | default(false) | bool)
     - business_hermes_chat_enabled | default(false) | bool
 
 - name: Require the candidate API to receive the finalized Hermes search environment
@@ -1215,6 +1215,37 @@
     release_pi5_web_id: "{{ release_pi5_active_web_id }}"
   when: release_pi5_route != 'fresh'
 
+# Kiosk boards time out while a new API reads everything, so give it time to do that first.
+# Running out of time (3) continues with the switch. Any other exit means the candidate died while warming: stop here,
+# because Docker restarts it and the standby check below would accept the restarted, still cold API.
+- name: Wait for fresh Pi5 planning board warmup before switching traffic
+  ansible.builtin.command:
+    argv: [docker, exec, "{{ release_pi5_api_id }}", node, -e, "{{ release_pi5_warmup_script }}"]
+  vars:
+    release_pi5_warmup_script: |
+      const retries = {{ release_pi5_warmup_retries | int }};
+      const interval = {{ release_pi5_warmup_delay | int }} * 1000;
+      setTimeout(() => process.exit(3), retries * interval);
+      async function check() {
+        try {
+          const r = await fetch('http://127.0.0.1:8080/api/system/deploy-readiness/internal');
+          if ((await r.json()).planningBoardWarmup !== 'warming') process.exit(0);
+        } catch {}
+        setTimeout(check, interval);
+      }
+      check();
+  register: release_pi5_warmup
+  changed_when: false
+  failed_when: release_pi5_warmup.rc not in [0, 3]
+  when: release_pi5_route == 'fresh'
+
+- name: Report that the Pi5 planning board warmup did not finish
+  ansible.builtin.debug:
+    msg: "Planning board warmup did not finish in {{ release_pi5_warmup_retries | int * release_pi5_warmup_delay | int }} seconds. Continuing with the switch."
+  when:
+    - release_pi5_route == 'fresh'
+    - release_pi5_warmup.rc == 3
+
 - name: Verify fresh Pi5 candidate scheduler standby
   ansible.builtin.command:
     argv: [docker, exec, "{{ release_pi5_api_id }}", node, -e, "{{ release_pi5_standby_script }}"]
@@ -1229,3 +1260,26 @@
   until: release_pi5_standby is succeeded
   changed_when: false
   when: release_pi5_route == 'fresh'
+
+- name: Require guide settings in the candidate before switching traffic
+  ansible.builtin.assert:
+    that:
+      - "('BUSINESS_HERMES_BASE_URL=' ~ business_hermes_guide_shared_base_url) in candidate_env"
+      - "('BUSINESS_HERMES_API_KEY=' ~ business_hermes_api_key) in candidate_env"
+      - "('BUSINESS_HERMES_MODEL=' ~ business_hermes_model) in candidate_env"
+  vars:
+    candidate_env: "{{ release_pi5_candidate_search_env.stdout | from_json }}"
+  no_log: true
+  when:
+    - release_pi5_route == 'fresh'
+    - business_hermes_guide_in_chat_effective | default(false) | bool
+
+- name: Require the running consultation gateway to answer as guide before the first cutover
+  ansible.builtin.include_tasks: business-hermes-guide-check.yml
+  vars:
+    # The active API holds the running gateway's keys and tells whether it already uses the shared guide.
+    release_pi5_guide_check_api_id: "{{ release_pi5_active_api_id }}"
+    release_pi5_guide_check_before_cutover: true
+  when:
+    - release_pi5_route == 'fresh'
+    - business_hermes_guide_in_chat_effective | default(false) | bool

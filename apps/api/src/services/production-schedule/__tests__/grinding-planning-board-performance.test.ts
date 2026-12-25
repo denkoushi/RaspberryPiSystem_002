@@ -33,4 +33,16 @@ describe('createGrindingPlanningBoardPerformance', () => {
     perf.flush();
     expect(info).not.toHaveBeenCalled();
   });
+
+  it('logs a slow read even when disabled', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const perf = createGrindingPlanningBoardPerformance('grinding-planning-board');
+    await perf.measure('sourceAllRows', async () => { now.mockReturnValue(1999); });
+    perf.flush();
+    expect(info).not.toHaveBeenCalled();
+    now.mockReturnValue(2000);
+    perf.flush();
+    now.mockRestore();
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({ totalMs: 2000, phasesMs: { sourceAllRows: 1999 } }), expect.any(String));
+  });
 });

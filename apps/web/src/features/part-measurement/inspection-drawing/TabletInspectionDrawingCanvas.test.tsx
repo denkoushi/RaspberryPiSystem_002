@@ -55,6 +55,18 @@ describe('TabletInspectionDrawingCanvas', () => {
     vi.unstubAllGlobals();
   });
 
+  it('prepares the full image on load and keeps showing the drawing when that fails', async () => {
+    const { layer } = setup();
+    const image = layer.querySelector('img')!;
+    const decode = vi.fn().mockRejectedValue(new Error('aborted'));
+    Object.assign(image, { decode });
+    const transform = layer.style.transform;
+    fireEvent.load(image);
+    await Promise.resolve();
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(layer.style.transform).toBe(transform);
+  });
+
   it('pans from a marker before the hold and paints without rendering or resetting the inverse scale', () => {
     const { viewport, layer, marker, onAddPoint, onSelectPoint, onRender } = setup();
     const setProperty = vi.spyOn(layer.style, 'setProperty');

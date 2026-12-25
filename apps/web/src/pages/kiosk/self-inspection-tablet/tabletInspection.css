@@ -81,40 +81,48 @@
 .tsi-resources small { font-size: 12px; font-weight: 600; color: #94a3b8; }
 .tsi-resources button[aria-pressed=true] { background: #67e8f9; border-color: #67e8f9; color: #083344; }
 .tsi-resources button[aria-pressed=true] small { color: #155e75; }
-/* 横は9列で、資源だけ名称を下に置く。縦は資源と製番、品名と機種名、状態と測定者をそれぞれ2段に積む */
+/* 横は7列の2段で、資源は名称を下に置く。縦は3列の3段で、左に資源、製番、日時、中央に品名、品番、機種名、右に状態、測定者、件数を積む */
 .tsi-row {
+  --h: 29px;
   display: grid;
-  grid-template-columns: 218px minmax(0, 1fr) 102px 210px 88px 90px 94px 100px 76px;
+  grid-template: repeat(2, var(--h)) / 262px minmax(0, 1fr) 138px 108px 118px 120px 94px;
   column-gap: 8px;
   align-items: center;
   width: 100%;
-  height: 46px;
+  height: calc(var(--h) * 2 + 6px);
   padding: 0 12px;
-  border-bottom: 1px solid #1e293b;
+  border-bottom: 2px solid #7587a1;
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
 .tsi-row:active { background: #083344; }
-.tsi-row * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tsi-row * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: var(--h); }
 .tsi-row > span { display: contents; }
-.tsi-row small { font-size: 13px; color: #a8b5c8; }
-.tsi-row strong { font-size: 16px; font-weight: 700; }
-.tsi-row b { font-size: 18px; font-weight: 800; }
-.tsi-row > b { text-align: right; }
-.tsi-row > b[data-long] { font-size: 14px; }
-.tsi-row > .tsi-row-resource { display: grid; line-height: 1.25; }
+.tsi-row small { font-size: 18px; color: #a8b5c8; }
+.tsi-row strong { grid-area: 1 / 2; font-size: 21px; font-weight: 700; }
+.tsi-row b { font-size: 22px; font-weight: 800; }
+.tsi-row > b { grid-area: 1 / 7 / 3; text-align: right; }
+.tsi-row > b[data-long] { font-size: 17px; }
+.tsi-row > time { grid-area: 1 / 5 / 3; font-size: 20px; font-weight: 600; }
+.tsi-row > .tsi-row-resource { display: grid; grid-template: repeat(2, var(--h)) / minmax(0, 1fr); grid-area: 1 / 1 / 3; }
 .tsi-row-resource b { color: #a5f3fc; }
-.tsi-row-stage > span { font-size: 14px; }
+.tsi-row-resource small { font-size: 15px; }
+.tsi-row-part small:nth-child(2) { grid-area: 1 / 3 / 3; }
+.tsi-row-part small:last-child { grid-area: 2 / 2; }
+.tsi-row-order > span { grid-area: 1 / 4; font-size: 21px; }
+.tsi-row-order > small { grid-area: 2 / 4; }
+.tsi-row-stage > span { grid-area: 2 / 6; font-size: 17px; }
 .tsi-row em {
+  grid-area: 1 / 6;
   justify-self: start;
   max-width: 100%;
-  padding: 2px 7px;
+  padding: 0 7px;
   border: 1px solid #475569;
   border-radius: 5px;
-  font-size: 13px;
+  font-size: 16px;
   font-style: normal;
   font-weight: 800;
-  line-height: 1.35;
+  line-height: calc(var(--h) - 5px);
   color: #a8b5c8;
 }
 .tsi-row em[data-stage=測定中] { border-color: transparent; background: #fcd34d; color: #422006; }
@@ -126,15 +134,16 @@
   .tsi-filters input:first-child { width: 300px; }
   .tsi-keys { grid-template-columns: repeat(13, minmax(0, 1fr)); }
   .tsi-resources button { padding: 0 6px; }
-  .tsi-row { grid-template: auto auto / 268px minmax(0, 1fr) 100px 73.5px; align-content: center; column-gap: 7px; height: 54px; }
-  .tsi-row > .tsi-row-resource, .tsi-row > .tsi-row-order { display: flex; gap: 8px; align-items: baseline; grid-column: 1; line-height: 1.35; }
-  .tsi-row > .tsi-row-order { grid-row: 2; }
+  .tsi-row { grid-template: repeat(3, var(--h)) / 310px minmax(0, 1fr) 128px; align-content: center; align-items: stretch; column-gap: 10px; height: calc(var(--h) * 3 + 8px); }
+  .tsi-row > .tsi-row-resource, .tsi-row > .tsi-row-order { display: flex; gap: 8px; align-items: baseline; grid-area: 1 / 1; }
+  .tsi-row > .tsi-row-order { grid-area: 2 / 1; }
+  .tsi-row > time { grid-area: 3 / 1; }
   .tsi-row-resource b { flex: none; }
-  .tsi-row-resource small { font-size: 12px; }
-  .tsi-row > .tsi-row-part { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: baseline; grid-area: 1 / 2 / 3; line-height: 1.35; }
-  .tsi-row-part small:last-child { grid-column: 1 / -1; min-height: 1.35em; }
-  .tsi-row > .tsi-row-stage { display: grid; grid-area: 1 / 3 / 3; }
-  .tsi-row > b { grid-area: 1 / 4 / 3; }
+  .tsi-row > .tsi-row-part { display: grid; grid-template: repeat(3, var(--h)) / minmax(0, 1fr); grid-area: 1 / 2 / 4; }
+  .tsi-row strong, .tsi-row-part small:nth-child(2), .tsi-row-part small:last-child { grid-area: auto; }
+  .tsi-row > .tsi-row-stage { display: grid; grid-template: repeat(2, var(--h)) / minmax(0, 1fr); grid-area: 1 / 3 / 3; align-items: center; }
+  .tsi-row em, .tsi-row-stage > span { grid-area: auto; }
+  .tsi-row > b { grid-area: 3 / 3; }
 }
 
 .tsi-session {
@@ -278,7 +287,6 @@
 .tsi-board [data-nominal=true] { border: 2px solid #94a3b8; }
 .tsi-board [data-out=true] { border-color: #7f1d1d; background: #3b1219; color: #fca5a5; }
 .tsi-board [aria-pressed=true] { outline: 4px solid #ef4444; outline-offset: 2px; }
-.tsi-board button:active { background: #38bdf8; color: #0f172a; }
 .tsi-groups { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .tsi-judgement { grid-template-columns: 1fr 1fr; gap: 12px; font-size: 56px; }
 

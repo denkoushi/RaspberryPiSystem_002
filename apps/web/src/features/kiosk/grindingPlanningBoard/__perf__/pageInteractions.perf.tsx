@@ -266,7 +266,7 @@ it('measures real page interactions with the production fixture (one warmup, thr
           for (const key of ['board', 'chips', 'minutes', 'uptime']) await measure(`refetch_${key}`, () => refresh([key]), network.stores[key].listeners.size > 0);
           await measure('refetch_all', () => refresh(['board', 'chips', 'minutes', 'uptime']));
           await measure('now_tick_30s', () => { vi.advanceTimersByTime(30_000); });
-          // Progressive load: first page of 160, then pages of 640 (API DEFAULT_PAGE_SIZE / MAX_PAGE_SIZE); each step is one publish.
+          // Progressive load: first page of 160, then growing steps; each step is one publish.
           const fullBoard = network.stores.board.data;
           const partial = (count: number) => ({ ...fullBoard, items: fullBoard.items.slice(0, count), nextCursor: count < fullBoard.items.length ? count : null });
           const publishBoard = (count: number) => { network.stores.board.data = partial(count); network.stores.board.listeners.forEach(listener => listener()); };

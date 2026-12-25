@@ -62,36 +62,39 @@ scan_image() {
     "${image_name}"
   )
   
-  # Stays on this run's file even if logrotate renames it before the results are read back.
+  # fd 3 starts at the end of the log, so only this run is read back, even if logrotate renames it.
   exec 3< "${LOG_FILE}"
+  cat <&3 > /dev/null
   set +e
   "${LOW_PRIORITY[@]}" "${TRIVY_CMD[@]}" >> "${LOG_FILE}" 2>&1
   TRIVY_EXIT=$?
   set -e
   
   if [[ ${TRIVY_EXIT} -eq 5 && -x "{{ alert_script_path }}" ]]; then
-    RAW_DETAILS="$(grep -E '^(CRITICAL|HIGH):' -A5 /dev/fd/3 | tail -n 50)"
-{% if trivy_alert_ignore_patterns %}
-    FILTERED_DETAILS="${RAW_DETAILS}"
+    # One "heading: Total: ..." line per target with findings; secret contents are left in the log.
+    RAW_DETAILS="$(awk '/^=+$/ { header = prev } /^Total: [1-9]/ { print header ": " $0 } { prev = $0 }' <&3)"
+    if [[ -z "${RAW_DETAILS}" ]]; then
+      FILTERED_DETAILS="検出の内容を読み取れませんでした。"
+    else
+      FILTERED_DETAILS="${RAW_DETAILS}"
 {% for ignore in trivy_alert_ignore_patterns %}
-    FILTERED_DETAILS="$(echo "${FILTERED_DETAILS}" | grep -v "{{ ignore }}" || true)"
+      FILTERED_DETAILS="$(echo "${FILTERED_DETAILS}" | grep -v "{{ ignore }}" || true)"
 {% endfor %}
-{% else %}
-    FILTERED_DETAILS="${RAW_DETAILS}"
-{% endif %}
+    fi
     if [[ -n "${FILTERED_DETAILS}" ]]; then
+      FILTERED_DETAILS="$(tail -n 50 <<< "${FILTERED_DETAILS}")"$'\n'"詳細ログ: ${LOG_FILE}"
       WEBHOOK_URL="${WEBHOOK_URL:-}" WEBHOOK_TIMEOUT_SECONDS="${WEBHOOK_TIMEOUT_SECONDS:-5}" \
         "{{ alert_script_path }}" \
           "trivy-image-detection" \
           "Trivyイメージスキャン（${image_type}）で脆弱性を検知しました" \
-          "${FILTERED_DETAILS}"
+          "${FILTERED_DETAILS}" || echo "[$(date +%Y-%m-%dT%H:%M:%S)] Failed to create the alert." >> "${LOG_FILE}"
     fi
   elif [[ ${TRIVY_EXIT} -ne 0 && ${TRIVY_EXIT} -ne 5 && -x "{{ alert_script_path }}" ]]; then
     WEBHOOK_URL="${WEBHOOK_URL:-}" WEBHOOK_TIMEOUT_SECONDS="${WEBHOOK_TIMEOUT_SECONDS:-5}" \
       "{{ alert_script_path }}" \
         "trivy-image-scan-error" \
         "Trivyイメージスキャン（${image_type}）でエラーが発生しました" \
-        "詳細ログ: ${LOG_FILE}"
+        "詳細ログ: ${LOG_FILE}" || echo "[$(date +%Y-%m-%dT%H:%M:%S)] Failed to create the alert." >> "${LOG_FILE}"
   fi
 }
 

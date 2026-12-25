@@ -27,7 +27,6 @@ export const OP_BAR_LOAD_JOINS_SQL = Prisma.sql`
         FROM "ProductionScheduleSessakuPieceOpSplit" split WHERE split."pieceId" = pc."id"
         ORDER BY split."fromOpNo" LIMIT 1) first_split
     ) starts
-    WHERE pc."id" IS NOT NULL
   ) op_bars ON TRUE
 `;
 

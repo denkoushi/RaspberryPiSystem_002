@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { templateItemToDrawingPoint } from '../../features/part-measurement/inspection-drawing';
 import { applySelfInspectionEntrySaveToSessionCache } from '../../features/part-measurement/mergeSelfInspectionSessionAfterEntrySave';
@@ -139,7 +139,9 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
       return status === 'FINAL_OK' || status === 'FINAL_NG';
     });
 
+  const [isAwaitingAutosave, setIsAwaitingAutosave] = useState(false);
   const isSavingEntry =
+    isAwaitingAutosave ||
     createEntryMutation.isPending ||
     updateEntryMutation.isPending ||
     createInspectorEntryMutation.isPending ||
@@ -315,8 +317,10 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     // 待つ間は新しい自動保存を止める(押した時点の入力を、自動保存の後の版で送る)。
     persistInFlightRef.current = true;
     try {
+      setIsAwaitingAutosave(true);
       await waitForAutosaveIdle();
     } finally {
+      setIsAwaitingAutosave(false);
       persistInFlightRef.current = false;
     }
     if (latestSessionRef.current?.id !== session.id) return null;
@@ -619,7 +623,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
-    isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
+    isSavingEntry, isAwaitingAutosave, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
     persistCurrentEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
   };

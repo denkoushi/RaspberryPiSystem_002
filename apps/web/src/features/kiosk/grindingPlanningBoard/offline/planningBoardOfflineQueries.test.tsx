@@ -8,6 +8,7 @@ import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineCon
 import { usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
 import { useOfflineBoard, usePlanningBoardPageQueries } from './planningBoardOfflineQueries';
+import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 const boardCalls = () => mocks.get.mock.calls.filter(([path]) => path.endsWith('/grinding-planning-board')).length;
@@ -26,13 +27,14 @@ function Harness({ refetchIntervalMs }: { refetchIntervalMs?: number | false }) 
   return <span>{offline.snapshot.phase}:{query.data?.sourceRevision}:{String(query.isError)}:{String(offline.gate.canWrite())}</span>;
 }
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+  setPlanningBoardRefreshPhaseForTest(0);
+  vi.useFakeTimers({ now: 1_800_000_000_000, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   mocks.get.mockReset().mockResolvedValue({ status: 200, headers: {}, data: {
     items: [], sourceRevision: 'original', siteKey: 'test', nextCursor: null,
     dailyHoursByResource: {}, runsThroughBreaksResources: []
   } });
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it('retains published data, error state and the open gate during a failed read shorter than fifteen seconds', async () => {
   render(<PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true }}><Harness /></PlanningBoardOfflineProvider>);

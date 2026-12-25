@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { listKioskInspectionDrawingTemplates } from '../../../api/client';
 
 import { buildProcessGroupsByVisualId, buildResourceCdsByVisualId } from './inspectionDrawingResourceCdHelpers';
-import { readTabletInspectionDrawingData } from './tabletInspectionDrawingData';
+import { readTabletStoredFirst } from './tabletInspectionDrawingData';
 
 import type { PartMeasurementProcessGroup } from '../types';
 
@@ -18,14 +18,17 @@ export function useInspectionDrawingResourceCdsByVisualId(refreshToken: number, 
     const requestSeq = ++requestSeqRef.current;
 
     const load = () => listKioskInspectionDrawingTemplates({ includeInactive: false });
-    void (tablet ? readTabletInspectionDrawingData('visual-availability', load) : load())
-      .then((templates) => {
-        if (requestSeqRef.current !== requestSeq) return;
-        setMaps({
-          resourceCdsByVisualId: buildResourceCdsByVisualId(templates),
-          processGroupsByVisualId: buildProcessGroupsByVisualId(templates)
-        });
-      })
+    const apply = (templates: Awaited<ReturnType<typeof load>>) => {
+      if (requestSeqRef.current !== requestSeq) return;
+      const next = {
+        resourceCdsByVisualId: buildResourceCdsByVisualId(templates),
+        processGroupsByVisualId: buildProcessGroupsByVisualId(templates)
+      };
+      // タブレットは保存分と返事の印が同じなら、描き直さない。
+      setMaps((current) => tablet && JSON.stringify(current) === JSON.stringify(next) ? current : next);
+    };
+    void (tablet ? readTabletStoredFirst('visual-availability', load, apply) : load())
+      .then(apply)
       .catch(() => {
         if (requestSeqRef.current !== requestSeq) return;
         setMaps({ resourceCdsByVisualId: {}, processGroupsByVisualId: {} });

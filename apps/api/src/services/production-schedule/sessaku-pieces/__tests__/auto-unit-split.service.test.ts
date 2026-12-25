@@ -3,6 +3,7 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 const mocks = vi.hoisted(() => ({ split: vi.fn(), batch: vi.fn(), items: [] as GrindingPlanningBoardItem[], query: vi.fn(),
   transaction: vi.fn(), tryLock: vi.fn(), timeout: vi.fn(), state: vi.fn(), ensureState: vi.fn(), policy: vi.fn(), capacity: vi.fn(), details: vi.fn(), overrides: vi.fn(), ranks: vi.fn(), warn: vi.fn(), sets: vi.fn(), history: vi.fn(), projection: vi.fn(), rows: vi.fn(), mark: vi.fn(), audit: vi.fn(), callLog: vi.fn(), execute: vi.fn() }));
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: {
+  csvDashboardIngestRun: { findMany: async () => [] },
   $transaction: mocks.transaction,
   $queryRaw: mocks.query,
   productionScheduleGrindingPlanningBoardProcessState: { findUnique: mocks.state },
@@ -25,11 +26,11 @@ vi.mock('../sessaku-pieces.service.js', () => ({ splitSessakuPieces: mocks.split
   runAutoUnitSplitLot: async (work: () => Promise<unknown>) => work() }));
 vi.mock('../piece-audit.js', async () => ({ runSessakuPieceOperation: mocks.audit,
   pieceTimingStage: new (await import('node:async_hooks')).AsyncLocalStorage() }));
-vi.mock('../piece-grinding-restore.js', () => ({ restoreGrindingLaterPieceSets: vi.fn() }));
+vi.mock('../piece-grinding-restore.js', () => ({ restoreGrindingLaterPieceSets: async () => ({ restoredCount: 0, retainedCount: 0, failedCount: 0 }) }));
 vi.mock('../../grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTimingForActiveSites: vi.fn() }));
-import { autoSplitSessakuUnits as runProductionAutoSplit, autoUnitSplitCandidates, AUTO_UNIT_SPLIT_MAX_LOTS, AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS,
+import { autoSplitSessakuUnits as runProductionAutoSplit, autoUnitSplitCandidates, AUTO_UNIT_SPLIT_MAX_LOTS, AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS, AUTO_UNIT_SPLIT_SCAN_WINDOW,
   AUTO_UNIT_SPLIT_BUDGET_MS as PRODUCTION_BUDGET_MS, AUTO_UNIT_SPLIT_FIRST_LOT_GRACE_MS, AUTO_UNIT_SPLIT_RUNNER_MARGIN_MS,
-  AUTO_UNIT_SPLIT_RUNNER_TIMEOUT_MS as PRODUCTION_RUNNER_TIMEOUT_MS } from '../auto-unit-split.service.js';
+  hasPendingAutoSplitInputs, AUTO_UNIT_SPLIT_RUNNER_TIMEOUT_MS as PRODUCTION_RUNNER_TIMEOUT_MS } from '../auto-unit-split.service.js';
 import { createSessakuAutoUnitSplitScheduler, splitSessakuUnitsForSeibans } from '../auto-unit-split.scheduler.js';
 import { Prisma } from '@prisma/client';
 import { sessakuPieceConflict, sessakuPieceParentItemId } from '../piece-key.js';
@@ -65,6 +66,7 @@ describe('automatic unit split', () => {
         ? sql.join('').includes('pg_blocking_pids') ? Promise.resolve([{ waiting: false }]) : sql.join('').includes('set_config') ? mocks.timeout(sql, ...values) : mocks.tryLock(sql, ...values)
         : mocks.query(sql),
       $executeRaw: (sql: TemplateStringsArray) => { mocks.execute(sql.join('')); return Promise.resolve(0); },
+      csvDashboardIngestRun: { findMany: async () => [] },
       productionScheduleGrindingPlanningBoardProcessState: { findUnique: mocks.state },
       productionScheduleSessakuPieceSet: { findMany: mocks.sets },
       productionScheduleSessakuPieceHistory: { findMany: mocks.history }
@@ -80,6 +82,33 @@ describe('automatic unit split', () => {
     mocks.projection.mockImplementation(() => ({ items: mocks.items }));
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+  it('runs candidate SQL once for unchanged empty sweeps and again after a change', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-25T00:00:00Z'));
+    let changed = false;
+    mocks.batch.mockImplementation(async (_tx, ids, work) => work(await ids()));
+    const discovery = vi.fn().mockResolvedValue([]);
+    mocks.query.mockImplementation(sql => {
+      if (Array.isArray(sql)) {
+        if (sql[0].includes('pg_current_snapshot')) return [{ snapshot: 's1' }];
+        return changed ? [{ source: 'CsvDashboardRow', fseiban: 'S', previousSeenAt: null }] : [];
+      }
+      return sql.sql.includes('WITH overrides AS') ? [{ siteKey: 'empty-site', fingerprint: 'same' }] : discovery(sql);
+    });
+    const scheduler = createSessakuAutoUnitSplitScheduler();
+    try {
+      scheduler.start();
+      await vi.advanceTimersByTimeAsync(90000);
+      expect(discovery).toHaveBeenCalledOnce();
+      expect(discovery.mock.calls[0][0].sql).toContain('splittable_rows');
+      changed = true;
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(discovery).toHaveBeenCalledTimes(2);
+    } finally {
+      await scheduler.stop();
+      vi.useRealTimers();
+    }
+  });
   it('allows a 5600ms lot with the production budget', async () => {
     mocks.items = [item()];
     mocks.split.mockImplementation(async ({ deadline }) => {
@@ -160,6 +189,7 @@ describe('automatic unit split', () => {
         return { pieceSetVersion: 1 };
       });
       await autoSplitSessakuUnits({ siteKey: `backoff-${code}` }).catch(() => undefined);
+      expect(hasPendingAutoSplitInputs(`backoff-${code}`)).toBe(true);
       mocks.split.mockClear();
       await autoSplitSessakuUnits({ siteKey: `backoff-${code}` });
       expect(mocks.split.mock.calls.map(([p]) => p.parentItemId)).toContain(tail.itemId);
@@ -549,6 +579,40 @@ describe('automatic unit split', () => {
         expect(scopes[1][0]).toBe(rows[2].parentId);
       }
     });
+  it('reads a large board order in windows and stops once the lock window is full', async () => {
+    const seibanOrder = Array.from({ length: AUTO_UNIT_SPLIT_SCAN_WINDOW * 3 }, (_, index) => `S${index}`);
+    mocks.state.mockResolvedValue({ seibanOrder });
+    mocks.items = [];
+    const scanned = () => mocks.query.mock.calls.map(([sql]) => sql)
+      .filter((sql) => sql.sql.includes('AS lock_candidates'))
+      .map((sql) => (sql.values.find((value: unknown) => Array.isArray(value) && value.some((entry) => seibanOrder.includes(entry))) as string[]));
+    boundedDiscovery([]);
+    expect(await autoSplitSessakuUnits({ siteKey: 'windows-empty' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: false });
+    expect(scanned().map((order) => order.length)).toEqual(Array(3).fill(AUTO_UNIT_SPLIT_SCAN_WINDOW));
+    expect(scanned().flat()).toEqual(seibanOrder);
+    mocks.query.mockClear();
+    boundedDiscovery(Array.from({ length: AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 }, (_, index) => ({
+      id: `r${index}`, fseiban: 'S0', parentId: `row:${index}`, inputVersion: 'v1' })));
+    await autoSplitSessakuUnits({ siteKey: 'windows-full' });
+    expect(scanned()).toHaveLength(1);
+  });
+  it('resumes after the last window when the scan time runs out', async () => {
+    const seibanOrder = Array.from({ length: AUTO_UNIT_SPLIT_SCAN_WINDOW * 2 }, (_, index) => `S${index}`);
+    mocks.state.mockResolvedValue({ seibanOrder });
+    mocks.items = [];
+    boundedDiscovery([]);
+    const siteKey = 'windows-timeout';
+    const lockQueries = () => mocks.query.mock.calls.map(([sql]) => sql).filter((sql) => sql.sql.includes('AS lock_candidates'));
+    // No scan budget: every call reads one window, keeps the cursor and asks to be called again.
+    const limits = { maxLots: 3, budgetMs: 0 };
+    expect(await autoSplitSessakuUnits({ siteKey }, limits)).toMatchObject({ splitCount: 0, hasMore: true });
+    expect(lockQueries()).toHaveLength(1);
+    mocks.query.mockClear();
+    await autoSplitSessakuUnits({ siteKey }, limits);
+    const last = seibanOrder[AUTO_UNIT_SPLIT_SCAN_WINDOW - 1];
+    expect(lockQueries()[0].values).toContain(last);
+    expect(lockQueries()[0].values).toContainEqual(seibanOrder.slice(AUTO_UNIT_SPLIT_SCAN_WINDOW - 1, AUTO_UNIT_SPLIT_SCAN_WINDOW * 2 - 1));
+  });
   it('rolls back the traversal cursor with a failed batch flush', async () => {
     mocks.items = Array.from({ length: AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 }, (_, i) => item({
       itemId: `row:cursor-${i}`, sourceRowId: `cursor-${i}`, fhincd: `CURSOR-${i}`, plannedQuantity: 1
@@ -610,6 +674,7 @@ describe('automatic unit split', () => {
     mocks.split.mockImplementation(async () => sessakuPieceConflict(new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' })));
     const siteKey = 'repeated-stale';
     expect(await autoSplitSessakuUnits({ siteKey })).toEqual({ splitCount: 0, skippedCount: 1, hasMore: true });
+    expect(hasPendingAutoSplitInputs(siteKey)).toBe(true);
     row.inputVersion = 'v2';
     expect(await autoSplitSessakuUnits({ siteKey })).toEqual({ splitCount: 0, skippedCount: 1, hasMore: true });
     expect(await autoSplitSessakuUnits({ siteKey })).toEqual({ splitCount: 0, skippedCount: 1, hasMore: false });
@@ -1086,6 +1151,8 @@ describe('automatic unit split', () => {
     mocks.items = [item({ processOrder: 'B' }), item({ itemId: 'earlier', sourceRowId: 'earlier', processOrder: 'A', originalResourceCd: '305' })];
     mocks.query.mockResolvedValue([{ id: 'source', fseiban: 'S', parentId: 'row:one', inputVersion: 'v1' }]);
     await autoSplitSessakuUnits({ siteKey: 'ttl' });
+    expect(hasPendingAutoSplitInputs('ttl')).toBe(true);
+    expect(hasPendingAutoSplitInputs('never-scanned')).toBe(false);
     await autoSplitSessakuUnits({ siteKey: 'ttl' });
     expect(mocks.query.mock.calls[1][0].values).toContainEqual(expect.stringContaining('v1'));
     await autoSplitSessakuUnits({ siteKey: 'different-site' });

@@ -89,10 +89,10 @@ export class PartMeasurementDrawingBaselinePlacementService {
       const local = timeInTokyo(now);
       return !signal?.aborted && now + timeoutMs <= deadline && (local >= 5 * hour || local + timeoutMs <= 3 * hour);
     };
-    const counts = { scanned: 0, created: 0, exists: 0, stale: 0, failed: 0, deferred: 0 };
+    const counts = { scanned: 0, created: 0, exists: 0, stale: 0, failed: 0, deferred: 0, lowMemory: 0 };
     const targets = canStart(start) ? await findTargets(new Date(start)) : [];
     for (const target of targets) {
-      if (counts.scanned - counts.stale >= env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT) break;
+      if (counts.scanned - counts.stale - counts.lowMemory >= env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT) break;
       if (!canStart(this.now())) break;
       counts.scanned++;
       try {
@@ -105,8 +105,16 @@ export class PartMeasurementDrawingBaselinePlacementService {
           counts.deferred++;
           break;
         }
-        if (error instanceof ModelCallError || (error instanceof BaselineWorkerError && error.code === 'spawn')) {
-          log.warn({ detail: String(error.message).slice(0, 300) }, 'baseline computation unavailable');
+        // Not started and no attempt used; a smaller drawing behind it may still fit.
+        if (error instanceof BaselineWorkerError && (error.code === 'memory' || error.code === 'memory-none')) {
+          log.warn({ visualTemplateId: target.visualTemplateId, detail: error.message }, 'baseline computation short of memory');
+          counts.lowMemory++;
+          if (error.code === 'memory-none') break;
+          continue;
+        }
+        if (error instanceof ModelCallError
+          || (error instanceof BaselineWorkerError && (error.code === 'spawn' || error.code === 'memory-running'))) {
+          log.warn({ visualTemplateId: target.visualTemplateId, detail: String(error.message).slice(0, 300) }, 'baseline computation unavailable');
           // eslint-disable-next-line no-await-in-loop
           await this.recordFailure(target, 'unavailable');
           counts.deferred++;

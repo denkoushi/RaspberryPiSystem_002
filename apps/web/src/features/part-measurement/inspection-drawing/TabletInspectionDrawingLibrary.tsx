@@ -66,6 +66,14 @@ function EditorAnchor({ to, children, ...props }: { to: string; children: ReactN
 
 type EditorLinkType = ComponentType<{ to: string; children: ReactNode; className?: string; title?: string }>;
 
+// 読込中の切り替えで行全体を描き直さず、このボタンだけを変える。
+const BusyContext = createContext(false);
+
+// 先に出した前回の名前を元に、別の端末での変更を上書きしない。
+function RenameButton({ onClick }: { onClick: () => void }) {
+  return <button type="button" className={action} disabled={useContext(BusyContext)} onClick={onClick}>名称</button>;
+}
+
 const VisualRow = memo(function VisualRow({ visual, processGroups, EditorLink, onRename }: {
   visual: PartMeasurementVisualTemplateDto;
   processGroups: PartMeasurementProcessGroup[] | undefined;
@@ -87,14 +95,11 @@ const VisualRow = memo(function VisualRow({ visual, processGroups, EditorLink, o
               title={`${label}で新規作成`}>{label}</EditorLink>
           )
         )}
-        <button type="button" className={action} onClick={() => onRename(visual)}>名称</button>
+        <RenameButton onClick={() => onRename(visual)} />
       </div>
     </div>
   );
 });
-
-// 読込中の切り替えで行全体を描き直さず、このボタンだけを変える。
-const BusyContext = createContext(false);
 
 function RetireButton({ active, onClick }: { active: boolean; onClick: () => void }) {
   const busy = useContext(BusyContext);
@@ -232,10 +237,12 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
             <p className={notice}>{drawings.loading ? '読込中…' : drawings.debouncedQuery
               ? '条件に合う図面はありません。' : '登録済み図面はありません。'}</p>
           )}
-          {visuals.map((visual) => (
-            <VisualRow key={visual.id} visual={visual} processGroups={library.processGroupsByVisualId[visual.id]}
-              EditorLink={EditorLink} onRename={setRenameTarget} />
-          ))}
+          <BusyContext.Provider value={drawings.loading || visuals !== drawings.visuals}>
+            {visuals.map((visual) => (
+              <VisualRow key={visual.id} visual={visual} processGroups={library.processGroupsByVisualId[visual.id]}
+                EditorLink={EditorLink} onRename={setRenameTarget} />
+            ))}
+          </BusyContext.Provider>
         </section>
 
         <section aria-label="テンプレート" hidden={!landscape && activeTab !== 'templates'} className={pane}>

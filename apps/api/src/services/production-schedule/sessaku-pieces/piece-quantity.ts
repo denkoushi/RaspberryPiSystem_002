@@ -1,3 +1,4 @@
+import type { PieceSyncWinner } from './piece-sync-filter.js';
 import { deletePieceBoardRecords } from './piece-board-records.js';
 import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { stateOrder } from '../grinding-planning-board/state.js';
@@ -5,7 +6,7 @@ import { sessakuPieceIdFromItemId, sessakuPieceParentItemId } from './piece-key.
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import type { SessakuPieceQuantityWarning } from '@raspi-system/shared-types';
-import { sessakuPieceItemIds, acquireSessakuPieceBoardStateLocks, findSessakuPieceWinner, isGrindingPieceKey, piecesReferencing, readSessakuPieceSet, type SessakuPieceSet, type SessakuPieceLogicalKey } from './piece-key.js';
+import { encodeSessakuPieceKey, sessakuPieceItemIds, acquireSessakuPieceBoardStateLocks, findSessakuPieceWinner, isGrindingPieceKey, piecesReferencing, readSessakuPieceSet, type SessakuPieceSet, type SessakuPieceLogicalKey } from './piece-key.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
 
 export type QuantityPiece = { id: string; position: number; quantity: number; isCompleted: boolean };
@@ -107,15 +108,20 @@ export function planLaterProcessPieceQuantities(pieces: readonly LinkedQuantityP
   return { ...plan, pieces: linked };
 }
 
-async function saveQuantityPlan(tx: Prisma.TransactionClient, set: SessakuPieceSet, plan: ReturnType<typeof planSessakuPieceQuantities>, nextTotal: number | null, sources?: Map<string, string | null>, deferRemoval = false) {
+export function quantityPlanChanges(set: SessakuPieceSet, plan: ReturnType<typeof planSessakuPieceQuantities>, nextTotal: number | null, sourcePieceSetId?: string) {
   plan = { ...plan, pieces: plan.pieces.filter((piece) => piece.quantity > 0) };
   const plannedQuantity = nextTotal != null && Number.isSafeInteger(nextTotal) && nextTotal >= 0 && nextTotal <= 2_147_483_647 ? nextTotal : null;
   const ids = new Set(plan.pieces.map((piece) => piece.id));
   const removed = set.pieces.filter((piece) => !ids.has(piece.id)).map((piece) => piece.id);
-  const changed = removed.length > 0 || plan.pieces.some((piece) => {
+  const changed = !!sourcePieceSetId || removed.length > 0 || plan.pieces.some((piece) => {
     const old = set.pieces.find((old) => old.id === piece.id);
     return old?.quantity !== piece.quantity || old?.position !== piece.position;
   }) || plannedQuantity !== set.plannedQuantity || plan.quantityWarning !== set.quantityWarning;
+  return { plan, plannedQuantity, removed, changed };
+}
+
+async function saveQuantityPlan(tx: Prisma.TransactionClient, set: SessakuPieceSet, input: ReturnType<typeof planSessakuPieceQuantities>, nextTotal: number | null, sources?: Map<string, string | null>, deferRemoval = false, sourcePieceSetId?: string) {
+  const { plan, plannedQuantity, removed, changed } = quantityPlanChanges(set, input, nextTotal, sourcePieceSetId);
   if (!changed) return false;
   if (removed.length && !deferRemoval) await removeQuantityPieces(tx, set.csvDashboardId, removed);
   // Move survivors out of the position range before a changed source order is applied.
@@ -128,7 +134,7 @@ async function saveQuantityPlan(tx: Prisma.TransactionClient, set: SessakuPieceS
   }
   if (added.length) await tx.productionScheduleSessakuPiece.createMany({ data: added.map((piece) => ({ ...piece,
     completedAt: piece.isCompleted ? new Date() : null, pieceSetId: set.id, sourcePieceId: sources?.get(piece.id) })) });
-  await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { plannedQuantity, quantityWarning: plan.quantityWarning, nextPosition: plan.nextPosition, version: { increment: 1 } } });
+  await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { sourcePieceSetId, plannedQuantity, quantityWarning: plan.quantityWarning, nextPosition: plan.nextPosition, version: { increment: 1 } } });
   return true;
 }
 async function removeQuantityPieces(tx: Prisma.TransactionClient, csvDashboardId: string, ids: string[]) {
@@ -143,12 +149,13 @@ async function removeQuantityPieces(tx: Prisma.TransactionClient, csvDashboardId
   await deletePieceBoardRecords(tx, { csvDashboardId, itemKey: { in: removable.flatMap(sessakuPieceItemIds) } });
   await tx.productionScheduleSessakuPiece.deleteMany({ where: { id: { in: ids }, isCompleted: false, opCompletions: { none: {} } } });
 }
-async function readQuantitySource(tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey) {
-  const winner = await findSessakuPieceWinner(tx, key);
+async function readQuantitySource(tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey, winners?: ReadonlyMap<string, PieceSyncWinner>) {
+  const cached = winners?.get(encodeSessakuPieceKey(key));
+  const winner = cached ?? await findSessakuPieceWinner(tx, key);
   if (!winner) return { hasWinner: false, external: false, manualCompleted: false, plannedQuantity: null };
   const [external, supplement, progress] = await Promise.all([
-    tx.productionScheduleExternalCompletion.findUnique({ where: { csvDashboardRowId: winner.id } }),
-    tx.productionScheduleOrderSupplement.findUnique({ where: { csvDashboardRowId: winner.id } }),
+    cached ? { isExternallyCompleted: cached.external } : tx.productionScheduleExternalCompletion.findUnique({ where: { csvDashboardRowId: winner.id } }),
+    cached ?? tx.productionScheduleOrderSupplement.findUnique({ where: { csvDashboardRowId: winner.id } }),
     tx.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: winner.id } })
   ]);
   return { hasWinner: true, manualCompleted: progress?.isCompleted === true, external: external?.isExternallyCompleted === true, plannedQuantity: supplement?.plannedQuantity ?? null };
@@ -173,9 +180,16 @@ async function readUnitSplitEnabled(tx: Prisma.TransactionClient, set: SessakuPi
   });
 }
 
+export function protectedQuantityIds(set: SessakuPieceSet, records: readonly { pieceId: string; piece: { sourcePieceId: string | null } }[]) {
+  const protectedIds = new Set(records.flatMap((record) => record.piece.sourcePieceId ? [record.pieceId, record.piece.sourcePieceId] : [record.pieceId]));
+  for (const piece of set.pieces) if (piece.opSplits?.length) protectedIds.add(piece.id);
+  return protectedIds;
+}
+
 /** Caller holds all related logical locks. Progress for the requested row is published by its caller. */
 export async function reconcileSessakuPieceQuantities(tx: Prisma.TransactionClient, key: SessakuPieceLogicalKey, nextTotal: number | null, consolidateUnfinished = false,
-  initialLinkedSource?: { set: SessakuPieceSet; plannedQuantity: number | null; target?: SessakuPieceSet }): Promise<boolean> {
+  initialLinkedSource?: { set: SessakuPieceSet; plannedQuantity: number | null; target?: SessakuPieceSet },
+  winners?: ReadonlyMap<string, PieceSyncWinner>): Promise<boolean> {
   if (isGrindingPieceKey(key)) return false;
   const set = initialLinkedSource?.target ?? await readSessakuPieceSet(tx, key);
   if (!set || !set.pieces.length && !set.sourcePieceSetId) return false;
@@ -190,9 +204,8 @@ export async function reconcileSessakuPieceQuantities(tx: Prisma.TransactionClie
     where: { piece: { pieceSet: { csvDashboardId: set.csvDashboardId, fseiban: key.fseiban, fhincd: key.fhincd } } },
     select: { pieceId: true, piece: { select: { sourcePieceId: true } } }
   });
-  const protectedIds = new Set(records.flatMap((record) => record.piece.sourcePieceId ? [record.pieceId, record.piece.sourcePieceId] : [record.pieceId]));
-  for (const piece of set.pieces) if (piece.opSplits?.length) protectedIds.add(piece.id);
-  const source = await readQuantitySource(tx, key);
+  const protectedIds = protectedQuantityIds(set, records);
+  const source = await readQuantitySource(tx, key, winners);
   const linked = set.pieces.filter((piece) => piece.sourcePieceId);
   if (linked.length || set.sourcePieceSetId) {
     if (!source.hasWinner) return false;
@@ -200,12 +213,11 @@ export async function reconcileSessakuPieceQuantities(tx: Prisma.TransactionClie
       ? await tx.productionScheduleSessakuPieceSet.findUnique({ where: { id: set.sourcePieceSetId }, include: { pieces: { orderBy: { position: 'asc' } } } })
       : (await tx.productionScheduleSessakuPiece.findFirst({ where: { id: linked[0].sourcePieceId! }, include: { pieceSet: { include: { pieces: { orderBy: { position: 'asc' } } } } } }))?.pieceSet;
     if (!cutting) return false;
-    if (!set.sourcePieceSetId) await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { sourcePieceSetId: cutting.id } });
-    const cuttingSource = await readQuantitySource(tx, cutting);
+    const cuttingSource = await readQuantitySource(tx, cutting, winners);
     const total = nextTotal ?? cuttingSource.plannedQuantity ?? cutting.pieces.reduce((sum, piece) => sum + piece.quantity, 0);
     const plan = planLaterProcessPieceQuantities(set.pieces, cutting.pieces, total, source.external, set.nextPosition, consolidateUnfinished, protectedIds);
     if (!set.pieces.length && source.manualCompleted) plan.pieces = plan.pieces.map((piece) => ({ ...piece, isCompleted: true }));
-    return saveQuantityPlan(tx, set, plan, total, new Map(plan.pieces.map((piece) => [piece.id, piece.sourcePieceId])));
+    return saveQuantityPlan(tx, set, plan, total, new Map(plan.pieces.map((piece) => [piece.id, piece.sourcePieceId])), false, set.sourcePieceSetId ? undefined : cutting.id);
   }
   const later = await tx.productionScheduleSessakuPieceSet.findMany({
     where: { csvDashboardId: set.csvDashboardId, OR: [{ sourcePieceSetId: set.id }, { pieces: { some: { sourcePieceId: { in: set.pieces.map((piece) => piece.id) } } } }] },
@@ -225,7 +237,7 @@ export async function reconcileSessakuPieceQuantities(tx: Prisma.TransactionClie
   const plan = planSessakuPieceQuantities(set.pieces, nextTotal, source.external, set.nextPosition, protectedIds, unitSplitEnabled, undefined, enteredPieceIds);
   const removed = set.pieces.filter((piece) => !plan.pieces.some((next) => next.id === piece.id)).map((piece) => piece.id);
   // Never discard completed evidence in a later process to satisfy a reduced cutting plan.
-  const laterDetails = await Promise.all(later.map((process) => readQuantitySource(tx, process)));
+  const laterDetails = await Promise.all(later.map((process) => readQuantitySource(tx, process, winners)));
   const plannedTotal = plan.pieces.reduce((sum, piece) => sum + piece.quantity, 0);
   const cuttingShrinks = plannedTotal < set.pieces.reduce((sum, piece) => sum + piece.quantity, 0);
   if (later.some((process, index) => laterDetails[index].hasWinner && (
@@ -266,12 +278,11 @@ export async function reconcileSessakuPieceQuantities(tx: Prisma.TransactionClie
       }
       continue;
     }
-    if (!process.sourcePieceSetId) await tx.productionScheduleSessakuPieceSet.update({ where: { id: process.id }, data: { sourcePieceSetId: set.id } });
     const total = detail.plannedQuantity ?? nextTotal ?? plan.pieces.reduce((sum, piece) => sum + piece.quantity, 0);
     const laterPlan = planLaterProcessPieceQuantities(process.pieces as LinkedQuantityPiece[], plan.pieces, total, detail.external, process.nextPosition, false, protectedIds);
     if (!process.pieces.length && detail.manualCompleted) laterPlan.pieces = laterPlan.pieces.map((piece) => ({ ...piece, isCompleted: true }));
-    await saveQuantityPlan(tx, process, laterPlan, total, new Map(laterPlan.pieces.map((piece) => [piece.id, piece.sourcePieceId])));
-    await reconcileSessakuPieceProgress(tx, process, { emptyIsIncomplete: true });
+    await saveQuantityPlan(tx, process, laterPlan, total, new Map(laterPlan.pieces.map((piece) => [piece.id, piece.sourcePieceId])), false, process.sourcePieceSetId ? undefined : set.id);
+    await reconcileSessakuPieceProgress(tx, process, { emptyIsIncomplete: true, winner: winners?.get(encodeSessakuPieceKey(process)) });
   }
   if (removed.length) await removeQuantityPieces(tx, set.csvDashboardId, removed);
   return changed;

@@ -1,6 +1,7 @@
+import { SharpProcessError } from './raster/sharp-process.js';
 import { SignageA2uiDataService } from './signage-a2ui-data.service.js';
 import { SignageA2uiRenderer } from './signage-a2ui-renderer.js';
-import sharp from 'sharp';
+import { drawRaster } from './raster/raster.js';
 import path from 'path';
 import { promises as fs } from 'fs';
 import type { SignageService, SignageContentResponse } from './signage.service.js';
@@ -99,6 +100,9 @@ type VisualizationDashboardRow = Awaited<ReturnType<typeof prisma.visualizationD
 const WIDTH = parseInt(process.env.SIGNAGE_RENDER_WIDTH || '1920', 10);
 const HEIGHT = parseInt(process.env.SIGNAGE_RENDER_HEIGHT || '1080', 10);
 const BACKGROUND = '#020617';
+const screenJpeg = { format: 'jpeg', quality: 90, mozjpeg: true } as const;
+const fillScreen = { width: WIDTH, height: HEIGHT, fit: 'fill' } as const;
+const containScreen = { width: WIDTH, height: HEIGHT, fit: 'contain', background: BACKGROUND } as const;
 
 type ToolItem = NonNullable<SignageContentResponse['tools']>[number] & {
   isOver12Hours?: boolean;
@@ -138,6 +142,8 @@ export class SignageRenderer {
     string,
     Promise<SelfInspectionMachineBoardRotationViewModel>
   > | null = null;
+  /** 1回の更新の間だけ、同じ中身の持出一覧の絵を端末どうしで使い回す */
+  private toolsImageCache: Map<string, Buffer> | null = null;
   private readonly csvDashboardPageState = new Map<string, { lastPageNumber: number; lastRenderedAt: number }>();
   private lastCpuSample: { idle: number; total: number } | null = null;
   private readonly csvDashboardTemplateRenderer = new CsvDashboardTemplateRenderer();
@@ -152,7 +158,6 @@ export class SignageRenderer {
   private makeSvgLoanGridDependencies(): SvgLoanGridDependencies {
     return {
       escapeXml,
-      generateId: (prefix) => this.generateId(prefix),
       encodeLocalImageAsBase64: (localPath, width, height, fit) =>
         this.encodeLocalImageAsBase64(localPath, width, height, fit),
       resolveThumbnailLocalPath: (thumbnailUrl) => this.resolveThumbnailLocalPath(thumbnailUrl),
@@ -169,10 +174,12 @@ export class SignageRenderer {
     clientKeysRendered: number;
   }> {
     this.selfInspectionMachineBoardViewModelCache = new Map();
+    this.toolsImageCache = new Map();
     try {
       return await this.renderCurrentContentInner();
     } finally {
       this.selfInspectionMachineBoardViewModelCache = null;
+      this.toolsImageCache = null;
     }
   }
 
@@ -251,7 +258,11 @@ export class SignageRenderer {
   async renderPdfPreviewToBuffer(pdfId: string): Promise<Buffer | null> {
     const [page] = await this.signageService.getPdfPages(pdfId, { enabledOnly: true });
     const pagePath = page && this.resolvePdfPageLocalPath(page);
-    return pagePath ? sharp(pagePath).resize(320, 180, { fit: 'contain', background: BACKGROUND }).jpeg().toBuffer() : null;
+    return pagePath ? drawRaster({
+      path: pagePath,
+      resize: { width: 320, height: 180, fit: 'contain', background: BACKGROUND },
+      format: 'jpeg',
+    }) : null;
   }
 
   async renderBuiltinPreviewToBuffer(layoutConfig: SignageLayoutConfig): Promise<Buffer> {
@@ -269,18 +280,20 @@ export class SignageRenderer {
       return await this.renderContentBody(content);
     }
     if (content.emergency?.messageOnly) {
-      return await sharp(Buffer.from(buildEmergencyMessageSvg(emergencyMessage, WIDTH, HEIGHT)))
-        .jpeg({ quality: 90, mozjpeg: true })
-        .toBuffer();
+      return await drawRaster({
+        svg: buildEmergencyMessageSvg(emergencyMessage, WIDTH, HEIGHT),
+        ...screenJpeg,
+      });
     }
     // PDF・持出一覧と一緒に出すときは、上部に赤い帯でメッセージを重ねる
     const body = await this.renderContentBody(content);
-    const band = await sharp(Buffer.from(buildEmergencyBandSvg(emergencyMessage, WIDTH, HEIGHT))).png().toBuffer();
-    return await sharp(body)
-      .resize(WIDTH, HEIGHT, { fit: 'contain', background: BACKGROUND })
-      .composite([{ input: band, top: 0, left: 0 }])
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    const band = await drawRaster({ svg: buildEmergencyBandSvg(emergencyMessage, WIDTH, HEIGHT), format: 'png' });
+    return await drawRaster({
+      buffer: body,
+      resize: containScreen,
+      composite: [{ input: band, top: 0, left: 0 }],
+      ...screenJpeg,
+    });
   }
 
   private async renderContentBody(content: SignageContentResponse): Promise<Buffer> {
@@ -531,26 +544,28 @@ export class SignageRenderer {
         // before composite internally, so keeping the logical-canvas coordinates
         // here would otherwise make placement depend on the input canvas size.
         overlays.push({
-          input: await sharp(output.buffer)
-            .resize(Math.max(1, Math.round(element.width * scaleX)), Math.max(1, Math.round(element.height * scaleY)), { fit: 'fill' })
-            .png()
-            .toBuffer(),
+          input: await drawRaster({
+            buffer: output.buffer,
+            resize: { width: Math.max(1, Math.round(element.width * scaleX)), height: Math.max(1, Math.round(element.height * scaleY)), fit: 'fill' },
+            format: 'png',
+          }),
           left: Math.round(element.x * scaleX),
           top: Math.round(element.y * scaleY),
         });
       } catch (error) {
         logger.warn({ err: error, elementId: element.id }, 'Signage canvas visualization element failed');
-        if (options.failOnVisualizationError) {
+        if (options.failOnVisualizationError || error instanceof SharpProcessError) {
           throw error;
         }
       }
     }
 
-    return await sharp(Buffer.from(svg))
-      .resize(WIDTH, HEIGHT, { fit: 'fill' })
-      .composite(overlays)
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({
+      svg,
+      resize: fillScreen,
+      composite: overlays,
+      ...screenJpeg,
+    });
   }
 
   private buildCanvasBackgroundSvg(layout: SignageCanvasLayoutConfig): string {
@@ -605,9 +620,7 @@ export class SignageRenderer {
     }
 
     const svg = this.buildPdfScreenSvg(imageBase64, options);
-    return await sharp(Buffer.from(svg), { density: 220 })
-      .jpeg({ quality: 92, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({ svg, density: 220, format: 'jpeg', quality: 92, mozjpeg: true });
   }
 
   private async renderTools(tools: ToolItem[]): Promise<Buffer> {
@@ -616,11 +629,14 @@ export class SignageRenderer {
       ...tool,
       isOver12Hours: isOver12Hours(tool.borrowedAt),
     }));
+    const cacheKey = JSON.stringify([metricsText, enrichedTools]);
+    const cached = this.toolsImageCache?.get(cacheKey);
+    if (cached) return cached;
+
     const svg = await this.buildToolsScreenSvg(enrichedTools, metricsText);
-    return await sharp(Buffer.from(svg), { density: 300 })
-      .resize(WIDTH, HEIGHT, { fit: 'fill' })
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    const image = await drawRaster({ svg, density: 300, resize: fillScreen, ...screenJpeg });
+    this.toolsImageCache?.set(cacheKey, image);
+    return image;
   }
 
   private async renderSplit(tools: ToolItem[], pdfOptions?: SplitPdfOptions, swapSides = false): Promise<Buffer> {
@@ -641,9 +657,7 @@ export class SignageRenderer {
       metricsText,
     }, swapSides);
 
-    return await sharp(Buffer.from(svg), { density: 240 })
-      .jpeg({ quality: 92, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({ svg, density: 240, format: 'jpeg', quality: 92, mozjpeg: true });
   }
 
   /** ページ撮影コンテンツ（SignageWebCapture）の最新画像を全面に収める。未撮影なら案内を出す。 */
@@ -657,23 +671,21 @@ export class SignageRenderer {
     if (!image) {
       return await this.renderMessage('ページ撮影待ち');
     }
-    return await sharp(image)
-      .resize(WIDTH, HEIGHT, { fit: 'contain', background: BACKGROUND })
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({
+      buffer: image,
+      resize: containScreen,
+      ...screenJpeg,
+    });
   }
 
   async renderMessage(message: string, customWidth = WIDTH): Promise<Buffer> {
     const svg = this.buildMessageScreenSvg(message, customWidth);
-    return await sharp(Buffer.from(svg), { density: 240 })
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({ svg, density: 240, ...screenJpeg });
   }
 
   private async buildToolsScreenSvg(tools: ToolItem[], metricsText?: string | null): Promise<string> {
     const scale = WIDTH / 1920;
     const outerPadding = Math.round(2 * scale); // 最小限の枠余白で上貼り付きを防止
-    const gradientId = this.generateId('bg');
     const panelWidth = WIDTH - outerPadding * 2;
     const panelHeight = HEIGHT - outerPadding * 2;
     const panelX = outerPadding;
@@ -711,13 +723,13 @@ export class SignageRenderer {
     return `
       <svg width="${WIDTH}" height="${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#020617"/>
             <stop offset="50%" stop-color="#0f172a"/>
             <stop offset="100%" stop-color="#020617"/>
           </linearGradient>
         </defs>
-        <rect width="100%" height="100%" fill="url(#${gradientId})" />
+        <rect width="100%" height="100%" fill="url(#bg)" />
 
         <g>
           <rect x="${panelX}" y="${panelY}" rx="${panelRadius}" ry="${panelRadius}" width="${panelWidth}" height="${panelHeight}"
@@ -743,7 +755,6 @@ export class SignageRenderer {
     const scale = WIDTH / 1920;
     const outerPadding = 0;
     const panelGap = Math.round(12 * scale); // ペイン間に少し余裕
-    const gradientId = this.generateId('bg');
     const leftWidth = Math.round((WIDTH - outerPadding * 2 - panelGap) * 0.58);
     const rightWidth = WIDTH - outerPadding * 2 - panelGap - leftWidth;
     const panelHeight = HEIGHT - outerPadding * 2;
@@ -809,13 +820,13 @@ export class SignageRenderer {
     return `
       <svg width="${WIDTH}" height="${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#020617"/>
             <stop offset="50%" stop-color="#0d162c"/>
             <stop offset="100%" stop-color="#020617"/>
           </linearGradient>
         </defs>
-        <rect width="100%" height="100%" fill="url(#${gradientId})" />
+        <rect width="100%" height="100%" fill="url(#bg)" />
 
         <g>
           <rect x="${leftX}" y="${outerPadding}" width="${leftWidth}" height="${panelHeight}"
@@ -907,10 +918,11 @@ export class SignageRenderer {
 
     // 重要: デフォルト(fit=cover)だと、SVGの縦横比が16:9でない場合に左右/上下がトリミングされ
     // 表示が見切れる。サイネージでは「見切れない」ことを優先して contain に固定する。
-    return await sharp(Buffer.from(svg))
-      .resize(targetWidth, targetHeight, { fit: 'contain', background: BACKGROUND })
-      .jpeg({ quality: 90 })
-      .toBuffer();
+    return await drawRaster({
+      svg,
+      resize: { width: targetWidth, height: targetHeight, fit: 'contain', background: BACKGROUND },
+      format: 'jpeg', quality: 90,
+    });
   }
 
   /**
@@ -929,10 +941,11 @@ export class SignageRenderer {
 
     if (!dashboard || !dashboard.enabled) {
       const fallback = await this.renderMessage('可視化が見つかりません', targetWidth);
-      return await sharp(fallback)
-        .resize(targetWidth, targetHeight, { fit: 'contain', background: BACKGROUND })
-        .jpeg({ quality: 90 })
-        .toBuffer();
+      return await drawRaster({
+        buffer: fallback,
+        resize: { width: targetWidth, height: targetHeight, fit: 'contain', background: BACKGROUND },
+        format: 'jpeg', quality: 90,
+      });
     }
 
     const output = await this.visualizationService.renderToBuffer(
@@ -956,12 +969,13 @@ export class SignageRenderer {
     const normalized =
       output.contentType === 'image/jpeg'
         ? output.buffer
-        : await sharp(output.buffer).jpeg({ quality: 90 }).toBuffer();
+        : await drawRaster({ buffer: output.buffer, format: 'jpeg', quality: 90 });
 
-    return await sharp(normalized)
-      .resize(targetWidth, targetHeight, { fit: 'contain', background: BACKGROUND })
-      .jpeg({ quality: 90 })
-      .toBuffer();
+    return await drawRaster({
+      buffer: normalized,
+      resize: { width: targetWidth, height: targetHeight, fit: 'contain', background: BACKGROUND },
+      format: 'jpeg', quality: 90,
+    });
   }
 
   private async renderKioskProgressOverviewFull(
@@ -992,10 +1006,7 @@ export class SignageRenderer {
     const pageItems = sliceProgressOverviewItems(scheduled, pageIndex, seibanPerPage);
     const svg = buildKioskProgressOverviewSvg(pageItems, WIDTH, HEIGHT);
 
-    return await sharp(Buffer.from(svg), { density: 220 })
-      .resize(WIDTH, HEIGHT, { fit: 'fill' })
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({ svg, density: 220, resize: fillScreen, ...screenJpeg });
   }
 
   private async renderKioskLeaderOrderCardsFull(
@@ -1030,19 +1041,13 @@ export class SignageRenderer {
     const pageCards = sliceLeaderOrderCardPage(cards, pageIndex, cardsPerPage);
     const svg = buildLeaderOrderCardsSvg(pageCards, WIDTH, HEIGHT);
 
-    return await sharp(Buffer.from(svg), { density: 220 })
-      .resize(WIDTH, HEIGHT, { fit: 'fill' })
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({ svg, density: 220, resize: fillScreen, ...screenJpeg });
   }
 
   private async renderMobilePlacementPartsShelfGridFull(maxItemsPerZone: number): Promise<Buffer> {
     const vm = await buildMobilePlacementPartsShelfGridViewModel(maxItemsPerZone);
     const svg = buildMobilePlacementPartsShelfGridSvg(vm, WIDTH, HEIGHT);
-    return await sharp(Buffer.from(svg), { density: 220 })
-      .resize(WIDTH, HEIGHT, { fit: 'fill' })
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({ svg, density: 220, resize: fillScreen, ...screenJpeg });
   }
 
   private buildSelfInspectionMachineBoardViewModelCacheKey(
@@ -1193,10 +1198,7 @@ export class SignageRenderer {
     }
 
     const svg = buildSelfInspectionMachineBoardSvg(page, WIDTH, HEIGHT);
-    return await sharp(Buffer.from(svg), { density: 220 })
-      .resize(WIDTH, HEIGHT, { fit: 'fill' })
-      .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
+    return await drawRaster({ svg, density: 220, resize: fillScreen, ...screenJpeg });
   }
 
   /**
@@ -1229,12 +1231,14 @@ export class SignageRenderer {
     if (leftDashboard?.enabled && rightDashboard?.enabled
       && isDarkSplitRendererPair(leftDashboard.rendererType, rightDashboard.rendererType)) {
       const { paneWidth, paneHeight } = computeDarkSplitPaneSize(WIDTH, HEIGHT);
-      const panes = await Promise.all([leftDashboard, rightDashboard].map((dashboard) =>
+      const drawing = [leftDashboard, rightDashboard].map((dashboard) =>
         this.renderVisualizationDashboard(dashboard.id, {
           canvasWidth: paneWidth, canvasHeight: paneHeight, dashboard, darkSplit: true,
         })
-      ));
-      return composeDarkSplit(panes, WIDTH, HEIGHT);
+      );
+      // Let both panes finish even if one fails, so neither keeps drawing after this update ends.
+      await Promise.allSettled(drawing);
+      return composeDarkSplit(await Promise.all(drawing), WIDTH, HEIGHT);
     }
 
     // buildSplitWithPanesSvg と同じレイアウト計算で、CSV/可視化をペインサイズに合わせてレンダリングする
@@ -1298,10 +1302,7 @@ export class SignageRenderer {
       rightImageBase64
     );
 
-    return await sharp(Buffer.from(svg))
-      .resize(WIDTH, HEIGHT)
-      .jpeg({ quality: 90 })
-      .toBuffer();
+    return await drawRaster({ svg, resize: { width: WIDTH, height: HEIGHT }, format: 'jpeg', quality: 90 });
   }
 
   /**
@@ -1326,7 +1327,6 @@ export class SignageRenderer {
     const geometry = computeSplitPaneGeometry({ width: WIDTH, height: HEIGHT });
     const scale = geometry.scale;
     const outerPadding = geometry.outerPadding;
-    const gradientId = this.generateId('bg');
     const leftWidth = geometry.leftWidth;
     const rightWidth = geometry.rightWidth;
     const panelHeight = geometry.panelHeight;
@@ -1453,13 +1453,13 @@ export class SignageRenderer {
     return `
       <svg width="${WIDTH}" height="${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#020617"/>
             <stop offset="50%" stop-color="#0d162c"/>
             <stop offset="100%" stop-color="#020617"/>
           </linearGradient>
         </defs>
-        <rect width="100%" height="100%" fill="url(#${gradientId})" />
+        <rect width="100%" height="100%" fill="url(#bg)" />
 
         <g>
           <rect x="${leftX}" y="${outerPadding}" width="${leftWidth}" height="${panelHeight}"
@@ -1489,7 +1489,6 @@ export class SignageRenderer {
   private buildPdfScreenSvg(imageBase64: string, options?: PdfRenderOptions): string {
     const scale = WIDTH / 1920;
     const outerPadding = 0;
-    const gradientId = this.generateId('bg');
     const panelWidth = WIDTH - outerPadding * 2;
     const panelHeight = HEIGHT - outerPadding * 2;
     const panelRadius = Math.round(10 * scale);
@@ -1506,13 +1505,13 @@ export class SignageRenderer {
     return `
       <svg width="${WIDTH}" height="${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#030712"/>
             <stop offset="45%" stop-color="#0f172a"/>
             <stop offset="100%" stop-color="#020617"/>
           </linearGradient>
         </defs>
-        <rect width="100%" height="100%" fill="url(#${gradientId})" />
+        <rect width="100%" height="100%" fill="url(#bg)" />
         <rect x="${outerPadding}" y="${outerPadding}" width="${panelWidth}" height="${panelHeight}"
           rx="${panelRadius}" ry="${panelRadius}" fill="rgba(15,23,42,0.65)" stroke="rgba(255,255,255,0.08)" />
 
@@ -1532,18 +1531,17 @@ export class SignageRenderer {
 
   private buildMessageScreenSvg(message: string, customWidth: number): string {
     const scale = WIDTH / 1920;
-    const gradientId = this.generateId('bg');
     const fontSize = Math.round(48 * scale);
     return `
       <svg width="${customWidth}" height="${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#030712"/>
             <stop offset="50%" stop-color="#0f172a"/>
             <stop offset="100%" stop-color="#031525"/>
           </linearGradient>
         </defs>
-        <rect width="100%" height="100%" fill="url(#${gradientId})" />
+        <rect width="100%" height="100%" fill="url(#bg)" />
         <text x="50%" y="50%" text-anchor="middle" dominant-baseline="middle"
           font-size="${fontSize}" font-weight="600" fill="#e2e8f0" font-family="sans-serif">
           ${escapeXml(message)}
@@ -1598,15 +1596,14 @@ export class SignageRenderer {
     fit: 'cover' | 'contain'
   ): Promise<string | null> {
     try {
-      const buffer = await sharp(localPath)
-        .resize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), {
-          fit,
-          background: BACKGROUND,
-        })
-        .jpeg({ quality: 90 })
-        .toBuffer();
+      const buffer = await drawRaster({
+        path: localPath,
+        resize: { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)), fit, background: BACKGROUND },
+        format: 'jpeg', quality: 90,
+      });
       return `data:image/jpeg;base64,${buffer.toString('base64')}`;
     } catch (error) {
+      if (error instanceof SharpProcessError) throw error;
       logger.warn({ err: error }, 'Failed to encode image for signage');
       return null;
     }
@@ -1618,10 +1615,6 @@ export class SignageRenderer {
       return null;
     }
     return await this.encodeLocalImageAsBase64(localPath, width, height, 'contain');
-  }
-
-  private generateId(prefix: string): string {
-    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   }
 
   private resolveThumbnailLocalPath(thumbnailUrl: string): string | null {

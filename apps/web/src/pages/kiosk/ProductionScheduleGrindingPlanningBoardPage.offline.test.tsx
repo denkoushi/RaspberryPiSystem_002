@@ -10,6 +10,7 @@ import * as telemetry from '../../features/kiosk/errorTelemetry';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineConfig';
 import { usePlanningBoardOffline } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
+import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardRefreshPhase';
 import { clearPlanningBoardLocalSnapshots } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotStore';
 import { mockSnapshotDb } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotTestDb';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
@@ -52,6 +53,8 @@ describe('planning board offline page', () => {
   let get: ReturnType<typeof vi.spyOn>;
   const probeCalls = () => get.mock.calls.filter(([url, config]) => config?.kioskTelemetry === 'background' && !String(url).endsWith('/arrival-revision'));
   beforeEach(() => {
+    // Pin the page phase: a random refresh inside a clock test re-samples the second-rounded server Date.
+    setPlanningBoardRefreshPhaseForTest(0);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
     localStorage.clear(); reachable = true; current = board();
     mockSnapshotDb();
@@ -79,7 +82,7 @@ describe('planning board offline page', () => {
     });
     vi.spyOn(api, 'post').mockResolvedValue(response({ chipsByPartKey: {} }));
   });
-  afterEach(async () => { cleanup(); await clearPlanningBoardLocalSnapshots(); vi.unstubAllGlobals(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
+  afterEach(async () => { cleanup(); setPlanningBoardRefreshPhaseForTest(); await clearPlanningBoardLocalSnapshots(); vi.unstubAllGlobals(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
   const mount = async (waitForSecondProbe = true, clock = false, localOperationEnabled = true) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     render(<QueryClientProvider client={client}><PlanningBoardOfflineProvider config={{ ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true, localOperationEnabled }}><Inspect />{clock && <ClockHarness />}<PlanningBoardPage /></PlanningBoardOfflineProvider></QueryClientProvider>);

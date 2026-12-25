@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,26 @@ import { logger } from '../../lib/logger.js';
 
 const log = logger.child({ component: 'drawingBaselinePlacementWorker' });
 const SCRIPT_NAME = 'scripts/part-measurement/drawing-baseline-placement-worker.py';
+// Upper bound of the peak of the worker, its subprocesses and its temporary files together, measured with the production
+// image on a Mac for a view that fills its sheet: 1008 MB at 16 MP, 1889 MB at 62 MP and 3419 MB at 124 MP.
+// Drawings with smaller views peak lower (798, 1289 and 2159 MB for the same three).
+// The start margin is well above the running floor, so that a drawing admitted with just enough memory is not stopped
+// by its own peak. The rest is headroom left for the API.
+export const BASE_MEMORY_MB = 700;
+const MEMORY_MB_PER_MEGAPIXEL = 22;
+export const START_MARGIN_MB = 700;
+export const MIN_RUNNING_AVAILABLE_MB = 450;
+const MEMORY_CHECK_MS = 2000;
+
+// Null where /proc/meminfo cannot be read (macOS etc.), which turns the memory guard off.
+export function readMemAvailableMb(): number | null {
+  try {
+    const match = /^MemAvailable:\s+(\d+) kB$/m.exec(readFileSync('/proc/meminfo', 'utf8'));
+    return match ? Number(match[1]) / 1024 : null;
+  } catch {
+    return null;
+  }
+}
 
 function defaultWorkerScriptPath(): string {
   const override = process.env.PART_MEASUREMENT_DRAWING_BASELINE_PLACEMENT_WORKER?.trim();
@@ -41,7 +61,10 @@ function workerEnv(folder: string): NodeJS.ProcessEnv {
   return { ...Object.fromEntries(names.map(name => [name, process.env[name]])), TMPDIR: folder };
 }
 
-type WorkerCode = 'spawn' | 'timeout' | 'aborted' | 'exit' | 'protocol' | 'worker';
+type WorkerCode = 'spawn' | 'timeout' | 'aborted' | 'exit' | 'protocol' | 'worker'
+  | 'memory' // this drawing does not fit now, a smaller one may
+  | 'memory-none' // no drawing fits now
+  | 'memory-running'; // stopped after the start
 
 export class BaselineWorkerError extends Error {
   constructor(readonly code: WorkerCode, message: string = code) {
@@ -77,10 +100,21 @@ async function terminateGroup(pid: number) {
 }
 
 export class DrawingBaselinePlacementWorkerClient {
-  constructor(private readonly python = readPythonBin(), private readonly script = defaultWorkerScriptPath()) {}
+  constructor(
+    private readonly python = readPythonBin(),
+    private readonly script = defaultWorkerScriptPath(),
+    private readonly readAvailableMb = readMemAvailableMb
+  ) {}
 
   async compute(request: Request): Promise<Result> {
     if (request.signal?.aborted) throw new BaselineWorkerError('aborted');
+    const { width, height } = request.dimensionMap.image;
+    const requiredMb = BASE_MEMORY_MB + START_MARGIN_MB + MEMORY_MB_PER_MEGAPIXEL * (width * height / 1_000_000);
+    const availableMb = this.readAvailableMb();
+    if (availableMb !== null && availableMb < requiredMb) {
+      throw new BaselineWorkerError(availableMb < BASE_MEMORY_MB + START_MARGIN_MB ? 'memory-none' : 'memory',
+        `needs ${Math.round(requiredMb)} MB, ${Math.round(availableMb)} MB available`);
+    }
     // A killed worker cannot clean up after itself, so its temporary files live in a folder owned here.
     const folder = await mkdtemp(path.join(tmpdir(), 'baseline-worker-'));
     try {
@@ -110,6 +144,12 @@ export class DrawingBaselinePlacementWorkerClient {
     const abort = () => fail(new BaselineWorkerError('aborted'));
     signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => fail(new BaselineWorkerError('timeout')), timeoutMs);
+    const memoryTimer = setInterval(() => {
+      const availableMb = this.readAvailableMb();
+      if (availableMb !== null && availableMb < MIN_RUNNING_AVAILABLE_MB) {
+        fail(new BaselineWorkerError('memory-running', `stopped with ${Math.round(availableMb)} MB available`));
+      }
+    }, MEMORY_CHECK_MS);
     child.on('error', (err) => fail(new BaselineWorkerError('spawn', err.message)));
     child.stdin.on('error', () => fail(new BaselineWorkerError('exit')));
     child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-500); });
@@ -166,6 +206,7 @@ export class DrawingBaselinePlacementWorkerClient {
       throw error;
     } finally {
       clearTimeout(timer);
+      clearInterval(memoryTimer);
       signal?.removeEventListener('abort', abort);
     }
   }

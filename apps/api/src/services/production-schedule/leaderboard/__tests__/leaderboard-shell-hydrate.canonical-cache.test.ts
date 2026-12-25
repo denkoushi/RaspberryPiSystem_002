@@ -58,8 +58,6 @@ function fetchRows(params: {
   siteScopedGlobalRankLocation?: string;
   includePlanningDetails?: boolean;
   includeRank?: boolean;
-  planningSource?: boolean;
-  planningDetailsOnly?: boolean;
   siteKey?: string;
   generationToken?: string;
   canonical?: boolean;
@@ -71,8 +69,6 @@ function fetchRows(params: {
     leaderboardMaterializedBaseWhere: baseWhere,
     includePlanningDetails: params.includePlanningDetails,
     includeRank: params.includeRank,
-    planningSource: params.planningSource,
-    planningDetailsOnly: params.planningDetailsOnly,
     ...(params.canonical === false
       ? {}
       : {
@@ -153,7 +149,7 @@ describe('leaderboard hydrate canonical cache flow', () => {
       rows: oldSeed,
       coverage: 'identity'
     });
-    await fetchRows({ rowIds: ['row-1'], includeRank: true, planningSource: true });
+    await fetchRows({ rowIds: ['row-1'], includeRank: true });
     const oldReader = await fetchRows({ rowIds: ['row-1'], includeRank: true });
 
     expect(oldReader[0]?.rowData).toEqual(oldRow.rowData);
@@ -164,7 +160,7 @@ describe('leaderboard hydrate canonical cache flow', () => {
     expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
   });
 
-  it('shares planning supplement results back to the old hydrate reader without losing identity or rank', async () => {
+  it('keeps planning details separate from the identity cache', async () => {
     const seeded = row('row-1', {
       rowData: {
         ProductNo: 'PRODUCT-1',
@@ -210,14 +206,12 @@ describe('leaderboard hydrate canonical cache flow', () => {
     const planning = await fetchRows({
       rowIds: ['row-1'],
       includePlanningDetails: true,
-      includeRank: false,
-      planningSource: true,
-      planningDetailsOnly: true
+      includeRank: false
     });
     expect(planning[0]?.planningDetail?.plannedQuantity).toBe(5);
 
     const oldReader = await fetchRows({ rowIds: ['row-1'], includeRank: false });
-    expect(oldReader[0]?.planningDetail?.plannedQuantity).toBe(5);
+    expect(oldReader[0]?.planningDetail).toBeUndefined();
     expect(oldReader[0]?.rowData).toEqual(seeded.rowData);
     expect(oldReader[0]?.processingOrder).toBe(7);
     expect(oldReader[0]?.globalRank).toBe(3);

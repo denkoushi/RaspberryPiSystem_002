@@ -68,7 +68,7 @@ describe('planning source bounded winner scope', () => {
 
   it('never sends the 107k winner array in category/progress selection or hydrate, and retains source fields', async () => {
     const cutoff = new Date('2026-11-13T15:00:00Z');
-    mocks.seenRuns.mockResolvedValue(Array.from({ length: 4 }, (_, i) => ({ status: 'COMPLETED', messageId: `${i}`, rowSeenRecordedAt: updatedAt, sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: updatedAt })));
+    mocks.seenRuns.mockResolvedValue([{ sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: updatedAt }]);
     const allWinnerIds = [...winnerIds, ...Array.from({ length: 107_000 }, (_, i) => `unrelated-${i}`)];
     const queries: Prisma.Sql[] = [];
     let manualCompletion = true;
@@ -95,12 +95,10 @@ describe('planning source bounded winner scope', () => {
         }));
       }
       // Hydration still receives explicit IDs only, all already winner-filtered.
-      const ids = [...new Set(query.values.filter((v): v is string => typeof v === 'string' && candidates.some((r) => r.id === v)))];
+      const ids = query.values.find((v): v is string[] => Array.isArray(v)) ?? [];
       expect(ids).not.toContain('b');
-      return ids.map((id) => {
-        const r = candidates.find((candidate) => candidate.id === id)!;
-        return { ...r, rowData: query.sql.includes('NULL::jsonb') ? null : r.rowData };
-      });
+      // SQL returns rows in no fixed order; the caller restores the requested order.
+      return [...ids].reverse().map((id) => candidates.find((candidate) => candidate.id === id)!);
     });
 
     const params = { siteKey: 'site-a', category: 'grinding' as const, fseibans: [' ORDER-A ', 'ORDER-A'], leaderboardGenerationToken: 'generation-a' };
@@ -117,16 +115,16 @@ describe('planning source bounded winner scope', () => {
     })));
     expect(queries.filter((q) => q.sql.includes('ROW_NUMBER()'))).toHaveLength(1);
     expect(queries.filter((q) => q.sql.includes('ORDER BY "CsvDashboardRow"."id" ASC'))).toHaveLength(1);
-    expect(queries.filter((q) => q.sql.includes('ORDER BY array_position'))).toHaveLength(2);
+    expect(queries.filter((q) => q.sql.includes('AS "seibanJoinKey"'))).toHaveLength(1);
     // Other callers (including load summary) still receive the original complete baseWhere.
     expect(source.baseWhere.values).toContainEqual(allWinnerIds);
 
     queries.length = 0;
     expect(await readPlanningSource(params)).toEqual(source);
-    expect(queries).toHaveLength(1); // Scope selection runs again, while both projections hit the cache.
+    expect(queries).toHaveLength(3); // Selection, hydration and progress bypass the shared row cache.
     const scoped = await readPlanningSource({ ...params, plantScope: planningPlantScope(new Set(['100']), 'mishima') });
     expect(scoped.progressRows.map(row => row.rowId)).toEqual(['c', 'd']);
-    expect(queries.at(-1)?.values).toContainEqual(['100']);
+    expect(queries.at(-3)?.values).toContainEqual(['100']);
     manualCompletion = false;
     const next = await readPlanningSource({ ...params, leaderboardGenerationToken: 'generation-b' });
     expect(next.progressRows[0]).toMatchObject({ rowId: 'a', isCompleted: false });

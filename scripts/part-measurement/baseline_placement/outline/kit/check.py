@@ -44,22 +44,26 @@ for x,a,b in getattr(spec,'UNSURE_V',[]):
     x2=snapV(x,a,b); segs.append(('unsure',[(x2,y) for y in range(a,b+1)],f'?V{x}'))
 # 穴(円): 輪の形で探し、上下左右に中心線の腕がある丸だけ残す。手直しは spec.HOLE_DROP / HOLE_ADD
 X0,Y0,X1,Y1=spec.ROI
-inkf=ink.astype(np.float32)[Y0:Y1,X0:X1]
+inkf=ink[Y0:Y1,X0:X1].astype(np.float32)
 def ring(r,w=0.7):
     k=int(math.ceil(r+2));yy,xx=np.mgrid[-k:k+1,-k:k+1];d=np.hypot(xx,yy)
     m=(np.abs(d-r)<=w).astype(np.float32);return m/m.sum()
-best=np.zeros_like(inkf);bestr=np.zeros_like(inkf)
+# 小数の配列は図の範囲の広さになるので、使い終えたらすぐ捨てて、同時に持つ枚数を減らす(用紙いっぱいの図でも見積もりに収めるため)
+best=np.zeros(inkf.shape,np.float32);bestr=np.zeros(inkf.shape,np.float16)
 for r in np.arange(*getattr(spec,'HOLE_R',(2.5,9.1)),0.5):
-    on=cv2.filter2D(inkf,-1,ring(r))
-    inner=cv2.filter2D(inkf,-1,ring(r-1.6,0.5)) if r>3 else np.zeros_like(inkf)
-    outer=cv2.filter2D(inkf,-1,ring(r+1.6,0.5))
-    s_=on-0.5*np.maximum(inner,outer); s_[on<0.85]=0
-    upd=s_>best;best[upd]=s_[upd];bestr[upd]=r
+    side=cv2.filter2D(inkf,-1,ring(r+1.6,0.5))
+    if r>3: np.maximum(side,cv2.filter2D(inkf,-1,ring(r-1.6,0.5)),out=side)
+    else: np.maximum(side,0,out=side)
+    side*=0.5
+    on=cv2.filter2D(inkf,-1,ring(r)); low=on<0.85
+    on-=side; del side; on[low]=0
+    np.greater(on,best,out=low); np.copyto(best,on,where=low); bestr[low]=r; del on,low
 mx=cv2.dilate(best,np.ones((9,9),np.uint8))
-ys,xs=np.where((best==mx)&(best>0.45))
+hit=best==mx; del mx; hit&=best>0.45
+ys,xs=np.where(hit); rs=bestr[ys,xs]; del inkf,best,bestr,hit
 ib=ink>0;circles=[]
-for x,y in zip(xs,ys):
-    r=float(bestr[y,x]);x=int(x+X0);y=int(y+Y0);d=int(round(r))+3
+for x,y,r in zip(xs,ys,rs):
+    r=float(r);x=int(x+X0);y=int(y+Y0);d=int(round(r))+3
     arms=[ib[y-1:y+2,x+d-1:x+d+2].any(),ib[y-1:y+2,x-d-1:x-d+2].any(),ib[y+d-1:y+d+2,x-1:x+2].any(),ib[y-d-1:y-d+2,x-1:x+2].any()]
     if all(arms) and all(abs(x-a)+abs(y-b)>6 for a,b in getattr(spec,'HOLE_DROP',[])): circles.append((float(x),float(y),r))
 circles+= [tuple(map(float,c)) for c in getattr(spec,'HOLE_ADD',[])]
@@ -135,15 +139,19 @@ json.dump(res,open('check.json','w'),ensure_ascii=False,default=int)
 json.dump(dict(segs=[(k,[list(map(float,p)) for p in pts],n) for k,pts,n in segs],circles=circles),open('truth_main.json','w'))
 print(json.dumps(res,ensure_ascii=False,default=int,indent=0)[:3000])
 # 図
-v=cv2.cvtColor(g,cv2.COLOR_GRAY2BGR); v=(255-(255-np.arange(256))*0.35).astype(np.uint8)[v]  # 明るさごとの対応表(画像全体を小数に広げない)
+# 書き出す範囲と描くもの全部が入る所だけをカラーにする(線を切り抜きの端で切ると画素が変わるため)
+pad=40;tw,th=620,520;tx=range(X0,X1,600);ty=range(Y0,Y1,500)
+ext=[(X0-pad,Y0-pad),(X1+pad,Y1+pad),(max(tx,default=X0)+tw,max(ty,default=Y0)+th)]+[p for _,pts,_ in segs for p in pts]+[(cx+d*r,cy+d*r) for cx,cy,r in circles for d in(-1,1)]
+ox,oy=(max(0,int(n)-16) for n in np.min(ext,0));ex,ey=(int(n)+16 for n in np.max(ext,0))
+v=(255-(255-np.arange(256))*0.35).astype(np.uint8)[g[oy:ey,ox:ex]];v=cv2.cvtColor(v,cv2.COLOR_GRAY2BGR)  # 明るさごとの対応表(画像全体を小数に広げない)
 col={'main':(0,0,230),'conn':(0,140,255),'unsure':(0,200,230)}
 for k,pts,n in segs:
-    p=np.array([[int(round(x)),int(round(y))] for x,y in pts],np.int32)
+    p=np.array([[int(round(x))-ox,int(round(y))-oy] for x,y in pts],np.int32)
     cv2.polylines(v,[p],False,col[k],2)
-for cx,cy,r in circles: cv2.circle(v,(int(cx),int(cy)),int(round(r)),(0,0,230),2)
-for n,e in res['dangling']: cv2.circle(v,tuple(e),9,(230,0,0),2)
-for k,(p,c) in res['bridges'].items(): cv2.circle(v,tuple(p),12,(200,0,200),2)
-pad=40;cv2.imwrite('overlay_full.png',v[max(0,Y0-pad):Y1+pad,max(0,X0-pad):X1+pad])
-for i,yy in enumerate(range(Y0,Y1,500)):
-    for j,xx in enumerate(range(X0,X1,600)):
-        cv2.imwrite(f'ov_tile{i}{j}.png',cv2.resize(v[yy:yy+520,xx:xx+620],None,fx=2,fy=2,interpolation=cv2.INTER_NEAREST))
+for cx,cy,r in circles: cv2.circle(v,(int(cx)-ox,int(cy)-oy),int(round(r)),(0,0,230),2)
+for n,e in res['dangling']: cv2.circle(v,(e[0]-ox,e[1]-oy),9,(230,0,0),2)
+for k,(p,c) in res['bridges'].items(): cv2.circle(v,(p[0]-ox,p[1]-oy),12,(200,0,200),2)
+cv2.imwrite('overlay_full.png',v[max(0,Y0-pad)-oy:Y1+pad-oy,max(0,X0-pad)-ox:X1+pad-ox])
+for i,yy in enumerate(ty):
+    for j,xx in enumerate(tx):
+        cv2.imwrite(f'ov_tile{i}{j}.png',cv2.resize(v[yy-oy:yy-oy+th,xx-ox:xx-ox+tw],None,fx=2,fy=2,interpolation=cv2.INTER_NEAREST))

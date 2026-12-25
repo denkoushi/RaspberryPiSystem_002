@@ -46,6 +46,21 @@ const extractLogicalKey = (rowData: unknown): ProductionScheduleLogicalKey => {
 };
 
 export class ProductionScheduleCleanupService {
+  async deleteExpiredPlanningChanges(nowUtc: Date, db: Pick<Prisma.TransactionClient, '$executeRaw'> = prisma) {
+    // xid8 has ordering but no max aggregate. Advance only over rows actually removed.
+    await db.$executeRaw`
+      WITH removed AS (
+        DELETE FROM "ProductionSchedulePlanningSourceChange"
+        WHERE "recordedAt" < ${nowUtc}::timestamptz - interval '24 hours'
+        RETURNING xid
+      )
+      INSERT INTO "ProductionSchedulePlanningSourceCleanup" AS mark ("deletedThrough")
+      SELECT xid FROM removed ORDER BY xid DESC LIMIT 1
+      ON CONFLICT (singleton) DO UPDATE
+      SET "deletedThrough" = greatest(mark."deletedThrough", excluded."deletedThrough")
+    `;
+  }
+
   /**
    * 取り込み行を「1年超過は保存しない」方針でフィルタする。
    * - production schedule限定で使う想定
@@ -324,6 +339,10 @@ export class ProductionScheduleCleanupService {
     const { deletedCount: deletedDuplicateLosers } = await this.deleteDuplicateLosersGlobal({
       csvDashboardId: params.csvDashboardId,
     });
+
+    if (params.csvDashboardId === PRODUCTION_SCHEDULE_DASHBOARD_ID) {
+      await this.deleteExpiredPlanningChanges(nowUtc);
+    }
 
     logger?.info(
       { csvDashboardId: params.csvDashboardId, deletedExpiredRowsOneYear, deletedDuplicateLosers, thresholdUtc },

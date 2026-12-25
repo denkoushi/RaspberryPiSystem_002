@@ -1,3 +1,4 @@
+import { fetchMaxProductNoWinnerRowIdsForDashboard, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readScheduleRowPresence, buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { Prisma } from '@prisma/client';
@@ -5,7 +6,6 @@ import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { fetchLeaderboardPlanningProgressRows, fetchLeaderboardScheduleHydratedRowsOrderedByIds } from '../leaderboard/leaderboard-shell-hydrate.service.js';
 import type { LeaderboardPlanningProgressRowSql, LeaderboardScheduleRowSql } from '../leaderboard/leaderboard-schedule-row.types.js';
-import { loadLeaderboardCanonicalProgressRows, loadLeaderboardCanonicalRows } from '../leaderboard/leaderboard-canonical-row-cache.js';
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { buildResourceCategoryCondition } from '../production-schedule-query/filters.js';
 import { fetchLeaderboardPlanningScopedParentRows } from '../leaderboard/leaderboard-row-selection.service.js';
@@ -56,7 +56,22 @@ export function registeredSeibansForPlant(
   return order.filter((value) => onPlant.has(value) || (scope.plant === 'mishima' && !withMachine.has(value)));
 }
 
+async function scopedWinners(client: Prisma.TransactionClient, registered: readonly string[]) {
+  const ids = await fetchMaxProductNoWinnerRowIdsForDashboard({
+    prisma: client,
+    csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+    filter: Prisma.sql`BTRIM("r"."rowData"->>'FSEIBAN') = ANY(${[...registered]}::text[])`
+  });
+  return { winnerRowIds: new Set(ids),
+    baseWhere: buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, ids) };
+}
+
 export async function readPlanningSource(params: {
+  client?: Prisma.TransactionClient;
+  policy?: Awaited<ReturnType<typeof getResourceCategoryPolicy>>;
+  presence?: Awaited<ReturnType<typeof readScheduleRowPresence>>;
+  deferPieces?: boolean;
+  scopedWinners?: boolean;
   registeredFseibans?: readonly string[];
   siteKey: string;
   category: GrindingPlanningBoardCategory;
@@ -64,14 +79,15 @@ export async function readPlanningSource(params: {
   plantScope?: ReturnType<typeof planningPlantScope> | Promise<ReturnType<typeof planningPlantScope>>;
   leaderboardGenerationToken?: string;
 }): Promise<PlanningSource> {
-  const generationToken = params.leaderboardGenerationToken ?? await readGrindingPlanningBoardSnapshotGenerationToken();
+  const client = params.client ?? prisma;
+  const generationToken = params.leaderboardGenerationToken ?? await readGrindingPlanningBoardSnapshotGenerationToken(client);
   const order = uniqueFseibans(params.fseibans);
   const registered = params.registeredFseibans ?? [];
   const [{ baseWhere, winnerRowIds }, { presence, policy }, plantScope] = await Promise.all([
-    resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma, { generationToken }),
+    params.scopedWinners ? scopedWinners(client, registered) : resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { generationToken, planningSnapshot: !!params.client }),
     (async () => ({
-      presence: await readScheduleRowPresence(),
-      policy: order.length || registered.length ? await getResourceCategoryPolicy({ siteKey: params.siteKey }) : undefined
+      presence: params.presence ?? await readScheduleRowPresence(client),
+      policy: order.length || registered.length ? params.policy ?? await getResourceCategoryPolicy({ siteKey: params.siteKey }, client) : undefined
     }))(), params.plantScope
   ]);
   if (!policy) {
@@ -82,80 +98,50 @@ export async function readPlanningSource(params: {
   // The scoped rows alone cannot distinguish a seiban on the other plant from one without machine rows.
   // Match the seiban candidates (trimmed, not limited to the current schedule) and filter winners in JS like the scoped read.
   const [seibanResources, scopedRows] = await Promise.all([
-    registered.length ? prisma.$queryRaw<SeibanResource[]>(Prisma.sql`
+    registered.length ? client.$queryRaw<SeibanResource[]>(Prisma.sql`
       SELECT "id", BTRIM("rowData"->>'FSEIBAN') AS "fseiban", "rowData"->>'FSIGENCD' AS "resourceCd"
       FROM "CsvDashboardRow"
       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND BTRIM("rowData"->>'FSEIBAN') IN (${Prisma.join(registered)})
     `).then((rows) => rows.filter((row) => winnerRowIds.has(row.id))) : [],
     order.length ? fetchLeaderboardPlanningScopedParentRows({
+      client,
       leaderboardMaterializedBaseWhere: dashboardWhere,
       winnerRowIds,
-      queryWhere: Prisma.sql`AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
+      queryWhere: Prisma.sql`${params.scopedWinners ? Prisma.sql`AND BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})` : Prisma.empty}
+        AND ("CsvDashboardRow"."rowData"->>'FSEIBAN') IN (${Prisma.join(order)})
         ${plantScope?.where() ?? Prisma.empty}`,
       categoryCondition: buildResourceCategoryCondition(params.category === 'all' ? undefined : params.category, policy),
       completionFilter: 'all'
     }) : []
   ]);
   const orderedRowIds = scopedRows.filter((row) => row.inCategory).map((row) => row.id);
-  const cacheKey = { siteKey: params.siteKey, generationToken };
-
-  // Every hydrate ID comes from the winner-filtered selector above. Under the
-  // explicit ID predicate, dashboard-only WHERE is equivalent to baseWhere.
-  const [identityRows, progressRows] = await Promise.all([loadLeaderboardCanonicalRows({
-    key: { ...cacheKey, rankContext: 'none' },
-    rowIds: orderedRowIds,
-    coverage: 'identity',
-    load: async (missingIds) => {
-      if (missingIds.length === 0) return [];
-      return fetchLeaderboardScheduleHydratedRowsOrderedByIds({
-        orderedRowIds: missingIds,
-        locationKey: params.siteKey,
-        siteScopedGlobalRankLocation: params.siteKey,
-        leaderboardMaterializedBaseWhere: dashboardWhere,
-        leaderboardShellListWhere: dashboardWhere,
-        includeRank: false,
-        canonicalSourceGenerationToken: generationToken,
-        canonicalSourceSiteKey: params.siteKey,
-        maxRows: missingIds.length
-      });
-    }
-  }), loadLeaderboardCanonicalProgressRows({
-    key: cacheKey,
-    rowIds: scopedRows.map((row) => row.id),
-    load: (missingIds) => fetchLeaderboardPlanningProgressRows(missingIds, dashboardWhere)
-  })]);
-  // The detail-only loader relies on the identity cache populated above.
-  const [plannedRows, pieceSets] = await Promise.all([loadLeaderboardCanonicalRows({
-    key: cacheKey,
-    rowIds: orderedRowIds,
-    coverage: 'planning',
-    load: async (missingIds) => {
-      if (missingIds.length === 0) return [];
-      return fetchLeaderboardScheduleHydratedRowsOrderedByIds({
-        orderedRowIds: missingIds,
-        locationKey: params.siteKey,
-        siteScopedGlobalRankLocation: params.siteKey,
-        leaderboardMaterializedBaseWhere: dashboardWhere,
-        leaderboardShellListWhere: dashboardWhere,
-        includePlanningDetails: true,
-        includeRank: false,
-        planningSource: true,
-        planningDetailsOnly: true,
-        canonicalSourceGenerationToken: generationToken,
-        canonicalSourceSiteKey: params.siteKey,
-        maxRows: missingIds.length
-      });
-    }
-  }), readSessakuPieceSets(prisma, identityRows)]);
+  // Keep the selector order for both populations. Progress SQL has no ORDER BY.
+  const [plannedRows, progressRows] = await Promise.all([
+    orderedRowIds.length ? fetchLeaderboardScheduleHydratedRowsOrderedByIds({
+      client,
+      orderedRowIds,
+      locationKey: params.siteKey,
+      siteScopedGlobalRankLocation: params.siteKey,
+      leaderboardMaterializedBaseWhere: dashboardWhere,
+      leaderboardShellListWhere: dashboardWhere,
+      includePlanningDetails: true,
+      includeRank: false,
+      maxRows: orderedRowIds.length
+    }) : [],
+    scopedRows.length ? fetchLeaderboardPlanningProgressRows(scopedRows.map(row => row.id), dashboardWhere, client) : []
+  ]);
+  const byId = new Map(progressRows.map(row => [row.id, row]));
+  const orderedProgress = scopedRows.flatMap(row => byId.get(row.id) ?? []);
+  const pieceSets = params.deferPieces ? undefined : await readSessakuPieceSets(client, plannedRows);
   const details = new Map(plannedRows.map((row) => [row.id, planningDetailToRowDetail(row)]));
   return {
     baseWhere,
     plantRegisteredFseibans: plantScope && registeredSeibansForPlant(registered, seibanResources, plantScope, policy),
     generationToken,
-    rows: identityRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
+    rows: plannedRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
     details,
     pieceSets,
-    progressRows: buildPlanningProgressRows(progressRows, policy.cuttingExcludedResourceCds, plantScope)
+    progressRows: buildPlanningProgressRows(orderedProgress, policy.cuttingExcludedResourceCds, plantScope)
   };
 }
 

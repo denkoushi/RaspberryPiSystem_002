@@ -122,6 +122,22 @@ it('passes over maps of replaced images without charging the limit or an attempt
   expect(failures.upsert).not.toHaveBeenCalled();
 });
 
+it('passes over drawings short of memory without charging the limit or an attempt', async () => {
+  mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_COMPUTE_LIMIT = 1;
+  db.$queryRaw.mockReset().mockResolvedValueOnce([target, target, target]).mockResolvedValue([target]);
+  compute.mockRejectedValueOnce(new BaselineWorkerError('memory'));
+  expect(await service.backfill()).toMatchObject({ scanned: 2, lowMemory: 1, created: 1, failed: 0 });
+  expect(compute).toHaveBeenCalledTimes(2);
+  expect(failures.upsert).not.toHaveBeenCalled();
+});
+
+it('ends the run when no drawing fits in memory', async () => {
+  db.$queryRaw.mockReset().mockResolvedValue([target, target]);
+  compute.mockRejectedValue(new BaselineWorkerError('memory-none'));
+  expect(await service.backfill()).toMatchObject({ scanned: 1, lowMemory: 1, failed: 0 });
+  expect(failures.upsert).not.toHaveBeenCalled();
+});
+
 it.each(['02:40:01', '03:00', '04:59:59'])('does not start at %s JST', async time => {
   now = at(time);
   expect(await service.backfill()).toMatchObject({ scanned: 0 });
@@ -144,12 +160,12 @@ it.each([new InferenceDeferredError(), new InferenceUnavailableError(), new Base
   }
 );
 
-it.each(['model', 'spawn'])('waits for the next night without using up an attempt when the %s side fails', async side => {
+it.each(['model', 'spawn', 'memory-running'] as const)('waits for the next night without using up an attempt when the %s side fails', async side => {
   db.$queryRaw.mockReset().mockResolvedValue([{ ...target, attemptCount: 2 }, target]);
   if (side === 'model') {
     mocks.completeMany.mockRejectedValue(new DOMException('timed out', 'AbortError'));
     compute.mockImplementation(async ({ ask }) => { await ask({ system: 's', text: 't', images: [] }); return result; });
-  } else compute.mockRejectedValue(new BaselineWorkerError('spawn'));
+  } else compute.mockRejectedValue(new BaselineWorkerError(side));
   expect(await service.backfill()).toMatchObject({ scanned: 1, failed: 0, deferred: 1 });
   expect(failures.upsert.mock.calls[0][0].update).toMatchObject({
     reasonCode: 'unavailable', attemptCount: 2, nextAttemptAt: new Date(at('24:00'))

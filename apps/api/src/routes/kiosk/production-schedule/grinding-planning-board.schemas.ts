@@ -1,7 +1,7 @@
 import { ApiError } from '../../../lib/errors.js';
 import { grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { z } from 'zod';
-import { GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH as tagLength, GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT as idLimit, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as itemLimit, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH as tagLength, GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT as idLimit, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as itemLimit, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest } from '@raspi-system/shared-types';
 import { grindingPlanningBoardCategorySchema } from './shared.js';
 import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
@@ -22,7 +22,7 @@ export const querySchema = z.object({
   fseibans: z.string().max(4000).optional(),
   cursor: z.coerce.number().int().min(0).optional(),
   snapshotId: z.string().min(1).max(200).optional(),
-  pageSize: z.coerce.number().int().min(1).max(640).optional(),
+  pageSize: z.coerce.number().int().min(1).max(GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE).optional(),
   completionFilter: z.enum(['all', 'complete', 'incomplete']).default('all')
 }).superRefine((value, context) => {
   if (value.snapshotId && value.cursor == null) {
@@ -67,7 +67,9 @@ const dueSchema = z.discriminatedUnion('kind', [
 
 const specialDueSchema = z.enum(['today', 'overnight']);
 
+const orderId = z.string().min(1).max(2_000);
 export const overridesBodySchema = z.object({
+  reorderSource: scheduleSourceSchema.removeDefault().optional(),
   movedIds: z.array(z.string().min(1).max(2_000)).max(overrideLimit).optional(),
   entryOrder: z.literal(true).optional(),
   dueSource: grindingPlanningBoardDueSourceSchema,
@@ -84,6 +86,8 @@ export const overridesBodySchema = z.object({
     due: dueSchema.optional(),
     specialDue: specialDueSchema.nullable().optional(),
     entered: z.boolean().optional(),
+    restorePosition: z.object({ before: orderId.nullable(), after: orderId.nullable(),
+      sequence: z.number().int().nonnegative() }).optional(),
     alternateRank: z.number().int().min(1).max(2_147_483_647).nullable().optional()
   })).min(1).max(overrideLimit)
 });
@@ -130,7 +134,6 @@ export const resourceOrderBodySchema = z.object({
   placement: z.enum(['before', 'after'])
 });
 
-const orderId = z.string().min(1).max(2_000);
 const rankedItem = z.object({
   itemId: orderId,
   itemRevision: z.string().min(1).max(200),
@@ -164,8 +167,8 @@ function validChecks(value: { itemIds: string[]; itemRevisionTags: string[]; ite
 
 const resourceCd = z.string().trim().min(1).max(20);
 export const resourceOrderBulkBodySchema = z.union([
-  z.object({ ...originalOrder, resourceCd, movedIds: z.array(orderId).max(itemLimit).optional() }),
-  z.object({ ...compactOrder, resourceCd, movedIds: z.union([z.array(orderId).max(idLimit), z.literal('all')]).optional() })
+  z.object({ ...originalOrder, resourceCd, arrivedIds: z.array(orderId).max(itemLimit).optional(), movedIds: z.array(orderId).max(itemLimit).optional() }),
+  z.object({ ...compactOrder, resourceCd, arrivedIds: z.array(orderId).max(idLimit).optional(), movedIds: z.union([z.array(orderId).max(idLimit), z.literal('all')]).optional() })
     .refine(value => validChecks(value, value.movedIds === 'all' ? [] : value.movedIds))
 ]);
 

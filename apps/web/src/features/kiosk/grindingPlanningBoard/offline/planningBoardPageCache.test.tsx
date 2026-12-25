@@ -71,7 +71,7 @@ it('uses the fresh snapshot for continuation and combines reused and changed pag
   mocks.get.mockResolvedValueOnce(unchanged('new')).mockResolvedValueOnce(page('changed', null, 'new'));
   const result = await refresh();
   expect(validators()).toEqual(['W/"first"', 'W/"second"']);
-  expect(config(1).params).toMatchObject({ snapshotId: 'new', cursor: 1, pageSize: 640 });
+  expect(config(1).params).toMatchObject({ snapshotId: 'new', cursor: 1, pageSize: 3840 });
   expect(result.data).toMatchObject({ snapshotId: 'new', items: [{ itemId: 'first' }, { itemId: 'changed' }] });
   mocks.get.mockResolvedValueOnce(unchanged('newer')).mockResolvedValueOnce(unchanged());
   expect((await refresh()).data?.snapshotId).toBe('newer');

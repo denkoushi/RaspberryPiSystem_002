@@ -566,6 +566,7 @@ export async function fetchLeaderboardShellRowsContinuationChunk(params: {
 
 /** Enumerate the registered seiban scope and mark the category subset in the same scan. */
 export async function fetchLeaderboardPlanningScopedParentRows(params: {
+  client?: Prisma.TransactionClient;
   leaderboardMaterializedBaseWhere: Prisma.Sql;
   /** When base WHERE is dashboard-only, intersect scoped candidates with this generation's winners. */
   winnerRowIds?: ReadonlySet<string>;
@@ -583,7 +584,7 @@ export async function fetchLeaderboardPlanningScopedParentRows(params: {
     processChangeResidualStrongEvidenceKeys: params.processChangeResidualStrongEvidenceKeys,
     includeLegacyVisibility: false
   });
-  const rows = await prisma.$queryRaw<Array<{ id: string; inCategory: boolean }>>(Prisma.sql`
+  const rows = await (params.client ?? prisma).$queryRaw<Array<{ id: string; inCategory: boolean }>>(Prisma.sql`
     SELECT "CsvDashboardRow"."id", (TRUE ${params.categoryCondition ?? Prisma.empty}) IS TRUE AS "inCategory"
     FROM "CsvDashboardRow"
     WHERE ${where}

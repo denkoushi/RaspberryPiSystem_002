@@ -274,7 +274,12 @@ const PAGES_WITHOUT_MOBILE_SCREENS: ViewerScreenPage[] = ['haizen', 'history', '
 const BAR_NOTICE_BOTTOM = 88;
 const SETUP_PHOTO_NOTICE_BOTTOM = 168;
 
-export function KioskViewerPage({ startPage = DEFAULT_VIEWER_START_PAGE }: { startPage?: ViewerScreenPage }) {
+export type ViewerPageProps = {
+  startPage?: ViewerScreenPage;
+  inspection?: { preload(): void; open(): void };
+};
+
+export function KioskViewerPage({ startPage = DEFAULT_VIEWER_START_PAGE, inspection }: ViewerPageProps) {
   const query = useViewerData();
   const online = useMobileLinkStatus();
   const tailscaleOff = useServerUnreachableOnWifi();
@@ -288,6 +293,9 @@ export function KioskViewerPage({ startPage = DEFAULT_VIEWER_START_PAGE }: { sta
   const [mobileStarted, setMobileStarted] = useState(!PAGES_WITHOUT_MOBILE_SCREENS.includes(startPage));
   const [workPrewarmed, setWorkPrewarmed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    if (menuOpen) inspection?.preload();
+  }, [menuOpen, inspection]);
   const [signageOpen, setSignageOpen] = useState(false);
   const mobileTab = workTab || moreTab;
   const selectMobile = (tab: ViewerWorkTab | ViewerMenuTab) => {
@@ -298,7 +306,7 @@ export function KioskViewerPage({ startPage = DEFAULT_VIEWER_START_PAGE }: { sta
       return;
     }
     if (tab === 'selfInspection') {
-      // 閲覧アプリ(ViewerRoot)はルーターの外で動くので、検査図面と同じくページを移る。
+      if (inspection) return inspection.open();
       window.location.assign(tabletInspectionList);
       return;
     }
@@ -344,6 +352,7 @@ export function KioskViewerPage({ startPage = DEFAULT_VIEWER_START_PAGE }: { sta
     let idle: number | undefined;
     const start = () => {
       stopWaiting();
+      inspection?.preload();
       if (!loadedStocktakePanel) {
         void loadStocktakePanel().catch(() => { /* A tab press can retry a failed preload. */ });
       }
@@ -367,7 +376,7 @@ export function KioskViewerPage({ startPage = DEFAULT_VIEWER_START_PAGE }: { sta
     wait();
     window.addEventListener('pointerdown', wait, true);
     return stopWaiting;
-  }, [hasData, workPrewarmed]);
+  }, [hasData, workPrewarmed, inspection]);
   useEffect(() => {
     if (!stocktake) return;
     preopenHeldCameraStream(stocktakeCameraConstraints);

@@ -1,5 +1,5 @@
 import { replaceMissingStandardHoursProcesses } from './missing-standard-hours-process.js';
-import { replaceAllWinnerExternalCompletionStatesFromMailSync } from './external-completion/fkojunst-external-completion-sync.repository.js';
+import { EXTERNAL_COMPLETION_TX_TIMEOUT_MS, replaceAllWinnerExternalCompletionStatesFromMailSync } from './external-completion/fkojunst-external-completion-sync.repository.js';
 /**
  * FKOJUNST_Status Gmail CSV sync: read/normalize → FUPDTEDTで最新化 → winner resolve → delete-by-source + createMany.
  */
@@ -37,8 +37,6 @@ const CREATE_MANY_CHUNK_SIZE = 200;
 const PROCESS_CHANGE_RESIDUAL_EVIDENCE_CREATE_MANY_CHUNK_SIZE = 200;
 // Pi5 で100万行以上のソートと分割読みを許す。共通ロックの外で読む。
 const MAIL_READ_TX_TIMEOUT_MS = 900_000;
-// Pi5で約8万行の世代確認と全件置換が60秒を超えるため、同一原子処理の上限を確保する。
-const REPLACEMENT_TX_TIMEOUT_MS = 300_000;
 const REPLACEMENT_TX_MAX_WAIT_MS = 15_000;
 
 const ALLOWED_STATUS = new Set(['C', 'P', 'S', 'R', 'X', 'O']);
@@ -604,7 +602,7 @@ export async function runFkojunstMailReplacementTransaction(
     },
     {
       maxWait: REPLACEMENT_TX_MAX_WAIT_MS,
-      timeout: REPLACEMENT_TX_TIMEOUT_MS,
+      timeout: EXTERNAL_COMPLETION_TX_TIMEOUT_MS,
     }
   );
 }
@@ -652,7 +650,7 @@ export async function runFkojunstMailClearTransaction(
     },
     {
       maxWait: REPLACEMENT_TX_MAX_WAIT_MS,
-      timeout: REPLACEMENT_TX_TIMEOUT_MS,
+      timeout: EXTERNAL_COMPLETION_TX_TIMEOUT_MS,
     }
   );
 }

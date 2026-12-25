@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SEIBAN_MACHINE_NAME_UNREGISTERED_LABEL } from '../constants.js';
@@ -26,9 +25,9 @@ vi.mock('../seiban-machine-name-supplement.repository.js', () => ({
   }),
 }));
 
-/** 機種名クエリに渡した製番（tagged template の 2 番目の値が IN リスト） */
+/** 機種名クエリに渡した製番（tagged template の 2 番目の値が製番の配列） */
 const queriedSeibans = (callIndex = 0): unknown[] =>
-  (queryRaw.mock.calls[callIndex]?.[2] as Prisma.Sql).values;
+  queryRaw.mock.calls[callIndex]?.[2] as unknown[];
 
 describe('resolveSeibanMachineDisplayNames', () => {
   beforeEach(() => {
@@ -112,17 +111,16 @@ describe('resolveSeibanMachineDisplayNamesBatched', () => {
     findByFseibans.mockResolvedValue(new Map());
   });
 
-  it('100件超の入力を分割して解決し、全件を返す', async () => {
-    queryRaw.mockImplementation(async (_strings: string[], _id: unknown, seibans: Prisma.Sql) =>
-      (seibans.values as string[]).map((fseiban) => ({ fseiban, machineName: `機種-${fseiban}` }))
+  it('100件超の入力も1回のクエリで全件を返す', async () => {
+    queryRaw.mockImplementation(async (_strings: string[], _id: unknown, seibans: string[]) =>
+      seibans.map((fseiban) => ({ fseiban, machineName: `機種-${fseiban}` }))
     );
 
     const inputs = Array.from({ length: 130 }, (_, i) => `S-${i + 1}`);
     const result = await resolveSeibanMachineDisplayNamesBatched(inputs);
 
-    expect(queryRaw).toHaveBeenCalledTimes(2);
-    expect(queriedSeibans(0)).toHaveLength(100);
-    expect(queriedSeibans(1)).toHaveLength(30);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(queriedSeibans()).toHaveLength(130);
     expect(Object.keys(result.machineNames)).toHaveLength(130);
     expect(result.machineNames['S-1']).toBe('機種-S-1');
     expect(result.machineNames['S-130']).toBe('機種-S-130');

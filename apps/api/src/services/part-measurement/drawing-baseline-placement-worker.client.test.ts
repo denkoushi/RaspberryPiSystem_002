@@ -4,7 +4,12 @@ import path from 'node:path';
 
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-import { DrawingBaselinePlacementWorkerClient } from './drawing-baseline-placement-worker.client.js';
+import {
+  BASE_MEMORY_MB,
+  DrawingBaselinePlacementWorkerClient,
+  MIN_RUNNING_AVAILABLE_MB,
+  START_MARGIN_MB
+} from './drawing-baseline-placement-worker.client.js';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'baseline-worker-'));
 const script = path.join(dir, 'worker.py');
@@ -41,7 +46,8 @@ afterAll(() => {
   rmdirSync(dir);
 });
 
-const client = new DrawingBaselinePlacementWorkerClient('python3', script);
+// Fixed to null so that the real memory of a Linux runner does not affect the tests.
+const client = new DrawingBaselinePlacementWorkerClient('python3', script, () => null);
 const request = (mode: string) => ({
   image: Buffer.from('synthetic'),
   dimensionMap: { image: { width: 1, height: 1 }, dimensions: [mode] },
@@ -68,6 +74,24 @@ describe('drawing baseline worker', () => {
     await expect(client.compute(request(mode))).rejects.toMatchObject({ code });
   });
 
+  it('does not start a drawing that needs more memory than is available, while a small one runs', async () => {
+    const smallest = BASE_MEMORY_MB + START_MARGIN_MB;
+    const large = { ...request('ok'), dimensionMap: { image: { width: 10000, height: 10000 }, dimensions: ['ok'] } };
+    // A missing interpreter would fail with 'spawn' if the child were started.
+    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => smallest);
+    await expect(missing.compute(large)).rejects.toMatchObject({ code: 'memory' });
+    const full = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => smallest - 1);
+    await expect(full.compute(request('ok'))).rejects.toMatchObject({ code: 'memory-none' });
+    const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, () => smallest + 1);
+    await expect(guarded.compute(request('ok'))).resolves.toMatchObject({ proposals: ['start!!'] });
+  });
+
+  it('stops a running worker when available memory drops', async () => {
+    const readAvailableMb = vi.fn(() => MIN_RUNNING_AVAILABLE_MB - 1).mockReturnValueOnce(BASE_MEMORY_MB + START_MARGIN_MB + 1);
+    const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, readAvailableMb);
+    await expect(guarded.compute(request('hang'))).rejects.toMatchObject({ code: 'memory-running' });
+  });
+
   it('preserves ask exceptions', async () => {
     const input = request('ok');
     const error = new Error('paused');
@@ -76,7 +100,7 @@ describe('drawing baseline worker', () => {
   });
 
   it('rejects startup failure', async () => {
-    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script);
+    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => null);
     await expect(missing.compute(request('ok'))).rejects.toMatchObject({ code: 'spawn' });
   });
 

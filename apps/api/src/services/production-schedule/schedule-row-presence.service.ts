@@ -1,42 +1,24 @@
 import { Prisma } from '@prisma/client';
+import { jstDate } from '../../lib/jst-date.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
 
-export const PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT = 4;
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
-
-type PresenceRun = {
-  status: string;
-  messageId: string | null;
-  rowSeenRecordedAt: Date | null;
-  sourceReceivedAt: Date | null;
-  startedAt: Date;
-};
-
-export function resolveScheduleRowPresence(runs: readonly PresenceRun[]): { key: string; cutoff: Date | null } {
-  const messagesByDay = new Map<string, Set<string>>();
-  for (const run of runs) {
-    if (run.status !== 'COMPLETED' || run.rowSeenRecordedAt == null || run.messageId == null) continue;
-    const day = new Date((run.sourceReceivedAt ?? run.startedAt).getTime() + JST_OFFSET_MS).toISOString().slice(0, 10);
-    const messages = messagesByDay.get(day) ?? new Set<string>();
-    messages.add(run.messageId);
-    messagesByDay.set(day, messages);
-  }
-  const day = [...messagesByDay].filter(([, messages]) => messages.size === PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT)
-    .map(([day]) => day).sort().at(-1);
-  return day ? { key: day, cutoff: new Date(`${day}T00:00:00+09:00`) } : { key: 'none', cutoff: null };
+export async function completedScheduleDays(client: Pick<Prisma.TransactionClient, 'csvDashboardIngestRun'> = prisma) {
+  const runs = await client.csvDashboardIngestRun.findMany({
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, scheduleDayCompletedAt: { not: null } },
+    select: { sourceReceivedAt: true, startedAt: true }
+  });
+  return [...new Set(runs.map(run => jstDate(run.sourceReceivedAt ?? run.startedAt)))].sort();
 }
 
 export async function readScheduleRowPresence(client: Pick<Prisma.TransactionClient, 'csvDashboardIngestRun'> = prisma) {
-  const runs = await client.csvDashboardIngestRun.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, status: 'COMPLETED', rowSeenRecordedAt: { not: null }, messageId: { not: null } },
-    select: { status: true, messageId: true, rowSeenRecordedAt: true, sourceReceivedAt: true, startedAt: true }
-  });
-  return {
-    ...resolveScheduleRowPresence(runs),
-    latestRowSeenRecordedAt: runs.reduce((latest, run) => Math.max(latest, run.rowSeenRecordedAt?.getTime() ?? 0), 0)
-  };
+  const key = (await completedScheduleDays(client)).at(-1) ?? 'none';
+  return { key, cutoff: scheduleRowPresenceCutoff(key) };
+}
+
+export function scheduleRowPresenceCutoff(key: string): Date | null {
+  return key === 'none' ? null : new Date(`${key}T00:00:00+09:00`);
 }
 
 /** 最後に載っていた日時が、今の生産日程に載っていると数える範囲にあるか。境界はここと下の SQL 版だけで決め、2つをそろえる。 */

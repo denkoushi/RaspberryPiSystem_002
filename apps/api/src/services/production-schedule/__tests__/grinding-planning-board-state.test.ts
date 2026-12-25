@@ -25,8 +25,10 @@ vi.mock('../leaderboard/leaderboard-shell-snapshot-generation.js', () => ({
 vi.mock('../sessaku-pieces/piece-key.js', () => ({ readSessakuPieceGeneration: vi.fn() }));
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
 import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
-import { readPlanningLoadGenerationToken, readPlanningSnapshotGenerationDetails } from '../grinding-planning-board/state.js';
+import { readPlanningSnapshotGenerationDetails } from '../grinding-planning-board/state.js';
 import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
+
+const readPlanningLoadGenerationToken = async (siteKey: string) => (await readPlanningSnapshotGenerationDetails(siteKey)).loadGenerationToken;
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -41,28 +43,13 @@ beforeEach(() => {
 });
 
 describe('load generation token', () => {
-  it('changes only load generation when the latest same-day presence recording advances', async () => {
-    const runs = Array.from({ length: 4 }, (_, i) => ({
-      status: 'COMPLETED', messageId: String(i), rowSeenRecordedAt: new Date('2026-11-14T03:00:00Z'),
-      sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: new Date()
-    }));
-    mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue(runs);
-    const before = await readPlanningSnapshotGenerationDetails('site-a');
-    runs[1]!.rowSeenRecordedAt = new Date('2026-11-14T04:00:00Z');
-    const after = await readPlanningSnapshotGenerationDetails('site-a');
-    expect(after.generationToken).toBe(before.generationToken);
-    expect(after.loadGenerationToken).not.toBe(before.loadGenerationToken);
-  });
-
   it('includes the presence day in both tokens and changes both on day transitions', async () => {
     const before = await readPlanningSnapshotGenerationDetails('site-a');
     expect(JSON.parse(before.generationToken).rowPresenceKey).toBe('none');
     expect(JSON.parse(before.loadGenerationToken).rowPresenceKey).toBe('none');
     let previous = before;
     for (const day of ['2026-11-14', '2026-11-15']) {
-      mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue(Array.from({ length: 4 }, (_, i) => ({
-        status: 'COMPLETED', messageId: `${i}`, rowSeenRecordedAt: new Date(), sourceReceivedAt: new Date(`${day}T03:00:00Z`), startedAt: new Date()
-      })));
+      mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue([{ sourceReceivedAt: new Date(`${day}T03:00:00Z`), startedAt: new Date() }]);
       const next = await readPlanningSnapshotGenerationDetails('site-a');
       expect(JSON.parse(next.generationToken).rowPresenceKey).toBe(day);
       expect(JSON.parse(next.loadGenerationToken).rowPresenceKey).toBe(day);
@@ -133,7 +120,7 @@ describe('load generation token', () => {
     expect(after.generationToken).not.toBe(before.generationToken);
   });
 
-  it('uses one scoped, order-independent SQL fingerprint including null resource rows', async () => {
+  it('uses one scoped, order-independent SQL fingerprint for assignments before checking masked children', async () => {
     await readPlanningLoadGenerationToken('site-a');
     expect(mocks.prisma.$queryRaw).toHaveBeenCalledTimes(1);
     const [query] = mocks.prisma.$queryRaw.mock.calls[0] as [Prisma.Sql];
@@ -141,9 +128,17 @@ describe('load generation token', () => {
     expect(query.sql).toContain('jsonb_build_array("itemKey", "overrideResourceCd")::text, 0');
     expect(query.sql).toContain('"csvDashboardId" = ? AND "siteKey" = ?');
     for (const prefix of ['row:', 'piece:', 'pieceops:']) expect(query.sql).toContain(`"itemKey" LIKE '${prefix}%'`);
-    expect(query.values).toEqual([PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
+    for (const table of ['PartProcessingType', 'FkojunstMailStatus']) {
+      expect(query.sql).toContain(`COUNT(*)::int FROM "ProductionSchedule${table}"`);
+    }
+    for (const table of ['Progress', 'RowNote', 'SeibanDueDate', 'SeibanProcessingDueDate']) {
+      expect(query.sql).toContain(`SUM(hashtextextended(ROW(t.*)::text, 0)) FROM "ProductionSchedule${table}" t`);
+    }
+    expect(query.values).toEqual([...Array(8).fill(PRODUCTION_SCHEDULE_DASHBOARD_ID), 'site-a', PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
       PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_DASHBOARD_ID, 'site-a']);
-    expect(query.sql.split('FROM "ProductionScheduleGrindingPlanningBoardOverride"')[1]).not.toMatch(/IS NOT NULL|alternateRank|pinned|overrideDueDate/);
+    // Resource assignments now use the partial range of the resource index.
+    expect(query.sql).toContain('"overrideResourceCd" IS NOT NULL');
+    expect(query.sql.split('FROM "ProductionScheduleGrindingPlanningBoardOverride"')[1]).not.toMatch(/alternateRank|pinned|overrideDueDate/);
     mocks.prisma.$queryRaw.mockResolvedValue([{ fingerprint: 'override-resources-2' }]);
     const after = await readPlanningSnapshotGenerationDetails('site-a');
     expect(JSON.parse(after.loadGenerationToken).overrideResourceFingerprint).toBe('override-resources-2');
@@ -214,6 +209,12 @@ describe.skipIf(!hasDedicatedDatabase)('override load fingerprint SQL', () => {
       ($1, 'site-a', 'pieceops:resource', 'G-03'), ($1, 'other-site', 'row:other', 'G-99'),
       ('other-dashboard', 'site-a', 'row:other', 'G-99'), ($1, 'site-a', 'split:legacy', 'G-99')`,
     [PRODUCTION_SCHEDULE_DASHBOARD_ID]);
+    // The load token reuses the list count. Model that query against the same temporary table.
+    mocks.prisma.productionScheduleGrindingPlanningBoardOverride.aggregate.mockImplementation(async () => ({
+      _count: { _all: (await db.query(`SELECT COUNT(*)::int AS n FROM "ProductionScheduleGrindingPlanningBoardOverride"
+        WHERE "csvDashboardId" = $1 AND "siteKey" = 'site-a' AND "itemKey" ~ '^(row|piece|pieceops):'`,
+      [PRODUCTION_SCHEDULE_DASHBOARD_ID])).rows[0].n }, _max: { updatedAt: null }
+    }));
     mocks.prisma.$queryRaw.mockImplementation(async (query: Prisma.Sql) =>
       (await db.query(query.text, query.values)).rows);
   });

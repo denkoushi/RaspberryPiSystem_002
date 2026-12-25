@@ -30,9 +30,10 @@ const progressJoins = Prisma.sql`
 /** Read completion for winner-filtered IDs without the board due/detail joins. */
 export function fetchLeaderboardPlanningProgressRows(
   rowIds: readonly string[],
-  rowScopeWhere: Prisma.Sql
+  rowScopeWhere: Prisma.Sql,
+  client: Prisma.TransactionClient = prisma
 ): Promise<LeaderboardPlanningProgressRowSql[]> {
-  return prisma.$queryRaw<LeaderboardPlanningProgressRowSql[]>(Prisma.sql`
+  return client.$queryRaw<LeaderboardPlanningProgressRowSql[]>(Prisma.sql`
     SELECT "CsvDashboardRow"."id",
       "CsvDashboardRow"."rowData"->>'FSEIBAN' AS "fseiban",
       "CsvDashboardRow"."rowData"->>'ProductNo' AS "productNo",
@@ -50,6 +51,7 @@ export function fetchLeaderboardPlanningProgressRows(
  * @internal 直接利用より `fetchLeaderboardScheduleHydratedRowsOrderedByIds` を使うこと。
  */
 async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
+  client?: Prisma.TransactionClient;
   orderedRowIdsChunk: readonly string[];
   locationKey: string;
   siteScopedGlobalRankLocation: string;
@@ -60,10 +62,6 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
   includePlanningDetails?: boolean;
   /** 順位の LATERAL JOIN が不要な全体 source 読みでは false にする */
   includeRank?: boolean;
-  /** planning source は表示用 FK/status/processing JOIN を省き、必要列だけ hydrate する */
-  planningSource?: boolean;
-  /** cached identity rowsへの補足時はrowDataを再取得せずplanning detailだけ読む */
-  planningDetailsOnly?: boolean;
 }): Promise<LeaderboardScheduleRowSql[]> {
   const {
     orderedRowIdsChunk,
@@ -72,9 +70,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
     leaderboardMaterializedBaseWhere,
     leaderboardShellListWhere,
     includePlanningDetails = false,
-    includeRank = true,
-    planningSource = false,
-    planningDetailsOnly = false
+    includeRank = true
   } = params;
 
   if (orderedRowIdsChunk.length === 0) {
@@ -113,19 +109,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
       ) AS "planningDetail"`
     : Prisma.empty;
 
-  const rowDataSelect = planningDetailsOnly
-    ? Prisma.sql`NULL::jsonb`
-    : planningSource
-    ? Prisma.sql`jsonb_build_object(
-        'ProductNo', "CsvDashboardRow"."rowData"->>'ProductNo',
-        'FSEIBAN', "CsvDashboardRow"."rowData"->>'FSEIBAN',
-        'FHINCD', "CsvDashboardRow"."rowData"->>'FHINCD',
-        'FHINMEI', "CsvDashboardRow"."rowData"->>'FHINMEI',
-        'FSIGENCD', "CsvDashboardRow"."rowData"->>'FSIGENCD',
-        'FSIGENSHOYORYO', "CsvDashboardRow"."rowData"->>'FSIGENSHOYORYO',
-        'FKOJUN', "CsvDashboardRow"."rowData"->>'FKOJUN'
-      )`
-    : Prisma.sql`jsonb_build_object(
+  const rowDataSelect = Prisma.sql`jsonb_build_object(
         'ProductNo', "CsvDashboardRow"."rowData"->>'ProductNo',
         'FSEIBAN', "CsvDashboardRow"."rowData"->>'FSEIBAN',
         'FHINCD', "CsvDashboardRow"."rowData"->>'FHINCD',
@@ -136,15 +120,9 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
         'FKOJUNST', ( ${buildFkojunstProductionScheduleListRowDataFkojunstSql()} ),
         'progress', (CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN ${COMPLETED_PROGRESS_VALUE} ELSE '' END)
       )`;
-  const noteSelect = planningSource || planningDetailsOnly
-    ? Prisma.sql`NULL::text AS "note"`
-    : Prisma.sql`NULLIF(TRIM("n"."note"), '') AS "note"`;
-  const processingTypeSelect = planningSource || planningDetailsOnly
-    ? Prisma.sql`NULL::text AS "processingType"`
-    : Prisma.sql`COALESCE("pp"."processingType", "n"."processingType") AS "processingType"`;
-  const planningOptionalJoins = planningSource || planningDetailsOnly
-    ? Prisma.empty
-    : Prisma.sql`
+  const noteSelect = Prisma.sql`NULLIF(TRIM("n"."note"), '') AS "note"`;
+  const processingTypeSelect = Prisma.sql`COALESCE("pp"."processingType", "n"."processingType") AS "processingType"`;
+  const displayFieldJoins = Prisma.sql`
     LEFT JOIN "ProductionSchedulePartProcessingType" AS "pp"
       ON "pp"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
       AND "pp"."fhincd" = ("CsvDashboardRow"."rowData"->>'FHINCD')
@@ -155,10 +133,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
       ON "fkmail"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "fkmail"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}`;
 
-  const orderedIdParts = orderedRowIdsChunk.map((id) => Prisma.sql`${id}`);
-  const orderedIdArraySql = Prisma.sql`ARRAY[${Prisma.join(orderedIdParts)}]::text[]`;
-
-  return prisma.$queryRaw<LeaderboardScheduleRowSql[]>`
+  return (params.client ?? prisma).$queryRaw<LeaderboardScheduleRowSql[]>`
     SELECT
       "CsvDashboardRow"."id",
       NULLIF(BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') AS "seibanJoinKey",
@@ -187,12 +162,11 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
       ON "supplement"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "supplement"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
     ${BOARD_DUE_JOINS_SQL}
-    ${planningOptionalJoins}
+    ${displayFieldJoins}
     ${rankJoins.orderAssignmentJoin}
     ${rankJoins.globalRankJoin}
     WHERE ${rowScopeWhere}
-      AND "CsvDashboardRow"."id"::text IN (${Prisma.join(orderedIdParts)})
-    ORDER BY array_position(${orderedIdArraySql}, "CsvDashboardRow"."id"::text)
+      AND "CsvDashboardRow"."id" = ANY(${orderedRowIdsChunk}::text[])
   `;
 }
 
@@ -201,6 +175,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
  * ID が LEADERBOARD_HYDRATE_SQL_BATCH_MAX を超える場合は複数クエリに分割し、**表示順を維持して結合**する。
  */
 export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
+  client?: Prisma.TransactionClient;
   orderedRowIds: readonly string[];
   locationKey: string;
   siteScopedGlobalRankLocation: string;
@@ -210,18 +185,12 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
   leaderboardShellListWhere?: Prisma.Sql;
   includePlanningDetails?: boolean;
   includeRank?: boolean;
-  planningSource?: boolean;
-  planningDetailsOnly?: boolean;
   canonicalSourceGenerationToken?: string;
   canonicalSourceSiteKey?: string;
   /** planning source のように通常表示上限を超える bounded source read 用 */
   maxRows?: number;
 }): Promise<LeaderboardScheduleRowSql[]> {
-  const { locationKey, siteScopedGlobalRankLocation, leaderboardShellListWhere, includePlanningDetails, includeRank, planningSource, planningDetailsOnly, maxRows } = params;
-  // Rank coverage is also consumed by the legacy board, so it must retain the
-  // complete identity projection even when a planning caller requested a light
-  // source shape. Planning-only reads use planningSource below.
-  const effectivePlanningSource = includeRank === true ? false : planningSource;
+  const { locationKey, siteScopedGlobalRankLocation, leaderboardShellListWhere, includePlanningDetails, includeRank, maxRows } = params;
 
   const uniqueOrdered = normalizeLeaderboardDisplayRowIdScope(params.orderedRowIds, maxRows);
   if (uniqueOrdered.length === 0) {
@@ -229,16 +198,17 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
   }
 
   const leaderboardMaterializedBaseWhere = await resolveLeaderboardMaterializedBaseWhere(
-    prisma,
+    params.client ?? prisma,
     params.leaderboardMaterializedBaseWhere
   );
 
   const canonicalSiteKey = params.canonicalSourceSiteKey ?? locationKey;
-  const requiredCoverage = includePlanningDetails ? 'planning' as const : includeRank === false ? 'identity' as const : 'rank' as const;
-  const cached = params.canonicalSourceGenerationToken
+  const canonicalToken = includePlanningDetails ? undefined : params.canonicalSourceGenerationToken;
+  const requiredCoverage = includeRank === false ? 'identity' as const : 'rank' as const;
+  const cached = canonicalToken
     ? getLatestLeaderboardCanonicalRows({
         siteKey: canonicalSiteKey,
-        generationToken: params.canonicalSourceGenerationToken,
+        generationToken: canonicalToken,
         rankContext: requiredCoverage === 'rank' ? `${locationKey}|${siteScopedGlobalRankLocation}` : 'none',
         rowIds: uniqueOrdered,
         coverage: requiredCoverage
@@ -248,10 +218,10 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
     const byId = new Map(cached.rows.map((row) => [row.id, row]));
     return uniqueOrdered.map((id) => byId.get(id)).filter((row): row is LeaderboardScheduleRowSql => row !== undefined);
   }
-  const identityCached = params.canonicalSourceGenerationToken && requiredCoverage === 'rank'
+  const identityCached = canonicalToken && requiredCoverage === 'rank'
     ? getLatestLeaderboardCanonicalRows({
         siteKey: canonicalSiteKey,
-        generationToken: params.canonicalSourceGenerationToken,
+        generationToken: canonicalToken,
         rankContext: `${locationKey}|${siteScopedGlobalRankLocation}`,
         rowIds: uniqueOrdered,
         coverage: 'identity'
@@ -265,15 +235,14 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
 
   for (const chunk of missingChunks) {
     const batch = await fetchLeaderboardScheduleHydratedRowsSingleBatch({
+      client: params.client,
       orderedRowIdsChunk: chunk,
       locationKey,
       siteScopedGlobalRankLocation,
       leaderboardMaterializedBaseWhere,
       leaderboardShellListWhere,
       includePlanningDetails,
-      includeRank,
-      planningSource: effectivePlanningSource,
-      planningDetailsOnly
+      includeRank
     });
     for (const row of batch) {
       const previous = byId.get(row.id);
@@ -296,11 +265,11 @@ export async function fetchLeaderboardScheduleHydratedRowsOrderedByIds(params: {
     }
   }
 
-  if (params.canonicalSourceGenerationToken) {
+  if (canonicalToken) {
     putLeaderboardCanonicalRows({
       key: {
         siteKey: canonicalSiteKey,
-        generationToken: params.canonicalSourceGenerationToken,
+        generationToken: canonicalToken,
         rankContext: requiredCoverage === 'rank' ? `${locationKey}|${siteScopedGlobalRankLocation}` : 'none'
       },
       rows: [...byId.values()],

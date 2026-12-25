@@ -1,4 +1,4 @@
-import { PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, PLANNING_BOARD_MAX_DUE_OFFSET_DAYS, uniqueNonEmpty } from '@raspi-system/shared-types';
 import { z } from 'zod';
 import type { SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
@@ -36,7 +36,7 @@ export const alternateOrderSchema = z.object({ movedIds: alternateChangeSchema.s
 export type AlternateChange = z.infer<typeof alternateChangeSchema>;
 
 export const DEFAULT_PAGE_SIZE = 160;
-export const MAX_PAGE_SIZE = 640;
+export const MAX_PAGE_SIZE = GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE;
 export const MAX_ALTERNATE_RANK = 2_147_483_647;
 export const planningBoardPlantSchema = productionSchedulePlantSchema;
 export type PlanningBoardPlant = ProductionSchedulePlant;
@@ -51,6 +51,7 @@ export function planningPlantScope(sendai: ReadonlySet<string>, plant: PlanningB
 }
 
 export type ReusablePlanningPayload = {
+  snapshot: string;
   siteKey: string;
   generationToken: string;
   orderedRowIds: readonly string[];

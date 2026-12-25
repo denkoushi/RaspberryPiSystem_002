@@ -9,7 +9,8 @@ const SUPPLEMENT_LOOKUP_CHUNK_SIZE = 1000;
  * 解決順は {@link resolveSeibanMachineDisplayNames} と同じ（MH/SH 行の FHINMEI → 補完テーブル）。
  */
 export async function findSupplementMachineNamesForMissing(
-  entries: Iterable<readonly [fseiban: string | null | undefined, machineName: string | null | undefined]>
+  entries: Iterable<readonly [fseiban: string | null | undefined, machineName: string | null | undefined]>,
+  client?: ConstructorParameters<typeof SeibanMachineNameSupplementRepository>[0]
 ): Promise<Map<string, string>> {
   const missing = new Set<string>();
   for (const [rawFseiban, machineName] of entries) {
@@ -24,7 +25,7 @@ export async function findSupplementMachineNamesForMissing(
     return result;
   }
 
-  const repo = new SeibanMachineNameSupplementRepository();
+  const repo = new SeibanMachineNameSupplementRepository(client);
   const fseibans = [...missing];
   for (let offset = 0; offset < fseibans.length; offset += SUPPLEMENT_LOOKUP_CHUNK_SIZE) {
     const found = await repo.findByFseibans(fseibans.slice(offset, offset + SUPPLEMENT_LOOKUP_CHUNK_SIZE));

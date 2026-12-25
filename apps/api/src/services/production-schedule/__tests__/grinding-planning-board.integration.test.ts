@@ -313,6 +313,20 @@ describeIntegration('grinding planning board service real Postgres integration',
   });
 
 
+  it.each(['edits', 'presence', 'transactions', 'random', 'general', 'dCompany', 'registration'] as const)(
+    'matches every cold page and conditional hash across %s', async scenario => {
+      const { compareIncrementalBoard } = await import('./planning-source-comparison.js');
+      const f = await createFixture();
+      const a = randomUUID().slice(0, 12);
+      const b = randomUUID().slice(0, 12);
+      if (scenario === 'registration') {
+        await addRows(f, Array.from({ length: 4 }, () => ({ fseiban: randomUUID().slice(0, 12) })));
+      } else {
+        await addRows(f, [{ fseiban: a, fhincd: a }, { fseiban: b }, { fseiban: a }, { fseiban: b }]);
+      }
+      await compareIncrementalBoard(db(), f, snapshotStore, scenario);
+    });
+
   it('matches legacy winner SQL IDs, order and every hydrate field after bounded in-memory intersection', async () => {
     const f = await createFixture();
     const [loser, winner, other, progress] = await addRows(f, [
@@ -349,8 +363,8 @@ describeIntegration('grinding planning board service real Postgres integration',
       expect(boundedIds).toEqual(legacyIds);
       expect(boundedIds).toEqual((resourceCategory ? [winner!, other!] : [winner!, other!, progress!]).sort());
       expect(boundedIds).not.toContain(loser);
-      // Exercise identity, detail-only supplement, and progress hydration with caches disabled.
-      for (const shape of [{}, { includePlanningDetails: true, planningSource: true, planningDetailsOnly: true }, { includePlanningDetails: true }]) {
+      // Exercise identity and planning hydration with caches disabled.
+      for (const shape of [{}, { includePlanningDetails: true }]) {
         const hydrate = (where: Prisma.Sql, orderedRowIds: string[]) => fetchLeaderboardScheduleHydratedRowsOrderedByIds({
           ...shape, orderedRowIds, locationKey: f.siteKey, siteScopedGlobalRankLocation: f.siteKey,
           leaderboardMaterializedBaseWhere: where, leaderboardShellListWhere: where,
@@ -570,7 +584,7 @@ describeIntegration('grinding planning board service real Postgres integration',
     expect(boardItem(refreshed, (item) => item.sourceRowId === updatedRow).fhinmei).toBe('updated in place');
   });
 
-  it('rejects a continuation after the board state changes', async () => {
+  it('finishes the list a reader started after the board state changes', async () => {
     const fixture = await createFixture();
     await addRows(fixture, [
       { fseiban: `${fixture.prefix}-STATE`, processOrder: '1', productNo: '1' },
@@ -588,10 +602,13 @@ describeIntegration('grinding planning board service real Postgres integration',
       data: { version: state.version + 1 }
     });
 
-    await expect(boardFor(fixture, { cursor: 1, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    const second = await boardFor(fixture, { cursor: 1, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 });
+    expect(second.items).toHaveLength(1);
+    expect(second.sourceRevision).toBe(first.sourceRevision);
+    expect((await boardFor(fixture, { snapshotStore: store })).sourceRevision).not.toBe(first.sourceRevision);
   });
 
-  it('rejects a continuation after an override changes', async () => {
+  it('finishes the list a reader started after an override changes and refuses a save made from it', async () => {
     const fixture = await createFixture();
     await addRows(fixture, [
       { fseiban: `${fixture.prefix}-OVERRIDE`, processOrder: '1', productNo: '1' },
@@ -604,7 +621,12 @@ describeIntegration('grinding planning board service real Postgres integration',
     if (!item) throw new Error('fixture item not found');
     await updateItem(fixture, item, { resourceCd: '581' }, first.sourceRevision);
 
-    await expect(boardFor(fixture, { cursor: 1, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 })).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_SNAPSHOT' });
+    const restarted = await boardFor(fixture, { cursor: 0, snapshotId: first.snapshotId, snapshotStore: store, pageSize: 1 });
+    expect(restarted.items[0]).toMatchObject({ itemId: item.itemId, itemRevision: item.itemRevision, effectiveResourceCd: item.effectiveResourceCd });
+    // The earlier list may still be read, but it cannot overwrite the newer save.
+    await expect(updateItem(fixture, item, { resourceCd: null }, first.sourceRevision)).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD_ITEM' });
+    const refreshed = await boardFor(fixture, { snapshotStore: store });
+    expect(refreshed.items.find((row) => row.itemId === item.itemId)?.effectiveResourceCd).toBe('581');
   });
 
   it('keeps registered items scoped while load includes an unregistered seiban', async () => {
@@ -1529,7 +1551,7 @@ describeIntegration('grinding planning board service real Postgres integration',
   describe('テスト加工の棒', () => {
     const testApi = () => import('../grinding-planning-board/test-bars.js');
     const ref = (item: import('@raspi-system/shared-types').GrindingPlanningBoardBar) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version });
-    async function setup(resourceCd = '305') {
+    async function setup(resourceCd = '305', includeLoad = true) {
       const f = await createFixture();
       const lot = randomUUID().replaceAll('-', '').slice(0, 7);
       if (!['305', '581', '1'].includes(resourceCd)) {
@@ -1538,7 +1560,7 @@ describeIntegration('grinding planning board service real Postgres integration',
       }
       await addRows(f, [{ fseiban: `${lot}A`, fhincd: 'A', resourceCd, plannedQuantity: 2 },
         { fseiban: `${lot}B`, fhincd: 'B', resourceCd, plannedQuantity: 1 }]);
-      const board = await boardFor(f, { category: 'all', view: 'resource', includePieces: true });
+      const board = await boardFor(f, { category: 'all', view: 'resource', includePieces: true, includeLoad });
       return { f, board, api: await testApi(), resourceCd };
     }
     const read = (f: Fixture, extra = {}) => boardFor(f, { category: 'all', view: 'resource', includePieces: true, ...extra });
@@ -1638,6 +1660,98 @@ describeIntegration('grinding planning board service real Postgres integration',
           dateColumnName: dashboard.dateColumnName, dedupKeyColumns: dashboard.dedupKeyColumns, columnDefinitions: dashboard.columnDefinitions as Prisma.InputJsonValue } });
       }
     });
+    it.each(['auto', 'completion', 'override'] as const)('reads all pages and deferred load as of the start across %s', async change => {
+      const { f } = await setup(change === 'auto' ? '761' : '305', false);
+      const { siteKey } = f;
+      const pieces = await import('../grinding-planning-board/planning-piece-cache.js');
+      const source = await import('../grinding-planning-board/source.js');
+      const state = await import('../grinding-planning-board/state.js');
+      const loads = await import('../grinding-planning-board-load-summary.js');
+      const { clearPlanningSourcesForTests } = await import('../grinding-planning-board/planning-source-cache.js');
+      const { readGrindingPlanningBoardLoadSummary: summarize } = loads;
+      const store = snapshotStore();
+      const params = { snapshotStore: store, pageSize: 1 };
+      const load = () => service().getGrindingPlanningBoardLoad({ siteKey, category: 'all' });
+      const full = async () => {
+        clearPlanningSourcesForTests();
+        const uncached = vi.spyOn(loads, 'readGrindingPlanningBoardLoadSummary')
+          .mockImplementation(input => summarize({ ...input, cache: undefined }));
+        try {
+          return await read(f, { snapshotStore: snapshotStore() });
+        } finally { uncached.mockRestore(); }
+      };
+      if (change === 'auto') {
+        vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'true');
+        await db().productionScheduleGrindingPlanningBoardResourceCapacity.create({
+          data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, resourceCd: '761', dailyHours: 8, unitSplitEnabled: true }
+        });
+      }
+      let release!: () => void;
+      const committed = new Promise<void>(resolve => { release = resolve; });
+      try {
+        const before = await full();
+        expect(before.items).toHaveLength(2);
+        const parent = before.items.find(item => item.fhincd === 'A')!;
+        clearPlanningSourcesForTests();
+        // Hold the standalone load just before SQL. The board will reach a different boundary.
+        let ready!: () => void;
+        const waiting = new Promise<void>(resolve => { ready = resolve; });
+        vi.spyOn(loads, 'readGrindingPlanningBoardLoadSummary').mockImplementationOnce(async input => {
+          ready();
+          await committed;
+          return summarize({ ...input, cache: undefined });
+        });
+        const deferred = load();
+        await Promise.race([waiting, deferred.then(() => { throw new Error('load missed the barrier'); })]);
+        const { preparePlanningPieces } = pieces;
+        let splitDuringRead = 0;
+        const { readOverrides } = source;
+        const { readPlanningSnapshotGenerationDetails } = state;
+        if (change === 'auto') {
+          vi.spyOn(pieces, 'preparePlanningPieces').mockImplementationOnce(async (...args) => {
+            const { autoSplitSessakuUnits } = await import('../sessaku-pieces/auto-unit-split.service.js');
+            splitDuringRead = (await autoSplitSessakuUnits({ siteKey })).splitCount;
+            return preparePlanningPieces(...args);
+          });
+        } else if (change === 'completion') {
+          vi.spyOn(state, 'readPlanningSnapshotGenerationDetails').mockImplementationOnce(async (...args) => {
+            const generation = await readPlanningSnapshotGenerationDetails(...args);
+            await db().productionScheduleProgress.create({ data: {
+              csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: parent.sourceRowId, isCompleted: true
+            } });
+            return generation;
+          });
+        } else {
+          vi.spyOn(source, 'readOverrides').mockImplementationOnce(async (...args) => {
+            await updateItem(f, parent, { resourceCd: '581' }, before.sourceRevision);
+            return readOverrides(...args);
+          });
+        }
+        const first = await read(f, params).finally(release);
+        expect(splitDuringRead).toBe(change === 'auto' ? 1 : 0);
+        expect(first.nextCursor).toBe('1');
+        const second = await read(f, { ...params, cursor: 1, snapshotId: first.snapshotId });
+        expect(second.snapshotId).toBe(first.snapshotId);
+        expect(second.nextCursor).toBeNull();
+        for (const page of [first, second]) {
+          expect(page).toEqual({ ...before, items: [before.items[page === first ? 0 : 1]],
+            snapshotId: first.snapshotId, nextCursor: page.nextCursor });
+        }
+        expect(await deferred).toEqual({ load: before.load, unknownRequiredMinutesCount: before.unknownRequiredMinutesCount });
+        const next = await read(f, { snapshotStore: store });
+        expect(next.items).not.toEqual(before.items);
+        const fresh = await full();
+        expect(next).toEqual({ ...fresh, snapshotId: next.snapshotId });
+        expect(await load()).toEqual({ load: fresh.load, unknownRequiredMinutesCount: fresh.unknownRequiredMinutesCount });
+        expect(store.get(next.snapshotId!)!.generationToken).toBe(await state.readPlanningSnapshotGenerationToken(siteKey));
+        expect(store.get(first.snapshotId!)!.generationToken).not.toBe(store.get(next.snapshotId!)!.generationToken);
+      } finally {
+        release();
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+      }
+    });
+
     it.each(['split', 'auto', 'merge'] as const)('preserves the relative slot after %s on an arbitrary enabled resource', async (mode) => {
       const s = await setup('761'); vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'true');
       try {

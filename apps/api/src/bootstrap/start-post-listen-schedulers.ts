@@ -46,10 +46,8 @@ import {
   getFileStorageIntegrityBackfillScheduler,
 } from '../services/file-storage/file-storage-integrity-backfill.service.js';
 import { getFileStorageRuntime } from '../services/file-storage/file-storage-runtime.js';
-import { createGrindingPlanningBoardStartupWarmup } from '../services/production-schedule/grinding-planning-board/startup-warmup.js';
 import { setGrindingPlanningBoardWarmListener } from '../services/production-schedule/grinding-planning-board/warm-listener.js';
 import { warmGrindingAnswers } from '../services/business-hermes/business-hermes-grinding-answer.js';
-import { leaderboardShellSnapshotStore } from '../services/production-schedule/leaderboard/kiosk-leaderboard-snapshot-store.js';
 import {
   errorForLog,
   isSchedulerStepStateAmbiguousError,
@@ -129,11 +127,6 @@ export async function startSchedulerStepGroup(
 export function buildPostListenSchedulerDefinitions(app: FastifyInstance): SchedulerStepDefinition[] {
   const definitions: SchedulerStepDefinition[] = [];
   const sessakuAutoUnitSplit = createSessakuAutoUnitSplitScheduler(() => getCsvImportScheduler().isScheduledGmailRunning());
-  const grindingPlanningBoardWarmup = createGrindingPlanningBoardStartupWarmup({
-    enabled: env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED,
-    delayMs: env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS,
-    snapshotStore: leaderboardShellSnapshotStore
-  });
   if (env.PROCEDURE_MEETING_TRANSCRIBE_ENABLED) {
     definitions.push({
       name: 'procedure-meeting-transcription',
@@ -204,10 +197,10 @@ export function buildPostListenSchedulerDefinitions(app: FastifyInstance): Sched
     ...definitions,
     { name: 'grinding-planning-board-startup-warmup', start: () => {
       setGrindingPlanningBoardWarmListener(warmGrindingAnswers);
-      grindingPlanningBoardWarmup.start();
+      app.planningBoardWarmup.startRemaining();
     }, stop: () => {
       setGrindingPlanningBoardWarmListener(undefined);
-      return grindingPlanningBoardWarmup.stop();
+      return app.planningBoardWarmup.stopRemaining();
     } },
     { name: 'planning-board-ledger-retention', ...operationLedgerScheduler },
     { name: 'grinding-planning-board-mount-auto-completion', ...planningBoardMountAutoCompletionScheduler },

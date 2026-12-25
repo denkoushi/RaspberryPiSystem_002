@@ -11,10 +11,10 @@ export function createBuildLimiter(limit: number) {
   const pending: Array<() => void> = [];
   let running = 0;
   return {
-    acquire: async () => {
+    acquire: () => {
       if (running < limit) running += 1;
       // A finishing build hands its permit over, so `running` stays unchanged.
-      else await new Promise<void>((resolve) => pending.push(resolve));
+      else return new Promise<void>((resolve) => pending.push(resolve));
     },
     release: () => {
       const next = pending.shift();
@@ -36,7 +36,7 @@ export function createBuildLimiter(limit: number) {
 export function createPayloadBuildQueue<C, T>({ acquire, release }: ReturnType<typeof createBuildLimiter>) {
   const lanes = new Map<string, Lane<C, T>>();
 
-  return function enqueue(key: string, request: BuildRequest<C>, build: (context: C) => Promise<T>): { promise: Promise<T>; shared: boolean } {
+  function enqueue(key: string, request: BuildRequest<C>, build: (context: C, immediate: boolean) => Promise<T>): { promise: Promise<T>; shared: boolean; immediate?: boolean } {
     const lane = lanes.get(key) ?? {};
     lanes.set(key, lane);
     if (lane.running?.token === request.token) return { promise: lane.running.promise, shared: true };
@@ -48,19 +48,28 @@ export function createPayloadBuildQueue<C, T>({ acquire, release }: ReturnType<t
     const slot = { ...request } as Slot<C, T>;
     const previous = lane.running?.promise;
     lane.waiting = slot;
+    let immediate = true;
     slot.promise = (async () => {
-      await previous?.catch(() => undefined);
-      await acquire();
+      if (previous) {
+        immediate = false;
+        await previous.catch(() => undefined);
+      }
+      const permit = acquire();
+      if (permit) {
+        immediate = false;
+        await permit;
+      }
       lane.waiting = undefined;
       lane.running = slot;
       try {
-        return await build(slot.context);
+        return await build(slot.context, immediate);
       } finally {
         release();
         lane.running = undefined;
         if (!lane.waiting) lanes.delete(key);
       }
     })();
-    return { promise: slot.promise, shared: false };
-  };
+    return { promise: slot.promise, shared: false, immediate };
+  }
+  return Object.assign(enqueue, { runningToken: (key: string) => lanes.get(key)?.running?.token });
 }

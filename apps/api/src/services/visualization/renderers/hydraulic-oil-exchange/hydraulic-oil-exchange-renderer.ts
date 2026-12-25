@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { drawRaster } from '../../../signage/raster/raster.js';
 import { normalizeMachineNameForSignage } from '../../../signage/kiosk-progress-overview/progress-overview-signage-format.js';
 import { daysBetween, formatCyclePill } from '../../data-sources/hydraulic-oil-exchange/cycle-date.js';
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
@@ -297,7 +297,7 @@ export class HydraulicOilExchangeRenderer implements Renderer {
 
   async render(data: VisualizationData, config: RenderConfig): Promise<RenderOutput> {
     const svg = buildHydraulicOilExchangeSvg(data, config);
-    const buffer = await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+    const buffer = await drawRaster({ svg, format: 'jpeg', quality: 90 });
     return { buffer, contentType: 'image/jpeg' };
   }
 }

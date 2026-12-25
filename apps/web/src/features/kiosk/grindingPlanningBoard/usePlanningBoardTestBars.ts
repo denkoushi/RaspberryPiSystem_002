@@ -33,6 +33,7 @@ export type PlanningBoardTestBarControls = {
   complete: (item: GrindingPlanningBoardTestBar, intent: 'complete' | 'incomplete') => void;
   setMount?: (item: GrindingPlanningBoardTestBar, mounted: boolean, palletNo?: number) => boolean;
   changeMinutes: (item: GrindingPlanningBoardTestBar, minutes: number) => void;
+  currentTestBar: (context: PlanningBoardWriteContext, bar: GrindingPlanningBoardTestBar) => GrindingPlanningBoardTestBar;
   accept: (result: PlanningBoardWriteResult) => void;
   previewRanks?: (ranks: ReadonlyMap<string, { alternateRank: number; resourceCd?: string }>) => () => void;
   undo: (entry: ResourceOrderHistory, done: () => void) => boolean;
@@ -165,7 +166,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     return accepted ? bar : undefined;
   };
   const selected = selectedId && outbox?.testBarIds?.[selectedId.slice(5)]?.serverItemId || selectedId;
-  return { bars, insertionLane, selectedId: selected, selectedBar: bars.find((item) => item.itemId === selected) ?? null,
+  return { bars, currentTestBar, insertionLane, selectedId: selected, selectedBar: bars.find((item) => item.itemId === selected) ?? null,
     nextSequence, disabled,
     previewRanks: ranks => {
       const id = ++pendingId.current;

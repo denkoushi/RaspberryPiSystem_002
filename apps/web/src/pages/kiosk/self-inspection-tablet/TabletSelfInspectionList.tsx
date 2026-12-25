@@ -16,8 +16,10 @@ import { KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH, kioskSelfInspectionSession
 import { selfInspectionStageLabel } from '../../../features/part-measurement/selfInspectionTableModel';
 import { tabletInspectionPath } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 import { SelfInspectionWorkflowModal } from '../../../features/part-measurement/SelfInspectionWorkflowModal';
+import { showTouchPress } from '../../../features/part-measurement/touchPress';
 import { WorkInstructionTargetChips } from '../../../features/work-instructions/WorkInstructionTargetChips';
 import { WorkInstructionViewerDialog } from '../../../features/work-instructions/WorkInstructionViewerDialog';
+import { formatTokyoDateTime } from '../../../lib/tokyo-date-time';
 import { useSelfInspectionList } from '../useSelfInspectionList';
 
 import type { useKioskPlant } from '../../../features/kiosk/plant/useKioskPlant';
@@ -112,7 +114,7 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
     list.handleProductFilterChange(value);
   };
 
-  return <section className="tsi tsi-list" inert={list.isIssuingPaper}>
+  return <section className="tsi tsi-list" inert={list.isIssuingPaper} onPointerDown={showTouchPress}>
     <header>
       <button className="tsi-btn" onClick={() => window.location.assign('/kiosk/viewer')}>戻る</button>
       <h1 className="mx-1 text-xl font-bold">自主検査</h1>
@@ -161,9 +163,10 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
           <span className="tsi-row-part"><strong>{row.fhinmei}</strong>
             <small>{row.fhincd}</small><small>{normalizeMachineName(row.machineName)}</small></span>
           <span className="tsi-row-order"><span>{row.fseiban}</span><small>{row.productNo}</small></span>
+          {session && <time dateTime={session.updatedAt}>{formatTokyoDateTime(new Date(session.updatedAt)).slice(5).replace('-', '/')}</time>}
           <span className="tsi-row-stage"><em data-stage={stage}>{stage}</em>
             <span>{participantLabel(session?.participantEmployeeNames)}</span></span>
-          <b data-long={session && session.requiredEntryCount > 99 ? true : undefined}>
+          <b data-long={session && session.requiredEntryCount > 999 ? true : undefined}>
             {session && `${session.completedEntryCount}/${session.requiredEntryCount}`}</b>
         </button>;
       })}

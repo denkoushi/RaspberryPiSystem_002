@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { drawRaster } from '../../../signage/raster/raster.js';
 import type { Renderer } from '../renderer.interface.js';
 import type { RenderConfig, RenderOutput, TableVisualizationData, VisualizationData } from '../../visualization.types.js';
 import {
@@ -45,10 +45,9 @@ export class UninspectedMachinesRenderer implements Renderer {
       const svg = `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" font-family="${darkFont}">
         ${darkDefs()}${split ? '' : darkBackground()}${body}
       </svg>`;
-      const image = sharp(Buffer.from(svg));
       return split
-        ? { buffer: await image.png().toBuffer(), contentType: 'image/png' }
-        : { buffer: await image.jpeg({ quality: 90 }).toBuffer(), contentType: 'image/jpeg' };
+        ? { buffer: await drawRaster({ svg, format: 'png' }), contentType: 'image/png' }
+        : { buffer: await drawRaster({ svg, format: 'jpeg', quality: 90 }), contentType: 'image/jpeg' };
     };
     const message = (value: string) => rasterize(
       darkText(value, width / 2, height / 2, Math.max(24, width / 40), dark.ink, 600, 'middle')

@@ -10,8 +10,9 @@ vi.mock('../../../services/system/db-health.service.js', () => ({
   checkDatabaseConnection: (...args: unknown[]) => checkDatabaseConnection(...args),
 }));
 
-function createApp(initialEnabled = false) {
+function createApp(initialEnabled = false, status: 'warming' | 'done' | 'disabled' = 'disabled') {
   const app = Fastify();
+  app.decorate('planningBoardWarmup', { status } as typeof app.planningBoardWarmup);
   app.decorate('schedulerRuntimeState', createSchedulerRuntimeState(initialEnabled));
   app.decorate('deployReadinessObservability', createDeployReadinessObservability());
   registerDeployReadinessRoute(app);
@@ -47,6 +48,16 @@ describe('GET /system/deploy-readiness/internal', () => {
     expect(checkDatabaseConnection).not.toHaveBeenCalled();
   });
 
+  it.each(['warming', 'done', 'disabled'] as const)('reports %s independently of readiness', async (status) => {
+    for (const enabled of [true, false]) {
+      const app = createApp(enabled, status);
+      apps.push(app);
+      const response = await app.inject('/system/deploy-readiness/internal');
+      expect(response.statusCode).toBe(enabled ? 503 : 200);
+      expect(response.json()).toMatchObject({ ready: !enabled, planningBoardWarmup: status });
+    }
+  });
+
   it('rejects an enabled scheduler before initialization starts', async () => {
     const app = createApp(true);
     apps.push(app);
@@ -77,6 +88,7 @@ describe('GET /system/deploy-readiness/internal', () => {
     expect(response.json()).toEqual({
       ready: true,
       database: 'ready',
+      planningBoardWarmup: 'disabled',
       scheduler: {
         enabled: true,
         role: 'standby',
@@ -123,6 +135,7 @@ describe('GET /system/deploy-readiness/internal', () => {
     expect(response.json()).toEqual({
       ready: false,
       database: 'ready',
+      planningBoardWarmup: 'disabled',
       scheduler: {
         enabled: true,
         role: 'standby',
@@ -150,6 +163,7 @@ describe('GET /system/deploy-readiness/internal', () => {
     expect(response.json()).toMatchObject({
       ready: false,
       database: 'ready',
+      planningBoardWarmup: 'disabled',
       scheduler: {
         enabled: true,
         role: 'standby',

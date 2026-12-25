@@ -3,7 +3,6 @@
  */
 export type SvgLoanGridDependencies = {
   escapeXml: (value: string) => string;
-  generateId: (prefix: string) => string;
   encodeLocalImageAsBase64: (
     localPath: string,
     width: number,

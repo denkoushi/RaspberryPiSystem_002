@@ -26,10 +26,10 @@ const mocks = vi.hoisted(() => ({
     productionScheduleSessakuPieceOpCompletion: { findFirst: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() }
   },
   transaction: vi.fn(), readSet: vi.fn(), winner: vi.fn(), rows: vi.fn(), details: vi.fn(), sets: vi.fn(),
-  logicalLocks: vi.fn(), progress: vi.fn(), quantities: vi.fn(), audit: vi.fn()
+  boardOrder: ['S'], critical: vi.fn(), logicalLocks: vi.fn(), progress: vi.fn(), quantities: vi.fn(), audit: vi.fn()
 }));
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: { ...mocks.tx, $transaction: mocks.transaction } }));
-vi.mock('../../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState: vi.fn(), stateOrder: () => ['S'] }));
+vi.mock('../../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState: vi.fn(), stateOrder: () => mocks.boardOrder }));
 vi.mock('../../grinding-planning-board/source.js', () => ({
   readWinnerRowsByLogicalKeyFseibans: mocks.rows, readWinnerRowsByFseibans: mocks.rows,
   readRowDetails: mocks.details, readOverrides: async () => new Map(), readRanks: async () => ({ rows: new Map() })
@@ -45,7 +45,7 @@ vi.mock('../piece-completion.js', () => ({ reconcileSessakuPieceProgress: mocks.
 vi.mock('../piece-quantity.js', () => ({ reconcileSessakuPieceQuantities: mocks.quantities }));
 vi.mock('../../policies/resource-category-policy.service.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../policies/resource-category-policy.service.js')>(), getResourceCategoryPolicy: async () => ({}), isProductionScheduleCuttingResourceCd: () => true }));
-vi.mock('../../fkojunst-status-mail-critical-lock.js', () => ({ acquireFkojunstStatusMailCriticalTransactionLock: vi.fn() }));
+vi.mock('../../fkojunst-status-mail-critical-lock.js', () => ({ acquireFkojunstStatusMailCriticalTransactionLock: mocks.critical }));
 vi.mock('../../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn(), acquireProductionScheduleParentRowLocksInTransaction: vi.fn() }));
 import { runAutoUnitSplitBatch, runAutoUnitSplitLot, setSessakuPieceCompletion, setSessakuPieceOpCompletion, splitSessakuPieces, mergeSessakuPieces } from '../sessaku-pieces.service.js';
 import { projectGrindingPlanningBoard } from '../../grinding-planning-board-projection.js';
@@ -70,7 +70,7 @@ const apply = (opNo: number, intent: 'complete' | 'incomplete' = 'complete', aud
 describe('piece operation completion transaction', () => {
   afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
   beforeEach(() => {
-    vi.resetAllMocks(); completed = new Set(); definitions = [{ opNo: 1 }, { opNo: 2 }];
+    vi.resetAllMocks(); mocks.boardOrder = ['S']; completed = new Set(); definitions = [{ opNo: 1 }, { opNo: 2 }];
     mocks.tx.productionScheduleSameModelResourceGroup.findMany.mockResolvedValue([]);
     const now = new Date('2026-11-09');
     set = { ...key, id: 'set', csvDashboardId: 'dashboard', version: 1, nextPosition: 2, plannedQuantity: 1, quantityWarning: null,
@@ -117,6 +117,17 @@ describe('piece operation completion transaction', () => {
     expect(response.pieces[0].itemRevision).toBe(projection(dueSource).items[0].itemRevision);
   });
 
+  it('discovers candidates before the lock that saves wait for and takes none when nothing is found', async () => {
+    const tx = mocks.tx as unknown as Prisma.TransactionClient;
+    mocks.critical.mockClear();
+    await runAutoUnitSplitBatch(tx, async () => [], async (parentIds) => { expect(parentIds).toEqual([]); });
+    expect(mocks.critical).not.toHaveBeenCalled();
+    expect(mocks.logicalLocks).not.toHaveBeenCalled();
+    await runAutoUnitSplitBatch(tx, async () => {
+      expect(mocks.critical).not.toHaveBeenCalled();
+      return [sessakuPieceParentItemId(key)];
+    }, async () => { expect(mocks.critical).toHaveBeenCalledOnce(); });
+  });
   it.each([0, 1])('keeps one set of locks and continues after lot %i rolls back', async (failedLot) => {
     const tx = mocks.tx as unknown as Prisma.TransactionClient;
     const completed: number[] = [];
@@ -137,6 +148,20 @@ describe('piece operation completion transaction', () => {
     expect(statements.filter((sql) => sql === 'SAVEPOINT auto_unit_split_lot')).toHaveLength(3);
     expect(statements.filter((sql) => sql === 'ROLLBACK TO SAVEPOINT auto_unit_split_lot')).toHaveLength(1);
     expect(statements.filter((sql) => sql === 'RELEASE SAVEPOINT auto_unit_split_lot')).toHaveLength(3);
+  });
+  it('reads only the locked seibans for an automatic batch, not the whole registered order', async () => {
+    vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'true');
+    mocks.boardOrder = ['OTHER-1', 'S', 'OTHER-2'];
+    mocks.readSet.mockResolvedValue(null); mocks.sets.mockResolvedValue(new Map());
+    detail.orderSupplements[0].plannedQuantity = 2;
+    mocks.tx.productionScheduleSessakuPieceSet.create.mockResolvedValue({ id: 'new-set', nextPosition: 1 });
+    const parent = sessakuPieceParentItemId(key);
+    await runAutoUnitSplitBatch(mocks.tx as unknown as Prisma.TransactionClient, async () => [parent], () =>
+      runAutoUnitSplitLot(() => splitSessakuPieces({ siteKey: 'site', parentItemId: parent,
+        expectedPieceSetVersion: 0, itemRevision: 'auto', quantities: [1, 1], autoUnitSplit: true })));
+    expect(mocks.tx.productionScheduleSessakuPiece.createMany).toHaveBeenCalled();
+    expect(mocks.rows).toHaveBeenCalled();
+    expect(mocks.rows.mock.calls.flatMap(([, seibans]) => seibans).filter((seiban) => seiban !== 'S')).toEqual([]);
   });
   it('restores pending item placements and leaves test ranks untouched when a later lot fails', async () => {
     vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'true');

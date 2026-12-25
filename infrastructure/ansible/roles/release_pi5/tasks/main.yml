@@ -71,6 +71,17 @@
       ansible.builtin.import_tasks: gateway-recreate.yml
       when: lookup('ansible.builtin.env', 'PI5_GATEWAY_RECREATE') == 'true'
 
+    - name: Retire the separate guide and proxy after successful fresh commit without volumes
+      ansible.builtin.command:
+        argv: "{{ release_pi5_compose_argv + ['--profile', 'business-hermes', 'rm', '--stop', '--force', 'business-hermes', 'business-hermes-egress'] }}"
+      environment: "{{ release_pi5_compose_environment }}"
+      register: release_pi5_guide_retire
+      changed_when: "'Removed' in release_pi5_guide_retire.stderr"
+      when:
+        - release_pi5_route == 'fresh'
+        - release_pi5_healthy | default(false) | bool
+        - business_hermes_guide_in_chat_effective | default(false) | bool
+
     - name: Keep the Pi5 system journal across reboots
       ansible.builtin.import_tasks: host-journald.yml
 

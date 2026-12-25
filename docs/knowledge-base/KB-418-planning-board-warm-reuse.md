@@ -174,6 +174,29 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - **Result after deploy** (#2909, merge `bb7e63d1`, deploy run `20261117-231128-4328ba`; one manual `ANALYZE "CsvDashboardRow"` with user approval at 2026-11-17 23:32 UTC): the swap lookup dropped from 1.6–4.6 s to 22–53 ms and uses the new index. Board page median: 4K kiosk 1,650 → 485 ms, HD kiosk 1,939 → 612 ms. `/load` 5.2 → 0.48 s (single sample, for reference).
 - **Rule**: an expression index meant to steer the planner must be non-partial. A new expression index has no statistics until the table is next analyzed; on this table autoanalyze needs about 158k changed rows, and the deploy gate (`validate-expand-only-migrations.py`) rejects `ANALYZE` in migrations, so check `pg_stats` for the index after deploy.
 
+### Slow completion with about 1,430 registered orders (2026-12-23)
+
+- **Symptom**: the 08:23 JST import raised the registered orders to about 1,430 (about 10,000 bars). Six completion operations took a median of 8.4 s (max 17.7 s), of which up to 14.6 s was waiting for the board locks.
+- **Cause**: the automatic unit split held the same exclusive locks for about 26 s per call and split nothing. It read the rows of every registered order in one query, exceeded PostgreSQL's 32,767 bind values (`P2029`), and ran out of its budget again on every round.
+- **Change (split)**: candidates are searched before the locks, 200 orders at a time in board order, and only rechecked under the locks. The locked part reads only the orders of the selected lots.
+- **Change (paged reads)**: once the split made progress, every split advanced the board generation and a reader on pages 2 and later got 409 repeatedly (5 of 11 reads, up to 3 in a row). A continuation now serves the list stored with its first page, including state, order and page metadata, and does not read the current generation. Arrival, placement and pair annotations are still read per page. The next first page returns the new generation, and saves still compare `itemRevision` / `laneRevisions`, so an older list cannot overwrite a newer save.
+- **Still 409**: a snapshot that expired (1 minute after its last read, or 5 minutes after it was created) or belongs to another process, a continuation whose request differs from its first page, and a first page whose generation changes while it is built.
+- **Measured** on a local copy of production data (Mac): lock wait of a completion, median 5.4 s to 0.2 s, max 5.8 s to 0.6 s. With 24 lots split during 200 s, 12 of 14 full board reads succeeded; the two 409s were first pages and never consecutive.
+- **Rejected**: pausing 30 s between splits. Reads still failed twice in a row, and about 1,600 waiting lots would have taken half a day.
+
+### Larger continuation pages (2026-12-23)
+
+- With about 1,430 registered seibans the board holds 10,000 to 12,000 items. At 640 items per page the client read 17 to 19 continuation pages one after another, and every page repeated the per-board data and queries.
+- The limit is now 3,840 (`GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE` in shared-types), used by the API schema, the API service and both web modes. The first page stays at 160 items. Inside one page the heaviest read (process arrival) runs beside the others, so one request uses at most two DB connections.
+- Local measurement on a production copy (cutting / grinding, three interleaved rounds, busy Mac): continuation pages went from 3.1-4.2 s / 4.9-6.4 s to 2.3-2.7 s / 2.4-3.0 s in total, with 3 / 4 pages instead of 17 / 19. No items are dropped. The production effect is not measured yet.
+- An older web page that still sends 640 keeps working. The older API rejects 3,840 with 400, so roll the API and the web back together.
+
+### One pass for the board source rows (2026-12-23)
+
+- A cold first page read every board row twice in batches of 900: once for the basic columns and once for the planning details. The planning source now reads both in one pass. Machine display names are read with one query instead of batches of 100.
+- Local measurement on a production copy with 1,430 registered seibans (eight interleaved rounds, busy Mac): median cold build went from 6.9 s to 5.5 s for cutting and from 5.5 s to 4.0 s for grinding. The response content was identical before and after. The production effect is not measured yet.
+- The detail read still runs in serial batches of 900. If `source` stays the longest stage after deploy, look there next.
+
 ## Open Items
 
 - The first open after CSV imports, process restart, cache expiry or a filter outside the three rewarm candidates still requires a cold build. Board writes now schedule rewarm, but the Pi5 latency benefit has not yet been measured in production. The `/load` generation contract is unchanged.
@@ -187,4 +210,4 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - `apps/api/src/services/production-schedule/grinding-planning-board.service.ts`
 - `apps/api/src/services/production-schedule/grinding-planning-board-load-summary.ts`
 - `apps/api/src/services/production-schedule/leaderboard/leaderboard-shell-snapshot-generation.ts`
-- Stage timing log: `GRINDING_PLANNING_BOARD_PERF_LOG=true` (off in production). The production API reads `apps/api/.env.example` as an env_file, so the default there must stay `false`; it had been left `true` after the September measurement and was turned off on 2026-11-14.
+- Stage timing log: `GRINDING_PLANNING_BOARD_PERF_LOG=true` (off in production). Since 2026-12-25 a read of 2 seconds or more is logged even when it is off; `phasesMs` has `sourceChangedSeibans`, `sourceSelectedSeibans` (only the seibans of the requested page) or `sourceAllRows` when rows were read, and none of them when they were reused. The production API reads `apps/api/.env.example` as an env_file, so the default there must stay `false`; it had been left `true` after the September measurement and was turned off on 2026-11-14.

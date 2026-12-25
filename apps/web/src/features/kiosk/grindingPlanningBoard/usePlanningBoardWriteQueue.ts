@@ -13,25 +13,20 @@ import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 import type { Confirmed } from './offline/planningBoardOutbox';
 import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision } from './planningBoardWriteProjection';
 import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
-import type { PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse, AlternateRows } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardOverridesResponse, PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse, AlternateRows } from '@raspi-system/shared-types';
 
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
 export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; uncheckedFseibans: string[] };
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
-export type PlanningBoardWriteResult = {
+export type PlanningBoardWriteResult = Partial<GrindingPlanningBoardOverridesResponse> & {
   completeLaneItems?: true;
   mountTiming?: MountTiming;
-  previousLaneRevisions?: GrindingPlanningBoardLaneRevisions;
-  testBars?: GrindingPlanningBoardTestBar[];
   nextTestBarSequence?: number;
-  items?: GrindingPlanningBoardItem[];
   pieceSet?: SessakuPiecesMutationResponse;
   awaitItemRefresh?: boolean;
   order?: string[];
   uncheckedFseibans?: string[];
   alternatePartKeys?: string[]; alternateRows?: AlternateRows;
-  sourceRevision?: string;
-  laneRevisions?: GrindingPlanningBoardLaneRevisions;
 };
 export type PlanningBoardWriteContext = {
   item: (original: GrindingPlanningBoardItem) => GrindingPlanningBoardItem;
@@ -498,13 +493,15 @@ export function usePlanningBoardWriteQueue(options: Options) {
               const requestItem = requestById.get(item.itemId);
               if (requestItem) stale.add(requestItem.itemRevision);
               const sent = sentItems.get(item.itemId);
-              const proven = new Set(previous?.item.itemRevision === sent?.itemRevision ? previous?.proven : []);
+              const priorRevision = next.localRequest?.operationType === 'overrides' ? result.previousItemRevisions?.[item.itemId] : undefined;
+              const proven = new Set(previous?.item.itemRevision === (sent?.itemRevision ?? priorRevision) ? previous?.proven : []);
+              if (priorRevision) proven.add(priorRevision);
               if (sent && item.version > sent.version) proven.add(sent.itemRevision);
               // A later rank-only response must keep the move's minutes and arrival until a new board arrives.
               const fullFor = fullMove ? requestItem : previous?.fullFor, prior = previous?.fullFor ? previous.item : base;
               const acknowledged = { item: fullMove || !prior ? item : savedFields(prior, item), fullFor, stale, proven };
               current.confirmed.set(item.itemId, acknowledged);
-              if (sent) rowProofs.set(item.itemId, acknowledged);
+              if (sent || priorRevision) rowProofs.set(item.itemId, acknowledged);
             }
             if (result.order || result.uncheckedFseibans) {
               const stale = new Set([...current.staleRevisions, ...(current.confirmedOrder?.stale ?? [])]);

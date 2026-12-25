@@ -1,20 +1,22 @@
+import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
+import { readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
 import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
-import { collectPlanningBoardProcessChipParts } from '../planningBoardProcessChipData';
 import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
 
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
 import { BoardPageMismatch, PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
+import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
+import { isChipKey } from './planningBoardSnapshotValidation';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { MachineSignalResourceUptime } from '../../../../api/domains/machine-signal';
-import type { PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import type { DScheduleMinutesData } from '../../../../api/hooks/production-schedule/d-schedule-minutes';
 import type {
   GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse,
@@ -25,9 +27,9 @@ import type {
 
 const base = '/kiosk/production-schedule/grinding-planning-board';
 type Resources = { resources: string[]; resourceItems: { resourceCd: string; excluded: boolean }[]; resourceNameMap: Record<string, string[]> };
-type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant };
+type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant; source?: GrindingPlanningBoardScheduleSource };
 
-export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false) {
+export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false, options?: { phaseSlot?: number }) {
   let deferred = false;
   let catchUp: ReturnType<typeof setTimeout> | undefined;
   const tick = () => {
@@ -45,17 +47,20 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
     }
   });
   if (immediate) tick();
+  if (options?.phaseSlot !== undefined) {
+    const stop = schedulePlanningBoardRefresh(tick, intervalMs, options.phaseSlot);
+    return () => { clearTimeout(catchUp); stop(); unsubscribe(); };
+  }
   const timer = setInterval(tick, intervalMs);
   return () => { clearTimeout(catchUp); clearInterval(timer); unsubscribe(); };
 }
 
 const INITIAL_BOARD_PAGE_SIZE = 160;
-const NEXT_BOARD_PAGE_SIZE = 640;
 const PARTIAL_SAVE_PAGE_STRIDE = 4;
 
 // Each participant has its own signal, including all pages/batches of that read.
-const responses = new WeakMap<AbortSignal, { fetchedAt: number | null; scopeKey?: string }>();
-const adopted = new WeakMap<object, { fetchedAt: number | null; scopeKey?: string }>();
+const responses = new WeakMap<AbortSignal, { fetchedAt: number | null }>();
+const adopted = new WeakMap<object, { fetchedAt: number | null }>();
 function chipsScope(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
   return { parts: [...new Set(parts.map(({ fseiban, productNo, fhincd }) => JSON.stringify([fseiban.trim(), productNo.trim(), fhincd.trim()])))].sort(),
     scheduleSource: scheduleSource ?? DEFAULT_PLANNING_BOARD_SCOPE.scheduleSource, plant };
@@ -66,12 +71,12 @@ function savedAuxiliary(auxiliary: BoardAuxiliary, key: string, scopeKey: string
   if (exact || key !== 'chips') return exact?.data;
   const requested: ReturnType<typeof chipsScope> = JSON.parse(scopeKey);
   for (const [id, value] of Object.entries(auxiliary)) {
-    if (!id.startsWith('chips:')) continue;
+    if (!isChipKey(id)) continue;
     try {
       const saved = JSON.parse(id.slice(6));
       if (saved?.plant !== requested.plant || saved.scheduleSource !== requested.scheduleSource || !Array.isArray(saved.parts)) continue;
       const parts = new Set(saved.parts);
-      if (requested.parts.every(part => parts.has(part))) return value.data;
+      if (requested.parts.some(part => parts.has(part))) return value.data;
     } catch { /* Ignore malformed stored keys. */ }
   }
 }
@@ -80,15 +85,23 @@ function savedAuxiliary(auxiliary: BoardAuxiliary, key: string, scopeKey: string
 function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabledParam = true, refetchIntervalMs: number | false = 300_000, isolateScope = false) {
   const offline = usePlanningBoardOffline();
   const { gate, registerRead, publishRead, subscribeFreeze, persistence, restored } = offline;
+  const chips = key === 'chips';
   const enabled = enabledParam && offline.enabled;
+  const chipBoard = chips ? offline.chipBoard : undefined;
   const latest = useRef({ fetcher, publishRead }); latest.current = { fetcher, publishRead };
-  const [result, setResult] = useState<Result<T>>({ data: undefined, isError: false, error: null });
   const [fetching, setFetching] = useState(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
   const scopeKey = JSON.stringify(scope);
   const plant = (scope as { plant?: PlanningBoardPlant } | null)?.plant;
+  const source = chips ? (scope as ReturnType<typeof chipsScope>).scheduleSource : undefined;
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [result, setResult] = useState<Result<T>>(() => ({
+    data: chips && restored ? savedAuxiliary(restored.auxiliary, key, scopeKey) as T : undefined,
+    ...(chips ? { scopeKey, plant, source } : {}), isError: false, error: null
+  }));
   const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
-  useEffect(() => () => inFlight.current?.abort(), [scopeKey, gate, enabled]);
+  const cancel = useCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); }, []);
+  useLayoutEffect(() => cancel, [scopeKey, gate, enabled, chipBoard, cancel]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
   const read = useCallback(async (signal: AbortSignal) => {
@@ -104,58 +117,65 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   }, []);
   const persist = useCallback((data: unknown) => {
     const metadata = data && typeof data === 'object' ? adopted.get(data) : undefined;
-    if (metadata) persistence?.adopt(key, metadata.scopeKey ?? scopeKey, data, metadata.fetchedAt);
+    if (metadata) persistence?.adopt(key, scopeKey, data, metadata.fetchedAt);
   }, [key, persistence, scopeKey]);
   const commits = useRef(0);
   const commit = useCallback((data: unknown) => {
     commits.current += 1;
-    if (mounted.current) { persist(data); setResult({ data: data as T, isError: false, error: null, scopeKey, plant }); latest.current.publishRead(gate.generation()); }
-  }, [scopeKey, gate, plant, persist]);
+    if (mounted.current) { persist(data); setResult({ data: data as T, isError: false, error: null, scopeKey, plant, source }); latest.current.publishRead(gate.generation()); }
+  }, [scopeKey, gate, plant, source, persist]);
   useLayoutEffect(() => {
     if (!enabled) return;
     return registerRead(key, { read, commit });
   }, [key, scopeKey, enabled, read, commit, registerRead]);
-  useEffect(() => subscribeFreeze(() => inFlight.current?.abort()), [subscribeFreeze]);
-  const refetch = useCallback(async (options?: { cancelRefetch?: boolean }): Promise<Result<T>> => {
-    if (!gate.canWrite()) return { data: undefined, isError: true, error: new Error('Read only') };
+  useEffect(() => subscribeFreeze(cancel), [subscribeFreeze, cancel]);
+  const chipsOnline = chips && offline.snapshot?.phase === 'online';
+  const refetch = useCallback(async (options?: { cancelRefetch?: boolean; attempt?: number }): Promise<Result<T>> => {
+    if (chips ? !chipsOnline : !gate.canWrite()) return { data: undefined, isError: true, error: new Error('Read only') };
     if (options?.cancelRefetch === false && inFlight.current) return { data: undefined, isError: true, error: new Error('Read in progress') };
     const generation = gate.generation(); const commitsAtStart = commits.current;
-    inFlight.current?.abort();
+    cancel();
     const abort = new AbortController(); inFlight.current = abort;
     setFetching(true);
     try {
       const data = await read(abort.signal);
       if (abort.signal.aborted || generation !== gate.generation() || scopeKey !== activeScope.current || commits.current !== commitsAtStart) return { data: undefined, isError: true, error: new Error('Stale read') };
       commits.current += 1;
-      const next = { data, isError: false, error: null, scopeKey, plant }; if (mounted.current) { persist(data); setResult(next); latest.current.publishRead(generation); } return next;
+      const next = { data, isError: false, error: null, scopeKey, plant, source }; if (mounted.current) { persist(data); setResult(next); latest.current.publishRead(generation); } return next;
     } catch (error) {
-      const next = { data: undefined, isError: true, error, scopeKey, plant };
+      const next = { data: undefined, isError: true, error, scopeKey, plant, source };
       if (mounted.current && !abort.signal.aborted && !(error instanceof StaleBoardRead) && generation === gate.generation() && scopeKey === activeScope.current) {
-        setResult((previous) => previous.data && previous.plant === plant && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
+        const attempt = options?.attempt ?? 0;
+        if (chips && attempt < 3) {
+          retry.current = setTimeout(() => {
+            if (generation === gate.generation()) void refetch({ attempt: attempt + 1 });
+          }, 1000 * 2 ** attempt);
+        }
+        setResult((previous) => previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
       }
       return next;
     } finally {
       if (inFlight.current === abort) { inFlight.current = undefined; if (mounted.current) setFetching(false); }
     }
-  }, [gate, read, scopeKey, isolateScope, plant, persist]);
+  }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline]);
   const previousScope = useRef(scopeKey);
-  const needsInitialRead = !result.data && !(isolateScope && result.isError && result.scopeKey === scopeKey);
+  const needsInitialRead = !chips && !result.data && !(isolateScope && result.isError && result.scopeKey === scopeKey);
   useEffect(() => {
-    if (!enabled || offline.frozen) return;
-    if (previousScope.current !== scopeKey || needsInitialRead) void refetch();
+    if (!enabled || offline.frozen || (chips && !chipsOnline)) return;
+    if (chips || previousScope.current !== scopeKey || needsInitialRead) void refetch();
     previousScope.current = scopeKey;
-  }, [scopeKey, enabled, offline.frozen, refetch, needsInitialRead]);
+  }, [scopeKey, enabled, offline.frozen, refetch, needsInitialRead, chips, chipsOnline, chipBoard]);
   useEffect(() => {
-    if (!enabled || offline.frozen || refetchIntervalMs === false) return;
-    return dragDeferredInterval(() => { void refetch({ cancelRefetch: key !== 'board' }); }, refetchIntervalMs);
-  }, [key, enabled, offline.frozen, refetch, refetchIntervalMs]);
+    if (!enabled || offline.snapshot?.phase !== 'online' || refetchIntervalMs === false) return;
+    return dragDeferredInterval(() => { void refetch({ cancelRefetch: false }); }, refetchIntervalMs, false, { phaseSlot: planningBoardRefreshSlot(key) });
+  }, [key, enabled, offline.snapshot?.phase, refetch, refetchIntervalMs]);
   const saved = restored && (key === 'board'
     ? JSON.stringify(normalizeScope(scope as KioskGrindingPlanningBoardQuery)) === JSON.stringify(restored.scope) ? restored.board : undefined
     : savedAuxiliary(restored.auxiliary, key, scopeKey));
   const held = useFrozenValue(result);
-  const frozenResult = restored ? { data: saved as T | undefined, scopeKey, plant, isError: false, error: null } : held;
+  const frozenResult = restored ? { data: saved as T | undefined, scopeKey, plant, source, isError: false, error: null } : held;
   const visibleFetching = useFrozenValue(fetching);
-  const visible = frozenResult.plant !== plant || (isolateScope && frozenResult.scopeKey !== scopeKey)
+  const visible = frozenResult.plant !== plant || frozenResult.source !== source || (isolateScope && frozenResult.scopeKey !== scopeKey)
     ? { data: undefined, error: null, isError: false } : frozenResult;
   const isError = visible.isError || (offline.frozen && key === 'board' && !visible.data);
   return { ...visible, isError, refetch, isFetching: visibleFetching, isLoading: !visible.data && !isError,
@@ -204,7 +224,7 @@ function useRequest() {
 }
 
 export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options?: { refetchIntervalMs?: number | false }) {
-  const { persistence, localOperationEnabled } = usePlanningBoardOffline();
+  const { persistence, localOperationEnabled, setChipBoard } = usePlanningBoardOffline();
   const request = useRequest();
   const cacheRef = useRef<PlanningBoardPageCache | null>(null);
   const query = useOfflineRead('board', params, async (signal) => {
@@ -223,9 +243,9 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
         const fetchedAt = responses.get(signal)?.fetchedAt;
         if (fetchedAt !== undefined && pageIndex % PARTIAL_SAVE_PAGE_STRIDE === 0) {
           void persistence?.store.save({ complete: false, board: { ...first, items: [...items], nextCursor: cursor },
-            scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? NEXT_BOARD_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
+            scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
         }
-        const page = await readPage(next, NEXT_BOARD_PAGE_SIZE, first.snapshotId);
+        const page = await readPage(next, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, first.snapshotId);
         if (page.snapshotId !== first.snapshotId || page.sourceRevision !== first.sourceRevision || page.siteKey !== first.siteKey || page.category !== first.category || page.view !== first.view) throw new BoardPageMismatch('Changed snapshot');
         for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
         previous = next; cursor = page.nextCursor; pageIndex += 1;
@@ -233,6 +253,9 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
       return { ...first, items, nextCursor: null };
     }, { conditional: localOperationEnabled === true });
   }, true, options?.refetchIntervalMs);
+  // A category switch can keep exactly the same part keys. Cancel chips while the new board loads.
+  const chipBoard = query.data && !query.isPlaceholderData ? JSON.stringify([query.data.siteKey, params.category, params.plant, params.scheduleSource]) : undefined;
+  useLayoutEffect(() => { setChipBoard?.(chipBoard); }, [chipBoard, setChipBoard]);
   return { ...query, hasStableData: !!query.data && !query.isPlaceholderData, scopeReady: !!query.data && !query.isPlaceholderData, isComplete: !!query.data,
     isAppending: false, appendError: null };
 }
@@ -272,20 +295,14 @@ export function useOfflineDueDetail(fseiban: string | null, dueSource?: import('
   return { ...query, data };
 }
 export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, plant?: PlanningBoardPlant) {
-  const request = useRequest(); const { stagedRead, snapshot } = usePlanningBoardOffline();
+  const request = useRequest();
+  const { chipBoard } = usePlanningBoardOffline();
   const scope = useMemo(() => chipsScope(parts, scheduleSource, plant), [parts, scheduleSource, plant]);
-  return useOfflineRead('chips', scope, async (signal) => {
-    const staged = (snapshot.phase !== 'online' ? stagedRead('board') : undefined) as GrindingPlanningBoardResponse | undefined;
-    const freshParts = staged ? collectPlanningBoardProcessChipParts(staged.items) : parts;
-    const chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'] = {};
-    for (let offset = 0; offset < freshParts.length; offset += 1000) {
-      const data = await request<GrindingPlanningBoardProcessChipsResponse>(`${base}/process-chips`, signal, (data) => !!data.chipsByPartKey && typeof data.chipsByPartKey === 'object', { scheduleSource }, { parts: freshParts.slice(offset, offset + 1000) });
-      Object.assign(chipsByPartKey, data.chipsByPartKey);
-    }
-    const metadata = responses.get(signal);
-    if (metadata) metadata.scopeKey = JSON.stringify(chipsScope(freshParts, scheduleSource, plant));
-    return { chipsByPartKey };
-  });
+  return useOfflineRead('chips', scope, signal => readPlanningBoardChipBatches(parts, batch => {
+    signal.throwIfAborted();
+    return request<GrindingPlanningBoardProcessChipsResponse>(`${base}/process-chips`, signal,
+      data => !!data.chipsByPartKey && typeof data.chipsByPartKey === 'object', { scheduleSource }, { parts: batch });
+  }), !!chipBoard && parts.length > 0);
 }
 export function useOfflineResourceMinutes(enabled: boolean) {
   const request = useRequest();

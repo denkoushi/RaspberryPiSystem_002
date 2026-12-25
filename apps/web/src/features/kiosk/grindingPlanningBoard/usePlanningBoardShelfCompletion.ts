@@ -8,6 +8,7 @@ import { LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../leaderOrderBoard/performanc
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { dragDeferredInterval } from './offline/planningBoardOfflineQueries';
+import { planningBoardRefreshSlot } from './offline/planningBoardRefreshPhase';
 import { planningBoardCompletedQueryParams, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
@@ -203,7 +204,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
     if (!canRead) return;
     return dragDeferredInterval(() => {
       if (focusManager.isFocused()) void refetch({ cancelRefetch: false });
-    }, LEADER_BOARD_SCHEDULE_REFETCH_MS);
+    }, LEADER_BOARD_SCHEDULE_REFETCH_MS, false, { phaseSlot: planningBoardRefreshSlot('shelf') });
   }, [canRead, refetch]);
   const refresh = useCallback(() => { if (canRead) void refetch(); }, [canRead, refetch]);
   const beacons = useMemo(() => ({ ids, promoted, dismiss, dismissAll: () => dismiss() }), [ids, promoted, dismiss]);
