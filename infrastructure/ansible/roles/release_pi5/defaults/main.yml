@@ -53,6 +53,8 @@ release_pi5_health_interval_seconds: 10
 release_pi5_compose_wait_seconds: 180
 release_pi5_load_retries: 30
 release_pi5_load_delay: 10
+release_pi5_warmup_retries: 60
+release_pi5_warmup_delay: 2
 release_pi5_business_hermes_enabled: "{{ (business_hermes_enabled | default(false) | bool) and not (business_hermes_guide_in_chat_effective | default(false) | bool) }}"
 release_pi5_business_hermes_image: "{{ business_hermes_image | default('nousresearch/hermes-agent:v1.0.7@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f') }}"
 release_pi5_business_hermes_egress_image: "{{ business_hermes_egress_image | default('node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54') }}"

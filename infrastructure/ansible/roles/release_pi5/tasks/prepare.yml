@@ -1215,6 +1215,37 @@
     release_pi5_web_id: "{{ release_pi5_active_web_id }}"
   when: release_pi5_route != 'fresh'
 
+# Kiosk boards time out while a new API reads everything, so give it time to do that first.
+# Running out of time (3) continues with the switch. Any other exit means the candidate died while warming: stop here,
+# because Docker restarts it and the standby check below would accept the restarted, still cold API.
+- name: Wait for fresh Pi5 planning board warmup before switching traffic
+  ansible.builtin.command:
+    argv: [docker, exec, "{{ release_pi5_api_id }}", node, -e, "{{ release_pi5_warmup_script }}"]
+  vars:
+    release_pi5_warmup_script: |
+      const retries = {{ release_pi5_warmup_retries | int }};
+      const interval = {{ release_pi5_warmup_delay | int }} * 1000;
+      setTimeout(() => process.exit(3), retries * interval);
+      async function check() {
+        try {
+          const r = await fetch('http://127.0.0.1:8080/api/system/deploy-readiness/internal');
+          if ((await r.json()).planningBoardWarmup !== 'warming') process.exit(0);
+        } catch {}
+        setTimeout(check, interval);
+      }
+      check();
+  register: release_pi5_warmup
+  changed_when: false
+  failed_when: release_pi5_warmup.rc not in [0, 3]
+  when: release_pi5_route == 'fresh'
+
+- name: Report that the Pi5 planning board warmup did not finish
+  ansible.builtin.debug:
+    msg: "Planning board warmup did not finish in {{ release_pi5_warmup_retries | int * release_pi5_warmup_delay | int }} seconds. Continuing with the switch."
+  when:
+    - release_pi5_route == 'fresh'
+    - release_pi5_warmup.rc == 3
+
 - name: Verify fresh Pi5 candidate scheduler standby
   ansible.builtin.command:
     argv: [docker, exec, "{{ release_pi5_api_id }}", node, -e, "{{ release_pi5_standby_script }}"]

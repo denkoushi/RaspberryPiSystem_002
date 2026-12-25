@@ -10,6 +10,7 @@ vi.mock('../start-post-listen-schedulers.js', () => ({ startPostListenSchedulers
 it('stays unready until enabled scheduler initialization completes', async () => {
   const app = Fastify();
   app.decorate('schedulerRuntimeState', createSchedulerRuntimeState());
+  app.decorate('planningBoardWarmup', { status: 'warming' } as never);
   app.decorate('deployReadinessObservability', createDeployReadinessObservability());
   registerDeployReadinessRoute(app);
   app.get('/system/health', async () => ({status:'ok'}));

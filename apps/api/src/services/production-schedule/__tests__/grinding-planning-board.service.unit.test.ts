@@ -1422,7 +1422,9 @@ describe('grinding planning board service orchestration', () => {
       const create = vi.spyOn(snapshotStore, 'create');
       try {
         warmup.start();
+        warmup.startRemaining();
         await vi.advanceTimersByTimeAsync(45_000);
+        await warmup.stopRemaining();
         await warmup.stop();
         expect(planningSource.readPlanningSource).toHaveBeenCalledTimes(6);
         expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('AS children'))).toHaveLength(1);
@@ -1453,6 +1455,7 @@ describe('grinding planning board service orchestration', () => {
         await getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'grinding' });
         expect(mocks.prisma.$queryRaw.mock.calls.some(([sql]) => JSON.stringify(sql).includes('AS children'))).toBe(false);
       } finally {
+        await warmup.stopRemaining();
         await warmup.stop();
         vi.useRealTimers();
       }

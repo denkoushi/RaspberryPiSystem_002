@@ -12,6 +12,7 @@ export type InternalDeployReadinessScheduler = {
 
 export type InternalDeployReadinessResponse = {
   ready: boolean;
+  planningBoardWarmup: FastifyInstance['planningBoardWarmup']['status'];
   database: 'ready' | 'error';
   scheduler: InternalDeployReadinessScheduler;
   metrics: {
@@ -59,6 +60,7 @@ export function registerDeployReadinessRoute(app: FastifyInstance): void {
 
       const response: InternalDeployReadinessResponse = {
         ready,
+        planningBoardWarmup: app.planningBoardWarmup.status,
         database,
         scheduler,
         metrics,
