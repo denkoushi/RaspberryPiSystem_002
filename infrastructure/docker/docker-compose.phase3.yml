@@ -324,11 +324,10 @@ services:
       start_period: 90s
     networks: [business-hermes]
 
-  # Dedicated consultation Hermes. It is opt-in and keeps the existing
-  # assembly-guide instance/configuration untouched.
+  # Shared egress for consultation, the optional guide and embeddings.
   business-hermes-chat-egress:
     logging: *default-logging
-    profiles: [business-hermes-chat]
+    profiles: [business-hermes-chat, business-hermes-answer-cache]
     image: ${BUSINESS_HERMES_CHAT_EGRESS_IMAGE:-node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54}
     restart: unless-stopped
     read_only: true
@@ -376,7 +375,7 @@ services:
       - /tmp:rw,nosuid,nodev,mode=1777,size=128m
     init: true
     mem_limit: 1g
-    cpus: "1.0"
+    cpus: "2.0"
     pids_limit: 128
     env_file:
       - ${BUSINESS_HERMES_CHAT_RUNTIME_ENV_FILE:-/etc/raspi-business-hermes-chat/runtime.env}
@@ -388,10 +387,30 @@ services:
       HTTP_PROXY: http://business-hermes-chat-egress:3128
       ALL_PROXY: http://business-hermes-chat-egress:3128
       NO_PROXY: 127.0.0.1,localhost,business-hermes,business-hermes-chat,business-hermes-chat-egress,gateway
-    entrypoint: [/opt/hermes/.venv/bin/hermes]
-    command: [gateway, run, --no-supervise]
+    entrypoint: [sh, -c]
+    command:
+      - |
+        set -e
+        if [ -s /run/guide-profile/config.yaml ]; then
+          mkdir -p /opt/data/profiles/guide/home
+          ln -sfn /run/guide-profile/config.yaml /opt/data/profiles/guide/config.yaml
+          ln -sfn /run/guide-profile/.env /opt/data/profiles/guide/.env
+        fi
+        exec /opt/hermes/.venv/bin/hermes gateway run --no-supervise
     volumes:
       - business-hermes-chat-data:/opt/data
+      - type: bind
+        source: ${BUSINESS_HERMES_CHAT_GUIDE_CONFIG_FILE:-/etc/raspi-business-hermes-chat/guide-config.yaml}
+        target: /run/guide-profile/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BUSINESS_HERMES_CHAT_GUIDE_ENV_FILE:-/etc/raspi-business-hermes-chat/guide.env}
+        target: /run/guide-profile/.env
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: ${BUSINESS_HERMES_CHAT_CONFIG_FILE:-/etc/raspi-business-hermes-chat/config.yaml}
         target: /opt/data/config.yaml
@@ -452,11 +471,14 @@ services:
       ANSWER_CACHE_MAINTENANCE: 'true'
       ANSWER_CACHE_EMBEDDING_ORIGIN: ${ANSWER_CACHE_EMBEDDING_ORIGIN:-}
       ANSWER_CACHE_EMBEDDING_TOKEN: ${ANSWER_CACHE_EMBEDDING_TOKEN:-}
-      ANSWER_CACHE_EMBEDDING_EGRESS: http://business-hermes-egress:3128
+      ANSWER_CACHE_EMBEDDING_EGRESS: http://business-hermes-chat-egress:3128
       ANSWER_CACHE_REMOTE_PREPARATION: ${ANSWER_CACHE_REMOTE_PREPARATION:-false}
       ANSWER_CACHE_SOURCES: /data/sources.json
       OMP_NUM_THREADS: '2'
       OPENBLAS_NUM_THREADS: '2'
+    depends_on:
+      business-hermes-chat-egress:
+        condition: service_healthy
     volumes:
       - type: bind
         source: ${PI5_PROJECT_DIR:-/opt/RaspberryPiSystem_002}/storage/hermes-search/answer-cache
