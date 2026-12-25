@@ -33,7 +33,7 @@ type FooterSqlRow = {
   isCompleted: boolean;
 };
 
-const parseProcessOrder = (value: string): number | null => {
+export const parseProcessOrder = (value: string): number | null => {
   const trimmed = value.trim();
   if (!/^\d+$/.test(trimmed)) return null;
   const parsed = Number(trimmed);
@@ -89,7 +89,7 @@ export async function buildLeaderboardFooterChipsByPartKeyForScheduleRows(params
     return Prisma.sql`(${t.seibanJoinKey}, ${t.productNo}, ${t.fhincd})`;
   });
 
-  const sqlRows = await prisma.$queryRaw<FooterSqlRow[]>(Prisma.sql`
+  const sqlRows = await readFooterProcessRows(prisma, Prisma.sql`
     WITH "targetKeys" ("seibanJoinKey", "productNo", "fhincd") AS (
       VALUES ${Prisma.join(targetKeyRows, ',')}
     ),
@@ -104,55 +104,7 @@ export async function buildLeaderboardFooterChipsByPartKeyForScheduleRows(params
         AND "targetKeys"."fhincd" <> ''
       WHERE "CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         AND "CsvDashboardRow"."supersededAt" IS NULL
-    ),
-    "winnerRows" AS (
-      SELECT DISTINCT ON (
-        COALESCE("matchedRows"."rowData"->>'FSEIBAN', ''),
-        COALESCE(NULLIF(BTRIM("matchedRows"."rowData"->>'ProductNo'), ''), ''),
-        COALESCE("matchedRows"."rowData"->>'FHINCD', ''),
-        COALESCE("matchedRows"."rowData"->>'FSIGENCD', ''),
-        COALESCE("matchedRows"."rowData"->>'FKOJUN', '')
-      )
-        "matchedRows".*
-      FROM "matchedRows"
-      ORDER BY
-        COALESCE("matchedRows"."rowData"->>'FSEIBAN', '') ASC,
-        COALESCE(NULLIF(BTRIM("matchedRows"."rowData"->>'ProductNo'), ''), '') ASC,
-        COALESCE("matchedRows"."rowData"->>'FHINCD', '') ASC,
-        COALESCE("matchedRows"."rowData"->>'FSIGENCD', '') ASC,
-        COALESCE("matchedRows"."rowData"->>'FKOJUN', '') ASC,
-        ${preferDisplayedRowSql}
-        (CASE
-          WHEN ("matchedRows"."rowData"->>'ProductNo') ~ '^[0-9]+$' THEN (("matchedRows"."rowData"->>'ProductNo'))::bigint
-          ELSE -1
-        END) DESC,
-        "matchedRows"."createdAt" DESC,
-        "matchedRows"."id" DESC
-    )
-    SELECT
-      "winnerRows"."id" AS "rowId",
-      ("winnerRows"."rowData"->>'FSEIBAN') AS "fseiban",
-      COALESCE(("winnerRows"."rowData"->>'ProductNo'), '') AS "productNo",
-      COALESCE(("winnerRows"."rowData"->>'FHINCD'), '') AS "fhincd",
-      COALESCE(("winnerRows"."rowData"->>'FHINMEI'), '') AS "fhinmei",
-      COALESCE(("winnerRows"."rowData"->>'FSIGENCD'), '') AS "fsigencd",
-      COALESCE(("winnerRows"."rowData"->>'FKOJUN'), '') AS "fkojun",
-      ${buildProductionScheduleEffectiveCompletedSql()} AS "isCompleted"
-    FROM "winnerRows"
-    LEFT JOIN "ProductionScheduleProgress" AS "p"
-      ON "p"."csvDashboardRowId" = "winnerRows"."id"
-      AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
-      ON "ext"."csvDashboardRowId" = "winnerRows"."id"
-      AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    ORDER BY
-      ("winnerRows"."rowData"->>'FSEIBAN') ASC,
-      ("winnerRows"."rowData"->>'FHINCD') ASC,
-      (CASE
-        WHEN ("winnerRows"."rowData"->>'FKOJUN') ~ '^\\d+$' THEN (("winnerRows"."rowData"->>'FKOJUN'))::int
-        ELSE NULL
-      END) ASC
-  `);
+    )`, preferDisplayedRowSql);
 
   const resourceNameMap = await getResourceNameMapByResourceCds(sqlRows.map((r) => r.fsigencd));
 
@@ -209,4 +161,60 @@ export async function buildLeaderboardFooterChipsByPartKeyForScheduleRows(params
   }
 
   return out;
+}
+
+export function readFooterProcessRows(
+  client: Prisma.TransactionClient,
+  matchedRows: Prisma.Sql,
+  preferDisplayedRowSql = Prisma.empty
+) {
+  return client.$queryRaw<FooterSqlRow[]>(Prisma.sql`${matchedRows},
+    "winnerRows" AS (
+      SELECT DISTINCT ON (
+        COALESCE("matchedRows"."rowData"->>'FSEIBAN', ''),
+        COALESCE(NULLIF(BTRIM("matchedRows"."rowData"->>'ProductNo'), ''), ''),
+        COALESCE("matchedRows"."rowData"->>'FHINCD', ''),
+        COALESCE("matchedRows"."rowData"->>'FSIGENCD', ''),
+        COALESCE("matchedRows"."rowData"->>'FKOJUN', '')
+      )
+        "matchedRows".*
+      FROM "matchedRows"
+      ORDER BY
+        COALESCE("matchedRows"."rowData"->>'FSEIBAN', '') ASC,
+        COALESCE(NULLIF(BTRIM("matchedRows"."rowData"->>'ProductNo'), ''), '') ASC,
+        COALESCE("matchedRows"."rowData"->>'FHINCD', '') ASC,
+        COALESCE("matchedRows"."rowData"->>'FSIGENCD', '') ASC,
+        COALESCE("matchedRows"."rowData"->>'FKOJUN', '') ASC,
+        ${preferDisplayedRowSql}
+        (CASE
+          WHEN ("matchedRows"."rowData"->>'ProductNo') ~ '^[0-9]+$' THEN (("matchedRows"."rowData"->>'ProductNo'))::bigint
+          ELSE -1
+        END) DESC,
+        "matchedRows"."createdAt" DESC,
+        "matchedRows"."id" DESC
+    )
+    SELECT
+      "winnerRows"."id" AS "rowId",
+      ("winnerRows"."rowData"->>'FSEIBAN') AS "fseiban",
+      COALESCE(("winnerRows"."rowData"->>'ProductNo'), '') AS "productNo",
+      COALESCE(("winnerRows"."rowData"->>'FHINCD'), '') AS "fhincd",
+      COALESCE(("winnerRows"."rowData"->>'FHINMEI'), '') AS "fhinmei",
+      COALESCE(("winnerRows"."rowData"->>'FSIGENCD'), '') AS "fsigencd",
+      COALESCE(("winnerRows"."rowData"->>'FKOJUN'), '') AS "fkojun",
+      ${buildProductionScheduleEffectiveCompletedSql()} AS "isCompleted"
+    FROM "winnerRows"
+    LEFT JOIN "ProductionScheduleProgress" AS "p"
+      ON "p"."csvDashboardRowId" = "winnerRows"."id"
+      AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+    LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
+      ON "ext"."csvDashboardRowId" = "winnerRows"."id"
+      AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+    ORDER BY
+      ("winnerRows"."rowData"->>'FSEIBAN') ASC,
+      ("winnerRows"."rowData"->>'FHINCD') ASC,
+      (CASE
+        WHEN ("winnerRows"."rowData"->>'FKOJUN') ~ '^\\d+$' THEN (("winnerRows"."rowData"->>'FKOJUN'))::int
+        ELSE NULL
+      END) ASC
+  `);
 }

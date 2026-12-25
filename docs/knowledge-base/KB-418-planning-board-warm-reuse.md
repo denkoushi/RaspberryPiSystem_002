@@ -191,6 +191,14 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Local measurement on a production copy (cutting / grinding, three interleaved rounds, busy Mac): continuation pages went from 3.1-4.2 s / 4.9-6.4 s to 2.3-2.7 s / 2.4-3.0 s in total, with 3 / 4 pages instead of 17 / 19. No items are dropped. The production effect is not measured yet.
 - An older web page that still sends 640 keeps working. The older API rejects 3,840 with 400, so roll the API and the web back together.
 
+### Process chips read every source row of the seiban (2026-12-25)
+
+- Symptom: `process-chips` took 0.28 s at the median and up to 4.5 s in production, and one screen sends dozens of them in a row.
+- Cause: every request read all schedule rows of its seibans.
+- Fix: `process-chips.ts` keeps the chips per seiban (up to 6,000 seibans, 12 hours) and uses `ProductionSchedulePlanningSourceChange` to reread only the seibans that changed. Requests that the cache can answer do not wait for a load in progress.
+- Limit: requests that together cover more than 6,000 seibans evict each other and read the rows again.
+- Measured on a production copy: 6 requests for 5,367 parts of 521 seiban took 0.04 s instead of 0.64 s when nothing had changed, 0.06 s instead of 1.14 s right after one completion, and 0.32 s instead of 1.31 s for 4 terminals at once. Every reply matched the old one. Filling the cache is slower than the old read: 1.33 s instead of 0.68 s after a start, and 2.36 s instead of 1.27 s after 450 seiban changed at once.
+
 ### One pass for the board source rows (2026-12-23)
 
 - A cold first page read every board row twice in batches of 900: once for the basic columns and once for the planning details. The planning source now reads both in one pass. Machine display names are read with one query instead of batches of 100.
