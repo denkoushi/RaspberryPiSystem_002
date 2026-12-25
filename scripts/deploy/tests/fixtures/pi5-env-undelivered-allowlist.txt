@@ -18,13 +18,13 @@ APP_DATABASE_URL  # 本番には 2026-08-04 の値で入っている。値を変
 BACKUP_RESTORE_DATABASE_URL  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
 BACKUP_SSH_KNOWN_HOSTS_HOST_PATH  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BACKUP_SSH_PRIVATE_KEY_HOST_PATH  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
-BUSINESS_HERMES_API_KEY  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
-BUSINESS_HERMES_BASE_URL  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
 BUSINESS_HERMES_CHAT_CONFIG_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_CONTEXT_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_EGRESS_IMAGE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_EGRESS_TIMEOUT_MS  # 本番に無い。コード既定が雛形と同じ 60000 なので影響なし
 BUSINESS_HERMES_CHAT_ENABLED  # 本番に無い。API はこの値を読まない(compose 用)ので影響なし
+BUSINESS_HERMES_CHAT_GUIDE_CONFIG_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
+BUSINESS_HERMES_CHAT_GUIDE_ENV_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_IMAGE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_NO_BUNDLED_SKILLS_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_CHAT_RUNTIME_ENV_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
@@ -32,10 +32,7 @@ BUSINESS_HERMES_CHAT_SKILLS_DIR  # Pi5 API 以外向け(VITE_*、compose 用 PI5
 BUSINESS_HERMES_CHAT_SOUL_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_EGRESS_IMAGE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_EGRESS_TIMEOUT_MS  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
-BUSINESS_HERMES_ENABLED  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
 BUSINESS_HERMES_IMAGE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
-BUSINESS_HERMES_MODEL  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
-BUSINESS_HERMES_PROVIDER  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す
 BUSINESS_HERMES_RUNTIME_ENV_FILE  # Pi5 API 以外向け(VITE_*、compose 用 PI5_* ・イメージ・ファイルパスなど)
 BUSINESS_HERMES_WEB_BASE_URL  # 本番に無い。A2UI サイネージの描画が既定の 127.0.0.1:4173 を見る。書き込み一覧へ移すかは未決
 DGX_RESOURCE_AGENT_CONTAINER_HEALTH_URL  # 本番には 2026-08-04 の値で入っている。値を変えるときは書き込み一覧へ移す

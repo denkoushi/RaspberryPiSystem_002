@@ -1,4 +1,4 @@
-{# Dedicated business consultation Hermes. The guide instance remains unchanged. #}
+{# Default consultation profile and optional guide listener. #}
 model:
   default: {{ business_hermes_chat_model | to_json }}
   provider: custom:business-chat-dgx
@@ -88,10 +88,16 @@ terminal:
   home_mode: profile
   env_passthrough: []
 
+{% include 'business-hermes-disabled-plugins.yaml.j2' %}
+
 gateway:
+{% if business_hermes_guide_profile | default(false) %}
+  multiplex_profiles: true
+{% endif %}
   api_server:
     enabled: true
     host: 0.0.0.0
     port: 8642
     model_name: business-hermes-chat
-    max_concurrent_runs: 2
+    # The cap covers every profile on this listener, so keep both former allowances.
+    max_concurrent_runs: {{ 4 if business_hermes_guide_profile | default(false) else 2 }}
