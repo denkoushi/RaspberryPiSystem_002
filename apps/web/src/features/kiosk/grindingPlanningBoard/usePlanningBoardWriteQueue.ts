@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { enqueueLocalPlanningBoardWrite } from './offline/usePlanningBoardOutbox';
 import { planningBoardItemResource } from './planningBoardItemResource';
-import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
+import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
@@ -36,7 +36,7 @@ export type PlanningBoardWriteContext = {
   laneGuard: (category: GrindingPlanningBoardCategory | undefined, resources: readonly (string | null)[]) => { laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions };
 };
 export type PlanningBoardWrite = {
-  localRequest?: PlanningBoardOperationRequest;
+  localRequest?: PlanningBoardOperationRequest & RestoreDisplay;
   label: string; successLabel?: string;
   /** Skip the board read for load-neutral orders or fully projected moves. */
   skipBoardRefresh?: boolean; affectsLoad?: boolean;

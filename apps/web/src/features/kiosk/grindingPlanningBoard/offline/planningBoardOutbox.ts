@@ -12,6 +12,7 @@ import { rewriteRestorePositions, type MovedPositions } from './planningBoardRes
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 import { readOrStartOver } from './planningBoardStoredRead';
 
+import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { AlternateRows,
   PlanningPairRecord, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, GrindingPlanningBoardOverridesResponse, PlanningBoardExpectedVersions,
   PlanningBoardOperation as Operation, PlanningBoardOperationScope as Scope, PlanningBoardOperationRequest as Request,
@@ -193,7 +194,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   next.updatedAt = Date.now();
 }
 
-export type OutboxData = PieceData & AdvancedData & { movedPositions?: Record<string, MovedPositions>; resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: Operation[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
+export type OutboxData = PieceData & AdvancedData & { movedPositions?: Record<string, MovedPositions>; resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: (Operation & RestoreDisplay)[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
 type PairParts = Array<{ partName: string; partCode: string }>;
 interface OutboxDB extends DBSchema {
   devices: { key: string; value: OutboxData | PairParts };
@@ -260,7 +261,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       throw error;
     }
   }
-  async function enqueue(input: Confirmed & Request & { targetIds: string[] }): Promise<void> {
+  async function enqueue(input: Confirmed & Request & RestoreDisplay & { targetIds: string[] }): Promise<void> {
     const { board, completionFilter, dueSource, ...request } = structuredClone(input);
     const key = scopeKey(request);
     const now = Date.now(), mark = stamp();

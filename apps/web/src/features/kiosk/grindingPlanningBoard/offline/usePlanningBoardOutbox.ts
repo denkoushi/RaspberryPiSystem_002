@@ -17,6 +17,7 @@ import { isMinutesWrite, isSettings } from './planningBoardOutboxSettings';
 import { readTimes } from './planningBoardResolution';
 import { partition } from './planningBoardSnapshotStore';
 
+import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
 import type { PlanningBoardWriteGate } from './planningBoardWriteGate';
 import type {
@@ -299,7 +300,7 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
 export function enqueueLocalPlanningBoardWrite(params: {
   outbox: ReturnType<typeof usePlanningBoardOutbox> | null;
   base: Confirmed | undefined;
-  local: PlanningBoardOperationRequest;
+  local: PlanningBoardOperationRequest & RestoreDisplay;
   dueSource: 'excel' | 'scaw' | undefined;
   laneResources: readonly (string | null)[] | undefined;
   laneBaseline: GrindingPlanningBoardLaneRevisions | undefined;

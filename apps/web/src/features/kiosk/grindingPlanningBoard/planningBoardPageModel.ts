@@ -1,7 +1,7 @@
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, grindingPlanningBoardLaneKey, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from './planningBoardItemResource';
-import { resolveGrindingPlanningBoardDueDate } from './sortGrindingPlanningBoardItems';
+import { resolveGrindingPlanningBoardDueDate, resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
 
 import type { PlanningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
 import type { EnteredOrderPatch } from './gantt/planningBoardEnteredOrder';
@@ -63,7 +63,7 @@ export type OrderPreview = { options: GanttLayoutOptions; sourceRevision: string
 
 export type ResourceOrderHistory = { moveKey?: string; testBarUndo?: { item: import('@raspi-system/shared-types').GrindingPlanningBoardTestBar; action: 'delete' | 'restore'; restoreAfterItemId?: string | null }; id: number; scope: string; orders: ResourceOrderSnapshot[];
   enteredUndo?: EnteredOrderPatch[]; shelfItemId?: string; shelfOnly?: true;
-  restoreResources?: ResourceRestore[] };
+  appliedOrders?: Record<string, string[]>; sourceLimited?: boolean; restoreResources?: ResourceRestore[] };
 
 type ResourceRestore = { itemId: string; resourceCd: string | null; restorePosition?: GrindingPlanningBoardOverrideItemRequest['restorePosition']; skipBulk?: boolean };
 
@@ -196,9 +196,34 @@ export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideIt
   return { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null };
 }
 
+/** Returned bars shown next to their neighbours until the server answers. It is display only and never sent. */
+export type RestoreRun = { resourceCd: string; itemIds: string[]; after: string | null; before: string | null };
+export type RestoreDisplay = { restoreRuns?: RestoreRun[] };
+
+/** Ranks between the neighbours as they are ranked now, so a renumbered lane keeps the bars in place. */
+export function restoreDisplayRanks(items: readonly GrindingPlanningBoardItem[], runs: readonly RestoreRun[] | undefined): Map<string, number> {
+  const ranks = new Map<string, number>();
+  if (!runs?.length) return ranks;
+  const wanted = new Set(runs.flatMap(run => [run.after, run.before]));
+  const neighbours = new Map(items.flatMap(item => wanted.has(item.itemId) ? [[item.itemId, item] as const] : []));
+  for (const run of runs) {
+    const rankOf = (id: string | null) => {
+      const item = id === null ? undefined : neighbours.get(id);
+      return item && (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') === run.resourceCd ? item.alternateRank : null;
+    };
+    const after = rankOf(run.after), before = rankOf(run.before);
+    if (after == null && before == null) continue;
+    const start = before == null ? after! : after != null && after < before ? after : before - 1;
+    const step = ((before ?? start + 1) - start) / (run.itemIds.length + 1);
+    run.itemIds.forEach((id, index) => ranks.set(id, start + (index + 1) * step));
+  }
+  return ranks;
+}
+
 export function applyOptimisticOverride(
   item: GrindingPlanningBoardItem,
-  request: GrindingPlanningBoardOverrideItemRequest
+  request: GrindingPlanningBoardOverrideItemRequest,
+  displayRank?: number
 ): PlanningBoardDisplayItem {
   const { nextResource, resourceChanged } = resolveResourceChange(item, request);
 
@@ -222,7 +247,7 @@ export function applyOptimisticOverride(
     ...(resourceChanged || request.entered === false ? { mountedResourceCd: null } : {}),
     effectiveDueDate: nextDue,
     ...(request.entered === undefined ? {} : { entered: request.entered }),
-    alternateRank: savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
+    alternateRank: displayRank ?? savedPlanningBoardAlternateRank({ requested: request.alternateRank, resourceChanged, dueChanged, entered: item.entered, current: item.alternateRank }),
     specialDue: request.specialDue === null ? null : item.specialDue,
     ...(request.specialDue !== undefined ? { pendingSpecialDue: request.specialDue } : {})
   };

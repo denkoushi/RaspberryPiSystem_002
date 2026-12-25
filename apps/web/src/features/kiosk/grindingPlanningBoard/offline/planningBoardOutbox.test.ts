@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { postClientLogs } from '../../../../api/domains/clients';
 import { api } from '../../../../api/http';
+import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
 import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 
@@ -60,6 +61,29 @@ it('publishes only after durable acceptance and leaves earlier operations intact
   await expect(box.enqueue(rank())).rejects.toMatchObject({ name: 'QuotaExceededError' });
   expect((await box.read()).operations).toHaveLength(1);
   expect(changed).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('reopens an unsent move and undo with the display rank outside the payload', async () => {
+  const box = create();
+  const items = ['left', 'a', 'hidden'].map((itemId, i) => ({ ...base.board.items[0]!, itemId,
+    originalResourceCd: 'x', alternateRank: [10, 17, 31][i]!, arrived: i !== 2 }));
+  const input = { ...base, board: { ...base.board, items, registeredFseibans: [] }, targetIds: ['a'] };
+  const guard = { sourceRevision: 'v1', laneRevisions: { x: 'l1', y: 'l2' } };
+  const ref = { itemId: 'a', itemRevision: 'r1' };
+  await box.enqueue({ ...input, operationType: 'resource-move', moveKey: 'move',
+    payload: { ...guard, move: { ...ref, resourceCd: 'y', expectedMountedResourceCd: null }, items: [ref] } });
+  const payload = { ...guard, items: [{ ...ref, resourceCd: 'x', expectedMountedResourceCd: null }] };
+  await box.enqueue({ ...input, operationType: 'overrides', restoresMove: 'move', restoreRuns: [{ resourceCd: 'x', itemIds: ['a'], after: 'left', before: 'hidden' }], payload });
+  const { operations, bases } = await create().read();
+  expect(operations).toHaveLength(2);
+  expect(operations[1]!.payload).toEqual(payload);
+  const board = project({ ...base, board: bases[scopeKey(base)]! }, operations);
+  expect(planningBoardLaneBars('x', board.items, [], []).map(item => item.itemId)).toEqual(['left', 'a', 'hidden']);
+  // An earlier answer may renumber the lane while this undo still waits.
+  const renumbered = items.map((item, i) => ({ ...item, alternateRank: i + 1, effectiveResourceCd: i === 1 ? 'y' : null }));
+  expect(planningBoardLaneBars('x', project({ ...base, board: { ...bases[scopeKey(base)]!, items: renumbered } }, operations.slice(1)).items, [], [])
+    .map(item => item.itemId)).toEqual(['left', 'a', 'hidden']);
   expect(send).not.toHaveBeenCalled();
 });
 
