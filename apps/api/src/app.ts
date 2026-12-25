@@ -1,3 +1,5 @@
+import { createGrindingPlanningBoardStartupWarmup } from './services/production-schedule/grinding-planning-board/startup-warmup.js';
+import { leaderboardShellSnapshotStore } from './services/production-schedule/leaderboard/kiosk-leaderboard-snapshot-store.js';
 import Fastify from 'fastify';
 import { trustImmediateProxy } from './lib/trust-proxy.js';
 import compress from '@fastify/compress';
@@ -36,6 +38,11 @@ export async function buildServer(): Promise<FastifyInstance> {
   registerRequestLogger(app);
   // Declare the expected scheduler before listen so startup cannot appear ready.
   const schedulerEnabled = process.env['PI5_SCHEDULER_LEADER_ENABLED'] === '1' && !isCandidateValidationMode();
+  app.decorate('planningBoardWarmup', createGrindingPlanningBoardStartupWarmup({
+    enabled: env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED,
+    delayMs: env.GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS,
+    snapshotStore: leaderboardShellSnapshotStore
+  }));
   app.decorate('schedulerRuntimeState', createSchedulerRuntimeState(schedulerEnabled));
   app.decorate('deployReadinessObservability', createDeployReadinessObservability());
 
