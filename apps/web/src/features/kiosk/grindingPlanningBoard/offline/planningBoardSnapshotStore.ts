@@ -213,6 +213,10 @@ export function createPlanningBoardSnapshotStore() {
       }
       if (current && currentKey) {
         const scopeKey = JSON.stringify(current.scope);
+        if (previous && JSON.stringify(previous.scope) === scopeKey && !Object.keys(current.auxiliary).some(key => key.startsWith('chips:'))) {
+          const chips = Object.entries(previous.auxiliary).filter(([key]) => key.startsWith('chips:'));
+          current = { ...current, auxiliary: { ...current.auxiliary, ...Object.fromEntries(chips) } };
+        }
         scopes.set(scopeKey, current);
         scopeRefs.set(scopeKey, currentKey);
       }

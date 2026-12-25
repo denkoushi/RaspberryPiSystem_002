@@ -8,16 +8,16 @@ import { usePlanningBoardGantt } from '../gantt/usePlanningBoardGantt';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
-import { useOfflineBoard, useOfflineLoad } from './planningBoardOfflineQueries';
+import { useOfflineBoard, useOfflineChips, useOfflineLoad } from './planningBoardOfflineQueries';
 import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardResourceMinutesSourceRequest } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), save: vi.fn() }));
 vi.mock('../../../../api/client', async (original) => ({
   ...await original<typeof import('../../../../api/client')>(),
-  api: { get: mocks.get }, getResolvedClientKey: () => 'test-terminal',
+  api: { get: mocks.get, post: mocks.post }, getResolvedClientKey: () => 'test-terminal',
   updateKioskGrindingPlanningBoardResourceMinutesSource: mocks.save
 }));
 
@@ -139,7 +139,7 @@ it.each([
   // In this mode the board is local hook state, absent from the query cache.
   expect(client.getQueryCache().findAll({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll })).toHaveLength(0);
   expect(hook.result.current.offline.displayedAt).toBe(Date.parse(nextDate));
-  for (const key of ['registerRead', 'stagedRead', 'reportRead', 'publishRead', 'refreshRead', 'subscribeFreeze'] as const) {
+  for (const key of ['registerRead', 'reportRead', 'publishRead', 'refreshRead', 'subscribeFreeze'] as const) {
     expect(hook.result.current.offline[key]).toBe(before[key]);
   }
   await act(async () => {
@@ -158,4 +158,71 @@ it.each([
   expect({ sources: immediatelyAfter?.items.map(({ requiredMinutesSource }) => requiredMinutesSource), barMinutes: immediateBarMinutes })
     .toEqual({ sources: [to, to, to], barMinutes: [to === 'own' ? 120 : 60, to === 'own' ? 120 : 60, to === 'own' ? 120 : 60] });
   hook.unmount(); client.clear();
+});
+
+it.each([false, true])('publishes board and load before chips and keeps chips through recovery (local=%s)', async localOperationEnabled => {
+  const settings = { ...config, localOperationEnabled };
+  const reply = (data: unknown) => ({ status: 200, headers: { date: new Date().toUTCString() }, data });
+  let lost = false;
+  mocks.get.mockImplementation(async (path: string) => {
+    if (lost) throw new Error('offline');
+    if (path.endsWith('/resource-capacity')) return reply({ dailyHoursByResource: {}, runsThroughBreaksResources: [] });
+    return reply(path.endsWith('/load') ? { load: ['021'] } : page('original', 'snapshot', 800));
+  });
+  const pending: ReturnType<typeof deferred<unknown>>[] = [];
+  mocks.post.mockImplementation(() => {
+    const request = deferred<unknown>();
+    pending.push(request);
+    return request.promise;
+  });
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
+    <PlanningBoardOfflineProvider config={settings}>{children}</PlanningBoardOfflineProvider>
+  </QueryClientProvider>;
+  const hook = renderHook(({ plant }: { plant?: 'sendai' }) => {
+    const board = useOfflineBoard({ ...params, plant });
+    const load = useOfflineLoad('cutting', 'dCompany', plant);
+    const chips = useOfflineChips(board.data?.items ?? [], 'dCompany', plant);
+    return { board, load, chips, offline: usePlanningBoardOffline() };
+  }, { wrapper, initialProps: {} });
+  await flush();
+  const current = () => hook.result.current;
+  expect(pending).toHaveLength(1);
+  expect(current().board.data?.items[0]?.itemId).toBe('c');
+  expect(current().load.data?.load).toEqual(['021']);
+  expect(current().chips.data).toBeUndefined();
+  expect(current().offline.snapshot.phase).toBe('online');
+  await expect(current().offline.gate.run(async () => 'written')).resolves.toBe('written');
+  const finish = async (index: number, resourceCd: string) => {
+    pending[index]!.resolve(reply({ chipsByPartKey: { c: [{ resourceCd }] } }));
+    await flush();
+  };
+  await finish(0, '021');
+  lost = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+  expect(current().offline.snapshot.phase).toBe('offline');
+  lost = false;
+  for (let i = 0; i < 2; i++) {
+    window.dispatchEvent(new Event('online'));
+    await flush();
+  }
+  expect(current().offline.snapshot.phase).toBe('online');
+  expect(pending).toHaveLength(2);
+  expect(current().chips.data?.chipsByPartKey.c?.[0]?.resourceCd).toBe('021');
+  await finish(1, '022');
+  expect(current().chips.data?.chipsByPartKey.c?.[0]?.resourceCd).toBe('022');
+  let stale!: Promise<{ isError: boolean }>;
+  act(() => { stale = current().chips.refetch(); });
+  hook.rerender({ plant: 'sendai' });
+  await flush();
+  await finish(2, 'old');
+  expect((await stale).isError).toBe(true);
+  expect(current().chips.data).toBeUndefined();
+  pending[3]!.resolve({ status: 500 });
+  await flush();
+  expect(current().board.data?.items).toHaveLength(1);
+  expect(current().offline.gate.canWrite()).toBe(true);
+  expect(pending).toHaveLength(4);
+  hook.unmount();
+  client.clear();
 });

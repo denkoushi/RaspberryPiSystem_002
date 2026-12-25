@@ -90,11 +90,18 @@ function createPersistence(onSiteChange: (site: string) => void) {
       }
       site = next;
     },
-    reset() { auxiliary = {}; boardData = undefined; presentation = undefined; frozen = false; store.scopes.clear(); },
+    reset(saved?: BoardSnapshot) {
+      auxiliary = Object.fromEntries(Object.entries(saved?.auxiliary ?? auxiliary).filter(([id]) => id.startsWith('chips:')));
+      boardData = undefined; presentation = undefined; frozen = false; store.scopes.clear();
+    },
     adopt(key: string, scopeKey: string, data: unknown, fetchedAt: number | null) {
       if (key === 'board') {
         const board = data as GrindingPlanningBoardResponse;
-        boardData = { board, scope: normalizeScope(JSON.parse(scopeKey)), fetchedAt };
+        const scope = normalizeScope(JSON.parse(scopeKey));
+        if (boardData && (boardData.scope.category !== scope.category || boardData.board.siteKey !== board.siteKey)) {
+          auxiliary = Object.fromEntries(Object.entries(auxiliary).filter(([id]) => !id.startsWith('chips:')));
+        }
+        boardData = { board, scope, fetchedAt };
       } else {
         if (key === 'chips') {
           auxiliary = Object.fromEntries(Object.entries(auxiliary).filter(([id]) => !id.startsWith('chips:')));
@@ -137,8 +144,9 @@ const disabled = {
   switchScope: (_scope: Parameters<typeof normalizeScope>[0]): boolean => false,
   enabled: false, localOperationEnabled: false, frozen: false, snapshot: disabledSnapshot, gate: passThroughPlanningBoardWriteGate,
   displayedAt: null as number | null, now: () => Date.now(), notification: null as string | null,
+  chipBoard: undefined as string | undefined,
+  setChipBoard: (_key: string | undefined): void => undefined,
   registerRead: (_key: string, _participant: BoardReadParticipant): (() => void) => noop,
-  stagedRead: (_key: string): unknown => undefined,
   reportRead: (_generation: number, _date: string | undefined): void => undefined,
   publishRead: (_generation: number): void => undefined,
   refreshRead: async (_key: string): Promise<boolean> => false,
@@ -226,6 +234,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const [restored, setRestored] = useState<BoardSnapshot>();
   const legacy = useRef(false);
   legacy.current = restored?.hasUnconfirmedWrites === true;
+  const [chipBoard, setChipBoard] = useState<string>();
   const [mountId, setMountId] = useState(0);
   const initialRenderTime = useRef(Date.now());
   const missingDateReported = useRef(false);
@@ -290,7 +299,6 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
     reads.current.set(key, participant);
     return () => { if (reads.current.get(key) === participant) reads.current.delete(key); };
   }, []);
-  const stagedRead = useCallback((key: string) => staged.current.get(key), []);
   const reportRead = useCallback((generation: number, date: string | undefined) => {
     if (!controller || generation !== controller.getSnapshot().generation || identity.current !== getResolvedClientKey()) return;
     controller.reportBoardReadSuccess(generation);
@@ -356,8 +364,8 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
       if (controller.getSnapshot().phase === 'online') return serverNow() ?? initialRenderTime.current;
       return frozenNow.current ?? clock.current?.server ?? initialRenderTime.current;
     },
-    registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze
-  }) : disabled, [local, outbox, config.localOperationEnabled, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification, controller, registerRead, stagedRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
+    chipBoard, setChipBoard, registerRead, reportRead, publishRead, refreshRead, subscribeFreeze
+  }) : disabled, [chipBoard, local, outbox, config.localOperationEnabled, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification, controller, registerRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
   useEffect(() => {
     if (!runtime) {
       setRestored(undefined);
@@ -422,7 +430,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
         try {
           await gate.waitForIdle(abort.signal);
           staged.current.clear();
-          const entries = [...reads.current].sort(([a], [b]) => Number(b === 'board') - Number(a === 'board'));
+          const entries = [...reads.current].filter(([key]) => key !== 'chips').sort(([a], [b]) => Number(b === 'board') - Number(a === 'board'));
           const [board, ...others] = entries;
           if (board?.[0] !== 'board') throw new Error('Missing board');
           const assertCurrent = () => {
@@ -436,15 +444,11 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
             assertCurrent();
             staged.current.set(key, result);
           };
-          const boardRead = read(board);
-          // Process chips use the replacement board's staged parts.
-          await Promise.all([boardRead, ...others.map((entry) =>
-            entry[0] === 'chips' ? boardRead.then(() => read(entry)) : read(entry)
-          )]);
+          await Promise.all([read(board), ...others.map(read)]);
           assertCurrent();
           complete = true;
           flushSync(() => {
-            persistence?.reset();
+            persistence?.reset(restored);
             setRestored(undefined);
             for (const [key, participant] of entries) participant.commit(staged.current.get(key));
             setDisplayedAt(persistence ? persistence.displayDate(lastReadDate.current) : lastReadDate.current);
@@ -476,7 +480,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
       active?.abort();
       if (!complete) controller.reportFullRefresh(snapshot.generation, false);
     };
-  }, [snapshot.phase, snapshot.generation, config.refreshTimeoutMs, config.probeIntervalMs, controller, gate, persistence]);
+  }, [snapshot.phase, snapshot.generation, config.refreshTimeoutMs, config.probeIntervalMs, controller, gate, persistence, restored]);
   return <OfflineContext.Provider value={value}>
     <Fragment key={mountId}>{children}</Fragment>
   </OfflineContext.Provider>;

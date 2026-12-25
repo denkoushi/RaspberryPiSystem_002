@@ -84,6 +84,21 @@ describe('grinding planning board requests', () => {
     expect(put).toHaveBeenCalledExactlyOnceWith('/kiosk/production-schedule/grinding-planning-board/first-process-arrival', body);
   });
 
+  it('limits overlapping chip reads to two in-flight requests', async () => {
+    const parts = Array.from({ length: 3001 }, (_, i) => ({ fseiban: String(i), productNo: '', fhincd: 'p' }));
+    let active = 0;
+    let peak = 0;
+    post.mockImplementation(async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return { data: { chipsByPartKey: {} } };
+    });
+    await Promise.all([getKioskGrindingPlanningBoardProcessChips({ parts }), getKioskGrindingPlanningBoardProcessChips({ parts })]);
+    expect(peak).toBe(2);
+    expect(post).toHaveBeenCalledTimes(8);
+  });
+
   it('chunks chip requests at 1000 parts and merges their maps', async () => {
     const parts = Array.from({ length: 1001 }, (_, i) => ({ fseiban: `ORDER-${i}`, productNo: '', fhincd: 'PART' }));
     const first = { ['ORDER-0\0\0PART']: [{ rowId: 'a', resourceCd: '305', isCompleted: true }] };
