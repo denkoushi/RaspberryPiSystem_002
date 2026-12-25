@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { forwardRef, useState } from 'react';
+import { createRef, forwardRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
@@ -11,6 +11,8 @@ import { FILL_HEIGHT_STORAGE_KEY, usePersistedPlanningBoardFillHeight } from '..
 import { PlanningBoardChainLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardChainStrip } from './PlanningBoardChainStrip';
 import { GANTT_FILL_MAX_TEXT_SCALE } from './PlanningBoardForwardGanttRow';
+import { forwardQueueWindow } from './planningBoardForwardQueue';
+import { PlanningBoardForwardQueuePopover } from './PlanningBoardForwardQueuePopover';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout, nextWorkingStart, planningBoardPartKey, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_IMPORT_HATCH } from './PlanningBoardGanttRow';
@@ -21,6 +23,7 @@ import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows
 import { CHAIN_VIEW_STORAGE_KEY } from './usePersistedPlanningBoardChainView';
 import { RESOURCE_CHIPS_STORAGE_KEY } from './usePersistedPlanningBoardResourceChips';
 
+import type { ForwardQueueHandle } from './PlanningBoardForwardQueuePopover';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 vi.mock('../../../../api/hooks/production-schedule/grinding-planning-board-mutations', () => ({
@@ -3329,6 +3332,91 @@ describe('forward PlanningBoardGanttView', () => {
       else fireEvent.lostPointerCapture(card);
       frame(3);
       expect(strip.scrollLeft).toBe(24);
+    });
+  });
+
+  describe('queue window over a long lane', () => {
+    const COUNT = 15_000;
+    const FOCUS = 7_500;
+    function mountLongQueue() {
+      const values = forwardProps(Array.from({ length: COUNT }, (_, index) => item({ itemId: `j${index}`, fhincd: `P${index}`, requiredMinutes: 10, alternateRank: index + 1 })));
+      const hovered = values.layout.groups[0]!.rows.flatMap((row) => row.bars).find((bar) => bar.item.itemId === `j${FOCUS}`)!;
+      const handle = createRef<ForwardQueueHandle>();
+      const anchor = document.createElement('button');
+      render(<PlanningBoardForwardQueuePopover ref={handle} viewport={{ current: null }} lanes={{ current: [] }} start={values.layout.start} dayWidth={100}
+        onDragPreview={vi.fn()} draggedItemId={null} onResourceReorder={values.resourceMove.onResourceReorder} layout={values.layout} scale={2}
+        resourceNameMap={{}} disabled={false} dragDisabled={false} resourceView />);
+      act(() => handle.current!.show(hovered, anchor, true));
+      const panel = screen.getByRole('region', { name: /の次にやる順/ });
+      const strip = panel.firstElementChild as HTMLElement;
+      const mounted = () => within(panel).queryAllByTestId(/planning-forward-queue-card-/);
+      const scrollTo = async (index: number, expected: string) => {
+        strip.scrollLeft = 4 + index * 156;
+        fireEvent.scroll(strip);
+        await waitFor(() => expect(screen.getByTestId(`planning-forward-queue-card-${expected}`)).toBeInTheDocument());
+      };
+      return { values, panel, strip, mounted, scrollTo, cards: forwardQueueWindow(values.layout, hovered) };
+    }
+    it('mounts only the cards around the focused one, at their full-queue positions', () => {
+      const { strip, mounted } = mountLongQueue();
+      expect(mounted().length).toBeLessThanOrEqual(60);
+      expect(screen.getByTestId(`planning-forward-queue-card-j${FOCUS}`)).toHaveAttribute('data-queue-position', String(FOCUS + 1));
+      expect(strip.scrollLeft).toBe(4 + FOCUS * 156 - 160);
+    });
+    it('mounts the cards at the scrolled position and drops the old ones', async () => {
+      const { scrollTo, mounted } = mountLongQueue();
+      await scrollTo(3000, 'j3000');
+      expect(screen.getByTestId('planning-forward-queue-card-j3000')).toHaveAttribute('data-queue-position', '3001');
+      expect(screen.queryByTestId(`planning-forward-queue-card-j${FOCUS}`)).toBeNull();
+      expect(mounted().length).toBeLessThanOrEqual(60);
+    });
+    it('keeps the grabbed card mounted outside the window until it is released', async () => {
+      const { scrollTo, mounted } = mountLongQueue();
+      const grabbed = screen.getByTestId(`planning-forward-queue-card-j${FOCUS}`);
+      fireEvent.pointerDown(grabbed, { clientX: 100, button: 0 });
+      await scrollTo(3000, 'j3000');
+      expect(screen.getByTestId(`planning-forward-queue-card-j${FOCUS}`)).toBe(grabbed);
+      fireEvent.pointerUp(grabbed, { clientX: 100 });
+      await waitFor(() => expect(screen.queryByTestId(`planning-forward-queue-card-j${FOCUS}`)).toBeNull());
+      expect(mounted().length).toBeLessThanOrEqual(60);
+    });
+    it.each([[3000, 380, 'j3002', 'before'], [14_980, 3100, 'j14999', 'after']] as const)('reorders against the right card after scrolling to %i', async (scrolled, x, target, placement) => {
+      const { values, panel, strip, scrollTo } = mountLongQueue();
+      const grabbed = screen.getByTestId(`planning-forward-queue-card-j${FOCUS}`);
+      fireEvent.pointerDown(grabbed, { clientX: 0, button: 0 });
+      await scrollTo(scrolled, `j${scrolled}`);
+      for (const card of within(panel).getAllByTestId(/planning-forward-queue-card-/)) {
+        const left = (Number(card.dataset.queuePosition) - 1) * 156 - strip.scrollLeft;
+        vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ left, width: 150 } as DOMRect);
+      }
+      vi.mocked(document.elementsFromPoint).mockReturnValue([panel]);
+      fireEvent.pointerMove(grabbed, { clientX: x });
+      fireEvent.pointerUp(grabbed, { clientX: x });
+      expect(values.resourceMove.onResourceReorder).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ itemId: `j${FOCUS}` }), expect.objectContaining({ itemId: target }), placement);
+    });
+    it('drops against the card under the pointer when the strip scrolled in the same frame', () => {
+      const { values, panel, strip } = mountLongQueue();
+      const grabbed = screen.getByTestId(`planning-forward-queue-card-j${FOCUS}`);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { left: (Number(this.dataset.queuePosition ?? 1) - 1) * 156 - strip.scrollLeft, width: 150 } as DOMRect;
+      });
+      vi.mocked(document.elementsFromPoint).mockReturnValue([panel]);
+      fireEvent.pointerDown(grabbed, { clientX: 0, button: 0 });
+      fireEvent.pointerMove(grabbed, { clientX: 380 });
+      strip.scrollLeft = 4 + 3000 * 156;
+      fireEvent.pointerUp(grabbed, { clientX: 380 });
+      expect(values.resourceMove.onResourceReorder).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ itemId: `j${FOCUS}` }), expect.objectContaining({ itemId: 'j3002' }), 'before');
+    });
+    it('keeps the full strip width with leading margin, mounted cards and a trailing spacer', async () => {
+      const { strip, scrollTo } = mountLongQueue();
+      const width = () => Array.from(strip.children as HTMLCollectionOf<HTMLElement>).reduce((sum, child, index) =>
+        sum + (index ? 6 : 0) + parseFloat(child.style.marginLeft || '0') + parseFloat(child.style.width), 0);
+      expect(width()).toBe(COUNT * 156 - 6);
+      await scrollTo(14_990, 'j14999');
+      expect(width()).toBe(COUNT * 156 - 6);
+      expect(strip.lastElementChild).toHaveAttribute('data-queue-position', '15000');
     });
   });
 
