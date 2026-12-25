@@ -189,7 +189,8 @@ export function usePlanningBoardPageGantt({ localBase,
     return true;
   };
   const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: reorderLane } };
-  const orderActionsBlocked = !bulkReady || !rankMutationReady || writeBlocked || gantt.capacityPending;
+  const orderUnavailable = !bulkReady || !rankMutationReady || writeQueue.blocked || gantt.capacityPending;
+  const orderActionsBlocked = orderUnavailable || writeBlocked;
   const orderActionsDisabled = orderActionsBlocked || writeQueue.pending;
   const enteredOnly = gantt.enteredView?.only ?? false;
   const savedTests = useRef(new Map<string, GrindingPlanningBoardTestBar>()).current;
@@ -385,7 +386,8 @@ export function usePlanningBoardPageGantt({ localBase,
   };
   const proposeResourceOrder = (method: UnitOrderMethod = 'group', previous?: OrderPreview | null) => {
     if (!gate.attemptLocal()) return;
-    if (gantt.mode !== 'forward' || view !== 'resource' || allocation !== 'alternate' || orderActionsDisabled) return;
+    // An open preview sets writeBlocked itself, but switching its method only rebuilds the preview.
+    if (gantt.mode !== 'forward' || view !== 'resource' || allocation !== 'alternate' || (previous ? orderUnavailable || writeQueue.pending : orderActionsDisabled)) return;
     const options: GanttLayoutOptions = { items: ganttItems.filter((item) => !item.standardHoursMissing), testBars: tests.bars, view, ...selection,
       resources: data?.resources ?? EMPTY_ORDER, resourceMinutes: gantt.resourceMinutes, dailyHoursByResource: gantt.dailyHoursByResource, runsThroughBreaks: gantt.runsThroughBreaks,
       today, scale: gantt.scale, now: ganttNow };

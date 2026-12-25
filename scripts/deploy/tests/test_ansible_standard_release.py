@@ -2661,7 +2661,8 @@ esac
                 )
             )
             with self.subTest(role=role):
-                self.assertEqual(len(main), 1)
+                # release_signage adds its post-release SSH hardening block.
+                self.assertEqual(len(main), 1 if role == "release_kiosk" else 2)
                 outer = main[0]
                 prepare_key = "include_tasks" if role == "release_kiosk" else "import_tasks"
                 self.assertEqual(

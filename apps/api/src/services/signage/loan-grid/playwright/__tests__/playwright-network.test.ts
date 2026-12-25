@@ -1,7 +1,8 @@
+import { runInNewContext } from 'node:vm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 type InterceptedRoute = { request: () => { url: () => string }; abort: () => unknown; continue: () => unknown };
-const mocks = vi.hoisted(() => ({ route: vi.fn<(pattern: string, handler: (route: InterceptedRoute) => Promise<void>) => Promise<void>>(), setContent: vi.fn(), evaluate: vi.fn(async (): Promise<boolean> => true), close: vi.fn(async () => undefined), screenshot: vi.fn(async () => Buffer.from('png')) }));
-vi.mock('../playwright-browser-pool.js', () => ({ getSharedChromium: async () => ({ newContext: async () => ({ newPage: async () => mocks, close: mocks.close }) }) }));
+const mocks = vi.hoisted(() => ({ route: vi.fn<(pattern: string, handler: (route: InterceptedRoute) => Promise<void>) => Promise<void>>(), setContent: vi.fn(), evaluate: vi.fn(async (_expression: string): Promise<boolean> => true), close: vi.fn(async () => undefined), screenshot: vi.fn(async () => Buffer.from('png')) }));
+vi.mock('../playwright-browser-pool.js', () => ({ withSignageChromium: (use: (getBrowser: () => Promise<unknown>) => unknown) => use(async () => ({ newContext: async () => ({ newPage: async () => mocks, close: mocks.close }) })) }));
 vi.mock('../../html/loan-grid-document.js', () => ({ buildLoanGridHtmlDocument: () => '<html></html>' }));
 import { PlaywrightLoanGridRasterizer } from '../playwright-loan-grid-rasterizer.js';
 import { renderHtml } from '../render-html.js';
@@ -13,6 +14,19 @@ describe('loan grid image loading', () => {
   it('takes the screenshot after images are ready', async () => {
     await expect(renderHtml(job)).resolves.toEqual({ png, complete: true });
     expect(mocks.evaluate.mock.invocationCallOrder[0]).toBeLessThan(mocks.screenshot.mock.invocationCallOrder[0]!);
+  });
+  it('waits for healthy photos even after another decode fails', async () => {
+    let ready = false;
+    const images = [
+      { decode: async () => { throw new Error('broken'); } },
+      { decode: async () => { await new Promise(resolve => setImmediate(resolve)); ready = true; } },
+    ];
+    mocks.evaluate.mockImplementationOnce((expression: string) => runInNewContext(expression, { document: { images } }));
+    mocks.screenshot.mockImplementationOnce(async () => {
+      expect(ready).toBe(true);
+      return png;
+    });
+    await expect(renderHtml(job)).resolves.toEqual({ png, complete: false });
   });
   it.each([
     ['broken', async () => false],

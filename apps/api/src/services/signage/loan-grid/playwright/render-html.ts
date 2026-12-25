@@ -1,6 +1,6 @@
-import { setTimeout as sleep } from 'node:timers/promises';
+import { withTimeout } from '../../../../lib/with-timeout.js';
 import type { Page } from 'playwright';
-import { getSharedChromium } from './playwright-browser-pool.js';
+import { withSignageChromium } from './playwright-browser-pool.js';
 
 export type HtmlJob = { html: string; width: number; height: number; deviceScaleFactor: number };
 
@@ -9,16 +9,23 @@ const IMAGE_WAIT_MS = 3000;
 /** False when an image is broken or not ready in time; the caller still takes the screenshot. */
 function waitForImages(page: Page): Promise<boolean> {
   const decoded = page.evaluate<boolean>(
-    'Promise.all(Array.from(document.images, (image) => image.decode())).then(() => true, () => false)',
-  ).catch(() => false);
-  return Promise.race([decoded, sleep(IMAGE_WAIT_MS, false)]);
+    `Promise.allSettled(Array.from(document.images, (image) => image.decode()))
+      .then(results => results.every(result => result.status === 'fulfilled'))`,
+  );
+  return withTimeout(decoded, IMAGE_WAIT_MS, 'Image decode timed out').catch(() => false);
 }
 
 /** `complete` is false when an embedded image may be missing from the PNG. */
 export async function renderHtml(
-  { html, width, height, deviceScaleFactor }: HtmlJob,
+  job: HtmlJob,
 ): Promise<{ png: Buffer; complete: boolean }> {
-  const browser = await getSharedChromium();
+  return withSignageChromium(async getBrowser => {
+    const browser = await getBrowser();
+    return screenshot(browser, job);
+  });
+}
+
+async function screenshot(browser: import('playwright').Browser, { html, width, height, deviceScaleFactor }: HtmlJob) {
   const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor,
