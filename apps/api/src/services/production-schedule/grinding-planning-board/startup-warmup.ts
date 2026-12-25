@@ -5,7 +5,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { getGrindingPlanningBoardLoad, warmGrindingPlanningBoardPayload } from './read.js';
 import { notifyGrindingPlanningBoardWarmed } from './warm-listener.js';
-import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_PROCESSES, PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 
 export function createGrindingPlanningBoardStartupWarmup(options: {
   enabled: boolean;
@@ -31,11 +31,11 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
         ORDER BY "siteKey"
       `);
-      const categories = ['grinding', 'cutting', 'all'] as const;
+      const categories = [...GRINDING_PLANNING_BOARD_PROCESSES, 'all'] as const;
       for (const plant of PRODUCTION_SCHEDULE_PLANTS) {
         if (priority && plant !== 'mishima') continue;
         const requests = priority
-          ? (['grinding', 'cutting'] as const).flatMap(category => sites.map(({ siteKey }) => ({ siteKey, category })))
+          ? GRINDING_PLANNING_BOARD_PROCESSES.flatMap(category => sites.map(({ siteKey }) => ({ siteKey, category })))
           : sites.flatMap(({ siteKey }) => categories.filter(category => plant !== 'mishima' || category === 'all')
               .map(category => ({ siteKey, category })));
         for (const { siteKey, category } of requests) {
