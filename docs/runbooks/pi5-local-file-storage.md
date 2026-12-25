@@ -87,7 +87,24 @@ journalctl -u storage-maintenance.service -n 100 --no-pager
 
 Dockerコマンドは1回300秒で打ち切る。2026-10-22は03:00のClamAV検査の開始と重なり、`docker image ls --all`（約575件）が当時の上限60秒を超えて `"error":"Docker image list failed"` で止まり、誤アラートになった。平常時は約14秒で終わる。この種の失敗は完了マーカーが進まないため翌日自動で再試行される。出力は `journalctl -u storage-maintenance.service` に出る（`/var/log/storage-maintenance.log` は使っていない）。
 
-整理対象のallowlistは固定されている。対象はAPIリポジトリ（`ghcr.io/denkoushi/raspisys-api`、旧ローカル `raspi-system-api` / `docker-api`）、Webリポジトリ（`ghcr.io/denkoushi/raspisys-web`、旧ローカル `raspi-system-web` / `docker-web`）、および `ghcr.io/denkoushi/raspisys-release-set` の未使用イメージだけである。現行・直前版、稼働コンテナが参照するイメージ、24時間未満のイメージは保持する。DB、gateway、Postgres、Pi3、BuildKit内部、volume、業務ファイルは対象外である。
+整理対象のallowlistは固定されている。対象は次の5種類の未使用イメージだけである。DB、gateway、Postgres、Pi3、BuildKit内部、volume、業務ファイルは対象外である。
+
+- API: `ghcr.io/denkoushi/raspisys-api`、旧ローカル `raspi-system-api` / `docker-api`
+- Web: `ghcr.io/denkoushi/raspisys-web`、旧ローカル `raspi-system-web` / `docker-web`
+- release-set: `ghcr.io/denkoushi/raspisys-release-set`
+- 回答の控え: `ghcr.io/denkoushi/raspisys-hermes-answer-cache`（2026-12から）
+- 業務Hermes本体: `nousresearch/hermes-agent`（2026-12から）
+
+次のイメージは保持する。前の版へ戻す処理は `--pull never` で手元のイメージだけを使うため、直前版を消すと戻せなくなる。
+
+- コンテナ（停止中を含む）が参照するイメージ。
+- 現行版と直前版。API/Webは保持状態ファイルのイメージID、release-setと回答の控えは同じファイルの `releaseSha` で見分ける。業務Hermes本体はdigest固定でリリースのSHAを持たないため、コンテナが使う版を現行版とする。直前版は、版が替わった反映の最後に付ける札 `nousresearch/hermes-agent:raspisys-previous` で見分ける。札だけに頼らず、現行版より前に作られた版のうち最後にPi5へ取り込まれた1つも残す。札を付け始める前（2026-12以前）に替わった版と、途中で切れて再開した反映のためである。
+- 現行版より新しい未使用の業務Hermes本体（更新に失敗して戻したときの新しい版など）。Hermesを使うコンテナが1つも無いときは現行版が分からないため、どの版も消さない。
+- 24時間未満のイメージ。作成日時（`Created`）と、最後にPi5へ取り込まれた日時（`Metadata.LastTagTime`）の遅いほうで判定する。回答の控えはビルドの使い回しで、取り込んだばかりでも作成日時が何日も前になるためである。
+
+1回に消すのは300個までで、超えた分は翌日以降に回す。計画ファイルは読み戻すときに1 MiBの上限があり、制限しないと初回の約1,500個で計画を読めず、整理全体が毎日失敗するためである。API/Web/release-setと業務Hermes本体を先に選び、残りの枠で回答の控えを取り込みの古い順に選ぶ。
+
+planの標準出力（自動実行では `journalctl -a -u storage-maintenance.service`）には、消す候補が `candidates`、残すものが理由付きで `retained` に、イメージ名で出る。翌日以降に回した分は `excluded.deferredByRunLimit`、対象外は `excluded.notAllowlisted` にIDで出る。journaldは長い1行を48KBごとの記録に分けるため、自動実行の記録をJSONとして読むときは `-o cat` を付け、改行を除いてつなげる。
 
 手動確認でも、planとapplyの各操作ごとにfleetデプロイ共通ロックとイメージ整理ロックを非ブロッキング取得する。root shellでPi5のデプロイ用checkout（`/opt/RaspberryPiSystem_002`）へ移動してから次を実行し、どちらかのロックが使用中なら終了コード75で中断する。
 
@@ -131,7 +148,7 @@ apply_and_mark() {
 run_retention_locked apply_and_mark
 ```
 
-planはDocker一覧と保持状態のsealed snapshotを含む。planとapplyの間にデプロイ、状態ファイル変更、Dockerイメージ変更などがあればapplyは `snapshot_changed` として拒否し、削除せず完了マーカーも更新しない。ロック競合またはsealed snapshot拒否後は、古いplanを再利用せず、ロック取得後にplanから取り直す。
+planはDocker一覧と保持状態のsealed snapshotを含む。planとapplyの間にデプロイ、状態ファイル変更、Dockerイメージ変更（同じイメージの取り込み直しを含む）などがあればapplyは `snapshot_changed` として拒否し、削除せず完了マーカーも更新しない。ロック競合またはsealed snapshot拒否後は、古いplanを再利用せず、ロック取得後にplanから取り直す。
 
 applyでの候補の再計算は、24時間の年齢判定をplanの `observedAt` の時刻で行う。planとapplyは全イメージを調べるため数分離れることがあり、その間に24時間を越えたイメージで候補が増えて止まるのを防ぐ（2026-12-10 03:11 JST に発生）。Dockerと保持状態の一致確認はそのまま行う。
 

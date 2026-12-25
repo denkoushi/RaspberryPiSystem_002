@@ -73,7 +73,7 @@ vault_business_hermes_chat_mcp_api_key: <業務MCP専用API key>
 
 v1.0.3 は chat の `mcp_servers.business_api.connect_timeout` を廃止予定と警告します。置き換え先のキーは無く、消すと Hermes 内部の既定（60秒）になります。今は 10 秒の指定がまだ効くので残しています。
 
-Hermes本体の更新では、旧pinを `roles/release_pi5/defaults/main.yml` の `release_pi5_business_hermes_replaceable_images` に登録してから、guide/chatの現行pinを変更します。標準リリースはこのリストの旧イメージだけを置換し、その他の異なるイメージは拒否します。候補が失敗した場合は旧pinと元の稼働・停止状態へ戻します。revertする場合も、その時点の現行pinを同リストに登録する必要があります。
+Hermes本体の更新では、旧pinを `roles/release_pi5/defaults/main.yml` の `release_pi5_business_hermes_replaceable_images` に登録してから、guide/chatの現行pinを変更します。標準リリースはこのリストの旧イメージだけを置換し、その他の異なるイメージは拒否します。候補が失敗した場合は旧pinと元の稼働・停止状態へ戻します。revertする場合も、その時点の現行pinを同リストに登録する必要があります。替わる前の版をPi5に残す決まりは [Pi5 Docker旧リリースイメージ整理](./pi5-local-file-storage.md#pi5-docker旧リリースイメージ整理) にあります。
 
 今回のNode 24 pinは上記multi-arch OCI indexを使用し、linux/arm64/v8 manifestは `sha256:398bcf38afb035ae76feb9ad3c7493a93feff4751351c65310811761e37bbfc7` です。次回のegress更新では、旧pinを `roles/release_pi5/defaults/main.yml` の `release_pi5_business_hermes_egress_replaceable_images` に登録してから、guide/chatの現行pinを変更し、indexとARM64 manifestのdigestを記録します。標準リリースはこのリストの旧イメージだけを置換し、その他の異なるイメージは拒否します。revertする場合も、その時点の現行pinを同リストに登録する必要があります。
 

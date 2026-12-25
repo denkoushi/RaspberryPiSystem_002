@@ -69,6 +69,11 @@ def _summary_for_plan(
         "candidateIds": plan["candidateIds"],
         "runningContainerImageIds": plan["runningContainerImageIds"],
         "excluded": plan["excluded"],
+        "candidates": [
+            {"id": item["id"], "references": item["repoTags"] or item["repoDigests"]}
+            for item in plan["candidates"]
+        ],
+        "retained": plan["retained"],
     }
     if plan_path is not None:
         summary["planPath"] = str(plan_path)
