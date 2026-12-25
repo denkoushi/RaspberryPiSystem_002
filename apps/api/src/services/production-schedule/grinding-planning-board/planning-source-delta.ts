@@ -48,6 +48,7 @@ export function collectDelta(rows: Change[], presence: string, options?: DeltaOp
   const tables = new Set<string>();
   const cutoff = scheduleRowPresenceCutoff(presence);
   for (const { source, fseiban, previousSeenAt } of rows) {
+    if (!options?.tables && (source === 'PurchaseOrderLookupRow' || source === 'FkojunstStatusMail')) continue;
     if (source && options?.tables && !options.tables.includes(source)) continue;
     if (!fseiban) return;
     tables.add(source);

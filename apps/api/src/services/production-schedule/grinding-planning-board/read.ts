@@ -12,6 +12,7 @@ import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-bo
 import { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { findOutsourcedRoutingArrivalByItemId } from '../outsourced-routing-arrival.service.js';
+import { prepareArrivalCache } from './arrival-cache.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
@@ -392,12 +393,13 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
   const arrivalKeys = [...new Set(page.flatMap((item) => item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId]))];
   const arrivalWhere = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: arrivalKeys } };
   // 材料の入荷状況は購買CSVの取込で変わるため、スナップショットや itemRevision に含めず応答のたびに付ける。
+  const cache = await perf.measure('arrivalCache', () => prepareArrivalCache());
   // 一番重い工程の入荷と、残りの読み取りの2列だけを同時に進める。DB 接続を使い切って完了操作などを待たせないため、列は増やさない。
   const [{ placementByProductNo, arrivalRows, verifyMatchByProductNo }, { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations }] = await Promise.all([
     (async () => {
       // 配膳先も随時変わるため、保存済みの projection を変更せず応答にだけ付ける。
       const placementByProductNo = await perf.measure('placement', () => findPlacementByProductNo(page));
-      const arrivalRows = await perf.measure('processArrival', () => enrichRowsWithProcessArrival(page.map((item) => ({
+      const arrivalRows = await perf.measure('processArrival', async () => cache?.process(page, siteKey, new Set(placementByProductNo.keys())) ?? enrichRowsWithProcessArrival(page.map((item) => ({
         id: item.itemId, sourceRowId: item.sourceRowId,
         rowData: { FSEIBAN: item.fseiban, FHINCD: item.fhincd, ProductNo: item.productNo, FKOJUN: item.processOrder }
       })), { siteKey: siteKey, locationKey: siteKey, includeFirstProcess: true, placedProductNos: new Set(placementByProductNo.keys()) }));
@@ -406,15 +408,15 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
       return { placementByProductNo, arrivalRows, verifyMatchByProductNo };
     })(),
     (async () => {
-      const materialArrivalByPart = await perf.measure('materialArrival', () => findMaterialArrivalStatusByPart(page));
-      const outsourcedByItemId = await perf.measure('outsourcedRouting', () => findOutsourcedRoutingArrivalByItemId(page));
+      const materialArrivalByPart = await perf.measure('materialArrival', async () => cache?.material(page) ?? findMaterialArrivalStatusByPart(page));
+      const outsourcedByItemId = await perf.measure('outsourcedRouting', () => cache?.outsourced(page) ?? findOutsourcedRoutingArrivalByItemId(page));
       const manualArrivals = await perf.measure('manualArrival', () => prisma.productionScheduleGrindingPlanningBoardArrival.findMany({
         where: arrivalWhere, select: { itemKey: true, arrivalDate: true }
       }));
       const firstProcessArrivals = await perf.measure('firstProcessArrival', () => prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
         where: arrivalWhere, select: { itemKey: true, state: true, recordedAt: true }
       }));
-      const lslhSurface = await perf.measure('lslhSurface', () => findLslhSurface(page));
+      const lslhSurface = await perf.measure('lslhSurface', () => cache?.surface(page) ?? findLslhSurface(page));
       const destinationCodes = [...new Set([...lslhSurface.stepsByProductNo.values()].flat().flatMap((step) => step.code ? [step.code] : []))];
       const destinations = destinationCodes.length ? await findDepartmentMasterEntries(destinationCodes, new Date()) : new Map<string, { name: string }>();
       return { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations };

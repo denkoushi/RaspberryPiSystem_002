@@ -1965,7 +1965,8 @@ describe('grinding planning board service orchestration', () => {
       expect(continued.items).toEqual([{ ...items[1], arrived: true, manualArrivalDate: null, arrivedWithoutManual: true, isFirstProcess: false, firstProcessState: null, waitingForPair: false }]);
       expect(continued.nextCursor).toBeNull();
       expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
-      const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
+      // Each page also checks the arrival cache once.
+      const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !/string_agg\(|LEFT JOIN changes ON true/.test(JSON.stringify(sql)));
       expect(queries).toHaveLength(4);
       for (const call of queries.slice(2)) expect(JSON.stringify(call)).toContain('FSEZONO');
       expect(mocks.prisma.csvDashboardRow.findMany).not.toHaveBeenCalled();
