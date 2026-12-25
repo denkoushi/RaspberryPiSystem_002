@@ -3634,6 +3634,23 @@ describe('forward fill height', () => {
     expect(lane).toHaveStyle({ minHeight: '84px' });
     expect(bar).toHaveStyle({ height: '70px', top: '11px' });
   });
+  it('adds late process chips to an already visible bar', () => {
+    enableResourceChips();
+    const target = item();
+    const values = props([target]);
+    values.layout = buildPlanningBoardGanttLayout({ items: [target], mode: 'forward', allocation: 'alternate', view: 'resource',
+      seibanOrder: [], resources: ['305'], dailyHoursByResource: {}, today: '2026-10-14', scale: 14 });
+    const chips = new Map([[planningBoardPartKey(target), [{ rowId: 'active', resourceCd: '305', isCompleted: false }]]]);
+    const draw = (value: typeof chips) => <PlanningBoardProcessChipsContext.Provider value={value}>
+      <PlanningBoardGanttView {...values} />
+    </PlanningBoardProcessChipsContext.Provider>;
+    const view = render(draw(new Map()));
+    expect(screen.getByTestId('planning-gantt-bar-a')).toBeInTheDocument();
+    expect(screen.queryByTestId('planning-gantt-chips-a')).toBeNull();
+    view.rerender(draw(chips));
+    expect(screen.getByTestId('planning-gantt-chips-a')).toHaveTextContent('305');
+  });
+
   it('keeps scaled process chips below the bar inside the stretched row', () => {
     enableResourceChips();
     vi.stubGlobal('innerHeight', 2160);

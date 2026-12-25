@@ -43,18 +43,52 @@ import { resourceOrderBody } from './planning-board-resource-order';
 
 
 
-export async function getKioskGrindingPlanningBoardProcessChips(body: GrindingPlanningBoardProcessChipsRequest, scheduleSource?: GrindingPlanningBoardScheduleSource) {
+// Progressive queries can overlap. Share both slots across reads and keep merge order stable.
+let activeChipRequests = 0;
+const chipWaiters: (() => void)[] = [];
+type ChipParts = GrindingPlanningBoardProcessChipsRequest['parts'];
+export async function readPlanningBoardChipBatches(parts: ChipParts, request: (batch: ChipParts) => Promise<GrindingPlanningBoardProcessChipsResponse>) {
+  const batches: GrindingPlanningBoardProcessChipsResponse[] = [];
+  let offset = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && offset < parts.length) {
+      const start = offset;
+      offset += 1000;
+      if (activeChipRequests === 2) await new Promise<void>(resolve => chipWaiters.push(resolve));
+      else activeChipRequests++;
+      try {
+        if (!failed) batches[start / 1000] = await request(parts.slice(start, start + 1000));
+      } catch (error) {
+        failed = true;
+        throw error;
+      } finally {
+        const next = chipWaiters.shift();
+        if (next) next();
+        else activeChipRequests--;
+      }
+    }
+  };
+  await Promise.all([worker(), worker()]);
   const chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'] = {};
-  // Progressive board loading can exceed the endpoint's per-request limit.
-  for (let offset = 0; offset < body.parts.length; offset += 1000) {
+  for (const batch of batches) Object.assign(chipsByPartKey, batch.chipsByPartKey);
+  return { chipsByPartKey };
+}
+
+export async function getKioskGrindingPlanningBoardProcessChips(body: GrindingPlanningBoardProcessChipsRequest, scheduleSource?: GrindingPlanningBoardScheduleSource, signal?: AbortSignal) {
+  const controller = signal && new AbortController();
+  const abort = () => controller?.abort();
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', abort);
+  return readPlanningBoardChipBatches(body.parts, async parts => {
+    controller?.signal.throwIfAborted();
     const { data } = await api.post<GrindingPlanningBoardProcessChipsResponse>(
       '/kiosk/production-schedule/grinding-planning-board/process-chips',
-      { parts: body.parts.slice(offset, offset + 1000) },
-      ...(scheduleSource == null ? [] : [{ params: { scheduleSource } }])
+      { parts },
+      ...(controller ? [{ signal: controller.signal, params: { scheduleSource } }] : scheduleSource == null ? [] : [{ params: { scheduleSource } }])
     );
-    Object.assign(chipsByPartKey, data.chipsByPartKey);
-  }
-  return { chipsByPartKey };
+    return data;
+  }).catch(error => { abort(); throw error; }).finally(() => signal?.removeEventListener('abort', abort));
 }
 
 export type PlanningBoardPlant = ProductionSchedulePlant;
