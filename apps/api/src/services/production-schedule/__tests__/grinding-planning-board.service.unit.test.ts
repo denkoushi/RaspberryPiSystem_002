@@ -138,6 +138,7 @@ import {
 import * as planningSource from '../grinding-planning-board/planning-source.js';
 import * as loadSummary from '../grinding-planning-board-load-summary.js';
 import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-board/startup-warmup.js';
+import { setGrindingPlanningBoardWarmListener } from '../grinding-planning-board/warm-listener.js';
 import { clearPlanningSourcesForTests } from '../grinding-planning-board/planning-source-cache.js';
 import { isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
 import { planningGenerationToken } from './planning-generation-token.js';
@@ -1406,16 +1407,17 @@ describe('grinding planning board service orchestration', () => {
       return { entered, release };
     };
 
+    const listOnlySite = (siteKey: string) => {
+      const query = mocks.prisma.$queryRaw.getMockImplementation()!;
+      mocks.prisma.$queryRaw.mockImplementation(async (sql: unknown) =>
+        JSON.stringify(sql).includes('UNION') && JSON.stringify(sql).includes('ProductionScheduleGrindingPlanningBoardState')
+          ? [{ siteKey }] : query(sql));
+    };
+
     it('hits startup payload and load caches through the real readers with the UI request keys', async () => {
       vi.useFakeTimers();
       const snapshotStore = createStore();
-      const query = mocks.prisma.$queryRaw.getMockImplementation()!;
-      mocks.prisma.$queryRaw.mockImplementation(async (sql: unknown) => {
-        if (JSON.stringify(sql).includes('UNION') && JSON.stringify(sql).includes('ProductionScheduleGrindingPlanningBoardState')) {
-          return [{ siteKey: 'site-a' }];
-        }
-        return query(sql);
-      });
+      listOnlySite('site-a');
       const warmup = createGrindingPlanningBoardStartupWarmup({ enabled: true, delayMs: 45_000, snapshotStore });
       const create = vi.spyOn(snapshotStore, 'create');
       try {
@@ -1456,6 +1458,28 @@ describe('grinding planning board service orchestration', () => {
       } finally {
         await warmup.stopRemaining();
         await warmup.stop();
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps a warmed payload and announces its site when the arrivals cannot be read', async () => {
+      vi.useFakeTimers();
+      listOnlySite('site-a');
+      mocks.findMaterialArrivalStatusByPart.mockRejectedValueOnce(new Error('connection lost'));
+      const warmed = vi.fn(async () => undefined);
+      setGrindingPlanningBoardWarmListener(warmed);
+      const snapshotStore = createStore();
+      const warmup = createGrindingPlanningBoardStartupWarmup({ enabled: true, delayMs: 45_000, snapshotStore });
+      try {
+        warmup.start();
+        warmup.startRemaining();
+        await vi.advanceTimersByTimeAsync(45_000);
+        await warmup.stopRemaining();
+        await warmup.stop();
+        expect(warmed).toHaveBeenCalledExactlyOnceWith('site-a');
+        expect(reusablePlanningPayloads.get(snapshotStore)?.size).toBe(6);
+      } finally {
+        setGrindingPlanningBoardWarmListener(undefined);
         vi.useRealTimers();
       }
     });
