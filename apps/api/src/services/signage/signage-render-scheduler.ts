@@ -1,7 +1,6 @@
 import { SharpProcess } from './raster/sharp-process.js';
 import { signageBusy, withSignageChromium } from './loan-grid/playwright/playwright-browser-pool.js';
 import { ScheduledRaster } from './raster/raster.js';
-import cron from 'node-cron';
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SignageRenderer } from './signage.renderer.js';
@@ -28,7 +27,7 @@ export class SignageRenderScheduler {
   private sharp?: SharpProcess;
   private readonly raster = new ScheduledRaster();
   private renderer: SignageRenderer;
-  private cronJob: cron.ScheduledTask | null = null;
+  private timer: NodeJS.Timeout | null = null;
   private worker: ChildProcess | null = null;
   private workerExited: Promise<void> | null = null;
   private workerReady: Promise<void> | null = null;
@@ -165,29 +164,35 @@ export class SignageRenderScheduler {
 
     this.workerReady = null;
 
-    // cron式を生成（例: 30秒ごと = "*/30 * * * * *"）
-    const cronExpression = `*/${interval} * * * * *`;
-    
-    logger.info({ interval, cronExpression }, 'Starting signage render scheduler');
+    logger.info({ interval }, 'Starting signage render scheduler');
 
-    this.cronJob = cron.schedule(cronExpression, async () => {
-      await this.runScheduledRender('scheduled');
-    }, {
-      scheduled: true,
-      timezone: 'Asia/Tokyo'
-    });
+    this.scheduleNextRender(interval * 1000);
 
     // 初回レンダリングを即座に実行
     void this.runScheduledRender('initial');
   }
 
   /**
+   * 時計に合わせた次の回(30秒なら毎分0秒と30秒)を1つだけ予約する。
+   * node-cron は、API 本体が忙しくてその1秒の確認に遅れると、回を捨てる。ここでは遅れても1回だけ動かし、
+   * 過ぎた回はためない。タイマーは少し早く起きることがあるので、1秒足して同じ回を2度動かさない。
+   */
+  private scheduleNextRender(intervalMs: number): void {
+    const now = Date.now();
+    const next = (Math.floor((now + 1_000) / intervalMs) + 1) * intervalMs;
+    this.timer = setTimeout(() => {
+      this.scheduleNextRender(intervalMs);
+      void this.runScheduledRender('scheduled');
+    }, next - now);
+  }
+
+  /**
    * 定期レンダリングジョブを停止
    */
   stop(): void {
-    if (this.cronJob) {
-      this.cronJob.stop();
-      this.cronJob = null;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
       logger.info('Stopped signage render scheduler');
     }
     if (this.worker) {
@@ -308,7 +313,7 @@ export class SignageRenderScheduler {
    */
   isRunning(): boolean {
     // env だけに依存すると「worker起動失敗→in-processフォールバック」時に不整合が出るため実体で判定する
-    return (this.worker !== null && !this.worker.killed) || this.cronJob !== null;
+    return (this.worker !== null && !this.worker.killed) || this.timer !== null;
   }
 
   getTelemetrySnapshot(): {
