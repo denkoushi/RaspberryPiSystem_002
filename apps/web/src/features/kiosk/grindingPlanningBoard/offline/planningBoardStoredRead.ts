@@ -1,6 +1,8 @@
 // Chromium keeps large values in separate files, and a power cut can damage one of them.
 // NotReadableError: the file is missing. UnknownError: it is cut short. DataError: it no longer decodes.
 const LOST = new Set(['NotReadableError', 'UnknownError', 'DataError']);
+type Stored<T> = { value?: T | string; lost?: true; version?: string; reused?: true; versionLost?: true };
+const isLost = (error: unknown) => error instanceof DOMException && LOST.has(error.name);
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
 type ReadTx<T> = { store: { get(key: string): Promise<T | undefined> }; done: Promise<void> };
 type ResetTx<T> = ReadTx<T | string> & { store: { getKey(key: string): Promise<unknown>; put?(value: T | string, key: string): Promise<unknown> } };
@@ -14,7 +16,7 @@ export async function readStored<T>({ store, done }: ReadTx<T>, key: string): Pr
   const settled = done.catch(() => undefined);
   try { return { value: await store.get(key) }; }
   catch (error) {
-    if (error instanceof DOMException && LOST.has(error.name)) return { lost: true };
+    if (isLost(error)) return { lost: true };
     throw error;
   } finally { await settled; }
 }
@@ -23,22 +25,22 @@ export async function readStored<T>({ store, done }: ReadTx<T>, key: string): Pr
 export async function readOrStartOver<T>(
   open: (mode?: 'readwrite') => ResetTx<T>, key: string, initial: T, onLost: () => void,
   versionKey: string, poll?: { cached?: { version: string | undefined; data: T } }
-) {
-  async function read(tx: ResetTx<T>) {
+): Promise<Stored<T>> {
+  async function read(tx: ResetTx<T>): Promise<Stored<T>> {
     // Check the marker and fetch the value in the same snapshot. A missing marker is a legacy version.
     let version: string | undefined;
     if (poll) {
       void tx.done.catch(() => undefined);
       let marker: T | string | undefined;
       try { marker = await tx.store.get(versionKey); } catch (error) {
-        if (!(error instanceof DOMException && LOST.has(error.name))) throw error;
+        if (!isLost(error)) throw error;
         // Only the marker is damaged, and its read aborted this transaction. The value itself may be sound.
-        return { ...await readStored(open(), key), version };
+        return { ...await readStored(open(), key), versionLost: true };
       }
       version = typeof marker === 'string' ? marker : undefined;
       if (poll.cached && poll.cached.version === version) {
         await tx.done;
-        return { value: poll.cached.data, version, lost: false };
+        return { value: poll.cached.data, version, reused: true };
       }
     }
     return { ...await readStored(tx, key), version };
@@ -55,7 +57,7 @@ export async function readOrStartOver<T>(
   const [result] = await Promise.all([readStored(check, key), reset.store.getKey(key)]);
   if (!result.lost) {
     await reset.done;
-    return { ...result, version: undefined };
+    return result;
   }
   const version = crypto.randomUUID();
   await reset.store.put!(version, versionKey);

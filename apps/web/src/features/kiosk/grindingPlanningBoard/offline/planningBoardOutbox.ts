@@ -232,20 +232,20 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   // recovery boards in a single serializable IndexedDB transaction.
   const versionKey = 'outbox-version:' + devicePartition;
   let cached: { version: string | undefined; data: OutboxData; readAt: number } | undefined;
-  async function read(purpose: 'view' | 'replay' | 'operation' = 'view') {
-    const poll = purpose !== 'operation';
+  async function read(poll = true) {
     if (cached && Math.abs(Date.now() - cached.readAt) >= FULL_READ_INTERVAL_MS) cached = undefined;
     const database = await db;
-    const { value, version } = await readOrStartOver<OutboxData | PairParts>(
+    const { value, version, reused, versionLost } = await readOrStartOver<OutboxData | PairParts>(
       mode => database.transaction('devices', mode, { durability: 'strict' }), devicePartition, empty(),
       () => reportKioskException('window_error', new Error('Planning board outbox lost')), versionKey, poll ? { cached } : undefined);
-    if (poll && cached && cached.version === version) return cached.data;
     const data = !value || typeof value === 'string' || Array.isArray(value) ? empty() : value;
+    if (reused) return data;
     for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
     // Older seiban edits have no explicit process. Discard them before projection or replay.
     if (!data.operations.every(validProcess)) return commit();
+    // Any commit writes a new marker. Without one, every poll would read the whole record again.
+    if (versionLost) try { return await commit(); } catch { return data; }
     if (poll) cached = { version, data, readAt: Date.now() };
-    if (purpose === 'replay') options.changed(data);
     return data;
   }
   async function commit(update?: (data: OutboxData) => void) {
@@ -364,10 +364,11 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   }
   async function replay(): Promise<void> {
     await exclusive('planning-board:' + devicePartition, async () => {
-      const initial = await read('replay');
+      const initial = await read();
+      options.changed(initial);
       for (let index = 0; index < initial.operations.length; index++) {
         const { sequence } = initial.operations[index];
-        let data = await read('operation');
+        let data = await read(false);
         const found = data.operations.find(o => o.sequence === sequence);
         if (!found) continue;
         let op: Operation = found;

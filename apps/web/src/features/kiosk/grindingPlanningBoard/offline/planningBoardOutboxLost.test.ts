@@ -66,8 +66,13 @@ it('reads the record when only its marker is damaged', async () => {
   const data = { sequence: 4, operations: [], bases: {} };
   marker.mockRejectedValue(lost());
   get.mockResolvedValue(data);
-  await expect(read()).resolves.toEqual(data);
-  expect(put).not.toHaveBeenCalled();
+  const box = createPlanningBoardOutbox('d', { send: vi.fn(), changed: vi.fn(), canSend: vi.fn(), current: vi.fn() });
+  await expect(box.read()).resolves.toEqual(data);
+  expect(put.mock.calls).toEqual([[expect.any(String), 'outbox-version:d'], [data, 'd']]);
+  // Until the marker can be written, nothing tells whether the record changed, so every poll reads it.
+  put.mockRejectedValue(new DOMException('full', 'QuotaExceededError'));
+  get.mockResolvedValue({ ...data, sequence: 5 });
+  await expect(box.read()).resolves.toMatchObject({ sequence: 5 });
 });
 it('keeps the record when the database itself is unavailable', async () => {
   get.mockRejectedValue(new DOMException('closing', 'InvalidStateError'));

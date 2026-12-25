@@ -70,7 +70,9 @@ it('polls only the marker after draining the queue and keeps the same board refe
   await box.replay();
   expect(await box.read()).toBe(data);
   expect(get.mock.calls).toEqual(Array(3).fill(['outbox-version:d']));
-  expect(changed).not.toHaveBeenCalled();
+  // A screen that missed the record while it was switching still gets it; the same reference redraws nothing.
+  expect(changed.mock.calls.every(([value]) => value === data)).toBe(true);
+  expect(changed).toHaveBeenCalledTimes(2);
 });
 
 it('sends another tab’s write on the next poll even after a previous drain', async () => {
