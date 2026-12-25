@@ -36,7 +36,7 @@ export function createBuildLimiter(limit: number) {
 export function createPayloadBuildQueue<C, T>({ acquire, release }: ReturnType<typeof createBuildLimiter>) {
   const lanes = new Map<string, Lane<C, T>>();
 
-  return function enqueue(key: string, request: BuildRequest<C>, build: (context: C, immediate: boolean) => Promise<T>): { promise: Promise<T>; shared: boolean; immediate?: boolean } {
+  function enqueue(key: string, request: BuildRequest<C>, build: (context: C, immediate: boolean) => Promise<T>): { promise: Promise<T>; shared: boolean; immediate?: boolean } {
     const lane = lanes.get(key) ?? {};
     lanes.set(key, lane);
     if (lane.running?.token === request.token) return { promise: lane.running.promise, shared: true };
@@ -70,5 +70,6 @@ export function createPayloadBuildQueue<C, T>({ acquire, release }: ReturnType<t
       }
     })();
     return { promise: slot.promise, shared: false, immediate };
-  };
+  }
+  return Object.assign(enqueue, { runningToken: (key: string) => lanes.get(key)?.running?.token });
 }

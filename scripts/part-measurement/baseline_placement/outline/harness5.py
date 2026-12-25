@@ -4,6 +4,7 @@ import subprocess
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from harness import validate
 
@@ -338,12 +339,13 @@ def curves(g,roi,lines):
 def tiles(p, base, roi):
     x,y,r,b = roi
     paths,origins = [],[]
-    for j in range(y,b,1150):
-        for i in range(x,r,1150):
-            path = p/f'tile_{i}_{j}.png'
-            base.crop((i,j,min(i+1200,r),min(j+1200,b))).save(path)
-            paths.append(path)
-            origins.append([i,j])
+    with Image.open(base) as image:  # 全画素を持ち続けないよう、切る間だけ開く
+        for j in range(y,b,1150):
+            for i in range(x,r,1150):
+                path = p/f'tile_{i}_{j}.png'
+                image.crop((i,j,min(i+1200,r),min(j+1200,b))).save(path)
+                paths.append(path)
+                origins.append([i,j])
     return paths,origins
 
 
@@ -1578,7 +1580,7 @@ def trace_view(drawing,ask,p,g,roi,paths):
                 break
         spec = {field:[v for k,v in pool.items() if k[0]==label] for label,field in KEYS.items()}
         spec['HOLE_R'] = radius
-        validate(spec,drawing.base.size)
+        validate(spec,drawing.size)
         drawing.step(dict(action='spec',data=spec))
         result,_ = drawing.step(dict(action='check'))
         use = set()
@@ -1658,11 +1660,11 @@ def trace_view(drawing,ask,p,g,roi,paths):
 
 
 def process(drawing, ask):
-    folder,base = drawing.folder,drawing.base
+    folder,(width,height) = drawing.folder,drawing.size
     g = cv2.imread(str(folder/'base.jpg'),0)
     boxes = locate(g)
     overview(g,boxes,folder/'candidates.png')
-    state = dict(task=VIEWS,size=base.size,boxes=dict(enumerate(boxes,1)))
+    state = dict(task=VIEWS,size=drawing.size,boxes=dict(enumerate(boxes,1)))
     for attempt in range(3):
         try:
             answer = ask(state,[folder/'base.jpg',folder/'candidates.png'])
@@ -1687,8 +1689,8 @@ def process(drawing, ask):
         row = drawing.rows[drawing.index]
         p = folder/row['view']
         x,y,r,b = box
-        roi = max(40,x-30),max(40,y-30),min(base.width-10,r+31),min(base.height-10,b+31)
-        paths,origins = tiles(p,base,roi)
+        roi = max(40,x-30),max(40,y-30),min(width-10,r+31),min(height-10,b+31)
+        paths,origins = tiles(p,folder/'base.jpg',roi)
         drawing.seen = True
         try:
             drawing.step(dict(action='runs',roi=roi))

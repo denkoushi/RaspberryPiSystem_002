@@ -149,18 +149,19 @@ function mockPlanningSourceQuery(sql: unknown, rows: ReadonlyArray<{
   id: string;
   rowData: Omit<typeof mocks.sourceRow.rowData, 'FSIGENCD'> & { FSIGENCD: string | null };
 }>) {
+  if (Array.isArray(sql) && sql.join(' ').includes('ProductionSchedulePlanningSourceChange')) return [];
+  if (Array.isArray(sql) && sql.join(' ').includes('pg_current_snapshot()')) return [{ snapshot: '1:1:' }];
   const query = (sql as { sql?: string }).sql;
+  // Deferred loads now receive packed parents before plant/category filtering.
+  if (query?.includes('AS children')) return rows.map(({ rowData }) => ({
+    originalResourceCd: rowData.FSIGENCD, plantCode: rowData.FSIGENCD?.trim().toUpperCase() ?? '',
+    seiban: rowData.FSEIBAN, children: [[null, 1, 30, true, null, null, null, null]]
+  }));
   if (query?.includes('AS "inCategory"')) return rows.map(({ id }) => ({ id, inCategory: true }));
-  if (query?.includes('AS "isCompleted"')) {
-    return rows.map(({ id, rowData }) => ({
-      id,
-      fseiban: rowData.FSEIBAN,
-      productNo: rowData.ProductNo,
-      fhincd: rowData.FHINCD,
-      resourceCd: rowData.FSIGENCD,
-      isCompleted: false
-    }));
-  }
+  if (query?.includes('AS "isCompleted"')) return rows.map(({ id, rowData }) => ({
+    id, fseiban: rowData.FSEIBAN, productNo: rowData.ProductNo,
+    fhincd: rowData.FHINCD, resourceCd: rowData.FSIGENCD, isCompleted: false
+  }));
 }
 
 function mockProcesses(seibanOrder: string[], uncheckedFseibans: string[] | null = []) {
@@ -252,7 +253,7 @@ function configurePersistence(): void {
   prisma.productionScheduleResourceMaster.findMany.mockResolvedValue([{ resourceCd: '305' }, { resourceCd: '581' }]);
   prisma.productionScheduleResourceMaster.aggregate.mockResolvedValue({ _count: { _all: 2 }, _max: { updatedAt: new Date(databaseGeneration) } });
   prisma.productionScheduleSeibanMachineNameSupplement.aggregate.mockResolvedValue({ _count: { _all: 0 }, _max: { updatedAt: null } });
-  mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue('leaderboard-generation-1');
+  mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(`leaderboard-generation-1-${databaseGeneration}`);
   prisma.$queryRaw.mockImplementation(async (strings: unknown) => {
     const query = Array.isArray(strings) ? strings.join(' ') : JSON.stringify(strings);
     if (query.includes('string_agg(') && query.includes('ProductionScheduleGrindingPlanningBoardOverride') && !query.includes('effectiveItems')) return [{ fingerprint: overrideResourceFingerprint }];
@@ -275,11 +276,7 @@ function configurePersistence(): void {
     if (query.includes('ProductionScheduleGrindingPlanningBoardState')) return [state];
     if (query.includes('ProductionScheduleGrindingPlanningBoardOverride') && !query.includes('effectiveItems')) return [];
     if (query.includes('effectiveItems')) return [{
-      originalResourceCd: '305',
-      effectiveResourceCd: '305',
-      itemCount: 1n,
-      unknownItemCount: 0n,
-      requiredMinutesSum: 30
+      originalResourceCd: '305', effectiveResourceCd: '305', itemCount: 1n, unknownItemCount: 0n, requiredMinutesSum: 30
     }];
     return [sourceRow];
   });
@@ -1061,9 +1058,9 @@ describe('grinding planning board service orchestration', () => {
       baseWhere: {} as never, generationToken: 'plants', rows: input, details: new Map(input.map(row => [row.id, detail])), progressRows: []
     }));
     const raw = mocks.prisma.$queryRaw.getMockImplementation()!;
-    mocks.prisma.$queryRaw.mockImplementation(async (sql, ...values) => JSON.stringify(sql).includes('effectiveItems')
+    mocks.prisma.$queryRaw.mockImplementation(async (sql, ...values) => mockPlanningSourceQuery(sql, input) ?? (JSON.stringify(sql).includes('effectiveItems')
       ? input.map(({ rowData }) => ({ originalResourceCd: rowData.FSIGENCD, effectiveResourceCd: rowData.FSIGENCD,
-        itemCount: 1n, unknownItemCount: 0n, requiredMinutesSum: 30 })) : raw(sql, ...values));
+        itemCount: 1n, unknownItemCount: 0n, requiredMinutesSum: 30 })) : raw(sql, ...values)));
     const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'all' as const, view: 'resource' as const, snapshotStore };
     try {
@@ -1239,11 +1236,10 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('reuses load aggregates across board-only writes on both read paths', async () => {
-    const params = { siteKey: 'site-a', category: 'grinding' as const };
-    const first = await getGrindingPlanningBoardLoad(params);
+    const first = await getGrindingPlanningBoardLoad(request);
     mocks.prisma.productionScheduleGrindingPlanningBoardState.findUnique.mockResolvedValue({ ...mocks.state, version: 1 });
-    expect(await getGrindingPlanningBoardLoad(params)).toEqual(first);
-    await getGrindingPlanningBoard({ ...params, view: 'seiban' });
+    expect(await getGrindingPlanningBoardLoad(request)).toEqual(first);
+    await getGrindingPlanningBoard(request);
     const calls = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('effectiveItems'));
     expect(calls).toHaveLength(1);
   });
@@ -1304,8 +1300,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it('returns legacy load through the separate endpoint without reading source details', async () => {
-    const snapshotStore = createStore();
-    const legacy = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'seiban', snapshotStore });
+    const legacy = await getGrindingPlanningBoard({ ...request, snapshotStore: createStore() });
     mocks.prisma.$queryRaw.mockClear();
     mocks.prisma.csvDashboardRow.findMany.mockClear();
     mocks.projectGrindingPlanningBoard.mockClear();
@@ -1314,7 +1309,10 @@ describe('grinding planning board service orchestration', () => {
     expect(mocks.prisma.csvDashboardRow.findMany).not.toHaveBeenCalled();
     expect(mocks.projectGrindingPlanningBoard).not.toHaveBeenCalled();
     const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
-    expect(queries).toHaveLength(2);
+    // includeLoad retains the full SQL path, so the first standalone read builds its own source.
+    expect(queries.filter(query => JSON.stringify(query).includes('AS children'))).toHaveLength(1);
+    expect(queries.some(query => JSON.stringify(query).includes('pg_current_snapshot'))).toBe(false);
+    expect(queries.some(query => JSON.stringify(query).includes('ProductionSchedulePlanningSourceChange'))).toBe(true);
     expect(queries.filter((query) => JSON.stringify(query).includes('ProductionScheduleMissingStandardHoursProcess'))).toHaveLength(1);
     expect(queries.some((query) => JSON.stringify(query).includes('ProductionScheduleGrindingPlanningBoardTestBar'))).toBe(true);
   });
@@ -1337,6 +1335,10 @@ describe('grinding planning board service orchestration', () => {
   it('shares load SQL across category, view, completion and seiban filters and refreshes after override changes', async () => {
     const query = mocks.prisma.$queryRaw.getMockImplementation()!;
     mocks.prisma.$queryRaw.mockImplementation(async (sql: unknown) => {
+      if (JSON.stringify(sql).includes('AS children')) return [
+        { originalResourceCd: '305', plantCode: '305', children: [[null, 1, null, true]] },
+        { originalResourceCd: '581', plantCode: '581', children: [[null, 1, 30, true], [null, 1, 30, true]] }
+      ];
       if (JSON.stringify(sql).includes('effectiveItems')) return [
         { originalResourceCd: '305', effectiveResourceCd: '305', itemCount: 1n, unknownItemCount: 1n, requiredMinutesSum: null },
         { originalResourceCd: '581', effectiveResourceCd: '581', itemCount: 2n, unknownItemCount: 0n, requiredMinutesSum: 60 }
@@ -1345,8 +1347,7 @@ describe('grinding planning board service orchestration', () => {
     });
     mocks.isProductionScheduleGrindingResourceCd.mockImplementation((cd: string) => cd === '305');
     mocks.isProductionScheduleCuttingResourceCd.mockImplementation((cd: string) => cd === '581');
-    const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'seiban' as const,
-      snapshotStore: createStore() };
+    const params = { ...request, snapshotStore: createStore() };
     const grinding = await getGrindingPlanningBoard(params);
     const cutting = await getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'cutting' });
     expect(grinding.unknownRequiredMinutesCount).toBe(1);
@@ -1356,7 +1357,9 @@ describe('grinding planning board service orchestration', () => {
     expect(loadQueries()).toHaveLength(1);
     overrideResourceFingerprint = 'changed-override-resource';
     await getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'grinding' });
-    expect(loadQueries()).toHaveLength(2);
+    // Only the indexed assignments refresh on override changes.
+    expect(loadQueries()).toHaveLength(1);
+    expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('AS children'))).toHaveLength(1);
   });
 
   it('reuses a first page without a snapshot ID after one generation check', async () => {
@@ -1370,8 +1373,9 @@ describe('grinding planning board service orchestration', () => {
     expect(next.snapshotId).not.toBe(first.snapshotId);
     expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
     const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
-    expect(queries).toHaveLength(1);
-    expect(JSON.stringify(queries[0])).toContain('FSEZONO');
+    expect(queries.some(query => JSON.stringify(query).includes('pg_current_snapshot'))).toBe(true);
+    expect(queries.some(query => JSON.stringify(query).includes('ProductionSchedulePlanningSourceChange'))).toBe(true);
+    expect(queries.some(query => JSON.stringify(query).includes('FSEZONO'))).toBe(true);
     expect(mocks.readGrindingPlanningBoardSnapshotGenerationToken).toHaveBeenCalledTimes(1);
   });
 
@@ -1417,7 +1421,7 @@ describe('grinding planning board service orchestration', () => {
         await vi.advanceTimersByTimeAsync(45_000);
         await warmup.stop();
         expect(planningSource.readPlanningSource).toHaveBeenCalledTimes(6);
-        expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('effectiveItems'))).toHaveLength(2);
+        expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('AS children'))).toHaveLength(1);
         expect(create).not.toHaveBeenCalled();
         expect(mocks.findMaterialArrivalStatusByPart).not.toHaveBeenCalled();
         for (const plant of ['mishima', 'sendai'] as const) for (const category of ['grinding', 'cutting', 'all'] as const) {
@@ -1436,13 +1440,14 @@ describe('grinding planning board service orchestration', () => {
           // The fixture rows are on a Mishima machine, so Sendai only proves the cache hit.
           if (plant === 'sendai') continue;
           const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
-          expect(queries).toHaveLength(3);
+          expect(queries.some(query => JSON.stringify(query).includes('AS children'))).toBe(false);
+          expect(queries.some(query => JSON.stringify(query).includes('AS stamp'))).toBe(true);
           expect(queries.filter((query) => JSON.stringify(query).includes('ProductionScheduleMissingStandardHoursProcess'))).toHaveLength(1);
-          expect(JSON.stringify(queries[0])).toContain('FSEZONO');
+          expect(queries.some(query => JSON.stringify(query).includes('FSEZONO'))).toBe(true);
         }
         changeGeneration();
         await getGrindingPlanningBoardLoad({ siteKey: 'site-a', category: 'grinding' });
-        expect(mocks.prisma.$queryRaw.mock.calls.some(([sql]) => JSON.stringify(sql).includes('effectiveItems'))).toBe(true);
+        expect(mocks.prisma.$queryRaw.mock.calls.some(([sql]) => JSON.stringify(sql).includes('AS children'))).toBe(false);
       } finally {
         await warmup.stop();
         vi.useRealTimers();
@@ -1474,8 +1479,7 @@ describe('grinding planning board service orchestration', () => {
       expect(mocks.projectGrindingPlanningBoard).not.toHaveBeenCalled();
       expect(mocks.prisma.csvDashboardRow.findMany).not.toHaveBeenCalled();
       const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
-      expect(queries).toHaveLength(1);
-      expect(JSON.stringify(queries[0])).toContain('FSEZONO');
+      expect(queries.some(query => JSON.stringify(query).includes('FSEZONO'))).toBe(true);
       const freshStore = createStore();
       const cold = await getGrindingPlanningBoard({ ...params, snapshotStore: freshStore });
       expect(cached.payload).toEqual(freshStore.get(cold.snapshotId!)!.payload);
@@ -1957,8 +1961,8 @@ describe('grinding planning board service orchestration', () => {
       expect(continued.nextCursor).toBeNull();
       expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
       const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
-      expect(queries).toHaveLength(2);
-      for (const call of queries) expect(JSON.stringify(call)).toContain('FSEZONO');
+      expect(queries).toHaveLength(4);
+      for (const call of queries.slice(2)) expect(JSON.stringify(call)).toContain('FSEZONO');
       expect(mocks.prisma.csvDashboardRow.findMany).not.toHaveBeenCalled();
       expect(mocks.findMaterialArrivalStatusByPart).toHaveBeenCalledTimes(3);
     });
@@ -2574,7 +2578,7 @@ describe('bulk grinding resource order service', () => {
       if (query.includes('ProductionScheduleGrindingPlanningBoardTestBar')) return [];
       if (query.includes('ProductionScheduleGrindingPlanningBoardState')) return [state];
       const result = await read(...args);
-      return query.includes('rowData') || (query.includes('CsvDashboardRow') && query.includes('FOR UPDATE')) ? [...result, hiddenRow] : result;
+      return query.includes('rowData') || (query.includes('CsvDashboardRow') && query.includes('FOR NO KEY UPDATE')) ? [...result, hiddenRow] : result;
     });
     const project = mocks.projectGrindingPlanningBoard.getMockImplementation()!;
     mocks.projectGrindingPlanningBoard.mockImplementation((params) => ({
@@ -2664,16 +2668,16 @@ describe('bulk grinding resource order service', () => {
   });
   it('locks multiple parents with exactly two SQL calls in sorted row order', async () => {
     await updateGrindingPlanningBoardResourceOrderBulk(request());
-    // $executeRaw handles the advisory lock and rank upsert; the second parent lock remains a FOR UPDATE query.
+    // $executeRaw handles the advisory lock and rank upsert; the second parent lock remains a FOR NO KEY UPDATE query.
     expect(orderCalls()).toHaveLength(2);
     expect(writeRanks).toHaveBeenCalledOnce();
     const [advisorySql, lockIds] = orderCalls()[0]!.args;
     expect(advisorySql.join(' ')).toContain('pg_advisory_xact_lock');
     expect(lockIds).toEqual(['source-row-1', 'source-row-2'].map((id) => createHash('sha256').update(id).digest().readBigInt64BE(0)));
-    const parentLocks = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => Array.isArray(sql) && sql.join(' ').includes('FOR UPDATE') && sql.join(' ').includes('CsvDashboardRow'));
+    const parentLocks = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => Array.isArray(sql) && sql.join(' ').includes('FOR NO KEY UPDATE') && sql.join(' ').includes('CsvDashboardRow'));
     expect(parentLocks).toHaveLength(1);
     const [sql, dashboardId, rowIds] = parentLocks[0]!;
-    expect(sql.join(' ')).toBe('SELECT "id" FROM "CsvDashboardRow" WHERE "csvDashboardId" =   AND "id" = ANY( ::text[]) ORDER BY "id" FOR UPDATE');
+    expect(sql.join(' ')).toBe('SELECT "id" FROM "CsvDashboardRow" WHERE "csvDashboardId" =   AND "id" = ANY( ::text[]) ORDER BY "id" FOR NO KEY UPDATE');
     expect(dashboardId).toBe(PRODUCTION_SCHEDULE_DASHBOARD_ID);
     expect(rowIds).toEqual(['source-row-1', 'source-row-2']);
     const stateLockIndex = mocks.prisma.$queryRaw.mock.calls.findIndex(([query]) => Array.isArray(query) && query.join(' ').includes('FOR UPDATE') && query.join(' ').includes('ProductionScheduleGrindingPlanningBoardState'));
@@ -2686,7 +2690,7 @@ describe('bulk grinding resource order service', () => {
     mocks.prisma.$queryRaw.mockImplementation(async (...args) => {
       const rows = await read(...args);
       const query = Array.isArray(args[0]) ? args[0].join(' ') : JSON.stringify(args[0]);
-      return query.includes('CsvDashboardRow') && query.includes('FOR UPDATE') ? rows.filter((row: { id: string }) => row.id !== missingId) : rows;
+      return query.includes('CsvDashboardRow') && query.includes('FOR NO KEY UPDATE') ? rows.filter((row: { id: string }) => row.id !== missingId) : rows;
     });
     await expect(updateGrindingPlanningBoardResourceOrderBulk(request())).rejects.toMatchObject({
       statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM', message: '元行が消滅しています。再読み込みしてください'

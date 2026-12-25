@@ -7,7 +7,7 @@ import { readPlanningSource } from './planning-source.js';
 import { canReuseRows, clearPlanningSourcesForTests, effects, preparePlanningSource } from './planning-source-cache.js';
 
 vi.mock('../policies/resource-category-policy.service.js', () => ({ getResourceCategoryPolicy: vi.fn() }));
-vi.mock('../../../lib/prisma.js', () => ({ prisma: {} }));
+vi.mock('../../../lib/prisma.js', () => ({ prisma: { $queryRaw: async () => [] } }));
 vi.mock('./planning-source.js', () => ({ readPlanningSource: vi.fn() }));
 vi.mock('../sessaku-pieces/piece-key.js', () => ({ readSessakuPieceSets: vi.fn(async () => new Map()) }));
 vi.mock('../seiban-machine-display-names.service.js', () => ({
@@ -19,7 +19,7 @@ vi.mock('../seiban-machine-display-names.service.js', () => ({
 type Request = Parameters<typeof preparePlanningSource>[0];
 const generation = { leaderboardGeneration: '{"rowsRevision":"1"}', pieceSetFingerprint: 'a' } as Request['generation'];
 const prepare = (readOrder: number, params: Partial<Request> = {}) =>
-  preparePlanningSource({ siteKey: 'A', category: 'grinding', order: ['B', 'A'], selected: ['B', 'A'], generation, readOrder, ...params });
+  preparePlanningSource({ snapshot: '1:1:', siteKey: 'A', category: 'grinding', order: ['B', 'A'], selected: ['B', 'A'], generation, readOrder, ...params });
 
 beforeEach(() => {
   clearPlanningSourcesForTests();
@@ -37,7 +37,7 @@ beforeEach(() => {
 it('covers exactly the components of both serialized objects', () => {
   type Keys = Exclude<keyof Request['generation'], 'leaderboardGeneration'> | keyof LeaderboardGenerationParts;
   expectTypeOf<keyof typeof effects>().toEqualTypeOf<Keys>();
-  expect(effects.fkojunstStatusMailRowsRevision).toBe('rows');
+  expect(effects.fkojunstStatusMailRowsRevision).toBe('projection');
   expect(effects.rowPresenceKey).toBe('full');
   for (const [key, effect] of Object.entries(effects)) {
     expect(canReuseRows(generation, { ...generation, [key]: 2 })).toBe(['projection', 'individual'].includes(effect));
@@ -72,7 +72,7 @@ it('shares selected subsets and reads only additions, hiding removed rows withou
   expect(subset.source.progressRows.map(r => r.rowId)).toEqual(['A']);
   expect(subset.names).toEqual({ B: 'machine-B', A: 'machine-A' });
   const order = ['C', 'B'];
-  const client = {} as NonNullable<Request['client']>;
+  const client = { $queryRaw: async () => [] } as unknown as NonNullable<Request['client']>;
   const changed = await prepare(3, { order, selected: order, client });
   changed.retain();
   expect(readPlanningSource).toHaveBeenCalledTimes(2);
@@ -135,7 +135,7 @@ it('keeps the larger site after a smaller site adds a seiban', async () => {
   expect(next.source.rows.map(row => row.id)).toEqual(['A', 'B']);
 });
 
-it('expires one hour from the original full read despite reuse and additions', async () => {
+it('expires twelve hours from the original full read despite reuse and additions', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
   try {
     (await prepare(1)).retain();
@@ -144,10 +144,10 @@ it('expires one hour from the original full read despite reuse and additions', a
     const order = ['A', 'B', 'C'];
     clock.mockReturnValue(240_000);
     (await prepare(3, { order, selected: order })).retain();
-    clock.mockReturnValue(3_599_999);
+    clock.mockReturnValue(43_199_999);
     (await prepare(4)).retain();
     expect(readPlanningSource).toHaveBeenCalledTimes(2);
-    clock.mockReturnValue(3_600_000);
+    clock.mockReturnValue(43_200_000);
     await prepare(5, { order, selected: order });
     expect(readPlanningSource).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: order }));
   } finally {
@@ -201,4 +201,40 @@ it('keeps the newer concurrent addition and recovers the other on demand', async
   const recovered = await add(5, 'C');
   expect(readPlanningSource).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['C'] }));
   expect(recovered.source.progressRows.map(row => row.rowId)).toEqual(['A', 'C']);
+});
+
+it('requires the record for each changed table, including each exact fingerprint sum', () => {
+  const before = { ...generation, rowEditFingerprint: '[9007199254740992, 0, null, null]' };
+  const after = { ...generation, rowEditFingerprint: '[9007199254740993, 1, null, null]' };
+  const tables = new Set(['ProductionScheduleRowNote']);
+  expect(canReuseRows(before, after, tables)).toBe(false);
+  tables.add('ProductionScheduleProgress');
+  expect(canReuseRows(before, after, tables)).toBe(true);
+});
+
+it('uses the full result and warns when the twelve-hour audit finds stale rows', async () => {
+  const { logger } = await import('../../../lib/logger.js');
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+  try {
+    (await prepare(1)).retain();
+    clock.mockReturnValue(43_200_000);
+    const read = vi.mocked(readPlanningSource).getMockImplementation()!;
+    vi.mocked(readPlanningSource).mockImplementationOnce(async p => ({ ...await read(p), rows: [] }));
+    const full = await prepare(2);
+    expect(full.source.rows).toEqual([]);
+    expect(warn).toHaveBeenCalledWith({ tables: [], seibanCount: 2 }, expect.any(String));
+  } finally {
+    warn.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+it('counts distinct targets after exclusions and rejects all markers and over 400', async () => {
+  const { collectDelta } = await import('./planning-source-delta.js');
+  const row = { source: 'ProductionScheduleRowSeen', previousSeenAt: new Date('2026-12-23T15:00Z'), fseiban: 'skip' };
+  const rows = Array.from({ length: 400 }, (_, i) => ({ ...row, fseiban: String(i), previousSeenAt: null }));
+  expect(collectDelta([...rows, row], '2026-12-24')?.changed.size).toBe(400);
+  expect(collectDelta([...rows, row], '2026-12-25')).toBeUndefined();
+  expect(collectDelta([{ ...row, fseiban: '' }], 'none')).toBeUndefined();
 });

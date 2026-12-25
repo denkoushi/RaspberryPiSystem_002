@@ -53,6 +53,18 @@ describe('planning board background writes', () => {
     expect(saveChecks).toHaveBeenCalledWith({ process: 'cutting', sourceRevision: 'current', uncheckedFseibans: [], alternateOrder });
   });
 
+  it.each(['b-0', 'other'])('advances a neighbour renumbered by undo only from its proven revision %s', async before => {
+    const h = setup();
+    act(() => { h.result.current.enqueue({ label: '資源CDを戻す', itemIds: ['a'], seibans: ['a'],
+      localRequest: { operationType: 'overrides', payload: { sourceRevision: 'board-0', items: [
+        { itemId: 'a', itemRevision: 'a-0', resourceCd: '305', restorePosition: { before: 'b', after: null, sequence: 0 } }
+      ] } }, apply: display => display, save: h.save }); });
+    h.change('b', 3);
+    await act(async () => h.requests[0].resolve({ ...h.saved('b', 2, 1), previousItemRevisions: { b: before } }));
+    expect(h.save.mock.calls[1][0].item(items[1]).itemRevision).toBe(before === 'b-0' ? 'b-1' : 'b-0');
+    await act(async () => h.requests[1].resolve(h.saved('b', 3, 2)));
+  });
+
   it('keeps saved ranks and guards the next write with the acknowledged revisions without a read', async () => {
     const h = setup({ '305': 'old' });
     h.change('a', 2, false, true);

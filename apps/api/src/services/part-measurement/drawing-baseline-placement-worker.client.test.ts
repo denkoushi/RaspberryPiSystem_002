@@ -4,7 +4,12 @@ import path from 'node:path';
 
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-import { DrawingBaselinePlacementWorkerClient } from './drawing-baseline-placement-worker.client.js';
+import {
+  BASE_MEMORY_MB,
+  DrawingBaselinePlacementWorkerClient,
+  MIN_RUNNING_AVAILABLE_MB,
+  START_MARGIN_MB
+} from './drawing-baseline-placement-worker.client.js';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'baseline-worker-'));
 const script = path.join(dir, 'worker.py');
@@ -70,18 +75,19 @@ describe('drawing baseline worker', () => {
   });
 
   it('does not start a drawing that needs more memory than is available, while a small one runs', async () => {
+    const smallest = BASE_MEMORY_MB + START_MARGIN_MB;
     const large = { ...request('ok'), dimensionMap: { image: { width: 10000, height: 10000 }, dimensions: ['ok'] } };
     // A missing interpreter would fail with 'spawn' if the child were started.
-    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => 2000);
+    const missing = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => smallest);
     await expect(missing.compute(large)).rejects.toMatchObject({ code: 'memory' });
-    const full = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => 1349);
+    const full = new DrawingBaselinePlacementWorkerClient(path.join(dir, 'missing'), script, () => smallest - 1);
     await expect(full.compute(request('ok'))).rejects.toMatchObject({ code: 'memory-none' });
-    const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, () => 2000);
+    const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, () => smallest + 1);
     await expect(guarded.compute(request('ok'))).resolves.toMatchObject({ proposals: ['start!!'] });
   });
 
   it('stops a running worker when available memory drops', async () => {
-    const readAvailableMb = vi.fn(() => 449).mockReturnValueOnce(2000);
+    const readAvailableMb = vi.fn(() => MIN_RUNNING_AVAILABLE_MB - 1).mockReturnValueOnce(BASE_MEMORY_MB + START_MARGIN_MB + 1);
     const guarded = new DrawingBaselinePlacementWorkerClient('python3', script, readAvailableMb);
     await expect(guarded.compute(request('hang'))).rejects.toMatchObject({ code: 'memory-running' });
   });

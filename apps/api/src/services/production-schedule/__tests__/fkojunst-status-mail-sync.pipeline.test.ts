@@ -1,5 +1,5 @@
 import { replaceAllWinnerExternalCompletionStatesFromMailSync } from '../external-completion/fkojunst-external-completion-sync.repository.js';
-vi.mock('../external-completion/fkojunst-external-completion-sync.repository.js', () => ({ replaceAllWinnerExternalCompletionStatesFromMailSync: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../external-completion/fkojunst-external-completion-sync.repository.js', () => ({ EXTERNAL_COMPLETION_TX_TIMEOUT_MS: 600_000, replaceAllWinnerExternalCompletionStatesFromMailSync: vi.fn().mockResolvedValue(undefined) }));
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildFkojunstWinnerProcessKey } from '../fkojunst-mail-winner-by-triple.reader.js';

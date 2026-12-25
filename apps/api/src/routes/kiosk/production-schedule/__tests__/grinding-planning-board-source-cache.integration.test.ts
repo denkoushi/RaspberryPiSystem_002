@@ -66,7 +66,7 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
   const prepare = vi.spyOn(cache, 'preparePlanningSource');
   const fullLoad = load.readGrindingPlanningBoardLoadSummary;
   const summary = vi.spyOn(load, 'readGrindingPlanningBoardLoadSummary');
-  async function compare(read: 'all' | 'none' | 'added', extra: Record<string, string> = {}) {
+  async function compare(read: 'all' | 'none' | 'added' | 'changed', extra: Record<string, string> = {}) {
     source.mockClear();
     prepare.mockClear();
     const warm = await pages(extra);
@@ -75,8 +75,9 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
       expect(source).not.toHaveBeenCalled();
     }
     if (read === 'added') expect(source).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fseibans: [c] }));
+    if (read === 'changed') expect(source).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fseibans: [a], scopedWinners: true }));
     if (read === 'all') expect(source).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      fseibans: warm[0].page.registeredFseibans
+      fseibans: expect.arrayContaining(warm[0].page.registeredFseibans)
     }));
     // The reference takes the pre-reuse path, with independent winner, payload and load reads.
     const saved = deps.leaderboardShellSnapshotStore;
@@ -98,7 +99,7 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     expect(conditional.statusCode).toBe(304);
     return { ...warm[0].page, items: warm.flatMap(({ page }) => page.items) };
   }
-  async function otherSite(read: 'all' | 'none' | 'added', site = second) {
+  async function otherSite(read: 'all' | 'none' | 'added' | 'changed', site = second) {
     activeSite = site;
     reusablePlanningPayloads.get(deps.leaderboardShellSnapshotStore)?.clear();
     try {
@@ -190,14 +191,14 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: rowId, isCompleted: true } });
     expect(await lane()).toBeUndefined();
     expect(source).toHaveBeenCalledOnce();
-    await compare('all');
+    await compare('changed');
     await otherSite('added');
     await compare('none', { fseibans: a, completionFilter: 'complete', includeLoad: 'false' });
     expect((await compare('all', { plant: 'sendai' })).items.length).toBeGreaterThan(0);
     reusablePlanningPayloads.get(deps.leaderboardShellSnapshotStore)?.clear();
     await compare('none');
     await db.productionScheduleProgress.deleteMany({ where: { csvDashboardRowId: rowId } });
-    await compare('all');
+    await compare('changed');
     // Two terminals complete at once: the older timestamp commits after the board read the newer one.
     const newer = new Date();
     const older = new Date(newer.getTime() - 1000);
@@ -208,11 +209,11 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     const isDone = (page: Awaited<ReturnType<typeof compare>>) => page.items.find(i => i.sourceRowId === rowId)?.isCompleted;
     expect(isDone(await compare('all'))).toBe(false);
     await db.productionScheduleProgress.update({ where: { csvDashboardRowId: rowId }, data: { isCompleted: true, updatedAt: older } });
-    expect(isDone(await compare('all'))).toBe(true);
+    expect(isDone(await compare('changed'))).toBe(true);
     await db.productionScheduleProgress.deleteMany({ where: { csvDashboardRowId: { in: [rowId, ids[1]] } } });
     await compare('all');
 
-    await otherSite('added');
+    await otherSite('none');
     const set = await db.productionScheduleSessakuPieceSet.create({ data: { ...where, fhincd, fsigencd: '305',
       fkojun: '1', productNo: '1', plannedQuantity: 2, nextPosition: 3,
       pieces: { create: [1, 2].map(position => ({ position, quantity: 1 })) } } });
@@ -237,11 +238,11 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
 
     await otherSite('none');
     const due = await db.productionScheduleSeibanDueDate.create({ data: { ...where, dueDate: now, updatedAt: new Date(0) } });
-    await compare('all');
+    await compare('changed');
     await db.productionScheduleSeibanDueDate.update({ where: { id: due.id }, data: { dueDate: new Date('2031-02-03') } });
-    await compare('all');
+    await compare('changed');
     await db.productionScheduleSeibanDueDate.delete({ where: { id: due.id } });
-    await compare('all');
+    await compare('changed');
     const part = await db.productionSchedulePartProcessingType.create({ data: { csvDashboardId, fhincd, processingType: 'LSLH' } });
     await compare('all');
     await db.productionSchedulePartProcessingType.update({ where: { id: part.id }, data: { processingType: 'OTHER' } });
@@ -252,14 +253,14 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
       csvDashboardId, csvDashboardRowId: rowId, sourceCsvDashboardId: siteKey, fkojun: '1', fkoteicd: '305',
       fsezono: '1', statusCode: '1', sourceUpdatedAt: now, updatedAt: new Date(0)
     } });
-    await compare('all');
+    await compare('changed');
     await db.productionScheduleFkojunstMailStatus.delete({ where: { id: status.id } });
-    await compare('all');
+    await compare('changed');
     await db.csvDashboardRow.create({ data: { csvDashboardId: mailId, occurredAt: now, dataHash: mailHash,
       rowData: { FSEZONO: '1', FKOJUN: '2', FKOTEICD: '305' } } });
-    await compare('all');
+    await compare('none');
     await db.csvDashboardRow.deleteMany({ where: { dataHash: mailHash } });
-    await compare('all');
+    await compare('none');
     await db.csvDashboardIngestRun.createMany({ data: messages.map(messageId => ({
       csvDashboardId, messageId, status: 'COMPLETED' as const, rowSeenRecordedAt: now, sourceReceivedAt: new Date('2099-01-01')
     })) });
