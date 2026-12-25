@@ -38,7 +38,7 @@ import { getGrindingPlanningBoard, updateGrindingPlanningBoardOverrides, updateG
 import { createInMemoryLeaderboardShellSnapshotStore } from '../../leaderboard/leaderboard-shell-snapshot.store.js';
 import { restoreGrindingLaterPieceSets } from '../piece-grinding-restore.js';
 import { splitSessakuPieces, mergeSessakuPieces, setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces.service.js';
-import { sessakuPieceLockName, encodeSessakuPieceKey, acquireSessakuPieceLogicalLocks, sessakuPieceKeyFromRow, sessakuPieceParentItemId, readSessakuPieceSet, readSessakuPieceSets, findSessakuPieceWinner } from '../piece-key.js';
+import { lockSessakuPieceParts, sessakuPieceLockName, encodeSessakuPieceKey, acquireSessakuPieceLogicalLocks, sessakuPieceKeyFromRow, sessakuPieceParentItemId, readSessakuPieceSet, readSessakuPieceSets, findSessakuPieceWinner } from '../piece-key.js';
 import { publishSessakuPieceSourceCreates } from '../piece-source-publication.js';
 import { mutateSessakuPieceOperationConfiguration } from '../piece-op-configuration.js';
 import { readLaterProcesses } from '../piece-later-processes.js';
@@ -1816,12 +1816,21 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   });
   it.each(['same-slot', 'board-state'] as const)('completes an unsplit part without deadlocking a waiting mail import (%s)', async (contention) => {
     // The import locks slots in ascending order, so it stops at the low part while the higher slot stays free.
-    const [parts] = await prisma.$queryRaw<Array<{ low: string; lowSlot: number; high: string; same: string; other: string }>>`
-      WITH n AS MATERIALIZED (SELECT 'LK' || i AS part, (hashtextextended('sessaku-pieces:' || ${dashboardId} || ':[' || to_json(${seiban}::text)::text || ',' || to_json('LK' || i)::text || ']', 0) & 2047)::int AS slot
-        FROM generate_series(1, 20000) i)
-      SELECT low.part AS low, low.slot AS "lowSlot", high.part AS high, same.part AS same, other.part AS other
-      FROM n low JOIN n high ON high.slot > low.slot JOIN n same ON same.slot = high.slot AND same.part <> high.part
-        JOIN n other ON other.slot NOT IN (low.slot, high.slot) LIMIT 1`;
+    const partKey = (fhincd: string) => ({ fseiban: seiban, fhincd, fsigencd: '1', fkojun: '1', productNo: '' });
+    const partBySlot = new Map<number, string>();
+    let same = '';
+    let high = 0;
+    for (let index = 1; !same; index += 1) {
+      const fhincd = `LK${index}`;
+      const [{ slot }] = await prisma.$transaction(async (tx) => {
+        await lockSessakuPieceParts(tx, [partKey(fhincd)]);
+        return tx.$queryRaw<Array<{ slot: number }>>`SELECT objid::bigint::int AS slot FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'`;
+      });
+      if (partBySlot.has(slot) && partBySlot.size > 2 && slot > Math.min(...partBySlot.keys())) { same = fhincd; high = slot; }
+      else if (!partBySlot.has(slot)) partBySlot.set(slot, fhincd);
+    }
+    const low = Math.min(...partBySlot.keys());
+    const parts = { low: partBySlot.get(low)!, high: partBySlot.get(high)!, same, other: [...partBySlot].find(([slot]) => slot !== low && slot !== high)![1] };
     const addPart = async (fhincd: string, productNo: string) => {
       const data = { ...rowData, FHINCD: fhincd, ProductNo: productNo };
       const row = await prisma.csvDashboardRow.create({ data: { csvDashboardId: dashboardId, rowData: data, occurredAt: new Date(), dataHash: `${site}-${fhincd}` } });
@@ -1834,15 +1843,21 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const p = (await board(false)).items.find((item) => item.sourceRowId === id)!;
       await splitSessakuPieces({ siteKey: site, parentItemId: p.itemId, itemRevision: p.itemRevision, expectedPieceSetVersion: 0, quantities: [2, 3] });
     }
-    const holder = new pg.Client({ connectionString: url });
-    await holder.connect();
-    const waiters = async () => (await holder.query<{ count: number }>(
-      'SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0')).rows[0].count;
+    const waiters = async () => (await prisma.$queryRaw<Array<{ count: number }>>`
+      SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`)[0].count;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let held!: () => void;
+    const holding = new Promise<void>((resolve) => { held = resolve; });
+    const holder = prisma.$transaction(async (tx) => {
+      await lockSessakuPieceParts(tx, [partKey(parts.low)]);
+      held();
+      await released;
+    }, { timeout: 50000 });
     let importing: Promise<unknown> | undefined;
     let completing: Promise<unknown> | undefined;
     try {
-      await holder.query('BEGIN');
-      await holder.query("SELECT pg_advisory_xact_lock(hashtext('sessaku-pieces'), $1)", [parts.lowSlot]);
+      await Promise.race([holding, holder]);
       const rows = [...splitParts, unsplit].map(({ mail }) => mail);
       importing = runFkojunstMailReplacementTransaction(prisma, { scanned: rows.length, dedupedRows: rows, skippedInvalidStatus: 0, skippedUnparseableDate: 0 });
       importing.catch(() => {});
@@ -1856,15 +1871,15 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       // Either the screen operation returns while the import is still stopped, or it queues behind the import.
       await vi.waitFor(async () => expect(completed || await waiters() > 1).toBe(true), { timeout: 15000 });
       const returnedBeforeImport = completed;
-      await holder.query('COMMIT');
+      release();
       const results = await Promise.allSettled([importing, completing]);
       expect(results.flatMap((result) => result.status === 'rejected' ? [String(result.reason)] : [])).toEqual([]);
       expect(returnedBeforeImport).toBe(true);
       // Every row was referenced by the import, so the unsplit row really carried its KEY SHARE lock.
       expect(await importing).toMatchObject({ matched: rows.length });
     } finally {
-      await holder.end();
-      await Promise.allSettled([importing, completing]);
+      release();
+      await Promise.allSettled([holder, importing, completing]);
     }
   }, 60000);
   it.each(['manual-first', 'automatic-first'] as const)(
