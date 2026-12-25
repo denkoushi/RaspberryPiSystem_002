@@ -29,7 +29,9 @@ export function ViewerEntry({ startPage }: { startPage?: ViewerScreenPage }) {
           if (Array.isArray(results) && results.every(result => result.status === 'fulfilled')) {
             ready = <TabletInspectionRoot />;
           }
-        }).catch(() => { /* 更新で部品が消えた場合も、選択時にページを開き直す。 */ });
+        }).catch(() => { /* 更新で部品が消えた場合も、選択時にページを開き直す。 */ })
+          // 失敗したら、次に「⋮」を開いたときに読み直す。
+          .finally(() => { started = Boolean(ready); });
       },
       open() {
         if (!ready) return window.location.assign(tabletInspectionList);

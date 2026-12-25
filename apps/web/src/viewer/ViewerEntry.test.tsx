@@ -71,3 +71,16 @@ it.each(['pending', 'rejected', 'missing'])('%s なら待たずにページを�
   expect(assign).toHaveBeenCalledWith(list);
   expect(disposed).not.toHaveBeenCalled();
 });
+
+it('先読みに失敗したら、次の先読みで読み直して切り替える', async () => {
+  preload.mockResolvedValueOnce([{ status: 'rejected' }]).mockResolvedValueOnce([{ status: 'fulfilled' }]);
+  fireEvent.click(screen.getByText('preload'));
+  await vi.waitFor(() => {
+    fireEvent.click(screen.getByText('preload'));
+    expect(preload).toHaveBeenCalledTimes(2);
+  });
+  await vi.waitFor(() => {
+    fireEvent.click(screen.getByText('open'));
+    expect(screen.getByText('inspection')).toBeInTheDocument();
+  });
+});
