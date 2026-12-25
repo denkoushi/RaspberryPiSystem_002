@@ -321,8 +321,16 @@ const MAX_PLANNING_REWARM_ENTRIES = 3;
 type PlanningRewarm = { promise: Promise<void>; timer?: ReturnType<typeof setTimeout>; running: boolean; rerun: boolean; finish: () => void };
 const planningRewarms = new WeakMap<LeaderboardShellSnapshotStore, Map<string, PlanningRewarm>>();
 
-export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRequest): Promise<void> {
-  await readPlanningPayload(params, createGrindingPlanningBoardPerformance('grinding-planning-board/startup-warmup'));
+export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRequest, withArrivals: boolean): Promise<void> {
+  const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/startup-warmup');
+  const { orderedIds, payload } = await readPlanningPayload(params, perf);
+  if (!withArrivals) return;
+  // Arrivals are kept per page, so read the pages a kiosk asks for: a short first one, then full ones.
+  const byId = new Map(payload.items.map(item => [item.itemId, item]));
+  const items = orderedIds.flatMap(id => byId.get(id) ?? []);
+  for (let start = 0, size = DEFAULT_PAGE_SIZE; start < items.length; start += size, size = MAX_PAGE_SIZE) {
+    await readPlanningItemsWithArrival(items.slice(start, start + size), params.siteKey, perf);
+  }
 }
 
 const isCompletedList = (entry: ReusablePlanningPayload) => entry.request.completionFilter === 'complete';

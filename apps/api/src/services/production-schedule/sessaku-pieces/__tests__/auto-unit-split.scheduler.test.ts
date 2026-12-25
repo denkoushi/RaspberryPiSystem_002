@@ -64,7 +64,7 @@ describe('sessaku background splitting', () => {
       expect(mocks.split).toHaveBeenCalledTimes(2);
       mocks.query.mockResolvedValueOnce([{ siteKey: 'site-a', fingerprint: 'a' }]);
       await vi.advanceTimersByTimeAsync(120000);
-      expect(mocks.delta.mock.calls).toEqual([['s1'], ['s2'], ['s3'], ['s2']]);
+      expect(mocks.delta.mock.calls.map(([snapshot]) => snapshot)).toEqual(['s1', 's2', 's3', 's2']);
       expect(mocks.split).toHaveBeenCalledTimes(2);
     });
     it('skips unchanged sites and picks up a change during discovery on the next sweep', async () => {

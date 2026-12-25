@@ -55,7 +55,8 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
             await warmGrindingPlanningBoardPayload({
               siteKey, plant, category, view: 'resource', completionFilter: 'incomplete',
               includeLoad: false, includePieces: true, snapshotStore: options.snapshotStore
-            });
+              // Sites share the arrivals, so the early reads fill them for the rest.
+            }, priority);
             if (plant === 'mishima' && category === 'grinding') pending.add(siteKey);
           } catch (error) {
             logger.warn({ err: error, siteKey, plant, category }, 'Grinding planning board startup payload warmup failed');

@@ -1427,7 +1427,8 @@ describe('grinding planning board service orchestration', () => {
         expect(planningSource.readPlanningSource).toHaveBeenCalledTimes(6);
         expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('AS children'))).toHaveLength(1);
         expect(create).not.toHaveBeenCalled();
-        expect(mocks.findMaterialArrivalStatusByPart).not.toHaveBeenCalled();
+        // Only the reads before the switch, grinding and cutting, fill the arrivals.
+        expect(mocks.findMaterialArrivalStatusByPart).toHaveBeenCalledTimes(2);
         for (const plant of ['mishima', 'sendai'] as const) for (const category of ['grinding', 'cutting', 'all'] as const) {
           vi.mocked(planningSource.readPlanningSource).mockClear();
           mocks.projectGrindingPlanningBoard.mockClear();

@@ -5,7 +5,7 @@ import { findOutsourcedRoutingArrivalByItemId, type OutsourcedRoutingArrival } f
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { applyProcessOrders, partKey, processOrders, readArrivalProcesses, type ProcessOrders } from '../process-arrival.service.js';
 import { findLslhSurface } from './arrival-lookups.js';
-import { MAX_CHANGED_SEIBANS } from './planning-source-delta.js';
+import { CHANGED_SINCE_PREV, CHANGES_UNKNOWN_SINCE_PREV, MAX_CHANGED_SEIBANS } from './planning-source-delta.js';
 
 // Per cache. The largest holds 18,583 keys (2026-12-25, all boards read, completed included).
 // Every import empties the caches, so keys that left the boards do not pile up.
@@ -36,15 +36,12 @@ export async function prepareArrivalCache(retries = 3): Promise<ArrivalCache | u
     WITH bounds AS (SELECT ${before?.snapshot ?? null}::pg_snapshot AS prev, pg_current_snapshot() AS now),
     changes AS (
       SELECT DISTINCT source, fseiban FROM "ProductionSchedulePlanningSourceChange", bounds
-      WHERE xid >= pg_snapshot_xmin(prev) AND NOT pg_visible_in_snapshot(xid, prev)
+      WHERE ${CHANGED_SINCE_PREV}
         AND source IN ('PurchaseOrderLookupRow','FkojunstStatusMail','ProductionSchedulePartProcessingType',
                        'CsvDashboardRow','ProductionScheduleProgress','ProductionScheduleExternalCompletion')
     )
     SELECT now::text AS snapshot, source, fseiban,
-      (prev IS NULL OR pg_snapshot_xmax(prev) > pg_snapshot_xmax(now)
-       OR EXISTS (SELECT FROM pg_snapshot_xip(now) AS active(id) WHERE pg_visible_in_snapshot(active.id, prev))
-       OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceCleanup" WHERE "deletedThrough" >= pg_snapshot_xmin(prev))
-       OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceChange" WHERE xid >= pg_snapshot_xmax(now))) AS uncertain
+      (prev IS NULL OR ${CHANGES_UNKNOWN_SINCE_PREV}) AS uncertain
     FROM bounds LEFT JOIN changes ON true
   `;
   const check = rows[0];

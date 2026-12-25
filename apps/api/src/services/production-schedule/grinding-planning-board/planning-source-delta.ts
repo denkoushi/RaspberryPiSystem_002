@@ -1,10 +1,19 @@
 import { createHash } from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { isLastSeenWithinCutoff, scheduleRowPresenceCutoff } from '../schedule-row-presence.service.js';
 import type { PlanningSource } from './shared.js';
 
 /** Above this many changed seibans, one full read is cheaper than the scoped ones. */
 export const MAX_CHANGED_SEIBANS = 400;
+
+// Both read the earlier snapshot from a column named `prev`.
+export const CHANGED_SINCE_PREV = Prisma.sql`xid >= pg_snapshot_xmin(prev) AND NOT pg_visible_in_snapshot(xid, prev)`;
+/** The records cannot tell what changed, so everything must be read again. */
+export const CHANGES_UNKNOWN_SINCE_PREV = Prisma.sql`(
+  pg_snapshot_xmax(prev) > pg_snapshot_xmax(pg_current_snapshot())
+  OR EXISTS (SELECT FROM pg_snapshot_xip(pg_current_snapshot()) AS active(id) WHERE pg_visible_in_snapshot(active.id, prev))
+  OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceCleanup" WHERE "deletedThrough" >= pg_snapshot_xmin(prev))
+  OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceChange" WHERE xid >= pg_snapshot_xmax(pg_current_snapshot())))`;
 
 type DeltaOptions = { tables?: readonly string[]; preserveWhitespace?: boolean };
 type Change = { source: string; fseiban: string; previousSeenAt: Date | null };
@@ -20,20 +29,13 @@ export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$q
   // One row per table and seiban, however often it changed. A null or older timestamp anywhere means it must be read.
   // xmin, not visibility of the maximum alone, covers every deleted xid including late commits.
   const rows = await client.$queryRaw<Change[]>`
-    WITH previous AS (SELECT ${snapshot}::pg_snapshot AS snap)
+    WITH previous AS (SELECT ${snapshot}::pg_snapshot AS prev)
     SELECT source, fseiban, CASE WHEN bool_and("previousSeenAt" IS NOT NULL) THEN MIN("previousSeenAt") END AS "previousSeenAt"
     FROM "ProductionSchedulePlanningSourceChange", previous
-    WHERE xid >= pg_snapshot_xmin(snap) AND NOT pg_visible_in_snapshot(xid, snap)
+    WHERE ${CHANGED_SINCE_PREV}
     GROUP BY source, fseiban
     UNION ALL
-    SELECT '', '', NULL FROM previous
-    WHERE pg_snapshot_xmax(snap) > pg_snapshot_xmax(pg_current_snapshot())
-       OR EXISTS (SELECT FROM pg_snapshot_xip(pg_current_snapshot()) AS active(id)
-                  WHERE pg_visible_in_snapshot(active.id, snap))
-       OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceCleanup"
-                  WHERE "deletedThrough" >= pg_snapshot_xmin(snap))
-       OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceChange"
-                  WHERE xid >= pg_snapshot_xmax(pg_current_snapshot()))
+    SELECT '', '', NULL FROM previous WHERE ${CHANGES_UNKNOWN_SINCE_PREV}
   `;
   return collectDelta(rows, presence, options);
 }
