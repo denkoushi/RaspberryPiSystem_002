@@ -3395,6 +3395,20 @@ describe('forward PlanningBoardGanttView', () => {
       expect(values.resourceMove.onResourceReorder).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ itemId: `j${FOCUS}` }), expect.objectContaining({ itemId: target }), placement);
     });
+    it('drops against the card under the pointer when the strip scrolled in the same frame', () => {
+      const { values, panel, strip } = mountLongQueue();
+      const grabbed = screen.getByTestId(`planning-forward-queue-card-j${FOCUS}`);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { left: (Number(this.dataset.queuePosition ?? 1) - 1) * 156 - strip.scrollLeft, width: 150 } as DOMRect;
+      });
+      vi.mocked(document.elementsFromPoint).mockReturnValue([panel]);
+      fireEvent.pointerDown(grabbed, { clientX: 0, button: 0 });
+      fireEvent.pointerMove(grabbed, { clientX: 380 });
+      strip.scrollLeft = 4 + 3000 * 156;
+      fireEvent.pointerUp(grabbed, { clientX: 380 });
+      expect(values.resourceMove.onResourceReorder).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ itemId: `j${FOCUS}` }), expect.objectContaining({ itemId: 'j3002' }), 'before');
+    });
     it('keeps the full strip width with leading margin, mounted cards and a trailing spacer', async () => {
       const { strip, scrollTo } = mountLongQueue();
       const width = () => Array.from(strip.children as HTMLCollectionOf<HTMLElement>).reduce((sum, child, index) =>

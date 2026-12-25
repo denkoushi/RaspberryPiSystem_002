@@ -53,5 +53,5 @@ export function usePlanningBoardForwardQueueWindow(scroll: RefObject<HTMLDivElem
     };
   }, [anchor, count, measure, scroll]);
   const end = Math.min(count, state.end);
-  return { start: Math.min(end, state.start), end };
+  return { range: { start: Math.min(end, state.start), end }, measure };
 }
