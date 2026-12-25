@@ -492,10 +492,13 @@ jobs:
 
       - name: Test monitoring scripts
         run: |
-          API_URL=http://localhost:8080/api pnpm test:monitor || {
+          set -o pipefail
+          # The script skips its API checks when the API is unreachable, so a skip must fail here.
+          if ! API_URL=http://localhost:8080/api pnpm test:monitor | tee /tmp/monitor-test.log ||
+            grep -q 'APIサーバーが起動してい' /tmp/monitor-test.log; then
             cat /tmp/api-server.log || true
             exit 1
-          }
+          fi
 
       - name: Cleanup DB/infra services
         if: always()
