@@ -32,13 +32,14 @@ export function buildProcessArrivalByRowId(rows: readonly ArrivalRow[], processe
 }
 
 export type ProcessOrders = { first: number; incomplete: number };
+export const noProcessOrders = (): ProcessOrders => ({ first: Infinity, incomplete: Infinity });
 export function processOrders(processes: readonly ArrivalProcess[], isExcluded: (cd: string) => boolean) {
   const orders = new Map<string, ProcessOrders>();
   for (const process of processes) {
     const value = order(process.processOrder);
     if (isExcluded(process.resourceCd.trim()) || value == null) continue;
     const key = partKey(process);
-    const current = orders.get(key) ?? { first: Infinity, incomplete: Infinity };
+    const current = orders.get(key) ?? noProcessOrders();
     current.first = Math.min(current.first, value);
     if (!process.isCompleted) current.incomplete = Math.min(current.incomplete, value);
     orders.set(key, current);

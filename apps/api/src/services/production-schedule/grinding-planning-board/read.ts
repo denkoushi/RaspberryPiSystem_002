@@ -328,8 +328,13 @@ export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRe
   // Arrivals are kept per page, so read the pages a kiosk asks for: a short first one, then full ones.
   const byId = new Map(payload.items.map(item => [item.itemId, item]));
   const items = orderedIds.flatMap(id => byId.get(id) ?? []);
-  for (let start = 0, size = DEFAULT_PAGE_SIZE; start < items.length; start += size, size = MAX_PAGE_SIZE) {
-    await readPlanningItemsWithArrival(items.slice(start, start + size), params.siteKey, perf);
+  try {
+    for (let start = 0, size = DEFAULT_PAGE_SIZE; start < items.length; start += size, size = MAX_PAGE_SIZE) {
+      await readPlanningItemsWithArrival(items.slice(start, start + size), params.siteKey, perf);
+    }
+  } catch (error) {
+    // The board itself is warm, so its site must still be announced. The next reader reads the missing arrivals.
+    logger.warn({ err: error, siteKey: params.siteKey, category: params.category }, 'Grinding planning board startup arrival warmup failed');
   }
 }
 
