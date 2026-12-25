@@ -3,8 +3,6 @@ import { Prisma } from '@prisma/client';
 import { toNewtonMetresOrNull } from '../torque-wrenches/torque-upper-limit-ng.policy.js';
 
 type GuideBolt = {
-  markerNo: number;
-  boltSpec: string;
   nominalTorque: Prisma.Decimal;
   lowerLimit: Prisma.Decimal;
   upperLimit: Prisma.Decimal;
@@ -23,13 +21,14 @@ const RANGE = String.raw`[〜~\-‐‑–—−]|から`;
 const SEPARATORS = '·・⋅∙•.\\-‐‑−*×';
 const TORQUE_UNIT = String.raw`[(\s]*((?:kgf?|gf|lbf?|ozf?|[ckm]?N)\s*[${SEPARATORS}]?\s*(?:[cm]?m|ft|in)|(?:ニュートン|キログラム)[^\s\d、。]*)(?![A-Za-z])`;
 /** 「M8x25」「bolt-3」「TEST-0001」のように文字とつながった数字は値ではない。「N·m-26」の 26 は値。 */
-const IDENTIFIER = new RegExp(String.raw`M\s*\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)+|(?<![A-Za-z${SEPARATORS}])(?!(?:kgf?|[ckm]?N)[${SEPARATORS}]?c?m(?![A-Za-z]))[A-Za-z][\w.×*-]*\d[\w.×*-]*`, 'gi');
+const IDENTIFIER = new RegExp(String.raw`M\s*\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)+|(?<![A-Za-z])(?<![A-Za-z][${SEPARATORS}])(?!c?m[-−])(?!(?:kgf?|[ckm]?N)[${SEPARATORS}]?c?m(?![A-Za-z]))[A-Za-z][\w.×*-]*\d[\w.×*-]*`, 'gi');
 const STARTS_WITH_TORQUE_UNIT = new RegExp(`^${TORQUE_UNIT}`, 'i');
 const STARTS_WITH_RANGE_END = new RegExp(String.raw`^\s*(?:${RANGE})\s*${NUMBER}${TORQUE_UNIT}`, 'i');
 const STARTS_WITH_OTHER_UNIT = /^\s*(?:[A-Za-zμ℃°%]|回|本|個|つ|点|周|台|枚|番|段|[箇かカヶ]所|ページ|秒|分|時|度)/;
-/** 「N/m」「newton meters」のように、トルクのつもりでも換算できない単位。 */
-const STARTS_WITH_UNREADABLE_UNIT = /^\s*(?:[ckm]?N(?![A-Za-z])|newton)/i;
+/** 「N/m」「newton meters」のように、トルクのつもりでも換算できない単位。力の「500 N」は含めない。 */
+const STARTS_WITH_UNREADABLE_UNIT = /^\s*(?:[ckm]?N\s*\/|newton[\s-]*met)/i;
 const ENDS_WITH_TORQUE = /トルク[^\d、。]{0,8}$/;
+const STARTS_WITH_UNKNOWN_UNIT = /^\s*(?!(?:mm|cm|kg|min|sec|rpm|[km]Pa)(?![A-Za-z]))[A-Za-z]/i;
 /** 値に付いた負号。範囲や箇条書きのハイフンは除く。 */
 const ENDS_WITH_MINUS = /(?:^|[^\dA-Za-z)#℃°%。\s])\s*[-−]$/;
 const ENDS_WITH_LABEL = new RegExp(
@@ -50,7 +49,7 @@ function readNumbers(source: string, defaultUnit: string): ReadNumber[] {
     const unit = (STARTS_WITH_TORQUE_UNIT.exec(after) ?? STARTS_WITH_RANGE_END.exec(after))?.[1];
     if (/±\s*$/.test(before)) return [{ kind: 'tolerance', value: toNewtonMetres(value, unit ?? defaultUnit) }];
     if (unit) return [{ kind: 'torque', value: toNewtonMetres(value, unit) }];
-    if (STARTS_WITH_UNREADABLE_UNIT.test(after) || (ENDS_WITH_TORQUE.test(before) && /^\s*[A-Za-z]/.test(after))) return [{ kind: 'torque', value: null }];
+    if (STARTS_WITH_UNREADABLE_UNIT.test(after) || (ENDS_WITH_TORQUE.test(before) && STARTS_WITH_UNKNOWN_UNIT.test(after))) return [{ kind: 'torque', value: null }];
     if (STARTS_WITH_OTHER_UNIT.test(after)) return [];
     if (ENDS_WITH_LABEL.test(before) && !ENDS_WITH_COUNTER_NAME.test(before)) return [{ kind: 'torque', value: toNewtonMetres(value, defaultUnit) }];
     return [{ kind: 'bare', value: new Prisma.Decimal(value) }];
@@ -61,9 +60,9 @@ function readNumbers(source: string, defaultUnit: string): ReadNumber[] {
  * 作業中のボルトの正式値で裏付けられないトルクが案内に含まれるか。誤った値を作業者に見せないための確認。
  * 手順本文だけにあるトルクは別のボルトの値や読み違いのことがあるので、基準値と並べて示すときだけ認める。
  * 何の数か書かれていない数は、案内役に渡した情報のどこかにあれば認める。
- * otherContext は、手順本文とボルトのほかに案内役へ渡した文字(製番、対象機、文書名など)。
+ * context は案内役に渡した項目(製番、丸数字、ボルトの呼び、手順本文など)。
  */
-export function hasUnsupportedTorque(message: string, bolt: GuideBolt, procedureBody: string, otherContext: string[] = []): boolean {
+export function hasUnsupportedTorque(message: string, bolt: GuideBolt, procedureBody: string, context: string[]): boolean {
   const convert = (value: Prisma.Decimal) => toNewtonMetres(value, bolt.unit);
   const has = (values: Array<Prisma.Decimal | null>, value: Prisma.Decimal) => values.some((candidate) => candidate?.equals(value));
   const stated = readNumbers(message, bolt.unit);
@@ -74,8 +73,8 @@ export function hasUnsupportedTorque(message: string, bolt: GuideBolt, procedure
   const statesNominal = nominal !== null && stated.some(({ kind, value }) => kind === 'torque' && value?.equals(nominal));
   const torques = statesNominal ? [...official, ...inBody.filter(({ kind }) => kind === 'torque').map(({ value }) => value)] : official;
   const bares = [
-    new Prisma.Decimal(bolt.markerNo), bolt.nominalTorque, bolt.lowerLimit, bolt.upperLimit,
-    ...[bolt.boltSpec, ...otherContext].flatMap((text) => readNumbers(text, bolt.unit)).concat(inBody).filter(({ kind }) => kind === 'bare').map(({ value }) => value)
+    bolt.nominalTorque, bolt.lowerLimit, bolt.upperLimit,
+    ...context.flatMap((text) => readNumbers(text, bolt.unit)).filter(({ kind }) => kind === 'bare').map(({ value }) => value)
   ];
   return stated.some(({ kind, value }) => {
     if (value === null) return true;

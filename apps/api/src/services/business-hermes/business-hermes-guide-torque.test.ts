@@ -1,16 +1,17 @@
 import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
-import { hasUnsupportedTorque } from './business-hermes-guide-torque.js';
+import { hasUnsupportedTorque as check } from './business-hermes-guide-torque.js';
 
 const bolt = (unit = 'N·m') => ({
-  markerNo: 3,
-  boltSpec: 'M8x25',
   nominalTorque: new Prisma.Decimal('24.000000'),
   lowerLimit: new Prisma.Decimal(22),
   upperLimit: new Prisma.Decimal(26),
   unit
 });
+
+const hasUnsupportedTorque = (message: string, target: ReturnType<typeof bolt>, body: string, context: string[] = []) =>
+  check(message, target, body, ['3', 'M8x25', body, ...context]);
 
 describe('hasUnsupportedTorque', () => {
   it.each([
@@ -58,6 +59,9 @@ describe('hasUnsupportedTorque', () => {
     'M8x25 を対角の順に締め、トルクを2回確認し、4本とも合いマークを見ます。',
     '範囲は22 N·m-26 N·mです。',
     '次の値で締めます。 - 24 N·m',
+    '次の値で締めます: - 24 N·m',
+    '500 N で圧入し、24 N·mで締めます。',
+    'トルクレンチは5 mm差し込みます。',
     '2つの部品を3点で支え、1周目は仮締め、2周目に24 N·mで締めます。',
     '対象を確認してください。'
   ])('正しい案内は通す: %s', (message) => {
@@ -78,7 +82,8 @@ describe('hasUnsupportedTorque', () => {
   });
 
   it('案内役に渡した製番や文書名の数は認めるが、トルクの裏付けにはしない', () => {
-    const context = ['20261225', '2号機', '手順書 25'];
+    const context = ['20261225', '2号機', '手順書 25', 'ABC-0027'];
+    expect(hasUnsupportedTorque('対象:・ABC-0027 と **ABC-0027** を24 N·mで締めます。', bolt(), '目次', context)).toBe(false);
     expect(hasUnsupportedTorque('製番 20261225 の対象です。24 N·mで締めます。', bolt(), '目次', context)).toBe(false);
     expect(hasUnsupportedTorque('製番 20261299 の対象です。24 N·mで締めます。', bolt(), '目次', context)).toBe(true);
     expect(hasUnsupportedTorque('締付トルクは25です。', bolt(), '目次', context)).toBe(true);
