@@ -216,3 +216,14 @@ it('drops a damaged scope first when the retained scopes exceed the cap', async 
   expect(kept).toContain('scope-0');
   expect(kept).not.toContain('scope-3');
 });
+
+it('restores a newer board saved before chips with the previous same-scope chips', async () => {
+  const auxiliary = { 'chips:{}': { fetchedAt: 1000, data: { chipsByPartKey: { a: [] } } } };
+  await store.save({ ...snapshot('one'), auxiliary });
+  store = createPlanningBoardSnapshotStore();
+  await store.save(snapshot('intermediate'));
+  await store.save(snapshot('two'));
+  expect(await store.restore()).toMatchObject({ board: { snapshotId: 'two' }, auxiliary });
+  await store.save(snapshot('three', 'site-a', 'cutting'));
+  expect((await store.restore())?.auxiliary).toEqual({});
+});

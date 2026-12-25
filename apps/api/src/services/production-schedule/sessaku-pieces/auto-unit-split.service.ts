@@ -31,11 +31,19 @@ export const AUTO_UNIT_SPLIT_RUNNER_TIMEOUT_MS = AUTO_UNIT_SPLIT_BUDGET_MS + AUT
 const candidateCursors = new Map<string, AutoUnitSplitCursor>();
 
 const REJECTED_INPUT_TTL_MS = 3 * 60 * 1000;
-const staleInputs = new Map<string, { inputVersion: string; reason: 'stale'; expiresAt: number }>();
+const staleInputs = new Map<string, { siteKey: string; inputVersion: string; reason: 'stale'; expiresAt: number }>();
 const rejectedInputs = new Map<string, AutoUnitSplitRejectedInput & { siteKey: string; expiresAt: number }>();
 
 // Only retry delays live in memory; eligibility and completed work always come from the DB.
 const deferredLots = new Map<string, { siteKey: string; parentId: string; reason: string; delayMs: number; expiresAt: number }>();
+
+export function hasPendingAutoSplitInputs(siteKey: string): boolean {
+  for (const entries of [deferredLots, rejectedInputs, staleInputs]) {
+    for (const entry of entries.values()) if (entry.siteKey === siteKey) return true;
+  }
+  return false;
+}
+
 function deferLot(siteKey: string, parentId: string, reason: string) {
   const key = JSON.stringify([siteKey, parentId]);
   const previous = deferredLots.get(key);
@@ -436,7 +444,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
                 if (previous?.inputVersion === inputVersion && previous.reason === reason) {
                   reloadable = false;
                   staleInputs.delete(rejectionKey);
-                } else staleInputs.set(rejectionKey, { inputVersion, reason, expiresAt: performance.now() + REJECTED_INPUT_TTL_MS });
+                } else staleInputs.set(rejectionKey, { siteKey: params.siteKey, inputVersion, reason, expiresAt: performance.now() + REJECTED_INPUT_TTL_MS });
               } else staleInputs.delete(rejectionKey);
             } else staleInputs.delete(rejectionKey);
             // A slow transient conflict must not reclaim the head on every round either.

@@ -37,7 +37,7 @@ vi.mock('../grinding-planning-board/source.js', async (original) => ({
 }));
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
-  acquireSessakuPieceLogicalLocks: vi.fn()
+  lockSessakuPieceParts: vi.fn()
 }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
   getResourceCategoryPolicy: vi.fn(async () => ({ grindingResourceCds: ['10'] })),

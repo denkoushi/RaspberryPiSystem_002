@@ -13,7 +13,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { normalizeGrindingPlanningBoardResourceCd, sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
-import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, readSessakuPieceSetsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
+import { lockSessakuPieceParts, encodeSessakuPieceKey, readSessakuPieceSetsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
 import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { STRING_TRIM_CHARACTERS, assertItemRevision, isCategoryResource, resourceOrderLaneCd, type CurrentProjection, type DbClient } from './shared.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
@@ -164,7 +164,7 @@ async function withBoard<T extends GrindingPlanningBoardTestBarMutationResponse 
   const pieceKeys = await prisma.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: stateOrder(planned) }, pieces: { some: {} } } });
   try {
     return await boardTransaction(op, async (tx) => {
-      await acquireSessakuPieceLogicalLocks(tx, pieceKeys);
+      await lockSessakuPieceParts(tx, pieceKeys);
       const state = await lockState(tx, siteKey);
       if (!revision.laneRevisions) assertBoardRevision(revision.sourceRevision, state);
       // The state lock serializes override writers. Row locks are taken per lane before projection:

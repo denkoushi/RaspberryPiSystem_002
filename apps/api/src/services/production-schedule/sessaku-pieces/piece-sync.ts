@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { prelockPlanningSourceWrites } from '../grinding-planning-board/source-row-lock.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, findSessakuPieceWinner, isGrindingPieceKey, lockSessakuPieceParts, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, encodeSessakuPieceKey, findSessakuPieceWinner, isGrindingPieceKey, lockSessakuPieceParts, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './piece-key.js';
 import { reconcileSessakuPieceQuantities } from './piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
 
@@ -14,7 +14,7 @@ export async function lockSessakuPieceSourceRows(tx: Prisma.TransactionClient, r
   const rows = await tx.csvDashboardRow.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: [...rowIds] } }, select: { id: true, rowData: true } });
   const keys = rows.map((row) => sessakuPieceKeyFromRow(row.rowData));
   if (!keys.length) return [];
-  await acquireSessakuPieceLogicalLocks(tx, keys);
+  await lockSessakuPieceParts(tx, keys);
   const latest = await tx.csvDashboardRow.findMany({ where: { id: { in: rows.map((row) => row.id) } }, select: { id: true, rowData: true } });
   const latestKeys = new Map(latest.map((row) => [row.id, encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData))]));
   if (rows.some((row) => keys.some((key) => encodeSessakuPieceKey(key) === encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData))) && latestKeys.get(row.id) !== encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData)))) throw new ApiError(409, '補助CSVの対象キーを再計画してください', undefined, 'SOURCE_ITEM_MISSING');
@@ -106,7 +106,7 @@ export async function prepareSessakuPiecePublication(
     if (rowIds.length) await prelockPlanningSourceWrites(tx, [...rowIds]);
     return [];
   }
-  await acquireSessakuPieceLogicalLocks(tx, activeKeys);
+  await lockSessakuPieceParts(tx, activeKeys);
   const states = await readSessakuPiecePublicationState(tx, activeKeys);
   if (states.length) await acquireSessakuPieceBoardStateLocks(tx);
   const previousIds = states.flatMap(({ previous }) => previous ? [previous.id] : []);

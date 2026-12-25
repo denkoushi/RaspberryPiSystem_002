@@ -586,23 +586,23 @@ describe('production-schedule-command.service', () => {
     vi.mocked(prisma.productionScheduleSessakuPieceSet.findUnique).mockResolvedValueOnce(set as never);
     vi.mocked(prisma.productionScheduleProgress.findUnique).mockResolvedValue({ isCompleted: false } as never);
     vi.mocked(prisma.productionScheduleOrderAssignment.findUnique).mockResolvedValue(null);
-    if (set) vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'row' }]);
+    if (set) vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'row' }]);
     await completeProductionScheduleRow({ rowId: 'row', locationKey: 'site' });
     expect(prisma.productionScheduleProgress.findUnique).toHaveBeenCalledTimes(1);
     expect(prisma.productionScheduleProgress.upsert).toHaveBeenCalledTimes(1);
     expect(prisma.$transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { timeout: 30000, maxWait: 15000 });
     expect(completionLocks()).toHaveLength(1);
     expect(String(completionLocks()[0]!.sql)).toContain('logical_locks');
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(set ? 3 : 2);
-    expect(String(vi.mocked(prisma.$queryRaw).mock.calls[1][0])).toContain('CsvDashboardRow');
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(set ? 2 : 1);
+    expect(String(vi.mocked(prisma.$queryRaw).mock.calls[0][0])).toContain('CsvDashboardRow');
     const logical = completionLocks()[0]!.order;
     const setRead = vi.mocked(prisma.productionScheduleSessakuPieceSet.findUnique).mock.invocationCallOrder[0];
-    const rowLock = vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[1];
+    const rowLock = vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[0];
     expect(logical).toBeLessThan(setRead);
     expect(setRead).toBeLessThan(rowLock);
     expect(rowLock).toBeLessThan(vi.mocked(prisma.productionScheduleProgress.findUnique).mock.invocationCallOrder[0]);
     if (set) {
-      const winnerRead = vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[2];
+      const winnerRead = vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[1];
       expect(rowLock).toBeLessThan(winnerRead);
       expect(winnerRead).toBeLessThan(vi.mocked(prisma.productionScheduleProgress.upsert).mock.invocationCallOrder[0]);
     }
@@ -618,21 +618,20 @@ describe('production-schedule-command.service', () => {
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
   });
   it('takes board locks only after logical locks and related set detection, before the row lock', async () => {
-    const related = { fseiban: 'A', fhincd: 'P', fsigencd: '1', fkojun: '1', id: 'source' };
     vi.mocked(prisma.csvDashboardRow.findFirst).mockResolvedValue({ id: 'row', rowData: { FSEIBAN: 'A', FHINCD: 'P', FSIGENCD: '1', FKOJUN: '1' } } as never);
-    vi.mocked(prisma.productionScheduleSessakuPieceSet.findMany).mockResolvedValueOnce([related] as never).mockResolvedValueOnce([{ id: 'source' }] as never);
+    vi.mocked(prisma.productionScheduleSessakuPieceSet.findMany).mockResolvedValueOnce([{ id: 'source' }] as never);
     vi.mocked(prisma.productionScheduleProgress.findUnique).mockResolvedValue({ isCompleted: false } as never);
     vi.mocked(prisma.productionScheduleOrderAssignment.findUnique).mockResolvedValue(null);
     await completeProductionScheduleRow({ rowId: 'row', locationKey: 'site' });
     expect(completionLocks()).toHaveLength(2);
     const logical = completionLocks()[0]!.order;
     const board = completionLocks()[1]!.order;
-    const relatedRead = vi.mocked(prisma.productionScheduleSessakuPieceSet.findMany).mock.invocationCallOrder[1];
+    const relatedRead = vi.mocked(prisma.productionScheduleSessakuPieceSet.findMany).mock.invocationCallOrder[0];
     expect(logical).toBeLessThan(relatedRead);
     expect(relatedRead).toBeLessThan(board);
-    expect(String(vi.mocked(prisma.$queryRaw).mock.calls[1][0])).toContain('ProductionScheduleGrindingPlanningBoardState');
-    expect(String(vi.mocked(prisma.$queryRaw).mock.calls[2][0])).toContain('CsvDashboardRow');
-    expect(vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[2]).toBeLessThan(vi.mocked(prisma.productionScheduleProgress.findUnique).mock.invocationCallOrder[0]);
+    expect(String(vi.mocked(prisma.$queryRaw).mock.calls[0][0])).toContain('ProductionScheduleGrindingPlanningBoardState');
+    expect(String(vi.mocked(prisma.$queryRaw).mock.calls[1][0])).toContain('CsvDashboardRow');
+    expect(vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(prisma.productionScheduleProgress.findUnique).mock.invocationCallOrder[0]);
   });
 
 });

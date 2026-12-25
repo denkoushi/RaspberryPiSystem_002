@@ -72,11 +72,13 @@ export function changedRankOverride(
 
 /** The rows an order save must write: bars whose shown rank or pin changes. */
 export function changedOrderRows(
-  siteKey: string, overrides: CurrentProjection['overrides'], items: GrindingPlanningBoardItem[],
+  siteKey: string, overrides: CurrentProjection['overrides'], items: GrindingPlanningBoardItem[], moved: readonly string[],
   pins?: ReadonlyMap<string, boolean | undefined>, wholeLane = true
 ): OverrideBatchRow[] {
+  // A moved bar gets a new rank, as on the board: keeping a rank from further back would push every later rank above it.
+  const movedIds = new Set(moved);
   // Bars outside the request keep their ranks, so the request can reuse ranks only when it holds the whole lane.
-  const ranks = wholeLane ? resourceOrderRanks(items.map(item => item.alternateRank), CONTIGUOUS_RANKS) : items.map((_, index) => index + 1);
+  const ranks = wholeLane ? resourceOrderRanks(items.map(item => movedIds.has(item.itemId) ? null : item.alternateRank), CONTIGUOUS_RANKS) : items.map((_, index) => index + 1);
   return items.flatMap((item, index) => {
     const pin = pins?.get(item.itemId);
     // Compare the displayed placement first so an unchanged piece can keep inheriting its parent.

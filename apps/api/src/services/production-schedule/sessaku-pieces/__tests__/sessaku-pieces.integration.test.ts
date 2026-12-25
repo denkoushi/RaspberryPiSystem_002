@@ -10,6 +10,8 @@ import * as capacities from '../../grinding-planning-board-resource-capacity.ser
 import { getGrindingPlanningBoardResourceCapacity } from '../../grinding-planning-board-resource-capacity.service.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../../policies/resource-category-policy.service.js';
 import { readScheduleRowPresence } from '../../schedule-row-presence.service.js';
+import { isSourceUnchanged, readSourceSnapshot } from '../../grinding-planning-board/planning-source-delta.js';
+import { readAutoSplitSites } from '../auto-unit-split.scheduler.js';
 import { autoUnitSplitCandidates, autoSplitSessakuUnits, AUTO_UNIT_SPLIT_BUDGET_MS, AUTO_UNIT_SPLIT_MAX_LOTS } from '../auto-unit-split.service.js';
 import { updateGrindingPlanningBoardResourcePartMinutes, getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource } from '../../grinding-planning-board-resource-minutes.service.js';
 import Fastify from 'fastify';
@@ -664,13 +666,74 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(await prisma.$queryRaw(autoUnitSplitCandidateSql(site, [seiban], policy, [], [], { includeInputVersion }))).toEqual([]);
     }
   });
+  it('invalidates empty sweeps even for a site without registered lanes', async () => {
+    const read = async () => (await readAutoSplitSites()).find(row => row.siteKey === site)!.fingerprint;
+    const scope = { csvDashboardId: dashboardId, siteKey: site };
+    let previous = await read();
+    expect(await read()).toBe(previous);
+    const changed = async (source: string) => {
+      const current = await read();
+      expect(current, source).not.toBe(previous);
+      previous = current;
+    };
+    try {
+      await setCuttingOrder(site, [seiban, 'extra']);
+      await changed('cutting order');
+      await prisma.productionScheduleResourceCategoryConfig.create({ data: {
+        csvDashboardId: dashboardId, location: site, cuttingExcludedResourceCds: ['1'] } });
+      await changed('category');
+      await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: {
+        ...scope, itemKey: sessakuPieceParentItemId(key()), overrideResourceCd: '021' } });
+      await changed('override');
+      await prisma.productionScheduleGrindingPlanningBoardResourceMinutesSource.create({ data: { ...scope, resourceCd: '1', source: 'own' } });
+      await changed('minutes source');
+      const part = await prisma.productionScheduleGrindingPlanningBoardResourcePartMinutes.create({ data: {
+        ...scope, resourceCd: '1', fhincd: 'PART-A', perUnitMinutes: 10, setupMinutes: 0 } });
+      await changed('part minutes');
+      await prisma.productionScheduleGrindingPlanningBoardResourcePartOpMinutes.create({ data: { partMinutesId: part.id, opNo: 1, minutes: 10 } });
+      await changed('op minutes');
+      const { key: presenceKey } = await readScheduleRowPresence();
+      let snapshot = await readSourceSnapshot(prisma);
+      const sourceChanged = async (table: string) => {
+        expect(await isSourceUnchanged(prisma, snapshot, presenceKey, { tables: [table] }), table).toBe(false);
+        snapshot = await readSourceSnapshot(prisma);
+      };
+      await prisma.csvDashboardRow.update({ where: { id: nextRowId }, data: { rowData: { ...rowData, FKOJUN: '3' } } });
+      await sourceChanged('CsvDashboardRow');
+      const source = { csvDashboardId: dashboardId, csvDashboardRowId: rowId };
+      await prisma.productionScheduleProgress.create({ data: { ...source, isCompleted: true } });
+      await sourceChanged('ProductionScheduleProgress');
+      await prisma.productionScheduleExternalCompletion.create({ data: { ...source, isExternallyCompleted: true } });
+      await sourceChanged('ProductionScheduleExternalCompletion');
+      const set = await prisma.productionScheduleSessakuPieceSet.create({ data: { ...key(), csvDashboardId: dashboardId, autoUnitSplitHeldAt: new Date() } });
+      await changed('set');
+      await prisma.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { autoUnitSplitHeldAt: null } });
+      await changed('release hold');
+      const piece = await prisma.productionScheduleSessakuPiece.create({ data: { pieceSetId: set.id, position: 1, quantity: 5 } });
+      await changed('piece');
+      await prisma.productionScheduleSessakuPieceOpCompletion.create({ data: { pieceId: piece.id, opNo: 1 } });
+      await changed('op completion');
+      await prisma.productionScheduleSessakuPieceOpSplit.create({ data: { pieceId: piece.id, fromOpNo: 2, sourceResourceCd: '1' } });
+      await changed('op split');
+      await prisma.productionScheduleSameModelResourceGroup.create({ data: { siteKey: site, members: { create: [{ resourceCd: '1' }, { resourceCd: '2' }] } } });
+      await changed('same model');
+    } finally {
+      await prisma.productionScheduleResourceCategoryConfig.deleteMany({ where: { location: site } });
+    }
+  });
   it.each(['quantity', 'resource'] as const)('discovers an existing lot after its %s becomes eligible', async (change) => {
     await productionLot(seiban, change === 'quantity' ? 1 : 5);
     if (change === 'resource') await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.create({ data: {
       csvDashboardId: dashboardId, siteKey: site, resourceCd: '021', dailyHours: 8, unitSplitEnabled: false } });
     expect(await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).toMatchObject({ splitCount: 0 });
+    const read = async () => (await readAutoSplitSites()).find(row => row.siteKey === site)!.fingerprint;
+    const before = change === 'quantity' ? await readSourceSnapshot(prisma) : await read();
     if (change === 'quantity') await quantity(5);
     else await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.updateMany({ where: { siteKey: site, resourceCd: '021' }, data: { unitSplitEnabled: true } });
+    if (change === 'quantity') {
+      expect(await isSourceUnchanged(prisma, before, (await readScheduleRowPresence()).key,
+        { tables: ['ProductionScheduleOrderSupplement'] })).toBe(false);
+    } else expect(await read()).not.toBe(before);
     expect(await autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits)).toMatchObject({ splitCount: 1 });
     expect((await readSessakuPieceSet(prisma, key()))!.pieces.map(piece => piece.quantity)).toEqual([1, 1, 1, 1, 1]);
   });
@@ -876,19 +939,23 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     await productionLot(seiban, 5);
     const now = new Date();
     const messageId = randomUUID();
+    const beforeRuns = (await readScheduleRowPresence()).key;
     await prisma.csvDashboardIngestRun.create({ data: {
       csvDashboardId: dashboardId, status: 'COMPLETED', messageId, sourceReceivedAt: now, scheduleDayCompletedAt: now
     } });
     try {
-      const { cutoff } = await readScheduleRowPresence();
+      const { cutoff, key: presenceKey } = await readScheduleRowPresence();
       expect(cutoff).not.toBeNull();
+      expect(presenceKey).not.toBe(beforeRuns);
       const run = () => autoSplitSessakuUnits({ siteKey: site }, correctnessSplitLimits);
       expect(await run()).toMatchObject({ splitCount: 0 });
       await prisma.productionScheduleRowSeen.create({ data: { dataHash: site, lastSeenAt: new Date(cutoff!.getTime() - 1) } });
       expect(await autoSplitSessakuUnits({ siteKey: site, fseibans: [seiban] }, correctnessSplitLimits)).toMatchObject({ splitCount: 0 });
       expect(await run()).toMatchObject({ splitCount: 0 });
       expect(await readSessakuPieceSet(prisma, key())).toBeNull();
+      const beforeSeen = await readSourceSnapshot(prisma);
       await prisma.productionScheduleRowSeen.upsert({ where: { dataHash }, create: { dataHash, lastSeenAt: cutoff! }, update: { lastSeenAt: cutoff! } });
+      expect(await isSourceUnchanged(prisma, beforeSeen, presenceKey, { tables: ['ProductionScheduleRowSeen'] })).toBe(false);
       expect(await run()).toMatchObject({ splitCount: 1 });
       expect((await readSessakuPieceSet(prisma, key()))!.pieces.map(piece => piece.quantity)).toEqual([1, 1, 1, 1, 1]);
     } finally {

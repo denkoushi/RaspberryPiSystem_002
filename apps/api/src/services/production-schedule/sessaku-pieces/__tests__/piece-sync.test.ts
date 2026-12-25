@@ -44,7 +44,7 @@ describe('piece publication lock budget and legacy paths', () => {
     expect(await prepareSessakuPiecePublication(tx as never, [{ rowData }])).toEqual([]);
     await synchronizeSessakuPieceSources(tx as never, [key]);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
     expect(tx.productionScheduleSessakuPieceSet.update).not.toHaveBeenCalled();
   });
   it('looks up 7200 parent keys in one fseiban IN query and filters unrelated sibling keys', async () => {

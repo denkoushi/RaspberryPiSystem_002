@@ -287,7 +287,6 @@
 .tsi-board [data-nominal=true] { border: 2px solid #94a3b8; }
 .tsi-board [data-out=true] { border-color: #7f1d1d; background: #3b1219; color: #fca5a5; }
 .tsi-board [aria-pressed=true] { outline: 4px solid #ef4444; outline-offset: 2px; }
-.tsi-board button:active { background: #38bdf8; color: #0f172a; }
 .tsi-groups { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .tsi-judgement { grid-template-columns: 1fr 1fr; gap: 12px; font-size: 56px; }
 

@@ -1,3 +1,5 @@
+import clsx from 'clsx';
+
 import {
   kioskFlowButtonClass,
   type KioskFlowButtonClassOptions,
@@ -13,5 +15,5 @@ export type SelfInspectionKioskButtonClassOptions = KioskFlowButtonClassOptions;
 export function selfInspectionKioskButtonClass(
   options: SelfInspectionKioskButtonClassOptions = {}
 ): string {
-  return kioskFlowButtonClass(options);
+  return clsx(kioskFlowButtonClass(options), 'press-color');
 }
