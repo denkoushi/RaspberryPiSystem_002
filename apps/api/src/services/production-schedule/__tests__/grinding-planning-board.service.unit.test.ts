@@ -68,6 +68,7 @@ const mocks = vi.hoisted(() => {
     isProductionScheduleCuttingResourceCd: vi.fn(),
     normalizeProductionScheduleResourceCd: vi.fn(),
     acquireParentRowLock: vi.fn(),
+    acquireParentRowLocks: vi.fn(),
     resolveSeibanMachineDisplayNamesBatched: vi.fn(),
     projectGrindingPlanningBoard: vi.fn(),
     buildGrindingPlanningBoardLogicalKey: vi.fn(),
@@ -105,7 +106,8 @@ vi.mock('../policies/resource-category-policy.service.js', () => ({
 }));
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../order-assignment/production-schedule-parent-row-lock.service.js')>(),
-  acquireProductionScheduleParentRowLockInTransaction: mocks.acquireParentRowLock
+  acquireProductionScheduleParentRowLockInTransaction: mocks.acquireParentRowLock,
+  acquireProductionScheduleParentRowLocksInTransaction: mocks.acquireParentRowLocks
 }));
 vi.mock('../seiban-machine-display-names.service.js', () => ({
   resolveSeibanMachineDisplayNamesBatched: mocks.resolveSeibanMachineDisplayNamesBatched
@@ -2498,7 +2500,7 @@ describe('bulk grinding resource order service', () => {
     const result = await updateGrindingPlanningBoardFirstProcessArrival({ siteKey: 'site-a', itemId: target.itemId,
       itemRevision: target.itemRevision, overrideVersion: 0, state });
     expect(result).toEqual({ itemId: target.itemId, firstProcessState: state });
-    expect(mocks.acquireParentRowLock).toHaveBeenCalledWith(mocks.prisma, target.sourceRowId);
+    expect(mocks.acquireParentRowLocks).toHaveBeenCalledExactlyOnceWith(mocks.prisma, [target.sourceRowId]);
     const key = { csvDashboardId: expect.any(String), siteKey: 'site-a', itemKey: target.itemId };
     if (state) {
       const data = { state, recordedAt: expect.any(Date) };

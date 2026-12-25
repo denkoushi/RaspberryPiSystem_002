@@ -247,8 +247,8 @@ describe('grinding arrival scan undo', () => {
     mocks.tx.$transaction.mockImplementation(async callback => callback(mocks.tx));
     expect(await undo()).toEqual({ undone: true });
     expect(arrival.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 'created' } });
-    expect(mocks.parentLock).toHaveBeenCalledWith(mocks.tx, 'r');
-    expect(mocks.parentLock.mock.invocationCallOrder[0]).toBeLessThan(arrival.deleteMany.mock.invocationCallOrder[0]!);
+    expect(mocks.parentLocks).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['r']);
+    expect(mocks.parentLocks.mock.invocationCallOrder[0]).toBeLessThan(arrival.deleteMany.mock.invocationCallOrder[0]!);
     expect(events.update).toHaveBeenCalledWith({ where: { id: `grinding-edge:scanner:${recordId.toLowerCase()}` },
       data: { scheduleSnapshot: expect.objectContaining({ undoneAt: expect.any(String) }) } });
     expect(await undo()).toEqual({ undone: true });

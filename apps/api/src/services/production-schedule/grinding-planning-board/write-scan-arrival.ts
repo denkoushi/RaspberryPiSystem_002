@@ -11,7 +11,6 @@ import { GRINDING_EDGE_EVENT_PREFIX, isGrindingScanSiteKey } from '../../mobile-
 import { normalizeSlipToken } from '../../mobile-placement/mobile-placement-slip-match.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
-import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { compareProcessOrder } from '../process-order.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
@@ -21,11 +20,10 @@ import {
   normalizePurchaseFhinCdForMatching,
   normalizePurchaseFhinCdForScheduleLookup,
 } from '../../purchase-order-lookup/purchase-fhincd-normalize.js';
-import { lockSessakuPieceParts } from '../sessaku-pieces/piece-key.js';
+import { lockArrivalSources } from './arrival-locks.js';
 import { asRowData, planningBoardArrivalDate } from './shared.js';
 import { readWinnerRowsByIds } from './source.js';
-import { prelockPlanningSourceWrites } from './source-row-lock.js';
-import { ensurePlanningBoardState, lockState } from './state.js';
+import { ensurePlanningBoardState } from './state.js';
 import { readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 import { discoverSourceRows } from './write-source.js';
 
@@ -187,11 +185,8 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
     const pieceKeys = await readLivePieceKeys(prisma, sourceRowIds);
 
     async function apply(client: Prisma.TransactionClient): Promise<SavedScanArrival> {
-      await lockSessakuPieceParts(client, pieceKeys);
-      if (pieceKeys.length) await lockState(client, siteKey);
       // discoverGrindingScanSourceRowIds returns sorted, unique ids, so this keeps the board's lock order.
-      await acquireProductionScheduleParentRowLocksInTransaction(client, sourceRowIds);
-      if (!pieceKeys.length) await prelockPlanningSourceWrites(client, sourceRowIds);
+      await lockArrivalSources(client, siteKey, pieceKeys, sourceRowIds);
       // A CSV import between discovery and the locks can replace a winner row; skipping it would mark a later process.
       if ((await readWinnerRowsByIds(client, sourceRowIds)).length !== sourceRowIds.length) {
         throw new ApiError(409, '日程データが更新されました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
@@ -308,10 +303,7 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
     const { saved, written, done } = await readScan(client);
     if (done || !written) return { undone: true };
     const sourceRowId = sourceRowIds.get(itemId)!;
-    await lockSessakuPieceParts(client, pieceKeys);
-    if (pieceKeys.length) await lockState(client, siteKey);
-    await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
-    if (!pieceKeys.length) await prelockPlanningSourceWrites(client, [sourceRowId]);
+    await lockArrivalSources(client, siteKey, pieceKeys, [sourceRowId]);
     const current = await resolveCurrentProjectionInTransaction({
       client, siteKey, sourceRowIds: [sourceRowId], itemIds: [itemId], policy, allowPieceParent: true
     });

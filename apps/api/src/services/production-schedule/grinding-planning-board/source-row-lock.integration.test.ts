@@ -4,7 +4,9 @@ import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../constants.js';
 import { autoRankProductionScheduleOrder } from '../production-schedule-auto-rank.service.js';
 import { upsertProductionScheduleDueDate, upsertProductionScheduleNote, upsertProductionScheduleOrder, upsertProductionScheduleProcessingType } from '../production-schedule-command.service.js';
+import { lockArrivalSources } from './arrival-locks.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
+import { ensurePlanningBoardState } from './state.js';
 
 const dedicated = await vi.hoisted(async () => {
   const { ciWorkerDatabaseUrl } = await import('../../../test/ci-worker-database.js');
@@ -27,6 +29,7 @@ describe.skipIf(!dedicated)('planning source row locks', () => {
     })) });
   });
   afterAll(async () => {
+    await prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: { csvDashboardId, siteKey: locationKey } });
     await prisma.dueManagementOutcomeEvent.deleteMany({ where: { csvDashboardRowId: { in: ids } } });
     await prisma.productionScheduleDueDateAuditLog.deleteMany({ where: { csvDashboardRowId: { in: ids } } });
     await prisma.csvDashboardRow.deleteMany({ where: { id: { in: ids } } });
@@ -44,6 +47,20 @@ describe.skipIf(!dedicated)('planning source row locks', () => {
           WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted`).toEqual([{ n: 0 }]);
       }
     });
+  });
+
+  it('makes an arrival wait for the rows only when none of them has pieces', async () => {
+    await ensurePlanningBoardState(locationKey);
+    const lockArrival = (pieceKeys: Parameters<typeof lockArrivalSources>[2]) => prisma.$transaction(async tx => {
+      await tx.$executeRaw`SET LOCAL lock_timeout = '500ms'`;
+      await lockArrivalSources(tx, locationKey, pieceKeys, ids);
+    });
+    await prisma.$transaction(async tx => {
+      await lockPlanningSourceRows(tx, ids);
+      await expect(lockArrival([])).rejects.toThrow('lock timeout');
+      await lockArrival([{ fseiban: 'ROW-LOCK-TEST', fhincd: 'H', fsigencd: resourceCd, fkojun: '10', productNo: '' }]);
+    });
+    await lockArrival([]);
   });
 
   // Imports and lane writes hold these locks for up to minutes; the saves below touch none of what they write.
