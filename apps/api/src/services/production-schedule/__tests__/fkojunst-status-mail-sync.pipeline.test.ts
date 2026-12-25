@@ -295,6 +295,8 @@ describe('fkojunst-status-mail-sync.pipeline', () => {
       FUPDTEDT: '04/28/2026 00:00:00',
     };
     expect(toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: 's' }).row?.statusCode).toBe('S');
+    // 一覧と完了の判定は、整えた値が入っている前提で素の列を比べる。
+    expect(toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: ' c ' }).row?.statusCode).toBe('C');
     expect(toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: 'O' }).row?.statusCode).toBe('O');
     expect(toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: '' }).row?.statusCode).toBe('');
     const bad = toFkojunstMailNormalizedRow('1', { ...base, FKOJUNST: 'Z' });
