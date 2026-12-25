@@ -1,5 +1,5 @@
 import {
-  CONTIGUOUS_RANKS, alternatePartSeiban, alternateRowGroups, boardTarget, grindingPlanningBoardLaneKey,
+  CONTIGUOUS_RANKS, GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT, alternatePartSeiban, alternateRowGroups, boardTarget, grindingPlanningBoardLaneKey,
   laneHasEnteredPiece, movedBoardIds, planningBoardRankBand, resourceOrderRanks, testBarFields
 } from '@raspi-system/shared-types';
 
@@ -395,6 +395,8 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         const item = now.get(id)!;
         p.items.push({ ...ref(item), expectedMountedResourceCd: item.mountedResourceCd ?? null, alternateRank });
       }
+      // The server refuses more than this at once, so the move is given up as the screen itself would.
+      if (p.items.length > GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT) return false;
       if (ranks.size) op.targetIds = [...new Set([...op.targetIds, ...ranks.keys()])];
       if (p.movedIds) {
         const rankedIds = new Set(p.items.flatMap(i => i.alternateRank != null ? [i.itemId] : []));
