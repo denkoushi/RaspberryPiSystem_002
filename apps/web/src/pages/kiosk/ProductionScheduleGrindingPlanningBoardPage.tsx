@@ -355,7 +355,9 @@ export function PlanningBoardPage() {
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
     label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: { moveKey?: string; restoresMove?: string; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
   ) => {
-    if (!gate.attemptLocal()) return false; if (writeBlocked || originals.some((item) => item.standardHoursMissing || hasPendingSeiban(item.fseiban, true))) return false;
+    if (!gate.attemptLocal()) return false;
+    // While an order preview is open, only applying that same preview may write.
+    if (writeQueue.blocked || (orderPreview && snapshot !== orderPreview) || originals.some((item) => item.standardHoursMissing || hasPendingSeiban(item.fseiban, true))) return false;
     if (requests.some((request) => {
       if (request.resourceCd === undefined) return false;
       const item = originals.find((candidate) => candidate.itemId === request.itemId);
@@ -384,7 +386,7 @@ export function PlanningBoardPage() {
         }) }),
       onFailed
     });
-  }, [offline.localOperationEnabled, sourceRevision, enqueueWrite, updateOverridesAsync, writeBlocked, hasPendingSeiban, canMoveResource, gate, category, scheduleSource]);
+  }, [offline.localOperationEnabled, sourceRevision, enqueueWrite, updateOverridesAsync, writeQueue.blocked, orderPreview, hasPendingSeiban, canMoveResource, gate, category, scheduleSource]);
 
   const updateSpecialDue = useCallback((original: GrindingPlanningBoardItem) => {
     if (!gate.attemptLocal()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId) ?? original;

@@ -56,8 +56,6 @@ ufw_ssh_allowed_networks:
 admin_allow_nets:
   - REPLACE_WITH_STAGING_TAILSCALE_CIDR
   - 127.0.0.1/32
-ufw_vnc_allowed_networks:
-  - REPLACE_WITH_STAGING_TAILSCALE_CIDR
 
 # Replace with staging-only encrypted values. Never copy production secrets.
 tailscale_auth_key: REPLACE_WITH_STAGING_TAILSCALE_AUTH_KEY

@@ -1,0 +1,53 @@
+---
+# Keys are read inside the container and only status codes are printed.
+- name: Verify the live guide and key separation
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ release_pi5_guide_check_api_id }}"
+      - node
+      - -e
+      - |
+        (async () => {
+          const [guide, beforeCutover] = process.argv.slice(1);
+          const chat = new URL(guide).origin;
+          const env = process.env;
+          // Once shared, a stopped gateway or rotated keys must not block the release that restarts it;
+          // the check after consultation startup decides instead.
+          if (beforeCutover === 'true' && env.BUSINESS_HERMES_BASE_URL === guide) return;
+          const fail = (message) => { console.error('guide check: ' + message); process.exit(1); };
+          const call = (url, key, body, ms = 5000) => fetch(url, {
+            method: body ? 'POST' : 'GET',
+            headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
+            body: body && JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(ms)
+          });
+          if (!env.BUSINESS_HERMES_API_KEY || !env.BUSINESS_HERMES_CHAT_API_KEY) fail('API keys are missing');
+          for (const [name, base, key, status] of [
+            ['guide with its key', guide, env.BUSINESS_HERMES_API_KEY, 200],
+            ['guide without a key', guide, '', 401],
+            ['guide with the consultation key', guide, env.BUSINESS_HERMES_CHAT_API_KEY, 401],
+            ['consultation with the guide key', chat, env.BUSINESS_HERMES_API_KEY, 401]
+          ]) {
+            const res = await call(base + '/v1/models', key);
+            if (res.status !== status) fail(name + ' returned ' + res.status);
+          }
+          // Only the first cutover asks the model, before traffic moves and the old guide is retired.
+          if (beforeCutover === 'true') {
+            const res = await call(guide + '/v1/chat/completions', env.BUSINESS_HERMES_API_KEY, {
+              model: env.BUSINESS_HERMES_MODEL, temperature: 0, max_tokens: 1024,
+              response_format: { type: 'json_object' },
+              messages: [{ role: 'user', content: 'JSON {"ok":true} だけを返してください。' }]
+            }, 120000);
+            if (!res.ok) fail('guide answer returned ' + res.status);
+            const text = (await res.json()).choices?.[0]?.message?.content;
+            if (!/"ok"\s*:\s*true/.test(String(text))) fail('guide answer was not usable');
+          }
+        })().catch((error) => { console.error('guide check: ' + error.name); process.exit(1); });
+      - "{{ business_hermes_guide_shared_base_url }}"
+      - "{{ release_pi5_guide_check_before_cutover | default(false) | bool | ternary('true', 'false') }}"
+  register: release_pi5_guide_check
+  retries: 3
+  delay: 5
+  until: release_pi5_guide_check is succeeded
+  changed_when: false

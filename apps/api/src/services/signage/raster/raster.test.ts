@@ -66,7 +66,7 @@ it('shares an incomplete HTML image within one update but redraws it on the next
     .mockResolvedValue({ png, complete: true });
   const draw = () => drawRaster({ html: '<img>', width: 1, height: 1, deviceScaleFactor: 1 });
   expect(await cycles.measure(() => Promise.all([draw(), draw()])))
-    .toMatchObject({ rasterCount: 1, rasterReuseCount: 1, rasterIncompleteCount: 1 });
+    .toMatchObject({ rasterCount: 1, rasterReuseCount: 1, rasterIncompleteCount: 1, rasterKeptBytes: 0 });
   expect(await cycles.measure(draw)).toMatchObject({ rasterCount: 1, rasterIncompleteCount: 0 });
   expect(await cycles.measure(draw)).toMatchObject({ rasterCount: 0, rasterReuseCount: 1 });
   expect(spy).toHaveBeenCalledTimes(2);

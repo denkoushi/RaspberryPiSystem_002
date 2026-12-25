@@ -170,6 +170,7 @@
       when:
         - '"server" in group_names'
         - business_hermes_enabled | default(false) | bool
+        - not (business_hermes_guide_in_chat_effective | default(false) | bool)
 
     - name: Converge Business Hermes consultation runtime configuration
       ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/business-hermes-chat-runtime.yml"

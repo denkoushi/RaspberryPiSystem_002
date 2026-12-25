@@ -2576,7 +2576,7 @@ describe('bulk grinding resource order service', () => {
       if (query.includes('ProductionScheduleGrindingPlanningBoardTestBar')) return [];
       if (query.includes('ProductionScheduleGrindingPlanningBoardState')) return [state];
       const result = await read(...args);
-      return query.includes('rowData') || (query.includes('CsvDashboardRow') && query.includes('FOR UPDATE')) ? [...result, hiddenRow] : result;
+      return query.includes('rowData') || (query.includes('CsvDashboardRow') && query.includes('FOR NO KEY UPDATE')) ? [...result, hiddenRow] : result;
     });
     const project = mocks.projectGrindingPlanningBoard.getMockImplementation()!;
     mocks.projectGrindingPlanningBoard.mockImplementation((params) => ({
@@ -2666,16 +2666,16 @@ describe('bulk grinding resource order service', () => {
   });
   it('locks multiple parents with exactly two SQL calls in sorted row order', async () => {
     await updateGrindingPlanningBoardResourceOrderBulk(request());
-    // $executeRaw handles the advisory lock and rank upsert; the second parent lock remains a FOR UPDATE query.
+    // $executeRaw handles the advisory lock and rank upsert; the second parent lock remains a FOR NO KEY UPDATE query.
     expect(orderCalls()).toHaveLength(2);
     expect(writeRanks).toHaveBeenCalledOnce();
     const [advisorySql, lockIds] = orderCalls()[0]!.args;
     expect(advisorySql.join(' ')).toContain('pg_advisory_xact_lock');
     expect(lockIds).toEqual(['source-row-1', 'source-row-2'].map((id) => createHash('sha256').update(id).digest().readBigInt64BE(0)));
-    const parentLocks = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => Array.isArray(sql) && sql.join(' ').includes('FOR UPDATE') && sql.join(' ').includes('CsvDashboardRow'));
+    const parentLocks = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => Array.isArray(sql) && sql.join(' ').includes('FOR NO KEY UPDATE') && sql.join(' ').includes('CsvDashboardRow'));
     expect(parentLocks).toHaveLength(1);
     const [sql, dashboardId, rowIds] = parentLocks[0]!;
-    expect(sql.join(' ')).toBe('SELECT "id" FROM "CsvDashboardRow" WHERE "csvDashboardId" =   AND "id" = ANY( ::text[]) ORDER BY "id" FOR UPDATE');
+    expect(sql.join(' ')).toBe('SELECT "id" FROM "CsvDashboardRow" WHERE "csvDashboardId" =   AND "id" = ANY( ::text[]) ORDER BY "id" FOR NO KEY UPDATE');
     expect(dashboardId).toBe(PRODUCTION_SCHEDULE_DASHBOARD_ID);
     expect(rowIds).toEqual(['source-row-1', 'source-row-2']);
     const stateLockIndex = mocks.prisma.$queryRaw.mock.calls.findIndex(([query]) => Array.isArray(query) && query.join(' ').includes('FOR UPDATE') && query.join(' ').includes('ProductionScheduleGrindingPlanningBoardState'));
@@ -2688,7 +2688,7 @@ describe('bulk grinding resource order service', () => {
     mocks.prisma.$queryRaw.mockImplementation(async (...args) => {
       const rows = await read(...args);
       const query = Array.isArray(args[0]) ? args[0].join(' ') : JSON.stringify(args[0]);
-      return query.includes('CsvDashboardRow') && query.includes('FOR UPDATE') ? rows.filter((row: { id: string }) => row.id !== missingId) : rows;
+      return query.includes('CsvDashboardRow') && query.includes('FOR NO KEY UPDATE') ? rows.filter((row: { id: string }) => row.id !== missingId) : rows;
     });
     await expect(updateGrindingPlanningBoardResourceOrderBulk(request())).rejects.toMatchObject({
       statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM', message: '元行が消滅しています。再読み込みしてください'
