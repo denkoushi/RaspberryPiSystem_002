@@ -10,6 +10,7 @@ import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
 import { getImageOcrLayoutPort } from '../ocr/image-ocr-runtime.js';
 import type { ImageOcrLayoutResult } from '../ocr/ports/image-ocr-layout.port.js';
+import { hasUnsupportedTorque } from './business-hermes-guide-torque.js';
 
 export const BUSINESS_HERMES_EVENT_CODES = ['USER_REQUEST', 'TORQUE_NG', 'PROCEDURE_LOAD_ERROR', 'CHECK_REQUIRED'] as const;
 export type BusinessHermesEventCode = (typeof BUSINESS_HERMES_EVENT_CODES)[number];
@@ -539,6 +540,10 @@ export class BusinessHermesService {
       const parsed = parseAssistantOutput(readAssistantContent(await response.json()));
       if (!parsed || !parsed.known || parsed.targetKey !== 'current-bolt') {
         return { status: 'unknown', uiRevision: input.uiRevision, message: null, targetKey: null, evidence, reasonCode: 'HERMES_RESPONSE_UNKNOWN' };
+      }
+      if (hasUnsupportedTorque(parsed.message, context.bolt, context.procedureBody)) {
+        logger.warn({ reasonCode: 'HERMES_TORQUE_MISMATCH', sessionId: input.sessionId, rejectedMessage: parsed.message }, 'Business Hermes guide torque rejected');
+        return { status: 'unknown', uiRevision: input.uiRevision, message: null, targetKey: null, evidence, reasonCode: 'HERMES_TORQUE_MISMATCH' };
       }
       const latest = await this.sessionService.getDetail(input.sessionId);
       if (!latest || stateToken(latest) !== tokenBeforeCall) {

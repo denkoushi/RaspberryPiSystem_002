@@ -1,0 +1,74 @@
+import { Prisma } from '@prisma/client';
+import { describe, expect, it } from 'vitest';
+
+import { hasUnsupportedTorque } from './business-hermes-guide-torque.js';
+
+const bolt = (unit = 'N·m') => ({
+  markerNo: 3,
+  boltSpec: 'M8x25',
+  nominalTorque: new Prisma.Decimal('24.000000'),
+  lowerLimit: new Prisma.Decimal(22),
+  upperLimit: new Prisma.Decimal(26),
+  unit
+});
+
+describe('hasUnsupportedTorque', () => {
+  it.each([
+    '現在の対象はボルト3（markerNo 3、M8x25）です。締付トルクは25 N·m（下限22・上限26 N·m）で管理します。',
+    '締付トルクは25 N·m、規格は22〜26 N·mです。',
+    '締付トルクは24 N·m（20〜26 N·m）です。',
+    '締付トルクは24 N·m（下限20、上限26 N·m）です。',
+    '締付トルクは２５Ｎ・ｍです。',
+    '締付トルク25Nmで締めます。',
+    '25 nmで本締めします。',
+    '25 N·mmで締めます。',
+    '25ニュートンメートルで締めます。',
+    '締付トルクは25です。',
+    '締付トルクは25かもしれません。',
+    '締付トルクの目安は25です。',
+    '締付トルクは24〜25です。',
+    '締付トルクは3です。',
+    '目標値は25です。',
+    'ボルトを25で締め付けてください。',
+    '25（22〜26 N·m）で締め付けてください。',
+    '25、22、26 N·mです。',
+    '締付トルクは−24 N·mです。',
+    '締付トルクは24±3 N·mです。',
+    '締付トルクは24 kgf·cmです。',
+    '締付トルクは24 kN·mです。',
+    '締付トルクは24 lbf·ftです。'
+  ])('裏付けの無いトルクを見つける: %s', (message) => {
+    expect(hasUnsupportedTorque(message, bolt(), '目次')).toBe(true);
+  });
+
+  it.each([
+    '現在の対象はマーカー3のボルト（M8x25）です。締付トルクは24 N·m（22〜26 N·m）です。',
+    '現在の対象はTEST-0001のボルト3（bolt-3、M8 x 25）です。24（22〜26 N·m）で締めてください。',
+    '締付トルクは正式値で、基準値24、下限22、上限26 N·mです。',
+    '締付トルクは 24.0 N-m（22-26 N-m）です。',
+    '締付トルクは24±2 N·mです。',
+    'ボルトM8x25 - 24 N·mで締め付けます。',
+    'M8x25 を対角の順に締め、トルクを2回確認し、4本とも合いマークを見ます。',
+    '対象を確認してください。'
+  ])('正しい案内は通す: %s', (message) => {
+    expect(hasUnsupportedTorque(message, bolt(), '目次')).toBe(false);
+  });
+
+  it('手順本文だけにあるトルクは、基準値と並べて示すときだけ認める', () => {
+    const body = '1 M6x20 10 N·m 2 M10x30 42 N・m';
+    expect(hasUnsupportedTorque('手順書の42 N·mと異なるため、24 N·mで案内します。', bolt(), body)).toBe(false);
+    expect(hasUnsupportedTorque('締付トルクは42 N·mです。', bolt(), body)).toBe(true);
+  });
+
+  it('手順本文のトルクではない数を、トルクの裏付けにしない', () => {
+    const body = '3 M8x25 を締める。使用温度の下限25 ℃。';
+    expect(hasUnsupportedTorque('締付トルクは25 N·mです。', bolt(), body)).toBe(true);
+    expect(hasUnsupportedTorque('24 N·mです。25で締めます。', bolt(), body)).toBe(true);
+    expect(hasUnsupportedTorque('24 N·mで締めます。使用温度は25 ℃以上です。', bolt(), body)).toBe(false);
+  });
+
+  it('正式値が kgf·cm のときも同じ単位で照合する', () => {
+    expect(hasUnsupportedTorque('締付トルクは24 kgf・cmです。', bolt('kgf·cm'), '')).toBe(false);
+    expect(hasUnsupportedTorque('締付トルクは24 N·mです。', bolt('kgf·cm'), '')).toBe(true);
+  });
+});

@@ -172,6 +172,18 @@ describe('BusinessHermesService', () => {
     expect(result).toMatchObject({ status: 'unknown', reasonCode: 'HERMES_RESPONSE_UNKNOWN', message: null, targetKey: null });
   });
 
+  it('hides guidance whose torque is neither official nor in the procedure body', async () => {
+    const service = new BusinessHermesService({
+      sessionService: { getDetail: vi.fn().mockResolvedValue(createSession()) } as unknown as AssemblyWorkSessionService,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ known: true, message: '締付トルクは8 N·m（下限9・上限11 N·m）です。', targetKey: 'current-bolt' }) } }] }), { status: 200 })),
+      config: { provider: 'dgx', baseUrl: 'https://business-hermes.test', apiKey: 'secret', model: 'model', timeoutMs: 1000 }
+    });
+
+    const result = await service.guide({ sessionId: 'session-1', clientDeviceId: 'device-a', uiRevision: 'r1', eventCode: 'USER_REQUEST' });
+
+    expect(result).toMatchObject({ status: 'unknown', reasonCode: 'HERMES_TORQUE_MISMATCH', message: null, targetKey: null });
+  });
+
   it('returns timeout without blocking the caller when upstream aborts', async () => {
     const service = new BusinessHermesService({
       sessionService: { getDetail: vi.fn().mockResolvedValue(createSession()) } as unknown as AssemblyWorkSessionService,
