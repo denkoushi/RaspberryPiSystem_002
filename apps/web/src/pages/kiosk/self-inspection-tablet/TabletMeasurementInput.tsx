@@ -110,7 +110,7 @@ function CandidateBoard({ item, disabled, onCommit }: PanelProps) {
       {!groups && !judgement && rows.map((row, i) => <b key={row.prefix}
         style={{ '--row': i + 1, '--column': rows.length - i } as React.CSSProperties}>{row.prefix}</b>)}
       {rows.flatMap((row, i) => row.values.map(tile =>
-        <button key={tile.value} disabled={disabled} data-nominal={tile.nominal}
+        <button key={tile.value} className="press-color" disabled={disabled} data-nominal={tile.nominal}
           data-out={tile.outOfTolerance || tile.value === 'FAIL'} aria-pressed={armed?.value === tile.value}
           style={{ '--row': i + 1, '--digit': tile.column, '--column': rows.length - i } as React.CSSProperties}
           onClick={() => choose(tile)}>{tile.label}</button>))}

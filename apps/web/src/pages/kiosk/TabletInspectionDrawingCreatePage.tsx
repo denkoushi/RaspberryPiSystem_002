@@ -137,7 +137,11 @@ function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, re
         if (control && !control.closest('[data-keeps-undo]')) finishUndo();
         if (moreOpen && !event.target.closest('[data-editor-more]')) setMoreOpen(false);
       }}
-      onChangeCapture={finishUndo}>
+      onChangeCapture={finishUndo}
+      // テンキーの数字は触れた瞬間に入るので、「元に戻す」はその前に終わらせる(click が来ない押し方だと「元に戻す」が残り、押すと入れた数字まで消えるため)。
+      onPointerDownCapture={(event) => {
+        if ((event.target as Element).closest('[aria-label="数字キー"]')) finishUndo();
+      }}>
       <header onPointerDown={showTouchPress} className="flex min-w-0 items-center gap-2 border-b border-inv-line bg-inv-s1 px-2 [grid-area:header]">
         <Link to={TABLET_INSPECTION_DRAWING_LIBRARY_PATH} replace className={`${tabletAction} !px-0`} aria-label="一覧へ戻る">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">

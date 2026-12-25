@@ -7,8 +7,6 @@ import {
   type KioskFlowButtonTone
 } from '../kiosk/kioskFlowButtonTheme';
 
-import { inspectionDrawingKioskPressClass } from './inspection-drawing/inspectionDrawingKioskUi';
-
 export type SelfInspectionKioskButtonSize = KioskFlowButtonSize;
 export type SelfInspectionKioskButtonTone = KioskFlowButtonTone;
 export type SelfInspectionKioskButtonClassOptions = KioskFlowButtonClassOptions;
@@ -17,5 +15,5 @@ export type SelfInspectionKioskButtonClassOptions = KioskFlowButtonClassOptions;
 export function selfInspectionKioskButtonClass(
   options: SelfInspectionKioskButtonClassOptions = {}
 ): string {
-  return clsx(kioskFlowButtonClass(options), inspectionDrawingKioskPressClass);
+  return clsx(kioskFlowButtonClass(options), 'press-color');
 }

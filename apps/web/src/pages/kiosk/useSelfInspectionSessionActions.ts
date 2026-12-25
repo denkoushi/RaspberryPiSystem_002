@@ -623,7 +623,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     fingerInputBlocked, onFingerCommit, clearAcknowledgementIfChanged,
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
-    isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
+    isSavingEntry, isAwaitingAutosave, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
     persistCurrentEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
   };

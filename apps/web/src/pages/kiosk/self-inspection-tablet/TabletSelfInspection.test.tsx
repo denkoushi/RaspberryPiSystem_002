@@ -354,6 +354,10 @@ it('自動保存の送信中に「入力を保存」を押すとすぐ押せな�
   press('入力を保存');
   expect(button('入力を保存')).toBeDisabled();
   expect(api.update).not.toHaveBeenCalled();
+  press('一覧へ');
+  expect(button('保存せずに一覧へ')).toBeInTheDocument();
+  press('戻る');
+  expect(screen.queryByRole('dialog')).toBeNull();
   await act(async () => finishAutosave(draft));
   await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
 });

@@ -27,6 +27,16 @@ body {
   min-height: 100dvh;
 }
 
+/* 押した瞬間の色。指は showTouchPress が付ける印、マウスは press-color を付けたボタンの :active で変える。
+   @layer の中の !important は、ボタンごとの色の指定(Tailwind の hover:! などを含む)より必ず優先される。 */
+@layer press {
+  [data-touch-press],
+  .press-color:enabled:active {
+    background: #38bdf8 !important;
+    color: #0f172a !important;
+  }
+}
+
 @layer utilities {
   .line-clamp-2 {
     display: -webkit-box;

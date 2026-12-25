@@ -16,9 +16,6 @@ export function inspectionDrawingKioskToggleInactiveClass(isActive: boolean): st
 export const inspectionDrawingKioskDisabledButtonClass =
   'disabled:opacity-40 disabled:cursor-not-allowed';
 
-/** マウスで押した瞬間の色 */
-export const inspectionDrawingKioskPressClass = 'enabled:active:!bg-sky-400 enabled:active:!text-slate-950';
-
 /** キオスクモーダル面（ダーク） */
 export const inspectionDrawingKioskDialogClassName =
   '!rounded-lg !border !border-white/20 !bg-slate-900 !p-4 !text-white !shadow-none [&_p.text-sm]:!text-white/60';
@@ -142,6 +139,7 @@ export const inspectionDrawingPointSummaryListSidebarClassName =
 export const inspectionDrawingPointSummaryListSidebarTwoColumnClassName =
   'grid min-h-0 flex-1 grid-cols-2 content-start gap-1 overflow-y-auto p-0.5 pb-8 scroll-py-0.5 [scrollbar-gutter:stable]';
 
+// 押した瞬間の色は、下の「選択中」と同じ枠と背景にしている。
 export const inspectionDrawingPointSummaryListSidebarCardClassName =
   'flex h-full w-full flex-col gap-0.5 rounded-lg border border-white/15 bg-slate-900/60 px-2 py-1 text-left text-xs leading-snug text-white transition hover:border-white/35 disabled:opacity-50 enabled:active:border-cyan-300 enabled:active:bg-cyan-900/55 enabled:active:transition-none';
 

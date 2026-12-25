@@ -7,7 +7,6 @@ import { resolveSelfInspectionTemplateItemInputStatus, savedTemplateItemToleranc
 
 import {
   inspectionDrawingBoundedSelectShellClassName,
-  inspectionDrawingKioskPressClass,
   inspectionDrawingMeasurementValueSelectClassName,
   isSelfInspectionSessionChromeFocusTarget
 } from './inspectionDrawingKioskUi';
@@ -184,7 +183,7 @@ export function InspectionDrawingValuePanel({
               point.testValue === 'PASS'
                 ? 'border-emerald-300 bg-emerald-400 text-emerald-950'
                 : 'border-emerald-300/40 bg-emerald-950/40 text-emerald-100 hover:bg-emerald-900/60',
-              inspectionDrawingKioskPressClass
+              'press-color'
             )}
             onClick={() => chooseJudgement('PASS')}
           >
@@ -199,7 +198,7 @@ export function InspectionDrawingValuePanel({
               point.testValue === 'FAIL'
                 ? 'border-red-300 bg-red-400 text-red-950'
                 : 'border-red-300/40 bg-red-950/40 text-red-100 hover:bg-red-900/60',
-              inspectionDrawingKioskPressClass
+              'press-color'
             )}
             onClick={() => chooseJudgement('FAIL')}
           >
@@ -389,7 +388,7 @@ export function InspectionDrawingValuePanel({
                       hundredthsKeypadLayout === 'singleRowCompact'
                         ? 'h-[22px] min-h-[22px] text-base leading-none'
                         : 'min-h-11 text-lg',
-                      inspectionDrawingKioskPressClass
+                      'press-color'
                     )}
                     onClick={() => handleDimensionHundredthsClick(digit)}
                   >

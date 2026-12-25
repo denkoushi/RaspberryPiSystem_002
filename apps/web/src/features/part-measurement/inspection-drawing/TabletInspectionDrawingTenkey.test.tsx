@@ -11,11 +11,17 @@ function setup(disabled = false) {
   return { onKey, key: (name: string) => screen.getByRole('button', { name }) };
 }
 
-it('数字は触れた瞬間に1回だけ入り、続く click では増えない', () => {
+it.each(['7', 'C', '⌫'])('%s は触れた瞬間に1回だけ効き、続く click では増えない', (name) => {
   const { onKey, key } = setup();
-  fireEvent.pointerDown(key('7'));
-  fireEvent.click(key('7'), { detail: 1 });
-  expect(onKey.mock.calls).toEqual([['7']]);
+  fireEvent.pointerDown(key(name));
+  fireEvent.click(key(name), { detail: 1 });
+  expect(onKey.mock.calls).toEqual([[name]]);
+});
+
+it('マウスの右ボタンでは入らない', () => {
+  const { onKey, key } = setup();
+  fireEvent(key('7'), new MouseEvent('pointerdown', { bubbles: true, button: 2 }));
+  expect(onKey).not.toHaveBeenCalled();
 });
 
 it('「次へ」は触れただけでは動かず、click で動く', () => {
