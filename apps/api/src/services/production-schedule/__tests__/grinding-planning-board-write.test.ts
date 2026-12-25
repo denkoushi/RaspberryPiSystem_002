@@ -7,6 +7,7 @@ import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardReso
 
 const mocks = vi.hoisted(() => ({
   tx: { productionScheduleGrindingPlanningBoardProcessState: { upsert: vi.fn() }, productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $executeRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn(), findMany: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
+    productionScheduleSessakuPiece: { findMany: vi.fn().mockResolvedValue([]) },
     csvDashboardIngestRun: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardResourceCapacity: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardSettingsVersion: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -40,7 +41,7 @@ vi.mock('../grinding-planning-board/state.js', async original => {
 });
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
-  readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), acquireSessakuPieceLogicalLocks: vi.fn()
+  readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), lockSessakuPieceParts: vi.fn()
 }));
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn(), acquireProductionScheduleParentRowLocksInTransaction: vi.fn() }));
 vi.mock('../grinding-planning-board-resource-minutes.service.js', () => ({ getGrindingPlanningBoardResourceMinutes: vi.fn().mockResolvedValue(undefined) }));
@@ -356,7 +357,7 @@ describe('atomic resource move with real item projection', () => {
     const pieces = await import('../sessaku-pieces/piece-key.js');
     const state = await import('../grinding-planning-board/state.js');
     const locks = await import('../order-assignment/production-schedule-parent-row-lock.service.js');
-    expect(pieces.acquireSessakuPieceLogicalLocks).toHaveBeenCalledOnce(); expect(state.lockState).toHaveBeenCalledOnce();
+    expect(pieces.lockSessakuPieceParts).toHaveBeenCalledOnce(); expect(state.lockState).toHaveBeenCalledOnce();
     expect(locks.acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['other', 'row']);
     expect(locks.acquireProductionScheduleParentRowLockInTransaction).not.toHaveBeenCalled();
     // Only the row lock uses $queryRaw now; the rank upsert uses $executeRaw.
@@ -370,7 +371,7 @@ describe('atomic resource move with real item projection', () => {
     });
     expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).toHaveBeenCalledOnce();
     expect(atomic.items.map((item) => item.version)).toEqual([1, 3]);
-    const calls = [pieces.acquireSessakuPieceLogicalLocks, state.lockState, locks.acquireProductionScheduleParentRowLocksInTransaction, mocks.tx.$queryRaw]
+    const calls = [pieces.lockSessakuPieceParts, state.lockState, locks.acquireProductionScheduleParentRowLocksInTransaction, mocks.tx.$queryRaw]
       .map((fn) => vi.mocked(fn).mock.invocationCallOrder[0]!);
     expect(calls).toEqual([...calls].sort((a, b) => a - b));
   });
@@ -539,6 +540,64 @@ describe('atomic resource move with real item projection', () => {
       const neighbour = project().find((item) => item.itemId === otherKey)!;
       return { siteKey: 'site', sourceRevision: 'board', resourceCd: '581', items: [ref(neighbour)] };
     };
+    const guarded = async () => {
+      const { planningLaneRevisions } = await import('../grinding-planning-board/lane-revisions.js');
+      mocks.source.readWinnerRowsByFseibans.mockResolvedValue([other]);
+      return { ...bulk(), laneCategory: 'grinding' as const, laneRevisions: planningLaneRevisions(project(), [], () => ['S'], ['581']) };
+    };
+    it('discovers winners outside the transaction only for legacy orders', async () => {
+      await updateGrindingPlanningBoardResourceOrderBulk(await guarded());
+      expect(mocks.source.readWinnerRowsByLogicalKeyFseibans).not.toHaveBeenCalled();
+      expect(mocks.source.readWinnerRowsByIds).not.toHaveBeenCalled();
+      await updateGrindingPlanningBoardResourceOrderBulk(bulk());
+      expect(mocks.source.readWinnerRowsByLogicalKeyFseibans).toHaveBeenCalledOnce();
+    });
+    it('preserves guarded order ID errors before starting the transaction', async () => {
+      const { items, ...base } = await guarded();
+      const save = (itemId: string) => updateGrindingPlanningBoardResourceOrderBulk({ ...base, items: [{ ...items[0]!, itemId }] });
+      await expect(save('broken')).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_ITEM_ID' });
+      await expect(updateGrindingPlanningBoardResourceOrderBulk({ ...base, itemIds: ['broken'], itemChecks: [], itemRevisionTags: ['a'] }))
+        .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      await expect(save('row:' + Buffer.from('["S","P","305","1"]').toString('base64url')))
+        .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      await expect(save('piece:gone')).rejects.toMatchObject({ statusCode: 409, code: 'STALE_SESSAKU_PIECES' });
+      expect(mocks.tx.$transaction).not.toHaveBeenCalled();
+    });
+    it.each([[false, 'STALE_PLANNING_BOARD_LANE'], [true, 'STALE_PLANNING_BOARD_ITEM']])('rejects a missing lane member before writing ranks (source row gone: %s)', async (gone, code) => {
+      const request = await guarded();
+      mocks.source.readWinnerRowsByFseibans.mockResolvedValueOnce([]);
+      if (gone) mocks.source.readWinnerRowsByLogicalKeyFseibans.mockResolvedValueOnce([]);
+      await expect(updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409, code });
+      expect(writeRanks).not.toHaveBeenCalled();
+    });
+    it.each([
+      ['an order', {}, false, ['SENT']],
+      ['a filtered order', { scheduleSource: 'general' as const }, false, ['LISTED']],
+      ['a filtered move', { scheduleSource: 'general' as const }, true, ['SENT', 'LISTED']]
+    ])('locks the parts of the pieces behind %s', async (_, filter, moves, parts) => {
+      const pieces = await import('../sessaku-pieces/piece-key.js');
+      const set = (fhincd: string) => ({ fseiban: 'S', fhincd, fsigencd: '581', fkojun: '10', productNo: '1' });
+      const { items, ...base } = await guarded();
+      const request = { ...base, ...filter, items: [{ ...items[0]!, itemId: 'piece:sent' }] };
+      mocks.tx.productionScheduleSessakuPiece.findMany.mockResolvedValueOnce([{ id: 'sent', pieceSet: set('SENT') }]);
+      if (parts.includes('LISTED')) mocks.tx.productionScheduleSessakuPieceSet.findMany.mockResolvedValueOnce([set('LISTED')]);
+      // The piece is in no lane, so the save stops right after taking its locks.
+      await expect(moves
+        ? updateGrindingPlanningBoardResourceMove({ ...request, move: { ...request.items[0]!, resourceCd: '581' } })
+        : updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409 });
+      expect(pieces.lockSessakuPieceParts).toHaveBeenCalledExactlyOnceWith(mocks.tx, parts.map(set));
+      expect(writeRanks).not.toHaveBeenCalled();
+    });
+    it('locks the replacement winner and rejects the original revision', async () => {
+      const locks = await import('../order-assignment/production-schedule-parent-row-lock.service.js');
+      const request = await guarded();
+      mocks.source.readWinnerRowsByFseibans.mockResolvedValueOnce([{ ...other, id: 'replacement' }]);
+      mocks.source.readRowDetails.mockResolvedValueOnce(new Map([['replacement', detail]]));
+      mockLockedRows('replacement');
+      await expect(updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      expect(locks.acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['replacement']);
+      expect(writeRanks).not.toHaveBeenCalled();
+    });
     it('skips the rank SQL when every override already matches', async () => {
       const previous = savedOverride({ itemKey: otherKey, alternateRank: 1 });
       overrides.set(otherKey, previous);

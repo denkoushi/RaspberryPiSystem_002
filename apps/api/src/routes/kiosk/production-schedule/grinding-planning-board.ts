@@ -49,7 +49,7 @@ import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, PLANNING_BOARD_OPERAT
 import type { GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
-import { buildLeaderboardFooterChipsByPartKeyForScheduleRows } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-processes.service.js';
+import { readPlanningBoardProcessChips } from '../../../services/production-schedule/grinding-planning-board/process-chips.js';
 
 import {
   getGrindingPlanningBoard,
@@ -123,14 +123,8 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       part
     ]));
     if (uniqueParts.size === 0) return { chipsByPartKey: {} };
-    const chipsByPartKey = await buildLeaderboardFooterChipsByPartKeyForScheduleRows({
-      rows: [...uniqueParts].map(([id, part]) => ({
-        id,
-        seibanJoinKey: part.fseiban,
-        rowData: { FSEIBAN: part.fseiban, ProductNo: part.productNo, FHINCD: part.fhincd }
-      })),
-      // These are part identities, not displayed CsvDashboardRow IDs.
-      preferredDisplayRowIds: [],
+    const chipsByPartKey = await readPlanningBoardProcessChips({
+      parts: uniqueParts,
       locationKey: scope.deviceScopeKey,
       siteKey: scope.siteKey
     });

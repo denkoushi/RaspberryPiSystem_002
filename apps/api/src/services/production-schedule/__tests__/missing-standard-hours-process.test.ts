@@ -103,8 +103,8 @@ describe('missing standard hours selection', () => {
         findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'evidence', ...mail() }]),
         deleteMany: vi.fn(), createMany: vi.fn()
       },
-      productionScheduleFkojunstResourceSwapEvidence: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn() },
-      productionScheduleFkojunstMailStatus: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      productionScheduleFkojunstResourceSwapEvidence: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn() },
+      productionScheduleFkojunstMailStatus: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       productionScheduleSessakuPieceSet: { findFirst: vi.fn().mockResolvedValue(null) } };
     const client = { $transaction: vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx)) };
     await runFkojunstMailReplacementTransaction(client as never, { scanned: 1, dedupedRows: [mail()],

@@ -1428,7 +1428,8 @@ describe('grinding planning board service orchestration', () => {
         expect(planningSource.readPlanningSource).toHaveBeenCalledTimes(6);
         expect(mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => JSON.stringify(sql).includes('AS children'))).toHaveLength(1);
         expect(create).not.toHaveBeenCalled();
-        expect(mocks.findMaterialArrivalStatusByPart).not.toHaveBeenCalled();
+        // Only the reads before the switch, grinding and cutting, fill the arrivals.
+        expect(mocks.findMaterialArrivalStatusByPart).toHaveBeenCalledTimes(2);
         for (const plant of ['mishima', 'sendai'] as const) for (const category of ['grinding', 'cutting', 'all'] as const) {
           vi.mocked(planningSource.readPlanningSource).mockClear();
           mocks.projectGrindingPlanningBoard.mockClear();
@@ -2021,7 +2022,8 @@ describe('grinding planning board service orchestration', () => {
       expect(continued.items).toEqual([{ ...items[1], arrived: true, manualArrivalDate: null, arrivedWithoutManual: true, isFirstProcess: false, firstProcessState: null, waitingForPair: false }]);
       expect(continued.nextCursor).toBeNull();
       expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
-      const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !JSON.stringify(sql).includes('string_agg('));
+      // Each page also checks the arrival cache once.
+      const queries = mocks.prisma.$queryRaw.mock.calls.filter(([sql]) => !/string_agg\(|LEFT JOIN changes ON true/.test(JSON.stringify(sql)));
       expect(queries).toHaveLength(4);
       for (const call of queries.slice(2)) expect(JSON.stringify(call)).toContain('FSEZONO');
       expect(mocks.prisma.csvDashboardRow.findMany).not.toHaveBeenCalled();

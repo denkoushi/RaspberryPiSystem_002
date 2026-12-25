@@ -9,6 +9,7 @@ import { INSPECTION_DRAWING_MARKER_STATUS_CLASS } from './inspectionDrawingMarke
 import { resolveMeasurementPointInputStatus } from './measurementPointInputStatus';
 import { formatInspectionDrawingPointDisplayName } from './measurementPointSupplement';
 import { measureDrawingBounds } from './tabletInspectionDrawingGesture';
+import { prepareDrawingZoom } from './useDrawingLayerPaint';
 import { useTabletInspectionDrawingGesture } from './useTabletInspectionDrawingGesture';
 
 import type { InspectionDrawingPointToleranceOptions } from './markerNumbering';
@@ -179,7 +180,10 @@ export function TabletInspectionDrawingCanvas({
         style={{ width: image?.width ?? 0, height: image?.height ?? 0 }}>
         <img src={imageUrl} alt="" draggable={false}
           className="pointer-events-none absolute inset-0 size-full max-w-none [image-orientation:none]"
-          onLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) => setNaturalSize({ width, height })} />
+          onLoad={({ currentTarget }) => {
+            setNaturalSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight });
+            prepareDrawingZoom(currentTarget);
+          }} />
         {image && (
           <div ref={overlayRef} className="absolute inset-0">
             <svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full"

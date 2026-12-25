@@ -68,6 +68,11 @@ export function valid(snapshot: Stored | undefined, identity: Identity): snapsho
       (frozenDisplay.alternateRows === undefined || record(frozenDisplay.alternateRows) && Object.values(frozenDisplay.alternateRows).every(strings))));
 }
 
-export async function checkStoredSnapshot(db: IDBPDatabase<SnapshotDB>, ref: string, identity: Identity) {
-  return valid((await readStored(db.transaction('snapshots'), ref)).value, identity);
+export const isChipKey = (id: string) => id.startsWith('chips:');
+
+export async function checkStoredSnapshot(db: IDBPDatabase<SnapshotDB>, ref: string, identity: Identity, scopeKey?: string) {
+  const snapshot = (await readStored(db.transaction('snapshots'), ref)).value;
+  if (!valid(snapshot, identity)) return false;
+  if (scopeKey !== JSON.stringify(snapshot.scope)) return true;
+  return Object.fromEntries(Object.entries(snapshot.auxiliary).filter(([id]) => isChipKey(id)));
 }

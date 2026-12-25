@@ -17,6 +17,7 @@ type SnapshotMainAndAuxGenerationRow = {
   externalCompletionCount: bigint;
   externalCompletionUpdatedAt: Date | null;
   fkstUpdatedAt: Date | null;
+  fkmailCount: bigint;
   fkmailUpdatedAt: Date | null;
   orderSupplementCount: bigint;
   orderSupplementUpdatedAt: Date | null;
@@ -78,6 +79,9 @@ async function readMainAndAuxGenerationRow(client: Prisma.TransactionClient = pr
       (SELECT MAX("updatedAt")
        FROM "ProductionScheduleFkojunstStatus"
        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "fkstUpdatedAt",
+      (SELECT COUNT(*)::bigint
+       FROM "ProductionScheduleFkojunstMailStatus"
+       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "fkmailCount",
       (SELECT MAX("updatedAt")
        FROM "ProductionScheduleFkojunstMailStatus"
        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}) AS "fkmailUpdatedAt",
@@ -129,6 +133,7 @@ function leaderboardGenerationParts(params: {
     externalCompletionCount: String(row?.externalCompletionCount ?? 0n),
     externalCompletionUpdatedAt: normalizeDate(row?.externalCompletionUpdatedAt),
     fkstUpdatedAt: normalizeDate(row?.fkstUpdatedAt),
+    fkmailCount: String(row?.fkmailCount ?? 0n),
     fkmailUpdatedAt: normalizeDate(row?.fkmailUpdatedAt),
     orderSupplementCount: String(row?.orderSupplementCount ?? 0n),
     orderSupplementUpdatedAt: normalizeDate(row?.orderSupplementUpdatedAt),

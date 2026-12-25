@@ -11,7 +11,9 @@ import { selfInspectionModeDisplayLabel } from '../../../features/part-measureme
 import { resolveCurrentEntryDraftSaveBlockReason } from '../../../features/part-measurement/selfInspectionSessionActionState';
 import { tabletInspectionList } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 import { resolveSelfInspectionTemplateItemInputStatus } from '../../../features/part-measurement/selfInspectionTemplateItemInputStatus';
+import { showTouchPress } from '../../../features/part-measurement/touchPress';
 import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
+import { useSelfInspectionLeaveLock } from '../useSelfInspectionLeaveLock';
 import { useSelfInspectionSessionActions } from '../useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from '../useSelfInspectionSessionContext';
 
@@ -87,8 +89,9 @@ function Session() {
     if (saveable || editingSaved) confirmLeave(null);
     else ctx.navigate(tabletInspectionList);
   }
-  useBackNavigationGuard(saveable || editingSaved || !!leaving, () => {
-    if (!leaving) leaveForList();
+  const isLeaveLocked = useSelfInspectionLeaveLock(actions.isSavingEntry);
+  useBackNavigationGuard(saveable || editingSaved || !!leaving || isLeaveLocked, () => {
+    if (!leaving && !isLeaveLocked) leaveForList();
     return false;
   });
   // 一覧で端末の「戻る」を押したとき、離れたはずの入力画面へ戻らないよう履歴を置き換える。
@@ -100,7 +103,7 @@ function Session() {
     setSavingToLeave(false);
     setLeaving(null);
   }
-  const back = <button className="tsi-btn" onClick={leaveForList}>一覧へ</button>;
+  const back = <button className="tsi-btn" disabled={isLeaveLocked} onClick={leaveForList}>一覧へ</button>;
   if (!session || !ctx.isSessionIdentityReady || !activeDraft || !point || !item) {
     return <div className="tsi flex items-center gap-2">{back}{ctx.resolveError ?? ctx.sessionQuery.error?.message}</div>;
   }
@@ -134,13 +137,13 @@ function Session() {
       const filled = !!draft && !resolveCurrentEntryDraftSaveBlockReason(session, draft, ctx.outOfToleranceAcknowledgedByEntryIndex[entryIndex]);
       const done = saved && !(draft && actions.hasUnsavedDraftChanges && entryIndex === index) ? 'saved' : filled ? 'draft' : undefined;
       return <button key={entryIndex} aria-label={`${entryIndex + 1}件目`} data-done={done}
-        aria-pressed={index === entryIndex}
+        aria-pressed={index === entryIndex} disabled={actions.isSavingEntry}
         onClick={() => entryIndex !== index && saveable ? confirmLeave(entryIndex) : selectSlot(entryIndex)}>{entryIndex + 1}</button>;
     })}
     {first + 5 < slots.length && <button aria-label="次へ" onClick={() => setFirst(first + 5)}>›</button>}
   </div>;
   const completedReset = ctx.resetPhase === 'completed';
-  return <section className="tsi tsi-session">
+  return <section className="tsi tsi-session" data-saving={actions.isSavingEntry || undefined} onPointerDown={showTouchPress}>
     <header>
       {back}
       <div className="tsi-meta">
@@ -160,7 +163,7 @@ function Session() {
       </div>
       {actor && <SelfInspectionAutosaveBadge status={ctx.draftAutosaveStatus} savedAtLabel={ctx.draftAutosaveAtLabel} />}
       {!actor && !ctx.isSessionReadOnly && <s className="text-[13px] text-amber-200">自動保存</s>}
-      <button className="tsi-btn tsi-save" disabled={!actor || !actions.saveActionState.enabled}
+      <button className="tsi-btn tsi-save" data-save-button disabled={!actor || !actions.saveActionState.enabled}
         onClick={() => void actions.persistCurrentEntry()}>入力を保存</button>
       <button className="tsi-btn !border-emerald-500 !bg-emerald-600 text-white"
         disabled={!actor || !actions.completeActionState.enabled} onClick={() => void actions.completeSession()}>自主検査を完了</button>

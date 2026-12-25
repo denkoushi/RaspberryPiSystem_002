@@ -1,4 +1,4 @@
-import { BoardRevisionError } from '../grinding-planning-board/board-revision-error.js';
+import { stalePiece } from '../grinding-planning-board/board-revision-error.js';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
 import { isForeignKeyViolation } from '../../../lib/prisma-errors.js';
@@ -66,7 +66,7 @@ export async function acquireSessakuPieceLogicalLocks(tx: Prisma.TransactionClie
   await lockSessakuPieceParts(tx, related);
   return new Set(related.map(encodeSessakuPieceKey));
 }
-/** Same locks without collecting the related keys, for callers that already hold every piece set. */
+/** Related keys share the same part lock, so callers that need only locks can skip discovery. */
 export async function lockSessakuPieceParts(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[]): Promise<void> {
   const locks = [...new Set(keys.map(sessakuPieceLockName))].sort();
   if (!locks.length) return;
@@ -172,7 +172,7 @@ export async function resolveSessakuPieceItemKeys(client: SessakuPieceClient, it
     const key = pieceId ? byId.get(pieceId) : decodeSessakuPieceParentItemId(id);
     if (!key) {
       if (options.allowMissing) continue;
-      throw new BoardRevisionError('片が更新されています。再読み込みしてください', 'STALE_SESSAKU_PIECES', 'item:' + id, 'deleted');
+      stalePiece('item:' + id, 'deleted');
     }
     resolved.set(id, key);
   }

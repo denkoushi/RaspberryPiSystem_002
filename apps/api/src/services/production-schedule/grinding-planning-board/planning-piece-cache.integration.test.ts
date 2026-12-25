@@ -179,6 +179,8 @@ it.skipIf(!dedicated).each(['grinding', 'cutting'] as const)('matches independen
     expect(await rank()).toBe(1);
     await prisma.$executeRaw`UPDATE "ProductionScheduleGrindingPlanningBoardOverride" SET "alternateRank" = 7 WHERE id = ${original.id}`;
     expect(await overrides.findUnique({ where: { id: original.id } })).toEqual({ ...original, alternateRank: 7 });
+    // A write that leaves updatedAt alone does not start a rebuild, but the next rebuild must not reuse the old rows.
+    await prisma.productionScheduleGrindingPlanningBoardState.updateMany({ where: state, data: { version: { increment: 1 } } });
     expect(await rank()).toBe(7);
     await prisma.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: item.sourceRowId, isCompleted: true } });
     if (category === 'cutting') await prisma.productionScheduleGrindingPlanningBoardCompletionBlink.createMany({

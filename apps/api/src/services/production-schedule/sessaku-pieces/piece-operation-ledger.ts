@@ -7,7 +7,7 @@ import { planningBarResource, savedPlanningLaneRevisions } from '../grinding-pla
 import { readState } from '../grinding-planning-board/state.js';
 import { readPlanningLanes, readPlanningTestBars } from '../grinding-planning-board/test-bars.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
-import { BoardRevisionError } from '../grinding-planning-board/board-revision-error.js';
+import { stalePiece } from '../grinding-planning-board/board-revision-error.js';
 import { boardTransaction, type BoardOperation } from '../grinding-planning-board/board-transaction.js';
 import { boardOperation, classifyBoardError, replayOrWrite } from '../grinding-planning-board/operation-ledger.js';
 
@@ -65,10 +65,6 @@ export function assertRevision(item: { itemId: string; itemRevision: string } | 
   if (!item && missingItemId) stalePiece('item:' + missingItemId, 'deleted');
   if (!item) throw new ApiError(409, '片が更新されています。再読み込みしてください', undefined, 'STALE_SESSAKU_PIECES');
   if (item.itemRevision !== expected) stalePiece('item:' + item.itemId, item.itemRevision);
-}
-
-export function stalePiece(target: string, current: string | number): never {
-  throw new BoardRevisionError('片が更新されています。再読み込みしてください', 'STALE_SESSAKU_PIECES', target, String(current));
 }
 
 export function pieceTransaction(op: BoardOperation, version: number) {

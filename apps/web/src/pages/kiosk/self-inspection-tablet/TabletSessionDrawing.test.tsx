@@ -119,3 +119,14 @@ it('moves to the next selected point at the pinched zoom', () => {
   select(points[1]);
   expect(layer.style.transform).toBe('translate(-800px, -300px) scale(3)');
 });
+
+it('prepares the full image on load and keeps showing the drawing when that fails', async () => {
+  const { layer } = setup();
+  const image = layer.querySelector('img')!;
+  const decode = vi.fn().mockRejectedValue(new Error('aborted'));
+  Object.assign(image, { decode });
+  fireEvent.load(image);
+  await Promise.resolve();
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(layer.style.transform).toBe('translate(0px, 0px) scale(1.5)');
+});

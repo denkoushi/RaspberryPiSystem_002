@@ -6,6 +6,12 @@ import {
 
 import type { DrawingView } from './tabletInspectionDrawingGesture';
 
+/** 最初に拡大した瞬間に止まらないよう、元の大きさの画像を先に用意する。 */
+export function prepareDrawingZoom(image: HTMLImageElement) {
+  // 用意できなくても(画像の差し替えで中断されたときなど)、拡大したときに用意されるので表示には困らない。
+  image.decode?.().catch(() => undefined);
+}
+
 export function useDrawingLayerPaint() {
   const layerRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);

@@ -75,6 +75,15 @@ it.each([[400, undefined], [409, 'STALE_PLANNING_BOARD_ITEM']])('uses the server
   expect(sentUndos()).toMatchObject([{ restorePosition: { before: 'hidden-2' } }]);
 });
 
+it('keeps the neighbours this device saw when the move has no server position', async () => {
+  const box = create();
+  const seen = { before: 'seen', after: null, sequence: 0 };
+  const request = undo('lost');
+  await box.enqueue({ ...request, payload: { ...request.payload, items: [{ ...request.payload.items[0]!, restorePosition: seen }] } });
+  await box.replay();
+  expect(sentUndos()).toMatchObject([{ restorePosition: seen }]);
+});
+
 it('removes the stale position when the move is discarded', async () => {
   const box = create();
   await box.enqueue(move());

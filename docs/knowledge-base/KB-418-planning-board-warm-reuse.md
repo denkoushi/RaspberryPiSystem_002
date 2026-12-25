@@ -174,6 +174,15 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - **Result after deploy** (#2909, merge `bb7e63d1`, deploy run `20261117-231128-4328ba`; one manual `ANALYZE "CsvDashboardRow"` with user approval at 2026-11-17 23:32 UTC): the swap lookup dropped from 1.6–4.6 s to 22–53 ms and uses the new index. Board page median: 4K kiosk 1,650 → 485 ms, HD kiosk 1,939 → 612 ms. `/load` 5.2 → 0.48 s (single sample, for reference).
 - **Rule**: an expression index meant to steer the planner must be non-partial. A new expression index has no statistics until the table is next analyzed; on this table autoanalyze needs about 158k changed rows, and the deploy gate (`validate-expand-only-migrations.py`) rejects `ANALYZE` in migrations, so check `pg_stats` for the index after deploy.
 
+### Repeated reads before an order save (2026-12-25)
+
+- Symptom: saving one drag on machine 021 (about 6,400 bars) took 6.5 s on a production copy (Mac), and 36.8 s on the Pi at 17:55 JST while other work was running. Lock waits were close to zero.
+- Cause: the save looked up the source row of every bar before the transaction, looked up the piece sets of those rows, and then read the same lane again under the locks. The locked read already holds every value the save uses.
+- Fix: a save with lane revisions or a schedule-source filter takes the source row IDs from the locked lane read. Only piece bars are looked up before the transaction, because their part locks must be taken first. Screens that send neither keep the old path.
+- `lockSessakuPieceParts` replaces `acquireSessakuPieceLogicalLocks` where the caller does not use the expanded keys. The lock name depends only on FSEIBAN and FHINCD, so the locks are the same.
+- Error codes are unchanged: a bar that is missing from the lanes is looked up once more, and `STALE_PLANNING_BOARD_ITEM` still wins over a changed lane when its source row is gone. Only when the save fails for a second reason too does the 409 code differ: `STALE_PLANNING_BOARD` (a filtered save without lane revisions) or `RESOURCE_MOVE_TEST_BARS_UNSUPPORTED` now comes first. Nothing is written either way.
+- Measured on a production copy: one bar 3.58 s → 1.88 s (median of 8), an order that rewrites 4,195 rows 3.75–5.71 s → 2.03–2.77 s, 92 → 72 queries. The time until board reads on other screens are back to normal after a save did not change (about 3–7 s).
+
 ### Slow completion with about 1,430 registered orders (2026-12-23)
 
 - **Symptom**: the 08:23 JST import raised the registered orders to about 1,430 (about 10,000 bars). Six completion operations took a median of 8.4 s (max 17.7 s), of which up to 14.6 s was waiting for the board locks.
@@ -190,6 +199,15 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - The limit is now 3,840 (`GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE` in shared-types), used by the API schema, the API service and both web modes. The first page stays at 160 items. Inside one page the heaviest read (process arrival) runs beside the others, so one request uses at most two DB connections.
 - Local measurement on a production copy (cutting / grinding, three interleaved rounds, busy Mac): continuation pages went from 3.1-4.2 s / 4.9-6.4 s to 2.3-2.7 s / 2.4-3.0 s in total, with 3 / 4 pages instead of 17 / 19. No items are dropped. The production effect is not measured yet.
 - An older web page that still sends 640 keeps working. The older API rejects 3,840 with 400, so roll the API and the web back together.
+
+### Process chips read every source row of the seiban (2026-12-25)
+
+- Symptom: `process-chips` took 0.28 s at the median and up to 4.5 s in production, and one screen sends dozens of them in a row.
+- Cause: every request read all schedule rows of its seibans.
+- Fix: `process-chips.ts` keeps the chips of the requested parts per seiban (up to 6,000 seibans, 12 hours) and uses `ProductionSchedulePlanningSourceChange` to reread only the seibans that changed. A request reads only its own missing parts, and requests do not wait for each other. When another request advanced the cache meanwhile, a load keeps only the parts that did not change since it read them.
+- Rejected: loading all parts of a seiban at once, one load at a time. Later requests hit more often, but the first request after a start or an import took up to 5 times as long as before.
+- Limit: requests that together cover more than 6,000 seibans evict each other and read the rows again.
+- Measured on a production copy, two runs, 6 requests for 5,367 parts of 521 seiban: 0.04-0.09 s instead of 0.60-0.81 s when nothing had changed, 0.06-0.07 s instead of 0.76-0.89 s right after one completion, and 0.09-0.11 s instead of 1.08-1.29 s for 4 terminals at once. Every reply matched the old one. When nothing is cached the time stays about the same: 0.73-0.88 s instead of 0.71-0.76 s after a start, and 0.63-1.00 s instead of 0.67-0.78 s after 450 seiban changed at once.
 
 ### One pass for the board source rows (2026-12-23)
 

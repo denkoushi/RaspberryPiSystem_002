@@ -2,22 +2,24 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { api } from '../../../../api/http';
 import { productionScheduleQueryKeys } from '../../../../api/queryKeys/productionSchedule';
 import { usePlanningBoardGantt } from '../gantt/usePlanningBoardGantt';
 
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
-import { usePlanningBoardOffline } from './planningBoardOfflineContext';
+import * as context from './planningBoardOfflineContext';
+import { PlanningBoardDeployConfirmed, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
-import { useOfflineBoard, useOfflineLoad } from './planningBoardOfflineQueries';
+import { useOfflineBoard, useOfflineChips, useOfflineLoad, usePlanningBoardPageChips } from './planningBoardOfflineQueries';
 import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardResourceMinutesSourceRequest } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), save: vi.fn() }));
 vi.mock('../../../../api/client', async (original) => ({
   ...await original<typeof import('../../../../api/client')>(),
-  api: { get: mocks.get }, getResolvedClientKey: () => 'test-terminal',
+  api: { get: mocks.get, post: mocks.post }, getResolvedClientKey: () => 'test-terminal',
   updateKioskGrindingPlanningBoardResourceMinutesSource: mocks.save
 }));
 
@@ -56,7 +58,7 @@ async function flush() {
   });
 }
 beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.clearAllMocks(); window.localStorage.clear(); });
-afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 // Real provider, offline reads, Gantt source-change callback and scoped mutation.
 // Only the HTTP boundary is mocked; completion order is controlled explicitly.
@@ -139,7 +141,7 @@ it.each([
   // In this mode the board is local hook state, absent from the query cache.
   expect(client.getQueryCache().findAll({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll })).toHaveLength(0);
   expect(hook.result.current.offline.displayedAt).toBe(Date.parse(nextDate));
-  for (const key of ['registerRead', 'stagedRead', 'reportRead', 'publishRead', 'refreshRead', 'subscribeFreeze'] as const) {
+  for (const key of ['registerRead', 'reportRead', 'publishRead', 'refreshRead', 'subscribeFreeze'] as const) {
     expect(hook.result.current.offline[key]).toBe(before[key]);
   }
   await act(async () => {
@@ -157,5 +159,151 @@ it.each([
   expect(hook.result.current.board.data).toBe(immediatelyAfter);
   expect({ sources: immediatelyAfter?.items.map(({ requiredMinutesSource }) => requiredMinutesSource), barMinutes: immediateBarMinutes })
     .toEqual({ sources: [to, to, to], barMinutes: [to === 'own' ? 120 : 60, to === 'own' ? 120 : 60, to === 'own' ? 120 : 60] });
+  hook.unmount(); client.clear();
+});
+
+it.each([false, true])('publishes board and load before chips and keeps chips through recovery (local=%s)', async localOperationEnabled => {
+  const settings = { ...config, localOperationEnabled };
+  const reply = (data: unknown) => ({ status: 200, headers: { date: new Date().toUTCString() }, data });
+  let lost = false;
+  mocks.get.mockImplementation(async (path: string) => {
+    if (lost) throw new Error('offline');
+    if (path.endsWith('/resource-capacity')) return reply({ dailyHoursByResource: {}, runsThroughBreaksResources: [] });
+    return reply(path.endsWith('/load') ? { load: ['021'] } : page('original', 'snapshot', 800));
+  });
+  const pending: ReturnType<typeof deferred<unknown>>[] = [];
+  mocks.post.mockImplementation(() => {
+    const request = deferred<unknown>();
+    pending.push(request);
+    return request.promise;
+  });
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
+    <PlanningBoardOfflineProvider config={settings}>{children}</PlanningBoardOfflineProvider>
+  </QueryClientProvider>;
+  const hook = renderHook(({ plant }: { plant?: 'sendai' }) => {
+    const board = useOfflineBoard({ ...params, plant });
+    const load = useOfflineLoad('cutting', 'dCompany', plant);
+    const chips = useOfflineChips(board.data?.items ?? [], 'dCompany', plant);
+    return { board, load, chips, offline: usePlanningBoardOffline() };
+  }, { wrapper, initialProps: {} });
+  await flush();
+  const current = () => hook.result.current;
+  expect(pending).toHaveLength(1);
+  expect(current().board.data?.items[0]?.itemId).toBe('c');
+  expect(current().load.data?.load).toEqual(['021']);
+  expect(current().chips.data).toBeUndefined();
+  expect(current().offline.snapshot.phase).toBe('online');
+  await expect(current().offline.gate.run(async () => 'written')).resolves.toBe('written');
+  const finish = async (index: number, resourceCd: string) => {
+    pending[index]!.resolve(reply({ chipsByPartKey: { c: [{ resourceCd }] } }));
+    await flush();
+  };
+  await finish(0, '021');
+  lost = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+  expect(current().offline.snapshot.phase).toBe('offline');
+  lost = false;
+  for (let i = 0; i < 2; i++) {
+    window.dispatchEvent(new Event('online'));
+    await flush();
+  }
+  expect(current().offline.snapshot.phase).toBe('online');
+  expect(pending).toHaveLength(2);
+  expect(current().chips.data?.chipsByPartKey.c?.[0]?.resourceCd).toBe('021');
+  await finish(1, '022');
+  expect(current().chips.data?.chipsByPartKey.c?.[0]?.resourceCd).toBe('022');
+  let stale!: Promise<{ isError: boolean }>;
+  act(() => { stale = current().chips.refetch(); });
+  hook.rerender({ plant: 'sendai' });
+  await flush();
+  await finish(2, 'old');
+  expect((await stale).isError).toBe(true);
+  expect(current().chips.data).toBeUndefined();
+  pending[3]!.resolve({ status: 500 });
+  await flush();
+  expect(current().board.data?.items).toHaveLength(1);
+  expect(current().offline.gate.canWrite()).toBe(true);
+  expect(pending).toHaveLength(4);
+  hook.unmount();
+  client.clear();
+});
+
+it.each([false, true])('reads before deploy confirmation, retries and isolates sources (local=%s)', async localOperationEnabled => {
+  let confirmed = false;
+  const reply = (data: unknown) => ({ status: 200, headers: { date: new Date().toUTCString() }, data });
+  mocks.get.mockImplementation(async (path: string) => reply(path.endsWith('/resource-capacity')
+    ? { dailyHoursByResource: {}, runsThroughBreaksResources: [] } : page('original', 'snapshot', 800)));
+  const data = { chipsByPartKey: { c: [] } };
+  const first = deferred<unknown>();
+  mocks.post.mockReturnValueOnce(first.promise).mockRejectedValue(new Error('failed'));
+  const settings = { ...config, localOperationEnabled };
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
+    <PlanningBoardDeployConfirmed.Provider value={confirmed}>
+      <PlanningBoardOfflineProvider config={settings}>{children}</PlanningBoardOfflineProvider>
+    </PlanningBoardDeployConfirmed.Provider>
+  </QueryClientProvider>;
+  const hook = renderHook(({ source }: { source: 'general' | 'dCompany' }) => {
+    const board = useOfflineBoard(params);
+    return { gate: usePlanningBoardOffline().gate, chips: useOfflineChips(board.data?.items ?? [], source) };
+  }, { wrapper, initialProps: { source: 'dCompany' } });
+  await flush();
+  expect(hook.result.current.gate.canWrite()).toBe(false);
+  expect(mocks.post).toHaveBeenCalledTimes(1);
+  first.resolve(reply(data));
+  await flush();
+  expect(hook.result.current.chips.data).toEqual(data);
+  confirmed = true;
+  hook.rerender({ source: 'dCompany' });
+  expect(hook.result.current.gate.canWrite()).toBe(true);
+  await act(async () => { await hook.result.current.chips.refetch(); });
+  expect(mocks.post).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
+  expect(mocks.post).toHaveBeenCalledTimes(5);
+  expect(hook.result.current.chips).toMatchObject({ data, isError: false });
+  hook.rerender({ source: 'general' });
+  expect(hook.result.current.chips.data).toBeUndefined();
+  await flush();
+  expect(hook.result.current.chips.data).toBeUndefined();
+  hook.unmount();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(mocks.post).toHaveBeenCalledTimes(6);
+  client.clear();
+});
+
+it.each([false, true])('restores matching parts even with a new part (local=%s)', localOperationEnabled => {
+  const data = { chipsByPartKey: { c: [] } };
+  const key = 'chips:' + JSON.stringify({ parts: [JSON.stringify(['26-1', '1', 'c'])], scheduleSource: 'general' });
+  const restored = { auxiliary: { [key]: { data, fetchedAt: 1 } } } as unknown as import('./planningBoardSnapshotStore').BoardSnapshot;
+  const original = context.usePlanningBoardOffline;
+  vi.spyOn(context, 'usePlanningBoardOffline').mockImplementation(() => ({ ...original(), localOperationEnabled, restored }));
+  const hook = renderHook(() => useOfflineChips([item('c', 'own'), item('new', 'own')], 'general'));
+  expect(hook.result.current.data).toEqual(data);
+  hook.unmount();
+});
+
+it('retains normal chips on failure and cancels remaining batches on source switch', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const data = { chipsByPartKey: { c: [] } };
+  const pending = deferred<{ data: typeof data }>();
+  const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data }).mockRejectedValueOnce(new Error('failed'))
+    .mockReturnValue(pending.promise);
+  const hook = renderHook(({ count, source }: { count: number; source: 'general' | 'both' }) =>
+    usePlanningBoardPageChips(Array(count).fill({ fseiban: 's', productNo: '1', fhincd: 'c' }), source, 'sendai'),
+  { wrapper, initialProps: { count: 1, source: 'general' } });
+  const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  await settle();
+  hook.rerender({ count: 2, source: 'general' });
+  await settle();
+  expect(hook.result.current).toMatchObject({ data, isError: false });
+  hook.rerender({ count: 3001, source: 'general' });
+  hook.rerender({ count: 1, source: 'both' });
+  expect(hook.result.current.data).toBeUndefined();
+  expect(post.mock.calls[2]?.[2]?.signal?.aborted).toBe(true);
+  pending.resolve({ data });
+  await settle();
+  expect(post).toHaveBeenCalledTimes(5);
   hook.unmount(); client.clear();
 });

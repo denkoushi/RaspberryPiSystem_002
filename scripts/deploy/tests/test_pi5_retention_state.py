@@ -7,6 +7,9 @@ import unittest
 from pathlib import Path
 
 import yaml
+from jinja2 import Environment, StrictUndefined
+
+from scripts.server.docker_image_retention_model import HERMES_PREVIOUS_REFERENCE
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,6 +20,40 @@ class Pi5RetentionStateContractTests(unittest.TestCase):
     def load_tasks(self, name: str) -> list[dict[str, object]]:
         path = ROLE / "tasks" / f"{name}.yml"
         return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    def test_replaced_hermes_version_is_tagged_after_the_rollback_boundary(self) -> None:
+        outer = self.load_tasks("main")[0]["block"]
+        names = [task["name"] for task in outer]
+        name = "Tag the replaced business Hermes version for image retention"
+        # A direct child of the outer block, after the block that has the rescue.
+        self.assertLess(
+            names.index("Evaluate the standard Pi5 release lifecycle"), names.index(name)
+        )
+        task = outer[names.index(name)]
+        self.assertIn("release_pi5_healthy", task["when"])
+        self.assertEqual(
+            task["ansible.builtin.command"]["argv"][-1], HERMES_PREVIOUS_REFERENCE
+        )
+
+        template = Environment(undefined=StrictUndefined).from_string(task["loop"])
+        current = {
+            "release_pi5_business_hermes_image": "new",
+            "business_hermes_chat_image": "new",
+        }
+        for existing, chat, expected in (
+            ("old", "old", ["old"]),
+            ("new", "new", []),
+            (None, None, []),
+            ("", "", []),
+        ):
+            values = dict(current)
+            if existing is not None:
+                values["release_pi5_business_hermes_existing_image"] = existing
+                values["release_pi5_chat_before"] = [
+                    {"service": "business-hermes-chat", "image": chat},
+                    {"service": "business-hermes-chat-egress", "image": "proxy"},
+                ]
+            self.assertEqual(template.render(values), str(expected))
 
     def test_state_is_published_before_healthy_flag_and_cleanup(self) -> None:
         commit_text = (ROLE / "tasks/commit.yml").read_text(encoding="utf-8")
