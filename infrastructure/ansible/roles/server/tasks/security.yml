@@ -42,11 +42,11 @@
   loop: "{{ ufw_ssh_allowed_networks | default([]) }}"
   when: ufw_enabled | default(false)
 
-- name: Allow VNC from trusted networks
-  ansible.builtin.command: "ufw allow from {{ item }} to any port 5900 proto tcp"
-  register: ufw_allow_vnc_nets_result
-  changed_when: "'Skipping' not in (ufw_allow_vnc_nets_result.stdout | default(''))"
-  loop: "{{ ufw_vnc_allowed_networks | default([]) }}"
+- name: Remove retired VNC allow rules
+  ansible.builtin.command: "ufw delete allow from {{ item.0 }} to any port 5900{{ item.1 }}"
+  register: ufw_delete_vnc_nets_result
+  changed_when: "'Could not delete non-existent rule' not in (ufw_delete_vnc_nets_result.stdout | default(''))"
+  loop: "{{ ufw_vnc_retired_networks | default([]) | product([' proto tcp', '']) | list }}"
   when: ufw_enabled | default(false)
 
 - name: Enable UFW logging

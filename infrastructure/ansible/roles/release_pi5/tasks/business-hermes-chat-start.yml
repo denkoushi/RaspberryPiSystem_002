@@ -33,3 +33,9 @@
     argv: "{{ release_pi5_compose_argv + ['up', '-d', '--no-build', '--pull', 'never', '--no-deps', '--wait', '--wait-timeout', release_pi5_compose_wait_seconds | string] + (['--force-recreate'] if (business_hermes_chat_rendered_files is changed) else []) + ['business-hermes-chat'] }}"
   environment: "{{ release_pi5_compose_environment }}"
   changed_when: true
+
+- name: Verify the guide after consultation startup
+  ansible.builtin.include_tasks: business-hermes-guide-check.yml
+  vars:
+    release_pi5_guide_check_api_id: "{{ release_pi5_api_id }}"
+  when: business_hermes_guide_profile | default(false) | bool

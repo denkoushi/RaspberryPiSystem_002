@@ -34,6 +34,16 @@ class KioskSshHardeningTest(unittest.TestCase):
         self.assertEqual((include['name'], include['tasks_from']), ('kiosk', 'ssh-hardening'))
         self.assertTrue(block['rescue'])
 
+    def test_signage_and_zero_edge_include_ssh_hardening(self):
+        signage = yaml.safe_load((ANSIBLE / 'roles/release_signage/tasks/main.yml').read_text())
+        zero_edge = yaml.safe_load((ANSIBLE / 'playbooks/zero-edge.yml').read_text())
+        block = next(t for t in signage[0]['block']
+                     if t['name'] == 'Converge the Pi3 Signage SSH hardening')
+        self.assertTrue(block['rescue'])
+        for task in (block['block'][0], zero_edge[0]['tasks'][-1]):
+            include = task['ansible.builtin.include_role']
+            self.assertEqual((include['name'], include['tasks_from']), ('kiosk', 'ssh-hardening'))
+
     def test_validation_precedes_reload_and_reload_only_on_change(self):
         inner = self.tasks[0]['block']
         template_index = next(i for i, t in enumerate(inner) if 'ansible.builtin.template' in t)

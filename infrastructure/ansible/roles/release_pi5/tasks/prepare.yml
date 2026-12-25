@@ -1160,7 +1160,7 @@
   no_log: true
   when:
     - release_pi5_route == 'fresh'
-    - release_pi5_search_trial_effective_enabled | default(false) | bool
+    - (release_pi5_search_trial_effective_enabled | default(false) | bool) or (business_hermes_guide_in_chat_effective | default(false) | bool)
     - business_hermes_chat_enabled | default(false) | bool
 
 - name: Require the candidate API to receive the finalized Hermes search environment
@@ -1229,3 +1229,26 @@
   until: release_pi5_standby is succeeded
   changed_when: false
   when: release_pi5_route == 'fresh'
+
+- name: Require guide settings in the candidate before switching traffic
+  ansible.builtin.assert:
+    that:
+      - "('BUSINESS_HERMES_BASE_URL=' ~ business_hermes_guide_shared_base_url) in candidate_env"
+      - "('BUSINESS_HERMES_API_KEY=' ~ business_hermes_api_key) in candidate_env"
+      - "('BUSINESS_HERMES_MODEL=' ~ business_hermes_model) in candidate_env"
+  vars:
+    candidate_env: "{{ release_pi5_candidate_search_env.stdout | from_json }}"
+  no_log: true
+  when:
+    - release_pi5_route == 'fresh'
+    - business_hermes_guide_in_chat_effective | default(false) | bool
+
+- name: Require the running consultation gateway to answer as guide before the first cutover
+  ansible.builtin.include_tasks: business-hermes-guide-check.yml
+  vars:
+    # The active API holds the running gateway's keys and tells whether it already uses the shared guide.
+    release_pi5_guide_check_api_id: "{{ release_pi5_active_api_id }}"
+    release_pi5_guide_check_before_cutover: true
+  when:
+    - release_pi5_route == 'fresh'
+    - business_hermes_guide_in_chat_effective | default(false) | bool

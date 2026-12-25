@@ -1,3 +1,4 @@
+import { SharpProcessError } from './raster/sharp-process.js';
 import { SignageA2uiDataService } from './signage-a2ui-data.service.js';
 import { SignageA2uiRenderer } from './signage-a2ui-renderer.js';
 import { drawRaster } from './raster/raster.js';
@@ -553,7 +554,7 @@ export class SignageRenderer {
         });
       } catch (error) {
         logger.warn({ err: error, elementId: element.id }, 'Signage canvas visualization element failed');
-        if (options.failOnVisualizationError) {
+        if (options.failOnVisualizationError || error instanceof SharpProcessError) {
           throw error;
         }
       }
@@ -1230,12 +1231,14 @@ export class SignageRenderer {
     if (leftDashboard?.enabled && rightDashboard?.enabled
       && isDarkSplitRendererPair(leftDashboard.rendererType, rightDashboard.rendererType)) {
       const { paneWidth, paneHeight } = computeDarkSplitPaneSize(WIDTH, HEIGHT);
-      const panes = await Promise.all([leftDashboard, rightDashboard].map((dashboard) =>
+      const drawing = [leftDashboard, rightDashboard].map((dashboard) =>
         this.renderVisualizationDashboard(dashboard.id, {
           canvasWidth: paneWidth, canvasHeight: paneHeight, dashboard, darkSplit: true,
         })
-      ));
-      return composeDarkSplit(panes, WIDTH, HEIGHT);
+      );
+      // Let both panes finish even if one fails, so neither keeps drawing after this update ends.
+      await Promise.allSettled(drawing);
+      return composeDarkSplit(await Promise.all(drawing), WIDTH, HEIGHT);
     }
 
     // buildSplitWithPanesSvg と同じレイアウト計算で、CSV/可視化をペインサイズに合わせてレンダリングする
@@ -1600,6 +1603,7 @@ export class SignageRenderer {
       });
       return `data:image/jpeg;base64,${buffer.toString('base64')}`;
     } catch (error) {
+      if (error instanceof SharpProcessError) throw error;
       logger.warn({ err: error }, 'Failed to encode image for signage');
       return null;
     }

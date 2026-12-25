@@ -4,6 +4,16 @@
 
 業務相談チャットは `business-hermes-chat` という別の固定digestコンテナで提供します。既存の組立ガイド用 `business-hermes` の設定・volume・APIキー・会話履歴は変更せず、相談チャットは専用のAPI_SERVER_KEY、DGXトークン、MCP APIキー、volumeを使います。業務Pi5では承認済みの相談機能を有効にしています。`vault_business_hermes_chat_enabled` で明示的に上書きできます。専用APIキーとMCPキーは、個別のVault値がなければ既存のVault配信済み業務キーから異なる用途ラベルで導出します。秘密値はGitへ保存しません。
 
+## DGX 案内を相談用 Hermes にまとめる手順
+
+両機能を有効にし、各段階で別の新しいリリースを標準ローリング更新で反映する。同一リリースの再実行では候補 API が作り直されない。
+
+1. inventory の `business_hermes_guide_in_chat: false`（既定）で反映する。相談は default、案内の予備は guide。案内 API は従来の独立コンテナを使う。相談起動後に `/p/guide/v1/models` が案内鍵で 200、鍵なし・相談鍵で 401、案内鍵で相談側が 401 になることを自動確認する。同時実行の上限は受け口全体で数えるので、まとめた形では 4（案内2＋相談2）にする。
+2. `true` で反映する。初めて切り替えるときは、切り替え前に稼働中の API の鍵で guide を再確認し、実際に1回答えさせる。答えられなければ切り替え前に止まる。まとめた後の反映ではこの確認を省き、相談起動後の確認だけにする（相談用が停止中の復旧や、案内鍵の交換を止めないため）。確認後、案内を `http://business-hermes-chat:8642/p/guide` に切り替える。反映の commit 後に旧案内本体と旧 proxy を外し、volume は残す。
+3. 戻すときは `false` で反映する。旧案内本体と proxy が再作成される。OpenAI 選択時も独立構成を使う。
+
+統合時は CPU 2 コア、メモリ 1 GiB を共有する。プロセスが異常終了すると両機能が止まり、相談設定の変更による再作成中も案内が一時停止する。埋め込みは段階1から相談側 proxy を使う。
+
 ## 構成
 
 `business-hermes` は公式 `nousresearch/hermes-agent` ARM64イメージをdigest固定で起動し、専用volume `/opt/data` に設定と業務セッションを保持します。設定で `memory_enabled`、`user_profile_enabled` を無効化し、`skills`、`memory`、`session_search` toolsetも無効化するため、Private Pi5の記憶・skills・過去会話検索を共有しません。Docker socket、ホストの作業ディレクトリ、Private Pi5のパスはマウントしません。ルートファイルシステムはread-only、capabilityは全drop、CPU 1 core、メモリ1 GiB、PID 128に制限します。
