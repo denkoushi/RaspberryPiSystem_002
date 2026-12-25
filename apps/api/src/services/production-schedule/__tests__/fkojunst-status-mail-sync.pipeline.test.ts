@@ -563,9 +563,9 @@ describe('状態メールの分割読み', () => {
       .mockResolvedValueOnce([{ product: 'A' }, { product: 'B' }])
       .mockResolvedValueOnce([mail('added', 'B', '01', 'C')]).mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ product: 'A' }, { product: 'B' }]);
-    const write = vi.fn(async (_rows: readonly FkojunstMailNormalizedRow[], _retry: boolean) => undefined);
-    await writeWithScheduleProducts(tx as never, [], new Set(['A']), async (rows, retry) => write([...rows], retry));
-    expect(write.mock.calls).toEqual([[[], false], [[expect.objectContaining({ sourceRowId: 'added', fsezono: 'B' })], true]]);
+    const write = vi.fn(async (_rows: readonly FkojunstMailNormalizedRow[]) => undefined);
+    await writeWithScheduleProducts(tx as never, [], new Set(['A']), async (rows) => write([...rows]));
+    expect(write.mock.calls).toEqual([[[]], [[expect.objectContaining({ sourceRowId: 'added', fsezono: 'B' })]]]);
     expect(tx.$executeRaw.mock.calls[0][1].values).toContainEqual(['B']);
   });
 });

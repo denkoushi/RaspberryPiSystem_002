@@ -169,6 +169,23 @@ describeDatabase('状態メールの取り込みは変わった行だけを書�
     });
   });
 
+  it('標準工数の無い工程は、メールで現れたら記録し、状態が変われば直し、無くなれば消す', async () => {
+    await fixture(async ({ tx, addProduct, mail, seiban }) => {
+      const names = ['change', 'keep', 'remove'];
+      for (const name of names) await addProduct(name);
+      // 日程にあるのは工程 10 だけなので、工程 20 は標準工数が未入力の工程になる。
+      const missing = (...args: Parameters<Fixture['mail']>) => ({ ...mail(...args), fkojun: '20' });
+      const recorded = async () => (await tx.productionScheduleMissingStandardHoursProcess.findMany({
+        where: { csvDashboardId: dashboardId, fsezono: { in: names.map(seiban) } }, orderBy: { fsezono: 'asc' },
+      })).map((row) => [row.fsezono, row.fkojun, row.statusCode]);
+
+      await sync(tx, [mail('keep', 'S'), missing('change', 'S'), missing('keep', 'S'), missing('remove', 'R')]);
+      expect(await recorded()).toEqual([[seiban('change'), '20', 'S'], [seiban('keep'), '20', 'S'], [seiban('remove'), '20', 'R']]);
+      await sync(tx, [mail('keep', 'S'), missing('change', 'R', '021', '02'), missing('keep', 'S')]);
+      expect(await recorded()).toEqual([[seiban('change'), '20', 'R'], [seiban('keep'), '20', 'S']]);
+    });
+  });
+
   it('順位表の控えの版は、行の足し・消し・状態の変更で変わり、同じ内容では変わらない', async () => {
     await fixture(async ({ tx, addProduct, mail }) => {
       for (const name of ['a', 'b']) await addProduct(name);

@@ -295,7 +295,7 @@ export async function writeWithScheduleProducts(
   tx: Prisma.TransactionClient,
   rows: readonly FkojunstMailNormalizedRow[],
   known: ReadonlySet<string>,
-  write: (rows: readonly FkojunstMailNormalizedRow[], retry: boolean) => Promise<void>
+  write: (rows: readonly FkojunstMailNormalizedRow[]) => Promise<void>
 ) {
   const seen = new Set(known);
   const current = [...rows];
@@ -308,7 +308,7 @@ export async function writeWithScheduleProducts(
         for (const row of group) current.push(row);
       }
     }
-    await write(current, written);
+    await write(current);
   }
 }
 
