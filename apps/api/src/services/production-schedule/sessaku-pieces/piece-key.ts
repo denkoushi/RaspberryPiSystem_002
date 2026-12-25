@@ -66,7 +66,7 @@ export async function acquireSessakuPieceLogicalLocks(tx: Prisma.TransactionClie
   await lockSessakuPieceParts(tx, related);
   return new Set(related.map(encodeSessakuPieceKey));
 }
-/** Same locks without collecting the related keys, for callers that already hold every piece set. */
+/** Related keys share the same part lock, so callers that need only locks can skip discovery. */
 export async function lockSessakuPieceParts(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[]): Promise<void> {
   const locks = [...new Set(keys.map(sessakuPieceLockName))].sort();
   if (!locks.length) return;

@@ -26,7 +26,7 @@ vi.mock('../grinding-planning-board/state.js', () => ({
 }));
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
-  readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), readSessakuPieceSetsByKeys: vi.fn().mockResolvedValue(new Map()), acquireSessakuPieceLogicalLocks: vi.fn()
+  readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), readSessakuPieceSetsByKeys: vi.fn().mockResolvedValue(new Map()), lockSessakuPieceParts: vi.fn()
 }));
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn(), acquireProductionScheduleParentRowLocksInTransaction: vi.fn() }));
 vi.mock('../grinding-planning-board-resource-minutes.service.js', () => ({ getGrindingPlanningBoardResourceMinutes: vi.fn().mockResolvedValue(undefined) }));
