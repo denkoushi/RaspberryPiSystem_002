@@ -570,6 +570,24 @@ describe('atomic resource move with real item projection', () => {
       await expect(updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409, code });
       expect(writeRanks).not.toHaveBeenCalled();
     });
+    it.each([
+      ['an order', {}, false, ['SENT']],
+      ['a filtered order', { scheduleSource: 'general' as const }, false, ['LISTED']],
+      ['a filtered move', { scheduleSource: 'general' as const }, true, ['SENT', 'LISTED']]
+    ])('locks the parts of the pieces behind %s', async (_, filter, moves, parts) => {
+      const pieces = await import('../sessaku-pieces/piece-key.js');
+      const set = (fhincd: string) => ({ fseiban: 'S', fhincd, fsigencd: '581', fkojun: '10', productNo: '1' });
+      const { items, ...base } = await guarded();
+      const request = { ...base, ...filter, items: [{ ...items[0]!, itemId: 'piece:sent' }] };
+      mocks.tx.productionScheduleSessakuPiece.findMany.mockResolvedValueOnce([{ id: 'sent', pieceSet: set('SENT') }]);
+      if (parts.includes('LISTED')) mocks.tx.productionScheduleSessakuPieceSet.findMany.mockResolvedValueOnce([set('LISTED')]);
+      // The piece is in no lane, so the save stops right after taking its locks.
+      await expect(moves
+        ? updateGrindingPlanningBoardResourceMove({ ...request, move: { ...request.items[0]!, resourceCd: '581' } })
+        : updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409 });
+      expect(pieces.lockSessakuPieceParts).toHaveBeenCalledExactlyOnceWith(mocks.tx, parts.map(set));
+      expect(writeRanks).not.toHaveBeenCalled();
+    });
     it('locks the replacement winner and rejects the original revision', async () => {
       const locks = await import('../order-assignment/production-schedule-parent-row-lock.service.js');
       const request = await guarded();

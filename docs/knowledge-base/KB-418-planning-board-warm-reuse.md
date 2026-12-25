@@ -180,7 +180,7 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Cause: the save looked up the source row of every bar before the transaction, looked up the piece sets of those rows, and then read the same lane again under the locks. The locked read already holds every value the save uses.
 - Fix: a save with lane revisions or a schedule-source filter takes the source row IDs from the locked lane read. Only piece bars are looked up before the transaction, because their part locks must be taken first. Screens that send neither keep the old path.
 - `lockSessakuPieceParts` replaces `acquireSessakuPieceLogicalLocks` where the caller does not use the expanded keys. The lock name depends only on FSEIBAN and FHINCD, so the locks are the same.
-- Error codes are unchanged: a bar that is missing from the lanes is looked up once more, and `STALE_PLANNING_BOARD_ITEM` still wins when its source row is gone.
+- Error codes are unchanged: a bar that is missing from the lanes is looked up once more, and `STALE_PLANNING_BOARD_ITEM` still wins over a changed lane when its source row is gone. Only when the save fails for a second reason too does the 409 code differ: `STALE_PLANNING_BOARD` (a filtered save without lane revisions) or `RESOURCE_MOVE_TEST_BARS_UNSUPPORTED` now comes first. Nothing is written either way.
 - Measured on a production copy: one bar 3.58 s → 1.88 s (median of 8), an order that rewrites 4,195 rows 3.75–5.71 s → 2.03–2.77 s, 92 → 72 queries. The time until board reads on other screens are back to normal after a save did not change (about 3–7 s).
 
 ### Slow completion with about 1,430 registered orders (2026-12-23)

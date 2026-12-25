@@ -1,4 +1,4 @@
-import { BoardRevisionError } from './board-revision-error.js';
+import { stalePiece } from './board-revision-error.js';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import type { Prisma } from '@prisma/client';
@@ -21,7 +21,7 @@ export async function readOrderPieceKeys(itemIds: readonly string[]) {
   const keys = await resolveSessakuPieceItemKeys(prisma, pieces, { allowMissing: true });
   for (const id of itemIds) {
     if (!sessakuPieceIdFromItemId(id)) requireRowKey(id);
-    else if (!keys.has(id)) throw new BoardRevisionError('片が更新されています。再読み込みしてください', 'STALE_SESSAKU_PIECES', 'item:' + id, 'deleted');
+    else if (!keys.has(id)) stalePiece('item:' + id, 'deleted');
   }
   return keys;
 }
