@@ -799,12 +799,9 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     });
 
     // The board hides any row (finished or not) that the last complete day of schedule mail no longer carried.
-    // The save side computes that cutoff separately, so both must agree on which rows the lane holds.
-    // 2099-01-01 (JST) always has its 4 mails; 2099-01-02 (JST) gets `messages` of them. Its mails straddle the UTC date
-    // (08:00 and 10:00 JST), so a day split in UTC instead of JST changes the counts. Every time is later than any real ingest.
-    async function withPresenceCutoff(messages: number, run: (droppedId: string) => Promise<void>) {
+    async function withPresenceCutoff(latestComplete: boolean, run: (droppedId: string) => Promise<void>) {
       const earlierDay = new Date('2099-01-01T01:00:00Z');
-      const latestDay = [new Date('2099-01-01T23:00:00Z'), new Date('2099-01-02T01:00:00Z')];
+      const latestDay = new Date('2099-01-01T23:00:00Z');
       const latestCutoff = new Date('2099-01-01T15:00:00Z'); // 2099-01-02 00:00 JST
       const dropped = await prisma.csvDashboardRow.create({ data: {
         csvDashboardId: dashboardId, occurredAt: new Date('2026-11-10T00:00:00Z'), dataHash: `${site}-dropped`,
@@ -817,15 +814,12 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
       } });
       // Live rows were seen exactly at the latest cutoff, which still counts; the dropped row 1 ms before it.
       const seen = [[`${site}-0`, latestCutoff], [`${site}-1`, latestCutoff], [`${site}-dropped`, new Date(latestCutoff.getTime() - 1)]] as const;
-      const runs = [
-        ...Array.from({ length: 4 }, (_, index) => ({ id: `earlier-${index}`, at: earlierDay })),
-        ...Array.from({ length: messages }, (_, index) => ({ id: `latest-${index}`, at: latestDay[index % 2]! }))
-      ];
+      const runs = [{ id: 'earlier', at: earlierDay }, { id: 'latest', at: latestDay }];
       try {
         await prisma.productionScheduleRowSeen.createMany({ data: seen.map(([dataHash, lastSeenAt]) => ({ dataHash, lastSeenAt })) });
         await prisma.csvDashboardIngestRun.createMany({ data: runs.map(({ id, at }) => ({
           csvDashboardId: dashboardId, status: 'COMPLETED' as const, messageId: `${site}-mail-${id}`, messageSubject: site,
-          startedAt: at, sourceReceivedAt: at, rowSeenRecordedAt: at, completedAt: at
+          startedAt: at, sourceReceivedAt: at, scheduleDayCompletedAt: id === 'earlier' || latestComplete ? at : null, completedAt: at
         })) });
         await run(dropped.id);
       } finally {
@@ -838,11 +832,11 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     }
 
     it.each(laneChanges)('accepts a %s save (%s due) on a lane that holds a row dropped from the schedule mail', async (change, dueSource) => {
-      await withPresenceCutoff(4, (droppedId) => saveLaneChange(change, dueSource, droppedId));
+      await withPresenceCutoff(true, (droppedId) => saveLaneChange(change, dueSource, droppedId));
     });
 
     it('falls back to the earlier complete mail day, which still carried the dropped row, while the latest day is incomplete', async () => {
-      await withPresenceCutoff(3, async (droppedId) => {
+      await withPresenceCutoff(false, async (droppedId) => {
         const initial = await board('excel', true);
         expect(initial.items.some((item) => item.sourceRowId === droppedId)).toBe(true);
         const saved = await request('PUT', '/rank', { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions,
@@ -852,7 +846,7 @@ describeDatabase('planning board HTTP write contract (real Postgres)', () => {
     });
 
     it('still rejects a save after another terminal changes a lane that holds a dropped row', async () => {
-      await withPresenceCutoff(4, async () => {
+      await withPresenceCutoff(true, async () => {
         const initial = await board('excel', true);
         const body = { sourceRevision: initial.sourceRevision, laneRevisions: initial.laneRevisions };
         const changed = await request('PUT', '/rank', { ...body, ...reference(itemFor(initial)), alternateRank: 17 }, 'B');

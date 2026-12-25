@@ -65,7 +65,8 @@ type PairRow = {
 async function resolveCarryOverPairs(
   client: Pick<PrismaClient, '$queryRaw'>,
   oldIds: readonly string[],
-  toClear: readonly string[]
+  toClear: readonly string[],
+  cutoff?: Date
 ): Promise<CarryOverPair[]> {
   if (oldIds.length === 0) return [];
   const orderBy = buildMaxProductNoWinnerSelectionOrderBySql('t');
@@ -103,7 +104,9 @@ async function resolveCarryOverPairs(
       SELECT t.* FROM "CsvDashboardRow" t
       WHERE t."csvDashboardId" = o."csvDashboardId"
         AND (t."supersededAt" IS NULL OR t."id" = ANY(${[...toClear]}::text[]))
-        AND NOT (t."id" = ANY(${[...oldIds]}::text[]))
+        AND ${cutoff ? Prisma.sql`EXISTS (SELECT 1 FROM "ProductionScheduleRowSeen" seen
+          WHERE seen."dataHash" = t."dataHash" AND seen."lastSeenAt" >= ${cutoff})`
+          : Prisma.sql`NOT (t."id" = ANY(${[...oldIds]}::text[]))`}
         AND COALESCE(t."rowData"->>'FSEIBAN', '') = COALESCE(o."rowData"->>'FSEIBAN', '')
         AND COALESCE(t."rowData"->>'FHINCD', '') = COALESCE(o."rowData"->>'FHINCD', '')
         AND COALESCE(t."rowData"->>'FSIGENCD', '') = COALESCE(o."rowData"->>'FSIGENCD', '')
@@ -133,15 +136,44 @@ async function resolveCarryOverPairs(
 export async function lockSupersededOrderCarryOverPairs(
   tx: Prisma.TransactionClient,
   toMark: readonly string[],
-  toClear: readonly string[]
+  toClear: readonly string[],
+  day?: { cutoff: Date; hasValues: (pair: CarryOverPair) => boolean }
 ): Promise<CarryOverPair[]> {
-  const pairs = await resolveCarryOverPairs(tx, toMark, toClear);
+  const resolved = await resolveCarryOverPairs(tx, toMark, toClear, day?.cutoff);
+  const pairs = day ? resolved.filter(day.hasValues) : resolved;
   // The caller holds the mail critical lock, which also excludes new piece-set creation.
   const pieceKeys = pairs.filter((pair) => pair.hasPieceData)
     .flatMap(({ oldPieceKey, targetPieceKey }) => [oldPieceKey, targetPieceKey]);
   if (pieceKeys.length > 0) await acquireSessakuPieceLogicalLocks(tx, pieceKeys);
-  if (pairs.length > 0) await acquireSessakuPieceBoardStateLocks(tx);
+  if (day || pairs.length > 0) await acquireSessakuPieceBoardStateLocks(tx);
   return pairs;
+}
+
+/** 引き継ぐ値を持つ行の id。carryOverSupersededOrderData が移す表のうち、切削の分割だけは hasPieceData で見る。移す表を増やしたらここにも足す。 */
+export async function readCarryOverValueIds(
+  tx: Prisma.TransactionClient,
+  targets: ReadonlyArray<{ id: string; itemKey: string }>
+): Promise<Set<string>> {
+  const dashboard = PRODUCTION_SCHEDULE_DASHBOARD_ID;
+  const ids = targets.map(row => row.id);
+  const keys = targets.map(row => row.itemKey);
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "csvDashboardRowId" AS id FROM "ProductionScheduleRowNote" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
+    UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleOrderAssignment" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
+    UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleGlobalRowRank" WHERE "csvDashboardRowId" = ANY(${ids}::text[])
+    UNION ALL SELECT "parentCsvDashboardRowId" FROM "ProductionScheduleOrderSplit" WHERE "parentCsvDashboardRowId" = ANY(${ids}::text[])
+    UNION ALL SELECT "csvDashboardRowId" FROM "ProductionScheduleProgress" WHERE "csvDashboardRowId" = ANY(${ids}::text[])`;
+  const board = await tx.$queryRaw<{ itemKey: string }[]>`
+    SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
+    WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[]) AND (NULLIF("overrideResourceCd",'') IS NOT NULL
+      OR "overrideDueDate" IS NOT NULL OR "dueDateCleared" OR "alternateRank" IS NOT NULL
+      OR "orderPinned" OR "entered" OR NULLIF("specialDueKind",'') IS NOT NULL)
+    UNION ALL SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardArrival"
+    WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[])
+    UNION ALL SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardFirstProcessArrival"
+    WHERE "csvDashboardId" = ${dashboard} AND "itemKey" = ANY(${keys}::text[])`;
+  const items = new Set(board.map(row => row.itemKey));
+  return new Set([...rows.map(row => row.id), ...targets.filter(row => items.has(row.itemKey)).map(row => row.id)]);
 }
 
 const idPairs = (oldIds: readonly string[], targetIds: readonly string[]) =>
@@ -305,6 +337,23 @@ export async function carryOverSupersededOrderData(
       )
       UPDATE "ProductionScheduleGrindingPlanningBoardOverride" r SET "itemKey" = c."new_key", "updatedAt" = NOW()
       FROM cand c WHERE r."id" = c."row_id"`);
+
+    counts.grindingOverrides += await client.$executeRaw(Prisma.sql`
+      WITH cand AS (
+        SELECT DISTINCT ON (x.id) x.id, r."alternateRank", r."orderPinned", r."overrideResourceCd"
+        FROM ${keyPairs(ok, nk)}
+        JOIN "ProductionScheduleGrindingPlanningBoardOverride" r
+          ON r."itemKey" = m."old_key" AND r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+        JOIN "ProductionScheduleGrindingPlanningBoardOverride" x
+          ON x."csvDashboardId" = r."csvDashboardId" AND x."siteKey" = r."siteKey" AND x."itemKey" = m."new_key"
+        WHERE r."alternateRank" IS NOT NULL AND x."alternateRank" IS NULL
+          AND (NULLIF(x."overrideResourceCd",'') IS NULL OR x."overrideResourceCd" = r."overrideResourceCd")
+        ORDER BY x.id, m."ord"
+      )
+      UPDATE "ProductionScheduleGrindingPlanningBoardOverride" x SET "alternateRank" = c."alternateRank",
+        "orderPinned" = c."orderPinned", "overrideResourceCd" = COALESCE(NULLIF(x."overrideResourceCd",''), c."overrideResourceCd"),
+        "version" = x."version" + 1, "updatedAt" = NOW()
+      FROM cand c WHERE x.id = c.id AND x."alternateRank" IS NULL`);
 
     counts.grindingArrivals += await client.$executeRaw(Prisma.sql`
       WITH cand AS (

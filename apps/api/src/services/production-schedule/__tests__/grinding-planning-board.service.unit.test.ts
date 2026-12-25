@@ -441,9 +441,7 @@ describe('grinding planning board service orchestration', () => {
   });
 
   it.each((['general', 'dCompany', 'both'] as const).flatMap((scheduleSource) => [false, true].map((list) => ({ scheduleSource, list }))))('scopes load and its cache to $scheduleSource with C collation (list: $list)', async ({ scheduleSource, list }) => {
-    mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue(Array.from({ length: 4 }, (_, i) => ({
-      status: 'COMPLETED', messageId: `${i}`, rowSeenRecordedAt: new Date(), sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: new Date()
-    })));
+    mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue([{ sourceReceivedAt: new Date('2026-11-14T03:00:00Z'), startedAt: new Date() }]);
     mocks.listKinds.mockResolvedValue(new Map([['D', ['D_COMPANY']], ['GENERAL', ['INTERNAL']], ['DUAL', ['INTERNAL', 'D_COMPANY']]]));
     const summary = vi.spyOn(loadSummary, 'readGrindingPlanningBoardLoadSummary').mockResolvedValue({ load: [], unknownRequiredMinutesCount: 0 });
     try {

@@ -249,8 +249,8 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
       await db.csvDashboardRawRevision.update({ where: { csvDashboardId }, data: { revision: { increment: 1 } } });
       await query(1);
 
-      await db.csvDashboardIngestRun.createMany({ data: ids.slice(0, 4).map(messageId => ({
-        csvDashboardId, messageId, status: 'COMPLETED' as const, sourceReceivedAt: today, rowSeenRecordedAt: today
+      await db.csvDashboardIngestRun.createMany({ data: ids.slice(0, 1).map(messageId => ({
+        csvDashboardId, messageId, status: 'COMPLETED' as const, sourceReceivedAt: today, scheduleDayCompletedAt: today
       })) });
       const absent = await query(1);
       const seen = db.productionScheduleRowSeen;

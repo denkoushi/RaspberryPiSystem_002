@@ -6,6 +6,7 @@ import type { GrindingPlanningBoardTestBarAction } from '@raspi-system/shared-ty
 const mocks = vi.hoisted(() => ({
   tx: { $executeRaw: vi.fn(), productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn(), findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'board' }) }, $queryRaw: vi.fn().mockResolvedValue([]), $transaction: vi.fn(),
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
+    csvDashboardIngestRun: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) } },
   source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn().mockResolvedValue([]), readWinnerRowsByLogicalKeyFseibans: vi.fn(),
     readLaneCandidateKeys: vi.fn().mockResolvedValue([]), readWinnerProgressRows: vi.fn().mockResolvedValue([]),

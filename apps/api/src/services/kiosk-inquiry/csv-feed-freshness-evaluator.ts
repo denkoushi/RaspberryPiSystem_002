@@ -6,6 +6,8 @@ import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { loadBackupConfigWithFkojunstImportScheduleEnsured } from '../imports/fkojunst-import-schedule.ensure.js';
 import { csvImportNoticeKey, findPersistentImportFailure, persistentFailureBody } from '../imports/import-alert.service.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
+import { scheduleDayNotice } from '../production-schedule/schedule-complete-day.js';
 import { deliverSystemNotice, retireNoticeKeys } from './system-notice.service.js';
 
 export const CSV_FEED_EVALUATION_MS = 60 * 60 * 1000;
@@ -17,7 +19,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HISTORY_DAYS = 60;
 const RUNS_PER_TICK = 500;
 type FeedRun = { id: string; runAt: Date; csvFilePath: string | null };
-/** One feed has one thread: the notice key all three checks (import failure, missing, frozen) share. */
+/** One feed has one thread: the notice key all checks share. */
 export const csvFeedNoticeKey = (dashboardId: string) => `csv-feed:${dashboardId}`;
 // Keys used before the checks were merged; open threads under them are closed silently.
 const legacyKeys = (dashboardId: string, scheduleIds: string[]) =>
@@ -100,7 +102,8 @@ export async function evaluateCsvFeedFreshness(now = new Date()): Promise<void> 
         }
       }
       const deliver = async (frozenBody: string | null) => {
-        const body = failedBody ?? missingBody ?? frozenBody;
+        const body = failedBody ?? missingBody ?? frozenBody
+          ?? (dashboard.id === PRODUCTION_SCHEDULE_DASHBOARD_ID ? await scheduleDayNotice(prisma, now) : null);
         const key = csvFeedNoticeKey(dashboard.id);
         await deliverSystemNotice({ key, title, body: body ?? '復旧しました。', state: body ? 'open' : 'recovered',
           ...(body && await causeChanged(key, body) ? { repeatMs: 1 } : {}) }, now);

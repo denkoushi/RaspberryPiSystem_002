@@ -49,9 +49,7 @@ describe('load generation token', () => {
     expect(JSON.parse(before.loadGenerationToken).rowPresenceKey).toBe('none');
     let previous = before;
     for (const day of ['2026-11-14', '2026-11-15']) {
-      mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue(Array.from({ length: 4 }, (_, i) => ({
-        status: 'COMPLETED', messageId: `${i}`, rowSeenRecordedAt: new Date(), sourceReceivedAt: new Date(`${day}T03:00:00Z`), startedAt: new Date()
-      })));
+      mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue([{ sourceReceivedAt: new Date(`${day}T03:00:00Z`), startedAt: new Date() }]);
       const next = await readPlanningSnapshotGenerationDetails('site-a');
       expect(JSON.parse(next.generationToken).rowPresenceKey).toBe(day);
       expect(JSON.parse(next.loadGenerationToken).rowPresenceKey).toBe(day);

@@ -36,18 +36,13 @@ describe('part search schedule candidates (PostgreSQL)', () => {
       });
       createdDashboard = true;
     }
-    // 12/23 の生産日程メール4通がそろった状態。
-    for (let i = 0; i < 4; i += 1) {
-      await prisma.csvDashboardIngestRun.create({
-        data: {
-          csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-          status: 'COMPLETED',
-          messageId: `${token}-${i}`,
-          sourceReceivedAt: new Date('2026-12-23T00:00:00Z'),
-          rowSeenRecordedAt: new Date('2026-12-23T00:10:00Z'),
-        },
-      });
-    }
+    await prisma.csvDashboardIngestRun.create({
+      data: {
+        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, status: 'COMPLETED', messageId: token,
+        sourceReceivedAt: new Date('2026-12-23T00:00:00Z'),
+        scheduleDayCompletedAt: new Date('2026-12-23T00:10:00Z'),
+      },
+    });
     // 載り続けて書き直されていない注文(occurredAt は古い)と、最近書かれたあと生産日程から消えた注文。
     for (let i = 0; i < LISTED; i += 1) await seed('L', i, '2026-11-20T00:00:00Z', '2026-12-23T00:00:00Z');
     for (let i = 0; i < DROPPED; i += 1) await seed('D', i, '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z');

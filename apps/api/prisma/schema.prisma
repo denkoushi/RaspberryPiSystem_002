@@ -1771,6 +1771,7 @@ model CsvDashboardIngestRun {
   startedAt                DateTime                 @default(now())
   sourceReceivedAt         DateTime?
   rowSeenRecordedAt        DateTime?
+  scheduleDayCompletedAt   DateTime?
   completedAt              DateTime?
   sourceRows               CsvDashboardRow[]        @relation("CsvDashboardRowSourceIngestRun")
   scawCurrentRows          ScawStfutekigoCurrent[]  @relation("ScawStfutekigoCurrentSourceIngestRun")
