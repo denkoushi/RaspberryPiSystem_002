@@ -11,6 +11,7 @@ import { selfInspectionModeDisplayLabel } from '../../../features/part-measureme
 import { resolveCurrentEntryDraftSaveBlockReason } from '../../../features/part-measurement/selfInspectionSessionActionState';
 import { tabletInspectionList } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 import { resolveSelfInspectionTemplateItemInputStatus } from '../../../features/part-measurement/selfInspectionTemplateItemInputStatus';
+import { showTouchPress } from '../../../features/part-measurement/touchPress';
 import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useSelfInspectionSessionActions } from '../useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from '../useSelfInspectionSessionContext';
@@ -80,7 +81,8 @@ function Session() {
   // 確定済みの個体の修正は自動保存されないので、保存せずに離れる前に確かめる。
   const editingSaved = actions.hasUnsavedDraftChanges && (ctx.draftAutosaveStatus === 'unsynced' ||
     !!session?.entries.some(entry => entry.entryIndex === index && entry.persistenceStatus !== 'draft'));
-  const saveable = actions.saveActionState.enabled;
+  // 自動保存を待つ間は、まだ確定の保存を送っていないので、離れる前の確認は出す。
+  const saveable = actions.saveActionState.enabled || actions.isAwaitingAutosave;
   const confirmLeave = (target: number | null) => setLeaving({ target, saveable, editingSaved });
   function leaveForList() {
     ctx.flushAutosave();
@@ -140,7 +142,7 @@ function Session() {
     {first + 5 < slots.length && <button aria-label="次へ" onClick={() => setFirst(first + 5)}>›</button>}
   </div>;
   const completedReset = ctx.resetPhase === 'completed';
-  return <section className="tsi tsi-session">
+  return <section className="tsi tsi-session" onPointerDown={showTouchPress}>
     <header>
       {back}
       <div className="tsi-meta">
