@@ -1,4 +1,7 @@
-import { alternatePartSeiban, alternateRowGroups, boardTarget, testBarFields, grindingPlanningBoardLaneKey, movedBoardIds, planningBoardRankBand } from '@raspi-system/shared-types';
+import {
+  CONTIGUOUS_RANKS, alternatePartSeiban, alternateRowGroups, boardTarget, grindingPlanningBoardLaneKey,
+  laneHasEnteredPiece, movedBoardIds, planningBoardRankBand, resourceOrderRanks, testBarFields
+} from '@raspi-system/shared-types';
 
 import { postClientLogs } from '../../../../api/domains/clients';
 import {
@@ -318,22 +321,53 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         const destination = a.kind === 'test' ? patch.resourceCd ?? resource(a) : resource(applyOptimisticOverride(a, patch));
         if (patch.resourceCd !== undefined && !keep(boardTarget('resourceCd', id), resource(a), resource(b), destination)) delete patch.resourceCd;
         if (patch.resourceCd === undefined) delete patch.restorePosition;
+        if (a.kind !== 'test' && b.kind !== 'test' && patch.entered !== undefined && !keep(boardTarget('entered', id), !!a.entered, !!b.entered, patch.entered)) delete patch.entered;
         settled.set(id, { destination, stays: patch.resourceCd === undefined && resource(b) !== destination });
       }
       const ranks = new Map<string, number>();
       const retained: string[] = [];
       if (p.entryOrder) {
-        const ranked = p.items.filter(i => i.alternateRank != null && settled.has(i.itemId)).sort((a,b) => a.alternateRank! - b.alternateRank!);
-        const destination = (i: typeof ranked[number]) => settled.get(i.itemId)!.destination;
-        for (const cd of new Set(ranked.map(destination))) {
-          const wanted = ranked.filter(i => destination(i) === cd && !settled.get(i.itemId)!.stays).map(i => i.itemId);
-          const before = lane(base, cd).filter(id => wanted.includes(id)), full = lane(board, cd);
-          const current = full.filter(id => wanted.includes(id));
-          const moved = movedBoardIds(before, wanted, p.movedIds).filter(id => canMove(id, before, current));
-          if (moved.length) {
-            const first = Math.min(...ranked.filter(i => destination(i) === cd).map(i => i.alternateRank!));
+        const patches = new Map(p.items.map(item => [item.itemId, item]));
+        // A change of band can keep the same number and omit it from the patch.
+        const ranked = p.items.filter(i => settled.get(i.itemId)?.stays === false &&
+          (i.alternateRank != null || (i.entered !== undefined && i.alternateRank === undefined)));
+        const destination = (id: string) => settled.get(id)?.destination;
+        const projected = (id: string) => {
+          const item = now.get(id)!, entered = patches.get(id)?.entered;
+          return item.kind === 'test' || entered === undefined ? item : { ...item, entered };
+        };
+        for (const cd of new Set(ranked.map(i => destination(i.itemId)!))) {
+          const requested = ranked.filter(i => destination(i.itemId) === cd).map(i => i.itemId);
+          const original = lane(base, cd), latest = lane(board, cd).filter(id =>
+            patches.get(id)?.resourceCd === undefined || destination(id) === cd);
+          const enteredFirst = laneHasEnteredPiece([...latest, ...requested].map(projected));
+          const band = (id: string) => planningBoardRankBand(projected(id), enteredFirst);
+          const oldEntered = laneHasEnteredPiece(original.map(id => old.get(id)!));
+          const displaced = new Set(movedBoardIds(original, latest));
+          for (const key of new Set(requested.map(band))) {
+            const selected = new Set(requested.filter(id => band(id) === key));
+            const current = latest.filter(id => band(id) === key);
+            const members = new Set([...current, ...selected]);
+            const before = original.filter(id => {
+              const item = old.get(id)!;
+              return members.has(id) && planningBoardRankBand(item, item.kind === 'test' ? enteredFirst : oldEntered) === key;
+            });
+            // Recover the neighbours the operator saw, including bars omitted from the sparse patch.
+            const rank = (id: string) => patches.get(id)?.alternateRank ?? old.get(id)?.alternateRank ?? Infinity;
+            const wanted = [...new Set([...before, ...selected])].sort((a, b) => rank(a) - rank(b));
+            const candidates = movedBoardIds(before, wanted, p.movedIds);
+            const moved = (candidates.every(id => selected.has(id)) ? candidates : movedBoardIds(before, wanted, [...selected]))
+              .filter(id => selected.has(id) && compare(boardTarget('order', id), !displaced.has(id)));
+            if (!moved.length) continue;
             retained.push(...moved);
-            reinsert(current, wanted, moved, p.movedIds?.length ? before : undefined).forEach((id, i) => ranks.set(id, first + i));
+            const order = reinsert(current, wanted, moved, p.movedIds?.length ? before : undefined);
+            const moving = new Set(moved);
+            const next = resourceOrderRanks(order.map(id => moving.has(id) || resource(now.get(id)!) !== cd
+              ? null : now.get(id)!.alternateRank), CONTIGUOUS_RANKS);
+            order.forEach((id, i) => {
+              const item = now.get(id)!;
+              if (item.alternateRank !== next[i] || resource(item) !== cd) ranks.set(id, next[i]!);
+            });
           }
         }
       }
@@ -341,7 +375,8 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         const id = patch.itemId, a = old.get(id), b = now.get(id);
         if (!settled.has(id) || !a || !b) return false;
         Object.assign(patch, ref(b), { expectedMountedResourceCd: b.mountedResourceCd ?? null });
-        if (patch.alternateRank != null) patch.alternateRank = ranks.get(id);
+        if (patch.alternateRank != null || ranks.has(id)) patch.alternateRank = ranks.get(id);
+        ranks.delete(id);
         if (b.kind === 'test' || a.kind === 'test') return patch.alternateRank != null;
         if (patch.due) {
           const date = applyOptimisticOverride(a, patch).effectiveDueDate;
@@ -349,7 +384,6 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
           else if (date && patch.due.kind === 'offsetDays') patch.due = { kind: 'date', date };
         }
         if (patch.specialDue !== undefined && !keep(boardTarget('specialDue', id), a.specialDue?.kind ?? null, b.specialDue?.kind ?? null, patch.specialDue)) delete patch.specialDue;
-        if (patch.entered !== undefined && !keep(boardTarget('entered', id), !!a.entered, !!b.entered, patch.entered)) delete patch.entered;
         const mount = (i: Bar) => [i.mountedResourceCd, i.mountedPalletNo];
         if (patch.mountedResourceCd !== undefined && !keep(boardTarget('mountedResourceCd', id), mount(a), mount(b), [patch.mountedResourceCd, patch.mountedPalletNo])) {
           delete patch.mountedResourceCd;
@@ -357,7 +391,15 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         }
         return [patch.due, patch.specialDue, patch.entered, patch.mountedResourceCd, patch.resourceCd, patch.alternateRank].some(v => v !== undefined);
       });
-      if (p.movedIds) p.movedIds = retained.filter(id => p.items.some(i => i.itemId === id && i.alternateRank != null));
+      for (const [id, alternateRank] of ranks) {
+        const item = now.get(id)!;
+        p.items.push({ ...ref(item), expectedMountedResourceCd: item.mountedResourceCd ?? null, alternateRank });
+      }
+      if (ranks.size) op.targetIds = [...new Set([...op.targetIds, ...ranks.keys()])];
+      if (p.movedIds) {
+        const rankedIds = new Set(p.items.flatMap(i => i.alternateRank != null ? [i.itemId] : []));
+        p.movedIds = retained.filter(id => rankedIds.has(id));
+      }
       return !!p.items.length;
     }
     const id = p.itemId, a = old.get(id), b = now.get(id);

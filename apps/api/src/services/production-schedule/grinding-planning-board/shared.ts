@@ -37,7 +37,7 @@ export type AlternateChange = z.infer<typeof alternateChangeSchema>;
 
 export const DEFAULT_PAGE_SIZE = 160;
 export const MAX_PAGE_SIZE = GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE;
-export const MAX_ALTERNATE_RANK = 2_147_483_647;
+export { MAX_ALTERNATE_RANK } from '@raspi-system/shared-types';
 export const planningBoardPlantSchema = productionSchedulePlantSchema;
 export type PlanningBoardPlant = ProductionSchedulePlant;
 

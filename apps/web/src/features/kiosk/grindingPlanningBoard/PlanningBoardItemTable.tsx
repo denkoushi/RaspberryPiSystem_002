@@ -1,3 +1,4 @@
+import { CONTIGUOUS_RANKS } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -26,7 +27,7 @@ import type { PlanningBoardAllocation } from './types';
 import type { KioskResourceProgressProcessChip } from '../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardSpecialDueKind } from '@raspi-system/shared-types';
 
-const rankOptions = [null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+const rankOptions = [null, ...Array.from({ length: CONTIGUOUS_RANKS }, (_, i) => i + 1)];
 
 export type PlanningBoardItemTableProps = {
   items: readonly GrindingPlanningBoardItem[];
