@@ -1,3 +1,4 @@
+import { isSourceUnchanged, readSourceSnapshot } from './planning-source-delta.js';
 import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
 import { activePlanningItem, boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
@@ -143,6 +144,7 @@ function planningRequestKey(siteKey: string, request: ReusablePlanningPayload['r
 
 async function preparePlanningPayload(client: Prisma.TransactionClient, params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
   const readOrder = ++planningReadSequence;
+  const snapshot = await readSourceSnapshot(client);
   const stateForRead = await perf.measure('state', () => readState(client, params.siteKey, params.category));
   const order = stateOrder(stateForRead);
   const request = planningRequest(params);
@@ -165,7 +167,7 @@ async function preparePlanningPayload(client: Prisma.TransactionClient, params: 
     reusablePayloads = new Map();
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
-  return { readOrder, mountScope, params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
+  return { snapshot, readOrder, mountScope, params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
@@ -177,20 +179,22 @@ const planningPayloadBuildLimiter = createBuildLimiter(2);
 const PLANNING_SNAPSHOT_IDLE_TTL_MS = 60_000;
 const planningPayloadBuildQueues = new WeakMap<LeaderboardShellSnapshotStore, ReturnType<typeof createPayloadBuildQueue<PlanningPayloadBuildRequest, PlanningPayloadBuild>>>();
 
-async function findReusablePlanningPayload(context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
+async function findReusablePlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
   const { params, reusablePayloads, filterFingerprint, generationBeforeRead } = context;
   const candidate = reusablePayloads.get(filterFingerprint);
-  // generationBeforeRead was read at the start of this request, so the payload is current as of that read.
-  // A second read only narrowed the window of that read (about 300ms in production) and turned it into a 409.
-  return candidate && candidate.siteKey === params.siteKey && candidate.expiresAtMs > Date.now() &&
-    candidate.generationToken === generationBeforeRead.generationToken ? candidate : undefined;
+  if (!candidate || candidate.siteKey !== params.siteKey || candidate.expiresAtMs <= Date.now() ||
+    candidate.generationToken !== generationBeforeRead.generationToken ||
+    !await isSourceUnchanged(client, candidate.snapshot, generationBeforeRead.components.rowPresenceKey)) return;
+  // Still current as of this request, so the next one need not compare the same records again.
+  candidate.snapshot = context.snapshot;
+  return candidate;
 }
 
-async function buildPlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext): Promise<{ orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
+async function buildPlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext): Promise<{ started: number; orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
   const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions } = context;
   const scope = context.mountScope ?? perf.measure('resources', () => readPlanningResourceCandidates(client, params.plant));
   const [plantScope, prepared, missingStandardHoursRows] = await Promise.all([scope,
-    perf.measure('source', () => preparePlanningSource({ client,
+    perf.measure('source', () => preparePlanningSource({ client, snapshot: context.snapshot,
       siteKey: params.siteKey, category: params.category, plant: params.plant, plantScope: scope,
       pieceIndex: generationBeforeRead.pieceIndex, generation: generationBeforeRead.components, readOrder: context.readOrder, order, selected, includeLaneRevisions, includeLoad
     })),
@@ -218,6 +222,7 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
     cache: {
       plant: params.plant ?? 'mishima',
       scheduleSource: params.scheduleSource ?? 'both',
+      snapshot: context.snapshot, presenceKey: generationBeforeRead.components.rowPresenceKey,
       generationToken: generationBeforeRead.loadGenerationToken,
       owner: prisma,
       performance: perf
@@ -243,7 +248,7 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
     }))
   };
   prepared.retain();
-  return { orderedIds, payload };
+  return { started: prepared.started, orderedIds, payload };
 }
 
 type OrderedPayload = ReusablePlanningPayload & { readOrder?: number };
@@ -259,10 +264,10 @@ function retainPlanningPayload(entries: Map<string, OrderedPayload>, key: string
 async function buildReusablePlanningPayload(client: Prisma.TransactionClient, { context, lastUsedAtMs }: PlanningPayloadBuildRequest): Promise<PlanningPayloadBuild> {
   const { filterFingerprint, reusablePayloads, params, request } = context;
   const generationToken = context.generationBeforeRead.generationToken;
-  const { orderedIds, payload } = await buildPlanningPayload(client, context);
+  const { started, orderedIds, payload } = await buildPlanningPayload(client, context);
   retainPlanningPayload(reusablePayloads, filterFingerprint, {
     readOrder: context.readOrder, siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload, request,
-    expiresAtMs: Date.now() + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
+    snapshot: context.snapshot, expiresAtMs: started + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
   });
   return { orderedIds, payload, context };
 }
@@ -278,12 +283,17 @@ async function readPlanningPayload(params: PlanningPayloadRequest, perf: Plannin
   const queue = enqueue;
   const attempt = () => readAsOf(async client => {
     const context = await preparePlanningPayload(client, params, perf);
-    const reusable = await findReusablePlanningPayload(context);
+    const reusable = await findReusablePlanningPayload(client, context);
     if (reusable) return { result: { context, orderedIds: reusable.orderedRowIds, payload: reusable.payload } };
     const token = context.generationBeforeRead.generationToken;
     // A queued build resolves the selection again, so only identical requests can share its result.
     const key = JSON.stringify([planningRequestKey(params.siteKey, context.request), planningGenerationKeyIgnoringScheduleImport(token)]);
-    const build = queue(key, { order: context.readOrder, token, context: { context, lastUsedAtMs } }, (request, immediate) => {
+    // Unrelated commits move the snapshot too. Join a running build unless a source change was recorded after it.
+    const running = queue.runningToken(key);
+    const [runningToken, runningSnapshot]: string[] = running ? JSON.parse(running) : [];
+    const joins = runningToken === token &&
+      await isSourceUnchanged(client, runningSnapshot!, context.generationBeforeRead.components.rowPresenceKey);
+    const build = queue(key, { order: context.readOrder, token: joins ? running! : JSON.stringify([token, context.snapshot]), context: { context, lastUsedAtMs } }, (request, immediate) => {
       if (immediate) return buildReusablePlanningPayload(client, request);
       return readAsOf(async tx => buildReusablePlanningPayload(tx, {
         ...request, context: await preparePlanningPayload(tx, request.context.params, request.context.perf)

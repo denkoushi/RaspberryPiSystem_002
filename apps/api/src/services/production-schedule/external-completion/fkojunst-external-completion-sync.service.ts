@@ -9,15 +9,13 @@ import {
   writeWithScheduleProducts,
 } from '../fkojunst-status-mail-sync.pipeline.js';
 import type { FkojunstMailNormalizedRow } from '../fkojunst-mail-row.types.js';
-import { replaceAllWinnerExternalCompletionStatesFromMailSync } from './fkojunst-external-completion-sync.repository.js';
+import { EXTERNAL_COMPLETION_TX_TIMEOUT_MS, replaceAllWinnerExternalCompletionStatesFromMailSync } from './fkojunst-external-completion-sync.repository.js';
 import { ProductionScheduleOrderAssignmentReconciliationService } from '../order-assignment/order-assignment-reconciliation.service.js';
 
 export type FkojunstExternalCompletionSyncResult =
   | { skipped: true; reason: 'empty_status_csv' }
   | { skipped: false };
 
-// 生産日程の取り込み後に、状態と付け替えの証拠の置き換えも同じ transaction で行う。メール同期と同じ上限にそろえる。
-const EXTERNAL_COMPLETION_TX_TIMEOUT_MS = 300_000;
 const EXTERNAL_COMPLETION_TX_MAX_WAIT_MS = 15_000;
 
 /**

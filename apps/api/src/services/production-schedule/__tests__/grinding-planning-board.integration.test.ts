@@ -313,6 +313,20 @@ describeIntegration('grinding planning board service real Postgres integration',
   });
 
 
+  it.each(['edits', 'presence', 'transactions', 'random', 'general', 'dCompany', 'registration'] as const)(
+    'matches every cold page and conditional hash across %s', async scenario => {
+      const { compareIncrementalBoard } = await import('./planning-source-comparison.js');
+      const f = await createFixture();
+      const a = randomUUID().slice(0, 12);
+      const b = randomUUID().slice(0, 12);
+      if (scenario === 'registration') {
+        await addRows(f, Array.from({ length: 4 }, () => ({ fseiban: randomUUID().slice(0, 12) })));
+      } else {
+        await addRows(f, [{ fseiban: a, fhincd: a }, { fseiban: b }, { fseiban: a }, { fseiban: b }]);
+      }
+      await compareIncrementalBoard(db(), f, snapshotStore, scenario);
+    });
+
   it('matches legacy winner SQL IDs, order and every hydrate field after bounded in-memory intersection', async () => {
     const f = await createFixture();
     const [loser, winner, other, progress] = await addRows(f, [

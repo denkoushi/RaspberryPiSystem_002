@@ -188,7 +188,7 @@ export async function runAutoUnitSplitBatch<T>(tx: Prisma.TransactionClient,
   selected.sort((a, b) => a.id.localeCompare(b.id));
   await acquireProductionScheduleParentRowLocksInTransaction(tx, selected.map((row) => row.id));
   if (selected.length) await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CsvDashboardRow"
-    WHERE "id" IN (${Prisma.join(selected.map((row) => row.id))}) ORDER BY "id" FOR UPDATE`);
+    WHERE "id" IN (${Prisma.join(selected.map((row) => row.id))}) ORDER BY "id" FOR NO KEY UPDATE`);
   const batch: AutoUnitSplitBatch = { tx, raw, audit, keys, lockedKeys, rowIds: new Set(selected.map((row) => row.id)) };
   return autoUnitSplitBatch.run(batch, async () => {
     const result = await work(selectedParentIds);
@@ -291,7 +291,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
         await acquireSessakuPieceBoardStateLocks(tx);
         for (const row of [...candidateRows].sort((a, b) => a.id.localeCompare(b.id))) {
           await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
-          await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR UPDATE`;
+          await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR NO KEY UPDATE`;
           lockedRowIds.add(row.id);
         }
       });
@@ -315,7 +315,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
       if (!winner) conflict('SOURCE_ITEM_MISSING');
       if (batch && !batch.rowIds.has(winner.id)) conflict('STALE_SESSAKU_PIECES');
       if (!batch) await timed(params.audit, 'lockWaitMs', async () => {
-        await acquireProductionScheduleParentRowLockInTransaction(tx, winner.id); await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${winner.id} FOR UPDATE`;
+        await acquireProductionScheduleParentRowLockInTransaction(tx, winner.id); await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${winner.id} FOR NO KEY UPDATE`;
         await prelockOrderAssignmentReleaseSlots(tx, [...new Set([...lockedRowIds, winner.id])]); });
       const detail = (await timed(params.audit, 'rowDetailsMs', () => readRowDetails(tx, [winner.id]))).get(winner.id);
       if (params.audit) params.audit.beforeJson = { count: set?.pieces.length ?? 0, quantities: (set?.pieces ?? []).map((p) => p.quantity), pieceIds: (set?.pieces ?? []).map((p) => p.id), completedPieceIds: (set?.pieces ?? []).filter((p) => p.isCompleted).map((p) => p.id), plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null };
