@@ -11,6 +11,7 @@ import { selfInspectionModeDisplayLabel } from '../../../features/part-measureme
 import { resolveCurrentEntryDraftSaveBlockReason } from '../../../features/part-measurement/selfInspectionSessionActionState';
 import { tabletInspectionList } from '../../../features/part-measurement/selfInspectionTabletRoutes';
 import { resolveSelfInspectionTemplateItemInputStatus } from '../../../features/part-measurement/selfInspectionTemplateItemInputStatus';
+import { showTouchPress } from '../../../features/part-measurement/touchPress';
 import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useSelfInspectionSessionActions } from '../useSelfInspectionSessionActions';
 import { useSelfInspectionSessionContext } from '../useSelfInspectionSessionContext';
@@ -140,7 +141,7 @@ function Session() {
     {first + 5 < slots.length && <button aria-label="次へ" onClick={() => setFirst(first + 5)}>›</button>}
   </div>;
   const completedReset = ctx.resetPhase === 'completed';
-  return <section className="tsi tsi-session">
+  return <section className="tsi tsi-session" onPointerDown={showTouchPress}>
     <header>
       {back}
       <div className="tsi-meta">

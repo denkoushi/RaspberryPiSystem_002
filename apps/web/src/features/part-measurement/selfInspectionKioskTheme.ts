@@ -1,9 +1,13 @@
+import clsx from 'clsx';
+
 import {
   kioskFlowButtonClass,
   type KioskFlowButtonClassOptions,
   type KioskFlowButtonSize,
   type KioskFlowButtonTone
 } from '../kiosk/kioskFlowButtonTheme';
+
+import { inspectionDrawingKioskPressClass } from './inspection-drawing/inspectionDrawingKioskUi';
 
 export type SelfInspectionKioskButtonSize = KioskFlowButtonSize;
 export type SelfInspectionKioskButtonTone = KioskFlowButtonTone;
@@ -13,5 +17,5 @@ export type SelfInspectionKioskButtonClassOptions = KioskFlowButtonClassOptions;
 export function selfInspectionKioskButtonClass(
   options: SelfInspectionKioskButtonClassOptions = {}
 ): string {
-  return kioskFlowButtonClass(options);
+  return clsx(kioskFlowButtonClass(options), inspectionDrawingKioskPressClass);
 }

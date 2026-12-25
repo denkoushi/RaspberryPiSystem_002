@@ -1,0 +1,2 @@
+/* 触れた瞬間の色。ボタンごとの色の指定(Tailwind の ! 付きを含む)より優先する。 */
+[data-touch-press] { background: #38bdf8 !important; color: #0f172a !important; }

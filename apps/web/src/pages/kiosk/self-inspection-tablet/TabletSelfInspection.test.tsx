@@ -340,6 +340,24 @@ it('自動保存した下書きを同じ認証IDで確定し、全件保存後�
   await waitFor(() => expect(button('自主検査を完了')).toBeDisabled());
 });
 
+it('自動保存の送信中に「入力を保存」を押すとすぐ押せなくなり、自動保存の後に1回だけ確定する', async () => {
+  api.detail.mockResolvedValue({ ...session, plannedQuantity: 1, expectedEntryCount: 1, requiredEntryCount: 1 });
+  let finishAutosave!: (entry: typeof draft) => void;
+  api.autosave.mockReturnValue(new Promise(resolve => { finishAutosave = resolve; }));
+  api.update.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  await waitFor(() => expect(api.autosave).toHaveBeenCalled());
+  press('入力を保存');
+  expect(button('入力を保存')).toBeDisabled();
+  expect(api.update).not.toHaveBeenCalled();
+  await act(async () => finishAutosave(draft));
+  await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+});
+
 it('測定点の一覧で状況を見て点を選べ、飛ばした点に戻り、全点を入れてもその件に留まる', async () => {
   const items = [2, 3, 1].map(no => ({ ...item, id: `p${no}`, displayMarker: `${no}`, sortOrder: no }));
   api.detail.mockResolvedValue({ ...session, template: { ...session.template, items } });

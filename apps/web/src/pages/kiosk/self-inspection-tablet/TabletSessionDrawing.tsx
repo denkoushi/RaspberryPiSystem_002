@@ -6,7 +6,7 @@ import { formatInspectionDrawingPointDisplayName } from '../../../features/part-
 import {
   constrainDrawingView, fitDrawingView, measureDrawingBounds, measureDrawingPinch, scaleDrawingView
 } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingGesture';
-import { useDrawingLayerPaint } from '../../../features/part-measurement/inspection-drawing/useDrawingLayerPaint';
+import { prepareDrawingZoom, useDrawingLayerPaint } from '../../../features/part-measurement/inspection-drawing/useDrawingLayerPaint';
 
 import type { MeasurementPointInputStatus } from '../../../features/part-measurement/inspection-drawing/measurementPointInputStatus';
 import type { DrawingPosition, DrawingView } from '../../../features/part-measurement/inspection-drawing/tabletInspectionDrawingGesture';
@@ -133,7 +133,10 @@ export const TabletSessionDrawing = memo(function TabletSessionDrawing({ imageUr
     <div ref={layerRef} className="absolute left-0 top-0 origin-top-left bg-white"
       style={{ width: image?.width ?? 0, height: image?.height ?? 0 }}>
       <img src={imageUrl} alt="" draggable={false} className="absolute inset-0 size-full max-w-none [image-orientation:none]"
-        onLoad={({ currentTarget }) => setNatural({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })} />
+        onLoad={({ currentTarget }) => {
+          setNatural({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight });
+          prepareDrawingZoom(currentTarget);
+        }} />
       <div ref={overlayRef} className="absolute inset-0">
         {image && <svg aria-hidden className="pointer-events-none absolute inset-0 size-full" stroke="#0891b2" style={{ strokeWidth: 'calc(2px * var(--drawing-inverse-scale, 1))' }}>
           <defs><marker id="tsi-tip" viewBox="0 0 10 10" markerWidth="5" markerHeight="5" refX="9" refY="5" orient="auto-start-reverse">

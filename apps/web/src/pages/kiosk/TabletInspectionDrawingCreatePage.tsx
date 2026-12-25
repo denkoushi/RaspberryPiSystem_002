@@ -15,6 +15,7 @@ import { tabletAction, tabletVersion } from '../../features/part-measurement/ins
 import { useInspectionDrawingEditor } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingEditor';
 import { useInspectionDrawingUnsavedChangesGuard } from '../../features/part-measurement/inspection-drawing/useInspectionDrawingUnsavedChangesGuard';
 import { TabletDrawingRecoveryContext } from '../../features/part-measurement/inspection-drawing/useTabletInspectionDrawingDraft';
+import { showTouchPress } from '../../features/part-measurement/touchPress';
 import { KIOSK_DRAWING_EDITOR_DISPLAY_WIDTH } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 
@@ -137,7 +138,7 @@ function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, re
         if (moreOpen && !event.target.closest('[data-editor-more]')) setMoreOpen(false);
       }}
       onChangeCapture={finishUndo}>
-      <header className="flex min-w-0 items-center gap-2 border-b border-inv-line bg-inv-s1 px-2 [grid-area:header]">
+      <header onPointerDown={showTouchPress} className="flex min-w-0 items-center gap-2 border-b border-inv-line bg-inv-s1 px-2 [grid-area:header]">
         <Link to={TABLET_INSPECTION_DRAWING_LIBRARY_PATH} replace className={`${tabletAction} !px-0`} aria-label="一覧へ戻る">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
@@ -253,7 +254,7 @@ function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, re
             {drawing.hasDrawingImage && !drawing.drawingLoadError ? '図面を読み込み中…' : '図面を選ぶとここに表示されます'}
           </div>
         )}
-        <button type="button" className={`${tabletAction} absolute bottom-2 right-2 z-30 !px-0`}
+        <button type="button" onPointerDown={showTouchPress} className={`${tabletAction} absolute bottom-2 right-2 z-30 !px-0`}
           aria-label="全体を表示" disabled={!drawing.canvasImageUrl} onClick={() => { finishUndo(); zoomControls.fitToView(); }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
             <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
@@ -265,7 +266,7 @@ function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, re
         <TabletInspectionDrawingPointStrip points={points} selectedPointId={selectedPointId} placement={placement}
           showAi={showAi} swapping={swapping} disabled={disabled} onSelectPoint={selectPoint} />
       </div>
-      <div className="[grid-area:controls] landscape:border-l landscape:border-inv-line">
+      <div onPointerDown={showTouchPress} className="[grid-area:controls] landscape:border-l landscape:border-inv-line">
         <TabletInspectionDrawingPointControls key={selectedPointId} editor={editor} landscape={landscape}
           swapping={swapping} onToggleSwap={() => { setAiOpen(false); setSwappingPointId(swapping ? null : selectedPointId); }}
           onNextPoint={selectNextPoint} />
