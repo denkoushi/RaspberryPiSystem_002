@@ -9,76 +9,85 @@ type GuideBolt = {
   unit: string;
 };
 
-type ReadNumber = {
-  /** torque: 単位か見出しからトルクと分かる数。tolerance: ± の後の数。bare: 何の数か書かれていない数。 */
-  kind: 'torque' | 'tolerance' | 'bare';
-  /** torque と tolerance は N·m 換算。読めない単位は null。 */
-  value: Prisma.Decimal | null;
-};
-
 const NUMBER = String.raw`\d+(?:,\d{3})*(?:\.\d+)?`;
 const RANGE = String.raw`[〜~\-‐‑–—−]|から`;
 const SEPARATORS = '·・⋅∙•.\\-‐‑−*×';
 const TORQUE_UNIT = String.raw`[(\s]*((?:kgf?|gf|lbf?|ozf?|[ckm]?N)\s*[${SEPARATORS}]?\s*(?:[cm]?m|ft|in)|(?:ニュートン|キログラム)[^\s\d、。]*)(?![A-Za-z])`;
-/** 「M8x25」「bolt-3」「TEST-0001」のように文字とつながった数字は値ではない。「N·m-26」の 26 は値。 */
-const IDENTIFIER = new RegExp(String.raw`M\s*\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)+|(?<![A-Za-z])(?<![A-Za-z][${SEPARATORS}])(?!c?m[-−])(?!(?:kgf?|[ckm]?N)[${SEPARATORS}]?c?m(?![A-Za-z]))[A-Za-z][\w.×*-]*\d[\w.×*-]*`, 'gi');
 const STARTS_WITH_TORQUE_UNIT = new RegExp(`^${TORQUE_UNIT}`, 'i');
 const STARTS_WITH_RANGE_END = new RegExp(String.raw`^\s*(?:${RANGE})\s*${NUMBER}${TORQUE_UNIT}`, 'i');
-const STARTS_WITH_OTHER_UNIT = /^\s*(?:[A-Za-zμ℃°%]|回|本|個|つ|点|周|台|枚|番|段|[箇かカヶ]所|ページ|秒|分|時|度)/;
-/** 「N/m」「newton meters」のように、トルクのつもりでも換算できない単位。力の「500 N」は含めない。 */
-const STARTS_WITH_UNREADABLE_UNIT = /^\s*(?:[ckm]?N\s*\/|newton[\s-]*met)/i;
-const ENDS_WITH_TORQUE = /トルク[^\d、。]{0,8}$/;
-const STARTS_WITH_UNKNOWN_UNIT = /^\s*(?!(?:mm|cm|kg|min|sec|rpm|[km]Pa)(?![A-Za-z]))[A-Za-z]/i;
+const STARTS_WITH_COUNTER = /^\s*(?:回|本(?!締)|個|つ|点|周|台|枚|番|段|[箇かカヶ]所|ページ|秒|分|時(?!計)|度)/;
+/** トルクと取り違えない量の単位。力の N と重さの kg は、トルクの書き損じと区別できないので入れない。 */
+const STARTS_WITH_OTHER_QUANTITY = new RegExp(String.raw`^\s*(?:(?:mm|cm|μm|sec|min|rpm|[kM]?Pa|°C?)(?![A-Za-z]|\s*[${SEPARATORS}]\s*[A-Za-z])|%)`);
+const STARTS_WITH_WORD = /^\s*[\p{Script=Latin}\p{Script=Katakana}]/u;
+const ENDS_WITH_TORQUE = /トルク(?!レンチ)[^\d、。]{0,8}$/;
 /** 値に付いた負号。範囲や箇条書きのハイフンは除く。 */
-const ENDS_WITH_MINUS = /(?:^|[^\dA-Za-z)#℃°%。\s])\s*[-−]$/;
-const ENDS_WITH_LABEL = new RegExp(
-  String.raw`(?:トルク|基準値?|規定値?|正式値|管理値|目標値?|設定値?|目安|下限値?|上限値?|範囲|規格)[^\d、。]{0,8}(?:${NUMBER}\s*(?:${RANGE})\s*)?$`
-);
-const ENDS_WITH_COUNTER_NAME = /(?:ボルト|マーカー|丸数字|番号|手順|ページ)\s*$/;
+const ENDS_WITH_MINUS = /(?:^|[^\dA-Za-z)#°%。\s])\s*[-−]$/;
+const ENDS_WITH_NAME = /(?:(?:製番|番号|No\.?|pageIndex)[\s:「(*]*は?|(?:マーカー|ボルト|丸数字|ページ|手順))[\s:「(*]*$/i;
+/** ボルトの呼び「M8」「M8x25」。「M8 x 25 N·m」の 25 は寸法とみなさない。 */
+const THREAD = new RegExp(String.raw`(?<![A-Za-z\d])M\s*\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)*(?![\d.]*\d|${TORQUE_UNIT})`, 'g');
+/** 「ABC-0025」のような文字で始まる番号。「N·m-26」「Nm-26」は番号ではない。 */
+const CODE = new RegExp(String.raw`(?<![A-Za-z\d])(?<![A-Za-z][${SEPARATORS}])(?!(?:kgf?|[ckm]?N)[-.]?c?m)[A-Za-z][A-Za-z\d]*(?:[-_.]?[A-Za-z\d]+)*`, 'g');
+
+const normalize = (text: string) => text.normalize('NFKC');
+const isNumber = (text: string) => new RegExp(`^${NUMBER}$`).test(text);
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
 
 /** N·m に換算する。読めない単位は null。 */
 const toNewtonMetres = (value: Prisma.Decimal.Value, unit: string) =>
   toNewtonMetresOrNull(value, unit.replace(new RegExp(`[${SEPARATORS}]`, 'g'), '·'));
 
-function readNumbers(source: string, defaultUnit: string): ReadNumber[] {
-  const text = source.normalize('NFKC').replace(IDENTIFIER, '#');
-  return [...text.matchAll(new RegExp(NUMBER, 'g'))].flatMap((match): ReadNumber[] => {
+/** 案内役に渡した番号や名前(製番、対象機、文書名、手順本文の品番など)と、ボルトの呼びを # に置き換える。 */
+function maskKnownNames(text: string, context: string[], procedureBody: string): string {
+  const codes = [...context, procedureBody].flatMap((source) => source.match(CODE) ?? []);
+  const names = [...context, ...codes].filter((name) => /\d/.test(name) && !isNumber(name)).sort((a, b) => b.length - a.length);
+  return names
+    .reduce((masked, name) => masked.replace(new RegExp(String.raw`(?<![A-Za-z\d])${escapeRegExp(name)}(?![A-Za-z\d]|\.\d|${TORQUE_UNIT})`, 'g'), '#'), text)
+    .replace(THREAD, '#');
+}
+
+function readNumbers(text: string) {
+  return [...text.matchAll(new RegExp(NUMBER, 'g'))].map((match) => {
     const before = text.slice(Math.max(0, match.index - 40), match.index);
     const after = text.slice(match.index + match[0].length, match.index + match[0].length + 40);
-    const value = `${ENDS_WITH_MINUS.test(before) ? '-' : ''}${match[0].replaceAll(',', '')}`;
+    const value = new Prisma.Decimal(`${ENDS_WITH_MINUS.test(before) ? '-' : ''}${match[0].replaceAll(',', '')}`);
     const unit = (STARTS_WITH_TORQUE_UNIT.exec(after) ?? STARTS_WITH_RANGE_END.exec(after))?.[1];
-    if (/±\s*$/.test(before)) return [{ kind: 'tolerance', value: toNewtonMetres(value, unit ?? defaultUnit) }];
-    if (unit) return [{ kind: 'torque', value: toNewtonMetres(value, unit) }];
-    if (STARTS_WITH_UNREADABLE_UNIT.test(after) || (ENDS_WITH_TORQUE.test(before) && STARTS_WITH_UNKNOWN_UNIT.test(after))) return [{ kind: 'torque', value: null }];
-    if (STARTS_WITH_OTHER_UNIT.test(after)) return [];
-    if (ENDS_WITH_LABEL.test(before) && !ENDS_WITH_COUNTER_NAME.test(before)) return [{ kind: 'torque', value: toNewtonMetres(value, defaultUnit) }];
-    return [{ kind: 'bare', value: new Prisma.Decimal(value) }];
+    return { before, after, value, unit, torque: unit ? toNewtonMetres(value, unit) : null };
   });
 }
 
 /**
  * 作業中のボルトの正式値で裏付けられないトルクが案内に含まれるか。誤った値を作業者に見せないための確認。
- * 手順本文だけにあるトルクは別のボルトの値や読み違いのことがあるので、基準値と並べて示すときだけ認める。
- * 何の数か書かれていない数は、案内役に渡した情報のどこかにあれば認める。
- * context は案内役に渡した項目(製番、丸数字、ボルトの呼び、手順本文など)。
+ * 次の書き方の数だけを通し、ほかの数はトルクの書き損じかもしれないので、すべて裏付けなしとする。
+ * - 正式値(基準・下限・上限)と等しい、読める単位のトルクか、単位の無い数。± の後は許容差と等しい数。
+ * - 手順本文にあるトルク。別のボルトの値や読み違いのことがあるので、基準値と並べて示すときだけ。
+ * - 「2回」「4本」のような数え方と、「5 mm」「25 ℃」のようなトルク以外の量。
+ * - 案内役に渡した番号や名前(context と手順本文)と、ボルトの呼び。数字だけの番号は「ボルト3」「手順3」のように名前の後だけ。
  */
 export function hasUnsupportedTorque(message: string, bolt: GuideBolt, procedureBody: string, context: string[]): boolean {
+  const body = normalize(procedureBody);
+  const known = context.map((text) => normalize(text).trim());
+  const equals = (values: Array<Prisma.Decimal | null>, value: Prisma.Decimal | null) => value !== null && values.some((candidate) => candidate?.equals(value));
   const convert = (value: Prisma.Decimal) => toNewtonMetres(value, bolt.unit);
-  const has = (values: Array<Prisma.Decimal | null>, value: Prisma.Decimal) => values.some((candidate) => candidate?.equals(value));
-  const stated = readNumbers(message, bolt.unit);
-  const inBody = readNumbers(procedureBody, bolt.unit);
-  const nominal = convert(bolt.nominalTorque);
-  const official = [nominal, convert(bolt.lowerLimit), convert(bolt.upperLimit)];
-  const tolerances = [convert(bolt.nominalTorque.minus(bolt.lowerLimit)), convert(bolt.upperLimit.minus(bolt.nominalTorque))];
-  const statesNominal = nominal !== null && stated.some(({ kind, value }) => kind === 'torque' && value?.equals(nominal));
-  const torques = statesNominal ? [...official, ...inBody.filter(({ kind }) => kind === 'torque').map(({ value }) => value)] : official;
-  const bares = [
-    bolt.nominalTorque, bolt.lowerLimit, bolt.upperLimit,
-    ...context.flatMap((text) => readNumbers(text, bolt.unit)).filter(({ kind }) => kind === 'bare').map(({ value }) => value)
+  const official = [bolt.nominalTorque, bolt.lowerLimit, bolt.upperLimit];
+  const tolerances = [bolt.nominalTorque.minus(bolt.lowerLimit), bolt.upperLimit.minus(bolt.nominalTorque)];
+  const inBody = readNumbers(body);
+  const knownNumbers = [
+    ...known.filter(isNumber).map((text) => new Prisma.Decimal(text.replaceAll(',', ''))),
+    ...inBody.filter(({ before, unit }) => !unit && ENDS_WITH_NAME.test(before)).map(({ value }) => value)
   ];
-  return stated.some(({ kind, value }) => {
-    if (value === null) return true;
-    if (kind === 'tolerance') return !tolerances.every((tolerance) => tolerance?.equals(value));
-    return !has(kind === 'torque' ? torques : bares, value);
+  const stated = readNumbers(maskKnownNames(normalize(message), known, body));
+  const statesNominal = stated.some(({ torque }) => equals([convert(bolt.nominalTorque)], torque));
+  const torques = [...official.map(convert), ...(statesNominal ? inBody.map(({ torque }) => torque) : [])];
+
+  return !stated.every(({ before, after, value, unit, torque }) => {
+    if (/±\s*$/.test(before)) {
+      const tolerance = unit ? torque : STARTS_WITH_WORD.test(after) ? null : convert(value);
+      return tolerances.every((candidate) => equals([convert(candidate)], tolerance));
+    }
+    if (unit) return equals(torques, torque);
+    if (STARTS_WITH_COUNTER.test(after)) return true;
+    if (STARTS_WITH_OTHER_QUANTITY.test(after)) return !ENDS_WITH_TORQUE.test(before);
+    if (STARTS_WITH_WORD.test(after)) return false;
+    return equals(official, value) || (ENDS_WITH_NAME.test(before) && equals(knownNumbers, value));
   });
 }

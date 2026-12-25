@@ -350,10 +350,10 @@ function buildPromptInput(input: {
   };
 }
 
-/** 答えに出てよい数を持つ項目。内部IDの数字は裏付けにしない。 */
+/** 答えに出てよい番号や名前。手順本文は別に渡す。 */
 function promptContext({ currentStatus, procedureReference }: ReturnType<typeof buildPromptInput>): string[] {
   return Object.entries({ ...currentStatus, ...procedureReference })
-    .filter(([key]) => key !== 'currentAreaId' && key !== 'currentBoltId')
+    .filter(([key]) => key !== 'body')
     .map(([, value]) => String(value));
 }
 

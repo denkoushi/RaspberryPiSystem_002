@@ -11,7 +11,7 @@ const bolt = (unit = 'N·m') => ({
 });
 
 const hasUnsupportedTorque = (message: string, target: ReturnType<typeof bolt>, body: string, context: string[] = []) =>
-  check(message, target, body, ['3', 'M8x25', body, ...context]);
+  check(message, target, body, ['3', 'M8x25', 'TEST-0001', 'bolt-3', ...context]);
 
 describe('hasUnsupportedTorque', () => {
   it.each([
@@ -44,7 +44,19 @@ describe('hasUnsupportedTorque', () => {
     '範囲は22 N-m-25です。',
     '25 N/mで締めます。',
     '25 newton metersで締めます。',
-    '締付トルクは24 ft·lbです。'
+    '締付トルクは24 ft·lbです。',
+    '基準値は25 Nです。',
+    '25 Nで締めてください。',
+    '24 Nで締めてください。',
+    'トルクは25 kgです。',
+    '25 kgで締めてください。',
+    '締付トルクは24ポンドです。',
+    '締付トルクは25 mmです。',
+    '25 cm·kgfで締めます。',
+    'M8 x 25 N·mで締めます。',
+    'ボルト25を締めます。',
+    '次は25を使います。',
+    '25 本締めします。'
   ])('裏付けの無いトルクを見つける: %s', (message) => {
     expect(hasUnsupportedTorque(message, bolt(), '目次')).toBe(true);
   });
@@ -60,9 +72,9 @@ describe('hasUnsupportedTorque', () => {
     '範囲は22 N·m-26 N·mです。',
     '次の値で締めます。 - 24 N·m',
     '次の値で締めます: - 24 N·m',
-    '500 N で圧入し、24 N·mで締めます。',
     'トルクレンチは5 mm差し込みます。',
     '2つの部品を3点で支え、1周目は仮締め、2周目に24 N·mで締めます。',
+    '対象はボルトNo.3、マーカー番号3です。24 N·mで締めます。',
     '対象を確認してください。'
   ])('正しい案内は通す: %s', (message) => {
     expect(hasUnsupportedTorque(message, bolt(), '目次')).toBe(false);
@@ -72,6 +84,13 @@ describe('hasUnsupportedTorque', () => {
     const body = '1 M6x20 10 N·m 2 M10x30 42 N・m';
     expect(hasUnsupportedTorque('手順書の42 N·mと異なるため、24 N·mで案内します。', bolt(), body)).toBe(false);
     expect(hasUnsupportedTorque('締付トルクは42 N·mです。', bolt(), body)).toBe(true);
+  });
+
+  it('手順本文にある手順やマーカーの番号は、名前の後だけ認める', () => {
+    const body = '手順25: マーカー9の止めねじ M4x6 を 2 N·m で締める。';
+    expect(hasUnsupportedTorque('手順25に従い24 N·mで締めます。手順書はマーカー9・M4x6・2 N·mです。', bolt(), body)).toBe(false);
+    expect(hasUnsupportedTorque('手順7に従い24 N·mで締めます。', bolt(), body)).toBe(true);
+    expect(hasUnsupportedTorque('25で締めます。', bolt(), body)).toBe(true);
   });
 
   it('手順本文のトルクではない数を、トルクの裏付けにしない', () => {
@@ -87,6 +106,10 @@ describe('hasUnsupportedTorque', () => {
     expect(hasUnsupportedTorque('製番 20261225 の対象です。24 N·mで締めます。', bolt(), '目次', context)).toBe(false);
     expect(hasUnsupportedTorque('製番 20261299 の対象です。24 N·mで締めます。', bolt(), '目次', context)).toBe(true);
     expect(hasUnsupportedTorque('締付トルクは25です。', bolt(), '目次', context)).toBe(true);
+    for (const code of ['M-0025', 'CM-0025', 'ABC-0025']) {
+      expect(hasUnsupportedTorque(`${code} を24 N·mで締めます。`, bolt(), '目次', [code])).toBe(false);
+      expect(hasUnsupportedTorque('25で締めます。', bolt(), code, [code])).toBe(true);
+    }
   });
 
   it('正式値が kgf·cm のときも同じ単位で照合する', () => {
