@@ -16,6 +16,7 @@ import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board
 import { planningPlantScope, type PlanningBoardPlant, isCategoryResource } from './shared.js';
 import { readResourcePlantCodes } from '../resource-master.service.js';
 import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
+import { readSourceSnapshot } from './planning-source-delta.js';
 import { readPlanningSnapshotGenerationDetails } from './state.js';
 import { readAsOf } from './read-as-of.js';
 
@@ -52,6 +53,7 @@ export async function getGrindingPlanningBoardLoad(params: {
 }
 
 async function readPlanningLoad(client: Prisma.TransactionClient, params: Parameters<typeof getGrindingPlanningBoardLoad>[0], cacheOnly: boolean, access?: LoadRead) {
+  const snapshot = access ? undefined : await readSourceSnapshot(client);
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/load');
   const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, undefined, client));
   const generationBefore = generationBeforeRead.loadGenerationToken;
@@ -85,6 +87,7 @@ async function readPlanningLoad(client: Prisma.TransactionClient, params: Parame
     cache: {
       plant: params.plant ?? 'mishima',
       scheduleSource: params.scheduleSource ?? 'both',
+      snapshot, presenceKey: loadPresence.key,
       generationToken: generationBefore,
       owner: prisma,
       performance: perf

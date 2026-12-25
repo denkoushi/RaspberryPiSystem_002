@@ -5,6 +5,7 @@ import type { readPlanningSnapshotGenerationDetails } from './state.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { SESSAKU_PIECE_GENERATION_COLUMNS, SESSAKU_PIECE_GENERATION_SELECT } from '../sessaku-pieces/piece-key.js';
+import { MAX_CHANGED_SEIBANS } from './planning-source-delta.js';
 import { trimLoadSeiban, type LoadReplacement, type LoadSource } from './load-source.js';
 
 // One process-local source for readAsOf's singleton client and production dashboard.
@@ -70,7 +71,7 @@ function changedSeibans(before: PieceSets, after: PieceSets) {
     if (!before.has(id)) changed.add(trimLoadSeiban(row.fseiban));
   }
   // The fingerprints differ, so finding no change means this comparison misses a column: read everything.
-  if (changed.size && !changed.has('') && changed.size <= 400) return changed;
+  if (changed.size && !changed.has('') && changed.size <= MAX_CHANGED_SEIBANS) return changed;
 }
 
 export type LoadRead = {

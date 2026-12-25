@@ -51,6 +51,7 @@ export function planningPlantScope(sendai: ReadonlySet<string>, plant: PlanningB
 }
 
 export type ReusablePlanningPayload = {
+  snapshot: string;
   siteKey: string;
   generationToken: string;
   orderedRowIds: readonly string[];
