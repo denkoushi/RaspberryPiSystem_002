@@ -1,9 +1,10 @@
 import { Prisma } from '@prisma/client';
+import { jstDate } from '../../../lib/jst-date.js';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { alignPlanningBoardMountTimingForActiveSites } from '../grinding-planning-board/mount-auto-completion.js';
-import { isSourceUnchanged, readSourceSnapshot } from '../grinding-planning-board/planning-source-delta.js';
+import { isSourceUnchanged, readSourceSnapshot, sources } from '../grinding-planning-board/planning-source-delta.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { AUTO_UNIT_SPLIT_BUDGET_MS, autoSplitSessakuUnits, hasPendingAutoSplitInputs } from './auto-unit-split.service.js';
 import { restoreGrindingLaterPieceSets } from './piece-grinding-restore.js';
@@ -72,7 +73,6 @@ export async function readAutoSplitSites() {
       (SELECT ${digest} FROM "ProductionScheduleSessakuPiece" t),
       (SELECT ${digest} FROM "ProductionScheduleSessakuPieceOpCompletion" t),
       (SELECT ${digest} FROM "ProductionScheduleSessakuPieceOpSplit" t),
-      (SELECT ${digest} FROM "ProductionScheduleGrindingPlanningBoardLaneVersion" t WHERE ${local}),
       (SELECT "seibanOrder" FROM "ProductionScheduleGrindingPlanningBoardProcessState" t WHERE ${local} AND process = 'cutting'),
       (SELECT digest FROM overrides o WHERE o."siteKey" = s."siteKey"),
       (SELECT ${digest} FROM "ProductionScheduleGrindingPlanningBoardResourceCapacity" t WHERE ${local}),
@@ -114,7 +114,6 @@ export function createSessakuAutoUnitSplitScheduler() {
   let holding = false;
   let splitEnabled = false;
   const emptySites = new Map<string, { fingerprint: string; checkedAt: number; snapshot: string; key: string }>();
-  const jstDay = (ms: number) => Math.floor((ms + 9 * 3600000) / 86400000);
   const refreshEnabled = () => {
     const enabled = process.env.SESSAKU_PIECES_CREATE_ENABLED === 'true';
     if (enabled === splitEnabled) return;
@@ -235,11 +234,10 @@ export function createSessakuAutoUnitSplitScheduler() {
           const checkedAt = roundStarted;
           let unchanged = false;
           if (source && previous && previous.key === source.key && previous.fingerprint === fingerprint && !delayed
-            && jstDay(checkedAt) === jstDay(previous.checkedAt) && checkedAt - previous.checkedAt < 3600000
+            && jstDate(new Date(checkedAt)) === jstDate(new Date(previous.checkedAt)) && checkedAt - previous.checkedAt < 3600000
             && !hasPendingAutoSplitInputs(siteKey)) {
             unchanged = checks.get(previous.snapshot) ?? await isSourceUnchanged(prisma, previous.snapshot, source.key, {
-              tables: ['CsvDashboardRow', 'ProductionScheduleRowSeen', 'ProductionScheduleOrderSupplement',
-                'ProductionScheduleProgress', 'ProductionScheduleExternalCompletion']
+              tables: [sources.rowsRevision!, sources.orderSupplement!, sources.progress!, sources.externalCompletion!].flat()
             });
             checks.set(previous.snapshot, unchanged);
             if (unchanged) previous.snapshot = source.snapshot;
