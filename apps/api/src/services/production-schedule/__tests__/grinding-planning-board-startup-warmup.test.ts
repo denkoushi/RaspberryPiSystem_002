@@ -62,7 +62,9 @@ describe('grinding planning board startup warmup', () => {
     await warmup.stopRemaining();
     expect(mocks.payload).toHaveBeenCalledWith(expect.objectContaining({
       view: 'resource', completionFilter: 'incomplete', includeLoad: false, includePieces: true
-    }));
+    }), true);
+    // Arrivals are read only before the switch: two sites, grinding and cutting.
+    expect(mocks.payload.mock.calls.map(([, withArrivals]) => withArrivals)).toEqual([...Array(4).fill(true), ...Array(8).fill(false)]);
     expect(mocks.payload.mock.calls.every(([request]) => request.includePieces === true)).toBe(true);
     expect(mocks.load.mock.calls.every(([request]) => !('includePieces' in request))).toBe(true);
     await warmup.stop();
