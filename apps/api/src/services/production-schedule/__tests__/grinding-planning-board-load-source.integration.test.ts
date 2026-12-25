@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { afterAll, expect, it, vi } from 'vitest';
 import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
@@ -13,7 +14,11 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
     const { prisma: db } = await import('../../../lib/prisma.js');
     const { getGrindingPlanningBoardLoad: load } = await import('../grinding-planning-board/read-load.js');
     const summary = await import('../grinding-planning-board-load-summary.js');
-    const { recordScheduleRowsSeen } = await import('../schedule-row-seen.service.js');
+    const { planningPlantScope } = await import('../grinding-planning-board/shared.js');
+    const { readResourcePlantCodes } = await import('../resource-master.service.js');
+    const { withScheduleSourceWhere } = await import('../grinding-planning-board/schedule-source.js');
+    const { fetchMaxProductNoWinnerRowIdsForDashboard, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } =
+      await import('../row-resolver/max-product-no-winner-materialization.js');
     const sources = await import('../grinding-planning-board/load-source.js');
     const { buildGrindingPlanningBoardRowItemId } = await import('../grinding-planning-board-projection.js');
     const { env } = await import('../../../config/env.js');
@@ -28,17 +33,28 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
     const ids = rows.map(() => randomUUID());
     const hashes = rows.map(() => randomUUID());
     const target = { csvDashboardId, csvDashboardRowId: ids[0]! };
-    const query = () => load(request);
+
     const sets = db.productionScheduleSessakuPieceSet;
     const overrides = db.productionScheduleGrindingPlanningBoardOverride;
     const override = (itemKey: string, overrideResourceCd: string | null) =>
       overrides.create({ data: { ...scope, itemKey, overrideResourceCd } });
     const full = summary.readGrindingPlanningBoardLoadSummary;
     const reads = vi.spyOn(sources, 'readLoadSource');
+    const query = async (expectedFull = 0) => {
+      const start = reads.mock.calls.length;
+      const result = await load(request);
+      expect(reads.mock.calls.slice(start).filter(call => !call[2])).toHaveLength(expectedFull);
+      return result;
+    };
     const checked = vi.spyOn(summary, 'readGrindingPlanningBoardLoadSummary').mockImplementation(async (input, probe = false) => {
       const actual = await full(input, probe);
       if (actual && input.source) {
-        const reference = await full({ ...input, source: undefined, cache: undefined });
+        const client = input.client as Prisma.TransactionClient;
+        const winners = await fetchMaxProductNoWinnerRowIdsForDashboard({ prisma: client, csvDashboardId });
+        const where = buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(csvDashboardId, winners, { useCCollation: true });
+        const plant = planningPlantScope((await readResourcePlantCodes(client)).sendai, input.cache?.plant);
+        const reference = await full({ ...input, source: undefined, cache: undefined,
+          leaderboardMaterializedBaseWhere: Prisma.sql`${withScheduleSourceWhere(where, input.excludedFseibans ?? [])} ${plant.where()}` });
         expect(JSON.stringify(actual)).toBe(JSON.stringify(reference));
       }
       return actual!;
@@ -181,14 +197,14 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
         await pieceQuery();
       }
       await db.$transaction([
-        pieces.update({ where: { id: pieceId }, data: { isCompleted: true, completedAt: today } }),
+        pieces.updateMany({ where: { pieceSetId: set.id }, data: { isCompleted: true, completedAt: today } }),
         sets.update({ where: { id: set.id }, data: { version: { increment: 1 } } }),
         db.productionScheduleProgress.create({ data: { ...target, isCompleted: true } })
       ]);
       reads.mockClear();
       await query();
       expect(reads).toHaveBeenCalledTimes(1);
-      expect(reads.mock.calls[0]![2]).toBeUndefined();
+      expect(reads.mock.calls[0]![2]?.seibans).toEqual(new Set([siteKey, '']));
       await db.productionScheduleProgress.delete({ where: { csvDashboardRowId: target.csvDashboardRowId } });
       await query();
       await sets.delete({ where: { id: set.id } });
@@ -201,13 +217,67 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
         ...target, fsezono: siteKey, fkojun: '2', fkoteicd: '761', statusCode: 'S', sourceUpdatedAt: today
       } });
       await query();
+      const insert = async (values: Prisma.InputJsonObject[]) => {
+        const records = values.map(rowData => ({
+          id: randomUUID(), csvDashboardId, rowData, dataHash: randomUUID(), occurredAt: today
+        }));
+        ids.push(...records.map(r => r.id));
+        await db.csvDashboardRow.createMany({ data: records });
+        return records[0]!.id;
+      };
+      const candidate = { ...data, FSEIBAN: siteKey + '-candidate', FSIGENCD: '762', ProductNo: ' 42 ' };
+      await insert([candidate]);
+      const prior = await query();
+      // Both have the same BTRIM ProductNo partition. Only the unpadded value ranks as numeric.
+      const winner = await insert([{ ...candidate, ProductNo: '42', FSIGENSHOYORYO: '9' }]);
+      expect(await query()).not.toEqual(prior);
+      await db.csvDashboardRow.delete({ where: { id: winner } });
+      expect(await query()).toEqual(prior);
+      const moved = siteKey + '-moved';
+      const id = await insert([
+        { ...data, FSEIBAN: moved },
+        { ...data, FSEIBAN: '', FSIGENCD: '761', FKOJUN: '8' },
+        { ...data, FSEIBAN: null, FSIGENCD: '762', FKOJUN: '9' }
+      ]);
+      expect(await query()).not.toEqual(prior);
+      await db.csvDashboardRow.update({ where: { id }, data: { rowData: { ...data, FSEIBAN: moved + '2' } } });
+      await query();
+      expect(reads.mock.calls.at(-1)![2]?.seibans).toEqual(new Set([moved, moved + '2', '']));
+
+      await insert(Array.from({ length: 401 }, (_, i) => ({ ...data, FSEIBAN: siteKey + '-' + i })));
+      await query(1);
+      await db.csvDashboardRawRevision.update({ where: { csvDashboardId }, data: { revision: { increment: 1 } } });
+      await query(1);
+
       await db.csvDashboardIngestRun.createMany({ data: ids.slice(0, 1).map(messageId => ({
         csvDashboardId, messageId, status: 'COMPLETED' as const, sourceReceivedAt: today, scheduleDayCompletedAt: today
       })) });
-      const absent = await query();
-      await recordScheduleRowsSeen([hashes[0]!], today);
+      const absent = await query(1);
+      const seen = db.productionScheduleRowSeen;
+      const dataHash = hashes[0]!;
+      await seen.create({ data: { dataHash, lastSeenAt: today } });
       const present = await query();
       expect(present).not.toEqual(absent);
+      await seen.delete({ where: { dataHash } });
+      expect(await query()).toEqual(absent);
+      await seen.create({ data: { dataHash, lastSeenAt: today } });
+      expect(await query()).toEqual(present);
+
+      // Simulate the cleanup watermark passing our snapshot, preserving existing log records.
+      const [old] = await db.$queryRaw<{ xid: string }[]>`SELECT "deletedThrough"::text AS xid FROM "ProductionSchedulePlanningSourceCleanup"`;
+      const [mark] = await db.$queryRaw<{ xid: string }[]>`
+        INSERT INTO "ProductionSchedulePlanningSourceCleanup" ("deletedThrough") VALUES (pg_current_xact_id())
+        ON CONFLICT (singleton) DO UPDATE SET "deletedThrough" = excluded."deletedThrough"
+        RETURNING "deletedThrough"::text AS xid`;
+      try {
+        await seen.delete({ where: { dataHash } });
+        expect(await query(1)).toEqual(absent);
+      } finally {
+        if (old) await db.$executeRaw`UPDATE "ProductionSchedulePlanningSourceCleanup" SET "deletedThrough" = ${old.xid}::xid8 WHERE "deletedThrough" = ${mark!.xid}::xid8`;
+        else await db.$executeRaw`DELETE FROM "ProductionSchedulePlanningSourceCleanup" WHERE "deletedThrough" = ${mark!.xid}::xid8`;
+      }
+      await seen.create({ data: { dataHash, lastSeenAt: today } });
+      expect(await query()).toEqual(present);
       reads.mockClear();
       env.GRINDING_PLANNING_BOARD_LOAD_SOURCE_CACHE_ENABLED = false;
       expect(await query()).toEqual(present);

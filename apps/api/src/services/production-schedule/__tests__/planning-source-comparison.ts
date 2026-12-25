@@ -74,7 +74,7 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
     try {
       const actual = await pages(warm, options);
       expect(read.mock.calls.map(([p]) => [p.fseibans, p.scopedWinners])).toEqual(expected.map(f => [[f], true]));
-      expect(all).not.toHaveBeenCalled();
+      expect(all.mock.calls.filter(([p]) => !p.filter)).toEqual([]);
       expect(actual).toEqual(await cold(options));
       return actual;
     } finally { read.mockRestore(); all.mockRestore(); }

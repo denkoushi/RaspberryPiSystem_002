@@ -42,7 +42,7 @@ if (root) {
       return <TabletInspectionRoot />;
     })
     : !isViewer ? import('./App').then(({ AppRoot }) => <AppRoot />)
-    : import('./viewer/ViewerRoot').then(({ ViewerRoot }) => <ViewerRoot startPage={startPage} />);
+    : import('./viewer/ViewerRoot').then(({ ViewerEntry }) => <ViewerEntry startPage={startPage} />);
   const reactRoot = ReactDOM.createRoot(root);
   const renderRoot = (node: React.ReactNode) => reactRoot.render(
     <AppErrorBoundary>

@@ -66,6 +66,16 @@ const serverGets = () => vi.mocked(api.get).mock.calls.filter(([url]) => url !==
 describe('KioskViewerPage in the app', () => {
   beforeEach(() => { window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() }; });
 
+  it('メニューで自主検査を先読みし、選択時に専用入口へ渡す', async () => {
+    const inspection = { preload: vi.fn(), open: vi.fn() };
+    mount(() => <KioskViewerPage inspection={inspection} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ほかの画面' }));
+    expect(inspection.preload).toHaveBeenCalled();
+    const menu = await screen.findByRole('dialog', { name: 'ほかの画面' });
+    fireEvent.click(within(menu).getByRole('button', { name: '自主検査' }));
+    expect(inspection.open).toHaveBeenCalledOnce();
+  });
+
   it('keeps the viewer reference and skips rendering on an unchanged reread', async () => {
     const snapshot = { ...viewer, version: 'snapshot-1' };
     const text = JSON.stringify(snapshot);
@@ -566,7 +576,7 @@ it('opens screens from the menu and keeps setup photos and schedule navigation i
   // A shelf being added is still there after checking another screen.
   await select('棚マスタ');
   expect(screen.getByRole('form', { name: '棚' })).toBeInTheDocument();
-  // 閲覧アプリはルーターの外でも動くので、自主検査はページを移って開く。
+  // App 経由では従来どおりページを移って開く。
   const assign = vi.fn();
   vi.stubGlobal('location', { ...window.location, assign });
   fireEvent.click(within(await openMenu()).getByRole('button', { name: '自主検査' }));

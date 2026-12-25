@@ -6,6 +6,7 @@ import type { PlanningSource } from './shared.js';
 /** Above this many changed seibans, one full read is cheaper than the scoped ones. */
 export const MAX_CHANGED_SEIBANS = 400;
 
+type DeltaOptions = { tables?: readonly string[]; preserveWhitespace?: boolean };
 type Change = { source: string; fseiban: string; previousSeenAt: Date | null };
 export type Delta = { tables: Set<string>; changed: Set<string> };
 
@@ -14,7 +15,7 @@ export async function readSourceSnapshot(client: Prisma.TransactionClient) {
   return row.snapshot;
 }
 
-export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$queryRaw'>, snapshot: string, presence: string) {
+export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$queryRaw'>, snapshot: string, presence: string, options?: DeltaOptions) {
   // A concurrent build can have published a newer snapshot. Never apply changes backwards.
   // One row per table and seiban, however often it changed. A null or older timestamp anywhere means it must be read.
   // xmin, not visibility of the maximum alone, covers every deleted xid including late commits.
@@ -34,7 +35,7 @@ export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$q
        OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceChange"
                   WHERE xid >= pg_snapshot_xmax(pg_current_snapshot()))
   `;
-  return collectDelta(rows, presence);
+  return collectDelta(rows, presence, options);
 }
 
 /** False also when the records cannot tell, so callers read again. */
@@ -42,25 +43,26 @@ export async function isSourceUnchanged(...args: Parameters<typeof readSourceDel
   return (await readSourceDelta(...args))?.changed.size === 0;
 }
 
-export function collectDelta(rows: Change[], presence: string): Delta | undefined {
+export function collectDelta(rows: Change[], presence: string, options?: DeltaOptions): Delta | undefined {
   const changed = new Set<string>();
   const tables = new Set<string>();
   const cutoff = scheduleRowPresenceCutoff(presence);
   for (const { source, fseiban, previousSeenAt } of rows) {
+    if (source && options?.tables && !options.tables.includes(source)) continue;
     if (!fseiban) return;
     tables.add(source);
     // The trigger stores the oldest prior timestamp per statement/transaction.
     // Never discard an earlier return because a later overlapping import saw it present.
     if (source === 'ProductionScheduleRowSeen' && previousSeenAt &&
         (!cutoff || isLastSeenWithinCutoff(previousSeenAt, cutoff))) continue;
-    // Same normalization as uniqueNonEmpty on registered seibans.
-    changed.add(fseiban.trim());
+    // The load uses the logged BTRIM key. The board uses uniqueNonEmpty.
+    changed.add(options?.preserveWhitespace ? fseiban : fseiban.trim());
     if (changed.size > MAX_CHANGED_SEIBANS) return;
   }
   return { changed, tables };
 }
 
-const sources: Record<string, string[]> = {
+export const sources: Record<string, string[]> = {
   rowsRevision: ['CsvDashboardRow', 'ProductionScheduleRowSeen'],
   excelDue: ['ProductionScheduleDScheduleMinutes'],
   progress: ['ProductionScheduleProgress'],

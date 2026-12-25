@@ -43,10 +43,11 @@ export function buildMaxProductNoRankedRowsSql(params: {
 export async function fetchMaxProductNoWinnerRowIdsForDashboard(params: {
   prisma: PrismaClientLike;
   csvDashboardId: string;
+  filter?: Prisma.Sql;
 }): Promise<string[]> {
   const rows = await params.prisma.$queryRaw<Array<{ id: string }>>(
     Prisma.sql`
-      WITH ranked AS (${buildMaxProductNoRankedRowsSql({ csvDashboardId: params.csvDashboardId })})
+      WITH ranked AS (${buildMaxProductNoRankedRowsSql(params)})
       SELECT "id"::text FROM ranked WHERE "rn" = 1
     `
   );
