@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../constants.js';
 import { describe, expect, it, vi } from 'vitest';
 import { buildGrindingPlanningBoardRowItemId } from '../../grinding-planning-board-projection.js';
-import { acquireSessakuPieceLogicalLocks, decodeSessakuPieceParentItemId, encodeSessakuPieceKey, readSessakuPieceSet, readSessakuPieceSetsByKeys, readSessakuPieceGeneration, sessakuPieceConflict, sessakuPieceKeyFromRow, sessakuPieceParentItemId, sessakuPieceIdFromItemId, sessakuPieceItemIds, resolveSessakuPieceItemKeys, findSessakuPieceWinner } from '../piece-key.js';
+import { sessakuPieceLockName, acquireSessakuPieceLogicalLocks, decodeSessakuPieceParentItemId, encodeSessakuPieceKey, readSessakuPieceSet, readSessakuPieceSetsByKeys, readSessakuPieceGeneration, sessakuPieceConflict, sessakuPieceKeyFromRow, sessakuPieceParentItemId, sessakuPieceIdFromItemId, sessakuPieceItemIds, resolveSessakuPieceItemKeys, findSessakuPieceWinner } from '../piece-key.js';
 describe('piece identity and scoped generation', () => {
   it.each([['P2003', 'PIECE_REFERENCED'], ['P2002', 'STALE_SESSAKU_PIECES'], ['P2034', 'STALE_SESSAKU_PIECES']])('maps %s to a piece conflict', (code, expected) => {
     const error = new Prisma.PrismaClientKnownRequestError('constraint', { code, clientVersion: 'test' });
@@ -81,15 +81,15 @@ describe('piece identity and scoped generation', () => {
       await acquireSessakuPieceLogicalLocks(tx as never, [key]);
       expect(execute).toHaveBeenCalledTimes(1);
       const sql = execute.mock.calls[0][0].join('');
-      expect(sql).toContain('WITH ORDINALITY');
-      expect(sql).toContain('ORDER BY ordinal');
-      calls.push(execute.mock.calls[0][1] as string[]);
+      expect(sql).toContain('SELECT DISTINCT (hashtextextended(k, 0)');
+      expect(sql).toContain('ORDER BY slot');
+      calls.push(execute.mock.calls[0][2] as string[]);
     }
-    expect(calls[0]).toHaveLength(2);
+    expect(calls[0]).toEqual([sessakuPieceLockName(cutting)]);
     expect(calls[0]).toEqual(calls[1]);
-    expect(calls[0]).toEqual([...calls[0]].sort());
+    expect(calls[0]).toEqual([`sessaku-pieces:${PRODUCTION_SCHEDULE_DASHBOARD_ID}:["A","P"]`]);
   });
-  it('locks the same ordered row keys before any cutting or later set exists', async () => {
+  it('locks the same part before any cutting or later set exists', async () => {
     const cutting = { fseiban: 'A', fhincd: 'P', fsigencd: '1', fkojun: '1', productNo: '' };
     const later = { ...cutting, fsigencd: '2', fkojun: '2' };
     const locks = [];
@@ -104,14 +104,13 @@ describe('piece identity and scoped generation', () => {
       expect(query.text).toContain(`COALESCE(r."rowData"->>'FHINCD', '') =`);
       expect(query.values).toEqual([PRODUCTION_SCHEDULE_DASHBOARD_ID, 'A', 'P']);
       expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-      locks.push(tx.$executeRaw.mock.calls[0][1]);
+      locks.push(tx.$executeRaw.mock.calls[0][2]);
     }
-    expect(locks[0]).toHaveLength(2);
+    expect(locks[0]).toEqual([sessakuPieceLockName(cutting)]);
     expect(locks[0]).toEqual(locks[1]);
-    expect(locks[0]).toEqual([...locks[0]].sort());
   });
 
-  it('reads 601 related seiban/part pairs in 300/300/1 batches and locks all unique keys once in global order', async () => {
+  it('reads 601 related seiban/part pairs in 300/300/1 batches and locks all unique parts once in global order', async () => {
     const keys = Array.from({ length: 601 }, (_, i) => ({ fseiban: `S${600 - i}`, fhincd: `P${i % 3}`, fsigencd: '021', fkojun: '1', productNo: '' }));
     const related = keys.map((key) => ({ ...key, fsigencd: '022', fkojun: '2' }));
     const findMany = vi.fn().mockImplementation(async ({ where }) => related.filter((key) =>
@@ -139,29 +138,29 @@ describe('piece identity and scoped generation', () => {
     const expected = [...keys, ...related].map(encodeSessakuPieceKey).sort();
     expect([...locked].sort()).toEqual(expected);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-    const [sql, locks] = tx.$executeRaw.mock.calls[0];
-    expect(sql.join('')).toContain('WITH ORDINALITY');
-    expect(sql.join('')).toContain('ORDER BY ordinal');
-    expect(locks).toEqual(expected.map((key) => `sessaku-pieces:${PRODUCTION_SCHEDULE_DASHBOARD_ID}:${key}`));
-    expect(new Set(locks).size).toBe(1202);
+    const [sql, mask, locks] = tx.$executeRaw.mock.calls[0];
+    expect(sql.join('')).toContain('SELECT DISTINCT (hashtextextended(k, 0)');
+    expect(sql.join('')).toContain('ORDER BY slot');
+    expect(mask).toBe(2047);
+    expect(locks).toEqual(keys.map(sessakuPieceLockName).sort());
+    expect(new Set(locks).size).toBe(601);
     expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeGreaterThan(queryRaw.mock.invocationCallOrder[2]);
   });
 
   it('expands only parts with sets for CSV while locking ordinary keys once', async () => {
     const cutting = { fseiban: 'A', fhincd: 'P', fsigencd: '1', fkojun: '1', productNo: '' };
-    const later = { ...cutting, fsigencd: '2', fkojun: '2' };
     const ordinary = { ...cutting, fseiban: 'B' };
     const tx = { productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([cutting]) },
       $queryRaw: vi.fn().mockResolvedValue([{ rowData: { FSEIBAN: 'A', FHINCD: 'P', FSIGENCD: '2', FKOJUN: '2' } }]), $executeRaw: vi.fn() };
     await acquireSessakuPieceLogicalLocks(tx as never, [ordinary, cutting, ordinary], { onlyPartsWithSets: true });
     expect(tx.$queryRaw.mock.calls[0][0].values).toEqual([PRODUCTION_SCHEDULE_DASHBOARD_ID, 'A', 'P']);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-    expect(tx.$executeRaw.mock.calls[0][1]).toEqual([cutting, later, ordinary].map((key) => `sessaku-pieces:${PRODUCTION_SCHEDULE_DASHBOARD_ID}:${encodeSessakuPieceKey(key)}`).sort());
+    expect(tx.$executeRaw.mock.calls[0][2]).toEqual([cutting, ordinary].map(sessakuPieceLockName).sort());
     tx.productionScheduleSessakuPieceSet.findMany.mockResolvedValue([]);
     tx.$queryRaw.mockClear(); tx.$executeRaw.mockClear();
     await acquireSessakuPieceLogicalLocks(tx as never, [ordinary], { onlyPartsWithSets: true });
     expect(tx.$queryRaw).not.toHaveBeenCalled();
-    expect(tx.$executeRaw.mock.calls[0][1]).toEqual([`sessaku-pieces:${PRODUCTION_SCHEDULE_DASHBOARD_ID}:${encodeSessakuPieceKey(ordinary)}`]);
+    expect(tx.$executeRaw.mock.calls[0][2]).toEqual([sessakuPieceLockName(ordinary)]);
   });
   describe('five-element parent IDs', () => {
     const key = { fseiban: 'S', fhincd: 'P', fsigencd: '021', fkojun: '10', productNo: '7' };

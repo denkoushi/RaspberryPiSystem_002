@@ -141,8 +141,7 @@ describe('refreshSupersededProductionScheduleRows', () => {
     const boardLockIndex = tx.$executeRaw.mock.calls.findIndex(([query]) => String(query).includes('sessaku-piece-board-states'));
     expect(boardLockIndex).toBe(hasPieceData ? 1 : 0);
     if (hasPieceData) {
-      expect(pieceLock?.[1]).toEqual(['10', '9'].map((number) =>
-        expect.stringContaining(JSON.stringify(['S', 'P', '200', '10', number]))));
+      expect(pieceLock?.[2]).toEqual([expect.stringContaining(JSON.stringify(['S', 'P']))]);
     } else {
       expect(pieceLock).toBeUndefined();
     }
