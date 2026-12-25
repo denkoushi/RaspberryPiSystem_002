@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { reportKioskException } from '../../errorTelemetry';
+
 import { clearPlanningBoardLocalSnapshots, createPlanningBoardSnapshotStore, normalizeScope } from './planningBoardSnapshotStore';
 import { mockSnapshotDb } from './planningBoardSnapshotTestDb';
 
@@ -48,6 +50,7 @@ it('keeps the last commit readable while a stalled worker is stopped and the sav
   await vi.advanceTimersByTimeAsync(15000);
   await saving;
   expect(terminate).toHaveBeenCalledOnce();
+  expect(reportKioskException).toHaveBeenCalledWith('window_error', expect.objectContaining({ message: 'Planning board snapshot worker unavailable' }));
   expect(db.current().board.snapshotId).toBe('two');
   db.lost.add([...db.lastDisplayed.values()][0]!.current);
   expect((await store.restore())?.board.snapshotId).toBe('one');
