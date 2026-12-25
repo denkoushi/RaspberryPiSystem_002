@@ -164,6 +164,10 @@
         - zero-edge-agent.service
         - status-agent.timer
 
+    # SSH 設定が失敗しても、更新したサービスの再起動を落とさない。
+    - name: Restart updated services before the SSH hardening
+      ansible.builtin.meta: flush_handlers
+
     - name: Apply the shared kiosk SSH hardening
       ansible.builtin.include_role:
         name: kiosk
