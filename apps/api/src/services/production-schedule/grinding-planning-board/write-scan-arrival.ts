@@ -11,7 +11,7 @@ import { GRINDING_EDGE_EVENT_PREFIX, isGrindingScanSiteKey } from '../../mobile-
 import { normalizeSlipToken } from '../../mobile-placement/mobile-placement-slip-match.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
-import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
+import { acquireProductionScheduleParentRowLockInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { compareProcessOrder } from '../process-order.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
@@ -24,6 +24,7 @@ import {
 import { acquireSessakuPieceLogicalLocks } from '../sessaku-pieces/piece-key.js';
 import { asRowData, planningBoardArrivalDate } from './shared.js';
 import { readWinnerRowsByIds } from './source.js';
+import { prelockPlanningSourceWrites } from './source-row-lock.js';
 import { ensurePlanningBoardState, lockState } from './state.js';
 import { readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 import { discoverSourceRows } from './write-source.js';
@@ -189,7 +190,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
       await acquireSessakuPieceLogicalLocks(client, pieceKeys);
       if (pieceKeys.length) await lockState(client, siteKey);
       // discoverGrindingScanSourceRowIds returns sorted, unique ids, so this keeps the board's lock order.
-      await acquireProductionScheduleParentRowLocksInTransaction(client, sourceRowIds);
+      await prelockPlanningSourceWrites(client, sourceRowIds);
       // A CSV import between discovery and the locks can replace a winner row; skipping it would mark a later process.
       if ((await readWinnerRowsByIds(client, sourceRowIds)).length !== sourceRowIds.length) {
         throw new ApiError(409, '日程データが更新されました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
@@ -309,6 +310,7 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
     await acquireSessakuPieceLogicalLocks(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, siteKey);
     await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
+    if (!pieceKeys.length) await prelockPlanningSourceWrites(client, [sourceRowId]);
     const current = await resolveCurrentProjectionInTransaction({
       client, siteKey, sourceRowIds: [sourceRowId], itemIds: [itemId], policy, allowPieceParent: true
     });

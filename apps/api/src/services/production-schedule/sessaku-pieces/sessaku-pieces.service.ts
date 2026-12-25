@@ -30,7 +30,7 @@ import { readRanks, readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '.
 import { type MountCompletionGuard } from '../grinding-planning-board/shared.js';
 import { ensurePlanningBoardState, stateOrder } from '../grinding-planning-board/state.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../policies/resource-category-policy.service.js';
-import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
+import { acquireProductionScheduleParentRowLockInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { sessakuPieceItemIds, acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, decodeSessakuPieceParentItemId, findSessakuPieceWinner, piecesReferencing, readSessakuPieceSet, readSessakuPieceSets, sessakuPieceKeyFromRow, encodeSessakuPieceKey, resolveSessakuPieceItemKeys, sessakuPieceConflict, sessakuPieceParentItemId, sessakuPieceSetWhere, type SessakuPieceLogicalKey } from './piece-key.js';
 import { reconcileSessakuPieceQuantities } from './piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
@@ -185,8 +185,6 @@ export async function runAutoUnitSplitBatch<T>(tx: Prisma.TransactionClient,
   await acquireSessakuPieceBoardStateLocks(tx);
   const rows = await readWinnerRowsByLogicalKeyFseibans(tx, [...new Set(keys.map((key) => key.fseiban))]);
   const selected = rows.filter((row) => lockedKeys.has(encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData))));
-  selected.sort((a, b) => a.id.localeCompare(b.id));
-  await acquireProductionScheduleParentRowLocksInTransaction(tx, selected.map((row) => row.id));
   if (selected.length) await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CsvDashboardRow"
     WHERE "id" IN (${Prisma.join(selected.map((row) => row.id))}) ORDER BY "id" FOR NO KEY UPDATE`);
   const batch: AutoUnitSplitBatch = { tx, raw, audit, keys, lockedKeys, rowIds: new Set(selected.map((row) => row.id)) };
@@ -289,7 +287,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
         const candidates = candidateRows.map((row) => sessakuPieceKeyFromRow(row.rowData));
         lockedKeys = await acquireSessakuPieceLogicalLocks(tx, [key, ...definitionKeys, ...candidates, ...discoveredKeys.values()]);
         await acquireSessakuPieceBoardStateLocks(tx);
-        for (const row of [...candidateRows].sort((a, b) => a.id.localeCompare(b.id))) {
+        for (const row of [...candidateRows].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) {
           await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
           await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR NO KEY UPDATE`;
           lockedRowIds.add(row.id);

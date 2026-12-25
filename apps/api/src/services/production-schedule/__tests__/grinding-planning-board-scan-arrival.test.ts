@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
     productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
   },
   lookup: vi.fn(), bySeiban: vi.fn(), purchases: vi.fn(), rows: vi.fn(), discover: vi.fn(), projection: vi.fn(), pieces: vi.fn(),
-  pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), parentLocks: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
+  pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
 }));
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.tx }));
@@ -27,7 +27,7 @@ vi.mock('../sessaku-pieces/piece-key.js', async importOriginal => ({
   ...await importOriginal<typeof import('../sessaku-pieces/piece-key.js')>(), acquireSessakuPieceLogicalLocks: mocks.pieceLocks
 }));
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({
-  acquireProductionScheduleParentRowLockInTransaction: mocks.parentLock, acquireProductionScheduleParentRowLocksInTransaction: mocks.parentLocks
+  acquireProductionScheduleParentRowLockInTransaction: mocks.parentLock
 }));
 vi.mock('../process-arrival.service.js', () => ({ enrichRowsWithProcessArrival: mocks.enrich }));
 vi.mock('../production-schedule-command.service.js', () => ({ setProductionScheduleRowCompletionIntent: mocks.complete }));
@@ -80,10 +80,12 @@ describe('grinding arrival scans', () => {
     expect(mocks.discover).toHaveBeenCalledWith([buildGrindingPlanningBoardRowItemId(row('r', '020').rowData)]);
     expect(mocks.projection).toHaveBeenCalledWith(expect.objectContaining({ allowPieceParent: true, itemIds: [] }));
     expect(mocks.pieceLocks.mock.invocationCallOrder[0]).toBeLessThan(mocks.stateLock.mock.invocationCallOrder[0]!);
-    expect(mocks.parentLocks).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['r']);
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(mocks.tx.$executeRaw.mock.calls[0][0].join('')).toContain('ORDER BY "id" FOR NO KEY UPDATE');
+    expect(mocks.tx.$executeRaw.mock.calls[0][2]).toEqual(['r']);
     expect(mocks.parentLock).not.toHaveBeenCalled();
-    expect(mocks.stateLock.mock.invocationCallOrder[0]).toBeLessThan(mocks.parentLocks.mock.invocationCallOrder[0]!);
-    expect(mocks.parentLocks.mock.invocationCallOrder[0]).toBeLessThan(mocks.projection.mock.invocationCallOrder[0]!);
+    expect(mocks.stateLock.mock.invocationCallOrder[0]).toBeLessThan(mocks.tx.$executeRaw.mock.invocationCallOrder[0]!);
+    expect(mocks.tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.projection.mock.invocationCallOrder[0]!);
     expect(first.upsert).not.toHaveBeenCalled();
   });
 
@@ -93,7 +95,8 @@ describe('grinding arrival scans', () => {
     mocks.discover.mockResolvedValue(new Map([['b', 'b'], ['a', 'a'], ['piece', 'b']]));
     mocks.projection.mockResolvedValue({ byItemId: new Map() });
     await run();
-    expect(mocks.parentLocks).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['a', 'b']);
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(mocks.tx.$executeRaw.mock.calls[0][2]).toEqual(['a', 'b']);
     expect(mocks.parentLock).not.toHaveBeenCalled();
   });
 
@@ -219,7 +222,8 @@ describe('grinding edge replay', () => {
     mocks.projection.mockResolvedValue({ byItemId: new Map([['next', item('next', '30')]]) });
     expect(await applyGrindingPlanningBoardScanArrival({ ...input, edgeRecord })).toEqual(firstResult);
     expect(firstResult).toMatchObject({ resolutionStatus: 'RESOLVED', arrival: { itemKey: 'r', resourceCd: 'G1' } });
-    expect(mocks.tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('FOR NO KEY UPDATE'))).toHaveLength(1);
     expect(arrival.create).toHaveBeenCalledOnce();
     expect(events.create).toHaveBeenCalledOnce();
   });

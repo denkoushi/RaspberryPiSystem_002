@@ -12,6 +12,7 @@ import { getResourceCategoryPolicy } from '../policies/resource-category-policy.
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { acquireSessakuPieceLogicalLocks } from '../sessaku-pieces/piece-key.js';
 import { assertItemRevision, planningBoardArrivalDate, resolveFirstProcessState } from './shared.js';
+import { prelockPlanningSourceWrites } from './source-row-lock.js';
 import { ensurePlanningBoardState, lockState } from './state.js';
 import { readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 import { discoverSourceRows } from './write-source.js';
@@ -33,6 +34,7 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
     await acquireSessakuPieceLogicalLocks(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, params.siteKey);
     await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
+    if (!pieceKeys.length) await prelockPlanningSourceWrites(client, [sourceRowId]);
     const current = await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client, siteKey: params.siteKey,
       sourceRowIds: [sourceRowId], itemIds: [params.itemId], policy, allowPieceParent: true });
     const item = current.byItemId.get(params.itemId)!;
@@ -95,6 +97,7 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
     await acquireSessakuPieceLogicalLocks(client, pieceKeys);
     if (pieceKeys.length) await lockState(client, params.siteKey);
     await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
+    if (!pieceKeys.length) await prelockPlanningSourceWrites(client, [sourceRowId]);
     const current = await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client, siteKey: params.siteKey,
       sourceRowIds: [sourceRowId], itemIds: [params.itemId], policy, allowPieceParent: true });
     const item = current.byItemId.get(params.itemId)!;

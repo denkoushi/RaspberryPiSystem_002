@@ -60,6 +60,13 @@ export async function refreshDroppedProductionScheduleResources(
             AND newer."status" = 'COMPLETED' AND newer."rowsProcessed" > 0
             AND newer."startedAt" > ${ingestStartedAt}
         )
+    ), changed AS MATERIALIZED (
+      -- Board saves lock source rows by ascending id; updating in plan order could deadlock with them.
+      SELECT r."id", c.dropped
+      FROM candidates c
+      JOIN "CsvDashboardRow" r ON r."id" = c."id"
+      WHERE c.dropped <> COALESCE(r."supersededReason" IN ('DROPPED_RESOURCE', 'ORDER_STATUS_X_AND_DROPPED_RESOURCE'), FALSE)
+      ORDER BY r."id" FOR NO KEY UPDATE OF r
     )
     UPDATE "CsvDashboardRow" r
     SET "supersededAt" = CASE
@@ -72,7 +79,7 @@ export async function refreshDroppedProductionScheduleResources(
           WHEN r."supersededReason" = 'ORDER_STATUS_X_AND_DROPPED_RESOURCE' THEN 'ORDER_STATUS_X'
         END)::"CsvDashboardRowSupersededReason",
         "updatedAt" = NOW()
-    FROM candidates c
+    FROM changed c
     WHERE r."id" = c."id"
       AND c.dropped <> COALESCE(r."supersededReason" IN ('DROPPED_RESOURCE', 'ORDER_STATUS_X_AND_DROPPED_RESOURCE'), FALSE)
   `);

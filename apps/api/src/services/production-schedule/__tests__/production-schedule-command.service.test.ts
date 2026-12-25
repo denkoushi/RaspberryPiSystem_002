@@ -232,7 +232,8 @@ describe('production-schedule-command.service', () => {
     if (field === 'processingType') await upsertProductionScheduleProcessingType({ rowId: 'row', locationKey: 'site', processingType: '' });
     if (field === 'dueDate') await upsertProductionScheduleDueDate({ rowId: 'row', locationKey: 'site', dueDateText: '' });
     expect(sharedScheduleFieldsRepository.updateRowNoteFields).toHaveBeenCalledExactlyOnceWith('row', { [field]: field === 'note' ? '' : null }, prisma);
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(field === 'dueDate' ? 2 : 1);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(field === 'dueDate' ? 3 : 2);
+    expect(String(vi.mocked(prisma.$executeRaw).mock.calls.at(-2)![0])).toContain('FOR NO KEY UPDATE');
     const [sql, rowId] = vi.mocked(prisma.$executeRaw).mock.calls.at(-1)!;
     expect(String(sql)).toContain('DELETE FROM "ProductionScheduleRowNote"');
     expect(String(sql)).toContain('"dueDate" IS NULL');

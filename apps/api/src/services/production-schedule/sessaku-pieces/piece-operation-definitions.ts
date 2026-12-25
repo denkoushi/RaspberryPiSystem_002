@@ -7,7 +7,6 @@ import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@p
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '../grinding-planning-board/source.js';
-import { acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, isGrindingPieceKey,
   sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId, type SessakuPieceLogicalKey, type SessakuPieceSet } from './piece-key.js';
@@ -34,9 +33,8 @@ export async function lockOperationDefinitionPieces(tx: Prisma.TransactionClient
   const boardSeibans = [...new Set(keys.filter((key) => displayedSeibans.has(key.fseiban.trim())).map((key) => key.fseiban))];
   const rows = boardSeibans.length ? await readWinnerRowsByLogicalKeyFseibans(tx, boardSeibans) : [];
   const rowIds = rows.filter((row) => locked.has(encodeSessakuPieceKey(sessakuPieceKeyFromRow(row.rowData))))
-    .map((row) => row.id).sort((a, b) => a.localeCompare(b));
+    .map((row) => row.id).sort();
   if (rowIds.length) {
-    await acquireProductionScheduleParentRowLocksInTransaction(tx, rowIds);
     await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ANY(${rowIds}::text[]) ORDER BY "id" FOR NO KEY UPDATE`;
     await prelockOrderAssignmentReleaseSlots(tx, rowIds);
   }

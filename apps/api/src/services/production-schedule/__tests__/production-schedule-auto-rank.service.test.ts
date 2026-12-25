@@ -136,11 +136,13 @@ describe('atomic auto rank', () => {
 
   it('takes the same parent and slot locks in the same order for reversed plans', async () => {
     await autoRankProductionScheduleOrder(request);
-    const firstLocks = locks.slice(0, 4);
+    const firstLocks = locks.slice(0, 5);
     committed = []; locks = [];
     await autoRankProductionScheduleOrder({ ...request, assignments: [...request.assignments].reverse() });
-    expect(locks.slice(0, 4)).toEqual(firstLocks);
-    expect(locks.slice(0, 4).every(args => String(args[0]).includes('pg_advisory_xact_lock'))).toBe(true);
+    expect(locks.slice(0, 5)).toEqual(firstLocks);
+    expect(String(locks[2]![0])).toContain('ORDER BY "id" FOR NO KEY UPDATE');
+    expect(locks[2]![2]).toEqual(['a', 'b']);
+    expect(firstLocks.filter(args => String(args[0]).includes('pg_advisory_xact_lock'))).toHaveLength(4);
   });
 
   it('rolls back assignments if learning event recording fails', async () => {
