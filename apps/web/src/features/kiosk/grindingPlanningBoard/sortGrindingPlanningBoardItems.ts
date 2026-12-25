@@ -99,22 +99,13 @@ export function sortMixedPlanningBoardLane(lane: GrindingPlanningBoardBar[]) {
   return lane.sort((left, right) => comparePlanningBoardBarOrder(left, right, enteredFirst));
 }
 
-export function compareGrindingPlanningBoardItems(
+function compareGrindingPlanningBoardItems(
   left: GrindingPlanningBoardItem,
   right: GrindingPlanningBoardItem,
   seibanOrder: ReadonlyMap<string, number>,
   allocation: PlanningBoardAllocation,
-  view: GrindingPlanningBoardView = 'seiban',
   rightOrder = seibanOrder
 ): number {
-  if (view === 'resource' && allocation === 'alternate') {
-    const band = compareNullableIsoDate(planningBoardRankBand(left, true), planningBoardRankBand(right, true));
-    if (band !== 0) return band;
-    const leftRank = resolveGrindingPlanningBoardRank(left, allocation) ?? UNKNOWN_ORDER;
-    const rightRank = resolveGrindingPlanningBoardRank(right, allocation) ?? UNKNOWN_ORDER;
-    if (leftRank !== rightRank) return leftRank - rightRank;
-  }
-
   const leftSeibanOrder = seibanOrder.get(left.fseiban) ?? UNKNOWN_ORDER;
   const rightSeibanOrder = rightOrder.get(right.fseiban) ?? UNKNOWN_ORDER;
   if (leftSeibanOrder !== rightSeibanOrder) return leftSeibanOrder - rightSeibanOrder;
@@ -178,7 +169,7 @@ export function sortGrindingPlanningBoardItems(
   const ranks = (order: readonly string[]) => new Map(order.map((fseiban, index) => [fseiban, index] as const));
   const merged = ranks(seibanOrder);
   if (view !== 'resource' || (allocation !== 'alternate' && board?.category !== 'all')) {
-    return items.slice().sort((left, right) => compareGrindingPlanningBoardItems(left, right, merged, allocation, view));
+    return items.slice().sort((left, right) => compareGrindingPlanningBoardItems(left, right, merged, allocation));
   }
   const byOrder = new Map<readonly string[], Map<string, number>>();
   const itemRanks = (item: GrindingPlanningBoardItem) => {
@@ -193,10 +184,10 @@ export function sortGrindingPlanningBoardItems(
   const keyed = items.map(item => ({
     item, order: itemRanks(item),
     band: allocation === 'alternate' ? planningBoardRankBand(item, true) : null,
-    rank: allocation === 'alternate' ? item.alternateRank ?? UNKNOWN_ORDER : 0
+    rank: allocation === 'alternate' ? resolveGrindingPlanningBoardRank(item, allocation) ?? UNKNOWN_ORDER : 0
   }));
   return keyed.sort((a, b) => compareNullableIsoDate(a.band, b.band) || a.rank - b.rank ||
-    compareGrindingPlanningBoardItems(a.item, b.item, a.order, allocation, 'seiban', b.order)
+    compareGrindingPlanningBoardItems(a.item, b.item, a.order, allocation, b.order)
   ).map(entry => entry.item);
 }
 
