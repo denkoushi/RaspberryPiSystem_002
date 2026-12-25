@@ -367,10 +367,13 @@ describe('fkojunst-status-mail-sync.pipeline', () => {
         upsert: vi.fn().mockResolvedValue({})
       },
       productionScheduleFkojunstMailStatus: {
+        findMany: vi.fn().mockResolvedValue([]),
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         createMany: vi.fn()
       },
-      productionScheduleFkojunstResourceSwapEvidence: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      productionScheduleFkojunstResourceSwapEvidence: {
+        findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 })
+      },
     };
     const client = {
       $transaction: vi.fn(async (work: (txArg: typeof tx) => Promise<unknown>) => work(tx))
@@ -422,9 +425,10 @@ describe('fkojunst-status-mail-sync.pipeline', () => {
       // 同じ工程の winner は別資源(041)にある。
       $queryRaw: vi.fn().mockResolvedValue([{ id: 'winner', fkojun: '01', fkoteicd: '041', fsezono: '123' }]),
       productionScheduleFkojunstResourceSwapEvidence: {
-        deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn(),
       },
-      productionScheduleFkojunstMailStatus: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) } };
+      productionScheduleFkojunstMailStatus: {
+        findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }) } };
     const client = { $transaction: vi.fn(async (fn: (arg: typeof tx) => Promise<unknown>) => fn(tx)) };
     const mail = toFkojunstMailNormalizedRow('src', { FSEZONO: '123', FKOJUN: '01', FKOTEICD: '021', FKOJUNST: 'P' }).row!;
     const result = await runFkojunstMailReplacementTransaction(client as never, { scanned: 1, dedupedRows: [mail],
@@ -473,10 +477,11 @@ describe('状態メールの分割読み', () => {
       productionScheduleProcessChangeResidualSnapshot: { upsert: vi.fn() },
       productionScheduleMissingStandardHoursProcess: { findMany: vi.fn().mockResolvedValue([]) },
       productionScheduleFkojunstMailStatus: {
+        findMany: vi.fn().mockResolvedValue([]),
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn().mockResolvedValue({ count: 1 })
       },
       productionScheduleFkojunstResourceSwapEvidence: {
-        deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn()
+        findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn()
       },
       productionScheduleSessakuPieceSet: { findFirst: vi.fn().mockResolvedValue(null) }
     };

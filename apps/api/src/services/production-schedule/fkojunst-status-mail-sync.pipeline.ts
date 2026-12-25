@@ -574,15 +574,16 @@ export async function runFkojunstMailReplacementTransaction(
       let matched = 0;
       let upserted = 0;
       let pruned = 0;
-      const write = async (rows: readonly FkojunstMailNormalizedRow[], retry: boolean) => {
+      // 変わった行だけを書く(入れ直すと全製番が「変わった」と記録される)。
+      const write = async (rows: readonly FkojunstMailNormalizedRow[]) => {
         await replaceMissingStandardHoursProcesses(tx, rows);
-        const result = await replaceFkojunstMailProjections(tx, rows, retry);
+        const result = await replaceFkojunstMailProjections(tx, rows, true);
         matched = result.matched;
         upserted += result.upserted;
         pruned += result.pruned;
       };
       if (params.scheduleProducts) await writeWithScheduleProducts(tx, params.dedupedRows, params.scheduleProducts, write);
-      else await write(params.dedupedRows, false);
+      else await write(params.dedupedRows);
 
       const hasPieces = normalized > 0 && await tx.productionScheduleSessakuPieceSet.findFirst({
         where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, pieces: { some: {} } }, select: { id: true }
