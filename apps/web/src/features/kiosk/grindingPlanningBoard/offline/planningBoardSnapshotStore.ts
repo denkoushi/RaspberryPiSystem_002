@@ -415,6 +415,8 @@ export function createPlanningBoardSnapshotStore() {
     for (const { ref } of others.slice(0, complete.length - MAX_SAVED_PLANNING_BOARD_SCOPES)) {
       await tx.objectStore('snapshots').delete(ref);
       await tx.objectStore('snapshots').delete(ref + ':delta');
+      // An interrupted load of this scope would otherwise never be deleted.
+      await tx.objectStore('snapshots').delete(ref.slice(0, ref.lastIndexOf(':') + 1) + 'partial');
     }
     await tx.done;
     const retained = new Set(await db.getAllKeys('snapshots'));
