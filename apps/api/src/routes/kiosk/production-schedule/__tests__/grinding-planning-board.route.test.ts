@@ -358,6 +358,40 @@ describe('grinding planning board process chips', () => {
     } finally { await app.close(); }
   });
 
+  const postChips = async (app: Awaited<ReturnType<typeof createApp>>, parts: Array<typeof part>, version: string) =>
+    (await app.inject({ method: 'POST', url, payload: { parts, version } })).json();
+  const versionedChips = (isCompleted: boolean) => ({ 'ORDER-1': [{ rowId: 'row-1', resourceCd: '305', isCompleted }] });
+
+  it('returns unchanged only while the parts order and chips stay the same', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const parts = [part, { ...part, fhincd: 'PART-2' }];
+    mocks.processChips.mockResolvedValue(versionedChips(false));
+    try {
+      const first = await postChips(app, parts, '');
+      expect(first).toEqual({ chipsByPartKey: versionedChips(false), version: expect.stringMatching(/^[0-9a-f]{32}$/) });
+      expect(await postChips(app, parts, first.version)).toEqual({ unchanged: true, version: first.version });
+
+      const reordered = await postChips(app, [...parts].reverse(), first.version);
+      expect(reordered).toEqual({ chipsByPartKey: versionedChips(false), version: expect.any(String) });
+      expect(reordered.version).not.toBe(first.version);
+
+      mocks.processChips.mockResolvedValue(versionedChips(true));
+      const changed = await postChips(app, parts, first.version);
+      expect(changed).toEqual({ chipsByPartKey: versionedChips(true), version: expect.any(String) });
+      expect(changed.version).not.toBe(first.version);
+    } finally { await app.close(); }
+  });
+
+  it('versions the empty reply for empty parts without reading chips', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    try {
+      const first = await postChips(app, [], '');
+      expect(first).toEqual({ chipsByPartKey: {}, version: expect.any(String) });
+      expect(await postChips(app, [], first.version)).toEqual({ unchanged: true, version: first.version });
+      expect(mocks.processChips).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
   it.each([1000, 1001])('bounds input before deduplication: %i parts', async (count) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     try {

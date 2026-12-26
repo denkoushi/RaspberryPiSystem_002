@@ -56,7 +56,8 @@ export const processChipsBodySchema: z.ZodType<GrindingPlanningBoardProcessChips
     fseiban: z.string().trim().min(1).max(100),
     productNo: z.string().trim().max(100),
     fhincd: z.string().trim().min(1).max(100)
-  })).max(1000)
+  })).max(1000),
+  version: z.string().max(64).optional()
 });
 
 const dueSchema = z.discriminatedUnion('kind', [

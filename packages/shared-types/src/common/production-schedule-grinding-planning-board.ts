@@ -20,6 +20,8 @@ export type GrindingPlanningBoardScheduleSource = (typeof GRINDING_PLANNING_BOAR
 
 export interface GrindingPlanningBoardProcessChipsRequest {
   parts: Array<{ fseiban: string; productNo: string; fhincd: string }>;
+  /** Version of the last response; send an empty string to start receiving versions. */
+  version?: string;
 }
 
 export interface GrindingPlanningBoardProcessChipsResponse {
@@ -30,6 +32,13 @@ export interface GrindingPlanningBoardProcessChipsResponse {
     resourceNames?: string[];
     isCompleted: boolean;
   }>>;
+  /** Present only when the request carried a version. */
+  version?: string;
+}
+
+export interface GrindingPlanningBoardProcessChipsUnchangedResponse {
+  unchanged: true;
+  version: string;
 }
 
 export type GrindingPlanningBoardDueScope =

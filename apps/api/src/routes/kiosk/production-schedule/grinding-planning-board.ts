@@ -46,7 +46,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
-import type { GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
 import { readPlanningBoardProcessChips } from '../../../services/production-schedule/grinding-planning-board/process-chips.js';
@@ -111,24 +111,29 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { keys } = z.object({ keys: z.array(z.string().min(1).max(5000)).max(10000) }).parse(request.body);
     return readBoardTimes(siteKey, keys, clientDevice.id);
   });
-  app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse> => {
+  app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse | GrindingPlanningBoardProcessChipsUnchangedResponse> => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
-    const { parts } = processChipsBodySchema.parse(request.body);
+    const { parts, version: knownVersion } = processChipsBodySchema.parse(request.body);
     const { scheduleSource } = z.object({ scheduleSource: scheduleSourceSchema }).parse(request.query);
-    if (parts.length === 0) return { chipsByPartKey: {} };
+    const reply = (chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey']) => {
+      if (knownVersion === undefined) return { chipsByPartKey };
+      const version = sha256Hex(JSON.stringify([scheduleSource, parts, chipsByPartKey])).slice(0, 32);
+      return version === knownVersion ? { unchanged: true as const, version } : { chipsByPartKey, version };
+    };
+    if (parts.length === 0) return reply({});
     const excluded = new Set(await readScheduleSourceExcludedFseibans(scheduleSource, [...new Set(parts.map((part) => part.fseiban))]));
     const uniqueParts = new Map(parts.filter((part) => !excluded.has(part.fseiban)).map((part) => [
       buildLeaderboardPartFooterChipLookupKey({ seibanJoinKey: part.fseiban, productNo: part.productNo, fhincd: part.fhincd }),
       part
     ]));
-    if (uniqueParts.size === 0) return { chipsByPartKey: {} };
+    if (uniqueParts.size === 0) return reply({});
     const chipsByPartKey = await readPlanningBoardProcessChips({
       parts: uniqueParts,
       locationKey: scope.deviceScopeKey,
       siteKey: scope.siteKey
     });
-    return { chipsByPartKey: chipsByPartKey ?? {} };
+    return reply(chipsByPartKey ?? {});
   });
 
   app.get('/kiosk/production-schedule/grinding-planning-board', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
