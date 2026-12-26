@@ -101,7 +101,7 @@ export type PlanningBoardOperationRequest = PlanningBoardSettingsRequest | Plann
   | { operationType: 'arrival'; payload: GrindingPlanningBoardArrivalRequest & { recorded: boolean } }
   | { operationType: 'first-process-arrival'; payload: GrindingPlanningBoardFirstProcessArrivalRequest }
   | { operationType: 'mount-timing'; payload: GrindingPlanningBoardMountTimingRequest }
-  | { operationType: 'completion'; payload: GrindingPlanningBoardArrivalRequest & { laneCategory?: GrindingPlanningBoardCategory; rowId: string; intent: 'complete' | 'incomplete'; expectedCompleted: boolean; overrideVersion: number } }
+  | { operationType: 'completion'; payload: GrindingPlanningBoardArrivalRequest & { laneCategory?: GrindingPlanningBoardCategory; omitLaneRevisions?: boolean; rowId: string; intent: 'complete' | 'incomplete'; expectedCompleted: boolean; overrideVersion: number } }
   | { operationType: 'rank'; payload: GrindingPlanningBoardRankRequest }
   | { operationType: 'pins'; payload: GrindingPlanningBoardPinsRequest }
   | { operationType: 'resource-order'; payload: GrindingPlanningBoardResourceOrderRequest }

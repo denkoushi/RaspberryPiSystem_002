@@ -34,7 +34,7 @@ type Rows = SessakuPiecesMutationResponse['pieces'];
 type Projection = { parents: Rows; pieces: Rows };
 
 export async function capturePieceRevisions(tx: Prisma.TransactionClient, current: Projection, params: {
-  siteKey: string; parentItemId: string; laneCategory?: GrindingPlanningBoardCategory; dueSource?: 'excel' | 'scaw';
+  siteKey: string; parentItemId: string; laneCategory?: GrindingPlanningBoardCategory; dueSource?: 'excel' | 'scaw'; omitLaneRevisions?: boolean;
 }, op?: BoardOperation, affected?: { key: SessakuPieceLogicalKey; rowId: string }[]) {
   const { siteKey, parentItemId, laneCategory, dueSource } = params;
   const related = (projection: Projection) => [...projection.parents.filter(row => row.itemId === parentItemId),
@@ -43,6 +43,7 @@ export async function capturePieceRevisions(tx: Prisma.TransactionClient, curren
   const previousItemRevisions = Object.fromEntries(rows.map(row => [row.itemId, row.itemRevision]));
   if (!op) return { previousItemRevisions };
   for (const row of rows) op.expected['item:' + row.itemId] = row.itemRevision;
+  if (params.omitLaneRevisions) return { previousItemRevisions };
   const state = await readState(tx, siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey }, tx);
   // Replacements inherit placement or fall back to the original resource.
