@@ -43,7 +43,7 @@ vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
   readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), lockSessakuPieceParts: vi.fn()
 }));
-vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn(), acquireProductionScheduleParentRowLocksInTransaction: vi.fn() }));
+vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn() }));
 vi.mock('../grinding-planning-board-resource-minutes.service.js', () => ({ getGrindingPlanningBoardResourceMinutes: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
   getResourceCategoryPolicy: vi.fn().mockResolvedValue({ cuttingExcludedResourceCds: [] }),
@@ -440,7 +440,8 @@ describe('atomic resource move with real item projection', () => {
     const state = await import('../grinding-planning-board/state.js');
     const locks = await import('../order-assignment/production-schedule-parent-row-lock.service.js');
     expect(pieces.lockSessakuPieceParts).toHaveBeenCalledOnce(); expect(state.lockState).toHaveBeenCalledOnce();
-    expect(locks.acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['other', 'row']);
+    expect(mocks.tx.$queryRaw.mock.calls[0]![0].join('')).toContain('ORDER BY "id" FOR NO KEY UPDATE');
+    expect(mocks.tx.$queryRaw.mock.calls[0]![2]).toEqual(['other', 'row']);
     expect(locks.acquireProductionScheduleParentRowLockInTransaction).not.toHaveBeenCalled();
     // Only the row lock uses $queryRaw now; the rank upsert uses $executeRaw.
     expect(mocks.tx.$queryRaw).toHaveBeenCalledOnce();
@@ -453,7 +454,7 @@ describe('atomic resource move with real item projection', () => {
     });
     expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).toHaveBeenCalledOnce();
     expect(atomic.items.map((item) => item.version)).toEqual([1, 3]);
-    const calls = [pieces.lockSessakuPieceParts, state.lockState, locks.acquireProductionScheduleParentRowLocksInTransaction, mocks.tx.$queryRaw]
+    const calls = [pieces.lockSessakuPieceParts, state.lockState, mocks.tx.$queryRaw]
       .map((fn) => vi.mocked(fn).mock.invocationCallOrder[0]!);
     expect(calls).toEqual([...calls].sort((a, b) => a - b));
   });
@@ -671,13 +672,13 @@ describe('atomic resource move with real item projection', () => {
       expect(writeRanks).not.toHaveBeenCalled();
     });
     it('locks the replacement winner and rejects the original revision', async () => {
-      const locks = await import('../order-assignment/production-schedule-parent-row-lock.service.js');
       const request = await guarded();
       mocks.source.readWinnerRowsByFseibans.mockResolvedValueOnce([{ ...other, id: 'replacement' }]);
       mocks.source.readRowDetails.mockResolvedValueOnce(new Map([['replacement', detail]]));
       mockLockedRows('replacement');
       await expect(updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
-      expect(locks.acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['replacement']);
+      expect(mocks.tx.$queryRaw).toHaveBeenCalledOnce();
+      expect(mocks.tx.$queryRaw.mock.calls[0]![2]).toEqual(['replacement']);
       expect(writeRanks).not.toHaveBeenCalled();
     });
     it('skips the rank SQL when every override already matches', async () => {

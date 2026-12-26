@@ -3,7 +3,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { findMaterialArrivalStatusByPart, materialArrivalLookupKey, type MaterialArrivalResult } from '../../purchase-order-lookup/material-arrival-status.service.js';
 import { findOutsourcedRoutingArrivalByItemId, type OutsourcedRoutingArrival } from '../outsourced-routing-arrival.service.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
-import { applyProcessOrders, partKey, processOrders, readArrivalProcesses, type ProcessOrders } from '../process-arrival.service.js';
+import { applyProcessOrders, noProcessOrders, partKey, processOrders, readArrivalProcesses, type ProcessOrders } from '../process-arrival.service.js';
 import { findLslhSurface } from './arrival-lookups.js';
 import { CHANGED_SINCE_PREV, CHANGES_UNKNOWN_SINCE_PREV, MAX_CHANGED_SEIBANS } from './planning-source-delta.js';
 
@@ -167,7 +167,7 @@ export async function prepareArrivalCache(retries = 3): Promise<ArrivalCache | u
       const found = processOrders(processes, isExcluded);
       const added = new Map<string, ProcessOrders>();
       for (const [part, key] of keys) {
-        const value = found.get(part) ?? { first: Infinity, incomplete: Infinity };
+        const value = found.get(part) ?? noProcessOrders();
         values.set(part, value);
         added.set(key, value);
       }
