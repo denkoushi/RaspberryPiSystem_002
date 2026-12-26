@@ -1,3 +1,5 @@
+import { gunzipSync } from 'node:zlib';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -272,6 +274,36 @@ it.each([false, true])('reads before deploy confirmation, retries and isolates s
   await vi.advanceTimersByTimeAsync(2000);
   expect(mocks.post).toHaveBeenCalledTimes(6);
   client.clear();
+});
+
+it('gzips a large chip request on a local terminal and drops one whose source changed while packing', async () => {
+  vi.unstubAllGlobals();
+  const board = { ...page('original', 'snapshot', 800), items: [{ ...item('c', 'own'), fhincd: 'P'.repeat(5000) }] };
+  const reply = (data: unknown) => ({ status: 200, headers: { date: new Date().toUTCString() }, data });
+  mocks.get.mockImplementation(async (path: string) => reply(path.endsWith('/resource-capacity')
+    ? { dailyHoursByResource: {}, runsThroughBreaksResources: [] } : board));
+  const data = { chipsByPartKey: { c: [] } };
+  mocks.post.mockImplementation(async () => reply(data));
+  const client = new QueryClient();
+  const settings = { ...config, localOperationEnabled: true };
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
+    <PlanningBoardOfflineProvider config={settings}>{children}</PlanningBoardOfflineProvider>
+  </QueryClientProvider>;
+  let packing!: () => void;
+  const started = new Promise<void>(resolve => { packing = resolve; });
+  const Native = globalThis.CompressionStream;
+  vi.stubGlobal('CompressionStream', class { constructor(format: CompressionFormat) { packing(); return new Native(format); } });
+  const hook = renderHook(({ source }: { source: 'general' | 'dCompany' }) =>
+    useOfflineChips(useOfflineBoard(params).data?.items ?? [], source), { wrapper, initialProps: { source: 'dCompany' } });
+  await act(async () => { await started; });
+  expect(mocks.post).not.toHaveBeenCalled();
+  hook.rerender({ source: 'general' });
+  await vi.waitFor(async () => { await flush(); expect(hook.result.current.data).toEqual(data); });
+  expect(mocks.post.mock.calls.map(([, , options]) => options.params)).toEqual([{ scheduleSource: 'general' }]);
+  const [, body, options] = mocks.post.mock.calls[0]!;
+  expect(options.headers).toMatchObject({ 'content-type': 'application/json', 'content-encoding': 'gzip' });
+  expect(JSON.parse(gunzipSync(Buffer.from(body as ArrayBuffer)).toString()).parts[0].fhincd).toBe('P'.repeat(5000));
+  hook.unmount(); client.clear();
 });
 
 it.each([false, true])('restores matching parts even with a new part (local=%s)', localOperationEnabled => {

@@ -38,6 +38,15 @@ describe('planning board process chips with a compressed request', () => {
     expect(compressed.json()).toEqual(plain.json());
   });
 
+  it('lets a browser on another origin send the compressed request', async () => {
+    const response = await app.inject({ method: 'OPTIONS', url, headers: {
+      origin: 'http://127.0.0.1:4173', 'access-control-request-method': 'POST',
+      'access-control-request-headers': 'content-encoding,content-type,x-client-key'
+    } });
+    expect(response.statusCode).toBe(204);
+    expect(String(response.headers['access-control-allow-headers']).toLowerCase()).toContain('content-encoding');
+  });
+
   it('limits the size after unpacking', async () => {
     const response = await send(gzipSync(JSON.stringify({ parts: [], padding: 'x'.repeat(2 * 1024 * 1024) })), gzip);
     expect(response.statusCode).toBe(413);
