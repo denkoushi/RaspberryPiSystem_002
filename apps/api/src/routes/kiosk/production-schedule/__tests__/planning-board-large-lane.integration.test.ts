@@ -377,6 +377,25 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs), itemChecks: [ref],
         move: { ...ref, resourceCd: '022', expectedMountedResourceCd: null } });
       expect(res.statusCode, res.body.slice(0, 500)).toBe(200);
+      const { clearPlanningSourcesForTests } = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-cache.js');
+      const { readPlanningLanes } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
+      const { lockState } = await import('../../../../services/production-schedule/grinding-planning-board/state.js');
+      const { getResourceCategoryPolicy } = await import('../../../../services/production-schedule/policies/resource-category-policy.service.js');
+      const { savedPlanningLaneRevisions } = await import('../../../../services/production-schedule/grinding-planning-board/lane-revisions.js');
+      const read = () => db.$transaction(async tx => {
+        const current = await readPlanningLanes(tx, siteKey, await lockState(tx, siteKey),
+          await getResourceCategoryPolicy({ siteKey }, tx), 'excel', ['022'], [], { category: 'cutting' });
+        return { rowIds: current.rows.map(row => row.id).sort(), progress: current.progressRows, items: [...current.byItemId],
+          revisions: savedPlanningLaneRevisions(current, current.byItemId.values(), [], ['022'], 'cutting') };
+      }, { timeout: 30000 });
+      const warm = await read();
+      expect(warm.rowIds).toContain(mover.sourceRowId);
+      const restore = clearPlanningSourcesForTests();
+      try {
+        expect(await read()).toEqual(warm);
+      } finally {
+        restore();
+      }
     }, 60000);
 
     it('tracks hidden pieces and test bars across warm reads without load', async () => {

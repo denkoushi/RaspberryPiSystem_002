@@ -133,11 +133,20 @@ export async function readPlanningSource(params: {
   const byId = new Map(progressRows.map(row => [row.id, row]));
   const orderedProgress = scopedRows.flatMap(row => byId.get(row.id) ?? []);
   const pieceSets = params.deferPieces ? undefined : await readSessakuPieceSets(client, plannedRows);
+  const incompleteLanes = new Set<string>();
+  if (params.deferPieces) seibanResources.forEach(({ fseiban, resourceCd }) => {
+    // The display category predicate trims only spaces, while lanes trim all JS whitespace.
+    if (resourceCd && (/[^\x20-\x7e]/u.test(resourceCd.trim()) ||
+        (params.category !== 'all' && resourceCd.trim() !== resourceCd.replace(/^ +| +$/g, '')))) {
+      incompleteLanes.add(fseiban);
+    }
+  });
   const details = new Map(plannedRows.map((row) => [row.id, planningDetailToRowDetail(row)]));
   return {
     baseWhere,
     plantRegisteredFseibans: plantScope && registeredSeibansForPlant(registered, seibanResources, plantScope, policy),
     generationToken,
+    ...(params.deferPieces ? { incompleteLanes } : {}),
     rows: plannedRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
     details,
     pieceSets,
