@@ -2715,7 +2715,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
     fireEvent.pointerUp(bar, { pointerId: 42, clientX: x, clientY: 120 });
     if (scenario === 'move failure') {
-      expect(mocks.resourceMove).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(mocks.resourceMove).toHaveBeenCalledTimes(1));
       expect(mocks.overrides).not.toHaveBeenCalled();
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('保存できませんでした'));
       expect(mocks.resourceOrderBulk).not.toHaveBeenCalled();

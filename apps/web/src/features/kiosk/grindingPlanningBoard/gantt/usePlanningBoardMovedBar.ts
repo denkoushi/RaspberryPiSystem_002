@@ -41,25 +41,41 @@ function appendPart({ track, copy, left }: Position) {
 
 function show({ board, itemId, parts }: Preview) {
   if (parts.some(part => !part.track.isConnected)) return;
-  const originals = buttons(board, itemId);
-  for (const button of originals) button.style.visibility = 'hidden';
+  const originals = new Set<HTMLElement>();
+  const hide = () => {
+    for (const button of buttons(board, itemId)) {
+      originals.add(button);
+      button.style.visibility = 'hidden';
+    }
+  };
+  hide();
   parts.forEach(appendPart);
-  return () => {
+  // A row can remount while the write is waiting for paint.
+  const observer = new MutationObserver(() => {
+    if (parts.some(part => !part.copy.isConnected)) remove();
+    else hide();
+  });
+  observer.observe(board, { childList: true, subtree: true });
+  function remove() {
+    observer.disconnect();
     for (const { copy } of parts) copy.remove();
     for (const button of originals) button.style.removeProperty('visibility');
-  };
+  }
+  return remove;
 }
 
 export function usePlanningBoardMovedBar(enqueue: (write: PlanningBoardWrite) => boolean, history: { current: number }) {
-  const [pending, setPending] = useState<Preview[]>([]);
-  const active = useRef<{ preview: Preview; accepted: boolean } | null>(null);
+  const pending = useRef<((event?: Event) => void) | null>(null);
+  const [handoff, setHandoff] = useState(0);
+  const shown = useRef(new Map<string, () => void>());
+  const active = useRef<{ cancel: () => void; accepted: boolean } | null>(null);
   const origin = useRef<(Preview & { track: HTMLElement; id: number; width: string }) | null>(null);
 
   // Observe only synchronous registrations made by this drop or undo.
   const enqueueWrite = useCallback((write: PlanningBoardWrite) => {
     const action = active.current;
     if (!action) return enqueue(write);
-    const cancel = () => setPending(list => list.filter(entry => entry !== action.preview));
+    const { cancel } = action;
     const accepted = enqueue({ ...write,
       onFailed: error => { cancel(); write.onFailed?.(error); },
       onDiscarded: () => { cancel(); write.onDiscarded?.(); }
@@ -68,15 +84,47 @@ export function usePlanningBoardMovedBar(enqueue: (write: PlanningBoardWrite) =>
     return accepted;
   }, [enqueue]);
 
-  const run = useCallback((preview: Preview, register: () => void) => {
-    const action = { preview, accepted: false };
-    active.current = action;
-    try { register(); } finally { active.current = null; }
-    if (action.accepted) setPending(list => [...list.filter(entry => entry.itemId !== preview.itemId), preview]);
-    return action.accepted;
+  const run = useCallback((preview: Preview, register: () => void, source?: HTMLElement, remember?: () => void) => {
+    const { itemId } = preview;
+    shown.current.get(itemId)?.();
+    const remove = show(preview);
+    if (!remove) return register();
+    let removed = false;
+    const cancel = () => {
+      if (shown.current.get(itemId) === cancel) shown.current.delete(itemId);
+      if (removed) return;
+      removed = true;
+      remove();
+    };
+    let timer: number | undefined;
+    const flush = (event?: Event) => {
+      if (pending.current !== flush) return;
+      // Pointer capture can send the drag's own click back to the source.
+      if (event?.type === 'click' && source?.contains(event.target as Node)) return;
+      pending.current = null;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      window.clearTimeout(deadline);
+      const action = { cancel, accepted: false };
+      active.current = action;
+      try { register(); } finally {
+        active.current = null;
+        if (action.accepted && !removed) {
+          remember?.();
+          shown.current.set(itemId, cancel);
+          setHandoff(value => value + 1);
+        } else cancel();
+      }
+    };
+    pending.current = flush;
+    const deadline = window.setTimeout(flush, 100);
+    const frame = requestAnimationFrame(() => {
+      if (pending.current === flush) timer = window.setTimeout(flush, 0);
+    });
   }, []);
 
   const place = useCallback<Place>((source, parts, drop, register) => {
+    pending.current?.();
     const board = forwardDropBoard(source);
     const from = source.closest<HTMLElement>('[data-gantt-track]');
     const itemId = source.dataset.ganttBarItem;
@@ -112,29 +160,37 @@ export function usePlanningBoardMovedBar(enqueue: (write: PlanningBoardWrite) =>
       }
       moved.push({ ...part, track: destination, left: part.left + delta });
     }
-    if (run({ board, itemId, parts: moved }, register)) {
+    run({ board, itemId, parts: moved }, register, source, () => {
       origin.current = { board, itemId, parts, track: from, width: from.style.width, id: history.current };
-    }
+    });
   }, [history, run]);
 
   const undo = (id: number | undefined, register: () => void) => {
+    pending.current?.();
     const saved = origin.current;
     if (!saved || saved.id !== id || !saved.track.isConnected || saved.track.style.width !== saved.width) return register();
     if (!buttons(saved.board, saved.itemId).length || saved.parts.some(part => !part.track.isConnected)) return register();
     run({ ...saved, parts: saved.parts.map(part => ({ ...part, copy: part.copy.cloneNode(true) as HTMLElement })) }, register);
   };
 
+  // Both queues publish their optimistic update during registration.
   useLayoutEffect(() => {
-    if (!pending.length) return;
-    const cleanups = pending.map(show);
-    // Leave a paint between the synchronous write and the full layout.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setPending(list => list === pending ? [] : list));
-    });
+    shown.current.forEach(cancel => cancel());
+  }, [handoff]);
+
+  useLayoutEffect(() => {
+    const copies = shown.current;
+    const flush = (event: Event) => pending.current?.(event);
+    const hide = (event: Event) => { if (document.hidden) flush(event); };
+    const events = ['pointerdown', 'keydown', 'click', 'popstate', 'hashchange', 'pagehide', 'beforeunload'];
+    events.forEach(name => window.addEventListener(name, flush, true));
+    document.addEventListener('visibilitychange', hide, true);
     return () => {
-      cancelAnimationFrame(frame);
-      for (const cleanup of cleanups) cleanup?.();
+      events.forEach(name => window.removeEventListener(name, flush, true));
+      document.removeEventListener('visibilitychange', hide, true);
+      pending.current?.();
+      copies.forEach(cancel => cancel());
     };
-  }, [pending]);
-  return { enqueueWrite, place, undo, holding: pending.length > 0 };
+  }, []);
+  return { enqueueWrite, place, undo };
 }

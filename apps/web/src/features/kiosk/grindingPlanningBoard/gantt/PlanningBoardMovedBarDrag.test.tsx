@@ -9,9 +9,10 @@ import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function drag(mode: 'flat' | 'folded' | 'empty' | 'other row' | 'split' | 'zero' | 'later') {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
@@ -76,10 +77,13 @@ function drag(mode: 'flat' | 'folded' | 'empty' | 'other row' | 'split' | 'zero'
   fireEvent.pointerDown(grabbed, { button: 0, clientX: 100, clientY: 10 });
   fireEvent.pointerMove(grabbed, { clientX: 20, clientY: 120 });
   fireEvent.pointerUp(grabbed, { clientX: 20, clientY: 120 });
-  expect(enqueue).toHaveBeenCalledTimes(1);
+  fireEvent.click(grabbed, { detail: 1 });
+  expect(enqueue).toHaveBeenCalledTimes(empty ? 1 : 0);
   const copies = (key: string) => Array.from(lane(key).querySelectorAll<HTMLElement>('button[aria-hidden="true"]'));
   return { originals, copies, undo: () => {
-    for (let i = 0; i < 2; i++) act(() => frames.splice(0).forEach(callback => callback(0)));
+    act(() => frames.splice(0).forEach(callback => callback(0)));
+    act(() => { vi.advanceTimersByTime(0); });
+    expect(enqueue).toHaveBeenCalledOnce();
     act(undo);
   } };
 }
