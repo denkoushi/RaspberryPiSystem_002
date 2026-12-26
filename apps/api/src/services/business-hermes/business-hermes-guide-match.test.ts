@@ -14,6 +14,37 @@ const bolt = {
 describe('matchesGuideTarget', () => {
   it.each([
     ['手順3: マーカー3のボルト M8x25 を対角の順に締め付ける。締付トルクは 24 N·m(22〜26 N·m)。', true],
+    ['24 N·m で M8x25 を締める。42 N·m で M10x30 を締める。', true],
+    ['42 N·m で M8x25 を締める。24 N·m で M10x30 を締める。', false],
+    ['M8x25 を仮止め。M10x30 48 N·m', true],
+    ['M8x25 を仮止め。M10x30 24 N·m', true],
+    ['M8x25、42 Nm; M10x30 24 Nm', false],
+    ['42 Nm\nM8x25', false],
+    ['M8x25 24〜48 Nm', false],
+    ['M8x25 22〜26 N·m', true],
+    ['M8x25 24 N·m(22〜26 N·m)', true],
+    ['M8x25 22 Nm、26 Nm', false],
+    ['M8x25 24±2 N·m', true],
+    ['締付トルク 24±2 N·m', true],
+    ['24 N·m ±2', true],
+    ['M8x25 42±2 N·m', false],
+    ['M8x25 42±24 N·m', false],
+    ['M8x25 締付トルク(N·m)：42', false],
+    ['M8x25 締付トルク(N·m)：24', true],
+    ['M8x25 締付トルク 42', false],
+    ['M8x25 締付トルク 24', true],
+    ['M8x25 トルクレンチ 42', true],
+    ['M8x25 締付トルク 2回', true],
+    ['M8x25 締付トルク 42 N', false],
+    ['M8x25 でブラケット(2 kg)を固定する', true],
+    ['M8x25 図3 No.5 参照', true],
+    ['M8×25×4本 24 N·m', true],
+    ['M8×25 × 6本 24 N·m', true],
+    ['M8×4本 24 N·m', true],
+    ['M8×16×4本 24 N·m', false],
+    ['M8×1.25 24 N·m', true],
+    ['M8×1.25×25 24 N·m', true],
+    ['M8×1.25×16 24 N·m', false],
     ['3 M8x25 24 N·m 対角に締付', true],
     ['M8 × 25 を対角に締める', true],
     ['M8X25 ... 24N・m ... M10x30 ... 48 N·m', true],
@@ -52,12 +83,21 @@ describe('matchesGuideTarget', () => {
     ['M5×30 / ステンレス / A2', 'm 5 X 30', true],
     ['M5×30 / ステンレス / A2', 'M5X16', false],
     ['M5', 'M5X16', true],
+    ['六角穴付ボルト M8x25', 'M8x25 24 N·m', true],
+    ['CROP-BOLT', 'CROP-BOLT を締める。M5×10 は 8 N·m', true],
     ['CROP-BOLT', '対象はCROP-BOLTです', true],
     ['CROP-BOLT', 'XCROP-BOLT', false],
     ['CROP-BOLT', 'CROP-BOLT2', false],
     ['CROP-BOLT', 'CROP-BOLT 42Nm M8 24Nm', false]
   ])('%s と %s → %s', (boltSpec, body, expected) => {
     expect(matchesGuideTarget(body, { ...bolt, boltSpec })).toBe(expected);
+  });
+
+  it.each(['M5×10 4.5±0.5 N·m', 'M5×10 46±5 kgf·cm'])('%s の許容差は比較しない', (body) => {
+    expect(matchesGuideTarget(body, {
+      ...bolt, boltSpec: 'M5×10', nominalTorque: new Prisma.Decimal(4.5),
+      lowerLimit: new Prisma.Decimal(4), upperLimit: new Prisma.Decimal(5)
+    })).toBe(true);
   });
 
   it.each([

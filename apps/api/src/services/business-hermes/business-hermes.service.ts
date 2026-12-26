@@ -504,6 +504,10 @@ export class BusinessHermesService {
     const evidence = [context.evidence];
     if (!context.procedureBody) return this.unavailable(input, evidence, 'PROCEDURE_BODY_UNAVAILABLE');
     if (!matchesGuideTarget(context.procedureBody, context.bolt)) {
+      logger.warn({
+        reasonCode: 'PROCEDURE_TARGET_MISMATCH', sessionId: input.sessionId,
+        boltSpec: context.bolt.boltSpec, documentId: context.evidence.documentId
+      }, 'Business Hermes guide procedure rejected');
       return { status: 'unknown', uiRevision: input.uiRevision, message: null, targetKey: null, evidence, reasonCode: 'PROCEDURE_TARGET_MISMATCH' };
     }
     const config = this.config;

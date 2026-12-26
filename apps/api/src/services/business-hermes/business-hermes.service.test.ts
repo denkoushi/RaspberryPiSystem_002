@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { logger } from '../../lib/logger.js';
+
 const { prismaMock, imageStorageMock, imageOcrLayoutMock } = vi.hoisted(() => ({
   prismaMock: {
     kioskDocument: { findUnique: vi.fn() },
@@ -270,6 +272,7 @@ describe('BusinessHermesService', () => {
 
   it('rejects a different bolt before acquiring the runtime or sending to Hermes', async () => {
     const session = createSession();
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     session.template.procedureSteps[0].instructionText = 'M4x6 を 10 N-m で締める。';
     const runtime = { ensureReady: vi.fn(), release: vi.fn(), getMode: vi.fn(() => 'on_demand' as const) };
     const fetchImpl = vi.fn();
@@ -286,6 +289,10 @@ describe('BusinessHermesService', () => {
       status: 'unknown', uiRevision: 'r1', message: null, targetKey: null,
       evidence: [{ documentId: 'procedure-1', bodyAvailable: true }], reasonCode: 'PROCEDURE_TARGET_MISMATCH'
     });
+    expect(warn.mock.calls).toEqual([[{
+      reasonCode: 'PROCEDURE_TARGET_MISMATCH', sessionId: 'session-1', boltSpec: 'M8', documentId: 'procedure-1'
+    }, 'Business Hermes guide procedure rejected']]);
+    warn.mockRestore();
     expect(runtime.ensureReady).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
   });
