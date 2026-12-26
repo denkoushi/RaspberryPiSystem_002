@@ -229,7 +229,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       onSaved: (result) => { clearPreview?.(); tests.accept(result); onSaved(); }, onFailed: () => { clearPreview?.(); onFailed?.(); }, reportFailure,
       onDiscarded: () => { clearPreview?.(); reportFailure?.(); }
     }, baseline?.origin);
-    if (queued && !localOperationEnabled) clearPreview = tests.previewOrder?.(snapshot.itemIds); return queued;
+    if (queued && !localOperationEnabled) clearPreview = tests.previewOrder?.(ranks); return queued;
   };
   const handleOrderScan = (productNo: string): string | null => {
     let item: GrindingPlanningBoardItem | undefined;
