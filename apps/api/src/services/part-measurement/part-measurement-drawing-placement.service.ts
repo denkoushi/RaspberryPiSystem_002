@@ -10,7 +10,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION } from './part-measurement-drawing-dimension-map-payload.js';
 import { getPartMeasurementDrawingDimensionMapService } from './part-measurement-drawing-dimension-map.service.js';
-import { BASELINE_PLACEMENT_RANKING_METHOD, BASELINE_PLACEMENT_VERSION, touchedFeedback } from './part-measurement-drawing-baseline-placement-import.js';
+import { BASELINE_PLACEMENT_RANKING_METHOD, touchedFeedback } from './part-measurement-drawing-baseline-placement-import.js';
 import { getPartMeasurementDrawingOcrService } from './part-measurement-drawing-ocr.service.js';
 import {
   chooseSourceSibling,
@@ -30,7 +30,7 @@ import { transferItemsSemantically, unplacedSemanticItems } from './part-measure
 import { FINAL_NO_MATCH_METHOD, siblingMatchesSchema, SIBLING_MATCH_VERSION } from './part-measurement-drawing-sibling-match.js';
 import { PartMeasurementDrawingSiblingMatchService } from './part-measurement-drawing-sibling-match.service.js';
 
-import { BASELINE_KINDS_BY_PROCESS_GROUP, rejectForProcess } from './part-measurement-drawing-placement-feedback.js';
+import { BASELINE_KINDS_BY_PROCESS_GROUP, isBaselineProposalForProcess, rejectForProcess } from './part-measurement-drawing-placement-feedback.js';
 
 export const currentPlacementVersion = (processGroup: PartMeasurementProcessGroup) =>
   processGroup === 'CUTTING' && env.INSPECTION_DRAWING_LAYOUT_PLACEMENT_ENABLED ? 'layout-v2' :
@@ -95,7 +95,9 @@ async function selectBaselineRun(visualTemplateId: string, drawingImageFingerpri
   });
   const decided = runs.filter((run) => run.placementFeedback?.length || run.proposals.some((p) => p.decidedAt != null));
   const candidates = decided.length ? decided : runs;
-  return candidates.find((run) => run.placementVersion === BASELINE_PLACEMENT_VERSION) ?? candidates[0];
+  const versionNumber = (run: (typeof candidates)[number]) => Number(/^baseline-v(\d+)$/.exec(run.placementVersion)?.[1] ?? 0);
+  // The sort is stable, so equal versions keep the newest-first order.
+  return [...candidates].sort((a, b) => versionNumber(b) - versionNumber(a))[0];
 }
 
 type EnsureRunResult = { status: 'map-pending'; run: null } | { status: 'ready' | 'no-sibling'; run: PlacementRun };
@@ -154,12 +156,15 @@ export type BaselineExistingItem = PlacementExistingItem & { origin?: { proposal
 
 /** True when an existing item with the same label and nominal sits near the proposal's marker or anchor; items without a marker count as near. */
 export function baselineItemAlreadyExists(
-  proposal: { id?: string; measurementLabel: string; nominalValue: number; markerXRatio: number | null; markerYRatio: number | null; anchorXRatio: number | null; anchorYRatio: number | null },
+  proposal: { id?: string; depthMode?: 'measured' | 'through'; measurementLabel: string; nominalValue: number; markerXRatio: number | null; markerYRatio: number | null; anchorXRatio: number | null; anchorYRatio: number | null },
   existing: readonly BaselineExistingItem[]
 ): boolean {
   return existing.some((item) => {
     if (item.origin) return item.origin.proposalId === proposal.id;
-    if (item.measurementLabel !== proposal.measurementLabel || item.nominalValue !== proposal.nominalValue) return false;
+    if (item.measurementLabel !== proposal.measurementLabel) return false;
+    // A saved through point may have no nominal, while the proposal column stores zero.
+    const bothThrough = proposal.depthMode === 'through' && item.depthMode === 'THROUGH';
+    if (!bothThrough && item.nominalValue !== proposal.nominalValue) return false;
     if (item.markerXRatio === null || item.markerYRatio === null) return true;
     const near = (x: number | null, y: number | null) =>
       x !== null && y !== null && Math.hypot(item.markerXRatio! - x, item.markerYRatio! - y) <= BASELINE_TWIN_NEAR_DISTANCE;
@@ -373,12 +378,12 @@ export class PartMeasurementDrawingPlacementService {
   private async baselineExistingItems(visualTemplateId: string, processGroup: PartMeasurementProcessGroup): Promise<BaselineExistingItem[]> {
     const items = await prisma.partMeasurementTemplateItem.findMany({
       where: { template: { visualTemplateId, isActive: true, processGroup } },
-      select: { measurementLabel: true, nominalValue: true, markerXRatio: true, markerYRatio: true,
+      select: { measurementLabel: true, nominalValue: true, depthMode: true, markerXRatio: true, markerYRatio: true,
         placementFeedback: { where: { action: 'SAVED' }, select: { proposalId: true } } }
     });
     return items.map((item) => ({
       origin: item.placementFeedback?.[0],
-      measurementLabel: item.measurementLabel, nominalValue: numeric(item.nominalValue),
+      measurementLabel: item.measurementLabel, nominalValue: numeric(item.nominalValue), depthMode: item.depthMode,
       markerXRatio: item.markerXRatio == null ? null : item.markerXRatio.toNumber(),
       markerYRatio: item.markerYRatio == null ? null : item.markerYRatio.toNumber()
     }));
@@ -393,15 +398,14 @@ export class PartMeasurementDrawingPlacementService {
     const drawingImageFingerprint = await this.drawingOcrService.getCurrentFingerprint(visualTemplateId);
     const run = await selectBaselineRun(visualTemplateId, drawingImageFingerprint);
     if (!run) return null;
-    const kinds = BASELINE_KINDS_BY_PROCESS_GROUP[processGroup];
-    if (!kinds) return null;
+    if (!BASELINE_KINDS_BY_PROCESS_GROUP[processGroup]) return null;
     const existingItems = await this.baselineExistingItems(visualTemplateId, processGroup);
     const proposals = run.proposals
       .filter(({ status, dimension }) =>
         (status === 'PROPOSED' || status === 'APPROVED') &&
-        dimension !== null && typeof dimension === 'object' && 'kind' in dimension &&
-        typeof dimension.kind === 'string' && kinds.includes(dimension.kind) &&
-        !(Array.isArray(dimension.rejectedProcessGroups) && dimension.rejectedProcessGroups.includes(processGroup))
+        isBaselineProposalForProcess(dimension, processGroup) &&
+        !(dimension !== null && typeof dimension === 'object' && 'rejectedProcessGroups' in dimension &&
+          Array.isArray(dimension.rejectedProcessGroups) && dimension.rejectedProcessGroups.includes(processGroup))
       )
       .map((row) => ({ ...toEditorProposal(row), markerAtRatio: true as const }))
       .filter((row) => !baselineItemAlreadyExists(row, existingItems));

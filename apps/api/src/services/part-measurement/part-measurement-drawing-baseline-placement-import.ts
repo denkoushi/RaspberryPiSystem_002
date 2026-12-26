@@ -15,7 +15,8 @@ export const touchedFeedback = {
 } satisfies Prisma.PartMeasurementDrawingPlacementRun$placementFeedbackArgs;
 
 const ratio = z.number().min(0).max(1);
-const baselineProposalSchema = z.object({
+// Strict so that a field this version does not know fails the import instead of being dropped.
+const baselineProposalSchema = z.strictObject({
   sortOrder: z.number().int(),
   kind: z.string(),
   measurementLabel: z.string().min(1),
@@ -27,7 +28,14 @@ const baselineProposalSchema = z.object({
   markerYRatio: ratio,
   anchorXRatio: ratio,
   anchorYRatio: ratio,
-  leader: z.tuple([z.number(), z.number()]).nullable()
+  leader: z.tuple([z.number(), z.number()]).nullable(),
+  processGroups: z.array(z.enum(['CUTTING', 'GRINDING'])).min(1)
+    .refine((groups) => new Set(groups).size === groups.length, 'duplicate processGroups').optional(),
+  depthMode: z.enum(['measured', 'through']).optional()
+}).superRefine(({ depthMode, nominalValue, lowerLimit, upperLimit }, ctx) => {
+  if (depthMode === 'through' && [nominalValue, lowerLimit, upperLimit].some((value) => value !== 0)) {
+    ctx.addIssue({ code: 'custom', path: ['depthMode'], message: 'through requires zero nominalValue and limits' });
+  }
 });
 const proposalList = z.array(baselineProposalSchema);
 const uniqueOrders = (rows: z.infer<typeof proposalList>, ctx: z.RefinementCtx) => {
@@ -39,7 +47,7 @@ const uniqueOrders = (rows: z.infer<typeof proposalList>, ctx: z.RefinementCtx) 
 };
 export const baselineProposalListSchema = proposalList.max(300).superRefine(uniqueOrders);
 export const baselinePlacementImportSchema = z.object({
-  version: z.enum(['baseline-v1', BASELINE_PLACEMENT_VERSION]),
+  version: z.string().regex(/^baseline-v[1-9]\d*$/),
   drawings: z.array(z.object({
     visualTemplateId: z.string().min(1),
     imageSha256: z.string().min(1),
@@ -91,14 +99,15 @@ const proposalData = (visualTemplateId: string, runId: string, proposal: Baselin
   nominalValue: proposal.nominalValue,
   lowerLimit: proposal.lowerLimit,
   upperLimit: proposal.upperLimit,
-  depthMode: 'MEASURED' as const,
+  depthMode: proposal.depthMode === 'through' ? 'THROUGH' as const : 'MEASURED' as const,
   valueKind: 'NUMERIC' as const,
   markerXRatio: proposal.markerXRatio,
   markerYRatio: proposal.markerYRatio,
   dimension: {
     // The reason is explanatory text for operators of the import; it is stored under `reason`, not `text`, so the kiosk never shows it.
     reason: proposal.reason, xRatio: proposal.anchorXRatio, yRatio: proposal.anchorYRatio,
-    kind: proposal.kind, leader: proposal.leader
+    kind: proposal.kind, leader: proposal.leader,
+    ...(proposal.processGroups && { processGroups: proposal.processGroups })
   } satisfies Prisma.InputJsonObject,
   candidates: []
 });
