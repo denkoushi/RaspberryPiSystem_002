@@ -9,7 +9,7 @@ import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 
 import { buildPlanningBoardGanttLayout, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { usePlanningBoardGantt } from './usePlanningBoardGantt';
-import { usePlanningBoardMovedBar } from './usePlanningBoardMovedBar';
+import { snapshotMovedBar, usePlanningBoardMovedBar } from './usePlanningBoardMovedBar';
 
 import type { Confirmed } from '../offline/planningBoardOutbox';
 import type { PlanningBoardWrite } from '../usePlanningBoardWriteQueue';
@@ -61,6 +61,7 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
   vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({
     ...context(), enabled: local, localOperationEnabled: local, outbox: local ? outbox : null
   }));
+  let target!: ReturnType<typeof planningBoardVisibleBars>[number];
   let accept = true;
   const history = { current: 0 };
   function Board() {
@@ -76,6 +77,7 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
     const { layout } = usePlanningBoardGantt({ ...options, enabled: true, preferenceScope: 'test',
       items: queue.items, holdLayout: preview.holding });
     const bars = planningBoardVisibleBars(layout);
+    target = bars.at(-1)!;
     return <section data-testid="planning-board-gantt">{resources.map(resource =>
       <div key={resource} data-gantt-lane="" data-resource-code={resource}><div data-gantt-track="">
         {bars.filter(bar => bar.resource === resource).map(({ item }) =>
@@ -110,8 +112,8 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
     };
     act(() => {
       if (undo) preview.undo(history.current, register);
-      else preview.place(source(index), source(index).cloneNode(true) as HTMLElement,
-        { resource: resourceCd, left: 80, bar: null, placement: 'after' }, register);
+      else preview.place(source(index), snapshotMovedBar(source(index)),
+        { resource: resourceCd, left: 80, bar: target, placement: 'after' }, register);
     });
   }
   return { view, build, positions, frame, change, registered, failures, onError, refuse: () => { accept = false; } };
