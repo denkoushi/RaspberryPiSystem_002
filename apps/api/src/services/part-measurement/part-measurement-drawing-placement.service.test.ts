@@ -972,6 +972,44 @@ describe('baseline placement', () => {
     expect((await service.listForEditor('target', 'CUTTING')).proposals.map(p => p.id)).toEqual(['baseline-1']);
   });
 
+  it('follows processGroups, picks the highest version and hides a through proposal near a saved through point', async () => {
+    mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
+    const tolerance = { ...proposal(), id: 'tolerance', dimension: { kind: '公差つき寸法', processGroups: ['GRINDING'] } };
+    const through = { ...proposal(), id: 'through', measurementLabel: '通シ', depthMode: 'THROUGH', nominalValue: decimal(0),
+      dimension: { kind: '外寸', processGroups: ['GRINDING'] } };
+    const v3 = { ...baselineRun(), id: 'v3', placementVersion: 'baseline-v3', proposals: [tolerance, through] };
+    const v2 = { ...baselineRun(), id: 'v2', placementVersion: 'baseline-v2' };
+    candidates.mockResolvedValue([v2, v3]);
+    db.partMeasurementTemplateItem.findMany.mockResolvedValue([
+      { measurementLabel: '通シ', nominalValue: null, depthMode: 'THROUGH', markerXRatio: decimal(0.5), markerYRatio: decimal(0.5) }
+    ]);
+    const grinding = await service.listForEditor('target', 'GRINDING');
+    expect(grinding).toMatchObject({ runId: 'v3' });
+    expect(grinding.proposals.map(p => p.id)).toEqual(['tolerance']);
+    candidates.mockResolvedValue([v3]);
+    db.partMeasurementDrawingPlacementRun.findUnique.mockResolvedValue(run());
+    db.partMeasurementTemplateItem.findMany.mockResolvedValue([]);
+    const cutting = (await service.listForEditor('target', 'CUTTING')).proposals.map(p => p.id);
+    expect(cutting).not.toContain('tolerance');
+    expect(cutting).not.toContain('through');
+    candidates.mockResolvedValue([v3, { ...v2, id: 'v1', placementVersion: 'baseline-v1', placementFeedback: [{ processGroup: 'GRINDING' }] }]);
+    expect(await service.listForEditor('target', 'GRINDING')).toMatchObject({ runId: 'v1' });
+  });
+
+  it('returns a geometric tolerance with the tolerance as its nominal and hides the one already saved nearby', async () => {
+    mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
+    const flat = { ...proposal(), id: 'flat', measurementLabel: '平面度', nominalValue: decimal(0), lowerLimit: decimal(0), upperLimit: decimal(0.005),
+      dimension: { kind: '幾何公差' } };
+    candidates.mockResolvedValue([{ ...baselineRun(), proposals: [flat] }]);
+    db.partMeasurementTemplateItem.findMany.mockResolvedValue([]);
+    expect((await service.listForEditor('target', 'GRINDING')).proposals)
+      .toMatchObject([{ id: 'flat', nominalValue: 0.005, lowerLimit: 0, upperLimit: 0.005 }]);
+    db.partMeasurementTemplateItem.findMany.mockResolvedValue([
+      { measurementLabel: '平面度', nominalValue: decimal(0.005), depthMode: 'MEASURED', markerXRatio: decimal(0.5), markerYRatio: decimal(0.5) }
+    ]);
+    expect((await service.listForEditor('target', 'GRINDING')).proposals.map(p => p.id)).not.toContain('flat');
+  });
+
   it('keeps a decided v1 run across analysis versions and rejects only for the selected process', async () => {
     mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
     const dimension = { kind: '外寸', rejectedProcessGroups: ['GRINDING'] };

@@ -131,6 +131,34 @@ describe('baselinePlacementImportSchema duplicates', () => {
   });
 });
 
+describe('per-proposal process groups and through holes', () => {
+  const through = (overrides = {}) => proposal(1, {
+    depthMode: 'through', processGroups: ['GRINDING'], nominalValue: 0, lowerLimit: 0, upperLimit: 0, ...overrides
+  });
+  const value = (item: object, version = 'baseline-v3') =>
+    ({ version, drawings: [{ visualTemplateId: 'vt-1', imageSha256: 'hash-a', proposals: [item] }] });
+
+  it('stores THROUGH and processGroups, and keeps the shape of a proposal without them', async () => {
+    await importBaselinePlacementProposals(baselinePlacementImportSchema.parse(value(through())), { apply: true, getFingerprint });
+    await importBaselinePlacementProposals(input(), { apply: true, getFingerprint });
+    const [[{ data: withFields }], [{ data: without }]] = db.partMeasurementDrawingPlacementProposal.createMany.mock.calls;
+    expect(withFields[0]).toMatchObject({ sourceItemId: 'baseline-v3:1', depthMode: 'THROUGH', dimension: { processGroups: ['GRINDING'] } });
+    expect(without[0].depthMode).toBe('MEASURED');
+    expect(without[0].dimension).not.toHaveProperty('processGroups');
+  });
+
+  it.each([
+    ['unknown field', value(through({ extra: 1 }))],
+    ['non-zero through', value(through({ upperLimit: 1 }))],
+    ['null through limit', value(through({ lowerLimit: null }))],
+    ['duplicate process group', value(through({ processGroups: ['GRINDING', 'GRINDING'] }))],
+    ['version zero', value(through(), 'baseline-v0')],
+    ['version shape', value(through(), 'baseline-3')]
+  ])('rejects %s', (_name, invalid) => {
+    expect(baselinePlacementImportSchema.safeParse(invalid).success).toBe(false);
+  });
+});
+
 describe('importBaselinePlacementProposals apply failures', () => {
   it('records apply-error for a failing drawing and continues with the next one', async () => {
     const two: BaselinePlacementImport = {

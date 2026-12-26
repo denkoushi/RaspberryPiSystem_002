@@ -4,6 +4,8 @@ import { getLegacyAbsoluteBounds } from './markerNumbering';
 
 import type { InspectionDrawingPoint } from './types';
 
+export const INSPECTION_DRAWING_THROUGH_TEXT = '通し';
+
 export function formatSignedToleranceOffsetRaw(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '-';
@@ -22,7 +24,7 @@ export function formatInspectionDrawingToleranceDisplay(
   options: { includeLegacyReason?: boolean } = {}
 ): string {
   if (isInspectionDrawingThroughDepthMode(point.depthMode)) {
-    return '通し';
+    return INSPECTION_DRAWING_THROUGH_TEXT;
   }
   const legacyBounds = getLegacyAbsoluteBounds(point);
   if (legacyBounds) {

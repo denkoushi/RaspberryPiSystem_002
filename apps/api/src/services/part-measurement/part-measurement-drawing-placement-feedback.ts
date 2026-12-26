@@ -16,6 +16,12 @@ export const BASELINE_KINDS_BY_PROCESS_GROUP: Partial<Record<PartMeasurementProc
   CUTTING: ['外寸', 'ピッチ', '深さ', 'はめあい']
 };
 
+export function isBaselineProposalForProcess(dimension: Prisma.JsonValue, processGroup: PartMeasurementProcessGroup): boolean {
+  if (dimension === null || typeof dimension !== 'object' || Array.isArray(dimension)) return false;
+  if (Array.isArray(dimension.processGroups)) return dimension.processGroups.includes(processGroup);
+  return typeof dimension.kind === 'string' && (BASELINE_KINDS_BY_PROCESS_GROUP[processGroup]?.includes(dimension.kind) ?? false);
+}
+
 // Non-secret identifiers of the calling kiosk (never the raw key). Skipped while the allowlist is empty or `*` (every caller).
 export async function resolveBaselineClientIdentifiers(rawClientKey: unknown): Promise<string[]> {
   if (!baselinePlacementNeedsClientIdentity(env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS)) return [];
@@ -70,9 +76,8 @@ async function lockPlacement(tx: Tx, visualId: string | null, scope: Scope, prop
     WHERE "runId" = ${runId} AND "visualTemplateId" = ${visualId}
       AND id IN (${Prisma.join(ids)}) AND status <> 'UNPLACED'
     ORDER BY id FOR UPDATE`;
-  const kinds = BASELINE_KINDS_BY_PROCESS_GROUP[processGroup];
   assert(rows.length === ids.length && rows.every(({ dimension }) =>
-    typeof dimension?.kind === 'string' && kinds?.includes(dimension.kind)), 400, invalid);
+    isBaselineProposalForProcess(dimension, processGroup)), 400, invalid);
   return rows;
 }
 

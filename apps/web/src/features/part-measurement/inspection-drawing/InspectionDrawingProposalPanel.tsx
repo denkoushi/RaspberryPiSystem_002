@@ -1,5 +1,8 @@
+import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useEffect, useRef } from 'react';
+
+import { INSPECTION_DRAWING_THROUGH_TEXT } from './inspectionDrawingToleranceDisplay';
 
 import type { DrawingProposalTab, InspectionDrawingPlacementProposals } from './useInspectionDrawingPlacementProposals';
 import type { DrawingPlacementRow } from '../../../api/domains/part-measurement-placement';
@@ -15,7 +18,8 @@ type Props = {
 };
 
 const circleClass = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-[3px] border-dashed border-[#d97706] bg-amber-100 font-bold text-amber-900';
-const formatNominal = (row: DrawingPlacementRow) => row.nominalValue.toFixed(row.decimalPlaces);
+const formatNominal = (row: DrawingPlacementRow) =>
+  isInspectionDrawingThroughDepthMode(row.depthMode) ? INSPECTION_DRAWING_THROUGH_TEXT : row.nominalValue.toFixed(row.decimalPlaces);
 
 export function InspectionDrawingProposalLegend() {
   return (
@@ -106,9 +110,11 @@ export function InspectionDrawingProposalPanel({ placement, confirmedCount, disa
                     </button>
                   </div>
                 </div>
-                <p className="pl-11 text-sm text-slate-200 break-all [overflow-wrap:anywhere]">
-                  {row.lowerLimit ?? '—'}〜{row.upperLimit ?? '—'}
-                </p>
+                {isInspectionDrawingThroughDepthMode(row.depthMode) ? null : (
+                  <p className="pl-11 text-sm text-slate-200 break-all [overflow-wrap:anywhere]">
+                    {row.lowerLimit ?? '—'}〜{row.upperLimit ?? '—'}
+                  </p>
+                )}
               </li>
             )) : unplaced.map((row) => (
               <li key={row.id} className="flex items-center gap-2 rounded-lg border border-slate-600 bg-slate-800 p-2">
