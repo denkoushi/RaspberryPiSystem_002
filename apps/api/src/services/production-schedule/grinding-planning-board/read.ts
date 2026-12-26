@@ -1,12 +1,11 @@
 import { isSourceUnchanged, readSourceSnapshot } from './planning-source-delta.js';
 import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
-import { activePlanningItem, boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
+import { boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
-import { readMissingStandardHoursBoardRows, type MissingStandardHoursBoardRow } from '../missing-standard-hours-process.js';
+import { readMissingStandardHoursBoardRows } from '../missing-standard-hours-process.js';
 import { readPlanningTestBars } from './test-bars.js';
 import { findDepartmentMasterEntries } from '../../department-master/department-master-lookup.js';
 import { findWaitingPlanningPairItemIds, planningPairPartners, readPlanningPairs } from './pairs.js';
-import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
 import { readScheduleSourceExcludedFseibans, withScheduleSourceWhere } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { Prisma } from '@prisma/client';
@@ -16,109 +15,30 @@ import { prepareArrivalCache } from './arrival-cache.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
-import { type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
-import type { GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardLoad, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
-import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
+import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
+import { planningOverrides } from './planning-overrides.js';
+import { PRODUCTION_SCHEDULE_PLANTS, type GrindingPlanningBoardScheduleSource, type GrindingPlanningBoardCategory, type GrindingPlanningBoardItem, type GrindingPlanningBoardResponse, type GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { findMaterialArrivalStatusByPart, materialArrivalLookupKey } from '../../purchase-order-lookup/material-arrival-status.service.js';
-import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
-import { buildGrindingPlanningBoardLogicalKey, projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
-import type { GrindingPlanningBoardProjectionInput } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
-import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type CurrentProjection, type DbClient, type PlanningSnapshotPayload, type PlanningSource, type PlanningState, type ReusablePlanningPayload, type RowDetail, type WinnerRow, uniqueFseibans, valueAsString } from './shared.js';
+import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningState, type ReusablePlanningPayload, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
-import { readOverrides, readPlanningResourceCandidates, readRanks } from './source.js';
+import { readPlanningResourceCandidates } from './source.js';
 import { preparePlanningSource, readMovedSource } from './planning-source-cache.js';
 import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
-import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
+import { createBuildLimiter, createPayloadBuildQueue, needsFullBoard } from './payload-build-queue.js';
 import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, ensurePlanningBoardState, readState, isPlanningSnapshotPayload, readPlanningSnapshotGenerationDetails, reusablePlanningPayloads, stateOrder } from './state.js';
 import { readAsOf } from './read-as-of.js';
+import { includesCutting, projectCurrentBoard, type SavedLaneProjection } from './project-board.js';
 
 export { getGrindingPlanningBoardLoad } from './read-load.js';
-
-function includesCutting(category: GrindingPlanningBoardCategory): boolean {
-  return category === 'cutting' || category === 'all';
-}
-
-type SavedLaneProjection = Pick<CurrentProjection, 'state' | 'policy' | 'overrides' | 'ranks' | 'sendaiResourceCds' | 'resourceMinutes' | 'dueSource'>;
-
-async function projectCurrentBoard(params: { policy?: SavedLaneProjection['policy']; saved?: SavedLaneProjection; missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source: PlanningSource; plantScope: ReturnType<typeof planningPlantScope> }): Promise<{ allItems: GrindingPlanningBoardItem[]; items: GrindingPlanningBoardItem[]; pairPieces?: GrindingPlanningBoardItem[]; load: GrindingPlanningBoardLoad[]; unknownRequiredMinutesCount: number; progress: ReturnType<typeof projectGrindingPlanningBoard>['progress']; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>; overrides: Map<string, ProductionScheduleGrindingPlanningBoardOverride>; sourceRows: WinnerRow[]; details: Map<string, RowDetail> }> {
-  const { source, plantScope } = params;
-  const rows = source.rows;
-  const [policy, overrides, mounts] = await Promise.all([
-    params.policy ?? params.saved?.policy ?? getResourceCategoryPolicy({ siteKey: params.siteKey }, params.client), params.saved?.overrides ?? readOverrides(params.client, params.siteKey),
-    includesCutting(params.category) && rows.length ? params.client.productionScheduleGrindingPlanningBoardMount.findMany({
-      select: { itemKey: true, sourceRowId: true, resourceCd: true, palletNo: true, siteKey: true, countingStartedAt: true }
-    }) : []
-  ]);
-  const details = source.details;
-  const [ranks, resourceCapacity] = await Promise.all([
-    params.saved?.ranks ?? readRanks(params.client, rows.map(row => row.id), params.siteKey),
-    params.includePieces ? getGrindingPlanningBoardResourceCapacity({ siteKey: params.siteKey }, params.client) : undefined
-  ]);
-  const input: GrindingPlanningBoardProjectionInput = {
-    isItemActive: params.category === 'all' ? activePlanningItem(params.state, policy) : undefined,
-    missingStandardHoursRows: params.missingStandardHoursRows, resourceCapacity, resourceMinutes: params.resourceMinutes, pieceSets: source.pieceSets, includePieces: params.includePieces, dueSource: params.dueSource, rows, details, ranks, overrides, progressRows: source.progressRows, category: params.category, view: params.view, seibanOrder: stateOrder(params.state), seibanOrderForResource: resourceSeibanOrder(params.state, policy), selectedFseibans: params.selectedFseibans, machineNameBySeiban: params.machineNames, isResourceInCategory: (resourceCd, category) => plantScope.includes(resourceCd) && isCategoryResource(resourceCd, category, policy) };
-  const projection = projectGrindingPlanningBoard({ ...input, includeMovePreviewMinutes: true });
-  if (mounts.length) {
-    const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount]));
-    for (const item of projection.items) {
-      const mount = mountsByItem.get(`${item.sourceRowId}:${item.itemId}`);
-      if (mount && !item.isCompleted && mount.resourceCd === item.effectiveResourceCd) {
-        item.mountedResourceCd = mount.resourceCd;
-        if (mount.siteKey === params.siteKey) item.countingStartedAt = mount.countingStartedAt?.toISOString() ?? null;
-        if (mount.palletNo != null) item.mountedPalletNo = mount.palletNo;
-      }
-    }
-  }
-  await attachCompletedAt(params.client, projection.items, source);
-  // Even a row-only response needs the counterpart's piece arrivals.
-  const splitRows = !params.includePieces && params.category !== 'cutting' && source.pieceSets?.size
-    ? rows.filter((row) => source.pieceSets?.get(buildGrindingPlanningBoardLogicalKey(row.rowData))?.pieces.length)
-    : [];
-  const pairPieces = splitRows.length ? projectGrindingPlanningBoard({
-    ...input, rows: splitRows, includePieces: true, missingStandardHoursRows: undefined
-  }).items : undefined;
-  const onPlant = (item: GrindingPlanningBoardItem) => !item.effectiveResourceCd || plantScope.includes(item.effectiveResourceCd);
-  return { allItems: projection.allItems.filter(onPlant), items: projection.items.filter(onPlant), pairPieces: pairPieces?.filter(onPlant), load: projection.load, unknownRequiredMinutesCount: projection.unknownRequiredMinutesCount, progress: projection.progress, policy, overrides, sourceRows: rows, details };
-}
-
-async function attachCompletedAt(client: DbClient, items: GrindingPlanningBoardItem[], source: PlanningSource) {
-  const completed = items.filter(item => item.isCompleted);
-  if (!completed.length) return;
-  const pieces = new Map([...(source.pieceSets?.values() ?? [])].flatMap(set => set.pieces.map(piece => [piece.id, piece] as const)));
-  const rangePieceIds = new Set(completed.flatMap(item => item.pieceId && item.opRange && item.completionSource !== 'import'
-    && item.ops?.length && item.ops.every(op => item.completedOpNos?.includes(op.opNo)) ? [item.pieceId] : []));
-  const opCompletions = rangePieceIds.size ? await client.productionScheduleSessakuPieceOpCompletion.findMany({
-    where: { pieceId: { in: [...rangePieceIds] } },
-    select: { pieceId: true, opNo: true, completedAt: true }
-  }) : [];
-  const opTimes = new Map<string, Map<number, number>>();
-  for (const { pieceId, opNo, completedAt } of opCompletions) {
-    const times = opTimes.get(pieceId) ?? new Map<number, number>();
-    times.set(opNo, completedAt.getTime());
-    opTimes.set(pieceId, times);
-  }
-  for (const item of completed) {
-    const detail = source.details.get(item.sourceRowId);
-    const piece = item.pieceId ? pieces.get(item.pieceId) : undefined;
-    const times = item.pieceId && item.opRange ? opTimes.get(item.pieceId) : undefined;
-    const rangeTimes = item.ops?.map(op => times?.get(op.opNo));
-    const rangeTime = rangeTimes?.length && rangeTimes.every(time => time !== undefined)
-      ? new Date(Math.max(...rangeTimes)) : undefined;
-    const date = item.completionSource === 'import' ? detail?.productionScheduleExternalCompletion?.updatedAt
-      : item.kind === 'piece' ? rangeTime ?? piece?.completedAt : detail?.productionScheduleProgress?.updatedAt;
-    // The source supplies an epoch sentinel when a row has no timestamp.
-    item.completedAt = date && date.getTime() !== 0 ? date.toISOString() : null;
-  }
-}
 
 type PlanningPayloadRequest = { plant?: PlanningBoardPlant; scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; includeMountedSeibans?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };
 type PlanningPayloadBuild = { orderedIds: readonly string[]; payload: PlanningSnapshotPayload; context: PlanningPayloadContext };
@@ -160,6 +80,10 @@ async function preparePlanningPayload(client: Prisma.TransactionClient, params: 
   });
   const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope), client, true));
   const { excludedFseibans, selected } = await selection;
+  const token = generationBeforeRead.generationToken;
+  const fullRequest: typeof request = { ...request, requestedFseibans: undefined,
+    scheduleSource: 'both', completionFilter: 'all', includeMountedSeibans: false };
+  const fullKey = planningRequestKey(params.siteKey, fullRequest);
   // The resolved selection replaces the requested one: different requests with the same rows share a payload.
   const filterFingerprint = planningRequestKey(params.siteKey, { ...request, requestedFseibans: undefined }, { fseibans: selected, excludedFseibans, includeLaneRevisions });
   const store = params.snapshotStore ?? fallbackPlanningSnapshotStore;
@@ -168,7 +92,7 @@ async function preparePlanningPayload(client: Prisma.TransactionClient, params: 
     reusablePayloads = new Map();
     reusablePlanningPayloads.set(store, reusablePayloads);
   }
-  return { snapshot, readOrder, mountScope, params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
+  return { snapshot, snapshotToken: token, token, fullRequest, fullKey, cacheKey: filterFingerprint, readOrder, mountScope, params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions, filterFingerprint, store, reusablePayloads, request };
 }
 
 type PlanningPayloadContext = Awaited<ReturnType<typeof preparePlanningPayload>>;
@@ -181,14 +105,66 @@ const PLANNING_SNAPSHOT_IDLE_TTL_MS = 60_000;
 const planningPayloadBuildQueues = new WeakMap<LeaderboardShellSnapshotStore, ReturnType<typeof createPayloadBuildQueue<PlanningPayloadBuildRequest, PlanningPayloadBuild>>>();
 
 async function findReusablePlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext): Promise<ReusablePlanningPayload | undefined> {
-  const { params, reusablePayloads, filterFingerprint, generationBeforeRead } = context;
-  const candidate = reusablePayloads.get(filterFingerprint);
+  const { params, reusablePayloads, cacheKey, generationBeforeRead } = context;
+  const candidate: OrderedPayload | undefined = reusablePayloads.get(cacheKey);
   if (!candidate || candidate.siteKey !== params.siteKey || candidate.expiresAtMs <= Date.now() ||
-    candidate.generationToken !== generationBeforeRead.generationToken ||
+    candidate.generationToken !== (cacheKey === context.fullKey ? context.token : context.snapshotToken) ||
     !await isSourceUnchanged(client, candidate.snapshot, generationBeforeRead.components.rowPresenceKey)) return;
   // Still current as of this request, so the next one need not compare the same records again.
   candidate.snapshot = context.snapshot;
   return candidate;
+}
+
+async function readFullGeneration(client: Prisma.TransactionClient, context: PlanningPayloadContext) {
+  const { generationBeforeRead, order, selected, includeLoad, includeLaneRevisions } = context;
+  if (includeLoad || includeLaneRevisions || selected.length === order.length) return;
+  // Keep snapshotToken scoped to the selection even when joining a full build.
+  generationBeforeRead.pieceIndex = undefined;
+  generationBeforeRead.components.pieceSetFingerprint = await readSessakuPieceGeneration(
+    client, { fseibans: order }, index => { generationBeforeRead.pieceIndex = index; }
+  );
+  context.token = generationBeforeRead.generationToken = JSON.stringify(generationBeforeRead.components);
+}
+
+const withoutBlink = new WeakMap<GrindingPlanningBoardItem, GrindingPlanningBoardItem>();
+const splitSeibans = new WeakMap<PlanningSnapshotPayload, Set<string>>();
+
+function selectBoard(context: PlanningPayloadContext, payload: PlanningSnapshotPayload, orderedIds: readonly string[]): PlanningPayloadBuild {
+  if (context.cacheKey !== context.fullKey) return { context, payload, orderedIds };
+  const { selected, completionFilter, includeLaneRevisions } = context;
+  const wanted = new Set(selected);
+  const matches = (item: GrindingPlanningBoardItem) => wanted.has(item.fseiban);
+  const items = payload.items.filter(matches);
+  const filtered = filterCompletion(items, completionFilter);
+  const resources = new Set(payload.resources);
+  for (const item of filtered) {
+    if (item.originalResourceCd) resources.add(item.originalResourceCd);
+    if (item.effectiveResourceCd) resources.add(item.effectiveResourceCd);
+  }
+  const splits = splitSeibans.get(payload);
+  const result = { context, orderedIds: filtered.map(item => item.itemId), payload: {
+    ...payload, items: completionFilter === 'incomplete' ? items.map(item => withoutBlink.get(item) ?? item) : items,
+    pairPieces: includeLaneRevisions || selected.some(f => splits?.has(f)) ? payload.pairPieces?.filter(matches) : undefined,
+    laneRevisions: includeLaneRevisions ? payload.laneRevisions : undefined,
+    seibanProgress: Object.fromEntries(Object.entries(payload.seibanProgress).filter(([key]) => wanted.has(key))),
+    resourceCategories: Object.fromEntries([...resources].flatMap(cd => {
+      const process = payload.resourceCategories?.[cd];
+      return process ? [[cd, process]] : [];
+    }))
+  } };
+  const full = context.reusablePayloads.get(context.fullKey);
+  if (full?.payload === payload && selected.length !== context.order.length && !includeLaneRevisions) {
+    retainPlanningPayload(context.reusablePayloads, context.filterFingerprint, {
+      ...full, readOrder: context.readOrder, snapshot: context.snapshot, request: context.request,
+      generationToken: context.snapshotToken, orderedRowIds: result.orderedIds, payload: result.payload
+    });
+  }
+  return result;
+}
+
+function filterCompletion(items: GrindingPlanningBoardItem[], filter: PlanningPayloadContext['completionFilter']) {
+  return filter === 'complete' ? items.filter(item => item.isCompleted || item.quantityWarning)
+    : filter === 'incomplete' ? items.filter(item => !item.isCompleted || item.quantityWarning) : items;
 }
 
 async function buildPlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext): Promise<{ started: number; orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
@@ -204,9 +180,21 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
   const { source, names } = prepared;
   // The resource-minutes reader already fans out to three reads internally.
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, client);
-  const projection = await perf.measure('projection', () => projectCurrentBoard({ policy: prepared.policy, plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names)), source }));
-  const filtered = completionFilter === 'complete' ? projection.items.filter((item) => item.isCompleted || item.quantityWarning) : completionFilter === 'incomplete' ? projection.items.filter((item) => !item.isCompleted || item.quantityWarning) : projection.items;
-  if (includesCutting(params.category)) await attachPlanningBoardCompletionBlinks(client, filtered);
+  const projection = await perf.measure('projection', () => projectCurrentBoard({
+    cachedOverrides: includeLoad ? undefined : planningOverrides(client, params.siteKey, context.snapshot),
+    policy: prepared.policy, plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names)), source }));
+  const filtered = filterCompletion(projection.items, completionFilter);
+  if (includesCutting(params.category)) {
+    await attachPlanningBoardCompletionBlinks(client, filtered);
+    // Only blinking, completed non-warning items differ in the unfiltered backing list of an incomplete page.
+    if (context.cacheKey === context.fullKey) for (const item of filtered) {
+      if (!item.completionBlinking || item.quantityWarning) continue;
+      const plain = { ...item };
+      delete plain.completionBlinking;
+      delete plain.completionBlinkCreatedAt;
+      withoutBlink.set(item, plain);
+    }
+  }
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
   const [loadPresence, loadWinners] = includeLoad ? await Promise.all([readScheduleRowPresence(client), resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { planningSnapshot: true, generationToken: source.generationToken })]) : [];
   const [tests, loadSummary] = await Promise.all([readPlanningTestBars(client, params.siteKey), includeLoad ? perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
@@ -248,6 +236,8 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
       return process ? [[cd, process]] : [];
     }))
   };
+  if (projection.splitRows.length) splitSeibans.set(payload, new Set(projection.splitRows.map(row =>
+    valueAsString(asRowData(row.rowData), 'FSEIBAN'))));
   prepared.retain();
   return { started: prepared.started, orderedIds, payload };
 }
@@ -263,11 +253,14 @@ function retainPlanningPayload(entries: Map<string, OrderedPayload>, key: string
 }
 
 async function buildReusablePlanningPayload(client: Prisma.TransactionClient, { context, lastUsedAtMs }: PlanningPayloadBuildRequest): Promise<PlanningPayloadBuild> {
-  const { filterFingerprint, reusablePayloads, params, request } = context;
-  const generationToken = context.generationBeforeRead.generationToken;
-  const { started, orderedIds, payload } = await buildPlanningPayload(client, context);
-  retainPlanningPayload(reusablePayloads, filterFingerprint, {
-    readOrder: context.readOrder, siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload, request,
+  const { cacheKey, reusablePayloads, params, request } = context;
+  const generationToken = cacheKey === context.fullKey ? context.token : context.snapshotToken;
+  const { started, orderedIds, payload } = await buildPlanningPayload(client, cacheKey === context.fullKey
+    ? { ...context, selected: context.order, includeLaneRevisions: !!request.includePieces, completionFilter: 'all' }
+    : context);
+  retainPlanningPayload(reusablePayloads, cacheKey, {
+    readOrder: context.readOrder, siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload,
+    request: cacheKey === context.fullKey ? context.fullRequest : request,
     snapshot: context.snapshot, expiresAtMs: started + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
   });
   return { orderedIds, payload, context };
@@ -282,38 +275,83 @@ async function readPlanningPayload(params: PlanningPayloadRequest, perf: Plannin
     planningPayloadBuildQueues.set(store, enqueue);
   }
   const queue = enqueue;
-  const attempt = () => readAsOf(async client => {
+  const attempt = (alone: boolean) => readAsOf(async client => {
     const context = await preparePlanningPayload(client, params, perf);
     const reusable = await findReusablePlanningPayload(client, context);
-    if (reusable) return { result: { context, orderedIds: reusable.orderedRowIds, payload: reusable.payload } };
-    const token = context.generationBeforeRead.generationToken;
-    // A queued build resolves the selection again, so only identical requests can share its result.
-    const key = JSON.stringify([planningRequestKey(params.siteKey, context.request), planningGenerationKeyIgnoringScheduleImport(token)]);
-    // Unrelated commits move the snapshot too. Join a running build unless a source change was recorded after it.
-    const running = queue.runningToken(key);
-    const [runningToken, runningSnapshot]: string[] = running ? JSON.parse(running) : [];
-    const joins = runningToken === token &&
-      await isSourceUnchanged(client, runningSnapshot!, context.generationBeforeRead.components.rowPresenceKey);
+    if (reusable) return { result: selectBoard(context, reusable.payload, reusable.orderedRowIds) };
+    await readFullGeneration(client, context);
+    const { token, fullKey, request, generationBeforeRead } = context;
+    const lane = (id: string) => JSON.stringify([id, planningGenerationKeyIgnoringScheduleImport(generationBeforeRead.generationToken)]);
+    const fullLane = lane(fullKey);
+    const canJoin = async (running?: string) => {
+      if (!running) return false;
+      const [runningToken, snapshot] = JSON.parse(running) as string[];
+      return runningToken === token && isSourceUnchanged(client, snapshot, generationBeforeRead.components.rowPresenceKey);
+    };
+    let verified: string | undefined;
+    if (!context.includeLoad) {
+      context.cacheKey = fullKey;
+      const full = await findReusablePlanningPayload(client, context);
+      if (full) return { result: selectBoard(context, full.payload, full.orderedRowIds) };
+      if (alone) context.cacheKey = context.filterFingerprint;
+      else if (!context.reusablePayloads.has(fullKey) && !needsFullBoard(request.requestedFseibans, context.selected.length, context.order.length)) {
+        const pending = queue.runningToken(fullLane);
+        if (pending && await canJoin(pending)) verified = pending;
+        else if (!await canJoin(queue.waitingToken(fullLane))) context.cacheKey = context.filterFingerprint;
+      }
+    }
+    const whole = context.cacheKey === fullKey;
+    // An unfiltered request has the same key as the full board, so mark the lane of its own build.
+    const key = whole ? fullLane : lane('own:' + planningRequestKey(params.siteKey, request));
+    const running = verified ?? queue.runningToken(key);
+    const joins = running && (verified || await canJoin(running));
+    if (joins && queue.runningToken(key) !== running) {
+      const completed = await findReusablePlanningPayload(client, context);
+      if (completed) return { result: selectBoard(context, completed.payload, completed.orderedRowIds) };
+    }
     const build = queue(key, { order: context.readOrder, token: joins ? running! : JSON.stringify([token, context.snapshot]), context: { context, lastUsedAtMs } }, (request, immediate) => {
       if (immediate) return buildReusablePlanningPayload(client, request);
-      return readAsOf(async tx => buildReusablePlanningPayload(tx, {
-        ...request, context: await preparePlanningPayload(tx, request.context.params, request.context.perf)
-      }));
+      return readAsOf(async tx => {
+        const fresh = await preparePlanningPayload(tx, request.context.params, request.context.perf);
+        if (whole) {
+          await readFullGeneration(tx, fresh);
+          fresh.cacheKey = fresh.fullKey;
+        }
+        return buildReusablePlanningPayload(tx, { ...request, context: fresh });
+      });
     });
-    // Only the permit holder keeps its snapshot. Joiners and waiters release the connection first.
-    if (build.immediate) return { result: await build.promise };
-    // A shared build can fail while Prisma is still closing this transaction.
+    if (build.immediate) {
+      const result = await build.promise;
+      return { result: selectBoard(context, result.payload, result.orderedIds) };
+    }
+    // Release the connection before waiting. The build may fail while Prisma closes this transaction.
     void build.promise.catch(() => undefined);
-    return { build };
+    return { build, context, joined: joins && build.shared ? running : undefined };
   });
-  const first = await attempt();
-  if (first.result) return first.result;
-  try {
-    return await first.build.promise;
-  } catch (error) {
-    if (!first.build.shared) throw error;
-    const retry = await attempt();
-    return retry.result ?? retry.build.promise;
+  let retried = false;
+  let waited = false;
+  for (;;) {
+    // Under steady changes other callers' builds may never match. After one, build this selection alone: its lane always matches.
+    const next = await attempt(waited);
+    if (next.result) return next.result;
+    const { build, context, joined } = next;
+    let result: PlanningPayloadBuild;
+    try {
+      result = await build.promise;
+    } catch (error) {
+      if (!build.shared || retried) throw error;
+      retried = true;
+      continue;
+    }
+    if (joined === JSON.stringify([result.context.token, result.context.snapshot])) {
+      return selectBoard(context, result.payload, result.orderedIds);
+    }
+    // A waiting build re-read state and selection. A different caller must resolve its own selection
+    // again and validate the published payload against that read, even if its generation looks equal.
+    if (planningRequestKey(params.siteKey, context.request) === planningRequestKey(params.siteKey, result.context.request)) {
+      return selectBoard(result.context, result.payload, result.orderedIds);
+    }
+    waited = true;
   }
 }
 
@@ -357,7 +395,7 @@ async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSn
     try {
       const { requestedFseibans, ...request } = entry.request;
       const { context } = await readPlanningPayload({ siteKey, ...request, fseibans: requestedFseibans, snapshotStore: store }, createGrindingPlanningBoardPerformance('grinding-planning-board/rewarm'), entry.lastUsedAtMs);
-      if (previousFingerprint !== context.filterFingerprint && context.reusablePayloads.get(previousFingerprint) === entry) {
+      if (previousFingerprint !== context.cacheKey && context.reusablePayloads.get(previousFingerprint) === entry) {
         context.reusablePayloads.delete(previousFingerprint);
       }
     } catch (error) {
@@ -554,17 +592,17 @@ function continuePlanningSnapshot(params: PlanningPayloadRequest, snapshotId: st
 
 async function startPlanningSnapshot(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>): Promise<PlanningSnapshotPage> {
   const { context, orderedIds, payload } = await readPlanningPayload(params, perf);
-  const { stateForRead, generationBeforeRead: { generationToken }, order, selected, filterFingerprint, store, reusablePayloads, request } = context;
+  const { stateForRead, snapshotToken: generationToken, cacheKey, order, selected, filterFingerprint, store, reusablePayloads, request } = context;
   const continuation: PlanningContinuation = { resourceCategories: payload.resourceCategories, requestKey: planningRequestKey(params.siteKey, request), state: stateForRead, order, selected };
   // Give every first-page request a full cursor lifetime, even when its
   // payload was reused. Keep previous IDs valid for readers already paging.
   const snapshotId = store.create({ orderedRowIds: orderedIds, partialOrdering: false, filterFingerprint, generationToken, locationKey: params.siteKey, siteKey: params.siteKey, payload, continuation, idleTtlMs: PLANNING_SNAPSHOT_IDLE_TTL_MS });
   // Refresh recency without extending the completed payload's fixed age.
-  const completed = reusablePayloads.get(filterFingerprint);
-  if (completed?.generationToken === generationToken) {
+  const completed: OrderedPayload | undefined = reusablePayloads.get(cacheKey);
+  if (completed?.generationToken === (cacheKey === context.fullKey ? context.token : generationToken)) {
     completed.lastUsedAtMs = Date.now();
-    completed.request = request;
-    retainPlanningPayload(reusablePayloads, filterFingerprint, completed);
+    if (cacheKey !== context.fullKey) completed.request = request;
+    retainPlanningPayload(reusablePayloads, cacheKey, completed);
   }
   return { snapshotId, orderedIds, payload, continuation };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createBuildLimiter, createPayloadBuildQueue } from './payload-build-queue.js';
+import { createBuildLimiter, createPayloadBuildQueue, needsFullBoard } from './payload-build-queue.js';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -94,4 +94,10 @@ describe('createPayloadBuildQueue', () => {
     await flush();
     expect(answers.started).toEqual(['board:g1']);
   });
+});
+
+it('builds an unfiltered board even when empty and uses a strict quarter threshold', () => {
+  expect(needsFullBoard(undefined, 0, 0)).toBe(true);
+  expect(needsFullBoard(['a'], 1, 4)).toBe(false);
+  expect(needsFullBoard(['a'], 1, 3)).toBe(true);
 });
