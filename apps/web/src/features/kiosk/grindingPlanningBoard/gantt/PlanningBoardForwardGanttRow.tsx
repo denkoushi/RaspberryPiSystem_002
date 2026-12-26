@@ -29,6 +29,7 @@ import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 import { GANTT_FONT_DEFAULT } from './usePersistedPlanningBoardGanttFontStep';
 import { isSecondaryPress } from './usePlanningBoardHeadShift';
+import { MovedBarContext } from './usePlanningBoardMovedBar';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
@@ -45,7 +46,7 @@ export type ForwardReorder = (item: GrindingPlanningBoardBar, target: GrindingPl
 export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, target: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, grabbed?: GrabbedMount) => void;
 type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement: GrindingPlanningBoardResourceOrderPlacement; left: number; replace?: boolean };
 export type ForwardDragPreview = { rowKey?: string; source?: 'queue' | 'shelf' | 'shelf-selection'; bar: GanttBar; x: number; y: number; allowed: ReadonlySet<string>; drop: Drop | null };
-type Drag = { bar: GanttBar; grabbed: GrabbedMount; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
+type Drag = { copy?: HTMLElement; bar: GanttBar; grabbed: GrabbedMount; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
 /** 1台・2台の折り返した行だけが持つ表示。 */
 type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; sendOutButton?: ReactNode };
 type Props = {
@@ -165,6 +166,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   lanes, draggedItemId, dragStore, selectionPreview, laneResource, onDragPreview, focusedPartKey, chainPositions, pieceRanges, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
+  const place = useContext(MovedBarContext);
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
   const shelfReturn = useContext(PlanningBoardShelfReturnContext);
   const nonconformityMarks = useContext(PlanningBoardNonconformityMarksContext);
@@ -323,6 +325,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView) {
       const starting = !pending.allowed;
       const allowed = pending.allowed ??= allowedForwardDropResources(pending.bar, lanes.current, canMoveResource);
+      if (starting && place) pending.copy = pending.element.cloneNode(true) as HTMLElement;
       if (finishing) return;
       const resolve = () => {
         const { x, y } = dragPointer.current;
@@ -457,7 +460,11 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView && gate.attemptLocal()) {
                   if (entryDrag?.finish(pending.bar.item.itemId, pending.ids, drop, event.clientX, event.clientY)) return;
                   if (!drop && shelfReturn?.(pending.bar, event.clientX, event.clientY)) return;
-                  if (drop) placeForwardBar(pending.bar, drop, onResourceReorder, onResourceMove, pending.grabbed);
+                  if (drop) {
+                    const register = () => placeForwardBar(pending.bar, drop, onResourceReorder, onResourceMove, pending.grabbed);
+                    if (place && pending.copy) place(pending.element, pending.copy, drop, register);
+                    else register();
+                  }
                 }
               }}
               onPointerCancel={() => { suppressClick.current = true; clear(); }}

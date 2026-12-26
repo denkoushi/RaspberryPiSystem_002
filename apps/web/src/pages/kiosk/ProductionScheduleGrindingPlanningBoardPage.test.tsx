@@ -2590,7 +2590,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.pointerUp(bar, { pointerId: 41, clientX: x, clientY: 120 });
     const laneIds = (resource: string) => [...screen.getByTestId(`planning-forward-lane-${resource}`).querySelectorAll<HTMLElement>('[data-testid^="planning-gantt-bar-"]')]
       .map((element) => element.dataset.testid!.replace('planning-gantt-bar-', '')).filter((id) => !id.includes('-segment-'));
-    expect(laneIds('584')).toEqual(['c', 'a', 'd']);
+    await waitFor(() => expect(laneIds('584')).toEqual(['c', 'a', 'd']));
     expect(laneIds(previousResource)).toEqual(['b']);
     expect(mocks.resourceMove).toHaveBeenCalledExactlyOnceWith({ scheduleSource: 'both', sourceRevision: 'board-1',
       move: { itemId: 'a', resourceCd: '584', itemRevision: 'revision-a', overrideVersion: 2, expectedMountedResourceCd: null },
@@ -2628,7 +2628,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeEnabled();
       return;
     }
-    expect(laneIds(previousResource)).toEqual(['b', 'a']);
+    await waitFor(() => expect(laneIds(previousResource)).toEqual(['b', 'a']));
     expect(laneIds('584')).toEqual(['c', 'd']);
     await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1));
     expect(mocks.resourceMove).toHaveBeenCalledTimes(1);
@@ -2723,7 +2723,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1);
       expect(mocks.refetch).toHaveBeenCalledTimes(1);
       expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled();
-      expect(screen.getByTestId('planning-forward-lane-584')).toContainElement(screen.getByTestId('planning-gantt-bar-a'));
+      await waitFor(() => expect(screen.getByTestId('planning-forward-lane-584')).toContainElement(screen.getByTestId('planning-gantt-bar-a')));
       return;
     }
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeEnabled());

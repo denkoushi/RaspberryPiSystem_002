@@ -11,6 +11,7 @@ import {
 } from '../../api/hooks';
 import { planningBoardDataQueries, productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
 import { createPlanningBoardSeibanActions, plantDrawerFseibans } from '../../features/kiosk/grindingPlanningBoard/createPlanningBoardSeibanActions';
+import { MovedBarContext, usePlanningBoardMovedBar } from '../../features/kiosk/grindingPlanningBoard/gantt/usePlanningBoardMovedBar';
 import { PlanningBoardUnitOpMutationContext, usePlanningBoardUnitOpMutation } from '../../features/kiosk/grindingPlanningBoard/gantt/usePlanningBoardUnitOpMutation';
 import { usePlanningBoardOffline, useFrozenValue } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineMinutesProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineMinutesProvider';
@@ -201,7 +202,9 @@ export function PlanningBoardPage() {
     onSuccess: (label) => notify(label === '納期順' ? '納期の早い順に並べ直しました' : label === '順番を戻す' ? '1つ前の順番に戻しました' : `${label}を保存しました。`, 'success'),
     onError: handleError
   });
-  const { enqueue: enqueueWrite, viewedLaneRevisions, hasPendingSeiban, runItemWrite, hasPendingItem, exclusiveItemIds, acceptRefreshedState, recoverConflict } = writeQueue;
+  const { viewedLaneRevisions, hasPendingSeiban, runItemWrite, hasPendingItem, exclusiveItemIds, acceptRefreshedState, recoverConflict } = writeQueue;
+  const movedBar = usePlanningBoardMovedBar(writeQueue.enqueue, resourceOrderHistoryId);
+  const { enqueueWrite } = movedBar;
   const scopeChanges = useRef(new Map<'plant' | 'source' | 'category' | 'status' | 'allocation' | 'due', () => void>());
   const requestScopeChange = (key: Parameters<typeof scopeChanges.current.set>[0], change: () => void, target?: Partial<typeof boardScope>) => {
     if (offline.frozen) {
@@ -309,8 +312,10 @@ export function PlanningBoardPage() {
     setDueDetailTargetFseiban(keepRegistered); setDueDetailFseiban(keepRegistered); setOpenFseibans(prune);
   }, [registeredFseibans]);
 
+  const paintedItems = useRef(arrivalItems);
+  useLayoutEffect(() => { if (!movedBar.holding) paintedItems.current = arrivalItems; }, [arrivalItems, movedBar.holding]);
   const { itemsBySeiban, sortedItemsBySeiban, machineNames, visibleItems, specialDueCounts, selectedItemIds, selectedVisibleItems } = usePlanningBoardPageItems({
-    displayItems: arrivalItems, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
+    displayItems: movedBar.holding ? paintedItems.current : arrivalItems, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
   });
   const editorItems = editorSnapshot?.retry ? refreshedPlanningEditorItems(editorSnapshot.items, data?.items ?? EMPTY_ITEMS) : editorSnapshot?.items ?? [];
   const resourceDragDisabled = tableWriteBlocked;
@@ -500,7 +505,7 @@ export function PlanningBoardPage() {
   const {
     focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
     reorderAlternate, ganttMoves, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
-  } = usePlanningBoardPageGantt({ localBase,
+  } = usePlanningBoardPageGantt({ localBase, movedBar,
     focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
     data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
     plant, resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
@@ -703,7 +708,7 @@ export function PlanningBoardPage() {
       </div>}
       {scanNotice && <p role="status" className="pointer-events-none fixed left-1/2 top-16 z-[90] -translate-x-1/2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">{scanNotice.text}</p>}
       {boardQuery.isError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
-      <PlanningBoardDisplayRanksContext.Provider value={displayRanks}><PlanningBoardPageView
+      <PlanningBoardDisplayRanksContext.Provider value={displayRanks}><MovedBarContext.Provider value={movedBar.place}><PlanningBoardPageView
         onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
         colorBySeiban={colorBySeiban} registeredFseibans={registeredFseibans} gantt={gantt} ganttLayout={ganttLayout}
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
@@ -719,7 +724,7 @@ export function PlanningBoardPage() {
         openFseibans={openFseibans} scanFocusKey={scanFocusKey} visibleItems={visibleItems}
         moveResourceByDrag={moveResourceByDrag} specialDueMode={specialDueMode} updateSpecialDue={updateSpecialDue}
         nowMs={nowMs} resourceDragDisabled={resourceDragDisabled}
-      /></PlanningBoardDisplayRanksContext.Provider>
+      /></MovedBarContext.Provider></PlanningBoardDisplayRanksContext.Provider>
       <PlanningBoardSeibanDrawerController
         ref={drawerRef}
         plant={plant}

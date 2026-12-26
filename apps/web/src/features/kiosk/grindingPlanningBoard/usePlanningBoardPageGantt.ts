@@ -34,15 +34,14 @@ function movedLaneRevision(resource: string, saved?: PlanningBoardWriteResult, s
 }
 
 type Options = {
+  movedBar?: ReturnType<typeof import('./gantt/usePlanningBoardMovedBar').usePlanningBoardMovedBar>;
   localBase?: import('./offline/planningBoardOutbox').Confirmed;
   focusedFseiban: string | null;
   sortedItemsBySeiban: Map<string, GrindingPlanningBoardItem[]>;
   view: GrindingPlanningBoardView;
-  visibleItems: GrindingPlanningBoardItem[];
-  ganttItems: GrindingPlanningBoardItem[];
+  visibleItems: GrindingPlanningBoardItem[]; ganttItems: GrindingPlanningBoardItem[];
   arrivalFilterEnabled: boolean;
-  nowMs: number;
-  ganttEnabled: boolean;
+  nowMs: number; ganttEnabled: boolean;
   allocation: PlanningBoardAllocation;
   category: GrindingPlanningBoardCategory;
   data: Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor'> | undefined;
@@ -91,7 +90,7 @@ type Options = {
   updatePinsAsync: ReturnType<typeof useUpdateKioskGrindingPlanningBoardPins>['mutateAsync'];
 };
 
-export function usePlanningBoardPageGantt({ localBase,
+export function usePlanningBoardPageGantt({ localBase, movedBar,
   focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
   data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
   plant = 'mishima', resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
@@ -116,7 +115,7 @@ export function usePlanningBoardPageGantt({ localBase,
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
-  const baseGantt = usePlanningBoardGantt({ plant,
+  const baseGantt = usePlanningBoardGantt({ plant, holdLayout: movedBar?.holding,
     saveSettings: localOperationEnabled ? async requests => {
       try {
         if (!localBase || !outbox || !gate.attemptLocal()) throw new Error();
@@ -606,7 +605,8 @@ export function usePlanningBoardPageGantt({ localBase,
     reorderAlternate: alternate && ((item: GrindingPlanningBoardItem, target: GrindingPlanningBoardItem, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) =>
       reorderLane(item, target, placement, fromShelf, true)),
     moveResourceInGantt, ganttMoves: { onResourceMove: moveResourceInGantt, onShelfReturn: returnToShelf }, sortResourceOrdersByDue, proposeResourceOrder: () => proposeResourceOrder(), applyResourceOrder, togglePin,
-    undoResourceOrder: useAfterPlanningBoardSave(outbox, historyScope, () => { restoreResourceOrder(lastResourceOrder); }),
+    undoResourceOrder: useAfterPlanningBoardSave(outbox, historyScope, () => movedBar
+      ? movedBar.undo(lastResourceOrder?.id, () => restoreResourceOrder(lastResourceOrder)) : restoreResourceOrder(lastResourceOrder)),
     changeOrderMethod: (method: UnitOrderMethod) => proposeResourceOrder(method, orderPreview)
   };
 }
