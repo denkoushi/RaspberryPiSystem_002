@@ -1500,3 +1500,48 @@ it('authenticates target time lookups and ignores a supplied site', async () => 
     expect(query.mock.calls[0].slice(1)).toEqual(['site-a', ['k']]);
   } finally { query.mockRestore(); await app.close(); }
 });
+
+const changesRead = vi.hoisted(() => vi.fn());
+vi.mock('../../../../services/production-schedule/grinding-planning-board/read.js', async original => ({
+  ...await original<typeof import('../../../../services/production-schedule/grinding-planning-board/read.js')>(),
+  readBoardForChanges: changesRead
+}));
+
+describe('planning board changes', () => {
+  const url = '/kiosk/production-schedule/grinding-planning-board/changes';
+  it('rejects pagination and invalid version or item limits', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    try {
+      for (const q of ['cursor=0', 'pageSize=1', 'snapshotId=x&cursor=0', 'boardFields=first']) {
+        expect((await app.inject({ method: 'POST', url: url + '?' + q, payload: {} })).statusCode).toBe(400);
+      }
+      for (const payload of [{ chunkVersions: Array(4097).fill('') }, { chunkVersions: ['x'.repeat(33)] },
+        { fieldVersions: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [i, ''])) },
+        { fieldVersions: { ['x'.repeat(65)]: '' } }, { fieldVersions: { x: 'x'.repeat(33) } },
+        ...[0, 1.5, 100001].map(maxItems => ({ maxItems }))]) {
+        expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(400);
+      }
+      expect(changesRead).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
+  it('streams JSON at the limits and returns a normal error on an arrival failure', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const readFields = vi.fn().mockResolvedValueOnce([{}, {}]).mockRejectedValueOnce(new Error('arrival failed'));
+    changesRead.mockResolvedValue({ orderedItems: [{ itemId: 'A' }, { itemId: 'c' }], readFields,
+      fields: { siteKey: 'site-a', category: 'cutting' } });
+    try {
+      const response = await app.inject({ method: 'POST', url: url + '?category=cutting', payload: {
+        maxItems: 100000, chunkVersions: Array(4096).fill('x'.repeat(32)),
+        fieldVersions: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [String(i).padStart(64), 'x'.repeat(32)]))
+      } });
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['content-type']).toBe('application/json; charset=utf-8');
+      expect(response.json().chunks).toHaveLength(2);
+      expect(changesRead.mock.calls[0]![0]).toMatchObject({ siteKey: 'site-a', category: 'cutting' });
+      const failed = await app.inject({ method: 'POST', url, payload: {} });
+      expect(failed.statusCode).toBe(500);
+      expect(failed.json()).toMatchObject({ error: 'arrival failed' });
+    } finally { await app.close(); }
+  });
+});

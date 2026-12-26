@@ -417,3 +417,24 @@ export function isPlanningBoardUnitSplitEnabled(resourceCd: string | null, flags
   const stored = flags && Object.hasOwn(flags, resourceCd) ? flags[resourceCd] : undefined;
   return typeof stored === 'boolean' ? stored : resourceCd === '021' || resourceCd === '022';
 }
+
+export interface GrindingPlanningBoardChangesRequest {
+  /** 端末が持つかたまりの版(番号順、無い所は '')。 */
+  chunkVersions?: string[];
+  fieldVersions?: Record<string, string>;
+  /** 1回に受け取る棒の目安。省けば 3,840本(GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE)。 */
+  maxItems?: number;
+}
+
+export type GrindingPlanningBoardFields = Omit<GrindingPlanningBoardResponse, 'items' | 'snapshotId' | 'nextCursor'>;
+
+export interface GrindingPlanningBoardChangesResponse {
+  siteKey: string;
+  category: GrindingPlanningBoardCategory;
+  chunkCount: number;
+  chunks: Array<{ index: number; version: string; items: GrindingPlanningBoardItem[] }>;
+  fieldVersions: Record<string, string>;
+  fields: Partial<GrindingPlanningBoardFields>;
+  complete: boolean;
+  version?: string;
+}
