@@ -8,6 +8,8 @@ import type { PlanningBoardAllocation } from './types';
 import type { PlanningBoardDisplayItem } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
+export type SortedItemsBySeiban = Pick<ReadonlyMap<string, GrindingPlanningBoardItem[]>, 'get'>;
+
 type Options = {
   displayItems: GrindingPlanningBoardItem[];
   view: GrindingPlanningBoardView;
@@ -41,13 +43,16 @@ export function usePlanningBoardPageItems({
     }
     return grouped;
   }, [displayItems]);
-  const sortedItemsBySeiban = useMemo(() => {
+  const sortedItemsBySeiban = useMemo<SortedItemsBySeiban>(() => {
+    // The machine view reads at most the focused seiban, so each group is sorted on its first get.
     const sorted = new Map<string, GrindingPlanningBoardItem[]>();
-    for (const [fseiban, group] of itemsBySeiban) {
+    return { get: (fseiban) => {
+      let result = sorted.get(fseiban);
+      const group = result ? undefined : itemsBySeiban.get(fseiban);
       // Every item here shares one seiban, so the seiban order cannot change the result.
-      sorted.set(fseiban, sortGrindingPlanningBoardItems(group, [], view, allocation));
-    }
-    return sorted;
+      if (group) sorted.set(fseiban, result = sortGrindingPlanningBoardItems(group, [], view, allocation));
+      return result;
+    } };
   }, [allocation, itemsBySeiban, view]);
   const boardMachineNames = data?.machineNames;
   const machineNames = useMemo(() => {

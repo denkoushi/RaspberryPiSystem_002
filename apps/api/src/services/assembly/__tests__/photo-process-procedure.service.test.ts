@@ -6,9 +6,11 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
+
 vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 
-const databaseUrl = process.env.TEST_DATABASE_URL?.trim();
+const databaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 if (databaseUrl) process.env.DATABASE_URL = databaseUrl;
 
 const { prisma } = await import('../../../lib/prisma.js');
