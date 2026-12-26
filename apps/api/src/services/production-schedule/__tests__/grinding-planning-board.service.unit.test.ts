@@ -152,6 +152,7 @@ function mockPlanningSourceQuery(sql: unknown, rows: ReadonlyArray<{
   id: string;
   rowData: Omit<typeof mocks.sourceRow.rowData, 'FSIGENCD'> & { FSIGENCD: string | null };
 }>) {
+  if (Array.isArray(sql) && sql.join(' ').includes('sum(hash_record_extended(o')) return [{ fingerprint: databaseGeneration + overrideResourceFingerprint }];
   if (Array.isArray(sql) && sql.join(' ').includes('ProductionSchedulePlanningSourceChange')) return [];
   if (Array.isArray(sql) && sql.join(' ').includes('pg_current_snapshot()')) return [{ snapshot: '1:1:' }];
   const query = (sql as { sql?: string }).sql;
@@ -987,7 +988,7 @@ describe('grinding planning board service orchestration', () => {
       const mountedOnly = await getGrindingPlanningBoard(params);
       expect(mountedOnly.seibanOrder).toEqual(['MOUNTED']);
       expect(source).toHaveBeenLastCalledWith(expect.objectContaining({
-        fseibans: ['MOUNTED'], registeredFseibans: ['VISIBLE', 'MOUNTED', 'UNRELATED']
+        fseibans: ['VISIBLE', 'MOUNTED', 'UNRELATED'], registeredFseibans: ['VISIBLE', 'MOUNTED', 'UNRELATED']
       }));
       expect(readBlinkSeibans).toHaveBeenLastCalledWith(expect.stringMatching(/FROM "ProductionScheduleGrindingPlanningBoardCompletionBlink"[\s\S]+b\."dismissedAt" IS NULL/));
     } finally { source.mockRestore(); }
@@ -1531,21 +1532,76 @@ describe('grinding planning board service orchestration', () => {
       changeGeneration(1, ['ORDER-B', 'ORDER-C', 'ORDER-A']);
       await scheduleGrindingPlanningBoardRewarm({ ...params, delayMs: 0 });
       const selected = fseibans ? ['ORDER-B', 'ORDER-A'] : ['ORDER-B', 'ORDER-C', 'ORDER-A'];
-      expect(mocks.projectGrindingPlanningBoard).toHaveBeenLastCalledWith(expect.objectContaining({ selectedFseibans: new Set(selected) }));
-      const entries = [...reusablePlanningPayloads.get(snapshotStore)!.entries()];
+      const order = ['ORDER-B', 'ORDER-C', 'ORDER-A'];
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenLastCalledWith(expect.objectContaining({ selectedFseibans: new Set(order) }));
+      const entries = [...reusablePlanningPayloads.get(snapshotStore)!.values()];
       expect(entries).toHaveLength(1);
-      const [fingerprint, cached] = entries[0]!;
-      expect(JSON.parse(fingerprint).fseibans).toEqual(selected);
-      expect(cached.request.requestedFseibans).toEqual(fseibans ? ['ORDER-A', 'ORDER-B'] : undefined);
-      expect(cached.payload.items.map((item) => item.fseiban)).toEqual(selected);
+      const cached = entries[0]!;
+      expect(cached.request.requestedFseibans).toBeUndefined();
+      expect(cached.payload.items.map((item) => item.fseiban)).toEqual(order);
       const freshStore = createStore();
       const cold = await getGrindingPlanningBoard({ ...params, snapshotStore: freshStore });
-      expect(cached.payload).toEqual(freshStore.get(cold.snapshotId!)!.payload);
-      expect(cached.orderedRowIds).toEqual(freshStore.get(cold.snapshotId!)!.orderedRowIds);
+      const warm = await getGrindingPlanningBoard(params);
+      expect(warm.items.map(item => item.fseiban)).toEqual(selected);
+      expect(snapshotStore.get(warm.snapshotId!)!.payload).toEqual(freshStore.get(cold.snapshotId!)!.payload);
+      expect(snapshotStore.get(warm.snapshotId!)!.orderedRowIds).toEqual(freshStore.get(cold.snapshotId!)!.orderedRowIds);
       expect(cached.generationToken).toBe(await readPlanningSnapshotGenerationToken(params.siteKey));
       mocks.projectGrindingPlanningBoard.mockClear();
       expect((await getGrindingPlanningBoard(params)).seibanOrder).toEqual(selected);
       expect(mocks.projectGrindingPlanningBoard).not.toHaveBeenCalled();
+    });
+
+    it('shares one projection across three filters and only refreshes changed overrides', async () => {
+      const params = { ...request, snapshotStore: createStore(), includePieces: true, includeLoad: false, category: 'cutting' as const };
+      const reads = await Promise.all([
+        getGrindingPlanningBoard({ ...params, completionFilter: 'incomplete' }),
+        getGrindingPlanningBoard({ ...params, completionFilter: 'complete', fseibans: ['ORDER-A'] }),
+        getGrindingPlanningBoard({ ...params, completionFilter: 'complete', includeMountedSeibans: true, scheduleSource: 'dCompany', fseibans: ['ORDER-A'] })
+      ]);
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
+      expect(reads.map(read => read.items.length)).toEqual([1, 0, 0]);
+      const overrides = mocks.prisma.productionScheduleGrindingPlanningBoardOverride.findMany;
+      expect(overrides).toHaveBeenCalledTimes(1);
+      mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue('next');
+      await getGrindingPlanningBoard(params);
+      expect(overrides).toHaveBeenCalledTimes(1);
+      overrideResourceFingerprint = 'changed';
+      mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue('after-override');
+      await getGrindingPlanningBoard(params);
+      expect(overrides).toHaveBeenCalledTimes(2);
+    });
+
+    it('checks only selected piece generations and reuses the filtered payload on a repeated read', async () => {
+      const snapshotStore = createStore();
+      const params = { ...request, snapshotStore, includeLoad: false, includePieces: true };
+      await usePieceGenerations();
+      changeGeneration(1, ['ORDER-A', 'ORDER-B', 'ORDER-C', 'ORDER-D', 'ORDER-E']);
+      await getGrindingPlanningBoard({ ...params, completionFilter: 'incomplete' });
+      const narrow = { ...params, completionFilter: 'complete' as const, fseibans: ['ORDER-A'] };
+      const first = await getGrindingPlanningBoard(narrow);
+      mocks.prisma.$queryRaw.mockClear();
+      const second = await getGrindingPlanningBoard(narrow);
+      const generationReads = mocks.prisma.$queryRaw.mock.calls.flatMap(([sql]) =>
+        JSON.stringify(sql).includes('WITH parents AS') ? [(sql as { values: unknown[] }).values.find(Array.isArray)] : []);
+      expect(generationReads).toEqual([['ORDER-A']]);
+      expect(snapshotStore.get(second.snapshotId!)!.payload).toBe(snapshotStore.get(first.snapshotId!)!.payload);
+    });
+
+    it('shares one rebuild even when the narrow completed list arrives first', async () => {
+      const params = { ...request, snapshotStore: createStore(), includeLoad: false };
+      // The import cycle gives state.ts the real reader, so the mock would make equal piece generations differ.
+      await usePieceGenerations();
+      const order = ['ORDER-A', 'ORDER-B', 'ORDER-C', 'ORDER-D', 'ORDER-E'];
+      changeGeneration(1, order);
+      await getGrindingPlanningBoard({ ...params, completionFilter: 'incomplete' });
+      changeGeneration(2, order);
+      mocks.projectGrindingPlanningBoard.mockClear();
+      const narrow = getGrindingPlanningBoard({ ...params, completionFilter: 'complete', fseibans: ['ORDER-A'] });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await Promise.all([narrow,
+        getGrindingPlanningBoard({ ...params, completionFilter: 'incomplete' }),
+        getGrindingPlanningBoard({ ...params, completionFilter: 'complete' })]);
+      expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(1);
     });
 
     it('shares one cold build between concurrent reads while creating independent cursors', async () => {
@@ -1717,7 +1773,7 @@ describe('grinding planning board service orchestration', () => {
       if (change === 'completion') mocks.pieceSets = [{ ...pieceSet('ORDER-A'), version: 2 }];
       else mocks.readGrindingPlanningBoardSnapshotGenerationToken.mockResolvedValue(JSON.stringify({ rowsRevision: '2' }));
       mocks.resolveSeibanMachineDisplayNamesBatched.mockResolvedValue({ machineNames: { 'ORDER-A': 'Machine B' } });
-      const after = getGrindingPlanningBoard(params);
+      const after = getGrindingPlanningBoard({ ...params, completionFilter: 'complete' });
       await new Promise<void>((resolve) => setImmediate(resolve));
       pause.release();
       expect(JSON.stringify(await before)).toContain('Machine A');
@@ -1733,7 +1789,7 @@ describe('grinding planning board service orchestration', () => {
     it('retries a rejected shared build once and removes the failed in-flight entry', async () => {
       const params = { ...request, snapshotStore: createStore(), includeLoad: false };
       mocks.resolveSeibanMachineDisplayNamesBatched.mockRejectedValueOnce(new Error('temporary source failure'));
-      const [first, joined] = await Promise.allSettled([getGrindingPlanningBoard(params), getGrindingPlanningBoard(params)]);
+      const [first, joined] = await Promise.allSettled([getGrindingPlanningBoard(params), getGrindingPlanningBoard({ ...params, completionFilter: 'complete' })]);
       expect(first.status).toBe('rejected');
       expect(joined.status).toBe('fulfilled');
       expect(mocks.resolveSeibanMachineDisplayNamesBatched).toHaveBeenCalledTimes(2);
@@ -1805,7 +1861,7 @@ describe('grinding planning board service orchestration', () => {
         const snapshotStore = createStore();
         const params = { ...request, snapshotStore, includeLoad: false };
         const filters = [
-          { ...params, completionFilter: 'all' as const, fseibans: ['seiban-a'] },
+          { ...params, dueSource: 'scaw' as const },
           { ...params, completionFilter: 'incomplete' as const },
           { ...params, view: 'resource' as const },
           { ...params, category: 'all' as const }
@@ -1819,7 +1875,7 @@ describe('grinding planning board service orchestration', () => {
         await getGrindingPlanningBoard(filters[0]!);
         expect(oldest.lastUsedAtMs).toBe(Date.now());
         expect(oldest.expiresAtMs).toBe(expiresAtMs);
-        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete' });
+        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete', category: 'cutting', fseibans: ['a', 'b'] });
         await getGrindingPlanningBoard({ ...params, siteKey: 'site-b' });
         const otherStore = createStore();
         await getGrindingPlanningBoard({ ...params, snapshotStore: otherStore });
@@ -1832,7 +1888,7 @@ describe('grinding planning board service orchestration', () => {
         const token = await readPlanningSnapshotGenerationToken(params.siteKey);
         const entries = [...reusablePlanningPayloads.get(snapshotStore)!.values()];
         expect(entries.filter((entry) => entry.generationToken === token)).toHaveLength(3);
-        expect(entries.find((entry) => entry.request.completionFilter === 'incomplete')!.generationToken).not.toBe(token);
+        expect(entries.find((entry) => entry.siteKey === params.siteKey && entry.request.category === 'grinding' && entry.request.view === 'seiban' && entry.request.dueSource === 'excel')!.generationToken).not.toBe(token);
         expect(entries.find((entry) => entry.request.completionFilter === 'complete')!.generationToken).not.toBe(token);
         expect(entries.find((entry) => entry.siteKey === 'site-b')!.generationToken).not.toBe(token);
         expect([...reusablePlanningPayloads.get(otherStore)!.values()][0]!.generationToken).not.toBe(token);
@@ -1846,10 +1902,10 @@ describe('grinding planning board service orchestration', () => {
         const params = { ...request, snapshotStore, includeLoad: false };
         for (const filter of [{ view: 'resource' as const }, { category: 'all' as const }, { completionFilter: 'incomplete' as const }]) await getGrindingPlanningBoard({ ...params, ...filter });
         vi.advanceTimersByTime(10);
-        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete', fseibans: ['seiban-b'] });
+        await getGrindingPlanningBoard({ ...params, category: 'cutting', completionFilter: 'complete', fseibans: ['seiban-b'] });
         vi.advanceTimersByTime(10);
-        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete', fseibans: ['seiban-a'] });
-        await getGrindingPlanningBoard({ ...params, completionFilter: 'complete', view: 'resource', fseibans: ['seiban-a', 'seiban-b'] });
+        await getGrindingPlanningBoard({ ...params, category: 'cutting', completionFilter: 'complete', fseibans: ['seiban-a'] });
+        await getGrindingPlanningBoard({ ...params, category: 'cutting', completionFilter: 'complete', view: 'resource', fseibans: ['seiban-a', 'seiban-b'] });
         changeGeneration();
         const pending = scheduleGrindingPlanningBoardRewarm(params);
         await vi.advanceTimersByTimeAsync(200);

@@ -52,9 +52,15 @@ export const guardsLane = (write: LaneWrite, key: string) =>
 export const sharesLane = (a: PlanningBoardWrite, b: PlanningBoardWrite) =>
   a.laneResources?.some((resource) => b.laneResources?.some((other) => laneKey(resource) === laneKey(other))) ?? false;
 
+/** A machine lane holds thousands of bars, so look the IDs up in a set. */
+export function sharesId(a: readonly string[], b: readonly string[]) {
+  const ids = new Set(b);
+  return a.some((id) => ids.has(id));
+}
+
 export function overlap(a: PlanningBoardWrite, b: PlanningBoardWrite, scopedOrder = false) {
   return Boolean(a.order && b.order && (!scopedOrder || !a.laneResources?.length || !b.laneResources?.length || sharesLane(a, b))) ||
-    a.itemIds.some((id) => b.itemIds.includes(id)) ||
+    sharesId(a.itemIds, b.itemIds) ||
     Boolean((a.wholeSeiban || b.wholeSeiban) && a.seibans.some((id) => b.seibans.includes(id)));
 }
 
