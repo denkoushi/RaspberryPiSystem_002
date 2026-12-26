@@ -3,7 +3,8 @@
 const LOST = new Set(['NotReadableError', 'UnknownError', 'DataError']);
 type Stored<T> = { value?: T | string; lost?: true; version?: string; reused?: true; versionLost?: true };
 export const isLost = (error: unknown) => error instanceof DOMException && LOST.has(error.name);
-const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
+export const boardPrefix = (device: string) => 'outbox-board:' + device + ':';
+export const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
 type ReadTx<T> = { store: { get(key: string): Promise<T | undefined> }; done: Promise<void> };
 type ResetTx<T> = ReadTx<T | string> & { store: { getKey(key: string): Promise<unknown>; getAllKeys(): Promise<string[]>; delete?(key: string): Promise<unknown>; put?(value: T | string, key: string): Promise<unknown> } };
 
@@ -24,7 +25,10 @@ export async function readStored<T>({ store, done }: ReadTx<T>, key: string): Pr
 /** Read the only copy of a value. Replace it with `initial` only when it stays damaged through every retry. */
 export async function readOrStartOver<T>(
   open: (mode?: 'readwrite') => ResetTx<T>, key: string, initial: T, onLost: () => void,
-  versionKey: string, poll?: { cached?: { version: string | undefined; data: T } }
+  versionKey: string, poll?: {
+    cached?: { version: string | undefined; data: T };
+    expand?: (value: T | string | undefined, store: ResetTx<T>['store']) => Promise<T>;
+  }
 ): Promise<Stored<T>> {
   async function read(tx: ResetTx<T>): Promise<Stored<T>> {
     // Check the marker and fetch the value in the same snapshot. A missing marker is a legacy version.
@@ -43,7 +47,16 @@ export async function readOrStartOver<T>(
         return { value: poll.cached.data, version, reused: true };
       }
     }
-    return { ...await readStored(tx, key), version };
+    let value: T | string | undefined;
+    try { value = await tx.store.get(key); }
+    catch (error) {
+      await tx.done.catch(() => undefined);
+      if (isLost(error)) return { lost: true };
+      throw error;
+    }
+    if (poll?.expand) value = await poll.expand(value, tx.store);
+    await tx.done.catch(() => undefined);
+    return { value, version };
   }
   for (const delay of RETRY_DELAYS_MS) {
     const result = await read(open());
@@ -61,7 +74,7 @@ export async function readOrStartOver<T>(
   }
   const version = crypto.randomUUID();
   for (const id of await reset.store.getAllKeys()) {
-    if (id.startsWith('outbox-board:' + key + ':')) await reset.store.delete!(id);
+    if (id.startsWith(boardPrefix(key))) await reset.store.delete!(id);
   }
   await reset.store.put!(version, versionKey);
   await reset.store.put!(initial, key);

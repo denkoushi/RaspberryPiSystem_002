@@ -191,7 +191,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
 }
 
 export type OutboxData = PieceData & AdvancedData & { movedPositions?: Record<string, MovedPositions>; resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: (Operation & RestoreDisplay)[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
-type PairParts = Array<{ partName: string; partCode: string }>;
+export type PairParts = Array<{ partName: string; partCode: string }>;
 const MAX_RETRY_DELAY_MS = 300_000;
 const MAX_UNREADABLE = 10;
 const retryAt = (attempts: number) => Date.now() + Math.min(MAX_RETRY_DELAY_MS, 1000 * 2 ** (attempts - 1));

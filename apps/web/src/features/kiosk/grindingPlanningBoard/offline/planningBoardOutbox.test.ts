@@ -28,6 +28,7 @@ const current = vi.fn();
 describe.each([false, true])('split=%s', writeSplitRecord => {
 let boards = new Map<string, unknown>();
 let boardWrites = 0;
+const transaction = vi.fn();
 const create = (split = writeSplitRecord) => createPlanningBoardOutbox('d', { writeSplitRecord: split, send, changed, canSend, current });
 let stored: OutboxData | undefined;
 let quota: boolean;
@@ -52,6 +53,7 @@ beforeEach(() => {
     return structuredClone(value);
   };
   vi.mocked(openDB).mockResolvedValue({ get, transaction() {
+    transaction();
     const next = new Map(boards);
     let staged = stored, stagedMarker = marker;
     let aborted = false;
@@ -102,6 +104,29 @@ it('restores added, removed and reordered rows and deleted fields', async () => 
   expect(boardWrites).toBe(writeSplitRecord ? 1 : 0);
 });
 
+it('defers a denial until replay', async () => {
+  const publish = vi.fn();
+  canSend.mockImplementationOnce(async (_, defer) => { defer(publish); return false; });
+  const box = create();
+  await box.enqueue(rank());
+  expect(canSend).toHaveBeenCalledTimes(1);
+  expect(publish).not.toHaveBeenCalled();
+  await box.replay();
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('checks again after a generation change', async () => {
+  let generation = 1;
+  const box = createPlanningBoardOutbox('d', { writeSplitRecord, send, changed, canSend, current, generation: () => generation });
+  await box.enqueue(rank());
+  generation++;
+  canSend.mockResolvedValueOnce(false);
+  await box.replay();
+  expect(canSend).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it('expires a delayed permission before replay', async () => {
   const box = create();
   await box.enqueue(rank());
@@ -140,13 +165,45 @@ it('rolls back the board, queue and marker together on replacement', async () =>
   expect(await create().read()).toStrictEqual(await box.read());
 });
 
+if (writeSplitRecord) {
+  it('reads marker, queue and board in one transaction', async () => {
+    await create().enqueue(rank());
+    transaction.mockClear();
+    expect((await create().read()).bases[scopeKey(base)]).toEqual(base.board);
+    expect(transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a temporarily unreadable board', async () => {
+    await create().enqueue(rank());
+    const [key, record] = [...boards][0];
+    boards.set(key, new DOMException('busy', 'NotReadableError'));
+    const pending = create().read();
+    await vi.advanceTimersByTimeAsync(500);
+    boards.set(key, record);
+    await vi.advanceTimersByTimeAsync(500);
+    expect((await pending).bases[scopeKey(base)]).toEqual(base.board);
+  });
+
+  it('preserves an unconfirmed board on commit failure', async () => {
+    await create().enqueue(rank());
+    const key = [...boards.keys()][0];
+    boards.set(key, new DOMException('busy', 'NotReadableError'));
+    const before = structuredClone(stored);
+    await expect(create().savePairs('s', [])).rejects.toMatchObject({ name: 'NotReadableError' });
+    expect(stored).toEqual(before);
+    expect(boards.has(key)).toBe(true);
+  });
+}
+
 if (writeSplitRecord) it.each(['missing', 'broken', 'unreadable'])('resumes the original operation after a %s board is supplied again', async damage => {
   await create().enqueue(rank());
   const id = stored!.operations[0].operationId;
   if (damage === 'missing') boards.clear();
   else boards.set([...boards.keys()][0], damage === 'broken' ? { board: {} } : new DOMException('lost', 'UnknownError'));
   const box = create();
-  await box.replay();
+  const replay = box.replay();
+  if (damage === 'unreadable') await vi.advanceTimersByTimeAsync(15_000);
+  await replay;
   expect(send).not.toHaveBeenCalled();
   expect((await box.read()).bases).toEqual({});
   await box.restoreBase(scopeKey(base), base.board);

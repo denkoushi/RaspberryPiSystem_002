@@ -5,17 +5,16 @@ import { reportKioskException } from '../../errorTelemetry';
 import { setStoredPlanningBoardOutboxRecords } from './planningBoardOutboxPresence';
 import { pruneTestBars } from './planningBoardOutboxTestBars';
 import { operationTime } from './planningBoardResolution';
-import { isLost, readOrStartOver, readStored } from './planningBoardStoredRead';
+import { boardPrefix, isLost, readOrStartOver, readStored, RETRY_DELAYS_MS } from './planningBoardStoredRead';
 
-import type { OutboxData } from './planningBoardOutbox';
+import type { OutboxData, PairParts } from './planningBoardOutbox';
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
-import type { DBSchema, IDBPDatabase, IDBPTransaction } from 'idb';
+import type { DBSchema, IDBPTransaction } from 'idb';
 
 const empty = (): OutboxData => ({ sequence: 0, operations: [], bases: {} });
 // Older tabs may write without changing the marker.
 const FULL_READ_INTERVAL_MS = 300_000;
 const WRITE_SPLIT_RECORD = false;
-type PairParts = Array<{ partName: string; partCode: string }>;
 type Delta = {
   key: string; fields?: Partial<Board>; unset?: string[];
   changed?: Board['items']; removed?: string[]; order?: string[];
@@ -73,8 +72,8 @@ function restore(base: Board, delta: Delta): Board {
 }
 
 async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>): Promise<OutboxData> {
-  if (!value) return empty();
-  if (typeof value === 'string' || Array.isArray(value) || 'board' in value) throw new Error('Invalid outbox');
+  if (!value || typeof value === 'string' || Array.isArray(value)) return empty();
+  if ('board' in value) throw new Error('Invalid outbox');
   if (!('format' in value)) return value;
   const { format, bases, originals, ...rest } = value;
   if (format !== 2) throw new Error('Unknown outbox format');
@@ -96,10 +95,6 @@ async function unpack(value: StoredRecord | string | undefined, get: (key: strin
   return data;
 }
 
-async function readBoard(db: IDBPDatabase<OutboxDB>, key: string) {
-  return (await readStored(db.transaction('devices'), key)).value;
-}
-
 async function writeRecord(store: Store, device: string, data: OutboxData, previous: OutboxData, split = WRITE_SPLIT_RECORD) {
   const old = sources.get(previous);
   const unused = new Set(Array.from(old?.values() ?? [], ref => ref.key));
@@ -117,7 +112,7 @@ async function writeRecord(store: Store, device: string, data: OutboxData, previ
           unused.delete(ref.key);
           refs.set(slot, ref);
         } else {
-          const key = 'outbox-board:' + device + ':' + crypto.randomUUID();
+          const key = boardPrefix(device) + crypto.randomUUID();
           await store.put({ board }, key);
           refs.set(slot, { key, board });
           delta = { key };
@@ -128,7 +123,7 @@ async function writeRecord(store: Store, device: string, data: OutboxData, previ
     sources.set(data, refs);
     await store.put(record, device);
   } else await store.put(data, device);
-  for (const key of unused) if (key.startsWith('outbox-board:' + device + ':')) await store.delete(key);
+  for (const key of unused) if (key.startsWith(boardPrefix(device))) await store.delete(key);
 }
 
 export function openOutbox(devicePartition: string, changed: (data: OutboxData) => void,
@@ -139,14 +134,36 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
   const versionKey = 'outbox-version:' + devicePartition;
   let cached: { version: string | undefined; data: OutboxData; readAt: number } | undefined;
   const needsFullRead = ({ readAt }: { readAt: number }) => Math.abs(Date.now() - readAt) >= FULL_READ_INTERVAL_MS;
+  // Board keys are immutable. Only a read that exhausted all retries can authorize skipping one.
+  const confirmedLost = new Set<string>();
   async function read(poll = true) {
     if (cached && needsFullRead(cached)) cached = undefined;
     const database = await db;
+    async function expand(value: StoredRecord | string | undefined, store?: { get(key: string): ReturnType<Store['get']> }) {
+      return unpack(value, async key => {
+        if (store) {
+          try { return await store.get(key); }
+          catch (error) {
+            if (!isLost(error)) throw error;
+            store = undefined; // Chromium aborted the transaction.
+          }
+        } else {
+          const first = await readStored(database.transaction('devices'), key);
+          if (!first.lost) return first.value;
+        }
+        for (const delay of RETRY_DELAYS_MS) {
+          await new Promise(resolve => setTimeout(resolve, delay));
+          const result = await readStored(database.transaction('devices'), key);
+          if (!result.lost) return result.value;
+        }
+        confirmedLost.add(key);
+      });
+    }
     const { value, version, reused, versionLost } = await readOrStartOver<StoredRecord>(
       mode => database.transaction('devices', mode, { durability: 'strict' }), devicePartition, empty(),
-      () => reportKioskException('window_error', new Error('Planning board outbox lost')), versionKey, { cached: poll || cached?.version ? cached : undefined });
+      () => reportKioskException('window_error', new Error('Planning board outbox lost')), versionKey, { expand, cached: poll || cached?.version ? cached : undefined });
     if (reused) return value as OutboxData;
-    const data = await unpack(value, key => readBoard(database, key));
+    const data = await expand(value);
     setStoredPlanningBoardOutboxRecords(data.operations.length > 0);
     for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
     // Older seiban edits have no explicit process. Discard them before projection or replay.
@@ -165,7 +182,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
       const source = previous?.data ?? await unpack(await tx.store.get(devicePartition), async key => {
         if (lost.has(key)) return;
         try { return await tx.store.get(key); }
-        catch (error) { if (isLost(error)) lost.add(key); throw error; }
+        catch (error) { if (isLost(error) && confirmedLost.has(key)) lost.add(key); throw error; }
       });
       const data = previous ? forUpdate(source) : source;
       for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
