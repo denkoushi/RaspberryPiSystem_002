@@ -11,12 +11,16 @@ export function samePlanningBoardReorderBand(left: GrindingPlanningBoardBar, rig
   return planningBoardRankBand(left, enteredBand) === planningBoardRankBand(right, enteredBand);
 }
 
+// The entered band comes first. Only tests can precede the first ordinary bar.
+export const enteredInSortedLane = (lane: readonly GrindingPlanningBoardBar[]) =>
+  lane.find(bar => bar.kind !== 'test')?.entered === true;
+
 export const holdsTestBars = (resources: readonly (string | null)[], testBars: readonly GrindingPlanningBoardTestBar[]) =>
   testBars.some(bar => !bar.isCompleted && !bar.deletedAt && resources.includes(bar.resourceCd));
 
-/** A lane holding test bars is saved as one mixed order; other lanes save the moved bar beside its target. */
+/** Keep test neighbours in the drop and undo snapshots, even when both dragged bars are normal. */
 export function reordersWithTestBars(item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, testBars: readonly GrindingPlanningBoardTestBar[]) {
   return item.kind === 'test' || target.kind === 'test' || holdsTestBars([planningBoardItemResource(item)], testBars);
 }
 
-export const isPendingPlanningTestBar = (item: GrindingPlanningBoardBar) => item.itemId.startsWith('test:pending:');
+export const isPendingPlanningTestBar = (item: Pick<GrindingPlanningBoardBar, 'itemId'>) => item.itemId.startsWith('test:pending:');

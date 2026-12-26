@@ -148,8 +148,9 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
     const provedByRevision = ('fhincd' in prior.payload || prior.operationType === 'placements' || prior.operationType === 'overrides') && result.previousItemRevisions?.[ref.itemId] !== undefined &&
       result.previousItemRevisions[ref.itemId] === ref.itemRevision;
     const provedByExpected = provedByRevision || provedByDue || Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
-    const before = !provedByExpected && sharedLane
-      ? (base.items.find(i => i.itemId === ref.itemId) ?? base.testBars?.find(i => i.itemId === ref.itemId))
+    const placedTest = row.kind === 'test' && prior.operationType === 'placements' && prior.payload.placements.some(g => g.resourceCd === row.resourceCd);
+    const before = !provedByExpected && (sharedLane || placedTest)
+      ? (row.kind === 'test' ? base.testBars : base.items)?.find(i => i.itemId === ref.itemId)
       : undefined;
     const provedByLaneRankStep = Boolean(before && before.itemRevision === ref.itemRevision && before.version === ref.overrideVersion &&
       sameItemExceptRank(before, row));
@@ -498,7 +499,13 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           acceptSettings(d, op, result);
           acceptAdvanced(d, op, result, base);
           // Placements check items, never the old lane hashes.
-          if (op.operationType === 'placements') result = { ...result, laneRevisions: undefined, testBars: undefined };
+          if (op.operationType === 'placements') {
+            const groups = op.payload.placements;
+            result = { ...result, laneRevisions: undefined, testBars: result.testBars && base.testBars?.map(bar => {
+              const saved = result.testBars?.find(t => t.itemId === bar.itemId);
+              return saved && groups.some(g => g.resourceCd === bar.resourceCd) && sameItemExceptRank(bar, saved) ? saved : bar;
+            }) };
+          }
           markOmittedLanes(d, key, op, result);
           const rows = new Map(result.items.map(item => [item.itemId, item]));
           const provedItems = new Map(op.expected.items.map(item => [item.itemId, item]));

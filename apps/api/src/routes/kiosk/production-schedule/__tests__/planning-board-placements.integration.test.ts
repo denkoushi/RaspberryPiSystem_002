@@ -56,7 +56,7 @@ let drain: () => Promise<unknown>;
 async function saved() {
   const { getResourceCategoryPolicy } = await import('../../../../services/production-schedule/policies/resource-category-policy.service.js');
   const { lockState } = await import('../../../../services/production-schedule/grinding-planning-board/state.js');
-  const { readPlanningLanes, readPlanningTestBars } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
+  const { mixedPlanningLane, readPlanningLanes, readPlanningTestBars } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
   const { savedPlanningLaneRevisions, planningBarResource } = await import('../../../../services/production-schedule/grinding-planning-board/lane-revisions.js');
   const policy = await getResourceCategoryPolicy({ siteKey });
   const cds = resources, category = 'cutting';
@@ -69,7 +69,8 @@ async function saved() {
     const { sortGrindingPlanningBoardProjectionItems } = await import('../../../../services/production-schedule/grinding-planning-board-projection.js');
     const bars = cds.map(cd => sortGrindingPlanningBoardProjectionItems(items.filter(i => planningBarResource(i) === cd),
       state.processStates.cutting.seibanOrder, 'resource', 'alternate'));
-    return { bars, laneRevisions: savedPlanningLaneRevisions(current, items, testBars, cds, category)! };
+    const mixed = mixedPlanningLane(items, testBars, state.processStates.cutting.seibanOrder, '021').map(i => i.itemId);
+    return { bars, mixed, testBars, laneRevisions: savedPlanningLaneRevisions(current, items, testBars, cds, category)! };
   });
 }
 const ids = (lane: Item[]) => lane.map(i => i.itemId);
@@ -208,6 +209,53 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     expect(ids(next.slice(0, 3))).toEqual([a![0]!.itemId, b![0]!.itemId, a![1]!.itemId]);
     expect(next.slice(0, 3).every(item => item.alternateRank! > 10)).toBe(true);
     expect(next.slice(3).map(item => item.alternateRank)).toEqual(a!.slice(2).map(item => item.alternateRank));
+  });
+
+  it.each(['away', 'hidden', 'entered'] as const)('keeps test ranks and versions on fast insert and undo (%s)', async scenario => {
+    const lane = (await saved()).bars[0]!;
+    const tail = lane.slice(-4);
+    for (const [i, item] of tail.entries()) {
+      await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: item.itemId },
+        data: { alternateRank: (i + 1) * 1_000_000, entered: scenario === 'entered' } });
+    }
+    const alternateRank = scenario === 'away' ? 2_500_000 : 1_002_000;
+    const test = await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
+      csvDashboardId, siteKey, resourceCd: '021', minutes: 30, sequence: 1, alternateRank } });
+    const original = await saved();
+    const [left, right, prior, x] = tail.map(i => original.bars[0]!.find(b => b.itemId === i.itemId)!);
+    const after = scenario === 'entered' ? 'test:' + test.id : left!.itemId;
+    const result = await save([{ ...group([x!], left!, right!), after }]);
+    expect(result.laneRevisions).toBeUndefined();
+    const expected = original.mixed.filter(id => id !== x!.itemId);
+    expected.splice(expected.indexOf(after) + 1, 0, x!.itemId);
+    const placed = await saved();
+    expect(placed.mixed).toEqual(expected);
+    expect(placed.testBars).toEqual(original.testBars);
+    const moved = placed.bars[0]!.find(i => i.itemId === x!.itemId)!;
+    const undo = group([moved], prior!, null);
+    undo.items[0]!.restoreRank = x!.alternateRank;
+    const restored = await save([undo], true);
+    expect(restored.laneRevisions).toBeUndefined();
+    expect((await saved()).mixed).toEqual(original.mixed);
+    expect((await saved()).testBars).toEqual(original.testBars);
+  });
+
+  it.each(['before', 'after', 'tied', 'remote entry'] as const)('places beside a test bar (%s)', async scenario => {
+    const tail = (await saved()).bars[0]!.slice(-4);
+    for (const [i, item] of tail.entries()) {
+      await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: item.itemId },
+        data: { alternateRank: scenario === 'remote entry' && i === 3 ? 100_000 : (i + 1) * 1_000_000, entered: scenario === 'remote entry' && i === 3 } });
+    }
+    const test = await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
+      csvDashboardId, siteKey, resourceCd: '021', minutes: 30, sequence: 1, alternateRank: scenario === 'tied' ? 1_000_000 : 1_500_000 } });
+    const original = await saved();
+    const x = original.bars[0]!.find(i => i.itemId === tail[2]!.itemId)!;
+    const expected = original.mixed.filter(id => id !== x.itemId);
+    const slot = expected.indexOf('test:' + test.id) + Number(scenario === 'after' || scenario === 'remote entry');
+    const result = await save([{ ...group([x], null, null), after: expected[slot - 1] ?? null, before: expected[slot] ?? null }]);
+    if (scenario === 'tied' || scenario === 'remote entry') expect(result.laneRevisions).toBeDefined();
+    expected.splice(slot, 0, x.itemId);
+    expect((await saved()).mixed).toEqual(expected);
   });
 
   it('narrows the gap ahead of a live hidden bar without reading the lane', async () => {

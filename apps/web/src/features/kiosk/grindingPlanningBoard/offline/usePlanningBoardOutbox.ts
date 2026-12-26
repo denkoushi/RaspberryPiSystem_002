@@ -6,6 +6,7 @@ import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { readSendRights, sendPlanningBoardOperation as send } from './planningBoardOutboxSender';
 import { isMinutesWrite, isSettings, overlaps } from './planningBoardOutboxSettings';
+import { resolveAliases } from './planningBoardOutboxTestBars';
 import { readTimes } from './planningBoardResolution';
 import { partition } from './planningBoardSnapshotStore';
 
@@ -126,6 +127,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       if (SHOWN_AT_ONCE.includes(op.operationType)) {
         // The transaction may rewrite test bar IDs and restore positions.
         const shown = { op: structuredClone(op), followUp: followingUp, save: Promise.resolve() };
+        if (state && op.operationType === 'placements') resolveAliases(state.data, shown.op);
         move = shown;
         setPreviews(previous => [...previous, shown.op]);
       }
@@ -146,7 +148,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       setSaving(count => count - 1);
     }
     void replay();
-  }, [gate, site, failed, replay]);
+  }, [gate, site, failed, replay, state]);
   /** Undefined when no shown move is being saved. Otherwise tells whether the last one was saved, with the saves that follow it, and is still the last move. */
   const movesSaved = useCallback(() => !moves.current.length ? undefined : (async () => {
     let pending = moves.current, saved = false;

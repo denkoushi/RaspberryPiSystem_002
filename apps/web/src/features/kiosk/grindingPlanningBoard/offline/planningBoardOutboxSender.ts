@@ -29,7 +29,14 @@ export async function readSendRights(op: PlanningBoardOperation, site: string) {
 export async function sendPlanningBoardOperation(op: PlanningBoardOperation, board: GrindingPlanningBoardResponse) {
   switch (op.operationType) {
     default: return sendAdvanced(op, board.sourceRevision);
-    case 'placements': return updateKioskGrindingPlanningBoardPlacements(op.payload, op);
+    case 'placements': {
+      // A discarded local create can leave an anchor without a server ID.
+      for (const g of op.payload.placements) {
+        if (g.after?.startsWith('test:local-')) g.after = null;
+        if (g.before?.startsWith('test:local-')) g.before = null;
+      }
+      return updateKioskGrindingPlanningBoardPlacements(op.payload, op);
+    }
     case 'overrides': return updateKioskGrindingPlanningBoardOverrides(op.payload, op);
     case 'resource-move': return updateKioskGrindingPlanningBoardResourceMove(op.payload, op);
     case 'seiban-order':

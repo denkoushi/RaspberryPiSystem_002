@@ -7,7 +7,7 @@ import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 import { createPlanningBoardOutbox, project, scopeKey } from './planningBoardOutbox';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
-import type { PlanningBoardOperation } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardTestBar, PlanningBoardOperation } from '@raspi-system/shared-types';
 
 vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async () => undefined) }));
 vi.mock('../../../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
@@ -226,19 +226,59 @@ it('waits for a pending anchor and advances its renumbered neighbour before send
   expect(send.mock.calls[1]![0].payload).toMatchObject({ placements: [{ after: 'a', items: [{ itemRevision: 'b2', overrideVersion: 2 }] }] });
 });
 
+const testBar = (id: string, alternateRank: number, version = 1) => ({
+  kind: 'test', itemId: 'test:' + id, itemRevision: 'test:' + id + ':' + version, version, sequence: 1,
+  resourceCd: 'Y', alternateRank, isCompleted: false, deletedAt: null
+}) as GrindingPlanningBoardTestBar;
+
+it('advances the test version and lane after a placement renumbers a test bar', async () => {
+  const box = create();
+  board = { ...board, testBars: [testBar('t', 1)] };
+  await box.enqueue({ ...place(), board, payload: { placements: [{ ...place().payload.placements[0]!, before: 'test:t' }] } });
+  await box.enqueue({ ...input, board, targetIds: ['test:t'], operationType: 'test-bar/minutes',
+    payload: { ...guard, laneRevisions: { Y: 'y' }, id: 't', minutes: 45, expectedVersion: 1 } });
+  send.mockImplementationOnce(async () => {
+    board = { ...board, items: [{ ...board.items[0]!, effectiveResourceCd: 'Y', alternateRank: 100_000 }],
+      testBars: [testBar('t', 200_000, 2)], laneRevisions: { X: 'x1', Y: 'y1' } };
+    return board;
+  });
+  await box.replay();
+  expect(send.mock.calls[1]![0].payload).toMatchObject({ expectedVersion: 2, laneRevisions: { Y: 'y1' } });
+});
+
+it('resolves a queued neighbour and a later undo after a local create', async () => {
+  const box = create();
+  const tempId = 'local-1', id = 'test:' + tempId;
+  await box.enqueue({ ...input, targetIds: [id], operationType: 'test-bar/create',
+    payload: { ...guard, tempId, resourceCd: 'Y', minutes: 30 } });
+  const queued = place();
+  await box.enqueue({ ...queued, payload: { placements: [{ ...queued.payload.placements[0]!, after: id }] } });
+  const { operations } = await box.read();
+  expect(operations[1]!.dependencyIds).toContain(operations[0]!.operationId);
+  const bar = testBar('server', 1);
+  send.mockResolvedValueOnce({ ...guard, items: [], testBar: bar, testBars: [bar] })
+    .mockResolvedValueOnce({ ...guard, items: [] });
+  await box.replay();
+  expect(send.mock.calls[1]![0].payload).toMatchObject({ placements: [{ after: bar.itemId }] });
+  const restore = place('Y', true);
+  await box.enqueue({ ...restore, restoreRuns: [{ resourceCd: 'Y', itemIds: ['a'], after: null, before: id }],
+    payload: { restore: true, placements: [{ ...restore.payload.placements[0]!, before: id }] } });
+  expect((await box.read()).operations[0]).toMatchObject({ payload: { placements: [{ before: bar.itemId }] }, restoreRuns: [{ before: bar.itemId }] });
+});
+
 it('rebuilds reversed placement anchors after a 409 with a new ID and the same time', async () => {
   const box = create();
   const rows = ['b','c','d'].map((itemId, i) => ({ ...board.items[0]!, itemId, effectiveResourceCd: 'Y', alternateRank: i + 1 }));
   const source = { ...board, items: [...board.items, ...rows] };
   await box.enqueue({ ...place(), board: source, payload: { placements: [{ ...place().payload.placements[0]!, after: 'b', before: 'c' }] } });
-  board = { ...source, items: source.items.map(i => i.itemId === 'c' ? { ...i, alternateRank: 0 } : i) };
+  board = { ...source, testBars: [testBar('t', 2)], items: source.items.map(i => i.itemId === 'c' ? { ...i, alternateRank: 0 } : i) };
   send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ANCHOR' } } });
   await box.replay();
   await box.replay();
   const [first, second] = send.mock.calls.map(([op]) => op);
   expect(second!.operationId).not.toBe(first!.operationId);
   expect(second!.stamp).toEqual(first!.stamp);
-  expect(second!.payload).toMatchObject({ placements: [{ after: 'b', before: 'd' }] });
+  expect(second!.payload).toMatchObject({ placements: [{ after: 'b', before: 'test:t' }] });
 });
 
 it('uses the server neighbour after two queued orders', async () => {

@@ -4,7 +4,7 @@ import { supportsBoardPlacements } from './offline/usePlanningBoardOfflineConfig
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { buildPlacement, placementGroups, projectPlacements, reanchor, restoreGroups, type PlacementOperation } from './planningBoardPlacements';
 import { USE_PLACEMENTS } from './planningBoardPlacementSwitch';
-import { holdsTestBars } from './planningBoardReorderBand';
+import { isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
 import type { ResourceOrderSnapshot } from './planningBoardPageModel';
@@ -21,21 +21,20 @@ export const pinChange = (order: ResourceOrderSnapshot, itemId: string) =>
     order.pin?.itemId === itemId ? { orderPinned: order.pin.pinned } : {};
 
 export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean, items: { current: Item[] }, order: string[],
-  tests: readonly GrindingPlanningBoardTestBar[], local: boolean, supported?: readonly string[], query?: KioskGrindingPlanningBoardQuery,
-  board?: Parameters<typeof buildPlacement>[4]) {
+  tests: GrindingPlanningBoardTestBar[], local: boolean, supported?: readonly string[], query?: KioskGrindingPlanningBoardQuery,
+  board?: Parameters<typeof buildPlacement>[4], accept?: (result: PlanningBoardWriteResult) => void) {
   const enabled = () => {
     const available = supported?.includes('placements') ?? supportsBoardPlacements();
     return USE_PLACEMENTS && (available ?? !local);
   };
-  const mixed = (resources: readonly (string | null)[]) => holdsTestBars(resources, tests);
 
   function submit(write: PlanningBoardWrite, op: PlacementOperation, moving: Map<string, Item>, origin?: ResourceOrderSnapshot) {
     const payload = op.payload;
     payload.laneCategory = query?.category;
     payload.dueSource = query?.dueSource;
     let fallback = false;
-    return enqueue({ ...write, localRequest: op, viewedProcesses: board, itemIds: local ? [...moving.keys()] : write.itemIds, skipBoardRefresh: false,
-      apply: display => ({ ...display, items: projectPlacements(display.items, display.order, payload, op.restoreRuns, board) }),
+    return enqueue({ ...write, localRequest: op, viewedProcesses: { ...board, testBars: tests }, itemIds: local ? [...moving.keys()] : write.itemIds, skipBoardRefresh: false,
+      apply: display => ({ ...display, ...projectPlacements(display.items, display.order, payload, op.restoreRuns, board, display.testBars ?? tests) }),
       save: async context => {
         const body = structuredClone(payload);
         for (const g of body.placements) for (const ref of g.items) {
@@ -55,9 +54,11 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
           const rows = new Map(fresh.items.map(i => [i.itemId, i]));
           if (fresh.category !== query.category || body.placements.some(g => g.items.some(i =>
             rows.get(i.itemId)?.itemRevision !== i.itemRevision || rows.get(i.itemId)?.version !== i.overrideVersion))) throw error;
-          reanchor(body, (cd, latest) => planningBoardLaneBars(cd, latest ? fresh.items : items.current, undefined,
-            latest ? fresh.registeredFseibans : order, latest ? fresh : board).map(i => i.itemId));
-          return updateKioskGrindingPlanningBoardPlacements(body);
+          reanchor(body, (cd, latest) => planningBoardLaneBars(cd, latest ? fresh.items : items.current, latest ? fresh.testBars : tests,
+            latest ? fresh.registeredFseibans : order, latest ? fresh : board).filter(i => !isPendingPlanningTestBar(i)).map(i => i.itemId));
+          const result = await updateKioskGrindingPlanningBoardPlacements(body);
+          payload.placements = body.placements;
+          return result;
         }
       },
       onSaved: (result, lanes) => {
@@ -67,18 +68,34 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
             restoreRuns: groups.map(({ items, ...anchors }) => ({ ...anchors, itemIds: items.map(i => i.itemId) })),
             payload: { restore: true, placements: restoreGroups(groups, result.restorePositions) } };
         }
+        if (!fallback && write.localRequest?.operationType !== 'resource-order/bulk') accept?.(result);
         return write.onSaved?.(result, lanes);
       }
     });
   }
 
   function place(write: PlanningBoardWrite, origin?: ResourceOrderSnapshot) {
-    if (!write.localRequest || !enabled() || mixed(write.laneResources ?? []) || origin?.pin || origin?.resourceCd === '未設定') return enqueue(write);
+    if (!write.localRequest || !enabled() || origin?.pin || origin?.resourceCd === '未設定') return enqueue(write);
     const built = buildPlacement(write.localRequest, items.current, order, tests, board);
     if (built === null) return true;
     if (!built || (origin && [...built.moving.keys()].some(id => !origin.itemIds.includes(id)))) return enqueue(write);
     const moveKey = local && origin ? ('moveKey' in write.localRequest && write.localRequest.moveKey || crypto.randomUUID()) : undefined;
     return submit(write, { operationType: 'placements', moveKey, payload: { placements: built.placements } }, built.moving, origin);
+  }
+
+  function drop(item: Item, order: ResourceOrderSnapshot, origin: ResourceOrderSnapshot, saved: (result: PlanningBoardWriteResult) => void,
+    legacy: () => void, moveKey?: string) {
+    if (!enabled() || order.pin || origin.resourceCd === '未設定') return;
+    const moving = new Map([[item.itemId, item]]);
+    const placements = placementGroups(order.resourceCd, order.itemIds, moving);
+    if (!placements.length) return;
+    const transfer = origin.resourceCd !== order.resourceCd;
+    let fallback = false;
+    return submit({ label: transfer ? '資源CD' : '順番', successLabel: transfer ? '資源CDと順番' : undefined,
+      order: true, laneResources: transfer ? [origin.resourceCd, order.resourceCd] : [order.resourceCd],
+      affectsLoad: transfer, itemIds: [item.itemId], seibans: [item.fseiban], apply: display => display,
+      save: async () => { fallback = true; return {}; }, onSaved: result => { if (fallback) legacy(); else saved(result); }
+    }, { operationType: 'placements', moveKey: moveKey ?? (local ? crypto.randomUUID() : undefined), payload: { placements } }, moving, origin);
   }
 
   function undo(origin: ResourceOrderSnapshot | undefined, done: () => void, legacy: () => void, pending: (id: string) => boolean) {
@@ -95,7 +112,6 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     }
     const members = [...moving.values()];
     const laneResources = [...new Set([origin.resourceCd, ...members.map(planningBoardItemResource)])];
-    if (mixed(laneResources)) return;
     let fallback = false;
     return submit({ label: laneResources.length > 1 ? '資源CDを戻す' : '順番を戻す', laneResources, order: true,
       itemIds: [...moving.keys()], seibans: members.map(i => i.fseiban), affectsLoad: laneResources.length > 1,
@@ -103,5 +119,5 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
       onSaved: () => { if (fallback) legacy(); else done(); }
     }, op, moving);
   }
-  return { place, undo };
+  return { place, drop, undo };
 }

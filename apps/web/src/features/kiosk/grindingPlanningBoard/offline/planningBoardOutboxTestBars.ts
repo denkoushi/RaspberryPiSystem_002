@@ -2,6 +2,7 @@ import { grindingPlanningBoardLaneKey, PLANNING_BOARD_OPERATION_LEDGER_RETENTION
 
 import { resolveGrindingPlanningBoardResource, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
 
+import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { OutboxData, Result } from './planningBoardOutbox';
 import type { GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, GrindingPlanningBoardTestBar as Bar,
   PlanningBoardAdvancedRequest, PlanningBoardOperation as Operation, PlanningPairRecord } from '@raspi-system/shared-types';
@@ -120,7 +121,7 @@ export function projectAdvanced(board: Board, op: PlanningBoardAdvancedRequest &
 }
 
 // Rewrite identifiers only. Names and other user-entered strings can equal an ID.
-export function resolveAliases(data: AdvancedData, op: Operation) {
+export function resolveAliases(data: AdvancedData, op: Operation & RestoreDisplay) {
   if (op.state !== 'pending' || op.firstSentAt != null) return;
   const p = op.payload;
   if ('expectedMemberships' in p) {
@@ -132,6 +133,10 @@ export function resolveAliases(data: AdvancedData, op: Operation) {
   const lookup = (id: string) => id.startsWith('test:') ? data.testBarIds?.[id.slice(5)] : undefined;
   const resolve = (id: string) => lookup(id)?.serverItemId ?? id;
   op.targetIds = op.targetIds.map(resolve);
+  if ('placements' in p) for (const group of [...p.placements, ...op.restoreRuns ?? []]) {
+    if (group.after) group.after = resolve(group.after);
+    if (group.before) group.before = resolve(group.before);
+  }
   if ('movedIds' in p && p.movedIds) p.movedIds = p.movedIds.map(resolve);
   if ('expectedVersion' in p) {
     const mapped = data.testBarIds?.[p.id];
@@ -182,7 +187,8 @@ export function acceptAdvanced(data: OutboxData, op: Operation, result: Result, 
     if (!saved || saved.version !== mapping.serverVersion + 1) continue;
     const before = !ref && base.testBars?.find(b => b.itemId === mapping.serverItemId);
     const rankShift = before && before.version === mapping.serverVersion &&
-      op.expected.laneRevisions?.[grindingPlanningBoardLaneKey(before.resourceCd)] &&
+      (op.expected.laneRevisions?.[grindingPlanningBoardLaneKey(before.resourceCd)] ||
+        op.operationType === 'placements' && op.payload.placements.some(p => p.resourceCd === before.resourceCd)) &&
       (op.operationType !== 'test-bar/create' || op.payload.resourceCd === before.resourceCd) &&
       sameItemExceptRank(before, saved);
     if (ref?.overrideVersion === mapping.serverVersion || rankShift) {

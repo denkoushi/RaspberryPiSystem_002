@@ -14,7 +14,7 @@ import { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
 import type { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
-import type { OrderPreview, ResourceOrderHistory, ResourceOrderSnapshot } from './planningBoardPageModel';
+import type { OrderPreview, ResourceOrderHistory } from './planningBoardPageModel';
 import type { PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
@@ -85,9 +85,6 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
     const [preview, setPreview] = useState<OrderPreview | null>(null);
     const [history, setHistory] = useState<ResourceOrderHistory[]>([]);
     const historyId = useRef(0);
-    const snapshotResourceOrder = (resourceCd: string): ResourceOrderSnapshot => ({ resourceCd,
-      itemIds: sortGrindingPlanningBoardItems(currentItemsRef.current.filter(item => !item.isCompleted &&
-        resolveGrindingPlanningBoardResource(item, 'alternate') === resourceCd), input.seibans, 'resource', 'alternate').map(item => item.itemId) });
     overrideRef.current = (originals, requests, label, onFailed, snapshot, orderAction, onSaved, onDiscarded) => {
       const byId = new Map(requests.map(request => [request.itemId, request]));
       return queue.enqueue({ label, itemIds: originals.map(item => item.itemId), seibans: [...new Set(originals.map(item => item.fseiban))],
@@ -114,7 +111,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
       updateResourceMoveAsync: saveMove as Options['updateResourceMoveAsync'],
       updateResourceOrderBulkAsync: saveOrder as Options['updateResourceOrderBulkAsync'], setColorBySeiban: noop,
       setFocusedFseiban: noop, setOpenFseibans: noop, setFocusedSeiban: noop, setScanFocusKey: noop, setScanNotice: noop,
-      scopeReady: true, pinMode, canMoveResource: item => item.itemId !== 'blocked', snapshotResourceOrder, notify,
+      scopeReady: true, pinMode, canMoveResource: item => item.itemId !== 'blocked', notify,
       resourceOrderHistoryId: historyId, enqueueOverrides, setResourceOrderHistory: setHistory,
       rememberResourceOrder: (id, snapshot) => setHistory(previous => {
         const existing = previous.find(entry => entry.id === id);

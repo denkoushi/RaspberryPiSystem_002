@@ -1,10 +1,10 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, resourceOrderRanks } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, resourceOrderRanks } from '@raspi-system/shared-types';
 
 import { neighbour } from './offline/planningBoardSeibanEdits';
 import { planningBoardRankedLane } from './planningBoardDisplayRanks';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { applyOptimisticOverride } from './planningBoardPageModel';
-import { isPendingPlanningTestBar, samePlanningBoardReorderBand } from './planningBoardReorderBand';
+import { enteredInSortedLane, isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 import { sharePlanningBoardItem } from './usePlanningBoardQueryData';
 
@@ -21,15 +21,18 @@ type Positions = GrindingPlanningBoardOverridesResponse['restorePositions'];
 export function placementGroups(resourceCd: string, order: string[], moving: ReadonlyMap<string, Item>, restore = false) {
   const groups: Group[] = [];
   let run: Group | undefined;
-  for (const [i, itemId] of order.entries()) {
+  let previous: string | null = null;
+  for (const itemId of order) {
+    if (isPendingPlanningTestBar({ itemId })) continue;
     const item = moving.get(itemId);
     if (!item) {
       if (run) run.before = itemId;
+      previous = itemId;
       run = undefined;
       continue;
     }
     if (!run) {
-      run = { resourceCd, after: order[i - 1] ?? null, before: null, items: [] };
+      run = { resourceCd, after: previous, before: null, items: [] };
       groups.push(run);
     }
     run.items.push({ itemId, itemRevision: item.itemRevision, overrideVersion: item.version,
@@ -59,11 +62,12 @@ const tableLane = (resourceCd: string | null, items: readonly Item[], tests: rea
 
 /** The reachable table position nearest to `rank`, beside a bar this one can be ordered against. Undefined: this is the first bar to be ranked. */
 export function rankMove(item: Item, rank: number, items: readonly Item[], tests: readonly GrindingPlanningBoardTestBar[], order: string[], board?: Board) {
-  const { ranked } = tableLane(planningBoardItemResource(item), items, tests, order, board);
+  const { ranked, lane } = tableLane(planningBoardItemResource(item), items, tests, order, board);
+  const entered = enteredInSortedLane(lane);
   const others = ranked.filter(i => i.itemId !== item.itemId), wanted = Math.min(rank - 1, others.length);
   let move: { target: GrindingPlanningBoardBar; placement: 'before' | 'after'; rank: number } | undefined;
   others.forEach((target, index) => {
-    if (isPendingPlanningTestBar(target) || !samePlanningBoardReorderBand(item, target)) return;
+    if (isPendingPlanningTestBar(target) || planningBoardRankBand(item, entered) !== planningBoardRankBand(target, entered)) return;
     for (const placement of ['before', 'after'] as const) {
       const slot = index + Number(placement === 'after');
       if (!move || Math.abs(slot - wanted) < Math.abs(move.rank - 1 - wanted)) move = { target, placement, rank: slot + 1 };
@@ -83,7 +87,7 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
   const p = request.payload;
   const ids = 'move' in p ? [p.move.itemId] : 'items' in p ? p.movedIds : [p.itemId];
   if (!ids?.length || ids.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT ||
-      ('items' in p && p.items.some(i => i.orderPinned !== undefined || i.itemId.startsWith('test:')))) return;
+      ('items' in p && p.items.some(i => i.orderPinned !== undefined))) return;
   const selected = new Set(ids);
   const moving = new Map(items.filter(i => selected.has(i.itemId)).map(i => [i.itemId, i]));
   if (moving.size !== ids.length) return;
@@ -91,7 +95,7 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
   if (!resourceCd || resourceCd === '未設定') return;
   // Table ranks include unfinished rows without standard hours.
   const table = 'alternateRank' in p ? tableLane(resourceCd, items, tests, order, board) : undefined;
-  const lane = table?.lane ?? planningBoardLaneBars(resourceCd, items, undefined, order, board);
+  const lane = table?.lane ?? planningBoardLaneBars(resourceCd, items, tests, order, board);
   const remaining = lane.filter(i => !selected.has(i.itemId)).map(i => i.itemId);
   let wanted: string[];
   if ('items' in p) {
@@ -122,11 +126,13 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
   return { placements, moving };
 }
 
-export function projectPlacements(items: Item[], order: string[], request: Request, runs?: RestoreDisplay['restoreRuns'], board?: Board) {
+export function projectPlacements(items: Item[], order: string[], request: Request, runs?: RestoreDisplay['restoreRuns'], board?: Board,
+  tests: GrindingPlanningBoardTestBar[] = []) {
   const byId = new Map(items.map(i => [i.itemId, i]));
+  const testById = new Map(tests.map(i => [i.itemId, i]));
   const moving = new Set(request.placements.flatMap(g => g.items.map(i => i.itemId)));
   for (const cd of new Set(request.placements.map(g => g.resourceCd))) {
-    const lane = planningBoardLaneBars(cd, items, undefined, order, board).filter(i => !moving.has(i.itemId));
+    const lane = planningBoardLaneBars(cd, items, tests, order, board).filter(i => !moving.has(i.itemId));
     const index = new Map(lane.map((i, n) => [i.itemId, n]));
     const slots = new Map<number, string[]>();
     for (const g of request.placements.filter(group => group.resourceCd === cd)) {
@@ -148,18 +154,23 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
       }
     }
     const wanted = lane.flatMap((i, n) => [...slots.get(n) ?? [], i.itemId]).concat(slots.get(lane.length) ?? []);
-    const current = wanted.map(id => byId.get(id)!);
-    if (request.restore && planningBoardLaneBars(cd, current, undefined, order, board).every((i, n) => i.itemId === wanted[n])) continue;
+    const current = wanted.map(id => byId.get(id) ?? testById.get(id)!);
+    if (request.restore && !tests.some(t => t.resourceCd === cd && !t.isCompleted && !t.deletedAt) &&
+        planningBoardLaneBars(cd, current as Item[], undefined, order, board).every((i, n) => i.itemId === wanted[n])) continue;
     let end = current.length - 1;
     while (end >= 0 && !moving.has(current[end]!.itemId) && current[end]!.alternateRank == null) end--;
     const ranks = resourceOrderRanks(current.slice(0, end + 1).map(i => moving.has(i.itemId) ? null : i.alternateRank));
     ranks.forEach((rank, n) => {
       const item = current[n]!;
-      if (rank !== item.alternateRank) byId.set(item.itemId, { ...item, alternateRank: rank });
+      if (rank === item.alternateRank) return;
+      if (item.kind === 'test') testById.set(item.itemId, { ...item, alternateRank: rank });
+      else byId.set(item.itemId, { ...item, alternateRank: rank });
     });
   }
   const shared = items.map(i => sharePlanningBoardItem(i, byId.get(i.itemId)!));
-  return shared.every((i, n) => i === items[n]) ? items : shared;
+  const testBars = [...testById.values()];
+  // Unchanged arrays keep the layout memos.
+  return { items: shared.every((i, n) => i === items[n]) ? items : shared, testBars: testBars.every((t, n) => t === tests[n]) ? tests : testBars };
 }
 
 export function reanchor(p: Request, lane: (cd: string, latest: boolean) => string[]) {
