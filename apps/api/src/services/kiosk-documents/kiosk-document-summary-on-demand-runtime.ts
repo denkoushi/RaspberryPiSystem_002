@@ -1,5 +1,6 @@
 import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
+import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 
@@ -27,6 +28,7 @@ export async function withDocumentSummaryOnDemandRuntime<T>(fn: () => Promise<T>
     await runtime.ensureReady('document_summary');
     runtimeHeld = true;
   } catch (error) {
+    if (error instanceof InferenceDeferredError) throw error;
     logger.warn(
       { err: error },
       '[KioskDocument] on-demand LLM runtime ensure failed; processing continues without pre-started server'

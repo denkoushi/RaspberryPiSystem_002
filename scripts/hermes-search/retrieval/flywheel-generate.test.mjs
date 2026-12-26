@@ -9,7 +9,7 @@ test('the readiness probe sends one tiny fixed request with the requested timeou
     return { ok: true, content: 'OK' };
   };
   assert.deepEqual(await probeChat(chat, { timeoutMs: 123 }), { ok: true });
-  assert.deepEqual(requests, [{ messages: [{ role: 'user', content: 'Reply OK.' }], maxTokens: 64, timeoutMs: 123 }]);
+  assert.deepEqual(requests, [{ messages: [{ role: 'user', content: 'Reply OK.' }], maxTokens: 64, timeoutMs: 123, background: true }]);
 });
 
 test('probe limits override the adapter defaults for that request only', async () => {
@@ -27,6 +27,7 @@ test('probe limits override the adapter defaults for that request only', async (
   assert.equal(requests[0].chat_template_kwargs.enable_thinking, false);
   assert.equal(Object.hasOwn(requests[0], 'response_format'), false);
   assert.equal(requests[1].max_tokens, 200);
+  assert.deepEqual(requests.map((body) => body.model), ['dgx-background-preparation', 'system-prod-primary']);
 });
 
 test('probe failures retain the DGX adapter reason vocabulary', async () => {

@@ -225,4 +225,18 @@ describe('OpenAiCompatibleTextAdapter', () => {
       })
     ).rejects.toThrow(/502/);
   });
+
+  it.each([
+    [JSON.stringify({ error: 'business_waiting_turn' }), { name: 'InferenceDeferredError' }],
+    ['busy', { message: 'Inference text upstream error: HTTP 503' }],
+  ])('handles a foreground 503 with body %s', async (body, expected) => {
+    const router = new InferenceRouter({ providers: [provider], routes: {
+      photo_label: { providerId: 'default' }, business_hermes: { providerId: 'default' },
+      security_review: { providerId: 'default' }, document_summary: { providerId: 'default' },
+      admin_console_chat: { providerId: 'default' },
+    } });
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 503 })) as unknown as typeof fetch;
+    await expect(new OpenAiCompatibleTextAdapter({ router, fetchImpl }).complete({ useCase: 'document_summary',
+      messages: [], maxTokens: 10, temperature: 0, enableThinking: false })).rejects.toMatchObject(expected);
+  });
 });

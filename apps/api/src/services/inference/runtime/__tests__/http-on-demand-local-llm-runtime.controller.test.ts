@@ -593,4 +593,25 @@ describe('business restore without catalog preflight', () => {
       expect(fetchImpl.mock.calls[0][1]?.method).toBe('POST');
       expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({ reason: 'business-restore' });
     });
+
+  it('defers while the DGX is in other use and can be asked again', async () => {
+    const starts = [
+      new Response(JSON.stringify({ error: 'business_waiting_turn', resumeAt: '2026-12-26T03:18:00Z' }), { status: 503 }),
+      new Response('busy', { status: 503 }),
+      new Response('', { status: 200 }),
+    ];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes('/runtime/start') ? starts.shift()! : new Response('', { status: 200 })) as unknown as typeof fetch;
+    const c = new HttpOnDemandLocalLlmRuntimeController({
+      fetchImpl, startUrl: 'http://ubuntu/runtime/start', stopUrl: 'http://ubuntu/runtime/stop', controlToken: 'ctrl',
+      healthCheckBaseUrl: 'http://llm:38081', llmToken: '', readyTimeoutMs: 30_000, startRequestTimeoutMs: 10_000,
+      stopRequestTimeoutMs: 10_000, healthPollIntervalMs: 1, runtimeIntentEnv: defaultRuntimeIntentEnv,
+    });
+    await expect(c.ensureReady('document_summary')).rejects.toMatchObject({
+      name: 'InferenceDeferredError', resumeAt: new Date('2026-12-26T03:18:00Z'),
+    });
+    await expect(c.ensureReady('document_summary')).rejects.toThrow('start failed HTTP 503');
+    await expect(c.ensureReady('document_summary')).resolves.toBeUndefined();
+    expect(c.getInFlightRefCount()).toBe(1);
+  });
 });

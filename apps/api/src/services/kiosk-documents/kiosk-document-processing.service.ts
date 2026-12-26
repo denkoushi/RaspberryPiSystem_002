@@ -1,5 +1,6 @@
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
+import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 import { normalizeDocumentText } from './kiosk-document-text-normalizer.js';
 import type { KioskDocumentRepositoryPort } from './ports/kiosk-document-repository.port.js';
 import type { DocumentTextExtractorPort } from './ports/document-text-extractor.port.js';
@@ -115,6 +116,11 @@ export class KioskDocumentProcessingService {
         await this.indexer.refreshDocumentIndex(documentId);
         return;
       } catch (error) {
+        if (error instanceof InferenceDeferredError) {
+          const { ocrStatus, ocrStartedAt, ocrFinishedAt, ocrFailureReason } = document;
+          await this.repo.update(documentId, { ocrStatus, ocrStartedAt, ocrFinishedAt, ocrFailureReason });
+          throw error;
+        }
         lastError = error instanceof Error ? error : new Error(String(error));
         logger.warn(
           { err: error, documentId, attempt, maxRetry },

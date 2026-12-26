@@ -21,7 +21,7 @@ export type TextCompletionRequest = {
 };
 
 export class InferenceDeferredError extends Error {
-  constructor() { super('DGX background admission deferred'); this.name = 'InferenceDeferredError'; }
+  constructor(readonly resumeAt: Date | null = null) { super('DGX background admission deferred'); this.name = 'InferenceDeferredError'; }
 }
 
 export type TextCompletionResult = {

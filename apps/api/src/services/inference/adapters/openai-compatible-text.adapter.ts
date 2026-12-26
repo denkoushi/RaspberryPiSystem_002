@@ -1,4 +1,5 @@
 import { createTimeoutSignal } from '../../../lib/timeout-signal.js';
+import { businessWaitingTurn } from '../business-waiting-turn.js';
 import { emitInferenceCallOutcome } from '../observability/inference-observability.js';
 import { InferenceRouter } from '../routing/inference-router.js';
 
@@ -53,6 +54,8 @@ export class OpenAiCompatibleTextAdapter implements TextCompletionPort {
       });
 
       if (!response.ok) {
+        const waiting = response.status === 503 && businessWaitingTurn(503, await response.text().catch(() => ''));
+        if (waiting) throw waiting;
         if (request.background && [429, 503].includes(response.status)) throw new InferenceDeferredError();
         errorReason = `upstream_http_${response.status}`;
         throw new Error(`Inference text upstream error: HTTP ${response.status}`);

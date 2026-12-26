@@ -11,6 +11,8 @@ import { resolveLocationScopeContext } from '../../lib/location-scope-resolver.j
 import { createKioskInquiryThread } from '../kiosk-inquiry/kiosk-inquiry.service.js';
 import { storageGroupNoticeIncludes } from '../kiosk-inquiry/storage-group-notice.js';
 import { sendSlackNotification } from '../notifications/slack-webhook.js';
+import { otherUseMessage } from '../inference/business-waiting-turn.js';
+import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
 import { assertConsultationWritable, type BusinessHermesConsultationCaller, type BusinessHermesConsultationActor } from './business-hermes-consultation-owner.js';
@@ -1346,6 +1348,9 @@ export class BusinessHermesConsultationService {
       };
     } catch (error) {
       if (!(error instanceof Error && error.name === 'AbortError')) logger.warn({ err: error, consultationId }, 'Business Hermes Responses request failed');
+      if (error instanceof InferenceDeferredError) {
+        return this.failure(consultationId, 'HERMES_DGX_IN_OTHER_USE', otherUseMessage(error.resumeAt));
+      }
       const reason = error instanceof Error && ['HERMES_NOT_CONFIGURED', 'HERMES_UPSTREAM_UNAUTHORIZED'].includes(error.message) ? error.message : 'HERMES_UPSTREAM_UNAVAILABLE';
       return this.failure(consultationId, error instanceof Error && error.name === 'AbortError' ? 'HERMES_TIMEOUT' : reason);
     } finally {
@@ -1690,7 +1695,7 @@ export class BusinessHermesConsultationService {
     }
   }
 
-  private async failure(consultationId: string, reasonCode: string): Promise<BusinessHermesConsultationChatResponse> {
+  private async failure(consultationId: string, reasonCode: string, message?: string): Promise<BusinessHermesConsultationChatResponse> {
     const consultation = await this.get(consultationId);
     const fallback: BusinessHermesConsultationDetail = consultation ?? {
       id: consultationId,
@@ -1705,9 +1710,9 @@ export class BusinessHermesConsultationService {
     };
     return {
       status: 'unavailable',
-      message: reasonCode === 'HERMES_EVIDENCE_NOT_AVAILABLE'
+      message: message ?? (reasonCode === 'HERMES_EVIDENCE_NOT_AVAILABLE'
         ? EVIDENCE_NOT_AVAILABLE_MESSAGE
-        : reasonCode === 'HERMES_RECORD_NOT_AVAILABLE' ? RECORD_NOT_AVAILABLE_MESSAGE : null,
+        : reasonCode === 'HERMES_RECORD_NOT_AVAILABLE' ? RECORD_NOT_AVAILABLE_MESSAGE : null),
       evidence: [],
       needsClarification: false,
       clarificationMessage: null,

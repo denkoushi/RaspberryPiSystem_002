@@ -93,6 +93,16 @@ afterEach(() => {
 });
 
 describe('business overview', () => {
+  it.each([
+    ['in use', () => Response.json({ contractVersion: 1, otherUse: { resumeAt: '2026-12-26T03:18:00Z' } }), { resumeAt: '2026-12-26T03:18:00Z' }],
+    ['404', () => new Response('', { status: 404 }), null],
+    ['unreachable', () => { throw new TypeError('offline'); }, null],
+  ] as const)('reads other use: %s', async (_name, usage, expected) => {
+    const test = setup();
+    const base = test.fetchImpl.getMockImplementation()!;
+    test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/system/usage') ? usage() : base(input, init));
+    expect((await test.svc.getOverview()).business).toMatchObject({ state: 'ready', otherUse: expected });
+  });
   it.each(['not_observed', 'disabled', 'ok'] as const)('is ready with embedding %s', async (state) => {
     vi.mocked(readPhotoToolEmbeddingHealth).mockReturnValue({ state, lastSuccessAt: null, lastFailureAt: null, lastErrorBrief: null });
     const { svc } = setup();
@@ -139,9 +149,9 @@ describe('business overview', () => {
     const overview = await test.svc.getOverview();
     expect(overview.modelProfiles.map((p) => p.id)).toEqual(['model-a']);
     expect(test.fetchImpl.mock.calls.map(([url]) => String(url))).toEqual(expect.arrayContaining([
-      'http://dgx.test/system/model-profiles', 'http://dgx.test/v1/models', 'http://dgx.test/system/metrics',
+      'http://dgx.test/system/model-profiles', 'http://dgx.test/v1/models', 'http://dgx.test/system/metrics', 'http://dgx.test/system/usage',
     ]));
-    expect(test.fetchImpl).toHaveBeenCalledTimes(3);
+    expect(test.fetchImpl).toHaveBeenCalledTimes(4);
   });
   it('returns null metrics and unavailable model list on failed optional reads', async () => {
     const test = setup(); test.fetchImpl.mockResolvedValue(new Response('', { status: 503 }));
@@ -320,6 +330,11 @@ describe('switch console overview', () => {
     await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: 'model-a' });
     await vi.advanceTimersByTimeAsync(1);
     expect(test.stateStore.getBusinessReturn().failureReasonJa).toBe('準備ができていないため起動できません。');
+    test.fetchImpl.mockImplementation(async (input, init) => String(input).endsWith('/start')
+      ? Response.json({ error: 'business_waiting_turn' }, { status: 503 }) : base(input, init));
+    await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: 'model-a' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(test.stateStore.getBusinessReturn().failureReasonJa).toBe('AI は別の用途で使用中です。まもなく再開します。');
   });
   it('limits events to the latest twenty', () => {
     const test = setup();

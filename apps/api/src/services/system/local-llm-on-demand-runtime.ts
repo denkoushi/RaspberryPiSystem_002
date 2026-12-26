@@ -1,6 +1,8 @@
 import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
+import { otherUseMessage } from '../inference/business-waiting-turn.js';
+import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm-runtime-controller.js';
 
@@ -43,6 +45,9 @@ export async function withAdminConsoleChatOnDemandRuntime<T>(fn: () => Promise<T
     await runtime.ensureReady(ADMIN_CHAT_USE_CASE);
     runtimeHeld = true;
   } catch (error) {
+    if (error instanceof InferenceDeferredError) {
+      throw new ApiError(503, otherUseMessage(error.resumeAt), undefined, 'DGX_IN_OTHER_USE');
+    }
     if (isRuntimeControlConfigError(error)) {
       throw new ApiError(
         503,

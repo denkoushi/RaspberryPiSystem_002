@@ -17,8 +17,10 @@ export function DgxResourceStatusPanel({ overview, stopControls }: { overview: D
   const returning = businessReturn.state === 'in_progress';
   const running = business.llm.state === 'ok';
   const profile = overview.modelProfiles.find((item) => item.id === (returning ? businessReturn.profileId : business.activeProfile?.id));
-  const label = returning ? '切り替え中' : business.llm.state === 'unconfigured' ? '確認できません' : running ? '稼働中' : '停止中';
-  const color = returning ? 'var(--signal)' : running ? 'var(--live)' : 'var(--halt)';
+  const otherUse = returning ? null : business.otherUse ?? null;
+  const resume = otherUse && new Date(otherUse.resumeAt).getTime() > Date.now() ? `${formatDgxTime(otherUse.resumeAt)} ごろ再開` : 'まもなく再開';
+  const label = returning ? '切り替え中' : otherUse ? '別の用途で使用中' : business.llm.state === 'unconfigured' ? '確認できません' : running ? '稼働中' : '停止中';
+  const color = returning ? 'var(--signal)' : otherUse ? 'var(--hold)' : running ? 'var(--live)' : 'var(--halt)';
   const { unifiedMemUsedBytes: used, unifiedMemTotalBytes: total, modelMemBytes: model, otherMemBytes: other } = metrics;
   const free = used != null && total != null ? Math.max(0, total - used) : null;
   const modelPercent = memoryPercent(model, total);
@@ -27,18 +29,18 @@ export function DgxResourceStatusPanel({ overview, stopControls }: { overview: D
   const embeddingLabel = { ok: '正常', failed: '失敗', not_observed: '未確認', disabled: '未使用' }[business.embedding.state];
   const step = businessReturn.phase === 'checking' ? 2 : 1;
   return <section className="dgx-gauge-shell" aria-label="業務 LLM の状態">
-    <div className={`dgx-gauge ${!running && !returning ? 'dgx-halted' : ''}`} style={{ '--state-c': color } as CSSProperties}>
+    <div className={`dgx-gauge ${!running && !returning && !otherUse ? 'dgx-halted' : ''}`} style={{ '--state-c': color } as CSSProperties}>
       <div className="dgx-g-id">
         <p className="dgx-state" role="status"><span className="dgx-lamp" />{label}</p>
         <div className="dgx-model">
-          <div className="dgx-name">{returning ? profile?.displayName ?? 'モデルを読み込み中' : running ? business.activeProfile?.displayName ?? 'モデル名を確認できません' : business.llm.state === 'unconfigured' ? '状態を確認できません' : '業務 LLM 停止'}</div>
-          <div className="dgx-spec">{running || returning ? <>
+          <div className="dgx-name">{otherUse ? resume : returning ? profile?.displayName ?? 'モデルを読み込み中' : running ? business.activeProfile?.displayName ?? 'モデル名を確認できません' : business.llm.state === 'unconfigured' ? '状態を確認できません' : '業務 LLM 停止'}</div>
+          <div className="dgx-spec">{otherUse ? <span>キオスクの AI 機能は一時停止中</span> : running || returning ? <>
             {profile?.quantizationLabel && <span>{profile.quantizationLabel}</span>}
             {profile?.backendLabel && <span>{profile.backendLabel}</span>}
             {profile?.supportsVision && <span>▧ 画像対応</span>}
           </> : <span>{business.llm.state === 'unconfigured' ? '接続設定を確認してください' : 'キオスクの AI 機能は使えません'}</span>}</div>
         </div>
-        {running && !returning && <div className="dgx-checks">
+        {running && !returning && !otherUse && <div className="dgx-checks">
           <span className="dgx-chk" style={{ '--c': 'var(--live)' } as CSSProperties}><i />応答 正常</span>
           <span className="dgx-chk" style={{ '--c': business.embedding.state === 'ok' ? 'var(--live)' : 'var(--hold)' } as CSSProperties}><i />写真の埋め込み {embeddingLabel}</span>
         </div>}

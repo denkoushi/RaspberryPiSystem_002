@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 
 import { logger } from '../../lib/logger.js';
+import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 import { KioskDocumentAlertService } from './kiosk-document-alert.service.js';
 import { withDocumentSummaryOnDemandRuntime } from './kiosk-document-summary-on-demand-runtime.js';
 import { PrismaKioskDocumentRepository } from './adapters/prisma-kiosk-document.repository.js';
@@ -16,6 +17,7 @@ const DEFAULT_BATCH_SIZE = parseInt(process.env.KIOSK_DOCUMENT_OCR_BATCH_SIZE ||
 export class KioskDocumentOcrScheduler {
   private task: cron.ScheduledTask | null = null;
   private running = false;
+  private retryTimer: NodeJS.Timeout | null = null;
   private readonly service: KioskDocumentService;
   private readonly processingService: KioskDocumentProcessingService;
   private readonly alertService: KioskDocumentAlertService;
@@ -45,17 +47,35 @@ export class KioskDocumentOcrScheduler {
     }
     this.task = cron.schedule(
       DEFAULT_SCHEDULE,
-      async () => {
-        await this.runOnce().catch(async (error) => {
-          logger.error({ err: error }, '[KioskDocumentOcrScheduler] run failed');
-          await this.alertService.notifyBatchFailure(error instanceof Error ? error.message : String(error));
-        });
-      },
+      () => this.runScheduled(),
       { timezone: 'Asia/Tokyo', scheduled: true }
     );
   }
 
+  private async runScheduled(): Promise<void> {
+    await this.runOnce().catch(async (error) => {
+      if (error instanceof InferenceDeferredError) return this.scheduleRetry();
+      logger.error({ err: error }, '[KioskDocumentOcrScheduler] run failed');
+      await this.alertService.notifyBatchFailure(error instanceof Error ? error.message : String(error));
+    });
+  }
+
+  private scheduleRetry(): void {
+    this.clearRetry();
+    if (!this.task) return;
+    // 業務の番が来てから5分は確実に使えるので、60秒ごとに確かめれば間に合う。
+    // 手動実行と重なったときは、やり直しの予定を失わないように次へ回す。
+    this.retryTimer = setTimeout(() => (this.running ? this.scheduleRetry() : void this.runScheduled()), 60_000);
+    this.retryTimer.unref();
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
   stop(): void {
+    this.clearRetry();
     this.task?.stop();
     this.task = null;
   }
@@ -73,6 +93,7 @@ export class KioskDocumentOcrScheduler {
             // eslint-disable-next-line no-await-in-loop
             await this.processingService.processDocumentById(doc.id, { maxRetry: 1 });
           } catch (error) {
+            if (error instanceof InferenceDeferredError) throw error;
             logger.warn({ err: error, documentId: doc.id }, '[KioskDocumentOcrScheduler] document process failed');
             // eslint-disable-next-line no-await-in-loop
             await this.alertService.notifyPermanentFailure(doc.id, error instanceof Error ? error.message : String(error));

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dgxResourceQueryKeys, fetchDgxResourceEvents, fetchDgxResourceOverview, postDgxResourceAction } from '../../../api/dgx-resource';
 
 import { DgxResourceDashboard } from './DgxResourceDashboard';
+import { formatDgxTime } from './DgxResourceStatusPanel';
 
 import type { DgxResourceOverview } from '../../../api/dgx-resource.types';
 
@@ -53,6 +54,26 @@ const row = (name: string) => within(screen.getByText(name, { selector: '.dgx-nm
 const openDelete = () => { fireEvent.click(screen.getByRole('button', { name: '画像モデル B のその他の操作' })); fireEvent.click(screen.getByRole('button', { name: '保存先を削除' })); };
 
 describe('DGX switch console', () => {
+  it('shows other use with the resume time without greying out', async () => {
+    const data = overview();
+    const resumeAt = new Date(Date.now() + 3_600_000).toISOString();
+    data.business.llm.state = 'down';
+    data.business.otherUse = { resumeAt };
+    const { container } = mount(data);
+    const panel = within(await loaded());
+    expect(panel.getByText('別の用途で使用中')).toBeInTheDocument();
+    expect(panel.getByText(`${formatDgxTime(resumeAt)} ごろ再開`)).toBeInTheDocument();
+    expect(panel.getByText('キオスクの AI 機能は一時停止中')).toBeInTheDocument();
+    expect(panel.queryByText('応答 正常')).not.toBeInTheDocument();
+    expect(container.querySelector('.dgx-halted')).toBeNull();
+  });
+
+  it('keeps the usual state when the API has no otherUse', async () => {
+    mount();
+    expect(within(await loaded()).getByText('応答 正常')).toBeInTheDocument();
+    expect(screen.queryByText('別の用途で使用中')).not.toBeInTheDocument();
+  });
+
   const ds1214 = {
     id: 'business_deepseek_v41_flash_1214_tp2', displayName: 'DeepSeek V4.1 Flash 1214', expectedColdStartSec: 1800,
   };
