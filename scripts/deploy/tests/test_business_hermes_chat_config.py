@@ -64,7 +64,7 @@ class BusinessHermesChatConfigTests(unittest.TestCase):
         defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
         env = Environment(undefined=StrictUndefined)
         env.filters["bool"] = bool
-        self.assertIs(host["business_hermes_guide_in_chat"], False)
+        self.assertIs(host["business_hermes_guide_in_chat"], True)
         bind = next(task for task in yaml.safe_load((role / "tasks/business-hermes-chat-prepare.yml").read_text())
                     if task["name"] == "Bind consultation credentials only to the candidate API environment")
         delivered = {item["key"]: item["value"] for item in bind["loop"]}
