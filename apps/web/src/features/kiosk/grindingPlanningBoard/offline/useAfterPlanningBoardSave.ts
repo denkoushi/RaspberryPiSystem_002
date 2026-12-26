@@ -1,28 +1,31 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { usePlanningBoardOutbox } from './usePlanningBoardOutbox';
 
-type Saves = Pick<ReturnType<typeof usePlanningBoardOutbox>, 'saving' | 'saveFailures'>;
+type Moves = Pick<ReturnType<typeof usePlanningBoardOutbox>, 'movesSaved'>;
 
 /** A move is shown before its save adds the undo history. Undo waits for that save, so it takes back the move the operator sees. */
-export function useAfterPlanningBoardSave(outbox: Saves | null | undefined, scope: string, run: () => void) {
-  const saving = Boolean(outbox?.saving), failures = outbox?.saveFailures ?? 0;
+export function useAfterPlanningBoardSave(outbox: Moves | null | undefined, scope: string, run: () => void) {
   const latest = useRef(run);
-  const waiting = useRef<{ failures: number; scope: string } | null>(null);
+  const waiting = useRef(false);
+  const handled = useRef<object | null>(null);
+  const [ready, setReady] = useState<{ scope: string } | null>(null);
   useLayoutEffect(() => { latest.current = run; });
+  // The render that carries `ready` also has the history added by onSaved.
   useEffect(() => {
-    const request = waiting.current;
-    if (saving || !request) return;
-    // onSaved adds the history right after the save settles.
-    const timer = setTimeout(() => {
-      waiting.current = null;
-      // A failed save already put the bar back.
-      if (request.failures === failures && request.scope === scope) latest.current();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [saving, failures, scope]);
+    if (!ready || handled.current === ready) return;
+    handled.current = ready;
+    if (ready.scope === scope) latest.current();
+  }, [ready, scope]);
   return () => {
-    if (saving) waiting.current = { failures, scope };
-    else run();
+    if (waiting.current) return;
+    const saved = outbox?.movesSaved?.();
+    if (!saved) { run(); return; }
+    waiting.current = true;
+    void saved.then(ok => {
+      waiting.current = false;
+      // A failed save already put the bar back.
+      if (ok) setReady({ scope });
+    });
   };
 }

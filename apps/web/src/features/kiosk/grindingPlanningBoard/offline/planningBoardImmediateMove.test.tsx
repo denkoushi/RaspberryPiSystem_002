@@ -25,7 +25,7 @@ const ref = (itemId: string) => ({ itemId, itemRevision: 'r' + itemId, overrideV
 const guard = { sourceRevision: 'v1', laneRevisions: lanes };
 const base = { siteKey: 's', devicePartition: 'd', category: 'grinding', plant: 'sendai', scheduleSource: 'both',
   board: { ...guard, siteKey: 's', registeredFseibans: ['1'], items: ['i', 'j', 'k'].map((id, index) => ({
-    ...ref(id), version: 0, fseiban: '1', originalResourceCd: 'A', effectiveResourceCd: 'A', alternateRank: index + 1
+    ...ref(id), version: 0, fseiban: '1', fhincd: 'P', productNo: '1', processOrder: '1', originalResourceCd: 'A', effectiveResourceCd: 'A', alternateRank: index + 1
   })) }
 } as unknown as Confirmed;
 const move = (id: string, order: string[]): PlanningBoardOperationRequest => ({ operationType: 'resource-move',
@@ -75,13 +75,13 @@ async function setup() {
   await waitFor(() => expect(current().localBase).toBeDefined());
   frames.length = 0;
   const onFailed = vi.fn(), onError = vi.fn(), onSaved = vi.fn(() => current().setHistory(history => [...history, 'y']));
-  function write(local: PlanningBoardOperationRequest, itemIds = ['i']) {
+  function write(local: PlanningBoardOperationRequest, itemIds = ['i'], laneResources = ['A', 'B'], saved: () => void = onSaved) {
     const { outbox, localBase, projected } = current();
     act(() => {
       expect(enqueueLocalPlanningBoardWrite({
-        outbox, base: localBase, local, dueSource: 'excel', laneResources: ['A', 'B'],
+        outbox, base: localBase, local, dueSource: 'excel', laneResources,
         laneBaseline: projected?.laneRevisions, laneKey: cd => cd!, itemIds,
-        staleError: () => new Error(), isCurrent: () => true, onFailed, onError, onSaved
+        staleError: () => new Error(), isCurrent: () => true, onFailed, onError, onSaved: saved
       })).toBe(true);
     });
   }
@@ -149,6 +149,33 @@ it('undoes the shown move once its save adds the history, and nothing after a fa
   expect(h.undone).toHaveBeenCalledTimes(1);
   act(() => h.current().undo());
   expect(h.undone).toHaveBeenCalledTimes(2);
+  h.view.unmount();
+});
+
+const orderB = (ids: string[]): PlanningBoardOperationRequest => ({ operationType: 'resource-order/bulk', payload: { ...guard, resourceCd: 'B', items: ids.map(ref) } });
+const orderA = (ids: string[]): PlanningBoardOperationRequest => ({ operationType: 'resource-order/bulk', payload: { ...guard, resourceCd: 'A', items: ids.map(ref) } });
+
+it('keeps the second save of a move when a later move fails', async () => {
+  const h = await setup();
+  h.write(move('i', ['i']), ['i'], ['A', 'B'], () => h.write(orderB(['i']), ['i'], ['B']));
+  h.write(move('j', ['j', 'i']), ['j', 'i']);
+  await h.finish();
+  await h.finish();
+  await h.finish(new PlanningBoardOutboxPreconditionError());
+  expect(h.onError).toHaveBeenCalledTimes(1);
+  expect(h.stored()?.operations.map(op => op.operationType)).toEqual(['resource-move', 'resource-order/bulk']);
+  expect(h.current().order).toBe('jk|i');
+  h.view.unmount();
+});
+
+it('keeps an order on another machine when an unrelated one fails', async () => {
+  const h = await setup();
+  h.write(orderA(['k', 'j', 'i']), ['i', 'j', 'k'], ['A']);
+  h.write(orderB(['x']), ['x'], ['B']);
+  await h.finish(new PlanningBoardOutboxPreconditionError());
+  await h.finish();
+  expect(h.onError).toHaveBeenCalledTimes(1);
+  expect(h.stored()?.operations.map(op => op.targetIds)).toEqual([['x']]);
   h.view.unmount();
 });
 
