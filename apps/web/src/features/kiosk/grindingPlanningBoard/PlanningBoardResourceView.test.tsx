@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as machineName from '../productionSchedule/machineName';
 
 import { createPlanningBoardWriteGate, passThroughPlanningBoardWriteGate } from './offline/planningBoardWriteGate';
+import { PlanningBoardDisplayRanksContext } from './planningBoardDisplayRanks';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
 
 import type { PlanningBoardWriteGate } from './offline/planningBoardWriteGate';
@@ -322,6 +323,42 @@ describe('PlanningBoardResourceView resource chip drag', () => {
     fireEvent.click(rankButton);
     expect(onSpecialDueClick).toHaveBeenCalledTimes(2);
     expect(onRankChange).not.toHaveBeenCalled();
+  });
+
+  describe('間の空いた順位', () => {
+    const renderRank = (displayRanks?: ReadonlyMap<string, number>, rank = 511) => {
+      const onRankChange = vi.fn();
+      render(
+        <PlanningBoardDisplayRanksContext.Provider value={displayRanks}><PlanningBoardResourceView
+          items={[{ ...item('a', '305'), alternateRank: rank }]}
+          seibanOrder={['26-1041']}
+          resources={['305']}
+          resourceNameMap={{}}
+          allocation="alternate"
+          selectedItemIds={new Set()}
+          onToggleItem={vi.fn()}
+          onResourceClick={vi.fn()}
+          onRankChange={onRankChange}
+        /></PlanningBoardDisplayRanksContext.Provider>
+      );
+      return { onRankChange, button: screen.getByRole('button', { name: '部品aの個別指定' }) };
+    };
+
+    it('番号511の棒に表示用の数を出し、数が無いときは大きな番号を出さない', () => {
+      expect(renderRank(new Map([['a', 11]])).button).toHaveTextContent('11');
+      cleanup();
+      expect(renderRank().button).toBeEmptyDOMElement();
+    });
+
+    it('表示している数を選んでも送らず、ほかの数を選ぶとその数で送る', () => {
+      const { onRankChange, button } = renderRank(new Map([['a', 11]]));
+      fireEvent.click(button);
+      fireEvent.click(screen.getByRole('button', { name: '11' }));
+      expect(onRankChange).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      fireEvent.click(screen.getByRole('button', { name: '2' }));
+      expect(onRankChange).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'a' }), 2);
+    });
   });
 
   it('時刻更新で期限表示が変わる行だけ再描画し、期限と内容の変更を反映する', () => {

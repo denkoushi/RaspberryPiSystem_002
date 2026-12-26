@@ -3,7 +3,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { getResolvedClientKey } from '../../../api/http';
 import { writeCached, writeLocalOperationCached } from '../grindingPlanningBoard/offline/offlineFlagCache';
 
-import { isCacheableKioskImagePath, isKioskImageLocalCacheEnabled, normalizeImagePath, parseImageEtag } from './kioskImageCachePolicy';
+import {
+  isCacheableKioskImagePath,
+  isKioskImageLocalCacheEnabled,
+  isKioskPdfPageImagePath,
+  normalizeImagePath,
+  parseImageEtag
+} from './kioskImageCachePolicy';
 
 vi.mock('../../../api/http', () => ({ getResolvedClientKey: vi.fn() }));
 
@@ -48,3 +54,9 @@ it.each(['part-measurement-drawings', 'assembly-procedure-images', 'assembly-pro
     }
   }
 );
+
+it('detects PDF page images only under /storage/pdf-pages/', () => {
+  expect(isKioskPdfPageImagePath('/api/storage/pdf-pages/doc/a.png')).toBe(true);
+  expect(isKioskPdfPageImagePath('https://pi.local/api/storage/pdf-pages/doc/a.png')).toBe(true);
+  expect(isKioskPdfPageImagePath('storage/pdf-pages/doc/a.png')).toBe(false);
+});

@@ -1,4 +1,3 @@
-import { CONTIGUOUS_RANKS } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -13,6 +12,7 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { PlanningBoardCompletionButton } from './PlanningBoardCompletionButton';
 import { formatPlanningBoardDate as formatDate } from './planningBoardDateLabel';
+import { FIRST_GAPPED_RANK, PlanningBoardDisplayRanksContext } from './planningBoardDisplayRanks';
 import { formatPlanningBoardItemMinutes } from './planningBoardLoad';
 import { PlanningBoardPiecePopover, PlanningBoardPiecesContext } from './PlanningBoardPiecePopover';
 import { usePlanningBoardProcessChips } from './planningBoardProcessChips';
@@ -27,7 +27,7 @@ import type { PlanningBoardAllocation } from './types';
 import type { KioskResourceProgressProcessChip } from '../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardSpecialDueKind } from '@raspi-system/shared-types';
 
-const rankOptions = [null, ...Array.from({ length: CONTIGUOUS_RANKS }, (_, i) => i + 1)];
+const rankOptions = [null, ...Array.from({ length: FIRST_GAPPED_RANK - 1 }, (_, index) => index + 1)];
 
 export type PlanningBoardItemTableProps = {
   items: readonly GrindingPlanningBoardItem[];
@@ -80,6 +80,7 @@ type PlanningBoardItemTableRowProps = {
   showRank: boolean;
   showSeiban: boolean;
   seibanRank?: number;
+  displayRank?: number;
   disabled: boolean;
   rankDisabled: boolean;
   resourceDragDisabled: boolean;
@@ -107,6 +108,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
   showRank,
   showSeiban,
   seibanRank,
+  displayRank,
   disabled,
   rankDisabled,
   resourceDragDisabled,
@@ -119,7 +121,10 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
   const chipNodes = useMemo(() => processChips ? <KioskResourceProcessChips processes={processChips} className="mt-0.5" /> : null, [processChips]);
   const currentResource = resolveGrindingPlanningBoardResource(item, allocation);
   const currentDue = resolveGrindingPlanningBoardDueDate(item, allocation);
-  const rank = allocation === 'alternate' ? item.alternateRank : item.originalRank;
+  const barRank = allocation === 'alternate' ? item.alternateRank : item.originalRank;
+  // These ranks may have gaps; until the display number is known, show none.
+  const gappedRank = allocation === 'alternate' && barRank != null && barRank >= FIRST_GAPPED_RANK;
+  const rank = gappedRank ? displayRank ?? null : barRank;
   const plannedQuantity = useMemo(() => <PlanningBoardPiecePopover item={item} disabled={pieceDisabled || allocation === 'original'} selected={selected} specialDueMode={specialDueEnabled ? 'today' : null} />,
     [item, pieceDisabled, allocation, selected, specialDueEnabled]);
   const requiredTime = item.requiredMinutesKnown && item.requiredMinutes != null
@@ -309,7 +314,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
                     }
                   }}
                 >
-                  {rank ?? '-'}
+                  {gappedRank ? (rank ?? '') : rank ?? '-'}
                 </button>
                 {rankPickerOpen ? <LeaderBoardRankPickerDropdown
                   isOpen={rankPickerOpen && !rankDisabled && allocation !== 'original' && !item.isCompleted && Boolean(onRankChange)}
@@ -320,7 +325,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
                   selectedValue={rank}
                   onSelectValue={(value) => {
                     if (rankPickerAnchorRef.current?.closest('[data-planning-board-pieces-writing="true"]')) return;
-                    onRankChange?.(item, value);
+                    if (value == null || value !== rank) onRankChange?.(item, value);
                     setRankPickerOpen(false);
                   }}
                   onRequestClose={() => setRankPickerOpen(false)}
@@ -338,7 +343,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
               >
                 {rankChoices.map((option) => (
                   <option key={option ?? 'none'} value={option ?? ''}>
-                    {option == null ? '－' : option}
+                    {option ?? (gappedRank && rank == null ? '' : '－')}
                   </option>
                 ))}
               </select>
@@ -417,6 +422,7 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
   tableLabel
 }: PlanningBoardItemTableProps) {
   const pieceActions = useContext(PlanningBoardPiecesContext);
+  const displayRanks = useContext(PlanningBoardDisplayRanksContext);
   const chipsByPart = usePlanningBoardProcessChips();
   // Match by ID: splitting inserts/removes rows, so array-index sharing is insufficient.
   const previousItems = useRef<readonly GrindingPlanningBoardItem[] | undefined>(undefined);
@@ -499,6 +505,7 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
                   showRank={showRank}
                   showSeiban={showSeiban}
                   seibanRank={seibanRankByFseiban?.get(item.fseiban)}
+                  displayRank={displayRanks?.get(item.itemId)}
                   disabled={disabled}
                   rankDisabled={itemRankDisabled}
                   resourceDragDisabled={resourceDragDisabled || Boolean(completionPendingItemIds?.has(item.itemId))}

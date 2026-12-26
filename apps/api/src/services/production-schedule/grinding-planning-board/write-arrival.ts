@@ -1,5 +1,6 @@
 import { boardTarget } from '@raspi-system/shared-types';
 import { recordChanges } from './target-changes.js';
+import { lockArrivalSources } from './arrival-locks.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import type { GrindingPlanningBoardArrivalRequest, GrindingPlanningBoardArrivalResponse, GrindingPlanningBoardFirstProcessArrivalRequest, GrindingPlanningBoardFirstProcessArrivalResponse, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -7,12 +8,10 @@ import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { acquireProductionScheduleParentRowLockInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
-import { lockSessakuPieceParts } from '../sessaku-pieces/piece-key.js';
 import { assertItemRevision, planningBoardArrivalDate, resolveFirstProcessState } from './shared.js';
-import { ensurePlanningBoardState, lockState } from './state.js';
+import { ensurePlanningBoardState } from './state.js';
 import { readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 import { discoverSourceRows } from './write-source.js';
 
@@ -30,9 +29,7 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
   return boardTransaction(op, async (client) => {
     const sourceRowId = sourceRowIds.get(params.itemId)!;
-    await lockSessakuPieceParts(client, pieceKeys);
-    if (pieceKeys.length) await lockState(client, params.siteKey);
-    await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
+    await lockArrivalSources(client, params.siteKey, pieceKeys, [sourceRowId]);
     const current = await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client, siteKey: params.siteKey,
       sourceRowIds: [sourceRowId], itemIds: [params.itemId], policy, allowPieceParent: true });
     const item = current.byItemId.get(params.itemId)!;
@@ -92,9 +89,7 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
   const pieceKeys = await readLivePieceKeys(prisma, [...sourceRowIds.values()]);
   return boardTransaction(op, async (client) => {
     const sourceRowId = sourceRowIds.get(params.itemId)!;
-    await lockSessakuPieceParts(client, pieceKeys);
-    if (pieceKeys.length) await lockState(client, params.siteKey);
-    await acquireProductionScheduleParentRowLockInTransaction(client, sourceRowId);
+    await lockArrivalSources(client, params.siteKey, pieceKeys, [sourceRowId]);
     const current = await resolveCurrentProjectionInTransaction({ dueSource: params.dueSource, client, siteKey: params.siteKey,
       sourceRowIds: [sourceRowId], itemIds: [params.itemId], policy, allowPieceParent: true });
     const item = current.byItemId.get(params.itemId)!;

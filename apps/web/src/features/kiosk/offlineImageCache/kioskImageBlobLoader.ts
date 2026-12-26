@@ -20,10 +20,14 @@ type Entry = {
   needsValidation: boolean;
 };
 
+function revokeIfUnused(version: Version) {
+  if (version.retired && !version.readers) URL.revokeObjectURL?.(version.url);
+}
+
 function retire(version?: Version) {
   if (!version) return;
   version.retired = true;
-  if (!version.readers) URL.revokeObjectURL?.(version.url);
+  revokeIfUnused(version);
 }
 
 async function canDecodeImageBlob(blob: Blob): Promise<boolean> {
@@ -241,7 +245,7 @@ export function createKioskImageLoader(limit: number) {
       version.readers++;
       return () => {
         version.readers--;
-        if (version.retired && !version.readers) URL.revokeObjectURL?.(version.url);
+        revokeIfUnused(version);
       };
     }, [version]);
     return {

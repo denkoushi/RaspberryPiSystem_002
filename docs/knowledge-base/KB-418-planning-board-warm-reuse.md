@@ -198,6 +198,7 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Symptom: undoing one move took 77.9 s at 17:56 JST. `resource-order/bulk` alone took 36.8 s and rewrote 3,940 of the 6,383 ranks on the machine; other kiosks' board reads slowed to 3–10 s for the next two minutes.
 - Cause: every order save renumbered the whole lane from 1. Completed bars leave gaps, so the next save closed them and rewrote bars nobody had moved (about 7 ms per row on the Pi).
 - Fix: `resourceOrderRanks` keeps the largest set of current ranks that still sorts correctly and numbers only the rest. A moved bar always gets a new rank: keeping rank 6383 at position 21 would push every later rank up to 12745. The first 10 bars always get 1–10 because the rank picker offers those numbers. A partial bulk request still numbers from 1.
+- Undoing a move to another machine (`restoreLanes`) uses the same numbering. It used to renumber each band from 1, so undoing one move into a lane with gaps wrote 6,373 rows; it now writes 1 (3.03 s to 1.71 s on the copy). Lanes that hold test bars still renumber from 1.
 - `entryOrder` now compares the whole lane before and after, so a request that holds only the renumbered bars still records the bar the user moved.
 - Limit: moving a bar far forward in a lane without gaps still writes every bar in between. Ranks below the tenth bar may differ from the position. Do not derive a position from `alternateRank`.
 - Measured on a production copy: the order save of 12/25 17:53 writes 1,574 rows instead of 4,195 and takes 1.53–1.54 s instead of 2.24–4.14 s; its undo takes 1.51–1.52 s instead of 2.00–2.17 s. Moving the last bar to position 20 still writes about 6,360 rows and takes the same 2.4 s as before. The time until board reads on other screens are back to normal after a save did not change.
@@ -223,6 +224,14 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - A cold first page read every board row twice in batches of 900: once for the basic columns and once for the planning details. The planning source now reads both in one pass. Machine display names are read with one query instead of batches of 100.
 - Local measurement on a production copy with 1,430 registered seibans (eight interleaved rounds, busy Mac): median cold build went from 6.9 s to 5.5 s for cutting and from 5.5 s to 4.0 s for grinding. The response content was identical before and after. The production effect is not measured yet.
 - The detail read still runs in serial batches of 900. If `source` stays the longest stage after deploy, look there next.
+
+### Lane version trigger resolved every bar of a large order save (2026-12-26)
+
+- Symptom: saving a new order wrote thousands of override rows in one statement and took seconds, although writing the rows took about 0.25 s.
+- Cause: `bump_planning_board_lane_versions()` resolved the lanes of every changed row, although more than 20 targets always end as all lanes.
+- Fix: the trigger returns at once when all lanes are already marked, and an Override insert or update with more than 100 changed rows marks all lanes without resolving them.
+- Limit: only when at most 20 of the 101 or more changed bars still have a source row, all lanes of every site are now marked instead of only the affected ones. Nothing is missed, and no API or screen code reads these versions yet (`docs/plans/planning-board-lane-version-execplan.md` is on hold since 2026-12-08).
+- Measured (Mac, production copy, 3 runs each): one UPDATE of about 6,360 rows went from 2.63-4.39 s to 0.24-0.30 s, and the trigger inside it from 2.39-2.82 s to about 0.004 s.
 
 ## Open Items
 

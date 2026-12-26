@@ -1,7 +1,7 @@
 import { ApiError } from '../../../lib/errors.js';
 import { grindingPlanningBoardDueSourceSchema, planningBoardPlantSchema } from '../../../services/production-schedule/grinding-planning-board/shared.js';
 import { z } from 'zod';
-import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH as tagLength, GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT as idLimit, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as itemLimit, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { MAX_ALTERNATE_RANK, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, GRINDING_PLANNING_BOARD_ITEM_REVISION_TAG_LENGTH as tagLength, GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, GRINDING_PLANNING_BOARD_PROCESSES, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT as idLimit, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT as itemLimit, GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES, uniqueNonEmpty } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardProcessChipsRequest } from '@raspi-system/shared-types';
 import { grindingPlanningBoardCategorySchema } from './shared.js';
 import { offsetDateTimeSchema } from '../../../lib/offset-datetime-schema.js';
@@ -88,7 +88,7 @@ export const overridesBodySchema = z.object({
     entered: z.boolean().optional(),
     restorePosition: z.object({ before: orderId.nullable(), after: orderId.nullable(),
       sequence: z.number().int().nonnegative() }).optional(),
-    alternateRank: z.number().int().min(1).max(2_147_483_647).nullable().optional()
+    alternateRank: z.number().int().min(1).max(MAX_ALTERNATE_RANK).nullable().optional()
   })).min(1).max(overrideLimit)
 });
 
@@ -117,7 +117,7 @@ export const rankBodySchema = z.object({
   itemId: z.string().min(1).max(2_000),
   itemRevision: z.string().min(1).max(200),
   overrideVersion: z.number().int().min(0).optional(),
-  alternateRank: z.number().int().min(1).max(2_147_483_647).nullable()
+  alternateRank: z.number().int().min(1).max(MAX_ALTERNATE_RANK).nullable()
 });
 
 export const resourceOrderBodySchema = z.object({
