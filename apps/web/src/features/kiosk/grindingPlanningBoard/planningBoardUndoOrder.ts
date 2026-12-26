@@ -22,14 +22,18 @@ export function planningBoardUndoOrder({ resourceCd, ids, items, previous, arriv
   laneBars: (items: readonly GrindingPlanningBoardItem[]) => GrindingPlanningBoardBar[];
 }): { itemIds: string[]; runs?: RestoreRun[] } {
   const restores = new Map(previous.restoreResources?.map(restore => [restore.itemId, restore] as const));
-  const mixedOrder = laneBars(items);
-  const ordered = alternate?.(mixedOrder, resourceCd) ?? mixedOrder;
-  const visibleIds = new Set(ordered.filter(item => item.kind === 'test' || isVisibleByArrival(item, arrivalFilterEnabled)).map(item => item.itemId));
-  const current = ordered.map(item => item.itemId);
+  const shownLane = (source: readonly GrindingPlanningBoardItem[]) => {
+    const lane = laneBars(source);
+    return alternate?.(lane, resourceCd) ?? lane;
+  };
+  // A returned bar has no rank yet. Left in the lane, alternation would pull it forward from the end and shift the bars it passes.
+  const ordered = shownLane(items.filter(item => !restores.has(item.itemId)));
+  const visibleIds = new Set([...ordered, ...items.filter(item => restores.has(item.itemId))]
+    .filter(item => item.kind === 'test' || isVisibleByArrival(item, arrivalFilterEnabled)).map(item => item.itemId));
+  const remaining = ordered.map(item => item.itemId);
   const merge = (lane: string[]) => arrivalFilterEnabled ? mergeVisibleResourceOrder(lane, ids.filter(id => visibleIds.has(id))) : [...ids];
-  if (!restores.size) return { itemIds: merge(current) };
+  if (!restores.size) return { itemIds: merge(remaining) };
 
-  const remaining = current.filter(id => !restores.has(id));
   const present = new Set(remaining);
   // Each returned bar goes before the next bar of its old order that is still here, as the server places it.
   const returning = new Map<string | null, string[]>();
@@ -45,13 +49,13 @@ export function planningBoardUndoOrder({ resourceCd, ids, items, previous, arriv
     }
   }
   const target = [...remaining.flatMap(id => [...returning.get(id) ?? [], id]), ...returning.get(null) ?? []];
-  if (alternate || previous.orders.some(order => order.pin) || ordered.some(item => item.kind === 'test') ||
+  if (previous.orders.some(order => order.pin) || ordered.some(item => item.kind === 'test') ||
     ids.some(id => id.startsWith('test:'))) return { itemIds: merge(target) };
 
   // Undo a balance sort only while the other bars still match the order we applied.
   const expected = (previous.appliedOrders?.[resourceCd] ?? ids).filter(id => !restores.has(id));
   const unchanged = expected.length === remaining.length && expected.every((id, i) => id === remaining[i]);
-  const itemIds = !arrivalFilterEnabled || unchanged ? [...ids] : target;
+  const itemIds = !arrivalFilterEnabled || unchanged ? [...ids] : alternate ? merge(target) : target;
   const positioned = !previous.sourceLimited && sameNeighbour &&
     (positionLater || [...returning.values()].flat().every(id => restores.get(id)?.restorePosition));
   if (!positioned || itemIds.length !== target.length || itemIds.some((id, i) => id !== target[i])) return { itemIds };
@@ -59,7 +63,7 @@ export function planningBoardUndoOrder({ resourceCd, ids, items, previous, arriv
     after: (before === null ? remaining.at(-1) : remaining[remaining.indexOf(before) - 1]) ?? null }));
   if (runs.length) {
     const ranks = restoreDisplayRanks(items, runs);
-    const displayed = laneBars(items.map(item => ranks.has(item.itemId) ? { ...item, displayRank: ranks.get(item.itemId)! } : item));
+    const displayed = shownLane(items.map(item => ranks.has(item.itemId) ? { ...item, displayRank: ranks.get(item.itemId)! } : item));
     if (displayed.length !== target.length || displayed.some((item, i) => item.itemId !== target[i])) return { itemIds };
   }
   return { itemIds, runs };
