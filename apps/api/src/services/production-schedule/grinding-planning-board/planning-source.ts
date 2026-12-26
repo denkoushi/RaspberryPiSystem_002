@@ -11,6 +11,7 @@ import { buildResourceCategoryCondition } from '../production-schedule-query/fil
 import { fetchLeaderboardPlanningScopedParentRows } from '../leaderboard/leaderboard-row-selection.service.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
+import { normalizeGrindingPlanningBoardResourceCd } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProgressRow } from '../grinding-planning-board-projection-input.types.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
 import { dateValue, isCategoryResource, type planningPlantScope, type PlanningSource, type RowDetail, uniqueFseibans } from './shared.js';
@@ -114,7 +115,14 @@ export async function readPlanningSource(params: {
       completionFilter: 'all'
     }) : []
   ]);
-  const orderedRowIds = scopedRows.filter((row) => row.inCategory).map((row) => row.id);
+  // Two thirds of these seibans' rows are on machines of neither category. The projection drops them, so do not read
+  // or keep them; test with its own rule because the SQL one trims differently. Progress still counts every row.
+  const resourceById = new Map(params.category === 'all' ? seibanResources.map((row) => [row.id, row.resourceCd]) : []);
+  const canBeBar = (id: string) => {
+    const resourceCd = resourceById.get(id);
+    return resourceCd === undefined || isCategoryResource(normalizeGrindingPlanningBoardResourceCd(resourceCd), 'all', policy);
+  };
+  const orderedRowIds = scopedRows.filter((row) => row.inCategory && canBeBar(row.id)).map((row) => row.id);
   // Keep the selector order for both populations. Progress SQL has no ORDER BY.
   const [plannedRows, progressRows] = await Promise.all([
     orderedRowIds.length ? fetchLeaderboardScheduleHydratedRowsOrderedByIds({

@@ -266,3 +266,41 @@ it('filters save sources in SQL and counts only explicitly requested ones in the
   expect(await read()).toBeUndefined();
   expect(await read([])).toBeUndefined();
 });
+
+it.each(['all', 'grinding'] as const)('shares only equal source objects with %s loaded first', async first => {
+  const second = first === 'all' ? 'grinding' : 'all';
+  const read = vi.mocked(readPlanningSource).getMockImplementation()!;
+  vi.mocked(readPlanningSource).mockImplementation(async params => {
+    const source = await read(params);
+    for (const row of source.rows) {
+      const changed = params.category === second && row.id === 'B';
+      const updatedAt = new Date(changed ? 2 : 1);
+      row.updatedAt = updatedAt;
+      source.details.set(row.id, { updatedAt, rowNotes: [], orderSupplements: [],
+        productionScheduleProgress: null, productionScheduleExternalCompletion: null });
+      if (changed) source.progressRows.find(p => p.rowId === row.id)!.isCompleted = true;
+    }
+    return source;
+  });
+  const original = await prepare(1, { category: first });
+  original.retain();
+  const next = await prepare(2, { category: second });
+  next.retain();
+  const a = original.source;
+  const b = next.source;
+  expect(b.rows[0]).toBe(a.rows[0]);
+  expect(b.details.get('A')).toBe(a.details.get('A'));
+  expect(b.progressRows[0]).toBe(a.progressRows[0]);
+  expect(b.rows[1]).not.toBe(a.rows[1]);
+  expect(b.rows[1]?.updatedAt).toEqual(new Date(2));
+  expect(b.details.get('B')?.updatedAt).toEqual(new Date(2));
+  expect(b.progressRows[1]?.isCompleted).toBe(true);
+  const client = { $queryRaw: async () => [{ source: 'CsvDashboardRow', fseiban: 'B', previousSeenAt: null }] } as unknown as Request['client'];
+  const refreshed = await prepare(3, { category: second, client });
+  expect(readPlanningSource).toHaveBeenCalledTimes(3);
+  expect(readPlanningSource).toHaveBeenLastCalledWith(expect.objectContaining({ fseibans: ['B'] }));
+  expect(refreshed.source.rows[0]).toBe(a.rows[0]);
+  expect(refreshed.source.details.get('A')).toBe(a.details.get('A'));
+  expect(refreshed.source.progressRows[0]).toBe(a.progressRows[0]);
+  expect(refreshed.source.rows[1]).not.toBe(b.rows[1]);
+});

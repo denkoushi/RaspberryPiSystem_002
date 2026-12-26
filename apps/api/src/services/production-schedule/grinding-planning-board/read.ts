@@ -17,7 +17,7 @@ import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import { planningPieceGeneration } from './planning-piece-generation.js';
 import { planningOverrides } from './planning-overrides.js';
-import type { GrindingPlanningBoardScheduleSource, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_PROCESSES, type GrindingPlanningBoardScheduleSource, type GrindingPlanningBoardCategory, type GrindingPlanningBoardItem, type GrindingPlanningBoardResponse, type GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
@@ -182,9 +182,9 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
   // The resource-minutes reader already fans out to three reads internally.
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, client);
   // A filtered payload holds only the selected seibans, but the cache would keep the bars of the whole category.
-  const previous: OrderedPayload | undefined = context.reusablePayloads.get(context.fullKey);
-  const cache = context.cacheKey === context.fullKey
-    ? previous?.cache ?? { main: new ProjectionCache(), pair: new ProjectionCache() } : undefined;
+  const previous = (['all', ...GRINDING_PLANNING_BOARD_PROCESSES] as const).map((category): OrderedPayload | undefined =>
+    context.reusablePayloads.get(planningRequestKey(params.siteKey, { ...context.fullRequest, category }))).find(entry => entry?.cache);
+  const cache = context.cacheKey === context.fullKey ? previous?.cache ?? { main: new ProjectionCache(), pair: new ProjectionCache() } : undefined;
   const projection = await perf.measure('projection', () => projectCurrentBoard({
     cachedOverrides: includeLoad ? undefined : planningOverrides(client, params.siteKey, context.snapshot, generationBeforeRead.components),
     policy: prepared.policy, plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names)), source }, cache));

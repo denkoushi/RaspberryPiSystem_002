@@ -369,7 +369,6 @@ function buildItems(
     const originalResourceCd = normalizeGrindingPlanningBoardResourceCd(rowValue(data, 'FSIGENCD'));
     if (!isInCategory(originalResourceCd, params.category, predicate)) continue;
 
-    const previous = cache?.get(row);
     const { scheduleRowKey, itemId } = cache ? sharedRowKeys(row) : rowKeys(data);
     const rankRow = params.ranks.rows.get(row.id);
     const rowCompleted = isGrindingPlanningBoardRowCompleted(detail);
@@ -382,7 +381,8 @@ function buildItems(
         itemProgress.completed, itemProgress.total, machineName, params.overrides.get(bars[0]!.parentItemId ?? bars[0]!.itemId)];
       return own.concat(bars.map(bar => params.overrides.get(bar.itemId)));
     };
-    if (previous && inputs(previous.items).every((value, i) => value === previous.inputs[i])) {
+    const previous = cache?.get(row, inputs);
+    if (previous) {
       for (const item of previous.items) items.push(item);
       continue;
     }

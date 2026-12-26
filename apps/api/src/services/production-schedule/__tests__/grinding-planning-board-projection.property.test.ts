@@ -306,3 +306,22 @@ describe('planning payload reuse', () => {
     }), { numRuns: 4 });
   });
 });
+
+it('shares equal cutting and all bars and keeps category-specific inputs independent', () => {
+  const input = buildInput([{ position: 1, quantity: 2, isCompleted: false }], 5, 1);
+  const cache = new ProjectionCache();
+  const project = (category: 'cutting' | 'all', resource = '022') => projectGrindingPlanningBoard({
+    ...input, cache, category, resourceMinutes: structuredClone(input.resourceMinutes),
+    pieceSets: structuredClone(input.pieceSets), details: structuredClone(input.details),
+    overrides: new Map([['piece:p0', { version: 1, overrideResourceCd: resource, overrideDueDate: null, alternateRank: null }]])
+  }).items[0]!;
+  const cutting = project('cutting');
+  expect(cutting.effectiveResourceCd).toBe('022');
+  expect(project('all')).toBe(cutting);
+  const moved = project('all', '305');
+  expect(moved).not.toBe(cutting);
+  expect(moved.effectiveResourceCd).toBe('305');
+  expect(project('cutting')).toBe(cutting);
+  expect(project('all', '305')).toBe(moved);
+  expect(project('all')).toBe(cutting);
+});

@@ -8,17 +8,38 @@ import type {
 type Entry = { inputs: readonly unknown[]; items: readonly Item[] };
 
 export class ProjectionCache {
-  private settings?: readonly unknown[];
-  private rows = new WeakMap<Row, Entry>();
+  private categories = new Map<Input['category'], { settings: readonly unknown[]; rows: WeakMap<Row, Entry> }>();
 
   prepare(input: Input) {
-    const settings = [input.category, input.resourceMinutes, input.resourceCapacity, input.dueSource,
+    const settings = [input.resourceMinutes, input.resourceCapacity, input.dueSource,
       input.includePieces, input.placementOnly, input.includeMovePreviewMinutes];
-    if (!isDeepStrictEqual(this.settings, settings)) {
-      this.settings = settings;
-      this.rows = new WeakMap();
+    const category = input.category;
+    let current = this.categories.get(category);
+    if (!current || !isDeepStrictEqual(current.settings, settings)) {
+      current = { settings, rows: new WeakMap() };
+      this.categories.set(category, current);
     }
-    return this.rows;
+    // Keep each category's last result when progress or another input differs.
+    const own = current.rows;
+    const peers = [...this.categories].flatMap(([kind, peer]) =>
+      (kind === 'all') !== (category === 'all') && isDeepStrictEqual(peer.settings, settings) ? [peer.rows] : []);
+    return {
+      get(row: Row, inputs?: (bars: Entry['items']) => Entry['inputs']) {
+        const previous = own.get(row);
+        if (!inputs) return previous;
+        for (const entry of [previous, ...peers.map(peer => peer.get(row))]) {
+          if (!entry) continue;
+          const now = inputs(entry.items);
+          const changed = now.some((value, i) => value !== entry.inputs[i]);
+          if (changed && !isDeepStrictEqual(now, entry.inputs)) continue;
+          // Keep the current objects, or an equal old one would stay alive and be compared in depth on every read.
+          const current = changed ? { inputs: now, items: entry.items } : entry;
+          if (current !== previous) own.set(row, current);
+          return current;
+        }
+      },
+      set: (row: Row, entry: Entry) => own.set(row, entry)
+    };
   }
 }
 
