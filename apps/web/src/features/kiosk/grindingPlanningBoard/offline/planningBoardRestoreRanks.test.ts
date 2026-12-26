@@ -1,5 +1,5 @@
 import { openDB } from 'idb';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
 
@@ -28,7 +28,8 @@ const undo = (restoresMove = 'one', resourceCd: string | null = null) => ({ ...i
   restoresMove, payload: { ...guard, items: [{ ...ref, expectedMountedResourceCd: null, resourceCd }] } });
 const send = vi.fn<(op: PlanningBoardOperation) => Promise<Result>>();
 const canSend = vi.fn<(op: PlanningBoardOperation) => Promise<boolean>>();
-const create = (current = () => true) => createPlanningBoardOutbox('d', { send, canSend, current, changed: vi.fn() });
+describe.each([false, true])('split=%s', writeSplitRecord => {
+const create = (current = () => true) => createPlanningBoardOutbox('d', { writeSplitRecord, send, canSend, current, changed: vi.fn() });
 const sentUndos = () => send.mock.calls.flatMap(([op]) =>
   op.operationType === 'overrides' && op.restoresMove ? op.payload.items : []);
 let stored: OutboxData | undefined;
@@ -37,9 +38,13 @@ let board: Confirmed['board'];
 beforeEach(() => {
   stored = undefined;
   board = base.board;
-  const get = async () => structuredClone(stored);
+  const boards = new Map<string, unknown>();
+  const get = async (key: string) => structuredClone(key === 'd' ? stored : boards.get(key));
   vi.mocked(openDB).mockResolvedValue({ get, close: vi.fn(), transaction: () => ({
-    store: { get, put: async (data: OutboxData) => { stored = structuredClone(data); } }, done: Promise.resolve()
+    store: { get, delete: async (key: string) => boards.delete(key), put: async (data: OutboxData, key: string) => {
+      if (key === 'd') stored = structuredClone(data);
+      else boards.set(key, structuredClone(data));
+    } }, done: Promise.resolve()
   }) } as unknown as Awaited<ReturnType<typeof openDB>>);
   vi.mocked(api.get).mockImplementation(async () => ({ data: structuredClone(board) }));
   vi.mocked(api.post).mockImplementation(async () => ({ data: { siteKey: 's', serverTime: Date.now(), times: {} } }));
@@ -170,4 +175,5 @@ it('keeps the move anchor through a queued source sort and its undo', async () =
   await box.replay();
   expect(send.mock.calls.map(([op]) => op.targetIds)).toEqual([['a'], ['w','v'], ids, ['a']]);
   expect(sentUndos()).toMatchObject([{ restorePosition: { before: 'hidden-1' } }]);
+});
 });

@@ -1,6 +1,6 @@
 import { boardTarget, checkAlternateRows, moveAlternateRow } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
 
@@ -18,11 +18,12 @@ const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', category: 'c
   board: { siteKey: 's', sourceRevision: 'v1', items: [], laneRevisions: {}, registeredFseibans: ['A', 'B', 'C'], uncheckedFseibans: [],
     alternatePartKeys: [a, b, c] } } as unknown as Confirmed;
 const same = (left?: string[], right?: string[]) => JSON.stringify(left) === JSON.stringify(right);
+describe.each([false, true])('split=%s', writeSplitRecord => {
 let stored: OutboxData | undefined;
 let server: { order: string[]; unchecked: string[]; keys: string[]; rows: AlternateRows };
 let version: number;
 const send = vi.fn<(op: PlanningBoardOperation) => Promise<Result>>();
-const open = () => createPlanningBoardOutbox('d', { send, changed: vi.fn(), canSend: async () => true, current: () => true });
+const open = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true });
 const checks = (uncheckedFseibans: string[], expectedUncheckedFseibans: string[] = []): PlanningBoardOperationRequest => ({ operationType: 'seiban-checks',
   payload: { sourceRevision: 'v1', process: 'cutting', expectedUncheckedFseibans, uncheckedFseibans } });
 const order = (fseibans: string[], rest: { movedIds?: string[]; addByDueDate?: true }): PlanningBoardOperationRequest => ({ operationType: 'seiban-order',
@@ -44,9 +45,13 @@ beforeEach(() => {
   stored = undefined;
   version = 1;
   server = { order: ['A', 'B', 'C'], unchecked: [], keys: [a, b, c], rows: {} };
-  const get = async () => structuredClone(stored);
+  const boards = new Map<string, unknown>();
+  const get = async (key: string) => structuredClone(key === 'd' ? stored : boards.get(key));
   vi.mocked(openDB).mockResolvedValue({ get, transaction: () => ({
-    store: { get, put: async (data: OutboxData) => { stored = structuredClone(data); } }, done: Promise.resolve()
+    store: { get, delete: async (key: string) => boards.delete(key), put: async (data: OutboxData, key: string) => {
+      if (key === 'd') stored = structuredClone(data);
+      else boards.set(key, structuredClone(data));
+    } }, done: Promise.resolve()
   }) } as unknown as Awaited<ReturnType<typeof openDB>>);
   vi.mocked(api.get).mockReset().mockImplementation(async () => ({ data: { ...base.board, category: 'cutting', sourceRevision: 'v' + version,
     registeredFseibans: server.order, uncheckedFseibans: server.unchecked, alternatePartKeys: server.keys } }));
@@ -172,4 +177,5 @@ it('sends a move above a borrowed row again after another terminal changed the b
   await open().enqueue({ ...from, ...move(a, 'A', [a, other, b, c]), targetIds: [] });
   for (let i = 0; i < 6 && stored!.operations.length; i++) await open().replay();
   expect(server.rows).toEqual({ A: [a, other, b, c] });
+});
 });

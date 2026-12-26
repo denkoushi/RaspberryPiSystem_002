@@ -53,19 +53,22 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       if (disposed || !device) return;
       const { devicePartition } = device;
       store = createPlanningBoardOutbox(devicePartition, {
-        current, send, syncClock: true,
-        async canSend(op) {
+        current, send, syncClock: true, generation: () => gate.generation(),
+        async canSend(op, publish = apply => apply()) {
           const decision = (allowed: boolean) => {
             if (!disposed) setBlocked(!allowed);
             return allowed;
           };
-          if (!current(op)) return decision(false);
+          if (!current(op)) { publish(() => decision(false)); return false; }
           const rights = await readSendRights(op, site);
-          if (!current(op)) return decision(false);
+          if (!current(op)) { publish(() => decision(false)); return false; }
           const { supported } = rights;
-          setSupported(old => JSON.stringify(old) === JSON.stringify(supported) ? old : supported);
-          if (rights.optedOut) optedOut.current = true;
-          return decision(!optedOut.current && rights.allowed);
+          publish(() => {
+            setSupported(old => JSON.stringify(old) === JSON.stringify(supported) ? old : supported);
+            if (rights.optedOut) optedOut.current = true;
+            decision(!optedOut.current && rights.allowed);
+          });
+          return !optedOut.current && !rights.optedOut && rights.allowed;
         },
         changed(data) {
           const source = store;
@@ -168,7 +171,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     staleBoardParts: state?.data.staleBoardParts, freshBoardSnapshots: state?.data.freshBoardSnapshots, markBoardFresh: state?.store.markBoardFresh,
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
     pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
-    devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
+    restoreBase: state?.store.restoreBase, devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
   [site, blocked, operations, previews, issues, supportedOperations, enqueue, replay, failed, saving, movesSaved, state]);
 }
 
@@ -196,6 +199,14 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
       (held?.key === key && held.snapshotId === board.snapshotId));
     return { ...scope, board: useSaved ? saved : board };
   }, [devicePartition, bases, baseQueries, operations, board, ready, category, plant, scheduleSource, completionFilter, dueSource]);
+  const restoreBase = outbox?.restoreBase, replay = outbox?.replay;
+  useLayoutEffect(() => {
+    if (!localBase || !board || board.nextCursor != null || !restoreBase) return;
+    const key = scopeKey(localBase), query = baseQueries?.[key];
+    if (bases?.[key] || !operations?.some(op => scopeKey(op) === key)) return;
+    if (query && (query.view !== board.view || query.completionFilter !== completionFilter || query.dueSource !== dueSource)) return;
+    void restoreBase(key, board).then(() => replay?.()).catch(() => undefined);
+  }, [localBase, board, restoreBase, bases, operations, baseQueries, completionFilter, dueSource, replay]);
   const currentQuery = localBase && board
     ? `${scopeKey(localBase)}\0${board.view}\0${completionFilter ?? ''}\0${dueSource ?? ''}` : '';
   const boardRef = useRef<{ queryKey: string; snapshotId: string } | undefined>(undefined);
