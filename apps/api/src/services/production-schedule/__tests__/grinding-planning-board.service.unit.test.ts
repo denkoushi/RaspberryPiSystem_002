@@ -2023,7 +2023,10 @@ describe('grinding planning board service orchestration', () => {
           await flush();
           expect(rebuilt()).toEqual(['grinding']);
         } finally { read.release(); await read.result; }
+        // It began before the save, so the read that follows the save is still to come.
         await advanceRewarm(600);
+        expect(rebuilt()).toEqual(['grinding']);
+        await advanceRewarm(2_400);
         await pending;
         expect(rebuilt()).toEqual(['grinding', 'cutting']);
       } finally { vi.useRealTimers(); }
@@ -2065,7 +2068,7 @@ describe('grinding planning board service orchestration', () => {
           await flush();
           expect(rebuilt()).toEqual(['grinding', 'cutting']);
         } finally { read.release(); await read.result; }
-        await advanceRewarm(600);
+        await advanceRewarm(4_000);
         await pending;
         expect(rebuilt()).toEqual(['grinding', 'cutting', 'grinding', 'all']);
       } finally { vi.useRealTimers(); }

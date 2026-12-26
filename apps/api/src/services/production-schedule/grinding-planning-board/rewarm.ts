@@ -18,10 +18,10 @@ const isCompletedList = (entry: ReusablePlanningPayload) => entry.request.comple
 
 // The saving terminal reads back a while after its save, so an idle server is not enough to start another list.
 function terminalReadsSettled(savedAt: number): boolean {
-  const { running, lastEndedAt } = terminalReadActivity();
+  const { running, lastEndedAt, endedReadStartedAt } = terminalReadActivity();
   const now = Date.now();
   return running === 0 && now - lastEndedAt >= TERMINAL_READ_QUIET_MS
-    && (lastEndedAt > savedAt || now - savedAt >= TERMINAL_READ_AFTER_SAVE_MS);
+    && (endedReadStartedAt > savedAt || now - savedAt >= TERMINAL_READ_AFTER_SAVE_MS);
 }
 
 async function waitForTerminalReads(deadline: number, pending: PlanningRewarm): Promise<void> {
@@ -85,6 +85,7 @@ export function scheduleGrindingPlanningBoardRewarm(params: { siteKey: string; s
   let finish!: () => void;
   const pending: PlanningRewarm = existing ?? { promise: new Promise<void>((resolve) => { finish = resolve; }), running: false, rerun: false, savedAt: 0, finish };
   pending.savedAt = Date.now();
+  // An automatic save has no category and must not hide the list a terminal is about to read.
   pending.category = params.category ?? pending.category;
   // A rescheduled timer uses the same completion promise, including follow-up runs.
   const run = async () => {
