@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 
 import { planningBoardEnteredOrderActions } from '../../planningBoardEnteredOrderActions';
+import { resolveGrindingPlanningBoardResource } from '../../sortGrindingPlanningBoardItems';
 import * as autoOrder from '../planningBoardAutoOrder';
 import { planEnteredOrder } from '../planningBoardEnteredOrder';
 
@@ -50,6 +51,8 @@ it('ends an ordinary drop exactly when the ordered planner returns null, orderin
     const live = testBars.filter(bar => !bar.isCompleted && !bar.deletedAt);
     const expected = planEnteredOrder([...active, ...live],
       autoOrder.planningBoardLaneOrder({ ...selection, items: active, testBars: live, allocation: 'alternate' }), action, only) === null;
+    const lane = action.kind !== 'drop' ? [] : [...active, ...live].filter(bar =>
+      (bar.kind === 'test' ? bar.resourceCd : resolveGrindingPlanningBoardResource(bar, 'alternate') ?? '未設定') === action.drop.resource);
     const order = vi.spyOn(autoOrder, 'planningBoardLaneOrder');
     const actions = planningBoardEnteredOrderActions({ only, disabled: false, tests: { bars: testBars, disabled: false } as never, savedTests: new Map(),
       currentItems: () => items, enqueue: (() => true) as never, save: vi.fn(), seibanOrder: selection.seibanOrder, selection,
@@ -58,7 +61,7 @@ it('ends an ordinary drop exactly when the ordered planner returns null, orderin
     const calls = order.mock.calls.map(([options]) => options.items.length + (options.testBars?.length ?? 0));
     order.mockRestore();
     expect(committed).toBe(!expected);
-    if (expected) { nulls += 1; expect(calls).toHaveLength(1); expect(calls[0]).toBeLessThanOrEqual(active.length + live.length); }
+    if (expected) { nulls += 1; expect(calls).toEqual([lane.length]); }
   }), { numRuns: 1500 });
   expect(nulls).toBeGreaterThan(50);
 });

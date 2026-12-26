@@ -11,6 +11,7 @@ import {
 } from '../../api/hooks';
 import { planningBoardDataQueries, productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
 import { createPlanningBoardSeibanActions, plantDrawerFseibans } from '../../features/kiosk/grindingPlanningBoard/createPlanningBoardSeibanActions';
+import { planningBoardPartKey } from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
 import { PlanningBoardUnitOpMutationContext, usePlanningBoardUnitOpMutation } from '../../features/kiosk/grindingPlanningBoard/gantt/usePlanningBoardUnitOpMutation';
 import { usePlanningBoardOffline, useFrozenValue } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineMinutesProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineMinutesProvider';
@@ -67,7 +68,7 @@ function usePartStableItems(items: GrindingPlanningBoardItem[]) {
   const previous = useRef(items);
   const stable = useMemo(() => {
     const last = previous.current;
-    return last.length === items.length && last.every((item, i) => item === items[i] || item.fseiban === items[i]!.fseiban && item.productNo === items[i]!.productNo && item.fhincd === items[i]!.fhincd)
+    return last.length === items.length && last.every((item, i) => item === items[i] || planningBoardPartKey(item) === planningBoardPartKey(items[i]!))
       ? last : items;
   }, [items]);
   useLayoutEffect(() => { previous.current = stable; }, [stable]);

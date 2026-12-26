@@ -44,7 +44,7 @@ export function usePlanningBoardPageItems({
     return grouped;
   }, [displayItems]);
   const sortedItemsBySeiban = useMemo<SortedItemsBySeiban>(() => {
-    // Only the focused seiban and the opened rows read a group, so each one is sorted on its first get.
+    // The machine view reads at most the focused seiban, so each group is sorted on its first get.
     const sorted = new Map<string, GrindingPlanningBoardItem[]>();
     return { get: (fseiban) => {
       let result = sorted.get(fseiban);
