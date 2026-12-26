@@ -22,6 +22,7 @@ import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/
 import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOutbox';
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
+import { planningBoardDisplayRanks, PlanningBoardDisplayRanksContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardDisplayRanks';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
 import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, restoreDisplayRanks, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
@@ -240,6 +241,7 @@ export function PlanningBoardPage() {
   const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
   const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
+  const displayRanks = useMemo(() => ganttEnabled || !boardQuery.isComplete || (view === 'seiban' && !focusedFseiban) ? undefined : planningBoardDisplayRanks([...displayItems, ...(data?.testBars ?? [])]), [ganttEnabled, boardQuery.isComplete, view, focusedFseiban, displayItems, data?.testBars]);
 
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);
@@ -701,7 +703,7 @@ export function PlanningBoardPage() {
       </div>}
       {scanNotice && <p role="status" className="pointer-events-none fixed left-1/2 top-16 z-[90] -translate-x-1/2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">{scanNotice.text}</p>}
       {boardQuery.isError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
-      <PlanningBoardPageView
+      <PlanningBoardDisplayRanksContext.Provider value={displayRanks}><PlanningBoardPageView
         onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
         colorBySeiban={colorBySeiban} registeredFseibans={registeredFseibans} gantt={gantt} ganttLayout={ganttLayout}
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
@@ -717,7 +719,7 @@ export function PlanningBoardPage() {
         openFseibans={openFseibans} scanFocusKey={scanFocusKey} visibleItems={visibleItems}
         moveResourceByDrag={moveResourceByDrag} specialDueMode={specialDueMode} updateSpecialDue={updateSpecialDue}
         nowMs={nowMs} resourceDragDisabled={resourceDragDisabled}
-      />
+      /></PlanningBoardDisplayRanksContext.Provider>
       <PlanningBoardSeibanDrawerController
         ref={drawerRef}
         plant={plant}
