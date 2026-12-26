@@ -194,7 +194,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     expect((await saved()).bars[0]!.map(i => i.alternateRank)).toEqual([originalRank]);
   });
 
-  it.each(['entered', 'special'])('spreads only the %s band', async scenario => {
+  it.each(['entered', 'special'])('renumbers only the %s band', async scenario => {
     const [a, b] = (await saved()).bars;
     const selected = [a![0]!, a![1]!, b![0]!];
     await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: { in: ids(selected) } },
@@ -203,7 +203,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     await save([group([source![0]!], lane![0]!, lane![1]!)]);
     const next = (await saved()).bars[0]!;
     expect(ids(next.slice(0, 3))).toEqual([a![0]!.itemId, b![0]!.itemId, a![1]!.itemId]);
-    expect(next.slice(0, 3).every(item => item.alternateRank! > 10)).toBe(true);
+    expect(next[0]!.alternateRank).toBe(lane![0]!.alternateRank);
+    expect(next.slice(1, 3).every(item => item.alternateRank! > 10)).toBe(true);
     expect(next.slice(3).map(item => item.alternateRank)).toEqual(a!.slice(2).map(item => item.alternateRank));
   });
 
