@@ -2,7 +2,8 @@ import { Prisma } from '@prisma/client';
 
 import { toNewtonMetresOrNull } from '../torque-wrenches/torque-upper-limit-ng.policy.js';
 
-type GuideBolt = {
+export type GuideBolt = {
+  boltSpec: string;
   nominalTorque: Prisma.Decimal;
   lowerLimit: Prisma.Decimal;
   upperLimit: Prisma.Decimal;
@@ -12,7 +13,9 @@ type GuideBolt = {
 const NUMBER = String.raw`\d+(?:,\d{3})*(?:\.\d+)?`;
 const RANGE = String.raw`[〜~\-‐‑–—−]|から`;
 const SEPARATORS = '·・⋅∙•.\\-‐‑−*×';
-const TORQUE_UNIT = String.raw`[(\s]*((?:kgf?|gf|lbf?|ozf?|[ckm]?N)\s*[${SEPARATORS}]?\s*(?:[cm]?m|ft|in)|(?:ニュートン|キログラム)[^\s\d、。]*)(?![A-Za-z])`;
+const FORCE_UNIT = '(?:kgf?|gf|lbf?|ozf?|[ckm]?N)';
+export const ENDS_WITH_FORCE = new RegExp(String.raw`(?<![a-z])${FORCE_UNIT}\s*[${SEPARATORS}]?\s*$`, 'i');
+const TORQUE_UNIT = String.raw`[(\s]*(${FORCE_UNIT}\s*[${SEPARATORS}]?\s*(?:[cm]?m|ft|in)|(?:ニュートン|キログラム)[^\s\d、。]*)(?![A-Za-z])`;
 const STARTS_WITH_TORQUE_UNIT = new RegExp(`^${TORQUE_UNIT}`, 'i');
 const STARTS_WITH_RANGE_END = new RegExp(String.raw`^\s*(?:${RANGE})\s*${NUMBER}${TORQUE_UNIT}`, 'i');
 const STARTS_WITH_COUNTER = /^\s*(?:回|本(?!締)|個|つ|点|周|台|枚|番|段|[箇かカヶ]所|ページ|秒|分|時(?!計)|度)/;
@@ -23,26 +26,37 @@ const ENDS_WITH_TORQUE = /トルク(?!レンチ)[^\d、。]{0,8}$/;
 /** 値に付いた負号。範囲や箇条書きのハイフンは除く。 */
 const ENDS_WITH_MINUS = /(?:^|[^\dA-Za-z)#°%。\s])\s*[-−]$/;
 const ENDS_WITH_NAME = /(?:(?:製番|番号|No\.?|pageIndex)[\s:「(*]*は?|(?:マーカー|ボルト|丸数字|ページ|手順))[\s:「(*]*$/i;
-/** ボルトの呼び「M8」「M8x25」。「M8 x 25 N·m」の 25 は寸法とみなさない。 */
-const THREAD = new RegExp(String.raw`(?<![A-Za-z\d])M\s*\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)*(?![\d.]*\d|${TORQUE_UNIT})`, 'g');
+export const THREAD_PATTERN = String.raw`(?<![A-Za-z\d])M\s*(\d+(?:\.\d+)?)(?:\s*[x×*]\s*(\d+(?:\.\d+)?))*`;
+// 回答では「M8 x 25 N·m」の 25 を寸法として隠さない。
+const THREAD = new RegExp(String.raw`${THREAD_PATTERN}(?![\d.]*\d|${TORQUE_UNIT})`, 'g');
 /** 「ABC-0025」のような文字で始まる番号。「N·m-26」「Nm-26」は番号ではない。 */
 const CODE = new RegExp(String.raw`(?<![A-Za-z\d])(?<![A-Za-z][${SEPARATORS}])(?!(?:kgf?|[ckm]?N)[-.]?c?m)[A-Za-z][A-Za-z\d]*(?:[-_.]?[A-Za-z\d]+)*`, 'g');
 
-const normalize = (text: string) => text.normalize('NFKC');
+export const normalize = (text: string) => text.normalize('NFKC');
 const isNumber = (text: string) => new RegExp(`^${NUMBER}$`).test(text);
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
 
 /** N·m に換算する。読めない単位は null。 */
-const toNewtonMetres = (value: Prisma.Decimal.Value, unit: string) =>
+export const toNewtonMetres = (value: Prisma.Decimal.Value, unit: string) =>
   toNewtonMetresOrNull(value, unit.replace(new RegExp(`[${SEPARATORS}]`, 'g'), '·'));
 
-/** 案内役に渡した番号や名前(製番、対象機、文書名、手順本文の品番など)と、ボルトの呼びを # に置き換える。 */
+/** 「M5×10 / 炭素鋼 / 12.9」の 12.9 のような、呼びの中の数だけの部分を # に置き換える。トルクと紛れないよう、前の部分か「強度区分」に続くときだけ。 */
+function maskNumericSpecParts(text: string, boltSpec: string): string {
+  const parts = boltSpec.split(/[\s/]+/).filter(Boolean);
+  return parts.reduce((current, part, index) => {
+    if (index === 0 || !isNumber(part)) return current;
+    const lead = String.raw`${escapeRegExp(parts[index - 1])}[\s/、,・(]*(?:強度区分[\s:]*)?|強度区分[\s:]*`;
+    return current.replace(new RegExp(String.raw`(${lead})${escapeRegExp(part)}(?![\d.]*\d|\s*で(?!す)|${TORQUE_UNIT})`, 'gi'), '$1#');
+  }, text);
+}
+
+/** 案内役に渡した番号や名前(製番、対象機、文書名、手順本文の品番など)と、ボルトの呼びを # に置き換える。名前の大文字と小文字は区別しない。 */
 function maskKnownNames(text: string, context: string[], procedureBody: string): string {
   const codes = [...context, procedureBody].flatMap((source) => source.match(CODE) ?? []);
   // 「M8」だけを先に置き換えると「M8×25」の 25 が残るので、呼びは THREAD に任せる。
-  const names = [...context, ...codes].filter((name) => /\d/.test(name) && !isNumber(name) && !/^M\d+$/.test(name)).sort((a, b) => b.length - a.length);
+  const names = [...context, ...codes].filter((name) => /\d/.test(name) && !isNumber(name) && !/^M\d+(?:\.\d+)?$/.test(name)).sort((a, b) => b.length - a.length);
   return names
-    .reduce((masked, name) => masked.replace(new RegExp(String.raw`(?<![A-Za-z\d])${escapeRegExp(name)}(?![A-Za-z\d]|\.\d|${TORQUE_UNIT})`, 'g'), '#'), text)
+    .reduce((masked, name) => masked.replace(new RegExp(String.raw`(?<![A-Za-z\d])${escapeRegExp(name)}(?![A-Za-z\d]|\.\d|${TORQUE_UNIT})`, 'gi'), '#'), text)
     .replace(THREAD, '#');
 }
 
@@ -52,8 +66,39 @@ function readNumbers(text: string) {
     const after = text.slice(match.index + match[0].length, match.index + match[0].length + 40);
     const value = new Prisma.Decimal(`${ENDS_WITH_MINUS.test(before) ? '-' : ''}${match[0].replaceAll(',', '')}`);
     const unit = (STARTS_WITH_TORQUE_UNIT.exec(after) ?? STARTS_WITH_RANGE_END.exec(after))?.[1];
-    return { before, after, value, unit, torque: unit ? toNewtonMetres(value, unit) : null };
+    return {
+      index: match.index, end: match.index + match[0].length, digits: match[0].split('.')[1]?.length ?? 0,
+      before, after, value, unit, torque: unit ? toNewtonMetres(value, unit) : null
+    };
   });
+}
+
+const PREFIX_UNIT = new RegExp(String.raw`${TORQUE_UNIT}[\s():=]*$`, 'i');
+const RANGE_GAP = new RegExp(String.raw`^(?:${TORQUE_UNIT})?\s*(?:${RANGE})\s*$`, 'i');
+const TOLERANCE_GAP = new RegExp(String.raw`^(?:${TORQUE_UNIT})?\s*±\s*$`, 'i');
+const INVALID_UNIT = new RegExp(String.raw`^[(\s]*${FORCE_UNIT}\s*[${SEPARATORS}]\s*[a-z]`, 'i');
+const FORCE_ONLY = new RegExp(String.raw`^[(\s]*${FORCE_UNIT}(?![a-z])`, 'i');
+
+export function readProcedureTorques(text: string, defaultUnit: string) {
+  const numbers = readNumbers(text);
+  const results = [];
+  for (let i = 0; i < numbers.length; i++) {
+    const first = numbers[i];
+    const next = numbers[i + 1];
+    const gap = next && text.slice(first.end, next.index);
+    const last = gap && RANGE_GAP.test(gap) ? next : undefined;
+    const tolerance = gap && TOLERANCE_GAP.test(gap) ? next : undefined;
+    if (last || tolerance) i++;
+
+    const after = (last ?? tolerance ?? first).after;
+    const labeled = /トルク[\s():=は]*$/.test(first.before);
+    const suffix = first.unit ?? last?.unit ?? tolerance?.unit;
+    const invalid = !suffix && (INVALID_UNIT.test(after) || (labeled && FORCE_ONLY.test(after)));
+    const implicit = labeled && !STARTS_WITH_COUNTER.test(after) && !STARTS_WITH_WORD.test(after);
+    const unit = suffix ?? PREFIX_UNIT.exec(first.before)?.[1] ?? (implicit ? defaultUnit : undefined);
+    if (unit || invalid) results.push({ first, last, unit: invalid ? undefined : unit });
+  }
+  return results;
 }
 
 /**
@@ -76,7 +121,7 @@ export function hasUnsupportedTorque(message: string, bolt: GuideBolt, procedure
     ...known.filter(isNumber).map((text) => new Prisma.Decimal(text.replaceAll(',', ''))),
     ...inBody.filter(({ before, unit }) => !unit && ENDS_WITH_NAME.test(before)).map(({ value }) => value)
   ];
-  const stated = readNumbers(maskKnownNames(normalize(message), known, body));
+  const stated = readNumbers(maskKnownNames(maskNumericSpecParts(normalize(message), normalize(bolt.boltSpec)), known, body));
   const statesNominal = stated.some(({ torque }) => equals([convert(bolt.nominalTorque)], torque));
   const torques = [...official.map(convert), ...(statesNominal ? inBody.map(({ torque }) => torque) : [])];
 
