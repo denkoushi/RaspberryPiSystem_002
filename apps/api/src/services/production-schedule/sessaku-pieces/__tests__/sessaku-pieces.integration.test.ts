@@ -43,7 +43,6 @@ import { splitSessakuPieces, mergeSessakuPieces, setSessakuPieceCompletion, setS
 import { acquireSessakuPieceBoardStateLocks, sessakuPieceLockName, encodeSessakuPieceKey, acquireSessakuPieceLogicalLocks, sessakuPieceKeyFromRow, sessakuPieceParentItemId, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, findSessakuPieceWinner, lockSessakuPieceParts } from '../piece-key.js';
 import { publishSessakuPieceSourceCreates } from '../piece-source-publication.js';
 import { mutateSessakuPieceOperationConfiguration } from '../piece-op-configuration.js';
-import { readLaterProcesses } from '../piece-later-processes.js';
 import type { PieceOpSplitDependencies } from '../sessaku-pieces.service.js';
 import { reconcileSessakuPieceQuantities } from '../piece-quantity.js';
 import { reconcileSessakuPieceProgress } from '../piece-completion.js';
@@ -1091,7 +1090,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         include: { pieces: { orderBy: { position: 'asc' } } } });
       expect(savedSets).toHaveLength(7);
       for (const set of savedSets) expect(set.pieces.map((piece) => piece.quantity)).toEqual(Array(total).fill(1));
-      expect(audit.timing!.sourceRowCount).toBe(1808);
+      expect(audit.timing!.sourceRowCount).toBe(8);
       // Only the replaced pieces and the one merged row are written; neighbours keep rank and version.
       expect(audit.timing!.replaceSiteItemsCount).toBe(28);
       expect(audit.timing!.placementUpsertSqlCount).toBe(1);
@@ -1161,7 +1160,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const timingStage = text.includes('pg_blocking_pids') ? 'yieldCheckMs' : stage;
       if (/^\s*(INSERT|UPDATE|DELETE).*"ProductionScheduleGrindingPlanningBoardOverride"/s.test(text)) {
         stage = text.includes('INSERT') ? 'placementUpsert' : text.includes('DELETE') ? 'overrideDelete' : 'versionUpdate';
-      } else if (/Projection|sourceWinner|sourceDetails|sourcePieceSets|overridesMs|ranksMs|projectMs|laneDiscovery/.test(stage)) stage = 'projection';
+      } else if (/Projection|sourceWinner|sourceDetails|sourcePieceSets|overridesMs|ranksMs|projectMs/.test(stage)) stage = 'projection';
       counts[stage] = (counts[stage] ?? 0) + 1;
       const started = measure ? performance.now() : 0;
       const result = Reflect.apply(query, this, args);
@@ -1249,6 +1248,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         const legacyAudit: PieceAuditContext = { action: 'auto_unit_split_lot', siteKey: site };
         const rollback = new Error('rollback legacy VALUES reference');
         const originalTransaction = prisma.$transaction.bind(prisma);
+        const originalSource = projectionSource.readWinnerRowsByFseibans;
+        const sourceSpy = vi.spyOn(projectionSource, 'readWinnerRowsByFseibans').mockImplementation((client) => originalSource(client, [seiban, ...seibans]));
         const replaceSpy = vi.spyOn(laneWrites, 'replaceSiteItems').mockImplementation(legacyReplaceSiteItems);
         const flushSpy = vi.spyOn(laneWrites, 'flushSiteItems').mockResolvedValue(undefined);
         // Intercept only the outer reference: nested lane-read transactions must not re-enter countDriverSql.
@@ -1262,8 +1263,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           await expect(runSessakuPieceOperation(legacyAudit, (audit) => splitSessakuPieces({ siteKey: site,
             parentItemId: buildGrindingPlanningBoardRowItemId(rowData), itemRevision: '0'.repeat(64),
             expectedPieceSetVersion: 0, quantities: Array(5).fill(1), autoUnitSplit: true, deadline: performance.now() + correctnessSplitLimits.budgetMs, audit }))).rejects.toBe(rollback);
-        } finally { transactionSpy.mockRestore(); replaceSpy.mockRestore(); flushSpy.mockRestore(); }
+        } finally { transactionSpy.mockRestore(); replaceSpy.mockRestore(); flushSpy.mockRestore(); sourceSpy.mockRestore(); }
         legacyAudit.timing!.totalMs -= referenceSnapshotMs;
+        expect(legacyAudit.timing!.sourceRowCount).toBe(rows.length + targets.length);
         expect(legacyAudit.timing!.upsertCount).toBe(expectedUpserts);
         expect(legacySql.placementUpsert).toBe(56);
         let timing!: PieceOperationTiming;
@@ -1293,6 +1295,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           }
         });
         const currentSql = measured.counts;
+        expect((batchTiming ?? timing).sourceRowCount).toBe(targets.length);
         expect(timing.upsertCount).toBe(140);
         expect(timing.versionUpdateCount).toBe(0);
         expect(currentSql.versionUpdate).toBe(0);
@@ -1401,9 +1404,12 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         minutes: (await tx.productionScheduleGrindingPlanningBoardResourcePartMinutes.findMany({ where: { siteKey: { in: sites } }, include: { ops: { orderBy: { opNo: 'asc' } } }, orderBy: [{ siteKey: 'asc' }, { resourceCd: 'asc' }, { fhincd: 'asc' }] }))
           .map(({ id: _id, ...row }) => ({ ...row, ops: row.ops.map(({ id: _opId, partMinutesId: _p, ...op }) => op) }))
       });
-      // Legacy reference: the pre-change projection scope that also loaded every later-process lane.
-      const legacyDeps: PieceOpSplitDependencies = { ...pieceOperations.pieceOpDeps, beforeProjections: async (tx, s, k, removed, later, audit, due) =>
-        pieceOperations.beforeProjections(tx, s, k, removed, later.length ? later : await readLaterProcesses(tx, k, await readSessakuPieceSet(tx, k), false), audit, due) };
+      const legacyDeps: PieceOpSplitDependencies = { ...pieceOperations.pieceOpDeps, beforeProjections: async (...args) => {
+        const originalSource = projectionSource.readWinnerRowsByFseibans;
+        const sourceSpy = vi.spyOn(projectionSource, 'readWinnerRowsByFseibans').mockImplementation((client) => originalSource(client, [seiban, ...seibans]));
+        try { return await pieceOperations.beforeProjections(...args); }
+        finally { sourceSpy.mockRestore(); }
+      } };
       const run = async (action: 'op_configure' | 'op_clear', deps: PieceOpSplitDependencies, reference: boolean) => {
         const item = (await board()).items.find((bar) => bar.kind === 'piece' && bar.parentItemId === buildGrindingPlanningBoardRowItemId(rowData) && bar.effectiveResourceCd === '021')!;
         const saved = (await getGrindingPlanningBoardResourceMinutes({ siteKey: site })).values.find((value) => value.resourceCd === '021' && value.fhincd === 'PART-A')!;
@@ -1429,8 +1435,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         const legacy = await run(action, legacyDeps, true);
         const current = await run(action, pieceOperations.pieceOpDeps, false);
         expect({ snapshot: current.snapshot, audit: current.audit }).toEqual({ snapshot: legacy.snapshot, audit: legacy.audit });
-        // The speed-up comes from leaving later-process lanes out of the read scope.
-        expect(current.timing.sourceRowCount).toBeLessThan(legacy.timing.sourceRowCount);
+        expect(legacy.timing.sourceRowCount).toBe(rows.length + targets.length);
+        expect(current.timing.sourceRowCount).toBe(targets.length);
       }
       if (measure) {
         // Alternate committed legacy/current runs on the same data; report medians.
@@ -2972,7 +2978,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
   it.each([
     { label: 'CI equivalence and ranks', measure: false },
     ...(process.env.SESSAKU_SPLIT_MEASURE === '1' ? [{ label: 'measurement', measure: true }] : [])
-  ])('compares full and lane-scoped split/resplit/non-adjacent merge/full merge across four sites ($label)', async ({ measure }) => {
+  ])('compares full and parent-seiban-scoped split/resplit/non-adjacent merge/full merge across four sites ($label)', async ({ measure }) => {
     const rowsPerSeiban = measure ? 84 : 5;
     const sites = [site, other, `${site}-third`, `${site}-fourth`];
     const seibans = Array.from({ length: 89 }, (_, i) => `P${i}-${seiban}`);
@@ -2999,7 +3005,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const snapshot = async (client: Prisma.TransactionClient) => ({
       overrides: await client.productionScheduleGrindingPlanningBoardOverride.findMany({
         where: { csvDashboardId: dashboardId, siteKey: { in: sites } },
-        select: { siteKey: true, itemKey: true, overrideResourceCd: true, overrideDueDate: true, dueDateCleared: true,
+        select: { siteKey: true, itemKey: true, overrideResourceCd: true, overrideDueDate: true, overrideDueDateSetAt: true, entered: true, dueDateCleared: true,
           alternateRank: true, orderPinned: true, specialDueKind: true, specialDueExpiresAt: true, version: true }
       }),
       states: await client.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: dashboardId, siteKey: { in: sites } },
@@ -3021,7 +3027,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       const originalSource = projectionSource.readWinnerRowsByFseibans;
       const originalOverrides = projectionSource.readOverrides;
       // Restore the previous full source and site-wide override reads for the reference.
-      const sourceSpy = vi.spyOn(projectionSource, 'readWinnerRowsByFseibans').mockImplementation((client, fseibans) => originalSource(client, fseibans));
+      const sourceSpy = vi.spyOn(projectionSource, 'readWinnerRowsByFseibans').mockImplementation((client) => originalSource(client, pieceKeys));
       const overrideSpy = vi.spyOn(projectionSource, 'readOverrides').mockImplementation((client, targetSite) => originalOverrides(client, targetSite));
       let fullSnapshot!: Awaited<ReturnType<typeof snapshot>>;
       let fullResult!: SessakuPiecesMutationResponse;
@@ -3047,7 +3053,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       for (const value of [expected, actual]) value.overrides.sort((a, b) => `${a.siteKey}:${a.itemKey}`.localeCompare(`${b.siteKey}:${b.itemKey}`));
       expect(actual).toEqual(expected);
       expect(fullAudit.timing!.sourceRowCount).toBe(rows.length + 2);
-      expect(scopedAudit.timing!.sourceRowCount).toBeLessThan(200);
+      expect(scopedAudit.timing!.sourceRowCount).toBe(2);
       if (measure) measurements.push({ action, full: fullAudit.timing!, scoped: scopedAudit.timing! });
       return result;
     };
@@ -3086,7 +3092,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: buildGrindingPlanningBoardRowItemId(rows.find((row) => row.rowData.FSEIBAN === seibans[80] && row.rowData.FKOJUN === '5')!.rowData),
             overrideResourceCd: index % 2 === 0 ? '5' : '6', alternateRank: 2 },
           { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: p.itemId, alternateRank: 20 + index,
-            overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), dueDateCleared: false, orderPinned: true },
+            overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), overrideDueDateSetAt: new Date('2026-11-20T01:02:03.000Z'), dueDateCleared: false, orderPinned: true, entered: true },
           { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: buildGrindingPlanningBoardRowItemId(inboundRow.rowData), overrideResourceCd: resource, alternateRank: 2,
             specialDueKind: 'overnight', specialDueExpiresAt: new Date('2099-12-01') },
           { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: buildGrindingPlanningBoardRowItemId(outbound.rowData), overrideResourceCd: '2', alternateRank: 3 },
@@ -3119,7 +3125,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
             : item.sourceRowId === nextRowId ? later.map(() => item.alternateRank) : [item.alternateRank]);
           expect(after.map((item) => item.alternateRank)).toEqual(expectedRanks);
         }
-        for (const item of result.pieces) expect(overrides.get(item.itemId)).toMatchObject({ overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), dueDateCleared: false, orderPinned: true, version: 1 });
+        for (const item of result.pieces) expect(overrides.get(item.itemId)).toMatchObject({ overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), overrideDueDateSetAt: new Date('2026-11-20T01:02:03.000Z'), dueDateCleared: false, orderPinned: true, entered: true, version: 1 });
         for (const item of later) expect(overrides.get(item.itemId)).toMatchObject({ overrideResourceCd: laterResource, dueDateCleared: true, orderPinned: true, version: 1 });
       }
       // The middle piece has a different resource at each site. Re-split and non-adjacent merges must retain both affected lanes.
@@ -3164,9 +3170,8 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       }
       expect(winnerMaterializations.count).toBe(0);
       if (measure) console.info(`sessaku 4 sites / 90 seiban / ${rows.length + 2} rows`, measurements.map(({ action, full, scoped }) => ({
-        // The reference still discovers lanes, but the old path did not. Exclude that new overhead.
-        action, fullBeforeProjectionMs: full.beforeProjectionMs - full.laneDiscoveryMs, scopedBeforeProjectionMs: scoped.beforeProjectionMs,
-        ratio: scoped.beforeProjectionMs / (full.beforeProjectionMs - full.laneDiscoveryMs), fullTiming: full, scopedTiming: scoped
+        action, fullBeforeProjectionMs: full.beforeProjectionMs, scopedBeforeProjectionMs: scoped.beforeProjectionMs,
+        ratio: scoped.beforeProjectionMs / full.beforeProjectionMs, fullTiming: full, scopedTiming: scoped
       })));
 
     } finally {
@@ -3273,7 +3278,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect(logs).toHaveLength(2);
     expect(logs[0]).toMatchObject({ outcome: 'success', requestedQuantities: [2, 3], timing: { siteCount: 2, upsertCount: 8, lockWaitMs: expect.any(Number), beforeProjectionMs: expect.any(Number), writeMs: expect.any(Number), afterProjectionMs: expect.any(Number), totalMs: expect.any(Number) }, resultVersion: result.pieceSetVersion, afterJson: { count: 2, quantities: [2, 3] } });
     expect(logs[0].timing).toMatchObject({ sourceWinnerMs: expect.any(Number), sourceDetailsMs: expect.any(Number), sourcePieceSetsMs: expect.any(Number),
-      overridesMs: expect.any(Number), ranksMs: expect.any(Number), projectMs: expect.any(Number), laneDiscoveryMs: expect.any(Number), sourceRowCount: 2 });
+      overridesMs: expect.any(Number), ranksMs: expect.any(Number), projectMs: expect.any(Number), sourceRowCount: 2 });
     expect(logs[1]).toMatchObject({ outcome: 'rejected', requestedQuantities: [2, 3], timing: expect.objectContaining({ totalMs: expect.any(Number) }), httpStatus: 409, errorCode: 'STALE_SESSAKU_PIECES', beforeJson: { count: 2, quantities: [2, 3] }, afterJson: { count: 2, quantities: [2, 3] } });
   });
   it('gate OFF rejects creation while parent response stays unchanged', async () => {
@@ -3850,10 +3855,27 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect(await prisma.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: rowId } })).toMatchObject({ isCompleted: true });
   });
 
+  it('turns JIT off in the manual split transaction', async () => {
+    const p = await parent();
+    const originalTransaction = prisma.$transaction.bind(prisma);
+    let during: string | undefined;
+    const spy = vi.spyOn(prisma, '$transaction').mockImplementation(((callback: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) =>
+      originalTransaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL jit = on`;
+        const result = await callback(tx);
+        during = (await tx.$queryRaw<Array<{ jit: string }>>`SELECT current_setting('jit') AS jit`)[0]!.jit;
+        return result;
+      }, options)) as never);
+    try {
+      await splitSessakuPieces({ siteKey: site, parentItemId: p.itemId, itemRevision: p.itemRevision, expectedPieceSetVersion: 0, quantities: [2, 3] });
+      expect(during).toBe('off');
+    } finally { spy.mockRestore(); }
+  });
+
   it('turns JIT off only for the transaction of a lane read with inbound keys', async () => {
     const jit = async (client: Prisma.TransactionClient | typeof prisma) =>
       (await client.$queryRaw<Array<{ jit: string }>>`SELECT current_setting('jit') AS "jit"`)[0]!.jit;
-    const laneScope = { targetFseiban: seiban, resourceCds: [rowData.FSIGENCD!], inboundKeys: [key()] };
+    const laneScope = { resourceCds: ['2'], inboundKeys: [key()] };
     const seen = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL jit = on`;
       const all = await readWinnerRowsByFseibans(tx, [seiban]);

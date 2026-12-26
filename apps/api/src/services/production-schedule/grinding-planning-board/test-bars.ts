@@ -157,12 +157,11 @@ async function projectLaneRows(tx: Prisma.TransactionClient, siteKey: string, st
   const overrides = await readOverrides(tx, siteKey, itemKeys.flatMap(({ parentId, itemIds }) => [parentId, ...itemIds]));
   const candidates = winners.map((row, i) => {
     const key = keys[i];
-    const { parentId, itemIds } = itemKeys[i];
+    const { itemIds } = itemKeys[i];
     const original = normalizeGrindingPlanningBoardResourceCd(key.fsigencd);
     const placements = isCategoryResource(original, options.category ?? 'all', policy) ? itemIds.map((id) => {
       // A piece's own override replaces the whole inherited override, even with a null resource.
-      const override = resolvePieceOverrideBase(overrides, id, parentId);
-      return { id, resource: normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd) ?? original };
+      return { id, resource: planningLaneResource(key, overrides, id) };
     }) : [];
     return { row, key, placements };
   });

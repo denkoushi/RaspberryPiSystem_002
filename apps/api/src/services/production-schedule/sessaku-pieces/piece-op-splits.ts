@@ -50,7 +50,7 @@ export async function writePieceOpSplit(tx: Prisma.TransactionClient, c: PieceOp
     const index = merge ? splits.findIndex((split) => split.fromOpNo === boundary) : -1;
     if (merge && index < 0) conflict();
     const mergeInto = oldIds[index];
-    const before = await beforeProjections(tx, c.sites, c.key, mergeInto ? [...removed, mergeInto] : removed, c.later, params.audit, params.dueSource);
+    const before = await beforeProjections(tx, c.sites, c.key, params.audit, params.dueSource);
     if (merge) {
       if (index === 0 && splits[1]) await tx.productionScheduleSessakuPieceOpSplit.update({
         where: { pieceId_fromOpNo: { pieceId, fromOpNo: splits[1].fromOpNo } },
