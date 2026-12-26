@@ -33,8 +33,8 @@ beforeEach(async () => {
   db = mockSnapshotDb();
   const module = await import('./planningBoardSnapshotStore');
   clear = module.clearPlanningBoardLocalSnapshots;
+  await module.createPlanningBoardSnapshotStore().save(snapshot('one'));
   store = module.createPlanningBoardSnapshotStore();
-  await store.save(snapshot('one'));
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -79,6 +79,7 @@ it('keeps the good previous snapshot when the worker detects same-session corrup
       self.onmessage!(new MessageEvent('message', { data }));
     }
   });
+  store = (await import('./planningBoardSnapshotStore')).createPlanningBoardSnapshotStore();
   await store.save(snapshot('three'));
   expect(reply).toHaveBeenCalledWith(false);
   expect(db.current().board.snapshotId).toBe('three');
@@ -103,6 +104,7 @@ it('rechecks on the main thread when the worker could not check, and stops using
     postMessage() { this.onmessage(new MessageEvent('message', { data: null })); }
   });
   await store.save(snapshot('two'));
+  store = (await import('./planningBoardSnapshotStore')).createPlanningBoardSnapshotStore();
   await store.save(snapshot('three'));
   expect(created).toHaveBeenCalledOnce();
   expect(vi.mocked(reportKioskException).mock.calls.filter(([, error]) => String(error).includes('snapshot worker'))).toHaveLength(1);
