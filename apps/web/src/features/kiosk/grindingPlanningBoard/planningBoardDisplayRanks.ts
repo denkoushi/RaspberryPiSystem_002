@@ -24,10 +24,10 @@ export function planningBoardDisplayRanks(bars: Iterable<GrindingPlanningBoardBa
   return result;
 }
 
-/** One machine's unfinished bars in table order; the table numbers those holding a rank 1, 2, 3... */
+/** One machine's unfinished bars in table order; the table numbers those holding a rank 1, 2, 3... Bars without standard hours cannot be ordered, so they have no number. */
 export function planningBoardRankedLane(items: readonly GrindingPlanningBoardItem[], tests: readonly GrindingPlanningBoardTestBar[],
   order: readonly string[], board?: Parameters<typeof sortGrindingPlanningBoardItems>[4]) {
   const sorted = sortGrindingPlanningBoardItems(items, order, 'resource', 'alternate', board);
   const lane: GrindingPlanningBoardBar[] = tests.length ? sortMixedPlanningBoardLane([...sorted, ...tests]) : sorted;
-  return { lane, ranked: lane.filter(bar => bar.alternateRank != null) };
+  return { lane, ranked: lane.filter(bar => bar.alternateRank != null && (bar.kind === 'test' || !bar.standardHoursMissing)) };
 }

@@ -5,9 +5,11 @@ import { expect, it, vi } from 'vitest';
 import { api } from '../../../api/http';
 
 import { sendPlanningBoardOperation } from './offline/planningBoardOutboxSender';
+import { project, type Confirmed } from './offline/planningBoardProjection';
 import { planningBoardDisplayRanks } from './planningBoardDisplayRanks';
 import { buildPlacement, placementGroups, projectPlacements, rankMove, reanchor, restoreGroups } from './planningBoardPlacements';
 import { placementWrites } from './planningBoardPlacementWrites';
+import { shownOrderRanks } from './planningBoardReorderBand';
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
@@ -15,7 +17,7 @@ import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { ResourceOrderSnapshot } from './planningBoardPageModel';
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
-  GrindingPlanningBoardBar, GrindingPlanningBoardTestBar, PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
+ GrindingPlanningBoardTestBar, PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
 
 vi.mock('./planningBoardPlacementSwitch', () => ({ USE_PLACEMENTS: true }));
 vi.mock('./offline/usePlanningBoardOfflineConfig', () => ({ supportsBoardPlacements: () => undefined }));
@@ -98,13 +100,6 @@ it('chooses the nth ranked bar or follows the last ranked bar', () => {
   expect(buildPlacement(rank(2), items, [])!.placements[0]).toMatchObject({ after: 'a', before: 'b' });
   expect(buildPlacement(rank(8), items, [])!.placements[0]).toMatchObject({ after: 'b', before: null });
   expect(buildPlacement(rank(null), items, [])).toBeUndefined();
-});
-
-it('counts missing-hours rows at their displayed rank when choosing anchors', () => {
-  const rows = [...items, { ...bar('missing', 3_000_000), standardHoursMissing: true }];
-  const ranks = planningBoardDisplayRanks(rows);
-  expect(buildPlacement(rank(ranks.get('missing')!), rows, [])!.placements[0]).toMatchObject({ after: 'a', before: 'missing' });
-  expect(buildPlacement(rank(ranks.get('b')!), rows, [])!.placements[0]).toMatchObject({ after: 'missing', before: 'b' });
 });
 
 it.each([['a', 3], ['a', 2], ['b', 1], ['d', 2], ['b', 4], ['c', 9]])('moves ranked bar %s to position %i', (id, position) => {
@@ -262,46 +257,68 @@ it.each([true, false])('reuses the in-flight read for a legacy move just after p
   hook.unmount();
 });
 
-// Stored ranks are sparse and tied; the test bar is counted in the table like any other bar.
-const sparse = ['a', 'b', 'c', 'd', 'e'].map((id, i) => bar(id, [65_536, 65_536, 131_072, 196_608, 262_144][i]!));
-const testBar = { kind: 'test', itemId: 'test:t', itemRevision: 'rt', version: 1, resourceCd: 'A', alternateRank: 150_000, isCompleted: false, deletedAt: null } as GrindingPlanningBoardTestBar;
-// a b c t d e: the table shows 1..6.
-const move = (id: string, rank: number) => rankMove(sparse.find(i => i.itemId === id)!, rank, sparse, [testBar], [])!;
-// What the table shows once the bar sits beside the target and the lane is numbered 1, 2, 3...
-function shown(id: string, rank: number) {
-  const { target, placement } = move(id, rank);
-  const order = ['a', 'b', 'c', 'test:t', 'd', 'e'].filter(i => i !== id);
-  order.splice(order.indexOf(target.itemId) + Number(placement === 'after'), 0, id);
-  const rows = [...sparse, testBar].map(i => ({ ...i, alternateRank: order.indexOf(i.itemId) + 1 }));
-  return planningBoardDisplayRanks(rows as GrindingPlanningBoardBar[]).get(id);
+// Every way a table rank choice can be saved must end at the position rankMove promised.
+const testBar = (itemId: string, alternateRank: number) => ({ kind: 'test', itemId: 'test:' + itemId, itemRevision: 'rt', version: 1, sequence: 1,
+  resourceCd: 'A', alternateRank, isCompleted: false, deletedAt: null }) as GrindingPlanningBoardTestBar;
+type Choice = { rows: Item[]; tests: GrindingPlanningBoardTestBar[]; id: string; rank: number };
+function choose({ rows, tests, id, rank }: Choice) {
+  const item = rows.find(row => row.itemId === id)!;
+  const shown = (items: readonly Item[], bars = tests) => planningBoardDisplayRanks([...items, ...bars]).get(id);
+  const move = rankMove(item, rank, rows, tests, []);
+  if (!move) return { move, shown: [] };
+  if (!move.moved) return { move, shown: [shown(rows)] };
+  // As the page sends it: one bar beside another, or the whole lane with test bars or for a bar without a rank.
+  const whole = tests.length > 0 || item.alternateRank == null;
+  const order = planningBoardLaneBars('A', rows, tests, []).map(b => b.itemId).filter(i => i !== id);
+  order.splice(order.indexOf(move.target.itemId) + Number(move.placement === 'after'), 0, id);
+  const request = whole ? bulk(order, [id]) : { operationType: 'resource-order', payload: { ...ref(id), sourceRevision: 'v', scheduleSource: 'general',
+    placement: move.placement, targetItemId: move.target.itemId, targetItemRevision: 'r', targetOverrideVersion: 1 } } as PlanningBoardOperationRequest;
+  const scope = { siteKey: 's', devicePartition: 'd', category: 'grinding', plant: 'p', scheduleSource: 'both' };
+  const previous = project({ ...scope, board: { ...scope, items: rows, testBars: tests, registeredFseibans: [] } } as unknown as Confirmed,
+    [{ ...scope, ...request, operationId: 'o', targetIds: order, createdAt: 0 } as unknown as PlanningBoardOperation]);
+  const result = [shown(previous.items, previous.testBars)];
+  if (!tests.length) {
+    const built = buildPlacement(request, rows, []);
+    result.push(shown(built ? projectPlacements(rows, [], { placements: built.placements }) : rows));
+  }
+  return { move, shown: result };
 }
 
-it.each([['a', 3], ['b', 5], ['a', 6], ['e', 3], ['d', 1], ['c', 2], ['e', 5]])('moves bar %s to table position %i, tied ranks and a test bar included', (id, rank) => {
-  expect(shown(id, rank)).toBe(rank);
+it('puts a chosen rank where the table then shows it, on every route', () => {
+  const row = fc.record({ rank: fc.option(fc.constantFrom(1, 2, 65_536, 131_072, 1_000_000, 2_000_000)), special: fc.boolean(), missing: fc.nat(5) });
+  fc.assert(fc.property(fc.array(row, { minLength: 1, maxLength: 12 }), fc.array(fc.constantFrom(1, 100_000, 1_500_000), { maxLength: 2 }), fc.integer({ min: 1, max: 10 }),
+    (cells, slots, rank) => {
+      const rows = cells.map((cell, i) => ({ ...bar(String(i), cell.rank), standardHoursMissing: i > 0 && cell.missing === 0,
+        specialDue: cell.special ? { kind: 'today', expiresAt: '2026-12-27' } : null }) as Item);
+      // Saving a whole lane also numbers bars that had no rank; ahead of the chosen place they shift the count.
+      fc.pre(!rows.some(other => other.alternateRank == null && other.itemId !== '0' && other.specialDue && !rows[0]!.specialDue));
+      const { move, shown } = choose({ rows, tests: slots.map((slot, i) => testBar(String(i), slot)), id: '0', rank });
+      if (move) expect(shown).toEqual(shown.map(() => move.rank));
+      if (move?.exact) expect(move.rank).toBeLessThanOrEqual(rank);
+    }), { numRuns: 3000 });
 });
 
-it.each([false, true])('sends a rank choice as a move beside the bar holding it where placements cannot take it (local %s)', local => {
-  for (const [id, rank, target, placement] of [['a', 3, 'c', 'after'], ['e', 3, 'c', 'before']] as const) {
-    const enqueue = vi.fn(() => true);
-    const { place } = placementWrites(enqueue, { current: sparse }, [], [testBar], local, ['placements']);
-    const item = sparse.find(i => i.itemId === id)!;
-    place({ localRequest: { operationType: 'rank', payload: { ...ref(id), sourceRevision: 'v', alternateRank: rank } },
-      legacy: () => ({ localRequest: { operationType: 'resource-order', payload: { ...ref(id), sourceRevision: 'v', scheduleSource: 'general',
-        placement: move(id, rank).placement, targetItemId: move(id, rank).target.itemId, targetItemRevision: 'x', targetOverrideVersion: 1 } },
-      itemIds: [item.itemId], laneResources: ['A'], label: 'order', seibans: [], save: async () => ({}), apply: d => d }),
-      itemIds: [id], laneResources: ['A'], label: 'rank', seibans: [], save: async () => ({}), apply: d => d });
-    const sent = (enqueue.mock.calls[0] as unknown as [PlanningBoardWrite])[0].localRequest!;
-    expect(sent).toMatchObject({ operationType: 'resource-order', payload: { itemId: id, targetItemId: target, placement } });
-    expect(JSON.stringify(sent)).not.toContain('alternateRank');
-  }
+const ranked = ['a', 'b', 'c', 'd'].map((id, i) => bar(id, (i + 1) * 65_536));
+const special = (item: Item) => ({ ...item, specialDue: { kind: 'today', expiresAt: '2026-12-27' } }) as Item;
+it.each<[string, Choice, number, boolean]>([
+  ['down past a test bar', { rows: ranked, tests: [testBar('t', 150_000)], id: 'a', rank: 3 }, 3, true],
+  ['up past a test bar', { rows: ranked, tests: [testBar('t', 150_000)], id: 'd', rank: 3 }, 3, true],
+  ['no rank yet, between', { rows: [bar('x', null), ...ranked], tests: [], id: 'x', rank: 2 }, 2, true],
+  ['no rank yet, right after the ranked bars', { rows: [bar('x', null), ...ranked], tests: [], id: 'x', rank: 5 }, 5, true],
+  ['beyond the last', { rows: ranked, tests: [], id: 'a', rank: 9 }, 4, true],
+  ['a row without hours is not counted', { rows: [...ranked, { ...bar('m', 100_000), standardHoursMissing: true } as Item], tests: [], id: 'd', rank: 2 }, 2, true],
+  ['blocked by the special due band', { rows: [special(ranked[0]!), special(ranked[1]!), ranked[2]!, ranked[3]!], tests: [], id: 'd', rank: 1 }, 3, false]
+])('reaches the chosen rank: %s', (_name, choice, reached, exact) => {
+  const { move, shown } = choose(choice);
+  expect(move).toMatchObject({ rank: reached, exact });
+  expect(shown).toEqual(shown.map(() => reached));
 });
 
-it('keeps a rank choice off the stored-number route when this terminal does not yet know the server supports placements', () => {
-  const enqueue = vi.fn(() => true);
-  const { place } = placementWrites(enqueue, { current: sparse }, [], [], true, undefined);
-  const legacy = vi.fn(() => undefined);
-  place({ localRequest: { operationType: 'rank', payload: { ...ref('a'), sourceRevision: 'v', alternateRank: 3 } }, legacy,
-    itemIds: ['a'], laneResources: ['A'], label: 'rank', seibans: [], save: async () => ({}), apply: d => d });
-  expect(legacy).toHaveBeenCalledOnce();
-  expect(enqueue).not.toHaveBeenCalled();
+it('keeps unsaved orders around the stored ranks of test bars', () => {
+  const slots = [testBar('t', 1_000_000), testBar('u', 2_000_000)];
+  const order = ['a', 'test:t', 'b', 'c', 'test:u', 'd'];
+  const ranks = shownOrderRanks(order, slots);
+  expect([...ranks].sort((x, y) => x[1] - y[1]).map(([id]) => id)).toEqual(order);
+  expect(ranks.get('test:t')).toBe(1_000_000);
+  expect([...shownOrderRanks(['a', 'b'], slots).values()]).toEqual([1, 2]);
 });
