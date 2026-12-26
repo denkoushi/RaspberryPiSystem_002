@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 import * as board from '../production-schedule/grinding-planning-board/read.js';
+import { scheduleGrindingPlanningBoardRewarm } from '../production-schedule/grinding-planning-board/rewarm.js';
 import * as listener from '../production-schedule/grinding-planning-board/warm-listener.js';
 import * as state from '../production-schedule/grinding-planning-board/state.js';
 import { BusinessHermesGrindingAnswer, warmGrindingAnswers } from './business-hermes-grinding-answer.js';
@@ -94,7 +95,7 @@ describe('prebuilt grinding answers', () => {
     token.mockResolvedValue('v2');
     publish('rewarm', 'v2', ['4']);
     listener.setGrindingPlanningBoardWarmListener(warmGrindingAnswers);
-    await board.scheduleGrindingPlanningBoardRewarm({ siteKey: 'rewarm', delayMs: 0 });
+    await scheduleGrindingPlanningBoardRewarm({ siteKey: 'rewarm', delayMs: 0 });
     await listener.notifyGrindingPlanningBoardWarmed('rewarm');
     mocks.readBoard.mockClear();
     expect(await ask()).toMatchObject({ prebuilt: 'hit', message: expect.stringContaining('部品4') });

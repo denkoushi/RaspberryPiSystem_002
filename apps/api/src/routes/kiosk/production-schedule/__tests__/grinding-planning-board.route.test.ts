@@ -1186,6 +1186,7 @@ describe('resource move route', () => {
         payload: { ...payload, laneCategory: 'cutting', laneRevisions: { '305': 'a'.repeat(64), '581': 'b'.repeat(64) } } });
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({ sourceRevision: 'board', items, ...(changed === false ? { completeLaneItems: true } : {}) });
+      expect(mocks.rewarm).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'cutting' }));
     } finally { await app.close(); }
   });
   it.each([null, '305'])('keeps the mount the screen saw (%s) on the move', async (expectedMountedResourceCd) => {

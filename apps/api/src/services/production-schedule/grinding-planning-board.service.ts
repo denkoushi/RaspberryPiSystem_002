@@ -1,5 +1,5 @@
 export { buildGrindingPlanningBoardItemId, buildGrindingPlanningBoardLogicalKey, dateValue, resolvePlanningBoardDueRequest } from './grinding-planning-board/shared.js';
-import { scheduleGrindingPlanningBoardRewarm as scheduleRewarm } from './grinding-planning-board/read.js';
+import { scheduleGrindingPlanningBoardRewarm as scheduleRewarm } from './grinding-planning-board/rewarm.js';
 import { notifyGrindingPlanningBoardWarmed } from './grinding-planning-board/warm-listener.js';
 
 export { getGrindingPlanningBoard, getGrindingPlanningBoardLoad } from './grinding-planning-board/read.js';
