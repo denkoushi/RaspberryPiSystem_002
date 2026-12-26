@@ -10,6 +10,7 @@ import type {
   PlanningPairMembership,
   PlanningPairWrite,
   GrindingPlanningBoardResourceMoveRequest,
+  GrindingPlanningBoardPlacementsRequest,
   GrindingPlanningBoardOverridesRequest,
   GrindingPlanningBoardSeibanChecksRequest,
   GrindingPlanningBoardSeibanOrderRequest,
@@ -50,7 +51,7 @@ export type PlanningBoardPieceRequest =
   | { operationType: 'resource-minutes/value'; payload: GrindingPlanningBoardResourcePartMinutesRequest & Required<Pick<GrindingPlanningBoardResourcePartMinutesRequest, 'expectedMinutes' | 'expectedOpIds'>> };
 
 export const PLANNING_BOARD_LOCAL_OPERATION_TYPES = ['resource-order/bulk', 'resource-order', 'rank', 'pins',
-  'resource-move', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion',
+  'resource-move', 'placements', 'overrides', 'seiban-checks', 'seiban-order', 'arrival', 'first-process-arrival', 'mount-timing', 'completion',
   'due-scope', 'test-bar/create', 'test-bar/delete', 'test-bar/restore', 'test-bar/completion', 'test-bar/mount',
   'test-bar/minutes', 'test-bar/name', 'pair/create', 'pair/delete',
   'piece/split', 'piece/merge', 'piece/completion', 'piece/op-completion', 'piece/ops-configure', 'piece/ops-clear', 'piece/ops-split', 'piece/ops-merge', 'resource-minutes/value', 'resource-minutes/source', 'resource-capacity', 'same-model-resource-groups'] as const;
@@ -92,6 +93,7 @@ export type PlanningBoardSettingsRequest =
   | { operationType: 'resource-capacity'; payload: GrindingPlanningBoardResourceCapacityRequest & { expectedSettingsVersion: number } }
   | { operationType: 'same-model-resource-groups'; payload: KioskSameModelResourceGroupsRequest & { expectedSettingsVersion: number } };
 export type PlanningBoardOperationRequest = PlanningBoardSettingsRequest | PlanningBoardPieceRequest | PlanningBoardAdvancedRequest
+  | { operationType: 'placements'; moveKey?: string; restoresMove?: string; payload: GrindingPlanningBoardPlacementsRequest }
   | { operationType: 'resource-move'; moveKey?: string; payload: GrindingPlanningBoardResourceMoveRequest }
   | { operationType: 'overrides'; moveKey?: string; restoresMove?: string; payload: GrindingPlanningBoardOverridesRequest }
   | { operationType: 'seiban-checks'; payload: GrindingPlanningBoardSeibanChecksRequest }

@@ -1,4 +1,4 @@
-import { isPlanningBoardUnitSplitEnabled, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
+import { grindingPlanningBoardLaneKey, isPlanningBoardUnitSplitEnabled, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
 import { z } from 'zod';
 
 import { sharesId } from '../planningBoardWriteRecovery';
@@ -68,8 +68,12 @@ export function overlaps(a: Operation, b: Operation, includeSettings = true) {
   if (a.operationType === 'due-scope' && b.operationType === 'due-scope' && a.payload.fseiban === b.payload.fseiban) return true;
   if (a.operationType.startsWith('seiban-') && b.operationType.startsWith('seiban-')) return a.category === b.category;
   const other = a.operationType === 'seiban-order' ? b : b.operationType === 'seiban-order' ? a : undefined;
-  if (other && ['resource-order', 'resource-order/bulk', 'resource-move', 'overrides', 'rank'].includes(other.operationType)) return true;
-  return (sharesId(a.targetIds, b.targetIds) ||
+  if (other && ['placements', 'resource-order', 'resource-order/bulk', 'resource-move', 'overrides', 'rank'].includes(other.operationType)) return true;
+  const anchored = (op: Operation, other: Operation) => op.operationType === 'placements' && op.payload.placements.some(p =>
+    (p.after && other.targetIds.includes(p.after)) || (p.before && other.targetIds.includes(p.before)) ||
+    (op.plant === other.plant && (other.expected.laneRevisions?.[grindingPlanningBoardLaneKey(p.resourceCd)] ||
+      (other.operationType === 'placements' && other.payload.placements.some(q => q.resourceCd === p.resourceCd)))));
+  return (anchored(a, b) || anchored(b, a) || sharesId(a.targetIds, b.targetIds) ||
     (a.plant === b.plant && Object.keys(a.expected.laneRevisions ?? {}).some(key => b.expected.laneRevisions?.[key])));
 }
 

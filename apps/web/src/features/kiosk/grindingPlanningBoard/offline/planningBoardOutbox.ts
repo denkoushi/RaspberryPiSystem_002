@@ -32,6 +32,7 @@ export class PlanningBoardOutboxPreconditionError extends Error {}
 export class PlanningBoardOutboxInvalidResponseError extends Error {}
 
 function versions({ payload: p }: Request): PlanningBoardExpectedVersions {
+  if ('placements' in p) return { items: p.placements.flatMap(group => group.items) };
   if ('fhincd' in p) return pieceVersions(p);
   if ('expectedSettingsVersion' in p) return { items: [], expectedSettingsVersion: p.expectedSettingsVersion };
   if ('scopeRevision' in p) return { items: [], scopeRevision: p.scopeRevision, sourceGenerationToken: p.sourceGenerationToken };
@@ -142,7 +143,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
     const expected = prior.expected.items.find(i => i.itemId === ref.itemId);
     const provedByDue = prior.operationType === 'due-scope' && 'previousItemRevision' in row && 'previousOverrideVersion' in row &&
       row.previousItemRevision === ref.itemRevision && row.previousOverrideVersion === ref.overrideVersion;
-    const provedByRevision = ('fhincd' in prior.payload || prior.operationType === 'overrides') && result.previousItemRevisions?.[ref.itemId] !== undefined &&
+    const provedByRevision = ('fhincd' in prior.payload || prior.operationType === 'placements' || prior.operationType === 'overrides') && result.previousItemRevisions?.[ref.itemId] !== undefined &&
       result.previousItemRevisions[ref.itemId] === ref.itemRevision;
     const provedByExpected = provedByRevision || provedByDue || Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
     const before = !provedByExpected && sharedLane
@@ -169,7 +170,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
     }
     if (prior.operationType === 'overrides' && row.kind !== 'test') {
       const change = prior.payload.items.find(i => i.itemId === ref.itemId);
-      const target = next.operationType === 'overrides' ? next.payload.items.find(i => i.itemId === ref.itemId)
+      const target = 'placements' in p ? p.placements.flatMap(g => g.items).find(i => i.itemId === ref.itemId) : next.operationType === 'overrides' ? next.payload.items.find(i => i.itemId === ref.itemId)
         : next.operationType === 'resource-move' && next.payload.move.itemId === ref.itemId ? next.payload.move : undefined;
       if (target && change?.mountedResourceCd !== undefined && target.expectedMountedResourceCd === change.expectedMountedResourceCd &&
           row.mountedResourceCd === change.mountedResourceCd) target.expectedMountedResourceCd = row.mountedResourceCd;
@@ -179,7 +180,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
       p.targetOverrideVersion = row.version;
     } else {
       if ('expectedVersion' in p && 'test:' + p.id === row.itemId) p.expectedVersion = row.version;
-      const item = 'items' in p ? p.items.find(i => i.itemId === ref.itemId) : 'tempId' in p ? p.afterItem : p;
+      const item = 'placements' in p ? p.placements.flatMap(g => g.items).find(i => i.itemId === ref.itemId) : 'items' in p ? p.items.find(i => i.itemId === ref.itemId) : 'tempId' in p ? p.afterItem : p;
       if ('move' in p && p.move.itemId === ref.itemId) {
         p.move.itemRevision = row.itemRevision;
         p.move.overrideVersion = row.version;

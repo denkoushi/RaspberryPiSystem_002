@@ -1,0 +1,160 @@
+import fc from 'fast-check';
+import { expect, it, vi } from 'vitest';
+
+import { api } from '../../../api/http';
+
+import { sendPlanningBoardOperation } from './offline/planningBoardOutboxSender';
+import { buildPlacement, placementGroups, projectPlacements, reanchor, restoreGroups } from './planningBoardPlacements';
+import { placementWrites } from './planningBoardPlacementWrites';
+import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
+
+import type { ResourceOrderSnapshot } from './planningBoardPageModel';
+import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
+import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
+  GrindingPlanningBoardTestBar, PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
+
+vi.mock('./offline/usePlanningBoardOfflineConfig', () => ({ supportsBoardPlacements: () => undefined }));
+const ref = (itemId: string) => ({ itemId, itemRevision: 'r' + itemId, overrideVersion: 1 });
+const bar = (itemId: string, alternateRank: number | null, effectiveResourceCd = 'A') => ({
+  ...ref(itemId), effectiveResourceCd, originalResourceCd: effectiveResourceCd, alternateRank, version: 1,
+  kind: 'row', fseiban: 'S', productNo: itemId, processOrder: '1', fhincd: 'P'
+} as Item);
+const lane = (items: Item[], cd = 'A') => planningBoardLaneBars(cd, items, undefined, []).map(i => i.itemId);
+const bulk = (ids: string[], movedIds: string[], resourceCd = 'A'): PlanningBoardOperationRequest => ({
+  operationType: 'resource-order/bulk', payload: { sourceRevision: 's', scheduleSource: 'general', resourceCd, movedIds, items: ids.map(ref) }
+});
+
+// Remove all departures before resolving the slots, as on the server.
+function placed(ids: string[], request: Request) {
+  const moved = new Set(request.placements.flatMap(p => p.items.map(i => i.itemId)));
+  const staying = ids.filter(id => !moved.has(id));
+  const groups = Array.from({ length: staying.length + 1 }, () => [] as string[]);
+  for (const p of request.placements) {
+    const a = staying.indexOf(p.after ?? ''), b = staying.indexOf(p.before ?? '');
+    if (!request.restore && a >= 0 && b >= 0 && a >= b) throw Error('reversed');
+    const slot = a >= 0 && (b < 0 || a < b) ? a + 1 : b >= 0 ? b : staying.length;
+    groups[slot]!.push(...p.items.map(i => i.itemId));
+  }
+  return groups.flatMap((group, i) => group.concat(staying.slice(i, i + 1)));
+}
+
+it('matches full orders or visible slots and preserves all other bars across drops, transfers and undo', () => {
+  fc.assert(fc.property(fc.array(fc.record({ rank: fc.option(fc.constantFrom(1, 2, 1_000_000)), hidden: fc.boolean(),
+    selected: fc.boolean(), test: fc.boolean() }), { minLength: 3, maxLength: 40 }), fc.nat(), fc.boolean(), (rows, n, transfer) => {
+    const all = rows.map((row, i) => bar(String(i), row.rank));
+    const original = lane(all);
+    const visible = original.filter(id => !rows[Number(id)]!.hidden || id === '0');
+    const selected = visible.filter(id => rows[Number(id)]!.selected || id === '0');
+    const moved = new Set(transfer ? selected.slice(0, 1) : selected);
+    const target = visible.filter(id => !moved.has(id));
+    target.splice(n % (target.length + 1), 0, ...moved);
+    const items = all.map(i => transfer && moved.has(i.itemId) ? { ...i, effectiveResourceCd: 'B' } : i);
+    const screen = items.filter(i => visible.includes(i.itemId));
+    const request: PlanningBoardOperationRequest = transfer ? { operationType: 'resource-move', payload: {
+      sourceRevision: 's', move: { ...ref(selected[0]!), resourceCd: 'A', expectedMountedResourceCd: null }, items: target.map(ref)
+    } } : bulk(target, selected);
+    const built = buildPlacement(request, screen, [])!;
+    const payload = { placements: built.placements };
+    const actual = placed(lane(items), payload);
+    let pos = 0;
+    const legacy = original.map(id => visible.includes(id) ? target[pos++]! : id);
+    const shown = (id: string) => visible.includes(id);
+    expect(actual.filter(shown)).toEqual(legacy.filter(shown));
+    expect(actual.filter(id => !moved.has(id))).toEqual(original.filter(id => !moved.has(id)));
+    if (visible.length === all.length) expect(actual).toEqual(legacy);
+    const projected = projectPlacements(items, [], payload);
+    expect(lane(projected)).toEqual(actual);
+    const origin = transfer ? 'B' : 'A';
+    const undo = { restore: true as const, placements: placementGroups(origin, lane(items, origin), built.moving, true) };
+    expect(lane(projectPlacements(projected, [], undo), origin)).toEqual(lane(items, origin));
+    expect(placed(lane(projected, origin), undo)).toEqual(lane(items, origin));
+    if (rows[0]!.test) expect(buildPlacement(bulk(['test:x', ...target], selected), screen, [])).toBeUndefined();
+  }), { numRuns: 200 });
+});
+
+it('groups runs separately, takes server sequence and drops restore ranks only for confirmed positions', () => {
+  const items = ['a','b','c','d','e'].map(id => bar(id, null));
+  const groups = buildPlacement(bulk(['a','e','c','b','d'], ['e','b','d']), items, [])!.placements;
+  expect(groups).toMatchObject([{ after: 'a', before: 'c', items: [ref('e')] }, { after: 'c', before: null, items: [ref('b'), ref('d')] }]);
+  const restore = placementGroups('A', ['b','d','c','e'], new Map(items.filter(i => i.itemId !== 'c').map(i => [i.itemId, i])), true);
+  const positions = { after: 'z', before: 'y' };
+  const confirmed = restoreGroups(restore, { b: { ...positions, sequence: 1 }, d: { ...positions, sequence: 0 } });
+  expect(confirmed[0]!.items.map(i => i.itemId)).toEqual(['d','b']);
+  expect(confirmed[0]!.items[0]).not.toHaveProperty('restoreRank');
+  expect(confirmed[1]!.items[0]!.restoreRank).toBeNull();
+});
+
+const items = [bar('a', 2_000_000), bar('b', 4_000_000), bar('c', null)];
+const rank = (alternateRank: number | null): PlanningBoardOperationRequest => ({
+  operationType: 'rank', payload: { ...ref('c'), sourceRevision: 'v', alternateRank }
+});
+it('chooses the nth ranked bar or follows the last ranked bar', () => {
+  expect(buildPlacement(rank(1), items, [])!.placements[0]).toMatchObject({ after: null, before: 'a' });
+  expect(buildPlacement(rank(2), items, [])!.placements[0]).toMatchObject({ after: 'a', before: 'b' });
+  expect(buildPlacement(rank(8), items, [])!.placements[0]).toMatchObject({ after: 'b', before: null });
+  expect(buildPlacement(rank(null), items, [])).toBeUndefined();
+});
+
+function writer(local: boolean, supported?: string[], tests: GrindingPlanningBoardTestBar[] = [], source = items) {
+  let saved!: PlanningBoardWrite;
+  const submit = placementWrites(write => { saved = write; return true; }, { current: source }, [], tests, local, supported,
+    { category: 'grinding', view: 'resource', dueSource: 'excel', scheduleSource: 'general' });
+  const legacy = vi.fn(async () => ({ sourceRevision: 'v' }));
+  const origin: ResourceOrderSnapshot = { resourceCd: 'A', itemIds: lane(source) };
+  const ids = origin.itemIds.filter(id => id !== 'c');
+  submit.place({ localRequest: bulk(['c', ...ids], ['c']), itemIds: origin.itemIds, laneResources: ['A'], label: 'order',
+    seibans: [], save: legacy, apply: d => d }, origin);
+  return { submit, origin, legacy, write: () => saved };
+}
+const context = { sourceRevision: 'v', item: (i: Item) => i, order: [], laneGuard: () => ({}) };
+
+it('requires local support and retains legacy writes on mixed, pinned, full and oversized orders', () => {
+  expect(writer(true).write().localRequest!.operationType).toBe('resource-order/bulk');
+  expect(writer(false, []).write().localRequest!.operationType).toBe('resource-order/bulk');
+  expect(writer(true, ['placements'], [{ resourceCd: 'A' } as GrindingPlanningBoardTestBar]).write().localRequest!.operationType).toBe('resource-order/bulk');
+  const pins = bulk(['c','a','b'], ['c']);
+  if (pins.operationType === 'resource-order/bulk') pins.payload.items[1]!.orderPinned = true;
+  expect(buildPlacement(pins, items, [])).toBeUndefined();
+  expect(buildPlacement(bulk(lane(items), []), items, [])).toBeUndefined();
+  const large = Array.from({ length: 2001 }, (_, i) => bar(String(i), i + 1));
+  expect(buildPlacement(bulk(lane(large), lane(large)), large, [])).toBeUndefined();
+});
+
+it('sends one bar and anchors for 6400 rows, preserving operation headers and no schedule source', async () => {
+  const put = vi.spyOn(api, 'put').mockResolvedValue({ data: { items: [], sourceRevision: 's' } });
+  try {
+    const source = [...items, ...Array.from({ length: 6397 }, (_, i) => bar(String(i), 5_000_000 + i))];
+    const { write } = writer(true, ['placements'], [], source);
+    const op = { ...write().localRequest, operationId: 'id', operatedAt: 456 } as PlanningBoardOperation;
+    await sendPlanningBoardOperation(op, {} as never);
+    expect(put.mock.calls[0]![0]).toMatch(/\/placements$/);
+    expect(put.mock.calls[0]![1]).toEqual({ dueSource: 'excel', laneCategory: 'grinding', placements: [
+      { after: null, before: 'a', resourceCd: 'A', items: [{ ...ref('c'), expectedMountedResourceCd: null }] }
+    ] });
+    expect(Object.values(put.mock.calls[0]![2]!.headers!)).toEqual(['id','456']);
+  } finally { put.mockRestore(); }
+});
+
+it.each([404, 503])('only falls back after a missing route (%s)', async status => {
+  const put = vi.spyOn(api, 'put').mockRejectedValue({ response: { status } });
+  try {
+    const h = writer(false);
+    const saving = h.write().save(context);
+    if (status === 404) await saving; else await expect(saving).rejects.toBeDefined();
+    expect(h.legacy).toHaveBeenCalledTimes(Number(status === 404));
+    expect(put).toHaveBeenCalledTimes(1);
+  } finally { put.mockRestore(); }
+});
+
+it('undo without an answer keeps the old null rank and resolves reversed anchors before the successor', () => {
+  const h = writer(true, ['placements']);
+  h.write().onSaved!({}, new Map());
+  h.submit.undo(h.origin, vi.fn(), vi.fn(), () => false);
+  expect(h.write().localRequest!.payload).toMatchObject({ restore: true, placements: [
+    { after: 'b', before: null, items: [{ ...ref('c'), restoreRank: null }] }
+  ] });
+  const request = { restore: true as const, placements: [{ resourceCd: 'A', after: 'b', before: 'a', items: [{ ...ref('c'), expectedMountedResourceCd: null }] }] };
+  expect(lane(projectPlacements(items, [], request))).toEqual(['c','a','b']);
+  reanchor(request, () => ['a','b','c']);
+  expect(request.placements[0]).toMatchObject({ after: null, before: 'a' });
+});

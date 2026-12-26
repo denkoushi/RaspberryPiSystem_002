@@ -1,6 +1,6 @@
 import { getMobilePlacementClientCapabilities } from '../../../../api/domains/mobile-placement';
 import {
-  updateKioskGrindingPlanningBoardOverrides, updateKioskGrindingPlanningBoardResourceMove,
+  updateKioskGrindingPlanningBoardPlacements, updateKioskGrindingPlanningBoardOverrides, updateKioskGrindingPlanningBoardResourceMove,
   updateKioskGrindingPlanningBoardSeibanOrder, updateKioskGrindingPlanningBoardSeibanChecks,
   updateKioskGrindingPlanningBoardArrival, updateKioskGrindingPlanningBoardFirstProcessArrival,
   updateKioskGrindingPlanningBoardMountTiming, updateKioskGrindingPlanningBoardPins, updateKioskGrindingPlanningBoardRank,
@@ -29,6 +29,7 @@ export async function readSendRights(op: PlanningBoardOperation, site: string) {
 export async function sendPlanningBoardOperation(op: PlanningBoardOperation, board: GrindingPlanningBoardResponse) {
   switch (op.operationType) {
     default: return sendAdvanced(op, board.sourceRevision);
+    case 'placements': return updateKioskGrindingPlanningBoardPlacements(op.payload, op);
     case 'overrides': return updateKioskGrindingPlanningBoardOverrides(op.payload, op);
     case 'resource-move': return updateKioskGrindingPlanningBoardResourceMove(op.payload, op);
     case 'seiban-order':

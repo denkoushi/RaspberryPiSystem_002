@@ -7,7 +7,7 @@ import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRe
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
-import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
+import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, viewedLaneGuard, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { Confirmed } from './offline/planningBoardOutbox';
@@ -129,6 +129,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [options.scope, changed]);
 
   const acceptBoard = useCallback((current: typeof state.current, board: RefreshedPlanningBoard) => {
+    for (const pending of current.writes) for (const lane of current.requiredLanes) {
+      if (guardsLane(pending, lane) && board.laneRevisions?.[lane]) pending.laneBaseline = { ...pending.laneBaseline, [lane]: board.laneRevisions[lane] };
+    }
     current.refreshed = { board, viewed: latest.current };
     current.confirmed = keepNewerSavedItems(board.items, current.confirmed);
     current.confirmedOrder = null;
@@ -371,7 +374,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             continue;
           }
           if (!current.writes.length) {
-            if (current.blocked || !current.refreshDependencies.length) break;
+            if (current.blocked || !(current.refreshDependencies.length || current.requiredLanes.size)) break;
             await recover(current, affectsLoad, undefined, false);
             needsRefresh = needsLoadRefresh = false;
             continue;
@@ -379,7 +382,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
           const index = current.writes.findIndex((pending, index) =>
             !pending.seibans.some((id) => current.awaitingItems.has(id)) &&
             !current.writes.slice(0, index).some((prior) => overlap(prior, pending, true)));
-          if (index < 0) {
+          if (index < 0 || (current.writes[index]!.localRequest?.operationType !== 'placements' && [...current.requiredLanes].some(key => guardsLane(current.writes[index]!, key)))) {
             const success = await recover(current, affectsLoad);
             if (!isCurrent()) return;
             needsRefresh = needsLoadRefresh = false;
@@ -407,13 +410,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
           const sentItems = new Map<string, GrindingPlanningBoardItem>();
           const writtenIds = new Set(next.itemIds);
           try {
-            const laneRevisions: PlanningBoardWriteContext['laneRevisions'] = next.laneBaseline && ((resources) => Object.fromEntries(resources.flatMap((cd) => {
-              const key = laneKey(cd);
-              const revision = next.laneBaseline![key];
-              if (!revision) return [];
-              sentLanes.set(key, revision);
-              return [[key, revision]];
-            })));
+            const laneRevisions = viewedLaneGuard(next.laneBaseline, sentLanes);
             current.saving = true;
             const result = await gate.run(() => next.save({
               sourceRevision: requestRevision,
@@ -431,6 +428,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             if (!isCurrent()) return;
             current.saving = false;
             current.writes.shift();
+            if (next.localRequest?.operationType === 'placements' && !sentLanes.size) requireLanes((next.laneResources ?? []).map(laneKey));
             const unproven = acceptSavedLaneRevisions(current.laneRevisions, current.writes, result, sentLanes);
             if (next.refreshLanes || next.refreshPart || unproven.size) {
               const affected = new Set([...next.itemIds, ...(result.pieceSet?.affectedItemIds ?? [])]);
@@ -495,7 +493,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
               const requestItem = requestById.get(item.itemId);
               if (requestItem) stale.add(requestItem.itemRevision);
               const sent = sentItems.get(item.itemId);
-              const priorRevision = next.localRequest?.operationType === 'overrides' ? result.previousItemRevisions?.[item.itemId] : undefined;
+              const priorRevision = next.localRequest?.operationType === 'overrides' || next.localRequest?.operationType === 'placements' ? result.previousItemRevisions?.[item.itemId] : undefined;
               const proven = new Set(previous?.item.itemRevision === (sent?.itemRevision ?? priorRevision) ? previous?.proven : []);
               if (priorRevision) proven.add(priorRevision);
               if (sent && item.version > sent.version) proven.add(sent.itemRevision);

@@ -356,7 +356,7 @@ test('B-E: capacity shortage, terminal change, maintenance and a lost response k
     expect(truth.ranks).toMatchObject({ [a1.fhincd]: 2, [a2.fhincd]: 3, [b1.fhincd]: 4, [a3.fhincd]: null });
     expect(truth.ledger).toHaveLength(3);
     expectAcceptedOnce(sendai, truth, 3);
-    expect(Object.values(truth.versions)).toEqual([1, 1, 1]);
+    expect([a1, a2, b1].map(part => truth.versions[part.itemId])).toEqual([1, 1, 1]);
   });
 
   await test.step('C: another terminal key in the same profile neither shows nor sends the edits; the original key sends them', async () => {
@@ -401,7 +401,7 @@ test('F: the views switch and a shelf drag moves a piece to another machine whil
   await s.mouse.move(s.viewportSize()!.width / 2, to.y + to.height / 2, { steps: 12 });
   await expect(s.getByTestId('planning-gantt-insertion')).toBeVisible();
   await s.mouse.up();
-  await expect.poll(async () => (await readOutbox(s, key)).operations.map(op => op.type)).toContain('resource-move');
+  await expect.poll(async () => (await readOutbox(s, key)).operations.map(op => op.type)).toContain('placements');
   await expect(tile).toHaveAccessibleName(/ 581$/);
   await showTable(s, c1);
   // The original assignment is read-only, so an offline terminal must be able to leave it again.

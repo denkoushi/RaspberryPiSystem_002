@@ -41,6 +41,15 @@ export async function waitForPlanningBoardRead(read: () => Promise<unknown>, sig
 
 export const laneKey = grindingPlanningBoardLaneKey;
 
+export function viewedLaneGuard(baseline: GrindingPlanningBoardLaneRevisions | undefined, sent: Map<string, string>) {
+  return baseline && ((resources: readonly (string | null)[]) => Object.fromEntries(resources.flatMap(cd => {
+    const key = laneKey(cd), revision = baseline[key];
+    if (!revision) return [];
+    sent.set(key, revision);
+    return [[key, revision]];
+  })));
+}
+
 export function requireViewedLanes(required: Set<string>, keys: Iterable<string>, viewed: GrindingPlanningBoardLaneRevisions | undefined) {
   for (const key of keys) if (viewed?.[key]) required.add(key);
 }

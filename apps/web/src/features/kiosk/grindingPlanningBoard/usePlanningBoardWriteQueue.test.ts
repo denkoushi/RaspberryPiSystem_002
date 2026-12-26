@@ -42,6 +42,21 @@ function setup(laneRevisions?: Record<string, string>) {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('reads both placed lanes before the queued guarded write even with a destination-only reply', async () => {
+    const h = setup({ '305': 'old', '306': 'old2' });
+    h.refresh.mockResolvedValue(refetched({ laneRevisions: { '305': 'fresh', '306': 'new' } }));
+    act(() => { h.result.current.enqueue({ label: 'move', itemIds: ['a'], seibans: ['a'], laneResources: ['305', '306'],
+      localRequest: { operationType: 'placements', payload: { placements: [{ resourceCd: '306', after: null, before: null,
+        items: [{ itemId: 'a', itemRevision: 'a-0', overrideVersion: 0, expectedMountedResourceCd: null }] }] } },
+      apply: display => display, save: h.save }); });
+    h.change('b', 1);
+    await act(async () => h.requests[0]!.resolve({ ...h.saved('a', 1, 1), laneRevisions: { '306': 'new' } }));
+    expect(h.refresh).toHaveBeenCalledTimes(1);
+    expect(h.save.mock.calls[1]![0].laneGuard('grinding', ['305']).laneRevisions).toEqual({ '305': 'fresh' });
+    await act(async () => h.requests[1]!.resolve({ ...h.saved('b', 1, 1), laneRevisions: { '305': 'final' } }));
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
   it('previews and sends the complete visible alternate order', async () => {
     const key = (name: string) => JSON.stringify(['a', name, '1', '021']);
     const alternateOrder = { keys: [key('Z'), key('A')] };

@@ -57,6 +57,65 @@ beforeEach(() => {
   });
 });
 
+const place = (resourceCd = 'Y', restore = false) => ({ ...input, operationType: 'placements' as const,
+  ...(restore ? { restoresMove: 'key' } : { moveKey: 'key' }),
+  payload: { ...(restore ? { restore: true as const } : {}), placements: [{ resourceCd, after: null, before: null,
+    items: [{ ...ref, expectedMountedResourceCd: null, ...(restore ? { restoreRank: 900 } : {}) }] }] } });
+
+it.each([true, false])('advances both versions and uses only the available restore data (positions=%s)', async positions => {
+  const box = create();
+  await box.enqueue(place());
+  await box.enqueue(place('X', true));
+  send.mockResolvedValueOnce({ sourceRevision: 's', items: [{ ...board.items[0]!, itemRevision: 'v1', version: 1 }],
+    restorePositions: positions ? { a: { after: 'hidden', before: null, sequence: 0 } } : undefined });
+  await box.replay();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1]![0].payload).toEqual({ restore: true, placements: [{
+    resourceCd: 'X', after: positions ? 'hidden' : null, before: null,
+    items: [{ itemId: 'a', itemRevision: 'v1', overrideVersion: 1, expectedMountedResourceCd: null, ...positions ? {} : { restoreRank: 900 } }]
+  }] });
+});
+
+it('replays an old move unchanged before a placement after reopening', async () => {
+  const box = create();
+  await box.enqueue(move());
+  await box.enqueue(place('X'));
+  await create().replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['resource-move', 'placements']);
+  expect(send.mock.calls[0]![0].payload).toEqual(move().payload);
+});
+
+it('waits for a pending anchor and advances its renumbered neighbour before sending', async () => {
+  const box = create();
+  const b = { ...board.items[0]!, itemId: 'b' };
+  const source = { ...board, items: [...board.items, b] };
+  await box.enqueue({ ...place(), board: source });
+  await box.enqueue({ ...input, board: source, targetIds: ['b'], operationType: 'placements', payload: { placements: [
+    { resourceCd: 'Y', after: 'a', before: null, items: [{ ...ref, itemId: 'b', expectedMountedResourceCd: null }] }
+  ] } });
+  const { operations } = await box.read();
+  expect(operations[1]!.dependencyIds).toContain(operations[0]!.operationId);
+  send.mockResolvedValueOnce({ sourceRevision: 's', items: [source.items[0]!, { ...b, itemRevision: 'b2', version: 2 }],
+    previousItemRevisions: { b: 'v0' } });
+  await box.replay();
+  expect(send.mock.calls[1]![0].payload).toMatchObject({ placements: [{ after: 'a', items: [{ itemRevision: 'b2', overrideVersion: 2 }] }] });
+});
+
+it('rebuilds reversed placement anchors after a 409 with a new ID and the same time', async () => {
+  const box = create();
+  const rows = ['b','c','d'].map((itemId, i) => ({ ...board.items[0]!, itemId, effectiveResourceCd: 'Y', alternateRank: i + 1 }));
+  const source = { ...board, items: [...board.items, ...rows] };
+  await box.enqueue({ ...place(), board: source, payload: { placements: [{ ...place().payload.placements[0]!, after: 'b', before: 'c' }] } });
+  board = { ...source, items: source.items.map(i => i.itemId === 'c' ? { ...i, alternateRank: 0 } : i) };
+  send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ANCHOR' } } });
+  await box.replay();
+  await box.replay();
+  const [first, second] = send.mock.calls.map(([op]) => op);
+  expect(second!.operationId).not.toBe(first!.operationId);
+  expect(second!.stamp).toEqual(first!.stamp);
+  expect(second!.payload).toMatchObject({ placements: [{ after: 'b', before: 'd' }] });
+});
+
 it('uses the server neighbour after two queued orders', async () => {
   const box = create();
   await box.enqueue(order);

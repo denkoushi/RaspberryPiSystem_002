@@ -18,13 +18,13 @@ import type {
 
 type Store = ReturnType<typeof createPlanningBoardOutbox>;
 type PendingMove = { op: PlanningBoardOperation; followUp: boolean; save: Promise<void> };
-const SHOWN_AT_ONCE: readonly string[] = ['resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
+const SHOWN_AT_ONCE: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
 let followingUp = false;
 
 export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWriteGate, online: boolean, interval: number) {
   const [site, setSite] = useState('');
   const [state, setState] = useState<{ devicePartition: string; data: OutboxData; store: Store }>();
-  const [supportedOperations, setSupported] = useState<readonly PlanningBoardLocalOperationType[]>([]);
+  const [supportedOperations, setSupported] = useState<readonly PlanningBoardLocalOperationType[]>();
   const [failed, setFailed] = useState(false);
   const [previews, setPreviews] = useState<PlanningBoardOperation[]>([]);
   const [saving, setSaving] = useState(0);
@@ -46,6 +46,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     const accepted = saves.current;
     let disposed = false;
     optedOut.current = false;
+    setSupported(undefined);
     const identity = getResolvedClientKey();
     let store: Store | undefined;
     const current = (op: PlanningBoardOperation) => !disposed && op.siteKey === site && identity === getResolvedClientKey() && gate.canWrite();

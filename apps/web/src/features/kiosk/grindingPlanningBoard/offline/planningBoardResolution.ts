@@ -10,6 +10,7 @@ import {
 } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { api } from '../../../../api/http';
 import { applyOptimisticOverride } from '../planningBoardPageModel';
+import { reanchor } from '../planningBoardPlacements';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import { isSettings } from './planningBoardOutboxSettings';
@@ -281,6 +282,23 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         }
       }
       return true;
+    }
+    if ('placements' in p) {
+      for (const g of p.placements) {
+        const before = lane(base, g.resourceCd), current = lane(board, g.resourceCd);
+        const displaced = new Set(movedBoardIds(before, current));
+        g.items = g.items.filter(item => {
+          const id = item.itemId, a = old.get(id), b = now.get(id);
+          if (!a || !b || b.isCompleted || b.kind === 'test' || !canMoveUnless(id, displaced)) return false;
+          if (resource(b) !== g.resourceCd && !keep(boardTarget('resourceCd', id), resource(a), resource(b), g.resourceCd)) return false;
+          Object.assign(item, ref(b), { expectedMountedResourceCd: b.mountedResourceCd ?? null });
+          return true;
+        });
+      }
+      p.placements = p.placements.filter(g => g.items.length);
+      op.targetIds = p.placements.flatMap(g => g.items.map(i => i.itemId));
+      reanchor(p, (cd, latest) => lane(latest ? board : base, cd));
+      return !!p.placements.length;
     }
     if ('items' in p) {
       const pin = (id: string, wanted?: boolean) => {
