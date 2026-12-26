@@ -5,9 +5,12 @@ import { deliverSystemNotice } from '../kiosk-inquiry/system-notice.service.js';
 // A Gmail hiccup can fail several runs in one night; only a failure that outlasts that reaches the chat.
 export const CSV_IMPORT_FAILURE_MIN_COUNT = 2;
 export const CSV_IMPORT_FAILURE_MIN_SPAN_MS = 12 * 60 * 60 * 1000;
+export const GMAIL_RECOVERY_STOPPED = 'Gmail CSV取込が本日は再試行しても完了しなかったため、再試行を停止しました。';
 const LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
 // These FAILED rows are not import failures: a 429 deferral, and a manual Gmail run with no new mail.
 const NOT_A_FAILURE = [/^Gmail API is rate limited; deferred/, /^No matching Gmail message found for CSV dashboard import$/];
+export const isImportFailureMessage = (message: string | null) =>
+  !NOT_A_FAILURE.some((pattern) => pattern.test(message ?? ''));
 
 type ScheduleRef = { scheduleId: string; scheduleName?: string };
 type FailureRow = { startedAt: Date; errorMessage: string | null };
@@ -32,10 +35,11 @@ export async function findPersistentImportFailure(db: HistoryDb, scheduleId: str
     where: { scheduleId, status: 'FAILED', startedAt: { gt: since } },
     orderBy: { startedAt: 'asc' }, select: { startedAt: true, errorMessage: true }, take: 1000
   });
-  const failures = rows.filter((row) => !NOT_A_FAILURE.some((pattern) => pattern.test(row.errorMessage ?? '')));
-  if (failures.length < CSV_IMPORT_FAILURE_MIN_COUNT) return null;
+  const failures = rows.filter((row) => isImportFailureMessage(row.errorMessage));
+  const stopped = failures.some((row) => row.errorMessage?.startsWith(GMAIL_RECOVERY_STOPPED));
+  if (!stopped && failures.length < CSV_IMPORT_FAILURE_MIN_COUNT) return null;
   const spanMs = now.getTime() - failures[0].startedAt.getTime();
-  if (spanMs < CSV_IMPORT_FAILURE_MIN_SPAN_MS) return null;
+  if (!stopped && spanMs < CSV_IMPORT_FAILURE_MIN_SPAN_MS) return null;
   const lastError = (failures[failures.length - 1].errorMessage ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
   return { count: failures.length, spanMs, lastError };
 }

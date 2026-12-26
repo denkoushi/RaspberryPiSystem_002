@@ -126,7 +126,7 @@ export async function startSchedulerStepGroup(
 
 export function buildPostListenSchedulerDefinitions(app: FastifyInstance): SchedulerStepDefinition[] {
   const definitions: SchedulerStepDefinition[] = [];
-  const sessakuAutoUnitSplit = createSessakuAutoUnitSplitScheduler();
+  const sessakuAutoUnitSplit = createSessakuAutoUnitSplitScheduler(() => getCsvImportScheduler().isScheduledGmailRunning());
   if (env.PROCEDURE_MEETING_TRANSCRIBE_ENABLED) {
     definitions.push({
       name: 'procedure-meeting-transcription',
