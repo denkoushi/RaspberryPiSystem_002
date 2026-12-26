@@ -10,6 +10,7 @@ import {
 } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { api } from '../../../../api/http';
 import { applyOptimisticOverride } from '../planningBoardPageModel';
+import { reanchor } from '../planningBoardPlacements';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import { isSettings } from './planningBoardOutboxSettings';
@@ -80,7 +81,7 @@ function targets(op: Operation, latest: LatestSettings) {
   return ('itemId' in p ? [p] : op.expected.items).flatMap(row => fields.map(field => boardTarget(field, row.itemId)));
 }
 
-export async function resolveBoardOperation(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
+export async function readRecoveryBoard(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined) {
   const board: Board = await getKioskGrindingPlanningBoardSnapshot({
     category: op.category, scheduleSource: op.scheduleSource, view: base.view, includePieces: base.pieceCapabilities?.includePieces,
     plant: op.plant as import('../../../../api/domains/production-schedule/grinding-planning-board').PlanningBoardPlant, completionFilter: query?.completionFilter as 'all' | 'incomplete',
@@ -88,6 +89,11 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
   });
   if (board.siteKey !== op.siteKey || board.category !== op.category || board.view !== base.view || !board.sourceRevision ||
       !Array.isArray(board.items) || !Array.isArray(board.registeredFseibans)) throw new Error('Invalid recovery board');
+  return board;
+}
+
+export async function resolveBoardOperation(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
+  const board = await readRecoveryBoard(op, base, query);
   const p = op.payload as BoardPayload;
   const latest = await readSettings(op);
   const keys = targets(op, latest), times: Record<string, number> = {}, own = new Set<string>();
@@ -281,6 +287,23 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
         }
       }
       return true;
+    }
+    if ('placements' in p) {
+      for (const g of p.placements) {
+        const before = lane(base, g.resourceCd), current = lane(board, g.resourceCd);
+        const displaced = new Set(movedBoardIds(before, current));
+        g.items = g.items.filter(item => {
+          const id = item.itemId, a = old.get(id), b = now.get(id);
+          if (!a || !b || b.isCompleted || b.kind === 'test' || !canMoveUnless(id, displaced)) return false;
+          if (resource(b) !== g.resourceCd && !keep(boardTarget('resourceCd', id), resource(a), resource(b), g.resourceCd)) return false;
+          Object.assign(item, ref(b), { expectedMountedResourceCd: b.mountedResourceCd ?? null });
+          return true;
+        });
+      }
+      p.placements = p.placements.filter(g => g.items.length);
+      op.targetIds = p.placements.flatMap(g => g.items.map(i => i.itemId));
+      reanchor(p, (cd, latest) => lane(latest ? board : base, cd));
+      return !!p.placements.length;
     }
     if ('items' in p) {
       const pin = (id: string, wanted?: boolean) => {

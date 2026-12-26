@@ -22,6 +22,7 @@ import { PlanningBoardPage, ProductionScheduleGrindingPlanningBoardPage } from '
 
 import type { AxiosResponse } from 'axios';
 
+vi.mock('../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig', async original => ({ ...await original<object>(), supportsBoardPlacements: () => false }));
 vi.mock('idb', () => ({ openDB: vi.fn(), deleteDB: vi.fn() }));
 vi.mock('../../api/hooks/self-inspection-nonconformities', () => ({ useMachineShopNonconformities: () => ({ data: undefined }) }));
 

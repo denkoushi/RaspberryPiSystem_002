@@ -7,15 +7,15 @@ import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSc
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isOlderPlanningBoardRevision } from './planningBoardPageModel';
+import { isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
-
 
 import type { laneAlternation } from './gantt/planningBoardAlternateOrder';
 import type { ResourceOrderHistory } from './planningBoardPageModel';
 import type { PlanningBoardWriteContext, PlanningBoardWriteResult, usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
 
-export const isPendingPlanningTestBar = (item: GrindingPlanningBoardBar) => item.itemId.startsWith('test:pending:');
+export { isPendingPlanningTestBar };
 
 const EMPTY: GrindingPlanningBoardTestBar[] = [];
 const clearedMount = { mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null } as const;
@@ -35,6 +35,8 @@ export type PlanningBoardTestBarControls = {
   changeMinutes: (item: GrindingPlanningBoardTestBar, minutes: number) => void;
   currentTestBar: (context: PlanningBoardWriteContext, bar: GrindingPlanningBoardTestBar) => GrindingPlanningBoardTestBar;
   accept: (result: PlanningBoardWriteResult) => void;
+  /** Until a save answers, test bars take their temporary ranks from the same map as the bars around them. */
+  previewOrder?: (ranks: ReadonlyMap<string, number>) => (() => void) | undefined;
   previewRanks?: (ranks: ReadonlyMap<string, { alternateRank: number; resourceCd?: string }>) => () => void;
   undo: (entry: ResourceOrderHistory, done: () => void) => boolean;
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after', fromShelf?: true) => void;
@@ -166,18 +168,23 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     return accepted ? bar : undefined;
   };
   const selected = selectedId && outbox?.testBarIds?.[selectedId.slice(5)]?.serverItemId || selectedId;
+  const previewRanks: NonNullable<PlanningBoardTestBarControls['previewRanks']> = ranks => {
+    const id = ++pendingId.current;
+    setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
+      bars.map(bar => {
+        const rank = ranks.get(bar.itemId);
+        if (!rank) return bar;
+        const moved = rank.resourceCd !== undefined && rank.resourceCd !== bar.resourceCd;
+        return { ...bar, ...rank, ...(moved ? clearedMount : {}) };
+      }) }]);
+    return () => clearPending(id);
+  };
   return { bars, currentTestBar, insertionLane, selectedId: selected, selectedBar: bars.find((item) => item.itemId === selected) ?? null,
     nextSequence, disabled,
-    previewRanks: ranks => {
-      const id = ++pendingId.current;
-      setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
-        bars.map(bar => {
-          const rank = ranks.get(bar.itemId);
-          if (!rank) return bar;
-          const moved = rank.resourceCd !== undefined && rank.resourceCd !== bar.resourceCd;
-          return { ...bar, ...rank, ...(moved ? clearedMount : {}) };
-        }) }]);
-      return () => clearPending(id);
+    previewRanks,
+    previewOrder: ranks => {
+      const moved = bars.flatMap(({ itemId }) => ranks.has(itemId) ? [[itemId, { alternateRank: ranks.get(itemId)! }] as const] : []);
+      return moved.length ? previewRanks(new Map(moved)) : undefined;
     },
     select: (item, selected) => { if (!isPendingPlanningTestBar(item)) setSelectedId(item.kind === 'test' && selected ? item.itemId : null); }, accept,
     create: async (resourceCd, minutes, after, partName = null) => {

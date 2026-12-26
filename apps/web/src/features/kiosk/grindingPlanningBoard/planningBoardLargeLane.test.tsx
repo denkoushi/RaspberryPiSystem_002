@@ -13,6 +13,7 @@ import type { OrderPreview } from './planningBoardPageModel';
 import type { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
 import type { GrindingPlanningBoardResponse, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
 
+vi.mock('./offline/usePlanningBoardOfflineConfig', () => ({ supportsBoardPlacements: () => false }));
 vi.mock('../../../api/hooks', () => ({
   useKioskGrindingPlanningBoardResourceMinutes: () => ({ data: { ownSourceResourceCds: [], values: [] } }),
   useUpdateKioskGrindingPlanningBoardResourceMinutesSource: () => ({ mutate: vi.fn(), isPending: false, isError: false }),

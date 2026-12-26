@@ -63,6 +63,9 @@ export async function seedPlanningBoardSite() {
     await prisma.productionScheduleResourceMaster.createMany({ data: ['305', '581'].map(resourceCd =>
       ({ resourceCd, resourceName: siteKey, resourceClassCd: '1', resourceGroupCd: resourceCd })) });
     for (const [fseiban, resourceCd, count] of plan) await addParts(fseiban, resourceCd, count);
+    // Supply five ranked neighbours per machine; a selection now names a position among ranked bars.
+    await addParts(seibans[0], '305', 5);
+    await addParts(seibans[1], '581', 5);
     await prisma.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId: dashboardId, siteKey, seibanOrder: seibans, uncheckedFseibans: [] } });
     for (const process of ['grinding', 'cutting'] as const) {
       const data = { seibanOrder: process === 'grinding' ? seibans : [], uncheckedFseibans: [], alternatePartKeys: [] };
@@ -77,6 +80,9 @@ export async function seedPlanningBoardSite() {
     for (const item of (await response.json() as { items: { fhincd: string; itemId: string }[] }).items) {
       parts.find(part => part.fhincd === item.fhincd)!.itemId = item.itemId;
     }
+    await prisma.productionScheduleGrindingPlanningBoardOverride.createMany({ data: parts.slice(-10).map((part, i) => ({
+      csvDashboardId: dashboardId, siteKey, itemKey: part.itemId, alternateRank: (i % 5 + 1) * 1_000_000
+    })) });
 
   } catch (error) {
     await cleanup();
@@ -94,8 +100,17 @@ export async function seedPlanningBoardSite() {
         SELECT "operationId", count(*) AS count FROM "ProductionScheduleGrindingPlanningBoardOperationLedger"
         WHERE "siteKey" = ${siteKey} GROUP BY "operationId"`
     ]);
+    const ranks = Object.fromEntries(parts.map(part => [part.fhincd, null as number | null]));
+    const counts = new Map<string, number>();
+    for (const row of overrides.sort((a, b) => (a.alternateRank ?? Infinity) - (b.alternateRank ?? Infinity))) {
+      const part = parts.find(p => p.itemId === row.itemKey);
+      if (!part || row.alternateRank == null || progress.some(p => p.csvDashboardRowId === part.rowId && p.isCompleted)) continue;
+      const lane = row.overrideResourceCd ?? part.resourceCd;
+      ranks[part.fhincd] = (counts.get(lane) ?? 0) + 1;
+      counts.set(lane, ranks[part.fhincd]!);
+    }
     return {
-      ranks: Object.fromEntries(parts.map(part => [part.fhincd, overrides.find(row => row.itemKey === part.itemId)?.alternateRank ?? null])),
+      ranks,
       resources: Object.fromEntries(parts.map(part => [part.fhincd, overrides.find(row => row.itemKey === part.itemId)?.overrideResourceCd ?? part.resourceCd])),
       versions: Object.fromEntries(overrides.map(row => [row.itemKey, row.version])),
       completed: parts.filter(part => progress.some(row => row.csvDashboardRowId === part.rowId && row.isCompleted)).map(part => part.fhincd),

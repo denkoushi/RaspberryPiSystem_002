@@ -41,6 +41,7 @@ class TestPointerEvent extends MouseEvent {
   }
 }
 
+vi.mock('../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig', async original => ({ ...await original<object>(), supportsBoardPlacements: () => false }));
 vi.mock('../../features/kiosk/errorTelemetry', async (importOriginal) => ({ ...await importOriginal<typeof errorTelemetry>(), reportSessakuPieceError: vi.fn() }));
 
 const mocks = vi.hoisted(() => ({
@@ -1634,8 +1635,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByTestId('planning-gantt-bar-c')).toBeInTheDocument();
     openListView();
     expect(screen.queryByTestId('planning-board-item-b')).not.toBeInTheDocument();
-    expect(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '部品aの個別指定' })).toHaveTextContent('1');
-    expect(within(screen.getByTestId('planning-board-item-c')).getByRole('button', { name: '部品cの個別指定' })).toHaveTextContent('3');
+    expect(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '部品aの個別指定' })).toHaveTextContent('2');
+    expect(within(screen.getByTestId('planning-board-item-c')).getByRole('button', { name: '部品cの個別指定' })).toHaveTextContent('1');
     expect(screen.getByLabelText('今日中のアイテム件数')).toHaveTextContent('1件');
     fireEvent.click(within(screen.getByRole('group', { name: '進捗' })).getByRole('button', { name: '両方', exact: true }));
     expect(screen.getByTestId('planning-board-item-d')).toBeInTheDocument();
@@ -1657,8 +1658,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     openListView();
     expect(screen.queryByTestId('planning-board-item-b')).not.toBeInTheDocument();
     const rank = (id: string) => within(screen.getByTestId(`planning-board-item-${id}`)).getByRole('button', { name: `部品${id}の個別指定` }).textContent;
-    expect(rank('a')).toBe('1');
-    expect(rank('c')).toBe(isComplete ? '12' : '');
+    expect(rank('a')).toBe(isComplete ? '1' : '');
+    expect(rank('c')).toBe(isComplete ? '3' : '');
   });
 
   it('records arrival from a grey queue card, shows the Gantt immediately, and allows cancellation', { timeout: 15_000 }, async () => {
@@ -3910,7 +3911,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(within(editor).getByRole('button', { name: 'キャンセル' }));
     expect(within(screen.getByTestId('planning-board-item-b')).getByRole('button', { name: '資源CD 584を変更' })).toBeInTheDocument();
     chooseResourceRank('部品b', 2);
-    expect(screen.getByRole('button', { name: '部品bの個別指定' })).toHaveTextContent('2');
+    expect(screen.getByRole('button', { name: '部品bの個別指定' })).toHaveTextContent('1');
     expect(mocks.rank).not.toHaveBeenCalled();
     await act(async () => resolveOverride?.({ sourceRevision: 'board-2', items: [{ ...item,
       effectiveResourceCd: '584', itemRevision: 'resource-b-3', version: 3 }] }));
@@ -4022,6 +4023,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
 
     current = fixture();
     const refreshedItem = current.items.find((item) => item.itemId === 'b')!;
+    current.items[0]!.alternateRank = 1;
     refreshedItem.alternateRank = 2;
     refreshedItem.itemRevision = 'revision-b-after-rank';
     refreshedItem.version = 3;
@@ -4058,10 +4060,13 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const otherRankButton = screen.getByRole('button', { name: '部品cの個別指定' });
     await waitFor(() => expect(otherRankButton).not.toBeDisabled());
     chooseResourceRank('部品c', 3);
-    await waitFor(() => expect(mocks.rank).toHaveBeenCalledTimes(3));
-    expect(mocks.rank.mock.calls[2]?.[0]).toMatchObject({ itemId: 'c', itemRevision: 'revision-c', overrideVersion: 2, alternateRank: 3 });
+    // Only b holds a rank, so the third position is the one after b.
+    await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1));
+    const { movedIds, items } = mocks.resourceOrderBulk.mock.calls[0]![0];
+    expect(movedIds).toEqual(['c']);
+    expect(items.slice(0, 2)).toMatchObject([{ itemId: 'b', itemRevision: 'revision-b-after-rank-4', overrideVersion: 4 }, { itemId: 'c', itemRevision: 'revision-c', overrideVersion: 2 }]);
 
-    expect(screen.getByRole('button', { name: '部品bの個別指定' })).toHaveTextContent('2');
+    expect(screen.getByRole('button', { name: '部品bの個別指定' })).toHaveTextContent('1');
   });
 
   it('確定済み順位を保持したまま次操作の保存失敗を元へ戻す', async () => {
@@ -4075,6 +4080,40 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     chooseResourceRank('部品b', 2);
     await waitFor(() => expect(screen.getByRole('button', { name: '部品bの個別指定' })).toHaveTextContent('1'));
     expect(mocks.rank.mock.calls[1]?.[0]).toMatchObject({ itemId: 'b', itemRevision: 'revision-b-after-rank-3', overrideVersion: 3, alternateRank: 2 });
+  });
+
+  // 順位を選ぶ操作は、ドラッグの並べ替えと同じ保存を1回だけ送り、選んだ順位を番号としては送らない。
+  it.each([
+    ['番号が飛び飛び', 'a', 3, ['b', 'c', 'a', 'd'], {}],
+    ['テスト加工の位置', 'a', 3, ['b', 'test', 'a', 'c', 'd'], { test: 150_000 }],
+    ['番号の無い棒', 'a', 2, ['b', 'a', 'c', 'd'], { ranks: [null, 1, 2, 3] }],
+    ['番号の無い棒を番号つきの直後', 'd', 4, ['a', 'b', 'c', 'd'], { ranks: [1, 2, 3, null] }]
+  ] as const)('順位を選ぶと表のその位置に出る(%s)', async (_name, id, rank, order, setup: { ranks?: readonly (number | null)[]; test?: number }) => {
+    const data = fixture();
+    data.items.forEach((row, index) => { const slot = (setup.ranks ?? [1, 2, 3, 4])[index]; row.isCompleted = false; row.alternateRank = slot == null ? null : slot * 65_536; });
+    if (setup.test) data.testBars = [{ kind: 'test' as const, itemId: 'test:00000000-0000-4000-8000-000000000305', itemRevision: 'test-r1', version: 1, sequence: 1,
+      name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank: setup.test, isCompleted: false, completedAt: null, deletedAt: null } as never];
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    renderSeibanBoard();
+    fireEvent.click(screen.getByRole('button', { name: '資源CD' }));
+    chooseResourceRank(`部品${id}`, rank);
+    order.forEach((item, index) => { if (item !== 'test') expect(screen.getByRole('button', { name: `部品${item}の個別指定` })).toHaveTextContent(String(index + 1)); });
+    await waitFor(() => expect(mocks.resourceOrder.mock.calls.length + mocks.resourceOrderBulk.mock.calls.length).toBe(1));
+    expect(mocks.rank).not.toHaveBeenCalled();
+  });
+
+  it('納期の区分で置けない順位を選ぶと、いちばん近い順位に置き、動かないときは知らせる', async () => {
+    const data = fixture();
+    data.items.forEach((row, index) => { row.isCompleted = false; row.alternateRank = (index + 1) * 65_536; if (index < 2) row.specialDue = { kind: 'today', expiresAt: '2099-01-01T00:00:00.000Z' }; });
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    renderSeibanBoard();
+    fireEvent.click(screen.getByRole('button', { name: '資源CD' }));
+    chooseResourceRank('部品c', 1);
+    expect(await screen.findByText('並びの決まりで1番目には置けません。')).toBeInTheDocument();
+    expect(mocks.resourceOrder).not.toHaveBeenCalled();
+    chooseResourceRank('部品d', 1);
+    expect(screen.getByRole('button', { name: '部品dの個別指定' })).toHaveTextContent('3');
+    await waitFor(() => expect(mocks.resourceOrder).toHaveBeenCalledOnce());
   });
 
   it('保存済み順位は古いGETやGETエラーで元へ戻さない', async () => {

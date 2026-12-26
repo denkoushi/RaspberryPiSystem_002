@@ -8,7 +8,7 @@ import { planningBoardLaneResources } from './gantt/planningBoardGanttLayout';
 import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
-import { planningBoardItemResource } from './planningBoardItemResource';
+import { reordersWithTestBars } from './planningBoardReorderBand';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
 import { PlanningBoardSeibanPane } from './PlanningBoardSeibanPane';
 
@@ -158,7 +158,7 @@ export function PlanningBoardPageView({
           mount={mountActions && { ...mountActions, shiftHead,
             disabled: !bulkReady || writeBlocked || Boolean(orderPreview),
             shiftDisabled: !bulkReady || writeBlocked || Boolean(orderPreview) }}
-          resourceMove={{ onResourceReorder: (item, target, ...args) => { if (item.kind === 'test' || target.kind === 'test' || gantt.testBarControls?.bars.some((bar) => !bar.isCompleted && bar.resourceCd === planningBoardItemResource(item))) gantt.testBarControls?.reorder?.(item, target, ...args); else reorderResourceByDrag(item, target, ...args); },
+          resourceMove={{ onResourceReorder: (item, target, ...args) => { if (item.kind !== 'test' && target.kind !== 'test' && !reordersWithTestBars(item, target, gantt.testBarControls?.bars ?? [])) reorderResourceByDrag(item, target, ...args); else gantt.testBarControls?.reorder?.(item, target, ...args); },
             ...ganttMoves, canMoveResource: (item, resource) => (item as GrindingPlanningBoardBar).kind !== 'test' && data.resources.includes(resource) && canMoveResource(item, resource) }}
           resourceOrderPending={writeQueue.pending || outbox?.saving}
           pieceDisabled={allocation === 'original' || writeBlocked || Boolean(specialDueMode)}
