@@ -2,7 +2,7 @@ import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { resolveSessakuPieceItemKeys, sessakuPieceIdFromItemId, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { BOARD_DUE_JOINS_SQL, BOARD_MANUAL_UPDATED_AT_SQL } from '../d-schedule-minutes/board-due.sql.js';
 import { buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
-import { Prisma, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
+import { Prisma, type PrismaClient, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { chunkLeaderboardRowIdsForHydrate } from '../leaderboard/leaderboard-display-row-scope.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
@@ -80,10 +80,17 @@ export async function readWinnerRowsByFseibans(client: DbClient, fseibans: reado
   // do not stop it), so turn JIT off for this transaction only. SET LOCAL needs the same connection
   // inside a transaction; a root client gets its own short transaction.
   const read = async (tx: Prisma.TransactionClient) => {
-    await tx.$executeRaw`SET LOCAL jit = off`;
+    await disableJit(tx);
     return readWinnerRowsByFseibanFilter(tx, filter, false, laneScope.presenceCutoff);
   };
-  return '$connect' in client && '$transaction' in client ? client.$transaction(read) : read(client);
+  return isRootClient(client) ? client.$transaction(read) : read(client);
+}
+
+const isRootClient = (client: DbClient): client is PrismaClient => '$connect' in client && '$transaction' in client;
+
+/** Holds until the transaction ends, so it also covers the later long lookups of a lane save. A root client has no transaction to set. */
+export async function disableJit(client: DbClient) {
+  if (!isRootClient(client)) await client.$executeRaw`SET LOCAL jit = off`;
 }
 
 export async function readLaneCandidateKeys(client: DbClient, siteKey: string, resources: readonly string[], referenceIds: readonly string[]) {
@@ -223,13 +230,15 @@ export async function readRanks(client: DbClient, rowIds: readonly string[], sit
   return { rows: rowMap };
 }
 
+export const OVERRIDE_KEY_PREFIXES = ['row:', 'piece:', 'pieceops:'];
+
 export async function readOverrides(client: DbClient, siteKey: string, itemKeys?: readonly string[]): Promise<Map<string, ProductionScheduleGrindingPlanningBoardOverride>> {
   const rows = await client.productionScheduleGrindingPlanningBoardOverride.findMany({
     where: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
       siteKey,
       itemKey: itemKeys == null ? undefined : { in: [...new Set(itemKeys)] },
-      ...(itemKeys == null ? { OR: [{ itemKey: { startsWith: 'row:' } }, { itemKey: { startsWith: 'piece:' } }, { itemKey: { startsWith: 'pieceops:' } }] } : {})
+      ...(itemKeys == null ? { OR: OVERRIDE_KEY_PREFIXES.map(startsWith => ({ itemKey: { startsWith } })) } : {})
     }
   });
   return new Map(rows.map((row) => [row.itemKey, row]));

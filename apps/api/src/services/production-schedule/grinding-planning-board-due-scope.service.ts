@@ -1,6 +1,6 @@
 import { boardTarget } from '@raspi-system/shared-types';
 import { recordChanges } from './grinding-planning-board/target-changes.js';
-import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceItemIds, sessakuPieceKeyFromRow, type SessakuPieceSet } from './sessaku-pieces/piece-key.js';
+import { lockSessakuPieceParts, encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceItemIds, sessakuPieceKeyFromRow, type SessakuPieceSet } from './sessaku-pieces/piece-key.js';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { BoardRevisionError } from './grinding-planning-board/board-revision-error.js';
@@ -501,7 +501,7 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
     return await boardTransaction(op, async (client) => {
       const rowsToLock = await readTargetRows(client, fseiban);
       const lockedKeys = new Map(rowsToLock.map((row) => [row.id, sessakuPieceKeyFromRow(row.rowData)]));
-      await acquireSessakuPieceLogicalLocks(client, [...lockedKeys.values()], { onlyPartsWithSets: true });
+      await lockSessakuPieceParts(client, [...lockedKeys.values()]);
       const state = await lockState(client, params.siteKey);
       const targetKey = 'due-scope:' + fseiban;
       if (op) op.expected[targetKey] = params.request.scopeRevision;

@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as D } from '../constants.js';
@@ -64,6 +64,30 @@ describe('古いメールの再取り込みでは資源を隠さない (PostgreS
     });
     await refreshAsOldMail(oldMailAt);
     expect(await reasonOf('27M')).toMatchObject({ supersededReason: 'DROPPED_RESOURCE' });
+  });
+
+  it('画面の保存と逆順で待ち合わないよう、行を id の昇順で押さえてから書く', async () => {
+    await prisma.csvDashboardRow.deleteMany({ where: { csvDashboardId: D } });
+    // 表に入った順と id の順を逆にする。どちらの行も、この CSV には無い資源。
+    const ids = ['ffffffff-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001'];
+    for (const [i, id] of ids.entries()) {
+      await prisma.csvDashboardRow.create({
+        data: { id, csvDashboardId: D, occurredAt: new Date(), dataHash: id, rowData: { ...base, FSIGENCD: `3${i}M` } },
+      });
+    }
+    let marking: Promise<void> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${ids[1]} FOR NO KEY UPDATE`;
+      marking = refreshAsOldMail(oldMailAt);
+      await vi.waitFor(async () => {
+        expect(await tx.$queryRaw`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted
+          AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`).toEqual([{ waiting: true }]);
+      }, { timeout: 3000 });
+      // 先に来る id を待っている間、後の id はまだ押さえていない。
+      await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${ids[0]} FOR NO KEY UPDATE NOWAIT`;
+    });
+    await marking;
+    expect(await prisma.csvDashboardRow.count({ where: { id: { in: ids }, supersededReason: 'DROPPED_RESOURCE' } })).toBe(2);
   });
 
   it('新しい run が無ければ、今まで通り無い資源の行に DROPPED_RESOURCE を付ける', async () => {

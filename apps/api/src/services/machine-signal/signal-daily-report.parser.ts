@@ -30,9 +30,6 @@ export function parseSignalFileName(fileName: string): { signalNo: number; repor
   return { signalNo: Number(match[1]), reportDate: `${match[2]}-${match[3]}-${match[4]}` };
 }
 
-/** UTF-8 として読めなければ Shift_JIS とみなす（導入時期の古いセンサーの出力に備える）。 */
-export const decodeSignalCsv = decodeCsvText;
-
 function toLampCode(value: string | undefined): LampCode {
   const code = Number((value ?? '').trim());
   return code === 1 || code === 2 || code === 4 ? code : 0;
@@ -57,7 +54,7 @@ function stateNameOf(definition: string): string {
  * 行位置ではなく内容で各ブロックを見分けるので、センサーごとに行数が違っても読める。
  */
 export function parseSignalDailyReport(content: Buffer): ParsedSignalDailyReport {
-  const rows = parse(decodeSignalCsv(content), {
+  const rows = parse(decodeCsvText(content), {
     relax_column_count: true,
     skip_empty_lines: false,
   }) as string[][];

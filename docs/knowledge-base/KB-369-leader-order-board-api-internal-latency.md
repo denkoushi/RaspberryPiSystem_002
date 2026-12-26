@@ -435,8 +435,13 @@ category: knowledge-base
 
 ## 製番ボード起動時ウォームアップ（2026-10-26・ローカル実装）
 
-- `GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED=true`（既定）、`GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS=45000`（1秒〜1時間）。post-listen scheduler group で一度だけ予約する。Blue/Green の leader 有効時は scheduler 所有権取得後から遅延を数える。
-- 対象は production-schedule dashboard の board state / override に存在する `siteKey` の和集合。サイト名の推測や全サイト走査はしない。カテゴリはUIの選択肢 `grinding` → `cutting` → `all`、条件は初期UIと同じ `view=resource`、`completionFilter=incomplete`、`includeLoad=false`、製番絞り込みなし。
+- `GRINDING_PLANNING_BOARD_STARTUP_WARMUP_ENABLED=true`（既定）。2段に分けて温める（2026-12-25 に分割）。
+  - 先の段: 三島 × 研削・切削 × 端末（`ClientDevice.siteKey`）が登録されているサイトを、台数の多い順に。1台も無いときは全サイト。listen の直後に、API のプロセスごとに始める。候補の検証用の起動では始めない。
+  - 残りの段: 端末の無いサイトの三島 × 研削・切削、三島の `all`、もう一方の工場。scheduler の leader になってから `GRINDING_PLANNING_BOARD_STARTUP_WARMUP_DELAY_MS=45000`（1秒〜1時間）を数え、先の段の終わりを待って始める。leader を取り直したときは、もう一度走る。
+- Pi5 の反映は、先の段が終わるまで最長120秒待ってから入口を切り替える（`release_pi5` の `prepare.yml`、`release_pi5_warmup_retries` × `release_pi5_warmup_delay`）。進み具合は `/api/system/deploy-readiness/internal` の `planningBoardWarmup`（`warming` / `done` / `disabled`）で見る。過ぎたら記録に残して切り替える。待つ間に新しい API が落ちたときは、そこで反映を失敗として止め、今の API のまま動く。Docker が起こし直した API は控えを持っていないので、つながない。
+- 分けた理由: 以前は leader になった後に始めていた。新しい API は古い API が止まるまで leader になれないので、必ず切り替えの後になる。2026-12-25 14:01 JST の切り替えでは、各端末の最初の読みが全部読み（20〜26秒）になり、画面の15秒の打ち切りに当たって、製番ボードが約2分20秒「圏外」になった。本番の値の写しで4台ぶんを同時に頼むと、未完了の一覧は 8.6〜26.4秒 → 1.1〜2.2秒、最長は 22〜29秒 → 5〜7秒。先の段は 22〜29秒、メモリの最大は増えない（RSS 1,268〜1,362MB → 1,128〜1,313MB）。
+- 先の段を端末のあるサイトに絞った理由: 2026-12-25 17:40 JST の切り替えでは、先の段が約205秒かかり、120秒の待ちで打ち切られた。サイトを名前の順に読むので、端末が全部登録されている「第2工場」が最後だった。最初の1本（研削）に91秒、切削の最初の1本に34秒かかり、残りは1本3〜12秒。2本目からが短いのは、全サイト共通のデータを1本目が読むため。1本目の91秒の間は、古い API の自動分割の見回りも1拠点 約26秒で続いていた。どちらが何秒ぶんかは分けられていない。絞ると同じ混み具合で約160秒の見込みで、打ち切られても「第2工場」の研削は読み終わっている。
+- 対象のサイトは production-schedule dashboard の board state / override に存在する `siteKey` の和集合。サイト名の推測や全サイト走査はしない。条件は初期UIと同じ `view=resource`、`completionFilter=incomplete`、`includeLoad=false`、製番絞り込みなし。
 - payload → load をサイト・カテゴリごとに直列実行。通常リクエストと同じ snapshot store、payload構築、世代照合、load集計キャッシュを使う。load集計はカテゴリ間で共有される。失敗はログのみ。停止時はタイマーを解除し、実行中の読み取りを待って後続処理を止める。
 - 遅延・計算完了前のアクセス、別view/filter、未知のサイト、世代更新後の初回負荷までは保証しない。既存の12時間TTL・件数上限も維持する。起動後のload再ウォームは追加していない。
 - SQL・索引は変更なし。全winnerのJSON抽出・数値変換、window重複排除、順序付きSUM、`jsonb_to_recordset`へのOR結合が候補。既存のprogress/completion/supplement/split結合索引は存在し、物理override表の索引追加では派生recordsetの結合は改善しない。`readPlanningSource` は既に登録製番で絞り、カテゴリ用と進捗用のID選択・hydrateを行う。実行計画なしの書換えは避ける。

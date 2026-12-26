@@ -26,6 +26,7 @@ vi.mock('../due-management-location-scope-adapter.service.js', () => ({}));
 vi.mock('../due-management-detail-presentation.service.js', () => ({}));
 vi.mock('../leaderboard/leaderboard-shell-snapshot-generation.js', () => ({}));
 vi.mock('../sessaku-pieces/piece-key.js', () => ({}));
+vi.mock('../sessaku-pieces/piece-generation.js', () => ({}));
 
 import {
   upsertProductionScheduleSeibanDueDate,

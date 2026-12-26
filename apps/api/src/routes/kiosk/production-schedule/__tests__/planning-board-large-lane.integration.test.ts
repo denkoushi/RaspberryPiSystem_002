@@ -48,8 +48,16 @@ async function snapshot() {
     expect(lane.length).toBeGreaterThanOrEqual(3100);
     const body = { laneRevisions, laneCategory: 'cutting', sourceRevision: 'board', resourceCd: '021',
       itemIds: lane.map(i => i.itemId), itemRevisionTags: tags(lane), itemChecks: [] };
-    return { body, lane, others: refs('022'), testBars };
+    return { body, lane, items, others: refs('022'), testBars };
   });
+}
+
+type Lane = Awaited<ReturnType<typeof snapshot>>['lane'];
+function expectChanged(saved: GrindingPlanningBoardResourceOrderResponse, before: Lane, after: Lane) {
+  const revisions = new Map(before.map(i => [i.itemId, i.itemRevision]));
+  const changed = after.filter(i => revisions.get(i.itemId) !== i.itemRevision);
+  const pairs = (items: { itemId: string; itemRevision: string }[]) => items.map(i => [i.itemId, i.itemRevision]).sort();
+  expect(pairs(saved.items)).toEqual(pairs(changed));
 }
 
 describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pathname)))('large planning lanes (dedicated PostgreSQL)', () => {
@@ -148,11 +156,17 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       console.info({ path, withId, count: refs.length, bytes, ms: Math.round(performance.now() - start) });
       const saved = response.json<GrindingPlanningBoardResourceOrderResponse>();
       const after = new Map(saved.items.map(i => [i.itemId, i]));
-      expect(itemIds.every((key, i) => after.get(key)?.alternateRank === i + 1)).toBe(true);
-      if (moving) expect(after.get(mover.itemId)?.effectiveResourceCd).toBe('021');
-      else expect(after.get(itemIds[0]!)?.orderPinned).toBe(true);
       const persisted = await db.productionScheduleGrindingPlanningBoardOverride.findMany({ where: { siteKey }, orderBy: { alternateRank: 'asc' } });
       expect(persisted.map(i => i.itemKey)).toEqual(itemIds);
+      // A move also returns the bars left on the source machine, after the whole target lane.
+      if (moving) expect(saved.items.slice(0, itemIds.length).map(i => i.itemId)).toEqual(itemIds);
+      else expectChanged(saved, refs, (await snapshot()).lane);
+      // Bars that already sort correctly keep their ranks, so only the first ten equal their position.
+      const ranks = persisted.map(i => i.alternateRank ?? 0);
+      expect(ranks.slice(0, 10)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+      expect(ranks.every((rank, i) => i === 0 || rank > ranks[i - 1]!)).toBe(true);
+      if (moving) expect(after.get(mover.itemId)?.effectiveResourceCd).toBe('021');
+      else expect(after.get(itemIds[0]!)?.orderPinned).toBe(true);
       if (id) {
         const { revisionMap } = await import('../../../../services/production-schedule/grinding-planning-board/board-transaction.js');
         const before = revisionMap({ items: refs, laneRevisions: body.laneRevisions }, true);
@@ -167,6 +181,73 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         }
       }
     }, 60000);
+
+  it.each([false, true])('reorders twice using only returned updates (operation ID %s)', async withId => {
+    const { body, lane } = await snapshot();
+    let local = lane;
+    let laneRevisions = body.laneRevisions;
+    for (let pass = 0; pass < 2; pass++) {
+      const order = [local[1]!, local[0]!, ...local.slice(2)];
+      const response = await put(bulk, { ...body, laneRevisions, itemIds: order.map(i => i.itemId),
+        itemRevisionTags: tags(order), itemChecks: [order[0]], movedIds: [order[0]!.itemId] }, withId ? randomUUID() : undefined);
+      expect(response.statusCode, response.body.slice(0, 500)).toBe(200);
+      const saved = response.json<GrindingPlanningBoardResourceOrderResponse>();
+      const after = await snapshot();
+      expectChanged(saved, local, after.lane);
+      expect(saved.items.length).toBeGreaterThan(0);
+      expect(saved.items.length).toBeLessThan(local.length);
+      const updates = new Map(saved.items.map(i => [i.itemId, { itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version }]));
+      local = order.map(i => updates.get(i.itemId) ?? i);
+      expect(local).toEqual(after.lane);
+      laneRevisions = saved.laneRevisions!;
+    }
+  }, 60000);
+
+  // A terminal that still runs the older screen numbers every bar by its position, so it sends the whole lane after a gap.
+  describe('entered orders from the older screen on a lane with gaps', () => {
+    const ids = (refs: readonly { itemId: string }[]) => refs.map(i => i.itemId);
+    const olderOrder = async () => {
+      const { lane: full } = await snapshot();
+      await db.productionScheduleGrindingPlanningBoardOverride.updateMany({
+        where: { siteKey, itemKey: { in: ids(full.slice(-6)) } }, data: { alternateRank: { increment: 100 }, version: { increment: 1 } }
+      });
+      const { body, lane } = await snapshot();
+      const head = lane.slice(0, -6);
+      const tail = lane.slice(-6);
+      const order = [tail[5]!, ...tail.slice(0, 5)];
+      const payload = { sourceRevision: 'board', entryOrder: true, movedIds: [order[0]!.itemId], laneCategory: 'cutting',
+        laneRevisions: { '021': body.laneRevisions['021'] },
+        items: order.map((ref, i) => ({ ...ref, alternateRank: head.length + i + 1, expectedMountedResourceCd: null })) };
+      return { payload, before: ids(lane), expected: ids([...head, ...order]) };
+    };
+
+    it('saves the requested order, and only once for a repeated operation ID', async () => {
+      const { payload, before, expected } = await olderOrder();
+      expect(expected).not.toEqual(before);
+      const id = randomUUID();
+      const first = await put('overrides', payload, id);
+      expect(first.statusCode, first.body.slice(0, 500)).toBe(200);
+      const saved = await snapshot();
+      expect(ids(saved.lane)).toEqual(expected);
+      const repeated = await put('overrides', payload, id);
+      expect(repeated.statusCode).toBe(200);
+      expect(repeated.json()).toEqual(first.json());
+      expect((await snapshot()).lane).toEqual(saved.lane);
+    }, 60000);
+
+    it('rejects a queued order after another terminal moved a bar, and keeps that move', async () => {
+      const { payload } = await olderOrder();
+      const { body, lane } = await snapshot();
+      const refs = [lane.at(-1)!, ...lane.slice(0, -1)];
+      const other = await put(bulk, { ...body, itemIds: ids(refs), itemRevisionTags: tags(refs), movedIds: [refs[0]!.itemId], itemChecks: [refs[0]] }, randomUUID(), 'B');
+      expect(other.statusCode, other.body.slice(0, 500)).toBe(200);
+      const moved = await snapshot();
+      const queued = await put('overrides', payload, randomUUID());
+      expect(queued.statusCode).toBe(409);
+      expect((await snapshot()).lane).toEqual(moved.lane);
+      expect(ids(moved.lane)).toEqual(ids(refs));
+    }, 60000);
+  });
 
   it.each([bulk, 'resource-move'])('rejects %s when another terminal pinned an unmoved bar', async path => {
     const { body, lane, others } = await snapshot();
@@ -200,7 +281,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
 
   it('reorders a test bar while retaining the other slots', async () => {
     await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
-      csvDashboardId, siteKey, sequence: 1, resourceCd: '021', minutes: 30, alternateRank: 3103
+      csvDashboardId, siteKey, sequence: 1, resourceCd: '021', minutes: 30, alternateRank: 9000
     } });
     const { body, testBars } = await snapshot();
     const test = testBars[0]!;
@@ -232,8 +313,24 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     expect(response.statusCode, response.statusCode === 200 ? '' : response.body).toBe(200);
     console.info({ path: bulk, testBars: testBars.length, count: refs.length, ms: Math.round(performance.now() - start) });
     const saved = response.json<GrindingPlanningBoardResourceOrderResponse>();
-    const ranks = new Map([...saved.items, ...(saved.testBars ?? [])].map(i => [i.itemId, i.alternateRank]));
+    const after = await snapshot();
+    expectChanged(saved, lane, after.lane);
+    const ranks = new Map([...after.items, ...after.testBars].map(i => [i.itemId, i.alternateRank]));
     expect(itemIds.every((key, i) => ranks.get(key) === i + 1)).toBe(true);
+  }, 60000);
+
+  it('returns changed items and all test bars when moving one normal bar in a mixed lane', async () => {
+    const { body, lane, testBars } = await snapshot();
+    const refs = [lane[1]!, lane[0]!];
+    const response = await put(bulk, { ...body, itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs),
+      movedIds: [refs[0]!.itemId], itemChecks: [refs[0]] }, randomUUID());
+    expect(response.statusCode, response.body.slice(0, 500)).toBe(200);
+    const saved = response.json<GrindingPlanningBoardResourceOrderResponse>();
+    const after = await snapshot();
+    expectChanged(saved, lane, after.lane);
+    expect(after.lane.slice(0, 2).map(i => i.itemId)).toEqual(refs.map(i => i.itemId));
+    expect(testBars.length).toBeGreaterThan(0);
+    expect(saved.testBars).toEqual(after.testBars);
   }, 60000);
 
   describe('schedule source lane revisions', () => {
@@ -328,6 +425,25 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         itemIds: refs.map(i => i.itemId), itemRevisionTags: tags(refs), itemChecks: [ref],
         move: { ...ref, resourceCd: '022', expectedMountedResourceCd: null } });
       expect(res.statusCode, res.body.slice(0, 500)).toBe(200);
+      const { clearPlanningSourcesForTests } = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-cache.js');
+      const { readPlanningLanes } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
+      const { lockState } = await import('../../../../services/production-schedule/grinding-planning-board/state.js');
+      const { getResourceCategoryPolicy } = await import('../../../../services/production-schedule/policies/resource-category-policy.service.js');
+      const { savedPlanningLaneRevisions } = await import('../../../../services/production-schedule/grinding-planning-board/lane-revisions.js');
+      const read = () => db.$transaction(async tx => {
+        const current = await readPlanningLanes(tx, siteKey, await lockState(tx, siteKey),
+          await getResourceCategoryPolicy({ siteKey }, tx), 'excel', ['022'], [], { category: 'cutting' });
+        return { rowIds: current.rows.map(row => row.id).sort(), progress: current.progressRows, items: [...current.byItemId],
+          revisions: savedPlanningLaneRevisions(current, current.byItemId.values(), [], ['022'], 'cutting') };
+      }, { timeout: 30000 });
+      const warm = await read();
+      expect(warm.rowIds).toContain(mover.sourceRowId);
+      const restore = clearPlanningSourcesForTests();
+      try {
+        expect(await read()).toEqual(warm);
+      } finally {
+        restore();
+      }
     }, 60000);
 
     it('tracks hidden pieces and test bars across warm reads without load', async () => {

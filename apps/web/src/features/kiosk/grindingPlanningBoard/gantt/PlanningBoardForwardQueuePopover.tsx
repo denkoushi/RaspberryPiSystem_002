@@ -1,6 +1,6 @@
 import clsx from 'clsx';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 
 import { normalizeFullMachineName, normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
@@ -16,6 +16,7 @@ import { fitChips } from './planningBoardChipStrips';
 import { findForwardDrop, forwardDropBoard, invalidateForwardDropCache, notifyForwardDropGeometry, resolveForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars, forwardDueLabel, forwardQueueWindow, forwardStartLabel } from './planningBoardForwardQueue';
 import { planningBoardPartKey } from './planningBoardGanttLayout';
+import { QUEUE_CARD_STRIDE, QUEUE_CARD_WIDTH, usePlanningBoardForwardQueueWindow } from './usePlanningBoardForwardQueueWindow';
 import { useDraggedItemId } from './usePlanningBoardSharedDrag';
 
 import type { ForwardDragPreview, ForwardMove, ForwardReorder } from './PlanningBoardForwardGanttRow';
@@ -26,9 +27,16 @@ import type { GrabbedMount } from '../planningBoardPageModel';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement } from '@raspi-system/shared-types';
 import type { PointerEvent, RefObject } from 'react';
 
-const CARD_WIDTH = 150;
+const CARD_WIDTH = QUEUE_CARD_WIDTH;
 // Chip room inside a card: its width minus the 5px left border (border-l-[5px]) and the 8px padding on each side (p-2).
 const CARD_CHIP_ROOM = CARD_WIDTH - 5 - 8 * 2;
+// Heights of the optional lines below a card's name and part number, as laid out in the card.
+function cardExtraHeight(bar: GanttBar, chips: boolean): number {
+  const item = bar.item;
+  if (item.kind === 'test') return 0;
+  return (normalizeMachineName(item.machineName) ? 16 : 0) + (!bar.arrivalPending && forwardStartLabel(bar) ? 16 : 0) + (bar.due ? 16 : 0) +
+    (item.isFirstProcess || bar.arrivalPending || item.manualArrivalDate ? 22 : 0) + (chips ? 18 : 0);
+}
 const HOVER_SHOW_DELAY_MS = 2000;
 const HOVER_PIN_DELAY_MS = 3000;
 // While a float is open, and shortly after it closes by leaving a bar, the next bar under the cursor opens at once so the float keeps following.
@@ -93,6 +101,8 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   const [position, setPosition] = useState({ left: 8, top: 8 });
   const draggedItemId = useDraggedItemId(dragStore, fallbackDraggedId);
   const [drop, setDrop] = useState<Drop | null>(null);
+  // The grabbed card stays mounted outside the window: unmounting it would drop pointer capture and cancel the drag.
+  const [grabbedId, setGrabbedId] = useState<string | null>(null);
   useLayoutEffect(() => { if (drag.current) notifyForwardDropGeometry(); }, [drop]);
   const panel = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -105,6 +115,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
     const pending = drag.current;
     drag.current = null;
     setAutoScrolling(false);
+    setGrabbedId(null);
     if (pending?.ready) onDragPreview(null);
     setDrop(null);
     if (pending) pending.element.style.touchAction = '';
@@ -143,8 +154,24 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   useImperativeHandle(ref, () => ({
     show, showAfterHover, hideSoon, close, closeUnlessPinned: () => { cancelHover(); closeUnlessPinned(); }, isPinned: () => pinned.current
   }), [show, showAfterHover, hideSoon, close, closeUnlessPinned, cancelHover]);
-  const openBar = open && [...(layout.forwardQueue ?? []), ...layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))]
-    .find((bar) => bar.item.itemId === open.itemId);
+  const openBar = useMemo(() => open ? [...(layout.forwardQueue ?? []), ...layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))]
+    .find((bar) => bar.item.itemId === open.itemId) : undefined, [layout, open]);
+  const cards = useMemo(() => openBar ? forwardQueueWindow(layout, openBar) : [], [layout, openBar]);
+  const focusIndex = useMemo(() => open ? cards.findIndex(({ bar }) => bar.item.itemId === open.itemId) : -1, [cards, open]);
+  const grabbedIndex = useMemo(() => grabbedId === null ? -1 : cards.findIndex(({ bar }) => bar.item.itemId === grabbedId), [cards, grabbedId]);
+  // The cards stretch to the tallest one, so it stays mounted too: the panel keeps one height however far it scrolls.
+  const tallestIndex = useMemo(() => cards.reduce((tallest, { bar }, index) => {
+    const height = cardExtraHeight(bar, Boolean(chipsByPart.get(planningBoardPartKey(bar.item))?.length));
+    return height > tallest.height ? { index, height } : tallest;
+  }, { index: -1, height: 0 }).index, [cards, chipsByPart]);
+  // A test bar's name wraps instead of truncating, so the longest one can be the tallest card.
+  const longestTestIndex = useMemo(() => cards.reduce((longest, { bar: { item } }, index) => {
+    const length = item.kind === 'test' ? normalizeFullMachineName(item.name).length : 0;
+    return length > longest.length ? { index, length } : longest;
+  }, { index: -1, length: 0 }).index, [cards]);
+  // The drag arrow points at the insertion mark, which its target card carries.
+  const dropIndex = useMemo(() => drop ? cards.findIndex(({ bar }) => bar.item.itemId === drop.bar.item.itemId) : -1, [cards, drop]);
+  const { range, measure } = usePlanningBoardForwardQueueWindow(scroll, cards.length, open, focusIndex);
   useEffect(() => { closeUnlessPinned(); }, [layout, scale, closeUnlessPinned]);
   useEffect(() => { if (open && !openBar) close(); }, [open, openBar, close]);
   useEffect(() => { clearDrag(); }, [disabled, dragDisabled, resourceView, clearDrag]);
@@ -188,18 +215,20 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
     const zoom = pageZoom();
     setPosition({ left: Math.max(8, Math.min(anchor.left / zoom - 40, (window.innerWidth - rect.width) / zoom - 8)),
       top: Math.max(8, Math.min(anchor.bottom / zoom + 8, (window.innerHeight - rect.height) / zoom - 8)) });
-    const card = scroll.current?.querySelector<HTMLElement>(`[data-testid="planning-forward-queue-card-${open.itemId}"]`);
-    if (scroll.current && card) scroll.current.scrollLeft = Math.max(0, card.offsetLeft - 160);
   }, [open]);
   const findDrop = useCallback((clientX: number, source: GanttBar): Drop | null => {
-    const cards = openBar ? forwardQueueWindow(layout, openBar) : [];
-    const others = cards.filter(({ bar }) => (bar.item.kind === 'test' || !bar.item.standardHoursMissing) && bar.item.itemId !== source.item.itemId).map(({ bar, position: queuePosition }) => ({ bar,
-      rect: panel.current?.querySelector<HTMLElement>(`[data-queue-position="${queuePosition}"]`)?.getBoundingClientRect()
-    })).filter((entry) => entry.rect);
-    const before = others.find(({ rect }) => clientX < rect!.left + rect!.width / 2);
-    const target = before ?? others[others.length - 1];
+    // Only the mounted cards have rects: find the first one right of the pointer, then the first eligible card from there on.
+    const hit = Array.from(panel.current?.querySelectorAll<HTMLElement>('[data-queue-position]') ?? []).find((element) => {
+      const rect = element.getBoundingClientRect();
+      return clientX < rect.left + rect.width / 2;
+    });
+    const eligible = ({ bar }: (typeof cards)[number]) => (bar.item.kind === 'test' || !bar.item.standardHoursMissing) && bar.item.itemId !== source.item.itemId;
+    let target: (typeof cards)[number] | undefined;
+    if (hit) for (let i = Number(hit.dataset.queuePosition) - 1; i < cards.length && !target; i++) if (eligible(cards[i]!)) target = cards[i];
+    const before = Boolean(target);
+    if (!target) for (let i = cards.length - 1; i >= 0 && !target; i--) if (eligible(cards[i]!)) target = cards[i];
     return target && canReorderForwardBars(source, target.bar) ? { bar: target.bar, placement: before ? 'before' : 'after' } : null;
-  }, [layout, openBar]);
+  }, [cards]);
   useEffect(() => {
     if (!autoScrolling) return;
     let frame: number;
@@ -228,7 +257,6 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
     return () => cancelAnimationFrame(frame);
   }, [autoScrolling, findDrop, onDragPreview]);
   if (!open || !openBar) return null;
-  const cards = forwardQueueWindow(layout, openBar);
   const move = (event: PointerEvent<HTMLDivElement>, finishing = false) => {
     const pending = drag.current;
     if (!pending || pending.pointerId !== event.pointerId) return null;
@@ -261,6 +289,9 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
     resolveForwardDrop(starting, resolve);
     return null;
   };
+  const mounted = [...new Set([grabbedIndex, tallestIndex, longestTestIndex, dropIndex, ...Array.from({ length: range.end - range.start }, (_, offset) => range.start + offset)])]
+    .filter((index) => index >= 0).sort((a, b) => a - b);
+  const unmounted = cards.length - 1 - (mounted[mounted.length - 1] ?? -1);
   const resourceLabel = ganttResourceLabel(openBar.resource, resourceNameMap[openBar.resource]);
   return createPortal(<div ref={panel} data-forward-queue data-pinned={isPinned} role="region" aria-label={`${resourceLabel} の次にやる順`}
     className={clsx(isPinned ? 'border-2 border-amber-400' : 'border border-slate-600', 'fixed z-[100] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-auto rounded-lg bg-slate-900 p-2 text-slate-100 -translate-x-1 -translate-y-1.5 shadow-[4px_4px_8px_rgba(0,0,0,.9),12px_12px_18px_2px_rgba(255,255,255,.26)]')}
@@ -275,8 +306,9 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
       if (event.pointerType === 'mouse') { mouseOverPanel.current = false; cancelPin(); hideSoon(); }
     }}>
     <div ref={scroll} className="relative flex gap-1.5 overflow-x-auto p-1">
-      {cards.map(({ bar, position: queuePosition }) => { const item = bar.item; return <div key={item.itemId} data-queue-position={queuePosition}
-        data-testid={`planning-forward-queue-card-${item.itemId}`} style={{ width: CARD_WIDTH }}
+      {mounted.map((index, order) => { const { bar, position: queuePosition } = cards[index]!; const item = bar.item; const skipped = index - (order ? mounted[order - 1]! : -1) - 1;
+        return <div key={item.itemId} data-queue-position={queuePosition}
+        data-testid={`planning-forward-queue-card-${item.itemId}`} style={{ width: CARD_WIDTH, marginLeft: skipped ? skipped * QUEUE_CARD_STRIDE : undefined }}
         className={clsx('relative min-h-11 shrink-0 touch-pan-x select-none rounded-lg border-l-[5px] border-slate-950 bg-slate-950 p-2 text-xs tabular-nums',
           bar.arrivalPending && 'text-slate-500 [&_.text-slate-400]:text-slate-600',
           focusedSeiban !== null && item.kind !== 'test' && item.fseiban === focusedSeiban && 'shadow-[0_0_0_3px_#fff]',
@@ -289,6 +321,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
           const element = event.currentTarget;
           drag.current = { bar, grabbed: grabbedMountOf(item as GrindingPlanningBoardItem), x: event.clientX, y: event.clientY, pointerId: event.pointerId, element, moved: false, ready: event.pointerType !== 'touch',
             allowed: new Set(lanes.current.filter((lane) => lane.resource === bar.resource || (item.kind !== 'test' && canMoveResource?.(item, lane.resource))).map((lane) => lane.resource)) };
+          setGrabbedId(item.itemId);
           dragPointer.current = { x: event.clientX, y: event.clientY };
           if (event.pointerType === 'touch') longPress.current = setTimeout(() => {
             if (!drag.current) return;
@@ -302,6 +335,8 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
           const pending = drag.current;
           if (!pending || pending.pointerId !== event.pointerId) return;
           invalidateForwardDropCache();
+          // The window follows the scroll a frame late; the drop must search the cards under the pointer.
+          flushSync(measure);
           const target = move(event, true);
           clearDrag();
           if (target && !gate.attemptLocal()) return;
@@ -350,6 +385,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
         {drop?.bar.item.itemId === item.itemId && <span data-testid="planning-forward-queue-insertion"
           className={clsx('pointer-events-none absolute inset-y-0 w-1 bg-emerald-300', drop.placement === 'before' ? '-left-1.5' : '-right-1')} />}
       </div>; })}
+      {unmounted > 0 && <div aria-hidden className="shrink-0" style={{ width: unmounted * QUEUE_CARD_STRIDE - (QUEUE_CARD_STRIDE - CARD_WIDTH) }} />}
     </div>
     {arrivalError && <div role="alert" className="px-1 text-xs text-rose-300">着の更新に失敗しました。</div>}
   </div>, document.body);

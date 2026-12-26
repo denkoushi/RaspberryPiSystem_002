@@ -1,4 +1,4 @@
-import { buildMaxProductNoRankedRowsSql, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
+import { fetchMaxProductNoWinnerRowIdsForDashboard, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readScheduleRowPresence, buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { Prisma } from '@prisma/client';
@@ -57,12 +57,11 @@ export function registeredSeibansForPlant(
 }
 
 async function scopedWinners(client: Prisma.TransactionClient, registered: readonly string[]) {
-  const ranked = buildMaxProductNoRankedRowsSql({
+  const ids = await fetchMaxProductNoWinnerRowIdsForDashboard({
+    prisma: client,
     csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
     filter: Prisma.sql`BTRIM("r"."rowData"->>'FSEIBAN') = ANY(${[...registered]}::text[])`
   });
-  const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`WITH ranked AS (${ranked}) SELECT "id" FROM ranked WHERE "rn" = 1`);
-  const ids = rows.map(row => row.id);
   return { winnerRowIds: new Set(ids),
     baseWhere: buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(PRODUCTION_SCHEDULE_DASHBOARD_ID, ids) };
 }
@@ -134,11 +133,20 @@ export async function readPlanningSource(params: {
   const byId = new Map(progressRows.map(row => [row.id, row]));
   const orderedProgress = scopedRows.flatMap(row => byId.get(row.id) ?? []);
   const pieceSets = params.deferPieces ? undefined : await readSessakuPieceSets(client, plannedRows);
+  const incompleteLanes = new Set<string>();
+  if (params.deferPieces) seibanResources.forEach(({ fseiban, resourceCd }) => {
+    // The display category predicate trims only spaces, while lanes trim all JS whitespace.
+    if (resourceCd && (/[^\x20-\x7e]/u.test(resourceCd.trim()) ||
+        (params.category !== 'all' && resourceCd.trim() !== resourceCd.replace(/^ +| +$/g, '')))) {
+      incompleteLanes.add(fseiban);
+    }
+  });
   const details = new Map(plannedRows.map((row) => [row.id, planningDetailToRowDetail(row)]));
   return {
     baseWhere,
     plantRegisteredFseibans: plantScope && registeredSeibansForPlant(registered, seibanResources, plantScope, policy),
     generationToken,
+    ...(params.deferPieces ? { incompleteLanes } : {}),
     rows: plannedRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
     details,
     pieceSets,

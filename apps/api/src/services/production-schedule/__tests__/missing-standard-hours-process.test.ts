@@ -1,3 +1,4 @@
+import { projectWithLoad } from './project-with-load.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import { buildMissingStandardHoursProcesses, missingStandardHoursItemId, readMissingStandardHoursBoardRows,
@@ -103,8 +104,8 @@ describe('missing standard hours selection', () => {
         findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'evidence', ...mail() }]),
         deleteMany: vi.fn(), createMany: vi.fn()
       },
-      productionScheduleFkojunstResourceSwapEvidence: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn() },
-      productionScheduleFkojunstMailStatus: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      productionScheduleFkojunstResourceSwapEvidence: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn() },
+      productionScheduleFkojunstMailStatus: { findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       productionScheduleSessakuPieceSet: { findFirst: vi.fn().mockResolvedValue(null) } };
     const client = { $transaction: vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx)) };
     await runFkojunstMailReplacementTransaction(client as never, { scanned: 1, dedupedRows: [mail()],
@@ -153,7 +154,7 @@ describe('missing standard hours read projection and load', () => {
   it('borrows only display data, keeps synthetic IDs and null duration even with own-time settings', () => {
     const input = params(), id = missingStandardHoursItemId(mail());
     input.overrides.set(id, { overrideResourceCd: '999', overrideDueDate: new Date('2030-01-01'), alternateRank: 1, version: 2 });
-    const result = projectGrindingPlanningBoard({ ...input, includePieces: true });
+    const result = projectWithLoad({ ...input, includePieces: true });
     expect(result.items).toHaveLength(1);
     expect(result.items[0]).toMatchObject({ itemId: id, sourceRowId: id, standardHoursMissing: true,
       fseiban: 'S', fhincd: 'P', fhinmei: '部品', productNo: '0004091808', processOrder: '710',

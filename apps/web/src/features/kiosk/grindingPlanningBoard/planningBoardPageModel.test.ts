@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { resourceRestore, resourceRestoreRequest, withExpectedMount } from './planningBoardPageModel';
+import { applyOptimisticOverride, resourceRestore, resourceRestoreRequest, withExpectedMount } from './planningBoardPageModel';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
@@ -27,6 +27,17 @@ describe('withExpectedMount', () => {
 });
 
 describe('restoring a move', () => {
+  it('keeps the display place through later edits until one of them gives or clears a rank', () => {
+    const ref = { itemId: 'a', itemRevision: 'r' };
+    const away = { ...ref, version: 3, alternateRank: 6, originalResourceCd: '021', effectiveResourceCd: '022', effectiveDueDate: '2026-12-01' } as GrindingPlanningBoardItem;
+    const returned = applyOptimisticOverride(away, { ...ref, resourceCd: '021' }, 20.5);
+    const marked = applyOptimisticOverride(returned, { ...ref, specialDue: 'today' });
+    const cleared = applyOptimisticOverride(marked, { ...ref, specialDue: null });
+    for (const item of [returned, marked, cleared]) expect(item).toMatchObject({ alternateRank: null, displayRank: 20.5 });
+    expect(applyOptimisticOverride(returned, { ...ref, alternateRank: 3 })).toMatchObject({ alternateRank: 3, displayRank: undefined });
+    expect(applyOptimisticOverride(returned, { ...ref, due: { kind: 'date', date: '2026-12-09' } })).toMatchObject({ alternateRank: null, displayRank: undefined });
+    expect(applyOptimisticOverride(returned, { ...ref, resourceCd: '022' })).toMatchObject({ alternateRank: null, displayRank: undefined });
+  });
   const item = { itemId: 'a', itemRevision: 'r', version: 3, alternateRank: 6 } as GrindingPlanningBoardItem;
   it('keeps the anchor independently of whether the lane can be resent', () => {
     for (const skip of [true, false]) {

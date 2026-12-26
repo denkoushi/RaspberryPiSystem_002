@@ -13,7 +13,7 @@ import { resourceCdSchema } from './grinding-planning-board-resource-capacity.se
 import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-status-mail-critical-lock.js';
 import { getResourceCategoryPolicy, isProductionScheduleGrindingResourceCd, isProductionScheduleCuttingResourceCd } from './policies/resource-category-policy.service.js';
 import { readSameModelResourceGroups, representativeResourceCd, sameModelResourceCds } from './same-model-resource-resolver.js';
-import { lockOperationDefinitionPieces, reconcileOperationDefinitionPieces } from './sessaku-pieces/piece-operation-definitions.js';
+import { lockOperationDefinitionParts, reconcileOperationDefinitionPieces } from './sessaku-pieces/piece-operation-definitions.js';
 import type { ProductionScheduleSameModelResourceGroupsResponse, ProductionScheduleSameModelMinutesConflictDetails } from '@raspi-system/shared-types';
 
 const groupFields = {
@@ -124,8 +124,7 @@ export async function replaceSameModelResourceGroupsForSite(siteKey: string, inp
       if (!selected) throw new ApiError(400, '食い違い元の機械を選択してください');
       parts.set(fhincd, selected);
     }
-    const keys = new Map<string, Awaited<ReturnType<typeof lockOperationDefinitionPieces>>>();
-    for (const fhincd of [...new Set(values.map((value) => value.fhincd))].sort()) keys.set(fhincd, await lockOperationDefinitionPieces(tx, fhincd));
+    const keys = await lockOperationDefinitionParts(tx, [...new Set(values.map((value) => value.fhincd))].sort());
     const retainedIds: string[] = [];
     for (const [resourceCd, parts] of desired) for (const [fhincd, value] of parts) {
       const existing = values.find((row) => row.resourceCd === resourceCd && row.fhincd === fhincd);

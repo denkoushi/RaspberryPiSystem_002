@@ -22,9 +22,9 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.prisma }));
 vi.mock('../leaderboard/leaderboard-shell-snapshot-generation.js', () => ({
   readGrindingPlanningBoardSnapshotGenerationToken: mocks.readGrindingPlanningBoardSnapshotGenerationToken
 }));
-vi.mock('../sessaku-pieces/piece-key.js', () => ({ readSessakuPieceGeneration: vi.fn() }));
+vi.mock('../sessaku-pieces/piece-generation.js', () => ({ readSessakuPieceGeneration: vi.fn() }));
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
-import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
+import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-generation.js';
 import { readPlanningSnapshotGenerationDetails } from '../grinding-planning-board/state.js';
 import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 
@@ -49,9 +49,7 @@ describe('load generation token', () => {
     expect(JSON.parse(before.loadGenerationToken).rowPresenceKey).toBe('none');
     let previous = before;
     for (const day of ['2026-11-14', '2026-11-15']) {
-      mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue(Array.from({ length: 4 }, (_, i) => ({
-        status: 'COMPLETED', messageId: `${i}`, rowSeenRecordedAt: new Date(), sourceReceivedAt: new Date(`${day}T03:00:00Z`), startedAt: new Date()
-      })));
+      mocks.prisma.csvDashboardIngestRun.findMany.mockResolvedValue([{ sourceReceivedAt: new Date(`${day}T03:00:00Z`), startedAt: new Date() }]);
       const next = await readPlanningSnapshotGenerationDetails('site-a');
       expect(JSON.parse(next.generationToken).rowPresenceKey).toBe(day);
       expect(JSON.parse(next.loadGenerationToken).rowPresenceKey).toBe(day);

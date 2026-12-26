@@ -1,4 +1,4 @@
-import { BoardRevisionError } from '../grinding-planning-board/board-revision-error.js';
+import { stalePiece } from '../grinding-planning-board/board-revision-error.js';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
 import { isForeignKeyViolation } from '../../../lib/prisma-errors.js';
@@ -54,6 +54,8 @@ export function decodeSessakuPieceParentItemId(value: string): SessakuPieceLogic
 export function sessakuPieceSetWhere(key: SessakuPieceLogicalKey) {
   return { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: key.fseiban, fhincd: key.fhincd, fsigencd: key.fsigencd, fkojun: key.fkojun, productNo: key.productNo };
 }
+/** Sets that still matter: split into pieces, or split off from another set. The rest are leftovers of a merge. */
+export const LIVE_PIECE_SET = { OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] } satisfies Prisma.ProductionScheduleSessakuPieceSetWhereInput;
 // Every advisory lock occupies the shared lock table until COMMIT, and that table holds about 6,400 in production.
 const LOCK_SLOTS = 2048;
 
@@ -66,7 +68,7 @@ export async function acquireSessakuPieceLogicalLocks(tx: Prisma.TransactionClie
   await lockSessakuPieceParts(tx, related);
   return new Set(related.map(encodeSessakuPieceKey));
 }
-/** Same locks without collecting the related keys, for callers that already hold every piece set. */
+/** Related keys share the same part lock, so callers that need only locks can skip discovery. */
 export async function lockSessakuPieceParts(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[]): Promise<void> {
   const locks = [...new Set(keys.map(sessakuPieceLockName))].sort();
   if (!locks.length) return;
@@ -86,12 +88,12 @@ async function readRelatedSessakuPieceKeys(client: SessakuPieceClient, keys: rea
   const supported = keys.filter(supportsSessakuPieceRelations);
   if (!supported.length) return [...keys];
   let parts = [...new Map(supported.map(({ fseiban, fhincd }) => [JSON.stringify([fseiban, fhincd]), { fseiban, fhincd }])).values()];
-  const sets: Prisma.ProductionScheduleSessakuPieceSetGetPayload<object>[] = [];
-  // Chunk part filters so long histories do not expand into one oversized OR query.
-  for (let i = 0; i < parts.length; i += RELATED_KEY_CHUNK) {
-    // Append one by one: spreading a large result into push() can exceed the argument limit.
-    for (const set of await client.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: parts.slice(i, i + RELATED_KEY_CHUNK) } })) sets.push(set);
-  }
+  const sets = await client.$queryRaw<SessakuPieceLogicalKey[]>(Prisma.sql`
+    SELECT s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo"
+    FROM unnest(${parts.map((part) => part.fseiban)}::text[], ${parts.map((part) => part.fhincd)}::text[]) AS k(fseiban, fhincd)
+    JOIN "ProductionScheduleSessakuPieceSet" s ON s."fseiban" = k.fseiban AND s."fhincd" = k.fhincd
+    WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+  `);
   if (onlyPartsWithSets) {
     parts = parts.filter((part) => sets.some((set) => set.fseiban === part.fseiban && set.fhincd === part.fhincd));
     if (!parts.length) return [...keys];
@@ -109,6 +111,19 @@ async function readRelatedSessakuPieceKeys(client: SessakuPieceClient, keys: rea
   }
   return [...keys, ...sets, ...rows.map((row) => sessakuPieceKeyFromRow(row.rowData))];
 }
+// Not a findMany OR: Prisma caches about 1 MB of compiled query for every distinct 300-key OR and spends most of the time compiling it.
+export async function readSessakuPieceSetIdsByKeys(client: SessakuPieceClient, keys: readonly SessakuPieceLogicalKey[]): Promise<string[]> {
+  if (!keys.length) return [];
+  const rows = await client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT DISTINCT s."id"
+    FROM unnest(${keys.map((key) => key.fseiban)}::text[], ${keys.map((key) => key.fhincd)}::text[], ${keys.map((key) => key.fsigencd)}::text[],
+      ${keys.map((key) => key.fkojun)}::text[], ${keys.map((key) => key.productNo)}::text[]) AS k(fseiban, fhincd, fsigencd, fkojun, product_no)
+    JOIN "ProductionScheduleSessakuPieceSet" s ON s."fseiban" = k.fseiban AND s."fhincd" = k.fhincd
+      AND s."fsigencd" = k.fsigencd AND s."fkojun" = k.fkojun AND s."productNo" = k.product_no
+    WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+  `);
+  return rows.map((row) => row.id);
+}
 export async function readSessakuPieceSet(client: SessakuPieceClient, key: SessakuPieceLogicalKey): Promise<SessakuPieceSet | null> {
   return client.productionScheduleSessakuPieceSet.findUnique({
     where: { csvDashboardId_fseiban_fhincd_fsigencd_fkojun_productNo: sessakuPieceSetWhere(key) },
@@ -123,10 +138,9 @@ export async function readSessakuPieceSetsByKeys(client: SessakuPieceClient, sch
   if (!keys.size) return new Map();
   const values = [...keys.values()];
   const filters: Prisma.ProductionScheduleSessakuPieceSetWhereInput[] = [];
-  if (options.ids) {
-    for (let i = 0; i < options.ids.length; i += 5000) filters.push({ id: { in: options.ids.slice(i, i + 5000) } });
-  } else if (options.exact) {
-    for (let i = 0; i < values.length; i += RELATED_KEY_CHUNK) filters.push({ OR: values.slice(i, i + RELATED_KEY_CHUNK) });
+  const ids = options.ids ?? (options.exact ? await readSessakuPieceSetIdsByKeys(client, values) : undefined);
+  if (ids) {
+    for (let i = 0; i < ids.length; i += 5000) filters.push({ id: { in: ids.slice(i, i + 5000) } });
   } else {
     filters.push({ fseiban: { in: [...new Set(values.map((key) => key.fseiban))] } });
   }
@@ -172,7 +186,7 @@ export async function resolveSessakuPieceItemKeys(client: SessakuPieceClient, it
     const key = pieceId ? byId.get(pieceId) : decodeSessakuPieceParentItemId(id);
     if (!key) {
       if (options.allowMissing) continue;
-      throw new BoardRevisionError('片が更新されています。再読み込みしてください', 'STALE_SESSAKU_PIECES', 'item:' + id, 'deleted');
+      stalePiece('item:' + id, 'deleted');
     }
     resolved.set(id, key);
   }
@@ -189,66 +203,7 @@ export function sessakuPieceConflict(error: unknown, options: { preserveSerializ
   throw error;
 }
 
-/** Undefined covers the whole load population; an empty list covers no parents. */
-export type SessakuPieceGenerationScope = { fseibans: readonly string[] };
-
-export type PieceIndex = {
-  sets: [string, number, string, string, string, string, string][];
-  links: [string, string][];
-};
-
-/** The generation fingerprint hashes these columns; whoever looks for the changed sets must compare the same ones. */
-export const SESSAKU_PIECE_GENERATION_SELECT = {
-  fseiban: true, fhincd: true, fsigencd: true, fkojun: true, productNo: true, id: true, version: true
-} as const satisfies Prisma.ProductionScheduleSessakuPieceSetSelect;
-export const SESSAKU_PIECE_GENERATION_COLUMNS = Object.keys(SESSAKU_PIECE_GENERATION_SELECT) as (keyof typeof SESSAKU_PIECE_GENERATION_SELECT)[];
-const generationColumnsSql = Prisma.raw(SESSAKU_PIECE_GENERATION_COLUMNS.map(column => `s."${column}"`).join(', '));
-
-export async function readSessakuPieceGeneration(client: Pick<SessakuPieceClient, '$queryRaw'>, scope?: SessakuPieceGenerationScope, collect?: (index: PieceIndex) => void): Promise<string> {
-  // Progress reads all processes of the selected seibans, regardless of display category.
-  // Winner selection preserves logical-key partitions, so any raw row with the same key avoids ranking/hydration.
-  // Probe the logical-key index per parent: collecting every row of the selected seibans read their rowData
-  // (about 200ms per check in production, 600ms under a generic plan) for the same result.
-  const parentScope = scope ? Prisma.sql`AND s."fseiban" = ANY(${[...scope.fseibans]}::text[])
-    AND EXISTS (
-    SELECT 1 FROM "CsvDashboardRow" r
-    WHERE r."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      AND COALESCE(r."rowData"->>'FSEIBAN', '') = s."fseiban" AND COALESCE(r."rowData"->>'FHINCD', '') = s."fhincd"
-      AND COALESCE(r."rowData"->>'FSIGENCD', '') = s."fsigencd" AND COALESCE(r."rowData"->>'FKOJUN', '') = s."fkojun"
-      AND COALESCE(r."rowData"->>'ProductNo', '') = s."productNo"
-      AND r."rowData"->>'FSEIBAN' IS NOT NULL
-  )` : Prisma.empty;
-  const links = collect ? Prisma.sql`, links AS (
-    SELECT "id" AS parent, "sourcePieceSetId" AS source_id FROM parents WHERE "sourcePieceSetId" IS NOT NULL
-    UNION SELECT piece."pieceSetId", source."pieceSetId" FROM "ProductionScheduleSessakuPiece" piece
-      JOIN parents ON parents."id" = piece."pieceSetId"
-      JOIN "ProductionScheduleSessakuPiece" source ON source."id" = piece."sourcePieceId"
-  )` : Prisma.empty;
-  const referencedSets = !scope ? Prisma.empty : collect ? Prisma.sql`UNION SELECT source_id FROM links` : Prisma.sql`
-      UNION SELECT "sourcePieceSetId" FROM parents WHERE "sourcePieceSetId" IS NOT NULL
-      UNION SELECT source."pieceSetId" FROM "ProductionScheduleSessakuPiece" piece
-        JOIN parents ON parents."id" = piece."pieceSetId"
-        JOIN "ProductionScheduleSessakuPiece" source ON source."id" = piece."sourcePieceId"
-  `;
-  const index = collect ? Prisma.sql`,
-      COALESCE(json_agg(json_build_array(s."id", s."version", s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo")), '[]') AS sets,
-      COALESCE((SELECT json_agg(json_build_array(parent, source_id) ORDER BY source_id) FROM links), '[]') AS links` : Prisma.empty;
-  // Hash in Postgres so the whole-load generation never transfers every piece set to the API.
-  const [row] = await client.$queryRaw<Array<{ fingerprint: string } & PieceIndex>>(Prisma.sql`
-    WITH parents AS (
-      SELECT s."id", s."sourcePieceSetId" FROM "ProductionScheduleSessakuPieceSet" s
-      WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} ${parentScope}
-    ) ${links}, dependencies AS (
-      SELECT "id" FROM parents
-      ${referencedSets}
-    )
-    SELECT md5(COALESCE(string_agg(jsonb_build_array(${generationColumnsSql})::text, ',' ORDER BY s."id" COLLATE "C"), '')) AS "fingerprint" ${index}
-    FROM "ProductionScheduleSessakuPieceSet" s JOIN dependencies d ON d."id" = s."id"
-    WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-  `);
-  if (row?.sets) collect?.(row);
-  return row?.fingerprint ?? '';
-}
+export * from './piece-generation.js';
 
 /** ID replacement/removal touches overrides across sites, including ranks of other parents. */
 export async function acquireSessakuPieceBoardStateLocks(tx: Prisma.TransactionClient) {

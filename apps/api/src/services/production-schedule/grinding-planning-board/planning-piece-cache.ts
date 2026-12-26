@@ -1,3 +1,5 @@
+import { clearPlanningOverridesForTests } from './planning-overrides.js';
+import { clearPlanningPieceGenerationForTests } from './planning-piece-generation.js';
 import { prisma } from '../../../lib/prisma.js';
 import {
   encodeSessakuPieceKey, readSessakuPieceSets, readSessakuPieceSetsByKeys, sessakuPieceKeyFromRow,
@@ -9,6 +11,8 @@ const cache = new Map<string, { set: SessakuPieceSet; dependencies: string; depe
 
 export function clearPlanningPiecesForTests() {
   cache.clear();
+  clearPlanningPieceGenerationForTests();
+  clearPlanningOverridesForTests();
 }
 
 export async function preparePlanningPieces(client: SessakuPieceClient, rows: readonly { rowData: unknown }[],

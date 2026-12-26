@@ -174,6 +174,15 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - **Result after deploy** (#2909, merge `bb7e63d1`, deploy run `20261117-231128-4328ba`; one manual `ANALYZE "CsvDashboardRow"` with user approval at 2026-11-17 23:32 UTC): the swap lookup dropped from 1.6–4.6 s to 22–53 ms and uses the new index. Board page median: 4K kiosk 1,650 → 485 ms, HD kiosk 1,939 → 612 ms. `/load` 5.2 → 0.48 s (single sample, for reference).
 - **Rule**: an expression index meant to steer the planner must be non-partial. A new expression index has no statistics until the table is next analyzed; on this table autoanalyze needs about 158k changed rows, and the deploy gate (`validate-expand-only-migrations.py`) rejects `ANALYZE` in migrations, so check `pg_stats` for the index after deploy.
 
+### Repeated reads before an order save (2026-12-25)
+
+- Symptom: saving one drag on machine 021 (about 6,400 bars) took 6.5 s on a production copy (Mac), and 36.8 s on the Pi at 17:55 JST while other work was running. Lock waits were close to zero.
+- Cause: the save looked up the source row of every bar before the transaction, looked up the piece sets of those rows, and then read the same lane again under the locks. The locked read already holds every value the save uses.
+- Fix: a save with lane revisions or a schedule-source filter takes the source row IDs from the locked lane read. Only piece bars are looked up before the transaction, because their part locks must be taken first. Screens that send neither keep the old path.
+- `lockSessakuPieceParts` replaces `acquireSessakuPieceLogicalLocks` where the caller does not use the expanded keys. The lock name depends only on FSEIBAN and FHINCD, so the locks are the same.
+- Error codes are unchanged: a bar that is missing from the lanes is looked up once more, and `STALE_PLANNING_BOARD_ITEM` still wins over a changed lane when its source row is gone. Only when the save fails for a second reason too does the 409 code differ: `STALE_PLANNING_BOARD` (a filtered save without lane revisions) or `RESOURCE_MOVE_TEST_BARS_UNSUPPORTED` now comes first. Nothing is written either way.
+- Measured on a production copy: one bar 3.58 s → 1.88 s (median of 8), an order that rewrites 4,195 rows 3.75–5.71 s → 2.03–2.77 s, 92 → 72 queries. The time until board reads on other screens are back to normal after a save did not change (about 3–7 s).
+
 ### Slow completion with about 1,430 registered orders (2026-12-23)
 
 - **Symptom**: the 08:23 JST import raised the registered orders to about 1,430 (about 10,000 bars). Six completion operations took a median of 8.4 s (max 17.7 s), of which up to 14.6 s was waiting for the board locks.
@@ -184,6 +193,16 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - **Measured** on a local copy of production data (Mac): lock wait of a completion, median 5.4 s to 0.2 s, max 5.8 s to 0.6 s. With 24 lots split during 200 s, 12 of 14 full board reads succeeded; the two 409s were first pages and never consecutive.
 - **Rejected**: pausing 30 s between splits. Reads still failed twice in a row, and about 1,600 waiting lots would have taken half a day.
 
+### Slow order saves on machine 021 (2026-12-25)
+
+- Symptom: undoing one move took 77.9 s at 17:56 JST. `resource-order/bulk` alone took 36.8 s and rewrote 3,940 of the 6,383 ranks on the machine; other kiosks' board reads slowed to 3–10 s for the next two minutes.
+- Cause: every order save renumbered the whole lane from 1. Completed bars leave gaps, so the next save closed them and rewrote bars nobody had moved (about 7 ms per row on the Pi).
+- Fix: `resourceOrderRanks` keeps the largest set of current ranks that still sorts correctly and numbers only the rest. A moved bar always gets a new rank: keeping rank 6383 at position 21 would push every later rank up to 12745. The first 10 bars always get 1–10 because the rank picker offers those numbers. A partial bulk request still numbers from 1.
+- Undoing a move to another machine (`restoreLanes`) uses the same numbering. It used to renumber each band from 1, so undoing one move into a lane with gaps wrote 6,373 rows; it now writes 1 (3.03 s to 1.71 s on the copy). Lanes that hold test bars still renumber from 1.
+- `entryOrder` now compares the whole lane before and after, so a request that holds only the renumbered bars still records the bar the user moved.
+- Limit: moving a bar far forward in a lane without gaps still writes every bar in between. Ranks below the tenth bar may differ from the position. Do not derive a position from `alternateRank`.
+- Measured on a production copy: the order save of 12/25 17:53 writes 1,574 rows instead of 4,195 and takes 1.53–1.54 s instead of 2.24–4.14 s; its undo takes 1.51–1.52 s instead of 2.00–2.17 s. Moving the last bar to position 20 still writes about 6,360 rows and takes the same 2.4 s as before. The time until board reads on other screens are back to normal after a save did not change.
+
 ### Larger continuation pages (2026-12-23)
 
 - With about 1,430 registered seibans the board holds 10,000 to 12,000 items. At 640 items per page the client read 17 to 19 continuation pages one after another, and every page repeated the per-board data and queries.
@@ -191,11 +210,47 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Local measurement on a production copy (cutting / grinding, three interleaved rounds, busy Mac): continuation pages went from 3.1-4.2 s / 4.9-6.4 s to 2.3-2.7 s / 2.4-3.0 s in total, with 3 / 4 pages instead of 17 / 19. No items are dropped. The production effect is not measured yet.
 - An older web page that still sends 640 keeps working. The older API rejects 3,840 with 400, so roll the API and the web back together.
 
+### Process chips read every source row of the seiban (2026-12-25)
+
+- Symptom: `process-chips` took 0.28 s at the median and up to 4.5 s in production, and one screen sends dozens of them in a row.
+- Cause: every request read all schedule rows of its seibans.
+- Fix: `process-chips.ts` keeps the chips of the requested parts per seiban (up to 6,000 seibans, 12 hours) and uses `ProductionSchedulePlanningSourceChange` to reread only the seibans that changed. A request reads only its own missing parts, and requests do not wait for each other. When another request advanced the cache meanwhile, a load keeps only the parts that did not change since it read them.
+- Rejected: loading all parts of a seiban at once, one load at a time. Later requests hit more often, but the first request after a start or an import took up to 5 times as long as before.
+- Limit: requests that together cover more than 6,000 seibans evict each other and read the rows again.
+- Measured on a production copy, two runs, 6 requests for 5,367 parts of 521 seiban: 0.04-0.09 s instead of 0.60-0.81 s when nothing had changed, 0.06-0.07 s instead of 0.76-0.89 s right after one completion, and 0.09-0.11 s instead of 1.08-1.29 s for 4 terminals at once. Every reply matched the old one. When nothing is cached the time stays about the same: 0.73-0.88 s instead of 0.71-0.76 s after a start, and 0.63-1.00 s instead of 0.67-0.78 s after 450 seiban changed at once.
+
+### Completion and piece operations read the lane twice (2026-12-26)
+
+- Symptom: a completion, or a cutting piece operation (completion, operation completion, split, merge), read and built every bar of the machine lane twice inside the save transaction, before and after the write. The lane of machine 021 has about 6,400 bars.
+- Cause: the second read only served the lane revisions of the reply, although they cover just each bar's number, rank, entered and completed state and the order.
+- Fix: after the save only the bars of the changed source rows are read again and swapped in: the completed (or reopened) row, or for a piece operation its row and the later-process rows. A bar that moved to another machine reads that lane too.
+- Still a full reread: process settings that reach other lots, and later-process rows that are unknown.
+- Unchanged: what is written, the reply, the 409 conditions, the locks and their order, and the full read before the save. Both terminal modes use the same path.
+- Limit: if another screen completes a different bar of the same machine during a piece operation, the reply's lane revision does not include it. The next reorder gets 409, and the screen reloads and sends it again.
+- Measured on a production copy: lanes 021 and 022, two alternating passes, median of 6: completing an unsplit bar 1.34 s instead of 1.96 s, reopening it 1.27 s instead of 2.08 s, completing a piece 0.95 s instead of 1.28 s. With the fix, the lane revisions of all 36 replies matched the board read right after the save. Other tests ran on the same Mac, so this run cannot tell a difference for reopening a piece, splitting (5-9 s) or merging (5-11 s).
+
 ### One pass for the board source rows (2026-12-23)
 
 - A cold first page read every board row twice in batches of 900: once for the basic columns and once for the planning details. The planning source now reads both in one pass. Machine display names are read with one query instead of batches of 100.
 - Local measurement on a production copy with 1,430 registered seibans (eight interleaved rounds, busy Mac): median cold build went from 6.9 s to 5.5 s for cutting and from 5.5 s to 4.0 s for grinding. The response content was identical before and after. The production effect is not measured yet.
 - The detail read still runs in serial batches of 900. If `source` stays the longest stage after deploy, look there next.
+
+### Lane version trigger resolved every bar of a large order save (2026-12-26)
+
+- Symptom: saving a new order wrote thousands of override rows in one statement and took seconds, although writing the rows took about 0.25 s.
+- Cause: `bump_planning_board_lane_versions()` resolved the lanes of every changed row, although more than 20 targets always end as all lanes.
+- Fix: the trigger returns at once when all lanes are already marked, and an Override insert or update with more than 100 changed rows marks all lanes without resolving them.
+- Limit: only when at most 20 of the 101 or more changed bars still have a source row, all lanes of every site are now marked instead of only the affected ones. Nothing is missed, and no API or screen code reads these versions yet (`docs/plans/planning-board-lane-version-execplan.md` is on hold since 2026-12-08).
+- Measured (Mac, production copy, 3 runs each): one UPDATE of about 6,360 rows went from 2.63-4.39 s to 0.24-0.30 s, and the trigger inside it from 2.39-2.82 s to about 0.004 s.
+
+### Lane saves read every row of the machine again (2026-12-26)
+
+- Symptom: saving one moved bar read every schedule row of the lane inside the transaction and, after the write, built every bar again. The lane of machine 021 has about 6,400 bars.
+- Fix: the save checks the board's row cache against the change records inside its transaction and reads only the changed seibans. After the write only the rows whose overrides changed are built again. Without a usable cache, or above 400 changed seibans, it reads everything as before.
+- Unchanged: what is written, the reply, the lane revisions, the 409 conditions, the locks and their order.
+- Checked on a production copy: 1,296 reads over every machine (296,667 bars) matched a full read.
+- Measured on a production copy, on top of the changed-ranks-only write, two runs each: move to another machine 2.02 / 0.99 s to 0.96 / 0.69 s, undo 1.75 / 1.56 s to 1.58 / 1.49 s, whole-lane reorder with 110 bars out of place 1.79 / 2.07 s to 1.33 / 1.25 s.
+- Still proportional to the lane: row locks, row details, pieces and overrides.
 
 ## Open Items
 
@@ -210,4 +265,4 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - `apps/api/src/services/production-schedule/grinding-planning-board.service.ts`
 - `apps/api/src/services/production-schedule/grinding-planning-board-load-summary.ts`
 - `apps/api/src/services/production-schedule/leaderboard/leaderboard-shell-snapshot-generation.ts`
-- Stage timing log: `GRINDING_PLANNING_BOARD_PERF_LOG=true` (off in production). The production API reads `apps/api/.env.example` as an env_file, so the default there must stay `false`; it had been left `true` after the September measurement and was turned off on 2026-11-14.
+- Stage timing log: `GRINDING_PLANNING_BOARD_PERF_LOG=true` (off in production). Since 2026-12-25 a read of 2 seconds or more is logged even when it is off; `phasesMs` has `sourceChangedSeibans`, `sourceSelectedSeibans` (only the seibans of the requested page) or `sourceAllRows` when rows were read, and none of them when they were reused. The production API reads `apps/api/.env.example` as an env_file, so the default there must stay `false`; it had been left `true` after the September measurement and was turned off on 2026-11-14.

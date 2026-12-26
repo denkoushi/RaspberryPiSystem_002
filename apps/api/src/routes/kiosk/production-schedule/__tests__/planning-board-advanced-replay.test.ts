@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 
-import { pieceTransaction, stalePiece } from '../../../../services/production-schedule/sessaku-pieces/piece-operation-ledger.js';
+import { pieceTransaction } from '../../../../services/production-schedule/sessaku-pieces/piece-operation-ledger.js';
+import { stalePiece } from '../../../../services/production-schedule/grinding-planning-board/board-revision-error.js';
 import { planningBoardWorkflowApp } from '../../../../test/planning-board-workflow-app.js';
 import { registerSessakuPiecesRoutes } from '../sessaku-pieces.js';
 

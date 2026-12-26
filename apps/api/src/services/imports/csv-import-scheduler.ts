@@ -1,8 +1,9 @@
+import { dailyDueAt, recoverGmailImport } from './gmail-import-recovery.js';
 import cron, { validate } from 'node-cron';
 import type { BackupConfig } from '../backup/backup-config.js';
 import { BackupHistoryService } from '../backup/backup-history.service.js';
 import { logger } from '../../lib/logger.js';
-import { ImportHistoryService } from './import-history.service.js';
+import { ImportHistoryService, STALE_PROCESSING_MINUTES } from './import-history.service.js';
 import { buildCsvImportCrons, extractIntervalMinutes, MIN_CSV_IMPORT_INTERVAL_MINUTES } from './import-schedule-policy.js';
 import { ImportAlertService } from './import-alert.service.js';
 import { CsvDashboardRetentionService } from '../csv-dashboard/csv-dashboard-retention.service.js';
@@ -34,6 +35,9 @@ export class CsvImportScheduler {
   private productionScheduleCleanupTask: cron.ScheduledTask | null = null;
   private csvDashboardDedupCleanupTask: cron.ScheduledTask | null = null;
   private isRunning = false;
+  private generation = 0;
+  private leaderSession = 0;
+  private recoveredSession = -1;
   private runningImports: Set<string> = new Set(); // 実行中のインポートID
   private historyService: ImportHistoryService;
   private alertService: ImportAlertService;
@@ -69,6 +73,7 @@ export class CsvImportScheduler {
     this.createProductionScheduleCleanupService = () => new ProductionScheduleCleanupService();
     this.createCsvDashboardDedupCleanupService = () => new CsvDashboardDedupCleanupService();
     this.gmailOrchestrator = new GmailImportOrchestrator({
+      runningImports: this.runningImports,
       executeSchedule: async ({ config, importSchedule, isManual }) =>
         this.executeTrackedSingleRun({ config, importSchedule, isManual }),
     });
@@ -272,9 +277,10 @@ export class CsvImportScheduler {
     }
   }
 
-  /**
-   * スケジューラーを開始
-   */
+  isScheduledGmailRunning() {
+    return this.gmailOrchestrator.isRunning();
+  }
+
   async start(): Promise<void> {
     if (this.isRunning) {
       logger?.warn('[CsvImportScheduler] Already running');
@@ -282,31 +288,17 @@ export class CsvImportScheduler {
     }
 
     this.isRunning = true;
+    const generation = ++this.generation;
+    const session = this.leaderSession;
     const { config } = await loadBackupConfigWithFkojunstImportScheduleEnsured();
-    try {
-      await this.historyService.failStaleProcessingHistory?.({ staleMinutes: 60 });
-    } catch (error) {
-      logger?.warn({ err: error }, '[CsvImportScheduler] Failed to auto-fail stale PROCESSING histories on startup');
-    }
-    
-    // csvImportsが設定されていない場合でもクリーンアップJobは開始する
-    if (!config.csvImports || config.csvImports.length === 0) {
-      logger?.info('[CsvImportScheduler] No CSV import schedules configured');
-      // クリーンアップJobのみ開始
-      await this.startCleanupJob(config);
-      // CSVダッシュボードレテンション削除Jobを開始
-      await this.startCsvDashboardRetentionJob();
-      // 計測機器持出返却イベントの年次削除Jobを開始
-      await this.startMeasuringInstrumentLoanRetentionJob();
-      // 生産スケジュール日次クリーンアップJobを開始
-      await this.startProductionScheduleCleanupJob();
-      // CSVダッシュボード共通DEDUP収束Jobを開始
-      await this.startCsvDashboardDedupCleanupJob();
-      return;
-    }
-
+    if (!this.isRunning || generation !== this.generation) return;
+    const now = new Date();
+    const recover = this.recoveredSession !== session;
+    this.recoveredSession = session;
+    this.gmailOrchestrator.resume(config);
+    const recoveries: Promise<void>[] = [];
     // 各CSVインポートスケジュールを設定
-    for (const importSchedule of config.csvImports) {
+    for (const importSchedule of config.csvImports ?? []) {
       if (!importSchedule.enabled || !importSchedule.schedule) {
         continue;
       }
@@ -346,7 +338,10 @@ export class CsvImportScheduler {
 
       // 新しいタスクを作成
       const run = async () => {
-        // 既に実行中の場合はスキップ（重複実行防止）
+        if (!this.isRunning || generation !== this.generation) return;
+        if (this.isGmailCsvDashboardSchedule(config, importSchedule)) {
+          return this.gmailOrchestrator.runCycle({ config, triggerScheduleId: taskId, isManual: false });
+        }
         if (this.runningImports.has(taskId)) {
           logger?.warn(
             { taskId, name: importSchedule.name },
@@ -357,17 +352,10 @@ export class CsvImportScheduler {
 
         this.runningImports.add(taskId);
         try {
-          if (this.isGmailCsvDashboardSchedule(config, importSchedule)) {
-            await this.gmailOrchestrator.runCycle({
-              config,
-              triggerScheduleId: taskId,
-              isManual: false,
-            });
-          } else {
-            await this.executeTrackedSingleRun({ config, importSchedule, isManual: false });
-          }
+          await this.executeTrackedSingleRun({ config, importSchedule, isManual: false });
         } finally {
           this.runningImports.delete(taskId);
+          this.gmailOrchestrator.resume();
         }
       };
       const tasks = crons.map((schedule) => cron.schedule(schedule, run, {
@@ -376,6 +364,14 @@ export class CsvImportScheduler {
       }));
 
       this.tasks.set(taskId, tasks);
+      if (recover && this.isGmailCsvDashboardSchedule(config, importSchedule)) {
+        const due = dailyDueAt(now, importSchedule.schedule, importSchedule.night);
+        if (due) recoveries.push(recoverGmailImport(taskId, due, {
+          active: () => session === this.leaderSession,
+          running: () => this.runningImports.has(taskId),
+          enqueue: () => void this.gmailOrchestrator.enqueue(taskId)
+        }));
+      }
       logger?.info(
         { taskId, name: importSchedule.name, schedule: importSchedule.schedule },
         '[CsvImportScheduler] Scheduled task registered'
@@ -387,6 +383,14 @@ export class CsvImportScheduler {
       '[CsvImportScheduler] Scheduler started'
     );
 
+    await Promise.all(recoveries);
+    if (!this.isRunning || generation !== this.generation) return;
+    try {
+      await this.historyService.failStaleProcessingHistory?.({ staleMinutes: STALE_PROCESSING_MINUTES });
+    } catch (error) {
+      logger?.warn({ err: error }, '[CsvImportScheduler] Failed to auto-fail stale PROCESSING histories on startup');
+    }
+    if (!this.isRunning || generation !== this.generation) return;
     // 履歴クリーンアップJobを開始
     await this.startCleanupJob(config);
     
@@ -447,7 +451,7 @@ export class CsvImportScheduler {
 
         let staleFailedCount: number | undefined;
         try {
-          staleFailedCount = await this.historyService.failStaleProcessingHistory?.({ staleMinutes: 60 });
+          staleFailedCount = await this.historyService.failStaleProcessingHistory?.({ staleMinutes: STALE_PROCESSING_MINUTES });
         } catch (error) {
           logger?.warn({ err: error }, '[CsvImportScheduler] Failed to auto-fail stale PROCESSING histories');
         }
@@ -783,7 +787,10 @@ export class CsvImportScheduler {
   /**
    * スケジューラーを停止
    */
-  stop(): void {
+  stop(reloading = false): void {
+    if (!reloading) this.leaderSession++;
+    // Another leader takes over the schedule, so runs waiting here would be duplicates later.
+    this.gmailOrchestrator.stop(!reloading);
     if (!this.isRunning) {
       return;
     }
@@ -820,7 +827,6 @@ export class CsvImportScheduler {
     }
 
     this.tasks.clear();
-    this.runningImports.clear();
     this.isRunning = false;
     logger?.info('[CsvImportScheduler] Scheduler stopped');
   }
@@ -829,7 +835,8 @@ export class CsvImportScheduler {
    * スケジュールを再読み込み
    */
   async reload(): Promise<void> {
-    this.stop();
+    if (!this.isRunning) return;
+    this.stop(true);
     await this.start();
   }
 
@@ -866,6 +873,7 @@ export class CsvImportScheduler {
       return await this.executeTrackedSingleRun({ config, importSchedule, isManual: true });
     } finally {
       this.runningImports.delete(importId);
+      this.gmailOrchestrator.resume();
     }
   }
 

@@ -46,6 +46,7 @@ const db = vi.hoisted(() => {
       }
     },
     $executeRaw: vi.fn(), $queryRaw: async () => [{}, {}],
+    csvDashboardIngestRun: { findMany: async () => [] },
     productionScheduleGrindingPlanningBoardOperationLedger: {
       findUnique: async ({ where }: { where: { siteKey_clientDeviceId_operationId: { operationId: string } } }) =>
         ledger.get(where.siteKey_clientDeviceId_operationId.operationId),

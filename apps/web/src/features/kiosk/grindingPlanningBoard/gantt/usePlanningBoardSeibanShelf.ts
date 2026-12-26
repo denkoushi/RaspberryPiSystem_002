@@ -5,7 +5,7 @@ import { planningBoardMachineIndex } from '../sortGrindingPlanningBoardItems';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
 import { isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems } from './planningBoardGanttLayout';
-import { planningBoardSeibanColor } from './planningBoardSeibanColor';
+import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
 import { buildPlanningBoardSeibanShelf } from './planningBoardSeibanShelfData';
 
 import type { GanttBar, GanttLayout, NormalGanttBar } from './planningBoardGanttLayout';
@@ -34,7 +34,8 @@ export function planningBoardSeibanStarts(bars: readonly GanttBar[], resource?: 
 
 /** Shown seibans first by earliest bar start, then the left pane order; stable for ties. Not shown seibans follow in left pane order. */
 export function sortPlanningBoardSeibans(seibans: readonly string[], seibanOrder: readonly string[], visible: VisibleSeibans): string[] {
-  const rank = (seiban: string) => { const index = seibanOrder.indexOf(seiban); return index < 0 ? seibanOrder.length : index; };
+  const indexes = planningBoardSeibanIndexes(seibanOrder);
+  const rank = (seiban: string) => indexes.get(seiban) ?? seibanOrder.length;
   const start = (seiban: string) => !visible.has(seiban) ? null : visible instanceof Map ? visible.get(seiban) ?? Infinity : Infinity;
   return seibans.map((seiban, position) => ({ seiban, position, shown: visible.has(seiban), start: start(seiban) ?? Infinity, rank: rank(seiban) }))
     .sort((a, b) => Number(!a.shown) - Number(!b.shown) || (a.start === b.start ? 0 : a.start < b.start ? -1 : 1) || a.rank - b.rank || a.position - b.position)
@@ -55,7 +56,8 @@ export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly
     const completed = enteredOnly ? completedAll.filter(onMachines) : completedAll;
     const blinkingSeibans = completed.filter(item => beacons?.ids.has(item.itemId)).map(item => item.fseiban);
     const includedSeibans = [...new Set([...seibans, ...blinkingSeibans])];
-    const colors = new Map(sortPlanningBoardSeibans(includedSeibans, seibanOrder, visibleSeibans).map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder)]));
+    const indexes = planningBoardSeibanIndexes(seibanOrder);
+    const colors = new Map(sortPlanningBoardSeibans(includedSeibans, seibanOrder, visibleSeibans).map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder, indexes)]));
     return buildPlanningBoardSeibanShelf(members, bars, resources, colors, category, enteredOnly, completed, beacons?.ids, beacons?.promoted);
   }, [layout, items, completedAll, resources, seibanOrder, visibleSeibans, enabled, category, includeAllSeibans, enteredOnly, beacons?.ids, beacons?.promoted]);
 }
@@ -65,7 +67,8 @@ export function usePlanningBoardSeibanColors(visibleSeibans: VisibleSeibans, col
     if (!colorBySeiban) return undefined;
     // The legend follows the gantt bar start order, then the left pane's seiban priority.
     const seibans = sortPlanningBoardSeibans([...visibleSeibans.keys()], seibanOrder, visibleSeibans);
-    return new Map(seibans.map((seiban) => [seiban, planningBoardSeibanColor(seiban, seibanOrder)] as const));
+    const indexes = planningBoardSeibanIndexes(seibanOrder);
+    return new Map(seibans.map((seiban) => [seiban, planningBoardSeibanColor(seiban, seibanOrder, indexes)] as const));
   }, [colorBySeiban, visibleSeibans, seibanOrder]);
   const previousColors = useRef(incomingColors);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- previousColors is a ref read only to keep the prior identity.

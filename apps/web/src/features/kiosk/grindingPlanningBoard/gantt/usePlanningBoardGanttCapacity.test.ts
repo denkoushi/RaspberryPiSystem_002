@@ -3,6 +3,7 @@ import { createElement, useLayoutEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/client';
+import { productionFixture } from '../__perf__/fixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../offline/planningBoardOfflineConfig';
 import * as offlineContext from '../offline/planningBoardOfflineContext';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
@@ -35,6 +36,26 @@ function setup(wrapper?: (props: { children: ReactNode }) => ReactNode) {
   return renderHook(() => usePlanningBoardGantt({ enabled: true, preferenceScope: 'capacity', items: [], resources: ['021', '022'],
     seibanOrder: [], view: 'resource', allocation: 'alternate', today: '2026-11-13', category: 'cutting' }), { wrapper });
 }
+
+it('keeps the layout when a read brings equal values and rebuilds it when one changes', () => {
+  const { items, seibanOrder, resources } = productionFixture(40, 4).options;
+  const now = new Date('2026-11-13T09:00:00+09:00');
+  const initialProps = { items, seibanOrder, resources, now };
+  const hook = renderHook((props: typeof initialProps) => usePlanningBoardGantt({ enabled: true, preferenceScope: 'reuse', ...props,
+    view: 'resource', allocation: 'alternate', today: '2026-11-13', category: 'cutting' }), { initialProps });
+  const first = hook.result.current.layout;
+  hook.rerender(structuredClone(initialProps));
+  expect(hook.result.current.layout).toBe(first);
+  for (const changed of [
+    { ...initialProps, items: items.map((item, index) => index ? item : { ...item, isCompleted: true }) },
+    { ...initialProps, items: items.map((item, index) => index ? item : { ...item, version: item.version + 1 }) },
+    { ...initialProps, now: new Date(now.getTime() + 60_000) }
+  ]) {
+    const before = hook.result.current.layout;
+    hook.rerender(changed);
+    expect(hook.result.current.layout).not.toBe(before);
+  }
+});
 
 it('writes one machine at a time in order when both machines are given', async () => {
   const order: string[] = [];

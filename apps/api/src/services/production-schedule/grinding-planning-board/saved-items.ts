@@ -12,3 +12,12 @@ export function savedItemsWithLaterBars(projected: ReadonlyMap<string, GrindingP
     return item;
   }), ...later];
 }
+
+export function resourceOrderReplyItems(items: GrindingPlanningBoardItem[], before?: ReadonlyMap<string, GrindingPlanningBoardItem>) {
+  if (!before) return items;
+  return items.filter(item => {
+    const prior = before.get(item.itemId);
+    return !prior || prior.itemRevision !== item.itemRevision || prior.version !== item.version ||
+      prior.alternateRank !== item.alternateRank || prior.orderPinned !== item.orderPinned;
+  });
+}

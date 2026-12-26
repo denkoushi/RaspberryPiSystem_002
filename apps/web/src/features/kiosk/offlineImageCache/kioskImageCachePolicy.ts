@@ -21,11 +21,13 @@ export function normalizeImagePath(path: string): string {
   return path.replace(/^\/(?:api\/)?/, '');
 }
 
+const PDF_PAGE_PREFIX = 'storage/pdf-pages/';
+
 const CACHEABLE_PREFIXES = [
   'storage/part-measurement-drawings/',
   'storage/assembly-procedure-images/',
   'storage/assembly-procedure-assets/',
-  'storage/pdf-pages/'
+  PDF_PAGE_PREFIX
 ];
 
 export function isCacheableKioskImagePath(rawPath: string): boolean {
@@ -39,7 +41,7 @@ export function isCacheableKioskImagePath(rawPath: string): boolean {
 }
 
 export function isKioskPdfPageImagePath(path: string): boolean {
-  return path.includes('/storage/pdf-pages/');
+  return path.includes(`/${PDF_PAGE_PREFIX}`);
 }
 
 export function parseImageEtag(value: unknown): string | null {

@@ -88,6 +88,16 @@ A public report described a flaw in a vendor Wi-Fi driver (MediaTek `mt_wifi`) t
 - The assembly kiosk's built-in Wi-Fi was unstable with the reflashed repeater, so it now uses a USB adapter (`rtw88_8821au`). `dtoverlay=disable-wifi` keeps the built-in chip off; the standard release adds it on hosts with `kiosk_disable_onboard_wifi: true` and never reboots.
 - Kiosk SSH no longer accepts passwords (#3789), so a device that joins the network cannot guess its way into a kiosk.
 
+### Remote screen retired and SSH keys only (2026-12-25)
+
+The owner no longer uses the remote screen (VNC), so #4000 turns it off instead of narrowing who can reach it.
+
+- Pi5: `wayvnc` and `wayvnc-control` are stopped, disabled and masked, the firewall no longer allows 5900, and the security monitor no longer lists 5900 as expected, so a listener that comes back raises a notice. `harden-server-ports.yml` delivers this; the standard release does not.
+- Pi4 kiosks: the standard release stops and masks the same two units.
+- Pi3 signage and the shelf scanner: the same SSH settings as the kiosks (keys only).
+- The package and its settings stay on the devices. How to turn it back on: [vnc-tailscale-recovery.md](../runbooks/vnc-tailscale-recovery.md).
+- The kiosk "view screen" feature uses the browser and WebRTC, not VNC, and is not affected.
+
 ## Prevention
 
 - Force the locale in every check that parses command output, and read results, not schedules.
@@ -104,6 +114,8 @@ A public report described a flaw in a vendor Wi-Fi driver (MediaTek `mt_wifi`) t
 - Releases after the package run: `20261007-032350-30ac43` (`failed=0`) and `20261007-034510-c5ed02` (`failed=0 rescued=0`), all four entry URLs 200.
 - Local test runs before each PR: #1786 14, #1787 18 API and 12 contract, #1788 76, #1792 20 (one skipped).
 - Offline copy and password replacement (2026-10-13): first copy `rclone check` 0 differences, `restic check --read-data` no errors, 13 snapshots (latest 2026-10-12 23:03). Replacement: one key left in the repository, 13 snapshots readable with the new password, the old password rejected, no key file in the Drive trash, password file `root:root` `0600`. Refresh: 512 packs read with no errors using the new password, 0 differences, one file deleted from the stick's `keys/` folder, stick unmounted.
+- Remote screen and SSH (2026-12-25, #4000): the Pi5 standard release `20261225-025007-1a2b91` ended with `failed=0 rescued=0`. `harden-server-ports.yml` then changed only the two `wayvnc` units and the 5900 firewall rules (`failed=0`); a new SSH connection worked, `/kiosk` returned 200, and 5900 was closed from a kiosk over the factory LAN and the private network. The shelf scanner accepts keys only.
+- Remote screen and SSH on the terminals (2026-12-25): standard releases `20261225-034210-47b05a` (six kiosks), `20261225-042316-1cb262` (Pi3), `20261225-050916-fb1921` (`assembly-02`) and `20261225-053434-b753a7` (`sendai-01`, `kensaku-stonebase01`). On all nine kiosks the two `wayvnc` units are masked and inactive and nothing listens on 5900; on the Pi3 they were already disabled and stay inactive. Every terminal accepts an SSH key and refuses passwords. The kiosks showed their usual work screens, and the Pi3 viewer kept redrawing about every 30 seconds.
 
 ## Open Items
 

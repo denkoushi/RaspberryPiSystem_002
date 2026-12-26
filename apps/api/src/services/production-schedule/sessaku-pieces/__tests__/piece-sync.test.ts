@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { lockAllSessakuPieceSets, lockSessakuPieceSourceRows, prepareSessakuPiecePublication, synchronizeSessakuPieceSources } from '../piece-sync.js';
-import { encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceLockName } from '../piece-key.js';
+import { lockSessakuPieceSourceRows, prepareSessakuPiecePublication, synchronizeSessakuPieceSources } from '../piece-sync.js';
+import { encodeSessakuPieceKey, readSessakuPieceSets } from '../piece-key.js';
 import { publishSessakuPieceSourceCreates } from '../piece-source-publication.js';
 
 const key = { fseiban: 'A', fhincd: 'P', fsigencd: '1', fkojun: '1', productNo: '' };
@@ -20,31 +20,13 @@ describe('piece publication lock budget and legacy paths', () => {
     expect(tx.productionScheduleSessakuPieceSet.findUnique).not.toHaveBeenCalled();
     expect(tx.productionScheduleSessakuPieceSet.update).not.toHaveBeenCalled();
   });
-  it('mail sync reads only live sets, with no row scan, logical lock or board lock when empty', async () => {
-    const tx = client();
-    expect(await lockAllSessakuPieceSets(tx as never)).toEqual([]);
-    expect(tx.productionScheduleSessakuPieceSet.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }) }));
-    expect(tx.csvDashboardRow.findMany).not.toHaveBeenCalled();
-    expect(tx.$executeRaw).not.toHaveBeenCalled();
-    expect(tx.$queryRaw).not.toHaveBeenCalled();
-  });
-  it('mail locks only the parts of live sets, without reading their pieces or related keys', async () => {
-    const tx = client([{ ...key, pieces: [{ id: 'p' }] }, { ...key, fseiban: 'B', pieces: [{ id: 'q' }] }]);
-    tx.csvDashboardRow.findMany.mockResolvedValue([]);
-    await lockAllSessakuPieceSets(tx as never, true);
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-    expect(tx.csvDashboardRow.findMany).not.toHaveBeenCalled();
-    expect(tx.$queryRaw).not.toHaveBeenCalled();
-    expect(tx.$executeRaw.mock.calls[0]).toContainEqual(['A', 'B'].map(fseiban => sessakuPieceLockName({ ...key, fseiban })));
-    expect(tx.productionScheduleSessakuPieceSet.findMany.mock.calls[0][0]).not.toHaveProperty('include');
-  });
   it.each([{ sets: [] }, { sets: [{ ...key, id: 'tombstone', pieces: [] }] }])('locks ordinary/tombstone source keys without winner or board queries %j', async ({ sets }) => {
     const tx = client(sets);
     expect(await lockSessakuPieceSourceRows(tx as never, ['row'])).toEqual([key]);
     expect(await prepareSessakuPiecePublication(tx as never, [{ rowData }])).toEqual([]);
     await synchronizeSessakuPieceSources(tx as never, [key]);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
     expect(tx.productionScheduleSessakuPieceSet.update).not.toHaveBeenCalled();
   });
   it('looks up 7200 parent keys in one fseiban IN query and filters unrelated sibling keys', async () => {

@@ -1,7 +1,9 @@
+import { resourceOrderReplyItems } from './saved-items.js';
 import { orderChanges, recordChanges } from './target-changes.js';
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
-import { PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT } from '../schedule-row-presence.service.js';
+import { readLaneWinners } from './planning-source-cache.js';
+import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import { boardTarget, testBarFields, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand, isValidTestBarMinutes, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardItemReference, GrindingPlanningBoardRankRequest, GrindingPlanningBoardResourceOrderBulkBody, GrindingPlanningBoardResourceOrderRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarCreateRequest, GrindingPlanningBoardTestBarPartCandidatesResponse, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
@@ -13,7 +15,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { normalizeGrindingPlanningBoardResourceCd, sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
-import { acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, readSessakuPieceSetsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
+import { type SessakuPieceLogicalKey, lockSessakuPieceParts, encodeSessakuPieceKey, readSessakuPieceSetsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
 import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { STRING_TRIM_CHARACTERS, assertItemRevision, isCategoryResource, resourceOrderLaneCd, type CurrentProjection, type DbClient } from './shared.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
@@ -115,23 +117,31 @@ export async function readPlanningLaneResource(tx: Prisma.TransactionClient, sit
   return normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd) ?? normalizeGrindingPlanningBoardResourceCd(key.fsigencd);
 }
 
-/** Hydrate only parents which contribute bars to the requested resources, plus explicit references. */
+type LaneOptions = {
+  category?: GrindingPlanningBoardCategory; includeProgress?: boolean; extraRowIds?: readonly string[];
+  placementOnly?: boolean; lockRows?: boolean; completionItem?: GrindingPlanningBoardItem;
+};
+
 export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: string, state: CurrentProjection['state'],
-  policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[], referenceIds: readonly string[] = [], options: {
-    category?: GrindingPlanningBoardCategory; includeProgress?: boolean; extraRowIds?: readonly string[]; placementOnly?: boolean; lockRows?: boolean;
-  } = {}) {
+  policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[], referenceIds: readonly string[] = [], options: LaneOptions = {}) {
+  return projectLaneRows(tx, siteKey, state, policy, dueSource, resources, referenceIds, options);
+}
+
+export function readChangedPieceRows(tx: Prisma.TransactionClient, siteKey: string, lane: CurrentProjection,
+  resources: string[], category: GrindingPlanningBoardCategory | undefined, keys: SessakuPieceLogicalKey[]) {
+  return projectLaneRows(tx, siteKey, lane.state, lane.policy, lane.dueSource, resources, [],
+    { category, placementOnly: true, lockRows: false }, keys);
+}
+
+async function projectLaneRows(tx: Prisma.TransactionClient, siteKey: string, state: CurrentProjection['state'],
+  policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[],
+  referenceIds: readonly string[], options: LaneOptions, changedKeys?: SessakuPieceLogicalKey[]) {
   const order = options.category && options.category !== 'all' ? state.processStates[options.category].seibanOrder : state.seibanOrder;
-  const inboundKeys = await readLaneCandidateKeys(tx, siteKey, resources, referenceIds);
-  // Compute the cutoff in PostgreSQL so the state lock does not cover transferring and grouping ingest history.
-  const [{ cutoff } = { cutoff: null }] = resources.length || inboundKeys.length ? await tx.$queryRaw<Array<{ cutoff: Date | null }>>`
-    SELECT DATE_TRUNC('day', COALESCE("sourceReceivedAt", "startedAt") + INTERVAL '9 hours') - INTERVAL '9 hours' AS cutoff
-    FROM "CsvDashboardIngestRun"
-    WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND status = 'COMPLETED'
-      AND "rowSeenRecordedAt" IS NOT NULL AND "messageId" IS NOT NULL
-    GROUP BY 1 HAVING COUNT(DISTINCT "messageId") = ${PRODUCTION_SCHEDULE_COMPLETE_DAY_MESSAGE_COUNT}
-    ORDER BY 1 DESC LIMIT 1` : [];
-  const winners = resources.length || inboundKeys.length
-    ? await readWinnerRowsByFseibans(tx, order, { resourceCds: resources, inboundKeys, presenceCutoff: cutoff }) : [];
+  const inboundKeys = changedKeys ?? await readLaneCandidateKeys(tx, siteKey, resources, referenceIds);
+  const presence = resources.length || inboundKeys.length ? await readScheduleRowPresence(tx) : undefined;
+  const winners = !presence ? []
+    : changedKeys ? await readWinnerRowsByFseibans(tx, order, { resourceCds: [], inboundKeys, presenceCutoff: presence.cutoff })
+      : await readLaneWinners(tx, siteKey, order, policy, options.category ?? 'all', presence, { resourceCds: resources, inboundKeys });
   const keys = winners.map((row) => sessakuPieceKeyFromRow(row.rowData));
   const pieceSets = await readSessakuPieceSetsByKeys(tx, keys, { exact: true });
   const itemKeys = keys.map((key) => {
@@ -159,8 +169,13 @@ export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: s
   if (options.lockRows !== false) await lockPlanningSourceRows(tx, [...new Set([...rowIds, ...(options.extraRowIds ?? [])])].sort());
   // Other operations of these parts contribute only to the displayed completion totals.
   const progressScope = options.includeProgress ? (await readWinnerProgressRows(tx, order, scoped.map(({ key }) => key))).filter((row) => !rowIds.has(row.id)) : [];
-  return resolveCurrentProjectionInTransaction({ client: tx, siteKey, dueSource, sourceRowIds: [...rowIds], itemIds: [], policy, placementOnly: options.placementOnly,
-    preloaded: { state, rows, overrides, pieceSets, progressScope } });
+  const item = options.completionItem;
+  const reuse = item?.kind === 'row' && rowIds.has(item.sourceRowId) ? item : undefined;
+  const pending = reuse ? rows.filter(row => row.id !== reuse.sourceRowId) : rows;
+  const lane = await resolveCurrentProjectionInTransaction({ client: tx, siteKey, dueSource, sourceRowIds: [...rowIds], itemIds: [], policy, placementOnly: options.placementOnly,
+    preloaded: { state, rows: pending, overrides, pieceSets, progressScope } });
+  if (reuse) lane.byItemId.set(reuse.itemId, reuse);
+  return lane;
 }
 type ReadLane = (resourceCd: string | null | undefined, referenceIds?: readonly string[], lockRows?: boolean) => Promise<CurrentProjection>;
 
@@ -171,7 +186,7 @@ async function withBoard<T extends GrindingPlanningBoardTestBarMutationResponse 
   const pieceKeys = await prisma.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: stateOrder(planned) }, pieces: { some: {} } } });
   try {
     return await boardTransaction(op, async (tx) => {
-      await acquireSessakuPieceLogicalLocks(tx, pieceKeys);
+      await lockSessakuPieceParts(tx, pieceKeys);
       const state = await lockState(tx, siteKey);
       if (!revision.laneRevisions) assertBoardRevision(revision.sourceRevision, state);
       // The state lock serializes override writers. Row locks are taken per lane before projection:
@@ -394,6 +409,7 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
     const { version } = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } }, select: { version: true } });
     const items = projectLaneItems(current, resource);
     const { testBars } = await readPlanningTestBars(tx, params.siteKey);
-    return { sourceRevision: boardRevision({ ...current.state, version }), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [resource], params.laneCategory), items, testBars };
+    return { sourceRevision: boardRevision({ ...current.state, version }), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [resource], params.laneCategory),
+      items: resourceOrderReplyItems(items, 'resourceCd' in params && params.laneRevisions ? current.byItemId : undefined), testBars };
   }, op);
 }

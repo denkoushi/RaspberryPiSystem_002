@@ -74,7 +74,7 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
     try {
       const actual = await pages(warm, options);
       expect(read.mock.calls.map(([p]) => [p.fseibans, p.scopedWinners])).toEqual(expected.map(f => [[f], true]));
-      expect(all).not.toHaveBeenCalled();
+      expect(all.mock.calls.filter(([p]) => !p.filter)).toEqual([]);
       expect(actual).toEqual(await cold(options));
       return actual;
     } finally { read.mockRestore(); all.mockRestore(); }
@@ -163,8 +163,8 @@ export async function compareIncrementalBoard(db: PrismaClient, f: Fixture, stor
       await seen.createMany({ data: hashes.map(dataHash => ({ dataHash,
         lastSeenAt: dataHash === initial.dataHash ? earlier : midnight })) });
       await check();
-      await db.csvDashboardIngestRun.createMany({ data: hashes.map(messageId => ({
-        csvDashboardId, status: 'COMPLETED', messageId, sourceReceivedAt: midnight, rowSeenRecordedAt: midnight
+      await db.csvDashboardIngestRun.createMany({ data: hashes.slice(0, 1).map(messageId => ({
+        csvDashboardId, status: 'COMPLETED', messageId, sourceReceivedAt: midnight, scheduleDayCompletedAt: midnight
       })) });
       expect(await check()).toHaveLength(3);
       // An ongoing import must not affect the earlier reader.

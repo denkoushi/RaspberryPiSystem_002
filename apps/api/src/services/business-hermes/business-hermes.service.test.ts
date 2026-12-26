@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { logger } from '../../lib/logger.js';
+
 const { prismaMock, imageStorageMock, imageOcrLayoutMock } = vi.hoisted(() => ({
   prismaMock: {
     kioskDocument: { findUnique: vi.fn() },
@@ -66,7 +68,7 @@ function createSession() {
   };
 }
 
-function createOcrResult(text = '公開ページの手順本文', confidence = 90) {
+function createOcrResult(text = '公開ページの手順本文 M8', confidence = 90) {
   return {
     text,
     engine: 'tesseract.js',
@@ -172,6 +174,29 @@ describe('BusinessHermesService', () => {
     expect(result).toMatchObject({ status: 'unknown', reasonCode: 'HERMES_RESPONSE_UNKNOWN', message: null, targetKey: null });
   });
 
+  it('shows guidance that repeats a numeric product number', async () => {
+    const session = { ...createSession(), productNo: '20261225' };
+    const service = new BusinessHermesService({
+      sessionService: { getDetail: vi.fn().mockResolvedValue(session) } as unknown as AssemblyWorkSessionService,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ known: true, message: '製番 20261225 の丸数字1を10 N·mで締めます。', targetKey: 'current-bolt' }) } }] }), { status: 200 })),
+      config: { provider: 'dgx', baseUrl: 'https://business-hermes.test', apiKey: 'secret', model: 'model', timeoutMs: 1000 }
+    });
+
+    await expect(service.guide({ sessionId: 'session-1', clientDeviceId: 'device-a', uiRevision: 'r1', eventCode: 'USER_REQUEST' })).resolves.toMatchObject({ status: 'ready' });
+  });
+
+  it('hides guidance whose torque is neither official nor in the procedure body', async () => {
+    const service = new BusinessHermesService({
+      sessionService: { getDetail: vi.fn().mockResolvedValue(createSession()) } as unknown as AssemblyWorkSessionService,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ known: true, message: '締付トルクは8 N·m（下限9・上限11 N·m）です。', targetKey: 'current-bolt' }) } }] }), { status: 200 })),
+      config: { provider: 'dgx', baseUrl: 'https://business-hermes.test', apiKey: 'secret', model: 'model', timeoutMs: 1000 }
+    });
+
+    const result = await service.guide({ sessionId: 'session-1', clientDeviceId: 'device-a', uiRevision: 'r1', eventCode: 'USER_REQUEST' });
+
+    expect(result).toMatchObject({ status: 'unknown', reasonCode: 'HERMES_TORQUE_MISMATCH', message: null, targetKey: null });
+  });
+
   it('returns timeout without blocking the caller when upstream aborts', async () => {
     const service = new BusinessHermesService({
       sessionService: { getDetail: vi.fn().mockResolvedValue(createSession()) } as unknown as AssemblyWorkSessionService,
@@ -245,18 +270,45 @@ describe('BusinessHermesService', () => {
     expect(result).toMatchObject({ status: 'unavailable', reasonCode: 'PROCEDURE_BODY_UNAVAILABLE' });
   });
 
+  it('rejects a different bolt before acquiring the runtime or sending to Hermes', async () => {
+    const session = createSession();
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    session.template.procedureSteps[0].instructionText = 'M4x6 を 10 N-m で締める。';
+    const runtime = { ensureReady: vi.fn(), release: vi.fn(), getMode: vi.fn(() => 'on_demand' as const) };
+    const fetchImpl = vi.fn();
+    const service = new BusinessHermesService({
+      sessionService: { getDetail: vi.fn().mockResolvedValue(session) } as unknown as AssemblyWorkSessionService,
+      localLlmRuntime: runtime,
+      fetchImpl,
+      config: { provider: 'dgx', baseUrl: 'https://business-hermes.test', apiKey: 'secret', model: 'model', timeoutMs: 1000 }
+    });
+
+    const result = await service.guide({ sessionId: 'session-1', clientDeviceId: 'device-a', uiRevision: 'r1', eventCode: 'USER_REQUEST' });
+
+    expect(result).toMatchObject({
+      status: 'unknown', uiRevision: 'r1', message: null, targetKey: null,
+      evidence: [{ documentId: 'procedure-1', bodyAvailable: true }], reasonCode: 'PROCEDURE_TARGET_MISMATCH'
+    });
+    expect(warn.mock.calls).toEqual([[{
+      reasonCode: 'PROCEDURE_TARGET_MISMATCH', sessionId: 'session-1', boltSpec: 'M8', documentId: 'procedure-1'
+    }, 'Business Hermes guide procedure rejected']]);
+    warn.mockRestore();
+    expect(runtime.ensureReady).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('uses the published page OCR only when the instruction text is empty', async () => {
     const session = createSession();
     session.template.procedureSteps[0].instructionText = '';
     const getDetail = vi.fn().mockResolvedValue(session);
     const fetchImpl = vi.fn(async (_input: URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
-      expect(body.messages[1]?.content).toContain('公開ページから読み取った締付手順');
+      expect(body.messages[1]?.content).toContain('公開ページから読み取った締付手順 M8');
       return new Response(JSON.stringify({
         choices: [{ message: { content: JSON.stringify({ known: true, message: '案内', targetKey: 'current-bolt' }) } }]
       }), { status: 200 });
     });
-    const procedurePageOcr = vi.fn().mockResolvedValue('公開ページから読み取った締付手順');
+    const procedurePageOcr = vi.fn().mockResolvedValue('公開ページから読み取った締付手順 M8');
     const service = new BusinessHermesService({
       sessionService: { getDetail } as unknown as AssemblyWorkSessionService,
       procedurePageOcr,

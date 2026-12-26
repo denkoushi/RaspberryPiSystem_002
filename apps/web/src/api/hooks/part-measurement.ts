@@ -8,6 +8,8 @@ import {
   resolveSelfInspectionUnsavedEntryInitialData
 } from '../../features/part-measurement/selfInspectionSessionPlaceholder';
 import { tabletQuery, useTabletInspection } from '../../features/part-measurement/tabletInspectionContext';
+import { isRetryableHttpError } from '../../lib/retryable-http-error';
+import { useMountedRef } from '../../lib/useMountedRef';
 import {
   resolveOrCreateSelfInspectionSession,
   listSelfInspectionSessions,
@@ -264,12 +266,23 @@ export function useAuthenticateSelfInspectionMeasurementActor() {
   });
 }
 
+/**
+ * 通信が切れると、保存が入ったかどうかが分からず、端末の版も古いままで以後 409 になる。同じ内容を送り直して版を受け取る。
+ * 画面に居る間は3回で失敗を見せる。離れた後は見せる所が無く、記録の抜けに気づけないので、届くまで続ける。
+ */
+function useResendEntry() {
+  const mounted = useMountedRef();
+  return (failureCount: number, error: unknown) =>
+    (!mounted.current || failureCount < 3) && isRetryableHttpError(error);
+}
+
 export function useCreateSelfInspectionEntry() {
   const queryClient = useQueryClient();
   const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({ sessionId, body }: { sessionId: string; body: Parameters<typeof createSelfInspectionEntry>[1] }) =>
       createSelfInspectionEntry(sessionId, body),
+    retry: useResendEntry(),
     onSuccess: (entry, variables) => {
       const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
       if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, false);
@@ -293,6 +306,7 @@ export function useUpsertSelfInspectionDraftEntry() {
       sessionId: string;
       body: Parameters<typeof upsertSelfInspectionDraftEntry>[1];
     }) => upsertSelfInspectionDraftEntry(sessionId, body),
+    retry: useResendEntry(),
     onSuccess: (entry, variables) => {
       patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
       if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, false);
@@ -314,6 +328,7 @@ export function useUpdateSelfInspectionEntry() {
       entryId: string;
       body: Parameters<typeof updateSelfInspectionEntry>[2];
     }) => updateSelfInspectionEntry(sessionId, entryId, body),
+    retry: useResendEntry(),
     onSuccess: (entry, variables) => {
       const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
       if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, false);

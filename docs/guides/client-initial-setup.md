@@ -179,7 +179,7 @@ ssh <ユーザー名>@<Pi4のTailscale IP>
 **トラブルシューティング**:
 - `tailnet policy does not permit you to SSH to this node`: Tailscale SSHが有効になっている。Pi4で`sudo tailscale set --ssh=false`を実行
 - `Permission denied (publickey,password)`: Pi5の公開鍵がPi4の`authorized_keys`に追加されていない。手動で追加する（下記参照）
-- `No route to host`（Pi5 から新 Pi4 の **LAN IP** へ `ssh` / `ssh-copy-id` 時）: **Tailscale 未参加ではなく、Pi5 と新 Pi4 の間に L3 経路が無い**典型例。同一セグメントにいないと LAN 直は失敗する。**対処**: 届く経路（現場の別端末の VNC/コンソール等）で Pi5 の `~/.ssh/id_ed25519.pub` を Pi4 の `~/.ssh/authorized_keys` に追記し、新 Pi4 を Tailscale 参加・`tag:kiosk`・`sudo tailscale set --ssh=false` まで進めたうえで、**Pi5 からは Tailscale IP（`100.x`）**で接続する。**詳細**: [KB-315](../knowledge-base/infrastructure/ansible-deployment.md#kb-315-pi4-fjv-third-kiosk)
+- `No route to host`（Pi5 から新 Pi4 の **LAN IP** へ `ssh` / `ssh-copy-id` 時）: **Tailscale 未参加ではなく、Pi5 と新 Pi4 の間に L3 経路が無い**典型例。同一セグメントにいないと LAN 直は失敗する。**対処**: 届く経路（現場の別端末のコンソール等）で Pi5 の `~/.ssh/id_ed25519.pub` を Pi4 の `~/.ssh/authorized_keys` に追記し、新 Pi4 を Tailscale 参加・`tag:kiosk`・`sudo tailscale set --ssh=false` まで進めたうえで、**Pi5 からは Tailscale IP（`100.x`）**で接続する。**詳細**: [KB-315](../knowledge-base/infrastructure/ansible-deployment.md#kb-315-pi4-fjv-third-kiosk)
 
 ### 2.4 SSH接続のテスト
 
@@ -206,7 +206,7 @@ ssh <ユーザー名>@<IPアドレス>
   # Pi5で公開鍵を表示
   cat ~/.ssh/id_ed25519.pub
   
-  # Pi4で公開鍵を追加（RealVNC経由または直接ログイン）
+  # Pi4で公開鍵を追加（直接ログイン）
   mkdir -p ~/.ssh
   chmod 700 ~/.ssh
   echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..." >> ~/.ssh/authorized_keys

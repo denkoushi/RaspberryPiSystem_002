@@ -47,7 +47,7 @@ vi.mock('../policies/resource-category-policy.service.js', () => ({
 }));
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
-  acquireSessakuPieceLogicalLocks: vi.fn()
+  lockSessakuPieceParts: vi.fn()
 }));
 vi.mock('../grinding-planning-board-resource-minutes.service.js', () => ({
   getGrindingPlanningBoardResourceMinutes: async () => ({ values: [] })
@@ -79,7 +79,8 @@ beforeEach(() => {
   mocks.pieces.mockResolvedValue([]);
   mocks.overrideRecords.mockResolvedValue([]);
   mocks.progressRows.mockResolvedValue([]);
-  mocks.queryRaw.mockImplementation(async (_sql, _dashboardId?: string, ids?: string[]) => (Array.isArray(ids) ? ids : []).map((id) => ({ id })));
+  mocks.queryRaw.mockImplementation(async (sql, _dashboardId?: string, ids?: string[]) => sql.text?.includes('JOIN "ProductionScheduleSessakuPieceSet"')
+    ? [{ id: 'set' }] : (Array.isArray(ids) ? ids : []).map((id) => ({ id })));
   items = [normal('a1', 1, band), normal('a2', 2, band), normal('n1', 1), normal('n2', 2), normal('n3', 3)];
   rows = []; overrides = new Map();
   mocks.state.update.mockResolvedValue({ version: 2 });
@@ -151,13 +152,11 @@ it('locks only the parent rows of the saved lane, however many rows the board ha
   items[items.length - 2] = { ...items[items.length - 2]!, sourceRowId: 'row-n1' };
   await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
   const laneRows = ['row-a1', 'row-a2', 'row-n1', 'row-n2', 'row-n3'];
-  expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
-  expect(mocks.executeRaw.mock.calls[0][1]).toHaveLength(laneRows.length);
+  expect(mocks.executeRaw).not.toHaveBeenCalled();
   const [sql, , lockedIds] = mocks.queryRaw.mock.calls.at(-1)!;
   expect(sql.join('?')).toBe('SELECT "id" FROM "CsvDashboardRow" WHERE "csvDashboardId" = ? AND "id" = ANY(?::text[]) ORDER BY "id" FOR NO KEY UPDATE');
   expect(lockedIds).toEqual(laneRows);
-  expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.queryRaw.mock.invocationCallOrder.at(-1)!);
-  expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.save.mock.invocationCallOrder[0]!);
+  expect(mocks.queryRaw.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.save.mock.invocationCallOrder[0]!);
 });
 
 const winner = (id: string, resource: string, part = id) => ({ id, rowData: { FSEIBAN: 'lot', FHINCD: part, FSIGENCD: resource, FKOJUN: id } });
@@ -179,6 +178,11 @@ it('reads row data, overrides and piece sets only for the lane candidates, even 
       expect(sql.values).toContainEqual(['761']);
       return [inside, outside].filter((row) => sql.values.at(-1).includes(row.rowData.FSIGENCD));
     }
+    if (sql.text?.includes('JOIN "ProductionScheduleSessakuPieceSet"')) {
+      const key = sessakuPieceKeyFromRow(inside.rowData);
+      expect(sql.values.slice(0, 5)).toEqual([[key.fseiban], [key.fhincd], [key.fsigencd], [key.fkojun], [key.productNo]]);
+      return [{ id: 'set-inside' }];
+    }
     return (Array.isArray(ids) ? ids : []).map((id) => ({ id }));
   });
   await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
@@ -186,7 +190,7 @@ it('reads row data, overrides and piece sets only for the lane candidates, even 
     itemKey: { in: [buildGrindingPlanningBoardRowItemId(inside.rowData)] }
   }) });
   expect(mocks.pieceSets).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({
-    OR: [sessakuPieceKeyFromRow(inside.rowData)]
+    id: { in: ['set-inside'] }
   }) }));
   expect(mocks.progressRows).toHaveBeenCalledExactlyOnceWith(expect.anything(), mocks.board.seibanOrder, [sessakuPieceKeyFromRow(inside.rowData)]);
 });

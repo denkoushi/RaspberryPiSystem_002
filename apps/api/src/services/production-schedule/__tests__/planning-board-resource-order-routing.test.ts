@@ -37,7 +37,7 @@ vi.mock('../grinding-planning-board/source.js', async (original) => ({
 }));
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
-  acquireSessakuPieceLogicalLocks: vi.fn()
+  lockSessakuPieceParts: vi.fn()
 }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
   getResourceCategoryPolicy: vi.fn(async () => ({ grindingResourceCds: ['10'] })),
@@ -61,6 +61,7 @@ beforeEach(() => {
     $queryRaw: async (query: TemplateStringsArray, _dashboardId: string, ids: unknown) =>
       query.join?.('?').includes('FOR NO KEY UPDATE') && Array.isArray(ids) ? ids.map((id) => ({ id })) : [{ itemKey: sourceItemId }],
     productionScheduleGrindingPlanningBoardTestBar: { count: mocks.count },
+    csvDashboardIngestRun: { findMany: async () => [] },
     productionScheduleSessakuPieceSet: { findMany: async () => [] }
   }));
   mocks.legacy.mockRejectedValue(legacyReached);

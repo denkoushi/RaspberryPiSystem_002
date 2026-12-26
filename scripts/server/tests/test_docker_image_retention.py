@@ -48,12 +48,15 @@ elif args[:3] == ["image", "inspect", "--format"]:
             image_id = digest_id
     if image is None:
         raise SystemExit(1)
+    if 'index .Metadata "LastTagTime"' not in inspect_template:
+        raise SystemExit(1)
     if "labels" not in image and 'index .Config "Labels"' not in inspect_template:
         # Match Docker's template behavior when Config has no Labels key.
         raise SystemExit(1)
     print(json.dumps({
         "id": image_id,
         "created": image["created"],
+        "lastTagTime": image.get("lastTagTime"),
         "size": image["size"],
         "repoTags": image.get("repoTags"),
         "repoDigests": image.get("repoDigests"),
@@ -428,6 +431,50 @@ class DockerImageRetentionCliTests(unittest.TestCase):
         plan = json.loads(self.plan_path.read_text(encoding="utf-8"))
         self.assertIn(exact_id, plan["candidateIds"])
         self.assertNotIn(young_id, plan["candidateIds"])
+
+    def test_apply_removes_only_superseded_hermes_and_answer_cache_images(self) -> None:
+        state = self._base_docker_state()
+        images = state["images"]
+        hermes_ids = []
+        # Oldest first; the last one is in use and the one before it is previous.
+        for digit, month in (("5", "05"), ("6", "06"), ("7", "07"), ("8", "08")):
+            image_id, image = self._image(
+                digit, "nousresearch/hermes-agent", created=f"2026-{month}-01T00:00:00Z"
+            )
+            image["repoTags"] = []
+            images[image_id] = image
+            hermes_ids.append(image_id)
+        state["containers"]["8" * 12] = hermes_ids[-1]
+        cache_ids = []
+        for digit, sha in (("9", CURRENT_SHA), ("a", PREVIOUS_SHA), ("b", "3" * 40)):
+            repository = f"{GHCR_NAMESPACE}/raspisys-hermes-answer-cache"
+            image_id, image = self._image(digit, repository, aliases=[f"{repository}:{sha}"])
+            images[image_id] = image
+            cache_ids.append(image_id)
+        self.fake.write(state)
+
+        plan_result = self._run("plan")
+
+        self.assertEqual(plan_result.returncode, 0, plan_result.stderr)
+        summary = self._output(plan_result)
+        removable = hermes_ids[:2] + cache_ids[2:]
+        self.assertEqual([item["id"] for item in summary["candidates"]], removable)
+        self.assertEqual(
+            summary["candidates"][2]["references"],
+            [f"{GHCR_NAMESPACE}/raspisys-hermes-answer-cache:{'3' * 40}"],
+        )
+        reasons = {item["id"]: item["reason"] for item in summary["retained"]}
+        self.assertEqual(reasons[hermes_ids[2]], "retainedHermesVersion")
+        names = {item["id"]: item["references"] for item in summary["retained"]}
+        self.assertEqual(names[hermes_ids[2]], [f"nousresearch/hermes-agent@{hermes_ids[2]}"])
+        self.assertEqual(reasons[hermes_ids[3]], "containerReferenced")
+        self.assertEqual(reasons[cache_ids[0]], "retainedAnswerCacheRevision")
+        self.assertEqual(reasons[cache_ids[1]], "retainedAnswerCacheRevision")
+
+        result = self._run("apply")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.fake.read()["rm"], removable)
 
     def test_current_ids_must_be_referenced_by_running_containers(self) -> None:
         state = self._base_docker_state()

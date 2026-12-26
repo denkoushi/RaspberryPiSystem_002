@@ -18,6 +18,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     signageRenderScheduler: SignageRenderScheduler;
     localLlmGateway: LocalLlmGateway;
+    planningBoardWarmup: ReturnType<typeof import('../services/production-schedule/grinding-planning-board/startup-warmup.js').createGrindingPlanningBoardStartupWarmup>;
     schedulerRuntimeState: SchedulerRuntimeState;
     deployReadinessObservability: DeployReadinessObservability;
   }

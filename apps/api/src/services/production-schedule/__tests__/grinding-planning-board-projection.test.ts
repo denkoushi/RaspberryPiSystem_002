@@ -1,3 +1,4 @@
+import { projectWithLoad } from './project-with-load.js';
 import { encodeSessakuPieceKey, sessakuPieceKeyFromRow, type SessakuPieceSet } from '../sessaku-pieces/piece-key.js';
 
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
@@ -167,7 +168,7 @@ describe('grinding-planning-board-projection', () => {
         overrideResourceCd: '022', overrideDueDate: null, alternateRank: null, version: 1
       }]]) });
     const items = projectGrindingPlanningBoard(params).items;
-    const placement = projectGrindingPlanningBoard({ ...params, placementOnly: true });
+    const placement = projectWithLoad({ ...params, placementOnly: true });
     const orderingFields = (values: typeof items) => values.map(({ itemRevision, progress, ...item }) => item);
     expect(orderingFields(placement.items)).toEqual(orderingFields(items));
     expect(placement.items.every((item) => item.itemRevision === '')).toBe(true);
@@ -198,7 +199,7 @@ describe('grinding-planning-board-projection', () => {
       resourceMinutes: { ownSourceResourceCds: ['G-01', 'G-02'], values: ['G-01', 'G-02'].map((resourceCd) =>
         ({ resourceCd, fhincd: 'P-001', perUnitMinutes: 30, setupMinutes: 60 })) },
       resourceCapacity: { dailyHoursByResource: {}, runsThroughBreaksResources: [], unitSplitEnabledByResource: { 'G-01': enabled } } });
-    const project = () => projectGrindingPlanningBoard(params);
+    const project = () => projectWithLoad(params);
     const items = project().items;
     expect(items.find((item) => item.piecePosition === 5)).toMatchObject({ requiredMinutes: 90, ownRequiredMinutes: 90 });
     expect(items.filter((item) => item.piecePosition !== 5).every((item) => item.requiredMinutes === 30 && item.ownRequiredMinutes === 30)).toBe(true);
@@ -229,7 +230,7 @@ describe('grinding-planning-board-projection', () => {
     const parent = projectGrindingPlanningBoard(params).items[0]!;
     expect(parent).toMatchObject({ requiredMinutes: 60, ownRequiredMinutes: 60, ownRequiredMinutesByResource: { 'G-02': 60 }, requiredMinutesSource: 'own',
       originalRequiredMinutes: csvMinutes ? 100 : null });
-    const result = projectGrindingPlanningBoard({ ...params, includePieces: true });
+    const result = projectWithLoad({ ...params, includePieces: true });
     expect(result.items.map((item) => item.requiredMinutes)).toEqual([40, 20]);
     expect(result.items.map((item) => item.ownRequiredMinutesByResource)).toEqual([{ 'G-02': 40 }, { 'G-02': 20 }]);
     expect(result.items.map((item) => item.originalRequiredMinutes)).toEqual(csvMinutes ? [100 / 3, 200 / 3] : [null, null]);
@@ -309,7 +310,7 @@ describe('grinding-planning-board-projection', () => {
       plannedQuantity: 5, quantityWarning: null, createdAt: updatedAt, updatedAt,
       pieces: [1, 2, 2].map((quantity, index) => ({ id: `later-${index}`, sourcePieceId: `cut-${index}`, pieceSetId: 'later',
         position: index + 1, quantity, isCompleted: index === 1, completedAt: index === 1 ? updatedAt : null, createdAt: updatedAt, updatedAt })) };
-    const result = projectGrindingPlanningBoard(baseParams({ includePieces: true,
+    const result = projectWithLoad(baseParams({ includePieces: true,
       details: new Map([['row-1', detail({ orderSupplements: [{ plannedQuantity, plannedEndDate: null }] })]]),
       pieceSets: new Map([[encodeSessakuPieceKey(key), set]]) }));
     expect(result.items.map((item) => [item.sourcePieceId, item.quantity, item.requiredMinutes, item.isCompleted])).toEqual([
@@ -582,7 +583,7 @@ describe('grinding-planning-board-projection', () => {
   it('counts every unfinished item once in both original and effective resource loads', () => {
     const moved = sourceRow({ FSIGENCD: 'G-01', FKOJUN: '10' }, 'row-moved');
     const unknown = sourceRow({ FSIGENCD: 'G-01', FKOJUN: '30', FSIGENSHOYORYO: 'unknown' }, 'row-unknown');
-    const result = projectGrindingPlanningBoard(
+    const result = projectWithLoad(
       baseParams({
         rows: [moved, unknown],
         details: new Map([

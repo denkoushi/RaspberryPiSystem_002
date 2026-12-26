@@ -62,6 +62,39 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
       next = { cursor: page.nextCursor, snapshotId: snapshotId! };
     }
   };
+  const { readPlanningLanes } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
+  const { savedPlanningLaneRevisions } = await import('../../../../services/production-schedule/grinding-planning-board/lane-revisions.js');
+  const { readOverrideLanes } = await import('../../../../services/production-schedule/grinding-planning-board/override-lanes.js');
+  const winners = vi.spyOn(await import('../../../../services/production-schedule/grinding-planning-board/source.js'), 'readWinnerRowsByFseibans');
+  const delta = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-delta.js');
+  async function compareLane(expectedReads: string[][], mode: 'save' | 'complete' | 'test' | 'override' = 'save',
+    resources = ['305'], ref?: GrindingPlanningBoardResponse['items'][number], laneSite = siteKey) {
+    const read = () => db.$transaction(async tx => {
+      const state = await getOrCreateState(laneSite, tx, 'grinding');
+      const policy = await getResourceCategoryPolicy({ siteKey: laneSite }, tx);
+      const current = mode === 'override' && ref
+        ? (await readOverrideLanes({ client: tx, siteKey: laneSite, policy, laneCategory: 'grinding',
+          requests: [{ itemId: ref.itemId, itemRevision: ref.itemRevision, alternateRank: 1 }],
+          sourceRowIds: new Map([[ref.itemId, ref.sourceRowId]]) }, state, [ref.sourceRowId]))!.current
+        : await readPlanningLanes(tx, laneSite, state, policy, undefined, resources, ref ? [ref.itemId, ref.itemId] : [],
+          { category: 'grinding', placementOnly: mode === 'complete', extraRowIds: mode === 'complete' ? [rowId] : [],
+            includeProgress: mode === 'test' });
+      return { rowIds: current.rows.map(row => row.id).sort(), items: [...current.byItemId], progress: current.progressRows,
+        revisions: savedPlanningLaneRevisions(current, current.byItemId.values(), [], resources, 'grinding') };
+    });
+    winners.mockClear();
+    const warm = await read();
+    expect(winners.mock.calls.map(call => call[1])).toEqual(expectedReads);
+    const restore = cache.clearPlanningSourcesForTests();
+    try {
+      winners.mockClear();
+      expect(await read()).toEqual(warm);
+      expect(winners).toHaveBeenCalledOnce();
+    } finally {
+      restore();
+    }
+    return warm;
+  }
   const source = vi.spyOn(reader, 'readPlanningSource');
   const prepare = vi.spyOn(cache, 'preparePlanningSource');
   const fullLoad = load.readGrindingPlanningBoardLoadSummary;
@@ -152,6 +185,14 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     expect(board.items).toHaveLength(2);
     expect(board.laneRevisions).toBeDefined();
     const initial = board;
+    await compareLane([], 'save', ['305'], board.items[0]);
+    await compareLane([], 'test');
+    await compareLane([[c, a]], 'save', ['305'], undefined, different);
+    await compareLane([], 'override', ['305'], board.items[0]);
+    await compareLane([[a, b]], 'save', ['305', '581']);
+    vi.spyOn(delta, 'readSourceDelta').mockResolvedValueOnce(undefined);
+    await compareLane([[a, b]]);
+    await compareLane([[c]], 'save', ['305'], undefined, second);
     await otherSite('added');
     await otherSite('all', different);
     await updateGrindingPlanningBoardResourceOrderBulk({ siteKey, sourceRevision: board.sourceRevision, resourceCd: '305',
@@ -174,7 +215,6 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     await changeState([a, b]);
     const beforeCompletion = await compare('none');
     const { readMovedLaneItems } = await import('../../../../services/production-schedule/grinding-planning-board/read.js');
-    const { readPlanningLanes } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
     const saved = await readPlanningLanes(db, siteKey, await getOrCreateState(siteKey, db, 'grinding'),
       await getResourceCategoryPolicy({ siteKey }), undefined, ['305'], [], { category: 'grinding', lockRows: false });
     const lane = () => readMovedLaneItems(db, siteKey, 'grinding', saved, '305', beforeCompletion.items);
@@ -189,6 +229,8 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     await compare('all');
     source.mockClear();
     await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: rowId, isCompleted: true } });
+    await compareLane([], 'complete');
+    await compareLane([]);
     expect(await lane()).toBeUndefined();
     expect(source).toHaveBeenCalledOnce();
     await compare('changed');
@@ -261,9 +303,46 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     await compare('none');
     await db.csvDashboardRow.deleteMany({ where: { dataHash: mailHash } });
     await compare('none');
-    await db.csvDashboardIngestRun.createMany({ data: messages.map(messageId => ({
-      csvDashboardId, messageId, status: 'COMPLETED' as const, rowSeenRecordedAt: now, sourceReceivedAt: new Date('2099-01-01')
+    // Keep the display snapshot while another writer changes placement, CSV content and the winner.
+    const displayed = await compareLane([]);
+    const reorder = () => updateGrindingPlanningBoardResourceOrderBulk({ siteKey, resourceCd: '305', laneCategory: 'grinding',
+      sourceRevision: 'board', laneRevisions: displayed.revisions,
+      items: displayed.items.map(([, item]) => item).sort((x, y) => y.alternateRank! - x.alternateRank!)
+        .map(item => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version })) });
+    const saves = await Promise.allSettled([reorder(), reorder()]);
+    expect(saves.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(saves.find(result => result.status === 'rejected')).toMatchObject({ reason: { statusCode: 409 } });
+    const before = await compareLane([]);
+    const moved = before.items.find(([, item]) => item.fseiban === a)![1];
+    await db.productionScheduleGrindingPlanningBoardOverride.update({
+      where: { csvDashboardId_siteKey_itemKey: { ...key, itemKey: moved.itemId } },
+      data: { overrideResourceCd: '582', version: { increment: 1 } }
+    });
+    const inbound = await compareLane([], 'save', ['582']);
+    expect(inbound.rowIds).toEqual([rowId]);
+    const data = { FSEIBAN: a, FHINCD: fhincd, FSIGENCD: '305', FKOJUN: '1', ProductNo: '1',
+      FSIGENSHOYORYO: '77', extra: 'raw CSV' };
+    await db.csvDashboardRow.update({ where: { id: rowId }, data: { rowData: data } });
+    const changed = await compareLane([[a]], 'save', ['305', '582']);
+    expect(changed.items.find(([, item]) => item.sourceRowId === rowId)?.[1].originalRequiredMinutes).toBe(77);
+    const replacement = randomUUID();
+    hashes.push(randomUUID());
+    await db.productionScheduleRowSeen.create({ data: { dataHash: hashes.at(-1)!, lastSeenAt: now } });
+    await db.csvDashboardRow.create({ data: { id: replacement, csvDashboardId, occurredAt: now,
+      createdAt: new Date('2098-01-01'), dataHash: hashes.at(-1), rowData: data } });
+    const replaced = await compareLane([[a]], 'save', ['305', '582']);
+    expect(replaced.rowIds).toContain(replacement);
+    expect(replaced.rowIds).not.toContain(rowId);
+    await expect(updateGrindingPlanningBoardResourceOrderBulk({ siteKey, resourceCd: '582', laneCategory: 'grinding',
+      sourceRevision: 'board', laneRevisions: inbound.revisions,
+      items: inbound.items.map(([, item]) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version })) }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    await db.csvDashboardRow.updateMany({ where: { id: { in: [rowId, replacement] } }, data: { supersededAt: now } });
+    expect((await compareLane([[a]], 'save', ['305', '582'])).rowIds).toEqual([ids[1]]);
+    await db.csvDashboardIngestRun.createMany({ data: messages.slice(0, 1).map(messageId => ({
+      csvDashboardId, messageId, status: 'COMPLETED' as const, scheduleDayCompletedAt: now, sourceReceivedAt: new Date('2099-01-01')
     })) });
+    await compareLane([[a, b]]);
     expect((await compare('all')).items).toHaveLength(0);
   } finally {
     vi.restoreAllMocks();

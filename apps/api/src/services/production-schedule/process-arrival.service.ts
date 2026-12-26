@@ -14,7 +14,7 @@ const field = (data: unknown, key: string): string => {
   const value = data && typeof data === 'object' ? (data as Record<string, unknown>)[key] : undefined;
   return value == null ? '' : String(value).trim();
 };
-const partKey = (p: Pick<ArrivalProcess, 'fseiban' | 'fhincd' | 'productNo'>) =>
+export const partKey = (p: Pick<ArrivalProcess, 'fseiban' | 'fhincd' | 'productNo'>) =>
   JSON.stringify([p.fseiban.trim(), p.fhincd.trim(), p.productNo.trim()]);
 const order = (value: string) => /^\d+$/.test(value.trim()) ? Number(value) : null;
 
@@ -28,28 +28,35 @@ export function buildProcessArrivalByRowId(rows: readonly ArrivalRow[], processe
 export function buildProcessArrivalByRowId(rows: readonly ArrivalRow[], processes: readonly ArrivalProcess[],
   isExcluded: (resourceCd: string) => boolean, placedProductNos: ReadonlySet<string> = new Set(),
   options?: { includeFirstProcess?: boolean }): Map<string, boolean | ProcessArrival> {
-  const incompleteByPart = new Map<string, number[]>();
-  const allByPart = new Map<string, number[]>();
+  return applyProcessOrders(rows, processOrders(processes, isExcluded), placedProductNos, options?.includeFirstProcess);
+}
+
+export type ProcessOrders = { first: number; incomplete: number };
+export const noProcessOrders = (): ProcessOrders => ({ first: Infinity, incomplete: Infinity });
+export function processOrders(processes: readonly ArrivalProcess[], isExcluded: (cd: string) => boolean) {
+  const orders = new Map<string, ProcessOrders>();
   for (const process of processes) {
-    const processOrder = order(process.processOrder);
-    if (isExcluded(process.resourceCd.trim()) || processOrder == null) continue;
+    const value = order(process.processOrder);
+    if (isExcluded(process.resourceCd.trim()) || value == null) continue;
     const key = partKey(process);
-    const all = allByPart.get(key) ?? [];
-    all.push(processOrder);
-    allByPart.set(key, all);
-    if (process.isCompleted) continue;
-    const earlier = incompleteByPart.get(key) ?? [];
-    earlier.push(processOrder);
-    incompleteByPart.set(key, earlier);
+    const current = orders.get(key) ?? noProcessOrders();
+    current.first = Math.min(current.first, value);
+    if (!process.isCompleted) current.incomplete = Math.min(current.incomplete, value);
+    orders.set(key, current);
   }
+  return orders;
+}
+
+export function applyProcessOrders(rows: readonly ArrivalRow[], orders: Map<string, ProcessOrders>,
+  placedProductNos: ReadonlySet<string>, includeFirstProcess?: boolean): Map<string, boolean | ProcessArrival> {
   return new Map(rows.map((row) => {
     const productNo = field(row.rowData, 'ProductNo');
     const key = partKey({ fseiban: field(row.rowData, 'FSEIBAN'), fhincd: field(row.rowData, 'FHINCD'), productNo });
     const ownOrder = order(field(row.rowData, 'FKOJUN'));
     const arrived = Boolean(row.placement) || placedProductNos.has(productNo) || ownOrder == null ||
-      !(incompleteByPart.get(key) ?? []).some((previous) => previous < ownOrder);
-    const isFirstProcess = ownOrder == null || !(allByPart.get(key) ?? []).some((previous) => previous < ownOrder);
-    return [row.id, options?.includeFirstProcess ? { arrived, isFirstProcess } : arrived];
+      (orders.get(key)?.incomplete ?? Infinity) >= ownOrder;
+    const isFirstProcess = ownOrder == null || (orders.get(key)?.first ?? Infinity) >= ownOrder;
+    return [row.id, includeFirstProcess ? { arrived, isFirstProcess } : arrived];
   }));
 }
 
@@ -59,11 +66,34 @@ export async function enrichRowsWithProcessArrival<T extends ArrivalRow>(rows: r
 }): Promise<Array<T & { arrived: boolean; isFirstProcess?: boolean; specialDue?: GrindingPlanningBoardSpecialDue | null }>> {
   if (!rows.length) return [];
   const client = params.client ?? prisma;
+  const policy = params.policy ?? await getResourceCategoryPolicy({ siteKey: params.siteKey, deviceScopeKey: params.locationKey });
+  const { processes, isExcluded } = await readArrivalProcesses(rows, policy, client);
+  const productNos = [...new Set(rows.map((r) => field(r.rowData, 'ProductNo')).filter(Boolean))];
+  const placements = !params.placedProductNos && productNos.length ? await client.orderPlacementBranchState.findMany({
+    where: { slipKind: 'manufacturing_order', manufacturingOrderBarcodeRaw: { in: productNos } },
+    select: { manufacturingOrderBarcodeRaw: true }
+  }) : [];
+  const arrival = buildProcessArrivalByRowId(rows, processes,
+    isExcluded, params.placedProductNos ?? new Set(placements.map((p) => p.manufacturingOrderBarcodeRaw)), { includeFirstProcess: true });
+  const itemKey = (row: T) => (row.id.startsWith('piece:') || row.id.startsWith('pieceops:')) ? row.id : buildGrindingPlanningBoardRowItemId(row.rowData as Record<string, unknown>);
+  const overrides = params.includeSpecialDue ? await client.productionScheduleGrindingPlanningBoardOverride.findMany({
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey ?? params.locationKey, itemKey: { in: rows.map(itemKey) } }
+  }) : [];
+  const byKey = new Map(overrides.map((o) => [o.itemKey, o]));
+  return rows.map((row) => {
+    const override = params.includeSpecialDue ? byKey.get(itemKey(row)) : undefined;
+    const specialDue = override && (override.specialDueKind === 'today' || override.specialDueKind === 'overnight') && override.specialDueExpiresAt
+      ? { kind: override.specialDueKind, expiresAt: override.specialDueExpiresAt.toISOString() } as GrindingPlanningBoardSpecialDue : null;
+    return { ...row, arrived: arrival.get(row.id)?.arrived ?? true, ...(params.includeFirstProcess ? { isFirstProcess: arrival.get(row.id)?.isFirstProcess ?? true } : {}), ...(params.includeSpecialDue ? { specialDue } : {}) };
+  });
+}
+
+export async function readArrivalProcesses(rows: readonly ArrivalRow[], policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>,
+  client: Prisma.TransactionClient = prisma) {
   const keys = [...new Map(rows.map((row) => {
     const p = { fseiban: field(row.rowData, 'FSEIBAN'), fhincd: field(row.rowData, 'FHINCD'), productNo: field(row.rowData, 'ProductNo') };
     return [partKey(p), p];
   })).values()].filter((p) => p.fseiban && p.fhincd);
-  const policy = params.policy ?? await getResourceCategoryPolicy({ siteKey: params.siteKey, deviceScopeKey: params.locationKey });
   const preferredIds = [...new Set(rows.map((row) => row.sourceRowId ?? row.id))];
   const fseibans = keys.map((key) => key.fseiban);
   const fhincds = keys.map((key) => key.fhincd);
@@ -106,22 +136,5 @@ export async function enrichRowsWithProcessArrival<T extends ArrivalRow>(rows: r
       if (completedKeys.has(buildProcessArrivalResourceSwapKey(process))) process.isCompleted = true;
     }
   }
-  const productNos = [...new Set(rows.map((r) => field(r.rowData, 'ProductNo')).filter(Boolean))];
-  const placements = !params.placedProductNos && productNos.length ? await client.orderPlacementBranchState.findMany({
-    where: { slipKind: 'manufacturing_order', manufacturingOrderBarcodeRaw: { in: productNos } },
-    select: { manufacturingOrderBarcodeRaw: true }
-  }) : [];
-  const arrival = buildProcessArrivalByRowId(rows, processes,
-    isExcluded, params.placedProductNos ?? new Set(placements.map((p) => p.manufacturingOrderBarcodeRaw)), { includeFirstProcess: true });
-  const itemKey = (row: T) => (row.id.startsWith('piece:') || row.id.startsWith('pieceops:')) ? row.id : buildGrindingPlanningBoardRowItemId(row.rowData as Record<string, unknown>);
-  const overrides = params.includeSpecialDue ? await client.productionScheduleGrindingPlanningBoardOverride.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey ?? params.locationKey, itemKey: { in: rows.map(itemKey) } }
-  }) : [];
-  const byKey = new Map(overrides.map((o) => [o.itemKey, o]));
-  return rows.map((row) => {
-    const override = params.includeSpecialDue ? byKey.get(itemKey(row)) : undefined;
-    const specialDue = override && (override.specialDueKind === 'today' || override.specialDueKind === 'overnight') && override.specialDueExpiresAt
-      ? { kind: override.specialDueKind, expiresAt: override.specialDueExpiresAt.toISOString() } as GrindingPlanningBoardSpecialDue : null;
-    return { ...row, arrived: arrival.get(row.id)?.arrived ?? true, ...(params.includeFirstProcess ? { isFirstProcess: arrival.get(row.id)?.isFirstProcess ?? true } : {}), ...(params.includeSpecialDue ? { specialDue } : {}) };
-  });
+  return { processes, isExcluded };
 }

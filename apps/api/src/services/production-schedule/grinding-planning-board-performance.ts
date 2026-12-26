@@ -12,14 +12,16 @@ export type GrindingPlanningBoardPerformance = {
   flush(fields?: Record<string, unknown>): void;
 };
 
-/** 製番ボード 1 リクエストの段階別時間を 1 行で記録する（計測時だけ有効）。 */
+/** これより長くかかった読み取りは、設定に関係なく記録する。 */
+const SLOW_MS = 2000;
+
+/** 製番ボード 1 リクエストの段階別時間を 1 行で記録する（計測時か、遅いときだけ）。 */
 export function createGrindingPlanningBoardPerformance(route: string): GrindingPlanningBoardPerformance {
   const enabled = isGrindingPlanningBoardPerformanceLogEnabled();
   const startedAt = performance.now();
   const phasesMs: Record<string, number> = {};
   return {
     async measure(phase, work) {
-      if (!enabled) return work();
       const phaseStartedAt = performance.now();
       try {
         return await work();
@@ -28,9 +30,10 @@ export function createGrindingPlanningBoardPerformance(route: string): GrindingP
       }
     },
     flush(fields) {
-      if (!enabled) return;
+      const totalMs = Math.round(performance.now() - startedAt);
+      if (!enabled && totalMs < SLOW_MS) return;
       logger.info(
-        { component: 'grindingPlanningBoardPerformance', route, totalMs: Math.round(performance.now() - startedAt), phasesMs, ...fields },
+        { component: 'grindingPlanningBoardPerformance', route, totalMs, phasesMs, ...fields },
         '[grinding-planning-board-performance]'
       );
     }

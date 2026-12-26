@@ -6,6 +6,7 @@ import type { GrindingPlanningBoardTestBarAction } from '@raspi-system/shared-ty
 const mocks = vi.hoisted(() => ({
   tx: { $executeRaw: vi.fn(), productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn(), findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'board' }) }, $queryRaw: vi.fn().mockResolvedValue([]), $transaction: vi.fn(),
     productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn(), findFirst: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
+    csvDashboardIngestRun: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) } },
   source: { readWinnerRowsByIds: vi.fn(), readWinnerRowsByFseibans: vi.fn().mockResolvedValue([]), readWinnerRowsByLogicalKeyFseibans: vi.fn(),
     readLaneCandidateKeys: vi.fn().mockResolvedValue([]), readWinnerProgressRows: vi.fn().mockResolvedValue([]),
@@ -19,15 +20,15 @@ vi.mock('../grinding-planning-board/state.js', () => ({
     seibanOrder.filter(value => !(uncheckedFseibans ?? []).includes(value)),
   ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: [] }),
   lockState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: [], processStates: { grinding: { seibanOrder: [] }, cutting: { seibanOrder: [] } } }),
-  readState: vi.fn().mockResolvedValue({ seibanOrder: [] }),
+  readState: vi.fn().mockResolvedValue({ seibanOrder: [], processStates: { grinding: { seibanOrder: [] }, cutting: { seibanOrder: [] } } }),
   readStateUncheckedFseibans: vi.fn().mockResolvedValue([]), stateUncheckedFseibans: () => [],
   stateOrder: () => [], boardRevision: () => 'board', assertBoardRevision: vi.fn()
 }));
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
-  readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), readSessakuPieceSetsByKeys: vi.fn().mockResolvedValue(new Map()), acquireSessakuPieceLogicalLocks: vi.fn()
+  readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), readSessakuPieceSetsByKeys: vi.fn().mockResolvedValue(new Map()), lockSessakuPieceParts: vi.fn()
 }));
-vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn(), acquireProductionScheduleParentRowLocksInTransaction: vi.fn() }));
+vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn() }));
 vi.mock('../grinding-planning-board-resource-minutes.service.js', () => ({ getGrindingPlanningBoardResourceMinutes: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
   getResourceCategoryPolicy: vi.fn().mockResolvedValue({ cuttingExcludedResourceCds: [] }),

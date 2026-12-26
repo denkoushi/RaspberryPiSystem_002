@@ -1649,6 +1649,18 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByTestId('planning-gantt-bar-b')).not.toHaveClass('opacity-50');
   });
 
+  it.each([true, false])('間の空いた順位は、隠れた棒も数えて詰めて出す(読み終わり: %s)', (isComplete) => {
+    const data = fixture();
+    data.items.forEach((item, index) => { item.alternateRank = [1, 511, 512, 513][index]!; item.arrived = index !== 1; });
+    mocks.snapshot.mockReturnValue({ data, isComplete, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    openListView();
+    expect(screen.queryByTestId('planning-board-item-b')).not.toBeInTheDocument();
+    const rank = (id: string) => within(screen.getByTestId(`planning-board-item-${id}`)).getByRole('button', { name: `部品${id}の個別指定` }).textContent;
+    expect(rank('a')).toBe('1');
+    expect(rank('c')).toBe(isComplete ? '12' : '');
+  });
+
   it('records arrival from a grey queue card, shows the Gantt immediately, and allows cancellation', { timeout: 15_000 }, async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-06T00:00:00Z'));
@@ -2618,12 +2630,12 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
     expect(laneIds(previousResource)).toEqual(['b', 'a']);
     expect(laneIds('584')).toEqual(['c', 'd']);
-    await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(source === 'shelf' ? 1 : 2));
+    await waitFor(() => expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1));
     expect(mocks.resourceMove).toHaveBeenCalledTimes(1);
     expect(mocks.overrides).toHaveBeenCalledTimes(1);
     expect(mocks.overrides.mock.calls[0]![0]).toMatchObject({ items: [{ itemId: 'a', resourceCd: previousResource, itemRevision: 'move-a-3', overrideVersion: 3 }] });
     expect(mocks.resourceOrderBulk.mock.calls.map(([request]) => [request.resourceCd, request.items.map((item: { itemId: string }) => item.itemId)])).toEqual([
-      [previousResource, ['b', 'a']], ...(source === 'shelf' ? [] : [['584', ['c', 'd']]])
+      [previousResource, ['b', 'a']]
     ]);
     expect(mocks.resourceOrderBulk.mock.calls[0]![0].items[1]).toMatchObject({ itemId: 'a', itemRevision: 'override-a-4', overrideVersion: 4 });
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled());
@@ -2784,6 +2796,28 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '並べ替え' }));
     expect(screen.getByText('並べ替える必要はありません')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '適用', exact: true })).not.toBeInTheDocument();
+  });
+
+  it('switches the order method while comparing and applies the balanced machine moves', async () => {
+    const gantt = vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt');
+    localStorage.setItem('kiosk.planning-board.single-resource:site-1:grinding', JSON.stringify({ schemaVersion: 1, resourceCd: '305+584' }));
+    const data = fixture();
+    data.items = data.items.map((item, index) => ({ ...item, kind: 'piece' as const, parentItemId: `parent-${index}`, unitRequiredMinutes: 20, alternateRank: index + 1 })) as never;
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getByRole('button', { name: '並べ替え' }));
+    for (const name of ['順に回す', '2台に均す', 'まとめる', '2台に均す']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+    }
+    const request = { itemId: 'a', itemRevision: 'revision-a', overrideVersion: 2, resourceCd: '584' };
+    act(() => { expect(gantt.mock.lastCall![0].enqueueOverrides([data.items[0]!], [request], '資源CD')).toBe(false); });
+    expect(mocks.overrides).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '適用', exact: true }));
+    await waitFor(() => expect(mocks.overrides).toHaveBeenCalledOnce());
+    const moved = mocks.overrides.mock.calls[0]![0].items as { resourceCd: string }[];
+    expect(moved.length).toBeGreaterThan(0);
+    expect(moved.every((item) => item.resourceCd === '584')).toBe(true);
   });
 
   it('does not move pinned slots or write an unchanged pinned lane', async () => {

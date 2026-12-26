@@ -1,17 +1,20 @@
+import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { logger } from '../../../lib/logger.js';
-import { isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash } from './planning-source-delta.js';
+import { isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash, sources } from './planning-source-delta.js';
 import { preparePlanningPieces, clearPlanningPiecesForTests } from './planning-piece-cache.js';
 import { prisma } from '../../../lib/prisma.js';
 import { isRecord } from '../../../lib/type-guards.js';
+import type { GrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
-import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
+import { encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readPlanningSource } from './planning-source.js';
 import { readRowInputGeneration } from './row-input-generation.js';
-import { asRowData, valueAsString, type PlanningBoardPlant, type PlanningSource } from './shared.js';
+import { disableJit, readWinnerRowsByFseibans, type SessakuLaneSourceScope } from './source.js';
+import { asRowData, isCategoryResource, uniqueFseibans, valueAsString, type DbClient, type WinnerRow, type PlanningBoardPlant, type PlanningSource } from './shared.js';
 import { REUSABLE_PLANNING_PAYLOAD_TTL_MS, type readPlanningSnapshotGenerationDetails } from './state.js';
 
 type Generation = Awaited<ReturnType<typeof readPlanningSnapshotGenerationDetails>>['components'];
@@ -67,6 +70,7 @@ export function canReuseRows(previous: Generation, current: Generation, tables =
 }
 
 type Entry = {
+  scope?: Awaited<Request['plantScope']>;
   started: number;
   generation: Generation;
   snapshot: string;
@@ -105,6 +109,7 @@ type Request = Pick<Parameters<typeof readPlanningSource>[0], 'siteKey' | 'categ
   generation: Generation;
   snapshot: string;
   readOrder: number;
+  perf?: GrindingPlanningBoardPerformance;
 };
 
 const seiban = (row: PlanningSource['rows'][number]) => valueAsString(asRowData(row.rowData), 'FSEIBAN');
@@ -124,6 +129,56 @@ function filterRows(source: PlanningSource, selected: Set<string>) {
 function sourceKey(plant: PlanningBoardPlant, category: Request['category'], policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>) {
   return JSON.stringify([plant, category,
     [...new Set(policy.grindingResourceCds)].sort(), [...new Set(policy.cuttingExcludedResourceCds)].sort()]);
+}
+
+function partition(key: SessakuPieceLogicalKey) {
+  return { ...key, productNo: key.productNo.replace(/^ +| +$/g, '') };
+}
+
+export async function readLaneWinners(client: DbClient, siteKey: string, order: readonly string[], policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>>,
+  category: Request['category'], presence: Awaited<ReturnType<typeof readScheduleRowPresence>>,
+  scope: Pick<SessakuLaneSourceScope, 'resourceCds' | 'inboundKeys'>): Promise<WinnerRow[]> {
+  const read = (values: string[]) => readWinnerRowsByFseibans(client, values, { ...scope, presenceCutoff: presence.cutoff });
+  const values = uniqueFseibans(order);
+  const codes = [...new Set([...scope.resourceCds, ...scope.inboundKeys.map(key => key.fsigencd)])];
+  for (const plant of PRODUCTION_SCHEDULE_PLANTS) {
+    const cacheKey = sourceKey(plant, category, policy);
+    const entry = entries.get(cacheKey);
+    if (!entry || !fresh(entry) || entry.generation.rowPresenceKey !== presence.key ||
+        !codes.every(cd => entry.scope?.includes(cd) && (category === 'all' || isCategoryResource(cd, category, policy)))) continue;
+    if (sourceKey(plant, category, await getResourceCategoryPolicy({ siteKey }, client)) !== cacheKey) break;
+    const delta = await readSourceDelta(client, entry.snapshot, presence.key, { tables: sources.rowsRevision });
+    if (!delta || !fresh(entry)) break;
+    const missing = values.filter(f => !entry.registered.has(f) || delta.changed.has(f) || entry.source.incompleteLanes?.has(f));
+    if (missing.length > MAX_CHANGED_SEIBANS || missing.length === values.length) break;
+    const selected = new Set(values);
+    for (const f of missing) selected.delete(f);
+    const resources = new Set(scope.resourceCds);
+    const inbound = new Set(scope.inboundKeys.map(key => encodeSessakuPieceKey(partition(key))));
+    const matches: { row: WinnerRow; key: SessakuPieceLogicalKey }[] = [];
+    for (const row of entry.source.rows) {
+      if (!selected.has(seiban(row))) continue;
+      const key = partition(sessakuPieceKeyFromRow(row.rowData));
+      if (resources.has(key.fsigencd.trim().toUpperCase()) || inbound.has(encodeSessakuPieceKey(key))) {
+        matches.push({ row, key });
+      }
+    }
+    const loaded = missing.length ? await read(missing) : [];
+    // At READ COMMITTED an import can commit between the delta and the partial SELECT.
+    if (missing.length) {
+      const after = await readSourceDelta(client, entry.snapshot, presence.key, { tables: sources.rowsRevision });
+      if (!after || [...after.changed].some(f => selected.has(f))) return read(values);
+    }
+    // read() turns JIT off for the rest of the save; keep that when no SELECT was needed.
+    else if (scope.inboundKeys.length) await disableJit(client);
+    for (const row of loaded) matches.push({ row, key: partition(sessakuPieceKeyFromRow(row.rowData)) });
+    // progressRows follows the winner window's partition order, even across partial reads.
+    const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+    return matches.sort(({ key: a }, { key: b }) =>
+      compare(a.fseiban, b.fseiban) || compare(a.fhincd, b.fhincd) || compare(a.fsigencd, b.fsigencd) ||
+      compare(a.fkojun, b.fkojun) || compare(a.productNo, b.productNo)).map(({ row }) => row);
+  }
+  return read(values);
 }
 
 export async function readMovedSource(siteKey: string, category: Request['category'], fseibans: string[],
@@ -170,11 +225,13 @@ export async function preparePlanningSource(params: Request) {
   const narrow = !params.includeLaneRevisions && !previous && selected.length * 2 < order.length;
   async function load(missing = order, partial = false): Promise<Entry> {
     const started = Date.now();
-    const [source, resolved] = await Promise.all([
+    const read = () => Promise.all([
       readPlanningSource({ client, siteKey, category, plantScope, policy, deferPieces: true, registeredFseibans: missing,
         scopedWinners: partial || !!audit, fseibans: narrow ? selected : missing, leaderboardGenerationToken: generationToken }),
       resolveSeibanMachineDisplayNamesBatched(missing, client)
     ]);
+    const phase = partial ? 'sourceChangedSeibans' : narrow ? 'sourceSelectedSeibans' : 'sourceAllRows';
+    const [source, resolved] = await (params.perf?.measure(phase, read) ?? read());
     return { started, generation, snapshot: params.snapshot, readOrder, registered: new Set(missing), source, names: resolved.machineNames };
   }
 
@@ -213,7 +270,7 @@ export async function preparePlanningSource(params: Request) {
   const projected = scope.length === registered.size ? source : filterRows(source, new Set(scope));
   const progressRows = selected.length === scope.length ? projected.progressRows : filterProgress(projected.progressRows, new Set(selected));
   const pieces = await preparePlanningPieces(client, projected.rows, params.pieceIndex);
-  const entry = { started: base.started, snapshot: params.snapshot, generation, readOrder, registered, source, names };
+  const entry = { scope: await plantScope, started: base.started, snapshot: params.snapshot, generation, readOrder, registered, source, names };
   return {
     started: base.started,
     policy,

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../api/client';
 import * as telemetry from '../../features/kiosk/errorTelemetry';
+import * as ganttLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineConfig';
 import { usePlanningBoardOffline } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
@@ -270,12 +271,14 @@ describe('planning board offline page', () => {
     expect(openDB).not.toHaveBeenCalled();
   });
   const advanceServerClock = () => {
-    const originalGet = get.getMockImplementation()!;
     const started = performance.now();
-    get.mockImplementation(async (url, config) => {
-      const result = await originalGet(url, config);
-      return { ...result, headers: { ...result.headers, date: new Date(Date.parse('2026-11-10T03:00:00Z') + performance.now() - started).toUTCString() } };
-    });
+    for (const request of [get, vi.mocked(api.post)]) {
+      const original = request.getMockImplementation()!;
+      request.mockImplementation(async (url: string, config?: unknown) => {
+        const result = await original(url, config);
+        return { ...result, headers: { ...result.headers, date: new Date(Date.parse('2026-11-10T03:00:00Z') + performance.now() - started).toUTCString() } };
+      });
+    }
   };
   it('keeps the online server time stable on unrelated renders and advances on the 30-second tick', async () => {
     advanceServerClock();
@@ -290,6 +293,38 @@ describe('planning board offline page', () => {
     await advance(1000);
     fireEvent.click(screen.getByRole('button', { name: 'rerender clock parent' }));
     expect(sampledClock()).toBe(initial + 30000);
+  });
+  it('lays the bars out once for a move, not again while it is stored and sent', async () => {
+    vi.mocked(api.post).mockImplementation(async url => response(url.endsWith('/target-times')
+      ? { siteKey: current.siteKey, serverTime: Date.now(), times: {} } : { chipsByPartKey: {} }));
+    advanceServerClock();
+    vi.spyOn(api, 'put').mockImplementation(() => new Promise(() => undefined));
+    current.resources = ['305', '306'];
+    current.resourceCategories = { '305': 'grinding', '306': 'grinding' } as typeof current.resourceCategories;
+    current.laneRevisions = { '305': 'lane-1', '306': 'lane-2' } as typeof current.laneRevisions;
+    await mount(false, true);
+    await advance(1000);
+    const sampled = sampledClock();
+    const build = vi.spyOn(ganttLayout, 'buildPlanningBoardGanttLayout');
+    const { outbox } = control;
+    let saved!: Promise<void>;
+    act(() => {
+      saved = outbox!.enqueue({ devicePartition: outbox!.devicePartition!, siteKey: current.siteKey, category: 'grinding', plant: 'mishima',
+        scheduleSource: 'both', board: { ...current, view: 'resource' } as never, targetIds: ['a'], operationType: 'resource-move', payload: {
+          sourceRevision: current.sourceRevision, laneCategory: 'grinding', laneRevisions: { ...current.laneRevisions },
+          move: { itemId: 'a', itemRevision: 'item-1', overrideVersion: 1, resourceCd: '306', expectedMountedResourceCd: null },
+          items: [{ itemId: 'a', itemRevision: 'item-1', overrideVersion: 1 }]
+        } });
+    });
+    expect(control.outbox!.previews).toHaveLength(1);
+    expect(build).toHaveBeenCalledTimes(1);
+    await advance(1000);
+    await act(async () => { await saved; });
+    await advance(1000);
+    expect(api.put).toHaveBeenCalledTimes(1);
+    expect(control.outbox!.operations).toEqual([expect.objectContaining({ operationType: 'resource-move', state: 'sending' })]);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(sampledClock()).toBe(sampled);
   });
   it('keeps the sampled time frozen through clock ticks and samples again on recovery', async () => {
     advanceServerClock();

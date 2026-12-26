@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useUpsertSelfInspectionDraftEntry } from '../../api/hooks';
-import { raceWithTimeout } from '../../lib/raceWithTimeout';
 
 import { isSelfInspectionEntryDraftDirty } from './selfInspectionEntryDraft';
 import { buildSelfInspectionOutOfToleranceAcknowledgements } from './selfInspectionOutOfToleranceUiState';
@@ -142,15 +141,10 @@ export function useSelfInspectionEntryDrafts({
   /**
    * 送信中の自動保存が終わるまで待つ。保存ボタンが古い版で送って 409 になるのを防ぐ。
    * 呼ぶ側は待つ前に persistInFlightRef を立て、新しい自動保存が始まらないようにする。
-   * 通信が止まって終わらないときは timeoutMs で待つのをやめる(従来どおり送る)。
+   * 通信が切れている間も待つ。先に確定を並べると、つながったとき自動保存と同時に出て 409 になる。
    */
-  const waitForAutosaveIdle = useCallback(async (timeoutMs = 5000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (autosaveInFlight.current) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) return;
-      await raceWithTimeout(autosaveInFlight.current, remaining, undefined);
-    }
+  const waitForAutosaveIdle = useCallback(async () => {
+    while (autosaveInFlight.current) await autosaveInFlight.current;
   }, []);
   useEffect(() => {
     lastAutosavedDraftKeys.current = {};

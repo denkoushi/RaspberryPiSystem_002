@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 
+import { inspectionDrawingKioskDisabledButtonClass } from './inspection-drawing/inspectionDrawingKioskUi';
 import {
   inspectorSlotStateForEntry,
   presentSelfInspectionInspectorSlotState
@@ -27,6 +28,7 @@ type Props = {
   autosaveBadge?: ReactNode;
   headerRight?: ReactNode;
   selectedSlotNotice?: string | null;
+  isSaving?: boolean;
 };
 
 export function SelfInspectionEntrySlotSelector({
@@ -40,7 +42,8 @@ export function SelfInspectionEntrySlotSelector({
   onPointerDownCapture,
   autosaveBadge,
   headerRight,
-  selectedSlotNotice
+  selectedSlotNotice,
+  isSaving = false
 }: Props) {
   return (
     <div className="shrink-0 rounded border border-white/15 bg-slate-800/70 p-1.5">
@@ -83,7 +86,7 @@ export function SelfInspectionEntrySlotSelector({
               key={`${slot.entrySlotKind}-${slot.entryIndex}`}
               type="button"
               aria-pressed={isSelected}
-              disabled={disabled}
+              disabled={isSaving || disabled}
               aria-label={
                 presentation?.ariaLabel ??
                 (isSelected ? `${slot.entrySlotLabel}（選択中）` : slot.entrySlotLabel)
@@ -97,6 +100,7 @@ export function SelfInspectionEntrySlotSelector({
                   tone: presentation?.tone === 'success' ? 'success' : 'default'
                 }),
                 'min-w-0 !min-h-[22px] !px-0 !text-xs tabular-nums',
+                inspectionDrawingKioskDisabledButtonClass,
                 !disabled && !isSelected && presentation?.tone === 'warning' &&
                   '!border-amber-300/70 !bg-amber-950/50 !text-amber-100 hover:!bg-amber-900/70',
                 !disabled && !isSelected && presentation?.tone === 'info' &&

@@ -2,7 +2,7 @@
 title: migration の決まりと、消す変更の宣言
 tags: [DB, migration, CI]
 audience: [開発者, AI]
-last-verified: 2026-12-11
+last-verified: 2026-12-26
 related: [deployment.md, ../plans/deployment-foundation-refactor-execplan.md]
 category: guides
 update-frequency: low
@@ -10,7 +10,7 @@ update-frequency: low
 
 # migration の決まりと、消す変更の宣言
 
-最終更新: 2026-12-11
+最終更新: 2026-12-26
 
 ## 決まり
 
@@ -21,6 +21,7 @@ CI が止めるのは、新しい migration の中の消す・書き換える文
 - 止める文: `DROP`(列・表・制約・索引・既定値・NOT NULL など全部)、`DELETE FROM`、`TRUNCATE`、`RENAME`、列の型の変更(`ALTER COLUMN ... TYPE`)、`SET NOT NULL`、`MERGE ... THEN DELETE`、`SET SCHEMA`。`DO` ブロックは、`EXECUTE` に渡す文字列も含めて中身を全部見る。
 - 通す文の例: `CREATE TABLE`、既定値つきの `ADD COLUMN`、外部キーの `ADD CONSTRAINT`(`ON DELETE CASCADE` を含む)、初期データの `INSERT`、埋め戻しの `UPDATE`、`ALTER TYPE ... ADD VALUE`、`CREATE INDEX`、`CREATE FUNCTION` / `CREATE TRIGGER`(関数の中身と、`AFTER TRUNCATE` などの起動の条件は見ない。消す関数を作ってその migration の中で呼ぶ書き方は、検査をすり抜けるので使わない)、同じ migration で作る一時表の `ON COMMIT DROP`。
 - main にある migration は、もう流れたものとして見ない。中身を書き換えることはできない(本番で未適用のものに限り `scripts/deploy/migration-repairs.json` で直す)。
+- 前の migration と似た SQL を新しい名前で書くのは、ふつうの追加として扱う(関数の作り直しなど)。中の文は、ほかの追加と同じように調べる。
 
 検査は `scripts/ci/check_new_migrations.py`。migration を変えた PR では、CI の `deploy-contract` が必ずこれを流し、落ちれば必須チェック `ci-required` が通らない。本番の反映の経路(`release_pi5`)には検査を入れない。
 

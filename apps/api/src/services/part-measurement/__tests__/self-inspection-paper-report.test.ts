@@ -681,7 +681,7 @@ describe('SelfInspectionPaperImportService', () => {
     tx.selfInspectionLotEntry.findUnique.mockResolvedValue(entry);
     tx.selfInspectionLotEntry.findFirst.mockResolvedValue(entry);
     tx.selfInspectionLotEntry.findUniqueOrThrow.mockResolvedValue(entry);
-    tx.selfInspectionLotEntry.update.mockImplementation(async ({ data }) => Object.assign(entry, data));
+    tx.selfInspectionLotEntry.update.mockImplementation(async ({ data }) => Object.assign(entry, data, { values: entry.values }));
     tx.selfInspectionLotEntry.updateMany.mockResolvedValue({ count: 1 });
     tx.selfInspectionRegistrationPolicyConfig.findUnique.mockResolvedValue(null);
     tx.selfInspectionMeasurementActorAuthentication.findUnique.mockResolvedValue({

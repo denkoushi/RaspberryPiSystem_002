@@ -10,7 +10,7 @@ import { readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '../grinding-
 import { acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, isGrindingPieceKey,
-  sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId, type SessakuPieceLogicalKey, type SessakuPieceSet } from './piece-key.js';
+  readSessakuPieceSetIdsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId, type SessakuPieceLogicalKey, type SessakuPieceSet } from './piece-key.js';
 import { STRING_TRIM_CHARACTERS } from '../grinding-planning-board/shared.js';
 import { stateOrder } from '../grinding-planning-board/state.js';
 
@@ -22,9 +22,16 @@ export async function readOperationDefinitionPieceKeys(tx: Prisma.TransactionCli
 
 /** Definition writers take the same critical -> logical -> board -> row order as piece edits, before the setting row. */
 export async function lockOperationDefinitionPieces(tx: Prisma.TransactionClient, fhincd: string) {
+  return (await lockOperationDefinitionParts(tx, [fhincd])).get(fhincd)!;
+}
+
+/** Piece completion takes no critical lock, so every part must be locked before the board, never part by part. */
+export async function lockOperationDefinitionParts(tx: Prisma.TransactionClient, fhincds: readonly string[]) {
   await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-  const keys = await readOperationDefinitionPieceKeys(tx, fhincd);
-  if (!keys.length) return keys;
+  const parts = new Map<string, SessakuPieceLogicalKey[]>();
+  for (const fhincd of fhincds) parts.set(fhincd, await readOperationDefinitionPieceKeys(tx, fhincd));
+  const keys = [...parts.values()].flat();
+  if (!keys.length) return parts;
   const locked = await acquireSessakuPieceLogicalLocks(tx, keys);
   await acquireSessakuPieceBoardStateLocks(tx);
   const states = await tx.productionScheduleGrindingPlanningBoardProcessState.findMany({
@@ -40,7 +47,7 @@ export async function lockOperationDefinitionPieces(tx: Prisma.TransactionClient
     await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ANY(${rowIds}::text[]) ORDER BY "id" FOR NO KEY UPDATE`;
     await prelockOrderAssignmentReleaseSlots(tx, rowIds);
   }
-  return keys;
+  return parts;
 }
 
 export async function readPieceOperationNumbers(tx: Prisma.TransactionClient, siteKey: string, item: { effectiveResourceCd: string | null; fhincd: string }) {
@@ -121,9 +128,10 @@ export async function reconcileOperationDefinitionPieces(tx: Prisma.TransactionC
   const scopes = new Map(states.map((state) => [state.siteKey, new Set(stateOrder(state))]));
   const displayedSeibans = new Set([...scopes.values()].flatMap((scope) => [...scope]));
   const sets: SessakuPieceSet[] = [];
-  for (let start = 0; start < keys.length; start += 300) {
+  const setIds = await readSessakuPieceSetIdsByKeys(tx, keys);
+  for (let start = 0; start < setIds.length; start += 5000) {
     sets.push(...await tx.productionScheduleSessakuPieceSet.findMany({
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: keys.slice(start, start + 300).map(({ fseiban, fhincd, fsigencd, fkojun, productNo }) => ({ fseiban, fhincd, fsigencd, fkojun, productNo })) },
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: setIds.slice(start, start + 5000) } },
       include: { pieces: { include: { opSplits: true } } }
     }));
   }

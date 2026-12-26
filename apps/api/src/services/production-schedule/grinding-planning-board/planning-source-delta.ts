@@ -1,11 +1,31 @@
 import { createHash } from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { isLastSeenWithinCutoff, scheduleRowPresenceCutoff } from '../schedule-row-presence.service.js';
 import type { PlanningSource } from './shared.js';
 
 /** Above this many changed seibans, one full read is cheaper than the scoped ones. */
 export const MAX_CHANGED_SEIBANS = 400;
 
+// Both read the earlier snapshot from a column named `prev`.
+export const CHANGED_SINCE_PREV = Prisma.sql`xid >= pg_snapshot_xmin(prev) AND NOT pg_visible_in_snapshot(xid, prev)`;
+/** The records cannot tell what changed, so everything must be read again. */
+export const CHANGES_UNKNOWN_SINCE_PREV = Prisma.sql`(
+  pg_snapshot_xmax(prev) > pg_snapshot_xmax(pg_current_snapshot())
+  OR EXISTS (SELECT FROM pg_snapshot_xip(pg_current_snapshot()) AS active(id) WHERE pg_visible_in_snapshot(active.id, prev))
+  OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceCleanup" WHERE "deletedThrough" >= pg_snapshot_xmin(prev))
+  OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceChange" WHERE xid >= pg_snapshot_xmax(pg_current_snapshot())))`;
+
+const optInSources = [
+  'PurchaseOrderLookupRow', 'FkojunstStatusMail',
+  'ProductionScheduleGrindingPlanningBoardOverride',
+  'ProductionScheduleSessakuPieceSet',
+  'ProductionScheduleSessakuPiece',
+  'ProductionScheduleSessakuPieceOpCompletion',
+  'ProductionScheduleSessakuPieceOpSplit',
+  'ProductionScheduleOrderAssignment'
+];
+
+type DeltaOptions = { tables?: readonly string[]; preserveWhitespace?: boolean };
 type Change = { source: string; fseiban: string; previousSeenAt: Date | null };
 export type Delta = { tables: Set<string>; changed: Set<string> };
 
@@ -14,27 +34,23 @@ export async function readSourceSnapshot(client: Prisma.TransactionClient) {
   return row.snapshot;
 }
 
-export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$queryRaw'>, snapshot: string, presence: string) {
+export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$queryRaw'>, snapshot: string, presence: string, options?: DeltaOptions) {
   // A concurrent build can have published a newer snapshot. Never apply changes backwards.
   // One row per table and seiban, however often it changed. A null or older timestamp anywhere means it must be read.
   // xmin, not visibility of the maximum alone, covers every deleted xid including late commits.
   const rows = await client.$queryRaw<Change[]>`
-    WITH previous AS (SELECT ${snapshot}::pg_snapshot AS snap)
+    WITH previous AS (SELECT ${snapshot}::pg_snapshot AS prev)
     SELECT source, fseiban, CASE WHEN bool_and("previousSeenAt" IS NOT NULL) THEN MIN("previousSeenAt") END AS "previousSeenAt"
     FROM "ProductionSchedulePlanningSourceChange", previous
-    WHERE xid >= pg_snapshot_xmin(snap) AND NOT pg_visible_in_snapshot(xid, snap)
+    WHERE ${CHANGED_SINCE_PREV}
+      AND ${options?.tables
+        ? Prisma.sql`(source = '' OR source = ANY(${options.tables}::text[]))`
+        : Prisma.sql`source <> ALL(${optInSources}::text[])`}
     GROUP BY source, fseiban
     UNION ALL
-    SELECT '', '', NULL FROM previous
-    WHERE pg_snapshot_xmax(snap) > pg_snapshot_xmax(pg_current_snapshot())
-       OR EXISTS (SELECT FROM pg_snapshot_xip(pg_current_snapshot()) AS active(id)
-                  WHERE pg_visible_in_snapshot(active.id, snap))
-       OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceCleanup"
-                  WHERE "deletedThrough" >= pg_snapshot_xmin(snap))
-       OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceChange"
-                  WHERE xid >= pg_snapshot_xmax(pg_current_snapshot()))
+    SELECT '', '', NULL FROM previous WHERE ${CHANGES_UNKNOWN_SINCE_PREV}
   `;
-  return collectDelta(rows, presence);
+  return collectDelta(rows, presence, options);
 }
 
 /** False also when the records cannot tell, so callers read again. */
@@ -42,25 +58,27 @@ export async function isSourceUnchanged(...args: Parameters<typeof readSourceDel
   return (await readSourceDelta(...args))?.changed.size === 0;
 }
 
-export function collectDelta(rows: Change[], presence: string): Delta | undefined {
+export function collectDelta(rows: Change[], presence: string, options?: DeltaOptions): Delta | undefined {
   const changed = new Set<string>();
   const tables = new Set<string>();
   const cutoff = scheduleRowPresenceCutoff(presence);
   for (const { source, fseiban, previousSeenAt } of rows) {
+    if (!options?.tables && optInSources.includes(source)) continue;
+    if (source && options?.tables && !options.tables.includes(source)) continue;
     if (!fseiban) return;
     tables.add(source);
     // The trigger stores the oldest prior timestamp per statement/transaction.
     // Never discard an earlier return because a later overlapping import saw it present.
     if (source === 'ProductionScheduleRowSeen' && previousSeenAt &&
         (!cutoff || isLastSeenWithinCutoff(previousSeenAt, cutoff))) continue;
-    // Same normalization as uniqueNonEmpty on registered seibans.
-    changed.add(fseiban.trim());
+    // The load uses the logged BTRIM key. The board uses uniqueNonEmpty.
+    changed.add(options?.preserveWhitespace ? fseiban : fseiban.trim());
     if (changed.size > MAX_CHANGED_SEIBANS) return;
   }
   return { changed, tables };
 }
 
-const sources: Record<string, string[]> = {
+export const sources: Record<string, string[]> = {
   rowsRevision: ['CsvDashboardRow', 'ProductionScheduleRowSeen'],
   excelDue: ['ProductionScheduleDScheduleMinutes'],
   progress: ['ProductionScheduleProgress'],
@@ -92,10 +110,14 @@ const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 export function mergeRows(kept: Rows, added: Rows, replaced: Set<string>): Rows {
   const { source } = kept;
   const next = added.source;
+  const incompleteLanes = new Set(source.incompleteLanes);
+  for (const f of replaced) incompleteLanes.delete(f);
+  for (const f of next.incompleteLanes ?? []) incompleteLanes.add(f);
   return {
     names: { ...kept.names, ...added.names },
     source: {
       ...source,
+      incompleteLanes,
       rows: source.rows.concat(next.rows).sort((a, b) => compare(a.id, b.id)),
       progressRows: source.progressRows.concat(next.progressRows).sort((a, b) => compare(a.rowId, b.rowId)),
       details: new Map([...source.details, ...next.details].sort(([a], [b]) => compare(a, b))),

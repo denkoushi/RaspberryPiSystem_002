@@ -7,6 +7,7 @@ import { updateGrindingPlanningBoardSeibanOrder, updateGrindingPlanningBoardReso
 
 const mocks = vi.hoisted(() => ({
   tx: { productionScheduleGrindingPlanningBoardProcessState: { upsert: vi.fn() }, productionScheduleResourceMaster: { findMany: vi.fn().mockResolvedValue([]) }, productionScheduleGrindingPlanningBoardState: { update: vi.fn() }, $queryRaw: vi.fn(), $executeRaw: vi.fn(), $transaction: vi.fn(), productionScheduleGrindingPlanningBoardOverride: { upsert: vi.fn(), findMany: vi.fn() }, productionScheduleGrindingPlanningBoardTestBar: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) }, productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
+    productionScheduleSessakuPiece: { findMany: vi.fn().mockResolvedValue([]) },
     csvDashboardIngestRun: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardResourceCapacity: { findMany: vi.fn().mockResolvedValue([]) },
     productionScheduleGrindingPlanningBoardSettingsVersion: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -40,9 +41,9 @@ vi.mock('../grinding-planning-board/state.js', async original => {
 });
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
-  readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), acquireSessakuPieceLogicalLocks: vi.fn()
+  readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()), lockSessakuPieceParts: vi.fn()
 }));
-vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn(), acquireProductionScheduleParentRowLocksInTransaction: vi.fn() }));
+vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn() }));
 vi.mock('../grinding-planning-board-resource-minutes.service.js', () => ({ getGrindingPlanningBoardResourceMinutes: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
   getResourceCategoryPolicy: vi.fn().mockResolvedValue({ cuttingExcludedResourceCds: [] }),
@@ -276,6 +277,90 @@ describe('atomic resource move with real item projection', () => {
     return { request, lanes, leftKey: buildGrindingPlanningBoardRowItemId(left.rowData) };
   }
 
+  async function gappedLane(ranks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 19]) {
+    const { planningLaneRevisions } = await import('../grinding-planning-board/lane-revisions.js');
+    const { sessakuPieceKeyFromRow } = await import('../sessaku-pieces/piece-key.js');
+    const rows = ranks.map(rank => ({ ...row, id: String(rank), rowData: { ...row.rowData, FHINCD: 'P' + rank } }));
+    const keys = rows.map(r => buildGrindingPlanningBoardRowItemId(r.rowData));
+    overrides = new Map(rows.map((r, i) => [keys[i]!, savedOverride({ itemKey: keys[i], alternateRank: Number(r.id) })]));
+    const details = new Map(rows.map(r => [r.id, detail]));
+    mocks.source.readWinnerRowsByIds.mockResolvedValue(rows);
+    mocks.source.readWinnerRowsByFseibans.mockResolvedValue(rows);
+    mocks.source.readWinnerRowsByLogicalKeyFseibans.mockResolvedValue(rows);
+    mocks.source.readRowDetails.mockResolvedValue(details);
+    mockLockedRows(...rows.map(r => r.id));
+    const read = () => projectGrindingPlanningBoard({ rows, details, overrides, ranks: { rows: new Map() },
+      seibanOrder: ['S'], category: 'grinding', isResourceInCategory: () => true }).items;
+    const save = (order: number[], moved?: number) => {
+      const before = read();
+      mocks.source.readLaneCandidateKeys.mockResolvedValueOnce(rows.map(r => sessakuPieceKeyFromRow(r.rowData)));
+      return updateGrindingPlanningBoardResourceOrderBulk({ siteKey: 'site', sourceRevision: 'board', resourceCd: '305',
+        laneCategory: 'grinding', laneRevisions: planningLaneRevisions(before, [], () => ['S'], ['305']),
+        ...(moved !== undefined && { movedIds: [keys[moved]!] }),
+        items: order.map(i => ref(before.find(item => item.itemId === keys[i])!)) });
+    };
+    const lanes = () => planningLaneRevisions(read(), [], () => ['S'], ['305']);
+    return { keys, first: keys.slice(0, 10).map((_, i) => i), read, save, lanes };
+  }
+
+  it('writes only the displaced row in a gapped lane and restores the order on undo', async () => {
+    const { keys, first, read, save } = await gappedLane();
+    for (const order of [[...first, 10, 12, 11, 13], [...first, 10, 11, 12, 13]]) {
+      const saved = await save(order);
+      const after = read().sort((a, b) => a.alternateRank! - b.alternateRank!);
+      expect(after.map(item => item.itemId)).toEqual(order.map(i => keys[i]));
+      expect(saved.items.map(ref)).toEqual(after.filter(item => item.itemId === keys[12]).map(ref));
+      expect(saved.items[0]?.alternateRank).toBe(after.find(item => item.itemId === keys[12])?.alternateRank);
+    }
+    expect(writeRanks.mock.calls.map(([sql]) => sql.values[4])).toEqual([[keys[12]], [keys[12]]]);
+  });
+
+  it('does not push the later ranks above a bar brought forward from the end', async () => {
+    const { first, save, read } = await gappedLane(Array.from({ length: 14 }, (_, i) => i + 1));
+    const saved = await save([...first, 13, 10, 11, 12], 13);
+    const after = read().sort((a, b) => a.alternateRank! - b.alternateRank!);
+    expect(after.map(item => item.alternateRank)).toEqual(Array.from({ length: 14 }, (_, i) => i + 1));
+    expect(saved.items.map(ref)).toEqual(after.slice(10).map(ref));
+  });
+
+  it('records the dragged bar even when its number is the only one sent', async () => {
+    const { boardTarget } = await import('@raspi-system/shared-types');
+    mocks.cutting.mockReturnValue(true);
+    try {
+      const { keys, read, lanes } = await gappedLane();
+      const dragged = read().find(item => item.itemId === keys[10])!;
+      await updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', entryOrder: true, movedIds: [keys[10]!],
+        laneRevisions: lanes(), items: [{ ...ref(dragged), alternateRank: 16 }] });
+      const recorded = mocks.tx.$executeRaw.mock.calls.filter(([sql]) =>
+        String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"')).map(call => call.at(-1));
+      expect(recorded).toEqual([[boardTarget('order', keys[10]!)]]);
+    } finally {
+      mocks.cutting.mockReturnValue(false);
+    }
+  });
+
+  it('records the dragged bar when entering it leaves every number as it was', async () => {
+    const { boardTarget } = await import('@raspi-system/shared-types');
+    mocks.cutting.mockReturnValue(true);
+    try {
+      const { keys, read, lanes } = await gappedLane();
+      await updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', entryOrder: true, movedIds: [keys[13]!],
+        laneRevisions: lanes(), items: [{ ...ref(read().find(item => item.itemId === keys[13])!), entered: true }] });
+      const recorded = mocks.tx.$executeRaw.mock.calls.filter(([sql]) =>
+        String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"')).flatMap(call => call.at(-1));
+      expect(recorded).toContain(boardTarget('order', keys[13]!));
+    } finally {
+      mocks.cutting.mockReturnValue(false);
+    }
+  });
+
+  it('numbers a partial request from one because unsent bars keep their ranks', async () => {
+    const { keys, read, save } = await gappedLane();
+    await save([13, 10]);
+    const ranks = new Map(read().map(item => [item.itemId, item.alternateRank]));
+    expect(keys.map(key => ranks.get(key))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 2, 14, 15, 1]);
+  });
+
   it('returns both guarded lanes including untouched origin rows with the saved versions and display fields', async () => {
     const { readMovedLaneItems } = await import('../grinding-planning-board/read.js');
     const { request, lanes } = await guardedMove();
@@ -356,8 +441,9 @@ describe('atomic resource move with real item projection', () => {
     const pieces = await import('../sessaku-pieces/piece-key.js');
     const state = await import('../grinding-planning-board/state.js');
     const locks = await import('../order-assignment/production-schedule-parent-row-lock.service.js');
-    expect(pieces.acquireSessakuPieceLogicalLocks).toHaveBeenCalledOnce(); expect(state.lockState).toHaveBeenCalledOnce();
-    expect(locks.acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['other', 'row']);
+    expect(pieces.lockSessakuPieceParts).toHaveBeenCalledOnce(); expect(state.lockState).toHaveBeenCalledOnce();
+    expect(mocks.tx.$queryRaw.mock.calls[0]![0].join('')).toContain('ORDER BY "id" FOR NO KEY UPDATE');
+    expect(mocks.tx.$queryRaw.mock.calls[0]![2]).toEqual(['other', 'row']);
     expect(locks.acquireProductionScheduleParentRowLockInTransaction).not.toHaveBeenCalled();
     // Only the row lock uses $queryRaw now; the rank upsert uses $executeRaw.
     expect(mocks.tx.$queryRaw).toHaveBeenCalledOnce();
@@ -370,7 +456,7 @@ describe('atomic resource move with real item projection', () => {
     });
     expect(mocks.tx.productionScheduleGrindingPlanningBoardOverride.upsert).toHaveBeenCalledOnce();
     expect(atomic.items.map((item) => item.version)).toEqual([1, 3]);
-    const calls = [pieces.acquireSessakuPieceLogicalLocks, state.lockState, locks.acquireProductionScheduleParentRowLocksInTransaction, mocks.tx.$queryRaw]
+    const calls = [pieces.lockSessakuPieceParts, state.lockState, mocks.tx.$queryRaw]
       .map((fn) => vi.mocked(fn).mock.invocationCallOrder[0]!);
     expect(calls).toEqual([...calls].sort((a, b) => a - b));
   });
@@ -539,6 +625,64 @@ describe('atomic resource move with real item projection', () => {
       const neighbour = project().find((item) => item.itemId === otherKey)!;
       return { siteKey: 'site', sourceRevision: 'board', resourceCd: '581', items: [ref(neighbour)] };
     };
+    const guarded = async () => {
+      const { planningLaneRevisions } = await import('../grinding-planning-board/lane-revisions.js');
+      mocks.source.readWinnerRowsByFseibans.mockResolvedValue([other]);
+      return { ...bulk(), laneCategory: 'grinding' as const, laneRevisions: planningLaneRevisions(project(), [], () => ['S'], ['581']) };
+    };
+    it('discovers winners outside the transaction only for legacy orders', async () => {
+      await updateGrindingPlanningBoardResourceOrderBulk(await guarded());
+      expect(mocks.source.readWinnerRowsByLogicalKeyFseibans).not.toHaveBeenCalled();
+      expect(mocks.source.readWinnerRowsByIds).not.toHaveBeenCalled();
+      await updateGrindingPlanningBoardResourceOrderBulk(bulk());
+      expect(mocks.source.readWinnerRowsByLogicalKeyFseibans).toHaveBeenCalledOnce();
+    });
+    it('preserves guarded order ID errors before starting the transaction', async () => {
+      const { items, ...base } = await guarded();
+      const save = (itemId: string) => updateGrindingPlanningBoardResourceOrderBulk({ ...base, items: [{ ...items[0]!, itemId }] });
+      await expect(save('broken')).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_ITEM_ID' });
+      await expect(updateGrindingPlanningBoardResourceOrderBulk({ ...base, itemIds: ['broken'], itemChecks: [], itemRevisionTags: ['a'] }))
+        .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      await expect(save('row:' + Buffer.from('["S","P","305","1"]').toString('base64url')))
+        .rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      await expect(save('piece:gone')).rejects.toMatchObject({ statusCode: 409, code: 'STALE_SESSAKU_PIECES' });
+      expect(mocks.tx.$transaction).not.toHaveBeenCalled();
+    });
+    it.each([[false, 'STALE_PLANNING_BOARD_LANE'], [true, 'STALE_PLANNING_BOARD_ITEM']])('rejects a missing lane member before writing ranks (source row gone: %s)', async (gone, code) => {
+      const request = await guarded();
+      mocks.source.readWinnerRowsByFseibans.mockResolvedValueOnce([]);
+      if (gone) mocks.source.readWinnerRowsByLogicalKeyFseibans.mockResolvedValueOnce([]);
+      await expect(updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409, code });
+      expect(writeRanks).not.toHaveBeenCalled();
+    });
+    it.each([
+      ['an order', {}, false, ['SENT']],
+      ['a filtered order', { scheduleSource: 'general' as const }, false, ['LISTED']],
+      ['a filtered move', { scheduleSource: 'general' as const }, true, ['SENT', 'LISTED']]
+    ])('locks the parts of the pieces behind %s', async (_, filter, moves, parts) => {
+      const pieces = await import('../sessaku-pieces/piece-key.js');
+      const set = (fhincd: string) => ({ fseiban: 'S', fhincd, fsigencd: '581', fkojun: '10', productNo: '1' });
+      const { items, ...base } = await guarded();
+      const request = { ...base, ...filter, items: [{ ...items[0]!, itemId: 'piece:sent' }] };
+      mocks.tx.productionScheduleSessakuPiece.findMany.mockResolvedValueOnce([{ id: 'sent', pieceSet: set('SENT') }]);
+      if (parts.includes('LISTED')) mocks.tx.productionScheduleSessakuPieceSet.findMany.mockResolvedValueOnce([set('LISTED')]);
+      // The piece is in no lane, so the save stops right after taking its locks.
+      await expect(moves
+        ? updateGrindingPlanningBoardResourceMove({ ...request, move: { ...request.items[0]!, resourceCd: '581' } })
+        : updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409 });
+      expect(pieces.lockSessakuPieceParts).toHaveBeenCalledExactlyOnceWith(mocks.tx, parts.map(set));
+      expect(writeRanks).not.toHaveBeenCalled();
+    });
+    it('locks the replacement winner and rejects the original revision', async () => {
+      const request = await guarded();
+      mocks.source.readWinnerRowsByFseibans.mockResolvedValueOnce([{ ...other, id: 'replacement' }]);
+      mocks.source.readRowDetails.mockResolvedValueOnce(new Map([['replacement', detail]]));
+      mockLockedRows('replacement');
+      await expect(updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
+      const locks = mocks.tx.$queryRaw.mock.calls.filter(([sql]) => [sql].flat().join('').includes('FOR NO KEY UPDATE'));
+      expect(locks.map((call) => call[2])).toEqual([['replacement']]);
+      expect(writeRanks).not.toHaveBeenCalled();
+    });
     it('skips the rank SQL when every override already matches', async () => {
       const previous = savedOverride({ itemKey: otherKey, alternateRank: 1 });
       overrides.set(otherKey, previous);

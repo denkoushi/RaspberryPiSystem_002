@@ -4,7 +4,7 @@ import { BrowserRouter, Routes, matchPath, useLocation } from 'react-router-dom'
 import { HermesPageContextProvider } from '../components/hermes/HermesPageContext';
 import { RouteLoadingScreen } from '../components/RouteLoadingScreen';
 import { AuthProvider } from '../contexts/AuthContext';
-import { registerMobileAppShell } from '../features/mobile-app-shell/registerMobileAppShell';
+import { isKioskViewerPath, registerMobileAppShell } from '../features/mobile-app-shell/registerMobileAppShell';
 import {
   TABLET_INSPECTION_DRAWING_EDITOR_ROUTE, TABLET_INSPECTION_DRAWING_LIBRARY_PATH, TABLET_SELF_INSPECTION_ROUTE
 } from '../features/part-measurement/inspection-drawing/tabletInspectionDrawingRoutes';
@@ -30,6 +30,12 @@ export function TabletInspectionRoot() {
 
 export function TabletInspectionScreens() {
   const { pathname } = useLocation();
+  // Router が入力確認を通過した後にだけ、閲覧専用の入口へ戻す。
+  const viewer = isKioskViewerPath(pathname);
+  useEffect(() => {
+    if (viewer) window.location.reload();
+  }, [viewer]);
+  if (viewer) return null;
   // ほかの画面へ移ったら、読み直さずに App へ渡す。
   if (!ROUTES.some(route => matchPath(route, pathname))) return <Suspense fallback={<RouteLoadingScreen />}><App /></Suspense>;
   return <Screens pathname={pathname} />;

@@ -57,6 +57,56 @@ const readExternal = (tx: Prisma.TransactionClient, rowId: string) =>
 describeDatabase('replaceAllWinnerExternalCompletionStatesFromMailSync', () => {
   afterAll(async () => { await client?.$disconnect(); });
 
+  it.each(['split', 'complete'])('observes a manual %s just before locking the part', async operation => {
+    await fixture(async ({ tx, addRow }) => {
+      const fseiban = randomUUID().slice(0, 12);
+      const productNo = randomUUID().slice(0, 12);
+      const rowId = await addRow(fseiban, productNo);
+      const where = { csvDashboardRowId: rowId };
+      const source = { ...where, csvDashboardId: dashboardId };
+      await tx.productionScheduleOrderSupplement.create({ data: {
+        ...source, sourceCsvDashboardId: dashboardId, productNo, resourceCd: '021', processOrder: '10', plannedQuantity: 5
+      } });
+      const split = () => tx.productionScheduleSessakuPieceSet.create({ data: {
+        csvDashboardId: dashboardId, fseiban, fhincd: 'P', fsigencd: '021', fkojun: '10', productNo,
+        plannedQuantity: 5, nextPosition: 3, pieces: { create: [
+          { position: 1, quantity: 2 }, { position: 2, quantity: 3 }
+        ] }
+      } });
+      const completing = operation === 'complete';
+      if (completing) {
+        await split();
+        await tx.productionScheduleExternalCompletion.create({ data: {
+          ...source, isExternallyCompleted: true, externallyCompletedFromFkojunstMailStatus: true
+        } });
+        await tx.productionScheduleProgress.create({ data: { ...source, isCompleted: true } });
+      }
+      await setMailStatus(tx, rowId, completing ? 'R' : 'C');
+      const execute = tx.$executeRaw.bind(tx);
+      let injected = false;
+      const spy = vi.spyOn(tx, '$executeRaw').mockImplementation((async (...args: Parameters<typeof tx.$executeRaw>) => {
+        if (!injected && String(args[0]).includes("hashtext('sessaku-pieces')")) {
+          injected = true;
+          if (completing) {
+            await tx.productionScheduleSessakuPiece.updateMany({
+              where: { pieceSet: { fseiban } }, data: { isCompleted: true, completedAt: new Date() }
+            });
+          } else await split();
+        }
+        return execute(...args);
+      }) as typeof tx.$executeRaw);
+      try { await replaceAllWinnerExternalCompletionStatesFromMailSync(tx); } finally { spy.mockRestore(); }
+      expect(injected).toBe(true);
+      expect(await readExternal(tx, rowId)).toMatchObject({ isExternallyCompleted: !completing });
+      expect(await tx.productionScheduleProgress.findUnique({ where })).toMatchObject({ isCompleted: true });
+      expect(await tx.productionScheduleSessakuPieceSet.findFirst({
+        where: { fseiban }, include: { pieces: { orderBy: { position: 'asc' } } }
+      })).toMatchObject({ version: 2, pieces: [
+        { quantity: 2, isCompleted: completing }, { quantity: 3, isCompleted: completing }
+      ] });
+    });
+  });
+
   it('rewrites only winners whose completion flags change', async () => {
     await fixture(async ({ tx, prefix, addRow }) => {
       const open = await addRow(`${prefix}-open`);

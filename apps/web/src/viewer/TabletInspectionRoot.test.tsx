@@ -12,7 +12,10 @@ vi.mock('../App', () => { loadApp(); return { default: () => <div>app-content</d
 vi.mock('../components/hermes/HermesPageContext', () => ({ HermesPageContextProvider: ({ children }: { children: ReactNode }) => children }));
 vi.mock('../components/hermes/HermesFloatingChat', () => ({ HermesFloatingChat: () => <div>hermes</div> }));
 vi.mock('../features/kiosk/screen-watch/KioskScreenWatchHost', () => ({ KioskScreenWatchHost: () => <div>watch</div> }));
-vi.mock('../features/mobile-app-shell/registerMobileAppShell', () => ({ registerMobileAppShell: register }));
+vi.mock('../features/mobile-app-shell/registerMobileAppShell', async importOriginal => ({
+  ...await importOriginal<typeof import('../features/mobile-app-shell/registerMobileAppShell')>(),
+  registerMobileAppShell: register
+}));
 vi.mock('../features/part-measurement/inspection-drawing/TabletInspectionDrawingLibrary', () => ({ TabletInspectionDrawingLibraryRoute: () => <div>library</div> }));
 vi.mock('../lib/ui-telemetry', () => ({ uiTelemetry: { trackPageView: vi.fn() } }));
 vi.mock('../pages/kiosk/TabletInspectionDrawingCreatePage', () => ({ default: () => <div>editor</div> }));
@@ -36,6 +39,22 @@ it.each([
   expect(!!screen.queryByText('hermes')).toBe(hermes);
   expect(register).toHaveBeenCalledWith(path);
   expect(loadApp).not.toHaveBeenCalled();
+});
+
+it('検査から閲覧の履歴に戻ると App を読まずに再読み込みする', async () => {
+  const reload = vi.fn();
+  vi.stubGlobal('location', { ...window.location, reload });
+  try {
+    render(<MemoryRouter initialEntries={['/kiosk/viewer', '/kiosk/viewer/self-inspection']}>
+      <Navigator /><TabletInspectionScreens />
+    </MemoryRouter>);
+    await screen.findByText('inspection');
+    act(() => { void navigate(-1); });
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(loadApp).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('ほかの画面へ移ったら App に渡し、戻ると検査の画面を出す', async () => {
