@@ -1,11 +1,14 @@
 import {
-  ENDS_WITH_FORCE, escapeRegExp, type GuideBolt, normalize, readProcedureTorques, STARTS_WITH_PIECE_COUNTER, THREAD_PATTERN, toNewtonMetres
+  ENDS_WITH_FORCE, escapeRegExp, type GuideBolt, normalize, readProcedureTorques, THREAD_PATTERN, toNewtonMetres
 } from './business-hermes-guide-torque.js';
 
+/** 「M8×4本」のように、1つだけの数が長さではなく本数のとき。「本締め」「本体」「個別に」と紛れる書き方は長さとみなし、案内を出さない側にする。 */
+const STARTS_WITH_PIECES = /^\s*(?:本(?![締体])|個(?!別)|[箇かヶカ]所)/;
+
+/** 呼びの長さ。太さの1/4以下はピッチ。残りが2つ以上なら「長さ×本数」なので、後ろの語によらず先の数を長さとする。 */
 function lengthOf(raw: string, diameter: string, after: string) {
-  const dimensions = raw.split(/[x×*]/i).slice(1).map(Number);
-  if (STARTS_WITH_PIECE_COUNTER.test(after)) dimensions.pop();
-  return dimensions.filter((value) => value > Number(diameter) / 4).pop();
+  const sizes = raw.split(/[x×*]/i).slice(1).map(Number).filter((value) => value > Number(diameter) / 4);
+  return sizes.length === 1 && STARTS_WITH_PIECES.test(after) ? undefined : sizes[0];
 }
 
 export function matchesGuideTarget(procedureBody: string, bolt: GuideBolt): boolean {

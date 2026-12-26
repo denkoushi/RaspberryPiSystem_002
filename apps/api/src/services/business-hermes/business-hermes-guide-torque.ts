@@ -18,10 +18,7 @@ export const ENDS_WITH_FORCE = new RegExp(String.raw`(?<![a-z])${FORCE_UNIT}\s*[
 const TORQUE_UNIT = String.raw`[(\s]*(${FORCE_UNIT}\s*[${SEPARATORS}]?\s*(?:[cm]?m|ft|in)|(?:ニュートン|キログラム)[^\s\d、。]*)(?![A-Za-z])`;
 const STARTS_WITH_TORQUE_UNIT = new RegExp(`^${TORQUE_UNIT}`, 'i');
 const STARTS_WITH_RANGE_END = new RegExp(String.raw`^\s*(?:${RANGE})\s*${NUMBER}${TORQUE_UNIT}`, 'i');
-/** ボルトの本数の数え方。「本締め」「本体」「個別に」は数え方ではない。 */
-const PIECE_COUNTER = '本(?![締体])|個(?!別)|[箇かカヶ]所';
-export const STARTS_WITH_PIECE_COUNTER = new RegExp(String.raw`^\s*(?:${PIECE_COUNTER})`);
-const STARTS_WITH_COUNTER = new RegExp(String.raw`^\s*(?:${PIECE_COUNTER}|回|つ|点|周|台|枚|番|段|ページ|秒|分|時(?!計)|度)`);
+const STARTS_WITH_COUNTER = /^\s*(?:回|本(?!締)|個|つ|点|周|台|枚|番|段|[箇かカヶ]所|ページ|秒|分|時(?!計)|度)/;
 /** トルクと取り違えない量の単位。力の N と重さの kg は、トルクの書き損じと区別できないので入れない。 */
 const STARTS_WITH_OTHER_QUANTITY = new RegExp(String.raw`^\s*(?:(?:mm|cm|μm|sec|min|rpm|[kM]?Pa|°C?)(?![A-Za-z]|\s*[${SEPARATORS}]\s*[A-Za-z])|%)`);
 const STARTS_WITH_WORD = /^\s*[\p{Script=Latin}\p{Script=Katakana}]/u;

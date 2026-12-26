@@ -97,6 +97,27 @@ describe('matchesGuideTarget', () => {
     expect(matchesGuideTarget(body, { ...bolt, boltSpec })).toBe(expected);
   });
 
+  describe('呼びの長さ・本数・後ろの語の組み合わせ', () => {
+    const words = ['', '本締め', '締め付け', '締結', '本体に固定', '個別に締付', '別々に締付'];
+    const cases = words.flatMap((word) => ['', ' '].flatMap((gap) => [
+      // 長さが書いてあれば、本数や後ろの語によらず長さで決まる。
+      ...['', '×4本', ' × 4 本', '×4個', '×4箇所'].flatMap((count) => [
+        [`M8×25${count}${gap}${word} 24 N·m`, true],
+        [`M8×16${count}${gap}${word} 24 N·m`, false],
+        [`M8×1.25×25${count}${gap}${word} 24 N·m`, true],
+        [`M8×1.25×16${count}${gap}${word} 24 N·m`, false]
+      ] as const),
+      // 長さが無ければ太さで決まる。
+      [`M8${gap}${word} 24 N·m`, true] as const,
+      // 「×4本締め」は「4本・締め」とも「長さ4・本締め」とも読めるので止める。
+      [`M8×4本${gap}${word} 24 N·m`, gap !== '' || !word.startsWith('締')] as const
+    ]));
+
+    it.each(cases)('%s → %s', (body, expected) => {
+      expect(matchesGuideTarget(body, bolt)).toBe(expected);
+    });
+  });
+
   it.each(['M5×10 4.5±0.5 N·m', 'M5×10 46±5 kgf·cm'])('%s の許容差は比較しない', (body) => {
     expect(matchesGuideTarget(body, {
       ...bolt, boltSpec: 'M5×10', nominalTorque: new Prisma.Decimal(4.5),
