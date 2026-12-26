@@ -19,8 +19,7 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   csvDashboardIngestRun: { create: mocks.createRun, update: mocks.updateRun, findMany: vi.fn().mockResolvedValue([]) },
   csvDashboardRow: { findMany: mocks.findRows, createMany: mocks.createMany, update: mocks.updateRow },
   productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
-  productionScheduleFkojunstMailStatus: { findFirst: vi.fn().mockResolvedValue(null) },
-  productionScheduleFkojunstResourceSwapEvidence: { findFirst: vi.fn().mockResolvedValue(null) },
+  $queryRaw: vi.fn().mockResolvedValue([]),
   $executeRaw: vi.fn(),
   $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback({
     csvDashboardIngestRun: { update: mocks.updateRun }, $queryRaw: vi.fn(), $executeRaw: vi.fn(),

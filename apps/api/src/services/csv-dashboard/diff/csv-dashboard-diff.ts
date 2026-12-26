@@ -66,6 +66,9 @@ type MaxProductNoDiffOptions = {
   preferLaterUnparseableDuplicate?: boolean;
 };
 
+/** 中身が同じ行を書き直すまでの最長日数。 */
+export const UNCHANGED_ROW_MAX_REFRESH_DAYS = 37;
+
 const resolveProductNo = (rowData: Prisma.JsonValue, productNoColumn: string): bigint | null => {
   const value = (rowData as Record<string, unknown> | null | undefined)?.[productNoColumn];
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0) {
@@ -174,7 +177,7 @@ export function computeCsvDashboardDedupDiff(params: {
     for (const char of hash) {
       jitterHash = (Math.imul(jitterHash, 31) + char.charCodeAt(0)) >>> 0;
     }
-    const refreshAfterMs = (23 + jitterHash % 15) * 24 * 60 * 60 * 1000;
+    const refreshAfterMs = (UNCHANGED_ROW_MAX_REFRESH_DAYS - 14 + jitterHash % 15) * 24 * 60 * 60 * 1000;
     return existing.occurredAt.getTime() > now.getTime() - refreshAfterMs &&
       isDeepStrictEqual(JSON.parse(JSON.stringify(incoming.data)), existing.rowData);
   };

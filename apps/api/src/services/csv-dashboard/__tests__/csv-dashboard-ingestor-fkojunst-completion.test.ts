@@ -61,6 +61,7 @@ vi.mock('../../../lib/prisma.js', () => ({
     csvDashboardRow: {
       createMany: prismaCsvDashboardRowCreateMany,
     },
+    $queryRaw: vi.fn().mockResolvedValue([]),
     $transaction: prismaTransaction,
   },
 }));

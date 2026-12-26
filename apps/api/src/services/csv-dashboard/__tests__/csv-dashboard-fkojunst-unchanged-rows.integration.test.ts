@@ -21,10 +21,16 @@ const mailRow = (status: string, resource: string, date = DATE, productNo = PROD
   ['10', status, resource, productNo, date];
 
 let mailSeq = 0;
-const ingest = async (...rows: string[][]) => {
+const publish = async () =>
+  runFkojunstMailReplacementTransaction(prisma, await loadFkojunstMailSyncSnapshot(prisma));
+/** 取り込みだけ(反映しない)。 */
+const receive = (...rows: string[][]) => {
   const csv = [['FKOJUN', 'FKOJUNST', 'FKOTEICD', 'FSEZONO', 'FUPDTEDT'], ...rows].map((row) => row.join(',')).join('\n');
-  const result = await new CsvDashboardIngestor().ingestFromGmail(MAIL, csv, `fkojunst-unchanged-${++mailSeq}`);
-  await runFkojunstMailReplacementTransaction(prisma, await loadFkojunstMailSyncSnapshot(prisma));
+  return new CsvDashboardIngestor().ingestFromGmail(MAIL, csv, `fkojunst-unchanged-${++mailSeq}`);
+};
+const ingest = async (...rows: string[][]) => {
+  const result = await receive(...rows);
+  await publish();
   return result;
 };
 
@@ -42,6 +48,15 @@ const storedRows = async () => new Map(
     return [`${data.FKOTEICD}:${data.FSEZONO}`, row];
   })
 );
+
+const addScheduleRow = (productNo: string, seiban: string) =>
+  prisma.csvDashboardRow.create({
+    data: {
+      csvDashboardId: SCHEDULE,
+      occurredAt: new Date(),
+      rowData: { ProductNo: productNo, FSEIBAN: seiban, FHINCD: 'MD004250000', FKOJUN: '10', FSIGENCD: '021' },
+    },
+  });
 
 const cleanup = async () => {
   await prisma.csvDashboard.deleteMany({ where: { id: { in: [SCHEDULE, MAIL] } } });
@@ -64,13 +79,7 @@ describe('状態メールの中身が同じ行は書き直さない (PostgreSQL)
       },
     });
     await prisma.csvDashboard.create({ data: { id: MAIL, ...buildProductionScheduleFkojunstStatusMailDashboardDefinition() } });
-    await prisma.csvDashboardRow.create({
-      data: {
-        csvDashboardId: SCHEDULE,
-        occurredAt: new Date(),
-        rowData: { ProductNo: PRODUCT_NO, FSEIBAN: 'BA1S6351', FHINCD: 'MD004250000', FKOJUN: '10', FSIGENCD: '021' },
-      },
-    });
+    await addScheduleRow(PRODUCT_NO, 'BA1S6351');
   });
 
   afterAll(async () => {
@@ -108,5 +117,44 @@ describe('状態メールの中身が同じ行は書き直さない (PostgreSQL)
     await ingest(mailRow('S', '021'));
     await ingest(mailRow('R', '021', 'unparseable'), mailRow('S', '021'));
     expect(await currentStatus('021')).toBe('S');
+  });
+
+  it('takes back a stored row for a product that is not yet scheduled', async () => {
+    const productNo = '0003950309';
+    for (const [status, date] of [['S', DATE], ['R', 'unparseable'], ['S', DATE]]) {
+      await ingest(mailRow(status!, '021', date, productNo));
+    }
+    await addScheduleRow(productNo, 'BA1S6359');
+    await publish();
+    expect(await currentStatus('021')).toBe('S');
+  });
+
+  it('takes back a stored row when the unparseable run was never published', async () => {
+    await ingest(mailRow('S', '021'));
+    await receive(mailRow('R', '021', 'unparseable'));
+    await ingest(mailRow('S', '021'));
+    expect(await currentStatus('021')).toBe('S');
+  });
+
+  it('takes back the newer readable row after an unparseable row and an older readable row', async () => {
+    const p1 = mailRow('S', '021', '12/10/2026 10:00:00');
+    await ingest(p1);
+    await ingest(mailRow('R', '021', 'unparseable'));
+    await ingest(mailRow('P', '021', '12/05/2026 10:00:00'));
+    await ingest(p1);
+    expect(await currentStatus('021')).toBe('S');
+  });
+
+  it('keeps skipping other processes while one has an unparseable row', async () => {
+    await ingest(mailRow('S', '021'), mailRow('S', '301'));
+    const key = `301:${PRODUCT_NO}`;
+    const before = (await storedRows()).get(key);
+
+    const result = await ingest(mailRow('R', '021', 'unparseable'), mailRow('S', '021'), mailRow('S', '301'));
+
+    const after = (await storedRows()).get(key);
+    expect(after?.updatedAt).toEqual(before?.updatedAt);
+    expect(after?.sourceIngestRunId).toBe(before?.sourceIngestRunId);
+    expect(after?.sourceIngestRunId).not.toBe(result.ingestRunId);
   });
 });
