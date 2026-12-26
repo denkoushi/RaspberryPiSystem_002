@@ -6,31 +6,52 @@ import { sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItem
 import { scopeKey } from './planningBoardProjection';
 import { readRecoveryBoard } from './planningBoardResolution';
 
-import type { OutboxData } from './planningBoardOutbox';
+import type { OutboxData, Result } from './planningBoardOutbox';
 import type { GrindingPlanningBoardResponse as Board, PlanningBoardOperation as Operation } from '@raspi-system/shared-types';
 
 // A placement names only its destination. A source-only order must also wait.
 export function waitsForDeparture(data: OutboxData, placement: Operation, next: Operation) {
   const lanes = next.expected.laneRevisions;
-  if (!lanes || placement.operationType !== 'placements' || placement.siteKey !== next.siteKey || placement.plant !== next.plant) return false;
-  const moved = new Set(placement.expected.items.map(i => i.itemId));
+  if (!lanes || placement.siteKey !== next.siteKey || placement.plant !== next.plant) return false;
+  const omitted = 'omitLaneRevisions' in placement.payload && placement.payload.omitLaneRevisions;
+  if (!omitted && placement.operationType !== 'placements') return false;
+  const moved = new Set(omitted ? placement.targetIds : placement.expected.items.map(i => i.itemId));
   return data.bases[scopeKey(placement)]?.items.some(i => moved.has(i.itemId) && lanes[laneKey(planningBoardItemResource(i))]);
 }
 
+// Matches no revision, so later orders keep their old guard until the board itself is read again.
+const CHANGED_ELSEWHERE = '';
+
 export function markPlacedLane(data: OutboxData, key: string, resource: string | null | undefined) {
   const lane = laneKey(resource), revision = data.bases[key].laneRevisions?.[lane];
-  if (revision) ((data.placedLanes ??= {})[key] ??= {})[lane] = revision;
+  if (revision && data.placedLanes?.[key]?.[lane] !== CHANGED_ELSEWHERE) ((data.placedLanes ??= {})[key] ??= {})[lane] = revision;
 }
 
-// Compare the acknowledged rows, including completed bars that still contribute to the lane revision.
-function laneRows(board: Board, lane: string) {
-  const rows = board.items.filter(i => !i.standardHoursMissing && laneKey(planningBoardItemResource(i)) === lane);
+export function markOmittedLanes(data: OutboxData, key: string, op: Operation, result: Result) {
+  if (!('omitLaneRevisions' in op.payload && op.payload.omitLaneRevisions)) return;
+  const targets = new Set(op.targetIds);
+  const before = data.bases[key].items.filter(i => targets.has(i.itemId));
+  const after = result.pieceResult?.parentItem ? [result.pieceResult.parentItem] : result.items;
+  for (const row of [...before, ...after]) markPlacedLane(data, key, planningBoardItemResource(row));
+  // A returned sibling may already have been changed, or moved to another lane, by another terminal.
+  for (const row of before) {
+    const previous = result.previousItemRevisions?.[row.itemId];
+    if (!previous || previous === row.itemRevision) continue;
+    for (const changed of [row, ...after.filter(i => i.itemId === row.itemId)]) {
+      ((data.placedLanes ??= {})[key] ??= {})[laneKey(planningBoardItemResource(changed))] = CHANGED_ELSEWHERE;
+    }
+  }
+}
+
+function laneRows(board: Board, lane: string, filter?: string) {
+  const rows = board.items.filter(i => !i.standardHoursMissing && laneKey(planningBoardItemResource(i)) === lane &&
+    (i.quantityWarning || (filter !== 'incomplete' || !i.isCompleted) && (filter !== 'complete' || i.isCompleted)));
   const tests = board.testBars?.filter(t => !t.deletedAt && laneKey(t.resourceCd) === lane).sort((a, b) => a.sequence - b.sequence);
   return [...sortGrindingPlanningBoardItems(rows, board.registeredFseibans, 'resource', 'alternate', board), ...tests ?? []];
 }
 
-function matches(base: Board, board: Board, lane: string) {
-  const before = laneRows(base, lane), after = laneRows(board, lane);
+function matches(base: Board, board: Board, lane: string, filter?: string) {
+  const before = laneRows(base, lane, filter), after = laneRows(board, lane);
   return before.length === after.length && before.every((row, index) => {
     const other = after[index]!;
     return row.itemId === other.itemId && row.itemRevision === other.itemRevision && row.version === other.version &&
@@ -50,7 +71,7 @@ export async function checkPlacedLanes(data: OutboxData, op: Operation, key: str
   const base = data.bases[key];
   const board = await readRecoveryBoard(op, base, data.baseQueries?.[key]);
   if (lanes.some(lane => !board.laneRevisions?.[lane])) throw new Error('Missing lane revision');
-  const conflict = lanes.some(lane => !matches(base, board, lane));
+  const conflict = lanes.some(lane => !matches(base, board, lane, data.baseQueries?.[key]?.completionFilter));
   return (d: OutboxData) => {
     if (conflict) {
       const current = d.operations.find(o => o.operationId === op.operationId)!;

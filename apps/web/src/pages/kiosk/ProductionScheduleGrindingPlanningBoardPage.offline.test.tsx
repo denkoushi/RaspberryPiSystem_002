@@ -423,7 +423,7 @@ describe('planning board offline page', () => {
     expect(undo).toBeEnabled();
     fireEvent.click(undo);
     await advance();
-    expect(put.mock.calls.map(([, body]) => body)).toEqual([{ intent: 'complete' }, { intent: 'incomplete' }]);
+    expect(put.mock.calls.map(([, body]) => body)).toEqual([{ intent: 'complete', laneCategory: 'grinding' }, { intent: 'incomplete', laneCategory: 'grinding' }]);
     expect(screen.getByTestId('planning-board-item-a')).toBeVisible();
   });
   it.each(['complete', 'incomplete'] as const)('requires a new rank selection after rereading the unproven lane changed by %s', async (intent) => {
@@ -445,7 +445,7 @@ describe('planning board offline page', () => {
     if (intent === 'complete') complete();
     else fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
     await advance();
-    expect(put).toHaveBeenLastCalledWith(expect.stringContaining('/completion'), { intent });
+    expect(put).toHaveBeenLastCalledWith(expect.stringContaining('/completion'), { intent, laneCategory: 'grinding' });
     const selectRank = () => {
       fireEvent.click(screen.getByRole('button', { name: '部品Bの個別指定' }));
       fireEvent.click(within(screen.getByRole('dialog', { name: '順位を選択' })).getByRole('button', { name: '1', exact: true }));

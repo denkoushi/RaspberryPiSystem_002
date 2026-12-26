@@ -353,7 +353,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       fireEvent.click(within(screen.getByTestId(`planning-board-item-${head.itemId}`)).getByRole('button', { name: /の数量/ }));
       const action = screen.getByRole('button', { name: '工程20の前で分ける' });
       await waitFor(() => expect(action).toBeEnabled()); fireEvent.click(action);
-      await waitFor(() => expect(mocks.opSplit).toHaveBeenCalledWith({ itemId: head.itemId, expectedPieceSetVersion: 4, itemRevision: head.itemRevision, fromOpNo: 20 }));
+      await waitFor(() => expect(mocks.opSplit).toHaveBeenCalledWith({ laneCategory: 'grinding', itemId: head.itemId, expectedPieceSetVersion: 4, itemRevision: head.itemRevision, fromOpNo: 20 }));
       await waitFor(() => expect(within(screen.getByTestId(`planning-board-item-${suffix.itemId}`)).getByRole('checkbox')).toBeChecked());
       fireEvent.click(within(screen.getByTestId(`planning-board-item-${suffix.itemId}`)).getByRole('button', { name: /の数量/ }));
       const merge = screen.getByRole('button', { name: 'まとめる' });
@@ -470,7 +470,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(screen.queryByText('一覧を読み込み中…')).not.toBeInTheDocument();
       await act(async () => { finish({ pieces: [] }); });
       await waitFor(() => expect(screen.queryByRole('dialog', { name: '数量' })).not.toBeInTheDocument());
-      await waitFor(() => expect(mocks.completion).toHaveBeenCalledExactlyOnceWith({ rowId: data.items.find((item) => item.itemId === 'c')!.sourceRowId, intent: 'complete' }));
+      await waitFor(() => expect(mocks.completion).toHaveBeenCalledExactlyOnceWith({ laneCategory: 'grinding', rowId: data.items.find((item) => item.itemId === 'c')!.sourceRowId, intent: 'complete' }));
       for (const item of affected) expect(within(screen.getByTestId(`planning-board-item-${item.itemId}`)).getByRole('checkbox')).not.toBeChecked();
     });
 
@@ -631,7 +631,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(mocks.completion).toHaveBeenCalledTimes(1);
       await act(async () => { saved({ pieces: splitBoard().items }); });
       await waitFor(() => expect(mocks.completion).toHaveBeenCalledTimes(2));
-      expect(mocks.completion).toHaveBeenLastCalledWith({ rowId: 'source-c', intent: 'incomplete' });
+      expect(mocks.completion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', rowId: 'source-c', intent: 'incomplete' });
       expect(screen.getByTestId('planning-board-item-c')).toBeInTheDocument();
     });
     it.each(['split', 'merge'] as const)('clears affected selections in every category after %s and keeps unrelated selections', async (operation) => {
@@ -906,7 +906,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       renderSeibanBoard();
       fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: /の数量/ }));
       await waitFor(() => expect(screen.getByRole('button', { name: '2つに分ける' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: '2つに分ける' }));
-      await waitFor(() => expect(mocks.pieceSplit).toHaveBeenCalledExactlyOnceWith({ parentItemId: 'a', quantities: [2, 3], expectedPieceSetVersion: 0, itemRevision: 'revision-a' }));
+      await waitFor(() => expect(mocks.pieceSplit).toHaveBeenCalledExactlyOnceWith({ laneCategory: 'grinding', parentItemId: 'a', quantities: [2, 3], expectedPieceSetVersion: 0, itemRevision: 'revision-a' }));
       await waitFor(() => expect(mocks.refetch).toHaveBeenCalled());
     });
     it.each([2, 5])('hands focus to the first new piece after splitting quantity %s (including unsplittable pieces)', async (quantity) => {
@@ -964,7 +964,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       fireEvent.click(within(screen.getByTestId('planning-board-item-piece:0')).getByRole('button', { name: '完了にする' }));
       await screen.findByText('完了にしました');
       fireEvent.click(within(screen.getByTestId('planning-board-item-piece:1')).getByRole('button', { name: '完了にする' }));
-      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenLastCalledWith({ pieceId: 'id-1', intent: 'complete',
+      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', pieceId: 'id-1', intent: 'complete',
         expectedPieceSetVersion: 5, itemRevision: 'saved-1' }));
       expect(mocks.pieceCompletion).toHaveBeenCalledTimes(2);
       expect(mocks.refetch).toHaveBeenCalledTimes(2);
@@ -985,7 +985,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       await act(async () => finish({ pieces }));
       mocks.pieceCompletion.mockResolvedValue({ pieces });
       clickComplete(1);
-      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenLastCalledWith({ pieceId: 'id-1', intent: 'complete', expectedPieceSetVersion: 5, itemRevision: 'saved-1' }));
+      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', pieceId: 'id-1', intent: 'complete', expectedPieceSetVersion: 5, itemRevision: 'saved-1' }));
     });
     it('uses the GET revision for a split after only the parent CSV changed at the same piece set and own version', async () => {
       let data = splitBoard();
@@ -1106,13 +1106,13 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       mocks.pieceCompletion.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
       renderSeibanBoard();
       fireEvent.click(within(screen.getByTestId('planning-board-item-piece:0')).getByRole('button', { name: '完了にする' }));
-      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenCalledExactlyOnceWith({ pieceId: 'id-0', intent: 'complete', expectedPieceSetVersion: 4, itemRevision: 'revision-a' }));
+      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenCalledExactlyOnceWith({ laneCategory: 'grinding', pieceId: 'id-0', intent: 'complete', expectedPieceSetVersion: 4, itemRevision: 'revision-a' }));
       expect(within(screen.getByTestId('planning-board-item-piece:1')).getByRole('button', { name: '完了にする' })).toBeDisabled();
       const saved = { ...data.items[0]!, isCompleted: true, itemRevision: 'saved', pieceSetVersion: 5 };
       await act(async () => finish({ pieces: [saved, { ...data.items[1], pieceSetVersion: 5 }] }));
       mocks.pieceCompletion.mockResolvedValue({ pieces: [{ ...saved, isCompleted: false }] });
       fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
-      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenLastCalledWith({ pieceId: 'id-0', intent: 'incomplete', expectedPieceSetVersion: 5, itemRevision: 'saved' }));
+      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', pieceId: 'id-0', intent: 'incomplete', expectedPieceSetVersion: 5, itemRevision: 'saved' }));
       expect(mocks.completion).not.toHaveBeenCalled();
     });
     it('updates piece merge controls when selection changes in another seiban pane', () => {
@@ -1134,7 +1134,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       for (const item of data.items) fireEvent.click(within(screen.getByTestId(`planning-board-item-${item.itemId}`)).getByRole('checkbox'));
       fireEvent.click(within(screen.getByTestId('planning-board-item-piece:0')).getByRole('button', { name: /の数量/ }));
       await waitFor(() => expect(screen.getByRole('button', { name: 'まとめる' })).toBeEnabled()); fireEvent.click(screen.getByRole('button', { name: 'まとめる' }));
-      await waitFor(() => expect(mocks.pieceMerge).toHaveBeenCalledExactlyOnceWith({ parentItemId: 'a', pieceIds: ['id-0', 'id-1'], expectedPieceSetVersion: 4,
+      await waitFor(() => expect(mocks.pieceMerge).toHaveBeenCalledExactlyOnceWith({ laneCategory: 'grinding', parentItemId: 'a', pieceIds: ['id-0', 'id-1'], expectedPieceSetVersion: 4,
         itemRevisions: { 'piece:0': 'revision-a', 'piece:1': 'revision-a' } }));
     });
     it('refreshes on piece completion conflict without automatically resending', async () => {
@@ -1843,7 +1843,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const row = screen.getByTestId('planning-board-item-a');
     fireEvent.click(within(row).getByRole('checkbox'));
     fireEvent.click(within(row).getByRole('button', { name: '完了にする' }));
-    await waitFor(() => expect(mocks.completion).toHaveBeenCalledWith({ rowId: 'source-a', intent: 'complete' }));
+    await waitFor(() => expect(mocks.completion).toHaveBeenCalledWith({ laneCategory: 'grinding', rowId: 'source-a', intent: 'complete' }));
     expect(await screen.findByText('完了にしました')).toBeVisible();
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ['kiosk-grinding-planning-board'], predicate: expect.any(Function), refetchType: 'none'
@@ -1852,7 +1852,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.queryByTestId('planning-board-item-a')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
     expect(within(screen.getByTestId('planning-board-item-a')).getByRole('checkbox')).not.toBeChecked();
-    await waitFor(() => expect(mocks.completion).toHaveBeenLastCalledWith({ rowId: 'source-a', intent: 'incomplete' }));
+    await waitFor(() => expect(mocks.completion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', rowId: 'source-a', intent: 'incomplete' }));
     expect(screen.queryByText('完了にしました')).not.toBeInTheDocument();
   });
 
@@ -1933,7 +1933,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(all).toHaveAttribute('aria-pressed', 'false');
       expect(mocks.completion).not.toHaveBeenCalled();
       await act(async () => { finish({ sourceRevision: 'board-2', itemRevision: 'rank-saved', overrideVersion: 1 }); });
-      await waitFor(() => expect(mocks.completion).toHaveBeenCalledExactlyOnceWith({ rowId: 'source-a', intent: 'complete' }));
+      await waitFor(() => expect(mocks.completion).toHaveBeenCalledExactlyOnceWith({ laneCategory: 'grinding', rowId: 'source-a', intent: 'complete' }));
       expect(all).toHaveAttribute('aria-pressed', 'true');
       expect(mocks.refetch).toHaveBeenCalledTimes(1);
     });
@@ -1970,7 +1970,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.queryByText('完了にしました')).not.toBeInTheDocument();
     await complete('c');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' })); });
-    expect(mocks.completion).toHaveBeenLastCalledWith({ rowId: 'source-c', intent: 'incomplete' });
+    expect(mocks.completion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', rowId: 'source-c', intent: 'incomplete' });
     page.unmount();
   });
 
@@ -2021,7 +2021,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '完了', exact: true }));
     fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '未完了に戻す' }));
     expect(screen.queryByTestId('planning-board-item-a')).not.toBeInTheDocument();
-    await waitFor(() => expect(mocks.completion).toHaveBeenCalledWith({ rowId: 'source-a', intent: 'incomplete' }));
+    await waitFor(() => expect(mocks.completion).toHaveBeenCalledWith({ laneCategory: 'grinding', rowId: 'source-a', intent: 'incomplete' }));
     await act(async () => resolve({}));
   });
 
@@ -2038,7 +2038,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     mocks.completion.mockImplementationOnce(() => new Promise((resolvePromise) => { resolve = resolvePromise; }));
     fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
     expect(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' })).toBeDisabled();
-    await waitFor(() => expect(mocks.completion).toHaveBeenLastCalledWith({ rowId: 'source-a', intent: 'incomplete' }));
+    await waitFor(() => expect(mocks.completion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', rowId: 'source-a', intent: 'incomplete' }));
     await act(async () => resolve({}));
   });
 

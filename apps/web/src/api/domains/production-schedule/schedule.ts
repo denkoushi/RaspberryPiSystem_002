@@ -1,4 +1,4 @@
-import { boardHeaders, type BoardRequestId , PlanningBoardOperationRequest, ProductionSchedulePlant, ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
+import { boardHeaders, type BoardRequestId , PlanningBoardOperationRequest, GrindingPlanningBoardCategory, ProductionSchedulePlant, ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankResponse, GrindingPlanningBoardSpecialDue, MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
 
 import { api } from '../../http';
 
@@ -133,7 +133,7 @@ export async function savePlanningBoardCompletion(
   { rowId, ...body }: Extract<PlanningBoardOperationRequest, { operationType: 'completion' }>['payload'], operationId: BoardRequestId
 ) {
   const { data } = await api.put<{ itemId: string; itemRevision: string; overrideVersion: number; isCompleted: boolean;
-    sourceRevision: string; laneRevisions: Record<string, string>; previousLaneRevisions: Record<string, string> }>(
+    sourceRevision: string; laneRevisions?: Record<string, string>; previousLaneRevisions?: Record<string, string> }>(
     `/kiosk/production-schedule/${encodeURIComponent(rowId)}/completion`, body,
     boardHeaders(operationId));
   return data;
@@ -141,7 +141,8 @@ export async function savePlanningBoardCompletion(
 
 export async function setKioskProductionScheduleRowCompletion(
   rowId: string,
-  intent: KioskProductionScheduleCompletionIntent
+  intent: KioskProductionScheduleCompletionIntent,
+  laneCategory?: GrindingPlanningBoardCategory
 ) {
   const { data } = await api.put<{
     success: boolean;
@@ -159,7 +160,7 @@ export async function setKioskProductionScheduleRowCompletion(
       txShiftAssignmentsCount: number | null;
       hadAssignment: boolean;
     };
-  }>(`/kiosk/production-schedule/${rowId}/completion`, { intent });
+  }>(`/kiosk/production-schedule/${rowId}/completion`, laneCategory ? { intent, laneCategory } : { intent });
   return data;
 }
 
