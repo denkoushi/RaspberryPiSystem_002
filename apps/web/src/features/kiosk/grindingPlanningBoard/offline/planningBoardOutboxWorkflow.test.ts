@@ -56,6 +56,57 @@ beforeEach(() => {
   });
 });
 
+it('commits against the same marker without reading or copying unchanged items', async () => {
+  const changed = vi.fn<(data: OutboxData) => void>();
+  const box = createPlanningBoardOutbox('d', { send, canSend, current: () => true, changed });
+  const input = structuredClone({ ...base, ...move, targetIds: ['i'] });
+  const items = input.board.items;
+  const pending = box.enqueue(input);
+  input.payload.move.resourceCd = 'C';
+  input.board.items = [];
+  await pending;
+  const first = changed.mock.calls[0][0];
+  const snapshot = structuredClone(first);
+  expect(first.bases[scopeKey(base)].items).toBe(items);
+  expect(first.operations[0].payload).toEqual(move.payload);
+  get.mockClear();
+  await box.enqueue({ ...base, ...mount, targetIds: ['i'] });
+  expect(get.mock.calls).toEqual([['outbox-version:d']]);
+  const second = changed.mock.calls[1][0];
+  expect(second.bases[scopeKey(base)]).toBe(first.bases[scopeKey(base)]);
+  expect(second.bases[scopeKey(base)].items[0]).toBe(items[0]);
+  expect(second).toEqual(stored);
+  const beforeReplay = structuredClone(second);
+  await box.replay();
+  expect(first).toEqual(snapshot);
+  expect(second).toEqual(beforeReplay);
+});
+
+it('keeps an intervening write from another tab when committing', async () => {
+  const box = create();
+  await box.enqueue({ ...base, ...move, targetIds: ['i'] });
+  await enqueue(mount);
+  get.mockClear();
+  await box.enqueue({ ...base, ...completion(false), targetIds: ['i'] });
+  expect(get.mock.calls).toEqual([['outbox-version:d'], ['d']]);
+  expect(stored!.operations.map(op => op.operationType)).toEqual(['resource-move', 'overrides', 'completion']);
+});
+
+it('does not postpone the full read with each commit', async () => {
+  const box = create();
+  const start = Date.now();
+  const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+  try {
+    await box.enqueue({ ...base, ...move, targetIds: ['i'] });
+    now.mockReturnValue(start + 200_000);
+    await box.savePairs('s', []);
+    stored!.sequence = 10;
+    now.mockReturnValue(start + 300_000);
+    await box.enqueue({ ...base, ...mount, targetIds: ['i'] });
+    expect(stored!.sequence).toBe(11);
+  } finally { now.mockRestore(); }
+});
+
 it('polls only the marker after draining the queue and keeps the same board reference', async () => {
   const changed = vi.fn();
   const box = createPlanningBoardOutbox('d', { send, canSend, current: () => true, changed });
