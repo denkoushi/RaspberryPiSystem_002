@@ -15,7 +15,7 @@ import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, boardHeaders, type BoardRequestI
   GrindingPlanningBoardCategory,
   GrindingPlanningBoardItem,
   GrindingPlanningBoardScheduleSource,
-  GrindingPlanningBoardOverridesResponse,
+  GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardPlacementsRequest,
   GrindingPlanningBoardResponse,
   GrindingPlanningBoardLoadResponse,
   GrindingPlanningBoardView,
@@ -241,6 +241,14 @@ export async function dismissKioskGrindingPlanningBoardMountBlinks(items: readon
 export async function updateKioskGrindingPlanningBoardPins(payload: GrindingPlanningBoardPinsRequest, operationId?: BoardRequestId): Promise<GrindingPlanningBoardOverridesResponse> {
   const { data } = await api.put<GrindingPlanningBoardOverridesResponse>(
     '/kiosk/production-schedule/grinding-planning-board/pins', payload,
+    ...(operationId === undefined ? [] : [boardHeaders(operationId)])
+  );
+  return data;
+}
+
+export async function updateKioskGrindingPlanningBoardPlacements(payload: GrindingPlanningBoardPlacementsRequest, operationId?: BoardRequestId) {
+  const { data } = await api.put<GrindingPlanningBoardOverridesResponse>(
+    '/kiosk/production-schedule/grinding-planning-board/placements', payload,
     ...(operationId === undefined ? [] : [boardHeaders(operationId)])
   );
   return data;

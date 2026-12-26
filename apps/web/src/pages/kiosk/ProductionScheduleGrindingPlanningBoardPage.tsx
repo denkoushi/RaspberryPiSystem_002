@@ -30,9 +30,10 @@ import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grind
 import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, restoreDisplayRanks, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
 import { PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBoardPieceFocus } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
+import { rankMove } from '../../features/kiosk/grindingPlanningBoard/planningBoardPlacements';
 import { buildPlanningBoardPlacementByPart, buildPlanningBoardProcessChipsByPart, collectPlanningBoardProcessChipParts } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChips';
-import { samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
+import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
@@ -257,7 +258,6 @@ export function PlanningBoardPage() {
   const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
   const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
-  const displayRanks = useMemo(() => ganttEnabled || !boardQuery.isComplete || (view === 'seiban' && !focusedFseiban) ? undefined : planningBoardDisplayRanks([...displayItems, ...(data?.testBars ?? [])]), [ganttEnabled, boardQuery.isComplete, view, focusedFseiban, displayItems, data?.testBars]);
 
   const partItems = usePartStableItems(displayItems);
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(partItems), [partItems]);
@@ -515,9 +515,9 @@ export function PlanningBoardPage() {
   }), [registeredFseibans, data]);
 
   const {
-    focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
+    place, focusItems, gantt, orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
     reorderAlternate, ganttMoves, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
-  } = usePlanningBoardPageGantt({ localBase, movedBar,
+  } = usePlanningBoardPageGantt({ placementQuery: boardScope, localBase, movedBar,
     focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
     data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
     plant, resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
@@ -526,6 +526,9 @@ export function PlanningBoardPage() {
     setResourceOrderHistory, rememberResourceOrder, setPinMode, setOrderPreview, sourceRevision, updatePinsAsync
   });
 
+  // Waiting saves already show here in their new order.
+  const rankedTests = usePlanningBoardQueryData(gantt.testBarControls.bars);
+  const displayRanks = useMemo(() => ganttEnabled || !boardQuery.isComplete || (view === 'seiban' && !focusedFseiban) ? undefined : planningBoardDisplayRanks([...displayItems, ...rankedTests], registeredFseibans, data), [registeredFseibans, data, rankedTests, ganttEnabled, boardQuery.isComplete, view, focusedFseiban, displayItems]);
   const reorderResourceByDrag = useCallback((item: GrindingPlanningBoardItem, targetItem: GrindingPlanningBoardItem,
     placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => {
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
@@ -539,7 +542,7 @@ export function PlanningBoardPage() {
     proposed.splice(proposed.indexOf(targetItem.itemId) + (placement === 'after' ? 1 : 0), 0, item.itemId);
     if (proposed.every((id, index) => id === before.itemIds[index])) return;
     const historyId = ++resourceOrderHistoryId.current;
-    enqueueWrite({ localRequest: { operationType: 'resource-order', payload: { scheduleSource, sourceRevision: data.sourceRevision,
+    place({ localRequest: { operationType: 'resource-order', payload: { scheduleSource, sourceRevision: data.sourceRevision,
       itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, placement,
       targetItemId: targetItem.itemId, targetItemRevision: targetItem.itemRevision, targetOverrideVersion: targetItem.version } },
       skipBoardRefresh: true, affectsLoad: false, label: '資源CD内の順序', itemIds: affected.map((candidate) => candidate.itemId),
@@ -571,12 +574,27 @@ export function PlanningBoardPage() {
           targetItemRevision: target.itemRevision, targetOverrideVersion: target.version, placement });
         affected.forEach((candidate) => context.item(candidate)); return response;
       }
-    });
-  }, [allocation, data, enqueueWrite, rankMutationReady, scopeReady, scheduleSource, updateResourceOrderAsync, writeBlocked, hasPendingSeiban, ganttEnabled, rememberResourceOrder, snapshotResourceOrder, reorderAlternate, gate]);
+    }, before);
+  }, [allocation, data, place, rankMutationReady, scopeReady, scheduleSource, updateResourceOrderAsync, writeBlocked, hasPendingSeiban, ganttEnabled, rememberResourceOrder, snapshotResourceOrder, reorderAlternate, gate]);
 
+  const reorderBars = useRef(gantt.testBarControls.reorder);
+  useLayoutEffect(() => { reorderBars.current = gantt.testBarControls.reorder; });
   const changeRank = useCallback((item: GrindingPlanningBoardItem, rank: number | null) => {
     if (!gate.attemptLocal()) return; if (!data || !rankMutationReady || allocation === 'original' || item.isCompleted || writeBlocked || hasPendingSeiban(item.fseiban, true)) return;
-    enqueueWrite({ localRequest: { operationType: 'rank', payload: { sourceRevision: data.sourceRevision,
+    const tests = data.testBars ?? [];
+    const move = rank == null ? undefined : rankMove(item, rank, currentItemsRef.current, tests, registeredFseibans, data);
+    if (move) {
+      if (!move.moved) {
+        if (!move.exact) notify(`並びの決まりで${rank}番目には置けません。`, 'error');
+        return;
+      }
+      // The same writes as a drag. A bar without a rank takes one even when the order stays the same.
+      if (item.alternateRank == null || reordersWithTestBars(item, move.target, tests)) {
+        reorderBars.current(item, move.target, move.placement);
+      } else if (move.target.kind !== 'test') reorderResourceByDrag(item, move.target, move.placement);
+      return;
+    }
+    place({ localRequest: { operationType: 'rank', payload: { sourceRevision: data.sourceRevision,
       itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, alternateRank: rank } },
       affectsLoad: false, label: '個別順位', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate')], itemIds: [item.itemId], seibans: [item.fseiban],
       apply: (display) => ({ ...display, items: display.items.map((candidate) => candidate.itemId === item.itemId ? { ...candidate, alternateRank: rank } : candidate) }),
@@ -589,7 +607,7 @@ export function PlanningBoardPage() {
           itemRevision: result.itemRevision, version: result.overrideVersion }, ...(result.laterItems ?? [])] };
       }
     });
-  }, [allocation, data, enqueueWrite, rankMutationReady, updateRankAsync, writeBlocked, hasPendingSeiban, gate]);
+  }, [allocation, data, place, rankMutationReady, updateRankAsync, writeBlocked, hasPendingSeiban, gate, registeredFseibans, reorderResourceByDrag, notify]);
 
   useLayoutEffect(() => {
     if (!scopeReady || offline.frozen || !offline.persistence) return;

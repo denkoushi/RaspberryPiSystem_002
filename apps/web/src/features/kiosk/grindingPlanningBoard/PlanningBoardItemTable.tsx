@@ -1,3 +1,4 @@
+import { CONTIGUOUS_RANKS } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -12,7 +13,7 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isPlanningBoardWriteBlocked } from './offline/planningBoardWriteGate';
 import { PlanningBoardCompletionButton } from './PlanningBoardCompletionButton';
 import { formatPlanningBoardDate as formatDate } from './planningBoardDateLabel';
-import { FIRST_GAPPED_RANK, PlanningBoardDisplayRanksContext } from './planningBoardDisplayRanks';
+import { PlanningBoardDisplayRanksContext } from './planningBoardDisplayRanks';
 import { formatPlanningBoardItemMinutes } from './planningBoardLoad';
 import { PlanningBoardPiecePopover, PlanningBoardPiecesContext } from './PlanningBoardPiecePopover';
 import { usePlanningBoardProcessChips } from './planningBoardProcessChips';
@@ -27,7 +28,7 @@ import type { PlanningBoardAllocation } from './types';
 import type { KioskResourceProgressProcessChip } from '../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardSpecialDueKind } from '@raspi-system/shared-types';
 
-const rankOptions = [null, ...Array.from({ length: FIRST_GAPPED_RANK - 1 }, (_, index) => index + 1)];
+const rankOptions = [null, ...Array.from({ length: CONTIGUOUS_RANKS }, (_, index) => index + 1)];
 
 export type PlanningBoardItemTableProps = {
   items: readonly GrindingPlanningBoardItem[];
@@ -123,7 +124,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
   const currentDue = resolveGrindingPlanningBoardDueDate(item, allocation);
   const barRank = allocation === 'alternate' ? item.alternateRank : item.originalRank;
   // These ranks may have gaps; until the display number is known, show none.
-  const gappedRank = allocation === 'alternate' && barRank != null && barRank >= FIRST_GAPPED_RANK;
+  const gappedRank = allocation === 'alternate' && barRank != null;
   const rank = gappedRank ? displayRank ?? null : barRank;
   const plannedQuantity = useMemo(() => <PlanningBoardPiecePopover item={item} disabled={pieceDisabled || allocation === 'original'} selected={selected} specialDueMode={specialDueEnabled ? 'today' : null} />,
     [item, pieceDisabled, allocation, selected, specialDueEnabled]);

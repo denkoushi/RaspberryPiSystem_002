@@ -3,6 +3,7 @@ import { openDB } from 'idb';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 
+import { placementGroups } from '../planningBoardPlacements';
 import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
 import { PlanningBoardOutboxPreconditionError, project } from './planningBoardOutbox';
@@ -236,9 +237,26 @@ it('drops a waiting undo when another bar is moved before it runs', async () => 
   h.view.unmount();
 });
 
-async function runPair(wait: boolean, restore: boolean) {
+function asPlacement(request: PlanningBoardOperationRequest, board: Confirmed['board']): PlanningBoardOperationRequest {
+  const rows = new Map(board.items.map(i => [i.itemId, i]));
+  if (request.operationType === 'overrides') {
+    const patch = request.payload.items[0]!;
+    const sorted = board.items.map(i => i.itemId === patch.itemId ? { ...i, alternateRank: patch.alternateRank!, effectiveResourceCd: 'A' } : i);
+    return { operationType: 'placements', payload: { restore: true, placements: placementGroups('A', lane({ ...board, items: sorted }, 'A'),
+      new Map([[patch.itemId, sorted.find(i => i.itemId === patch.itemId)!]]), true) } };
+  }
+  if (request.operationType !== 'resource-order/bulk' && request.operationType !== 'resource-move') return request;
+  const p = request.payload;
+  const ids = p.items.map(i => i.itemId);
+  const selected = 'move' in p ? [p.move.itemId] : ids;
+  return { operationType: 'placements', payload: { placements: placementGroups('move' in p ? p.move.resourceCd : p.resourceCd,
+    ids, new Map(selected.map(id => [id, rows.get(id)!]))) } };
+}
+
+async function runPair(wait: boolean, restore: boolean, placements = false) {
   const h = await setup();
-  h.write(move('i', ['i']));
+  const write = (op: PlanningBoardOperationRequest, targets?: string[]) => h.write(placements ? asPlacement(op, h.current().projected!) : op, targets);
+  write(move('i', ['i']));
   expect(h.current().order).toBe('jk|i');
   // The page records undo history only in onSaved.
   expect(h.onSaved).not.toHaveBeenCalled();
@@ -248,10 +266,10 @@ async function runPair(wait: boolean, restore: boolean) {
     expect(h.current().order).toBe('jk|i');
   }
   h.frames.length = 0;
-  if (restore) h.write(undo);
+  if (restore) write(undo);
   else {
     const existing = h.current().projected!.items.filter(i => i.effectiveResourceCd === 'B').map(i => i.itemId);
-    h.write(move('j', ['j', ...existing]), ['j', ...existing]);
+    write(move('j', ['j', ...existing]), placements ? ['j'] : ['j', ...existing]);
   }
   const preview = h.current().projected;
   if (!wait) {
@@ -264,7 +282,8 @@ async function runPair(wait: boolean, restore: boolean) {
   expect(h.current().outbox).toMatchObject({ saving: false, pendingCount: 2, previews: [] });
   const ops = h.stored()!.operations;
   expect(ops).toEqual(h.current().outbox.operations);
-  expect(ops.map(o => o.expected.laneRevisions)).toEqual([lanes, lanes]);
+  expect(ops.map(o => o.expected.laneRevisions)).toEqual(placements ? [undefined, undefined] : [lanes, lanes]);
+  expect(ops[1]!.dependencyIds).toContain(ops[0]!.operationId);
   h.view.unmount();
   return ops.map(op => ({
     ...op, operationId: op.sequence, createdAt: 0, updatedAt: 0, stamp: null, operatedAt: null,
@@ -274,6 +293,7 @@ async function runPair(wait: boolean, restore: boolean) {
 
 it.each([false, true])('matches sequential saves when the next request arrives early (restore=%s)', async restore => {
   expect(await runPair(false, restore)).toEqual(await runPair(true, restore));
+  expect(await runPair(false, restore, true)).toEqual(await runPair(true, restore, true));
 });
 
 it('previews single and bulk orders on top of saved operations', async () => {
@@ -348,12 +368,13 @@ const edits: Record<string, Edit> = {
 const targets = (request: PlanningBoardOperationRequest) => request.operationType === 'resource-move' || request.operationType === 'resource-order/bulk'
   ? request.payload.items.map(i => i.itemId) : ['j'];
 
-async function runEdits(first: Edit, second: Edit, wait: boolean, fails: boolean) {
+async function runEdits(first: Edit, second: Edit, wait: boolean, fails: boolean, placements = false) {
   const h = await setup();
   const initial = h.current().projected!;
   const requests: PlanningBoardOperationRequest[] = [];
   const make = (edit: Edit) => {
-    const request = edit.make(h.current().projected!);
+    const board = h.current().projected!, original = edit.make(board);
+    const request = placements ? asPlacement(original, board) : original;
     requests.push(structuredClone(request));
     h.write(request, targets(request));
   };
@@ -377,6 +398,20 @@ async function runEdits(first: Edit, second: Edit, wait: boolean, fails: boolean
 }
 
 const pairs = Object.keys(edits).flatMap(first => Object.keys(edits).flatMap(second => [false, true].map(fails => ({ first, second, fails }))));
+it.each(pairs)('placements: $first → $second (前の保存の失敗=$fails)', async ({ first, second, fails }) => {
+  const before = edits[first]!, after = edits[second]!;
+  const old = await runEdits(before, after, false, fails);
+  const placed = await runEdits(before, after, false, fails, true);
+  expect(orderOf(placed.projected!)).toEqual(orderOf(old.projected!));
+  expect(placed.errors).toBe(old.errors);
+  expect(placed.saved).toHaveLength(old.saved.length);
+  if (before.shown && !fails) {
+    const waited = await runEdits(before, after, true, false, true);
+    expect(placed.saved).toEqual(waited.saved);
+    expect(placed.projected).toEqual(waited.projected);
+  }
+});
+
 it.each(pairs)('$first の保存中に $second (前の保存の失敗=$fails)', async ({ first, second, fails }) => {
   const before = edits[first]!, after = edits[second]!;
   const early = await runEdits(before, after, false, fails);
