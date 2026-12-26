@@ -28,6 +28,7 @@ const current = vi.fn();
 const create = () => createPlanningBoardOutbox('d', { send, changed, canSend, current });
 let stored: OutboxData | undefined;
 let quota: boolean;
+let marker: string | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -39,7 +40,7 @@ beforeEach(() => {
   changed.mockReset();
   canSend.mockReset().mockResolvedValue(true);
   current.mockReset().mockReturnValue(true);
-  let marker: string | undefined;
+  marker = undefined;
   const get = async (key?: string) => key?.startsWith('outbox-version:') ? marker : structuredClone(stored);
   vi.mocked(openDB).mockResolvedValue({ get, transaction() {
     let staged = stored, stagedMarker = marker;
@@ -60,10 +61,17 @@ afterEach(() => { vi.useRealTimers(); });
 it('publishes only after durable acceptance and leaves earlier operations intact on quota failure', async () => {
   const box = create();
   await box.enqueue(rank());
+  const first = changed.mock.calls[0][0];
+  const snapshot = structuredClone(first);
   quota = true;
-  await expect(box.enqueue(rank())).rejects.toMatchObject({ name: 'QuotaExceededError' });
-  expect((await box.read()).operations).toHaveLength(1);
+  await expect(box.enqueue(rank('failed'))).rejects.toMatchObject({ name: 'QuotaExceededError' });
+  expect(first).toEqual(snapshot);
   expect(changed).toHaveBeenCalledTimes(1);
+  quota = false;
+  stored!.sequence = 10;
+  await box.enqueue(rank('next'));
+  expect(stored!.sequence).toBe(11);
+  expect((await box.read()).operations.map(op => op.targetIds)).toEqual([['a'], ['next']]);
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -160,6 +168,7 @@ it('does not replace unrelated expectations or resend an ambiguous operation out
   await box.enqueue(rank());
   await box.enqueue(rank('b', 'y'));
   stored!.bases[scopeKey(base)].items.push({ itemId: 'b', itemRevision: 'r1' } as typeof base.board.items[number]);
+  marker = crypto.randomUUID();
   send.mockResolvedValueOnce(result).mockRejectedValueOnce(new Error('disconnect'));
   await box.replay();
   const [unknown] = (await box.read()).operations;
@@ -531,6 +540,7 @@ it('retains a legacy failure on read failure, then drains dependent operations',
   Object.assign(stored!.operations[0], { state: 'failed', error: 'COMPLETED_ITEM', stamp: undefined });
   vi.mocked(api.get).mockRejectedValueOnce(new Error('offline'));
   stored!.operations[1].operatedAt = 2;
+  marker = crypto.randomUUID();
   vi.mocked(api.post).mockResolvedValue({ data: { siteKey: 's', serverTime: Date.now(), times: { [boardTarget('order', 'a')]: 1 } } });
   await box.replay();
   expect(stored!.operations).toHaveLength(2);
@@ -602,6 +612,7 @@ it('retains the original view for a previously sent dependent', async () => {
   const [first, next] = stored!.operations;
   Object.assign(first, { state: 'failed', error: 'COMPLETED_ITEM' });
   Object.assign(next, { firstSentAt: Date.now(), retryAt: Date.now() + 5000 });
+  marker = crypto.randomUUID();
   await box.replay();
   expect(stored!.originals![next.sequence].items[0].itemRevision).toBe('r1');
 });
@@ -613,6 +624,7 @@ it('projects pins into the baseline for a later undo', async () => {
   const [first, next] = stored!.operations;
   Object.assign(first, { state: 'failed', error: 'COMPLETED_ITEM' });
   next.retryAt = Date.now() + 5000;
+  marker = crypto.randomUUID();
   await box.replay();
   expect(stored!.originals![next.sequence].items[0].orderPinned).toBe(true);
 });
