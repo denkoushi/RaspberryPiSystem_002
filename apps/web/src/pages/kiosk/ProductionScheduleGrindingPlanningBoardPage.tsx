@@ -33,7 +33,7 @@ import { PlanningBoardPiecesContext, usePlanningBoardPieceActions, usePlanningBo
 import { rankMove } from '../../features/kiosk/grindingPlanningBoard/planningBoardPlacements';
 import { buildPlanningBoardPlacementByPart, buildPlanningBoardProcessChipsByPart, collectPlanningBoardProcessChipParts } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChips';
-import { samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
+import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
@@ -587,9 +587,9 @@ export function PlanningBoardPage() {
         return;
       }
       // The same writes as a drag. A bar without a rank takes one even when the order stays the same.
-      if (move.target.kind === 'test' || item.alternateRank == null || tests.some(test => !test.deletedAt && !test.isCompleted && test.resourceCd === resolveGrindingPlanningBoardResource(item, 'alternate'))) {
+      if (item.alternateRank == null || reordersWithTestBars(item, move.target, tests)) {
         reorderBars.current(item, move.target, move.placement);
-      } else reorderResourceByDrag(item, move.target, move.placement);
+      } else if (move.target.kind !== 'test') reorderResourceByDrag(item, move.target, move.placement);
       return;
     }
     place({ localRequest: { operationType: 'rank', payload: { sourceRevision: data.sourceRevision,
