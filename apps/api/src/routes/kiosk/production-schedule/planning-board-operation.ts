@@ -30,12 +30,18 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: u
             alternateMove: z.object({}).optional() }).parse(body);
           if (expected.alternateChange || expected.alternateOrder || expected.alternateMove) z.object({ expectedAlternatePartKeys: list }).parse(body);
         }
-        if (operationType === 'overrides' || operationType === 'resource-move') {
+        if (operationType === 'placements' || operationType === 'overrides' || operationType === 'resource-move') {
           const version = z.object({ overrideVersion: z.number() });
           const mounted = version.extend({ expectedMountedResourceCd: z.string().nullable() });
           const laneRevisions = z.record(z.string(), z.string());
-          if (operationType === 'overrides') z.object({ laneRevisions, items: z.array(mounted) }).parse(body);
-          else z.union([
+          if (operationType === 'placements') {
+            z.object({ placements: z.array(z.object({ items: z.array(version) })) }).parse(body);
+          } else if (operationType === 'overrides') {
+            const { items } = z.object({ items: z.array(mounted.passthrough()) }).parse(body);
+            if (items.some(item => ['resourceCd', 'restorePosition', 'entered', 'alternateRank'].some(key => key in item))) {
+              z.object({ laneRevisions }).parse(body);
+            }
+          } else z.union([
             z.object({ laneRevisions, move: mounted, items: z.array(version) }),
             z.object({ laneRevisions, move: mounted, itemChecks: z.array(version) })
           ]).parse(body);

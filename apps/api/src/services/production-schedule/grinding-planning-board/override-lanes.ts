@@ -50,7 +50,7 @@ state: PlanningState, rowsToLock: string[]): Promise<CheckedLanes | undefined> {
   return undefined;
 }
 
-function orderedLane(current: CurrentProjection, tests: CheckedLanes['testBars'], cd: string | null) {
+export function orderedLane(current: CurrentProjection, tests: CheckedLanes['testBars'], cd: string | null) {
   return mixedPlanningLane([...current.byItemId.values()].filter(item => !item.standardHoursMissing), tests,
     resourceSeibanOrder(current.state, current.policy)(cd), cd);
 }
@@ -77,7 +77,7 @@ export function departurePositions(current: CurrentProjection, tests: CheckedLan
 }
 
 export async function restoreLanes(client: Prisma.TransactionClient, siteKey: string, current: CurrentProjection,
-  positions: Map<string, PlanningBoardRestorePosition>) {
+  positions: Map<string, PlanningBoardRestorePosition>, rewritten?: Set<string | null>) {
   const tests = await readPlanningTestBars(client, siteKey);
   for (const cd of new Set([...positions.keys()].map(id => planningBarResource(current.byItemId.get(id)!)))) {
     const lane = orderedLane(current, tests.testBars, cd);
@@ -102,6 +102,7 @@ export async function restoreLanes(client: Prisma.TransactionClient, siteKey: st
     const order = staying.flatMap((bar, i) => [...slots.get(i) ?? [], bar]).concat(slots.get(staying.length) ?? []);
     // An unranked lane falls back into place by itself; ranking it would freeze its due-date order.
     if (order.every((bar, i) => bar === lane[i])) continue;
+    rewritten?.add(cd);
     const items = order.filter(bar => bar.kind !== 'test');
     // Test bars take their rank from the position in the lane, so a mixed lane is numbered from one.
     if (items.length < order.length) await saveLane(client, siteKey, current, order, tests.nameUsedAt);
