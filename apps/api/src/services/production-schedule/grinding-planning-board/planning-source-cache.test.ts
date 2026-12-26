@@ -238,3 +238,31 @@ it('counts distinct targets after exclusions and rejects all markers and over 40
   expect(collectDelta([...rows, row], '2026-12-25')).toBeUndefined();
   expect(collectDelta([{ ...row, fseiban: '' }], 'none')).toBeUndefined();
 });
+
+it('filters save sources in SQL and counts only explicitly requested ones in the delta', async () => {
+  const { readSourceDelta } = await import('./planning-source-delta.js');
+  const tables = [
+    'ProductionScheduleGrindingPlanningBoardOverride', 'ProductionScheduleSessakuPieceSet',
+    'ProductionScheduleSessakuPiece', 'ProductionScheduleSessakuPieceOpCompletion',
+    'ProductionScheduleSessakuPieceOpSplit', 'ProductionScheduleOrderAssignment'
+  ];
+  const rows = tables.map((source, i) => ({ source, fseiban: String(i), previousSeenAt: null }));
+  const query = vi.fn(async () => rows);
+  const client = { $queryRaw: query } as unknown as Parameters<typeof readSourceDelta>[0];
+  const read = (selected?: string[]) => readSourceDelta(client, '1:1:', 'none', { tables: selected });
+  expect((await read())?.changed.size).toBe(0);
+  expect(query.mock.calls[0]).toContainEqual(expect.objectContaining({
+    sql: expect.stringContaining('source <> ALL'), values: [expect.arrayContaining(tables)]
+  }));
+  expect((await read(['CsvDashboardRow']))?.changed.size).toBe(0);
+  expect((await read(tables))?.tables).toEqual(new Set(tables));
+  expect(query.mock.calls[2]).toContainEqual(expect.objectContaining({
+    sql: expect.stringContaining('source = ANY'), values: [tables]
+  }));
+  rows.push({ source: tables[0]!, fseiban: '', previousSeenAt: null });
+  expect((await read())?.changed.size).toBe(0);
+  expect(await read([tables[0]!])).toBeUndefined();
+  rows.push({ source: '', fseiban: '', previousSeenAt: null });
+  expect(await read()).toBeUndefined();
+  expect(await read([])).toBeUndefined();
+});
