@@ -405,6 +405,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
           const readRevision = current.refreshed?.board.sourceRevision ?? latest.current.sourceRevision;
           const sentLanes = new Map<string, string>();
           const sentItems = new Map<string, GrindingPlanningBoardItem>();
+          const writtenIds = new Set(next.itemIds);
           try {
             const laneRevisions: PlanningBoardWriteContext['laneRevisions'] = next.laneBaseline && ((resources) => Object.fromEntries(resources.flatMap((cd) => {
               const key = laneKey(cd);
@@ -421,7 +422,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
               item: (original) => {
                 const saved = rowProofs.get(original.itemId);
                 const item = saved?.proven.has(original.itemRevision) ? saved.item : original;
-                if (next.itemIds.includes(item.itemId)) sentItems.set(item.itemId, item);
+                if (writtenIds.has(item.itemId)) sentItems.set(item.itemId, item);
                 return item;
               },
               laneRevisions,
