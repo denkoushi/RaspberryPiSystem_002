@@ -11,7 +11,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { getCachedPlanningWinners, resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../leaderboard/leaderboard-materialized-winner-cache.js';
-import { loadSeibanSql } from './load-source.js';
+import { loadSeibanSql } from './planning-cache-snapshot.js';
 import { fetchMaxProductNoWinnerRowIdsForDashboard, buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { planningPlantScope, type PlanningBoardPlant, isCategoryResource } from './shared.js';

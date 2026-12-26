@@ -6,7 +6,8 @@ import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shel
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { SESSAKU_PIECE_GENERATION_COLUMNS, SESSAKU_PIECE_GENERATION_SELECT } from '../sessaku-pieces/piece-key.js';
 import { MAX_CHANGED_SEIBANS, readSourceDelta, readSourceSnapshot, recorded, sources } from './planning-source-delta.js';
-import { trimLoadSeiban, type LoadReplacement, type LoadSource } from './load-source.js';
+import { type LoadReplacement, type LoadSource } from './load-source.js';
+import { trimLoadSeiban } from './planning-cache-snapshot.js';
 
 // One process-local source for readAsOf's singleton client and production dashboard.
 // Never publish a transaction's source or compact results until COMMIT succeeds.

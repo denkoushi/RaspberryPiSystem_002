@@ -16,6 +16,13 @@ export const SESSAKU_PIECE_GENERATION_SELECT = {
 export const SESSAKU_PIECE_GENERATION_COLUMNS = Object.keys(SESSAKU_PIECE_GENERATION_SELECT) as (keyof typeof SESSAKU_PIECE_GENERATION_SELECT)[];
 const generationColumnsSql = Prisma.raw(SESSAKU_PIECE_GENERATION_COLUMNS.map(column => `s."${column}"`).join(', '));
 
+/** Reads one hashed set back by column name. */
+export function decodeSessakuPieceGeneration(text: string) {
+  const values: unknown[] = JSON.parse(text);
+  return Object.fromEntries(SESSAKU_PIECE_GENERATION_COLUMNS.map((column, i) => [column, values[i]])) as
+    Prisma.ProductionScheduleSessakuPieceSetGetPayload<{ select: typeof SESSAKU_PIECE_GENERATION_SELECT }>;
+}
+
 function pieceGenerationParents(scope: SessakuPieceGenerationScope | undefined, collect: boolean) {
   // Progress reads all processes of the selected seibans, regardless of display category.
   // Winner selection preserves logical-key partitions, so any raw row with the same key avoids ranking/hydration.

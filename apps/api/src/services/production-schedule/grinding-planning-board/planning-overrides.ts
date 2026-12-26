@@ -5,8 +5,9 @@ import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../constants.js';
 import { sessakuPieceIdFromItemId } from '../sessaku-pieces/piece-key.js';
 import { readSourceDelta } from './planning-source-delta.js';
+import { decodeRowItemId, logicalKeyFseiban } from './shared.js';
 import { readOverrides } from './source.js';
-import { covers, loggedSeiban, REUSABLE_PLANNING_PAYLOAD_TTL_MS } from './planning-cache-snapshot.js';
+import { covers, REUSABLE_PLANNING_PAYLOAD_TTL_MS, trimLoadSeiban } from './planning-cache-snapshot.js';
 
 type Overrides = Awaited<ReturnType<typeof readOverrides>>;
 type Generation = { overrideCount: number; overrideUpdatedAt: string };
@@ -21,12 +22,8 @@ export function clearPlanningOverridesForTests() {
 
 function owner(key: string, pieces: Map<string, string>) {
   if (!key.startsWith('row:')) return pieces.get(sessakuPieceIdFromItemId(key) ?? '') ?? '';
-  try {
-    const [f] = JSON.parse(Buffer.from(key.slice(4), 'base64url').toString());
-    return loggedSeiban(f);
-  } catch {
-    return '';
-  }
+  const row = decodeRowItemId(key);
+  return row === null ? '' : trimLoadSeiban(logicalKeyFseiban(row));
 }
 
 function prefix(f: string) {
@@ -45,7 +42,7 @@ async function existingPieceOwners(client: Prisma.TransactionClient, rows: Overr
     JOIN "ProductionScheduleSessakuPieceSet" s ON s.id = p."pieceSetId"
     WHERE s."csvDashboardId" = ${csvDashboardId} AND p.id = ANY(${ids}::text[])
   `;
-  for (const { id, fseiban } of owners) pieces.set(id, loggedSeiban(fseiban));
+  for (const { id, fseiban } of owners) pieces.set(id, trimLoadSeiban(fseiban));
   return pieces;
 }
 
@@ -107,6 +104,7 @@ async function replace(client: Prisma.TransactionClient, siteKey: string, cached
   const groups = new Set([...changed, '']);
   const keys = new Set([...groups].flatMap(f => cached.keys.get(f) ?? []));
   if (pieces.size) {
+    // The literal prefixes repeat the partial index condition; bound values would not match it.
     const matches = await client.$queryRaw<{ itemKey: string }[]>`
       SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
       WHERE "csvDashboardId" = ${csvDashboardId} AND "siteKey" = ${siteKey}

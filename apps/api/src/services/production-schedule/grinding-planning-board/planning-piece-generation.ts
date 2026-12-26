@@ -3,11 +3,11 @@ import type { Prisma } from '@prisma/client';
 import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
 import {
-  readSessakuPieceGeneration, readSessakuPieceGenerationByLane,
+  decodeSessakuPieceGeneration, readSessakuPieceGeneration, readSessakuPieceGenerationByLane,
   type PieceIndex, type SessakuPieceGenerationScope
 } from '../sessaku-pieces/piece-generation.js';
 import { readSourceDelta } from './planning-source-delta.js';
-import { covers, loggedSeiban, REUSABLE_PLANNING_PAYLOAD_TTL_MS } from './planning-cache-snapshot.js';
+import { covers, REUSABLE_PLANNING_PAYLOAD_TTL_MS, trimLoadSeiban } from './planning-cache-snapshot.js';
 
 type Item = { tuple: PieceIndex['sets'][number]; text: string; sortKey: Buffer };
 type Lane = { sets: Item[]; links: PieceIndex['links'] };
@@ -24,10 +24,10 @@ async function load(client: Prisma.TransactionClient, fseibans: string[], lanes:
   const rows = await readSessakuPieceGenerationByLane(client, fseibans);
   const items = new Map<string, Item>();
   for (const { lane, parent, text } of rows) {
-    const [f, part, resource, process, product, id, version] = JSON.parse(text);
+    const { id, version, fseiban, fhincd, fsigencd, fkojun, productNo } = decodeSessakuPieceGeneration(text);
     let item = items.get(id);
     if (!item) {
-      item = { tuple: [id, version, f, part, resource, process, product], text, sortKey: Buffer.from(id) };
+      item = { tuple: [id, version, fseiban, fhincd, fsigencd, fkojun, productNo], text, sortKey: Buffer.from(id) };
       items.set(id, item);
     }
     const group = lanes.get(lane)!;
@@ -62,7 +62,7 @@ export async function planningPieceGeneration(client: Prisma.TransactionClient, 
   });
   const lanes = new Map(delta && cached ? cached.lanes : []);
   if (delta?.changed.size) {
-    const changed = (f: string) => delta.changed.has(loggedSeiban(f));
+    const changed = (f: string) => delta.changed.has(trimLoadSeiban(f));
     for (const [f, lane] of lanes) {
       if (changed(f) || lane.sets.some(item => changed(item.tuple[2]))) lanes.delete(f);
     }
