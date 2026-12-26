@@ -309,16 +309,18 @@ describe('atomic resource move with real item projection', () => {
       const saved = await save(order);
       const after = read().sort((a, b) => a.alternateRank! - b.alternateRank!);
       expect(after.map(item => item.itemId)).toEqual(order.map(i => keys[i]));
-      expect(saved.items.map(ref)).toEqual(after.map(ref));
-      expect(saved.items.map(item => item.alternateRank)).toEqual(after.map(item => item.alternateRank));
+      expect(saved.items.map(ref)).toEqual(after.filter(item => item.itemId === keys[12]).map(ref));
+      expect(saved.items[0]?.alternateRank).toBe(after.find(item => item.itemId === keys[12])?.alternateRank);
     }
     expect(writeRanks.mock.calls.map(([sql]) => sql.values[4])).toEqual([[keys[12]], [keys[12]]]);
   });
 
   it('does not push the later ranks above a bar brought forward from the end', async () => {
-    const { first, save } = await gappedLane(Array.from({ length: 14 }, (_, i) => i + 1));
+    const { first, save, read } = await gappedLane(Array.from({ length: 14 }, (_, i) => i + 1));
     const saved = await save([...first, 13, 10, 11, 12], 13);
-    expect(saved.items.map(item => item.alternateRank)).toEqual(Array.from({ length: 14 }, (_, i) => i + 1));
+    const after = read().sort((a, b) => a.alternateRank! - b.alternateRank!);
+    expect(after.map(item => item.alternateRank)).toEqual(Array.from({ length: 14 }, (_, i) => i + 1));
+    expect(saved.items.map(ref)).toEqual(after.slice(10).map(ref));
   });
 
   it('records the dragged bar even when its number is the only one sent', async () => {

@@ -1,3 +1,4 @@
+import { resourceOrderReplyItems } from './saved-items.js';
 import { orderChanges, recordChanges } from './target-changes.js';
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
@@ -408,6 +409,7 @@ export async function reorderPlanningTestBarLane(params: (GrindingPlanningBoardR
     const { version } = await tx.productionScheduleGrindingPlanningBoardState.update({ where: { id: current.state.id }, data: { version: { increment: 1 } }, select: { version: true } });
     const items = projectLaneItems(current, resource);
     const { testBars } = await readPlanningTestBars(tx, params.siteKey);
-    return { sourceRevision: boardRevision({ ...current.state, version }), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [resource], params.laneCategory), items, testBars };
+    return { sourceRevision: boardRevision({ ...current.state, version }), laneRevisions: savedPlanningLaneRevisions(current, items, testBars, [resource], params.laneCategory),
+      items: resourceOrderReplyItems(items, 'resourceCd' in params && params.laneRevisions ? current.byItemId : undefined), testBars };
   }, op);
 }
