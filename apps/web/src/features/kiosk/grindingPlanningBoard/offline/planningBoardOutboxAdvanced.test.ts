@@ -513,6 +513,30 @@ it('holds a guarded rank when the completion reply carries a sibling another ter
   expect(send.mock.calls[1][0].payload).toMatchObject({ laneRevisions: guard.laneRevisions });
 });
 
+it('keeps the guard of a lane that a sibling was moved into elsewhere, even after a later completion there', async () => {
+  const before = { ...changed, itemRevision: 'v1', effectiveResourceCd: 'A', isCompleted: false };
+  const sibling = { ...before, itemId: 'sibling' };
+  const row = { ...before, itemId: 'row', sourceRowId: 'row', parentItemId: undefined, effectiveResourceCd: 'B' };
+  const other = { ...row, itemId: 'other', sourceRowId: 'other' };
+  const lanes = { A: '0', B: '0' };
+  const board = { ...base.board, category: base.category, resources: ['A', 'B'], laneRevisions: lanes, items: [before, sibling, row, other] };
+  await open().enqueue({ ...base, board, targetIds: ['i'], operationType: 'piece/completion', payload: { ...done, omitLaneRevisions: true } });
+  await open().enqueue({ ...base, board, targetIds: ['row'], operationType: 'completion', payload: { rowId: 'row', itemId: 'row', itemRevision: 'v1',
+    overrideVersion: 2, expectedCompleted: false, intent: 'complete', omitLaneRevisions: true } });
+  await open().enqueue({ ...base, board, targetIds: ['other'], operationType: 'rank',
+    payload: { sourceRevision: 's0', laneRevisions: { B: '0' }, itemId: 'other', itemRevision: 'v1', overrideVersion: 2, alternateRank: 2 } });
+  const completed = { ...before, itemRevision: 'v2', isCompleted: true };
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2,
+    pieces: [completed, { ...sibling, itemRevision: 'v3', effectiveResourceCd: 'B' }], previousItemRevisions: { i: 'v1', sibling: 'remote' } } })
+    .mockResolvedValueOnce({ data: { itemId: 'row', itemRevision: 'v2', overrideVersion: 2, isCompleted: true, sourceRevision: 's0' } });
+  vi.mocked(api.get).mockClear();
+  send.mockImplementationOnce(sendConfirmedPiece).mockImplementationOnce(sendPlanningBoardOperation);
+  await open().replay();
+  expect(api.get).not.toHaveBeenCalled();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['piece/completion', 'completion', 'rank']);
+  expect(send.mock.calls[2][0].payload).toMatchObject({ laneRevisions: { B: '0' } });
+});
+
 it('replays piece completion, consecutive rows and queued undo without lane reads', async () => {
   const a = { ...base.board.items[0], effectiveResourceCd: 'A', isCompleted: false };
   const b = { ...a, itemId: 'b', sourceRowId: 'b' };

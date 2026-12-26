@@ -19,9 +19,12 @@ export function waitsForDeparture(data: OutboxData, placement: Operation, next: 
   return data.bases[scopeKey(placement)]?.items.some(i => moved.has(i.itemId) && lanes[laneKey(planningBoardItemResource(i))]);
 }
 
+// Matches no revision, so later orders keep their old guard until the board itself is read again.
+const CHANGED_ELSEWHERE = '';
+
 export function markPlacedLane(data: OutboxData, key: string, resource: string | null | undefined) {
   const lane = laneKey(resource), revision = data.bases[key].laneRevisions?.[lane];
-  if (revision) ((data.placedLanes ??= {})[key] ??= {})[lane] = revision;
+  if (revision && data.placedLanes?.[key]?.[lane] !== CHANGED_ELSEWHERE) ((data.placedLanes ??= {})[key] ??= {})[lane] = revision;
 }
 
 export function markOmittedLanes(data: OutboxData, key: string, op: Operation, result: Result) {
@@ -30,10 +33,13 @@ export function markOmittedLanes(data: OutboxData, key: string, op: Operation, r
   const before = data.bases[key].items.filter(i => targets.has(i.itemId));
   const after = result.pieceResult?.parentItem ? [result.pieceResult.parentItem] : result.items;
   for (const row of [...before, ...after]) markPlacedLane(data, key, planningBoardItemResource(row));
-  // A returned sibling may already have been changed by another terminal.
+  // A returned sibling may already have been changed, or moved to another lane, by another terminal.
   for (const row of before) {
     const previous = result.previousItemRevisions?.[row.itemId];
-    if (previous && previous !== row.itemRevision) delete data.placedLanes?.[key]?.[laneKey(planningBoardItemResource(row))];
+    if (!previous || previous === row.itemRevision) continue;
+    for (const changed of [row, ...after.filter(i => i.itemId === row.itemId)]) {
+      ((data.placedLanes ??= {})[key] ??= {})[laneKey(planningBoardItemResource(changed))] = CHANGED_ELSEWHERE;
+    }
   }
 }
 
