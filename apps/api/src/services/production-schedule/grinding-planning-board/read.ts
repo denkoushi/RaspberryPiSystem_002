@@ -14,7 +14,6 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { findOutsourcedRoutingArrivalByItemId } from '../outsourced-routing-arrival.service.js';
 import { prepareArrivalCache } from './arrival-cache.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
-import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import { planningPieceGeneration } from './planning-piece-generation.js';
 import { planningOverrides } from './planning-overrides.js';
@@ -35,13 +34,14 @@ import { readPlanningResourceCandidates } from './source.js';
 import { preparePlanningSource, readMovedSource } from './planning-source-cache.js';
 import { planningGenerationKeyIgnoringScheduleImport } from './generation-compare.js';
 import { createBuildLimiter, createPayloadBuildQueue, needsFullBoard } from './payload-build-queue.js';
-import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, boardRevision, fallbackPlanningSnapshotStore, ensurePlanningBoardState, readState, isPlanningSnapshotPayload, readPlanningSnapshotGenerationDetails, reusablePlanningPayloads, stateOrder } from './state.js';
+import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, fallbackPlanningSnapshotStore, ensurePlanningBoardState, readState, isPlanningSnapshotPayload, readPlanningSnapshotGenerationDetails, reusablePlanningPayloads, stateOrder } from './state.js';
 import { readAsOf } from './read-as-of.js';
 import { includesCutting, projectCurrentBoard, type SavedLaneProjection } from './project-board.js';
+import { boardFields } from './board-fields.js';
 
 export { getGrindingPlanningBoardLoad } from './read-load.js';
 
-type PlanningPayloadRequest = { plant?: PlanningBoardPlant; scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; includeMountedSeibans?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };
+export type PlanningPayloadRequest = { plant?: PlanningBoardPlant; scheduleSource?: GrindingPlanningBoardScheduleSource; includePieces?: boolean; dueSource?: BoardDueSource; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; fseibans?: string[]; completionFilter?: 'all' | 'complete' | 'incomplete'; includeLoad?: boolean; includeMountedSeibans?: boolean; snapshotStore?: LeaderboardShellSnapshotStore };
 type PlanningPayloadBuild = { orderedIds: readonly string[]; payload: PlanningSnapshotPayload; context: PlanningPayloadContext };
 
 let planningReadSequence = 0;
@@ -436,6 +436,11 @@ export function scheduleGrindingPlanningBoardRewarm(params: { siteKey: string; s
 }
 
 export async function readPlanningItemsWithArrival(page: readonly GrindingPlanningBoardItem[], siteKey: string, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
+  const fields = await readArrivalFields(page, siteKey, perf);
+  return page.map((item, i) => ({ ...item, ...fields[i]! }));
+}
+
+async function readArrivalFields(page: readonly GrindingPlanningBoardItem[], siteKey: string, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
   if (!page.length) return [];
   const arrivalKeys = [...new Set(page.flatMap((item) => item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId]))];
   const arrivalWhere = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: arrivalKeys } };
@@ -501,7 +506,6 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
       arrived = firstProcessState !== 'excluded';
     }
     return {
-      ...item,
       isFirstProcess,
       firstProcessState,
       lslhSurface: lslhSurface.productNos.has(item.productNo.trim()) || lslhSurface.fhincds.has(item.fhincd),
@@ -517,6 +521,14 @@ export async function readPlanningItemsWithArrival(page: readonly GrindingPlanni
 async function boardPageItems(siteKey: string, page: GrindingPlanningBoardItem[], items: GrindingPlanningBoardItem[],
   pairPieces: GrindingPlanningBoardItem[] | undefined, partners: ReadonlyMap<string, string>, isGrinding: (cd: string) => boolean,
   perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
+  const readFields = await preparePageFields(siteKey, items, pairPieces, partners, isGrinding, perf);
+  const fields = await readFields(page);
+  return page.map((item, i) => ({ ...item, ...fields[i]! }));
+}
+
+async function preparePageFields(siteKey: string, items: GrindingPlanningBoardItem[],
+  pairPieces: GrindingPlanningBoardItem[] | undefined, partners: ReadonlyMap<string, string>, isGrinding: (cd: string) => boolean,
+  perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
   const isPairMember = (item: GrindingPlanningBoardItem) =>
     !item.standardHoursMissing && item.processOrder.trim() !== '' && partners.has(item.fhincd.trim())
     && Boolean(item.originalResourceCd && isGrinding(item.originalResourceCd));
@@ -525,17 +537,20 @@ async function boardPageItems(siteKey: string, page: GrindingPlanningBoardItem[]
   const splitRowIds = new Set(splitCounterparts.map((item) => item.sourceRowId));
   const counterpartItems = [...pairItems.filter((item) => !splitRowIds.has(item.sourceRowId)), ...splitCounterparts];
   const toEnrich = [...pairItems, ...splitCounterparts];
-  const enriched = new Map<string, Awaited<ReturnType<typeof readPlanningItemsWithArrival>>[number]>();
+  const enriched = new Map<string, Awaited<ReturnType<typeof readArrivalFields>>[number]>();
   // Arrival inputs change independently of the projection snapshot.
   for (let offset = 0; offset < toEnrich.length; offset += MAX_PAGE_SIZE) {
-    const batch = await readPlanningItemsWithArrival(toEnrich.slice(offset, offset + MAX_PAGE_SIZE), siteKey, perf);
-    for (const item of batch) enriched.set(item.itemId, item);
+    const batch = toEnrich.slice(offset, offset + MAX_PAGE_SIZE);
+    const fields = await readArrivalFields(batch, siteKey, perf);
+    batch.forEach((item, i) => enriched.set(item.itemId, fields[i]!));
   }
-  const waiting = findWaitingPlanningPairItemIds(pairItems.map((item) => enriched.get(item.itemId)!),
-    counterpartItems.map((item) => enriched.get(item.itemId)!), partners);
-  const remaining = await readPlanningItemsWithArrival(page.filter((item) => !enriched.has(item.itemId)), siteKey, perf);
-  for (const item of remaining) enriched.set(item.itemId, item);
-  return page.map((item) => ({ ...enriched.get(item.itemId)!, waitingForPair: waiting.has(item.itemId) }));
+  const withArrival = (item: GrindingPlanningBoardItem) => ({ ...item, ...enriched.get(item.itemId)! });
+  const waiting = findWaitingPlanningPairItemIds(pairItems.map(withArrival), counterpartItems.map(withArrival), partners);
+  return async (page: GrindingPlanningBoardItem[]) => {
+    const remaining = await readArrivalFields(page.filter(item => !enriched.has(item.itemId)), siteKey, perf);
+    let i = 0;
+    return page.map(item => ({ ...(enriched.get(item.itemId) ?? remaining[i++]!), waitingForPair: waiting.has(item.itemId) }));
+  };
 }
 
 /** Keep the saved overrides and ranks even if another write starts while we resolve display-only fields. */
@@ -588,11 +603,17 @@ function continuePlanningSnapshot(params: PlanningPayloadRequest, snapshotId: st
 
 async function startPlanningSnapshot(params: PlanningPayloadRequest, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>): Promise<PlanningSnapshotPage> {
   const { context, orderedIds, payload } = await readPlanningPayload(params, perf);
-  const { stateForRead, snapshotToken: generationToken, cacheKey, order, selected, filterFingerprint, store, reusablePayloads, request } = context;
+  const { stateForRead, snapshotToken: generationToken, order, selected, filterFingerprint, store, request } = context;
   const continuation: PlanningContinuation = { resourceCategories: payload.resourceCategories, requestKey: planningRequestKey(params.siteKey, request), state: stateForRead, order, selected };
   // Give every first-page request a full cursor lifetime, even when its
   // payload was reused. Keep previous IDs valid for readers already paging.
   const snapshotId = store.create({ orderedRowIds: orderedIds, partialOrdering: false, filterFingerprint, generationToken, locationKey: params.siteKey, siteKey: params.siteKey, payload, continuation, idleTtlMs: PLANNING_SNAPSHOT_IDLE_TTL_MS });
+  refreshPlanningPayload(context);
+  return { snapshotId, orderedIds, payload, continuation };
+}
+
+function refreshPlanningPayload(context: PlanningPayloadContext) {
+  const { cacheKey, reusablePayloads, request, snapshotToken: generationToken } = context;
   // Refresh recency without extending the completed payload's fixed age.
   const completed: OrderedPayload | undefined = reusablePayloads.get(cacheKey);
   if (completed?.generationToken === (cacheKey === context.fullKey ? context.token : generationToken)) {
@@ -600,7 +621,24 @@ async function startPlanningSnapshot(params: PlanningPayloadRequest, perf: Retur
     if (cacheKey !== context.fullKey) completed.request = request;
     retainPlanningPayload(reusablePayloads, cacheKey, completed);
   }
-  return { snapshotId, orderedIds, payload, continuation };
+}
+
+async function boardRows(params: PlanningPayloadRequest, payload: PlanningSnapshotPayload, orderedIds: readonly string[], perf: PlanningPayloadContext['perf']) {
+  const byId = new Map(payload.items.map((item) => [item.itemId, item]));
+  const orderedItems = orderedIds.map((id) => byId.get(id)).filter((item): item is GrindingPlanningBoardItem => item != null);
+  const partners = params.category !== 'cutting' && orderedItems.length
+    ? planningPairPartners(await perf.measure('pairs', () => readPlanningPairs(params.siteKey)))
+    : new Map<string, string>();
+  const readFields = await preparePageFields(params.siteKey, payload.items, payload.pairPieces, partners,
+    cd => payload.resourceCategories?.[cd] === 'grinding', perf);
+  return { orderedItems, readFields };
+}
+
+export async function readBoardForChanges(params: PlanningPayloadRequest, perf: PlanningPayloadContext['perf']) {
+  const { context, orderedIds, payload } = await readPlanningPayload(params, perf);
+  refreshPlanningPayload(context);
+  const rows = await boardRows(params, payload, orderedIds, perf);
+  return { ...rows, fields: await boardFields(params, payload, context, undefined) };
 }
 
 export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string }): Promise<GrindingPlanningBoardResponse> {
@@ -608,54 +646,16 @@ export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & 
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board');
   const { snapshotId, orderedIds, payload, continuation: { state: stateForRead, order, selected } } = params.snapshotId
     ? continuePlanningSnapshot(params, params.snapshotId) : await startPlanningSnapshot(params, perf);
-  const byId = new Map(payload.items.map((item) => [item.itemId, item]));
-  const orderedItems = orderedIds.map((id) => byId.get(id)).filter((item): item is GrindingPlanningBoardItem => item != null);
+  const { orderedItems, readFields } = await boardRows(params, payload, orderedIds, perf);
   const cursor = Math.max(params.cursor ?? 0, 0);
   const pageSize = Math.min(Math.max(params.pageSize ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
-  const partners = params.category !== 'cutting' && orderedItems.length
-    ? planningPairPartners(await perf.measure('pairs', () => readPlanningPairs(params.siteKey)))
-    : new Map<string, string>();
   const page = orderedItems.slice(cursor, cursor + pageSize);
-  const pageWithMaterialArrival = await boardPageItems(params.siteKey, page, payload.items, payload.pairPieces, partners,
-    cd => payload.resourceCategories?.[cd] === 'grinding', perf);
-  const minutes = await prisma.productionScheduleDScheduleMinutes.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: order } },
-    select: { fseiban: true, assignees: true, assigneesKnown: true }
-  });
-  const nonMachine = new Set(minutes.filter((row) => row.assigneesKnown && !isMachineSectionAssigned(row.assignees)).map((row) => row.fseiban));
-  const excelNonMachineFseibans = order.filter((fseiban) => nonMachine.has(fseiban));
-  const processView = ({ seibanOrder, uncheckedFseibans, alternatePartKeys, alternateRows }: PlanningState['processStates']['grinding']) =>
-    ({ registeredFseibans: seibanOrder, uncheckedFseibans, alternatePartKeys, alternateRows });
+  const additions = await readFields(page);
+  const fields = await boardFields(params, payload, { stateForRead, order, selected },
+    page.map((item, i) => ({ ...item, ...additions[i]! })));
   perf.flush({ snapshotReused: Boolean(params.snapshotId), itemCount: orderedItems.length, fseibanCount: selected.length });
   return {
-    ...(params.includePieces ? { pieceCapabilities: { createEnabled: process.env.SESSAKU_PIECES_CREATE_ENABLED === 'true', includePieces: true } } : {}),
-    siteKey: params.siteKey,
-    category: params.category,
-    view: params.view,
-    sourceRevision: boardRevision(stateForRead),
-    boardVersion: stateForRead.version,
-    registeredFseibans: order,
-    plantRegisteredFseibans: payload.plantRegisteredFseibans, excelNonMachineFseibans,
-    uncheckedFseibans: stateForRead.uncheckedFseibans,
-    alternatePartKeys: stateForRead.alternatePartKeys,
-    alternateRows: stateForRead.alternateRows,
-    processStates: {
-      grinding: processView(stateForRead.processStates.grinding),
-      cutting: processView(stateForRead.processStates.cutting)
-    },
-    seibanOrder: selected,
-    resources: payload.resources,
-    resourceCategories: payload.resourceCategories,
-    dueSource: params.dueSource ?? 'excel',
-    items: pageWithMaterialArrival,
-    laneRevisions: payload.laneRevisions, testBars: payload.testBars ?? [],
-    nextTestBarSequence: payload.nextTestBarSequence ?? 1,
-    ...(params.category === 'cutting' ? { enteredOrderSupported: true as const } : {}),
-    ...(params.includeLoad !== false ? {} : { loadDeferred: true }),
-    load: payload.load,
-    unknownRequiredMinutesCount: payload.unknownRequiredMinutesCount,
-    seibanProgress: payload.seibanProgress,
-    machineNames: payload.machineNames ?? {},
+    ...fields,
     snapshotId,
     nextCursor: cursor + page.length < orderedItems.length ? String(cursor + page.length) : null
   };

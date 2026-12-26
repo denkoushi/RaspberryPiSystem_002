@@ -1,3 +1,4 @@
+import { changesStream, getBoardChanges } from '../../../services/production-schedule/grinding-planning-board/board-changes.js';
 import { withBoardActor, readBoardTimes } from '../../../services/production-schedule/grinding-planning-board/target-changes.js';
 import {
   scheduleSourceSchema,
@@ -113,6 +114,23 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { keys } = z.object({ keys: z.array(z.string().min(1).max(5000)).max(10000) }).parse(request.body);
     return readBoardTimes(siteKey, keys, clientDevice.id);
   });
+  app.post('/kiosk/production-schedule/grinding-planning-board/changes', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
+    const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
+    const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
+    const query = querySchema.refine(q => q.cursor === undefined && q.pageSize === undefined &&
+      q.snapshotId === undefined && q.boardFields === undefined).parse(request.query);
+    const known = z.object({
+      chunkVersions: z.array(z.string().max(32)).max(4096).optional(),
+      fieldVersions: z.record(z.string().max(64), z.string().max(32)).refine(v => Object.keys(v).length <= 100).optional(),
+      maxItems: z.number().int().min(1).max(100000).optional()
+    }).parse(request.body);
+    // Omit false like the board read does: the projection cache treats false and undefined as different settings.
+    const result = await getBoardChanges({ ...query, siteKey, fseibans: parseFseibans(query.fseibans),
+      includePieces: query.includePieces || undefined, includeMountedSeibans: query.includeMountedSeibans || undefined,
+      snapshotStore: deps.leaderboardShellSnapshotStore }, known);
+    return reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8').send(changesStream(result));
+  });
+
   app.post('/kiosk/production-schedule/grinding-planning-board/process-chips', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request): Promise<GrindingPlanningBoardProcessChipsResponse | GrindingPlanningBoardProcessChipsUnchangedResponse> => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const scope = deps.resolveLocationScopeContext(clientDevice);
