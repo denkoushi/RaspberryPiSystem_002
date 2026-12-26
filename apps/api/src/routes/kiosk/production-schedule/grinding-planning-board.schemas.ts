@@ -166,6 +166,28 @@ function validChecks(value: { itemIds: string[]; itemRevisionTags: string[]; ite
 }
 
 const resourceCd = z.string().trim().min(1).max(20);
+export const placementsBodySchema = z.object({
+  dueSource: grindingPlanningBoardDueSourceSchema,
+  scheduleSource: scheduleSourceSchema.removeDefault().optional(),
+  laneCategory: laneCategorySchema,
+  restore: z.literal(true).optional(),
+  placements: z.array(z.object({
+    resourceCd, after: orderId.nullable(), before: orderId.nullable(),
+    items: z.array(rankedItem.extend({
+      expectedMountedResourceCd: resourceCd.nullable().optional(),
+      restoreRank: z.number().int().min(1).max(MAX_ALTERNATE_RANK).nullable().optional()
+    }).strict()).min(1).max(itemLimit)
+  }).strict()).min(1).max(itemLimit)
+}).strict().refine(({ placements, restore }) => {
+  const moved = new Set<string>();
+  for (const { items } of placements) for (const item of items) {
+    if (moved.has(item.itemId) || item.itemId.startsWith('test:') || (!restore && item.restoreRank !== undefined)) return false;
+    moved.add(item.itemId);
+  }
+  return moved.size <= itemLimit && placements.every(({ after, before }) =>
+    !(after && moved.has(after)) && !(before && moved.has(before)) && !(after && after === before));
+});
+
 export const resourceOrderBulkBodySchema = z.union([
   z.object({ ...originalOrder, resourceCd, arrivedIds: z.array(orderId).max(itemLimit).optional(), movedIds: z.array(orderId).max(itemLimit).optional() }),
   z.object({ ...compactOrder, resourceCd, arrivedIds: z.array(orderId).max(idLimit).optional(), movedIds: z.union([z.array(orderId).max(idLimit), z.literal('all')]).optional() })

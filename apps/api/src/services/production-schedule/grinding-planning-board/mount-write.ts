@@ -65,7 +65,17 @@ export async function dismissPlanningBoardMountBlinks(items: readonly (Pick<Grin
 
 /** Clears mounts on the machine this site moved away from (other sites may mount the same item elsewhere), then saves the requested mounts (one row per board item). */
 export async function writePlanningBoardMounts(client: Prisma.TransactionClient, current: CurrentProjection,
-  siteKey: string, requests: readonly OverrideRequest[], cleared: ReadonlyArray<{ sourceRowId: string; itemKey: string; resourceCd: string }>): Promise<void> {
+  siteKey: string, requests: readonly OverrideRequest[], cleared: ReadonlyArray<{ sourceRowId: string; itemKey: string; resourceCd: string }>, placements?: true): Promise<void> {
+  // Placements only clear mounts. Match complete triples without a disjunction per moved item.
+  if (placements && cleared.length) {
+    const removed = await client.$queryRaw<{ itemKey: string }[]>`
+      DELETE FROM "ProductionScheduleGrindingPlanningBoardMount" m
+      USING unnest(${cleared.map(c => c.sourceRowId)}::text[], ${cleared.map(c => c.itemKey)}::text[],
+                   ${cleared.map(c => c.resourceCd)}::text[]) AS c(row_id, item_key, resource)
+      WHERE (m."sourceRowId", m."itemKey", m."resourceCd") = (c.row_id, c.item_key, c.resource)
+      RETURNING m."itemKey"`;
+    return recordChanges(client, siteKey, 'mount', removed.map(m => boardTarget('mountedResourceCd', m.itemKey)));
+  }
   const mounted = requests.filter(r => r.mountedResourceCd != null);
   const previous = mounted.length || cleared.length ? await client.productionScheduleGrindingPlanningBoardMount.findMany({
     where: { OR: [...cleared, ...mounted.map(r => ({ itemKey: r.itemId, sourceRowId: current.byItemId.get(r.itemId)!.sourceRowId }))] }

@@ -12,6 +12,7 @@ import {
   mountTimingBodySchema,
   processChipsBodySchema,
   overridesBodySchema,
+  placementsBodySchema,
   arrivalBodySchema,
   pinsBodySchema,
   rankBodySchema,
@@ -31,6 +32,7 @@ import { getSameModelResourceGroupsForSite, replaceSameModelResourceGroupsForSit
 import { ApiError } from '../../../lib/errors.js';
 import { alignPlanningBoardMountTiming, updatePlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { dismissPlanningBoardMountBlinks } from '../../../services/production-schedule/grinding-planning-board/mount-write.js';
+import { savePlanningBoardPlacements } from '../../../services/production-schedule/grinding-planning-board/placements.js';
 import { updateGrindingPlanningBoardResourceMove } from '../../../services/production-schedule/grinding-planning-board/resource-move.js';
 import { getOrCreateState, readStateUncheckedFseibans, stateOrder } from '../../../services/production-schedule/grinding-planning-board/state.js';
 import { splitSessakuUnitsForSeibans } from '../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js';
@@ -388,6 +390,14 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const body = resourceOrderBodySchema.parse(request.body);
     return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'resource-order', body,
       (...args) => updateGrindingPlanningBoardResourceOrder({ siteKey: scope.siteKey, ...body }, ...args));
+  });
+
+  app.put('/kiosk/production-schedule/grinding-planning-board/placements', { bodyLimit: RESOURCE_ORDER_BODY_LIMIT, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
+    const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
+    const scope = deps.resolveLocationScopeContext(clientDevice);
+    const body = placementsBodySchema.parse(request.body);
+    return saveOrder(request, reply, scope.siteKey, clientDevice.id, 'placements', body,
+      (...args) => savePlanningBoardPlacements({ siteKey: scope.siteKey, ...body }, ...args));
   });
 
   app.put('/kiosk/production-schedule/grinding-planning-board/resource-move', { bodyLimit: RESOURCE_ORDER_BODY_LIMIT, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request, reply) => {
