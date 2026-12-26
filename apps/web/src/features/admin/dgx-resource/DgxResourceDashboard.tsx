@@ -54,6 +54,7 @@ export function DgxResourceDashboard() {
     (returning || overview.businessReturn.state === 'failed');
   const stopDisabled = mutation.isPending || overviewQuery.isError || (returning && !canInterrupt);
   const controlsDisabled = mutation.isPending || returning || overviewQuery.isError;
+  const startDisabled = controlsDisabled || Boolean(overview?.business.otherUse);
   // Models whose files are absent on the DGX cannot be started or deleted, so they are not listed.
   const profiles = (overview?.modelProfiles ?? []).filter((profile) => profile.isActive || profile.unavailableKind !== 'no_storage');
   const active = (profile: Profile) => running && profile.isActive && !returning;
@@ -70,7 +71,7 @@ export function DgxResourceDashboard() {
   const unavailable = profiles.filter((profile) => !usable.includes(profile));
   const cancel = () => { setOpen(null); setDeleteId(null); setMenu(null); setError(null); setDeletePreview(null); setConfirmation(''); };
   const run = async (profile?: Profile) => {
-    if (profile ? controlsDisabled : stopDisabled) return;
+    if (profile ? startDisabled : stopDisabled) return;
     setError(null);
     try {
       await mutation.mutateAsync(profile ? { type: 'RETURN_TO_BUSINESS', modelProfileId: profile.id } : { type: 'STOP_BUSINESS_LLM' });
@@ -104,7 +105,7 @@ export function DgxResourceDashboard() {
     {open === profile.id && !returning && <div className="dgx-confirm">
       <span className="dgx-warn">{profile.expectedColdStartSec ? `切り替え中は AI 機能が約${Math.round(profile.expectedColdStartSec / 60)}分止まります` : '切り替え中は AI 機能が数分止まります'}</span>
       <button className="dgx-ghost" type="button" disabled={mutation.isPending} onClick={cancel}>やめる</button>
-      <button className="dgx-go" type="button" disabled={controlsDisabled || !profile.startable} onClick={() => void run(profile)}>{profile.displayName} に切り替える</button>
+      <button className="dgx-go" type="button" disabled={startDisabled || !profile.startable} onClick={() => void run(profile)}>{profile.displayName} に切り替える</button>
     </div>}
     {deleteId === profile.id && <div className="dgx-confirm">
       <span className="dgx-warn dgx-danger">保存先を削除</span>
@@ -147,7 +148,7 @@ export function DgxResourceDashboard() {
                 <div className="dgx-nm"><b>{profile.displayName}</b><span>{profile.quantizationLabel && <span>{profile.quantizationLabel}</span>}{profile.backendLabel && <span>{profile.backendLabel}</span>}{profile.supportsVision && <span>画像対応</span>}{!isActive && !!profile.expectedColdStartSec && <span>初回起動 約{Math.round(profile.expectedColdStartSec / 60)}分</span>}{profile.censored && <Guard />}</span></div>
                 <div className="dgx-meter" role="img" aria-label={`必要メモリ ${formatGiB(profile.requiredBytes)} GiB、切替時の空き ${formatGiB(profile.fitAvailableBytes)} GiB`}><i style={{ width: `${memoryPercent(bytes, overview.metrics.unifiedMemTotalBytes)}%`, background: isActive ? 'var(--live)' : fits ? 'var(--signal)' : 'var(--halt)' }} /></div>
                 <span className="dgx-val">{formatGiB(bytes)} GiB{!isActive && <em className={fits ? 'dgx-ok' : profile.startupFit === 'insufficient' ? 'dgx-danger' : ''}>{fits ? '入る' : profile.startupFit === 'insufficient' ? '不足' : '未確認'}</em>}</span>
-                <div className="dgx-act">{isActive ? <span className="dgx-badge-live"><i />稼働中</span> : returning && overview.businessReturn.profileId === profile.id ? <span className="dgx-switching">切替中</span> : open !== profile.id && <button className="dgx-go" type="button" disabled={controlsDisabled || !profile.startable || !overview.modelProfilesAvailable} onClick={() => { cancel(); setStopConfirm(false); if (running) setOpen(profile.id); else void run(profile); }}>{running ? '切り替える' : '起動'}</button>}{more(profile)}</div>
+                <div className="dgx-act">{isActive ? <span className="dgx-badge-live"><i />稼働中</span> : returning && overview.businessReturn.profileId === profile.id ? <span className="dgx-switching">切替中</span> : open !== profile.id && <button className="dgx-go" type="button" disabled={startDisabled || !profile.startable || !overview.modelProfilesAvailable} onClick={() => { cancel(); setStopConfirm(false); if (running) setOpen(profile.id); else void run(profile); }}>{running ? '切り替える' : '起動'}</button>}{more(profile)}</div>
                 {extra(profile)}
               </li>;
             })}
