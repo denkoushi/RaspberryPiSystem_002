@@ -307,6 +307,7 @@ it.each<[string, Choice, number, boolean]>([
   ['no rank yet, right after the ranked bars', { rows: [bar('x', null), ...ranked], tests: [], id: 'x', rank: 5 }, 5, true],
   ['beyond the last', { rows: ranked, tests: [], id: 'a', rank: 9 }, 4, true],
   ['a row without hours is not counted', { rows: [...ranked, { ...bar('m', 100_000), standardHoursMissing: true } as Item], tests: [], id: 'd', rank: 2 }, 2, true],
+  ['alone in its band', { rows: [special(ranked[0]!), special(ranked[1]!), ranked[2]!], tests: [], id: 'c', rank: 1 }, 3, false],
   ['blocked by the special due band', { rows: [special(ranked[0]!), special(ranked[1]!), ranked[2]!, ranked[3]!], tests: [], id: 'd', rank: 1 }, 3, false]
 ])('reaches the chosen rank: %s', (_name, choice, reached, exact) => {
   const { move, shown } = choose(choice);
@@ -321,4 +322,8 @@ it('keeps unsaved orders around the stored ranks of test bars', () => {
   expect([...ranks].sort((x, y) => x[1] - y[1]).map(([id]) => id)).toEqual(order);
   expect(ranks.get('test:t')).toBe(1_000_000);
   expect([...shownOrderRanks(['a', 'b'], slots).values()]).toEqual([1, 2]);
+  // A test bar moved past another keeps the rest around the one that stayed.
+  const crossed = shownOrderRanks(['a', 'test:u', 'test:t', 'b'], slots, ['test:u']);
+  expect(crossed.get('a')).toBeLessThan(1_000_000);
+  expect(crossed.get('b')).toBeGreaterThan(1_000_000);
 });
