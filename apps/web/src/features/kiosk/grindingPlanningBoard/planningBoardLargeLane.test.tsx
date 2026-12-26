@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { updateKioskGrindingPlanningBoardResourceMove as move, updateKioskGrindingPlanningBoardResourceOrderBulk as bulk } from '../../../api/domains/production-schedule/grinding-planning-board';
 import { api } from '../../../api/http';
@@ -19,7 +19,8 @@ vi.mock('../../../api/hooks', () => ({
   useKioskGrindingPlanningBoardResourceCapacity: () => ({ data: undefined }),
   useUpdateKioskGrindingPlanningBoardResourceCapacity: () => ({ mutate: vi.fn(), isPending: false, isError: false })
 }));
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => { vi.stubGlobal('CompressionStream', undefined); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type Options = Partial<Parameters<typeof usePlanningBoardPageGantt>[0]>;
 const revisions = { '021': 'a'.repeat(64), '022': 'b'.repeat(64) };

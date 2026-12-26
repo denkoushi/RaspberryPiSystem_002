@@ -1,5 +1,6 @@
 import { gunzipSync } from 'node:zlib';
 
+import { boardHeaders } from '@raspi-system/shared-types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionScheduleQueryKeys } from '../queryKeys/productionSchedule';
@@ -11,7 +12,7 @@ const put = vi.hoisted(() => vi.fn());
 const remove = vi.hoisted(() => vi.fn());
 vi.mock('../http', () => ({ api: { get, post, put, delete: remove } }));
 
-import { updateKioskGrindingPlanningBoardResourceMove, splitKioskSessakuPieceOps, mergeKioskSessakuPieceOps, autoUnitSplitKioskSessakuPieces, setKioskSessakuPieceOpCompletion, getKioskGrindingPlanningBoardResourceMinutes, updateKioskGrindingPlanningBoardResourceMinutesSource, updateKioskGrindingPlanningBoardResourcePartMinutes, updateKioskGrindingPlanningBoardFirstProcessArrival, splitKioskSessakuPieces, mergeKioskSessakuPieces, setKioskSessakuPieceCompletion, updateKioskGrindingPlanningBoardArrival, getKioskGrindingPlanningBoard, getKioskGrindingPlanningBoardLoad, getKioskGrindingPlanningBoardProcessChips, getKioskGrindingPlanningBoardSnapshot } from './production-schedule';
+import { updateKioskGrindingPlanningBoardResourceMove, updateKioskGrindingPlanningBoardResourceOrderBulk, splitKioskSessakuPieceOps, mergeKioskSessakuPieceOps, autoUnitSplitKioskSessakuPieces, setKioskSessakuPieceOpCompletion, getKioskGrindingPlanningBoardResourceMinutes, updateKioskGrindingPlanningBoardResourceMinutesSource, updateKioskGrindingPlanningBoardResourcePartMinutes, updateKioskGrindingPlanningBoardFirstProcessArrival, splitKioskSessakuPieces, mergeKioskSessakuPieces, setKioskSessakuPieceCompletion, updateKioskGrindingPlanningBoardArrival, getKioskGrindingPlanningBoard, getKioskGrindingPlanningBoardLoad, getKioskGrindingPlanningBoardProcessChips, getKioskGrindingPlanningBoardSnapshot } from './production-schedule';
 
 describe('grinding planning board requests', () => {
   beforeEach(() => { vi.stubGlobal('CompressionStream', undefined); });
@@ -171,6 +172,19 @@ describe('grinding planning board requests', () => {
     const [, body, config] = post.mock.calls[0]!;
     expect(config).toEqual({ params: { scheduleSource: 'both' }, headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' } });
     expect(JSON.parse(gunzipSync(Buffer.from(body as ArrayBuffer)).toString())).toEqual({ parts });
+  });
+
+  it('gzips a long lane order with the operation headers and leaves a short one plain', async () => {
+    vi.unstubAllGlobals();
+    put.mockResolvedValue({ data: { items: [] } });
+    const request = (count: number) => ({ sourceRevision: 'board', resourceCd: '021', movedIds: ['row:0'],
+      items: Array.from({ length: count }, (_, i) => ({ itemId: `row:${i}`, itemRevision: `revision-${i}`, overrideVersion: 1 })) });
+    await updateKioskGrindingPlanningBoardResourceOrderBulk(request(300), 'operation-1');
+    const [, body, config] = put.mock.calls[0]!;
+    expect(config.headers).toEqual({ ...boardHeaders('operation-1').headers, 'content-type': 'application/json', 'content-encoding': 'gzip' });
+    expect(JSON.parse(gunzipSync(Buffer.from(body as ArrayBuffer)).toString())).toEqual(request(300));
+    await updateKioskGrindingPlanningBoardResourceOrderBulk(request(2));
+    expect(put.mock.calls[1]).toEqual([expect.stringContaining('/resource-order/bulk'), request(2)]);
   });
 
   it('does not request chips for an empty board', async () => {

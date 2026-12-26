@@ -224,19 +224,23 @@ export async function updateKioskGrindingPlanningBoardResourceOrder(payload: Gri
   return data;
 }
 
+/** A long lane lists every bar, which takes seconds on a slow uplink. */
+async function packedOrder(payload: Parameters<typeof resourceOrderBody>[0], operationId?: BoardRequestId) {
+  const { body, headers } = await compressJsonBody(resourceOrderBody(payload));
+  const config = operationId === undefined ? undefined : boardHeaders(operationId);
+  return [body, ...(config || headers ? [{ headers: { ...config?.headers, ...headers } }] : [])] as const;
+}
+
 export async function updateKioskGrindingPlanningBoardResourceMove(payload: GrindingPlanningBoardResourceMoveRequest, operationId?: BoardRequestId) {
   const { data } = await api.put<GrindingPlanningBoardResourceMoveResponse>(
-    '/kiosk/production-schedule/grinding-planning-board/resource-move', resourceOrderBody(payload),
-    ...(operationId === undefined ? [] : [boardHeaders(operationId)])
+    '/kiosk/production-schedule/grinding-planning-board/resource-move', ...await packedOrder(payload, operationId)
   );
   return data;
 }
 
 export async function updateKioskGrindingPlanningBoardResourceOrderBulk(payload: GrindingPlanningBoardResourceOrderBulkRequest, operationId?: BoardRequestId) {
   const { data } = await api.put<GrindingPlanningBoardResourceOrderResponse>(
-    '/kiosk/production-schedule/grinding-planning-board/resource-order/bulk',
-    resourceOrderBody(payload),
-    ...(operationId === undefined ? [] : [boardHeaders(operationId)])
+    '/kiosk/production-schedule/grinding-planning-board/resource-order/bulk', ...await packedOrder(payload, operationId)
   );
   return data;
 }
