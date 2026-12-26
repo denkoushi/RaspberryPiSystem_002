@@ -14,12 +14,14 @@ import { savedPlanningLaneRevisions } from '../../../../services/production-sche
 import { capturePieceRevisions } from '../../../../services/production-schedule/sessaku-pieces/piece-operation-ledger.js';
 import type { CurrentProjection } from '../../../../services/production-schedule/grinding-planning-board/shared.js';
 
+const { rewarm } = vi.hoisted(() => ({ rewarm: vi.fn() }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board.service.js', () => ({ scheduleGrindingPlanningBoardRewarm: rewarm }));
 vi.mock('../../../../services/production-schedule/grinding-planning-board/source-row-lock.js', () => ({ lockPlanningSourceRows: vi.fn() }));
 vi.mock('../../../../services/production-schedule/schedule-row-presence.service.js', () => ({ readScheduleRowPresence: async () => ({}) }));
 vi.mock('../../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js', () => ({ alignPlanningBoardMountTiming: vi.fn() }));
 vi.mock('../../../../services/production-schedule/production-schedule-command.service.js', () => ({
-  setProductionScheduleRowCompletionIntent: async ({ boardWrite }: { boardWrite: { verify: () => Promise<void> } }) => {
-    await boardWrite.verify();
+  setProductionScheduleRowCompletionIntent: async ({ boardWrite }: { boardWrite?: { verify: () => Promise<void> } }) => {
+    await boardWrite?.verify();
     bars = saved;
     return { success: true };
   }
@@ -112,6 +114,19 @@ it.each(['complete', 'incomplete'])('matches a full lane for %s', async intent =
   expect(preload.rows.map(row => row.id)).toEqual(['later', 'other']);
   expect(result.json()).toEqual({ success: true, previousLaneRevisions, laneRevisions: await full(),
     sourceRevision: state.boardRevision(snapshot), itemId: 'parent', itemRevision: 'after', isCompleted: completed, overrideVersion: 1 });
+});
+
+it.each([
+  ['checked', { omitLaneRevisions: true }],
+  // Terminals without local operation send only the intent.
+  ['plain', { itemId: undefined, itemRevision: undefined, expectedCompleted: undefined, overrideVersion: undefined }]
+])('rewarms the saved category once after a %s completion', async (_name, payload) => {
+  bars = [parent];
+  saved = [{ ...parent, isCompleted: true, itemRevision: 'after' }];
+  rewarm.mockClear();
+  const result = await requestCompletion({ laneCategory: 'grinding', ...payload });
+  expect(result.statusCode).toBe(200);
+  expect(rewarm).toHaveBeenCalledExactlyOnceWith({ siteKey: 'site', category: 'grinding' });
 });
 
 const range = { ...piece, itemId: 'pieceops:1:2' };

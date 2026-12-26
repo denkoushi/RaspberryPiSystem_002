@@ -6,6 +6,8 @@ import { resolveDeviceName } from '../shared.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { classifyErrorResponse } from '../../../lib/error-response.js';
+import { scheduleGrindingPlanningBoardRewarm } from '../../../services/production-schedule/grinding-planning-board.service.js';
+import { rewarmCategory } from './planning-board-operation.js';
 import { alignPlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import { configureSessakuPieceOps, clearSessakuPieceOps, splitSessakuPieces, mergeSessakuPieces, splitSessakuPieceOps, mergeSessakuPieceOps, setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../../../services/production-schedule/sessaku-pieces/sessaku-pieces.service.js';
 import { sessakuPieceOpsConfigureSchema, sessakuPieceOpsClearSchema, sessakuPiecesSplitSchema, sessakuPiecesMergeSchema, sessakuPieceCompletionSchema, sessakuPieceOpsSplitSchema, sessakuPieceOpsMergeSchema } from '../../../services/production-schedule/sessaku-pieces/sessaku-pieces.schemas.js';
@@ -29,7 +31,11 @@ export async function registerSessakuPiecesRoutes(app: FastifyInstance, deps: Ki
       return operation(audit);
     }).then(async (result) => {
       // Piece writes can change which mounted bar heads its machine.
-      if (siteKey && !boardOperation?.replayed) await alignPlanningBoardMountTiming(siteKey);
+      if (siteKey && !boardOperation?.replayed) {
+        await alignPlanningBoardMountTiming(siteKey);
+        const category = rewarmCategory(request.body);
+        void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore, ...(category ? { category } : {}) });
+      }
       return result;
     }));
   };

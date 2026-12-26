@@ -4,7 +4,8 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { registerErrorHandler } from '../../../../plugins/error-handler.js';
 import { prisma } from '../../../../lib/prisma.js';
 import { ApiError } from '../../../../lib/errors.js';
-const mocks = vi.hoisted(() => ({ split: vi.fn(), merge: vi.fn(), opSplit: vi.fn(), opMerge: vi.fn(), completion: vi.fn(), opCompletion: vi.fn(), autoSplit: vi.fn(), wake: vi.fn(), align: vi.fn() }));
+const mocks = vi.hoisted(() => ({ split: vi.fn(), merge: vi.fn(), opSplit: vi.fn(), opMerge: vi.fn(), completion: vi.fn(), opCompletion: vi.fn(), autoSplit: vi.fn(), wake: vi.fn(), align: vi.fn(), rewarm: vi.fn() }));
+vi.mock('../../../../services/production-schedule/grinding-planning-board.service.js', () => ({ scheduleGrindingPlanningBoardRewarm: mocks.rewarm }));
 vi.mock('../../../../services/production-schedule/sessaku-pieces/sessaku-pieces.service.js', () => ({ splitSessakuPieces: mocks.split, mergeSessakuPieces: mocks.merge, splitSessakuPieceOps: mocks.opSplit, mergeSessakuPieceOps: mocks.opMerge, setSessakuPieceCompletion: mocks.completion, setSessakuPieceOpCompletion: mocks.opCompletion }));
 vi.mock('../../../../services/production-schedule/sessaku-pieces/auto-unit-split.service.js', () => ({ autoSplitSessakuUnits: mocks.autoSplit }));
 vi.mock('../../../../services/production-schedule/sessaku-pieces/auto-unit-split.scheduler.js', () => ({ wakeSessakuAutoUnitSplit: mocks.wake }));
@@ -79,6 +80,17 @@ describe('sessaku piece routes', () => {
     const payload = { intent: 'incomplete', expectedPieceSetVersion: 2, itemRevision: 'a'.repeat(64) };
     expect((await instance.inject({ method: 'PUT', headers: { 'x-client-key': 'test-client' }, url: `${base}/${pieceId}/completion`, payload })).statusCode).toBe(200);
     expect(mocks.completion).toHaveBeenCalledWith({ ...payload, dueSource: 'excel', siteKey: 'server-site', pieceId, audit: expect.objectContaining({ action: 'uncomplete' }) }); await instance.close();
+  });
+  it.each([true, false])('rewarms the saved category only after a successful piece completion (saved=%s)', async (saved) => {
+    const instance = await app();
+    if (saved) mocks.completion.mockResolvedValue({ parentIsCompleted: false });
+    else mocks.completion.mockRejectedValue(new ApiError(409, 'stale', undefined, 'STALE_SESSAKU_PIECES'));
+    const payload = { intent: 'complete', expectedPieceSetVersion: 2, itemRevision: 'a'.repeat(64), laneCategory: 'cutting' };
+    try {
+      expect((await instance.inject({ method: 'PUT', url: `${base}/${randomUUID()}/completion`, payload })).statusCode).toBe(saved ? 200 : 409);
+      if (saved) expect(mocks.rewarm).toHaveBeenCalledExactlyOnceWith({ siteKey: 'server-site', category: 'cutting' });
+      else expect(mocks.rewarm).not.toHaveBeenCalled();
+    } finally { await instance.close(); }
   });
   it('returns an immediate stop response and wakes without splitting', async () => {
     const instance = await app();

@@ -9,7 +9,7 @@ import type { BoardOperation } from '../../../services/production-schedule/grind
 import { boardOperation, classifyBoardError, replayOrWrite } from '../../../services/production-schedule/grinding-planning-board/operation-ledger.js';
 
 // Only orders the background rewarm, so an unreadable value is ignored rather than rejected.
-const rewarmCategory = (body: unknown) => z.object({ laneCategory: laneCategorySchema }).safeParse(body).data?.laneCategory;
+export const rewarmCategory = (body: unknown) => z.object({ laneCategory: laneCategorySchema }).safeParse(body).data?.laneCategory;
 
 export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: unknown, category?: z.infer<typeof laneCategorySchema>) => Promise<void>) {
   return async function saveOrder<T>(request: FastifyRequest, reply: FastifyReply | undefined, siteKey: string, device: string | undefined,

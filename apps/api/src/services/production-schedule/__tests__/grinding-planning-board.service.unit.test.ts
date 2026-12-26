@@ -143,6 +143,8 @@ import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-b
 import { setGrindingPlanningBoardWarmListener } from '../grinding-planning-board/warm-listener.js';
 import { clearPlanningSourcesForTests } from '../grinding-planning-board/planning-source-cache.js';
 import { isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
+import { readBoardForChanges } from '../grinding-planning-board/read.js';
+import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import { planningGenerationToken } from './planning-generation-token.js';
 
 let databaseGeneration = 0;
@@ -1957,14 +1959,15 @@ describe('grinding planning board service orchestration', () => {
       return params;
     };
     const rebuilt = () => mocks.projectGrindingPlanningBoard.mock.calls.flatMap(([input]) => input.view === 'seiban' ? [input.category] : []);
-    const holdTerminalRead = async () => {
+    const pageRead = (params: Parameters<typeof getGrindingPlanningBoard>[0]) => getGrindingPlanningBoard(params);
+    const holdTerminalRead = async (readBoard: (params: Parameters<typeof getGrindingPlanningBoard>[0]) => Promise<unknown> = pageRead) => {
       let release!: () => void;
       let started!: () => void;
       const gate = new Promise<void>(resolve => { release = resolve; });
       const entered = new Promise<void>(resolve => { started = resolve; });
       const { $transaction, ...client } = mocks.prisma;
       $transaction.mockImplementationOnce(async callback => { started(); await gate; return callback(client); });
-      const result = getGrindingPlanningBoard({ ...request, siteKey: 'site-b', view: 'resource', snapshotStore: createStore(), includeLoad: false });
+      const result = readBoard({ ...request, siteKey: 'site-b', view: 'resource', snapshotStore: createStore(), includeLoad: false });
       await entered;
       return { result, release };
     };
@@ -1989,11 +1992,15 @@ describe('grinding planning board service orchestration', () => {
       expect(entries().map(({ list }) => list)).toEqual(['sendai cutting', 'mishima grinding', 'mishima cutting']);
     });
 
-    it('holds the second list while a terminal read is running', async () => {
+    it.each([
+      ['page', pageRead],
+      ['changes', (params: Parameters<typeof getGrindingPlanningBoard>[0]) =>
+        readBoardForChanges(params, createGrindingPlanningBoardPerformance('grinding-planning-board/changes'))]
+    ])('holds the second list while a terminal %s read is running', async (_name, readBoard) => {
       useRewarmTimers();
       try {
         const params = await cachedLists(['grinding', 'cutting']);
-        const read = await holdTerminalRead();
+        const read = await holdTerminalRead(readBoard);
         const pending = scheduleGrindingPlanningBoardRewarm({ ...params, delayMs: 0 });
         try {
           await vi.advanceTimersByTimeAsync(1_000);
