@@ -1213,3 +1213,14 @@ Median 3.1 / 3.3 seconds, longest 5.3 / 6.5 seconds, one request at a time.
 - The gap is again only in questions that should get "unknown" (11 / 3 of 80). When the text has the answer, both forms were right 80 of 80.
 
 Decision: the user saw both columns and chose the merged form, on the condition that replies are not slow when chat and guide requests arrive together.
+
+Two chat requests and two guide requests sent together, 6 rounds per form (12 guide replies each). The limits were set before the run: no failures, no guide reply over 30 seconds, and a guide median at most 1.5 times the separate form.
+
+| | Separate | Merged |
+| --- | --- | --- |
+| Guide correct | 12 of 12 | 12 of 12 |
+| Guide median / longest | 18.5 / 32.6 seconds | 17.3 / 20.9 seconds |
+| Guide replies over 30 seconds | 1 | 0 |
+| Failed guide or chat replies | 0 | 0 |
+
+The merged form met all three limits. Not measured: use from the kiosk screen, and memory after the switch.
