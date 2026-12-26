@@ -18,9 +18,8 @@ export function sortPlanningBoardResources(
 
 const UNKNOWN_ORDER = Number.MAX_SAFE_INTEGER;
 
-function compareText(left: string, right: string): number {
-  return left.localeCompare(right, 'ja');
-}
+const japaneseCollator = new Intl.Collator('ja');
+const compareText = (left: string, right: string): number => japaneseCollator.compare(left, right);
 
 type PiecePositionFields = Pick<GrindingPlanningBoardItem, 'piecePosition' | 'opRange'>;
 

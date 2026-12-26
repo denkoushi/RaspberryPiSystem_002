@@ -4,7 +4,6 @@ import { DAY_MS, JST_OFFSET_MS } from '../../../../lib/time-constants';
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
-  planningBoardPartFields,
   sortMixedPlanningBoardLane,
   comparePlanningBoardItemPosition,
   comparePlanningBoardPieceSlot,
@@ -17,6 +16,7 @@ import {
 } from '../sortGrindingPlanningBoardItems';
 
 import { laneAlternation } from './planningBoardAlternateOrder';
+import { createForwardReadiness } from './planningBoardForwardFillers';
 import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { OpSegment } from './planningBoardUnitSegments';
@@ -39,10 +39,10 @@ export const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 export const weekdayOf = (day: number): number => new Date(day * DAY_MS).getUTCDay();
 export const isWeekend = (day: number): boolean => [0, 6].includes(weekdayOf(day));
 
-// Same identity as the projection: every manufacturing order (productNo) is its own part.
+// Same identity as the projection: every manufacturing order (productNo) is its own part. Joins planningBoardPartFields without building the array.
 export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
   if (item.kind === 'test') return item.itemId;
-  return planningBoardPartFields(item).join('\0');
+  return `${item.fseiban.trim()}\0${item.fhincd.trim()}\0${item.productNo.trim()}`;
 }
 
 export function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
@@ -280,8 +280,19 @@ export const jstDayToMs = (day: number): number => Math.round(day * DAY_MS - JST
 const SHIFT_START_MINUTES = 8 * 60;
 const BREAKS_MINUTES: readonly (readonly [number, number])[] = [[10 * 60, 10 * 60 + 10], [12 * 60 + 10, 12 * 60 + 50], [14 * 60 + 50, 15 * 60]];
 
-/** Working periods of one day as fractions of the day; 24H runs without breaks. */
-export function workingPeriods(hours: number, pausesForBreaks = true): { start: number; end: number }[] {
+type WorkingPeriods = readonly { readonly start: number; readonly end: number }[];
+// By hours, then [pausing, not pausing] for breaks.
+const workingPeriodsCache = new Map<number, [WorkingPeriods?, WorkingPeriods?]>();
+
+/** Working periods of one day as fractions of the day; 24H runs without breaks. The shared result must not be modified. */
+export function workingPeriods(hours: number, pausesForBreaks = true): WorkingPeriods {
+  let cached = workingPeriodsCache.get(hours);
+  if (!cached) workingPeriodsCache.set(hours, cached = []);
+  const slot = pausesForBreaks ? 0 : 1;
+  return cached[slot] ??= computeWorkingPeriods(hours, pausesForBreaks);
+}
+
+function computeWorkingPeriods(hours: number, pausesForBreaks: boolean): { start: number; end: number }[] {
   if (hours >= 24) return [{ start: 0, end: 1 }];
   const periods: { start: number; end: number }[] = [];
   let cursor = SHIFT_START_MINUTES;
@@ -433,14 +444,13 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   const previousParts = new Map<string, string>();
   const previousPieceIds = new Map<string, string | undefined>();
   const setupByResource = unitSetupMinutesByResource(options.resourceMinutes);
-  const isReady = (item: GrindingPlanningBoardBar) => {
-    for (const id of predecessors.get(item.itemId) ?? NO_PREDECESSORS) if (!scheduled.has(id)) return false;
-    return true;
-  };
-  const readyAt = (item: GrindingPlanningBoardBar) => {
-    let ready = now;
-    for (const id of predecessors.get(item.itemId) ?? NO_PREDECESSORS) ready = Math.max(ready, scheduled.get(id)?.end ?? now);
-    return ready;
+  const readiness = createForwardReadiness(predecessors, lanes, now, (item) => scheduled.has(item.itemId));
+  const { isReady, readyAt } = readiness;
+  const dueDays = new Map<string, number>();
+  const dueDay = (due: string) => {
+    let day = dueDays.get(due);
+    if (day === undefined) dueDays.set(due, day = dateToDay(due));
+    return day;
   };
   const place = (item: GrindingPlanningBoardBar, resource: string, countingStart?: number) => {
     const hours = dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
@@ -466,7 +476,8 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     else previousParts.set(resource, item.fhincd);
     previousPieceIds.set(resource, item.kind === 'piece' ? item.pieceId : undefined);
     const due = resolveGrindingPlanningBoardDueDate(item, allocation);
-    const lateDays = due ? Math.max(0, Math.ceil(timing.end - dateToDay(due) - 1 - 1e-10)) : 0;
+    if (!scheduled.has(item.itemId)) readiness.placed(item, timing.end);
+    const lateDays = due ? Math.max(0, Math.ceil(timing.end - dueDay(due) - 1 - 1e-10)) : 0;
     scheduled.set(item.itemId, { item, resource, due, unknown, ...timing,
       partKey: planningBoardPartKey(item), tone: lateDays > 0 ? 'late' : 'planned', lateDays,
       overlaps: [], flagged: false,
@@ -491,19 +502,11 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
         const item = queue[head]!;
         if (!scheduled.has(item.itemId)) {
           if (!isReady(item)) break;
-          const hours = dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
-          const cursor = nextWorkingStart(cursors.get(resource) ?? now, hours, !options.runsThroughBreaks?.has(resource));
-          if (readyAt(item) > cursor + 1e-10) {
-            let filler: GrindingPlanningBoardBar | undefined;
-            for (let index = head + 1; index < queue.length; index++) {
-              const candidate = queue[index]!;
-              if (candidate.kind === 'test') break;
-              if (scheduled.has(candidate.itemId)) continue;
-              if (isReady(candidate) && readyAt(candidate) <= cursor + 1e-10) {
-                filler = candidate;
-                break;
-              }
-            }
+          const ready = readyAt(item);
+          // A bar not waiting on predecessors is ready at "now", which never exceeds the cursor.
+          const cursor = ready > now ? nextWorkingStart(cursors.get(resource) ?? now, dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(resource)) : now;
+          if (ready > cursor + 1e-10) {
+            const filler = readiness.filler(resource, head, cursor);
             if (filler) {
               place(filler, resource); progressed = true;
               continue;
@@ -551,6 +554,12 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       if (lane) bars[i] = lane.pop()!;
     }
   }
+  const byResource = new Map<string, GanttBar[]>();
+  for (const bar of bars) {
+    const lane = byResource.get(bar.resource);
+    if (lane) lane.push(bar);
+    else byResource.set(bar.resource, [bar]);
+  }
   // Keep pending items in their ranked slots while arrived items follow actual scheduling (including fillers).
   const forwardQueue = options.arrivalFilterEnabled ? [...allLanes].flatMap(([resource, queue]) => {
     const byId = new Map(queue.map((item): [string, GanttBar] => [item.itemId, scheduled.get(item.itemId) ?? {
@@ -558,7 +567,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       start: null, end: null, unknown: requiredMinutesUnknown(item),
       tone: 'planned', overlaps: [], flagged: false, arrivalPending: true
     }]));
-    const visibleOrder = bars.filter((bar) => bar.resource === resource).sort((a, b) => a.start! - b.start!)
+    const visibleOrder = [...byResource.get(resource) ?? []].sort((a, b) => a.start! - b.start!)
       .map((bar) => bar.item.itemId);
     return mergeVisibleResourceOrder(queue.map((item) => item.itemId), visibleOrder).map((id) => byId.get(id)!);
   }) : undefined;
@@ -573,7 +582,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     ? sortPlanningBoardResources([...new Set([...resources, ...bars.map((bar) => bar.resource)])], options.category, options.resourceCategories).map((resource) => ({
       key: resource, label: resource, resource,
         category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined,
-      rows: [row(resource, resource, '', bars.filter((bar) => bar.resource === resource))]
+      rows: [row(resource, resource, '', byResource.get(resource) ?? [])]
     }))
     : [...new Set([...seibanOrder, ...sorted.map((item) => item.fseiban)])].flatMap((seiban) => {
       const chains = [...parts.entries()].map(([key, chain]) => [key, chain.filter((item) => isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled)))] as const)
