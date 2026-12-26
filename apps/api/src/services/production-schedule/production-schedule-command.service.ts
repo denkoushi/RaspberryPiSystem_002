@@ -29,7 +29,7 @@ import { prelockOrderAssignmentReleaseSlots, releaseOrderAssignmentAtLocation } 
 import { getProductionScheduleProcessingTypeOptions } from './production-schedule-settings.service.js';
 import { sharedScheduleFieldsRepository } from './shared-schedule-fields.repository.js';
 import { assignProductionScheduleOrderInTransaction } from './production-schedule-auto-rank.service.js';
-import { acquireProductionScheduleParentRowLockInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
+import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 import { snapshotEventLoopObservability } from '../system/event-loop-observability.js';
 
 const isValidProcessingType = async (locationKey: string, processingType: string): Promise<boolean> => {
@@ -175,7 +175,10 @@ export async function driveProductionScheduleRowCompletion(params: {
       if (set?.pieces.length && related.some((pieceSet) => pieceSet.id !== set.id)) {
         const later = await readLaterProcesses(tx, key, set, false);
         completionRowIds.push(...later.flatMap(({ rowId }) => rowId ? [rowId] : []));
-        await lockPlanningSourceRows(tx, [...new Set(completionRowIds)].sort());
+        const completionIds = [...new Set(completionRowIds)].sort();
+        // Completing may release these rows' order assignments, so exclude order saves before locking the rows.
+        await acquireProductionScheduleParentRowLocksInTransaction(tx, completionIds);
+        await lockPlanningSourceRows(tx, completionIds);
       }
       await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
       const [lockedRow] = await tx.$queryRaw<Array<{ supersededAt: Date | null }>>`

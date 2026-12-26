@@ -1,16 +1,15 @@
 import type { ProductionSchedulePlant } from '../production-schedule/plant.js';
 import { listMachines, saveMachineOrder } from './item-inventory-machines.js';
 import type { InventoryToolScope, InventoryVariantField } from '@raspi-system/shared-types';
-import { Prisma, PrismaClient, InventoryImportPayloadStatus } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 import { prisma as defaultPrisma } from '../../lib/prisma.js';
 import type { InventoryOptionField } from './item-inventory.fields.js';
 import type { InventoryActor } from './item-inventory.errors.js';
-import { assertNfcUidAvailable, runSerializable, resolveUnit } from './item-inventory.helpers.js';
-import { resolveTag, resolveCompartmentByLabelNumber, listTags, listLocations, listItems, deleteItem, deleteDrawer, deleteShelf, deleteTag, dismissImport, restoreImport, changeImportStatus, listPendingImports, listPendingImportSummaries, listImportMessages, setImportMessageDismissed, listHistory, dashboard, listUnits, createUnit, setItemUnit, updateItemDetails, createShelf, renameArea, createDrawer, upsertQuantityTag, upsertRestockTag } from './item-inventory-operations.js';
+import { resolveTag, resolveCompartmentByLabelNumber, listTags, listLocations, listItems, deleteItem, deleteDrawer, deleteShelf, deleteTag, dismissImport, restoreImport, listPendingImports, listPendingImportSummaries, listImportMessages, setImportMessageDismissed, listHistory, dashboard, listUnits, createUnit, setItemUnit, updateItemDetails, createShelf, renameArea, createDrawer, upsertQuantityTag, upsertRestockTag } from './item-inventory-operations.js';
 import { rotateImportPhoto, rotateInventoryItemPhoto, deleteImportPhoto, reorderImportPhotos, deleteInventoryItemPhoto, reorderInventoryItemPhotos } from './item-inventory-photos.js';
 import { listToolFieldOptions, listToolFieldValues, addToolFieldValue, renameToolFieldValue, deleteToolFieldValue, toolValueVariants, mergeToolValueVariants, dismissToolValueVariants } from './item-inventory-tool-fields.js';
 import { registerImport } from './item-inventory-import-registration.js';
-import { setReorderPoint, setOrdered, bindCompartment, processTransaction, processTouchTransaction, processStockTransaction, cancelTransaction, correctStock, moveLocation, replaceItemTag } from './item-inventory-transactions.js';
+import { setReorderPoint, setOrdered, bindCompartment, processTransaction, processTouchTransaction, cancelTransaction, correctStock, moveLocation, replaceItemTag } from './item-inventory-transactions.js';
 
 export { INVENTORY_TOOL_FIELDS, INVENTORY_OPTION_FIELDS } from './item-inventory.fields.js';
 export type { InventoryToolField, InventoryOptionField } from './item-inventory.fields.js';
@@ -19,10 +18,6 @@ export type { InventoryActor } from './item-inventory.errors.js';
 
 export class ItemInventoryService {
   constructor(private readonly db: PrismaClient = defaultPrisma) {}
-
-  private async assertNfcUidAvailable(uid: string, db: PrismaClient | Prisma.TransactionClient): Promise<void> { return assertNfcUidAvailable(uid, db); }
-
-  private async serializable<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> { return runSerializable(this.db, work); }
 
   async setReorderPoint(id: string, reorderPoint: number | null, plant?: ProductionSchedulePlant) { return setReorderPoint(this.db, id, reorderPoint, plant); }
 
@@ -68,8 +63,6 @@ export class ItemInventoryService {
   async dismissImport(id: string) { return dismissImport(this.db, id); }
 
   async restoreImport(id: string) { return restoreImport(this.db, id); }
-
-  private async changeImportStatus(id: string, expectedStatus: InventoryImportPayloadStatus, status: InventoryImportPayloadStatus) { return changeImportStatus(this.db, id, expectedStatus, status); }
 
   async listPendingImports(plant?: ProductionSchedulePlant) { return listPendingImports(this.db, plant); }
 
@@ -119,9 +112,6 @@ export class ItemInventoryService {
   async listUnits() { return listUnits(this.db); }
 
   async createUnit(name: string) { return createUnit(this.db, name); }
-
-  /** A unit must be one of the offered units; null returns the item to 個. */
-  private async resolveUnit(unit: string | null): Promise<string | null> { return resolveUnit(this.db, unit); }
 
   async setItemUnit(itemId: string, unit: string | null) { return setItemUnit(this.db, itemId, unit); }
 
@@ -192,16 +182,6 @@ export class ItemInventoryService {
     idempotencyKey?: string;
     actor?: InventoryActor;
   }) { return processTouchTransaction(this.db, input); }
-
-  private async processStockTransaction(
-    input: { machineId?: string; restock?: boolean; expectedCompartmentId?: string; expectedBeforeQuantity?: number; idempotencyKey?: string; actor?: InventoryActor },
-    resolveMovement: (tx: Prisma.TransactionClient) => Promise<{
-      compartmentId: string;
-      quantity: number;
-      quantityTagId?: string;
-      details: Prisma.InputJsonValue;
-    }>,
-  ) { return processStockTransaction(this.db, input, resolveMovement); }
 
   async cancelTransaction(id: string, actor: InventoryActor, options: { plant?: ProductionSchedulePlant; allowAnyClient?: boolean } = {}) { return cancelTransaction(this.db, id, actor, options); }
 

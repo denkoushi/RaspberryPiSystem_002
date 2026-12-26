@@ -215,6 +215,14 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Local measurement on a production copy with 1,430 registered seibans (eight interleaved rounds, busy Mac): median cold build went from 6.9 s to 5.5 s for cutting and from 5.5 s to 4.0 s for grinding. The response content was identical before and after. The production effect is not measured yet.
 - The detail read still runs in serial batches of 900. If `source` stays the longest stage after deploy, look there next.
 
+### Lane version trigger resolved every bar of a large order save (2026-12-26)
+
+- Symptom: saving a new order wrote thousands of override rows in one statement and took seconds, although writing the rows took about 0.25 s.
+- Cause: `bump_planning_board_lane_versions()` resolved the lanes of every changed row, although more than 20 targets always end as all lanes.
+- Fix: the trigger returns at once when all lanes are already marked, and an Override insert or update with more than 100 changed rows marks all lanes without resolving them.
+- Limit: only when at most 20 of the 101 or more changed bars still have a source row, all lanes of every site are now marked instead of only the affected ones. Nothing is missed, and no API or screen code reads these versions yet (`docs/plans/planning-board-lane-version-execplan.md` is on hold since 2026-12-08).
+- Measured (Mac, production copy, 3 runs each): one UPDATE of about 6,360 rows went from 2.63-4.39 s to 0.24-0.30 s, and the trigger inside it from 2.39-2.82 s to about 0.004 s.
+
 ## Open Items
 
 - The first open after CSV imports, process restart, cache expiry or a filter outside the three rewarm candidates still requires a cold build. Board writes now schedule rewarm, but the Pi5 latency benefit has not yet been measured in production. The `/load` generation contract is unchanged.

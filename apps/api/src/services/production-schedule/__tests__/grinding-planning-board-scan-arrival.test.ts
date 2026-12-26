@@ -219,7 +219,8 @@ describe('grinding edge replay', () => {
     mocks.projection.mockResolvedValue({ byItemId: new Map([['next', item('next', '30')]]) });
     expect(await applyGrindingPlanningBoardScanArrival({ ...input, edgeRecord })).toEqual(firstResult);
     expect(firstResult).toMatchObject({ resolutionStatus: 'RESOLVED', arrival: { itemKey: 'r', resourceCd: 'G1' } });
-    expect(mocks.tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('FOR NO KEY UPDATE'))).toHaveLength(1);
     expect(arrival.create).toHaveBeenCalledOnce();
     expect(events.create).toHaveBeenCalledOnce();
   });
@@ -246,8 +247,8 @@ describe('grinding arrival scan undo', () => {
     mocks.tx.$transaction.mockImplementation(async callback => callback(mocks.tx));
     expect(await undo()).toEqual({ undone: true });
     expect(arrival.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 'created' } });
-    expect(mocks.parentLock).toHaveBeenCalledWith(mocks.tx, 'r');
-    expect(mocks.parentLock.mock.invocationCallOrder[0]).toBeLessThan(arrival.deleteMany.mock.invocationCallOrder[0]!);
+    expect(mocks.parentLocks).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['r']);
+    expect(mocks.parentLocks.mock.invocationCallOrder[0]).toBeLessThan(arrival.deleteMany.mock.invocationCallOrder[0]!);
     expect(events.update).toHaveBeenCalledWith({ where: { id: `grinding-edge:scanner:${recordId.toLowerCase()}` },
       data: { scheduleSnapshot: expect.objectContaining({ undoneAt: expect.any(String) }) } });
     expect(await undo()).toEqual({ undone: true });

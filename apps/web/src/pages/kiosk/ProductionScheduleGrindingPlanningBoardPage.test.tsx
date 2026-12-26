@@ -1649,6 +1649,18 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByTestId('planning-gantt-bar-b')).not.toHaveClass('opacity-50');
   });
 
+  it.each([true, false])('間の空いた順位は、隠れた棒も数えて詰めて出す(読み終わり: %s)', (isComplete) => {
+    const data = fixture();
+    data.items.forEach((item, index) => { item.alternateRank = [1, 511, 512, 513][index]!; item.arrived = index !== 1; });
+    mocks.snapshot.mockReturnValue({ data, isComplete, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    openListView();
+    expect(screen.queryByTestId('planning-board-item-b')).not.toBeInTheDocument();
+    const rank = (id: string) => within(screen.getByTestId(`planning-board-item-${id}`)).getByRole('button', { name: `部品${id}の個別指定` }).textContent;
+    expect(rank('a')).toBe('1');
+    expect(rank('c')).toBe(isComplete ? '12' : '');
+  });
+
   it('records arrival from a grey queue card, shows the Gantt immediately, and allows cancellation', { timeout: 15_000 }, async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-06T00:00:00Z'));

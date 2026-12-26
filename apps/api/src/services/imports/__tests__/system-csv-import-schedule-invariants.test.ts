@@ -91,4 +91,21 @@ describe('system-csv-import-schedule-invariants', () => {
     expect(repaired).toBe(false);
     expect(config.csvImports?.[0]?.schedule).toBe(customCron);
   });
+
+  it('ensureSystemCsvImportScheduleInBackupConfig: 同じIDが2行なら先の行だけ残す', () => {
+    const first = { ...buildDefaultFkojunstCsvImportSchedule(), name: 'first' };
+    const input: BackupConfig = {
+      storage: { provider: 'local', options: {} },
+      targets: [],
+      csvImports: [first, { ...first, name: 'second' }],
+    };
+    const { config, repaired } = ensureSystemCsvImportScheduleInBackupConfig(
+      input,
+      FKOJUNST_CSV_IMPORT_SCHEDULE_ID,
+      buildDefaultFkojunstCsvImportSchedule
+    );
+    expect(repaired).toBe(true);
+    expect(config.csvImports).toHaveLength(1);
+    expect(config.csvImports?.[0]?.name).toBe('first');
+  });
 });
