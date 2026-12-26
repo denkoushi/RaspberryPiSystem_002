@@ -36,7 +36,7 @@ function movedLaneRevision(resource: string, saved?: PlanningBoardWriteResult, s
 type Options = {
   localBase?: import('./offline/planningBoardOutbox').Confirmed;
   focusedFseiban: string | null;
-  sortedItemsBySeiban: Map<string, GrindingPlanningBoardItem[]>;
+  sortedItemsBySeiban: Pick<ReadonlyMap<string, GrindingPlanningBoardItem[]>, 'get'>;
   view: GrindingPlanningBoardView;
   visibleItems: GrindingPlanningBoardItem[];
   ganttItems: GrindingPlanningBoardItem[];

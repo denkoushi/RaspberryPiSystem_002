@@ -19,6 +19,32 @@ export type EnteredOrderAction =
 
 export type EnteredOrderPatch = Pick<GrindingPlanningBoardOverrideItemRequest, 'itemId' | 'entered' | 'alternateRank' | 'resourceCd'>;
 
+/**
+ * True exactly when planEnteredOrder returns null for this action. Only the drop target's lane is read,
+ * so the caller can order that one lane instead of every lane.
+ */
+export function isOrdinaryEnteredDrop(
+  items: readonly GrindingPlanningBoardBar[], laneFor: (resource: string) => readonly string[], action: EnteredOrderAction, only: boolean
+): boolean {
+  if (only || action.kind !== 'drop') return false;
+  const byId = new Map(items.map(item => [item.itemId, item]));
+  const ids = new Set(action.ids);
+  const moving = [...ids].flatMap(id => {
+    const item = byId.get(id);
+    return item && !item.isCompleted ? [item] : [];
+  });
+  // A group of entered bars is regrouped by lane order, and every one of its members is entered.
+  if (moving.length !== ids.size || !moving.length || moving.length > 1 && moving.every(isEnteredPlanningBoardBar)) return false;
+  const { resource, targetId, placement, visibleIds } = action.drop;
+  if (targetId && (!byId.has(targetId) || ids.has(targetId))) return false;
+  const lane = laneFor(resource);
+  const visible = (visibleIds ?? lane).filter(id => !ids.has(id));
+  const targetIndex = targetId ? visible.indexOf(targetId) : -1;
+  const next = byId.get(visible[targetIndex < 0 ? visible.length : targetIndex + Number(placement === 'after')] ?? '');
+  const nextEntered = Boolean(next && isEnteredPlanningBoardBar(next) && (laneHasEnteredPiece(lane.map(id => byId.get(id)!)) || next.kind !== 'test'));
+  return !moving.some(item => item.kind === 'test' || item.entered || nextEntered);
+}
+
 /** Null delegates an ordinary 「全部」 drop to the existing drag action. */
 export function planEnteredOrder(
   items: readonly GrindingPlanningBoardBar[], order: Readonly<Record<string, readonly string[]>>,
