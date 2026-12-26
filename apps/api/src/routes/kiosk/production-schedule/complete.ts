@@ -63,6 +63,7 @@ export async function registerProductionScheduleCompleteRoute(
         itemId: z.string().min(1).max(2000), itemRevision: z.string().min(1).max(200),
         overrideVersion: z.number().int().nonnegative(), expectedCompleted: z.boolean(),
         laneCategory: z.enum(['grinding', 'cutting', 'all']).optional(),
+        omitLaneRevisions: z.boolean().optional(),
         dueSource: z.enum(['excel', 'scaw']).optional()
       }).parse(raw);
       const { siteKey } = locationScopeContext;
@@ -80,6 +81,8 @@ export async function registerProductionScheduleCompleteRoute(
               sourceRowIds: [rowId], itemIds: [] });
             const item = current.byItemId.get(expected.itemId);
             if (!item) throw new ApiError(409, '対象の工程が見つかりません', undefined, 'SOURCE_ITEM_MISSING');
+            // Only the lane revisions need the rest of the lane; the row and board locks are already held.
+            if (expected.omitLaneRevisions) return { item, state: current.state };
             const resource = planningBarResource(item);
             const resources = resource == null ? [] : [resource];
             if (!before || before.resource !== resource) {

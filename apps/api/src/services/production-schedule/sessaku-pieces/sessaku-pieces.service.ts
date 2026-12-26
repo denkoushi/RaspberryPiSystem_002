@@ -225,7 +225,7 @@ export async function runAutoUnitSplitLot<T>(work: () => Promise<T>): Promise<T>
   }
 }
 
-async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['laneCategory']; verifyMount?: MountCompletionGuard; lockOperationDefinition?: boolean; partLockOnly?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
+async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['laneCategory']; omitLaneRevisions?: boolean; verifyMount?: MountCompletionGuard; lockOperationDefinition?: boolean; partLockOnly?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
   resourceMinutes?: SessakuPiecesMutationResponse['resourceMinutes']; key: SessakuPieceLogicalKey; winner: NonNullable<Awaited<ReturnType<typeof findSessakuPieceWinner>>>;
   set: Awaited<ReturnType<typeof readSessakuPieceSet>>; current: Awaited<ReturnType<typeof projection>>;
   currentSettingsVersion?: number; definitionKeys: SessakuPieceLogicalKey[]; external: boolean; plannedQuantity: number | null; sites: string[]; later: LaterProcess[];
