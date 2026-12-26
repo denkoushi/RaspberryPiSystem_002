@@ -387,7 +387,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       csvDashboardId, siteKey, resourceCd: '021', minutes: 30, sequence: 1, alternateRank: 12 } });
     if (scenario === 'entered' || scenario === 'special') {
       await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: { in: [left.itemId, x.itemId] } },
-        data: { alternateRank: 2_000_000, ...(scenario === 'entered' ? { entered: true } : { specialDueKind: 'today', specialDueExpiresAt: new Date('2099-01-01') }) } });
+        data: scenario === 'entered' ? { entered: true, alternateRank: 2_000_000 } : { specialDueKind: 'today', specialDueExpiresAt: new Date('2099-01-01') } });
     }
     const [a, b] = (await saved()).bars;
     const source = b!.find(i => i.itemId === x.itemId)!;
@@ -400,7 +400,9 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       expect(testRank).toBeGreaterThan(lane[at + 1]!.alternateRank!);
       expect(testRank).toBeLessThan(lane[at + 2]!.alternateRank!);
     }
-    if (scenario === 'entered' || scenario === 'special') expect(result.laneRevisions).toBeUndefined();
+    if (scenario === 'entered') expect(result.laneRevisions).toBeUndefined();
+    // The gap after a rank this low is shared with finished orders, so the lane is read instead.
+    if (scenario === 'special') expect(result.laneRevisions).toBeDefined();
   });
 
   it('leaves an unranked lane alone when the arriving bar falls into place by itself', async () => {
