@@ -4,7 +4,7 @@ import { orderChanges, recordChanges } from './target-changes.js';
 import { advanceVersion } from './seiban-write.js';
 import { changedOrderRows, changedOverrideValues, writeRankOverrides, type NextOverride } from './override-batch-write.js';
 import { activePlanningItem, resourceSeibanOrder, assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
-import { resourceOrderReplyItems, savedItemsWithLaterBars } from './saved-items.js';
+import { changedSavedItems, resourceOrderReplyItems, savedItemsWithLaterBars } from './saved-items.js';
 import { departurePositions, restoreLanes, readOverrideLanes, type CheckedLanes } from './override-lanes.js';
 import { boardTarget, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
@@ -314,7 +314,7 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
         ? new Set(await readScheduleSourceExcludedFseibans(params.reorderSource, undefined, client)) : undefined;
       const restorePositions = lanes && departures.size ? departurePositions(lanes.current, lanes.testBars, departures, hidden) : undefined;
       let restoredTests;
-      const previousItemRevisions: Record<string, string> = {};
+      let previousItemRevisions: Record<string, string> = {};
       let savedIds = requests.map(r => r.itemId);
       if (lanes && restoring.size) {
         const full = { ...lanes.current, overrides: new Map([...lanes.current.overrides, ...applied.overrides]) };
@@ -322,15 +322,7 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
         restoredTests = await restoreLanes(client, params.siteKey, full, restoring);
         applied.overrides = full.overrides;
         projectedItems = projectCurrentItems(full, full.overrides);
-        const ids = new Set(savedIds);
-        for (const item of projectedItems.values()) {
-          const prior = lanes.current.byItemId.get(item.itemId);
-          if (prior && prior.itemRevision !== item.itemRevision && !ids.has(item.itemId)) {
-            ids.add(item.itemId);
-            previousItemRevisions[item.itemId] = prior.itemRevision;
-          }
-        }
-        savedIds = [...ids];
+        ({ savedIds, previousItemRevisions } = changedSavedItems(lanes.current.byItemId, projectedItems, savedIds));
       }
       const mountRequests = new Map(requests.filter((request) => request.mountedResourceCd !== undefined)
         .map((request) => [request.itemId, request]));

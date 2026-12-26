@@ -1,3 +1,4 @@
+import { gappedOrderRanks } from './lane-ranks.js';
 import { resourceOrderReplyItems } from './saved-items.js';
 import { orderChanges, recordChanges } from './target-changes.js';
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
@@ -113,7 +114,11 @@ export async function readPlanningLaneResource(tx: Prisma.TransactionClient, sit
   if (!key) return null;
   const parentId = sessakuPieceParentItemId(key);
   const overrides = await readOverrides(tx, siteKey, [itemId, parentId]);
-  const override = resolvePieceOverrideBase(overrides, itemId, parentId);
+  return planningLaneResource(key, overrides, itemId);
+}
+
+export function planningLaneResource(key: SessakuPieceLogicalKey, overrides: ReadonlyMap<string, { overrideResourceCd: string | null }>, itemId: string) {
+  const override = resolvePieceOverrideBase(overrides, itemId, sessakuPieceParentItemId(key));
   return normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd) ?? normalizeGrindingPlanningBoardResourceCd(key.fsigencd);
 }
 
@@ -212,13 +217,29 @@ function assertReference(reference: GrindingPlanningBoardItemReference, item: Gr
   return item;
 }
 export async function saveLane(tx: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, lane: readonly GrindingPlanningBoardBar[],
-  nameUsedAt: ReadonlyMap<string, Date>, pins?: ReadonlyMap<string, boolean | undefined>) {
+  nameUsedAt: ReadonlyMap<string, Date>, pins?: ReadonlyMap<string, boolean | undefined>,
+  placement?: { moved: ReadonlySet<string>; version: number }) {
   const ranks = new Map<string | null, number>();
   const enteredFirst = laneHasEnteredPiece(lane);
+  const assigned = new Map<string, number | null>();
+  if (placement) {
+    const bands = new Map<string | null, GrindingPlanningBoardBar[]>();
+    for (const item of lane) {
+      const band = planningBoardRankBand(item, enteredFirst);
+      const bars = bands.get(band) ?? [];
+      bars.push(item);
+      bands.set(band, bars);
+    }
+    for (const bars of bands.values()) {
+      const spaced = gappedOrderRanks(bars, placement.moved, placement.version);
+      bars.forEach((item, i) => assigned.set(item.itemId, spaced[i]!));
+    }
+  }
   const changed: OverrideBatchRow[] = [];
   for (const item of lane) {
     const band = planningBoardRankBand(item, enteredFirst);
-    const rank = (ranks.get(band) ?? 0) + 1;
+    const rank = placement ? assigned.get(item.itemId) : (ranks.get(band) ?? 0) + 1;
+    if (rank == null || (placement && item.alternateRank === rank)) continue;
     ranks.set(band, rank);
     if (item.kind === 'test') {
       const id = item.itemId.slice(5);

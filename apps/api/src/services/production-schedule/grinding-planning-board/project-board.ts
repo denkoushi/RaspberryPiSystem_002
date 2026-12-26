@@ -1,3 +1,4 @@
+import { visibleMountResource } from './mount-write.js';
 import { itemDecorator, type ProjectionCache } from './projection-cache.js';
 import { activePlanningItem, resourceSeibanOrder } from './lane-revisions.js';
 import { type MissingStandardHoursBoardRow } from '../missing-standard-hours-process.js';
@@ -42,7 +43,7 @@ export async function projectCurrentBoard(params: { cachedOverrides?: Promise<Gr
     const mountsByItem = new Map(mounts.map((mount) => [`${mount.sourceRowId}:${mount.itemKey}`, mount]));
     for (const item of projection.items) {
       const mount = mountsByItem.get(`${item.sourceRowId}:${item.itemId}`);
-      if (mount && !item.isCompleted && mount.resourceCd === item.effectiveResourceCd) {
+      if (mount && !item.isCompleted && visibleMountResource(item, mount.resourceCd)) {
         replacements.set(item, withMount(item, { mountedResourceCd: mount.resourceCd,
           ...(mount.siteKey === params.siteKey ? { countingStartedAt: mount.countingStartedAt?.toISOString() ?? null } : {}),
           ...(mount.palletNo != null ? { mountedPalletNo: mount.palletNo } : {}) }));
