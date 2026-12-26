@@ -10,7 +10,7 @@ import { readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '../grinding-
 import { acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-assignment-release.repository.js';
 import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, encodeSessakuPieceKey, isGrindingPieceKey,
-  sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId, type SessakuPieceLogicalKey, type SessakuPieceSet } from './piece-key.js';
+  readSessakuPieceSetIdsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId, type SessakuPieceLogicalKey, type SessakuPieceSet } from './piece-key.js';
 import { STRING_TRIM_CHARACTERS } from '../grinding-planning-board/shared.js';
 import { stateOrder } from '../grinding-planning-board/state.js';
 
@@ -128,9 +128,10 @@ export async function reconcileOperationDefinitionPieces(tx: Prisma.TransactionC
   const scopes = new Map(states.map((state) => [state.siteKey, new Set(stateOrder(state))]));
   const displayedSeibans = new Set([...scopes.values()].flatMap((scope) => [...scope]));
   const sets: SessakuPieceSet[] = [];
-  for (let start = 0; start < keys.length; start += 300) {
+  const setIds = await readSessakuPieceSetIdsByKeys(tx, keys);
+  for (let start = 0; start < setIds.length; start += 5000) {
     sets.push(...await tx.productionScheduleSessakuPieceSet.findMany({
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: keys.slice(start, start + 300).map(({ fseiban, fhincd, fsigencd, fkojun, productNo }) => ({ fseiban, fhincd, fsigencd, fkojun, productNo })) },
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: setIds.slice(start, start + 5000) } },
       include: { pieces: { include: { opSplits: true } } }
     }));
   }

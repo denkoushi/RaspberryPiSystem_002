@@ -38,7 +38,7 @@ let external: boolean;
 const reconcile = (opNos: number[]) => reconcileOperationDefinitionPieces(client, { siteKey: 'site', resourceCd: '021' }, [key], opNos);
 
 beforeEach(() => {
-  vi.resetAllMocks(); tx.productionScheduleSameModelResourceGroup.findMany.mockResolvedValue([]); external = false; records = [{ pieceId: 'p', opNo: 1 }];
+  vi.resetAllMocks(); tx.$queryRaw.mockResolvedValue([{ id: 'set' }]); tx.productionScheduleSameModelResourceGroup.findMany.mockResolvedValue([]); external = false; records = [{ pieceId: 'p', opNo: 1 }];
   tx.productionScheduleOrderAssignment.findMany.mockResolvedValue([]);
   const now = new Date(0);
   set = { id: 'set', ...key, csvDashboardId: 'd', version: 1, nextPosition: 2, plannedQuantity: 1, quantityWarning: null, sourcePieceSetId: null,
@@ -448,13 +448,14 @@ describe('operation definition replacement', () => {
     tx.productionScheduleGrindingPlanningBoardProcessState.findMany.mockResolvedValue([]);
     const sets = Array.from({ length: 601 }, (_, i) => ({ ...set, id: `set${i}`, fseiban: `S${i}`,
       pieces: [{ ...set.pieces[0], id: `p${i}`, pieceSetId: `set${i}` }] }));
-    tx.productionScheduleSessakuPieceSet.findMany.mockImplementation(async ({ where }) =>
-      sets.filter((set) => where.OR.some((key: { fseiban: string }) => key.fseiban === set.fseiban)));
+    tx.$queryRaw.mockResolvedValue(sets.map(({ id }) => ({ id })));
+    tx.productionScheduleSessakuPieceSet.findMany.mockImplementation(async ({ where }) => sets.filter((set) => where.id.in.includes(set.id)));
     mocks.rows.mockResolvedValue(sets.map((set) => ({ ...row, id: `row${set.id}`, rowData: { ...row.rowData, FSEIBAN: set.fseiban } })));
     records = sets.flatMap((set) => [1, 2].map((opNo) => ({ pieceId: set.pieces[0].id, opNo })));
     await reconcileOperationDefinitionPieces(client, { siteKey: 'site', resourceCd: '021' }, sets, [1]);
     expect(records).toEqual(sets.map((set) => ({ pieceId: set.pieces[0].id, opNo: 1 })));
-    expect(tx.productionScheduleSessakuPieceSet.findMany.mock.calls.map(([{ where }]) => where.OR.length)).toEqual([300, 300, 1]);
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(tx.productionScheduleSessakuPieceSet.findMany.mock.calls.map(([{ where }]) => where.id.in.length)).toEqual([601]);
     const chunked = mocks.overrides.mock.calls.map(([{ where }]) => where);
     expect(chunked.map((where) => where.itemKey.in.length)).toEqual([300, 300, 300, 300, 2]);
     expect(chunked.every((where) => where.siteKey.in.length === 3)).toBe(true);

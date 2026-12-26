@@ -505,7 +505,8 @@ describe('piece operation boundary mutations', () => {
 
   function installCompletionReconciliation() {
     installDefinitionWrites();
-    mocks.tx.$queryRaw.mockImplementation(async (sql) => String(sql).includes('SELECT "fseiban"') ? [key]
+    mocks.tx.$queryRaw.mockImplementation(async (sql) => sql.text?.includes('JOIN "ProductionScheduleSessakuPieceSet"') ? [{ id: set.id }]
+      : String(sql).includes('SELECT "fseiban"') ? [key]
       : String(sql).includes('FOR SHARE') ? [{ id: 'part' }] : []);
     mocks.tx.productionScheduleSessakuPieceSet.findMany.mockImplementation(async () => [set]);
     mocks.tx.productionScheduleGrindingPlanningBoardOverride.groupBy.mockResolvedValue([{ siteKey: 'site' }]);

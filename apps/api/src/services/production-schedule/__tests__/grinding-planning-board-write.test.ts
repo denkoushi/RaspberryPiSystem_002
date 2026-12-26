@@ -679,8 +679,8 @@ describe('atomic resource move with real item projection', () => {
       mocks.source.readRowDetails.mockResolvedValueOnce(new Map([['replacement', detail]]));
       mockLockedRows('replacement');
       await expect(updateGrindingPlanningBoardResourceOrderBulk(request)).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ITEM' });
-      expect(mocks.tx.$queryRaw).toHaveBeenCalledOnce();
-      expect(mocks.tx.$queryRaw.mock.calls[0]![2]).toEqual(['replacement']);
+      const locks = mocks.tx.$queryRaw.mock.calls.filter(([sql]) => [sql].flat().join('').includes('FOR NO KEY UPDATE'));
+      expect(locks.map((call) => call[2])).toEqual([['replacement']]);
       expect(writeRanks).not.toHaveBeenCalled();
     });
     it('skips the rank SQL when every override already matches', async () => {

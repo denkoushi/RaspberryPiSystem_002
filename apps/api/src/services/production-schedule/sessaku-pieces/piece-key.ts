@@ -88,12 +88,12 @@ async function readRelatedSessakuPieceKeys(client: SessakuPieceClient, keys: rea
   const supported = keys.filter(supportsSessakuPieceRelations);
   if (!supported.length) return [...keys];
   let parts = [...new Map(supported.map(({ fseiban, fhincd }) => [JSON.stringify([fseiban, fhincd]), { fseiban, fhincd }])).values()];
-  const sets: Prisma.ProductionScheduleSessakuPieceSetGetPayload<object>[] = [];
-  // Chunk part filters so long histories do not expand into one oversized OR query.
-  for (let i = 0; i < parts.length; i += RELATED_KEY_CHUNK) {
-    // Append one by one: spreading a large result into push() can exceed the argument limit.
-    for (const set of await client.productionScheduleSessakuPieceSet.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: parts.slice(i, i + RELATED_KEY_CHUNK) } })) sets.push(set);
-  }
+  const sets = await client.$queryRaw<SessakuPieceLogicalKey[]>(Prisma.sql`
+    SELECT s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo"
+    FROM unnest(${parts.map((part) => part.fseiban)}::text[], ${parts.map((part) => part.fhincd)}::text[]) AS k(fseiban, fhincd)
+    JOIN "ProductionScheduleSessakuPieceSet" s ON s."fseiban" = k.fseiban AND s."fhincd" = k.fhincd
+    WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+  `);
   if (onlyPartsWithSets) {
     parts = parts.filter((part) => sets.some((set) => set.fseiban === part.fseiban && set.fhincd === part.fhincd));
     if (!parts.length) return [...keys];
@@ -111,6 +111,19 @@ async function readRelatedSessakuPieceKeys(client: SessakuPieceClient, keys: rea
   }
   return [...keys, ...sets, ...rows.map((row) => sessakuPieceKeyFromRow(row.rowData))];
 }
+// Not a findMany OR: Prisma caches about 1 MB of compiled query for every distinct 300-key OR and spends most of the time compiling it.
+export async function readSessakuPieceSetIdsByKeys(client: SessakuPieceClient, keys: readonly SessakuPieceLogicalKey[]): Promise<string[]> {
+  if (!keys.length) return [];
+  const rows = await client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT DISTINCT s."id"
+    FROM unnest(${keys.map((key) => key.fseiban)}::text[], ${keys.map((key) => key.fhincd)}::text[], ${keys.map((key) => key.fsigencd)}::text[],
+      ${keys.map((key) => key.fkojun)}::text[], ${keys.map((key) => key.productNo)}::text[]) AS k(fseiban, fhincd, fsigencd, fkojun, product_no)
+    JOIN "ProductionScheduleSessakuPieceSet" s ON s."fseiban" = k.fseiban AND s."fhincd" = k.fhincd
+      AND s."fsigencd" = k.fsigencd AND s."fkojun" = k.fkojun AND s."productNo" = k.product_no
+    WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+  `);
+  return rows.map((row) => row.id);
+}
 export async function readSessakuPieceSet(client: SessakuPieceClient, key: SessakuPieceLogicalKey): Promise<SessakuPieceSet | null> {
   return client.productionScheduleSessakuPieceSet.findUnique({
     where: { csvDashboardId_fseiban_fhincd_fsigencd_fkojun_productNo: sessakuPieceSetWhere(key) },
@@ -125,10 +138,9 @@ export async function readSessakuPieceSetsByKeys(client: SessakuPieceClient, sch
   if (!keys.size) return new Map();
   const values = [...keys.values()];
   const filters: Prisma.ProductionScheduleSessakuPieceSetWhereInput[] = [];
-  if (options.ids) {
-    for (let i = 0; i < options.ids.length; i += 5000) filters.push({ id: { in: options.ids.slice(i, i + 5000) } });
-  } else if (options.exact) {
-    for (let i = 0; i < values.length; i += RELATED_KEY_CHUNK) filters.push({ OR: values.slice(i, i + RELATED_KEY_CHUNK) });
+  const ids = options.ids ?? (options.exact ? await readSessakuPieceSetIdsByKeys(client, values) : undefined);
+  if (ids) {
+    for (let i = 0; i < ids.length; i += 5000) filters.push({ id: { in: ids.slice(i, i + 5000) } });
   } else {
     filters.push({ fseiban: { in: [...new Set(values.map((key) => key.fseiban))] } });
   }
