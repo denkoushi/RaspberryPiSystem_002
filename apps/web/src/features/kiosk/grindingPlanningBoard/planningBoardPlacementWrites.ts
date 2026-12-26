@@ -34,7 +34,15 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     payload.dueSource = query?.dueSource;
     let fallback = false;
     return enqueue({ ...write, localRequest: op, viewedProcesses: { ...board, testBars: tests }, itemIds: local ? [...moving.keys()] : write.itemIds, skipBoardRefresh: false,
-      apply: display => ({ ...display, ...projectPlacements(display.items, display.order, payload, op.restoreRuns, board, display.testBars ?? tests) }),
+      apply: display => {
+        const before = display.testBars ?? tests;
+        const projected = projectPlacements(display.items, display.order, payload, op.restoreRuns, board, before);
+        const testRanks = new Map(display.testRanks);
+        projected.testBars.forEach((bar, i) => {
+          if (bar.alternateRank !== before[i]!.alternateRank) testRanks.set(bar.itemId, bar.alternateRank);
+        });
+        return { ...display, ...projected, testRanks };
+      },
       save: async context => {
         const body = structuredClone(payload);
         for (const g of body.placements) for (const ref of g.items) {

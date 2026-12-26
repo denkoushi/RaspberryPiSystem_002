@@ -9,7 +9,7 @@ import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sa
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { checkPlacedLanes, markOmittedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
-import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
+import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
@@ -148,8 +148,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
     const provedByRevision = ('fhincd' in prior.payload || prior.operationType === 'placements' || prior.operationType === 'overrides') && result.previousItemRevisions?.[ref.itemId] !== undefined &&
       result.previousItemRevisions[ref.itemId] === ref.itemRevision;
     const provedByExpected = provedByRevision || provedByDue || Boolean(expected && expected.itemRevision === ref.itemRevision && expected.overrideVersion === ref.overrideVersion);
-    const placedTest = row.kind === 'test' && prior.operationType === 'placements' && prior.payload.placements.some(g => g.resourceCd === row.resourceCd);
-    const before = !provedByExpected && (sharedLane || placedTest)
+    const before = !provedByExpected && sharedLane
       ? (row.kind === 'test' ? base.testBars : base.items)?.find(i => i.itemId === ref.itemId)
       : undefined;
     const provedByLaneRankStep = Boolean(before && before.itemRevision === ref.itemRevision && before.version === ref.overrideVersion &&
@@ -412,6 +411,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                 rebuildCount: (current.rebuildCount ?? 0) + 1, unreadableCount: undefined,
                 firstSentAt: undefined, retryAt: undefined, resolutionReason: reason });
             } else {
+              if (current.operationType === 'test-bar/create') removeTestAnchors(d, current, 'test:' + current.payload.tempId, board);
               d.operations = d.operations.filter(o => o !== current);
               remember(d, log);
             }
@@ -421,6 +421,11 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           op = data.operations.find(o => o.sequence === sequence)!;
         }
         if (!options.current(op)) return;
+        if (op.operationType === 'placements' && op.payload.placements.some(g =>
+          g.after?.startsWith('test:local-') || g.before?.startsWith('test:local-'))) {
+          await commit(d => anchorConflict(d.operations.find(o => o.sequence === sequence)!));
+          continue;
+        }
         const lanes = placedGuards(data, op, key);
         if (lanes.length) {
           let apply;
@@ -497,15 +502,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             stale[op.payload.fhincd.trim()] = ++d.sequence;
           }
           acceptSettings(d, op, result);
-          acceptAdvanced(d, op, result, base);
-          // Placements check items, never the old lane hashes.
-          if (op.operationType === 'placements') {
-            const groups = op.payload.placements;
-            result = { ...result, laneRevisions: undefined, testBars: result.testBars && base.testBars?.map(bar => {
-              const saved = result.testBars?.find(t => t.itemId === bar.itemId);
-              return saved && groups.some(g => g.resourceCd === bar.resourceCd) && sameItemExceptRank(bar, saved) ? saved : bar;
-            }) };
-          }
+          result = acceptAdvanced(d, op, result, base);
           markOmittedLanes(d, key, op, result);
           const rows = new Map(result.items.map(item => [item.itemId, item]));
           const provedItems = new Map(op.expected.items.map(item => [item.itemId, item]));
@@ -565,6 +562,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             if (otherKey === key) d.bases[otherKey] = updateBoard(otherBoard, true);
             else if (otherBoard.siteKey === op.siteKey) d.bases[otherKey] = updateBoard(otherBoard, false);
           }
+          if (op.operationType === 'test-bar/delete' && result.testBar?.deletedAt) removeTestAnchors(d, op, result.testBar.itemId, d.bases[key], base);
           d.operations = d.operations.filter(o => o.operationId !== operationId);
           const timing = op.operationType === 'mount-timing' && result.countingStartedAt
             ? { from: op.payload.countingStartedAt, to: result.countingStartedAt } : undefined;

@@ -11,10 +11,6 @@ export function samePlanningBoardReorderBand(left: GrindingPlanningBoardBar, rig
   return planningBoardRankBand(left, enteredBand) === planningBoardRankBand(right, enteredBand);
 }
 
-// The entered band comes first. Only tests can precede the first ordinary bar.
-export const enteredInSortedLane = (lane: readonly GrindingPlanningBoardBar[]) =>
-  lane.find(bar => bar.kind !== 'test')?.entered === true;
-
 export const holdsTestBars = (resources: readonly (string | null)[], testBars: readonly GrindingPlanningBoardTestBar[]) =>
   testBars.some(bar => !bar.isCompleted && !bar.deletedAt && resources.includes(bar.resourceCd));
 

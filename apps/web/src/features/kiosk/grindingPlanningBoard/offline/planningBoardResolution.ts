@@ -14,6 +14,7 @@ import { reanchor } from '../planningBoardPlacements';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import { isSettings } from './planningBoardOutboxSettings';
+import { project, sameScope } from './planningBoardProjection';
 import { checkChanges, neighbour, reinsert } from './planningBoardSeibanEdits';
 import { readSettings, regroupable, resolveSettings, settingsTargets } from './planningBoardSettingsResolution';
 
@@ -62,6 +63,25 @@ const resource = (i: Bar) => resolveGrindingPlanningBoardResource(i, 'alternate'
 const ref = (i: Bar): Ref => ({ itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version });
 const lane = (board: Board, cd: string) =>
   planningBoardLaneBars(cd, board.items, board.testBars, board.registeredFseibans, board).map(i => i.itemId);
+
+export function anchorConflict(op: Operation) {
+  op.state = 'conflict';
+  op.error = 'STALE_PLANNING_BOARD_ANCHOR';
+  op.conflict = { kind: 'version_conflict', origin: 'unknown' };
+}
+
+export function removeTestAnchors(data: OutboxData, removed: Operation, id: string, after: Board, deletedFrom?: Board) {
+  if (deletedFrom && !Object.values(data.testBarIds ?? {}).some(m => m.serverItemId === id)) return;
+  for (const next of data.operations) {
+    if (next.sequence <= removed.sequence || !sameScope(next, removed)) continue;
+    if (deletedFrom && next.operationType === 'test-bar/restore' && 'test:' + next.payload.id === id) break;
+    if (next.operationType === 'placements' && next.firstSentAt == null) {
+      const before = deletedFrom ?? data.originals![next.sequence]!;
+      if (!reanchor(next.payload, (cd, latest) => lane(latest ? after : before, cd), { id, restoreRuns: next.restoreRuns })) anchorConflict(next);
+    }
+    if (!deletedFrom) after = project({ ...removed, board: after }, [next]);
+  }
+}
 
 function targets(op: Operation, latest: LatestSettings) {
   if (isSettings(op)) return settingsTargets(op, latest);
@@ -289,6 +309,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       return true;
     }
     if ('placements' in p) {
+      if (op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR') return false;
       for (const g of p.placements) {
         const before = lane(base, g.resourceCd), current = lane(board, g.resourceCd);
         const displaced = new Set(movedBoardIds(before, current));

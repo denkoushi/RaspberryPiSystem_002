@@ -6,7 +6,7 @@ import { planningBoardItemResource } from './planningBoardItemResource';
 import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
-import { acceptSavedLaneRevisions, advancePlacedLanes, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
+import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
 import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, viewedLaneGuard, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
@@ -17,7 +17,7 @@ import type { GrindingPlanningBoardOverridesResponse, PlanningBoardOperationRequ
 
 /** `displayRank` only places a returned bar while its save waits; it is never remembered or sent as a rank. */
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null; displayRank?: number };
-export type PlanningBoardWriteDisplay = { testBars?: GrindingPlanningBoardTestBar[]; items: PlanningBoardDisplayItem[]; order: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; uncheckedFseibans: string[] };
+export type PlanningBoardWriteDisplay = { testRanks?: Map<string, number>; testBars?: GrindingPlanningBoardTestBar[]; items: PlanningBoardDisplayItem[]; order: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; uncheckedFseibans: string[] };
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
 export type PlanningBoardWriteResult = Partial<GrindingPlanningBoardOverridesResponse> & {
   completeLaneItems?: true;
@@ -267,7 +267,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       if (current.scope !== options.scope) return bars;
       const pending = current.writes.flatMap((write) => write.testBarMountTiming ?? []);
       const projected = bars.map((bar) => {
-        let item = applySavedMountTiming(bar, current.mountTimings.get(bar.itemId), display.testBars);
+        let item = applySavedMountTiming(applyPendingTestRank(bar, display.testRanks?.get(bar.itemId)), current.mountTimings.get(bar.itemId));
         for (const timing of pending) {
           if (item.itemId === timing.itemId && item.countingStartedAt === timing.expectedCountingStartedAt) {
             item = { ...item, countingStartedAt: timing.countingStartedAt };
@@ -289,7 +289,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       if (dirty) changed();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [options.scope, read, refreshed, revision, changed, display.testBars]);
+  }), [options.scope, read, refreshed, revision, changed, display.testRanks]);
 
   useEffect(() => gate.subscribeReadOnly(() => {
     const current = state.current;

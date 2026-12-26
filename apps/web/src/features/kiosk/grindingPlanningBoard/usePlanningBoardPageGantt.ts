@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, isUnitPiece, planningBoardRankBand } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT as overrideLimit, isUnitPiece, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 import { useMemo, useRef } from 'react';
 
 import { isVisibleByArrival } from '../isVisibleByArrival';
@@ -14,7 +14,7 @@ import { useAfterPlanningBoardSave } from './offline/useAfterPlanningBoardSave';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, forgetShelfReturn, resourceOrderLimit, resourceRestore, resourceRestoreRequest, returnItemToOrigin, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { movedLaneRevision, pinChange, placementWrites } from './planningBoardPlacementWrites';
-import { enteredInSortedLane, holdsTestBars, samePlanningBoardReorderBand } from './planningBoardReorderBand';
+import { holdsTestBars, samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
 import { fillSeenPositions, planningBoardUndoOrder } from './planningBoardUndoOrder';
 import { planningBoardLaneBars, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
@@ -157,8 +157,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return false;
     const { lane, alternating } = readLane(resource);
     if (tests.disabled || (alternating && !bulkReady) || isPendingPlanningTestBar(item) || isPendingPlanningTestBar(target) || item.isCompleted || target.isCompleted) return true;
-    const entered = target.kind !== 'test' || enteredInSortedLane(lane);
-    if (item.kind !== 'test' && (hasPendingSeiban(item.fseiban, true) || planningBoardRankBand(item, entered) !== planningBoardRankBand(target, entered))) return true;
+    const staleOrder = () => { notify('対象の工程が変わったため並べ替えできません。表示を確認してください。', 'error'); return true; };
+    const entered = target.kind !== 'test' || laneHasEnteredPiece(lane);
+    if (item.kind !== 'test' && (hasPendingSeiban(item.fseiban, true) || planningBoardRankBand(item, entered) !== planningBoardRankBand(target, entered))) return staleOrder();
     const proposed = lane.filter(member => member.itemId !== item.itemId);
     const at = proposed.findIndex(member => member.itemId === target.itemId);
     if (at < 0 || proposed.length === lane.length) return true;
@@ -173,9 +174,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const legacy = () => enqueueResourceOrder(order, '順番', remember);
     const placed = item.kind !== 'test' && !alternating && holdsTestBars([resource], tests.bars)
       ? placements.drop(item, order, before, remember, legacy) : undefined;
-    if (!(placed ?? enqueueResourceOrder(order, '順番', remember, { origin: before }))) {
-      notify('対象の工程が変わったため並べ替えできません。表示を確認してください。', 'error');
-    }
+    if (!(placed ?? enqueueResourceOrder(order, '順番', remember, { origin: before }))) return staleOrder();
     return true;
   };
   const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: reorderLane } };

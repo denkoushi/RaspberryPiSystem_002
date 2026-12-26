@@ -378,12 +378,48 @@ it.each([false, true])('advances the mixed lane only for its own test rank chang
   write.laneBaseline = { A: 'old' };
   const pending = { ...write, laneBaseline: { A: 'old' } };
   const result = { items: [{ ...rows[0]!, alternateRank: 100_000, version: 2, itemRevision: 'x2' }],
-    testBars: [{ ...testBar('t', 200_000), version: 2, itemRevision: 't2' }] };
+    testBars: [{ ...testBar('t', 200_000), version: 2, itemRevision: 't2' }], previousItemRevisions: { 'test:t': 'rt' } };
   advancePlacedLanes([{ op, items: rows, order: [], write, result }], [pending], new Set(['A']), {
     ...result, sourceRevision: 's', laneRevisions: { A: 'fresh' },
     testBars: external ? [{ ...result.testBars[0]!, version: 3, itemRevision: 't3' }] : result.testBars
   });
   expect(pending.laneBaseline.A).toBe(external ? 'old' : 'fresh');
+});
+
+it.each(['own', 'other', 'mismatch', 'legacy'])('guards a queued test edit after a single rank revision (%s)', async change => {
+  const previousItemRevisions: Record<string, string> = {};
+  if (change === 'own' || change === 'mismatch') previousItemRevisions['test:t'] = change === 'own' ? 'rt' : 'other';
+  const rows = [bar('x', 2)];
+  const tests = [testBar('t', 1), testBar('u', 9)];
+  const result = { sourceRevision: 'v2', items: [{ ...rows[0]!, alternateRank: 1, version: 2, itemRevision: 'x2' }],
+    testBars: [{ ...testBar('t', 2), version: 2, itemRevision: 't2' }, tests[1]!],
+    previousItemRevisions: change === 'legacy' ? undefined : previousItemRevisions };
+  const refresh = vi.fn().mockResolvedValue({ isError: false, data: { ...result, laneRevisions: { A: 'fresh' } } });
+  const options = { scope: 'test', items: rows, order: [], sourceRevision: 'v', laneRevisions: { A: 'old' },
+    refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() };
+  const hook = renderHook(() => usePlanningBoardWriteQueue(options));
+  let finish!: () => void;
+  const saving = new Promise<void>(resolve => { finish = resolve; });
+  const submit = placementWrites(write => hook.result.current.enqueue({ ...write, save: async () => { await saving; return result; } }),
+    { current: rows }, [], tests, false);
+  const onFailed = vi.fn(), onSaved = vi.fn();
+  const conflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } };
+  act(() => {
+    submit.drop(rows[0]!, { resourceCd: 'A', itemIds: ['x','test:t','test:u'] },
+      { resourceCd: 'A', itemIds: ['test:t','x','test:u'] }, vi.fn(), vi.fn());
+    hook.result.current.enqueue({ label: 'minutes', itemIds: ['test:t'], seibans: [], laneResources: ['A'],
+      localRequest: { operationType: 'test-bar/minutes', payload: { sourceRevision: 'v', id: 't', expectedVersion: 1, minutes: 45 } },
+      apply: display => display, onFailed, onSaved, save: async ctx => {
+        if (ctx.laneGuard('grinding', ['A']).laneRevisions?.A !== 'fresh') throw conflict;
+        return { laneRevisions: { A: 'final' } };
+      } });
+  });
+  const newer = testBar('u', 12);
+  expect(hook.result.current.testBarTiming.project([tests[0]!, newer])).toEqual([testBar('t', 2), newer]);
+  await act(async () => { finish(); });
+  if (change === 'own') expect(onSaved).toHaveBeenCalledOnce();
+  else expect(onFailed).toHaveBeenCalledWith(conflict);
+  hook.unmount();
 });
 
 it('anchors a drop in the order of its own process on the combined board', () => {

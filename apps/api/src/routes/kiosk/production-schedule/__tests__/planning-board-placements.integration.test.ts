@@ -253,9 +253,37 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     const expected = original.mixed.filter(id => id !== x.itemId);
     const slot = expected.indexOf('test:' + test.id) + Number(scenario === 'after' || scenario === 'remote entry');
     const result = await save([{ ...group([x], null, null), after: expected[slot - 1] ?? null, before: expected[slot] ?? null }]);
-    if (scenario === 'tied' || scenario === 'remote entry') expect(result.laneRevisions).toBeDefined();
+    expect(result.laneRevisions).toBeDefined();
     expected.splice(slot, 0, x.itemId);
     expect((await saved()).mixed).toEqual(expected);
+  });
+
+  it.each(['021', '022'])('places an entered bar from %s next to a test bar', async source => {
+    const lanes = (await saved()).bars;
+    const x = lanes[resources.indexOf(source)]!.at(-1)!;
+    await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: x.itemId },
+      data: { entered: true, alternateRank: 2_000_000 } });
+    const test = await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
+      csvDashboardId, siteKey, resourceCd: '021', minutes: 30, sequence: 1, alternateRank: 1_000_000 } });
+    const moved = (await saved()).bars[resources.indexOf(source)]!.find(i => i.itemId === x.itemId)!;
+    const result = await save([{ ...group([moved], null, null), before: 'test:' + test.id }]);
+    expect(!!result.laneRevisions).toBe(source !== '021');
+    expect((await saved()).mixed.slice(0, 2)).toEqual([x.itemId, 'test:' + test.id]);
+  });
+
+  it('returns previous revisions only for test bars whose ranks were rewritten', async () => {
+    const lane = (await saved()).bars[0]!;
+    await rank(lane[0]!, 12);
+    await db.productionScheduleGrindingPlanningBoardTestBar.createMany({ data: [1, 2_000_000].map((alternateRank, i) => ({
+      csvDashboardId, siteKey, resourceCd: '021', minutes: 30, sequence: i + 1, alternateRank })) });
+    const original = await saved();
+    const [first, far] = original.testBars;
+    const result = await save([{ ...group([original.bars[0]!.at(-1)!], null, null), before: first!.itemId }]);
+    expect(result.laneRevisions).toBeDefined();
+    expect(result.testBars?.[0]?.version).toBe(first!.version + 1);
+    expect(result.previousItemRevisions?.[first!.itemId]).toBe(first!.itemRevision);
+    expect(result.testBars?.[1]).toEqual(far);
+    expect(result.previousItemRevisions?.[far!.itemId]).toBeUndefined();
   });
 
   it('narrows the gap ahead of a live hidden bar without reading the lane', async () => {

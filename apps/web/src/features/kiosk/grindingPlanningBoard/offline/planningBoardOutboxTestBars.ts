@@ -171,6 +171,11 @@ export function sameItemExceptRank(before: BoardBar, after: BoardBar) {
   return true;
 }
 
+export function placedTestBar(before: Bar, result: Partial<Result>, groups: readonly { resourceCd: string }[]) {
+  if (result.previousItemRevisions?.[before.itemId] !== before.itemRevision || !groups.some(g => g.resourceCd === before.resourceCd)) return;
+  return result.testBars?.find(t => t.itemId === before.itemId);
+}
+
 export function acceptAdvanced(data: OutboxData, op: Operation, result: Result, base: Board) {
   const bar = result.testBar;
   if (bar) {
@@ -187,10 +192,9 @@ export function acceptAdvanced(data: OutboxData, op: Operation, result: Result, 
     if (!saved || saved.version !== mapping.serverVersion + 1) continue;
     const before = !ref && base.testBars?.find(b => b.itemId === mapping.serverItemId);
     const rankShift = before && before.version === mapping.serverVersion &&
-      (op.expected.laneRevisions?.[grindingPlanningBoardLaneKey(before.resourceCd)] ||
-        op.operationType === 'placements' && op.payload.placements.some(p => p.resourceCd === before.resourceCd)) &&
-      (op.operationType !== 'test-bar/create' || op.payload.resourceCd === before.resourceCd) &&
-      sameItemExceptRank(before, saved);
+      (op.operationType === 'placements' ? placedTestBar(before, result, op.payload.placements) :
+        op.expected.laneRevisions?.[grindingPlanningBoardLaneKey(before.resourceCd)] &&
+        (op.operationType !== 'test-bar/create' || op.payload.resourceCd === before.resourceCd) && sameItemExceptRank(before, saved));
     if (ref?.overrideVersion === mapping.serverVersion || rankShift) {
       mapping.serverVersion = saved.version;
       mapping.updatedAt = Date.now();
@@ -208,6 +212,10 @@ export function acceptAdvanced(data: OutboxData, op: Operation, result: Result, 
       : (pairs[op.siteKey] ?? []).filter(p => p.id !== op.payload.id);
   }
   for (const next of data.operations) if (next.siteKey === op.siteKey && next.sequence > op.sequence) resolveAliases(data, next);
+  // Placements check items, never the old lane hashes.
+  if (op.operationType !== 'placements') return result;
+  return { ...result, laneRevisions: undefined,
+    testBars: result.testBars && base.testBars?.map(item => placedTestBar(item, result, op.payload.placements) ?? item) };
 }
 
 export function pruneTestBars(data: OutboxData) {

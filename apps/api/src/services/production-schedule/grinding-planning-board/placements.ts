@@ -24,7 +24,7 @@ import { readLaneCandidateKeys, readOverrides, readWinnerRowsByIds, readWinnerRo
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { boardRevision, ensurePlanningBoardState, lockState } from './state.js';
 import { recordChanges } from './target-changes.js';
-import { planningLaneResource, projectPlanningTestBar } from './test-bars.js';
+import { planningLaneResource, readPlanningTestBars } from './test-bars.js';
 import { discoverSourceRows } from './write-source.js';
 import { applyOverridesInTransaction, readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 
@@ -47,9 +47,7 @@ function restoredRanks(current: CurrentProjection, p: Placement, after?: Item, b
 async function fastRanks(client: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, p: Placement,
   project: (ids: string[]) => Promise<CurrentProjection>) {
   const cd = p.resourceCd;
-  const tests = (await client.productionScheduleGrindingPlanningBoardTestBar.findMany({
-    where: { csvDashboardId, siteKey, resourceCd: cd, deletedAt: null, completedAt: null }
-  })).map(projectPlanningTestBar);
+  const tests = (await readPlanningTestBars(client, siteKey, [cd])).testBars.filter(t => !t.isCompleted);
   const neighbour = (id: string | null) => tests.find(t => t.itemId === id) ?? anchor(current, cd, id);
   const left = neighbour(p.after), right = neighbour(p.before);
   if ((p.after?.startsWith('test:') && !left) || (p.before?.startsWith('test:') && !right)) return;
@@ -271,6 +269,13 @@ export async function savePlanningBoardPlacements(params: GrindingPlanningBoardP
           prior.byItemId.get(id)!.alternateRank !== full.byItemId.get(id)!.alternateRank).map(id => boardTarget('order', id)));
       }
       const { savedIds, previousItemRevisions } = changedSavedItems(prior.byItemId, full.byItemId, itemIds);
+      if (lanes && testBars) {
+        const priorTests = new Map(lanes.testBars.map(t => [t.itemId, t]));
+        for (const bar of testBars) {
+          const before = priorTests.get(bar.itemId);
+          if (before && before.alternateRank !== bar.alternateRank) previousItemRevisions[bar.itemId] = before.itemRevision;
+        }
+      }
       const laneRevisions = lanes && savedPlanningLaneRevisions(prior, full.byItemId.values(), testBars ?? lanes.testBars, lanes.resources, laneCategory);
       return { sourceRevision: boardRevision(state), items: savedItemsWithLaterBars(full.byItemId, savedIds),
         previousItemRevisions, laneRevisions, restorePositions, testBars };

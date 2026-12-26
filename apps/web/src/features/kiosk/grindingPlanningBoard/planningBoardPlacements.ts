@@ -1,10 +1,10 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, planningBoardRankBand, resourceOrderRanks } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, laneHasEnteredPiece, planningBoardRankBand, resourceOrderRanks } from '@raspi-system/shared-types';
 
 import { neighbour } from './offline/planningBoardSeibanEdits';
 import { planningBoardRankedLane } from './planningBoardDisplayRanks';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { applyOptimisticOverride } from './planningBoardPageModel';
-import { enteredInSortedLane, isPendingPlanningTestBar } from './planningBoardReorderBand';
+import { holdsTestBars, isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 import { sharePlanningBoardItem } from './usePlanningBoardQueryData';
 
@@ -63,7 +63,7 @@ const tableLane = (resourceCd: string | null, items: readonly Item[], tests: rea
 /** The reachable table position nearest to `rank`, beside a bar this one can be ordered against. Undefined: this is the first bar to be ranked. */
 export function rankMove(item: Item, rank: number, items: readonly Item[], tests: readonly GrindingPlanningBoardTestBar[], order: string[], board?: Board) {
   const { ranked, lane } = tableLane(planningBoardItemResource(item), items, tests, order, board);
-  const entered = enteredInSortedLane(lane);
+  const entered = laneHasEnteredPiece(lane);
   const others = ranked.filter(i => i.itemId !== item.itemId), wanted = Math.min(rank - 1, others.length);
   let move: { target: GrindingPlanningBoardBar; placement: 'before' | 'after'; rank: number } | undefined;
   others.forEach((target, index) => {
@@ -155,7 +155,7 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
     }
     const wanted = lane.flatMap((i, n) => [...slots.get(n) ?? [], i.itemId]).concat(slots.get(lane.length) ?? []);
     const current = wanted.map(id => byId.get(id) ?? testById.get(id)!);
-    if (request.restore && !tests.some(t => t.resourceCd === cd && !t.isCompleted && !t.deletedAt) &&
+    if (request.restore && !holdsTestBars([cd], tests) &&
         planningBoardLaneBars(cd, current as Item[], undefined, order, board).every((i, n) => i.itemId === wanted[n])) continue;
     let end = current.length - 1;
     while (end >= 0 && !moving.has(current[end]!.itemId) && current[end]!.alternateRank == null) end--;
@@ -173,19 +173,23 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
   return { items: shared.every((i, n) => i === items[n]) ? items : shared, testBars: testBars.every((t, n) => t === tests[n]) ? tests : testBars };
 }
 
-export function reanchor(p: Request, lane: (cd: string, latest: boolean) => string[]) {
+export function reanchor(p: Request, lane: (cd: string, latest: boolean) => string[], removed?: RestoreDisplay & { id: string }) {
   const moving = new Set(p.placements.flatMap(g => g.items.map(i => i.itemId)));
-  for (const g of p.placements) {
+  for (const g of [...p.placements, ...removed?.restoreRuns ?? []]) {
+    if (removed && g.after !== removed.id && g.before !== removed.id) continue;
     const current = lane(g.resourceCd, true).filter(id => !moving.has(id));
     const a = g.after ? current.indexOf(g.after) : -1, b = g.before ? current.indexOf(g.before) : -1;
     if (!g.after && !g.before) continue;
     let slot = a >= 0 && !(p.restore && b >= 0 && a >= b) ? a + 1 : b;
     if (slot < 0) {
       const before = lane(g.resourceCd, false).filter(id => !moving.has(id));
-      const near = neighbour(current, before, g.after ?? g.before!, !!g.after);
+      const id = removed?.id ?? g.after ?? g.before!;
+      const near = neighbour(current, before, id, g.after === id);
+      if (removed && current.length && (!before.includes(id) || !near)) return false;
       slot = near ? current.indexOf(near.target) + Number(near.after) : current.length;
     }
     g.after = current[slot - 1] ?? null;
     g.before = current[slot] ?? null;
   }
+  return true;
 }

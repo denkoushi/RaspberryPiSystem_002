@@ -5,6 +5,7 @@ import { api } from '../../../../api/http';
 import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
 import { createPlanningBoardOutbox, project, scopeKey } from './planningBoardOutbox';
+import { MAX_REBUILDS } from './planningBoardResolution';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
 import type { GrindingPlanningBoardTestBar, PlanningBoardOperation } from '@raspi-system/shared-types';
@@ -231,8 +232,18 @@ const testBar = (id: string, alternateRank: number, version = 1) => ({
   resourceCd: 'Y', alternateRank, isCompleted: false, deletedAt: null
 }) as GrindingPlanningBoardTestBar;
 
-it('advances the test version and lane after a placement renumbers a test bar', async () => {
+const createTest = (tempId: string, after?: string) => ({ ...input, board, targetIds: ['test:' + tempId],
+  operationType: 'test-bar/create' as const, payload: { ...guard, resourceCd: 'Y', tempId, minutes: 30,
+    afterItem: after ? { ...ref, itemId: after } : undefined } });
+
+it.each(['own', 'other', 'mismatch', 'legacy'])('guards a queued test edit after a placement returns one rank revision (%s)', async change => {
+  const previousItemRevisions: Record<string, string> = {};
+  if (change === 'own' || change === 'mismatch') previousItemRevisions['test:t'] = change === 'own' ? 'test:t:1' : 'other';
   const box = create();
+  await box.enqueue(createTest('local-t'));
+  send.mockResolvedValueOnce({ ...guard, items: [], testBar: testBar('t', 1), testBars: [testBar('t', 1)] });
+  await box.replay();
+  send.mockClear();
   board = { ...board, testBars: [testBar('t', 1)] };
   await box.enqueue({ ...place(), board, payload: { placements: [{ ...place().payload.placements[0]!, before: 'test:t' }] } });
   await box.enqueue({ ...input, board, targetIds: ['test:t'], operationType: 'test-bar/minutes',
@@ -240,10 +251,15 @@ it('advances the test version and lane after a placement renumbers a test bar', 
   send.mockImplementationOnce(async () => {
     board = { ...board, items: [{ ...board.items[0]!, effectiveResourceCd: 'Y', alternateRank: 100_000 }],
       testBars: [testBar('t', 200_000, 2)], laneRevisions: { X: 'x1', Y: 'y1' } };
-    return board;
+    return { ...board, previousItemRevisions: change === 'legacy' ? undefined : previousItemRevisions };
   });
   await box.replay();
-  expect(send.mock.calls[1]![0].payload).toMatchObject({ expectedVersion: 2, laneRevisions: { Y: 'y1' } });
+  expect((await box.read()).testBarIds?.['local-t']?.serverVersion).toBe(change === 'own' ? 2 : 1);
+  if (change === 'own') expect(send.mock.calls[1]![0].payload).toMatchObject({ expectedVersion: 2, laneRevisions: { Y: 'y1' } });
+  else {
+    expect(send).toHaveBeenCalledOnce();
+    expect((await box.read()).operations).toMatchObject([{ state: 'conflict', payload: { expectedVersion: 1 } }]);
+  }
 });
 
 it('resolves a queued neighbour and a later undo after a local create', async () => {
@@ -264,6 +280,82 @@ it('resolves a queued neighbour and a later undo after a local create', async ()
   await box.enqueue({ ...restore, restoreRuns: [{ resourceCd: 'Y', itemIds: ['a'], after: null, before: id }],
     payload: { restore: true, placements: [{ ...restore.payload.placements[0]!, before: id }] } });
   expect((await box.read()).operations[0]).toMatchObject({ payload: { placements: [{ before: bar.itemId }] }, restoreRuns: [{ before: bar.itemId }] });
+});
+
+function anchored(after: string | null, before: string | null, restore = false) {
+  const request = place('Y', restore);
+  return { ...request, board, payload: { ...request.payload, placements: [{ ...request.payload.placements[0]!, after, before }] },
+    restoreRuns: restore ? [{ resourceCd: 'Y', itemIds: ['a'], after, before }] : undefined };
+}
+
+describe.each(['rejected', 'expired', 'unconfirmed', 'rebuild limit', 'delete'])('create removed by %s', reason => {
+  it.each(['before', 'after', 'between'].flatMap(side => [false, true].map(restore => ({ side, restore }))))(
+    'keeps the $side slot (undo=$restore)', async ({ side, restore }) => {
+      const box = create();
+      const rows = ['b', 'c'].map((itemId, i) => ({ ...board.items[0]!, itemId, effectiveResourceCd: 'Y', alternateRank: 10 + i }));
+      board = { ...board, items: [...board.items, ...rows] };
+      const ids = side === 'between' ? ['local-t', 'local-u'] : ['local-t'];
+      for (const id of ids) await box.enqueue(createTest(id, side === 'between' ? 'b' : side === 'after' ? 'c' : undefined));
+      if (reason === 'delete') {
+        for (const id of ids) await box.enqueue({ ...input, board, operationType: 'test-bar/delete', targetIds: ['test:' + id],
+          payload: { ...guard, id, expectedVersion: 1 } });
+        const bars = ids.map((_, i) => testBar('saved-' + i, side === 'after' ? 12 : side === 'between' ? 11 - i : 1));
+        const items = rows.map((item, i) => ({ ...item, alternateRank: side === 'between' ? 9 + 3 * i : item.alternateRank }));
+        bars.forEach((bar, i) => send.mockResolvedValueOnce({ ...guard, items, testBar: bar, testBars: bars.slice(0, i + 1) }));
+        bars.forEach((bar, i) => send.mockResolvedValueOnce({ ...guard, items, testBar: { ...bar, deletedAt: 'now' }, testBars: bars.slice(i + 1) }));
+      }
+      const t = 'test:local-t';
+      await box.enqueue(anchored(side === 'before' ? null : side === 'between' ? 'test:local-u' : t, side === 'after' ? null : t, restore));
+      await box.close();
+      if (reason !== 'delete') for (const op of stored!.operations.filter(o => o.operationType === 'test-bar/create')) {
+        Object.assign(op, reason === 'expired' ? { state: 'sending', firstSentAt: 1 }
+          : reason === 'unconfirmed' ? { state: 'failed', error: '未確認の応答', unreadableCount: 10 }
+          : reason === 'rebuild limit' ? { state: 'conflict', rebuildCount: MAX_REBUILDS } : { state: 'failed', error: '400' });
+      }
+      const reopened = create();
+      canSend.mockImplementation(async op => op.operationType !== 'placements');
+      await reopened.replay();
+      const expected = { after: side === 'before' ? null : side === 'between' ? 'b' : 'c',
+        before: side === 'after' ? null : side === 'between' ? 'c' : 'b' };
+      const pending = (await reopened.read()).operations;
+      expect(pending).toMatchObject([{ payload: { placements: [expected] } }]);
+      if (restore) expect(pending[0]!.restoreRuns).toMatchObject([expected]);
+      canSend.mockResolvedValue(true);
+      await reopened.replay();
+      expect(send.mock.calls.at(-1)?.[0]).toMatchObject({ operationType: 'placements', payload: { placements: [expected] } });
+    });
+});
+
+it.each([false, true])('allows two null anchors only when the remaining lane is empty (empty=%s)', async empty => {
+  const box = create();
+  await box.enqueue(createTest('local-t'));
+  await box.enqueue(anchored(null, 'test:local-t'));
+  send.mockRejectedValueOnce({ response: { status: 400 } });
+  await box.replay();
+  if (!empty) board = { ...board, items: [...board.items, { ...board.items[0]!, itemId: 'new', effectiveResourceCd: 'Y' }] };
+  canSend.mockImplementation(async op => op.operationType !== 'placements');
+  await box.replay();
+  if (!empty) expect((await box.read()).operations).toMatchObject([{ state: 'conflict' }]);
+  canSend.mockResolvedValue(true);
+  await box.replay();
+  if (empty) expect(send.mock.calls[1]?.[0].payload).toMatchObject({ placements: [{ after: null, before: null }] });
+  else expect(send).toHaveBeenCalledOnce();
+});
+
+it('retries the identical placement and operation ID after losing the first response', async () => {
+  const box = create();
+  await box.enqueue(createTest('local-t'));
+  await box.enqueue(anchored(null, 'test:local-t', true));
+  const bar = testBar('saved', 1);
+  send.mockResolvedValueOnce({ ...guard, items: [], testBar: bar, testBars: [bar] }).mockRejectedValueOnce(new Error('network'));
+  await box.replay();
+  const first = structuredClone(send.mock.calls[1]![0]);
+  expect(first.payload).toMatchObject({ placements: [{ before: bar.itemId }] });
+  await box.close();
+  stored!.operations[0]!.retryAt = 0;
+  await create().replay();
+  expect(send.mock.calls[2]![0].operationId).toBe(first.operationId);
+  expect(send.mock.calls[2]![0].payload).toEqual(first.payload);
 });
 
 it('rebuilds reversed placement anchors after a 409 with a new ID and the same time', async () => {

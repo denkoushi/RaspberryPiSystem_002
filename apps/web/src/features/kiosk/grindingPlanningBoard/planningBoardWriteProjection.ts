@@ -1,4 +1,4 @@
-import { sameItemExceptRank } from './offline/planningBoardOutboxTestBars';
+import { placedTestBar } from './offline/planningBoardOutboxTestBars';
 import { projectPlacements, type PlacementOperation } from './planningBoardPlacements';
 import { guardsLane, type RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
@@ -28,10 +28,11 @@ export function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlan
     ...(saved.entered === undefined ? {} : { entered: saved.entered }) };
 }
 
-export function applySavedMountTiming<T extends GrindingPlanningBoardItem | GrindingPlanningBoardTestBar>(item: T, timing: KeptMountTiming | undefined,
-  tests?: readonly GrindingPlanningBoardTestBar[]): T {
-  const preview = tests?.find(t => t.itemId === item.itemId);
-  if (preview && preview.alternateRank !== item.alternateRank) item = { ...item, alternateRank: preview.alternateRank };
+export function applyPendingTestRank(bar: GrindingPlanningBoardTestBar, rank?: number) {
+  return rank === undefined || rank === bar.alternateRank ? bar : { ...bar, alternateRank: rank };
+}
+
+export function applySavedMountTiming<T extends GrindingPlanningBoardItem | GrindingPlanningBoardTestBar>(item: T, timing: KeptMountTiming | undefined): T {
   return timing && item.countingStartedAt && item.countingStartedAt !== timing.countingStartedAt && timing.superseded.has(item.countingStartedAt)
     ? { ...item, countingStartedAt: timing.countingStartedAt } : item;
 }
@@ -51,9 +52,8 @@ export function advancePlacedLanes(saved: SavedPlacement[], writes: PlanningBoar
     const returned = new Map(result.items?.map(item => [item.itemId, item]));
     const projected = projectPlacements(expected, order, op.payload, op.restoreRuns, write.viewedProcesses, tests);
     tests = projected.testBars.map((bar, i) => {
-      const saved = result.testBars?.find(t => t.itemId === bar.itemId);
-      return saved && op.payload.placements.some(g => g.resourceCd === bar.resourceCd) && sameItemExceptRank(tests[i]!, saved)
-        ? { ...bar, version: saved.version, itemRevision: saved.itemRevision } : bar;
+      const saved = placedTestBar(tests[i]!, result, op.payload.placements);
+      return saved ? { ...bar, version: saved.version, itemRevision: saved.itemRevision } : bar;
     });
     expected = projected.items.map(item => {
       const acknowledged = returned.get(item.itemId);
