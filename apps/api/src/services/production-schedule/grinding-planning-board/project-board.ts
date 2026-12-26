@@ -18,6 +18,7 @@ export function includesCutting(category: GrindingPlanningBoardCategory): boolea
 
 export type SavedLaneProjection = Pick<CurrentProjection, 'state' | 'policy' | 'overrides' | 'ranks' | 'sendaiResourceCds' | 'resourceMinutes' | 'dueSource'>;
 
+const withCompletion = itemDecorator();
 const withMount = itemDecorator();
 
 export async function projectCurrentBoard(params: { cachedOverrides?: Promise<GrindingPlanningBoardProjectionInput['overrides']>; policy?: SavedLaneProjection['policy']; saved?: SavedLaneProjection; missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[]; resourceMinutes: GrindingPlanningBoardResourceMinutesResponse; includePieces?: boolean; dueSource?: BoardDueSource; client: DbClient; siteKey: string; category: GrindingPlanningBoardCategory; view: GrindingPlanningBoardView; state: PlanningState; selectedFseibans?: ReadonlySet<string>; machineNames?: ReadonlyMap<string, string | null>; source: PlanningSource; plantScope: ReturnType<typeof planningPlantScope> }, cache?: { main: ProjectionCache; pair: ProjectionCache }) {
@@ -90,7 +91,8 @@ async function attachCompletedAt(client: DbClient, items: GrindingPlanningBoardI
       : item.kind === 'piece' ? rangeTime ?? piece?.completedAt : detail?.productionScheduleProgress?.updatedAt;
     // The source supplies an epoch sentinel when a row has no timestamp.
     const completedAt = date && date.getTime() !== 0 ? date.toISOString() : null;
-    if (item.completedAt === undefined) item.completedAt = completedAt;
-    else if (item.completedAt !== completedAt) replacements.set(item, { ...item, completedAt });
+    // Range timestamps come from a separate query. Other dates are fixed by the cached detail/piece.
+    if (!item.opRange && item.completedAt === undefined) item.completedAt = completedAt;
+    else if (item.completedAt !== completedAt) replacements.set(item, withCompletion(item, { completedAt }));
   }
 }
