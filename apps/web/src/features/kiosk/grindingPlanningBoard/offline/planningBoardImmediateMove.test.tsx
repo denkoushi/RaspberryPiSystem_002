@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 
 import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
-import { PlanningBoardOutboxPreconditionError } from './planningBoardOutbox';
+import { PlanningBoardOutboxPreconditionError, project } from './planningBoardOutbox';
 import { createPlanningBoardWriteGate } from './planningBoardWriteGate';
 import { useAfterPlanningBoardSave } from './useAfterPlanningBoardSave';
 import { enqueueLocalPlanningBoardWrite, usePlanningBoardOutbox, useProjectedBoard } from './usePlanningBoardOutbox';
@@ -93,7 +93,14 @@ async function setup() {
       else tx.resolve();
     });
   }
-  return { view, current, write, finish, frames, onFailed, onError, onSaved, undone, stored: () => stored };
+  /** Lets every write that is waiting finish. */
+  async function drain() {
+    for (let idle = 0; idle < 3;) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      if (writes.length) { await finish(); idle = 0; } else idle++;
+    }
+  }
+  return { view, current, write, finish, drain, frames, onFailed, onError, onSaved, undone, stored: () => stored };
 }
 
 it('moves on the first saving render, rolls back a rejected save and accepts another move', async () => {
@@ -285,4 +292,74 @@ it('keeps an unmounted store from publishing its late save into a new view', asy
   expect(second.current().order).toBe('ijk|');
   expect(second.current().outbox.previews).toEqual([]);
   second.view.unmount();
+});
+
+// Every pair of edits on the same bar, with the second one made before the first one is saved.
+type Edit = { shown: boolean; make: (board: Confirmed['board']) => PlanningBoardOperationRequest };
+const lane = (board: Confirmed['board'], cd: string) =>
+  planningBoardLaneBars(cd, board.items, undefined, board.registeredFseibans, board).map(i => i.itemId);
+const piece = { ...guard, fhincd: 'P', parentItemId: 'j', expectedPieceSetVersion: 0, expectedItemRevisions: {}, itemRevision: 'rj' };
+const edits: Record<string, Edit> = {
+  '別の機械へ移動': { shown: true, make: board => move('j', ['j', ...lane(board, 'B').filter(id => id !== 'j')]) },
+  '同じ機械の並べ替え': { shown: true, make: board => {
+    const cd = lane(board, 'B').includes('j') ? 'B' : 'A';
+    return { operationType: 'resource-order/bulk', payload: { ...guard, resourceCd: cd, items: lane(board, cd).reverse().map(ref) } };
+  } },
+  '戻す・棚へ戻す': { shown: true, make: () => ({ operationType: 'overrides',
+    payload: { ...guard, items: [{ ...ref('j'), expectedMountedResourceCd: null, resourceCd: 'A', alternateRank: 3 }] } }) },
+  '固定': { shown: false, make: () => pin('j') },
+  '完了': { shown: false, make: () => ({ operationType: 'completion',
+    payload: { ...ref('j'), rowId: 'j', intent: 'complete', expectedCompleted: false } }) },
+  '分割': { shown: false, make: () => ({ operationType: 'piece/split', payload: { ...piece, quantities: [1, 1] } } as PlanningBoardOperationRequest) },
+  '結合': { shown: false, make: () => ({ operationType: 'piece/merge', payload: { ...piece, pieceIds: ['p', 'q'], itemRevisions: { j: 'rj' } } } as PlanningBoardOperationRequest) }
+};
+const targets = (request: PlanningBoardOperationRequest) => request.operationType === 'resource-move' || request.operationType === 'resource-order/bulk'
+  ? request.payload.items.map(i => i.itemId) : ['j'];
+
+async function runEdits(first: Edit, second: Edit, wait: boolean, fails: boolean) {
+  const h = await setup();
+  const initial = h.current().projected!;
+  const requests: PlanningBoardOperationRequest[] = [];
+  const make = (edit: Edit) => {
+    const request = edit.make(h.current().projected!);
+    requests.push(structuredClone(request));
+    h.write(request, targets(request));
+  };
+  const error = fails ? new PlanningBoardOutboxPreconditionError() : undefined;
+  make(first);
+  if (wait) await h.finish(error);
+  if (wait) await h.drain();
+  make(second);
+  const shown = h.current().projected;
+  if (!wait) await h.finish(error);
+  await h.drain();
+  const { projected, localBase, outbox } = h.current();
+  const operations = h.stored()?.operations ?? [];
+  // The screen, the device record and what will be sent agree.
+  expect(projected).toEqual(operations.length ? project(localBase!, operations) : initial);
+  expect(outbox).toMatchObject({ saving: false, previews: [], pendingCount: operations.length });
+  expect(operations.map(op => op.sequence)).toEqual(operations.map((_, i) => i + 1));
+  const errors = h.onError.mock.calls.length;
+  h.view.unmount();
+  return { initial, shown, projected, requests, errors, saved: operations.map(op => ({ type: op.operationType, payload: op.payload, targets: op.targetIds })) };
+}
+
+const pairs = Object.keys(edits).flatMap(first => Object.keys(edits).flatMap(second => [false, true].map(fails => ({ first, second, fails }))));
+it.each(pairs)('$first の保存中に $second (前の保存の失敗=$fails)', async ({ first, second, fails }) => {
+  const before = edits[first]!, after = edits[second]!;
+  const early = await runEdits(before, after, false, fails);
+  if (fails && before.shown) {
+    expect(early.saved).toEqual([]);
+    expect(early.projected).toEqual(early.initial);
+    expect(early.errors).toBe(2);
+    return;
+  }
+  const waited = await runEdits(before, after, true, fails);
+  expect(early.saved.map(op => op.type)).toEqual(waited.saved.map(op => op.type));
+  expect(early.errors).toBe(waited.errors);
+  if (before.shown) {
+    expect(early.saved).toEqual(waited.saved);
+    expect(early.projected).toEqual(waited.projected);
+    if (after.shown) expect(early.shown).toEqual(early.projected);
+  }
 });
