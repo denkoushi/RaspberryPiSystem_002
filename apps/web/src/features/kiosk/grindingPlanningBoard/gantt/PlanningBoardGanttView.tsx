@@ -31,14 +31,13 @@ import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeome
 import { isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sameGanttValue, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
-import { laneAtPoint } from './planningBoardLaneAtPoint';
 import { PlanningBoardMountKeypadHost } from './PlanningBoardMountKeypadHost'; import { PlanningBoardNonconformityLongPress } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardNonconformityMarksProvider } from './planningBoardNonconformityMarks';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { PlanningBoardResourceMinutesSheet } from './PlanningBoardResourceMinutesSheet';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
-import { PlanningBoardSendOutButton, PlanningBoardSendOutPopup } from './PlanningBoardSendOutPopup';
+import { PlanningBoardSendOutPopup } from './PlanningBoardSendOutPopup';
 import { planningBoardSharedBottomInset, planningBoardSheetGeometry } from './planningBoardSheetGeometry';
 import { PlanningBoardShelfResourceActions, planningBoardMinutesSourceChanges, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
 import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
@@ -48,10 +47,12 @@ import { buildSingleResourceWindows, singleResourceWindowTime, type GanttBarLoca
 import { PlanningBoardTestBarInsertionMarkers, planningBoardTestBarInsertionSlots } from './planningBoardTestBarInsertion';
 import { TwoMachineChainContext, useTwoMachineChainPane } from './PlanningBoardTwoMachineChainLinks';
 import { PlanningBoardUnitOpContext } from './PlanningBoardUnitOpEditor';
+import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
 import { usePlanningBoardChainPartChange, usePlanningBoardChainVisibility } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardGanttBlankTap } from './usePlanningBoardGanttBlankTap';
+import { usePlanningBoardCurrentPieceActions, usePlanningBoardLaneAt, usePlanningBoardResourceLabel } from './usePlanningBoardGanttCallbacks';
 import { usePlanningBoardGanttPan } from './usePlanningBoardGanttPan';
 import { usePlanningBoardFoldedRowWindow, usePlanningBoardGanttWindow } from './usePlanningBoardGanttWindow';
 import { usePlanningBoardHeadShiftDrag, usePlanningBoardHeadShiftPreview } from './usePlanningBoardHeadShift';
@@ -121,15 +122,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const latest = useRef({ interaction, currentBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource });
   useLayoutEffect(() => { latest.current = { interaction, currentBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource }; });
   const parentPieceActions = useContext(PlanningBoardPiecesContext);
-  const pieceActions = useMemo(() => {
-    if (!parentPieceActions) return null;
-    const item = (original: GrindingPlanningBoardItem) => { const current = latest.current.currentBars.get(original.itemId)?.item; return current?.kind !== 'test' && current ? current : original; };
-    return {
-      ...parentPieceActions,
-      onSplit: (original: GrindingPlanningBoardItem, quantities: number[]) => parentPieceActions.onSplit(item(original), quantities),
-      onMerge: (items: GrindingPlanningBoardItem[]) => parentPieceActions.onMerge(items.map(item))
-    };
-  }, [parentPieceActions]);
+  const pieceActions = usePlanningBoardCurrentPieceActions(parentPieceActions, latest);
   const pendingMove = useRef<{ id: string; layout: GanttLayout } | null>(null);
   useEffect(() => {
     const pending = pendingMove.current;
@@ -169,7 +162,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const laneResources = nextResources.length === previousResources.current.length && nextResources.every((resource, index) => resource === previousResources.current[index])
     ? previousResources.current : nextResources;
   useLayoutEffect(() => { previousResources.current = laneResources; }, [laneResources]);
-  const laneAt = useCallback((x: number, y: number) => laneAtPoint(x, y, new Set(laneResources)), [laneResources]);
+  const laneAt = usePlanningBoardLaneAt(laneResources);
   const laneOrder = usePlanningBoardPaneOrder(laneResources, preferenceScope, laneAt, Boolean(interaction.disabled), { startOnMove: true }); const headShiftState = usePlanningBoardHeadShiftPreview(sourceLayout), previewLayout = headShiftState.layout;
   const layout = useMemo(() => laneResources.length < 2 ? previewLayout : { ...previewLayout,
     // With both 研削 and 切削 shown, lanes move only within their own heading.
@@ -178,13 +171,9 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   [previewLayout, laneResources, laneOrder.order]);
   const sendOut = usePlanningBoardSendOut(layout, resourceNameMap), toggleSendOut = sendOut.toggle;
   const { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onKeyDown } = laneOrder;
-  const laneHandle = useCallback((resource: string, text: string, className: string) => <button type="button" title={text}
-    className={clsx('touch-none select-none truncate text-left focus-visible:outline focus-visible:outline-emerald-300', className)}
-    disabled={interaction.disabled} aria-label={`資源CD ${resource}の行を並べ替え`}
-    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" onContextMenu={(event) => event.preventDefault()}
-    onPointerDown={(event) => onPointerDown(event, resource)} onPointerMove={onPointerMove}
-    onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel}
-    onKeyDown={(event) => onKeyDown(event, resource)}>{text}</button>, [interaction.disabled, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onKeyDown]);
+  const { laneHandle, breaksButton, resourceLabel } = usePlanningBoardResourceLabel({ disabled: Boolean(interaction.disabled), ownSourceResourceCds: resourceMinutes?.ownSourceResourceCds,
+    dailyHoursByResource, runsThroughBreaks, capacityPending, onCapacityChange, onBreaksChange, uptimeByResource, onToggleSendOut: toggleSendOut,
+    onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onKeyDown });
   const [completionTargetId, setCompletionTargetId] = useState<string | null>(null);
   useEffect(() => {
     if (completionTargetId && !planningBoardVisibleBars(layout).some((bar) => bar.item.itemId === completionTargetId)) setCompletionTargetId(null);
@@ -415,7 +404,8 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const selectedParts = useMemo(() => new Set(layout.groups.flatMap((group) => group.rows.flatMap((row) =>
     row.bars.filter((bar) => interaction.selectedItemIds.has(bar.item.itemId)).map((bar) => bar.partKey)
   ))), [interaction.selectedItemIds, layout]);
-  const scrollToBar = useCallback((bar: GanttBar) => {
+  // Fixed identity: a new callback per layout would let each render's variables chain to the last one.
+  const scrollToBar = useLatestCallback((bar: GanttBar) => {
     const element = viewport.current;
     const rowElement = rowElements.current.get(barRows.get(bar.item.itemId)!);
     const location = barLocations.get(bar.item.itemId)?.first;
@@ -432,7 +422,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     if (typeof element.scrollTo === 'function') element.scrollTo({ left, top, behavior: 'smooth' });
     else { element.scrollLeft = left; element.scrollTop = top; measureWindow(); }
     return true;
-  }, [barRows, barLocations, layout.start, dayWidth, forward, singleMode, labelWidth, viewportWidth, viewportHeight, bottomInset, rowElements, measureWindow]); const revealPlaced = useCallback((itemId: string) => { const bar = currentBars.get(itemId); if (bar) scrollToBar(bar); }, [currentBars, scrollToBar]);
+  }); const revealPlaced = useLatestCallback((itemId: string) => { const bar = currentBars.get(itemId); if (bar) scrollToBar(bar); });
   useImperativeHandle(ref, () => ({ scrollToItem: (itemId) => { const bar = currentBars.get(itemId); return bar ? scrollToBar(bar) : false; }, scrollToNextOverlap: () => {
     const element = viewport.current;
     const rows = layout.groups.flatMap((group) => group.rows).filter((row) => row.flagged);
@@ -479,30 +469,6 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const latestJumpToSeiban = useRef(jumpToSeiban);
   useLayoutEffect(() => { latestJumpToSeiban.current = jumpToSeiban; });
   const focusSeiban = useCallback((seiban: string) => latestJumpToSeiban.current(seiban), []);
-  const breaksButton = useCallback((resource: string) => <button type="button"
-    className={clsx('h-7 w-9 shrink-0 whitespace-nowrap rounded border px-0 text-[13px] font-bold leading-none disabled:opacity-40',
-      !runsThroughBreaks?.has(resource) ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 bg-slate-900 text-slate-200')}
-    aria-pressed={!runsThroughBreaks?.has(resource)}
-    aria-disabled={isPlanningBoardWriteBlocked(frozen, gate) || undefined} disabled={resource === '未設定' || dailyHoursByResource[resource] === 24 || capacityPending || interaction.disabled}
-    onClick={() => onBreaksChange?.(resource, !runsThroughBreaks?.has(resource))}>休憩</button>, [frozen, gate, runsThroughBreaks, dailyHoursByResource, capacityPending, interaction.disabled, onBreaksChange]);
-  const resourceLabel = useCallback((resource: string, label: string, count: number, open: boolean) => <>
-    <div className="flex items-center gap-1">
-      {laneHandle(resource, label, 'min-h-5 min-w-0 flex-1 font-bold')}{resourceMinutes?.ownSourceResourceCds.includes(resource) && <span className="rounded bg-amber-400/15 px-1 text-[10px] font-bold text-amber-300">独自</span>}
-      <PlanningBoardSendOutButton label={label} count={count} open={open} onToggle={(event) => toggleSendOut(resource, event.currentTarget)} /></div>
-    <div className="flex gap-1" role="group" aria-label={`${resource}の1日の稼働時間`}>
-      {GRINDING_PLANNING_BOARD_RESOURCE_DAILY_HOURS.map((hours) => <button key={hours} type="button"
-        className={clsx('h-7 w-8 shrink-0 rounded border px-0 font-mono text-[13px] font-bold leading-none',
-          (dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS) === hours ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 bg-slate-900 text-slate-200')}
-        aria-pressed={(dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS) === hours}
-        aria-disabled={isPlanningBoardWriteBlocked(frozen, gate) || undefined} disabled={resource === '未設定' || capacityPending || interaction.disabled}
-        onClick={() => onCapacityChange(resource, hours)}>{hours}H</button>)}
-      {breaksButton(resource)}
-    </div>
-    {uptimeByResource.has(normalizeMachineName(resource)) && <div className="flex h-4 items-center gap-1.5 whitespace-nowrap leading-4" title="稼働した日の1日あたり稼働時間の中央値">
-      <span className="text-[12px] font-bold text-slate-300">月平均</span>
-      <span className="font-mono text-[15px] font-bold tabular-nums text-emerald-300">{(uptimeByResource.get(normalizeMachineName(resource))! / 3600).toFixed(1)}h</span>
-    </div>}
-  </>, [frozen, gate, resourceMinutes, laneHandle, dailyHoursByResource, capacityPending, interaction.disabled, onCapacityChange, breaksButton, uptimeByResource, toggleSendOut]);
   const resourceLabels = usePlanningBoardSendOutLabels(layout.groups, sendOut, resourceLabel);
   const renderResourceHead = showResourceHead && !hideResourceHead && resourceHeadContainer !== null, addTestBar = forward ? onTestBarAdd : undefined;
   const testBarDisabled = testBarControls?.disabled || interaction.pieceDisabled, resourceHeadDisabled = singleResourceCd === '未設定' || capacityPending || interaction.disabled, testBarSelecting = category === 'grinding' || category === 'cutting' ? Boolean(testBarInsertionMarkers) : undefined;
