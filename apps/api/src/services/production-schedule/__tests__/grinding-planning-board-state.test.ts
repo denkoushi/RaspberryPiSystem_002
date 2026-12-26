@@ -22,9 +22,9 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: mocks.prisma }));
 vi.mock('../leaderboard/leaderboard-shell-snapshot-generation.js', () => ({
   readGrindingPlanningBoardSnapshotGenerationToken: mocks.readGrindingPlanningBoardSnapshotGenerationToken
 }));
-vi.mock('../sessaku-pieces/piece-key.js', () => ({ readSessakuPieceGeneration: vi.fn() }));
+vi.mock('../sessaku-pieces/piece-generation.js', () => ({ readSessakuPieceGeneration: vi.fn() }));
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from '../constants.js';
-import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
+import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-generation.js';
 import { readPlanningSnapshotGenerationDetails } from '../grinding-planning-board/state.js';
 import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 

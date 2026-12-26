@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { OP_BAR_LOAD_JOINS_SQL, type LoadSummaryAggregateRow } from '../grinding-planning-board-op-bar-load.js';
 import { readWithoutJit, type JitControlledClient } from '../grinding-planning-board-load-without-jit.js';
+import { loadSeibanSql } from './planning-cache-snapshot.js';
 import { STRING_TRIM_CHARACTERS } from './shared.js';
 import { buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
 import { SESSAKU_PIECE_INCLUDE_SETUP_SQL, SESSAKU_PIECE_LOAD_JOINS_SQL } from '../sessaku-pieces/piece-load.sql.js';
@@ -26,10 +27,6 @@ export type LoadSource = {
   byParent: Map<string, Item[]>;
   byChild: Map<string, Item>;
 };
-
-// The seiban of a load row, in SQL and in JS: only ASCII spaces are trimmed, as the expression index does.
-export const loadSeibanSql = (fseiban: Prisma.Sql) => Prisma.sql`BTRIM(${fseiban})`;
-export const trimLoadSeiban = (fseiban: string) => fseiban.replace(/^ +| +$/g, '');
 
 function add(counts: Counts, group: Group, delta: number) {
   counts.set(group, (counts.get(group) ?? 0) + delta);
