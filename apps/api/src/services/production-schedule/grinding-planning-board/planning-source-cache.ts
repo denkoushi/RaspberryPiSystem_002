@@ -1,6 +1,6 @@
 import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_PROCESSES, PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { logger } from '../../../lib/logger.js';
 import { isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash, sources } from './planning-source-delta.js';
 import { preparePlanningPieces, clearPlanningPiecesForTests } from './planning-piece-cache.js';
@@ -261,7 +261,7 @@ export async function preparePlanningSource(params: Request) {
     const phase = partial ? 'sourceChangedSeibans' : narrow ? 'sourceSelectedSeibans' : 'sourceAllRows';
     const [source, resolved] = await (params.perf?.measure(phase, read) ?? read());
     if (!narrow) {
-      const peers = (['grinding', 'cutting', 'all'] as const).flatMap(kind =>
+      const peers = ([...GRINDING_PLANNING_BOARD_PROCESSES, 'all'] as const).flatMap(kind =>
         kind === category ? [] : entries.get(sourceKey(params.plant ?? 'mishima', kind, policy)) ?? []);
       await shareRows(source, peers);
     }

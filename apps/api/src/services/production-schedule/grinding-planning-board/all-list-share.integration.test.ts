@@ -3,8 +3,11 @@ import { expect, it, vi } from 'vitest';
 import { prisma as db } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../constants.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
-import { clearPlanningSourcesForTests } from './planning-source-cache.js';
+import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
+import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
+import { clearPlanningSourcesForTests, readLaneWinners } from './planning-source-cache.js';
 import { readPlanningSource } from './planning-source.js';
+import { ProjectionCache } from './projection-cache.js';
 import { getGrindingPlanningBoard } from './read.js';
 import { upsertProcessState } from './state.js';
 
@@ -31,10 +34,15 @@ it.skipIf(!dedicated)('matches every all-board field after process reads, move, 
     clearPlanningSourcesForTests();
     const snapshotStore = store();
     const params = { siteKey, view: 'resource' as const, includePieces: true, includeLoad: false, snapshotStore };
+    const prepare = vi.spyOn(ProjectionCache.prototype, 'prepare');
     for (const category of ['grinding', 'cutting'] as const) {
       expect((await getGrindingPlanningBoard({ ...params, category })).items.length).toBeGreaterThan(0);
     }
     const warm = await getGrindingPlanningBoard({ ...params, category: 'all' });
+    // The replies match even without sharing, so check that the three boards use one cache.
+    expect(new Set(prepare.mock.calls.map(([input]) => input.category)).size).toBe(3);
+    expect(new Set(prepare.mock.contexts).size).toBe(1);
+    prepare.mockRestore();
     clearPlanningSourcesForTests();
     const cold = await getGrindingPlanningBoard({ ...params, category: 'all', snapshotStore: store() });
     expect(warm.nextCursor).toBeNull();
@@ -61,6 +69,10 @@ it.skipIf(!dedicated)('matches every all-board field after process reads, move, 
     expect(initial).toHaveLength(3);
     const source = await readPlanningSource({ siteKey, category: 'all', fseibans: [a, b], registeredFseibans: [a, b] });
     expect(source.rows.map(row => row.id).sort()).toEqual(ids.slice(0, 3).sort());
+    // The cached all board lacks the last row, so a save on its machine must read the database.
+    const winners = await readLaneWinners(db, siteKey, [a, b], await getResourceCategoryPolicy({ siteKey }), 'all',
+      await readScheduleRowPresence(), { resourceCds: ['MSZ'], inboundKeys: [] });
+    expect(winners.map(row => row.id)).toEqual([ids[3]]);
     const itemKey = initial.find(item => item.sourceRowId === ids[0])!.itemId;
     await db.productionScheduleGrindingPlanningBoardOverride.create({ data: { ...key, itemKey, overrideResourceCd: '021' } });
     expect((await compare()).find(item => item.itemId === itemKey)?.effectiveResourceCd).toBe('021');
