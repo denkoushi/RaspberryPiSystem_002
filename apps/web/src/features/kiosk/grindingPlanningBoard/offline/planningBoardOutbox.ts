@@ -211,6 +211,10 @@ function remember(data: OutboxData, log: Decision) {
   data.decisions = [...data.decisions ?? [], log].slice(-200);
 }
 const empty = (): OutboxData => ({ sequence: 0, operations: [], bases: {} });
+function forUpdate({ bases, originals, ...rest }: OutboxData): OutboxData {
+  // Boards are replaced on edit. Operations and settings are mutated in place.
+  return { ...structuredClone(rest), bases: { ...bases }, ...(originals && { originals: { ...originals } }) };
+}
 const locks = new Map<string, Promise<void>>();
 async function exclusive(name: string, run: () => Promise<void>) {
   if (globalThis.navigator?.locks) return navigator.locks.request(name, run);
@@ -252,7 +256,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   async function commit(update?: (data: OutboxData) => void) {
     const tx = (await db).transaction('devices', 'readwrite', { durability: 'strict' });
     try {
-      const data = (await tx.store.get(devicePartition)) ?? empty();
+      const marker = update && cached?.version ? await tx.store.get(versionKey) : undefined;
+      const previous = cached?.version && cached.version === marker &&
+        Math.abs(Date.now() - cached.readAt) < FULL_READ_INTERVAL_MS ? cached : undefined;
+      const data = previous ? forUpdate(previous.data) : (await tx.store.get(devicePartition)) ?? empty();
       if (typeof data === 'string' || Array.isArray(data)) throw new Error('Invalid outbox');
       for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
       data.operations = data.operations.filter(validProcess);
@@ -263,7 +270,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       await tx.store.put(version, versionKey);
       await tx.store.put(data, devicePartition);
       await tx.done;
-      cached = { version, data, readAt: Date.now() };
+      cached = { version, data, readAt: previous?.readAt ?? Date.now() };
       options.changed(data);
       return data;
     } catch (error) {
@@ -274,13 +281,14 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     }
   }
   async function enqueue(input: Confirmed & Request & RestoreDisplay & { targetIds: string[] }): Promise<void> {
-    const { board, completionFilter, dueSource, ...request } = structuredClone(input);
+    const { board: source, completionFilter, dueSource, ...fields } = input;
+    const board = { ...source }, request = structuredClone(fields);
     const key = scopeKey(request);
     const now = Date.now(), mark = stamp();
     if (request.operationType === 'seiban-order' || request.operationType === 'seiban-checks') {
-      request.payload.expectedSeibanOrder ??= board.registeredFseibans;
+      request.payload.expectedSeibanOrder ??= board.registeredFseibans?.slice();
       if (request.operationType === 'seiban-checks' && (request.payload.alternateChange || request.payload.alternateOrder || request.payload.alternateMove)) {
-        request.payload.expectedAlternatePartKeys ??= board.alternatePartKeys ?? [];
+        request.payload.expectedAlternatePartKeys ??= board.alternatePartKeys?.slice() ?? [];
       }
     }
     if (request.operationType === 'due-scope') {
@@ -346,9 +354,9 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       resolveAliases(data, op);
       if (op.operationType === 'test-bar/restore') {
         const deleted = data.deletedBars?.[op.payload.id];
-        if (deleted) for (const target of [board, data.bases[key]]) {
-          if (target && !target.testBars?.some(b => b.itemId === deleted.itemId)) target.testBars = [...target.testBars ?? [], deleted];
-        }
+        const saved = data.bases[key];
+        if (deleted && !board.testBars?.some(b => b.itemId === deleted.itemId)) board.testBars = [...board.testBars ?? [], deleted];
+        if (deleted && saved && !saved.testBars?.some(b => b.itemId === deleted.itemId)) data.bases[key] = { ...saved, testBars: [...saved.testBars ?? [], deleted] };
       }
       op.expected = { ...expected, items: versions(op).items };
       op.dependencyIds = data.operations.filter(o => overlaps(o, op)).map(o => o.operationId);
