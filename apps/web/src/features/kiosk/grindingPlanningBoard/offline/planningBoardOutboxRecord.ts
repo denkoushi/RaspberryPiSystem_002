@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from '@tanstack/react-query';
 import { openDB } from 'idb';
 
 import { reportKioskException } from '../../errorTelemetry';
@@ -27,7 +28,8 @@ interface OutboxDB extends DBSchema {
   devices: { key: string; value: StoredRecord | string };
 }
 type Store = IDBPTransaction<OutboxDB, ['devices'], 'readwrite'>['store'];
-type Sources = Map<string, { key: string; board?: Board }>;
+type Source = { key: string; board?: Board };
+type Sources = Map<string, Source>;
 const sources = new WeakMap<OutboxData, Sources>();
 
 function forUpdate({ bases, originals, ...rest }: OutboxData): OutboxData {
@@ -48,7 +50,7 @@ function difference(base: Board, board: Board, key: string): Delta | undefined {
   const changed = board.items.filter(row => {
     const previous = rows.get(row.itemId);
     rows.delete(row.itemId);
-    return previous !== row;
+    return previous !== row && replaceEqualDeep(previous, row) !== previous;
   });
   if (changed.length + rows.size >= 500) return;
   if (changed.length) delta.changed = changed;
@@ -60,6 +62,7 @@ function difference(base: Board, board: Board, key: string): Delta | undefined {
 }
 
 function restore(base: Board, delta: Delta): Board {
+  if (Object.keys(delta).length === 1) return base;
   const board = { ...base, ...delta.fields };
   for (const name of delta.unset ?? []) Reflect.deleteProperty(board, name);
   if (delta.changed || delta.removed || delta.order) {
@@ -71,23 +74,32 @@ function restore(base: Board, delta: Delta): Board {
   return board;
 }
 
+function invalidRecord(value: unknown): value is string | unknown[] {
+  return typeof value === 'string' || Array.isArray(value);
+}
+
 async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>): Promise<OutboxData> {
-  if (typeof value === 'string' || Array.isArray(value)) throw new Error('Invalid outbox');
+  if (invalidRecord(value)) throw new Error('Invalid outbox');
   if (!value) return empty();
   if ('board' in value) throw new Error('Invalid outbox');
   if (!('format' in value)) return value;
   const { format, bases, originals, ...rest } = value;
   if (format !== 2) throw new Error('Unknown outbox format');
   const data: OutboxData = { ...rest, bases: {}, ...(originals && { originals: {} }) };
+  const loaded: Sources = new Map();
   const refs: Sources = new Map();
   for (const [name, entries] of Object.entries({ bases, originals })) {
     for (const [id, delta] of Object.entries<Delta>(entries ?? {})) {
-      const record = await get(delta.key);
-      const board = record && typeof record === 'object' && 'board' in record ? record.board : undefined;
-      const valid = board && typeof board.siteKey === 'string' && Array.isArray(board.items) && board.items.every(row => typeof row?.itemId === 'string');
-      refs.set(name + id, { key: delta.key, board: valid ? board : undefined });
-      if (valid) {
-        const restored = restore(board, delta);
+      if (!loaded.has(delta.key)) {
+        const record = await get(delta.key);
+        const board = record && typeof record === 'object' && 'board' in record ? record.board : undefined;
+        const valid = board && typeof board.siteKey === 'string' && Array.isArray(board.items) && board.items.every(row => typeof row?.itemId === 'string');
+        loaded.set(delta.key, { key: delta.key, board: valid ? board : undefined });
+      }
+      const ref = loaded.get(delta.key)!;
+      refs.set(name + id, ref);
+      if (ref.board) {
+        const restored = restore(ref.board, delta);
         if (restored.items.every(Boolean)) (name === 'bases' ? data.bases : data.originals as Record<string, Board>)[id] = restored;
       }
     }
@@ -101,21 +113,39 @@ async function writeRecord(store: Store, device: string, data: OutboxData, previ
   const unused = new Set(Array.from(old?.values() ?? [], ref => ref.key));
   if (split) {
     const refs: Sources = new Map();
+    const byBoard = new Map<Board, Source>();
+    const byScope = new Map<string, Source[]>();
+    const scope = (board: Board) => JSON.stringify([board.siteKey, board.category, board.view]);
+    function remember(ref: Source) {
+      if (!ref.board) return;
+      byBoard.set(ref.board, ref);
+      const key = scope(ref.board);
+      const group = byScope.get(key) ?? [];
+      if (!group.some(other => other.key === ref.key)) byScope.set(key, [ref, ...group.slice(0, 2)]);
+    }
+    old?.forEach(remember);
     const { bases, originals, ...rest } = data;
     const record: Split = { ...rest, format: 2, bases: {}, ...(originals && { originals: {} }) };
     for (const [name, entries] of Object.entries({ bases, originals })) {
       for (const [id, board] of Object.entries<Board>(entries ?? {})) {
         if (!board) continue;
         const slot = name + id;
-        const ref = old?.get(slot);
-        let delta = ref?.board && difference(ref.board, board, ref.key);
-        if (delta && ref) {
+        const candidates = [byBoard.get(board), old?.get(slot), ...(byScope.get(scope(board)) ?? [])];
+        let delta: Delta | undefined;
+        for (const ref of new Set(candidates)) {
+          if (!ref?.board) continue;
+          delta = difference(ref.board, board, ref.key);
+          if (!delta) continue;
           unused.delete(ref.key);
           refs.set(slot, ref);
-        } else {
+          break;
+        }
+        if (!delta) {
           const key = boardPrefix(device) + crypto.randomUUID();
           await store.put({ board }, key);
-          refs.set(slot, { key, board });
+          const ref = { key, board };
+          remember(ref);
+          refs.set(slot, ref);
           delta = { key };
         }
         (name === 'bases' ? record.bases : record.originals!)[id] = delta;
@@ -149,7 +179,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
     const database = await db;
     let invalid = false;
     async function expand(value: StoredRecord | string | undefined, store?: { get(key: string): ReturnType<Store['get']> }) {
-      if (typeof value === 'string' || Array.isArray(value)) {
+      if (invalidRecord(value)) {
         invalid = true;
         return empty();
       }
