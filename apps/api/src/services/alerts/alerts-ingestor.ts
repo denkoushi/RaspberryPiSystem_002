@@ -1,11 +1,11 @@
 import { promises as fs } from 'fs';
-import path from 'path';
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
 import { runExclusiveSchedulerTick } from '../../lib/exclusive-scheduler-tick.js';
-import { isAlertFileName, loadAlertsDispatcherConfig, resolveRouteKey } from './alerts-config.js';
+import { loadAlertsDispatcherConfig, resolveRouteKey } from './alerts-config.js';
 import { AlertSeverity, AlertChannel, AlertDeliveryStatus } from '@prisma/client';
 import { cleanupAlertsInbox } from './alerts-inbox-cleanup.js';
+import { listAlertFiles, readAlertFile } from './alert-files.js';
 
 type AlertFile = {
   id?: string;
@@ -35,25 +35,6 @@ function parseTimestamp(timestamp: string | undefined): Date | null {
   const parsed = Date.parse(timestamp);
   if (!Number.isFinite(parsed)) return null;
   return new Date(parsed);
-}
-
-async function listAlertFiles(alertsDir: string): Promise<string[]> {
-  try {
-    const entries = await fs.readdir(alertsDir);
-    const files = entries.filter(isAlertFileName);
-    return files.map((f) => path.join(alertsDir, f)).sort();
-  } catch {
-    return [];
-  }
-}
-
-async function readAlert(filePath: string): Promise<AlertFile | null> {
-  try {
-    const content = await fs.readFile(filePath, 'utf-8');
-    return JSON.parse(content) as AlertFile;
-  } catch {
-    return null;
-  }
 }
 
 export type AlertNoticeHandlers = {
@@ -165,7 +146,7 @@ export class AlertsIngestor {
     let unparseable = 0;
 
     for (const filePath of candidates) {
-      const alert = await readAlert(filePath);
+      const alert = await readAlertFile<AlertFile>(filePath);
       if (!alert) {
         // 空ファイルは書き込み途中の可能性があるためdebugでスキップ
         try {

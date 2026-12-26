@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-import sharp from 'sharp';
 import { z } from 'zod';
 
 import { env } from '../../config/env.js';
@@ -11,6 +10,7 @@ import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
 import { receiveSampleFrame } from './watch-camera-sample.service.js';
 import { enhanceForJudgement } from './watch-camera-exposure.js';
+import { readWatchCameraPhoto } from './watch-camera-photo.js';
 import { parsePersonResponse, WatchCameraCapacity, WatchCameraProcessor } from './watch-camera-processor.js';
 import type { CameraFrame, Judgement } from './watch-camera-processor.js';
 
@@ -90,13 +90,5 @@ export async function listWatchCameraFrames(query: z.infer<typeof watchCameraQue
 export async function readWatchCameraFrame(id: string, variant: 'full' | 'thumb') {
   const row = await prisma.watchCameraFrame.findUnique({ where: { id }, select: { fileKey: true } });
   if (!row) throw new ApiError(404, '写真がありません');
-  let bytes: Buffer;
-  try { bytes = await getFileStorageRuntime().store.read(row.fileKey, { verifyIntegrity: true }); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') throw new ApiError(404, '写真がありません');
-    throw error;
-  }
-  return variant === 'thumb'
-    ? sharp(bytes).resize({ width: 160, height: 160, fit: 'inside', withoutEnlargement: true }).jpeg().toBuffer()
-    : bytes;
+  return readWatchCameraPhoto(row.fileKey, variant);
 }

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import sharp from 'sharp';
 import { z } from 'zod';
 
 import { env } from '../../config/env.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
+import { readWatchCameraPhoto } from './watch-camera-photo.js';
 
 const uuid = z.string().uuid('IDの形式が正しくありません');
 export const sampleIdSchema = z.object({ id: uuid });
@@ -144,13 +144,7 @@ export async function labelSampleFrame(frameId: string, label: z.infer<typeof sa
 export async function readSampleFrame(frameId: string, variant: 'full' | 'thumb') {
   const row = await prisma.watchCameraSampleFrame.findUnique({ where: { id: frameId }, select: { fileKey: true } });
   if (!row) throw new ApiError(404, '写真がありません');
-  let bytes: Buffer;
-  try { bytes = await getFileStorageRuntime().store.read(row.fileKey, { verifyIntegrity: true }); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') throw new ApiError(404, '写真がありません');
-    throw error;
-  }
-  return variant === 'thumb' ? sharp(bytes).resize({ width: 160, height: 160, fit: 'inside', withoutEnlargement: true }).jpeg().toBuffer() : bytes;
+  return readWatchCameraPhoto(row.fileKey, variant);
 }
 
 export function deleteSampleSession(id: string) {
