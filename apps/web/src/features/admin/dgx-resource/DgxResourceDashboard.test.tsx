@@ -68,6 +68,31 @@ describe('DGX switch console', () => {
     expect(container.querySelector('.dgx-halted')).toBeNull();
   });
 
+  it('disables start only while the DGX is in other use', async () => {
+    const data = overview(); data.business.llm.state = 'down'; data.business.state = 'down';
+    data.business.otherUse = { resumeAt: new Date(Date.now() + 3_600_000).toISOString() };
+    const { unmount } = mount(data); await loaded();
+    const start = row('画像モデル B').getByRole('button', { name: '起動' });
+    expect(start).toBeDisabled();
+    fireEvent.click(start);
+    expect(postDgxResourceAction).not.toHaveBeenCalled();
+    unmount();
+    mount({ ...data, business: { ...data.business, otherUse: null } }); await loaded();
+    expect(row('画像モデル B').getByRole('button', { name: '起動' })).toBeEnabled();
+  });
+
+  it('disables an open switch confirmation when another use begins', async () => {
+    const { client } = mount(); await loaded();
+    fireEvent.click(row('画像モデル B').getByRole('button', { name: '切り替える' }));
+    const confirm = screen.getByRole('button', { name: '画像モデル B に切り替える' });
+    expect(confirm).toBeEnabled();
+    const data = overview();
+    data.business.otherUse = { resumeAt: new Date(Date.now() + 3_600_000).toISOString() };
+    vi.mocked(fetchDgxResourceOverview).mockResolvedValue(data);
+    await client.invalidateQueries({ queryKey: dgxResourceQueryKeys.overview });
+    await waitFor(() => expect(confirm).toBeDisabled());
+  });
+
   it('keeps the usual state when the API has no otherUse', async () => {
     mount();
     expect(within(await loaded()).getByText('応答 正常')).toBeInTheDocument();

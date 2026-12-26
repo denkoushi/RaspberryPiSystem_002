@@ -456,8 +456,8 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 invalidateForwardDropCache();
                 const drop = pending.allowed ? findDrop(event.clientX, event.clientY, pending) : null;
                 suppressClick.current = pending.tapCancelled || pending.longPressed;
-                clear();
-                if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView && gate.attemptLocal()) {
+                try {
+                  if (!pending.moved || disabled || dragDisabled || pinMode || !resourceView || !gate.attemptLocal()) return;
                   if (entryDrag?.finish(pending.bar.item.itemId, pending.ids, drop, event.clientX, event.clientY)) return;
                   if (!drop && shelfReturn?.(pending.bar, event.clientX, event.clientY)) return;
                   if (drop) {
@@ -465,7 +465,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                     if (place && pending.copy) place(pending.element, pending.copy, drop, register);
                     else register();
                   }
-                }
+                } finally { clear(); }
               }}
               onPointerCancel={() => { suppressClick.current = true; clear(); }}
               onLostPointerCapture={() => { if (drag.current) { suppressClick.current = true; clear(); } }}
