@@ -40,7 +40,7 @@ import { getGrindingPlanningBoard, updateGrindingPlanningBoardOverrides, updateG
 import { createInMemoryLeaderboardShellSnapshotStore } from '../../leaderboard/leaderboard-shell-snapshot.store.js';
 import { restoreGrindingLaterPieceSets } from '../piece-grinding-restore.js';
 import { splitSessakuPieces, mergeSessakuPieces, setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces.service.js';
-import { acquireSessakuPieceBoardStateLocks, sessakuPieceLockName, encodeSessakuPieceKey, acquireSessakuPieceLogicalLocks, sessakuPieceKeyFromRow, sessakuPieceParentItemId, readSessakuPieceSet, readSessakuPieceSets, findSessakuPieceWinner, lockSessakuPieceParts } from '../piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, sessakuPieceLockName, encodeSessakuPieceKey, acquireSessakuPieceLogicalLocks, sessakuPieceKeyFromRow, sessakuPieceParentItemId, readSessakuPieceSet, readSessakuPieceSets, readSessakuPieceSetsByKeys, findSessakuPieceWinner, lockSessakuPieceParts } from '../piece-key.js';
 import { publishSessakuPieceSourceCreates } from '../piece-source-publication.js';
 import { mutateSessakuPieceOperationConfiguration } from '../piece-op-configuration.js';
 import { readLaterProcesses } from '../piece-later-processes.js';
@@ -151,6 +151,15 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     vi.unstubAllEnvs();
   });
   afterAll(async () => { await reader.$disconnect(); await prisma.$disconnect(); });
+  it('reads only the exactly requested keys, not crossed combinations of their columns', async () => {
+    const base = { fseiban: seiban, fhincd: 'P1', fsigencd: '1', fkojun: '1', productNo: '1' };
+    const wanted = [base, { ...base, fhincd: 'P2', fsigencd: '2', fkojun: '2', productNo: '2' }];
+    // Each differs from the first requested key by one column taken from the second.
+    const crossed = (['fhincd', 'fsigencd', 'fkojun', 'productNo'] as const).map((column) => ({ ...base, [column]: wanted[1][column] }));
+    await prisma.productionScheduleSessakuPieceSet.createMany({ data: [...wanted, ...crossed].map((set) => ({ ...set, csvDashboardId: dashboardId })) });
+    const sets = await readSessakuPieceSetsByKeys(prisma, [...wanted, wanted[0]], { exact: true });
+    expect([...sets.keys()].sort()).toEqual(wanted.map(encodeSessakuPieceKey).sort());
+  });
   it('same-model migration is atomic, preserves IDs and leaves copies when detached', async () => {
     const save = (resourceCd: string, fhincd: string, minutes: number) => updateGrindingPlanningBoardResourcePartMinutes({ siteKey: site,
       resourceCd, fhincd, perUnitMinutes: minutes, setupMinutes: 10, ops: [{ opNo: 1, setupMinutes: 10, minutes }] });
