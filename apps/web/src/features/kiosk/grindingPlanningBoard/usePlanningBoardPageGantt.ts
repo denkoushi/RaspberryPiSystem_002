@@ -10,6 +10,7 @@ import { mergeUnitOrderLane, planningBoardUnitOrder } from './gantt/planningBoar
 import { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { useAfterPlanningBoardSave } from './offline/useAfterPlanningBoardSave';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, forgetShelfReturn, resourceOrderLimit, resourceRestore, resourceRestoreRequest, returnItemToOrigin, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
@@ -585,13 +586,12 @@ export function usePlanningBoardPageGantt({ localBase,
     }
     return true;
   };
-  const returnToShelf = (original: GrindingPlanningBoardItem) => {
-    const { itemId } = original;
+  const returnToShelf = ({ itemId }: GrindingPlanningBoardItem) => {
     const entry = resourceOrderHistory.filter((previous) => previous.scope === historyScope && previous.shelfItemId === itemId).at(-1);
     const origin = entry?.orders[0];
     const item = currentItemsRef.current.find((candidate) => candidate.itemId === itemId);
     const index = origin?.itemIds.indexOf(itemId) ?? -1;
-    if (!entry || !origin || index < 0 || !item || item.isCompleted) return false;
+    if (outbox?.saving || !entry || !origin || index < 0 || !item || item.isCompleted) return false;
     const resourceCd = origin.resourceCd === '未設定' ? null : origin.resourceCd;
     const currentResource = resolveGrindingPlanningBoardResource(item, allocation);
     const saved = entry.restoreResources?.find((move) => move.itemId === itemId);
@@ -606,7 +606,7 @@ export function usePlanningBoardPageGantt({ localBase,
     reorderAlternate: alternate && ((item: GrindingPlanningBoardItem, target: GrindingPlanningBoardItem, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) =>
       reorderLane(item, target, placement, fromShelf, true)),
     moveResourceInGantt, ganttMoves: { onResourceMove: moveResourceInGantt, onShelfReturn: returnToShelf }, sortResourceOrdersByDue, proposeResourceOrder: () => proposeResourceOrder(), applyResourceOrder, togglePin,
-    undoResourceOrder: () => { restoreResourceOrder(lastResourceOrder); },
+    undoResourceOrder: useAfterPlanningBoardSave(outbox, historyScope, () => { restoreResourceOrder(lastResourceOrder); }),
     changeOrderMethod: (method: UnitOrderMethod) => proposeResourceOrder(method, orderPreview)
   };
 }

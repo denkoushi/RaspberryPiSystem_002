@@ -1,11 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { openDB } from 'idb';
+import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
 import { PlanningBoardOutboxPreconditionError } from './planningBoardOutbox';
 import { createPlanningBoardWriteGate } from './planningBoardWriteGate';
+import { useAfterPlanningBoardSave } from './useAfterPlanningBoardSave';
 import { enqueueLocalPlanningBoardWrite, usePlanningBoardOutbox, useProjectedBoard } from './usePlanningBoardOutbox';
 
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
@@ -58,17 +60,21 @@ async function setup() {
   const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
   const frames: string[] = [];
   const refresh = vi.fn(async () => true);
+  const undone = vi.fn();
   const view = renderHook(({ enabled }) => {
     const outbox = usePlanningBoardOutbox(enabled, gate, false, 60_000);
     const { localBase, projected } = useProjectedBoard(outbox, base.board, true, base, refresh);
     const order = orderOf(projected!);
     frames.push(order);
-    return { outbox, localBase, order, projected };
+    // The page adds a move to its undo history in onSaved.
+    const [history, setHistory] = useState(['x']);
+    const undo = useAfterPlanningBoardSave(outbox, 'scope', () => undone(history.at(-1)));
+    return { outbox, localBase, order, projected, setHistory, undo };
   }, { initialProps: { enabled: true } });
   const current = () => view.result.current;
   await waitFor(() => expect(current().localBase).toBeDefined());
   frames.length = 0;
-  const onFailed = vi.fn(), onError = vi.fn(), onSaved = vi.fn();
+  const onFailed = vi.fn(), onError = vi.fn(), onSaved = vi.fn(() => current().setHistory(history => [...history, 'y']));
   function write(local: PlanningBoardOperationRequest, itemIds = ['i']) {
     const { outbox, localBase, projected } = current();
     act(() => {
@@ -81,13 +87,13 @@ async function setup() {
   }
   async function finish(error?: Error) {
     await act(async () => {
-      await Promise.resolve();
+      await vi.waitFor(() => expect(writes).not.toHaveLength(0));
       const tx = writes.shift()!;
       if (error) tx.reject(error);
       else tx.resolve();
     });
   }
-  return { view, current, write, finish, frames, onFailed, onError, onSaved, stored: () => stored };
+  return { view, current, write, finish, frames, onFailed, onError, onSaved, undone, stored: () => stored };
 }
 
 it('moves on the first saving render, rolls back a rejected save and accepts another move', async () => {
@@ -107,6 +113,42 @@ it('moves on the first saving render, rolls back a rejected save and accepts ano
   await h.finish();
   expect(h.current().order).toBe('ik|j');
   expect(h.stored()?.operations).toHaveLength(1);
+  h.view.unmount();
+});
+
+it('cancels the moves made on top of a failed save', async () => {
+  const h = await setup();
+  const before = h.current().projected;
+  h.write(move('i', ['i']));
+  h.write(move('j', ['j', 'i']), ['j', 'i']);
+  expect(h.current().order).toBe('k|ji');
+  await h.finish(new PlanningBoardOutboxPreconditionError());
+  expect(h.current().projected).toEqual(before);
+  expect(h.current().outbox).toMatchObject({ saving: false, pendingCount: 0, previews: [] });
+  expect(h.onError).toHaveBeenCalledTimes(2);
+  expect(h.stored()).toBeUndefined();
+  h.write(move('j', ['j']), ['j']);
+  await h.finish();
+  expect(h.current().order).toBe('ik|j');
+  expect(h.stored()?.operations).toHaveLength(1);
+  h.view.unmount();
+});
+
+it('undoes the shown move once its save adds the history, and nothing after a failed save', async () => {
+  const h = await setup();
+  h.write(move('i', ['i']));
+  h.current().undo();
+  expect(h.undone).not.toHaveBeenCalled();
+  await h.finish();
+  await waitFor(() => expect(h.undone.mock.calls).toEqual([['y']]));
+  h.write(move('j', ['j', 'i']), ['j', 'i']);
+  h.current().undo();
+  await h.finish(new PlanningBoardOutboxPreconditionError());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(h.current().order).toBe('jk|i');
+  expect(h.undone).toHaveBeenCalledTimes(1);
+  act(() => h.current().undo());
+  expect(h.undone).toHaveBeenCalledTimes(2);
   h.view.unmount();
 });
 

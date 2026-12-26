@@ -94,8 +94,10 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   const [failed, setFailed] = useState(false);
   const [previews, setPreviews] = useState<PlanningBoardOperation[]>([]);
   const [saving, setSaving] = useState(0);
+  const [saveFailures, setSaveFailures] = useState(0);
   const [sendBlocked, setBlocked] = useState(false);
   const optedOut = useRef(false);
+  const lastSave = useRef<Promise<void> | undefined>(undefined);
   const active = useRef<Store | undefined>(undefined);
   const replay = useCallback(async () => {
     const store = active.current;
@@ -146,6 +148,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       disposed = true;
       active.current = undefined;
       setPreviews([]);
+      lastSave.current = undefined;
       void store?.close().catch(() => undefined);
     };
   }, [enabled, gate, site, replay]);
@@ -184,14 +187,16 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       preview = copy;
       setPreviews(previous => [...previous, copy]);
     };
-    try {
-      const immediate = ['resource-move', 'overrides', 'resource-order', 'resource-order/bulk'].includes(input.operationType);
-      await store.enqueue(input, immediate ? show : undefined);
-    }
+    const immediate = ['resource-move', 'overrides', 'resource-order', 'resource-order/bulk'].includes(input.operationType);
+    const save = store.enqueue(input, immediate ? show : undefined, lastSave.current);
+    lastSave.current = save;
+    try { await save; }
     catch (error) {
       if (store === active.current && !(error instanceof PlanningBoardOutboxPreconditionError)) setFailed(true);
+      setSaveFailures(count => count + 1);
       throw error;
     } finally {
+      if (lastSave.current === save) lastSave.current = undefined;
       if (preview) setPreviews(previous => previous.filter(op => op !== preview));
       setSaving(count => count - 1);
     }
@@ -203,7 +208,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     if (!operations.length) setBlocked(false);
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
-  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed, saving: saving > 0,
+  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed, saving: saving > 0, saveFailures,
     resourceCapacity: state?.data.resourceCapacity, saveCapacity: state?.store.saveCapacity,
     sameModelResourceGroups: state?.data.sameModelResourceGroups, saveGroups: state?.store.saveGroups,
     resourceMinutes: state?.data.resourceMinutes, saveMinutes: state?.store.saveMinutes,
@@ -211,7 +216,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
     pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
     devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
-  [site, blocked, operations, previews, issues, supportedOperations, enqueue, replay, failed, saving, state]);
+  [site, blocked, operations, previews, issues, supportedOperations, enqueue, replay, failed, saving, saveFailures, state]);
 }
 
 
