@@ -1,5 +1,5 @@
-vi.mock('../sessaku-pieces/piece-key.js', async (importOriginal) => ({ ...await importOriginal<typeof import('../sessaku-pieces/piece-key.js')>(), readSessakuPieceGeneration: vi.fn().mockResolvedValue('empty-pieces') }));
-import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
+vi.mock('../sessaku-pieces/piece-generation.js', async (importOriginal) => ({ ...await importOriginal<typeof import('../sessaku-pieces/piece-generation.js')>(), readSessakuPieceGeneration: vi.fn().mockResolvedValue('empty-pieces') }));
+import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { createHash } from 'node:crypto';
@@ -152,7 +152,6 @@ function mockPlanningSourceQuery(sql: unknown, rows: ReadonlyArray<{
   id: string;
   rowData: Omit<typeof mocks.sourceRow.rowData, 'FSIGENCD'> & { FSIGENCD: string | null };
 }>) {
-  if (Array.isArray(sql) && sql.join(' ').includes('sum(hash_record_extended(o')) return [{ fingerprint: databaseGeneration + overrideResourceFingerprint }];
   if (Array.isArray(sql) && sql.join(' ').includes('ProductionSchedulePlanningSourceChange')) return [];
   if (Array.isArray(sql) && sql.join(' ').includes('pg_current_snapshot()')) return [{ snapshot: '1:1:' }];
   const query = (sql as { sql?: string }).sql;
@@ -262,6 +261,7 @@ function configurePersistence(): void {
     const query = Array.isArray(strings) ? strings.join(' ') : JSON.stringify(strings);
     if (query.includes('string_agg(') && query.includes('ProductionScheduleGrindingPlanningBoardOverride') && !query.includes('effectiveItems')) return [{ fingerprint: overrideResourceFingerprint }];
     if (query.includes('ProductionScheduleMissingStandardHoursProcess')) return [];
+    if (query.includes('members AS (') && query.includes('WITH parents AS')) return [];
     if (query.includes('WITH parents AS')) {
       const scope = (strings as { values: unknown[] }).values.find(Array.isArray) as string[] | undefined;
       const sets = mocks.pieceSets.filter((set) => scope === undefined || scope.includes(set.fseiban));
@@ -290,7 +290,7 @@ function configurePersistence(): void {
 
 describe('grinding planning board service orchestration', () => {
   async function usePieceGenerations() {
-    const actual = await vi.importActual<typeof import('../sessaku-pieces/piece-key.js')>('../sessaku-pieces/piece-key.js');
+    const actual = await vi.importActual<typeof import('../sessaku-pieces/piece-generation.js')>('../sessaku-pieces/piece-generation.js');
     vi.mocked(readSessakuPieceGeneration).mockImplementation(actual.readSessakuPieceGeneration);
   }
 
@@ -1552,6 +1552,11 @@ describe('grinding planning board service orchestration', () => {
     });
 
     it('shares one projection across three filters and only refreshes changed overrides', async () => {
+      const { $transaction, ...tx } = mocks.prisma;
+      $transaction.mockImplementation(async callback => callback(tx));
+      tx.productionScheduleGrindingPlanningBoardOverride.aggregate.mockImplementation(async () => ({
+        _count: { _all: 0 }, _max: { updatedAt: overrideResourceFingerprint === 'changed' ? new Date(1) : null }
+      }));
       const params = { ...request, snapshotStore: createStore(), includePieces: true, includeLoad: false, category: 'cutting' as const };
       const reads = await Promise.all([
         getGrindingPlanningBoard({ ...params, completionFilter: 'incomplete' }),

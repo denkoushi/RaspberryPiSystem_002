@@ -1,47 +1,153 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Prisma } from '@prisma/client';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { OVERRIDE_KEY_PREFIXES, readOverrides } from './source.js';
-import { REUSABLE_PLANNING_PAYLOAD_TTL_MS } from './state.js';
+import { logger } from '../../../lib/logger.js';
+import { prisma } from '../../../lib/prisma.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../constants.js';
+import { sessakuPieceIdFromItemId } from '../sessaku-pieces/piece-key.js';
+import { readSourceDelta } from './planning-source-delta.js';
+import { readOverrides } from './source.js';
+import { covers, loggedSeiban, REUSABLE_PLANNING_PAYLOAD_TTL_MS } from './planning-cache-snapshot.js';
 
-// Piece revisions hash the whole row, so the copy and its fingerprint must cover every column.
 type Overrides = Awaited<ReturnType<typeof readOverrides>>;
-type Entry = { snapshot: string; fingerprint: string; expires: number; rows: Overrides };
+type Generation = { overrideCount: number; overrideUpdatedAt: string };
+type Copy = { rows: Overrides; keys: Map<string, string[]> };
+type Entry = Copy & Generation & { snapshot: string; expires: number };
 const entries = new Map<string, Entry>();
+const table = 'ProductionScheduleGrindingPlanningBoardOverride';
 
-async function overrideFingerprint(client: Prisma.TransactionClient, siteKey: string) {
-  const [result] = await client.$queryRaw<{ fingerprint: string }[]>`
-    SELECT count(*)::text || ':' || COALESCE(sum(hash_record_extended(o, 0))::text, '') AS fingerprint
-    FROM "ProductionScheduleGrindingPlanningBoardOverride" o
-    WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey}
-      AND "itemKey" LIKE ANY(${OVERRIDE_KEY_PREFIXES.map(prefix => prefix + '%')})
-  `;
-  return result.fingerprint;
+export function clearPlanningOverridesForTests() {
+  entries.clear();
 }
 
-// Same visibility check as readSourceDelta. Request order alone cannot order concurrent snapshots.
-function covers(snapshot: string, previous: string) {
-  const [, end, active] = snapshot.split(':');
-  const [, priorEnd, priorActive] = previous.split(':');
-  const pending = new Set(priorActive.split(','));
-  return BigInt(end) >= BigInt(priorEnd) && active.split(',').every(id =>
-    !id || BigInt(id) >= BigInt(priorEnd) || pending.has(id));
+function owner(key: string, pieces: Map<string, string>) {
+  if (!key.startsWith('row:')) return pieces.get(sessakuPieceIdFromItemId(key) ?? '') ?? '';
+  try {
+    const [f] = JSON.parse(Buffer.from(key.slice(4), 'base64url').toString());
+    return loggedSeiban(f);
+  } catch {
+    return '';
+  }
+}
+
+function prefix(f: string) {
+  // Only complete sextets survive when the next byte is a space instead of a quote.
+  const bytes = Buffer.from('[' + JSON.stringify(f).slice(0, -1));
+  return 'row:' + bytes.toString('base64url').slice(0, Math.floor(bytes.length * 8 / 6));
+}
+
+async function existingPieceOwners(client: Prisma.TransactionClient, rows: Overrides) {
+  const keys = [...rows.keys()].filter(key => !key.startsWith('row:'));
+  const ids = [...new Set(keys.map(sessakuPieceIdFromItemId).filter(id => id !== null))];
+  const pieces = new Map<string, string>();
+  if (!ids.length) return pieces;
+  const owners = await client.$queryRaw<{ id: string; fseiban: string }[]>`
+    SELECT p.id, s.fseiban FROM "ProductionScheduleSessakuPiece" p
+    JOIN "ProductionScheduleSessakuPieceSet" s ON s.id = p."pieceSetId"
+    WHERE s."csvDashboardId" = ${csvDashboardId} AND p.id = ANY(${ids}::text[])
+  `;
+  for (const { id, fseiban } of owners) pieces.set(id, loggedSeiban(fseiban));
+  return pieces;
+}
+
+async function pieceOwners(client: Prisma.TransactionClient, changed: Set<string>) {
+  const rows = await client.$queryRaw<{ id: string; fseiban: string }[]>`
+    SELECT p.id, btrim(s.fseiban) AS fseiban FROM "ProductionScheduleSessakuPiece" p
+    JOIN "ProductionScheduleSessakuPieceSet" s ON s.id = p."pieceSetId"
+    WHERE s."csvDashboardId" = ${csvDashboardId} AND btrim(s.fseiban) = ANY(${[...changed]}::text[])
+  `;
+  return new Map(rows.map(row => [row.id, row.fseiban]));
+}
+
+function merge(incoming: Overrides, pieces: Map<string, string>, cached?: Copy, changed?: Set<string>): Copy {
+  const rows = new Map(changed && cached ? cached.rows : []);
+  const keys = new Map(changed && cached ? cached.keys : []);
+  for (const f of changed ?? []) {
+    for (const key of keys.get(f) ?? []) rows.delete(key);
+    keys.delete(f);
+  }
+  const copy = { rows, keys };
+  append(copy, incoming, pieces, cached, changed);
+  return copy;
+}
+
+function append({ rows, keys }: Copy, incoming: Overrides, pieces: Map<string, string>, cached?: Copy, changed?: Set<string>) {
+  for (const [key, row] of incoming) {
+    const f = owner(key, pieces);
+    if (changed && !changed.has(f)) continue;
+    const old = cached?.rows.get(key);
+    rows.set(key, old && isDeepStrictEqual(old, row) ? old : row);
+    const group = keys.get(f) ?? [];
+    group.push(key);
+    keys.set(f, group);
+  }
+}
+
+const maxKeys = 10_000;
+
+async function replace(client: Prisma.TransactionClient, siteKey: string, cached: Copy, changed: Set<string>, overrideCount: number) {
+  const pieces = await pieceOwners(client, changed);
+  const groups = new Set([...changed, '']);
+  const keys = new Set([...groups].flatMap(f => cached.keys.get(f) ?? []));
+  if (pieces.size) {
+    const matches = await client.$queryRaw<{ itemKey: string }[]>`
+      SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
+      WHERE "csvDashboardId" = ${csvDashboardId} AND "siteKey" = ${siteKey}
+        AND split_part("itemKey", ':', 1) = ANY (ARRAY['piece','pieceops'])
+        AND split_part("itemKey", ':', 2) = ANY(${[...pieces.keys()]}::text[])
+    `;
+    for (const { itemKey } of matches) keys.add(itemKey);
+  }
+  if (keys.size > maxKeys) return;
+  const incoming = await readOverrides(client, siteKey, [...keys]);
+  const copy = merge(incoming, pieces, cached, groups);
+  if (copy.rows.size >= overrideCount) return copy;
+
+  // Deleted keys have already been removed, even when inserts offset them in the total.
+  const prefixes = [...changed].map(prefix);
+  const length = Math.min(...prefixes.map(value => value.length));
+  const starts = [...new Set(prefixes.map(value => value.slice(0, length)))];
+  const candidates = await client.$queryRaw<{ itemKey: string }[]>`
+    SELECT "itemKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
+    WHERE "csvDashboardId" = ${csvDashboardId} AND "siteKey" = ${siteKey}
+      AND (left("itemKey", ${length}::int) = ANY(${starts}::text[]) OR left("itemKey", 8) = 'row:WyIg')
+  `;
+  const missing = candidates.map(row => row.itemKey).filter(key => !copy.rows.has(key));
+  if (keys.size + missing.length > maxKeys) return;
+  if (missing.length) append(copy, await readOverrides(client, siteKey, missing), pieces, cached, groups);
+  return copy;
 }
 
 export async function planningOverrides(client: Prisma.TransactionClient, siteKey: string,
-  snapshot: string): Promise<Overrides> {
-  const fingerprint = await overrideFingerprint(client, siteKey);
-  const now = Date.now();
+  snapshot: string, { overrideCount, overrideUpdatedAt }: Generation): Promise<Overrides> {
+  if (client === prisma) return readOverrides(client, siteKey);
   const cached = entries.get(siteKey);
-  if (cached && cached.expires > now && cached.fingerprint === fingerprint) {
-    if (covers(snapshot, cached.snapshot)) cached.snapshot = snapshot;
-    return cached.rows;
+  const now = Date.now();
+  const delta = cached && await readSourceDelta(client, cached.snapshot, 'none', {
+    tables: [table, 'ProductionScheduleSessakuPieceSet', 'ProductionScheduleSessakuPiece'],
+    preserveWhitespace: true
+  });
+  let copy: Copy | undefined;
+  let expires = now + REUSABLE_PLANNING_PAYLOAD_TTL_MS;
+  let mismatch = false;
+  if (cached && delta) {
+    mismatch = !delta.tables.has(table) &&
+      (cached.overrideCount !== overrideCount || cached.overrideUpdatedAt !== overrideUpdatedAt);
+    if (!mismatch) {
+      copy = delta.changed.size ? await replace(client, siteKey, cached, delta.changed, overrideCount) : cached;
+      mismatch = !!copy && copy.rows.size !== overrideCount;
+      if (copy && !mismatch && cached.expires > now) expires = cached.expires;
+    }
   }
-  const rows = await readOverrides(client, siteKey);
-  const current = entries.get(siteKey);
-  if (!current || covers(snapshot, current.snapshot)) {
+  if (!copy || mismatch || (cached && cached.expires <= now)) {
+    const rows = await readOverrides(client, siteKey);
+    if (copy && !mismatch) mismatch = !isDeepStrictEqual(copy.rows, rows);
+    copy = merge(rows, await existingPieceOwners(client, rows), cached);
+  }
+  if (mismatch) logger.warn({ siteKey, overrideCount }, 'Planning override mismatch');
+  if (entries.get(siteKey) === cached && (!cached || covers(snapshot, cached.snapshot))) {
     entries.delete(siteKey);
-    entries.set(siteKey, { snapshot, fingerprint, rows, expires: now + REUSABLE_PLANNING_PAYLOAD_TTL_MS });
+    entries.set(siteKey, { ...copy, snapshot, expires, overrideCount, overrideUpdatedAt });
     if (entries.size > 4) entries.delete(entries.keys().next().value!);
   }
-  return rows;
+  return copy.rows;
 }

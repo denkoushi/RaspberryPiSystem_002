@@ -15,7 +15,7 @@ import { prepareArrivalCache } from './arrival-cache.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
-import { readSessakuPieceGeneration } from '../sessaku-pieces/piece-key.js';
+import { planningPieceGeneration } from './planning-piece-generation.js';
 import { planningOverrides } from './planning-overrides.js';
 import { PRODUCTION_SCHEDULE_PLANTS, type GrindingPlanningBoardScheduleSource, type GrindingPlanningBoardCategory, type GrindingPlanningBoardItem, type GrindingPlanningBoardResponse, type GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
@@ -78,7 +78,7 @@ async function preparePlanningPayload(client: Prisma.TransactionClient, params: 
     const selected = order.filter((value) => (!requested || requested.has(value)) && !excluded.has(value));
     return { excludedFseibans, selected, pieceScope: includeLoad ? undefined : { fseibans: includeLaneRevisions ? order : selected } };
   });
-  const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope), client, true));
+  const generationBeforeRead = await perf.measure('generationBefore', () => readPlanningSnapshotGenerationDetails(params.siteKey, selection.then(({ pieceScope }) => pieceScope), client, true, snapshot));
   const { excludedFseibans, selected } = await selection;
   const token = generationBeforeRead.generationToken;
   const fullRequest: typeof request = { ...request, requestedFseibans: undefined,
@@ -120,8 +120,8 @@ async function readFullGeneration(client: Prisma.TransactionClient, context: Pla
   if (includeLoad || includeLaneRevisions || selected.length === order.length) return;
   // Keep snapshotToken scoped to the selection even when joining a full build.
   generationBeforeRead.pieceIndex = undefined;
-  generationBeforeRead.components.pieceSetFingerprint = await readSessakuPieceGeneration(
-    client, { fseibans: order }, index => { generationBeforeRead.pieceIndex = index; }
+  generationBeforeRead.components.pieceSetFingerprint = await planningPieceGeneration(
+    client, { fseibans: order }, context.snapshot, index => { generationBeforeRead.pieceIndex = index; }
   );
   context.token = generationBeforeRead.generationToken = JSON.stringify(generationBeforeRead.components);
 }
@@ -181,7 +181,7 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
   // The resource-minutes reader already fans out to three reads internally.
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, client);
   const projection = await perf.measure('projection', () => projectCurrentBoard({
-    cachedOverrides: includeLoad ? undefined : planningOverrides(client, params.siteKey, context.snapshot),
+    cachedOverrides: includeLoad ? undefined : planningOverrides(client, params.siteKey, context.snapshot, generationBeforeRead.components),
     policy: prepared.policy, plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names)), source }));
   const filtered = filterCompletion(projection.items, completionFilter);
   if (includesCutting(params.category)) {

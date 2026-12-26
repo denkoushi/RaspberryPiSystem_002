@@ -1,7 +1,8 @@
 import { GRINDING_PLANNING_BOARD_PROCESSES, pruneAlternateRows, type AlternateRows, type GrindingPlanningBoardCategory, type GrindingPlanningBoardProcess } from '@raspi-system/shared-types';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { isMachineSectionAssigned } from '../d-schedule-minutes/machine-section-assignee.js';
-import { readSessakuPieceGeneration, type PieceIndex, type SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
+import { planningPieceGeneration } from './planning-piece-generation.js';
+import type { PieceIndex, SessakuPieceGenerationScope } from '../sessaku-pieces/piece-key.js';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
@@ -22,7 +23,7 @@ export const fallbackPlanningSnapshotStore = createInMemoryLeaderboardShellSnaps
   defaultTtlMs: PLANNING_SNAPSHOT_TTL_MS
 });
 // Retain completed payloads independently of cursor TTL, isolated per store.
-export const REUSABLE_PLANNING_PAYLOAD_TTL_MS = 12 * 60 * 60 * 1000;
+export { REUSABLE_PLANNING_PAYLOAD_TTL_MS } from './planning-cache-snapshot.js';
 // Startup warms 3 categories × 2 plants per site; four sites in production (2026-12) need 24.
 export const MAX_REUSABLE_PLANNING_PAYLOADS = 32;
 export const reusablePlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, ReusablePlanningPayload>>();
@@ -230,7 +231,7 @@ async function maskedLoadOverrides(client: Prisma.TransactionClient, site: strin
   return ':' + row?.stamp;
 }
 
-export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>, client: Prisma.TransactionClient = prisma, includePieceIndex = false) {
+export async function readPlanningSnapshotGenerationDetails(siteKey: string, pieceScope?: SessakuPieceGenerationScope | Promise<SessakuPieceGenerationScope | undefined>, client: Prisma.TransactionClient = prisma, includePieceIndex = false, snapshot?: string) {
   let pieceIndex: PieceIndex | undefined;
   const boardInputs = client.$queryRaw<Array<RowInputColumns & { parents: string[] | null; fingerprint: string; missingStandardHoursGeneration: string; mountFingerprint: string; completionBlinkFingerprint: string }>>(Prisma.sql`
       -- Order-independent: sorting ~20k rows for string_agg cost ~45ms per check in production (2026-12).
@@ -272,7 +273,7 @@ export async function readPlanningSnapshotGenerationDetails(siteKey: string, pie
     }),
     boardInputs,
     completeRowInputGeneration(boardInputs, client),
-    Promise.resolve(pieceScope).then((scope) => readSessakuPieceGeneration(client, scope, includePieceIndex ? index => { pieceIndex = index; } : undefined)),
+    Promise.resolve(pieceScope).then((scope) => planningPieceGeneration(client, scope, snapshot, includePieceIndex ? index => { pieceIndex = index; } : undefined)),
     client.productionScheduleGrindingPlanningBoardResourceMinutesSource.aggregate({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey },
       _count: { _all: true }, _max: { updatedAt: true }
