@@ -9,7 +9,8 @@ const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 const put = vi.hoisted(() => vi.fn());
 const remove = vi.hoisted(() => vi.fn());
-vi.mock('../http', () => ({ api: { get, post, put, delete: remove } }));
+const terminal = vi.hoisted(() => ({ key: 'terminal-a' }));
+vi.mock('../http', () => ({ api: { get, post, put, delete: remove }, getResolvedClientKey: () => terminal.key }));
 
 import { updateKioskGrindingPlanningBoardResourceMove, splitKioskSessakuPieceOps, mergeKioskSessakuPieceOps, autoUnitSplitKioskSessakuPieces, setKioskSessakuPieceOpCompletion, getKioskGrindingPlanningBoardResourceMinutes, updateKioskGrindingPlanningBoardResourceMinutesSource, updateKioskGrindingPlanningBoardResourcePartMinutes, updateKioskGrindingPlanningBoardFirstProcessArrival, splitKioskSessakuPieces, mergeKioskSessakuPieces, setKioskSessakuPieceCompletion, updateKioskGrindingPlanningBoardArrival, getKioskGrindingPlanningBoard, getKioskGrindingPlanningBoardLoad, getKioskGrindingPlanningBoardProcessChips, getKioskGrindingPlanningBoardSnapshot } from './production-schedule';
 
@@ -123,8 +124,8 @@ describe('grinding planning board requests', () => {
     post.mockResolvedValueOnce({ data: { chipsByPartKey: first } }).mockResolvedValueOnce({ data: { chipsByPartKey: second } });
     await expect(getKioskGrindingPlanningBoardProcessChips({ parts })).resolves.toEqual({ chipsByPartKey: { ...first, ...second } });
     expect(post).toHaveBeenCalledTimes(2);
-    expect(post).toHaveBeenNthCalledWith(1, '/kiosk/production-schedule/grinding-planning-board/process-chips', { parts: parts.slice(0, 1000) });
-    expect(post).toHaveBeenNthCalledWith(2, '/kiosk/production-schedule/grinding-planning-board/process-chips', { parts: parts.slice(1000) });
+    expect(post).toHaveBeenNthCalledWith(1, '/kiosk/production-schedule/grinding-planning-board/process-chips', { parts: parts.slice(0, 1000), version: '' });
+    expect(post).toHaveBeenNthCalledWith(2, '/kiosk/production-schedule/grinding-planning-board/process-chips', { parts: parts.slice(1000), version: '' });
   });
 
   it.each(['general', 'dCompany', 'both'] as const)('scopes every page, load, chips and query keys to %s', async (scheduleSource) => {
@@ -139,7 +140,7 @@ describe('grinding planning board requests', () => {
     const parts = [{ fseiban: 'ORDER', productNo: '001', fhincd: 'PART' }];
     post.mockResolvedValue({ data: { chipsByPartKey: {} } });
     await getKioskGrindingPlanningBoardProcessChips({ parts }, scheduleSource);
-    expect(post).toHaveBeenLastCalledWith('/kiosk/production-schedule/grinding-planning-board/process-chips', { parts }, { params: { scheduleSource } });
+    expect(post).toHaveBeenLastCalledWith('/kiosk/production-schedule/grinding-planning-board/process-chips', { parts, version: '' }, { params: { scheduleSource } });
     expect(productionScheduleQueryKeys.grindingPlanningBoardLoad('grinding', scheduleSource)).toContain(scheduleSource);
     expect(productionScheduleQueryKeys.grindingPlanningBoardProcessChips(parts, scheduleSource)).toContain(scheduleSource);
     expect(productionScheduleQueryKeys.grindingPlanningBoard({ category: 'grinding', view: 'seiban', scheduleSource }))
@@ -170,7 +171,70 @@ describe('grinding planning board requests', () => {
     await getKioskGrindingPlanningBoardProcessChips({ parts }, 'both');
     const [, body, config] = post.mock.calls[0]!;
     expect(config).toEqual({ params: { scheduleSource: 'both' }, headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' } });
-    expect(JSON.parse(gunzipSync(Buffer.from(body as ArrayBuffer)).toString())).toEqual({ parts });
+    expect(JSON.parse(gunzipSync(Buffer.from(body as ArrayBuffer)).toString())).toEqual({ parts, version: '' });
+  });
+
+  describe('omitted unchanged chip answers', () => {
+    const chip = (rowId: string) => [{ rowId, resourceCd: '305', isCompleted: false }];
+    const part = (fseiban: string) => ({ fseiban, productNo: '', fhincd: 'PART' });
+    const sentVersions = () => post.mock.calls.map(([, body]) => body.version);
+
+    it('sends the last version and returns the same object for an omitted answer', async () => {
+      const parts = [part('same-1')];
+      post.mockResolvedValueOnce({ data: { chipsByPartKey: { a: chip('a') }, version: 'v1' } })
+        .mockResolvedValueOnce({ data: { unchanged: true, version: 'v1' } });
+      const first = await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      const second = await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      expect(sentVersions()).toEqual(['', 'v1']);
+      expect(second).toBe(first);
+    });
+
+    it('renews only the batch that changed', async () => {
+      const parts = Array.from({ length: 1001 }, (_, i) => part(`one-${i}`));
+      const a = { chipsByPartKey: { a: chip('a') }, version: 'a1' };
+      const b = { chipsByPartKey: { b: chip('b') }, version: 'b1' };
+      post.mockResolvedValueOnce({ data: a }).mockResolvedValueOnce({ data: b });
+      const first = await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      post.mockResolvedValueOnce({ data: { unchanged: true, version: 'a1' } })
+        .mockResolvedValueOnce({ data: { chipsByPartKey: { b: chip('b2') }, version: 'b2' } });
+      const second = await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      expect(second).not.toBe(first);
+      expect(second.chipsByPartKey.a).toBe(first.chipsByPartKey.a);
+      expect(second.chipsByPartKey.b).toEqual(chip('b2'));
+    });
+
+    it('asks once more without a version when the kept copy is missing, then fails', async () => {
+      const parts = [part('missing-1')];
+      post.mockResolvedValueOnce({ data: { unchanged: true, version: 'x' } })
+        .mockResolvedValueOnce({ data: { chipsByPartKey: { a: chip('a') }, version: 'x' } });
+      await expect(getKioskGrindingPlanningBoardProcessChips({ parts }, 'general')).resolves.toEqual({ chipsByPartKey: { a: chip('a') } });
+      expect(sentVersions()).toEqual(['', '']);
+      post.mockClear();
+      post.mockResolvedValue({ data: { unchanged: true, version: 'y' } });
+      await expect(getKioskGrindingPlanningBoardProcessChips({ parts: [part('missing-2')] }, 'general')).rejects.toThrow('Invalid board response');
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps each schedule source and terminal key apart', async () => {
+      const parts = [part('apart-1')];
+      post.mockResolvedValue({ data: { chipsByPartKey: { a: chip('a') }, version: 'v1' } });
+      await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      await getKioskGrindingPlanningBoardProcessChips({ parts }, 'both');
+      terminal.key = 'terminal-b';
+      await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      terminal.key = 'terminal-a';
+      expect(sentVersions()).toEqual(['', '', '']);
+      await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      expect(sentVersions()).toEqual(['', '', '', 'v1']);
+    });
+
+    it('still works with an old server that sends no version', async () => {
+      const parts = [part('old-1')];
+      post.mockResolvedValue({ data: { chipsByPartKey: { a: chip('a') } } });
+      await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      await expect(getKioskGrindingPlanningBoardProcessChips({ parts }, 'general')).resolves.toEqual({ chipsByPartKey: { a: chip('a') } });
+      expect(sentVersions()).toEqual(['', '']);
+    });
   });
 
   it('does not request chips for an empty board', async () => {

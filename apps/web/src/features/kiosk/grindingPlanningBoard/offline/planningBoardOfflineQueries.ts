@@ -19,7 +19,7 @@ import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { MachineSignalResourceUptime } from '../../../../api/domains/machine-signal';
 import type { DScheduleMinutesData } from '../../../../api/hooks/production-schedule/d-schedule-minutes';
 import type {
-  GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse,
+  GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse,
   GrindingPlanningBoardSeibanCandidatesResponse, GrindingPlanningBoardDueScopeSnapshot,
   GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceCapacityResponse,
   GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardProcessChipsRequest
@@ -298,10 +298,10 @@ export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest[
   const request = useRequest();
   const { chipBoard } = usePlanningBoardOffline();
   const scope = useMemo(() => chipsScope(parts, scheduleSource, plant), [parts, scheduleSource, plant]);
-  return useOfflineRead('chips', scope, signal => readPlanningBoardChipBatches(parts, ({ body, headers }) => {
+  return useOfflineRead('chips', scope, signal => readPlanningBoardChipBatches(parts, scheduleSource, ({ body, headers }) => {
     signal.throwIfAborted();
-    return request<GrindingPlanningBoardProcessChipsResponse>(`${base}/process-chips`, signal,
-      data => !!data.chipsByPartKey && typeof data.chipsByPartKey === 'object', { scheduleSource }, body, headers && { headers });
+    return request<GrindingPlanningBoardProcessChipsResponse | GrindingPlanningBoardProcessChipsUnchangedResponse>(`${base}/process-chips`, signal,
+      data => ('unchanged' in data && data.unchanged === true && typeof data.version === 'string') || ('chipsByPartKey' in data && !!data.chipsByPartKey && typeof data.chipsByPartKey === 'object'), { scheduleSource }, body, headers && { headers });
   }), !!chipBoard && parts.length > 0);
 }
 export function useOfflineResourceMinutes(enabled: boolean) {

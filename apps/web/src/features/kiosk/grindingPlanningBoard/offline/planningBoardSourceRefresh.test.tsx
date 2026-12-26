@@ -342,3 +342,24 @@ it('retains normal chips on failure and cancels remaining batches on source swit
   expect(post).toHaveBeenCalledTimes(5);
   hook.unmount(); client.clear();
 });
+
+it.each([false, true])('keeps the same chips when the server omits an unchanged answer (local=%s)', async localOperationEnabled => {
+  const board = { ...page('original', 'snapshot', 800), items: [item(`unchanged-${localOperationEnabled}`, 'own')] };
+  const reply = (data: unknown) => ({ status: 200, headers: { date: new Date().toUTCString() }, data });
+  mocks.get.mockImplementation(async (path: string) => reply(path.endsWith('/resource-capacity')
+    ? { dailyHoursByResource: {}, runsThroughBreaksResources: [] } : board));
+  const full = { chipsByPartKey: { c: [] }, version: 'v1' };
+  mocks.post.mockResolvedValueOnce(reply(full)).mockResolvedValue(reply({ unchanged: true, version: 'v1' }));
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
+    <PlanningBoardOfflineProvider config={{ ...config, localOperationEnabled }}>{children}</PlanningBoardOfflineProvider>
+  </QueryClientProvider>;
+  const hook = renderHook(() => useOfflineChips(useOfflineBoard(params).data?.items ?? [], 'general'), { wrapper });
+  await vi.waitFor(async () => { await flush(); expect(hook.result.current.data).toBeDefined(); });
+  const first = hook.result.current.data;
+  await act(async () => { await hook.result.current.refetch(); });
+  expect(mocks.post.mock.calls.map(([, body]) => body.version)).toEqual(['', 'v1']);
+  expect(hook.result.current).toMatchObject({ isError: false });
+  expect(hook.result.current.data).toBe(first);
+  hook.unmount(); client.clear();
+});
