@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { enqueueLocalPlanningBoardWrite } from './offline/usePlanningBoardOutbox';
 import { planningBoardItemResource } from './planningBoardItemResource';
-import { isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
+import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
@@ -15,7 +15,8 @@ import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision } f
 import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import type { GrindingPlanningBoardOverridesResponse, PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse, AlternateRows } from '@raspi-system/shared-types';
 
-export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null };
+/** `displayRank` only places a returned bar while its save waits; it is never remembered or sent as a rank. */
+export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null; displayRank?: number };
 export type PlanningBoardWriteDisplay = { items: PlanningBoardDisplayItem[]; order: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; uncheckedFseibans: string[] };
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
 export type PlanningBoardWriteResult = Partial<GrindingPlanningBoardOverridesResponse> & {
@@ -36,7 +37,7 @@ export type PlanningBoardWriteContext = {
   laneGuard: (category: GrindingPlanningBoardCategory | undefined, resources: readonly (string | null)[]) => { laneCategory?: GrindingPlanningBoardCategory; laneRevisions?: GrindingPlanningBoardLaneRevisions };
 };
 export type PlanningBoardWrite = {
-  localRequest?: PlanningBoardOperationRequest;
+  localRequest?: PlanningBoardOperationRequest & RestoreDisplay;
   label: string; successLabel?: string;
   /** Skip the board read for load-neutral orders or fully projected moves. */
   skipBoardRefresh?: boolean; affectsLoad?: boolean;

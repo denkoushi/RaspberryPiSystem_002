@@ -30,7 +30,7 @@ import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
 import { isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
-import { sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
+import { sameGanttValue, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
 import { laneAtPoint } from './planningBoardLaneAtPoint';
 import { PlanningBoardMountKeypadHost } from './PlanningBoardMountKeypadHost'; import { PlanningBoardNonconformityLongPress } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardNonconformityMarksProvider } from './planningBoardNonconformityMarks';
@@ -107,9 +107,9 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const previousDetails = useRef({ chips: incomingChips, placements: incomingPlacements });
   // Drag previews re-render this view on every pointer move; compare contents only when a context map changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- previousDetails is a ref read only to keep the prior identity.
-  const chipsByPart = useMemo(() => JSON.stringify([...incomingChips]) === JSON.stringify([...previousDetails.current.chips]) ? previousDetails.current.chips : incomingChips, [incomingChips]);
+  const chipsByPart = useMemo(() => sameGanttValue([...incomingChips], [...previousDetails.current.chips]) ? previousDetails.current.chips : incomingChips, [incomingChips]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- previousDetails is a ref read only to keep the prior identity.
-  const placementByPart = useMemo(() => JSON.stringify([...incomingPlacements]) === JSON.stringify([...previousDetails.current.placements])
+  const placementByPart = useMemo(() => sameGanttValue([...incomingPlacements], [...previousDetails.current.placements])
     ? previousDetails.current.placements : incomingPlacements, [incomingPlacements]);
   useLayoutEffect(() => { previousDetails.current = { chips: chipsByPart, placements: placementByPart }; }, [chipsByPart, placementByPart]);
   const previousLayout = useRef<GanttLayout | null>(null);

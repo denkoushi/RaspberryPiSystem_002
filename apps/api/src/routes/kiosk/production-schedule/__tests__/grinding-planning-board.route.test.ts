@@ -71,8 +71,8 @@ vi.mock('../../../../services/production-schedule/same-model-resource-groups.ser
 
 vi.mock('../../../../services/production-schedule/d-schedule-minutes/kind-membership.js', () => ({ listDScheduleMinutesKinds: mocks.listKinds }));
 
-vi.mock('../../../../services/production-schedule/leaderboard/leaderboard-part-footer-processes.service.js', () => ({
-  buildLeaderboardFooterChipsByPartKeyForScheduleRows: mocks.processChips
+vi.mock('../../../../services/production-schedule/grinding-planning-board/process-chips.js', () => ({
+  readPlanningBoardProcessChips: mocks.processChips
 }));
 
 vi.mock('../../../../services/production-schedule/grinding-planning-board/resource-move.js', () => ({ updateGrindingPlanningBoardResourceMove: mocks.updateResourceMove }));
@@ -325,12 +325,12 @@ describe('grinding planning board process chips', () => {
       const response = await app.inject({ method: 'POST', url: `${url}?scheduleSource=${scheduleSource}`,
         payload: { parts: ['D', 'GENERAL', 'DUAL', 'MANUAL'].map((fseiban) => ({ ...part, fseiban })) } });
       expect(response.statusCode).toBe(200);
-      expect(mocks.processChips.mock.lastCall?.[0].rows.map((row: { seibanJoinKey: string }) => row.seibanJoinKey))
+      expect([...mocks.processChips.mock.lastCall![0].parts.values()].map((row: { fseiban: string }) => row.fseiban))
         .toEqual([scheduleSource === 'general' ? 'GENERAL' : 'D', 'DUAL', 'MANUAL']);
     } finally { await app.close(); }
   });
 
-  it('deduplicates normalized triples and reuses footer chips with the authenticated scope', async () => {
+  it('deduplicates normalized triples and reads chips with the authenticated scope', async () => {
     const auth = vi.fn(async () => ({ id: 'device-1' }));
     const app = await createApp(auth);
     const key = 'ORDER-1\0' + '001\0PART-1';
@@ -343,13 +343,12 @@ describe('grinding planning board process chips', () => {
       expect(response.json()).toEqual({ chipsByPartKey });
       expect(auth).toHaveBeenCalledWith('key-1');
       expect(mocks.processChips).toHaveBeenCalledExactlyOnceWith({
-        rows: [{ id: key, seibanJoinKey: part.fseiban, rowData: { FSEIBAN: part.fseiban, ProductNo: part.productNo, FHINCD: part.fhincd } }],
-        preferredDisplayRowIds: [], locationKey: 'site-a - terminal-1', siteKey: 'site-a'
+        parts: new Map([[key, part]]), locationKey: 'site-a - terminal-1', siteKey: 'site-a'
       });
     } finally { await app.close(); }
   });
 
-  it('returns an empty map without querying the footer service for empty parts', async () => {
+  it('returns an empty map without reading chips for empty parts', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     try {
       const response = await app.inject({ method: 'POST', url, payload: { parts: [] } });

@@ -226,7 +226,20 @@ export function detectSignalWorsening(
   return null;
 }
 
-function topBy(machines: SignalMachineDay[], valueOf: (machine: SignalMachineDay) => number): number[] {
+function emptyLoss(): SignalDayMetrics['loss'] {
+  return {
+    normalRunSeconds: 0,
+    runAlarmSeconds: 0,
+    shortStopSeconds: 0,
+    midStopSeconds: 0,
+    longStopSeconds: 0,
+    notStartedSeconds: 0,
+    outsidePlanSeconds: 0,
+    noRecordSeconds: 0,
+  };
+}
+
+function topBy<T extends { signalNo: number }>(machines: T[], valueOf: (machine: T) => number): number[] {
   return machines
     .map((machine) => ({ signalNo: machine.signalNo, value: valueOf(machine) }))
     .filter((entry) => entry.value > 0)
@@ -240,16 +253,7 @@ export function buildSignalFleetDay(
   machines: SignalMachineDay[],
   options: { dayStartMinute: number; nightStartMinute: number; thresholds: SignalThresholds }
 ): SignalFleetDay {
-  const loss: SignalDayMetrics['loss'] = {
-    normalRunSeconds: 0,
-    runAlarmSeconds: 0,
-    shortStopSeconds: 0,
-    midStopSeconds: 0,
-    longStopSeconds: 0,
-    notStartedSeconds: 0,
-    outsidePlanSeconds: 0,
-    noRecordSeconds: 0,
-  };
+  const loss = emptyLoss();
   const hintCounts = Object.fromEntries(SIGNAL_HINTS.map((hint) => [hint, 0])) as Record<SignalHint, number>;
   let kwh: number | null = null;
   for (const machine of machines) {
@@ -372,16 +376,6 @@ export function buildSignalRange(input: {
   for (let at = new Date(`${input.from}T00:00:00.000Z`).getTime(); at <= end; at += 86_400_000) {
     dates.push(new Date(at).toISOString().slice(0, 10));
   }
-  const emptyLoss = (): SignalDayMetrics['loss'] => ({
-    normalRunSeconds: 0,
-    runAlarmSeconds: 0,
-    shortStopSeconds: 0,
-    midStopSeconds: 0,
-    longStopSeconds: 0,
-    notStartedSeconds: 0,
-    outsidePlanSeconds: 0,
-    noRecordSeconds: 0,
-  });
   const bySensor = new Map<number, Map<string, SignalDaySummary>>();
   for (const summary of input.summaries) {
     const days = bySensor.get(summary.signalNo) ?? new Map<string, SignalDaySummary>();
@@ -441,12 +435,6 @@ export function buildSignalRange(input: {
     for (const key of Object.keys(loss) as Array<keyof typeof loss>) loss[key] += machine.loss[key];
     if (machine.estimatedKwh !== null) estimatedKwh = (estimatedKwh ?? 0) + machine.estimatedKwh;
   }
-  const top = (valueOf: (machine: SignalRangeMachine) => number) => machines
-    .map((machine) => ({ signalNo: machine.signalNo, value: valueOf(machine) }))
-    .filter((entry) => entry.value > 0)
-    .sort((a, b) => b.value - a.value)
-    .slice(0, TOP_LIST_SIZE)
-    .map((entry) => entry.signalNo);
   const dailyTotal = machines.length * SIGNAL_DAY_SECONDS;
   const total = dailyTotal * dates.length;
   return {
@@ -464,9 +452,9 @@ export function buildSignalRange(input: {
       dailyRunRatio: dailyRunSeconds.map((seconds) => dailyTotal > 0 ? seconds / dailyTotal : 0),
       hintDayCounts,
       estimatedKwh,
-      topAlarm: top((machine) => machine.alarmSeconds),
-      topShortStops: top((machine) => machine.shortStopCount),
-      topLongStop: top((machine) => machine.runSeconds >= input.thresholds.barelyRanMaxSeconds * dates.length
+      topAlarm: topBy(machines, (machine) => machine.alarmSeconds),
+      topShortStops: topBy(machines, (machine) => machine.shortStopCount),
+      topLongStop: topBy(machines, (machine) => machine.runSeconds >= input.thresholds.barelyRanMaxSeconds * dates.length
         ? (machine.longestStop?.durationSeconds ?? 0) : 0),
     },
   };

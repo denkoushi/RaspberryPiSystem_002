@@ -9,14 +9,14 @@ import { writeOverrideIfChanged } from '../grinding-planning-board/write.js';
 import { GRINDING_RESOURCE_CDS } from '../policies/resource-category-policy.service.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { replaceSiteItems, flushSiteItems } from './piece-lane-writes.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, readSessakuPieceSet, sessakuPieceIdFromItemId, sessakuPieceItemIds, sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, lockSessakuPieceParts, readSessakuPieceSet, sessakuPieceIdFromItemId, sessakuPieceItemIds, sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './piece-key.js';
 import { beforeProjections, saveSiteVersions } from './sessaku-pieces.service.js';
 
 async function restoreGrindingLaterPieceSet(candidate: SessakuPieceLogicalKey & { id: string }) {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT set_config('lock_timeout', '250ms', true), set_config('statement_timeout', '5000ms', true)`;
     await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-    await acquireSessakuPieceLogicalLocks(tx, [candidate]);
+    await lockSessakuPieceParts(tx, [candidate]);
     const set = await readSessakuPieceSet(tx, candidate);
     if (!set || set.id !== candidate.id || (!set.sourcePieceSetId && !set.pieces.some((piece) => piece.sourcePieceId))) return;
     if (set.pieces.some((piece) => piece.isCompleted || piece.completedAt || piece.opSplits?.length)) return 'retained';

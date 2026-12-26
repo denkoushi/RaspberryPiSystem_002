@@ -47,7 +47,7 @@ vi.mock('../policies/resource-category-policy.service.js', () => ({
 }));
 vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(),
-  acquireSessakuPieceLogicalLocks: vi.fn()
+  lockSessakuPieceParts: vi.fn()
 }));
 vi.mock('../grinding-planning-board-resource-minutes.service.js', () => ({
   getGrindingPlanningBoardResourceMinutes: async () => ({ values: [] })
@@ -151,13 +151,11 @@ it('locks only the parent rows of the saved lane, however many rows the board ha
   items[items.length - 2] = { ...items[items.length - 2]!, sourceRowId: 'row-n1' };
   await createPlanningTestBar({ ...request, resourceCd: '761', minutes: 30 });
   const laneRows = ['row-a1', 'row-a2', 'row-n1', 'row-n2', 'row-n3'];
-  expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
-  expect(mocks.executeRaw.mock.calls[0][1]).toHaveLength(laneRows.length);
+  expect(mocks.executeRaw).not.toHaveBeenCalled();
   const [sql, , lockedIds] = mocks.queryRaw.mock.calls.at(-1)!;
   expect(sql.join('?')).toBe('SELECT "id" FROM "CsvDashboardRow" WHERE "csvDashboardId" = ? AND "id" = ANY(?::text[]) ORDER BY "id" FOR NO KEY UPDATE');
   expect(lockedIds).toEqual(laneRows);
-  expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.queryRaw.mock.invocationCallOrder.at(-1)!);
-  expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.save.mock.invocationCallOrder[0]!);
+  expect(mocks.queryRaw.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.save.mock.invocationCallOrder[0]!);
 });
 
 const winner = (id: string, resource: string, part = id) => ({ id, rowData: { FSEIBAN: 'lot', FHINCD: part, FSIGENCD: resource, FKOJUN: id } });

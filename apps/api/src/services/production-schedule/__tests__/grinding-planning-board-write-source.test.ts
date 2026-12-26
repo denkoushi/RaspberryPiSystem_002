@@ -71,3 +71,18 @@ describe('discoverSourceRows', () => {
     });
   });
 });
+
+it('locks the same parts without reading related rows or sets', async () => {
+  const { acquireSessakuPieceLogicalLocks, lockSessakuPieceParts } = await import('../sessaku-pieces/piece-key.js');
+  const tx = {
+    productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([pieceSet('20')]) },
+    $queryRaw: vi.fn().mockResolvedValue([{ rowData: rowData('30') }]), $executeRaw: vi.fn()
+  };
+  const keys = [pieceSet('10'), { ...pieceSet('10'), fseiban: '********' }, { ...pieceSet('10'), fhincd: '' }];
+  const related = await acquireSessakuPieceLogicalLocks(tx as never, keys);
+  expect(related.size).toBe(5);
+  await lockSessakuPieceParts(tx as never, keys);
+  expect(tx.$executeRaw.mock.calls[1][2]).toEqual(tx.$executeRaw.mock.calls[0][2]);
+  expect(tx.productionScheduleSessakuPieceSet.findMany).toHaveBeenCalledOnce();
+  expect(tx.$queryRaw).toHaveBeenCalledOnce();
+});

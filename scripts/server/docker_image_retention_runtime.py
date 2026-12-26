@@ -111,6 +111,7 @@ class DockerClient:
 
     IMAGE_INSPECT_TEMPLATE = (
         '{"id":{{json .Id}},"created":{{json .Created}},"size":{{json .Size}},'
+        '"lastTagTime":{{json (index .Metadata "LastTagTime")}},'
         '"repoTags":{{json .RepoTags}},"repoDigests":{{json .RepoDigests}},'
         '"labels":{{json (index .Config "Labels")}}}'
     )

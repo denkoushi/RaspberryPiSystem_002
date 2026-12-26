@@ -60,7 +60,7 @@ describe('resolveLeaderboardShellSnapshotGenerationToken', () => {
       'payloadVersion', 'rowsRevision', 'fkojunstStatusMailRowsRevision', 'orderAssignmentUpdatedAt',
       'globalRowRankUpdatedAt', 'rowNoteCount', 'rowNoteUpdatedAt',
       'progressCount', 'progressUpdatedAt', 'externalCompletionCount', 'externalCompletionUpdatedAt',
-      'fkstUpdatedAt', 'fkmailUpdatedAt', 'orderSupplementCount', 'orderSupplementUpdatedAt',
+      'fkstUpdatedAt', 'fkmailCount', 'fkmailUpdatedAt', 'orderSupplementCount', 'orderSupplementUpdatedAt',
       'seibanDueDateUpdatedAt', 'seibanProcessingDueDateUpdatedAt',
       'resourceCategoryUpdatedAt', 'resourceCodeMappingUpdatedAt'
     ]);
@@ -90,7 +90,8 @@ describe('resolveLeaderboardShellSnapshotGenerationToken', () => {
     ['rowNoteCount', 'rowNoteUpdatedAt', 'ProductionScheduleRowNote'],
     ['progressCount', 'progressUpdatedAt', 'ProductionScheduleProgress'],
     ['externalCompletionCount', 'externalCompletionUpdatedAt', 'ProductionScheduleExternalCompletion'],
-    ['orderSupplementCount', 'orderSupplementUpdatedAt', 'ProductionScheduleOrderSupplement']
+    ['orderSupplementCount', 'orderSupplementUpdatedAt', 'ProductionScheduleOrderSupplement'],
+    ['fkmailCount', 'fkmailUpdatedAt', 'ProductionScheduleFkojunstMailStatus']
   ])('invalidates when only %s changes after a deletion', async (countKey, updatedAtKey, table) => {
     const row = {
       rowsRevision: 1n,
@@ -98,6 +99,7 @@ describe('resolveLeaderboardShellSnapshotGenerationToken', () => {
       progressCount: 0n,
       externalCompletionCount: 0n,
       orderSupplementCount: 0n,
+      fkmailCount: 0n,
       [countKey]: 2n,
       [updatedAtKey]: new Date('2026-10-09T00:00:00.000Z')
     };

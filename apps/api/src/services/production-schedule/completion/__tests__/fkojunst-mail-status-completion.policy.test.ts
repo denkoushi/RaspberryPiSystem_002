@@ -8,13 +8,13 @@ function prismaSqlToLiteralString(sql: { strings: readonly string[]; values: rea
 }
 
 describe('buildFkojunstMailStatusEligibleForScheduleDisappearanceScalarSql', () => {
-  it('uses NOT IN C,X with UPPER(BTRIM(statusCode)) for disappearance mother set eligibility', () => {
+  it('uses NOT IN C,X on the raw statusCode column for disappearance mother set eligibility', () => {
     const frag = buildFkojunstMailStatusEligibleForScheduleDisappearanceScalarSql();
     const text = prismaSqlToLiteralString(frag as { strings: readonly string[]; values: readonly unknown[] });
 
     expect(text).toMatch(/"fkmail"\."statusCode"\s+IS\s+NOT\s+NULL/i);
     expect(text).toMatch(/NOT\s+COALESCE/i);
-    expect(text).toMatch(/UPPER\s*\(\s*BTRIM\s*\(\s*"fkmail"\."statusCode"\)/i);
-    expect(text).toMatch(/IN\s*\(\s*C\s*,\s*X\s*\)/);
+    expect(text).toMatch(/"fkmail"\."statusCode"\s+IN\s*\(\s*C\s*,\s*X\s*\)/);
+    expect(text).not.toMatch(/UPPER|BTRIM/i);
   });
 });

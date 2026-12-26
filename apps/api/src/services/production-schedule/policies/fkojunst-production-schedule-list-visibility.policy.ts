@@ -12,7 +12,7 @@ export const FKOJUNST_MAIL_KIOSK_LIST_VISIBLE_STATUS_CODES = ['S', 'R', 'C', 'X'
 export function buildFkojunstProductionScheduleListVisibleScalarSql(): Prisma.Sql {
   return Prisma.sql`(
     "fkmail"."id" IS NOT NULL
-    AND UPPER(BTRIM("fkmail"."statusCode")) IN (${Prisma.join(
+    AND "fkmail"."statusCode" IN (${Prisma.join(
       FKOJUNST_MAIL_KIOSK_LIST_VISIBLE_STATUS_CODES.map((c) => Prisma.sql`${c}`),
       ', '
     )})

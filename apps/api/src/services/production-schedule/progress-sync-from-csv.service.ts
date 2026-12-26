@@ -4,7 +4,7 @@ import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-sta
 import { prelockPlanningSourceWrites } from './grinding-planning-board/source-row-lock.js';
 import { prelockOrderAssignmentReleaseSlots } from './order-assignment/order-assignment-release.repository.js';
 import { readLaterPieceAuditSnapshots, collectLaterPiecePropagationAudits, writeLaterPiecePropagationAudits, type LaterPiecePropagationAudit } from './sessaku-pieces/piece-audit.js';
-import { acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, readSessakuPieceSets, encodeSessakuPieceKey, sessakuPieceKeyFromRow } from './sessaku-pieces/piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, lockSessakuPieceParts, readSessakuPieceSets, encodeSessakuPieceKey, sessakuPieceKeyFromRow } from './sessaku-pieces/piece-key.js';
 import { synchronizeSessakuPieceSources } from './sessaku-pieces/piece-sync.js';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
@@ -45,7 +45,7 @@ export class ProgressSyncFromCsvService {
       const execute = () => prisma.$transaction(async (tx) => {
         const keys = batch.map((candidate) => sessakuPieceKeyFromRow(candidate.rowData));
         if (needsCritical) await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-        await acquireSessakuPieceLogicalLocks(tx, keys, { onlyPartsWithSets: true });
+        await lockSessakuPieceParts(tx, keys);
         if (needsCritical) await acquireSessakuPieceBoardStateLocks(tx);
         const rowIds = batch.map((candidate) => candidate.rowId);
         await prelockPlanningSourceWrites(tx, rowIds);

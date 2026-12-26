@@ -2,6 +2,8 @@
 
 業務Hermesは、組立キオスクの案内と管理者向けNG提案だけを処理する、業務Pi5上の専用Dockerサービスです。Private Pi5 Hermes、`LOCAL_LLM_*`、`INFERENCE_PROVIDERS_JSON`、Privateの起動停止API、履歴、記憶、skills、認証情報は共有しません。業務APIの専用設定が揃わない場合は案内を `unavailable` とし、締付操作を継続します。本番mockはありません。
 
+案内の文に、作業中のボルトの正式値で裏付けられないトルクが含まれるときは、APIが文を捨てて `unknown`（理由 `HERMES_TORQUE_MISMATCH`）を返します。手順本文だけにあるトルクは、基準値と並べて示すときだけ認めます。通すのは、正式値と等しい数、「2回」「5 mm」のような数え方やトルク以外の量、案内役に渡した番号と名前だけで、ほかの数を含む文は捨てます。力の「500 N」や重さの「2 kg」も、トルクの書き損じと区別できないので捨てます。画面には「根拠を確認できないため案内を表示できません」と出ます。捨てた文はAPIのログの `rejectedMessage` で確かめられます。
+
 業務相談チャットは `business-hermes-chat` という別の固定digestコンテナで提供します。既存の組立ガイド用 `business-hermes` の設定・volume・APIキー・会話履歴は変更せず、相談チャットは専用のAPI_SERVER_KEY、DGXトークン、MCP APIキー、volumeを使います。業務Pi5では承認済みの相談機能を有効にしています。`vault_business_hermes_chat_enabled` で明示的に上書きできます。専用APIキーとMCPキーは、個別のVault値がなければ既存のVault配信済み業務キーから異なる用途ラベルで導出します。秘密値はGitへ保存しません。
 
 ## DGX 案内を相談用 Hermes にまとめる手順
@@ -71,7 +73,7 @@ vault_business_hermes_chat_mcp_api_key: <業務MCP専用API key>
 
 v1.0.3 は chat の `mcp_servers.business_api.connect_timeout` を廃止予定と警告します。置き換え先のキーは無く、消すと Hermes 内部の既定（60秒）になります。今は 10 秒の指定がまだ効くので残しています。
 
-Hermes本体の更新では、旧pinを `roles/release_pi5/defaults/main.yml` の `release_pi5_business_hermes_replaceable_images` に登録してから、guide/chatの現行pinを変更します。標準リリースはこのリストの旧イメージだけを置換し、その他の異なるイメージは拒否します。候補が失敗した場合は旧pinと元の稼働・停止状態へ戻します。revertする場合も、その時点の現行pinを同リストに登録する必要があります。
+Hermes本体の更新では、旧pinを `roles/release_pi5/defaults/main.yml` の `release_pi5_business_hermes_replaceable_images` に登録してから、guide/chatの現行pinを変更します。標準リリースはこのリストの旧イメージだけを置換し、その他の異なるイメージは拒否します。候補が失敗した場合は旧pinと元の稼働・停止状態へ戻します。revertする場合も、その時点の現行pinを同リストに登録する必要があります。替わる前の版をPi5に残す決まりは [Pi5 Docker旧リリースイメージ整理](./pi5-local-file-storage.md#pi5-docker旧リリースイメージ整理) にあります。
 
 今回のNode 24 pinは上記multi-arch OCI indexを使用し、linux/arm64/v8 manifestは `sha256:398bcf38afb035ae76feb9ad3c7493a93feff4751351c65310811761e37bbfc7` です。次回のegress更新では、旧pinを `roles/release_pi5/defaults/main.yml` の `release_pi5_business_hermes_egress_replaceable_images` に登録してから、guide/chatの現行pinを変更し、indexとARM64 manifestのdigestを記録します。標準リリースはこのリストの旧イメージだけを置換し、その他の異なるイメージは拒否します。revertする場合も、その時点の現行pinを同リストに登録する必要があります。
 

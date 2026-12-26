@@ -381,6 +381,37 @@ describeDatabase('planning board lane versions (PostgreSQL)', () => {
     await expectBump(f, laneKeys(['MAIN', 'NEXT', 'THIRD']), () => upsert('THIRD'));
   }));
 
+  // An item without a source row marks its whole site. More than 100 changed rows skip resolving and mark every site.
+  it.each([100, 101])('resolves lanes for up to 100 changed Override rows (%i)', (count) => withFixture(async (f) => {
+    const { tx, csvDashboardId, site, row } = f;
+    const model = tx.productionScheduleGrindingPlanningBoardOverride;
+    const marked = laneKeys(lanes, count > 100 ? [primarySite, otherSite] : [primarySite]);
+    const missing = Array.from({ length: count - 1 }, (_, index) => ({ ...sourceData, ProductNo: `missing-${index}` }));
+    const itemKeys = [row.itemKey, ...missing.map(buildGrindingPlanningBoardRowItemId)];
+    const upsert = (rank: number) => tx.$executeRaw`
+      INSERT INTO "ProductionScheduleGrindingPlanningBoardOverride"
+        (id, "csvDashboardId", "siteKey", "itemKey", "alternateRank", "updatedAt")
+      SELECT gen_random_uuid()::text, ${csvDashboardId}, ${site.siteKey}, key, ${rank}::int, now()
+      FROM unnest(${itemKeys}::text[]) AS key
+      ON CONFLICT ("csvDashboardId", "siteKey", "itemKey")
+      DO UPDATE SET "alternateRank" = EXCLUDED."alternateRank", version = "ProductionScheduleGrindingPlanningBoardOverride".version + 1
+    `;
+    await expectBump(f, marked, () => upsert(1));
+    await expectBump(f, marked, () => upsert(2));
+    await expectBump(f, [], () => model.updateMany({ where: site, data: { version: { increment: 1 }, updatedAt: nextDay } }));
+    // Every row is written, but only one of them changes.
+    await expectBump(f, laneKeys(['MAIN']), () => tx.$executeRaw`
+      UPDATE "ProductionScheduleGrindingPlanningBoardOverride"
+      SET version = version + 1, "alternateRank" = CASE WHEN "itemKey" = ${row.itemKey} THEN 3 ELSE "alternateRank" END
+      WHERE "csvDashboardId" = ${csvDashboardId} AND "siteKey" = ${site.siteKey}
+    `);
+    // A later write in the same transaction must not advance the lanes a second time.
+    await expectBump(f, marked, async () => {
+      await model.updateMany({ where: site, data: { alternateRank: { increment: 1 } } });
+      await model.updateMany({ where: { ...site, itemKey: row.itemKey }, data: { overrideResourceCd: 'NEXT' } });
+    });
+  }));
+
   it('resolves an override quickly with 60000 unrelated CSV rows on the same dashboard', () => withFixture(async (f) => {
     await f.tx.$executeRaw`
       INSERT INTO "CsvDashboardRow" (id, "csvDashboardId", "occurredAt", "rowData", "updatedAt")
@@ -1466,7 +1497,8 @@ it('requires a dependency inventory decision for Prisma and fixed SQL in the boa
     const ctes = new Set([...code.matchAll(/("?[A-Za-z_]\w*"?)\s*(?:\([^()]*\)\s*)?\bAS\s+(?:(?:NOT\s+)?MATERIALIZED\s+)?\(/gi)]
       .map(([, name]) => name.replaceAll('"', '').toLowerCase()));
     const scanSql = (sql: string, fixedQuery: boolean) => {
-      const relations = /\b(FROM|JOIN|UPDATE|INTO|TRUNCATE(?:\s+TABLE)?)\s+(?:(?:ONLY|LATERAL)\s+)?(?:(?:"?\w+"?)\s*\.\s*)?("[\w]+"|\w+)(?![\w"])/gi;
+      // `FOR UPDATE OF alias` names a row lock target, not a table.
+      const relations = /\b(FROM|JOIN|UPDATE(?!\s+OF\b)|INTO|TRUNCATE(?:\s+TABLE)?)\s+(?:(?:ONLY|LATERAL)\s+)?(?:(?:"?\w+"?)\s*\.\s*)?("[\w]+"|\w+)(?![\w"])/gi;
 
       const relationSql = sql.replace(/\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM\b/gi, 'IS DISTINCT');
       for (const match of relationSql.matchAll(relations)) {
