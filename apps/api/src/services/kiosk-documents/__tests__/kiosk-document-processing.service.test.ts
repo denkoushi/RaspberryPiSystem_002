@@ -158,9 +158,9 @@ describe('KioskDocumentProcessingService', () => {
 });
 
 describe('while the DGX is in other use', () => {
-  it('restores the previous OCR state instead of completing or failing', async () => {
+  it.each(['PENDING', 'PROCESSING'])('restores %s as waiting instead of completing or failing', async (ocrStatus) => {
     const repo = createRepoStub();
-    const before = { ocrStatus: 'PENDING', ocrStartedAt: null, ocrFinishedAt: null, ocrFailureReason: null };
+    const before = { ocrStatus, ocrStartedAt: null, ocrFinishedAt: null, ocrFailureReason: null };
     Object.assign((await repo.findById('doc'))!, before);
     const complete = vi.fn().mockRejectedValue(new InferenceDeferredError());
     const service = new KioskDocumentProcessingService(
@@ -175,7 +175,7 @@ describe('while the DGX is in other use', () => {
     await expect(service.processDocumentById('doc', { maxRetry: 1 })).rejects.toBeInstanceOf(InferenceDeferredError);
     expect(complete).toHaveBeenCalledTimes(1);
     expect(repo.update).toHaveBeenCalledTimes(2);
-    expect(repo.update).toHaveBeenLastCalledWith('doc', before);
+    expect(repo.update).toHaveBeenLastCalledWith('doc', { ...before, ocrStatus: 'PENDING' });
   });
 
   it('retries the nightly run after 60 seconds until stopped', async () => {

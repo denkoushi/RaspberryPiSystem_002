@@ -117,7 +117,9 @@ export class KioskDocumentProcessingService {
         return;
       } catch (error) {
         if (error instanceof InferenceDeferredError) {
-          const { ocrStatus, ocrStartedAt, ocrFinishedAt, ocrFailureReason } = document;
+          const { ocrStartedAt, ocrFinishedAt, ocrFailureReason } = document;
+          // 「処理中」に戻すと、夜の処理の対象から外れて残り続ける。
+          const ocrStatus = document.ocrStatus === 'PROCESSING' ? 'PENDING' : document.ocrStatus;
           await this.repo.update(documentId, { ocrStatus, ocrStartedAt, ocrFinishedAt, ocrFailureReason });
           throw error;
         }

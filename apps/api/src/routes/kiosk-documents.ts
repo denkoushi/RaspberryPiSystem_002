@@ -6,7 +6,7 @@ import type { KioskDocumentOcrStatus, KioskDocumentSource } from '@prisma/client
 import { authorizeRoles } from '../lib/auth.js';
 import { ApiError } from '../lib/errors.js';
 import { authorizeKioskClientKeyOrJwtRoles } from '../lib/kiosk-document-auth.js';
-import { otherUseMessage } from '../services/inference/business-waiting-turn.js';
+import { otherUseApiError } from '../services/inference/business-waiting-turn.js';
 import { InferenceDeferredError } from '../services/inference/ports/text-completion.port.js';
 import { BackupConfigLoader } from '../services/backup/backup-config.loader.js';
 import { AssemblyProcedureReferenceService } from '../services/assembly/assembly-procedure-reference.service.js';
@@ -304,7 +304,7 @@ export function registerKioskDocumentRoutes(app: FastifyInstance): void {
       await run();
     } catch (error) {
       if (!(error instanceof InferenceDeferredError)) throw error;
-      throw new ApiError(503, otherUseMessage(error.resumeAt), undefined, 'DGX_IN_OTHER_USE');
+      throw otherUseApiError(error);
     }
   };
 
