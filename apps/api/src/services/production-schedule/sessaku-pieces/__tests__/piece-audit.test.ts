@@ -108,7 +108,7 @@ describe('runSessakuPieceOperation', () => {
   it.each([false, true])('preserves requested quantities and timing separately from snapshots (failure=%s)', async (failed) => {
     const audit = context();
     audit.requestedQuantities = Array.from({ length: 25 }, (_, i) => i + 1);
-    const stages = { sourceWinnerMs: 10, sourceDetailsMs: 11, sourcePieceSetsMs: 2, overridesMs: 3, ranksMs: 4, projectMs: 1, laneDiscoveryMs: 2, sourceRowCount: 70 };
+    const stages = { sourceWinnerMs: 10, sourceDetailsMs: 11, sourcePieceSetsMs: 2, overridesMs: 3, ranksMs: 4, projectMs: 1, sourceRowCount: 70 };
     const run = runSessakuPieceOperation(audit, async (a) => {
       expect(a.timing).toMatchObject(Object.fromEntries(Object.keys(stages).map((key) => [key, 0])));
       Object.assign(a.timing!, { lockWaitMs: 12, beforeProjectionMs: 34, siteCount: 4, writeMs: 56, upsertCount: 180, afterProjectionMs: 7, ...stages });
