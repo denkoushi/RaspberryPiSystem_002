@@ -59,43 +59,45 @@ function remember<T>(cache: Map<string, T>, key: string, value: T, limit: number
   cache.set(key, value);
   if (cache.size > limit) cache.delete(cache.keys().next().value!);
 }
-const isUnchanged = (reply: ChipReply): reply is GrindingPlanningBoardProcessChipsUnchangedResponse => 'unchanged' in reply && reply.unchanged === true;
+export const isUnchanged = (reply: ChipReply): reply is GrindingPlanningBoardProcessChipsUnchangedResponse => 'unchanged' in reply && reply.unchanged === true;
 export async function readPlanningBoardChipBatches(parts: ChipParts, scheduleSource: GrindingPlanningBoardScheduleSource | undefined, request: (packed: CompressedJsonRequest<GrindingPlanningBoardProcessChipsRequest>) => Promise<ChipReply>) {
   const batches: ChipBatch[] = [];
   // A different terminal key or schedule source never reuses a kept answer.
-  const keys: string[] = [];
-  for (let start = 0; start < parts.length; start += 1000) keys.push(JSON.stringify([getResolvedClientKey(), scheduleSource ?? null, parts.slice(start, start + 1000)]));
-  let offset = 0;
+  const chunks = Array.from({ length: Math.ceil(parts.length / 1000) }, (_, index) => {
+    const chunk = parts.slice(index * 1000, (index + 1) * 1000);
+    return { parts: chunk, key: JSON.stringify([getResolvedClientKey(), scheduleSource ?? null, chunk]) };
+  });
+  let next = 0;
   let failed = false;
   const worker = async () => {
-    while (!failed && offset < parts.length) {
-      const start = offset;
-      offset += 1000;
+    while (!failed && next < chunks.length) {
+      const index = next++;
       if (activeChipRequests === 2) await new Promise<void>(resolve => chipWaiters.push(resolve));
       else activeChipRequests++;
       try {
-        const chunk = parts.slice(start, start + 1000);
-        const key = keys[start / 1000]!;
+        const { parts: chunk, key } = chunks[index]!;
         const known = chipBatches.get(key);
-        const send = async (version: string) => request(await compressJsonBody({ parts: chunk, version }));
-        if (failed) continue;
+        const send = async (version: string) => {
+          const packed = await compressJsonBody({ parts: chunk, version });
+          return failed ? undefined : request(packed);
+        };
         let reply = await send(known?.version ?? '');
         // An omitted answer needs the kept copy of that exact version; otherwise ask once more for the full answer.
-        if (isUnchanged(reply) && known?.version !== reply.version && !failed) reply = await send('');
-        if (failed) continue;
+        if (reply && isUnchanged(reply) && known?.version !== reply.version) reply = await send('');
+        if (!reply) continue;
         if (!isUnchanged(reply)) {
-          batches[start / 1000] = reply;
+          batches[index] = reply;
           if (reply.version !== undefined) remember(chipBatches, key, reply, 32);
         } else if (known?.version === reply.version) {
-          batches[start / 1000] = known;
+          batches[index] = known;
           remember(chipBatches, key, known, 32);
         } else throw new Error('Invalid board response');
       } catch (error) {
         failed = true;
         throw error;
       } finally {
-        const next = chipWaiters.shift();
-        if (next) next();
+        const waiter = chipWaiters.shift();
+        if (waiter) waiter();
         else activeChipRequests--;
       }
     }
@@ -103,7 +105,7 @@ export async function readPlanningBoardChipBatches(parts: ChipParts, scheduleSou
   await Promise.all([worker(), worker()]);
   const versioned = batches.every(batch => batch.version !== undefined);
   const versions = batches.map(batch => batch.version).join(',');
-  const resultKey = keys.join('\n');
+  const resultKey = chunks.map(chunk => chunk.key).join('\n');
   const last = chipResults.get(resultKey);
   if (versioned && last?.versions === versions) return last.result;
   const chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'] = {};
