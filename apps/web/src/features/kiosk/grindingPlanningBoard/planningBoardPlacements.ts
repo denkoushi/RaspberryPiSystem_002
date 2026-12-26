@@ -3,7 +3,7 @@ import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, resourceOrderRanks }
 import { neighbour } from './offline/planningBoardSeibanEdits';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { applyOptimisticOverride } from './planningBoardPageModel';
-import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
+import { planningBoardLaneBars, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 
 import type { RestoreDisplay } from './planningBoardPageModel';
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
@@ -47,6 +47,7 @@ export function restoreGroups(groups: Group[], positions: Positions) {
   return [...result.values()];
 }
 
+/** Undefined keeps the write on its previous route; null means the bar already has the chosen position. */
 export function buildPlacement(request: PlanningBoardOperationRequest, items: readonly Item[], order: string[]) {
   if (request.operationType !== 'resource-move' && request.operationType !== 'resource-order/bulk' &&
       request.operationType !== 'resource-order' && request.operationType !== 'rank') return;
@@ -59,7 +60,10 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
   if (moving.size !== ids.length) return;
   const resourceCd = 'move' in p ? p.move.resourceCd : 'resourceCd' in p ? p.resourceCd : planningBoardItemResource(moving.get(ids[0]!)!);
   if (!resourceCd || resourceCd === '未設定') return;
-  const lane = planningBoardLaneBars(resourceCd, items, undefined, order);
+  // Table ranks include unfinished rows without standard hours.
+  const lane = 'alternateRank' in p
+    ? sortGrindingPlanningBoardItems(items.filter(i => !i.isCompleted && planningBoardItemResource(i) === resourceCd), order, 'resource', 'alternate')
+    : planningBoardLaneBars(resourceCd, items, undefined, order);
   const remaining = lane.filter(i => !selected.has(i.itemId)).map(i => i.itemId);
   let wanted: string[];
   if ('items' in p) {
@@ -72,9 +76,10 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
     if ('alternateRank' in p) {
       if (p.alternateRank == null) return;
       const ranked = lane.filter(i => i.alternateRank != null);
-      const target = ranked[p.alternateRank - 1];
-      if (target?.itemId === p.itemId) return;
-      const last = ranked.filter(i => i.itemId !== p.itemId).at(-1);
+      if (ranked[p.alternateRank - 1]?.itemId === p.itemId) return null;
+      // Count without this bar, so it ends up at the chosen position when it moves later as well.
+      const others = ranked.filter(i => i.itemId !== p.itemId);
+      const target = others[p.alternateRank - 1], last = others.at(-1);
       at = target ? remaining.indexOf(target.itemId) : last ? remaining.indexOf(last.itemId) + 1 : 0;
     } else {
       at = remaining.indexOf(p.targetItemId);

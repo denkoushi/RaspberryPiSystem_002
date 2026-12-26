@@ -2,17 +2,20 @@ import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT } from '@raspi-system
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { api } from '../../../api/http';
+
 import { productionFixture } from './__perf__/fixture';
 import { useDueSortHarness } from './__perf__/harness';
 import * as offline from './offline/planningBoardOfflineContext';
-import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { supportsBoardPlacements } from './offline/usePlanningBoardOfflineConfig';
+import { planningBoardLaneBars, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 
 import type { OrderPreview } from './planningBoardPageModel';
 import type { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardResponse, GrindingPlanningBoardResourceMoveRequest, GrindingPlanningBoardResourceOrderBulkRequest, GrindingPlanningBoardResourceOrderResponse, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
-vi.mock('./offline/usePlanningBoardOfflineConfig', () => ({ supportsBoardPlacements: () => false }));
+vi.mock('./offline/usePlanningBoardOfflineConfig', () => ({ supportsBoardPlacements: vi.fn(() => false) }));
 vi.mock('../../../api/hooks', () => ({
   useKioskGrindingPlanningBoardResourceMinutes: () => ({ data: { ownSourceResourceCds: ['305'], values: [] } }),
   useUpdateKioskGrindingPlanningBoardResourceMinutesSource: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
@@ -56,6 +59,46 @@ function mixedLane() {
   const data = boardData(fixture, [test]);
   return { fixture, data, test, order: ['S1', 'S2', 'A', test.itemId, 'B'] };
 }
+
+it('falls back on undo 404 and removes history only after the queued bulk order is saved', async () => {
+  const fixture = productionFixture(3, 1);
+  fixture.items = fixture.items.map(item => ({ ...item, specialDue: null }));
+  const data = { ...boardData(fixture), laneRevisions: { '300': 'old' } };
+  const [a, b, c] = fixture.items;
+  const saved = { ...a!, itemRevision: 'moved', version: 2, alternateRank: 4 };
+  const put = vi.spyOn(api, 'put').mockResolvedValueOnce({ data: { items: [saved], sourceRevision: 'source-1' } })
+    .mockRejectedValueOnce({ response: { status: 404 } });
+  vi.mocked(supportsBoardPlacements).mockReturnValue(true);
+  try {
+    const h = setup(fixture, { data });
+    const order = () => planningBoardLaneBars('300', h.result.current.queue.items, undefined, fixture.seibans).map(i => i.itemId);
+    const original = order();
+    h.refresh.mockResolvedValueOnce({ isError: false, data: { ...data, items: [saved, b, c],
+      sourceRevision: 'source-1', laneRevisions: { '300': 'placed' } } });
+    await act(async () => { h.result.current.page.gantt.testBarControls.reorder!(a!, c!, 'after'); });
+    expect(order()).toEqual([b!.itemId, c!.itemId, a!.itemId]);
+    expect(h.result.current.history).toHaveLength(1);
+    await act(async () => { h.result.current.page.undoResourceOrder(); });
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put.mock.calls[1]![0]).toMatch(/\/placements$/);
+    expect(put.mock.calls[1]![1]).toMatchObject({ restore: true });
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(h.requests).toHaveLength(1);
+    expect(h.requests[0]!.request.laneRevisions).toEqual({ '300': 'placed' });
+    expect(h.requests[0]!.request.items.map(i => i.itemId)).toEqual(original);
+    expect(h.result.current.history).toHaveLength(1);
+    await act(async () => h.requests[0]!.resolve({ sourceRevision: 'source-2', laneRevisions: { '300': 'restored' },
+      items: [{ ...a!, itemRevision: 'restored', version: 3 }] }));
+    expect(order()).toEqual(original);
+    expect(h.result.current.history).toEqual([]);
+    expect(h.result.current.queue.pending).toBe(false);
+    expect(h.result.current.queue.blocked).toBe(false);
+    h.unmount();
+  } finally {
+    vi.mocked(supportsBoardPlacements).mockReturnValue(false);
+    put.mockRestore();
+  }
+});
 
 describe('planning board mixed test-bar order', () => {
   it('snapshots special-due bands before ranks when sending a test-bar reorder', () => {

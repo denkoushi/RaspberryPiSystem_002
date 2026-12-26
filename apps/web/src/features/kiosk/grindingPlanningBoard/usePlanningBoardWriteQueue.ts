@@ -6,12 +6,12 @@ import { planningBoardItemResource } from './planningBoardItemResource';
 import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
-import { acceptSavedLaneRevisions, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
+import { acceptSavedLaneRevisions, advancePlacedLanes, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
 import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, viewedLaneGuard, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { Confirmed } from './offline/planningBoardOutbox';
-import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision } from './planningBoardWriteProjection';
+import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision, SavedPlacement } from './planningBoardWriteProjection';
 import type { RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import type { GrindingPlanningBoardOverridesResponse, PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse, AlternateRows } from '@raspi-system/shared-types';
 
@@ -83,7 +83,7 @@ type Options = {
 const staleWrite = () => new PieceOperationBlockedError(planningBoardStaleWriteMessage, true);
 
 const createState = (options: Options) => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, ConfirmedPlanningBoardItem>(),
-  pieceSets: new Map<string, SessakuPiecesMutationResponse>(),
+  pieceSets: new Map<string, SessakuPiecesMutationResponse>(), placements: [] as SavedPlacement[],
   mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedLaneRevision>(),
   requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean } | undefined,
   refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
@@ -129,9 +129,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [options.scope, changed]);
 
   const acceptBoard = useCallback((current: typeof state.current, board: RefreshedPlanningBoard) => {
-    for (const pending of current.writes) for (const lane of current.requiredLanes) {
-      if (guardsLane(pending, lane) && board.laneRevisions?.[lane]) pending.laneBaseline = { ...pending.laneBaseline, [lane]: board.laneRevisions[lane] };
-    }
+    advancePlacedLanes(current.placements, current.writes, current.requiredLanes, board);
+    current.placements = [];
     current.refreshed = { board, viewed: latest.current };
     current.confirmed = keepNewerSavedItems(board.items, current.confirmed);
     current.confirmedOrder = null;
@@ -189,7 +188,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     if (current.blocked && current.blockedAt &&
       (current.blockedAt.sourceRevision !== options.sourceRevision || current.blockedAt.items !== options.items) &&
       [...current.requiredLanes].every((lane) => options.laneRevisions?.[lane])) {
-      current.confirmed.clear(); current.confirmedOrder = null; current.pieceSets.clear();
+      current.confirmed.clear(); current.confirmedOrder = null; current.pieceSets.clear(); current.placements = [];
       current.mountTimings.clear(); current.laneRevisions.clear(); current.awaitingItems.clear();
       current.sourceRevision = options.sourceRevision; current.savedRevision = undefined; current.staleRevisions.clear();
       current.blocked = false; current.blockedAt = null; current.requiredLanes.clear(); current.refreshDependencies = []; dirty = true;
@@ -428,7 +427,10 @@ export function usePlanningBoardWriteQueue(options: Options) {
             if (!isCurrent()) return;
             current.saving = false;
             current.writes.shift();
-            if (next.localRequest?.operationType === 'placements' && !sentLanes.size) requireLanes((next.laneResources ?? []).map(laneKey));
+            if (next.localRequest?.operationType === 'placements' && !sentLanes.size && result.items) {
+              requireLanes((next.laneResources ?? []).map(laneKey));
+              if (current.requiredLanes.size) current.placements.push({ op: next.localRequest, items: requestItems, order: next.viewedOrder, write: next, result });
+            }
             const unproven = acceptSavedLaneRevisions(current.laneRevisions, current.writes, result, sentLanes);
             if (next.refreshLanes || next.refreshPart || unproven.size) {
               const affected = new Set([...next.itemIds, ...(result.pieceSet?.affectedItemIds ?? [])]);

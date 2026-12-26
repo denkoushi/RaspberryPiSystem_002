@@ -1,12 +1,16 @@
+import { act, renderHook } from '@testing-library/react';
 import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 
 import { api } from '../../../api/http';
 
 import { sendPlanningBoardOperation } from './offline/planningBoardOutboxSender';
+import { planningBoardDisplayRanks } from './planningBoardDisplayRanks';
 import { buildPlacement, placementGroups, projectPlacements, reanchor, restoreGroups } from './planningBoardPlacements';
 import { placementWrites } from './planningBoardPlacementWrites';
+import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
+import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
 import type { ResourceOrderSnapshot } from './planningBoardPageModel';
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
@@ -95,6 +99,28 @@ it('chooses the nth ranked bar or follows the last ranked bar', () => {
   expect(buildPlacement(rank(null), items, [])).toBeUndefined();
 });
 
+it('counts missing-hours rows at their displayed rank when choosing anchors', () => {
+  const rows = [...items, { ...bar('missing', 3_000_000), standardHoursMissing: true }];
+  const ranks = planningBoardDisplayRanks(rows);
+  expect(buildPlacement(rank(ranks.get('missing')!), rows, [])!.placements[0]).toMatchObject({ after: 'a', before: 'missing' });
+  expect(buildPlacement(rank(ranks.get('b')!), rows, [])!.placements[0]).toMatchObject({ after: 'missing', before: 'b' });
+});
+
+it.each([['a', 3], ['a', 2], ['b', 1], ['d', 2], ['b', 4], ['c', 9]])('moves ranked bar %s to position %i', (id, position) => {
+  const ranked = ['a', 'b', 'c', 'd'].map((name, i) => bar(name, (i + 1) * 1_000_000));
+  const built = buildPlacement({ operationType: 'rank', payload: { ...ref(id), sourceRevision: 'v', alternateRank: position } }, ranked, [])!;
+  expect(lane(projectPlacements(ranked, [], { placements: built.placements })).indexOf(id) + 1).toBe(Math.min(position, 4));
+});
+
+it('sends nothing when the bar already has the chosen position', () => {
+  const ranked = ['a', 'b'].map((name, i) => bar(name, (i + 1) * 1_000_000));
+  const enqueue = vi.fn(() => true);
+  const { place } = placementWrites(enqueue, { current: ranked }, [], [], false, undefined);
+  place({ localRequest: { operationType: 'rank', payload: { ...ref('b'), sourceRevision: 'v', alternateRank: 2 } }, itemIds: ['b'], laneResources: ['A'],
+    label: 'rank', seibans: [], save: async () => ({}), apply: d => d });
+  expect(enqueue).not.toHaveBeenCalled();
+});
+
 function writer(local: boolean, supported?: string[], tests: GrindingPlanningBoardTestBar[] = [], source = items) {
   let saved!: PlanningBoardWrite;
   const submit = placementWrites(write => { saved = write; return true; }, { current: source }, [], tests, local, supported,
@@ -144,6 +170,43 @@ it.each([404, 503])('only falls back after a missing route (%s)', async status =
     expect(h.legacy).toHaveBeenCalledTimes(Number(status === 404));
     expect(put).toHaveBeenCalledTimes(1);
   } finally { put.mockRestore(); }
+});
+
+it.each(['unchanged', 'order', 'itemRevision', 'version'])('guards a queued order after placements when the lane changes (%s)', async change => {
+  const saved = { ...bar('c', 1_000_000), version: 2, itemRevision: 'saved-c' };
+  const rows = [items[0]!, items[1]!, saved];
+  if (change === 'order') rows[1] = { ...rows[1]!, alternateRank: 1_500_000 };
+  if (change === 'itemRevision') rows[1] = { ...rows[1]!, itemRevision: 'external' };
+  if (change === 'version') rows[1] = { ...rows[1]!, version: 2 };
+  const refresh = vi.fn().mockResolvedValue({ isError: false, data: { items: rows, sourceRevision: 'v2', laneRevisions: { A: 'fresh' } } });
+  const onError = vi.fn(), onFailed = vi.fn(), onSaved = vi.fn();
+  const options = { scope: 'test', items, order: [], sourceRevision: 'v',
+    laneRevisions: { A: 'old' }, refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError };
+  const hook = renderHook(() => usePlanningBoardWriteQueue(options));
+  const conflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } };
+  const sent = vi.fn((revision?: string) => {
+    if (revision !== 'fresh') throw conflict;
+    return { laneRevisions: { A: 'final' } };
+  });
+  await act(async () => {
+    hook.result.current.enqueue({ ...writer(false).write(), save: async () => ({ items: [saved], sourceRevision: 'v2' }) });
+    hook.result.current.enqueue({ label: 'order', itemIds: ['a', 'b', 'c'], seibans: ['S'], laneResources: ['A'],
+      apply: display => ({ ...display, items: display.items.map(i => i.itemId === 'b' ? { ...i, alternateRank: 1 } : i) }),
+      save: async ctx => sent(ctx.laneGuard('grinding', ['A']).laneRevisions?.A), onFailed, onSaved });
+  });
+  expect(hook.result.current.pending).toBe(false);
+  if (change === 'unchanged') {
+    expect(sent).toHaveBeenCalledExactlyOnceWith('fresh');
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  } else {
+    expect(sent).toHaveBeenCalledExactlyOnceWith('old');
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onFailed).toHaveBeenCalledWith(conflict);
+    expect(planningBoardWriteErrorMessage(onError.mock.calls[0]![0], '')).toBe(planningBoardStaleWriteMessage);
+    expect(lane(hook.result.current.items)).toEqual(lane(rows));
+  }
+  hook.unmount();
 });
 
 it('undo without an answer keeps the old null rank and resolves reversed anchors before the successor', () => {

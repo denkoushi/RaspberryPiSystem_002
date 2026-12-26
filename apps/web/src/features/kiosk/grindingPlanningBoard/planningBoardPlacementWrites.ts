@@ -74,6 +74,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
   function place(write: PlanningBoardWrite, origin?: ResourceOrderSnapshot) {
     if (!write.localRequest || !enabled() || mixed(write.laneResources ?? []) || origin?.pin || origin?.resourceCd === '未設定') return enqueue(write);
     const built = buildPlacement(write.localRequest, items.current, order);
+    if (built === null) return true;
     if (!built || (origin && [...built.moving.keys()].some(id => !origin.itemIds.includes(id)))) return enqueue(write);
     const moveKey = local && origin ? ('moveKey' in write.localRequest && write.localRequest.moveKey || crypto.randomUUID()) : undefined;
     return submit(write, { operationType: 'placements', moveKey, payload: { placements: built.placements } }, built.moving, origin);
