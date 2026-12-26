@@ -8,3 +8,19 @@ export function samePlanningBoardReorderBand(left: GrindingPlanningBoardBar, rig
   const enteredBand = left.kind !== 'test' && right.kind !== 'test';
   return planningBoardRankBand(left, enteredBand) === planningBoardRankBand(right, enteredBand);
 }
+
+export const isPendingPlanningTestBar = (item: GrindingPlanningBoardBar) => item.itemId.startsWith('test:pending:');
+
+/** Ranks that show `itemIds` in order at once. Test bars keep their stored rank until the save answers, so the others are spread around them. */
+export function shownOrderRanks(itemIds: readonly string[], testBars: readonly GrindingPlanningBoardBar[]): Map<string, number> {
+  const stored = new Map(testBars.map(bar => [bar.itemId, bar.alternateRank]));
+  const fixed = itemIds.flatMap((id, index) => stored.get(id) == null ? [] : [{ index, rank: stored.get(id)! }]);
+  if (!fixed.length || fixed.some((slot, n) => n > 0 && slot.rank <= fixed[n - 1]!.rank)) return new Map(itemIds.map((id, index) => [id, index + 1]));
+  return new Map(itemIds.map((id, index) => {
+    const next = fixed.find(slot => slot.index >= index), previous = fixed.filter(slot => slot.index < index).at(-1);
+    if (next?.index === index) return [id, next.rank];
+    if (!next) return [id, previous!.rank + index - previous!.index];
+    if (!previous) return [id, next.rank - (next.index - index)];
+    return [id, previous.rank + (next.rank - previous.rank) * (index - previous.index) / (next.index - previous.index)];
+  }));
+}

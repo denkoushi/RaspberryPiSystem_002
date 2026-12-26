@@ -7,15 +7,15 @@ import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSc
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { isOlderPlanningBoardRevision } from './planningBoardPageModel';
+import { isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
-
 
 import type { laneAlternation } from './gantt/planningBoardAlternateOrder';
 import type { ResourceOrderHistory } from './planningBoardPageModel';
 import type { PlanningBoardWriteContext, PlanningBoardWriteResult, usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardTestBarAction, GrindingPlanningBoardTestBarMutationRequest, GrindingPlanningBoardTestBarMutationResponse } from '@raspi-system/shared-types';
 
-export const isPendingPlanningTestBar = (item: GrindingPlanningBoardBar) => item.itemId.startsWith('test:pending:');
+export { isPendingPlanningTestBar };
 
 const EMPTY: GrindingPlanningBoardTestBar[] = [];
 const clearedMount = { mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null } as const;

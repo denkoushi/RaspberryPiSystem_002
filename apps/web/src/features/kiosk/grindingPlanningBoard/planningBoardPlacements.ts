@@ -4,11 +4,12 @@ import { neighbour } from './offline/planningBoardSeibanEdits';
 import { planningBoardRankedLane } from './planningBoardDisplayRanks';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { applyOptimisticOverride } from './planningBoardPageModel';
+import { isPendingPlanningTestBar, samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 import { sharePlanningBoardItem } from './usePlanningBoardQueryData';
 
 import type { RestoreDisplay } from './planningBoardPageModel';
-import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
   GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardTestBar, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
 
 type Board = Parameters<typeof planningBoardRankedLane>[3];
@@ -56,13 +57,19 @@ const tableLane = (resourceCd: string | null, items: readonly Item[], tests: rea
   planningBoardRankedLane(items.filter(i => !i.isCompleted && planningBoardItemResource(i) === resourceCd),
     tests.filter(t => !t.deletedAt && !t.isCompleted && t.resourceCd === resourceCd), order, board);
 
-/** The bar holding table position `rank` and the side of it a bar goes, so the bar ends up at that position. Null: already there. */
+/** The reachable table position nearest to `rank`, beside a bar this one can be ordered against. Undefined: there is no such bar. */
 export function rankMove(item: Item, rank: number, items: readonly Item[], tests: readonly GrindingPlanningBoardTestBar[], order: string[], board?: Board) {
   const { ranked } = tableLane(planningBoardItemResource(item), items, tests, order, board);
-  const from = ranked.findIndex(i => i.itemId === item.itemId), at = ranked[rank - 1];
-  const target = at ?? ranked.filter(i => i.itemId !== item.itemId).at(-1);
-  if (from === rank - 1) return null;
-  return target && { target, placement: at && (from < 0 || from > rank - 1) ? 'before' as const : 'after' as const };
+  const others = ranked.filter(i => i.itemId !== item.itemId), wanted = Math.min(rank - 1, others.length);
+  let move: { target: GrindingPlanningBoardBar; placement: 'before' | 'after'; rank: number } | undefined;
+  others.forEach((target, index) => {
+    if (isPendingPlanningTestBar(target) || !samePlanningBoardReorderBand(item, target)) return;
+    for (const placement of ['before', 'after'] as const) {
+      const slot = index + Number(placement === 'after');
+      if (!move || Math.abs(slot - wanted) < Math.abs(move.rank - 1 - wanted)) move = { target, placement, rank: slot + 1 };
+    }
+  });
+  return move && { ...move, exact: move.rank - 1 === wanted, moved: ranked[move.rank - 1]?.itemId !== item.itemId };
 }
 
 /** Undefined keeps the write on its previous route; null means the bar already has the chosen position. */
