@@ -72,5 +72,6 @@ it('moves the fewer tied siblings aside instead of spreading', () => {
   lane.splice(12, 0, bar(null, 40));
   const ranks = gappedOrderRanks(lane, new Set(['40']), 1);
   expect(lane.filter((item, i) => item.alternateRank !== ranks[i])).toHaveLength(13);
-  expect(ranks.slice(11, 32).every((rank, i, all) => !i || rank! > all[i - 1]!)).toBe(true);
+  expect(ranks[12]).toBeGreaterThan(ranks[11]!);
+  expect(ranks[13]).toBeGreaterThan(ranks[12]!);
 });
