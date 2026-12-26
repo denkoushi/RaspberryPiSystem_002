@@ -76,8 +76,13 @@ function savedRevision(page: Page, revision: number) {
     try {
       return await new Promise<boolean>((resolve, reject) => {
         const read = db.transaction('snapshots').objectStore('snapshots').getAll();
-        read.onsuccess = () => resolve(read.result.some(s => s.complete && s.board.sourceRevision === 'revision-' + revision &&
-          s.board.items[0]?.itemId === 'a' && s.display.displayedAt === Date.parse('2026-11-10T03:00:00Z')));
+        // A small change is stored as a difference next to the full copy.
+        read.onsuccess = () => resolve(read.result.some(s => {
+          const saved = s.delta ? { revision: s.delta.board.fields?.sourceRevision, items: s.delta.board.changed, display: s.delta.display }
+            : { revision: s.complete && s.board.sourceRevision, items: s.board.items, display: s.display };
+          return saved.revision === 'revision-' + revision && saved.items?.[0]?.itemId === 'a' &&
+            saved.display.displayedAt === Date.parse('2026-11-10T03:00:00Z');
+        }));
         read.onerror = () => reject(read.error);
       });
     } finally { db.close(); }

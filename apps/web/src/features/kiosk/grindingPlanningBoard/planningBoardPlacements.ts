@@ -4,6 +4,7 @@ import { neighbour } from './offline/planningBoardSeibanEdits';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { applyOptimisticOverride } from './planningBoardPageModel';
 import { planningBoardLaneBars, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { sharePlanningBoardItem } from './usePlanningBoardQueryData';
 
 import type { RestoreDisplay } from './planningBoardPageModel';
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
@@ -130,7 +131,8 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
       if (rank !== item.alternateRank) byId.set(item.itemId, { ...item, alternateRank: rank });
     });
   }
-  return items.map(i => byId.get(i.itemId)!);
+  const shared = items.map(i => sharePlanningBoardItem(i, byId.get(i.itemId)!));
+  return shared.every((i, n) => i === items[n]) ? items : shared;
 }
 
 export function reanchor(p: Request, lane: (cd: string, latest: boolean) => string[]) {

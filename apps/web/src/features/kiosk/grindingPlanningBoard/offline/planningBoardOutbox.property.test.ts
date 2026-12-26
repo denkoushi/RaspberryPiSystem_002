@@ -75,3 +75,19 @@ it('preserves the order of every item outside the move on a concurrent permutati
     expect(reinsert(current, wanted, moved).filter(other)).toEqual(current.filter(other));
   }));
 });
+
+it('keeps unchanged ranks and pins by reference during reorder and move', () => {
+  const items = confirmed.board.items.map(item => ({ ...item, orderPinned: false }));
+  const base = { ...confirmed, board: { ...confirmed.board, items } };
+  const order = ['a', 'c', 'b'].map(id => ({ ...ref(id), orderPinned: false }));
+  const bulk = op(1, { operationType: 'resource-order/bulk', payload: { resourceCd: 'r', sourceRevision: 'v', items: order } });
+  const drag = op(2, { operationType: 'resource-order', payload: { sourceRevision: 'v', ...ref('c'),
+    targetItemId: 'b', targetItemRevision: 'v', placement: 'before' } });
+  const move = op(3, { operationType: 'resource-move', payload: { sourceRevision: 'v', items: order,
+    move: { ...ref('c'), resourceCd: 'r', expectedMountedResourceCd: null } } });
+  for (const operation of [bulk, drag, move]) {
+    const projected = project(base, [operation]);
+    expect(projected.items[0]).toBe(items[0]);
+    expect(projected.items.map(item => item.alternateRank)).toEqual([1, 3, 2]);
+  }
+});

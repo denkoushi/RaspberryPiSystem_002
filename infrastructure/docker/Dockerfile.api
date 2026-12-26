@@ -260,6 +260,4 @@ ENV XDG_CACHE_HOME=/tmp/api-cache
 ENV DATABASE_URL="postgresql://postgres:postgres@db:5432/borrow_return"
 
 USER node
-# Limit V8 heap growth between major collections to lower API memory while two APIs overlap during a switch.
-# This is not a memory cap. Kept out of NODE_OPTIONS, which every Node child process would read.
-CMD ["node", "--heap-growing-percent=50", "dist/main.js"]
+CMD ["node", "dist/main.js"]

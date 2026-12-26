@@ -1,6 +1,6 @@
 import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 
-import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
+import { sharePlanningBoardItem, sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
 import { openOutbox } from './planningBoardOutboxRecord';
@@ -512,7 +512,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                 if (op.operationType === 'arrival' || op.operationType === 'first-process-arrival') return i;
                 if (op.operationType === 'due-scope') return { ...i, itemRevision: updated.itemRevision, version: updated.version,
                   effectiveDueDate: updated.effectiveDueDate, alternateRank: updated.alternateRank };
-                if (full) return updated;
+                if (full) return sharePlanningBoardItem(i, updated);
                 const proved = provedItems.get(i.itemId);
                 return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||
                   proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;

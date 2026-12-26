@@ -64,12 +64,12 @@ it('preserves the complete generation through partial fetches and promotes only 
   expect([...db.snapshots.values()]).toContainEqual(expect.objectContaining({ complete: false, count: 160 }));
   expect((await store.restore())?.board.snapshotId).toBe('one');
   await store.save(snapshot('two'));
-  expect([...db.snapshots.values()].every(v => v.complete)).toBe(true);
+  expect([...db.snapshots.keys()].some(ref => ref.endsWith(':partial'))).toBe(false);
   expect((await store.restore())?.board.snapshotId).toBe('two');
 });
 it.each(['schemaVersion', 'origin', 'devicePartition', 'siteKey', 'fetchedAt', 'board'] as const)('falls back inside the partition on corrupt %s', async field => {
   await store.save(snapshot('one'));
-  await store.save(snapshot('two'));
+  await createPlanningBoardSnapshotStore().save(snapshot('two'));
   Object.assign(db.current(), { [field]: 'invalid' });
   expect((await store.restore())?.board.snapshotId).toBe('one');
 });
@@ -88,7 +88,7 @@ it('rejects mismatched pointers, switched devices and old sites even on corrupti
 });
 it('keeps the current pair plus only the latest generation of other scopes', async () => {
   for (const category of ['grinding', 'cutting', 'all'] as const) {
-    for (const id of ['a', 'b', 'c']) await store.save(snapshot(category + id, 'site-a', category));
+    for (const id of ['a', 'b', 'c']) await createPlanningBoardSnapshotStore().save(snapshot(category + id, 'site-a', category));
   }
   expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toEqual(['grindingc', 'cuttingc', 'allb', 'allc']);
 });
@@ -97,7 +97,7 @@ it('retries opening and rolls back both writes when quota is exhausted without r
   await store.save(snapshot('failed'));
   await store.save(snapshot('one'));
   db.beforePut.mockImplementation((name: string) => { if (name === 'lastDisplayed') throw new DOMException(key, 'QuotaExceededError'); });
-  await store.save(snapshot('two'));
+  await createPlanningBoardSnapshotStore().save(snapshot('two'));
   expect((await store.restore())?.board.snapshotId).toBe('one');
   expect(db.snapshots.size).toBe(1);
   expect(reportKioskException).toHaveBeenCalledTimes(2);
@@ -125,8 +125,9 @@ it.each(['denied', 'exception'])('persists new generations when persistence is %
     if (reason === 'exception') throw new Error(key);
     return false;
   });
+  await createPlanningBoardSnapshotStore().save(snapshot('good'));
   vi.stubGlobal('navigator', { storage: { persist } });
-  await store.save(snapshot('good'));
+  await store.save(snapshot('new'));
   await store.save(snapshot('new'));
   expect((await store.restore())?.board.snapshotId).toBe('new');
   expect(persist).toHaveBeenCalledTimes(1);
@@ -136,7 +137,7 @@ it.each(['denied', 'exception'])('persists new generations when persistence is %
   expect((await store.restore())?.board.snapshotId).toBe('good');
 });
 it('updates only the display pointer and keeps the previous generation independent', async () => {
-  await store.save(snapshot('old'));
+  await createPlanningBoardSnapshotStore().save(snapshot('old'));
   await store.save(snapshot('new'));
   const keys = [...db.snapshots.keys()];
   db.beforePut.mockClear();
@@ -173,7 +174,7 @@ it('caps retained distinct scopes per site while protecting current and previous
 });
 it('restores the previous generation and keeps saving after a power cut damaged the current one', async () => {
   await store.save(snapshot('one'));
-  await store.save(snapshot('two'));
+  await createPlanningBoardSnapshotStore().save(snapshot('two'));
   db.lost.add([...db.lastDisplayed.values()][0]!.current);
   store = createPlanningBoardSnapshotStore();
   expect((await store.restore())?.board.snapshotId).toBe('one');
@@ -193,7 +194,7 @@ it('stores a completed board while a later page or scope change starts during it
   expect([...db.snapshots.values()]).toContainEqual(expect.objectContaining({ complete: false, count: 160 }));
   await store.restore();
   await Promise.all([store.save(snapshot('three')), store.selectScope(JSON.stringify(cutting.scope))]);
-  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).toContain('three');
+  expect([...db.snapshots.values()].map(v => v.board?.snapshotId)).toContain('three');
   expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('cut-1');
   expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
 });
@@ -226,4 +227,172 @@ it('restores a newer board saved before chips with the previous same-scope chips
   expect(await store.restore()).toMatchObject({ board: { snapshotId: 'two' }, auxiliary });
   await store.save(snapshot('three', 'site-a', 'cutting'));
   expect((await store.restore())?.auxiliary).toEqual({});
+});
+
+const row = (itemId: string) => ({
+  itemId, itemRevision: '1', sourceRowId: itemId, fseiban: 'S', fhincd: 'F', productNo: 'P', processOrder: '1',
+  fhinmei: null, isCompleted: false, progress: { completed: 0, total: 1 }
+} as BoardSnapshot['board']['items'][number]);
+const pointer = () => [...db.lastDisplayed.values()][0]!;
+const reopen = () => createPlanningBoardSnapshotStore().restore();
+
+const deltaKey = () => pointer().current + ':delta';
+const currentDelta = () => Reflect.get(db.snapshots.get(deltaKey())!, 'delta');
+
+it('writes only a delta and lastDisplayed for one edit and restores cumulative row and auxiliary changes', async () => {
+  const base = snapshot('one');
+  base.board.items = [row('a'), row('b'), row('c')];
+  base.board.machineNames = {};
+  const load = { fetchedAt: 10, data: { load: [] } };
+  base.auxiliary = { 'load:a': load, 'load:b': load };
+  await store.save(base);
+  const next = structuredClone(base);
+  next.board.items[0].itemRevision = '2';
+  db.beforePut.mockClear();
+  await store.save(next);
+  expect(db.beforePut.mock.calls).toEqual([['snapshots'], ['lastDisplayed']]);
+  expect(await reopen()).toEqual({ ...db.current(), ...next });
+  next.board.items = [row('c'), next.board.items[0], row('d')];
+  delete next.board.machineNames;
+  next.auxiliary = { 'load:b': load, 'load:c': load };
+  next.display.largeScreen = true;
+  next.fetchedAt = 3000;
+  await store.save(next);
+  expect(db.beforePut.mock.calls).toEqual([['snapshots'], ['lastDisplayed'], ['snapshots'], ['lastDisplayed']]);
+  expect(db.snapshots.get(deltaKey())).toMatchObject({ delta: { auxiliary: { 'load:c': load }, removed: ['load:a'] } });
+  expect(Object.keys(currentDelta().auxiliary)).toEqual(['load:c']);
+  expect(await reopen()).toEqual({ ...db.current(), ...next });
+  expect(db.current()).toMatchObject(base);
+  expect(pointer()).not.toHaveProperty('delta');
+  expect(db.snapshots.get(deltaKey())).not.toHaveProperty('complete');
+});
+
+it('refreshes only fetchedAt after verifying the base on reopen', async () => {
+  const base = snapshot('one');
+  await store.save(base);
+  store = createPlanningBoardSnapshotStore();
+  await store.restore();
+  db.beforePut.mockClear();
+  await store.save({ ...structuredClone(base), fetchedAt: 2000 });
+  expect(db.beforePut.mock.calls).toEqual([['snapshots'], ['lastDisplayed']]);
+  expect(await reopen()).toEqual({ ...db.current(), fetchedAt: 2000 });
+});
+
+it('replaces the delta at 500 changes and after a damaged base is detected', async () => {
+  await store.save(snapshot('one'));
+  await store.save(snapshot('two'));
+  const large = snapshot('large');
+  large.board.items = Array.from({ length: 500 }, (_, i) => row(String(i)));
+  await store.save(large);
+  expect(db.current()).toMatchObject(large);
+  expect(db.snapshots.has(deltaKey())).toBe(false);
+  await store.save({ ...large, fetchedAt: 3000 });
+  expect(db.snapshots.has(deltaKey())).toBe(true);
+  db.current().fetchedAt = NaN;
+  expect(await store.restore()).toMatchObject(snapshot('two'));
+  await store.save(snapshot('new'));
+  expect(db.current()).toMatchObject(snapshot('new'));
+  expect(pointer()).not.toHaveProperty('delta');
+});
+
+it('keeps both latest scopes across full saves and offline switches', async () => {
+  const cutting = snapshot('cut', 'site-a', 'cutting');
+  await store.save(snapshot('old'));
+  await store.save(snapshot('new'));
+  const first = pointer().current;
+  await store.save(cutting);
+  expect(pointer().previous).toBe(first);
+  expect(pointer()).not.toHaveProperty('delta');
+  expect(db.current()).toMatchObject(cutting);
+  await store.save({ ...cutting, fetchedAt: 4000 });
+  store = createPlanningBoardSnapshotStore();
+  await store.restore();
+  db.beforePut.mockClear();
+  await store.selectScope(JSON.stringify(snapshot('new').scope));
+  expect(await reopen()).toMatchObject(snapshot('new'));
+  await store.selectScope(JSON.stringify(cutting.scope));
+  expect(await reopen()).toMatchObject({ ...cutting, fetchedAt: 4000 });
+  expect(db.beforePut.mock.calls).toEqual([['lastDisplayed'], ['lastDisplayed']]);
+});
+
+it('ignores damaged and mismatched deltas', async () => {
+  await store.save(snapshot('one'));
+  await store.save(snapshot('two'));
+  const delta = currentDelta();
+  delta.board.order = ['missing'];
+  expect(await reopen()).toMatchObject(snapshot('one'));
+  delete delta.board.order;
+  delta.board.key = 'other';
+  expect(await reopen()).toMatchObject(snapshot('one'));
+});
+
+it('rolls back the base and delta when switching fails', async () => {
+  await store.save(snapshot('one'));
+  await store.save(snapshot('two'));
+  const before = structuredClone(pointer());
+  db.beforePut.mockImplementation(name => { if (name === 'lastDisplayed') throw new Error('quota'); });
+  await store.save(snapshot('cut', 'site-a', 'cutting'));
+  expect(pointer()).toEqual(before);
+  expect(db.snapshots.size).toBe(2);
+  expect(db.current()).toMatchObject(snapshot('one'));
+  expect(await reopen()).toMatchObject(snapshot('two'));
+});
+
+it.each(['lost', 'malformed'])('opens the base and replaces a %s delta on save', async damage => {
+  await store.save(snapshot('one'));
+  await store.save(snapshot('two'));
+  const ref = deltaKey();
+  if (damage === 'lost') db.lost.add(ref);
+  else currentDelta().board.key = 'other';
+  store = createPlanningBoardSnapshotStore();
+  expect(await store.restore()).toMatchObject(snapshot('one'));
+  await store.save(snapshot('three'));
+  expect(db.current()).toMatchObject(snapshot('three'));
+  expect(db.snapshots.has(ref)).toBe(false);
+});
+
+it('writes only the auxiliary timestamp for unchanged data', async () => {
+  const withLoad = (fetchedAt: number) => ({ ...snapshot('one'), auxiliary: { 'load:a': { data: { load: [] }, fetchedAt } } });
+  await store.save(withLoad(1));
+  await store.save(withLoad(2));
+  expect(currentDelta().auxiliary).toEqual({ 'load:a': { fetchedAt: 2 } });
+  expect(await reopen()).toMatchObject(withLoad(2));
+});
+
+it('saves scroll without rewriting the delta', async () => {
+  await store.save(snapshot('one'));
+  await store.save(snapshot('two'));
+  db.beforePut.mockClear();
+  const display = { ...db.current().display, scroll: { gantt: [10, 20] as [number, number] } };
+  await store.saveDisplay(display);
+  expect(db.beforePut.mock.calls).toEqual([['lastDisplayed']]);
+  expect(await reopen()).toMatchObject({ ...snapshot('two'), display });
+});
+
+it('trims bases and their deltas together without counting deltas as scopes', async () => {
+  for (let i = 0; i <= MAX_SAVED_PLANNING_BOARD_SCOPES; i++) {
+    const item = snapshot(String(i));
+    item.scope.fseibans = [String(i)];
+    await store.save(item);
+    await store.save({ ...item, fetchedAt: 1001 + i });
+  }
+  expect(db.snapshots.size).toBe(MAX_SAVED_PLANNING_BOARD_SCOPES * 2);
+  for (const ref of db.snapshots.keys()) {
+    if (ref.endsWith(':delta')) expect(db.snapshots.has(ref.slice(0, -6))).toBe(true);
+  }
+});
+
+it('rechecks and replaces the base after an hour despite intervening edits', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+  await store.save(snapshot('one'));
+  const ref = pointer().current;
+  now.mockReturnValue(3500000);
+  await store.save(snapshot('two'));
+  expect(pointer().current).toBe(ref);
+  db.lost.add(ref);
+  now.mockReturnValue(3600001);
+  await store.save(snapshot('three'));
+  expect(db.current()).toMatchObject(snapshot('three'));
+  expect(db.snapshots.has(ref)).toBe(false);
+  expect(db.snapshots.has(ref + ':delta')).toBe(false);
 });

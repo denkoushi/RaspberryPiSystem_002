@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,10 +27,13 @@ vi.mock('../offline/planningBoardOfflineQueries', () => ({
   useOfflineSameModelGroups: () => ({}), useOfflineResourceMinutes: () => ({}), useOfflineResourceCapacity: () => ({})
 }));
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function setup(local: boolean, scenario?: 'reorder' | 'saved') {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   localStorage.clear();
+  const advance = (ms = 0) => act(() => { vi.advanceTimersByTime(ms); });
+  const renders = vi.fn();
   const frames = new Map<number, FrameRequestCallback>();
   let next = 0;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++next, callback); return next; });
@@ -64,7 +67,8 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
   let target!: ReturnType<typeof planningBoardVisibleBars>[number];
   let accept = true;
   const history = { current: 0 };
-  function Board() {
+  function Board({ revision = 0 }: { revision?: number }) {
+    renders();
     const [ops, setOps] = useState<PlanningBoardOperation[]>([]);
     publish = (op, failed) => setOps(list => failed ? list.filter(entry => entry !== op) : [...list, op]);
     const queue = usePlanningBoardWriteQueue({ scope: 'test', items: local ? project(base, ops).items : items,
@@ -75,13 +79,13 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
       return accept && queue.enqueue(write);
     }, history);
     const { layout } = usePlanningBoardGantt({ ...options, enabled: true, preferenceScope: 'test',
-      items: queue.items, holdLayout: preview.holding });
+      items: queue.items });
     const bars = planningBoardVisibleBars(layout);
     target = bars.at(-1)!;
     return <section data-testid="planning-board-gantt">{resources.map(resource =>
       <div key={resource} data-gantt-lane="" data-resource-code={resource}><div data-gantt-track="">
         {bars.filter(bar => bar.resource === resource).map(({ item }) =>
-          <button key={item.itemId} data-gantt-bar-item={item.itemId} style={{ left: reorder ? item.alternateRank! * 12 : 12 }}>{item.itemId}</button>)}
+          <button key={revision + item.itemId} data-gantt-bar-item={item.itemId} style={{ width: 68, left: reorder ? item.alternateRank! * 12 : 12 }}>{item.itemId}</button>)}
       </div></div>)}</section>;
   }
   const view = render(<Board />);
@@ -116,7 +120,8 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
         { resource: resourceCd, left: 80, bar: target, placement: 'after' }, register);
     });
   }
-  return { view, build, positions, frame, change, registered, failures, onError, refuse: () => { accept = false; } };
+  const remountBars = () => view.rerender(<Board revision={1} />);
+  return { view, remountBars, build, renders, positions, source, frame, advance, change, registered, failures, onError, refuse: () => { accept = false; } };
 }
 
 describe.each([false, true])('moved bar with localOperationEnabled=%s', local => {
@@ -124,18 +129,39 @@ describe.each([false, true])('moved bar with localOperationEnabled=%s', local =>
     const h = setup(local);
     for (const undo of [false, true]) {
       h.build.mockClear();
+      h.renders.mockClear();
       h.change(0, undo);
       const resource = undo ? '300' : '301';
-      expect(h.registered).toHaveLength(undo ? 2 : 1);
+      expect(h.registered).toHaveLength(undo ? 1 : 0);
+      expect(h.source(0).style.visibility).toBe('hidden');
+      expect(h.renders).not.toHaveBeenCalled();
       expect(h.positions()).toEqual([[resource, undo ? '12px' : '80px']]);
       h.frame();
       expect(h.build).not.toHaveBeenCalled();
       expect(h.positions()).toEqual([[resource, undo ? '12px' : '80px']]);
-      h.frame();
-      expect(h.build).toHaveBeenCalled();
+      expect(h.registered).toHaveLength(undo ? 1 : 0);
+      h.advance();
+      expect(h.registered).toHaveLength(undo ? 2 : 1);
+      expect(h.renders).toHaveBeenCalledOnce();
+      expect(h.build).toHaveBeenCalledOnce();
       expect(h.positions()).toEqual([[resource, '12px']]);
       expect(h.view.container.querySelector('button[aria-hidden]')).toBeNull();
     }
+  });
+
+  it('keeps only the copy visible when React replaces the source before handoff', async () => {
+    const h = setup(local);
+    const original = h.source(0);
+    h.change();
+    h.remountBars();
+    await Promise.resolve();
+    expect(h.source(0)).not.toBe(original);
+    expect(h.positions()).toEqual([['301', '80px']]);
+    expect(h.registered).toHaveLength(0);
+    h.frame();
+    h.advance();
+    expect(h.positions()).toEqual([['301', '12px']]);
+    expect(h.view.container.querySelector('button[aria-hidden]')).toBeNull();
   });
 
   it('shows a same-lane reorder until the computed rank replaces it', () => {
@@ -145,19 +171,21 @@ describe.each([false, true])('moved bar with localOperationEnabled=%s', local =>
     // The drop edge at 80px minus the 68px this bar leaves behind.
     expect(h.positions()).toEqual([['300', '12px']]);
     expect(h.build).not.toHaveBeenCalled();
-    h.frame();
+    h.advance();
     expect(h.positions()).toEqual([['300', '24px']]);
   });
 
   it('restores the saved move when undo fails', async () => {
     const h = setup(local, 'saved');
     h.change();
+    h.frame();
+    h.advance();
     await act(async () => { await Promise.resolve(); });
-    h.frame();
-    h.frame();
     expect(h.positions()).toEqual([['301', '12px']]);
     h.change(0, true);
     expect(h.positions()).toEqual([['300', '12px']]);
+    h.frame();
+    h.advance();
     await act(async () => { h.failures[0]!(new Error('undo')); });
     expect(h.positions()).toEqual([['301', '12px']]);
     expect(h.view.container.querySelector('button[aria-hidden]')).toBeNull();
@@ -166,17 +194,46 @@ describe.each([false, true])('moved bar with localOperationEnabled=%s', local =>
   it('registers both moves in order before paint and never replays on unmount', () => {
     const h = setup(local);
     h.change();
-    h.change(1);
     expect(h.positions()).toEqual([['301', '80px']]);
+    fireEvent.pointerDown(h.source(1));
+    expect(h.registered).toHaveLength(1);
+    expect(h.positions()).toEqual([['301', '12px']]);
+    h.change(1);
     expect(h.positions(1)).toEqual([['300', '80px']]);
-    expect(h.registered).toMatchObject(['301', '300'].map((resourceCd, i) => ({ operationType: 'resource-move',
-      payload: { sourceRevision: 'v1', move: { itemId: 'item-000' + i, itemRevision: 'revision-' + i, overrideVersion: 1, resourceCd } } })));
     const board = h.view.container.firstElementChild!;
     h.view.unmount();
+    expect(h.registered).toMatchObject(['301', '300'].map((resourceCd, i) => ({ operationType: 'resource-move',
+      payload: { sourceRevision: 'v1', move: { itemId: 'item-000' + i, itemRevision: 'revision-' + i, overrideVersion: 1, resourceCd } } })));
     h.frame();
-    h.frame();
+    h.advance(100);
     expect(h.registered).toHaveLength(2);
     expect(board.querySelector('button[aria-hidden]')).toBeNull();
+  });
+
+  it.each(['click', 'keydown', 'popstate', 'pagehide', 'visibilitychange'])('registers before %s handlers', type => {
+    const h = setup(local);
+    const target = type === 'visibilitychange' ? document : type === 'click' ? h.source(1) : window;
+    if (type === 'visibilitychange') vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const observed: number[] = [];
+    target.addEventListener(type, () => observed.push(h.registered.length), { once: true });
+    h.change();
+    h.frame();
+    act(() => { target.dispatchEvent(new Event(type, { bubbles: true })); });
+    expect(observed).toEqual([1]);
+    h.advance(100);
+    expect(h.registered).toHaveLength(1);
+  });
+
+  it('registers once at 100ms without a frame', () => {
+    const h = setup(local);
+    h.change();
+    h.advance(99);
+    expect(h.registered).toHaveLength(0);
+    h.advance(1);
+    expect(h.registered).toHaveLength(1);
+    h.frame();
+    h.advance();
+    expect(h.registered).toHaveLength(1);
   });
 
   it('leaves the moved bar on refused undo and cleans up an accepted undo on exit', () => {
@@ -184,14 +241,16 @@ describe.each([false, true])('moved bar with localOperationEnabled=%s', local =>
       const h = setup(local);
       h.change();
       h.frame();
-      h.frame();
+      h.advance();
       if (refuse) h.refuse();
       h.change(0, true);
+      expect(h.registered).toHaveLength(1);
+      if (refuse) { h.frame(); h.advance(); }
       expect(h.positions()).toEqual([[refuse ? '301' : '300', '12px']]);
       const board = h.view.container.firstElementChild!;
       h.view.unmount();
       h.frame();
-      h.frame();
+      h.advance(100);
       expect(h.registered).toHaveLength(2);
       expect(board.querySelector('button[aria-hidden]')).toBeNull();
       vi.restoreAllMocks();
@@ -201,12 +260,16 @@ describe.each([false, true])('moved bar with localOperationEnabled=%s', local =>
   it('keeps the source on refusal and removes the copy on save failure', async () => {
     const h = setup(local);
     h.change();
+    h.frame();
+    h.advance();
     await act(async () => { h.failures[0]!(new Error('save')); });
     expect(h.onError).toHaveBeenCalledOnce();
     expect(h.view.container.querySelector('button[aria-hidden]')).toBeNull();
     expect(h.positions()).toEqual([['300', '12px']]);
     h.refuse();
     h.change();
+    h.frame();
+    h.advance();
     expect(h.positions()).toEqual([['300', '12px']]);
   });
 });
