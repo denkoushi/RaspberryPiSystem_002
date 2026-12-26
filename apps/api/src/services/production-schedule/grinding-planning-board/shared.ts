@@ -237,6 +237,7 @@ export type PlanningSource = {
   baseWhere: Prisma.Sql;
   generationToken: string;
   rows: WinnerRow[];
+  incompleteLanes?: Set<string>;
   details: Map<string, RowDetail>;
   pieceSets?: Map<string, SessakuPieceSet>;
   progressRows: GrindingPlanningBoardProgressRow[];

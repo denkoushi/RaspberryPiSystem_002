@@ -110,10 +110,14 @@ const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 export function mergeRows(kept: Rows, added: Rows, replaced: Set<string>): Rows {
   const { source } = kept;
   const next = added.source;
+  const incompleteLanes = new Set(source.incompleteLanes);
+  for (const f of replaced) incompleteLanes.delete(f);
+  for (const f of next.incompleteLanes ?? []) incompleteLanes.add(f);
   return {
     names: { ...kept.names, ...added.names },
     source: {
       ...source,
+      incompleteLanes,
       rows: source.rows.concat(next.rows).sort((a, b) => compare(a.id, b.id)),
       progressRows: source.progressRows.concat(next.progressRows).sort((a, b) => compare(a.rowId, b.rowId)),
       details: new Map([...source.details, ...next.details].sort(([a], [b]) => compare(a, b))),

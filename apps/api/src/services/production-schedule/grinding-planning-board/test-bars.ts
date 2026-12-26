@@ -1,6 +1,7 @@
 import { orderChanges, recordChanges } from './target-changes.js';
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
 import { assertWritablePlanningItemIds } from '../missing-standard-hours-process.js';
+import { readLaneWinners } from './planning-source-cache.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { Prisma, type ProductionScheduleGrindingPlanningBoardTestBar } from '@prisma/client';
 import { boardTarget, testBarFields, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand, planningBoardTestBarBand, isValidTestBarMinutes, isValidTestBarPartName, TEST_BAR_MINUTES } from '@raspi-system/shared-types';
@@ -136,9 +137,10 @@ async function projectLaneRows(tx: Prisma.TransactionClient, siteKey: string, st
   referenceIds: readonly string[], options: LaneOptions, changedKeys?: SessakuPieceLogicalKey[]) {
   const order = options.category && options.category !== 'all' ? state.processStates[options.category].seibanOrder : state.seibanOrder;
   const inboundKeys = changedKeys ?? await readLaneCandidateKeys(tx, siteKey, resources, referenceIds);
-  const { cutoff } = resources.length || inboundKeys.length ? await readScheduleRowPresence(tx) : { cutoff: null };
-  const winners = resources.length || inboundKeys.length
-    ? await readWinnerRowsByFseibans(tx, order, { resourceCds: changedKeys ? [] : resources, inboundKeys, presenceCutoff: cutoff }) : [];
+  const presence = resources.length || inboundKeys.length ? await readScheduleRowPresence(tx) : undefined;
+  const winners = !presence ? []
+    : changedKeys ? await readWinnerRowsByFseibans(tx, order, { resourceCds: [], inboundKeys, presenceCutoff: presence.cutoff })
+      : await readLaneWinners(tx, siteKey, order, policy, options.category ?? 'all', presence, { resourceCds: resources, inboundKeys });
   const keys = winners.map((row) => sessakuPieceKeyFromRow(row.rowData));
   const pieceSets = await readSessakuPieceSetsByKeys(tx, keys, { exact: true });
   const itemKeys = keys.map((key) => {

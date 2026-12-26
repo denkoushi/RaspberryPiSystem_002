@@ -1,3 +1,5 @@
+import { projectChangedItems, projectCurrentItems } from './project-changed-items.js';
+export { projectCurrentItems } from './project-changed-items.js';
 import { orderChanges, recordChanges } from './target-changes.js';
 import { advanceVersion } from './seiban-write.js';
 import { changedOrderRows, changedOverrideValues, writeRankOverrides, type NextOverride } from './override-batch-write.js';
@@ -234,27 +236,6 @@ async function applyOverridesInTransaction(params: { strictLanes?: boolean; anch
   return { state: current.state, current, overrides, lanes };
 }
 
-export function projectCurrentItems(current: CurrentProjection, overrides: ReadonlyMap<string, ProductionScheduleGrindingPlanningBoardOverride>, placementOnly = false): Map<string, GrindingPlanningBoardItem> {
-  const common = {
-    placementOnly, dueSource: current.dueSource, resourceMinutes: current.resourceMinutes,
-    rows: current.rows,
-    pieceSets: current.pieceSets,
-    includePieces: true,
-    details: current.details,
-    ranks: current.ranks,
-    overrides,
-    progressRows: current.progressRows,
-    seibanOrder: stateOrder(current.state),
-    seibanOrderForResource: resourceSeibanOrder(current.state, current.policy),
-    isResourceInCategory: (resourceCd: string, category: GrindingPlanningBoardCategory) => isCategoryResource(resourceCd, category, current.policy)
-  };
-  const byItemId = new Map<string, GrindingPlanningBoardItem>();
-  for (const category of ['grinding', 'cutting'] as const) {
-    for (const item of projectGrindingPlanningBoard({ ...common, category }).allItems) byItemId.set(item.itemId, item);
-  }
-  return byItemId;
-}
-
 export async function updateGrindingPlanningBoardPins(params: { dueSource?: 'excel' | 'scaw'; siteKey: string; sourceRevision: string; items: Pick<OverrideRequest, 'itemId' | 'itemRevision' | 'overrideVersion'>[]; pinned: boolean }, op?: BoardOperation): Promise<GrindingPlanningBoardOverridesResponse> {
   return updateGrindingPlanningBoardOverrides({ ...params, items: params.items.map((item) => ({ ...item, orderPinned: params.pinned })) }, op);
 }
@@ -470,7 +451,7 @@ export async function updateGrindingPlanningBoardResourceOrder(params: {
       if (bandItems.length > MAX_ALTERNATE_RANK) throw new ApiError(400, '資源CD内のアイテム数が上限を超えています', undefined, 'RESOURCE_ORDER_LIMIT_EXCEEDED');
       const changed = changedOrderRows(params.siteKey, current.overrides, bandItems, [source.itemId]);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
-      const projectedItems = projectCurrentItems(current, overrides);
+      const projectedItems = projectChangedItems(current, overrides);
       return { sourceRevision: boardRevision(lockedState),
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projectedItems.values(), testBars, [resource], params.laneCategory),
         items: savedItemsWithLaterBars(projectedItems, ordered.filter((item) => !excluded.has(item.fseiban)).map((item) => item.itemId)) };
@@ -586,7 +567,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       if (move) {
         const applied = await applyOverridesInTransaction({ lockedCurrent: current, dueSource: params.dueSource, pieceKeys, client,
           siteKey: params.siteKey, sourceRevision: params.sourceRevision, requests: [move], sourceRowIds: sourceRows, policy, workCalendarModeByResource: new Map() });
-        current = { ...current, overrides: applied.overrides, byItemId: projectCurrentItems(current, applied.overrides) };
+        current = { ...current, overrides: applied.overrides, byItemId: projectChangedItems(current, applied.overrides) };
       }
       const registered = new Set(stateOrder(state));
       for (const request of items) {
@@ -612,7 +593,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       const moved = move ? [move.itemId] : params.movedIds === 'all' ? [] : params.movedIds ?? [];
       const changed = changedOrderRows(params.siteKey, current.overrides, rankedItemIds.map(id => current.byItemId.get(id)!), moved, pins, wholeLane);
       const overrides = await writeRankOverrides(client, current.overrides, changed);
-      const projected = projectCurrentItems(current, overrides);
+      const projected = projectChangedItems(current, overrides);
       const result = { restorePositions, sourceRevision: boardRevision(state),
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projected.values(), testBars, resources, params.laneCategory),
         items: savedItemsWithLaterBars(projected, itemIds) };
