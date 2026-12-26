@@ -20,7 +20,7 @@ vi.mock('../grinding-planning-board/state.js', () => ({
     seibanOrder.filter(value => !(uncheckedFseibans ?? []).includes(value)),
   ensurePlanningBoardState: vi.fn(), getOrCreateState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: [] }),
   lockState: vi.fn().mockResolvedValue({ id: 'board', seibanOrder: [], processStates: { grinding: { seibanOrder: [] }, cutting: { seibanOrder: [] } } }),
-  readState: vi.fn().mockResolvedValue({ seibanOrder: [] }),
+  readState: vi.fn().mockResolvedValue({ seibanOrder: [], processStates: { grinding: { seibanOrder: [] }, cutting: { seibanOrder: [] } } }),
   readStateUncheckedFseibans: vi.fn().mockResolvedValue([]), stateUncheckedFseibans: () => [],
   stateOrder: () => [], boardRevision: () => 'board', assertBoardRevision: vi.fn()
 }));

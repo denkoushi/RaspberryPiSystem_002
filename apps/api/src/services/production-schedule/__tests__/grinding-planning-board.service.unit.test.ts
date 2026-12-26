@@ -2585,7 +2585,7 @@ describe('bulk grinding resource order service', () => {
 
     expect(result.items.find((item) => item.itemId === hidden.itemId)?.alternateRank).toBe(hidden.alternateRank);
     expect(writeRanks).toHaveBeenCalledOnce();
-    expect(writeRanks.mock.calls[0]![0].values[4]).toEqual([hidden.itemId, source!.itemId, target!.itemId]);
+    expect(writeRanks.mock.calls[0]![0].values[4]).toEqual([source!.itemId, target!.itemId]); // the hidden row already has rank 1
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardOverride.upsert).not.toHaveBeenCalled();
   });
 
@@ -2622,8 +2622,8 @@ describe('bulk grinding resource order service', () => {
     expect(result.items.map((item) => item.itemId)).toEqual([source!.itemId, target!.itemId]);
     expect(writeRanks).toHaveBeenCalledOnce();
     const { values } = writeRanks.mock.calls[0]![0];
-    expect(values[4]).toEqual([source!.itemId, hidden.itemId, target!.itemId]);
-    expect(values[13]).toEqual([1, 2, 3]);
+    expect(values[4]).toEqual([source!.itemId, target!.itemId]);
+    expect(values[13]).toEqual([1, 3]); // the hidden row keeps rank 2 between them
     expect(mocks.prisma.productionScheduleGrindingPlanningBoardState.update).not.toHaveBeenCalled();
     expect(state.seibanOrder).toEqual(['ORDER-A', 'HIDDEN']);
   });

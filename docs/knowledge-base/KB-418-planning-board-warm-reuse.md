@@ -193,6 +193,16 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - **Measured** on a local copy of production data (Mac): lock wait of a completion, median 5.4 s to 0.2 s, max 5.8 s to 0.6 s. With 24 lots split during 200 s, 12 of 14 full board reads succeeded; the two 409s were first pages and never consecutive.
 - **Rejected**: pausing 30 s between splits. Reads still failed twice in a row, and about 1,600 waiting lots would have taken half a day.
 
+### Slow order saves on machine 021 (2026-12-25)
+
+- Symptom: undoing one move took 77.9 s at 17:56 JST. `resource-order/bulk` alone took 36.8 s and rewrote 3,940 of the 6,383 ranks on the machine; other kiosks' board reads slowed to 3–10 s for the next two minutes.
+- Cause: every order save renumbered the whole lane from 1. Completed bars leave gaps, so the next save closed them and rewrote bars nobody had moved (about 7 ms per row on the Pi).
+- Fix: `resourceOrderRanks` keeps the largest set of current ranks that still sorts correctly and numbers only the rest. A moved bar always gets a new rank: keeping rank 6383 at position 21 would push every later rank up to 12745. The first 10 bars always get 1–10 because the rank picker offers those numbers. A partial bulk request still numbers from 1.
+- Undoing a move to another machine (`restoreLanes`) uses the same numbering. It used to renumber each band from 1, so undoing one move into a lane with gaps wrote 6,373 rows; it now writes 1 (3.03 s to 1.71 s on the copy). Lanes that hold test bars still renumber from 1.
+- `entryOrder` now compares the whole lane before and after, so a request that holds only the renumbered bars still records the bar the user moved.
+- Limit: moving a bar far forward in a lane without gaps still writes every bar in between. Ranks below the tenth bar may differ from the position. Do not derive a position from `alternateRank`.
+- Measured on a production copy: the order save of 12/25 17:53 writes 1,574 rows instead of 4,195 and takes 1.53–1.54 s instead of 2.24–4.14 s; its undo takes 1.51–1.52 s instead of 2.00–2.17 s. Moving the last bar to position 20 still writes about 6,360 rows and takes the same 2.4 s as before. The time until board reads on other screens are back to normal after a save did not change.
+
 ### Larger continuation pages (2026-12-23)
 
 - With about 1,430 registered seibans the board holds 10,000 to 12,000 items. At 640 items per page the client read 17 to 19 continuation pages one after another, and every page repeated the per-board data and queries.

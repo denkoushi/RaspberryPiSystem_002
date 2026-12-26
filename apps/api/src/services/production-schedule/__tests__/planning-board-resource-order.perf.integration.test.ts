@@ -123,10 +123,14 @@ describe.skipIf(!hasDedicatedDatabase)('planning board resource order performanc
           saved = await readRanks();
           expect(saved).toHaveLength(60);
           expect(result.items).toHaveLength(60);
+          // Only the first ten ranks equal the position; later bars keep any rank that still sorts correctly.
+          const ranks = result.items.map((item) => item.alternateRank!);
+          expect(ranks.slice(0, 10)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+          expect(ranks.every((rank, i) => i === 0 || rank > ranks[i - 1]!)).toBe(true);
           let changed = 0;
           expected.forEach(({ itemId }, index) => {
             const before = previous.get(itemId)!;
-            const alternateRank = index + 1;
+            const alternateRank = ranks[index]!;
             const moved = before.alternateRank !== alternateRank;
             if (moved) changed++;
             const version = before.version + Number(moved);
@@ -135,7 +139,9 @@ describe.skipIf(!hasDedicatedDatabase)('planning board resource order performanc
               ...before, alternateRank, version, updatedAt: moved ? expect.any(Date) : before.updatedAt
             });
           });
-          expect(changed).toBe(op === 'adjacent' ? 2 : 60);
+          // This bulk request has no lane revisions, so the save cannot tell that it holds the whole lane and numbers from one.
+          if (op === 'bulk-reverse') expect(ranks).toEqual(ranks.map((_, i) => i + 1));
+          else expect(changed).toBe(op === 'adjacent' ? 2 : 11);
           items = result.items;
         }
         const queries = median(samples.map((s) => s.queries));

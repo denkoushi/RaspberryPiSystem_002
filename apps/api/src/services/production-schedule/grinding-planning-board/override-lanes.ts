@@ -4,6 +4,7 @@ import type { PlanningBoardRestorePosition, GrindingPlanningBoardCategory, Grind
 import { ApiError } from '../../../lib/errors.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { normalizeProductionScheduleResourceCd, type getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
+import { changedOrderRows, writeRankOverrides } from './override-batch-write.js';
 import { resolvePieceOverrideBase } from './piece-override-base.js';
 import { asRowData, type CurrentProjection, type OverrideRequest, type PlanningState, valueAsString } from './shared.js';
 import { readOverrides, readWinnerRowsByIds } from './source.js';
@@ -100,7 +101,11 @@ export async function restoreLanes(client: Prisma.TransactionClient, siteKey: st
     for (const group of slots.values()) group.sort((a, b) => anchored.get(a.itemId)!.sequence - anchored.get(b.itemId)!.sequence);
     const order = staying.flatMap((bar, i) => [...slots.get(i) ?? [], bar]).concat(slots.get(staying.length) ?? []);
     // An unranked lane falls back into place by itself; ranking it would freeze its due-date order.
-    if (order.some((bar, i) => bar !== lane[i])) await saveLane(client, siteKey, current, order, tests.nameUsedAt);
+    if (order.every((bar, i) => bar === lane[i])) continue;
+    const items = order.filter(bar => bar.kind !== 'test');
+    // Test bars take their rank from the position in the lane, so a mixed lane is numbered from one.
+    if (items.length < order.length) await saveLane(client, siteKey, current, order, tests.nameUsedAt);
+    else current.overrides = await writeRankOverrides(client, current.overrides, changedOrderRows(siteKey, current.overrides, items, [...anchored.keys()]));
   }
   return tests.testBars.length ? (await readPlanningTestBars(client, siteKey)).testBars : undefined;
 }
