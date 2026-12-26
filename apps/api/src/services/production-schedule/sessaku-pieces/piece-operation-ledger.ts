@@ -5,7 +5,8 @@ import type { FastifyRequest } from 'fastify';
 import { ApiError } from '../../../lib/errors.js';
 import { planningBarResource, savedPlanningLaneRevisions } from '../grinding-planning-board/lane-revisions.js';
 import { readState } from '../grinding-planning-board/state.js';
-import { readPlanningLanes, readPlanningTestBars } from '../grinding-planning-board/test-bars.js';
+import type { SessakuPieceLogicalKey } from './piece-key.js';
+import { readChangedPieceRows, readPlanningLanes, readPlanningTestBars } from '../grinding-planning-board/test-bars.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { stalePiece } from '../grinding-planning-board/board-revision-error.js';
 import { boardTransaction, type BoardOperation } from '../grinding-planning-board/board-transaction.js';
@@ -34,7 +35,7 @@ type Projection = { parents: Rows; pieces: Rows };
 
 export async function capturePieceRevisions(tx: Prisma.TransactionClient, current: Projection, params: {
   siteKey: string; parentItemId: string; laneCategory?: GrindingPlanningBoardCategory; dueSource?: 'excel' | 'scaw';
-}, op?: BoardOperation) {
+}, op?: BoardOperation, affected?: { key: SessakuPieceLogicalKey; rowId: string }[]) {
   const { siteKey, parentItemId, laneCategory, dueSource } = params;
   const related = (projection: Projection) => [...projection.parents.filter(row => row.itemId === parentItemId),
     ...projection.pieces.filter(row => row.parentItemId === parentItemId)];
@@ -46,18 +47,31 @@ export async function capturePieceRevisions(tx: Prisma.TransactionClient, curren
   const policy = await getResourceCategoryPolicy({ siteKey }, tx);
   // Replacements inherit placement or fall back to the original resource.
   const resources = new Set(rows.flatMap(row => [planningBarResource(row), row.originalResourceCd]));
-  const read = async () => {
-    const cds = [...resources].filter((cd): cd is string => cd != null);
-    const lane = await readPlanningLanes(tx, siteKey, state, policy, dueSource, cds, [],
-      { placementOnly: true, category: laneCategory, lockRows: false });
-    const { testBars } = await readPlanningTestBars(tx, siteKey, cds);
-    return savedPlanningLaneRevisions(lane, lane.byItemId.values(), testBars, [...resources], laneCategory);
-  };
-  const previousLaneRevisions = await read();
+  const codes = () => [...resources].filter((cd): cd is string => cd != null);
+  const read = (cds: string[]) => readPlanningLanes(tx, siteKey, state, policy, dueSource, cds, [],
+    { placementOnly: true, category: laneCategory, lockRows: false });
+  const known = codes();
+  const lane = await read(known);
+  const { testBars } = await readPlanningTestBars(tx, siteKey, known);
+  const revisions = (items: Iterable<Rows[number]>) =>
+    savedPlanningLaneRevisions(lane, items, testBars, [...resources], laneCategory);
+  const previousLaneRevisions = revisions(lane.byItemId.values());
   for (const [key, revision] of Object.entries(previousLaneRevisions)) op.expected['lane:' + key] = revision;
-  return { previousItemRevisions, previousLaneRevisions, afterLanes: (after: Projection) => {
+  return { previousItemRevisions, previousLaneRevisions, afterLanes: async (after: Projection) => {
     for (const row of related(after)) resources.add(planningBarResource(row));
-    return read();
+    const extra = codes().filter(cd => !known.includes(cd));
+    if (extra.length) testBars.push(...(await readPlanningTestBars(tx, siteKey, extra)).testBars);
+    if (!affected) return revisions((await read(codes())).byItemId.values());
+    const changed = await readChangedPieceRows(tx, siteKey, lane, known,
+      laneCategory, affected.map(row => row.key));
+    const removed = new Set(affected.map(row => row.rowId));
+    const items = new Map([...lane.byItemId].filter(([, item]) => !removed.has(item.sourceRowId)));
+    for (const [id, item] of changed.byItemId) items.set(id, item);
+    if (extra.length) {
+      const added = await read(extra);
+      for (const [id, item] of added.byItemId) items.set(id, item);
+    }
+    return revisions(items.values());
   } };
 }
 

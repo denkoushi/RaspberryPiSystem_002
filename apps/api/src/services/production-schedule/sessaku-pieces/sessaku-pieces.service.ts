@@ -326,7 +326,9 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
       const laterBefore = params.audit ? await timed(params.audit, 'laterAuditMs', () => readLaterPieceAuditSnapshots(tx, [key])) : [];
       if (params.audit?.timing) params.audit.timing.siteCount = sites.length;
       const current = await timed(params.audit, 'beforeProjectionMs', () => projection(tx, params.siteKey, key, false, undefined, undefined, undefined, params.dueSource));
-      const { previousItemRevisions, previousLaneRevisions, afterLanes } = await capturePieceRevisions(tx, current, params, params.audit?.boardOperation);
+      const { previousItemRevisions, previousLaneRevisions, afterLanes } = await capturePieceRevisions(tx, current, params, params.audit?.boardOperation,
+        params.lockOperationDefinition || later.some(process => !process.rowId) ? undefined
+          : [{ key, rowId: winner.id }, ...later.map(process => ({ key: process.key, rowId: process.rowId! }))]);
       await params.verifyMount?.(tx, winner.id);
       const writeStarted = performance.now();
       const beforeProjectionMs = params.audit?.timing?.beforeProjectionMs ?? 0;

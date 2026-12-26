@@ -13,7 +13,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { normalizeGrindingPlanningBoardResourceCd, sortGrindingPlanningBoardProjectionItems } from '../grinding-planning-board-projection.js';
 import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
-import { lockSessakuPieceParts, encodeSessakuPieceKey, readSessakuPieceSetsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
+import { type SessakuPieceLogicalKey, lockSessakuPieceParts, encodeSessakuPieceKey, readSessakuPieceSetsByKeys, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
 import { mergeScheduleSourceOrder, readScheduleSourceExcludedFseibans } from './schedule-source.js';
 import { STRING_TRIM_CHARACTERS, assertItemRevision, isCategoryResource, resourceOrderLaneCd, type CurrentProjection, type DbClient } from './shared.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
@@ -115,16 +115,30 @@ export async function readPlanningLaneResource(tx: Prisma.TransactionClient, sit
   return normalizeGrindingPlanningBoardResourceCd(override?.overrideResourceCd) ?? normalizeGrindingPlanningBoardResourceCd(key.fsigencd);
 }
 
-/** Hydrate only parents which contribute bars to the requested resources, plus explicit references. */
+type LaneOptions = {
+  category?: GrindingPlanningBoardCategory; includeProgress?: boolean; extraRowIds?: readonly string[];
+  placementOnly?: boolean; lockRows?: boolean; completionItem?: GrindingPlanningBoardItem;
+};
+
 export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: string, state: CurrentProjection['state'],
-  policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[], referenceIds: readonly string[] = [], options: {
-    category?: GrindingPlanningBoardCategory; includeProgress?: boolean; extraRowIds?: readonly string[]; placementOnly?: boolean; lockRows?: boolean;
-  } = {}) {
+  policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[], referenceIds: readonly string[] = [], options: LaneOptions = {}) {
+  return projectLaneRows(tx, siteKey, state, policy, dueSource, resources, referenceIds, options);
+}
+
+export function readChangedPieceRows(tx: Prisma.TransactionClient, siteKey: string, lane: CurrentProjection,
+  resources: string[], category: GrindingPlanningBoardCategory | undefined, keys: SessakuPieceLogicalKey[]) {
+  return projectLaneRows(tx, siteKey, lane.state, lane.policy, lane.dueSource, resources, [],
+    { category, placementOnly: true, lockRows: false }, keys);
+}
+
+async function projectLaneRows(tx: Prisma.TransactionClient, siteKey: string, state: CurrentProjection['state'],
+  policy: CurrentProjection['policy'], dueSource: CurrentProjection['dueSource'], resources: string[],
+  referenceIds: readonly string[], options: LaneOptions, changedKeys?: SessakuPieceLogicalKey[]) {
   const order = options.category && options.category !== 'all' ? state.processStates[options.category].seibanOrder : state.seibanOrder;
-  const inboundKeys = await readLaneCandidateKeys(tx, siteKey, resources, referenceIds);
+  const inboundKeys = changedKeys ?? await readLaneCandidateKeys(tx, siteKey, resources, referenceIds);
   const { cutoff } = resources.length || inboundKeys.length ? await readScheduleRowPresence(tx) : { cutoff: null };
   const winners = resources.length || inboundKeys.length
-    ? await readWinnerRowsByFseibans(tx, order, { resourceCds: resources, inboundKeys, presenceCutoff: cutoff }) : [];
+    ? await readWinnerRowsByFseibans(tx, order, { resourceCds: changedKeys ? [] : resources, inboundKeys, presenceCutoff: cutoff }) : [];
   const keys = winners.map((row) => sessakuPieceKeyFromRow(row.rowData));
   const pieceSets = await readSessakuPieceSetsByKeys(tx, keys, { exact: true });
   const itemKeys = keys.map((key) => {
@@ -152,8 +166,13 @@ export async function readPlanningLanes(tx: Prisma.TransactionClient, siteKey: s
   if (options.lockRows !== false) await lockPlanningSourceRows(tx, [...new Set([...rowIds, ...(options.extraRowIds ?? [])])].sort());
   // Other operations of these parts contribute only to the displayed completion totals.
   const progressScope = options.includeProgress ? (await readWinnerProgressRows(tx, order, scoped.map(({ key }) => key))).filter((row) => !rowIds.has(row.id)) : [];
-  return resolveCurrentProjectionInTransaction({ client: tx, siteKey, dueSource, sourceRowIds: [...rowIds], itemIds: [], policy, placementOnly: options.placementOnly,
-    preloaded: { state, rows, overrides, pieceSets, progressScope } });
+  const item = options.completionItem;
+  const reuse = item?.kind === 'row' && rowIds.has(item.sourceRowId) ? item : undefined;
+  const pending = reuse ? rows.filter(row => row.id !== reuse.sourceRowId) : rows;
+  const lane = await resolveCurrentProjectionInTransaction({ client: tx, siteKey, dueSource, sourceRowIds: [...rowIds], itemIds: [], policy, placementOnly: options.placementOnly,
+    preloaded: { state, rows: pending, overrides, pieceSets, progressScope } });
+  if (reuse) lane.byItemId.set(reuse.itemId, reuse);
+  return lane;
 }
 type ReadLane = (resourceCd: string | null | undefined, referenceIds?: readonly string[], lockRows?: boolean) => Promise<CurrentProjection>;
 
