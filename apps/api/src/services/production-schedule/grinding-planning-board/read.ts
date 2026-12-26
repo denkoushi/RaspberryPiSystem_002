@@ -1,3 +1,4 @@
+import { ProjectionCache } from './projection-cache.js';
 import { isSourceUnchanged, readSourceSnapshot } from './planning-source-delta.js';
 import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
 import { boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
@@ -167,7 +168,7 @@ function filterCompletion(items: GrindingPlanningBoardItem[], filter: PlanningPa
     : filter === 'incomplete' ? items.filter(item => !item.isCompleted || item.quantityWarning) : items;
 }
 
-async function buildPlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext): Promise<{ started: number; orderedIds: readonly string[]; payload: PlanningSnapshotPayload }> {
+async function buildPlanningPayload(client: Prisma.TransactionClient, context: PlanningPayloadContext) {
   const { params, perf, stateForRead, generationBeforeRead, order, selected, excludedFseibans, completionFilter, includeLoad, includeLaneRevisions } = context;
   const scope = context.mountScope ?? perf.measure('resources', () => readPlanningResourceCandidates(client, params.plant));
   const [plantScope, prepared, missingStandardHoursRows] = await Promise.all([scope,
@@ -180,21 +181,14 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
   const { source, names } = prepared;
   // The resource-minutes reader already fans out to three reads internally.
   const resourceMinutes = await getGrindingPlanningBoardResourceMinutes({ siteKey: params.siteKey }, client);
+  const previous: OrderedPayload | undefined = context.reusablePayloads.get(context.cacheKey);
+  const cache = previous?.cache ?? { main: new ProjectionCache(), pair: new ProjectionCache() };
   const projection = await perf.measure('projection', () => projectCurrentBoard({
     cachedOverrides: includeLoad ? undefined : planningOverrides(client, params.siteKey, context.snapshot, generationBeforeRead.components),
-    policy: prepared.policy, plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names)), source }));
+    policy: prepared.policy, plantScope, missingStandardHoursRows, resourceMinutes, includePieces: params.includePieces, dueSource: params.dueSource, client, siteKey: params.siteKey, category: params.category, view: params.view, state: stateForRead, selectedFseibans: new Set(selected), machineNames: new Map(Object.entries(names)), source }, cache));
   const filtered = filterCompletion(projection.items, completionFilter);
-  if (includesCutting(params.category)) {
-    await attachPlanningBoardCompletionBlinks(client, filtered);
-    // Only blinking, completed non-warning items differ in the unfiltered backing list of an incomplete page.
-    if (context.cacheKey === context.fullKey) for (const item of filtered) {
-      if (!item.completionBlinking || item.quantityWarning) continue;
-      const plain = { ...item };
-      delete plain.completionBlinking;
-      delete plain.completionBlinkCreatedAt;
-      withoutBlink.set(item, plain);
-    }
-  }
+  if (includesCutting(params.category)) await attachPlanningBoardCompletionBlinks(client, filtered, projection.items,
+    context.cacheKey === context.fullKey ? withoutBlink : undefined);
   // includeLoad always aggregates pieces, regardless of the board projection includePieces flag.
   const [loadPresence, loadWinners] = includeLoad ? await Promise.all([readScheduleRowPresence(client), resolveLeaderboardMaterializedWinnersWithGenerationCache(client, { planningSnapshot: true, generationToken: source.generationToken })]) : [];
   const [tests, loadSummary] = await Promise.all([readPlanningTestBars(client, params.siteKey), includeLoad ? perf.measure('loadSummary', () => readGrindingPlanningBoardLoadSummary({
@@ -239,10 +233,10 @@ async function buildPlanningPayload(client: Prisma.TransactionClient, context: P
   if (projection.splitRows.length) splitSeibans.set(payload, new Set(projection.splitRows.map(row =>
     valueAsString(asRowData(row.rowData), 'FSEIBAN'))));
   prepared.retain();
-  return { started: prepared.started, orderedIds, payload };
+  return { started: prepared.started, orderedIds, payload, cache };
 }
 
-type OrderedPayload = ReusablePlanningPayload & { readOrder?: number };
+type OrderedPayload = ReusablePlanningPayload & { readOrder?: number; cache?: { main: ProjectionCache; pair: ProjectionCache } };
 
 function retainPlanningPayload(entries: Map<string, OrderedPayload>, key: string, entry: OrderedPayload): void {
   const current = entries.get(key);
@@ -255,11 +249,11 @@ function retainPlanningPayload(entries: Map<string, OrderedPayload>, key: string
 async function buildReusablePlanningPayload(client: Prisma.TransactionClient, { context, lastUsedAtMs }: PlanningPayloadBuildRequest): Promise<PlanningPayloadBuild> {
   const { cacheKey, reusablePayloads, params, request } = context;
   const generationToken = cacheKey === context.fullKey ? context.token : context.snapshotToken;
-  const { started, orderedIds, payload } = await buildPlanningPayload(client, cacheKey === context.fullKey
+  const { started, orderedIds, payload, cache } = await buildPlanningPayload(client, cacheKey === context.fullKey
     ? { ...context, selected: context.order, includeLaneRevisions: !!request.includePieces, completionFilter: 'all' }
     : context);
   retainPlanningPayload(reusablePayloads, cacheKey, {
-    readOrder: context.readOrder, siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload,
+    cache, readOrder: context.readOrder, siteKey: params.siteKey, generationToken, orderedRowIds: orderedIds, payload,
     request: cacheKey === context.fullKey ? context.fullRequest : request,
     snapshot: context.snapshot, expiresAtMs: started + REUSABLE_PLANNING_PAYLOAD_TTL_MS, lastUsedAtMs
   });
@@ -566,7 +560,7 @@ export async function readMovedLaneItems(client: DbClient, siteKey: string, cate
   // A source or piece change during the read requires the normal board refresh.
   if (rows.some(row => byId.get(row.itemId)?.itemRevision !== row.itemRevision)) return;
   const page = rows.map(row => byId.get(row.itemId)!);
-  if (includesCutting(category)) await attachPlanningBoardCompletionBlinks(client, page);
+  if (includesCutting(category)) await attachPlanningBoardCompletionBlinks(client, page, projection.items);
   return boardPageItems(siteKey, page, projection.items, undefined, partners,
     cd => resourceProcess(cd, saved.policy) === 'grinding', perf);
 }

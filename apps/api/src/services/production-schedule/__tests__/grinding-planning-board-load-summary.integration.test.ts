@@ -1,3 +1,4 @@
+import { projectWithLoad } from './project-with-load.js';
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { randomUUID } from 'node:crypto';
 
@@ -490,7 +491,7 @@ describeIntegration('grinding planning board lightweight load summary integratio
       for (const row of rows) input.overrides.set(buildGrindingPlanningBoardRowItemId(row.data), {
         overrideResourceCd: 'G-02', overrideDueDate: null, alternateRank: null, version: 1
       });
-      const projection = projectGrindingPlanningBoard({ ...input, category: 'grinding', seibanOrder: [], ranks: { rows: new Map() },
+      const projection = projectWithLoad({ ...input, category: 'grinding', seibanOrder: [], ranks: { rows: new Map() },
         includePieces: true, pieceSets: await readSessakuPieceSets(db(), input.rows),
         resourceMinutes: await getGrindingPlanningBoardResourceMinutes({ siteKey: fixture.siteKey }) });
       expect(projection.load).toEqual(aggregate.load);
@@ -584,7 +585,7 @@ describeIntegration('grinding planning board lightweight load summary integratio
       winnerRowIds: fixture.rowIds
     });
     expect(summaryWithoutSplits).toEqual(fallbackSummaryWithoutSplits);
-    const full = projectGrindingPlanningBoard({
+    const full = projectWithLoad({
       ...projectionInput(fixture),
       ranks: { rows: new Map() },
       category: 'grinding',
@@ -666,7 +667,7 @@ describeIntegration('grinding planning board lightweight load summary integratio
           PRODUCTION_SCHEDULE_DASHBOARD_ID, [row.id]) });
       const enumeration = await summaryReader()({ ...params, winnerRowIds: [row.id] });
       const input = projectionInput(fixture); input.rows = input.rows.filter((entry) => entry.id === row.id); input.overrides = new Map();
-      const projection = projectGrindingPlanningBoard({ ...input, includePieces: true,
+      const projection = projectWithLoad({ ...input, includePieces: true,
         pieceSets: await readSessakuPieceSets(db(), input.rows), ranks: { rows: new Map() },
         category: 'grinding', seibanOrder: [row.data.FSEIBAN!], isResourceInCategory: params.isResourceInCategory });
       expect(projection.items).toHaveLength(2);
@@ -773,7 +774,7 @@ describeIntegration('grinding planning board lightweight load summary integratio
       input.rows = input.rows.filter((entry) => entry.id === row!.id);
       input.details.get(row!.id)!.orderSupplements = [];
       input.overrides = new Map();
-      const projection = projectGrindingPlanningBoard({ ...input, includePieces: true,
+      const projection = projectWithLoad({ ...input, includePieces: true,
         pieceSets: await readSessakuPieceSets(db(), input.rows), ranks: { rows: new Map() },
         category: 'grinding', seibanOrder: [String(row!.data.FSEIBAN)], isResourceInCategory: params.isResourceInCategory });
       expect(sql).toEqual(enumeration);
@@ -816,7 +817,7 @@ describeIntegration('grinding planning board lightweight load summary integratio
       const input = projectionInput(fixture);
       input.rows = input.rows.filter((row) => rowIds.includes(row.id));
       input.overrides = new Map();
-      const projection = projectGrindingPlanningBoard({ ...input, includePieces: true,
+      const projection = projectWithLoad({ ...input, includePieces: true,
         pieceSets: await readSessakuPieceSets(db(), input.rows), ranks: { rows: new Map() },
         category: 'grinding', seibanOrder: rows.map((row) => String(row.data.FSEIBAN)),
         isResourceInCategory: params.isResourceInCategory });
