@@ -115,7 +115,7 @@ export function usePlanningBoardPageGantt({ localBase, movedBar,
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
-  const baseGantt = usePlanningBoardGantt({ plant, holdLayout: movedBar?.holding,
+  const baseGantt = usePlanningBoardGantt({ plant,
     saveSettings: localOperationEnabled ? async requests => {
       try {
         if (!localBase || !outbox || !gate.attemptLocal()) throw new Error();

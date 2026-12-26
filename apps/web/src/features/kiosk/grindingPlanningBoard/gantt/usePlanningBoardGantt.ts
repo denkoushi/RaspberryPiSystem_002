@@ -29,7 +29,6 @@ const EMPTY_ITEMS: GanttLayoutOptions['items'] = [];
 export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' | 'dailyHoursByResource' | 'runsThroughBreaks'> & {
   saveSettings?: (requests: Exclude<import('@raspi-system/shared-types').PlanningBoardSettingsRequest, { operationType: 'same-model-resource-groups' }>[]) => Promise<void>;
   enabled: boolean;
-  holdLayout?: boolean;
   machineSelectionLocked?: boolean;
   enteredOrderSupported?: boolean;
   plant?: ProductionSchedulePlant;
@@ -151,7 +150,6 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const effectiveView = singleResourceCd ? 'resource' : view;
   const previous = useRef<{ options: GanttLayoutOptions; layout: ReturnType<typeof buildPlanningBoardGanttLayout> } | null>(null);
   const computed = useMemo(() => {
-    if (options.holdLayout && previous.current) return previous.current;
     // Cheap values first: a clock tick must not walk every item before it rebuilds.
     const inputs: GanttLayoutOptions = {
       now, today, scale, mode: effectiveMode, view: effectiveView, allocation, category,
@@ -163,7 +161,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     const layout = previous.current && sameGanttValue(previous.current.options, inputs)
       ? previous.current.layout : buildPlanningBoardGanttLayout(inputs);
     return { options: inputs, layout };
-  }, [options.holdLayout, layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
+  }, [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
   useLayoutEffect(() => { previous.current = computed; }, [computed]);
   const { layout } = computed;
   const [selectingTestBarPosition, setSelectingTestBarPosition] = useState(false);

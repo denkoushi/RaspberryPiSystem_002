@@ -326,10 +326,8 @@ export function PlanningBoardPage() {
     setDueDetailTargetFseiban(keepRegistered); setDueDetailFseiban(keepRegistered); setOpenFseibans(prune);
   }, [registeredFseibans]);
 
-  const paintedItems = useRef(arrivalItems);
-  useLayoutEffect(() => { if (!movedBar.holding) paintedItems.current = arrivalItems; }, [arrivalItems, movedBar.holding]);
   const { itemsBySeiban, sortedItemsBySeiban, machineNames, visibleItems, specialDueCounts, selectedItemIds, selectedVisibleItems } = usePlanningBoardPageItems({
-    displayItems: movedBar.holding ? paintedItems.current : arrivalItems, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
+    displayItems: arrivalItems, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
   });
   const editorItems = editorSnapshot?.retry ? refreshedPlanningEditorItems(editorSnapshot.items, data?.items ?? EMPTY_ITEMS) : editorSnapshot?.items ?? [];
   const resourceDragDisabled = tableWriteBlocked;
