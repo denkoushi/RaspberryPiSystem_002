@@ -32,17 +32,20 @@ const move = (id: string, order: string[]): PlanningBoardOperationRequest => ({ 
   payload: { ...guard, items: order.map(ref), move: { ...ref(id), expectedMountedResourceCd: null, resourceCd: 'B' } } });
 const undo: PlanningBoardOperationRequest = { operationType: 'overrides',
   payload: { ...guard, items: [{ ...ref('i'), expectedMountedResourceCd: null, resourceCd: 'A', alternateRank: 1 }] } };
-const orderOf = (board: Confirmed['board']) => ['A', 'B'].map(cd =>
-  planningBoardLaneBars(cd, board.items, undefined, board.registeredFseibans, board).map(i => i.itemId).join('')).join('|');
+const lane = (board: Confirmed['board'], cd: string) =>
+  planningBoardLaneBars(cd, board.items, undefined, board.registeredFseibans, board).map(i => i.itemId);
+const orderOf = (board: Confirmed['board']) => ['A', 'B'].map(cd => lane(board, cd).join('')).join('|');
 
 async function setup() {
   device.devicePartition = 'd';
   const writes: { resolve: () => void; reject: (error: unknown) => void }[] = [];
   let stored: OutboxData | undefined;
   let marker: string | undefined;
+  let closed = false;
   vi.mocked(openDB).mockResolvedValue({
-    close: vi.fn(),
+    close: () => { closed = true; },
     transaction(_name: string, mode: string) {
+      if (closed) throw new DOMException('closing', 'InvalidStateError');
       const ready = mode === 'readwrite' ? new Promise<void>((resolve, reject) => writes.push({ resolve, reject })) : Promise.resolve();
       return { done: Promise.resolve(), abort: vi.fn(), store: {
         async get(key: string) {
@@ -100,7 +103,7 @@ async function setup() {
       if (writes.length) { await finish(); idle = 0; } else idle++;
     }
   }
-  return { view, current, write, finish, drain, frames, onFailed, onError, onSaved, undone, stored: () => stored };
+  return { view, current, write, finish, drain, frames, onFailed, onError, onSaved, undone, stored: () => stored, closed: () => closed };
 }
 
 it('moves on the first saving render, rolls back a rejected save and accepts another move', async () => {
@@ -294,10 +297,19 @@ it('keeps an unmounted store from publishing its late save into a new view', asy
   second.view.unmount();
 });
 
+it('stores the accepted edits before an unmounted page closes the database', async () => {
+  const h = await setup();
+  h.write(move('i', ['i']));
+  h.write(move('j', ['j', 'i']), ['j', 'i']);
+  h.write(pin('j'), ['j']);
+  h.view.unmount();
+  await h.drain();
+  expect(h.stored()?.operations.map(op => op.operationType)).toEqual(['resource-move', 'resource-move', 'pins']);
+  expect(h.closed()).toBe(true);
+});
+
 // Every pair of edits on the same bar, with the second one made before the first one is saved.
 type Edit = { shown: boolean; make: (board: Confirmed['board']) => PlanningBoardOperationRequest };
-const lane = (board: Confirmed['board'], cd: string) =>
-  planningBoardLaneBars(cd, board.items, undefined, board.registeredFseibans, board).map(i => i.itemId);
 const piece = { ...guard, fhincd: 'P', parentItemId: 'j', expectedPieceSetVersion: 0, expectedItemRevisions: {}, itemRevision: 'rj' };
 const edits: Record<string, Edit> = {
   '別の機械へ移動': { shown: true, make: board => move('j', ['j', ...lane(board, 'B').filter(id => id !== 'j')]) },

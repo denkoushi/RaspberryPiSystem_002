@@ -102,6 +102,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   const optedOut = useRef(false);
   const moves = useRef<PendingMove[]>([]);
   const lastMove = useRef<PendingMove | undefined>(undefined);
+  const saves = useRef(new Set<Promise<void>>());
   const active = useRef<Store | undefined>(undefined);
   const replay = useCallback(async () => {
     const store = active.current;
@@ -112,6 +113,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
 
   useLayoutEffect(() => {
     if (!enabled || !site) return;
+    const accepted = saves.current;
     let disposed = false;
     optedOut.current = false;
     const identity = getResolvedClientKey();
@@ -153,7 +155,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       active.current = undefined;
       setPreviews([]);
       moves.current = [];
-      void store?.close().catch(() => undefined);
+      // The operator already sees these edits, so store them before closing.
+      void Promise.allSettled(accepted).then(() => store?.close()).catch(() => undefined);
     };
   }, [enabled, gate, site, replay]);
 
@@ -196,12 +199,14 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       const earlier = followingUp ? [] : moves.current.filter(other => overlaps(other.op, op));
       return earlier.length ? Promise.all(earlier.map(other => other.save)) : undefined;
     });
+    saves.current.add(save);
     if (move) { move.save = save; moves.current = [...moves.current, move]; lastMove.current = move; }
     try { await save; }
     catch (error) {
       if (store === active.current && !(error instanceof PlanningBoardOutboxPreconditionError)) setFailed(true);
       throw error;
     } finally {
+      saves.current.delete(save);
       moves.current = moves.current.filter(other => other !== move);
       if (move) setPreviews(previous => previous.filter(op => op !== move!.op));
       setSaving(count => count - 1);
