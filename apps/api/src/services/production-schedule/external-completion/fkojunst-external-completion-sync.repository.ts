@@ -1,6 +1,6 @@
 import { buildMaxProductNoRankedRowsSql } from '../row-resolver/max-product-no-winner-materialization.js';
 import { filterPieceSyncKeys, type PieceWinnerState } from '../sessaku-pieces/piece-sync-filter.js';
-import { acquireSessakuPieceBoardStateLocks, encodeSessakuPieceKey, findSessakuPieceWinner, lockSessakuPieceParts, sessakuPieceLockName, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
+import { acquireSessakuPieceBoardStateLocks, encodeSessakuPieceKey, findSessakuPieceWinner, LIVE_PIECE_SET, lockSessakuPieceParts, sessakuPieceLockName, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { synchronizeSessakuPieceSources } from '../sessaku-pieces/piece-sync.js';
 import { prelockPlanningSourceWrites } from '../grinding-planning-board/source-row-lock.js';
@@ -171,7 +171,7 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
     FROM "pending" p JOIN "CsvDashboardRow" r ON r."id" = p."id" ORDER BY p."id"`;
   const proposed = new Map(pending.map(row => [row.id, row.isExternallyCompleted]));
   const sets = await executor.productionScheduleSessakuPieceSet.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ...LIVE_PIECE_SET }
   });
   const winnerIdBySetKey = new Map<string, string | null>(sets.map(set => [encodeSessakuPieceKey(set), null]));
   if (sets.length) {
@@ -197,15 +197,9 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
   if (!parts.size) return 0;
   const targets = [...parts.values()];
   await lockSessakuPieceParts(executor, targets);
-  const locked = await executor.$queryRaw<SetKey[]>`
-    SELECT s."id", s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo"
-    FROM "ProductionScheduleSessakuPieceSet" s
-    JOIN jsonb_to_recordset(${JSON.stringify(targets.map(({ fseiban, fhincd }) => ({ fseiban, fhincd })))}::jsonb)
-      AS part(fseiban text, fhincd text) USING (fseiban, fhincd)
-    WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      AND (s."sourcePieceSetId" IS NOT NULL OR EXISTS (
-        SELECT 1 FROM "ProductionScheduleSessakuPiece" p WHERE p."pieceSetId" = s."id"
-      ))`;
+  const locked = (await executor.productionScheduleSessakuPieceSet.findMany({
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: { in: [...new Set(targets.map(key => key.fseiban))] }, ...LIVE_PIECE_SET }
+  })).filter(set => parts.has(sessakuPieceLockName(set)));
   if (locked.length || pending.length) await acquireSessakuPieceBoardStateLocks(executor);
   const order = new Map(sets.map((set, index) => [set.id, index]));
   locked.sort((a, b) => (order.get(a.id) ?? sets.length) - (order.get(b.id) ?? sets.length));
@@ -306,7 +300,7 @@ async function planPieces(executor: Prisma.TransactionClient, sets: SetKey[],
     const chunk = new Set(fseibans.slice(i, i + PIECE_READ_SEIBANS));
     const group = sets.filter(set => chunk.has(set.fseiban));
     const live = await executor.productionScheduleSessakuPieceSet.findMany({
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: group.map(set => set.id) }, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] },
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: group.map(set => set.id) }, ...LIVE_PIECE_SET },
       include: { pieces: { include: { opCompletions: { select: { opNo: true } }, opSplits: { select: { fromOpNo: true, sourceResourceCd: true } } } } }
     });
     for (const set of live) set.pieces.sort((a, b) => a.position - b.position);
