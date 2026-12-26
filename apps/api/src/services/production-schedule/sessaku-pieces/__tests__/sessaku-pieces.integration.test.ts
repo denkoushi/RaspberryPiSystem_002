@@ -3819,6 +3819,28 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect(await readSessakuPieceSet(prisma, key())).toBeNull();
   });
 
+  it('completes a piece while an import transaction still holds the mail critical lock', async () => {
+    const { pieces } = await split();
+    let ready!: () => void, release!: () => void;
+    const locked = new Promise<void>((resolve) => { ready = resolve; });
+    const unlock = new Promise<void>((resolve) => { release = resolve; });
+    const mail = reader.$transaction(async (tx) => {
+      await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+      ready(); await unlock;
+      await tx.productionScheduleFkojunstMailStatus.create({ data: { csvDashboardId: dashboardId, csvDashboardRowId: rowId,
+        sourceCsvDashboardId: site, fkojun: '1', fkoteicd: '1', fsezono: '123', statusCode: 'C', sourceUpdatedAt: new Date() } });
+      await replaceAllWinnerExternalCompletionStatesFromMailSync(tx, true);
+    }, { timeout: 30000, maxWait: 15000 });
+    await locked;
+    const pending = complete(pieces[0]!);
+    const first = await Promise.race([pending.then(() => 'completed'), new Promise((resolve) => { setTimeout(resolve, 5000, 'waiting'); })]);
+    release(); await mail; await pending;
+    expect(first).toBe('completed');
+    // The import then reads the saved completion and publishes the whole part as externally completed.
+    expect((await readSessakuPieceSet(prisma, key()))!.pieces.map((piece) => piece.isCompleted)).toEqual([true, false]);
+    expect(await prisma.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: rowId } })).toMatchObject({ isCompleted: true });
+  });
+
   it('turns JIT off only for the transaction of a lane read with inbound keys', async () => {
     const jit = async (client: Prisma.TransactionClient | typeof prisma) =>
       (await client.$queryRaw<Array<{ jit: string }>>`SELECT current_setting('jit') AS "jit"`)[0]!.jit;

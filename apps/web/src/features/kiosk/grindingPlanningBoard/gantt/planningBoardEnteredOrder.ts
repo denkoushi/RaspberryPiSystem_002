@@ -1,4 +1,4 @@
-import { isEnteredPlanningBoardBar, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
+import { CONTIGUOUS_RANKS, isEnteredPlanningBoardBar, laneHasEnteredPiece, planningBoardRankBand, resourceOrderRanks } from '@raspi-system/shared-types';
 
 import { resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
@@ -43,7 +43,12 @@ export function planEnteredOrder(
     if (resourceOf(item) !== resource) patch(item.itemId, { resourceCd: resource });
   };
   const rank = (lane: readonly GrindingPlanningBoardBar[]) => {
-    lane.forEach((item, index) => { if (item.alternateRank !== index + 1 || patches.get(item.itemId)?.resourceCd !== undefined) patch(item.itemId, { alternateRank: index + 1 }); });
+    const ranks = resourceOrderRanks(lane.map(item =>
+      (action.kind === 'drop' && ids.has(item.itemId)) || patches.has(item.itemId) ? null : item.alternateRank), CONTIGUOUS_RANKS);
+    lane.forEach((item, i) => {
+      if (item.alternateRank !== ranks[i] || patches.get(item.itemId)?.resourceCd !== undefined)
+        patch(item.itemId, { alternateRank: ranks[i] });
+    });
   };
   const laneFor = (resource: string) => (order[resource] ?? []).map(id => byId.get(id)!);
 
@@ -95,6 +100,7 @@ export function planEnteredOrder(
       const sourceResource = resourceOf(source);
       if (source.entered) move(target, sourceResource);
       else patch(target.itemId, { entered: false, alternateRank: null });
+      if (source.entered) ids.add(target.itemId);
       const swap = (item: GrindingPlanningBoardBar) =>
         item === target ? source : item === source && source.entered ? target : item;
       rank(lane.filter(item => item !== source || source.entered).filter(isEnteredPlanningBoardBar).map(swap));

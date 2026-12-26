@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, firstCountingPlanningBoardBar, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, firstCountingPlanningBoardBar, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardRankBand, planningBoardTestBarBand, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
 import { DAY_MS, JST_OFFSET_MS } from '../../../../lib/time-constants';
 import { isVisibleByArrival } from '../../isVisibleByArrival';
@@ -396,8 +396,17 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
             first.parentItemId === item.parentItemId && first.alternateRank === item.alternateRank) lastSlot.push(item);
           else slots.push([item]);
         }
-        for (const test of queue.filter((item): item is GrindingPlanningBoardTestBar => item.kind === 'test').sort((a, b) => a.alternateRank - b.alternateRank))
-          slots.splice(Math.min(test.alternateRank - 1, slots.length), 0, [test]);
+        // Every band numbers its bars from 1, so count only the bars a test shares its numbers with.
+        const { enteredFirst, testBand } = planningBoardTestBarBand(queue);
+        const normalRanks = slots.flatMap(([item]) => planningBoardRankBand(item!, enteredFirst) === testBand && item!.alternateRank != null
+          ? [item!.alternateRank] : []).sort((a, b) => a - b);
+        const tests = queue.filter((item): item is GrindingPlanningBoardTestBar => item.kind === 'test')
+          .sort((a, b) => a.alternateRank - b.alternateRank);
+        let preceding = 0;
+        tests.forEach((test, i) => {
+          while (preceding < normalRanks.length && normalRanks[preceding]! < test.alternateRank) preceding++;
+          slots.splice(preceding + i, 0, [test]);
+        });
         queue.splice(0, queue.length, ...slots.flat());
       }
     }

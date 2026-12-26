@@ -331,6 +331,21 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       expect(lane.map(item => item.alternateRank)).toEqual([null, null]);
     }, 60000);
 
+    it('writes only the restored bar when the lane has gaps', async () => {
+      await seedRanks();
+      await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, alternateRank: { gt: 10 } }, data: { alternateRank: { increment: 100 } } });
+      const s = await openScreen('cutting', 'both', false);
+      const id = s.first.bars[0]!.at(-2)!.itemId;
+      const send = (resourceCd: string, extra = {}) => s.send('overrides', { sourceRevision: s.revision(), reorderSource: 'both', ...s.guard(s.a, s.b),
+        items: [{ ...s.ref(id), resourceCd, ...extra }] });
+      const positions = await send(s.b);
+      const away = new Map((await saved('cutting')).bars[0]!.map(item => [item.itemId, item.version]));
+      await send(s.a, { restorePosition: positions![id] });
+      const lane = (await saved('cutting')).bars[0]!;
+      expect(lane.map(item => item.itemId)).toEqual(s.first.bars[0]!.map(item => item.itemId));
+      expect(lane.filter(item => away.get(item.itemId) !== item.version).map(item => item.itemId)).toEqual([id]);
+    }, 60000);
+
     it.each(['completedAt', 'deletedAt'] as const)('uses the preceding bar after the next test bar disappears: %s', async field => {
       await seedRanks();
       const category = 'cutting', source = 'general';

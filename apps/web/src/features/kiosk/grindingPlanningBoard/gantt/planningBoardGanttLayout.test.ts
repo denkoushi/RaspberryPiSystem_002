@@ -87,6 +87,26 @@ describe('planningBoardGanttLayout', () => {
     expect(scheduled.find((bar) => bar.item.itemId === 'a')?.start).toBeCloseTo(jstDay(time(end)), 8);
   });
 
+  it.each([2, 14])('places a test after one original slot even with gaps at rank %i', alternateRank => {
+    const test: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:t', itemRevision: 't1', version: 1,
+      sequence: 1, name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank, isCompleted: false, completedAt: null, deletedAt: null };
+    const items = [item({ originalRank: 1, alternateRank: alternateRank + 1, requiredMinutes: 30 }),
+      item({ itemId: 'b', fhincd: 'P2', originalRank: 2, alternateRank: 1, requiredMinutes: 30 })];
+    const result = layout(items, { allocation: 'original', mode: 'forward', view: 'resource', testBars: [test],
+      now: new Date('2026-10-14T08:00:00+09:00') });
+    expect(bars(result).sort((a, b) => a.start! - b.start!).map(bar => bar.item.itemId)).toEqual(['a', 'test:t', 'b']);
+  });
+
+  it('counts only bars numbered together with the test', () => {
+    const test: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:t', itemRevision: 't1', version: 1,
+      sequence: 1, name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank: 14, isCompleted: false, completedAt: null, deletedAt: null };
+    const items = [item({ originalRank: 1, alternateRank: 1, requiredMinutes: 30, entered: true }),
+      item({ itemId: 'b', fhincd: 'P2', originalRank: 2, alternateRank: 1, requiredMinutes: 30 })];
+    const result = layout(items, { allocation: 'original', mode: 'forward', view: 'resource', testBars: [test],
+      now: new Date('2026-10-14T08:00:00+09:00') });
+    expect(bars(result).sort((a, b) => a.start! - b.start!).map(bar => bar.item.itemId)).toEqual(['a', 'test:t', 'b']);
+  });
+
   it('keeps equal-rank siblings and operation ranges in order next to a test bar', () => {
     const piece = { kind: 'piece' as const, parentItemId: 'row-a', alternateRank: 1, requiredMinutes: 30 };
     const first = item({ ...piece, itemId: 'piece:z', pieceId: 'z', piecePosition: 1, opRange: { fromOpNo: 1, toOpNo: 1 } });

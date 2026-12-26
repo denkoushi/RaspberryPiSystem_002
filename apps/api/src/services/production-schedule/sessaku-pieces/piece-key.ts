@@ -54,6 +54,8 @@ export function decodeSessakuPieceParentItemId(value: string): SessakuPieceLogic
 export function sessakuPieceSetWhere(key: SessakuPieceLogicalKey) {
   return { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: key.fseiban, fhincd: key.fhincd, fsigencd: key.fsigencd, fkojun: key.fkojun, productNo: key.productNo };
 }
+/** Sets that still matter: split into pieces, or split off from another set. The rest are leftovers of a merge. */
+export const LIVE_PIECE_SET = { OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] } satisfies Prisma.ProductionScheduleSessakuPieceSetWhereInput;
 // Every advisory lock occupies the shared lock table until COMMIT, and that table holds about 6,400 in production.
 const LOCK_SLOTS = 2048;
 

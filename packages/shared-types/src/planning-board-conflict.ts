@@ -1,3 +1,6 @@
+import { longestNonDecreasing } from './resource-order-ranks.js';
+
+
 export const PLANNING_BOARD_OPERATION_HEADER = 'x-planning-board-operation-id';
 export const PLANNING_BOARD_OPERATION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
@@ -58,22 +61,8 @@ export function movedBoardIds(before: string[], after: string[], hint?: string[]
       return after.filter((id, i) => selected.has(id) && positions.get(id) !== i);
     }
   }
-  const tails: number[] = [], ends: number[] = [], previous: number[] = [];
-  after.forEach((id, i) => {
-    const pos = positions.get(id);
-    if (pos == null) return;
-    let lo = 0, hi = tails.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (tails[mid] < pos) lo = mid + 1;
-      else hi = mid;
-    }
-    previous[i] = ends[lo - 1];
-    tails[lo] = pos;
-    ends[lo] = i;
-  });
   const moved = new Set(after);
-  for (let i = ends[ends.length - 1]; i != null; i = previous[i]) moved.delete(after[i]);
+  for (const i of longestNonDecreasing(after.map(id => positions.get(id)))) moved.delete(after[i]);
   return [...moved];
 }
 
