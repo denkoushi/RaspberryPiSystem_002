@@ -7,7 +7,7 @@ import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural,
 import { openOutbox } from './planningBoardOutboxRecord';
 import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
-import { checkPlacedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
+import { checkPlacedLanes, markOmittedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
 import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
@@ -499,6 +499,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           acceptAdvanced(d, op, result, base);
           // Placements check items, never the old lane hashes.
           if (op.operationType === 'placements') result = { ...result, laneRevisions: undefined, testBars: undefined };
+          markOmittedLanes(d, key, op, result);
           const rows = new Map(result.items.map(item => [item.itemId, item]));
           const provedItems = new Map(op.expected.items.map(item => [item.itemId, item]));
           const updateBoard = (target: Board, full: boolean): Board => {

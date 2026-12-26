@@ -4,6 +4,7 @@ import { memo } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionScheduleQueryKeys } from '../../../../api/queryKeys/productionSchedule';
+import * as offline from '../offline/planningBoardOfflineContext';
 import { usePlanningBoardCompletion } from '../usePlanningBoardCompletion';
 import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 
@@ -85,7 +86,31 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     h.rerender({ ...filtered, scheduleSource: 'general', data: board([], 'general-only') });
     expect(h.result.current.displayItems).toMatchObject([{ itemId: entry.itemId, isCompleted: true }]);
     await act(async () => { await h.result.current.toggleCompletion(entry, 'incomplete'); });
-    expect(mocks.rowCompletion).toHaveBeenLastCalledWith({ rowId: entry.sourceRowId, intent: 'incomplete' });
+    expect(mocks.rowCompletion).toHaveBeenLastCalledWith({ rowId: entry.sourceRowId, intent: 'incomplete', laneCategory: 'cutting' });
+  });
+
+  it('marks local row, piece and operation completions for omitted lane revisions', async () => {
+    const row = item('ordinary');
+    const part = piece('a', { ops: [{ opNo: 10, minutes: 20 }] });
+    const localBase = { board: board([row, part]), devicePartition: 'd', siteKey: 'site-1',
+      category: 'cutting', plant: 'sendai', scheduleSource: 'both', dueSource: 'excel' } as const;
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(offline.usePlanningBoardOffline);
+    const outbox = { enqueue } as unknown as typeof result.current.outbox;
+    const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true, outbox });
+    try {
+      const h = setup([row, part]);
+      h.rerender({ ...h.options, localBase, completePieceOp: vi.fn() });
+      await act(async () => { await h.result.current.toggleCompletion(part, 'complete', 10); });
+      await act(async () => { await h.result.current.toggleCompletion(part, 'complete'); });
+      await act(async () => { await h.result.current.toggleCompletion(row, 'complete'); });
+      expect(enqueue.mock.calls.map(([op]) => op)).toMatchObject([
+        { operationType: 'piece/op-completion', payload: { omitLaneRevisions: true, opNo: 10 } },
+        { operationType: 'piece/completion', payload: { omitLaneRevisions: true } },
+        { operationType: 'completion', payload: { omitLaneRevisions: true, expectedCompleted: false } }
+      ]);
+      expect(h.refetch).not.toHaveBeenCalled();
+    } finally { mock.mockRestore(); }
   });
 
   it('keeps instant undo when a row belongs to both schedule sources', async () => {
@@ -122,7 +147,7 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     await act(async () => { await h.result.current.toggleCompletion(rows[0]!, 'complete'); });
     expect(mocks.rowCompletion).not.toHaveBeenCalled();
     await act(async () => { await h.result.current.toggleCompletion(rows[1]!, 'complete'); });
-    expect(mocks.rowCompletion).toHaveBeenCalledExactlyOnceWith({ rowId: rows[1]!.sourceRowId, intent: 'complete' });
+    expect(mocks.rowCompletion).toHaveBeenCalledExactlyOnceWith({ rowId: rows[1]!.sourceRowId, intent: 'complete', laneCategory: 'cutting' });
     h.rerender(h.options);
     expect(h.result.current.completionPendingItemIds.size).toBe(0);
   });
@@ -366,7 +391,7 @@ describe('piece operation completion', () => {
     h.rerender({ ...h.options, completePieceOp });
     let pending!: Promise<void>;
     act(() => { pending = h.result.current.toggleCompletion(entry, 'complete', 10); });
-    expect(completePieceOp).toHaveBeenCalledExactlyOnceWith({ pieceId: 'a', opNo: 10, intent: 'complete', expectedPieceSetVersion: 1, itemRevision: entry.itemRevision });
+    expect(completePieceOp).toHaveBeenCalledExactlyOnceWith({ pieceId: 'a', opNo: 10, intent: 'complete', laneCategory: 'cutting', expectedPieceSetVersion: 1, itemRevision: entry.itemRevision });
     expect(h.options.completePiece).not.toHaveBeenCalled();
     expect(h.result.current.displayItems[0]).toMatchObject({ isCompleted: false, completedOpNos: [10] });
     expect(h.result.current.completionPendingParentIds.has('parent')).toBe(true);

@@ -14,10 +14,20 @@ const terminal = vi.hoisted(() => ({ key: 'terminal-a' }));
 vi.mock('../http', () => ({ api: { get, post, put, delete: remove }, getResolvedClientKey: () => terminal.key }));
 
 import { updateKioskGrindingPlanningBoardResourceMove, updateKioskGrindingPlanningBoardResourceOrderBulk, splitKioskSessakuPieceOps, mergeKioskSessakuPieceOps, autoUnitSplitKioskSessakuPieces, setKioskSessakuPieceOpCompletion, getKioskGrindingPlanningBoardResourceMinutes, updateKioskGrindingPlanningBoardResourceMinutesSource, updateKioskGrindingPlanningBoardResourcePartMinutes, updateKioskGrindingPlanningBoardFirstProcessArrival, splitKioskSessakuPieces, mergeKioskSessakuPieces, setKioskSessakuPieceCompletion, updateKioskGrindingPlanningBoardArrival, getKioskGrindingPlanningBoard, getKioskGrindingPlanningBoardLoad, getKioskGrindingPlanningBoardProcessChips, getKioskGrindingPlanningBoardSnapshot } from './production-schedule';
+import { setKioskProductionScheduleRowCompletion } from './production-schedule/schedule';
 
 describe('grinding planning board requests', () => {
   beforeEach(() => { vi.stubGlobal('CompressionStream', undefined); });
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('sends only intent and the open lane category on the board and only intent elsewhere', async () => {
+    put.mockResolvedValue({ data: {} });
+    const path = '/kiosk/production-schedule/r/completion';
+    await setKioskProductionScheduleRowCompletion('r', 'complete', 'all');
+    expect(put).toHaveBeenLastCalledWith(path, { intent: 'complete', laneCategory: 'all' });
+    await setKioskProductionScheduleRowCompletion('r', 'incomplete');
+    expect(put).toHaveBeenLastCalledWith(path, { intent: 'incomplete' });
+  });
 
   it('sends a resource move and destination ranks in a single PUT', async () => {
     const item = { itemId: 'row:a', itemRevision: 'r', overrideVersion: 1 };

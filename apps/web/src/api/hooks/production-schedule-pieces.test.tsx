@@ -48,6 +48,27 @@ function setupProgressive() {
 
 describe('piece mutations', () => {
   beforeEach(() => { vi.resetAllMocks(); });
+  it('keeps piece requests unchanged outside the planning board', async () => {
+    const client = new QueryClient();
+    const h = renderHook(() => useKioskSessakuPieceMutations('scaw'), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    });
+    const completion = { intent: 'complete' as const, expectedPieceSetVersion: 1, itemRevision: 'r1' };
+    const split = { parentItemId: 'p', quantities: [1, 2], expectedPieceSetVersion: 1, itemRevision: 'r1' };
+    const merge = { parentItemId: 'p', pieceIds: ['a', 'b'], expectedPieceSetVersion: 2, itemRevisions: { a: 'r2', b: 'r3' } };
+    await act(async () => {
+      await h.result.current.completion.mutateAsync({ ...completion, pieceId: 'a' });
+      await h.result.current.opCompletion.mutateAsync({ ...completion, pieceId: 'a', opNo: 1 });
+      await h.result.current.split.mutateAsync(split);
+      await h.result.current.merge.mutateAsync(merge);
+    });
+    const fields = { dueSource: 'scaw' };
+    expect(mocks.completion).toHaveBeenCalledWith('a', { ...completion, ...fields });
+    expect(mocks.opCompletion).toHaveBeenCalledWith('a', 1, { ...completion, dueSource: 'scaw' });
+    expect(mocks.split).toHaveBeenCalledWith({ ...split, ...fields });
+    expect(mocks.merge).toHaveBeenCalledWith({ ...merge, ...fields });
+  });
+
   it('sends the displayed due source on overrides, piece and operation completion', async () => {
     const client = new QueryClient();
     const h = renderHook(() => ({ overrides: useUpdateKioskGrindingPlanningBoardOverrides({ invalidateOnSuccess: false, dueSource: 'scaw' }),

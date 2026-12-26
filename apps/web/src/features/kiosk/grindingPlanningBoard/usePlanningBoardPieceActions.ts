@@ -12,12 +12,12 @@ import type { usePlanningBoardPieceFocus } from './PlanningBoardPiecePopover';
 import type { usePlanningBoardNotices } from './usePlanningBoardNotices';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { useKioskSessakuPieceMutations } from '../../../api/hooks';
-import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 export const LocalPieceBase = createContext<Confirmed | undefined>(undefined);
 
 export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase }: {
-  interactionLocked: boolean; writeBlocked: boolean; bulkReady: boolean; refreshRequired: boolean; category: string;
+  interactionLocked: boolean; writeBlocked: boolean; bulkReady: boolean; refreshRequired: boolean; category: GrindingPlanningBoardCategory;
   runItemWrite: ReturnType<typeof usePlanningBoardWriteQueue>['runItemWrite'];
   notify: (message: string, kind: 'error') => void;
   pieceMutations: ReturnType<typeof useKioskSessakuPieceMutations>;
@@ -47,7 +47,7 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
     try {
       if (localOperationEnabled) {
         if (!outbox || !localBase) throw new PieceOperationBlockedError('保存中…');
-        const common = { parentItemId, fhincd: item.fhincd, expectedPieceSetVersion: item.pieceSetVersion ?? 0,
+        const common = { omitLaneRevisions: true, parentItemId, fhincd: item.fhincd, expectedPieceSetVersion: item.pieceSetVersion ?? 0,
           dueSource: localBase.dueSource as 'excel' | 'scaw' };
         const base = { ...localBase, targetIds: items.map(i => i.itemId) };
         if (opMutation) {
@@ -64,11 +64,12 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
         const previousItems = currentItemsRef.current;
         const current = context.item(item);
         if (opMutation) return runPieceOpMutation({ item: current, fromOpNo: opMutation.fromOpNo, previousItems,
-          opSplit: pieceMutations.opSplit.mutateAsync, opMerge: pieceMutations.opMerge.mutateAsync });
+          opSplit: payload => pieceMutations.opSplit.mutateAsync({ ...payload, laneCategory: category }),
+          opMerge: payload => pieceMutations.opMerge.mutateAsync({ ...payload, laneCategory: category }) });
         const response = quantities
-          ? await splitPieces({ parentItemId, ...(item.kind === 'piece' ? { targetPieceId: item.pieceId } : {}), quantities,
+          ? await splitPieces({ laneCategory: category, parentItemId, ...(item.kind === 'piece' ? { targetPieceId: item.pieceId } : {}), quantities,
             expectedPieceSetVersion: current.pieceSetVersion ?? 0, itemRevision: current.itemRevision })
-          : await mergePieces({ parentItemId, pieceIds: items.map((piece) => {
+          : await mergePieces({ laneCategory: category, parentItemId, pieceIds: items.map((piece) => {
             if (!piece.pieceId) throw new Error('Missing piece ID');
             return piece.pieceId;
           }), expectedPieceSetVersion: current.pieceSetVersion!,

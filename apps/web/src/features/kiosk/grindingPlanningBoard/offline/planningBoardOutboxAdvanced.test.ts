@@ -8,6 +8,7 @@ import { api } from '../../../../api/http';
 import { sendAdvanced } from './planningBoardAdvancedReplay';
 import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { projectMinutes } from './planningBoardOutboxPieces';
+import { sendPlanningBoardOperation } from './planningBoardOutboxSender';
 import { projectDueDetail, projectPairs, pruneTestBars, resolveAliases } from './planningBoardOutboxTestBars';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
@@ -425,6 +426,135 @@ it('advances only matching lane revisions for another bar and base after piece c
     expect.objectContaining({ laneCategory: 'cutting' }), expect.anything());
   expect(send.mock.calls[1][0].payload).toMatchObject({ laneRevisions: { A: '1', B: 'old' } });
   expect((await open().read()).bases[scopeKey(base)]?.laneRevisions).toMatchObject({ A: '1', B: 'old' });
+});
+
+it.each(['completion', 'piece/completion', 'piece/op-completion', 'piece/split', 'piece/merge', 'piece/ops-split', 'piece/ops-merge'] as const)(
+  'reopens after %s and reads only for a later guarded order', async operationType => {
+    vi.mocked(api.get).mockClear();
+    const row = { ...base.board.items[0], itemId: 'parent', effectiveResourceCd: 'A', isCompleted: false };
+    const first = { ...row, itemId: 'i', parentItemId: 'parent', pieceId: 'p', pieceSetVersion: 1 };
+    const other = { ...row, itemId: 'other', alternateRank: 5 };
+    const target = operationType === 'completion' || operationType === 'piece/split' ? row : first;
+    const board = { ...base.board, category: base.category, items: [target, other] };
+    const common = { ...base, board, completionFilter: 'incomplete', dueSource: 'excel', targetIds: [target.itemId] };
+    const box = open();
+    send.mockImplementation(sendPlanningBoardOperation);
+    let visible = [other] as Confirmed['board']['items'];
+    if (operationType === 'completion') {
+      await box.enqueue({ ...common, operationType, payload: { rowId: 'r', itemId: 'parent', itemRevision: 'v1',
+        overrideVersion: 1, intent: 'complete', expectedCompleted: false, omitLaneRevisions: true } });
+      vi.mocked(api.put).mockResolvedValueOnce({ data: { itemId: 'parent', itemRevision: 'v2', overrideVersion: 1,
+        sourceRevision: 's0', isCompleted: true } });
+    } else {
+      if (operationType === 'piece/completion') await box.enqueue({ ...common, operationType, payload: { ...done, omitLaneRevisions: true } });
+      else if (operationType === 'piece/op-completion') await box.enqueue({ ...common, operationType, payload: { ...done, opNo: 1, omitLaneRevisions: true } });
+      else if (operationType === 'piece/ops-split') await box.enqueue({ ...common, operationType, payload: { ...item, fromOpNo: 2, omitLaneRevisions: true } });
+      else if (operationType === 'piece/ops-merge') await box.enqueue({ ...common, operationType, payload: { ...item, omitLaneRevisions: true } });
+      else if (operationType === 'piece/split') await box.enqueue({ ...common, operationType,
+        payload: { ...piece, quantities: [1, 1], omitLaneRevisions: true } });
+      else await box.enqueue({ ...common, operationType,
+        payload: { ...piece, pieceIds: ['p', 'q'], itemRevisions: { i: 'v1' }, omitLaneRevisions: true } });
+      const pieces = operationType === 'piece/merge' ? [] : [{ ...first, itemRevision: 'v2', isCompleted: operationType.endsWith('completion') }];
+      const parentItem = pieces.length ? undefined : { ...row, itemRevision: 'v2', effectiveResourceCd: 'B' };
+      visible = [...visible, ...pieces.filter(i => !i.isCompleted), ...(parentItem ? [parentItem] : [])];
+      vi.mocked(operationType.endsWith('completion') ? api.put : api.post).mockResolvedValueOnce({
+        data: { parentItemId: 'parent', pieceSetVersion: 2, parentItem, pieces, previousItemRevisions: { [target.itemId]: 'v1' } }
+      });
+    }
+    await box.replay();
+    const saved = await box.read();
+    expect(saved.operations).toEqual([]);
+    expect(api.get).not.toHaveBeenCalled();
+    expect(operationType.endsWith('completion') ? api.put : api.post).toHaveBeenLastCalledWith(expect.any(String),
+      expect.objectContaining({ omitLaneRevisions: true }), expect.anything());
+    await box.close();
+    const reopened = open();
+    await reopened.enqueue({ ...common, board: saved.bases[scopeKey(base)], operationType: 'resource-order/bulk', targetIds: ['other'],
+      payload: { ...guard, resourceCd: 'A', items: [{ itemId: 'other', itemRevision: 'v1', overrideVersion: 1 }] } });
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { ...board, items: visible, laneRevisions: { A: 'after' } } });
+    send.mockResolvedValueOnce({ sourceRevision: 's0', items: [], laneRevisions: { A: 'ordered' } });
+    await reopened.replay();
+    expect(api.get).toHaveBeenCalledOnce();
+    expect(send.mock.calls[1][0]).toMatchObject({ expected: { laneRevisions: { A: 'after' } }, payload: { laneRevisions: { A: 'after' } } });
+    expect((await reopened.read()).operations).toEqual([]);
+  });
+
+it('holds a guarded rank when another terminal changed the lane after piece completion', async () => {
+  const before = { ...changed, itemRevision: 'v1', effectiveResourceCd: 'A', isCompleted: false };
+  const other = { ...before, itemId: 'other', parentItemId: 'elsewhere' };
+  const board = { ...base.board, category: base.category, items: [before, other] };
+  await open().enqueue({ ...base, board, targetIds: ['i'], operationType: 'piece/completion', payload: { ...done, omitLaneRevisions: true } });
+  await enqueue({ operationType: 'rank', payload: { ...guard, itemId: 'other', itemRevision: 'v1', overrideVersion: 2, alternateRank: 2 } }, ['other']);
+  const completed = { ...before, itemRevision: 'v2', isCompleted: true };
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2, pieces: [completed] } });
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { ...board, items: [completed, { ...other, alternateRank: 7 }], laneRevisions: { A: 'remote' } } });
+  send.mockImplementationOnce(sendConfirmedPiece);
+  await open().replay();
+  expect(send).toHaveBeenCalledOnce();
+  expect((await open().read()).operations).toMatchObject([{ state: 'conflict', error: 'STALE_PLANNING_BOARD_LANE' }]);
+});
+
+it('holds a guarded rank when the completion reply carries a sibling another terminal had changed', async () => {
+  const before = { ...changed, itemRevision: 'v1', effectiveResourceCd: 'A', isCompleted: false };
+  const sibling = { ...before, itemId: 'sibling' };
+  const other = { ...before, itemId: 'other', parentItemId: 'elsewhere' };
+  const board = { ...base.board, category: base.category, items: [before, sibling, other] };
+  await open().enqueue({ ...base, board, targetIds: ['i'], operationType: 'piece/completion', payload: { ...done, omitLaneRevisions: true } });
+  await enqueue({ operationType: 'rank', payload: { ...guard, itemId: 'other', itemRevision: 'v1', overrideVersion: 2, alternateRank: 2 } }, ['other']);
+  const completed = { ...before, itemRevision: 'v2', isCompleted: true };
+  const moved = { ...sibling, itemRevision: 'v3', alternateRank: 9 };
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2, pieces: [completed, moved],
+    previousItemRevisions: { i: 'v1', sibling: 'remote' } } });
+  vi.mocked(api.get).mockClear();
+  send.mockImplementationOnce(sendConfirmedPiece);
+  await open().replay();
+  // The old guard is kept, so the server refuses the rank instead of the reread accepting the sibling's change.
+  expect(api.get).not.toHaveBeenCalled();
+  expect(send.mock.calls[1][0].payload).toMatchObject({ laneRevisions: guard.laneRevisions });
+});
+
+it('replays piece completion, consecutive rows and queued undo without lane reads', async () => {
+  const a = { ...base.board.items[0], effectiveResourceCd: 'A', isCompleted: false };
+  const b = { ...a, itemId: 'b', sourceRowId: 'b' };
+  const part = { ...a, itemId: 'part', parentItemId: 'parent' };
+  const board = { ...base.board, items: [a, b, part] };
+  const row = (item: typeof a, expectedCompleted: boolean) => open().enqueue({ ...base, board, targetIds: [item.itemId],
+    operationType: 'completion', payload: { rowId: item.sourceRowId, itemId: item.itemId, itemRevision: item.itemRevision,
+      overrideVersion: item.version, expectedCompleted, intent: expectedCompleted ? 'incomplete' : 'complete', omitLaneRevisions: true } });
+  await open().enqueue({ ...base, board, targetIds: ['part'], operationType: 'piece/completion',
+    payload: { ...done, itemId: 'part', omitLaneRevisions: true } });
+  await row(a, false);
+  await row(b, false);
+  await row(b, true);
+  vi.mocked(api.get).mockClear();
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2, pieces: [{ ...part, isCompleted: true }] } });
+  for (const [itemId, isCompleted] of [['i', true], ['b', true], ['b', false]] as const) {
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { itemId, itemRevision: isCompleted ? 'saved' : 'undone',
+      overrideVersion: 2, isCompleted, sourceRevision: 's0' } });
+  }
+  send.mockImplementation(sendPlanningBoardOperation);
+  await open().replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['piece/completion', 'completion', 'completion', 'completion']);
+  expect(send.mock.calls[3][0].payload).toMatchObject({ expectedCompleted: true, itemRevision: 'saved', overrideVersion: 2, omitLaneRevisions: true });
+  expect(api.get).not.toHaveBeenCalled();
+  expect((await view()).items.find(row => row.itemId === 'b')).toMatchObject({ isCompleted: false, itemRevision: 'undone' });
+});
+
+it.each([false, true])('retries the persisted completion body unchanged (omit=%s)', async omit => {
+  const payload = { ...done, ...(omit ? { omitLaneRevisions: true } : {}) };
+  await enqueue({ operationType: 'piece/completion', payload }, ['i']);
+  vi.mocked(api.put).mockClear().mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce({
+    data: { parentItemId: 'parent', pieceSetVersion: 2, pieces: [changed] }
+  });
+  send.mockImplementation(sendConfirmedPiece);
+  await open().replay();
+  stored!.operations[0].retryAt = 0;
+  await open().replay();
+  const [first, retry] = vi.mocked(api.put).mock.calls;
+  expect(first[1]).toEqual({ itemId: 'i', itemRevision: 'v1', expectedPieceSetVersion: 1, intent: 'complete',
+    laneCategory: 'cutting', ...(omit ? { omitLaneRevisions: true } : {}) });
+  expect(retry).toEqual(first);
+  expect((await open().read()).operations).toEqual([]);
 });
 
 it('holds a confirmed minutes edit across scopes until each scope is freshly reloaded', async () => {

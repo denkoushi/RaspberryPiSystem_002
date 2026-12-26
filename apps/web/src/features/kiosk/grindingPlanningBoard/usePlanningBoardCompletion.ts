@@ -226,7 +226,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       if (localOperationEnabled && currentItem.kind === 'piece') {
         if (!outbox || !localBase) return;
         const base = { ...localBase, targetIds: [item.itemId] };
-        const payload = { parentItemId: parentId!, fhincd: currentItem.fhincd, pieceId: currentItem.pieceId!,
+        const payload = { omitLaneRevisions: true, parentItemId: parentId!, fhincd: currentItem.fhincd, pieceId: currentItem.pieceId!,
             intent, itemId: item.itemId, itemRevision: currentItem.itemRevision, expectedPieceSetVersion: currentItem.pieceSetVersion!,
             dueSource: localBase.dueSource as 'excel' | 'scaw' };
         await outbox.enqueue(opNo == null ? { ...base, operationType: 'piece/completion', payload }
@@ -238,7 +238,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       if (localOperationEnabled) {
         if (!outbox || !localBase) return;
         await outbox.enqueue({ ...localBase, targetIds: [item.itemId], operationType: 'completion', payload: {
-          rowId: currentItem.sourceRowId, itemId: item.itemId, itemRevision: currentItem.itemRevision,
+          omitLaneRevisions: true, rowId: currentItem.sourceRowId, itemId: item.itemId, itemRevision: currentItem.itemRevision,
           overrideVersion: currentItem.version, expectedCompleted: currentItem.isCompleted, intent,
           dueSource: localBase.dueSource as 'excel' | 'scaw'
         } });
@@ -252,7 +252,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
           const target = latestItem(currentItem);
           if (opNo != null && !target.ops?.some((op) => op.opNo === opNo)) throw new Error('Completion target changed');
           showPending(target);
-          const payload = { pieceId: target.pieceId!, intent,
+          const payload = { pieceId: target.pieceId!, intent, laneCategory: category,
             ...(target.itemId.startsWith('pieceops:') ? { itemId: target.itemId } : {}),
             expectedPieceSetVersion: target.pieceSetVersion!, itemRevision: target.itemRevision };
           return opNo != null && completePieceOp ? completePieceOp({ ...payload, opNo }) : completePiece(payload);
@@ -279,7 +279,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       } else await runItemWrite(currentItem, ({ item: latestItem }) => {
         const target = latestItem(currentItem);
         showPending(target);
-        return setCompletionAsync({ rowId: target.sourceRowId, intent });
+        return setCompletionAsync({ rowId: target.sourceRowId, intent, laneCategory: category });
       }, { recover: () => false, refreshLanes: true, wait: true, rowCompletion: true });
       if (generation !== gate.generation()) return;
       setCompletionOverlay((current) => {

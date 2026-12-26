@@ -29,7 +29,7 @@ import {
 import { productionScheduleQueryKeys } from '../../queryKeys/productionSchedule';
 
 import type { KioskProductionScheduleListCache } from '../../../features/kiosk/productionSchedule/cache/kioskProductionScheduleListCache';
-import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, ProductionSchedulePlant } from '@raspi-system/shared-types';
 
 export function useKioskProductionSchedule(
   params?: {
@@ -538,8 +538,8 @@ export function useSetKioskProductionScheduleRowCompletion() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ['kiosk-production-schedule', 'write', 'completion'],
-    mutationFn: (args: { rowId: string; intent: 'complete' | 'incomplete' }) =>
-      setKioskProductionScheduleRowCompletion(args.rowId, args.intent),
+    mutationFn: (args: { rowId: string; intent: 'complete' | 'incomplete'; laneCategory?: GrindingPlanningBoardCategory }) =>
+      setKioskProductionScheduleRowCompletion(args.rowId, args.intent, args.laneCategory),
     onMutate: () => {
       void queryClient.cancelQueries({ queryKey: productionScheduleQueryKeys.scheduleAll });
       void queryClient.cancelQueries({ queryKey: productionScheduleQueryKeys.orderUsageAll });
