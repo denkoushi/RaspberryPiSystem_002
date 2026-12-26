@@ -15,6 +15,16 @@ export const CHANGES_UNKNOWN_SINCE_PREV = Prisma.sql`(
   OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceCleanup" WHERE "deletedThrough" >= pg_snapshot_xmin(prev))
   OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceChange" WHERE xid >= pg_snapshot_xmax(pg_current_snapshot())))`;
 
+const optInSources = [
+  'PurchaseOrderLookupRow', 'FkojunstStatusMail',
+  'ProductionScheduleGrindingPlanningBoardOverride',
+  'ProductionScheduleSessakuPieceSet',
+  'ProductionScheduleSessakuPiece',
+  'ProductionScheduleSessakuPieceOpCompletion',
+  'ProductionScheduleSessakuPieceOpSplit',
+  'ProductionScheduleOrderAssignment'
+];
+
 type DeltaOptions = { tables?: readonly string[]; preserveWhitespace?: boolean };
 type Change = { source: string; fseiban: string; previousSeenAt: Date | null };
 export type Delta = { tables: Set<string>; changed: Set<string> };
@@ -33,6 +43,9 @@ export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$q
     SELECT source, fseiban, CASE WHEN bool_and("previousSeenAt" IS NOT NULL) THEN MIN("previousSeenAt") END AS "previousSeenAt"
     FROM "ProductionSchedulePlanningSourceChange", previous
     WHERE ${CHANGED_SINCE_PREV}
+      AND ${options?.tables
+        ? Prisma.sql`(source = '' OR source = ANY(${options.tables}::text[]))`
+        : Prisma.sql`source <> ALL(${optInSources}::text[])`}
     GROUP BY source, fseiban
     UNION ALL
     SELECT '', '', NULL FROM previous WHERE ${CHANGES_UNKNOWN_SINCE_PREV}
@@ -50,7 +63,7 @@ export function collectDelta(rows: Change[], presence: string, options?: DeltaOp
   const tables = new Set<string>();
   const cutoff = scheduleRowPresenceCutoff(presence);
   for (const { source, fseiban, previousSeenAt } of rows) {
-    if (!options?.tables && (source === 'PurchaseOrderLookupRow' || source === 'FkojunstStatusMail')) continue;
+    if (!options?.tables && optInSources.includes(source)) continue;
     if (source && options?.tables && !options.tables.includes(source)) continue;
     if (!fseiban) return;
     tables.add(source);
