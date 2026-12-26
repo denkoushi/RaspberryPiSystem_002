@@ -281,8 +281,8 @@ export function usePlanningBoardPageGantt({ localBase,
     const before: ResourceOrderSnapshot[] = [snapshotResourceOrder(previousResource ?? '未設定'), { resourceCd: targetResource, itemIds: lane.map(bar => bar.itemId) }];
     const target = targetItem && currentItemsRef.current.find((candidate) => candidate.itemId === targetItem.itemId);
     if (targetItem && (!target || target.isCompleted || !before[1]!.itemIds.includes(target.itemId))) return;
-    const affected = currentItemsRef.current.filter((candidate) => before.some((snapshot) => snapshot.itemIds.includes(candidate.itemId)));
-    if (affected.some((candidate) => hasPendingSeiban(candidate.fseiban, true))) return;
+    const affectedIds = new Set(before.flatMap((snapshot) => snapshot.itemIds));
+    if (currentItemsRef.current.some((candidate) => affectedIds.has(candidate.itemId) && hasPendingSeiban(candidate.fseiban, true))) return;
     const moveLimit = resourceOrderLimit(writeQueue.viewedLaneRevisions(), previousResource, targetResource);
     if (before[1]!.itemIds.length >= moveLimit) {
       notify(`移動する対象は資源ごとに${moveLimit}件までです。表示を確認してください。`, 'error'); return;

@@ -70,3 +70,13 @@ it('falls back for other plants, changed policy, expiry and missing entries', as
   await read();
   expect(sql).toHaveBeenCalledTimes(4);
 });
+
+it('reads every seiban again when a cached one changes during the partial read', async () => {
+  const { changes, sql } = await prepare();
+  const load = () => readLaneWinners(client, 'site', ['A', 'B'], policy, 'cutting', presence, scope);
+  await load();
+  changes.mockResolvedValueOnce({ changed: new Set(), tables: new Set() })
+    .mockResolvedValueOnce({ changed: new Set(['A']), tables: new Set(['CsvDashboardRow']) });
+  await load();
+  expect(sql.mock.calls.map(call => call[1])).toEqual([['B'], ['B'], ['A', 'B']]);
+});

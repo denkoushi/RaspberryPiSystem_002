@@ -71,5 +71,9 @@ export function createPayloadBuildQueue<C, T>({ acquire, release }: ReturnType<t
     })();
     return { promise: slot.promise, shared: false, immediate };
   }
-  return Object.assign(enqueue, { runningToken: (key: string) => lanes.get(key)?.running?.token });
+  return Object.assign(enqueue, { runningToken: (key: string) => lanes.get(key)?.running?.token, waitingToken: (key: string) => lanes.get(key)?.waiting?.token });
+}
+
+export function needsFullBoard(requested: readonly string[] | undefined, selected: number, total: number) {
+  return !requested || selected * 4 > total;
 }

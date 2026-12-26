@@ -89,7 +89,8 @@ export async function readAutoSplitSites() {
   `);
 }
 
-export function createSessakuAutoUnitSplitScheduler() {
+export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean = () => false) {
+  let waitingSince: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let scheduledAt = Infinity;
   let running: Promise<void> | undefined;
@@ -109,6 +110,13 @@ export function createSessakuAutoUnitSplitScheduler() {
     priority.delete(siteKey);
     priorityExpiresAt.delete(siteKey);
     priorityStartedAt.delete(siteKey);
+  };
+  const dropExpiredPriority = (now: number) => {
+    for (const [siteKey, expiresAt] of priorityExpiresAt) {
+      if (expiresAt > now) continue;
+      dropPriority(siteKey);
+      logger.info({ event: 'sessaku_piece.auto_unit_split_priority_expired', siteKey }, 'Automatic unit split priority expired');
+    }
   };
   let backoffMs = 0;
   let holding = false;
@@ -146,6 +154,15 @@ export function createSessakuAutoUnitSplitScheduler() {
     timer = setTimeout(() => {
       timer = undefined;
       scheduledAt = Infinity;
+      dropExpiredPriority(Date.now());
+      if (!importRunning()) waitingSince = undefined;
+      else if (priority.size === 0) {
+        waitingSince ??= Date.now();
+        if (Date.now() - waitingSince < 2 * 60 * 60 * 1000) {
+          schedule(ACTIVE_INTERVAL_MS);
+          return;
+        }
+      }
       running = run();
     }, delayMs);
     timer.unref();
@@ -181,11 +198,7 @@ export function createSessakuAutoUnitSplitScheduler() {
     refreshEnabled();
     const roundStarted = Date.now();
     let alignMs = 0;
-    for (const [siteKey, expiresAt] of priorityExpiresAt) {
-      if (expiresAt > roundStarted) continue;
-      dropPriority(siteKey);
-      logger.info({ event: 'sessaku_piece.auto_unit_split_priority_expired', siteKey }, 'Automatic unit split priority expired');
-    }
+    dropExpiredPriority(roundStarted);
     const priorityRound = priority.size > 0;
     if (priorityRound) emptySites.clear();
     try {

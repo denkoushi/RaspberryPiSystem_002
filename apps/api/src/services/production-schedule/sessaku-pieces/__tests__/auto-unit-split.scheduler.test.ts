@@ -25,6 +25,42 @@ describe('sessaku background splitting', () => {
     scheduler = createSessakuAutoUnitSplitScheduler();
   });
   afterEach(async () => { await scheduler.stop(); vi.useRealTimers(); vi.unstubAllEnvs(); });
+  it('pauses ordinary rounds, allows priority and resumes after import', async () => {
+    let busy = true;
+    scheduler = createSessakuAutoUnitSplitScheduler(() => busy);
+    scheduler.start();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(mocks.query).not.toHaveBeenCalled();
+    prioritizeSessakuAutoUnitSplit('site-a', ['abc']);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mocks.split).toHaveBeenCalledOnce();
+    expect(mocks.split.mock.calls[0][0].fseibans).toEqual(['abc']);
+    busy = false;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split).toHaveBeenCalledTimes(3);
+  });
+  it('gives a new priority request its own window after the old one expired during an import', async () => {
+    mocks.split.mockResolvedValue({ splitCount: 0, hasMore: true });
+    scheduler = createSessakuAutoUnitSplitScheduler(() => true);
+    scheduler.start();
+    prioritizeSessakuAutoUnitSplit('site-a', ['abc']);
+    await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
+    const before = mocks.split.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60 * 1000);
+    expect(mocks.split).toHaveBeenCalledTimes(before);
+    prioritizeSessakuAutoUnitSplit('site-a', ['abc']);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mocks.split.mock.calls.length).toBeGreaterThan(before);
+  });
+  it('stops waiting after two hours even if import hangs', async () => {
+    scheduler = createSessakuAutoUnitSplitScheduler(() => true);
+    scheduler.start();
+    await vi.advanceTimersByTimeAsync(30000);
+    vi.setSystemTime(Date.now() + 7200000 - 1000);
+    expect(mocks.split).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.split).toHaveBeenCalledTimes(2);
+  });
   describe('empty site cache', () => {
     beforeEach(() => {
       vi.setSystemTime(new Date('2026-12-25T00:00:00Z'));

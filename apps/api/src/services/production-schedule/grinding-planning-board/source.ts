@@ -230,13 +230,15 @@ export async function readRanks(client: DbClient, rowIds: readonly string[], sit
   return { rows: rowMap };
 }
 
+export const OVERRIDE_KEY_PREFIXES = ['row:', 'piece:', 'pieceops:'];
+
 export async function readOverrides(client: DbClient, siteKey: string, itemKeys?: readonly string[]): Promise<Map<string, ProductionScheduleGrindingPlanningBoardOverride>> {
   const rows = await client.productionScheduleGrindingPlanningBoardOverride.findMany({
     where: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
       siteKey,
       itemKey: itemKeys == null ? undefined : { in: [...new Set(itemKeys)] },
-      ...(itemKeys == null ? { OR: [{ itemKey: { startsWith: 'row:' } }, { itemKey: { startsWith: 'piece:' } }, { itemKey: { startsWith: 'pieceops:' } }] } : {})
+      ...(itemKeys == null ? { OR: OVERRIDE_KEY_PREFIXES.map(startsWith => ({ itemKey: { startsWith } })) } : {})
     }
   });
   return new Map(rows.map((row) => [row.itemKey, row]));
