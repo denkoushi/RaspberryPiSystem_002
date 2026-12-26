@@ -1,0 +1,440 @@
+import { randomUUID } from 'node:crypto';
+
+import {
+  boardHeaders,
+  type GrindingPlanningBoardItem,
+  type GrindingPlanningBoardOverridesResponse,
+  type GrindingPlanningBoardPlacementsRequest
+} from '@raspi-system/shared-types';
+import Fastify from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { resolveLocationScopeContext } from '../../../../lib/location-scope-resolver.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../../../../services/production-schedule/constants.js';
+import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
+
+const url = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
+const original = process.env.DATABASE_URL;
+const siteKey = 'place-' + randomUUID();
+const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
+const seibans = { dCompany: 'D' + suffix, general: 'G' + suffix };
+const runId = randomUUID();
+
+const resources = ['021', '022', '023'];
+const seeds = resources.flatMap((resourceCd, lane) => [
+  ...Array.from({ length: 10 }, (_, i) => ({ resourceCd, source: 'general' as const, rank: i + 1 })),
+  ...[11, 20, 30, 40, 50].map((rank, i) => ({ resourceCd, source: !lane && i === 1 ? 'dCompany' as const : 'general' as const, rank }))
+]);
+const rows = seeds.map((seed, i) => ({ id: randomUUID(), csvDashboardId, occurredAt: new Date('2026-11-10'), dataHash: siteKey + i,
+  rowData: { FSEIBAN: seibans[seed.source], FHINCD: 'PART' + String(i).padStart(5, '0'), FSIGENCD: seed.resourceCd, FKOJUN: '10',
+    ProductNo: String(20000000 + i), FSIGENSHOYORYO: '30' } }));
+
+const app = Fastify();
+const base = '/kiosk/production-schedule/grinding-planning-board';
+const headers = (device: string) => ({ 'x-client-key': device });
+
+type Item = GrindingPlanningBoardItem;
+type Group = GrindingPlanningBoardPlacementsRequest['placements'][number];
+const ref = (i: Item) => ({ itemId: i.itemId, itemRevision: i.itemRevision, overrideVersion: i.version, expectedMountedResourceCd: null });
+const group = (items: Item[], after: Item | null, before: Item | null, resourceCd = '021'): Group =>
+  ({ resourceCd, after: after?.itemId ?? null, before: before?.itemId ?? null, items: items.map(ref) });
+
+function put(payload: object, path = 'placements', device = 'A', operationId?: string) {
+  return app.inject({ method: 'PUT', url: base + '/' + path, headers: { ...headers(device),
+    ...(operationId ? boardHeaders(operationId).headers : {}) }, payload });
+}
+async function save(placements: Group[], restore?: true) {
+  const res = await put({ laneCategory: 'cutting', placements, restore });
+  expect(res.statusCode, res.body.slice(0, 500)).toBe(200);
+  return res.json<GrindingPlanningBoardOverridesResponse>();
+}
+
+let db: typeof import('../../../../lib/prisma.js').prisma;
+let drain: () => Promise<unknown>;
+
+/** 段全体(隠れた製番を含む)を保存側の関数で読む。 */
+async function saved() {
+  const { getResourceCategoryPolicy } = await import('../../../../services/production-schedule/policies/resource-category-policy.service.js');
+  const { lockState } = await import('../../../../services/production-schedule/grinding-planning-board/state.js');
+  const { readPlanningLanes, readPlanningTestBars } = await import('../../../../services/production-schedule/grinding-planning-board/test-bars.js');
+  const { savedPlanningLaneRevisions, planningBarResource } = await import('../../../../services/production-schedule/grinding-planning-board/lane-revisions.js');
+  const policy = await getResourceCategoryPolicy({ siteKey });
+  const cds = resources, category = 'cutting';
+  return db.$transaction(async tx => {
+    const state = await lockState(tx, siteKey);
+    const current = await readPlanningLanes(tx, siteKey, state, policy, 'excel', cds, [], { category });
+    const { testBars } = await readPlanningTestBars(tx, siteKey);
+    const items = [...current.byItemId.values()];
+
+    const { sortGrindingPlanningBoardProjectionItems } = await import('../../../../services/production-schedule/grinding-planning-board-projection.js');
+    const bars = cds.map(cd => sortGrindingPlanningBoardProjectionItems(items.filter(i => planningBarResource(i) === cd),
+      state.processStates.cutting.seibanOrder, 'resource', 'alternate'));
+    return { bars, laneRevisions: savedPlanningLaneRevisions(current, items, testBars, cds, category)! };
+  });
+}
+const ids = (lane: Item[]) => lane.map(i => i.itemId);
+const display = (bars: Item[][]) => bars.map(lane => {
+  let next = 11;
+  return lane.map(i => [i.itemId, i.alternateRank == null || i.alternateRank <= 10 ? i.alternateRank : next++]);
+});
+async function rank(i: Item, alternateRank: number | null) {
+  await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: i.itemId }, data: { alternateRank } });
+}
+
+async function seedRanks() {
+  const { buildGrindingPlanningBoardRowItemId } = await import('../../../../services/production-schedule/grinding-planning-board-projection.js');
+  await db.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where: { siteKey } });
+  await db.productionScheduleGrindingPlanningBoardOverride.createMany({ data: rows.map((row, i) => ({
+    csvDashboardId, siteKey, itemKey: buildGrindingPlanningBoardRowItemId(row.rowData), alternateRank: seeds[i]!.rank })) });
+}
+
+describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pathname)))('placements (dedicated PostgreSQL)', () => {
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma: db } = await import('../../../../lib/prisma.js'));
+    const { registerProductionScheduleGrindingPlanningBoardRoute } = await import('../grinding-planning-board.js');
+    const { registerErrorHandler } = await import('../../../../plugins/error-handler.js');
+    const { createInMemoryLeaderboardShellSnapshotStore } = await import('../../../../services/production-schedule/leaderboard/leaderboard-shell-snapshot.store.js');
+    const { scheduleGrindingPlanningBoardRewarm } = await import('../../../../services/production-schedule/grinding-planning-board.service.js');
+    const store = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60000 });
+    drain = () => scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: store, delayMs: 0 });
+    registerErrorHandler(app);
+    await registerProductionScheduleGrindingPlanningBoardRoute(app, {
+      requireClientDevice: async raw => ({ clientKey: String(raw), clientDevice: { id: 'source-' + raw, apiKey: 'A', name: 'terminal-A', location: siteKey + ' - terminal-A', siteKey, statusClientId: null } }),
+      resolveLocationScopeContext, resolveTargetLocation: ({ actorLocation }) => actorLocation, leaderboardShellSnapshotStore: store });
+    await db.csvDashboard.upsert({ where: { id: csvDashboardId }, create: { id: csvDashboardId, name: 'source-lane', columnDefinitions: [], templateConfig: {} }, update: {} });
+    await db.productionScheduleResourceMaster.createMany({ data: resources.map(resourceCd => ({ resourceCd, resourceName: siteKey, resourceClassCd: 'M02', resourceGroupCd: 'IT' })) });
+    await db.csvDashboardRow.createMany({ data: rows });
+    await db.productionScheduleDScheduleMinutesImportRun.create({ data: { id: runId, gmailMessageId: runId, subject: siteKey, filename: siteKey,
+      meetingDate: new Date('2026-11-10'), receivedAt: new Date('2026-11-10'), status: 'COMPLETED', warnings: [], autoRegisteredSeibans: [] } });
+    await db.productionScheduleDScheduleMinutesKindMembership.createMany({ data: (['dCompany', 'general'] as const).map(source => ({
+      csvDashboardId, fseiban: seibans[source], kind: source === 'general' ? 'INTERNAL' : 'D_COMPANY', lastSourceRunId: runId, lastMeetingDate: new Date('2026-11-10') })) });
+
+    await db.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId, siteKey, seibanOrder: [] } });
+    for (const process of ['cutting', 'grinding'] as const) {
+      const seibanOrder = Object.values(seibans);
+      await db.productionScheduleGrindingPlanningBoardProcessState.upsert({ where: { csvDashboardId_siteKey_process: { csvDashboardId, siteKey, process } },
+        create: { csvDashboardId, siteKey, process, seibanOrder }, update: { seibanOrder } });
+    }
+  }, 60000);
+
+  afterAll(async () => {
+    await app.close();
+    await drain?.();
+    const where = { siteKey };
+    await db.productionScheduleGrindingPlanningBoardTestBar.deleteMany({ where });
+    await db.productionScheduleSessakuPieceSet.deleteMany({ where: { csvDashboardId, fseiban: seibans.general } });
+    await db.planningBoardTargetChange.deleteMany({ where });
+    await db.productionScheduleGrindingPlanningBoardOperationLedger.deleteMany({ where });
+    await db.productionScheduleGrindingPlanningBoardLaneVersion.deleteMany({ where });
+    await db.productionScheduleGrindingPlanningBoardOverride.deleteMany({ where });
+    await db.productionScheduleGrindingPlanningBoardState.deleteMany({ where });
+    await db.productionScheduleDScheduleMinutesKindMembership.deleteMany({ where: { lastSourceRunId: runId } });
+    await db.productionScheduleDScheduleMinutesImportRun.deleteMany({ where: { id: runId } });
+    await db.csvDashboardRow.deleteMany({ where: { id: { in: rows.map(row => row.id) } } });
+    await db.productionScheduleResourceMaster.deleteMany({ where: { resourceName: siteKey } });
+    await db.$disconnect();
+    process.env.DATABASE_URL = original;
+  }, 60000);
+
+  beforeEach(async () => {
+    await db.productionScheduleGrindingPlanningBoardTestBar.deleteMany({ where: { siteKey } });
+    await db.productionScheduleGrindingPlanningBoardMount.deleteMany({ where: { siteKey } });
+    await db.productionScheduleProgress.deleteMany({ where: { csvDashboardRowId: { in: rows.map(r => r.id) } } });
+    await seedRanks();
+  });
+
+  it('locks lane and moved rows together in ID order', async () => {
+    const [a, b] = (await saved()).bars;
+    const locks = await import('../../../../services/production-schedule/grinding-planning-board/source-row-lock.js');
+    const lock = vi.spyOn(locks, 'lockPlanningSourceRows');
+    try {
+      await save([group([b![10]!], a![1]!, a![2]!), group([b![11]!], a![3]!, a![4]!)]);
+      expect(lock).toHaveBeenCalledTimes(1);
+      const locked = lock.mock.calls[0]![1];
+      expect(locked).toEqual([...new Set(locked)].sort());
+      expect(locked).toEqual(expect.arrayContaining([a![0]!.sourceRowId, b![10]!.sourceRowId, b![11]!.sourceRowId]));
+    } finally {
+      lock.mockRestore();
+    }
+  });
+
+  it('renumbers the first ten when undoing a move into them', async () => {
+    const a = (await saved()).bars[0]!, x = a[14]!;
+    await save([group([x], a[1]!, a[2]!)]);
+    const lane = (await saved()).bars[0]!;
+    const undo = group([lane[2]!], lane[14]!, null);
+    undo.items[0]!.restoreRank = x.alternateRank;
+    await save([undo], true);
+    const restored = (await saved()).bars[0]!;
+    expect(ids(restored)).toEqual(ids(a));
+    expect(restored.slice(0, 10).map(i => i.alternateRank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it('does not restore over an occupied third rank', async () => {
+    const [a, b] = (await saved()).bars;
+    const undo = group([b![12]!], a![1]!, a![3]!);
+    undo.items[0]!.restoreRank = 3;
+    await save([undo], true);
+    const lane = (await saved()).bars[0]!;
+    expect(ids(lane.filter(i => i.alternateRank === 3))).toEqual([b![12]!.itemId]);
+  });
+
+  it('inserts immediately after the anchor ahead of a hidden tie', async () => {
+    await rank((await saved()).bars[0]![11]!, 11);
+    const [a, b] = (await saved()).bars;
+    await save([group([b![12]!], a![10]!, a![12]!)]);
+    expect(ids((await saved()).bars[0]!.slice(10, 13))).toEqual([a![10]!.itemId, b![12]!.itemId, a![11]!.itemId]);
+  });
+
+  it('reuses the rank of a finished bar without reading the lane', async () => {
+    const [a, b] = (await saved()).bars, x = b![12]!;
+    await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: a![11]!.sourceRowId, isCompleted: true } });
+    const result = await save([group([x], a![10]!, a![12]!)]);
+    expect(result.laneRevisions).toBeUndefined();
+    expect(result.items.find(i => i.itemId === x.itemId)!.alternateRank).toBe(12);
+  });
+
+  it('rejects a stale mount on transfer but allows reordering on the mounted machine', async () => {
+    const [a, b] = (await saved()).bars, x = b![14]!;
+    await db.productionScheduleGrindingPlanningBoardMount.create({ data: { siteKey, sourceRowId: x.sourceRowId, itemKey: x.itemId, resourceCd: '022' } });
+    const res = await put({ placements: [group([x], a![10]!, a![11]!)] });
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toContain('STALE_PLANNING_BOARD_ITEM');
+    await save([group([x], b![10]!, b![11]!, '022')]);
+    expect((await saved()).bars[1]![11]!.itemId).toBe(x.itemId);
+  });
+
+  it('appends in request order after two unseen bars without anchors', async () => {
+    const [a, b, c] = (await saved()).bars;
+    await save([group(a!.slice(2), c![10]!, c![11]!, '023')]);
+    const moved = [b![14]!, b![11]!];
+    await save([group(moved, null, null)]);
+    expect(ids((await saved()).bars[0]!)).toEqual([...ids(a!.slice(0, 2)), ...ids(moved)]);
+  });
+
+  it.each([
+    { move: true, count: 1, at: 11, fast: true },
+    { move: false, count: 2, at: 11, fast: true },
+    { move: false, count: 1, at: 2, fast: false },
+    { move: true, count: 1, at: 3, fast: false }
+  ])('matches legacy order and display ranks $move/$count/$at', async ({ move, count, at, fast }) => {
+    const { bars, laneRevisions } = await saved();
+    const a = bars[0]!, moved = bars[move ? 1 : 0]!.slice(-count).reverse();
+    const target = a.filter(i => !moved.includes(i));
+    target.splice(at, 0, ...moved);
+    const legacy = await put({ laneCategory: 'cutting', sourceRevision: 'board', laneRevisions, items: target.map(ref),
+      ...(move ? { move: { ...ref(moved[0]!), resourceCd: '021' } } : { resourceCd: '021', movedIds: ids(moved) }) },
+    move ? 'resource-move' : 'resource-order/bulk');
+    expect(legacy.statusCode, legacy.body.slice(0, 500)).toBe(200);
+    const expected = display((await saved()).bars);
+    await seedRanks();
+    const fresh = (await saved()).bars;
+    const cache = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-cache.js');
+    const read = vi.spyOn(cache, 'readLaneWinners');
+    try {
+      const result = await save([group(fresh[move ? 1 : 0]!.slice(-count).reverse(), a[at - 1]!, a[at]!)]);
+      expect(!!result.laneRevisions).toBe(!fast);
+      expect(read.mock.calls.length === 0).toBe(fast);
+      if (fast || move) expect(result.restorePositions).toBeUndefined();
+    } finally {
+      read.mockRestore();
+    }
+    expect(display((await saved()).bars)).toEqual(expected);
+  });
+
+  it.each([12, 13, 20])('inserts two immediately after A despite hidden rank %i, then restores both', async hidden => {
+    const first = (await saved()).bars;
+    await rank(first[0]![11]!, hidden);
+    const initial = (await saved()).bars, a = initial[0]!, b = initial[1]!;
+    const moving = b.slice(11, 13);
+    const response = await save([group(moving, a[10]!, a[12]!)]);
+    expect(!!response.laneRevisions).toBe(hidden <= 13);
+    expect(ids((await saved()).bars[0]!)).toEqual([...ids(a.slice(0, 11)), ...ids(moving), ...ids(a.slice(11))]);
+    const undo = group(moving.map(i => response.items.find(r => r.itemId === i.itemId)!), b[10]!, b[13]!, '022');
+    undo.items.forEach((i, j) => { i.restoreRank = moving[j]!.alternateRank; });
+    await save([undo], true);
+    expect((await saved()).bars.map(ids)).toEqual(initial.map(ids));
+  });
+
+  it.each(['rank', 'positions', 'renumbered'])('undo with hidden neighbours via %s', async scenario => {
+    const initial = (await saved()).bars, a = initial[0]!, b = initial[1]!, x = a[12]!;
+    const same = scenario === 'positions';
+    const result = await save([same ? group([x], a[0]!, a[1]!) : group([x], b[10]!, b[11]!, '022')]);
+    const moved = result.items.find(i => i.itemId === x.itemId)!;
+    const undo = group([moved], a[10]!, a[13]!);
+    if (same) {
+      const pos = result.restorePositions![x.itemId]!;
+      expect(pos).toMatchObject({ after: a[11]!.itemId, before: a[13]!.itemId });
+      undo.after = pos.after;
+      undo.before = pos.before;
+    } else {
+      undo.items[0]!.restoreRank = x.alternateRank;
+      if (scenario === 'renumbered') {
+        await rank(a[13]!, 18);
+        await rank(a[11]!, 15);
+      }
+    }
+    await save([undo], true);
+    const expected = initial.map(ids);
+    if (scenario === 'renumbered') expected[0]!.splice(11, 2, x.itemId, a[11]!.itemId);
+    expect((await saved()).bars.map(ids)).toEqual(expected);
+  });
+
+  it.each(['moved', 'completed', 'gone', 'both gone', 'reversed', 'undo reversed'])('anchor %s', async scenario => {
+    const [a, b] = (await saved()).bars;
+    const left = a![10]!, right = a![12]!, x = b![12]!;
+    const p = group([x], left, right);
+    if (scenario === 'moved') await save([group([left], b![10]!, b![11]!, '022')]);
+    if (scenario === 'completed') await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: left.sourceRowId, isCompleted: true } });
+    if (scenario.endsWith('gone')) p.after = 'row:missing';
+    if (scenario === 'both gone') p.before = 'row:missing2';
+    if (scenario.endsWith('reversed')) [p.after, p.before] = [p.before, p.after];
+    if (scenario === 'both gone' || scenario === 'reversed') {
+      const res = await put({ placements: [p], laneCategory: 'cutting' });
+      expect(res.statusCode).toBe(409);
+      expect(res.body).toContain('STALE_PLANNING_BOARD_ANCHOR');
+      return;
+    }
+    await save([p], scenario === 'undo reversed' ? true : undefined);
+    const order = ids((await saved()).bars[0]!);
+    expect(order[order.indexOf(x.itemId) + 1]).toBe(scenario === 'completed' ? a![11]!.itemId :
+      scenario === 'undo reversed' ? left.itemId : right.itemId);
+  });
+
+  it.each(['unranked', 'test', 'entered', 'special'])('places in a %s lane', async scenario => {
+    const first = (await saved()).bars;
+    const [left, x] = [first[0]![10]!, first[1]![12]!];
+    if (scenario === 'unranked') await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey }, data: { alternateRank: null } });
+    if (scenario === 'test') await db.productionScheduleGrindingPlanningBoardTestBar.create({ data: {
+      csvDashboardId, siteKey, resourceCd: '021', minutes: 30, sequence: 1, alternateRank: 12 } });
+    if (scenario === 'entered' || scenario === 'special') {
+      await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: { in: [left.itemId, x.itemId] } },
+        data: scenario === 'entered' ? { entered: true } : { specialDueKind: 'today', specialDueExpiresAt: new Date('2099-01-01') } });
+    }
+    const [a, b] = (await saved()).bars;
+    const source = b!.find(i => i.itemId === x.itemId)!;
+    const at = scenario === 'unranked' ? 1 : ids(a!).indexOf(left.itemId);
+    const result = await save([group([source], a![at]!, a![at + 1]!)]);
+    expect(ids((await saved()).bars[0]!)[at + 1]).toBe(x.itemId);
+    if (scenario === 'test') expect(result.testBars?.[0]?.alternateRank).toBe(13);
+    if (scenario === 'entered' || scenario === 'special') expect(result.laneRevisions).toBeUndefined();
+  });
+
+  it('checks mounts, clears them on departure and replays the committed operation after a board version bump', async () => {
+    const [a, b] = (await saved()).bars, x = b![12]!;
+    const p = group([x], a![10]!, a![12]!);
+    await db.productionScheduleGrindingPlanningBoardMount.create({ data: { siteKey, sourceRowId: x.sourceRowId, itemKey: x.itemId, resourceCd: '022' } });
+    expect((await put({ placements: [p] })).statusCode).toBe(409);
+    p.items[0]!.expectedMountedResourceCd = '022';
+    await db.productionScheduleGrindingPlanningBoardState.updateMany({ where: { siteKey }, data: { version: { increment: 1 } } });
+    const operationId = randomUUID();
+    const send = () => put({ placements: [p] }, 'placements', 'A', operationId);
+    const response = await send();
+    expect(response.statusCode, response.body).toBe(200);
+    expect((await send()).json()).toEqual(response.json());
+    expect(await db.productionScheduleGrindingPlanningBoardMount.count({ where: { siteKey } })).toBe(0);
+    const entry = await db.productionScheduleGrindingPlanningBoardOperationLedger.findFirstOrThrow({ where: { siteKey, operationId } });
+    expect(entry.targetKeys).toContain('item:' + x.itemId);
+  });
+
+  it('restores a null rank without freezing the originally unranked tail', async () => {
+    const first = (await saved()).bars;
+    await rank(first[0]![14]!, null);
+    const [a, b] = (await saved()).bars, x = a![14]!;
+    const moved = await save([group([x], b![10]!, b![11]!, '022')]);
+    const undo = group([moved.items.find(i => i.itemId === x.itemId)!], a![13]!, null);
+    undo.items[0]!.restoreRank = null;
+    const restored = await save([undo], true);
+    expect(restored.laneRevisions).toBeUndefined();
+    expect(restored.items[0]!.alternateRank).toBeNull();
+    expect(ids((await saved()).bars[0]!)).toEqual(ids(a!));
+  });
+
+  it('keeps the first ten contiguous when leaving that range for an open gap', async () => {
+    const a = (await saved()).bars[0]!;
+    const result = await save([group([a[2]!], a[10]!, a[12]!)]);
+    expect(result.restorePositions?.[a[2]!.itemId]).toMatchObject({ after: a[1]!.itemId, before: a[3]!.itemId });
+    const lane = (await saved()).bars[0]!;
+    expect(lane.slice(0, 10).map(i => i.alternateRank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(lane[10]!.itemId).toBe(a[2]!.itemId);
+  });
+
+  it('ignores other machines in a before-only gap, but respects a hidden predecessor', async () => {
+    const [a, b] = (await saved()).bars;
+    await rank(b![11]!, 29);
+    const p = group([b![12]!], null, a![12]!);
+    const placed = await save([p]);
+    expect(placed.laneRevisions).toBeUndefined();
+    expect(placed.items[0]!.alternateRank).toBe(29);
+    const again = await save([group([b![13]!], null, a![12]!)]);
+    expect(again.laneRevisions).toBeDefined();
+    expect(ids((await saved()).bars[0]!).slice(11, 15)).toEqual([a![11]!.itemId, b![12]!.itemId, b![13]!.itemId, a![12]!.itemId]);
+  });
+
+  it('serializes two terminals competing for the same gap', async () => {
+    const [a, b] = (await saved()).bars;
+    const responses = await Promise.all(['A', 'B'].map((device, i) => put({
+      laneCategory: 'cutting', placements: [group([b![11 + i]!], a![10]!, a![12]!)] }, 'placements', device, randomUUID())));
+    expect(responses.map(r => r.statusCode)).toEqual([200, 200]);
+    const lane = (await saved()).bars[0]!;
+    expect(new Set(ids(lane.slice(11, 13)))).toEqual(new Set(ids(b!.slice(11, 13))));
+    expect(lane[11]!.alternateRank).not.toBe(lane[12]!.alternateRank);
+  });
+
+  it('restores two machines atomically', async () => {
+    const initial = (await saved()).bars, [a, b, c] = initial;
+    const x = b![11]!, y = c![12]!;
+    await save([group([x, y], a![10]!, a![12]!)]);
+    const moved = (await saved()).bars;
+    const undo = [group([moved[0]![11]!], b![10]!, b![12]!, '022'), group([moved[0]![12]!], c![11]!, c![13]!, '023')];
+    undo[0]!.items[0]!.restoreRank = x.alternateRank;
+    undo[1]!.items[0]!.restoreRank = y.alternateRank;
+    const bad = { ...undo[1]!, items: [{ ...undo[1]!.items[0]!, itemRevision: 'stale' }] };
+    expect((await put({ restore: true, placements: [undo[0], bad] })).statusCode).toBe(409);
+    expect((await saved()).bars.map(ids)).toEqual(moved.map(ids));
+    await save(undo, true);
+    expect((await saved()).bars.map(ids)).toEqual(initial.map(ids));
+  });
+
+  it('uses the actual order for sibling pieces sharing a rank', async () => {
+    const row = rows[10]!.rowData;
+    await db.productionScheduleSessakuPieceSet.create({ data: { csvDashboardId, fseiban: row.FSEIBAN,
+      fhincd: row.FHINCD, fsigencd: row.FSIGENCD, fkojun: row.FKOJUN, productNo: row.ProductNo,
+      plannedQuantity: 2, nextPosition: 3, pieces: { create: [1, 2].map(position => ({ position, quantity: 1 })) } } });
+    const [a, b] = (await saved()).bars;
+    const pair = a!.filter(i => i.pieceId);
+    expect(pair.map(i => i.alternateRank)).toEqual([11, 11]);
+    const attempt = (left: Item, right: Item) => put({ laneCategory: 'cutting', placements: [group([b![12]!], left, right)] });
+    expect((await attempt(pair[1]!, pair[0]!)).statusCode).toBe(409);
+    expect((await attempt(pair[0]!, pair[1]!)).statusCode).toBe(200);
+    expect(ids((await saved()).bars[0]!).slice(10, 13)).toEqual([pair[0]!.itemId, b![12]!.itemId, pair[1]!.itemId]);
+  });
+
+  it('uses a gap occupied by a piece only on another machine', async () => {
+    const row = rows[26]!.rowData; // 022, immediately after rank 11
+    await db.productionScheduleSessakuPieceSet.create({ data: { csvDashboardId, fseiban: row.FSEIBAN,
+      fhincd: row.FHINCD, fsigencd: row.FSIGENCD, fkojun: row.FKOJUN, productNo: row.ProductNo,
+      plannedQuantity: 2, nextPosition: 3, pieces: { create: [1, 2].map(position => ({ position, quantity: 1 })) } } });
+    const piece = (await saved()).bars[1]!.find(i => i.pieceId)!;
+    await db.productionScheduleGrindingPlanningBoardOverride.create({ data: {
+      csvDashboardId, siteKey, itemKey: piece.itemId, alternateRank: 12, overrideResourceCd: null } });
+    const [a, b, c] = (await saved()).bars;
+    expect(b![11]!.itemId).toBe(piece.itemId);
+    const cache = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-cache.js');
+    const read = vi.spyOn(cache, 'readLaneWinners');
+    try {
+      const fast = await save([group([a![13]!], c![10]!, c![11]!, '023')]);
+      expect(fast.laneRevisions).toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+      const slow = await save([group([a![14]!], b![10]!, b![12]!, '022')]);
+      expect(slow.laneRevisions).toBeDefined();
+      expect(read).toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+    const [, second, third] = (await saved()).bars;
+    expect(ids(third!.slice(10, 13))).toEqual([c![10]!.itemId, a![13]!.itemId, c![11]!.itemId]);
+    expect(ids(second!.slice(10, 14))).toEqual([b![10]!.itemId, a![14]!.itemId, piece.itemId, b![12]!.itemId]);
+  });
+});

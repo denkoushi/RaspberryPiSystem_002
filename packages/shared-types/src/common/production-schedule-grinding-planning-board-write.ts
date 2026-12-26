@@ -97,6 +97,22 @@ export interface GrindingPlanningBoardTestBarMutationResponse {
   nextTestBarSequence: number;
 }
 
+export interface GrindingPlanningBoardPlacementsRequest {
+  dueSource?: 'excel' | 'scaw';
+  laneCategory?: GrindingPlanningBoardCategory;
+  restore?: true;
+  placements: {
+    resourceCd: string;
+    after: string | null;
+    before: string | null;
+    items: (GrindingPlanningBoardItemReference & {
+      orderPinned?: boolean;
+      expectedMountedResourceCd: string | null;
+      restoreRank?: number | null;
+    })[];
+  }[];
+}
+
 export type PlanningBoardRestorePosition = { before: string | null; after: string | null; sequence: number };
 
 export interface GrindingPlanningBoardOverridesResponse {

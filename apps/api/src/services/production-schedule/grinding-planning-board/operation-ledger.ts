@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import {
   classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_ID,
   PLANNING_BOARD_OPERATION_LEDGER_RETENTION_DAYS, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS,
-  type PlanningBoardConflictDetails
+  type GrindingPlanningBoardPlacementsRequest, type PlanningBoardConflictDetails
 } from '@raspi-system/shared-types';
 
 import { ApiError } from '../../../lib/errors.js';
@@ -25,6 +25,10 @@ export function boardOperation(header: unknown, siteKey: string, clientDeviceId:
   if (!clientDeviceId) throw new ApiError(403, '端末を確認できません');
   const body = validatedBody as BoardRevisionInput & { targetItemId?: string; targetItemRevision?: string };
   const expected = revisionMap(body, true);
+  if (request.operationType === 'placements') {
+    const { placements } = validatedBody as GrindingPlanningBoardPlacementsRequest;
+    Object.assign(expected, revisionMap({ items: placements.flatMap(p => p.items) }, true));
+  }
   // Rank/pin writes can legitimately ignore a stale board version. Only the
   // mixed-lane writer increments it, and supplies its locked pre-write value.
   if (!request.operationType.startsWith('seiban-')) delete expected.board;

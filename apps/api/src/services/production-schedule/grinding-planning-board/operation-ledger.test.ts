@@ -46,6 +46,7 @@ it('preserves business error details and treats unrecognized codes conservativel
   await expect(classifyBoardError(new ApiError(409, 'completed', { id: 1 }, 'COMPLETED_ITEM'), operation('x')))
     .rejects.toMatchObject({ details: { id: 1, conflict: { kind: 'business_error', origin: 'unknown' } } });
   expect(classifyPlanningBoardConflict('RESOURCE_ORDER_PANE_MISMATCH')).toBe('business_error');
+  expect(classifyPlanningBoardConflict('STALE_PLANNING_BOARD_ANCHOR')).toBe('version_conflict');
   expect(classifyPlanningBoardConflict('NEW_CODE')).toBe('unknown');
 });
 
