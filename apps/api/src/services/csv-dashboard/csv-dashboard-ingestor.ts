@@ -36,6 +36,7 @@ import {
   validateProductionScheduleRow,
 } from './csv-dashboard-row-normalizer.js';
 import { computeCsvDashboardDedupDiff } from './diff/csv-dashboard-diff.js';
+import { parseFkojunstStatusMailFupdteDt } from './fkojunst-status-mail-fupdtedt-parse.js';
 import { CsvDashboardDedupCleanupService } from './csv-dashboard-dedup-cleanup.service.js';
 import { findCsvDashboardRowsByDataHashes } from './csv-dashboard-existing-rows-by-hash.reader.js';
 import {
@@ -49,7 +50,21 @@ const UNCHANGED_ROW_REFRESH_DASHBOARD_IDS = new Set([
   PRODUCTION_SCHEDULE_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID,
+  PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID,
 ]);
+
+// 日時の読めない行との新旧は取り込みの順で決まる(dedupeFkojunstMailRowsByLatest)。
+// 前からある行を書かないと順が進まないので、読めない行が1件でもある回は状態メールの全行を書く。
+async function hasFkojunstStatusMailUnparseableDate(rows: Array<{ data: NormalizedRowData }>): Promise<boolean> {
+  if (rows.some((row) => parseFkojunstStatusMailFupdteDt(row.data.FUPDTEDT) === null)) return true;
+  const sourceCsvDashboardId = PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID;
+  if (await prisma.productionScheduleFkojunstMailStatus.findFirst({
+    where: { sourceCsvDashboardId, hasUnparseableDate: true }, select: { id: true },
+  })) return true;
+  return Boolean(await prisma.productionScheduleFkojunstResourceSwapEvidence.findFirst({
+    where: { sourceCsvDashboardId, sourceUpdatedAt: null }, select: { productNo: true },
+  }));
+}
 
 /**
  * CSVダッシュボード取り込みサービス
@@ -249,7 +264,9 @@ export class CsvDashboardIngestor {
             })
           : [];
 
-        const skipUnchangedRowsWithinRefreshWindow = UNCHANGED_ROW_REFRESH_DASHBOARD_IDS.has(dashboardId);
+        const skipUnchangedRowsWithinRefreshWindow = UNCHANGED_ROW_REFRESH_DASHBOARD_IDS.has(dashboardId) &&
+          !(dashboardId === PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID &&
+            await hasFkojunstStatusMailUnparseableDate(normalizedRows));
         const diff = computeCsvDashboardDedupDiff({
           dashboardId,
           incomingRows: ingestRows,
@@ -265,7 +282,8 @@ export class CsvDashboardIngestor {
               ? {
                   firstIncomingHashWins: true,
                   refreshSourceMetadataOnDuplicate: true,
-                  preferLaterUnparseableDuplicate: true
+                  preferLaterUnparseableDuplicate: true,
+                  skipUnchangedRowsWithinRefreshWindow
                 }
               : {
                   skipUnchangedRowsWithinRefreshWindow
