@@ -2,8 +2,9 @@ import { openDB } from 'idb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
+import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
-import { createPlanningBoardOutbox } from './planningBoardOutbox';
+import { createPlanningBoardOutbox, project, scopeKey } from './planningBoardOutbox';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
 import type { PlanningBoardOperation } from '@raspi-system/shared-types';
@@ -55,6 +56,189 @@ beforeEach(() => {
     board = { ...board, items: [{ ...board.items[0]!, effectiveResourceCd: cd, alternateRank: 1000 + op.sequence }] };
     return { ...guard, items: board.items, restorePositions: { a: { before: 'hidden-' + op.sequence, after: null, sequence: 0 } } };
   });
+});
+
+const place = (resourceCd = 'Y', restore = false) => ({ ...input, operationType: 'placements' as const,
+  ...(restore ? { restoresMove: 'key' } : { moveKey: 'key' }),
+  payload: { ...(restore ? { restore: true as const } : {}), placements: [{ resourceCd, after: null, before: null,
+    items: [{ ...ref, expectedMountedResourceCd: null, ...(restore ? { restoreRank: 900 } : {}) }] }] } });
+
+function mixedQueue(destinationOnly: boolean) {
+  vi.mocked(api.get).mockClear();
+  const item = (itemId: string, cd: string, rank: number) => ({ ...base.board.items[0]!, itemId, effectiveResourceCd: cd, alternateRank: rank });
+  const source = board = { ...base.board, items: [item('a', 'X', 1), item('b', 'X', 2), item('c', 'X', 3), item('d', 'Y', 1)] };
+  const revisions = { X: 'x1', Y: 'y1' };
+  const refs = (ids: string) => [...ids].map(itemId => ({ ...ref, itemId }));
+  const placed = { ...place(), board: source };
+  const legacy = {
+    'resource-move': { ...move(), board: source, targetIds: [...'dba'],
+      payload: { ...guard, move: { ...move().payload.move, itemId: 'b' }, items: refs('dba') } },
+    'resource-order/bulk': { ...order, board: source, targetIds: [...'ad'], payload: { ...guard, resourceCd: 'Y', items: refs('ad') } },
+    overrides: { ...input, board: source, targetIds: ['b'], operationType: 'overrides' as const,
+      payload: { ...guard, items: [{ ...ref, itemId: 'b', alternateRank: 4 }] } }
+  };
+  send.mockImplementation(async op => {
+    if (op.operationType === 'placements') {
+      const moved = { ...item('a', 'Y', 1_000_000), itemRevision: 'v1', version: 1 };
+      board = { ...source, items: [moved, ...source.items.slice(1)], laneRevisions: revisions };
+      return { sourceRevision: 's', items: [moved], ...(destinationOnly ? { laneRevisions: { Y: 'y1' } } : {}) };
+    }
+    const sent = 'laneRevisions' in op.payload && op.payload.laneRevisions;
+    if (!sent || Object.entries(sent).some(([key, rev]) => board.laneRevisions?.[key] !== rev)) {
+      throw { response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } };
+    }
+    board = { ...project({ ...base, board }, [op]), laneRevisions: { X: 'x' + op.sequence, Y: 'y' + op.sequence } };
+    return { sourceRevision: 's', items: board.items, laneRevisions: board.laneRevisions };
+  });
+  const orderOf = (saved: Confirmed['board']) => ['X', 'Y'].map(cd =>
+    planningBoardLaneBars(cd, saved.items, saved.testBars, saved.registeredFseibans).map(i => i.itemId).join(''));
+  return { placed, legacy, orderOf, revisions };
+}
+
+describe.each([true, false])('destination-only reply=%s', destinationOnly => {
+  it.each([
+    ['resource-move', ['c', 'dba']], ['resource-order/bulk', ['bc', 'ad']], ['overrides', ['cb', 'da']]
+  ] as const)('drains offline placements then %s in order after reopening', async (type, wanted) => {
+    const { placed, legacy, orderOf, revisions } = mixedQueue(destinationOnly);
+    const box = create();
+    canSend.mockResolvedValue(false);
+    await box.enqueue(placed);
+    await box.enqueue(legacy[type]);
+    await box.replay();
+    expect(send).not.toHaveBeenCalled();
+    await box.close();
+    canSend.mockResolvedValue(true);
+    const reopened = create();
+    await reopened.replay();
+    const saved = await reopened.read();
+    expect(saved.operations).toHaveLength(0);
+    expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['placements', type]);
+    expect(send.mock.calls[1]![0]).toMatchObject({ expected: { laneRevisions: revisions }, payload: { laneRevisions: revisions } });
+    expect(orderOf(saved.bases[scopeKey(base)])).toEqual(wanted);
+    expect(orderOf(board)).toEqual(wanted);
+    expect(api.get).toHaveBeenCalledOnce();
+  });
+});
+
+it('keeps both guards after the queue drains and advances consecutive legacy writes', async () => {
+  const { placed, legacy, orderOf } = mixedQueue(true);
+  const box = create();
+  await box.enqueue(placed);
+  await box.replay();
+  expect((await box.read()).operations).toHaveLength(0);
+  expect(api.get).not.toHaveBeenCalled();
+  const reopened = create();
+  const acknowledged = (await reopened.read()).bases[scopeKey(base)];
+  const bulk = legacy['resource-order/bulk'];
+  Object.assign(bulk.payload.items[0]!, { itemRevision: 'v1', overrideVersion: 1 });
+  await reopened.enqueue({ ...legacy.overrides, board: acknowledged });
+  await reopened.enqueue({ ...bulk, board: acknowledged });
+  await reopened.replay();
+  expect((await reopened.read()).operations).toHaveLength(0);
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['placements', 'overrides', 'resource-order/bulk']);
+  expect(orderOf(board)).toEqual(['cb', 'ad']);
+  expect(api.get).toHaveBeenCalledOnce();
+});
+
+it('keeps a source-only order behind a paused departure', async () => {
+  const { placed, orderOf } = mixedQueue(false);
+  const box = create();
+  await box.enqueue(placed);
+  await box.enqueue({ ...order, board: placed.board, targetIds: ['c', 'b'], payload: { ...order.payload,
+    laneRevisions: { X: 'x' }, items: ['c', 'b'].map(itemId => ({ ...ref, itemId })) } });
+  canSend.mockImplementation(async op => op.operationType !== 'placements');
+  await create().replay();
+  expect(send).not.toHaveBeenCalled();
+  canSend.mockResolvedValue(true);
+  await create().replay();
+  expect((await create().read()).operations).toHaveLength(0);
+  expect(send.mock.calls[1]![0].payload).toMatchObject({ laneRevisions: { X: 'x1' } });
+  expect(orderOf(board)).toEqual(['cb', 'da']);
+});
+
+it('leaves a legacy write unsent when the placement read fails', async () => {
+  const { placed, legacy } = mixedQueue(false);
+  const box = create();
+  await box.enqueue(placed);
+  await box.enqueue(legacy.overrides);
+  vi.mocked(api.get).mockRejectedValueOnce(new Error('offline'));
+  await box.replay();
+  expect(send).toHaveBeenCalledOnce();
+  const [pending] = (await create().read()).operations;
+  expect(pending).toMatchObject({ state: 'pending', payload: { laneRevisions: guard.laneRevisions } });
+  expect(pending!.firstSentAt).toBeUndefined();
+});
+
+it.each(['X', 'Y'])('stops before legacy writes when another terminal reorders %s', async cd => {
+  const { placed, legacy } = mixedQueue(true);
+  const box = create();
+  await box.enqueue(placed);
+  await box.enqueue(legacy.overrides);
+  await box.enqueue(legacy['resource-move']);
+  vi.mocked(api.get).mockImplementationOnce(async () => ({ data: { ...board,
+    laneRevisions: { ...board.laneRevisions, [cd]: 'external' },
+    items: board.items.map(i => i.itemId === (cd === 'X' ? 'b' : 'd') ? { ...i, alternateRank: 2_000_000 } : i) } }));
+  await box.replay();
+  expect(send).toHaveBeenCalledOnce();
+  expect((await box.read()).operations).toMatchObject([
+    { state: 'conflict', conflict: { kind: 'version_conflict' } }, { state: 'pending' }
+  ]);
+});
+
+it.each([true, false])('advances both versions and uses only the available restore data (positions=%s)', async positions => {
+  const box = create();
+  vi.mocked(api.get).mockClear();
+  await box.enqueue(place());
+  await box.enqueue(place('X', true));
+  send.mockResolvedValueOnce({ sourceRevision: 's', items: [{ ...board.items[0]!, itemRevision: 'v1', version: 1 }],
+    restorePositions: positions ? { a: { after: 'hidden', before: null, sequence: 0 } } : undefined });
+  await box.replay();
+  expect(api.get).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1]![0].payload).toEqual({ restore: true, placements: [{
+    resourceCd: 'X', after: positions ? 'hidden' : null, before: null,
+    items: [{ itemId: 'a', itemRevision: 'v1', overrideVersion: 1, expectedMountedResourceCd: null, ...positions ? {} : { restoreRank: 900 } }]
+  }] });
+});
+
+it('replays an old move unchanged before a placement after reopening', async () => {
+  const box = create();
+  await box.enqueue(move());
+  await box.enqueue(place('X'));
+  await create().replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['resource-move', 'placements']);
+  expect(send.mock.calls[0]![0].payload).toEqual(move().payload);
+});
+
+it('waits for a pending anchor and advances its renumbered neighbour before sending', async () => {
+  const box = create();
+  const b = { ...board.items[0]!, itemId: 'b' };
+  const source = { ...board, items: [...board.items, b] };
+  await box.enqueue({ ...place(), board: source });
+  await box.enqueue({ ...input, board: source, targetIds: ['b'], operationType: 'placements', payload: { placements: [
+    { resourceCd: 'Y', after: 'a', before: null, items: [{ ...ref, itemId: 'b', expectedMountedResourceCd: null }] }
+  ] } });
+  const { operations } = await box.read();
+  expect(operations[1]!.dependencyIds).toContain(operations[0]!.operationId);
+  send.mockResolvedValueOnce({ sourceRevision: 's', items: [source.items[0]!, { ...b, itemRevision: 'b2', version: 2 }],
+    previousItemRevisions: { b: 'v0' } });
+  await box.replay();
+  expect(send.mock.calls[1]![0].payload).toMatchObject({ placements: [{ after: 'a', items: [{ itemRevision: 'b2', overrideVersion: 2 }] }] });
+});
+
+it('rebuilds reversed placement anchors after a 409 with a new ID and the same time', async () => {
+  const box = create();
+  const rows = ['b','c','d'].map((itemId, i) => ({ ...board.items[0]!, itemId, effectiveResourceCd: 'Y', alternateRank: i + 1 }));
+  const source = { ...board, items: [...board.items, ...rows] };
+  await box.enqueue({ ...place(), board: source, payload: { placements: [{ ...place().payload.placements[0]!, after: 'b', before: 'c' }] } });
+  board = { ...source, items: source.items.map(i => i.itemId === 'c' ? { ...i, alternateRank: 0 } : i) };
+  send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ANCHOR' } } });
+  await box.replay();
+  await box.replay();
+  const [first, second] = send.mock.calls.map(([op]) => op);
+  expect(second!.operationId).not.toBe(first!.operationId);
+  expect(second!.stamp).toEqual(first!.stamp);
+  expect(second!.payload).toMatchObject({ placements: [{ after: 'b', before: 'd' }] });
 });
 
 it('uses the server neighbour after two queued orders', async () => {

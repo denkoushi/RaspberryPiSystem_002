@@ -29,7 +29,7 @@ export type CompletionOverlay = {
   staleSnapshotId?: string;
 };
 
-export type ResourceOrderSnapshot = { arrivedIds?: string[]; movedIds?: string[]; resourceCd: string; itemIds: string[]; pin?: { itemId: string; pinned: boolean } };
+export type ResourceOrderSnapshot = { undoPlacement?: import('./planningBoardPlacements').PlacementOperation; arrivedIds?: string[]; movedIds?: string[]; resourceCd: string; itemIds: string[]; pin?: { itemId: string; pinned: boolean } };
 export function planningBoardOverrideResources(items: readonly GrindingPlanningBoardItem[], patches: ReadonlyMap<string, GrindingPlanningBoardOverrideItemRequest>) {
   return items.flatMap(item => {
     const target = patches.get(item.itemId)?.resourceCd;
@@ -91,7 +91,8 @@ export function returnItemToOrigin(snapshot: ResourceOrderSnapshot, origin: Reso
     const prior = origin.itemIds.slice(0, index).filter((id) => members.has(id)).at(-1);
     itemIds.splice(next ? itemIds.indexOf(next) : prior ? itemIds.indexOf(prior) + 1 : index, 0, itemId);
   }
-  return { ...snapshot, itemIds, movedIds: [itemId] };
+  return { ...snapshot, itemIds, movedIds: [itemId],
+    ...(snapshot.undoPlacement && (snapshot.itemIds.includes(itemId) || itemIds.includes(itemId)) ? { undoPlacement: undefined } : {}) };
 }
 
 /** Drops the shelf drop that was returned, and keeps the returned item in its origin lane for later undos. */

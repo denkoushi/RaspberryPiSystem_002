@@ -18,10 +18,13 @@ type Store = {
   flags: { offlineEnabled: boolean; localOperationEnabled: boolean };
   listeners: Set<() => void>;
   inFlight?: number;
+  placements?: boolean;
 };
 
 const stores = new Map<ClientKey, Store>();
 let generation = 0;
+
+export const supportsBoardPlacements = () => stores.get(getResolvedClientKey())?.placements;
 
 function refresh(clientKey: ClientKey, store: Store) {
   if (store.inFlight !== undefined) return;
@@ -29,6 +32,7 @@ function refresh(clientKey: ClientKey, store: Store) {
   store.inFlight = request;
   void getMobilePlacementClientCapabilities().then(capabilities => {
     if (stores.get(clientKey)?.inFlight !== request || clientKey !== getResolvedClientKey()) return;
+    store.placements = capabilities.planningBoardSupportedOperations?.includes('placements');
     const offlineEnabled = capabilities.planningBoardOfflineEnabled === true;
     const previous = store.flags.localOperationEnabled;
     const local = capabilities.localOperationEnabled;

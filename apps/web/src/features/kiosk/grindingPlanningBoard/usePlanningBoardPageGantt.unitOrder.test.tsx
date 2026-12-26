@@ -21,6 +21,7 @@ import type { GrindingPlanningBoardBar, GrindingPlanningBoardLaneRevisions, Grin
 type Options = Parameters<typeof usePlanningBoardPageGantt>[0];
 const selection = vi.hoisted(() => ({ resource: '021' as string | null, scale: 14 }));
 const api = vi.hoisted(() => ({ create: vi.fn(), mutate: vi.fn() }));
+vi.mock('./offline/usePlanningBoardOfflineConfig', () => ({ supportsBoardPlacements: () => false }));
 vi.mock('../../../api/domains/production-schedule/grinding-planning-board', () => ({
   createKioskGrindingPlanningBoardTestBar: api.create, mutateKioskGrindingPlanningBoardTestBar: api.mutate
 }));
