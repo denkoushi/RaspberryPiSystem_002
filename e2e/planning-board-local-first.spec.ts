@@ -401,7 +401,8 @@ test('F: the views switch and a shelf drag moves a piece to another machine whil
   await s.mouse.move(s.viewportSize()!.width / 2, to.y + to.height / 2, { steps: 12 });
   await expect(s.getByTestId('planning-gantt-insertion')).toBeVisible();
   await s.mouse.up();
-  await expect.poll(async () => (await readOutbox(s, key)).operations.map(op => op.type)).toContain('placements');
+  // 'resource-move' is what a terminal stores while placements are switched off.
+  await expect.poll(async () => (await readOutbox(s, key)).operations.some(op => op.type === 'placements' || op.type === 'resource-move')).toBe(true);
   await expect(tile).toHaveAccessibleName(/ 581$/);
   await showTable(s, c1);
   // The original assignment is read-only, so an offline terminal must be able to leave it again.

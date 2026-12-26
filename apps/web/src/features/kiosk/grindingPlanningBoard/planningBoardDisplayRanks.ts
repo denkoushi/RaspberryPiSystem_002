@@ -19,10 +19,15 @@ export function planningBoardDisplayRanks(bars: Iterable<GrindingPlanningBoardBa
   }
   const result = new Map<string, number>();
   for (const { items, tests } of lanes.values()) {
-    const sorted = sortGrindingPlanningBoardItems(items, order, 'resource', 'alternate', board);
-    const lane = tests.length ? sortMixedPlanningBoardLane([...sorted, ...tests]) : sorted;
-    let shown = 0;
-    for (const bar of lane) if (bar.alternateRank != null) result.set(bar.itemId, ++shown);
+    for (const [index, bar] of planningBoardRankedLane(items, tests, order, board).ranked.entries()) result.set(bar.itemId, index + 1);
   }
   return result;
+}
+
+/** One machine's unfinished bars in table order; the table numbers those holding a rank 1, 2, 3... */
+export function planningBoardRankedLane(items: readonly GrindingPlanningBoardItem[], tests: readonly GrindingPlanningBoardTestBar[],
+  order: readonly string[], board?: Parameters<typeof sortGrindingPlanningBoardItems>[4]) {
+  const sorted = sortGrindingPlanningBoardItems(items, order, 'resource', 'alternate', board);
+  const lane: GrindingPlanningBoardBar[] = tests.length ? sortMixedPlanningBoardLane([...sorted, ...tests]) : sorted;
+  return { lane, ranked: lane.filter(bar => bar.alternateRank != null) };
 }

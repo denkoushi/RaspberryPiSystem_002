@@ -4060,8 +4060,9 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const otherRankButton = screen.getByRole('button', { name: '部品cの個別指定' });
     await waitFor(() => expect(otherRankButton).not.toBeDisabled());
     chooseResourceRank('部品c', 3);
-    await waitFor(() => expect(mocks.rank).toHaveBeenCalledTimes(3));
-    expect(mocks.rank.mock.calls[2]?.[0]).toMatchObject({ itemId: 'c', itemRevision: 'revision-c', overrideVersion: 2, alternateRank: 3 });
+    // Only b holds a rank, so the third position is the one after b.
+    await waitFor(() => expect(mocks.resourceOrder).toHaveBeenCalledTimes(1));
+    expect(mocks.resourceOrder.mock.calls[0]?.[0]).toMatchObject({ itemId: 'c', itemRevision: 'revision-c', overrideVersion: 2, targetItemId: 'b', targetItemRevision: 'revision-b-after-rank-4', targetOverrideVersion: 4, placement: 'after' });
 
     expect(screen.getByRole('button', { name: '部品bの個別指定' })).toHaveTextContent('1');
   });
@@ -4077,6 +4078,37 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     chooseResourceRank('部品b', 2);
     await waitFor(() => expect(screen.getByRole('button', { name: '部品bの個別指定' })).toHaveTextContent('1'));
     expect(mocks.rank.mock.calls[1]?.[0]).toMatchObject({ itemId: 'b', itemRevision: 'revision-b-after-rank-3', overrideVersion: 3, alternateRank: 2 });
+  });
+
+  it.each([['a', 4, 'c', 'after'], ['d', 2, 'b', 'before']])('テスト加工のある列で順位を選ぶと、表のその位置の棒の前後へ並べ替える(%s→%i番目)', async (id, rank, target, placement) => {
+    const data = fixture();
+    // Table: a(1) b(2) test(3) c(4) d(5); stored numbers are sparse and a/b are tied.
+    data.items.forEach((row, index) => { row.alternateRank = [65_536, 65_536, 131_072, 196_608][index]!; });
+    data.testBars = [{ kind: 'test' as const, itemId: 'test:00000000-0000-4000-8000-000000000305', itemRevision: 'test-r1', version: 1, sequence: 1,
+      name: 'テスト1', resourceCd: '305', minutes: 30, alternateRank: 100_000, isCompleted: false, completedAt: null, deletedAt: null } as never];
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    renderSeibanBoard();
+    fireEvent.click(screen.getByRole('button', { name: '資源CD' }));
+    chooseResourceRank(`部品${id}`, rank);
+    await waitFor(() => expect(mocks.resourceOrder).toHaveBeenCalledOnce());
+    expect(mocks.resourceOrder.mock.calls[0]![0]).toMatchObject({ itemId: id, targetItemId: target, placement });
+    expect(mocks.resourceOrder.mock.calls[0]![0]).not.toHaveProperty('alternateRank');
+    expect(mocks.rank).not.toHaveBeenCalled();
+  });
+
+  it('番号の無い棒に2番目を選ぶと、番号つきの棒が飛び飛びでも表の2番目に出る', async () => {
+    const data = fixture();
+    // Server numbers are 1,000,000 apart; picking "2" must not store 2 (which would sort before every ranked bar).
+    data.items.forEach((row, index) => { row.alternateRank = index === 0 ? null : index * 1_000_000; });
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    renderSeibanBoard();
+    fireEvent.click(screen.getByRole('button', { name: '資源CD' }));
+    chooseResourceRank('部品a', 2);
+    expect(screen.getByRole('button', { name: '部品aの個別指定' })).toHaveTextContent('2');
+    expect(screen.getByRole('button', { name: '部品bの個別指定' })).toHaveTextContent('1');
+    await waitFor(() => expect(mocks.resourceOrder).toHaveBeenCalledOnce());
+    expect(mocks.resourceOrder.mock.calls[0]![0]).toMatchObject({ itemId: 'a', targetItemId: 'c', placement: 'before' });
+    expect(mocks.rank).not.toHaveBeenCalled();
   });
 
   it('保存済み順位は古いGETやGETエラーで元へ戻さない', async () => {

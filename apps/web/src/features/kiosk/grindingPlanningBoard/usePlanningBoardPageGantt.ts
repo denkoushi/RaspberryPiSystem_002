@@ -112,7 +112,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
-  const placements = placementWrites(enqueueWrite, currentItemsRef, registeredFseibans, tests.bars, localOperationEnabled, outbox?.supportedOperations, placementQuery);
+  const placements = placementWrites(enqueueWrite, currentItemsRef, registeredFseibans, tests.bars, localOperationEnabled, outbox?.supportedOperations, placementQuery, data);
   const baseGantt = usePlanningBoardGantt({ plant,
     saveSettings: localOperationEnabled ? async requests => {
       try {

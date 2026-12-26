@@ -3,6 +3,7 @@ import { getKioskGrindingPlanningBoardSnapshot, updateKioskGrindingPlanningBoard
 import { supportsBoardPlacements } from './offline/usePlanningBoardOfflineConfig';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { buildPlacement, placementGroups, projectPlacements, reanchor, restoreGroups, type PlacementOperation } from './planningBoardPlacements';
+import { USE_PLACEMENTS } from './planningBoardPlacementSwitch';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
 import type { ResourceOrderSnapshot } from './planningBoardPageModel';
@@ -10,7 +11,8 @@ import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanning
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
-const USE_PLACEMENTS = true;
+/** A write that goes through placements; `legacy` builds the previous kind of write for the cases placements cannot take (undefined: nothing to save). */
+type Write = PlanningBoardWrite & { legacy?: () => PlanningBoardWrite | undefined };
 
 export function movedLaneRevision(resource: string, saved?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) {
   const sent = sentLanes?.get(resource);
@@ -21,14 +23,15 @@ export const pinChange = (order: ResourceOrderSnapshot, itemId: string) =>
     order.pin?.itemId === itemId ? { orderPinned: order.pin.pinned } : {};
 
 export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean, items: { current: Item[] }, order: string[],
-  tests: readonly GrindingPlanningBoardTestBar[], local: boolean, supported?: readonly string[], query?: KioskGrindingPlanningBoardQuery) {
+  tests: readonly GrindingPlanningBoardTestBar[], local: boolean, supported?: readonly string[], query?: KioskGrindingPlanningBoardQuery,
+  board?: Parameters<typeof buildPlacement>[4]) {
   const enabled = () => {
     const available = supported?.includes('placements') ?? supportsBoardPlacements();
     return USE_PLACEMENTS && (available ?? !local);
   };
   const mixed = (resources: readonly (string | null)[]) => tests.some(t => !t.deletedAt && !t.isCompleted && resources.includes(t.resourceCd));
 
-  function submit(write: PlanningBoardWrite, op: PlacementOperation, moving: Map<string, Item>, origin?: ResourceOrderSnapshot) {
+  function submit(write: Write, op: PlacementOperation, moving: Map<string, Item>, origin?: ResourceOrderSnapshot) {
     const payload = op.payload;
     payload.laneCategory = query?.category;
     payload.dueSource = query?.dueSource;
@@ -47,7 +50,9 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
           const response = (error as { response?: { status: number; data?: { errorCode?: string } } }).response;
           if (response?.status === 404) {
             fallback = true;
-            return write.save(context);
+            const old = write.legacy ? write.legacy() : write;
+            if (!old) throw error;
+            return old.save(context);
           }
           if (!query || response?.status !== 409 || response.data?.errorCode !== 'STALE_PLANNING_BOARD_ANCHOR') throw error;
           const board = await getKioskGrindingPlanningBoardSnapshot(query);
@@ -71,11 +76,12 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     });
   }
 
-  function place(write: PlanningBoardWrite, origin?: ResourceOrderSnapshot) {
-    if (!write.localRequest || !enabled() || mixed(write.laneResources ?? []) || origin?.pin || origin?.resourceCd === '未設定') return enqueue(write);
-    const built = buildPlacement(write.localRequest, items.current, order);
+  function place(write: Write, origin?: ResourceOrderSnapshot) {
+    const previous = () => { const old = write.legacy ? write.legacy() : write; return !old || enqueue(old); };
+    if (!write.localRequest || !enabled() || mixed(write.laneResources ?? []) || origin?.pin || origin?.resourceCd === '未設定') return previous();
+    const built = buildPlacement(write.localRequest, items.current, order, tests, board);
     if (built === null) return true;
-    if (!built || (origin && [...built.moving.keys()].some(id => !origin.itemIds.includes(id)))) return enqueue(write);
+    if (!built || (origin && [...built.moving.keys()].some(id => !origin.itemIds.includes(id)))) return previous();
     const moveKey = local && origin ? ('moveKey' in write.localRequest && write.localRequest.moveKey || crypto.randomUUID()) : undefined;
     return submit(write, { operationType: 'placements', moveKey, payload: { placements: built.placements } }, built.moving, origin);
   }

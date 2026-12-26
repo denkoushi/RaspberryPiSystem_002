@@ -1,14 +1,17 @@
 import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, resourceOrderRanks } from '@raspi-system/shared-types';
 
 import { neighbour } from './offline/planningBoardSeibanEdits';
+import { planningBoardRankedLane } from './planningBoardDisplayRanks';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { applyOptimisticOverride } from './planningBoardPageModel';
-import { planningBoardLaneBars, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 import { sharePlanningBoardItem } from './usePlanningBoardQueryData';
 
 import type { RestoreDisplay } from './planningBoardPageModel';
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
-  GrindingPlanningBoardOverridesResponse, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
+  GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardTestBar, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
+
+type Board = Parameters<typeof planningBoardRankedLane>[3];
 
 export type PlacementOperation = Extract<PlanningBoardOperationRequest, { operationType: 'placements' }> & RestoreDisplay;
 type Group = Request['placements'][number];
@@ -48,8 +51,23 @@ export function restoreGroups(groups: Group[], positions: Positions) {
   return [...result.values()];
 }
 
+/** The table lane of one machine, counted the way the table counts it. */
+const tableLane = (resourceCd: string | null, items: readonly Item[], tests: readonly GrindingPlanningBoardTestBar[], order: string[], board?: Board) =>
+  planningBoardRankedLane(items.filter(i => !i.isCompleted && planningBoardItemResource(i) === resourceCd),
+    tests.filter(t => !t.deletedAt && !t.isCompleted && t.resourceCd === resourceCd), order, board);
+
+/** The bar holding table position `rank` and the side of it a bar goes, so the bar ends up at that position. Null: already there. */
+export function rankMove(item: Item, rank: number, items: readonly Item[], tests: readonly GrindingPlanningBoardTestBar[], order: string[], board?: Board) {
+  const { ranked } = tableLane(planningBoardItemResource(item), items, tests, order, board);
+  const from = ranked.findIndex(i => i.itemId === item.itemId), at = ranked[rank - 1];
+  const target = at ?? ranked.filter(i => i.itemId !== item.itemId).at(-1);
+  if (from === rank - 1) return null;
+  return target && { target, placement: at && (from < 0 || from > rank - 1) ? 'before' as const : 'after' as const };
+}
+
 /** Undefined keeps the write on its previous route; null means the bar already has the chosen position. */
-export function buildPlacement(request: PlanningBoardOperationRequest, items: readonly Item[], order: string[]) {
+export function buildPlacement(request: PlanningBoardOperationRequest, items: readonly Item[], order: string[],
+  tests: readonly GrindingPlanningBoardTestBar[] = [], board?: Board) {
   if (request.operationType !== 'resource-move' && request.operationType !== 'resource-order/bulk' &&
       request.operationType !== 'resource-order' && request.operationType !== 'rank') return;
   const p = request.payload;
@@ -62,9 +80,8 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
   const resourceCd = 'move' in p ? p.move.resourceCd : 'resourceCd' in p ? p.resourceCd : planningBoardItemResource(moving.get(ids[0]!)!);
   if (!resourceCd || resourceCd === '未設定') return;
   // Table ranks include unfinished rows without standard hours.
-  const lane = 'alternateRank' in p
-    ? sortGrindingPlanningBoardItems(items.filter(i => !i.isCompleted && planningBoardItemResource(i) === resourceCd), order, 'resource', 'alternate')
-    : planningBoardLaneBars(resourceCd, items, undefined, order);
+  const table = 'alternateRank' in p ? tableLane(resourceCd, items, tests, order, board) : undefined;
+  const lane = table?.lane ?? planningBoardLaneBars(resourceCd, items, undefined, order);
   const remaining = lane.filter(i => !selected.has(i.itemId)).map(i => i.itemId);
   let wanted: string[];
   if ('items' in p) {
@@ -76,7 +93,7 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
     let at: number;
     if ('alternateRank' in p) {
       if (p.alternateRank == null) return;
-      const ranked = lane.filter(i => i.alternateRank != null);
+      const ranked = table!.ranked;
       if (ranked[p.alternateRank - 1]?.itemId === p.itemId) return null;
       // Count without this bar, so it ends up at the chosen position when it moves later as well.
       const others = ranked.filter(i => i.itemId !== p.itemId);

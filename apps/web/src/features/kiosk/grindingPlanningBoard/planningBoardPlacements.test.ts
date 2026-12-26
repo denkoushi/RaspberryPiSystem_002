@@ -6,7 +6,7 @@ import { api } from '../../../api/http';
 
 import { sendPlanningBoardOperation } from './offline/planningBoardOutboxSender';
 import { planningBoardDisplayRanks } from './planningBoardDisplayRanks';
-import { buildPlacement, placementGroups, projectPlacements, reanchor, restoreGroups } from './planningBoardPlacements';
+import { buildPlacement, placementGroups, projectPlacements, rankMove, reanchor, restoreGroups } from './planningBoardPlacements';
 import { placementWrites } from './planningBoardPlacementWrites';
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
@@ -15,8 +15,9 @@ import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { ResourceOrderSnapshot } from './planningBoardPageModel';
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
-  GrindingPlanningBoardTestBar, PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
+  GrindingPlanningBoardBar, GrindingPlanningBoardTestBar, PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
 
+vi.mock('./planningBoardPlacementSwitch', () => ({ USE_PLACEMENTS: true }));
 vi.mock('./offline/usePlanningBoardOfflineConfig', () => ({ supportsBoardPlacements: () => undefined }));
 const ref = (itemId: string) => ({ itemId, itemRevision: 'r' + itemId, overrideVersion: 1 });
 const bar = (itemId: string, alternateRank: number | null, effectiveResourceCd = 'A') => ({
@@ -259,4 +260,48 @@ it.each([true, false])('reuses the in-flight read for a legacy move just after p
   expect(options.onError).not.toHaveBeenCalled();
   expect(hook.result.current.pending).toBe(false);
   hook.unmount();
+});
+
+// Stored ranks are sparse and tied; the test bar is counted in the table like any other bar.
+const sparse = ['a', 'b', 'c', 'd', 'e'].map((id, i) => bar(id, [65_536, 65_536, 131_072, 196_608, 262_144][i]!));
+const testBar = { kind: 'test', itemId: 'test:t', itemRevision: 'rt', version: 1, resourceCd: 'A', alternateRank: 150_000, isCompleted: false, deletedAt: null } as GrindingPlanningBoardTestBar;
+// a b c t d e: the table shows 1..6.
+const move = (id: string, rank: number) => rankMove(sparse.find(i => i.itemId === id)!, rank, sparse, [testBar], [])!;
+// What the table shows once the bar sits beside the target and the lane is numbered 1, 2, 3...
+function shown(id: string, rank: number) {
+  const { target, placement } = move(id, rank);
+  const order = ['a', 'b', 'c', 'test:t', 'd', 'e'].filter(i => i !== id);
+  order.splice(order.indexOf(target.itemId) + Number(placement === 'after'), 0, id);
+  const rows = [...sparse, testBar].map(i => ({ ...i, alternateRank: order.indexOf(i.itemId) + 1 }));
+  return planningBoardDisplayRanks(rows as GrindingPlanningBoardBar[]).get(id);
+}
+
+it.each([['a', 3], ['b', 5], ['a', 6], ['e', 3], ['d', 1], ['c', 2], ['e', 5]])('moves bar %s to table position %i, tied ranks and a test bar included', (id, rank) => {
+  expect(shown(id, rank)).toBe(rank);
+});
+
+it.each([false, true])('sends a rank choice as a move beside the bar holding it where placements cannot take it (local %s)', local => {
+  for (const [id, rank, target, placement] of [['a', 3, 'c', 'after'], ['e', 3, 'c', 'before']] as const) {
+    const enqueue = vi.fn(() => true);
+    const { place } = placementWrites(enqueue, { current: sparse }, [], [testBar], local, ['placements']);
+    const item = sparse.find(i => i.itemId === id)!;
+    place({ localRequest: { operationType: 'rank', payload: { ...ref(id), sourceRevision: 'v', alternateRank: rank } },
+      legacy: () => ({ localRequest: { operationType: 'resource-order', payload: { ...ref(id), sourceRevision: 'v', scheduleSource: 'general',
+        placement: move(id, rank).placement, targetItemId: move(id, rank).target.itemId, targetItemRevision: 'x', targetOverrideVersion: 1 } },
+      itemIds: [item.itemId], laneResources: ['A'], label: 'order', seibans: [], save: async () => ({}), apply: d => d }),
+      itemIds: [id], laneResources: ['A'], label: 'rank', seibans: [], save: async () => ({}), apply: d => d });
+    const sent = (enqueue.mock.calls[0] as unknown as [PlanningBoardWrite])[0].localRequest!;
+    expect(sent).toMatchObject({ operationType: 'resource-order', payload: { itemId: id, targetItemId: target, placement } });
+    expect(JSON.stringify(sent)).not.toContain('alternateRank');
+  }
+});
+
+it('keeps a rank choice off the stored-number route when this terminal does not yet know the server supports placements', () => {
+  const enqueue = vi.fn(() => true);
+  const { place } = placementWrites(enqueue, { current: sparse }, [], [], true, undefined);
+  const legacy = vi.fn(() => undefined);
+  place({ localRequest: { operationType: 'rank', payload: { ...ref('a'), sourceRevision: 'v', alternateRank: 3 } }, legacy,
+    itemIds: ['a'], laneResources: ['A'], label: 'rank', seibans: [], save: async () => ({}), apply: d => d });
+  expect(legacy).toHaveBeenCalledOnce();
+  expect(enqueue).not.toHaveBeenCalled();
 });
