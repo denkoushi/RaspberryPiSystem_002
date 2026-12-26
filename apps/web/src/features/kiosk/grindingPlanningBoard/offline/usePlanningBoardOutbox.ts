@@ -13,7 +13,7 @@ import { savePlanningBoardCompletion } from '../../../../api/domains/production-
 
 import { sendAdvanced } from './planningBoardAdvancedReplay';
 import { createPlanningBoardOutbox, PlanningBoardOutboxInvalidResponseError, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
-import { isMinutesWrite, isSettings } from './planningBoardOutboxSettings';
+import { isMinutesWrite, isSettings, overlaps } from './planningBoardOutboxSettings';
 import { readTimes } from './planningBoardResolution';
 import { partition } from './planningBoardSnapshotStore';
 
@@ -87,14 +87,22 @@ async function send(op: PlanningBoardOperation, board: GrindingPlanningBoardResp
 }
 
 type Store = ReturnType<typeof createPlanningBoardOutbox>;
+type PendingMove = { op: PlanningBoardOperation; followUp: boolean; save: Promise<void> };
+const SHOWN_AT_ONCE: readonly string[] = ['resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
+let followingUp = false;
+
 export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWriteGate, online: boolean, interval: number) {
   const [site, setSite] = useState('');
   const [state, setState] = useState<{ devicePartition: string; data: OutboxData; store: Store }>();
   const [supportedOperations, setSupported] = useState<readonly PlanningBoardLocalOperationType[]>([]);
   const [failed, setFailed] = useState(false);
+  const [previews, setPreviews] = useState<PlanningBoardOperation[]>([]);
   const [saving, setSaving] = useState(0);
   const [sendBlocked, setBlocked] = useState(false);
   const optedOut = useRef(false);
+  const moves = useRef<PendingMove[]>([]);
+  const lastMove = useRef<PendingMove | undefined>(undefined);
+  const saves = useRef(new Set<Promise<void>>());
   const active = useRef<Store | undefined>(undefined);
   const replay = useCallback(async () => {
     const store = active.current;
@@ -105,6 +113,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
 
   useLayoutEffect(() => {
     if (!enabled || !site) return;
+    const accepted = saves.current;
     let disposed = false;
     optedOut.current = false;
     const identity = getResolvedClientKey();
@@ -144,7 +153,10 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     return () => {
       disposed = true;
       active.current = undefined;
-      void store?.close().catch(() => undefined);
+      setPreviews([]);
+      moves.current = [];
+      // The operator already sees these edits, so store them before closing.
+      void Promise.allSettled(accepted).then(() => store?.close()).catch(() => undefined);
     };
   }, [enabled, gate, site, replay]);
 
@@ -175,20 +187,52 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     if (!active.current || optedOut.current || !gate.canAcceptLocal() || failed || input.siteKey !== site) throw new Error('端末に保存できません');
     const store = active.current;
     setSaving(count => count + 1);
-    try { await store.enqueue(input); }
+    let move: PendingMove | undefined;
+    const save = store.enqueue(input, op => {
+      if (SHOWN_AT_ONCE.includes(op.operationType)) {
+        // The transaction may rewrite test bar IDs and restore positions.
+        const shown = { op: structuredClone(op), followUp: followingUp, save: Promise.resolve() };
+        move = shown;
+        setPreviews(previous => [...previous, shown.op]);
+      }
+      // An edit made on top of a shown move must not outlive its failed save. A follow-up belongs to a move already saved.
+      const earlier = followingUp ? [] : moves.current.filter(other => overlaps(other.op, op));
+      return earlier.length ? Promise.all(earlier.map(other => other.save)) : undefined;
+    });
+    saves.current.add(save);
+    if (move) { move.save = save; moves.current = [...moves.current, move]; lastMove.current = move; }
+    try { await save; }
     catch (error) {
       if (store === active.current && !(error instanceof PlanningBoardOutboxPreconditionError)) setFailed(true);
       throw error;
-    } finally { setSaving(count => count - 1); }
+    } finally {
+      saves.current.delete(save);
+      moves.current = moves.current.filter(other => other !== move);
+      if (move) setPreviews(previous => previous.filter(op => op !== move!.op));
+      setSaving(count => count - 1);
+    }
     void replay();
   }, [gate, site, failed, replay]);
+  /** Undefined when no shown move is being saved. Otherwise tells whether the last one was saved, with the saves that follow it, and is still the last move. */
+  const movesSaved = useCallback(() => !moves.current.length ? undefined : (async () => {
+    let pending = moves.current, saved = false;
+    const known = new Set(pending);
+    while (pending.length) {
+      saved = (await Promise.allSettled(pending.map(move => move.save))).at(-1)!.status === 'fulfilled';
+      // onSaved starts the follow-up right after the save settles.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      pending = moves.current.filter(move => move.followUp);
+      for (const move of pending) known.add(move);
+    }
+    return saved && lastMove.current !== undefined && known.has(lastMove.current);
+  })(), []);
   const operations = useMemo(() => state?.data.operations.filter(o => o.siteKey === site) ?? [], [site, state]);
   const issues = useMemo(() => operations.filter(o => o.state === 'failed' || o.state === 'conflict'), [operations]);
   useLayoutEffect(() => {
     if (!operations.length) setBlocked(false);
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
-  return useMemo(() => ({ site, setSite, blocked, operations, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed, saving: saving > 0,
+  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed, saving: saving > 0, movesSaved,
     resourceCapacity: state?.data.resourceCapacity, saveCapacity: state?.store.saveCapacity,
     sameModelResourceGroups: state?.data.sameModelResourceGroups, saveGroups: state?.store.saveGroups,
     resourceMinutes: state?.data.resourceMinutes, saveMinutes: state?.store.saveMinutes,
@@ -196,7 +240,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
     pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
     devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
-  [site, blocked, operations, issues, supportedOperations, enqueue, replay, failed, saving, state]);
+  [site, blocked, operations, previews, issues, supportedOperations, enqueue, replay, failed, saving, movesSaved, state]);
 }
 
 
@@ -206,7 +250,7 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
   refresh: (key: string) => Promise<boolean>) {
   const setSite = outbox?.setSite;
   useLayoutEffect(() => { setSite?.(board?.siteKey ?? ''); }, [setSite, board?.siteKey]);
-  const { devicePartition, bases, baseQueries, operations, staleBoardParts, freshBoardSnapshots, markBoardFresh } = outbox ?? {};
+  const { devicePartition, bases, baseQueries, operations, previews, staleBoardParts, freshBoardSnapshots, markBoardFresh } = outbox ?? {};
   const pendingRead = useRef<{ key: string; snapshotId: string } | undefined>(undefined);
   const localBase = useMemo(() => {
     if (!devicePartition || !board || !ready) return;
@@ -293,7 +337,11 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
       pendingRead.current = undefined;
     }
   }, [localBase, board, operations, refresh]);
-  const projected = useMemo(() => localBase && operations ? project(localBase, operations) : board, [board, localBase, operations]);
+  const projected = useMemo(() => {
+    if (!localBase || !operations) return board;
+    // project sorts previews last and skips IDs already published by changed.
+    return project(localBase, previews?.length ? [...operations, ...previews] : operations);
+  }, [board, localBase, operations, previews]);
   return { localBase, projected };
 }
 
@@ -327,7 +375,9 @@ export function enqueueLocalPlanningBoardWrite(params: {
     Object.assign(request.payload, { laneCategory: base.category, laneRevisions: Object.fromEntries(lanes.map(key => [key, laneBaseline![key]])) });
   }
   void outbox.enqueue({ ...base, ...request, targetIds: [...itemIds] }).then(() => {
-    if (isCurrent()) onSaved?.();
+    if (!isCurrent()) return;
+    followingUp = true;
+    try { onSaved?.(); } finally { followingUp = false; }
   }, error => {
     if (!isCurrent()) return;
     onFailed?.(error);

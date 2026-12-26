@@ -280,7 +280,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       throw error;
     }
   }
-  async function enqueue(input: Confirmed & Request & RestoreDisplay & { targetIds: string[] }): Promise<void> {
+  async function enqueue(input: Confirmed & Request & RestoreDisplay & { targetIds: string[] }, prepare?: (op: Operation) => Promise<unknown> | undefined): Promise<void> {
     const { board: source, completionFilter, dueSource, ...fields } = input;
     const request = structuredClone(fields);
     let board: Board = { ...source };
@@ -297,9 +297,13 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       const rows = new Set(request.targetIds);
       request.targetIds.push(...board.items.filter(i => rows.has(i.sourceRowId)).map(i => i.itemId));
     }
-    const expected = versions(request);
+    const expected = versions(request), operationId = crypto.randomUUID();
     if (!validProcess(request) || request.devicePartition !== devicePartition || board.siteKey !== request.siteKey || board.nextCursor != null ||
         (['resource-order/bulk', 'resource-order', 'rank', 'overrides', 'resource-move'].includes(request.operationType) && !Object.keys(expected.laneRevisions ?? {}).length)) throw new PlanningBoardOutboxPreconditionError('確定版を取得してください');
+    const operation = (sequence: number): Operation => ({ ...request, stamp: mark, operatedAt: operationTime(mark), schemaVersion: 1,
+      sequence, operationId, expected, dependencyIds: [], state: 'pending', createdAt: now, updatedAt: now, attempts: 0 });
+    const earlier = prepare?.(operation(Number.MAX_SAFE_INTEGER));
+    if (earlier) await earlier;
     await commit(data => {
       if (request.operationType === 'completion' || request.operationType === 'mount-timing') {
         const current = project({ ...request, board: data.bases[key] ?? board }, data.operations);
@@ -307,8 +311,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         const lane = row && grindingPlanningBoardLaneKey(row.kind === 'test' ? row.resourceCd : row.effectiveResourceCd ?? row.originalResourceCd);
         if (lane && board.laneRevisions?.[lane]) expected.laneRevisions = { [lane]: board.laneRevisions[lane] };
       }
-      const op: Operation = { ...request, stamp: mark, operatedAt: operationTime(mark), schemaVersion: 1, sequence: ++data.sequence, operationId: crypto.randomUUID(),
-        expected, dependencyIds: [], state: 'pending', createdAt: now, updatedAt: now, attempts: 0 };
+      const op = operation(++data.sequence);
       if (isMinutesWrite(op) && op.payload.expectedSettingsVersion !== undefined) {
         const steps = data.selfMinutesVersionSteps?.[op.siteKey];
         const seen = new Set<number>();
