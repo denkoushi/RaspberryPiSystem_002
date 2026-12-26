@@ -14,7 +14,7 @@ import { useAfterPlanningBoardSave } from './offline/useAfterPlanningBoardSave';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, forgetShelfReturn, resourceOrderLimit, resourceRestore, resourceRestoreRequest, returnItemToOrigin, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { movedLaneRevision, pinChange, placementWrites } from './planningBoardPlacementWrites';
-import { samePlanningBoardReorderBand, shownOrderRanks } from './planningBoardReorderBand';
+import { holdsTestBars, samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
 import { fillSeenPositions, planningBoardUndoOrder } from './planningBoardUndoOrder';
 import { planningBoardLaneBars, sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
@@ -98,15 +98,13 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   const { gate, enabled: offlineEnabled, localOperationEnabled, outbox } = usePlanningBoardOffline();
   const today = offlineEnabled ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(nowMs)) : todayJst();
   const limit = (resource: string, revisions = writeQueue.viewedLaneRevisions()) => resourceOrderLimit(revisions, resource);
-  const focusItems = useMemo(() => focusedFseiban ? sortedItemsBySeiban.get(focusedFseiban) ?? [] : [],
-    [focusedFseiban, sortedItemsBySeiban]);
+  const focusItems = useMemo(() => focusedFseiban ? sortedItemsBySeiban.get(focusedFseiban) ?? [] : [], [focusedFseiban, sortedItemsBySeiban]);
   const orderItems = useMemo(() => ganttItems.filter((item) => !item.standardHoursMissing && isVisibleByArrival(item, arrivalFilterEnabled)), [ganttItems, arrivalFilterEnabled]);
   const ganttNow = useMemo(() => new Date(nowMs), [nowMs]);
   const selection = useMemo(() => ({ seibanOrder: registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled,
     resourceCategories: data?.resourceCategories, processStates: data?.processStates }),
     [registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled, data?.resourceCategories, data?.processStates]);
-  const alternate = useMemo(() => laneAlternation(selection), [selection]);
-  const sourceLimited = Boolean(scheduleSource && scheduleSource !== 'both');
+  const alternate = useMemo(() => laneAlternation(selection), [selection]), sourceLimited = Boolean(scheduleSource && scheduleSource !== 'both');
   const tests = usePlanningBoardTestBars({ data, alternate, scope: plant, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
     disabled: !scopeReady || !rankMutationReady || writeBlocked || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
@@ -188,8 +186,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   };
   const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: reorderLane } };
   const orderUnavailable = !bulkReady || !rankMutationReady || writeQueue.blocked || gantt.capacityPending;
-  const orderActionsBlocked = orderUnavailable || writeBlocked;
-  const orderActionsDisabled = orderActionsBlocked || writeQueue.pending;
+  const orderActionsBlocked = orderUnavailable || writeBlocked, orderActionsDisabled = orderActionsBlocked || writeQueue.pending;
   const enteredOnly = gantt.enteredView?.only ?? false;
   const savedTests = useRef(new Map<string, GrindingPlanningBoardTestBar>()).current;
   const enteredOrder = planningBoardEnteredOrderActions({
@@ -219,8 +216,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') !== snapshot.resourceCd || (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)))) return false;
     const members = items as GrindingPlanningBoardBar[];
     const arrivedIds = sourceLimited && snapshot.arrivedIds?.length ? snapshot.arrivedIds : undefined;
-    const ranks = shownOrderRanks(snapshot.itemIds, tests.bars, snapshot.movedIds);
-    return (baseline?.origin ? placements.place : enqueueWrite)({ localRequest: { operationType: 'resource-order/bulk', payload: {
+    const ranks = new Map(snapshot.itemIds.map((id, index) => [id, index + 1]));
+    let clearPreview: (() => void) | undefined;
+    const queued = (baseline?.origin ? placements.place : enqueueWrite)({ localRequest: { operationType: 'resource-order/bulk', payload: {
       scheduleSource, sourceRevision: baseline?.sourceRevision ?? sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds, arrivedIds,
       items: members.map(item => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, ...pinChange(snapshot, item.itemId) }))
     } }, label, laneResources: [snapshot.resourceCd], itemIds: snapshot.itemIds, seibans: [...new Set(members.flatMap((item) => item.kind === 'test' ? [] : [item.fseiban]))], order: true, affectsLoad: false, laneBaseline: baseline?.laneRevisions,
@@ -228,9 +226,11 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       save: (context) => gate.run(() => updateResourceOrderBulkAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: baseline?.sourceRevision ?? context.sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds, arrivedIds,
         ...context.laneGuard(category, [snapshot.resourceCd]),
         items: members.map((original) => { const item = original.kind === 'test' ? tests.currentTestBar(context, original) : context.item(original); return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, ...pinChange(snapshot, item.itemId) }; }) })),
-      onSaved: (result) => { tests.accept(result); onSaved(); }, onFailed, reportFailure,
-      onDiscarded: reportFailure
+      onSaved: (result) => { clearPreview?.(); tests.accept(result); onSaved(); }, onFailed: () => { clearPreview?.(); onFailed?.(); }, reportFailure,
+      onDiscarded: () => { clearPreview?.(); reportFailure?.(); }
     }, baseline?.origin);
+    if (queued && !localOperationEnabled) clearPreview = tests.previewOrder?.(snapshot.itemIds);
+    return queued;
   };
   const handleOrderScan = (productNo: string): string | null => {
     let item: GrindingPlanningBoardItem | undefined;
@@ -293,7 +293,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const moveKey = localOperationEnabled ? crypto.randomUUID() : undefined;
     const rememberMove = (saved?: PlanningBoardWriteResult) => setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, moveKey, scope: historyScope, orders: before,
       shelfItemId: fromShelf ? item.itemId : undefined, restoreResources: [resourceRestore(item, previousResource, before[0]!.itemIds.length > limit(before[0]!.resourceCd), saved?.restorePositions?.[item.itemId])] }));
-    if (order && !tests.bars.some((bar) => bar.resourceCd === targetResource && !bar.isCompleted && !bar.deletedAt)) {
+    if (order && !holdsTestBars([targetResource], tests.bars)) {
       const byId = new Map(currentItemsRef.current.map((candidate) => [candidate.itemId, candidate]));
       const proposed = order.itemIds;
       const members = proposed.map((itemId) => byId.get(itemId));

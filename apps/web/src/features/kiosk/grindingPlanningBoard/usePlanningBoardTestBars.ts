@@ -35,6 +35,8 @@ export type PlanningBoardTestBarControls = {
   changeMinutes: (item: GrindingPlanningBoardTestBar, minutes: number) => void;
   currentTestBar: (context: PlanningBoardWriteContext, bar: GrindingPlanningBoardTestBar) => GrindingPlanningBoardTestBar;
   accept: (result: PlanningBoardWriteResult) => void;
+  /** Until a save answers, the test bars among `itemIds` take the same temporary ranks as the bars around them. */
+  previewOrder?: (itemIds: readonly string[]) => (() => void) | undefined;
   previewRanks?: (ranks: ReadonlyMap<string, { alternateRank: number; resourceCd?: string }>) => () => void;
   undo: (entry: ResourceOrderHistory, done: () => void) => boolean;
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after', fromShelf?: true) => void;
@@ -166,18 +168,23 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     return accepted ? bar : undefined;
   };
   const selected = selectedId && outbox?.testBarIds?.[selectedId.slice(5)]?.serverItemId || selectedId;
+  const previewRanks: NonNullable<PlanningBoardTestBarControls['previewRanks']> = ranks => {
+    const id = ++pendingId.current;
+    setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
+      bars.map(bar => {
+        const rank = ranks.get(bar.itemId);
+        if (!rank) return bar;
+        const moved = rank.resourceCd !== undefined && rank.resourceCd !== bar.resourceCd;
+        return { ...bar, ...rank, ...(moved ? clearedMount : {}) };
+      }) }]);
+    return () => clearPending(id);
+  };
   return { bars, currentTestBar, insertionLane, selectedId: selected, selectedBar: bars.find((item) => item.itemId === selected) ?? null,
     nextSequence, disabled,
-    previewRanks: ranks => {
-      const id = ++pendingId.current;
-      setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
-        bars.map(bar => {
-          const rank = ranks.get(bar.itemId);
-          if (!rank) return bar;
-          const moved = rank.resourceCd !== undefined && rank.resourceCd !== bar.resourceCd;
-          return { ...bar, ...rank, ...(moved ? clearedMount : {}) };
-        }) }]);
-      return () => clearPending(id);
+    previewRanks,
+    previewOrder: itemIds => {
+      const ranks = itemIds.flatMap((id, index) => bars.some(bar => bar.itemId === id) ? [[id, { alternateRank: index + 1 }] as const] : []);
+      return ranks.length ? previewRanks(new Map(ranks)) : undefined;
     },
     select: (item, selected) => { if (!isPendingPlanningTestBar(item)) setSelectedId(item.kind === 'test' && selected ? item.itemId : null); }, accept,
     create: async (resourceCd, minutes, after, partName = null) => {
