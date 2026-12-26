@@ -3005,7 +3005,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const snapshot = async (client: Prisma.TransactionClient) => ({
       overrides: await client.productionScheduleGrindingPlanningBoardOverride.findMany({
         where: { csvDashboardId: dashboardId, siteKey: { in: sites } },
-        select: { siteKey: true, itemKey: true, overrideResourceCd: true, overrideDueDate: true, dueDateCleared: true,
+        select: { siteKey: true, itemKey: true, overrideResourceCd: true, overrideDueDate: true, overrideDueDateSetAt: true, entered: true, dueDateCleared: true,
           alternateRank: true, orderPinned: true, specialDueKind: true, specialDueExpiresAt: true, version: true }
       }),
       states: await client.productionScheduleGrindingPlanningBoardState.findMany({ where: { csvDashboardId: dashboardId, siteKey: { in: sites } },
@@ -3092,7 +3092,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: buildGrindingPlanningBoardRowItemId(rows.find((row) => row.rowData.FSEIBAN === seibans[80] && row.rowData.FKOJUN === '5')!.rowData),
             overrideResourceCd: index % 2 === 0 ? '5' : '6', alternateRank: 2 },
           { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: p.itemId, alternateRank: 20 + index,
-            overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), dueDateCleared: false, orderPinned: true },
+            overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), overrideDueDateSetAt: new Date('2026-11-20T01:02:03.000Z'), dueDateCleared: false, orderPinned: true, entered: true },
           { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: buildGrindingPlanningBoardRowItemId(inboundRow.rowData), overrideResourceCd: resource, alternateRank: 2,
             specialDueKind: 'overnight', specialDueExpiresAt: new Date('2099-12-01') },
           { csvDashboardId: dashboardId, siteKey: targetSite, itemKey: buildGrindingPlanningBoardRowItemId(outbound.rowData), overrideResourceCd: '2', alternateRank: 3 },
@@ -3125,7 +3125,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
             : item.sourceRowId === nextRowId ? later.map(() => item.alternateRank) : [item.alternateRank]);
           expect(after.map((item) => item.alternateRank)).toEqual(expectedRanks);
         }
-        for (const item of result.pieces) expect(overrides.get(item.itemId)).toMatchObject({ overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), dueDateCleared: false, orderPinned: true, version: 1 });
+        for (const item of result.pieces) expect(overrides.get(item.itemId)).toMatchObject({ overrideResourceCd: resource, overrideDueDate: new Date('2026-12-01'), overrideDueDateSetAt: new Date('2026-11-20T01:02:03.000Z'), dueDateCleared: false, orderPinned: true, entered: true, version: 1 });
         for (const item of later) expect(overrides.get(item.itemId)).toMatchObject({ overrideResourceCd: laterResource, dueDateCleared: true, orderPinned: true, version: 1 });
       }
       // The middle piece has a different resource at each site. Re-split and non-adjacent merges must retain both affected lanes.
