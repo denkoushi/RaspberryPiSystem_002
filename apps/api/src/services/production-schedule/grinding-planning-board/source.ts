@@ -44,7 +44,6 @@ async function readWinnerRowsByFseibanFilter(client: DbClient, fseibanFilter: Pr
 }
 
 export type SessakuLaneSourceScope = {
-  targetFseiban?: string;
   presenceCutoff?: Date | null;
   resourceCds: readonly string[];
   inboundKeys: readonly SessakuPieceLogicalKey[];
@@ -55,27 +54,22 @@ export async function readWinnerRowsByFseibans(client: DbClient, fseibans: reado
   if (values.length === 0) return [];
   let scope = Prisma.sql`TRUE`;
   if (laneScope) {
-    // A test-bar lane uses the full winner partition; piece replacement keeps its existing four-column scope.
-    const { inboundKeys, targetFseiban } = laneScope;
+    const { inboundKeys } = laneScope;
     let inbound = Prisma.sql`FALSE`;
-    if (inboundKeys.length) inbound = targetFseiban === undefined ? Prisma.sql`
+    if (inboundKeys.length) inbound = Prisma.sql`
       (${Prisma.raw(buildMaxProductNoLogicalKeyPartitionExprs('r'))}) IN (
         SELECT fseiban, fhincd, fsigencd, fkojun, BTRIM("productNo")
         FROM jsonb_to_recordset(${JSON.stringify(inboundKeys)}::jsonb)
           AS keys(fseiban text, fhincd text, fsigencd text, fkojun text, "productNo" text)
-      )` : Prisma.sql`(
-      COALESCE("r"."rowData"->>'FSEIBAN', ''), COALESCE("r"."rowData"->>'FHINCD', ''),
-      COALESCE("r"."rowData"->>'FSIGENCD', ''), COALESCE("r"."rowData"->>'FKOJUN', '')
-    ) IN (${Prisma.join(inboundKeys.map((key) => Prisma.sql`(${key.fseiban}, ${key.fhincd}, ${key.fsigencd}, ${key.fkojun})`))})`;
+      )`;
     // Each predicate depends only on logical-key columns, so it keeps entire winner partitions.
     // Match String.trim() in the projection, including tabs and Unicode whitespace.
-    scope = Prisma.sql`("r"."rowData"->>'FSEIBAN' = ${targetFseiban ?? null}
-      OR UPPER(BTRIM("r"."rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS})) = ANY(${[...laneScope.resourceCds]}::text[])
+    scope = Prisma.sql`(UPPER(BTRIM("r"."rowData"->>'FSIGENCD', ${STRING_TRIM_CHARACTERS})) = ANY(${[...laneScope.resourceCds]}::text[])
       OR ${inbound})`;
   }
   const filter = Prisma.sql`"r"."rowData"->>'FSEIBAN' = ANY(${values}::text[]) AND ${scope}`;
   if (!laneScope?.inboundKeys.length) return readWinnerRowsByFseibanFilter(client, filter, false, laneScope?.presenceCutoff);
-  // A long inbound tuple IN list pushes the plan cost past jit_above_cost. PostgreSQL 18 JIT then
+  // A lane read with inbound keys can push the plan cost past jit_above_cost. PostgreSQL 18 JIT then
   // compiles for minutes without checking interrupts (statement_timeout and pg_terminate_backend
   // do not stop it), so turn JIT off for this transaction only. SET LOCAL needs the same connection
   // inside a transaction; a root client gets its own short transaction.

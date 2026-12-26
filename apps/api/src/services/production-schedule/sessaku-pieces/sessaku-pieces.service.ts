@@ -4,7 +4,7 @@ import { lockSettings } from '../grinding-planning-board/settings-version.js';
 import { recordChanges } from '../grinding-planning-board/target-changes.js';
 import { assertRevision, capturePieceRevisions, pieceTransaction } from './piece-operation-ledger.js';
 import { stalePiece } from '../grinding-planning-board/board-revision-error.js';
-import { timed, readProjectionSource, readCuttingBoards, projection, readLaneScope } from './piece-projection.js';
+import { timed, readProjectionSource, readCuttingBoards, projection } from './piece-projection.js';
 import { deletePieceArrivalsOf, deletePiecesWithRecords } from './piece-board-records.js';
 import { mutateSessakuPieceOperationConfiguration } from './piece-op-configuration.js';
 import { mutateSessakuPieceOps, rememberPieceHistory, assertNoOperationCompletions } from './piece-op-splits.js';
@@ -27,7 +27,7 @@ import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
-import { readRanks, readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '../grinding-planning-board/source.js';
+import { disableJit, readRanks, readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '../grinding-planning-board/source.js';
 import { type MountCompletionGuard } from '../grinding-planning-board/shared.js';
 import { ensurePlanningBoardState, stateOrder } from '../grinding-planning-board/state.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../policies/resource-category-policy.service.js';
@@ -43,7 +43,7 @@ function assertCuttingPieceSet(set: Awaited<ReturnType<typeof readSessakuPieceSe
 function conflict(code = 'STALE_SESSAKU_PIECES'): never {
   throw new ApiError(409, code === 'AUTO_UNIT_SPLIT_BUDGET' ? '自動分割の時間予算を超えました' : '片が更新されています。再読み込みしてください', undefined, code);
 }
-export async function beforeProjections(tx: Prisma.TransactionClient, sites: string[], key: SessakuPieceLogicalKey, removed: string[], later: LaterProcess[], audit?: PieceAuditContext, dueSource?: 'excel' | 'scaw') {
+export async function beforeProjections(tx: Prisma.TransactionClient, sites: string[], key: SessakuPieceLogicalKey, audit?: PieceAuditContext, dueSource?: 'excel' | 'scaw') {
   const batch = autoUnitSplitBatch.getStore();
   if (batch?.before) {
     // An override-only site can see a different extra seiban on each lot. Re-project that
@@ -65,12 +65,12 @@ export async function beforeProjections(tx: Prisma.TransactionClient, sites: str
     }
     return batch.before;
   }
+  if (!batch) await disableJit(tx);
   const states = await readCuttingBoards(tx, batch ? undefined : sites);
   // Source rows, details and piece sets are site independent and stable under the operation locks.
   const projectionSites = states.map((state) => state.siteKey);
-  const laneScope = batch ? undefined : await timed(audit, 'laneDiscoveryMs', () => readLaneScope(tx, sites, key, removed, later));
-  // Replacements only touch bars of the locked parents' seibans, so a batch never reads the other registered seibans.
-  const source = await readProjectionSource(tx, [...new Set([key.fseiban, ...(batch ? batch.keys.map((key) => key.fseiban) : states.flatMap(stateOrder))])], audit, laneScope);
+  // Replacements only touch bars of the locked parents' seibans, so the other registered seibans are never read.
+  const source = await readProjectionSource(tx, [...new Set([key.fseiban, ...(batch?.keys.map((key) => key.fseiban) ?? [])])], audit);
   const itemKeys = [...source.rows.map((row) => buildGrindingPlanningBoardRowItemId(row.rowData)),
     ...[...source.pieceSets.values()].flatMap((set) => set.pieces.flatMap(sessakuPieceItemIds))];
   // The same source scope serves every site. Fetch its placements/ranks once and
@@ -434,7 +434,7 @@ export async function splitSessakuPieces(params: SessakuPiecesSplitRequest & { s
     const batch = params.autoUnitSplit ? autoUnitSplitBatch.getStore() : undefined;
     const projectionAudit = batch?.audit ?? params.audit;
     const before = await timed(projectionAudit, 'beforeProjectionMs',
-      () => beforeProjections(tx, c.sites, c.key, [itemId], c.later, projectionAudit, params.dueSource));
+      () => beforeProjections(tx, c.sites, c.key, projectionAudit, params.dueSource));
     // Automatic work never writes manual-edit history, including on failure.
     if (!params.autoUnitSplit) await rememberPieceHistory(tx, c.key);
     const added = await timed(params.audit, 'pieceCreationMs', async () => {
@@ -485,7 +485,7 @@ export async function mergeSessakuPieces(params: SessakuPiecesMergeRequest & { s
     // Merging every piece removes the later sets as a whole, including pieces no longer linked to a cutting piece.
     await assertNoOperationCompletions(tx, [...params.pieceIds, ...c.later.flatMap(({ set }) => set?.pieces.filter((piece) => all || (piece.sourcePieceId && params.pieceIds.includes(piece.sourcePieceId))).map((piece) => piece.id) ?? [])]);
     assertLaterProcessesEditable(c.later);
-    const before = await timed(params.audit, 'beforeProjectionMs', () => beforeProjections(tx, c.sites, c.key, params.pieceIds.map((id) => `piece:${id}`), c.later, params.audit, params.dueSource));
+    const before = await timed(params.audit, 'beforeProjectionMs', () => beforeProjections(tx, c.sites, c.key, params.audit, params.dueSource));
     await rememberPieceHistory(tx, c.key);
     await removeLaterPieces(tx, c.later, params.pieceIds);
     await deletePiecesWithRecords(tx, selected, false);
