@@ -42,7 +42,29 @@ function prepare(options: GanttLayoutOptions, layout: GanttLayout) {
   return { index: result.index, history: [], slots, templates };
 }
 
-function advance(base: Indexed, edit: Edit, options: GanttLayoutOptions): Indexed | undefined {
+const RANK_FIELDS = new Set(['alternateRank', 'itemRevision', 'version']);
+/** An order may renumber every bar of its lanes. Any other change needs a new index. */
+function onlyRenumbered(before: GanttLayoutOptions['items'], after: GanttLayoutOptions['items'], movedId: string) {
+  return after.every((item, i) => {
+    const old = before[i]!;
+    if (old === item || item.itemId === movedId) return old.itemId === item.itemId;
+    const keys = Object.keys(item) as (keyof typeof item)[];
+    return keys.length === Object.keys(old).length && keys.every(key => RANK_FIELDS.has(key) || sameGanttValue(old[key], item[key]));
+  });
+}
+
+/** The full layout is the reference: an index that disagrees with it is not used again. */
+function agrees({ index }: Indexed, layout: GanttLayout) {
+  return layout.groups.every(({ rows }) => rows.every(({ key, bars }) => {
+    const placed = new Map(index.window(key, 0, index.size(key)).bars.map(bar => [bar.itemId, bar]));
+    return placed.size === bars.length && bars.every(({ item, start, end }) => {
+      const bar = placed.get(item.itemId);
+      return bar?.start === start && bar?.end === end;
+    });
+  }));
+}
+
+function advance(base: Indexed, edit: Edit, before: GanttLayoutOptions, options: GanttLayoutOptions): Indexed | undefined {
   const last = base.history.at(-1);
   const move = edit.move ?? (last?.id === edit.id ? last.move : undefined);
   if (!move) return;
@@ -50,9 +72,13 @@ function advance(base: Indexed, edit: Edit, options: GanttLayoutOptions): Indexe
   if (!item || item.itemId !== move.itemId || item.isCompleted || item.mountedResourceCd ||
     base.templates.get(move.itemId)?.item.mountedResourceCd ||
     resolveGrindingPlanningBoardResource(item, options.allocation) !== (edit.move ? move.target : move.source)) return;
+  if (!onlyRenumbered(before.items, options.items, move.itemId)) return;
   if (!edit.move) return { ...base, index: last!.index, history: base.history.slice(0, -1) };
   const next = base.index.move(move);
   if (!next.ok) return;
+  // The view reads both tails to size its rows. An order the index cannot finish goes to the full layout instead.
+  try { for (const lane of [move.source, move.target]) next.index.window(lane, next.index.size(lane) - 1, 1); }
+  catch { return; }
   return { ...base, index: next.index, history: [...base.history.slice(-9), { id: edit.id, index: base.index, move }] };
 }
 
@@ -97,7 +123,7 @@ export function usePlanningBoardGanttLayout(options: GanttLayoutOptions, scope =
       if (edit && before.indexed && options.items !== before.options.items &&
         options.items.length === before.options.items.length &&
         sameGanttValue({ ...before.options, items: undefined }, { ...options, items: undefined })) {
-        const indexed = advance(before.indexed, edit, options);
+        const indexed = advance(before.indexed, edit, before.options, options);
         if (indexed) return { scope, options, layout: before.layout, layoutItems: before.layoutItems ?? before.options.items, indexed, deferred: Symbol() };
       }
       if (!edit && sameGanttValue(before.options, options)) return before;
@@ -106,8 +132,12 @@ export function usePlanningBoardGanttLayout(options: GanttLayoutOptions, scope =
     const indexed = scope && options.now && !options.laneOrder ? prepare(options, layout) : undefined;
     return { scope, options, layout, indexed };
   }, [options, scope]);
-  const current = useMemo(() => version.deferred && completed === version.deferred
-    ? { ...version, layout: buildPlanningBoardGanttLayout(version.options), layoutItems: undefined, deferred: undefined } : version, [version, completed]);
+  const current = useMemo<Version>(() => {
+    if (!version.deferred || completed !== version.deferred) return version;
+    const layout = buildPlanningBoardGanttLayout(version.options);
+    return { scope: version.scope, options: version.options, layout,
+      indexed: version.indexed && agrees(version.indexed, layout) ? version.indexed : prepare(version.options, layout) };
+  }, [version, completed]);
   useLayoutEffect(() => {
     previous.current = current;
     pending.current = null;

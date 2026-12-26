@@ -14,7 +14,7 @@ import { useAfterPlanningBoardSave } from './offline/useAfterPlanningBoardSave';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, forgetShelfReturn, resourceOrderLimit, resourceRestore, resourceRestoreRequest, returnItemToOrigin, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { movedLaneRevision, pinChange, placementWrites } from './planningBoardPlacementWrites';
-import { samePlanningBoardReorderBand, shownOrderRanks } from './planningBoardReorderBand';
+import { holdsTestBars, samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
 import { fillSeenPositions, planningBoardUndoOrder } from './planningBoardUndoOrder';
 import { planningBoardLaneBars, sortMixedPlanningBoardLane, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
@@ -216,8 +216,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') !== snapshot.resourceCd || (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)))) return false;
     const members = items as GrindingPlanningBoardBar[];
     const arrivedIds = sourceLimited && snapshot.arrivedIds?.length ? snapshot.arrivedIds : undefined;
-    const ranks = shownOrderRanks(snapshot.itemIds, tests.bars, snapshot.movedIds);
-    return (baseline?.origin ? placements.place : enqueueWrite)({ localRequest: { operationType: 'resource-order/bulk', payload: {
+    const ranks = new Map(snapshot.itemIds.map((id, index) => [id, index + 1]));
+    let clearPreview: (() => void) | undefined;
+    const queued = (baseline?.origin ? placements.place : enqueueWrite)({ localRequest: { operationType: 'resource-order/bulk', payload: {
       scheduleSource, sourceRevision: baseline?.sourceRevision ?? sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds, arrivedIds,
       items: members.map(item => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, ...pinChange(snapshot, item.itemId) }))
     } }, label, laneResources: [snapshot.resourceCd], itemIds: snapshot.itemIds, seibans: [...new Set(members.flatMap((item) => item.kind === 'test' ? [] : [item.fseiban]))], order: true, affectsLoad: false, laneBaseline: baseline?.laneRevisions,
@@ -225,9 +226,10 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       save: (context) => gate.run(() => updateResourceOrderBulkAsync({ ...(scheduleSource == null ? {} : { scheduleSource }), sourceRevision: baseline?.sourceRevision ?? context.sourceRevision, resourceCd: snapshot.resourceCd, movedIds: snapshot.movedIds, arrivedIds,
         ...context.laneGuard(category, [snapshot.resourceCd]),
         items: members.map((original) => { const item = original.kind === 'test' ? tests.currentTestBar(context, original) : context.item(original); return { itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, ...pinChange(snapshot, item.itemId) }; }) })),
-      onSaved: (result) => { tests.accept(result); onSaved(); }, onFailed, reportFailure,
-      onDiscarded: reportFailure
+      onSaved: (result) => { clearPreview?.(); tests.accept(result); onSaved(); }, onFailed: () => { clearPreview?.(); onFailed?.(); }, reportFailure,
+      onDiscarded: () => { clearPreview?.(); reportFailure?.(); }
     }, baseline?.origin);
+    if (queued && !localOperationEnabled) clearPreview = tests.previewOrder?.(snapshot.itemIds); return queued;
   };
   const handleOrderScan = (productNo: string): string | null => {
     let item: GrindingPlanningBoardItem | undefined;
@@ -290,7 +292,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const moveKey = localOperationEnabled ? crypto.randomUUID() : undefined;
     const rememberMove = (saved?: PlanningBoardWriteResult) => setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, moveKey, scope: historyScope, orders: before,
       shelfItemId: fromShelf ? item.itemId : undefined, restoreResources: [resourceRestore(item, previousResource, before[0]!.itemIds.length > limit(before[0]!.resourceCd), saved?.restorePositions?.[item.itemId])] }));
-    if (order && !tests.bars.some((bar) => bar.resourceCd === targetResource && !bar.isCompleted && !bar.deletedAt)) {
+    if (order && !holdsTestBars([targetResource], tests.bars)) {
       const byId = new Map(currentItemsRef.current.map((candidate) => [candidate.itemId, candidate]));
       const proposed = order.itemIds;
       const members = proposed.map((itemId) => byId.get(itemId));
@@ -318,8 +320,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
         },
         onSaved: rememberMove
       }, before[0]);
-      if (accepted) gantt.trackOrder(id, item.itemId, before[0]!.resourceCd, targetResource, target?.itemId, placement);
-      return;
+      if (accepted) gantt.trackOrder(id, item.itemId, before[0]!.resourceCd, targetResource, target?.itemId, placement); return;
     }
     const members = currentItemsRef.current;
     let reported = false;
@@ -535,8 +536,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     if (previous.testBarUndo) { tests.undo(previous, forget); return; }
     const placed = legacy ? undefined : placements.undo(previous.orders[0], shelf?.onSaved ?? forget,
       () => restoreResourceOrder(previous, shelf, true), id => hasPendingSeiban(id, true));
-    if (placed && !shelf) gantt.trackUndo(previous.id);
-    if (placed !== undefined) return placed;
+    if (placed !== undefined) { if (placed && !shelf) gantt.trackUndo(previous.id); return placed; }
     let restoredItems = currentItemsRef.current;
     const lanesWithoutBulk = new Set(previous.restoreResources?.flatMap(restore => !restore.skipBulk ? [] : [restore.resourceCd ?? '未設定']));
     const orders = shelf ? [shelf.order] : previous.orders;

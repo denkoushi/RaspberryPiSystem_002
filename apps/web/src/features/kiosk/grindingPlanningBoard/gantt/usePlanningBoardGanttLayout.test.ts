@@ -153,6 +153,32 @@ it('uses the current full layout before the next pointer gesture', () => {
   hook.unmount();
 });
 
+it('rebuilds the index when another bar changes together with the drop', () => {
+  const input = board(30);
+  const { build, prepare, move, check, hook } = setup(input);
+  move();
+  const moved = first(input);
+  check({ ...moved, items: moved.items.map((item, i) => i === 3 ? { ...item, requiredMinutes: 480 } : item) });
+  expect(hook.result.current.foldedRange?.deferred).toBe(false);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  build.mockClear();
+  hook.unmount();
+});
+
+it('drops an index that disagrees with the full layout', () => {
+  const input = board(30);
+  const { prepare, move, check, paint, hook } = setup(input);
+  move();
+  // Another terminal's order arrives in the same render: the ranks do not match the tracked drop.
+  const swapped = { ...first(input), items: first(input).items.map((item, i) => i === 2 ? { ...item, alternateRank: 9.5 } : item) };
+  hook.rerender({ input: swapped, resource: '021', at: 0, revision: 'v1' });
+  paint();
+  paint();
+  expect(prepare).toHaveBeenCalledTimes(2);
+  check(swapped);
+  hook.unmount();
+});
+
 it('falls back for alternation, backward and seiban views and restores the forward range', () => {
   const input = board(30);
   const { hook, check, move } = setup(input);
