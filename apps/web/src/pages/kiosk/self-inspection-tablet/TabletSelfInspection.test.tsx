@@ -2,6 +2,7 @@ import { webcrypto } from 'node:crypto';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AxiosError, type AxiosResponse } from 'axios';
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -383,17 +384,46 @@ it('「入力を保存」から保存が終わるまで移動と入力を止め�
   }));
 });
 
-it('自動保存の返事が来なくても5秒で確定を送り、終わらなくても「一覧へ」で離れられる', async () => {
+it('自動保存の返事が来ない間は確定を送らず、5秒で「一覧へ」で離れられ、自動保存の後にその版で1回だけ確定する', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  api.create.mockReturnValue(held().promise);
   mount(`${tabletInspectionList}/sessions/one`);
-  await saveDuringAutosave();
+  const autosave = await saveDuringAutosave();
   await act(() => vi.advanceTimersByTimeAsync(4000));
   expect(button('一覧へ')).toBeDisabled();
+  await act(() => vi.advanceTimersByTimeAsync(26000));
   expect(api.create).not.toHaveBeenCalled();
-  await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(api.create).toHaveBeenCalledOnce();
-  expect(button('2件目')).toBeDisabled();
+  expect(api.update).not.toHaveBeenCalled();
+  press('一覧へ');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(listField()).toBeInTheDocument();
+  await autosave.finish(draft);
+  await waitFor(() => expect(api.update).toHaveBeenCalledExactlyOnceWith('one', 'entry1',
+    expect.objectContaining({ ifUnmodifiedSince: draft.updatedAt })));
+  expect(api.create).not.toHaveBeenCalled();
+});
+
+const refused = (status: number) => new AxiosError('bad', 'ERR_BAD_REQUEST', undefined, undefined, { status } as AxiosResponse);
+
+it.each([
+  ['確定済みの件', { ...session, entries: [{ ...draft, persistenceStatus: 'confirmed' }] }, 'update'],
+  ['自動保存できていない件', session, 'create']
+] as const)('%sは、保存を送っている間の「一覧へ」で確認を出さない', async (_name, detail, method) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  api.detail.mockResolvedValue(detail);
+  api.autosave.mockRejectedValue(refused(400));
+  api[method].mockReturnValue(held().promise);
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('1件目');
+  press('候補');
+  press('10.01');
+  press('一覧へ');
+  expect(screen.getByRole('dialog', { name: '入力を保存していません' })).toBeInTheDocument();
+  press('戻る');
+  press('入力を保存');
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(api[method]).toHaveBeenCalledOnce();
   press('一覧へ');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(listField()).toBeInTheDocument();
@@ -505,6 +535,26 @@ it('「保存して一覧へ」は失敗したら留まってエラーを出し�
   press('保存して一覧へ');
   await waitFor(() => expect(listField()).toBeInTheDocument());
   expect(api.update).toHaveBeenCalledTimes(2);
+});
+
+it('「保存して一覧へ」が5秒で終わらないときは「一覧へ」で離れられ、後で終わっても開いている画面を動かさない', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const update = held();
+  api.update.mockReturnValue(update.promise);
+  mount(`${tabletInspectionList}/sessions/one`);
+  await fillAllPoints();
+  press('一覧へ');
+  press('保存して一覧へ');
+  await act(() => vi.advanceTimersByTimeAsync(4500));
+  expect(button('戻る')).toBeDisabled();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  press('一覧へ');
+  expect(listField()).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: /2412210009/ }));
+  await screen.findByRole('button', { name: '田中' });
+  await update.finish({ ...draft, persistenceStatus: 'confirmed' });
+  expect(listField()).toBeNull();
 });
 
 it('「保存して3件目へ」は次の件ではなく押した件へ移る', async () => {
