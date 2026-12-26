@@ -9,7 +9,7 @@ const MAX_PAGES = 64;
 type Page = { etag: string; data: Board };
 type ReadPage = (cursor: number, pageSize: number, snapshotId?: string) => Promise<Board>;
 export type FetchBoardPage = (
-  params: KioskGrindingPlanningBoardQuery & { includeLoad: false; cursor: number; pageSize: number; snapshotId?: string },
+  params: KioskGrindingPlanningBoardQuery & { includeLoad: false; cursor: number; pageSize: number; snapshotId?: string; boardFields?: 'first' },
   options: {
     headers: Record<string, string>;
     valid: (data: Board) => boolean;
@@ -58,7 +58,7 @@ export class PlanningBoardPageCache {
         const key = scope + cursor + ':' + pageSize;
         const cached = !conditional || full ? undefined : this.pages.get(key);
         return fetchPage(
-          { ...params, includeLoad: false, cursor, pageSize, snapshotId: cursor ? snapshotId : undefined },
+          { ...params, includeLoad: false, cursor, pageSize, snapshotId: cursor ? snapshotId : undefined, ...(cursor ? { boardFields: 'first' as const } : {}) },
           {
             headers: conditional ? { 'X-Planning-Board-Conditional': '1', ...(cached ? { 'If-None-Match': cached.etag } : {}) } : {},
             valid: (data) => Array.isArray(data.items) && (cursor > 0 || (typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string')),

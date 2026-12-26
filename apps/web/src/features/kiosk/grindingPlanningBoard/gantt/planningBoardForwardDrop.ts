@@ -269,7 +269,7 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
       const next = lanes.slice(index + 1).filter((candidate) => candidate.resource === targetResource).flatMap((candidate) => candidate.bars).find((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId));
       const previous = lanes.slice(0, index).filter((candidate) => candidate.resource === targetResource).flatMap((candidate) => candidate.bars).filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).at(-1);
       const bar = next ?? previous;
-      if (bar && canTarget(bar)) return { rowKey, resource: targetResource, bar, placement: next ? 'before' : 'after', left: 0 };
+      if (bar && canTarget(bar)) return { rowKey, resource: targetResource, bar, placement: next ? 'before' : 'after', left: 0, otherRow: true };
     }
     return targetResource === source.resource && (entryMode !== 'only' || source.item.kind !== 'test' && source.item.entered) ? null : { rowKey, resource: targetResource, bar: null, placement: 'after', left: 0 };
   }

@@ -171,10 +171,35 @@ it('drops the obsolete cursor when a board shrinks and then expands', async () =
   expect(validators()).toEqual(['W/"first"', 'W/"short"', undefined]);
 });
 
-it('restarts once unconditionally when a later page reports a different board sourceRevision', async () => {
+const trimmed = (itemId: string, nextCursor: number | null = null, snapshotId = 'old') => ({
+  status: 200, headers: { etag: `W/"${itemId}"`, date }, data: { snapshotId, items: [{ itemId }], nextCursor }
+});
+
+it.each([true, false])('joins trimmed continuation pages and keeps the first page board fields (conditional %s)', async (local) => {
+  mocks.local = local;
+  mocks.get.mockResolvedValueOnce(page('first', 1, 'old', 'r1')).mockResolvedValueOnce(trimmed('second'));
+  const { result } = renderHook(() => useOfflineBoard({ category: 'grinding', view: 'resource' }, { refetchIntervalMs: false }));
+  await waitFor(() => expect(result.current.isComplete).toBe(true));
+  expect(result.current.data).toMatchObject({ siteKey: 'site', sourceRevision: 'r1', snapshotId: 'old', items: [{ itemId: 'first' }, { itemId: 'second' }], nextCursor: null });
+  expect(config(0).params).not.toHaveProperty('boardFields');
+  expect(config(1).params).toMatchObject({ cursor: 1, snapshotId: 'old', boardFields: 'first' });
+});
+
+it('reuses a trimmed page on 304 while the first page carries the new board fields', async () => {
+  mocks.get.mockResolvedValueOnce(page('first', 1, 'old', 'r1')).mockResolvedValueOnce(trimmed('second'));
+  const { result } = renderHook(() => useOfflineBoard({ category: 'grinding', view: 'resource' }, { refetchIntervalMs: false }));
+  await waitFor(() => expect(result.current.isComplete).toBe(true));
+  mocks.get.mockClear();
+  mocks.get.mockResolvedValueOnce(page('first2', 1, 'new', 'r2')).mockResolvedValueOnce(unchanged('new'));
+  await act(async () => { await result.current.refetch(); });
+  expect(validators()).toEqual(['W/"first"', 'W/"second"']);
+  expect(result.current.data).toMatchObject({ sourceRevision: 'r2', snapshotId: 'new', items: [{ itemId: 'first2' }, { itemId: 'second' }] });
+});
+
+it('restarts when a continuation page belongs to another snapshot', async () => {
   const refresh = await start(true);
-  mocks.get.mockResolvedValueOnce(unchanged('new')).mockResolvedValueOnce(page('changed', null, 'new', 'r2'));
-  mocks.get.mockResolvedValueOnce(page('full', 1, 's2', 'r2')).mockResolvedValueOnce(page('last', null, 's2', 'r2'));
+  mocks.get.mockResolvedValueOnce(unchanged('new')).mockResolvedValueOnce(trimmed('changed', null, 'other'));
+  mocks.get.mockResolvedValueOnce(page('full', 1, 's2', 'r2')).mockResolvedValueOnce(trimmed('last', null, 's2'));
   expect((await refresh()).data?.items).toEqual([{ itemId: 'full' }, { itemId: 'last' }]);
   expect(validators()).toEqual(['W/"first"', 'W/"second"', undefined, undefined]);
 });

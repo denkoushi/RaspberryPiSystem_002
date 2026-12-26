@@ -246,7 +246,7 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
             scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
         }
         const page = await readPage(next, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, first.snapshotId);
-        if (page.snapshotId !== first.snapshotId || page.sourceRevision !== first.sourceRevision || page.siteKey !== first.siteKey || page.category !== first.category || page.view !== first.view) throw new BoardPageMismatch('Changed snapshot');
+        if (page.snapshotId !== first.snapshotId) throw new BoardPageMismatch('Changed snapshot');
         for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
         previous = next; cursor = page.nextCursor; pageIndex += 1;
       }
