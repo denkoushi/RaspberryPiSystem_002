@@ -6,7 +6,7 @@ APIはHermesを呼ぶ前に、手順本文のボルトの呼びとトルクを�
 
 案内の文に、作業中のボルトの正式値で裏付けられないトルクが含まれるときは、APIが文を捨てて `unknown`（理由 `HERMES_TORQUE_MISMATCH`）を返します。手順本文だけにあるトルクは、基準値と並べて示すときだけ認めます。通すのは、正式値と等しい数、「2回」「5 mm」のような数え方やトルク以外の量、案内役に渡した番号と名前だけで、ほかの数を含む文は捨てます。力の「500 N」や重さの「2 kg」も、トルクの書き損じと区別できないので捨てます。画面には「根拠を確認できないため案内を表示できません」と出ます。捨てた文はAPIのログの `rejectedMessage` で確かめられます。
 
-業務相談チャットは `business-hermes-chat` という別の固定digestコンテナで提供します。既存の組立ガイド用 `business-hermes` の設定・volume・APIキー・会話履歴は変更せず、相談チャットは専用のAPI_SERVER_KEY、DGXトークン、MCP APIキー、volumeを使います。業務Pi5では承認済みの相談機能を有効にしています。`vault_business_hermes_chat_enabled` で明示的に上書きできます。専用APIキーとMCPキーは、個別のVault値がなければ既存のVault配信済み業務キーから異なる用途ラベルで導出します。秘密値はGitへ保存しません。
+業務相談チャットは `business-hermes-chat` という別の固定digestコンテナで提供します。DGX選択時の組立の案内も、このコンテナの別プロフィール `guide` が専用のAPIキーと会話履歴で答えます。独立した `business-hermes` を使うのは、`business_hermes_guide_in_chat: false` に戻したときとOpenAI選択時だけです。相談チャットは専用のAPI_SERVER_KEY、DGXトークン、MCP APIキー、volumeを使います。業務Pi5では承認済みの相談機能を有効にしています。`vault_business_hermes_chat_enabled` で明示的に上書きできます。専用APIキーとMCPキーは、個別のVault値がなければ既存のVault配信済み業務キーから異なる用途ラベルで導出します。秘密値はGitへ保存しません。
 
 ## DGX 案内を相談用 Hermes にまとめる手順
 
@@ -19,6 +19,8 @@ APIはHermesを呼ぶ前に、手順本文のボルトの呼びとトルクを�
 統合時は CPU 2 コア、メモリ 1 GiB を共有する。プロセスが異常終了すると両機能が止まり、相談設定の変更による再作成中も案内が一時停止する。埋め込みは段階1から相談側 proxy を使う。
 
 ## 構成
+
+この節の `business-hermes` は、案内を独立させる構成（`business_hermes_guide_in_chat: false` のときとOpenAI選択時）で使います。まとめた構成では動いていません。
 
 `business-hermes` は公式 `nousresearch/hermes-agent` ARM64イメージをdigest固定で起動し、専用volume `/opt/data` に設定と業務セッションを保持します。設定で `memory_enabled`、`user_profile_enabled` を無効化し、`skills`、`memory`、`session_search` toolsetも無効化するため、Private Pi5の記憶・skills・過去会話検索を共有しません。Docker socket、ホストの作業ディレクトリ、Private Pi5のパスはマウントしません。ルートファイルシステムはread-only、capabilityは全drop、CPU 1 core、メモリ1 GiB、PID 128に制限します。
 
@@ -49,7 +51,7 @@ vault_api_local_llm_shared_token: <既存業務DGX推論トークン>
 通常の業務API向け変数はinventoryで内部値へ解決されます。
 
 ```yaml
-api_business_hermes_base_url: http://business-hermes:8642
+api_business_hermes_base_url: http://business-hermes-chat:8642/p/guide # まとめた構成（現在）。独立させる構成では http://business-hermes:8642
 api_business_hermes_model: system-prod-primary # DGX選択時は既存photo_labelモデル。OpenAI選択時はVaultで明示したモデルID。
 ```
 
