@@ -1,11 +1,11 @@
-import { compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
+import { CONTIGUOUS_RANKS, compareNullableIsoDate, laneHasEnteredPiece, planningBoardRankBand } from '@raspi-system/shared-types';
 import { createContext } from 'react';
 
 import { resolveGrindingPlanningBoardResource } from './sortGrindingPlanningBoardItems';
 
 import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 
-export const FIRST_GAPPED_RANK = 11;
+export const FIRST_GAPPED_RANK = CONTIGUOUS_RANKS + 1;
 
 /** Undefined until every bar of the board is read. */
 export const PlanningBoardDisplayRanksContext = createContext<ReadonlyMap<string, number> | undefined>(undefined);
