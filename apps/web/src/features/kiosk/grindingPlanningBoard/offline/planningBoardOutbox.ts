@@ -4,6 +4,7 @@ import { openDB } from 'idb';
 import { reportKioskException } from '../../errorTelemetry';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
+import { setStoredPlanningBoardOutboxRecords } from './planningBoardOutboxPresence';
 import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
 import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
@@ -246,6 +247,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       () => reportKioskException('window_error', new Error('Planning board outbox lost')), versionKey, poll ? { cached } : undefined);
     const data = !value || typeof value === 'string' || Array.isArray(value) ? empty() : value;
     if (reused) return data;
+    setStoredPlanningBoardOutboxRecords(data.operations.length > 0);
     for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
     // Older seiban edits have no explicit process. Discard them before projection or replay.
     if (!data.operations.every(validProcess)) return commit();
@@ -271,7 +273,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       await tx.store.put(data, devicePartition);
       await tx.done;
       cached = { version, data, readAt: previous?.readAt ?? Date.now() };
-      options.changed(data);
+      setStoredPlanningBoardOutboxRecords(data.operations.length > 0); options.changed(data);
       return data;
     } catch (error) {
       cached = undefined;
@@ -612,9 +614,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     if ((scopeSnapshots[snapshotId] ?? 0) >= staleSeq) return;
     scopeSnapshots[snapshotId] = staleSeq;
     const keys = Object.keys(scopeSnapshots);
-    if (keys.length > 16) {
-      for (const old of keys.slice(0, keys.length - 16)) delete scopeSnapshots[old];
-    }
+    if (keys.length > 16) for (const old of keys.slice(0, keys.length - 16)) delete scopeSnapshots[old];
   });
   return { saveCapacity, saveGroups, saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
 }

@@ -18,6 +18,7 @@ import { hasOwnOfflineIndicator } from '../features/kiosk/connectivity/kioskInpu
 import { FingerPointerProvider } from '../features/kiosk/finger-pointer/FingerPointer';
 import { PLANNING_BOARD_BANNER_SLOT } from '../features/kiosk/grindingPlanningBoard/offline/PlanningBoardConnectivityBanner';
 import { PlanningBoardDeployConfirmed } from '../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
+import { usePlanningBoardOutboxReplay } from '../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOutboxReplay';
 import { useInventoryOutboxReplay } from '../features/kiosk/inventory/offline/useInventoryOutboxReplay';
 import { InventoryNfcRouter } from '../features/kiosk/InventoryNfcRouter';
 import {
@@ -58,12 +59,14 @@ export function KioskLayout() {
   const selfClientId = callTargetsQuery.data?.selfClientId ?? '';
   const { data: kioskConfig } = useKioskConfig();
   const deployStatusQuery = useDeployStatus();
+  const deployConfirmed = deployStatusQuery.data !== undefined && deployStatusQuery.data.isMaintenance !== true;
   const location = useLocation();
   const isPortal = location.pathname.replace(/\/$/, '') === KIOSK_INITIAL_ROUTE_PATHS.portal;
   const { largeScreen: portalLargeScreen, toggleLargeScreen } = useKioskPortalLargeScreen();
   const immersiveKioskLayout = usesKioskImmersiveLayout(location.pathname);
   const photoBorrowRoute = location.pathname.replace(/\/$/, '') === '/kiosk/photo';
   const planningBoardRoute = isPlanningBoardPath(location.pathname);
+  usePlanningBoardOutboxReplay(!planningBoardRoute, deployConfirmed);
   const headerRef = useRef<HTMLElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
   // キーボードでドック内を操作している間は、マウスが離れても自動では閉じない。
@@ -173,7 +176,7 @@ export function KioskLayout() {
       </header>
       <main className={clsx('flex min-h-0 flex-1 flex-col', isPortal || [KIOSK_ASSEMBLY_ARRIVAL_PATH, KIOSK_ASSEMBLY_CHECK_SHEETS_PATH, KIOSK_ASSEMBLY_MANUALS_PATH, KIOSK_ASSEMBLY_MANUALS_WORKSHOP_PATH, KIOSK_ASSEMBLY_PHOTO_PROCESS_DRAFT_PATH].includes(location.pathname.replace(/\/$/, '')) ? 'overflow-hidden' : 'gap-4 overflow-auto px-4 py-4')}>
         <h1 className="sr-only">キオスク</h1>
-        <PlanningBoardDeployConfirmed.Provider value={deployStatusQuery.data !== undefined && deployStatusQuery.data.isMaintenance !== true}>
+        <PlanningBoardDeployConfirmed.Provider value={deployConfirmed}>
           <Outlet context={{ portalLargeScreen }} />
         </PlanningBoardDeployConfirmed.Provider>
       </main>
