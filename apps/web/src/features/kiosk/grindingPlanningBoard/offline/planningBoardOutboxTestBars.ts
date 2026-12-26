@@ -2,6 +2,7 @@ import { grindingPlanningBoardLaneKey, PLANNING_BOARD_OPERATION_LEDGER_RETENTION
 
 import { resolveGrindingPlanningBoardResource, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
 
+import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { OutboxData, Result } from './planningBoardOutbox';
 import type { GrindingPlanningBoardBar as BoardBar, GrindingPlanningBoardResponse as Board, GrindingPlanningBoardTestBar as Bar,
   PlanningBoardAdvancedRequest, PlanningBoardOperation as Operation, PlanningPairRecord } from '@raspi-system/shared-types';
@@ -120,7 +121,7 @@ export function projectAdvanced(board: Board, op: PlanningBoardAdvancedRequest &
 }
 
 // Rewrite identifiers only. Names and other user-entered strings can equal an ID.
-export function resolveAliases(data: AdvancedData, op: Operation) {
+export function resolveAliases(data: AdvancedData, op: Operation & RestoreDisplay) {
   if (op.state !== 'pending' || op.firstSentAt != null) return;
   const p = op.payload;
   if ('expectedMemberships' in p) {
@@ -132,6 +133,10 @@ export function resolveAliases(data: AdvancedData, op: Operation) {
   const lookup = (id: string) => id.startsWith('test:') ? data.testBarIds?.[id.slice(5)] : undefined;
   const resolve = (id: string) => lookup(id)?.serverItemId ?? id;
   op.targetIds = op.targetIds.map(resolve);
+  if ('placements' in p) for (const group of [...p.placements, ...op.restoreRuns ?? []]) {
+    if (group.after) group.after = resolve(group.after);
+    if (group.before) group.before = resolve(group.before);
+  }
   if ('movedIds' in p && p.movedIds) p.movedIds = p.movedIds.map(resolve);
   if ('expectedVersion' in p) {
     const mapped = data.testBarIds?.[p.id];
@@ -166,6 +171,11 @@ export function sameItemExceptRank(before: BoardBar, after: BoardBar) {
   return true;
 }
 
+export function placedTestBar(before: Bar, result: Partial<Result>, groups: readonly { resourceCd: string }[]) {
+  if (result.previousItemRevisions?.[before.itemId] !== before.itemRevision || !groups.some(g => g.resourceCd === before.resourceCd)) return;
+  return result.testBars?.find(t => t.itemId === before.itemId);
+}
+
 export function acceptAdvanced(data: OutboxData, op: Operation, result: Result, base: Board) {
   const bar = result.testBar;
   if (bar) {
@@ -182,9 +192,9 @@ export function acceptAdvanced(data: OutboxData, op: Operation, result: Result, 
     if (!saved || saved.version !== mapping.serverVersion + 1) continue;
     const before = !ref && base.testBars?.find(b => b.itemId === mapping.serverItemId);
     const rankShift = before && before.version === mapping.serverVersion &&
-      op.expected.laneRevisions?.[grindingPlanningBoardLaneKey(before.resourceCd)] &&
-      (op.operationType !== 'test-bar/create' || op.payload.resourceCd === before.resourceCd) &&
-      sameItemExceptRank(before, saved);
+      (op.operationType === 'placements' ? placedTestBar(before, result, op.payload.placements) :
+        op.expected.laneRevisions?.[grindingPlanningBoardLaneKey(before.resourceCd)] &&
+        (op.operationType !== 'test-bar/create' || op.payload.resourceCd === before.resourceCd) && sameItemExceptRank(before, saved));
     if (ref?.overrideVersion === mapping.serverVersion || rankShift) {
       mapping.serverVersion = saved.version;
       mapping.updatedAt = Date.now();
@@ -202,6 +212,10 @@ export function acceptAdvanced(data: OutboxData, op: Operation, result: Result, 
       : (pairs[op.siteKey] ?? []).filter(p => p.id !== op.payload.id);
   }
   for (const next of data.operations) if (next.siteKey === op.siteKey && next.sequence > op.sequence) resolveAliases(data, next);
+  // Placements check items, never the old lane hashes.
+  if (op.operationType !== 'placements') return result;
+  return { ...result, laneRevisions: undefined,
+    testBars: result.testBars && base.testBars?.map(item => placedTestBar(item, result, op.payload.placements) ?? item) };
 }
 
 export function pruneTestBars(data: OutboxData) {

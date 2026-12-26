@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 
-import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../sortGrindingPlanningBoardItems';
 import { usePlanningBoardPageGantt } from '../usePlanningBoardPageGantt';
 import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 
@@ -32,9 +31,6 @@ export function useDueSortHarness(fixture: ReturnType<typeof productionFixture>,
     updateResourceOrderBulkAsync: save, setColorBySeiban: noop, setFocusedFseiban: noop, setOpenFseibans: noop,
     setFocusedSeiban: noop, setScanFocusKey: noop, setScanNotice: noop, scopeReady: true, pinMode: false,
     canMoveResource: () => true,
-    snapshotResourceOrder: (resourceCd) => ({ resourceCd,
-      itemIds: sortGrindingPlanningBoardItems(currentItemsRef.current.filter((item) => !item.isCompleted &&
-        (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') === resourceCd), fixture.seibans, 'resource', 'alternate').map((item) => item.itemId) }),
     notify: noop, resourceOrderHistoryId: historyId, enqueueOverrides: () => false, setResourceOrderHistory: setHistory,
     rememberResourceOrder: (id, snapshot: ResourceOrderSnapshot) => setHistory((previous) => {
       const existing = previous.find((entry) => entry.id === id);

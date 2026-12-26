@@ -102,6 +102,16 @@ it('falls back on undo 404 and removes history only after the queued bulk order 
 });
 
 describe('planning board mixed test-bar order', () => {
+  it.each([false, true])('reports a blocked reorder across bands or during a save (pending=%s)', pending => {
+    const { fixture, data, test } = mixedLane();
+    const notify = vi.fn();
+    const h = setup(fixture, { data, notify, hasPendingSeiban: () => pending });
+    act(() => { h.result.current.page.gantt.testBarControls.reorder!(fixture.items[pending ? 2 : 0]!, test, 'before'); });
+    expect(notify).toHaveBeenCalledWith('対象の工程が変わったため並べ替えできません。表示を確認してください。', 'error');
+    expect(h.requests).toHaveLength(0);
+    h.unmount();
+  });
+
   it('snapshots special-due bands before ranks when sending a test-bar reorder', () => {
     const { fixture, data, test, order } = mixedLane();
     const h = setup(fixture, { data });

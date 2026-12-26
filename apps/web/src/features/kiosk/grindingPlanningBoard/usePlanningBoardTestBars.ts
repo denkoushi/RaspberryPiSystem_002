@@ -20,7 +20,7 @@ export { isPendingPlanningTestBar };
 const EMPTY: GrindingPlanningBoardTestBar[] = [];
 const clearedMount = { mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null } as const;
 export type PlanningBoardTestBarControls = {
-  bars: readonly GrindingPlanningBoardTestBar[];
+  bars: GrindingPlanningBoardTestBar[];
   nextSequence: number;
   selectedId: string | null;
   selectedBar: GrindingPlanningBoardTestBar | null;

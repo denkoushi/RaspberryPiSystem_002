@@ -83,6 +83,12 @@ export function departurePositions(current: CurrentProjection, tests: CheckedLan
   return positions;
 }
 
+/** Test bars take part in the board version only, so a save that renumbers them must advance it. */
+export const renumberedTestBars = (before: CheckedLanes['testBars'], after: CheckedLanes['testBars'] = []) => {
+  const ranks = new Map(after.map(bar => [bar.itemId, bar.alternateRank]));
+  return before.filter(bar => ranks.has(bar.itemId) && ranks.get(bar.itemId) !== bar.alternateRank);
+};
+
 export async function restoreLanes(client: Prisma.TransactionClient, siteKey: string, current: CurrentProjection,
   positions: Map<string, PlanningBoardRestorePosition>, rewritten?: Set<string | null>, placementVersion?: number) {
   const tests = await readPlanningTestBars(client, siteKey);

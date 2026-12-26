@@ -1,3 +1,4 @@
+import { placedTestBar } from './offline/planningBoardOutboxTestBars';
 import { projectPlacements, type PlacementOperation } from './planningBoardPlacements';
 import { guardsLane, type RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
@@ -27,6 +28,10 @@ export function savedFields(base: GrindingPlanningBoardItem, saved: GrindingPlan
     ...(saved.entered === undefined ? {} : { entered: saved.entered }) };
 }
 
+export function applyPendingTestRank(bar: GrindingPlanningBoardTestBar, rank?: number) {
+  return rank === undefined || rank === bar.alternateRank ? bar : { ...bar, alternateRank: rank };
+}
+
 export function applySavedMountTiming<T extends GrindingPlanningBoardItem | GrindingPlanningBoardTestBar>(item: T, timing: KeptMountTiming | undefined): T {
   return timing && item.countingStartedAt && item.countingStartedAt !== timing.countingStartedAt && timing.superseded.has(item.countingStartedAt)
     ? { ...item, countingStartedAt: timing.countingStartedAt } : item;
@@ -42,9 +47,15 @@ export function advancePlacedLanes(saved: SavedPlacement[], writes: PlanningBoar
   if (!first || !writes.length) return;
   // Replay only acknowledged placements against the pre-save view, never the incoming GET.
   let expected = first.items;
+  let tests = first.write.viewedProcesses?.testBars ?? [];
   for (const { op, order, write, result } of saved) {
     const returned = new Map(result.items?.map(item => [item.itemId, item]));
-    expected = projectPlacements(expected, order, op.payload, op.restoreRuns, write.viewedProcesses).map(item => {
+    const projected = projectPlacements(expected, order, op.payload, op.restoreRuns, write.viewedProcesses, tests);
+    tests = projected.testBars.map((bar, i) => {
+      const saved = placedTestBar(tests[i]!, result, op.payload.placements);
+      return saved ? { ...bar, version: saved.version, itemRevision: saved.itemRevision } : bar;
+    });
+    expected = projected.items.map(item => {
       const acknowledged = returned.get(item.itemId);
       const prior = result.previousItemRevisions?.[item.itemId];
       return acknowledged && (!prior || prior === item.itemRevision)
@@ -55,7 +66,7 @@ export function advancePlacedLanes(saved: SavedPlacement[], writes: PlanningBoar
     const placed = saved.find(entry => guardsLane(entry.write, lane));
     const revision = board.laneRevisions?.[lane];
     if (!placed || !revision) continue;
-    const before = planningBoardLaneBars(lane, expected, undefined, first.order, first.write.viewedProcesses);
+    const before = planningBoardLaneBars(lane, expected, tests, first.order, first.write.viewedProcesses);
     const after = planningBoardLaneBars(lane, board.items, board.testBars, board.registeredFseibans ?? first.order, board);
     if (before.length !== after.length || before.some((bar, i) => bar.itemId !== after[i]!.itemId ||
       bar.itemRevision !== after[i]!.itemRevision || bar.version !== after[i]!.version)) continue;

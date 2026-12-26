@@ -68,7 +68,7 @@ export function project(confirmed: Confirmed, operations: readonly (Operation & 
       board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
         isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null })) };
     } else if (op.operationType === 'placements') {
-      board = { ...board, items: projectPlacements(board.items, board.registeredFseibans, op.payload, op.restoreRuns, board) };
+      board = { ...board, ...projectPlacements(board.items, board.registeredFseibans, op.payload, op.restoreRuns, board, board.testBars) };
     } else if (op.operationType === 'overrides') {
       const patches = new Map(op.payload.items.map(i => [i.itemId, i]));
       const ranks = restoreDisplayRanks(board.items, op.restoreRuns);

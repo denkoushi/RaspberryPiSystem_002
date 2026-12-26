@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import {
   boardTarget, compareNullableIsoDate, CONTIGUOUS_RANKS, planningBoardRankBand,
-  type GrindingPlanningBoardItem as Item, type GrindingPlanningBoardOverridesResponse,
+  type GrindingPlanningBoardBar as Bar, type GrindingPlanningBoardItem as Item, type GrindingPlanningBoardOverridesResponse,
   type GrindingPlanningBoardPlacementsRequest, type PlanningBoardRestorePosition
 } from '@raspi-system/shared-types';
 
@@ -14,17 +14,18 @@ import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd as nor
 import { encodeSessakuPieceKey, lockSessakuPieceParts, sessakuPieceIdFromItemId, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import { planningBarResource, resourceSeibanOrder, savedPlanningLaneRevisions } from './lane-revisions.js';
-import { departurePositions, orderedLane, readOverrideLanes, restoreLanes, type CheckedLanes } from './override-lanes.js';
+import { departurePositions, orderedLane, readOverrideLanes, renumberedTestBars, restoreLanes, type CheckedLanes } from './override-lanes.js';
 import { crowdedRanks, placementRanks } from './lane-ranks.js';
 import { visibleMountResource } from './mount-write.js';
 import { projectChangedItems } from './project-changed-items.js';
 import { changedSavedItems, savedItemsWithLaterBars } from './saved-items.js';
 import { decodeRowItemId, type CurrentProjection, type OverrideRequest } from './shared.js';
 import { readLaneCandidateKeys, readOverrides, readWinnerRowsByIds, readWinnerRowsByLogicalKeyFseibans } from './source.js';
+import { advanceVersion } from './seiban-write.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { boardRevision, ensurePlanningBoardState, lockState } from './state.js';
 import { recordChanges } from './target-changes.js';
-import { hasPlanningTestBars, planningLaneResource } from './test-bars.js';
+import { planningLaneResource, readPlanningTestBars } from './test-bars.js';
 import { discoverSourceRows } from './write-source.js';
 import { applyOverridesInTransaction, readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 
@@ -47,15 +48,23 @@ function restoredRanks(current: CurrentProjection, p: Placement, after?: Item, b
 async function fastRanks(client: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, p: Placement,
   project: (ids: string[]) => Promise<CurrentProjection>) {
   const cd = p.resourceCd;
-  if (await hasPlanningTestBars(siteKey, cd, client)) return;
-  const left = anchor(current, cd, p.after), right = anchor(current, cd, p.before);
+  const tests = (await readPlanningTestBars(client, siteKey, [cd])).testBars.filter(t => !t.isCompleted);
+  const neighbour = (id: string | null) => tests.find(t => t.itemId === id) ?? anchor(current, cd, id);
+  const left = neighbour(p.after), right = neighbour(p.before);
+  if ((p.after?.startsWith('test:') && !left) || (p.before?.startsWith('test:') && !right)) return;
   const moved = p.items.map(i => current.byItemId.get(i.itemId)!);
   const band = planningBoardRankBand(moved[0]!, true);
-  const sameBand = (i: Item) => planningBoardRankBand(i, true) === band;
+  const sameBand = (i: Bar) => planningBoardRankBand(i, true) === band;
+  if (tests.length) {
+    // A remote entered bar can move every test ahead of the unentered band.
+    if ((left?.kind === 'test' || right?.kind === 'test') && band !== '') return;
+    if (band === '' && moved.some(i => planningBarResource(i) !== cd)) return;
+    if ((left && !sameBand(left)) || (right && !sameBand(right))) return;
+  }
   const after = left && sameBand(left) ? left : undefined;
   const before = right && sameBand(right) ? right : undefined;
   if (!moved.every(sameBand) || (!after && !before)) return;
-  const restored = restoredRanks(current, p, left, right);
+  const restored = tests.length || left?.kind === 'test' || right?.kind === 'test' ? undefined : restoredRanks(current, p, left, right);
   const top = restored?.filter((n): n is number => n !== null && n <= CONTIGUOUS_RANKS);
   if (restored && !top?.length) return restored;
   if (!restored && ((left && right && compareNullableIsoDate(planningBoardRankBand(left, true), planningBoardRankBand(right, true)) > 0) ||
@@ -103,6 +112,14 @@ async function fastRanks(client: Prisma.TransactionClient, siteKey: string, curr
   const candidates = same.length ? (await project(same)).byItemId : current.byItemId;
   const order = resourceSeibanOrder(current.state, current.policy)(cd);
   let low = after?.alternateRank ?? null, high = before?.alternateRank ?? null;
+  // With ordinary anchors, reserving the gap for both possible test bands is safe.
+  if (band === null || band === '') for (const test of tests) {
+    const rank = test.alternateRank;
+    if (excluded.has(test.itemId) || rank < first || rank > last) continue;
+    if (rank === edge?.alternateRank) return;
+    if (after) high = Math.min(high ?? Infinity, rank);
+    else low = Math.max(low ?? 0, rank);
+  }
   for (const item of candidates.values()) {
     const rank = item.alternateRank;
     if (item.isCompleted || rank == null || excluded.has(item.itemId) || planningBarResource(item) !== cd) continue;
@@ -112,6 +129,7 @@ async function fastRanks(client: Prisma.TransactionClient, siteKey: string, curr
     }
     if (!sameBand(item) || rank < first || rank > last) continue;
     if (edge && rank === edge.alternateRank) {
+      if (edge.kind === 'test') return;
       const [leading] = sortGrindingPlanningBoardProjectionItems([edge, item], order, 'resource', 'alternate');
       if ((leading === edge) === !!after) return;
     } else if (after) high = Math.min(high ?? Infinity, rank);
@@ -252,12 +270,15 @@ export async function savePlanningBoardPlacements(params: GrindingPlanningBoardP
           prior.byItemId.get(id)!.alternateRank !== full.byItemId.get(id)!.alternateRank).map(id => boardTarget('order', id)));
       }
       const { savedIds, previousItemRevisions } = changedSavedItems(prior.byItemId, full.byItemId, itemIds);
+      const renumbered = renumberedTestBars(lanes?.testBars ?? [], testBars);
+      for (const bar of renumbered) previousItemRevisions[bar.itemId] = bar.itemRevision;
+      const saved = renumbered.length ? await advanceVersion(client, state) : state;
       const laneRevisions = lanes && savedPlanningLaneRevisions(prior, full.byItemId.values(), testBars ?? lanes.testBars, lanes.resources, laneCategory);
-      return { sourceRevision: boardRevision(state), items: savedItemsWithLaterBars(full.byItemId, savedIds),
+      return { sourceRevision: boardRevision(saved), items: savedItemsWithLaterBars(full.byItemId, savedIds),
         previousItemRevisions, laneRevisions, restorePositions, testBars };
     });
     const direct = new Set(placements.map(p => p.resourceCd)).size !== placements.length ||
-      placements.some(p => (!p.after && !p.before) || p.after?.startsWith('test:') || p.before?.startsWith('test:'));
+      placements.some(p => !p.after && !p.before);
     return (!direct && await attempt(false)) || (await attempt(true))!;
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });

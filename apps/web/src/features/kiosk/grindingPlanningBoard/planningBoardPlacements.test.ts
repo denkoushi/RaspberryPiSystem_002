@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import fc from 'fast-check';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../api/http';
 
@@ -69,11 +69,11 @@ it('matches full orders or visible slots and preserves all other bars across dro
     expect(actual.filter(shown)).toEqual(legacy.filter(shown));
     expect(actual.filter(id => !moved.has(id))).toEqual(original.filter(id => !moved.has(id)));
     if (visible.length === all.length) expect(actual).toEqual(legacy);
-    const projected = projectPlacements(items, [], payload);
+    const projected = projectPlacements(items, [], payload).items;
     expect(lane(projected)).toEqual(actual);
     const origin = transfer ? 'B' : 'A';
     const undo = { restore: true as const, placements: placementGroups(origin, lane(items, origin), built.moving, true) };
-    expect(lane(projectPlacements(projected, [], undo), origin)).toEqual(lane(items, origin));
+    expect(lane(projectPlacements(projected, [], undo).items, origin)).toEqual(lane(items, origin));
     expect(placed(lane(projected, origin), undo)).toEqual(lane(items, origin));
     if (rows[0]!.test) expect(buildPlacement(bulk(['test:x', ...target], selected), screen, [])).toBeUndefined();
   }), { numRuns: 200 });
@@ -105,7 +105,7 @@ it('chooses the nth ranked bar or follows the last ranked bar', () => {
 it.each([['a', 3], ['a', 2], ['b', 1], ['d', 2], ['b', 4], ['c', 9]])('moves ranked bar %s to position %i', (id, position) => {
   const ranked = ['a', 'b', 'c', 'd'].map((name, i) => bar(name, (i + 1) * 1_000_000));
   const built = buildPlacement({ operationType: 'rank', payload: { ...ref(id), sourceRevision: 'v', alternateRank: position } }, ranked, [])!;
-  expect(lane(projectPlacements(ranked, [], { placements: built.placements })).indexOf(id) + 1).toBe(Math.min(position, 4));
+  expect(lane(projectPlacements(ranked, [], { placements: built.placements }).items).indexOf(id) + 1).toBe(Math.min(position, 4));
 });
 
 it('sends nothing when the bar already has the chosen position', () => {
@@ -130,10 +130,10 @@ function writer(local: boolean, supported?: string[], tests: GrindingPlanningBoa
 }
 const context = { sourceRevision: 'v', item: (i: Item) => i, order: [], laneGuard: () => ({}) };
 
-it('requires local support and retains legacy writes on mixed, pinned, full and oversized orders', () => {
+it('requires local support and retains legacy writes on incomplete, pinned, full and oversized orders', () => {
   expect(writer(true).write().localRequest!.operationType).toBe('resource-order/bulk');
   expect(writer(false, []).write().localRequest!.operationType).toBe('resource-order/bulk');
-  expect(writer(true, ['placements'], [{ resourceCd: 'A' } as GrindingPlanningBoardTestBar]).write().localRequest!.operationType).toBe('resource-order/bulk');
+  expect(writer(true, ['placements'], [testBar('missing', 3)]).write().localRequest!.operationType).toBe('resource-order/bulk');
   const pins = bulk(['c','a','b'], ['c']);
   if (pins.operationType === 'resource-order/bulk') pins.payload.items[1]!.orderPinned = true;
   expect(buildPlacement(pins, items, [])).toBeUndefined();
@@ -213,7 +213,7 @@ it('undo without an answer keeps the old null rank and resolves reversed anchors
     { after: 'b', before: null, items: [{ ...ref('c'), restoreRank: null }] }
   ] });
   const request = { restore: true as const, placements: [{ resourceCd: 'A', after: 'b', before: 'a', items: [{ ...ref('c'), expectedMountedResourceCd: null }] }] };
-  expect(lane(projectPlacements(items, [], request))).toEqual(['c','a','b']);
+  expect(lane(projectPlacements(items, [], request).items)).toEqual(['c','a','b']);
   reanchor(request, () => ['a','b','c']);
   expect(request.placements[0]).toMatchObject({ after: null, before: 'a' });
 });
@@ -260,6 +260,57 @@ it.each([true, false])('reuses the in-flight read for a legacy move just after p
 // Every way a table rank choice can be saved must end at the position rankMove promised.
 const testBar = (itemId: string, alternateRank: number) => ({ kind: 'test', itemId: 'test:' + itemId, itemRevision: 'rt', version: 1, sequence: 1,
   resourceCd: 'A', alternateRank, isCompleted: false, deletedAt: null }) as GrindingPlanningBoardTestBar;
+describe.each([false, true])('test neighbours (local=%s)', local => {
+  const rows = [bar('a', 1), bar('b', 3), bar('c', 4), bar('x', 5), bar('y', 1, 'B')];
+  const tests: GrindingPlanningBoardTestBar[] = [testBar('t', 2), { ...testBar('u', 2), resourceCd: 'B' }];
+  const snapshot = (resourceCd: string, source = rows, bars = tests) => ({
+    resourceCd, itemIds: planningBoardLaneBars(resourceCd, source, bars, []).map(i => i.itemId)
+  });
+  it.each([
+    ['before', 'x', 'A', ['a','x','test:t','b','c']],
+    ['after', 'x', 'A', ['a','test:t','x','b','c']],
+    ['away', 'x', 'A', ['a','test:t','b','x','c']],
+    ['transfer', 'b', 'B', ['y','b','test:u']]
+  ] as const)('projects %s and undo including the test bar', (_, id, resourceCd, wanted) => {
+    let write!: PlanningBoardWrite;
+    const accept = vi.fn();
+    const current = { current: rows };
+    const submit = placementWrites(w => { write = w; return true; }, current, [], tests, local, ['placements'], undefined, undefined, accept);
+    const origin = snapshot('A');
+    const moved = rows.find(i => i.itemId === id)!;
+    const target: ResourceOrderSnapshot = { resourceCd, itemIds: [...wanted] };
+    submit.drop(moved, target, origin, vi.fn(), vi.fn());
+    const projectWrite = (items: Item[], testBars: GrindingPlanningBoardTestBar[]) => {
+      const request = write.localRequest!;
+      expect(request.operationType).toBe('placements');
+      if (!local) return write.apply({ items, testBars, order: [], uncheckedFseibans: [] });
+      const scope = { siteKey: 's', devicePartition: 'd', category: 'grinding', plant: 'p', scheduleSource: 'both' };
+      return project({ ...scope, board: { items, testBars, registeredFseibans: [] } } as unknown as Confirmed,
+        [{ ...scope, ...request, operationId: 'o', targetIds: [id] } as unknown as PlanningBoardOperation]);
+    };
+    const shown = projectWrite(rows, tests);
+    expect(snapshot(resourceCd, shown.items, shown.testBars).itemIds).toEqual(wanted);
+    expect(write.localRequest!.payload).toMatchObject({ placements: [{ after: target.itemIds[target.itemIds.indexOf(id) - 1] ?? null,
+      before: target.itemIds[target.itemIds.indexOf(id) + 1] ?? null, items: [ref(id)] }] });
+    const saved = { testBars: shown.testBars };
+    write.onSaved!(saved, new Map());
+    expect(accept).toHaveBeenCalledWith(saved);
+    current.current = shown.items;
+    submit.undo(origin, vi.fn(), vi.fn(), () => false);
+    const restored = projectWrite(shown.items, shown.testBars!);
+    expect(snapshot('A', restored.items, restored.testBars)).toEqual(snapshot('A'));
+    expect(snapshot('B', restored.items, restored.testBars)).toEqual(snapshot('B'));
+  });
+
+  it('skips a pending test anchor in both directions', () => {
+    const pending = testBar('pending:1', 2);
+    const placed = buildPlacement(bulk(['a',pending.itemId,'x','b','c'], ['x']), rows, [], [pending])!;
+    expect(placed.placements[0]).toMatchObject({ after: 'a', before: 'b' });
+    const restore = placementGroups('A', ['a','x',pending.itemId,'b','c'], placed.moving, true);
+    expect(restore[0]).toMatchObject({ after: 'a', before: 'b' });
+  });
+});
+
 type Choice = { rows: Item[]; tests: GrindingPlanningBoardTestBar[]; id: string; rank: number };
 function choose({ rows, tests, id, rank }: Choice) {
   const item = rows.find(row => row.itemId === id)!;
@@ -277,9 +328,10 @@ function choose({ rows, tests, id, rank }: Choice) {
   const previous = project({ ...scope, board: { ...scope, items: rows, testBars: tests, registeredFseibans: [] } } as unknown as Confirmed,
     [{ ...scope, ...request, operationId: 'o', targetIds: order, createdAt: 0 } as unknown as PlanningBoardOperation]);
   const result = [shown(previous.items, previous.testBars)];
-  if (!tests.length) {
-    const built = buildPlacement(request, rows, []);
-    result.push(shown(built ? projectPlacements(rows, [], { placements: built.placements }) : rows));
+  const built = buildPlacement(request, rows, [], tests);
+  if (built) {
+    const projected = projectPlacements(rows, [], { placements: built.placements }, undefined, undefined, tests);
+    result.push(shown(projected.items, projected.testBars));
   }
   return { move, shown: result };
 }
@@ -315,6 +367,61 @@ it.each<[string, Choice, number, boolean]>([
   expect(shown).toEqual(shown.map(() => reached));
 });
 
+it.each([false, true])('advances the mixed lane only for its own test rank change (external=%s)', external => {
+  const tests = [testBar('t', 1)];
+  const rows = [bar('x', 2)];
+  let write!: PlanningBoardWrite;
+  const submit = placementWrites(w => { write = w; return true; }, { current: rows }, [], tests, false);
+  submit.drop(rows[0]!, { resourceCd: 'A', itemIds: ['x','test:t'] }, { resourceCd: 'A', itemIds: ['test:t','x'] }, vi.fn(), vi.fn());
+  const op = write.localRequest!;
+  if (op.operationType !== 'placements') throw new Error();
+  write.laneBaseline = { A: 'old' };
+  const pending = { ...write, laneBaseline: { A: 'old' } };
+  const result = { items: [{ ...rows[0]!, alternateRank: 100_000, version: 2, itemRevision: 'x2' }],
+    testBars: [{ ...testBar('t', 200_000), version: 2, itemRevision: 't2' }], previousItemRevisions: { 'test:t': 'rt' } };
+  advancePlacedLanes([{ op, items: rows, order: [], write, result }], [pending], new Set(['A']), {
+    ...result, sourceRevision: 's', laneRevisions: { A: 'fresh' },
+    testBars: external ? [{ ...result.testBars[0]!, version: 3, itemRevision: 't3' }] : result.testBars
+  });
+  expect(pending.laneBaseline.A).toBe(external ? 'old' : 'fresh');
+});
+
+it.each(['own', 'other', 'mismatch', 'legacy'])('guards a queued test edit after a single rank revision (%s)', async change => {
+  const previousItemRevisions: Record<string, string> = {};
+  if (change === 'own' || change === 'mismatch') previousItemRevisions['test:t'] = change === 'own' ? 'rt' : 'other';
+  const rows = [bar('x', 2)];
+  const tests = [testBar('t', 1), testBar('u', 9)];
+  const result = { sourceRevision: 'v2', items: [{ ...rows[0]!, alternateRank: 1, version: 2, itemRevision: 'x2' }],
+    testBars: [{ ...testBar('t', 2), version: 2, itemRevision: 't2' }, tests[1]!],
+    previousItemRevisions: change === 'legacy' ? undefined : previousItemRevisions };
+  const refresh = vi.fn().mockResolvedValue({ isError: false, data: { ...result, laneRevisions: { A: 'fresh' } } });
+  const options = { scope: 'test', items: rows, order: [], sourceRevision: 'v', laneRevisions: { A: 'old' },
+    refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() };
+  const hook = renderHook(() => usePlanningBoardWriteQueue(options));
+  let finish!: () => void;
+  const saving = new Promise<void>(resolve => { finish = resolve; });
+  const submit = placementWrites(write => hook.result.current.enqueue({ ...write, save: async () => { await saving; return result; } }),
+    { current: rows }, [], tests, false);
+  const onFailed = vi.fn(), onSaved = vi.fn();
+  const conflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_LANE' } } };
+  act(() => {
+    submit.drop(rows[0]!, { resourceCd: 'A', itemIds: ['x','test:t','test:u'] },
+      { resourceCd: 'A', itemIds: ['test:t','x','test:u'] }, vi.fn(), vi.fn());
+    hook.result.current.enqueue({ label: 'minutes', itemIds: ['test:t'], seibans: [], laneResources: ['A'],
+      localRequest: { operationType: 'test-bar/minutes', payload: { sourceRevision: 'v', id: 't', expectedVersion: 1, minutes: 45 } },
+      apply: display => display, onFailed, onSaved, save: async ctx => {
+        if (ctx.laneGuard('grinding', ['A']).laneRevisions?.A !== 'fresh') throw conflict;
+        return { laneRevisions: { A: 'final' } };
+      } });
+  });
+  const newer = testBar('u', 12);
+  expect(hook.result.current.testBarTiming.project([tests[0]!, newer])).toEqual([testBar('t', 2), newer]);
+  await act(async () => { finish(); });
+  if (change === 'own') expect(onSaved).toHaveBeenCalledOnce();
+  else expect(onFailed).toHaveBeenCalledWith(conflict);
+  hook.unmount();
+});
+
 it('anchors a drop in the order of its own process on the combined board', () => {
   const board = { category: 'all', resourceCategories: { A: 'cutting' }, processStates: { cutting: { registeredFseibans: ['T', 'S'], uncheckedFseibans: [] } } } as unknown as Parameters<typeof buildPlacement>[4];
   const merged = ['S', 'T'];
@@ -323,7 +430,7 @@ it('anchors a drop in the order of its own process on the combined board', () =>
   expect(shown(rows)).toEqual(['x', 't', 's']);
   const { placements } = buildPlacement(bulk(['t', 'x', 's'], ['x']), rows, merged, [], board)!;
   expect(placements).toMatchObject([{ after: 't', before: 's' }]);
-  expect(shown(projectPlacements(rows, merged, { placements }, undefined, board))).toEqual(['t', 'x', 's']);
+  expect(shown(projectPlacements(rows, merged, { placements }, undefined, board).items)).toEqual(['t', 'x', 's']);
 });
 
 it.each([[['T', 'S'], 'new'], [['S', 'T'], 'old']])('advances a waiting lane guard only while its process order is unchanged (%j)', (order, revision) => {
