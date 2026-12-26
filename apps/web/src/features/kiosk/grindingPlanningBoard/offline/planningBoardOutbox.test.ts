@@ -1,6 +1,6 @@
 import { boardTarget, movedBoardIds } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { postClientLogs } from '../../../../api/domains/clients';
 import { api } from '../../../../api/http';
@@ -25,7 +25,10 @@ const send = vi.fn();
 const changed = vi.fn();
 const canSend = vi.fn();
 const current = vi.fn();
-const create = () => createPlanningBoardOutbox('d', { send, changed, canSend, current });
+describe.each([false, true])('split=%s', writeSplitRecord => {
+let boards = new Map<string, unknown>();
+let boardWrites = 0;
+const create = (split = writeSplitRecord) => createPlanningBoardOutbox('d', { writeSplitRecord: split, send, changed, canSend, current });
 let stored: OutboxData | undefined;
 let quota: boolean;
 let marker: string | undefined;
@@ -33,6 +36,8 @@ let marker: string | undefined;
 beforeEach(() => {
   vi.useFakeTimers();
   stored = undefined;
+  boards = new Map();
+  boardWrites = 0;
   vi.mocked(api.get).mockResolvedValue({ data: { registeredFseibans: [], laneRevisions: { x: 'l2' }, ...base.board, category: base.category } });
   vi.mocked(api.post).mockImplementation(async () => ({ data: { siteKey: 's', serverTime: Date.now(), times: {} } }));
   quota = false;
@@ -41,22 +46,130 @@ beforeEach(() => {
   canSend.mockReset().mockResolvedValue(true);
   current.mockReset().mockReturnValue(true);
   marker = undefined;
-  const get = async (key?: string) => key?.startsWith('outbox-version:') ? marker : structuredClone(stored);
+  const get = async (key: string) => {
+    const value = key === 'd' ? stored : key === 'outbox-version:d' ? marker : boards.get(key);
+    if (value instanceof DOMException) throw value;
+    return structuredClone(value);
+  };
   vi.mocked(openDB).mockResolvedValue({ get, transaction() {
+    const next = new Map(boards);
     let staged = stored, stagedMarker = marker;
     let aborted = false;
-    return { store: { get, put: async (data: OutboxData | string) => {
+    return { store: { get, delete: async (key: string) => next.delete(key), put: async (data: OutboxData | string, key: string) => {
+        if (key.startsWith('outbox-board:')) { boardWrites++; next.set(key, structuredClone(data)); return; }
         if (typeof data === 'string') stagedMarker = data; else staged = structuredClone(data);
       } },
       abort() { aborted = true; },
       get done() {
         if (quota && staged !== stored) return Promise.reject(new DOMException('full', 'QuotaExceededError'));
-        if (!aborted) { stored = staged; marker = stagedMarker; }
+        if (!aborted) { stored = staged; marker = stagedMarker; boards = next; }
         return Promise.resolve();
       } };
   } } as unknown as Awaited<ReturnType<typeof openDB>>);
 });
 afterEach(() => { vi.useRealTimers(); });
+
+it('reopens pending and accepted boards without rewriting unchanged rows', async () => {
+  const box = create();
+  const items = ['b', 'a', 'c'].map(itemId => ({ ...base.board.items[0], itemId }));
+  const input = { ...rank(), board: { ...base.board, items } };
+  await box.enqueue(input);
+  const pending = await box.read();
+  const resumed = create();
+  expect(await resumed.read()).toStrictEqual(pending);
+  await resumed.replay();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0].operationId).toBe(pending.operations[0].operationId);
+  const accepted = await resumed.read();
+  expect(await create().read()).toStrictEqual(accepted);
+  expect(accepted.bases[scopeKey(base)].items.map(row => row.itemId)).toEqual(['b', 'a', 'c']);
+  expect(boardWrites).toBe(writeSplitRecord ? 1 : 0);
+  boardWrites = 0;
+  await resumed.enqueue({ ...input, board: accepted.bases[scopeKey(base)] });
+  await resumed.replay();
+  expect(boardWrites).toBe(0);
+  expect(await create().read()).toStrictEqual(await resumed.read());
+});
+
+it('restores added, removed and reordered rows and deleted fields', async () => {
+  const box = create();
+  await box.enqueue({ ...rank(), board: { ...base.board, resources: ['x'], items: ['a','b','c'].map(itemId => ({ ...base.board.items[0], itemId })) } });
+  await box.replay();
+  const items = (await box.read()).bases[scopeKey(base)].items;
+  const board = { ...base.board, items: [items[2], { ...items[0], itemId: 'new' }, items[0]] };
+  await box.enqueue({ ...rank(), board });
+  expect((await create().read()).bases[scopeKey(base)]).toStrictEqual(board);
+  expect(boardWrites).toBe(writeSplitRecord ? 1 : 0);
+});
+
+it('expires a delayed permission before replay', async () => {
+  const box = create();
+  await box.enqueue(rank());
+  vi.advanceTimersByTime(5000);
+  canSend.mockResolvedValueOnce(false);
+  await box.replay();
+  expect(canSend).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('switches formats with a pending edit and removes unused boards', async () => {
+  const box = create();
+  await box.enqueue(rank());
+  const other = create(!writeSplitRecord);
+  expect(await other.read()).toStrictEqual(await box.read());
+  await other.enqueue(rank('b'));
+  expect(await create().read()).toStrictEqual(await other.read());
+  expect(boards.size).toBe(writeSplitRecord ? 0 : 1);
+  await other.replay();
+  expect(send.mock.calls.map(([op]) => op.sequence)).toEqual([1, 2]);
+  expect(await create().read()).toStrictEqual(await other.read());
+});
+
+it('rolls back the board, queue and marker together on replacement', async () => {
+  const box = create();
+  await box.enqueue(rank());
+  await box.replay();
+  const before = structuredClone({ stored, boards, marker });
+  const items = Array.from({ length: 501 }, (_, i) => ({ ...base.board.items[0], itemId: String(i) }));
+  quota = true;
+  await expect(box.enqueue({ ...rank(), board: { ...base.board, items } })).rejects.toThrow();
+  expect({ stored, boards, marker }).toStrictEqual(before);
+  quota = false;
+  await box.enqueue({ ...rank(), board: { ...base.board, items } });
+  expect(boards.size).toBe(writeSplitRecord ? 1 : 0);
+  expect(await create().read()).toStrictEqual(await box.read());
+});
+
+if (writeSplitRecord) it.each(['missing', 'broken', 'unreadable'])('resumes the original operation after a %s board is supplied again', async damage => {
+  await create().enqueue(rank());
+  const id = stored!.operations[0].operationId;
+  if (damage === 'missing') boards.clear();
+  else boards.set([...boards.keys()][0], damage === 'broken' ? { board: {} } : new DOMException('lost', 'UnknownError'));
+  const box = create();
+  await box.replay();
+  expect(send).not.toHaveBeenCalled();
+  expect((await box.read()).bases).toEqual({});
+  await box.restoreBase(scopeKey(base), base.board);
+  await box.replay();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0].operationId).toBe(id);
+  expect(boards.size).toBe(1);
+});
+
+it('discards a rejected check after a failed save and checks again on retry', async () => {
+  const box = create();
+  quota = true;
+  canSend.mockRejectedValueOnce(new Error('discard'));
+  await expect(box.enqueue(rank())).rejects.toThrow();
+  quota = false;
+  canSend.mockRejectedValueOnce(new Error('offline'));
+  await box.enqueue(rank());
+  await expect(box.replay()).rejects.toThrow('offline');
+  expect(send).not.toHaveBeenCalled();
+  await box.replay();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(canSend).toHaveBeenCalledTimes(3);
+});
 
 it('publishes only after durable acceptance and leaves earlier operations intact on quota failure', async () => {
   const box = create();
@@ -152,8 +265,8 @@ it.each([['version_conflict', 'conflict'], ['business_error', 'failed'], ['opera
 
 it('checks permission before sending and keeps the recovery base if acknowledgement cannot commit', async () => {
   const box = create();
-  await box.enqueue(rank());
   canSend.mockResolvedValueOnce(false);
+  await box.enqueue(rank());
   await box.replay();
   expect(send).not.toHaveBeenCalled();
   send.mockImplementationOnce(async () => { quota = true; return result; });
@@ -167,7 +280,10 @@ it('does not replace unrelated expectations or resend an ambiguous operation out
   const box = create();
   await box.enqueue(rank());
   await box.enqueue(rank('b', 'y'));
-  stored!.bases[scopeKey(base)].items.push({ itemId: 'b', itemRevision: 'r1' } as typeof base.board.items[number]);
+  const other = (await create().read()).bases[scopeKey(base)];
+  other.items.push({ itemId: 'b', itemRevision: 'r1' } as typeof base.board.items[number]);
+  if (writeSplitRecord) boards.set([...boards.keys()][0], { board: other });
+  else stored!.bases[scopeKey(base)] = other;
   marker = crypto.randomUUID();
   send.mockResolvedValueOnce(result).mockRejectedValueOnce(new Error('disconnect'));
   await box.replay();
@@ -296,6 +412,7 @@ it('counts legacy unreadable results separately from network losses and stops at
   await box.enqueue(rank());
   const op = stored!.operations[0];
   Object.assign(op, { state: 'failed', error: '未確認の応答', attempts: 20, firstSentAt: Date.now() });
+  marker = crypto.randomUUID();
   send.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({});
   for (let i = 0; i < 10; i++) {
     expect(stored!.operations[0].operationId).toBe(op.operationId);
@@ -382,6 +499,7 @@ it.each([['09:20','10:05',false], ['10:05','09:20',true], ['09:20','09:20',false
     await box.enqueue({ ...rank(), board: remote(['a', 'b']) });
     const item = stored!.operations[0];
     item.state = 'conflict';
+    marker = crypto.randomUUID();
     item.stamp = { page: 'previous', tick: 1 };
     item.operatedAt = local ? deviceTime(local) : undefined;
     vi.mocked(api.get).mockResolvedValueOnce({ data: remote(['b', 'a']) });
@@ -411,6 +529,7 @@ it('retains only arrivals still in the lane after resolution, even at the visibl
     payload: { resourceCd: 'x', sourceRevision: 'v1', laneRevisions: { x: 'old' }, arrivedIds: ['b', 'c'],
       items: ids.map(itemId => ({ itemId, itemRevision: 'old' })) } });
   stored!.operations[0].state = 'conflict';
+  marker = crypto.randomUUID();
   vi.mocked(api.get).mockResolvedValueOnce({ data: remote(['a', 'b']) });
   await box.replay();
   expect(send.mock.calls[0][0].payload.arrivedIds).toEqual(['b']);
@@ -422,6 +541,7 @@ it('preserves remote order and moves only the bulk LCS difference', async () => 
     payload: { resourceCd: 'x', sourceRevision: 'v1', laneRevisions: { x: 'old' },
       items: ['b','c','a','d','e'].map(itemId => ({ itemId, itemRevision: 'old' })) } });
   stored!.operations[0].state = 'conflict';
+  marker = crypto.randomUUID();
   vi.mocked(api.get).mockResolvedValueOnce({ data: remote(['a','c','e','b','d']) });
   await box.replay();
   expect(send.mock.calls[0][0].payload.items.map((i: {itemId:string}) => i.itemId)).toEqual(['c','a','e','b','d']);
@@ -433,6 +553,7 @@ it('uses the next neighbour when the target disappeared and skips a completed so
     await box.enqueue({ ...base, board: remote(['a','b','c','d']), operationType: 'resource-order', targetIds: ['a','c'],
       payload: { ...rank().payload, targetItemId: 'c', targetItemRevision: 'old', placement: 'after' } });
     stored!.operations[0].state = 'conflict';
+    marker = crypto.randomUUID();
     vi.mocked(api.get).mockResolvedValueOnce({ data: remote(['a','b','d'], completed) });
     send.mockClear();
     await box.replay();
@@ -448,6 +569,7 @@ it('keeps the changed remote resource and applies only the due date', async () =
     payload: { sourceRevision: 'v1', laneRevisions: { x: 'old' },
       items: [{ itemId: 'a', itemRevision: 'old', resourceCd: 'local', due: { kind: 'date', date: '2027-01-01' } }] } });
   stored!.operations[0].state = 'conflict';
+  marker = crypto.randomUUID();
   const current = remote(['a']);
   current.items[0].effectiveResourceCd = 'other';
   vi.mocked(api.get).mockResolvedValueOnce({ data: current });
@@ -467,6 +589,7 @@ it('replays a sparse swap around untouched bars and preserves the other device�
       { itemId: '50', itemRevision: 'new-50', alternateRank: 3 },
       { itemId: '3', itemRevision: 'new-3', alternateRank: 50 }] } });
   Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: deviceTime('10:05') });
+  marker = crypto.randomUUID();
   const latest = [...ids];
   latest.splice(19, 2, '21', '20');
   const board = remote(latest);
@@ -493,6 +616,7 @@ it('gives up a rebuilt move that would renumber more bars than one save takes', 
     payload: { entryOrder: true, movedIds: ['2100'], sourceRevision: 'v1', laneRevisions: { x: 'old' }, items: [
       { itemId: '2100', itemRevision: 'new-2100', alternateRank: 11 }] } });
   Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: deviceTime('10:05') });
+  marker = crypto.randomUUID();
   const board = remote(ids);
   board.items.forEach((item, index) => { item.alternateRank = index + 1; });
   vi.mocked(api.get).mockResolvedValueOnce({ data: board });
@@ -517,6 +641,7 @@ it.each([['another machine', 'z', undefined], ['the wanted machine', 'y', 1], ['
         { itemId: 'a', itemRevision: 'old', resourceCd: 'y', alternateRank: 1, due: { kind: 'date', date: '2027-01-01' } },
         { itemId: 'b', itemRevision: 'old', alternateRank: 2 }] } });
     Object.assign(stored!.operations[0], { state: 'conflict', operatedAt: deviceTime('10:05') });
+    marker = crypto.randomUUID();
     const latest = at(resourceCd);
     if (alternateRank) {
       latest.items[0].alternateRank = 2;
@@ -595,6 +720,7 @@ it('backs off if a rebuilt operation conflicts again', async () => {
   const box = create();
   await box.enqueue(rank());
   stored!.operations[0].state = 'conflict';
+  marker = crypto.randomUUID();
   send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ITEM' } } });
   await box.replay();
   await box.replay();
@@ -614,7 +740,7 @@ it('retains the original view for a previously sent dependent', async () => {
   Object.assign(next, { firstSentAt: Date.now(), retryAt: Date.now() + 5000 });
   marker = crypto.randomUUID();
   await box.replay();
-  expect(stored!.originals![next.sequence].items[0].itemRevision).toBe('r1');
+  expect((await create().read()).originals![next.sequence].items[0].itemRevision).toBe('r1');
 });
 
 it('projects pins into the baseline for a later undo', async () => {
@@ -626,7 +752,7 @@ it('projects pins into the baseline for a later undo', async () => {
   next.retryAt = Date.now() + 5000;
   marker = crypto.randomUUID();
   await box.replay();
-  expect(stored!.originals![next.sequence].items[0].orderPinned).toBe(true);
+  expect((await create().read()).originals![next.sequence].items[0].orderPinned).toBe(true);
 });
 
 it.each([[1, 2, false], [undefined, 2, false], [3, 2, true], [undefined, undefined, true]] as const)(
@@ -637,6 +763,7 @@ it.each([[1, 2, false], [undefined, 2, false], [3, 2, true], [undefined, undefin
         items: [{ itemId: 'a', itemRevision: 'old', mountedResourceCd: 'x' }] } });
     const op = stored!.operations[0];
     Object.assign(op, { state: 'conflict', stamp: undefined, operatedAt: local });
+    marker = crypto.randomUUID();
     const key = boardTarget('mountedResourceCd','a');
     vi.mocked(api.get).mockResolvedValueOnce({ data: remote(['a']) });
     vi.mocked(api.post).mockResolvedValueOnce({ data: { siteKey: 's', serverTime: Date.now(), times: other ? { [key]: other } : {} } });
@@ -655,11 +782,12 @@ it('keeps A C D B when A was dragged past B and B moved to the end', async () =>
     payload: { resourceCd: 'x', sourceRevision: 'v1', laneRevisions: { x: 'old' }, movedIds: ['a'],
       items: wanted.map(itemId => ({ itemId, itemRevision: 'old' })) } });
   stored!.operations[0].state = 'conflict';
+  marker = crypto.randomUUID();
   const current = remote(['a','c','d','b']);
   vi.mocked(api.get).mockResolvedValueOnce({ data: current });
   await box.replay();
   expect(send).not.toHaveBeenCalled();
-  expect(stored!.bases[scopeKey(base)].items).toEqual(current.items);
+  expect((await create().read()).bases[scopeKey(base)].items).toEqual(current.items);
   expect(stored!.decisions![0].comparisons.map(c => c.key)).toEqual([boardTarget('order','a')]);
 });
 
@@ -683,6 +811,7 @@ it('stops after ten rebuilds and drains the dependent', async () => {
     sourceRevision: 'v1', items: [{ itemId: 'a', itemRevision: 'r1' }], pinned: true } });
   const first = stored!.operations[0];
   first.state = 'conflict';
+  marker = crypto.randomUUID();
   for (let i = 0; i < 10; i++) {
     send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ITEM' } } });
     await box.replay();
@@ -699,8 +828,10 @@ it('limits comparison details to 50 without limiting the applied items', async (
   await box.enqueue({ ...base, board, operationType: 'pins', targetIds: ids, payload: {
     sourceRevision: 'v1', items: board.items, pinned: true } });
   stored!.operations[0].state = 'conflict';
+  marker = crypto.randomUUID();
   vi.mocked(api.get).mockResolvedValueOnce({ data: board });
   await box.replay();
   expect(send.mock.calls[0][0].payload.items).toHaveLength(51);
   expect(stored!.decisions![0].comparisons.map(c => c.key)).toEqual(ids.slice(0,50).map(id => boardTarget('pin',id)));
+});
 });

@@ -1,17 +1,13 @@
 import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
-import { openDB } from 'idb';
-
-import { reportKioskException } from '../../errorTelemetry';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
-import { setStoredPlanningBoardOutboxRecords } from './planningBoardOutboxPresence';
+import { openOutbox } from './planningBoardOutboxRecord';
 import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
-import { acceptAdvanced, pruneTestBars, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
+import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
 import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
-import { readOrStartOver } from './planningBoardStoredRead';
 
 import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { AlternateRows,
@@ -19,7 +15,6 @@ import type { AlternateRows,
   PlanningBoardOperation as Operation, PlanningBoardOperationScope as Scope, PlanningBoardOperationRequest as Request,
   GrindingPlanningBoardResourceCapacityResponse as Capacity, ProductionScheduleSameModelResourceGroupsResponse as Groups, PlanningBoardConflictDetails
 } from '@raspi-system/shared-types';
-import type { DBSchema } from 'idb';
 
 export { projectCapacity, projectGroups } from './planningBoardOutboxSettings';
 export { project, scopeKey };
@@ -197,12 +192,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
 
 export type OutboxData = PieceData & AdvancedData & { movedPositions?: Record<string, MovedPositions>; resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: (Operation & RestoreDisplay)[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
 type PairParts = Array<{ partName: string; partCode: string }>;
-interface OutboxDB extends DBSchema {
-  devices: { key: string; value: OutboxData | PairParts | string };
-}
 const MAX_RETRY_DELAY_MS = 300_000;
-// A tab from before the marker writes without changing it, and a damaged record leaves it readable.
-const FULL_READ_INTERVAL_MS = 300_000;
 const MAX_UNREADABLE = 10;
 const retryAt = (attempts: number) => Date.now() + Math.min(MAX_RETRY_DELAY_MS, 1000 * 2 ** (attempts - 1));
 function decision({ operationId, operatedAt, createdAt, operationType, targetIds, originalOperationId = operationId, comparisons = [] }: Operation, reason: string, action: Decision['action']): Decision {
@@ -210,11 +200,6 @@ function decision({ operationId, operatedAt, createdAt, operationType, targetIds
 }
 function remember(data: OutboxData, log: Decision) {
   data.decisions = [...data.decisions ?? [], log].slice(-200);
-}
-const empty = (): OutboxData => ({ sequence: 0, operations: [], bases: {} });
-function forUpdate({ bases, originals, ...rest }: OutboxData): OutboxData {
-  // Boards are replaced on edit. Operations and settings are mutated in place.
-  return { ...structuredClone(rest), bases: { ...bases }, ...(originals && { originals: { ...originals } }) };
 }
 const locks = new Map<string, Promise<void>>();
 async function exclusive(name: string, run: () => Promise<void>) {
@@ -225,63 +210,15 @@ async function exclusive(name: string, run: () => Promise<void>) {
 }
 
 export function createPlanningBoardOutbox(devicePartition: string, options: {
-  syncClock?: boolean;
-  canSend(op: Operation): Promise<boolean>;
+  syncClock?: boolean; writeSplitRecord?: boolean; generation?: () => number;
+  canSend(op: Operation, publish?: (apply: () => void) => void): Promise<boolean>;
   current(op: Operation): boolean;
   send(op: Operation, base: Board): Promise<Result>;
   changed(data: OutboxData): void;
 }) {
-  const db = openDB<OutboxDB>('kiosk-planning-board-outbox', 1, {
-    upgrade(database) { if (!database.objectStoreNames.contains('devices')) database.createObjectStore('devices'); }
-  });
-  // One record per device keeps sequence allocation, accepted operations and
-  // recovery boards in a single serializable IndexedDB transaction.
-  const versionKey = 'outbox-version:' + devicePartition;
-  let cached: { version: string | undefined; data: OutboxData; readAt: number } | undefined;
-  const needsFullRead = ({ readAt }: { readAt: number }) => Math.abs(Date.now() - readAt) >= FULL_READ_INTERVAL_MS;
-  async function read(poll = true) {
-    if (cached && needsFullRead(cached)) cached = undefined;
-    const database = await db;
-    const { value, version, reused, versionLost } = await readOrStartOver<OutboxData | PairParts>(
-      mode => database.transaction('devices', mode, { durability: 'strict' }), devicePartition, empty(),
-      () => reportKioskException('window_error', new Error('Planning board outbox lost')), versionKey, poll ? { cached } : undefined);
-    const data = !value || typeof value === 'string' || Array.isArray(value) ? empty() : value;
-    if (reused) return data;
-    setStoredPlanningBoardOutboxRecords(data.operations.length > 0);
-    for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
-    // Older seiban edits have no explicit process. Discard them before projection or replay.
-    if (!data.operations.every(validProcess)) return commit();
-    // Any commit writes a new marker. Without one, every poll would read the whole record again.
-    if (versionLost) try { return await commit(); } catch { return data; }
-    if (poll) cached = { version, data, readAt: Date.now() };
-    return data;
-  }
-  async function commit(update?: (data: OutboxData) => void) {
-    const tx = (await db).transaction('devices', 'readwrite', { durability: 'strict' });
-    try {
-      const marker = update && cached?.version ? await tx.store.get(versionKey) : undefined;
-      const previous = cached?.version && cached.version === marker && !needsFullRead(cached) ? cached : undefined;
-      const data = previous ? forUpdate(previous.data) : (await tx.store.get(devicePartition)) ?? empty();
-      if (typeof data === 'string' || Array.isArray(data)) throw new Error('Invalid outbox');
-      for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
-      data.operations = data.operations.filter(validProcess);
-      for (const item of data.operations) item.operatedAt ??= operationTime(item.stamp);
-      update?.(data);
-      pruneTestBars(data);
-      const version = crypto.randomUUID();
-      await tx.store.put(version, versionKey);
-      await tx.store.put(data, devicePartition);
-      await tx.done;
-      cached = { version, data, readAt: previous?.readAt ?? Date.now() };
-      setStoredPlanningBoardOutboxRecords(data.operations.length > 0); options.changed(data);
-      return data;
-    } catch (error) {
-      cached = undefined;
-      try { tx.abort(); } catch { /* already aborted */ }
-      await tx.done.catch(() => undefined);
-      throw error;
-    }
-  }
+  type Check = { started: number; generation?: number; answer: Promise<boolean>; apply?: () => void };
+  const checks = new WeakMap<OutboxData, Check>();
+  const { db, read, commit } = openOutbox(devicePartition, options.changed, validProcess, options.writeSplitRecord);
   async function enqueue(input: Confirmed & Request & RestoreDisplay & { targetIds: string[] }, prepare?: (op: Operation) => Promise<unknown> | undefined): Promise<void> {
     const { board: source, completionFilter, dueSource, ...fields } = input;
     const request = structuredClone(fields);
@@ -367,7 +304,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
       op.expected = { ...expected, items: versions(op).items };
       op.dependencyIds = data.operations.filter(o => overlaps(o, op)).map(o => o.operationId);
-      if (!data.operations.some(o => sameScope(o, op))) {
+      if (!data.bases[key] || !data.operations.some(o => sameScope(o, op))) {
         data.bases[key] = board;
         if (completionFilter != null && dueSource != null) {
           data.baseQueries ??= {};
@@ -376,6 +313,12 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
       data.operations.push(op);
       rewriteRestorePositions(data);
+      if (data.operations.length === 1 && options.current(op)) {
+        const check: Check = { started: Date.now(), generation: options.generation?.(),
+          answer: Promise.resolve().then(() => options.canSend(op, apply => { check.apply = apply; })) };
+        void check.answer.catch(() => undefined);
+        checks.set(data, check);
+      }
     });
   }
   async function replay(): Promise<void> {
@@ -387,13 +330,25 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         let data = await read(false);
         const found = data.operations.find(o => o.sequence === sequence);
         if (!found) continue;
-        let op: Operation = found;
+        let op: Operation = structuredClone(found);
         if (op.schemaVersion !== 1 || op.devicePartition !== devicePartition ||
             ((op.retryAt ?? 0) > Date.now() && op.retryAt! - Date.now() <= MAX_RETRY_DELAY_MS)) continue;
         const prior = op;
         if (data.operations.some(o => o.sequence < sequence && (prior.dependencyIds.includes(o.operationId) || overlaps(o, prior)))) continue;
         const key = scopeKey(op);
-        if (!data.bases[key] || !await options.canSend(op)) continue;
+        if (!data.bases[key]) continue;
+        const check = checks.get(data);
+        checks.delete(data);
+        if (check && check.generation === options.generation?.() && Math.abs(Date.now() - check.started) < 3000 && options.current(op)) {
+          const allowed = await check.answer;
+          if (!options.current(op)) return;
+          if (check.generation !== options.generation?.()) {
+            if (!await options.canSend(op)) continue;
+          } else {
+            check.apply?.();
+            if (!allowed) continue;
+          }
+        } else if (!await options.canSend(op)) continue;
         if (!options.current(op)) return;
         if (options.syncClock && operationTime(stamp()) == null) {
           try { await readTimes(op.siteKey, []); } catch { return; }
@@ -616,5 +571,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     const keys = Object.keys(scopeSnapshots);
     if (keys.length > 16) for (const old of keys.slice(0, keys.length - 16)) delete scopeSnapshots[old];
   });
-  return { saveCapacity, saveGroups, saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
+  const restoreBase = (key: string, board: Board) => commit(d => {
+    if (!d.bases[key] && d.operations.some(op => scopeKey(op) === key)) d.bases[key] = board;
+  });
+  return { restoreBase, saveCapacity, saveGroups, saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
 }

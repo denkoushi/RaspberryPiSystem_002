@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { openDB } from 'idb';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
 import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
@@ -26,26 +26,29 @@ const mount = { operationType: 'overrides' as const, payload: { sourceRevision: 
   items: [{ ...ref, expectedMountedResourceCd: null, mountedResourceCd: 'B' }] } };
 const completion = (expectedCompleted: boolean): PlanningBoardOperationRequest => ({ operationType: 'completion',
   payload: { ...ref, rowId: 'r', intent: expectedCompleted ? 'incomplete' : 'complete', expectedCompleted } });
+describe.each([false, true])('split=%s', writeSplitRecord => {
+let boards = new Map<string, unknown>();
 let stored: OutboxData | undefined;
 let version: string | undefined;
-const get = vi.fn(async (key: string) => key === 'd' ? structuredClone(stored) : version);
+const get = vi.fn(async (key: string) => key === 'd' ? structuredClone(stored) : key === 'outbox-version:d' ? version : structuredClone(boards.get(key)));
 const send = vi.fn<(op: PlanningBoardOperation, board: Confirmed['board']) => Promise<Result>>();
 const canSend = vi.fn<(op: PlanningBoardOperation) => Promise<boolean>>();
-const create = () => createPlanningBoardOutbox('d', { send, canSend, current: () => true, changed: vi.fn() });
+const create = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, canSend, current: () => true, changed: vi.fn() });
 const enqueue = (request: PlanningBoardOperationRequest, targetIds = ['i']) => create().enqueue({ ...base, ...request, targetIds });
 const view = async () => project(base, (await create().read()).operations);
 
 beforeEach(() => {
   stored = undefined;
+  boards = new Map();
   vi.mocked(api.get).mockResolvedValue({ data: { registeredFseibans: [], laneRevisions: { x: 'l2' }, ...base.board, category: base.category } });
   vi.mocked(api.post).mockImplementation(async () => ({ data: { siteKey: 's', serverTime: Date.now(), times: {} } }));
   version = undefined;
   get.mockClear();
   vi.mocked(openDB).mockResolvedValue({ get, transaction: () => ({
-    store: { get, put: async (data: OutboxData | string, key: string) => {
+    store: { get, delete: async (key: string) => boards.delete(key), put: async (data: OutboxData | string, key: string) => {
       if (typeof data === 'string' && key === 'outbox-version:d') version = data;
       else if (typeof data !== 'string' && key === 'd') stored = structuredClone(data);
-      else throw new Error('Unexpected outbox key');
+      else boards.set(key, structuredClone(data));
     } }, done: Promise.resolve()
   }) } as unknown as Awaited<ReturnType<typeof openDB>>);
   canSend.mockReset().mockResolvedValue(true);
@@ -58,7 +61,7 @@ beforeEach(() => {
 
 it('commits against the same marker without reading or copying unchanged items', async () => {
   const changed = vi.fn<(data: OutboxData) => void>();
-  const box = createPlanningBoardOutbox('d', { send, canSend, current: () => true, changed });
+  const box = createPlanningBoardOutbox('d', { writeSplitRecord, send, canSend, current: () => true, changed });
   const input = structuredClone({ ...base, ...move, targetIds: ['i'] });
   const items = input.board.items;
   const pending = box.enqueue(input);
@@ -75,7 +78,7 @@ it('commits against the same marker without reading or copying unchanged items',
   const second = changed.mock.calls[1][0];
   expect(second.bases[scopeKey(base)]).toBe(first.bases[scopeKey(base)]);
   expect(second.bases[scopeKey(base)].items[0]).toBe(items[0]);
-  expect(second).toEqual(stored);
+  expect(second).toEqual(await create().read());
   const beforeReplay = structuredClone(second);
   await box.replay();
   expect(first).toEqual(snapshot);
@@ -88,8 +91,21 @@ it('keeps an intervening write from another tab when committing', async () => {
   await enqueue(mount);
   get.mockClear();
   await box.enqueue({ ...base, ...completion(false), targetIds: ['i'] });
-  expect(get.mock.calls).toEqual([['outbox-version:d'], ['d']]);
+  expect(get.mock.calls).toEqual([['outbox-version:d'], ['d'], ...(writeSplitRecord ? [[expect.stringMatching(/^outbox-board:/)]] : [])]);
   expect(stored!.operations.map(op => op.operationType)).toEqual(['resource-move', 'overrides', 'completion']);
+});
+
+it('reads an intervening tab update before sending and drops the early permission', async () => {
+  const changed = vi.fn();
+  const box = createPlanningBoardOutbox('d', { writeSplitRecord, send, canSend, current: () => true, changed });
+  await box.enqueue({ ...base, ...move, targetIds: ['i'] });
+  const other = create();
+  await other.replay();
+  get.mockClear();
+  await box.replay();
+  expect(get).toHaveBeenCalledWith('d');
+  expect(send).toHaveBeenCalledTimes(1);
+  expect((await box.read()).operations).toEqual([]);
 });
 
 it('does not postpone the full read with each commit', async () => {
@@ -109,7 +125,7 @@ it('does not postpone the full read with each commit', async () => {
 
 it('polls only the marker after draining the queue and keeps the same board reference', async () => {
   const changed = vi.fn();
-  const box = createPlanningBoardOutbox('d', { send, canSend, current: () => true, changed });
+  const box = createPlanningBoardOutbox('d', { writeSplitRecord, send, canSend, current: () => true, changed });
   await enqueue(move);
   await box.replay();
   const data = await box.read();
@@ -161,13 +177,15 @@ it('replays a legacy queue without a marker and stamps subsequent writes', async
   expect(version).toEqual(expect.any(String));
 });
 
-it('reuses the pending queue but still reads the operation before retrying', async () => {
+it('checks only the marker before sending and asks again after denial', async () => {
   const box = create();
-  await box.enqueue({ ...base, ...move, targetIds: ['i'] });
   canSend.mockResolvedValueOnce(false);
+  await box.enqueue({ ...base, ...move, targetIds: ['i'] });
+  expect(canSend).toHaveBeenCalledTimes(1);
   get.mockClear();
   await box.replay();
-  expect(get.mock.calls).toEqual([['outbox-version:d'], ['d']]);
+  expect(get.mock.calls).toEqual([['outbox-version:d'], ['outbox-version:d']]);
+  expect(send).not.toHaveBeenCalled();
   await box.replay();
   expect(send).toHaveBeenCalledTimes(1);
 });
@@ -190,7 +208,7 @@ it('accepts moved display rows without replacing tests on unrelated lanes during
   const moved = { ...board.items[0]!, effectiveResourceCd: 'B', itemRevision: 'v1', version: 1, unitRequiredMinutes: 12, arrived: true };
   send.mockResolvedValueOnce({ sourceRevision: 's0', laneRevisions: { A: 'a1', B: 'b1' }, items: [moved] });
   await create().replay();
-  expect(stored!.bases[scopeKey(base)]).toMatchObject({ items: [moved], testBars: [unrelated], laneRevisions: { A: 'a1', B: 'b1' } });
+  expect((await create().read()).bases[scopeKey(base)]).toMatchObject({ items: [moved], testBars: [unrelated], laneRevisions: { A: 'a1', B: 'b1' } });
 });
 
 it('restores move, mount, completion and undo, then advances only committed references once', async () => {
@@ -224,7 +242,7 @@ it.each(['unsupported', 'conflict'])('holds a %s destination and dependents but 
   expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(reason === 'unsupported' ? ['rank'] : ['resource-move', 'rank']);
   expect(stored!.operations.map(op => op.state)).toEqual([reason === 'unsupported' ? 'pending' : 'conflict', 'pending', 'pending']);
   expect(stored!.operations[0].payload).toEqual(move.payload);
-  expect(stored!.bases[scopeKey(base)].laneRevisions).toEqual(lanes);
+  expect((await create().read()).bases[scopeKey(base)].laneRevisions).toEqual(lanes);
 });
 
 it('projects registration and checks, arrivals and cancellation, and rebases a clamped timing step', async () => {
@@ -283,7 +301,7 @@ it('advances unchanged item versions through arrival, cancellation and first-pro
   await create().replay();
   expect(send.mock.calls[1][0].payload).toMatchObject({ ...ref, expectedManualArrivalDate: expect.any(String) });
   expect(send.mock.calls[3][0].payload).toMatchObject({ ...ref, expectedFirstProcessState: 'arrived' });
-  expect(stored!.bases[scopeKey(base)].items[0]).toMatchObject({ manualArrivalDate: null, firstProcessState: null });
+  expect((await create().read()).bases[scopeKey(base)].items[0]).toMatchObject({ manualArrivalDate: null, firstProcessState: null });
   expect(stored!.operations).toEqual([]);
 });
 
@@ -294,7 +312,7 @@ it('keeps the viewed order and revision together after an independent lane ackno
     response: { status: 409, data: { details: { conflict: { kind: 'version_conflict', origin: 'other_terminal' } } } } });
   await create().replay();
   expect(send.mock.calls[1][0].payload).toMatchObject({ sourceRevision: 's0', expectedSeibanOrder: ['1'] });
-  expect(stored!.bases[scopeKey(base)]).toMatchObject({ sourceRevision: 's0', registeredFseibans: ['1'] });
+  expect((await create().read()).bases[scopeKey(base)]).toMatchObject({ sourceRevision: 's0', registeredFseibans: ['1'] });
   expect(stored!.operations[0].conflict?.origin).toBe('other_terminal');
 });
 
@@ -305,4 +323,5 @@ it('advances a different item on the completed lane only when the locked previou
   await create().replay();
   expect(send.mock.calls[1][0].payload).toMatchObject({ laneRevisions: { A: 'done' } });
   expect(stored!.operations).toEqual([]);
+});
 });

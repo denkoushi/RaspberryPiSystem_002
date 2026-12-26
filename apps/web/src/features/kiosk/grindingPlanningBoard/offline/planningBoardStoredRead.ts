@@ -2,10 +2,10 @@
 // NotReadableError: the file is missing. UnknownError: it is cut short. DataError: it no longer decodes.
 const LOST = new Set(['NotReadableError', 'UnknownError', 'DataError']);
 type Stored<T> = { value?: T | string; lost?: true; version?: string; reused?: true; versionLost?: true };
-const isLost = (error: unknown) => error instanceof DOMException && LOST.has(error.name);
+export const isLost = (error: unknown) => error instanceof DOMException && LOST.has(error.name);
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
 type ReadTx<T> = { store: { get(key: string): Promise<T | undefined> }; done: Promise<void> };
-type ResetTx<T> = ReadTx<T | string> & { store: { getKey(key: string): Promise<unknown>; put?(value: T | string, key: string): Promise<unknown> } };
+type ResetTx<T> = ReadTx<T | string> & { store: { getKey(key: string): Promise<unknown>; getAllKeys(): Promise<string[]>; delete?(key: string): Promise<unknown>; put?(value: T | string, key: string): Promise<unknown> } };
 
 /**
  * Read one value and tell whether it is damaged. Keep other requests out of flight during this read:
@@ -60,6 +60,9 @@ export async function readOrStartOver<T>(
     return result;
   }
   const version = crypto.randomUUID();
+  for (const id of await reset.store.getAllKeys()) {
+    if (id.startsWith('outbox-board:' + key + ':')) await reset.store.delete!(id);
+  }
   await reset.store.put!(version, versionKey);
   await reset.store.put!(initial, key);
   await reset.done;
