@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
-import { readOverrides } from './source.js';
+import { OVERRIDE_KEY_PREFIXES, readOverrides } from './source.js';
 import { REUSABLE_PLANNING_PAYLOAD_TTL_MS } from './state.js';
 
 // Piece revisions hash the whole row, so the copy and its fingerprint must cover every column.
@@ -13,7 +13,7 @@ async function overrideFingerprint(client: Prisma.TransactionClient, siteKey: st
     SELECT count(*)::text || ':' || COALESCE(sum(hash_record_extended(o, 0))::text, '') AS fingerprint
     FROM "ProductionScheduleGrindingPlanningBoardOverride" o
     WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "siteKey" = ${siteKey}
-      AND ("itemKey" LIKE 'row:%' OR "itemKey" LIKE 'piece:%' OR "itemKey" LIKE 'pieceops:%')
+      AND "itemKey" LIKE ANY(${OVERRIDE_KEY_PREFIXES.map(prefix => prefix + '%')})
   `;
   return result.fingerprint;
 }

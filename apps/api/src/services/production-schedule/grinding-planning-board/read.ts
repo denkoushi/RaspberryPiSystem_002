@@ -302,7 +302,8 @@ async function readPlanningPayload(params: PlanningPayloadRequest, perf: Plannin
       }
     }
     const whole = context.cacheKey === fullKey;
-    const key = whole ? fullLane : lane(planningRequestKey(params.siteKey, request));
+    // An unfiltered request has the same key as the full board, so mark the lane of its own build.
+    const key = whole ? fullLane : lane('own:' + planningRequestKey(params.siteKey, request));
     const running = verified ?? queue.runningToken(key);
     const joins = running && (verified || await canJoin(running));
     if (joins && queue.runningToken(key) !== running) {
