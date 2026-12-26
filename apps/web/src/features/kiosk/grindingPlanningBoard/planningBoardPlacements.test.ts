@@ -9,7 +9,6 @@ import { project, type Confirmed } from './offline/planningBoardProjection';
 import { planningBoardDisplayRanks } from './planningBoardDisplayRanks';
 import { buildPlacement, placementGroups, projectPlacements, rankMove, reanchor, restoreGroups } from './planningBoardPlacements';
 import { placementWrites } from './planningBoardPlacementWrites';
-import { shownOrderRanks } from './planningBoardReorderBand';
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
@@ -313,17 +312,4 @@ it.each<[string, Choice, number, boolean]>([
   const { move, shown } = choose(choice);
   expect(move).toMatchObject({ rank: reached, exact });
   expect(shown).toEqual(shown.map(() => reached));
-});
-
-it('keeps unsaved orders around the stored ranks of test bars', () => {
-  const slots = [testBar('t', 1_000_000), testBar('u', 2_000_000)];
-  const order = ['a', 'test:t', 'b', 'c', 'test:u', 'd'];
-  const ranks = shownOrderRanks(order, slots);
-  expect([...ranks].sort((x, y) => x[1] - y[1]).map(([id]) => id)).toEqual(order);
-  expect(ranks.get('test:t')).toBe(1_000_000);
-  expect([...shownOrderRanks(['a', 'b'], slots).values()]).toEqual([1, 2]);
-  // A test bar moved past another keeps the rest around the one that stayed.
-  const crossed = shownOrderRanks(['a', 'test:u', 'test:t', 'b'], slots, ['test:u']);
-  expect(crossed.get('a')).toBeLessThan(1_000_000);
-  expect(crossed.get('b')).toBeGreaterThan(1_000_000);
 });

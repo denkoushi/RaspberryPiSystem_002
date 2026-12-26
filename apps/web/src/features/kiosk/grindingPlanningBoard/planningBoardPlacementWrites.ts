@@ -4,6 +4,7 @@ import { supportsBoardPlacements } from './offline/usePlanningBoardOfflineConfig
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { buildPlacement, placementGroups, projectPlacements, reanchor, restoreGroups, type PlacementOperation } from './planningBoardPlacements';
 import { USE_PLACEMENTS } from './planningBoardPlacementSwitch';
+import { holdsTestBars } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
 import type { ResourceOrderSnapshot } from './planningBoardPageModel';
@@ -26,7 +27,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     const available = supported?.includes('placements') ?? supportsBoardPlacements();
     return USE_PLACEMENTS && (available ?? !local);
   };
-  const mixed = (resources: readonly (string | null)[]) => tests.some(t => !t.deletedAt && !t.isCompleted && resources.includes(t.resourceCd));
+  const mixed = (resources: readonly (string | null)[]) => holdsTestBars(resources, tests);
 
   function submit(write: PlanningBoardWrite, op: PlacementOperation, moving: Map<string, Item>, origin?: ResourceOrderSnapshot) {
     const payload = op.payload;

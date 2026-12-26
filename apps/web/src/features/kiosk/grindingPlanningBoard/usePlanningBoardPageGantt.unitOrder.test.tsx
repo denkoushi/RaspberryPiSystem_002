@@ -742,6 +742,25 @@ describe('unit order preview and writes', () => {
     h.unmount();
   });
 
+  it.each([
+    ['a test bar between other bars', 'test:t', 'b', ['a', 'b', 'test:t', 'c', 'test:u', 'd']],
+    ['a test bar past another', 'test:t', 'd', ['a', 'b', 'c', 'test:u', 'd', 'test:t']],
+    ['a bar past a test bar', 'a', 'test:t', ['test:t', 'a', 'b', 'c', 'test:u', 'd']]
+  ])('shows the dropped order before the save answers and restores it after a failure: %s', async (_name, id, targetId, expected) => {
+    const input = fixture(4);
+    input.items = input.items.map((item, index) => ({ ...item, itemId: 'abcd'[index]!, alternateRank: [1, 3, 4, 6][index]! * 65_536 }));
+    const testBars = [['test:t', 2], ['test:u', 5]].map(([itemId, slot]) => ({ ...testBar(), itemId: itemId as string, alternateRank: Number(slot) * 65_536 }));
+    const h = setup({ ...input, testBars });
+    const shown = () => planningBoardLaneBars('021', h.result.current.queue.items, h.result.current.page.gantt.testBarControls.bars, input.seibans).map(item => item.itemId);
+    const before = shown();
+    expect(before).toEqual(['a', 'test:t', 'b', 'c', 'test:u', 'd']);
+    const bars = new Map<string, GrindingPlanningBoardBar>([...input.items, ...testBars].map(item => [item.itemId, item]));
+    act(() => h.result.current.page.gantt.testBarControls.reorder(bars.get(id)!, bars.get(targetId)!, 'after'));
+    expect(shown()).toEqual(expected);
+    await act(async () => h.calls[0]!.reject(new Error('offline')));
+    expect(shown()).toEqual(before);
+  });
+
   it('restores hidden neighbours before merging a lane with a test bar', async () => {
     const input = fixture(4);
     input.items.forEach((item, i) => Object.assign(item, { arrived: i !== 2, alternateRank: (i + 1) * 10 }));

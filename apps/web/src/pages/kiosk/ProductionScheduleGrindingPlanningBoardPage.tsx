@@ -258,7 +258,6 @@ export function PlanningBoardPage() {
   const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
   const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
-  const displayRanks = useMemo(() => ganttEnabled || !boardQuery.isComplete || (view === 'seiban' && !focusedFseiban) ? undefined : planningBoardDisplayRanks([...displayItems, ...(data?.testBars ?? [])], registeredFseibans, data), [registeredFseibans, data, ganttEnabled, boardQuery.isComplete, view, focusedFseiban, displayItems]);
 
   const partItems = usePartStableItems(displayItems);
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(partItems), [partItems]);
@@ -527,6 +526,9 @@ export function PlanningBoardPage() {
     setResourceOrderHistory, rememberResourceOrder, setPinMode, setOrderPreview, sourceRevision, updatePinsAsync
   });
 
+  // Waiting saves already show here in their new order.
+  const rankedTests = usePlanningBoardQueryData(gantt.testBarControls.bars);
+  const displayRanks = useMemo(() => ganttEnabled || !boardQuery.isComplete || (view === 'seiban' && !focusedFseiban) ? undefined : planningBoardDisplayRanks([...displayItems, ...rankedTests], registeredFseibans, data), [registeredFseibans, data, rankedTests, ganttEnabled, boardQuery.isComplete, view, focusedFseiban, displayItems]);
   const reorderResourceByDrag = useCallback((item: GrindingPlanningBoardItem, targetItem: GrindingPlanningBoardItem,
     placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => {
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
