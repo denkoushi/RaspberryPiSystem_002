@@ -14,13 +14,14 @@ import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd as nor
 import { encodeSessakuPieceKey, lockSessakuPieceParts, sessakuPieceIdFromItemId, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import { planningBarResource, resourceSeibanOrder, savedPlanningLaneRevisions } from './lane-revisions.js';
-import { departurePositions, orderedLane, readOverrideLanes, restoreLanes, type CheckedLanes } from './override-lanes.js';
+import { departurePositions, orderedLane, readOverrideLanes, renumberedTestBars, restoreLanes, type CheckedLanes } from './override-lanes.js';
 import { crowdedRanks, placementRanks } from './lane-ranks.js';
 import { visibleMountResource } from './mount-write.js';
 import { projectChangedItems } from './project-changed-items.js';
 import { changedSavedItems, savedItemsWithLaterBars } from './saved-items.js';
 import { decodeRowItemId, type CurrentProjection, type OverrideRequest } from './shared.js';
 import { readLaneCandidateKeys, readOverrides, readWinnerRowsByIds, readWinnerRowsByLogicalKeyFseibans } from './source.js';
+import { advanceVersion } from './seiban-write.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { boardRevision, ensurePlanningBoardState, lockState } from './state.js';
 import { recordChanges } from './target-changes.js';
@@ -269,15 +270,11 @@ export async function savePlanningBoardPlacements(params: GrindingPlanningBoardP
           prior.byItemId.get(id)!.alternateRank !== full.byItemId.get(id)!.alternateRank).map(id => boardTarget('order', id)));
       }
       const { savedIds, previousItemRevisions } = changedSavedItems(prior.byItemId, full.byItemId, itemIds);
-      if (lanes && testBars) {
-        const priorTests = new Map(lanes.testBars.map(t => [t.itemId, t]));
-        for (const bar of testBars) {
-          const before = priorTests.get(bar.itemId);
-          if (before && before.alternateRank !== bar.alternateRank) previousItemRevisions[bar.itemId] = before.itemRevision;
-        }
-      }
+      const renumbered = renumberedTestBars(lanes?.testBars ?? [], testBars);
+      for (const bar of renumbered) previousItemRevisions[bar.itemId] = bar.itemRevision;
+      const saved = renumbered.length ? await advanceVersion(client, state) : state;
       const laneRevisions = lanes && savedPlanningLaneRevisions(prior, full.byItemId.values(), testBars ?? lanes.testBars, lanes.resources, laneCategory);
-      return { sourceRevision: boardRevision(state), items: savedItemsWithLaterBars(full.byItemId, savedIds),
+      return { sourceRevision: boardRevision(saved), items: savedItemsWithLaterBars(full.byItemId, savedIds),
         previousItemRevisions, laneRevisions, restorePositions, testBars };
     });
     const direct = new Set(placements.map(p => p.resourceCd)).size !== placements.length ||

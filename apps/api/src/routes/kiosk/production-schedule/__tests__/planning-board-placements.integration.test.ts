@@ -278,12 +278,18 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       csvDashboardId, siteKey, resourceCd: '021', minutes: 30, sequence: i + 1, alternateRank })) });
     const original = await saved();
     const [first, far] = original.testBars;
+    const version = async () => (await db.productionScheduleGrindingPlanningBoardState.findFirstOrThrow({ where: { siteKey } })).version;
+    const before = await version();
     const result = await save([{ ...group([original.bars[0]!.at(-1)!], null, null), before: first!.itemId }]);
     expect(result.laneRevisions).toBeDefined();
     expect(result.testBars?.[0]?.version).toBe(first!.version + 1);
     expect(result.previousItemRevisions?.[first!.itemId]).toBe(first!.itemRevision);
     expect(result.testBars?.[1]).toEqual(far);
     expect(result.previousItemRevisions?.[far!.itemId]).toBeUndefined();
+    // Other boards notice a renumbered test bar only by the board version.
+    expect(await version()).toBe(before + 1);
+    const { boardRevision, getOrCreateState } = await import('../../../../services/production-schedule/grinding-planning-board/state.js');
+    expect(result.sourceRevision).toBe(boardRevision(await getOrCreateState(siteKey)));
   });
 
   it('narrows the gap ahead of a live hidden bar without reading the lane', async () => {
