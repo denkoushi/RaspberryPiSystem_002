@@ -179,6 +179,33 @@ it('keeps an order on another machine when an unrelated one fails', async () => 
   h.view.unmount();
 });
 
+const pin = (id: string): PlanningBoardOperationRequest => ({ operationType: 'pins', payload: { sourceRevision: 'v1', pinned: true, items: [ref(id)] } });
+
+it.each([false, true])('saves a pin after the shown moves it was set on (failed=%s)', async failed => {
+  const h = await setup();
+  h.write(move('i', ['i']));
+  h.write(move('j', ['j', 'i']), ['j', 'i']);
+  h.write(pin('j'), ['j']);
+  await h.finish();
+  await h.finish(failed ? new PlanningBoardOutboxPreconditionError() : undefined);
+  if (!failed) await h.finish();
+  expect(h.stored()?.operations.map(op => op.operationType)).toEqual(failed ? ['resource-move'] : ['resource-move', 'resource-move', 'pins']);
+  expect(h.onError).toHaveBeenCalledTimes(failed ? 2 : 0);
+  h.view.unmount();
+});
+
+it('drops a waiting undo when another bar is moved before it runs', async () => {
+  const h = await setup();
+  h.write(move('i', ['i']));
+  h.current().undo();
+  h.write(move('j', ['j', 'i']), ['j', 'i']);
+  await h.finish();
+  await h.finish();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(h.undone).not.toHaveBeenCalled();
+  h.view.unmount();
+});
+
 async function runPair(wait: boolean, restore: boolean) {
   const h = await setup();
   h.write(move('i', ['i']));
