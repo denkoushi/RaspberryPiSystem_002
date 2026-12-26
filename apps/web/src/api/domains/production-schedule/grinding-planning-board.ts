@@ -162,6 +162,8 @@ export async function getKioskGrindingPlanningBoard(params: KioskGrindingPlannin
       ...(params.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
       ...(params.fseibans && params.fseibans.length > 0 ? { fseibans: params.fseibans.join(',') } : {}),
       ...(params.cursor == null ? {} : { cursor: params.cursor }),
+      // Board-wide fields are read from the first page only.
+      ...(params.cursor ? { boardFields: 'first' } : {}),
       ...(params.pageSize == null ? {} : { pageSize: params.pageSize }),
       ...(params.snapshotId == null ? {} : { snapshotId: params.snapshotId }),
       ...(params.completionFilter == null ? {} : { completionFilter: params.completionFilter })
@@ -189,7 +191,7 @@ export async function getKioskGrindingPlanningBoardSnapshot(params: KioskGrindin
       throw new Error('生産日程のページ情報が不正です。再読み込みしてください。');
     }
     const page = await getKioskGrindingPlanningBoard({ ...params, cursor, pageSize: GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, snapshotId: first.snapshotId });
-    if (page.sourceRevision !== first.sourceRevision || page.snapshotId !== first.snapshotId) {
+    if (page.snapshotId !== first.snapshotId) {
       throw new Error('表示中の生産日程が更新されました。再読み込みしてください。');
     }
     for (const item of page.items) {
