@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const rewarm = vi.hoisted(() => vi.fn());
-vi.mock('../read.js', () => ({ scheduleGrindingPlanningBoardRewarm: rewarm, getGrindingPlanningBoard: vi.fn(), getGrindingPlanningBoardLoad: vi.fn() }));
+vi.mock('../rewarm.js', () => ({ scheduleGrindingPlanningBoardRewarm: rewarm }));
+vi.mock('../read.js', () => ({ getGrindingPlanningBoard: vi.fn(), getGrindingPlanningBoardLoad: vi.fn() }));
 
 import { scheduleGrindingPlanningBoardRewarm } from '../../grinding-planning-board.service.js';
 import { setGrindingPlanningBoardWarmListener } from '../warm-listener.js';

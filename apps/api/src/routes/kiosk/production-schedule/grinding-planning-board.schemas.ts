@@ -35,7 +35,7 @@ export const querySchema = z.object({
 });
 
 export const sourceRevisionSchema = z.string().min(1).max(256);
-const laneCategorySchema = z.enum(['grinding', 'cutting', 'all']).optional();
+export const laneCategorySchema = z.enum(['grinding', 'cutting', 'all']).optional();
 export const expectedUncheckedFseibans = z.array(z.string().trim().min(1).max(100)).optional();
 const laneRevisionsSchema = z.record(z.string().min(1).max(20), z.string().regex(/^[0-9a-f]{64}$/)).optional();
 /** Every lane-checked save accepts both, so a new save type cannot drop one. */

@@ -3,17 +3,22 @@ import { PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
+import { laneCategorySchema } from './grinding-planning-board.schemas.js';
+
 import type { BoardOperation } from '../../../services/production-schedule/grinding-planning-board/board-transaction.js';
 import { boardOperation, classifyBoardError, replayOrWrite } from '../../../services/production-schedule/grinding-planning-board/operation-ledger.js';
 
-export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: unknown) => Promise<void>) {
+// Only orders the background rewarm, so an unreadable value is ignored rather than rejected.
+const rewarmCategory = (body: unknown) => z.object({ laneCategory: laneCategorySchema }).safeParse(body).data?.laneCategory;
+
+export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: unknown, category?: z.infer<typeof laneCategorySchema>) => Promise<void>) {
   return async function saveOrder<T>(request: FastifyRequest, reply: FastifyReply | undefined, siteKey: string, device: string | undefined,
     operationType: string, body: unknown, write: (...args: [] | [BoardOperation]) => Promise<T>,
     afterCommit?: (result: T, op: BoardOperation) => Promise<void>) {
     const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
     if (header === undefined) {
       const result = await withBoardActor(request, device, operationType, () => write());
-      if (reply) await afterBoardWrite(siteKey, result);
+      if (reply) await afterBoardWrite(siteKey, result, rewarmCategory(body));
       return result;
     }
     const advanced = operationType === 'due-scope' || operationType.startsWith('pair/') || operationType.startsWith('test-bar/');
@@ -51,7 +56,7 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: u
       reply?.code(op.responseStatus);
       try {
         if (reply && !op.replayed) {
-          await afterBoardWrite(siteKey, result);
+          await afterBoardWrite(siteKey, result, rewarmCategory(body));
           await afterCommit?.(result as T, op);
         }
       } catch (err) {
