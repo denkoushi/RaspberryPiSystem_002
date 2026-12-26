@@ -1,11 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { InferenceDeferredError } from '../../inference/ports/text-completion.port.js';
+import { OpenAiCompatibleDocumentSummaryInferenceAdapter } from '../adapters/openai-document-summary-inference.adapter.js';
+import { KioskDocumentOcrScheduler } from '../kiosk-document-ocr.scheduler.js';
 import { KioskDocumentProcessingService } from '../kiosk-document-processing.service.js';
 import type { KioskDocumentRepositoryPort } from '../ports/kiosk-document-repository.port.js';
 import type { DocumentTextExtractorPort } from '../ports/document-text-extractor.port.js';
 import type { OcrEnginePort } from '../ports/ocr-engine.port.js';
 import type { MetadataLabelerPort } from '../ports/metadata-labeler.port.js';
 import type { DocumentSearchIndexerPort } from '../ports/document-search-indexer.port.js';
+
+const cronRuns = vi.hoisted(() => [] as Array<() => Promise<void>>);
+const withRuntime = vi.hoisted(() => vi.fn((run: () => Promise<unknown>) => run()));
+vi.mock('../kiosk-document-summary-on-demand-runtime.js', () => ({ withDocumentSummaryOnDemandRuntime: withRuntime }));
+vi.mock('node-cron', () => ({
+  default: { validate: () => true, schedule: (_: string, run: () => Promise<void>) => { cronRuns.push(run); return { stop: vi.fn() }; } },
+}));
 
 function createRepoStub(): KioskDocumentRepositoryPort {
   const doc = {
@@ -144,5 +154,55 @@ describe('KioskDocumentProcessingService', () => {
       summaryCandidate1: '推論による短い要約',
       ocrStatus: 'COMPLETED',
     });
+  });
+});
+
+describe('while the DGX is in other use', () => {
+  it.each(['PENDING', 'PROCESSING'])('restores %s as waiting instead of completing or failing', async (ocrStatus) => {
+    const repo = createRepoStub();
+    const before = { ocrStatus, ocrStartedAt: null, ocrFinishedAt: null, ocrFailureReason: null };
+    Object.assign((await repo.findById('doc'))!, before);
+    const complete = vi.fn().mockRejectedValue(new InferenceDeferredError());
+    const service = new KioskDocumentProcessingService(
+      repo,
+      { extractText: vi.fn(async () => ({ text: '研削の手順を説明する要領書の本文です。順番に作業してください。' })) },
+      { runOcr: vi.fn() },
+      { labelFromText: vi.fn(async () => ({ candidates: {}, confidence: {} })) },
+      { refreshDocumentIndex: vi.fn() },
+      new OpenAiCompatibleDocumentSummaryInferenceAdapter({ complete })
+    );
+
+    await expect(service.processDocumentById('doc', { maxRetry: 1 })).rejects.toBeInstanceOf(InferenceDeferredError);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(repo.update).toHaveBeenCalledTimes(2);
+    expect(repo.update).toHaveBeenLastCalledWith('doc', { ...before, ocrStatus: 'PENDING' });
+  });
+
+  it('retries the nightly run after 60 seconds until stopped', async () => {
+    vi.useFakeTimers();
+    try {
+      const listPendingProcessing = vi.fn(async () => [{ id: 'a' }, { id: 'b' }]);
+      const processDocumentById = vi.fn().mockRejectedValue(new InferenceDeferredError());
+      const alerts = { notifyBatchFailure: vi.fn(), notifyPermanentFailure: vi.fn() };
+      const scheduler = new KioskDocumentOcrScheduler(
+        { listPendingProcessing } as never, { processDocumentById } as never, alerts as never
+      );
+      await scheduler.start();
+      await cronRuns.at(-1)!();
+      expect(processDocumentById).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(processDocumentById).toHaveBeenCalledTimes(2);
+      scheduler.stop();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(processDocumentById).toHaveBeenCalledTimes(2);
+      expect(alerts.notifyBatchFailure).not.toHaveBeenCalled();
+      expect(alerts.notifyPermanentFailure).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not wake the DGX when there is nothing to process', async () => {
+    withRuntime.mockClear();
+    await new KioskDocumentOcrScheduler({ listPendingProcessing: vi.fn(async () => []) } as never, {} as never, {} as never).runOnce();
+    expect(withRuntime).not.toHaveBeenCalled();
   });
 });

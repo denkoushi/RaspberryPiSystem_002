@@ -84,4 +84,17 @@ describe('kiosk-document-summary-on-demand-runtime', () => {
     expect(fn).toHaveBeenCalledTimes(1);
     expect(mockRelease).not.toHaveBeenCalled();
   });
+
+  it('does not run fn when the DGX is in other use', async () => {
+    vi.doMock('../../../config/env.js', () => ({
+      env: { LOCAL_LLM_RUNTIME_MODE: 'on_demand', KIOSK_DOCUMENT_SUMMARY_INFERENCE_ENABLED: true },
+    }));
+    const { InferenceDeferredError } = await import('../../inference/ports/text-completion.port.js');
+    mockEnsureReady.mockRejectedValueOnce(new InferenceDeferredError());
+    const { withDocumentSummaryOnDemandRuntime } = await import('../kiosk-document-summary-on-demand-runtime.js');
+
+    const fn = vi.fn();
+    await expect(withDocumentSummaryOnDemandRuntime(fn)).rejects.toBeInstanceOf(InferenceDeferredError);
+    expect(fn).not.toHaveBeenCalled();
+  });
 });

@@ -2,6 +2,7 @@ import { env } from '../../../config/env.js';
 import { ApiError } from '../../../lib/errors.js';
 import { businessSwitchFlagsFromEnv, isBusinessProfileSwitchEnabled, resolveBusinessRuntimeStartProfile } from '../../inference/config/business-profile-intent.js';
 import { DS1214_PROFILE, DS1214_READY_MS } from '../../inference/config/business-runtime-readiness.js';
+import { businessWaitingTurn, otherUseMessage } from '../../inference/business-waiting-turn.js';
 import { getBusinessProfileIntentStore } from '../../inference/config/business-profile-intent-store.js';
 import { readPhotoToolEmbeddingHealth } from '../../tools/photo-tool-label/photo-tool-embedding-health.js';
 
@@ -11,7 +12,7 @@ import {
   executeDgxModelStorageDelete, previewDgxModelStorageDelete,
   type DgxModelStorageDeleteExecuteResult, type DgxModelStorageDeletePreview,
 } from './dgx-resource.model-storage-delete.js';
-import { createTimeoutSignal, fetchJsonMetrics, probeV1Models } from './dgx-resource.probes.js';
+import { createTimeoutSignal, fetchJsonMetrics, fetchOtherUse, probeV1Models } from './dgx-resource.probes.js';
 import { waitBusinessReadiness, type BusinessReadinessSnapshot } from './dgx-resource.scenario-readiness.js';
 import { enrichDgxModelProfilesStartupFit, isVllmProfile } from './dgx-resource.startup-fit.js';
 import type { BusinessReturn, DgxResourceEvent, DgxResourceStateStore } from './dgx-resource.state-store.js';
@@ -28,6 +29,7 @@ export type DgxResourceOverview = {
     activeProfile: ProfileLabel | null;
     intendedProfile: ProfileLabel | null;
     matchesIntent: boolean | null;
+    otherUse: { resumeAt: string } | null;
   };
   metrics: {
     gpuName: string | null;
@@ -126,9 +128,12 @@ function failed1214(reason?: string): string {
   }
 }
 
-function startFailureReason(error: unknown): string {
-  const body = error instanceof ApiError && error.details && typeof error.details === 'object'
+function startFailureBody(error: unknown): string {
+  return error instanceof ApiError && error.details && typeof error.details === 'object'
     ? String((error.details as { body?: unknown }).body ?? '') : '';
+}
+
+function startFailureReason(body: string): string {
   if (body.includes('business_deepseek_unprepared') || body.includes('business_qwen38_unprepared') ||
       body.includes('business_ds41f_1214_unprepared')) {
     return `${UNPREPARED_REASON}。`;
@@ -199,6 +204,10 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       cleanup();
     }
   };
+  const readOtherUse = async () => {
+    const { baseUrl, sharedToken } = deps.getAdminLocalLlmRuntimeConfig();
+    return baseUrl && sharedToken ? fetchOtherUse(baseUrl, sharedToken, deps.fetchImpl, deps.probeTimeoutMs) : null;
+  };
   const collect = async (): Promise<BusinessReadinessSnapshot> => {
     const config = deps.getAdminLocalLlmRuntimeConfig();
     const [gateway, profiles, models] = await Promise.all([
@@ -245,8 +254,12 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       store.appendEvent(`「${displayName(profile)}」に切り替えました。`);
     } catch (error) {
       if (signal?.aborted) return;
-      const reason = startFailureReason(error);
-      store.finishReturn(reason);
+      const body = startFailureBody(error);
+      const otherUse = businessWaitingTurn(503, body);
+      const reason = otherUse ? otherUseMessage(otherUse.resumeAt) : startFailureReason(body);
+      // 使用中の断りは失敗として残さない(再開後も残ると誤りになる)。今の状態は business.otherUse が伝える。
+      if (otherUse) store.clearReturn();
+      else store.finishReturn(reason);
       store.appendEvent(`モデルを起動できませんでした。${reason}`);
     } finally {
       if (!signal?.aborted) store.release();
@@ -256,8 +269,8 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
   return {
     getEvents: (limit) => store.getEvents(Math.min(limit, 20)),
     async getOverview() {
-      const [snapshot, metrics, canSelect, embeddingProbe] = await Promise.all([
-        collect(), fetchMetrics(), fetchSelectionCapability(), probeEmbedding(),
+      const [snapshot, metrics, canSelect, embeddingProbe, otherUse] = await Promise.all([
+        collect(), fetchMetrics(), fetchSelectionCapability(), probeEmbedding(), readOtherUse(),
       ]);
       const profiles = enrichDgxModelProfilesStartupFit(snapshot.modelProfiles, metrics);
       const intendedId = env.BUSINESS_DEEPSEEK_SWITCH_ENABLED ? profiles.activeRuntimeState?.selectedBusinessProfileId : resolveBusinessRuntimeStartProfile({
@@ -311,7 +324,7 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       }
       return {
         generatedAt: new Date().toISOString(),
-        business: { state, llm: { state: snapshot.llmState }, embedding, activeProfile, intendedProfile, matchesIntent },
+        business: { state, llm: { state: snapshot.llmState }, embedding, activeProfile, intendedProfile, matchesIntent, otherUse },
         metrics: {
           gpuName: metrics?.gpuName ?? null,
           modelMemBytes: metrics?.gpuProcessMemoryUsedGiB != null ? metrics.gpuProcessMemoryUsedGiB * 1024 ** 3 : null,

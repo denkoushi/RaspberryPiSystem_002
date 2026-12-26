@@ -151,6 +151,29 @@ export async function fetchJsonMetrics(
   }
 }
 
+/** DGX を別の用途で使用中かを読む。読めないとき(古い入口の 404 を含む)は「使用中ではない」。 */
+export async function fetchOtherUse(
+  baseUrl: string,
+  token: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number
+): Promise<{ resumeAt: string } | null> {
+  const { signal, cleanup } = createTimeoutSignal(timeoutMs);
+  try {
+    const response = await fetchImpl(new URL('/system/usage', baseUrl).toString(), {
+      method: 'GET', headers: { 'X-LLM-Token': token }, signal,
+    });
+    if (response.status !== 200) return null;
+    const body = (await response.json()) as { otherUse?: { resumeAt?: unknown } | null } | null;
+    const resumeAt = body?.otherUse?.resumeAt;
+    return typeof resumeAt === 'string' && Number.isFinite(Date.parse(resumeAt)) ? { resumeAt } : null;
+  } catch {
+    return null;
+  } finally {
+    cleanup();
+  }
+}
+
 export async function probeHttpOk(
   url: string,
   fetchImpl: typeof fetch,

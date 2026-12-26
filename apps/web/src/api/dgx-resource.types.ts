@@ -23,6 +23,7 @@ export type DgxResourceOverview = {
     activeProfile: ProfileLabel | null;
     intendedProfile: ProfileLabel | null;
     matchesIntent: boolean | null;
+    otherUse?: { resumeAt: string } | null;
   };
   metrics: {
     gpuName: string | null;

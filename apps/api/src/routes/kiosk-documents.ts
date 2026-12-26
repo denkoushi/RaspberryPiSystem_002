@@ -6,6 +6,8 @@ import type { KioskDocumentOcrStatus, KioskDocumentSource } from '@prisma/client
 import { authorizeRoles } from '../lib/auth.js';
 import { ApiError } from '../lib/errors.js';
 import { authorizeKioskClientKeyOrJwtRoles } from '../lib/kiosk-document-auth.js';
+import { otherUseApiError } from '../services/inference/business-waiting-turn.js';
+import { InferenceDeferredError } from '../services/inference/ports/text-completion.port.js';
 import { BackupConfigLoader } from '../services/backup/backup-config.loader.js';
 import { AssemblyProcedureReferenceService } from '../services/assembly/assembly-procedure-reference.service.js';
 import { PdfStorageFileStoreAdapter } from '../services/kiosk-documents/adapters/pdf-storage-file-store.adapter.js';
@@ -297,9 +299,19 @@ export function registerKioskDocumentRoutes(app: FastifyInstance): void {
     return { document: toDocumentDto(updated) };
   });
 
+  const rejectWhileOtherUse = async (run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (error) {
+      if (!(error instanceof InferenceDeferredError)) throw error;
+      throw otherUseApiError(error);
+    }
+  };
+
   app.post('/kiosk-documents/:id/reprocess', { preHandler: [canManage] }, async (request) => {
     const { id } = z.object({ id: z.string().guid() }).parse(request.params);
-    await withDocumentSummaryOnDemandRuntime(() => processingService.processDocumentById(id, { maxRetry: 1 }));
+    await rejectWhileOtherUse(() =>
+      withDocumentSummaryOnDemandRuntime(() => processingService.processDocumentById(id, { maxRetry: 1 })));
     const detail = await service.getDetailForAdmin(id);
     if (!detail) {
       throw new ApiError(404, '要領書が見つかりません', undefined, 'KIOSK_DOC_NOT_FOUND');
@@ -308,7 +320,7 @@ export function registerKioskDocumentRoutes(app: FastifyInstance): void {
   });
 
   app.post('/kiosk-documents/run-nightly-ocr', { preHandler: [canManage] }, async () => {
-    await getKioskDocumentOcrScheduler().runOnce();
+    await rejectWhileOtherUse(() => getKioskDocumentOcrScheduler().runOnce());
     return { success: true };
   });
 

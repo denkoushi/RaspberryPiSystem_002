@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { logger } from '../../lib/logger.js';
 import { env } from '../../config/env.js';
+import { otherUseMessage } from '../inference/business-waiting-turn.js';
+import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
 import { sendSlackNotification } from '../notifications/slack-webhook.js';
 
 vi.mock('../notifications/slack-webhook.js', () => ({ sendSlackNotification: vi.fn().mockResolvedValue(undefined) }));
@@ -2359,6 +2361,16 @@ describe('BusinessHermesConsultationService', () => {
     expect(result.status).toBe('unavailable');
     expect(result.reasonCode).toBe('HERMES_RESPONSE_INVALID');
     expect(result.message).toBeNull();
+  });
+
+  it('tells when the DGX in other use will resume', async () => {
+    const fixture = dbFixture();
+    const resumeAt = new Date(Date.now() + 3_600_000);
+    const runtime = { ensureReady: vi.fn().mockRejectedValue(new InferenceDeferredError(resumeAt)), release: vi.fn(), getMode: vi.fn() };
+    const service = new BusinessHermesConsultationService({ db: fixture.db as never, fetchImpl: vi.fn(), runtime,
+      config: { baseUrl: 'http://hermes.local', apiKey: 'secret', model: 'business-hermes-chat', provider: 'dgx', timeoutMs: 5_000 } });
+    const result = await service.chat({ caller: testCaller, consultationId, message: '本文を確認してください' });
+    expect(result).toMatchObject({ status: 'unavailable', reasonCode: 'HERMES_DGX_IN_OTHER_USE', message: otherUseMessage(resumeAt) });
   });
 
   it('returns the existing upstream failure contract for the Hermes retry failure envelope', async () => {

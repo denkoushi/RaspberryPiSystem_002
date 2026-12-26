@@ -1,5 +1,6 @@
 import { FormEvent, useMemo, useState } from 'react';
 
+import { getApiErrorMessage } from '../../api/errors';
 import { useBackupConfig, useKioskDocumentMutations, useKioskDocuments } from '../../api/hooks';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -257,7 +258,7 @@ export function KioskDocumentsAdminPage() {
                         <Button
                           type="button"
                           variant="ghost"
-                          onClick={() => void reprocess.mutateAsync(doc.id)}
+                          onClick={() => reprocess.mutate(doc.id)}
                           disabled={reprocess.isPending}
                         >
                           再処理
@@ -271,6 +272,11 @@ export function KioskDocumentsAdminPage() {
                           削除
                         </Button>
                       </div>
+                      {reprocess.isError && reprocess.variables === doc.id ? (
+                        <p className="mt-1 text-xs text-red-600" role="alert">
+                          {getApiErrorMessage(reprocess.error, '再処理できませんでした', { responseOnly: true })}
+                        </p>
+                      ) : null}
                     </td>
                   </tr>
                 ))}

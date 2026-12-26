@@ -155,7 +155,7 @@ export async function generateQuestion({ seed, recordA, recordB, anchorBody, cha
 export function createDgxChat({ origin, token, egress = '', model = 'system-prod-primary', timeoutMs = 50_000, maxTokens = 200, fetchImpl }) {
   if (!origin || !token) throw new Error('inference origin or token is not configured');
   const fetchFn = fetchImpl ?? (egress ? throughEgress(egress) : fetch);
-  return async function chat({ messages, schema, temperature = 0, timeoutMs: requestTimeoutMs = timeoutMs, maxTokens: requestMaxTokens = maxTokens }) {
+  return async function chat({ messages, schema, temperature = 0, timeoutMs: requestTimeoutMs = timeoutMs, maxTokens: requestMaxTokens = maxTokens, background = false }) {
     try {
       const response = await fetchFn(`${origin.replace(/\/$/u, '')}/v1/chat/completions`, {
         method: 'POST',
@@ -163,7 +163,7 @@ export function createDgxChat({ origin, token, egress = '', model = 'system-prod
         signal: AbortSignal.timeout(requestTimeoutMs),
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'x-llm-token': token },
         body: JSON.stringify({
-          model,
+          model: background && model === 'system-prod-primary' ? 'dgx-background-preparation' : model,
           messages,
           temperature,
           max_tokens: requestMaxTokens,
@@ -188,7 +188,9 @@ export function createDgxChat({ origin, token, egress = '', model = 'system-prod
 /** A tiny readiness request; pass the raw chat so it does not consume guard strikes. */
 export async function probeChat(chat, { timeoutMs = 15_000 } = {}) {
   try {
-    const reply = await chat({ messages: [{ role: 'user', content: 'Reply OK.' }], maxTokens: 64, timeoutMs });
+    // An ordinary request would count as business use and keep the DGX from being lent all night;
+    // a background one gets 503 while the DGX is busy and is retried at the next check.
+    const reply = await chat({ messages: [{ role: 'user', content: 'Reply OK.' }], maxTokens: 64, timeoutMs, background: true });
     // A reply cut off by the token limit still proves the model is up and answering: GLM writes a
     // short reasoning text even with thinking off, and on 2026-10-22 that spent the whole probe
     // budget and kept the night from running (29 "truncated" probes).

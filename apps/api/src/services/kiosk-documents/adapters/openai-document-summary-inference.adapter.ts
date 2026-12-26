@@ -1,7 +1,7 @@
 import { env } from '../../../config/env.js';
 import { logger } from '../../../lib/logger.js';
 
-import type { TextCompletionPort } from '../../inference/ports/text-completion.port.js';
+import { InferenceDeferredError, type TextCompletionPort } from '../../inference/ports/text-completion.port.js';
 import type { DocumentSummaryInferencePort } from '../ports/document-summary-inference.port.js';
 import { resolveDocumentSummarySystemPrompt } from '../../inference/prompts/inference-prompt-registry.js';
 import { buildKioskDocumentSummaryUserMessage } from '../kiosk-document-summary-prompt.js';
@@ -40,6 +40,7 @@ export class OpenAiCompatibleDocumentSummaryInferenceAdapter implements Document
       const clipped = collapseAndClip(rawText, 300);
       return clipped.length > 0 ? clipped : null;
     } catch (err) {
+      if (err instanceof InferenceDeferredError) throw err;
       log.warn({ err }, '[KioskDocumentSummaryInference] summarize failed, caller will fallback');
       return null;
     }

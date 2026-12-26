@@ -88,7 +88,7 @@
 ### 要約候補のテキスト推論（任意・フェーズ1）
 
 - **既定は無効**。`KIOSK_DOCUMENT_SUMMARY_INFERENCE_ENABLED=true` かつ推論プロバイダが解決できるとき、OCR 完了後に **OpenAI 互換 `/v1/chat/completions`（テキスト）** で `summaryCandidate1` を生成し、2〜3 は従来の機械スニペットで補完する。
-- 推論失敗・タイムアウト時は **機械スニペットのみ**にフォールバックし、**OCR 完了や DB 更新は継続**する（推論は補助）。
+- 推論失敗・タイムアウト時は **機械スニペットのみ**にフォールバックし、**OCR 完了や DB 更新は継続**する（推論は補助）。ただし DGX を別の用途で使っている間は、抜き書きで済ませず、終わってから処理する。
 - 複数推論先・モデルは `INFERENCE_PROVIDERS_JSON` と用途別 env で指定する。詳細は [ADR-20260402](../decisions/ADR-20260402-inference-foundation-phase1.md) と [KB-313](../knowledge-base/KB-313-kiosk-documents.md) の環境変数表。
 - **`LOCAL_LLM_RUNTIME_MODE=on_demand` 時**: 推論前に Pi5 が DGX Spark 側の runtime を起動する。**ログ**に `upstream_http_403` が出たら **DGX 側の `api-token` と Pi5 の `vault_api_local_llm_shared_token` の整合**を確認する（[dgx-system-prod-local-llm.md](./dgx-system-prod-local-llm.md)）。
 

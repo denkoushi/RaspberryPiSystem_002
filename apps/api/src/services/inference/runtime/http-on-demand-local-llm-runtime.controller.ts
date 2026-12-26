@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 
 import { logger } from '../../../lib/logger.js';
 
+import { businessWaitingTurn } from '../business-waiting-turn.js';
 import type { InferenceProviderDefinition } from '../config/inference-provider.types.js';
 import { isBusinessProfileSwitchEnabled, isBusinessRuntimeUseCase, resolveBusinessRuntimeStartProfile } from '../config/business-profile-intent.js';
 import {
@@ -258,6 +259,11 @@ export class HttpOnDemandLocalLlmRuntimeController implements LocalLlmRuntimeCon
       : await this.deps.fetchImpl(this.deps.startUrl, init);
     if (!res.ok) {
       const t = await res.text().catch(() => '');
+      const waiting = businessWaitingTurn(res.status, t);
+      if (waiting) {
+        log.info({ useCase, action: 'runtime_start_waiting_turn' }, '[LocalLlmRuntimeControl] start waits for the business turn');
+        throw waiting;
+      }
       log.warn(
         {
           useCase,
