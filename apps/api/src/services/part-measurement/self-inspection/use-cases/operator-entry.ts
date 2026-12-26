@@ -33,6 +33,7 @@ import {
 } from '../measurement-actor-authentication.js';
 import {
   assertLotEntryValuesMatchPayload,
+  isResentLotEntry,
   assertSessionEntryCountWritable,
   loadSessionForMutation,
   lockSessionRow,
@@ -141,6 +142,7 @@ export async function createSelfInspectionEntry(
           `${requiredRegistrationLabelForPolicy(registrationPolicy)}のNFCタグが必要です`
         );
       }
+      if (await isResentLotEntry(tx, existingAtIndex, values, null, actor.id)) return serializeLotEntry(existingAtIndex);
       await markSelfInspectionRecordApprovalRequiredAfterMeasurementSave(tx, sessionId);
       await appendMeasurementOperation(tx, {
         sessionId,
@@ -269,7 +271,10 @@ export async function updateSelfInspectionEntry(
     });
     if (!existingEntry) throw new ApiError(404, '自主検査入力が見つかりません');
     await assertOperatorEntryNotLockedByInspector(tx, sessionId, existingEntry.entryIndex);
-    assertEntryUnmodifiedSince(input.ifUnmodifiedSince, existingEntry.updatedAt);
+    const values = validateMeasurementPayload(session.template, input.values, existingEntry.values);
+    const resent = await isResentLotEntry(tx, existingEntry, values, input.ifUnmodifiedSince, actor.id);
+    if (resent && isConfirmed(existingEntry.persistenceStatus)) return serializeLotEntry(existingEntry);
+    if (!resent) assertEntryUnmodifiedSince(input.ifUnmodifiedSince, existingEntry.updatedAt);
     const registrationPatch = await resolveRegistrationPatchForUpdate(
       existingEntry,
       {
@@ -279,7 +284,6 @@ export async function updateSelfInspectionEntry(
       },
       registrationPolicy
     );
-    const values = validateMeasurementPayload(session.template, input.values, existingEntry.values);
     const locked = await tx.selfInspectionLotEntry.updateMany({
       where: { id: entryId, sessionId, updatedAt: existingEntry.updatedAt },
       data: {
@@ -364,7 +368,8 @@ export async function upsertSelfInspectionDraftEntry(
       measuringInstrumentTagUid: (input.measuringInstrumentTagUid ?? '').trim() || null
     });
 
-    if (existingEntry && resolveDraftUpsertExistingDecision(existingEntry.persistenceStatus) === 'noop_keep_confirmed') {
+    if (existingEntry && (resolveDraftUpsertExistingDecision(existingEntry.persistenceStatus) === 'noop_keep_confirmed' ||
+        await isResentLotEntry(tx, existingEntry, values, input.ifUnmodifiedSince, actor.id))) {
       return serializeLotEntry(existingEntry);
     }
     // 版の指定がない初回保存は、セッションをロックした時点で行が空いている場合だけ許可する。

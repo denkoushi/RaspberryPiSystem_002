@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 
+import { inspectionDrawingKioskDisabledButtonClass } from './inspection-drawing/inspectionDrawingKioskUi';
 import {
   inspectorSlotStateForEntry,
   presentSelfInspectionInspectorSlotState
@@ -98,7 +99,8 @@ export function SelfInspectionEntrySlotSelector({
                   pressed: isSelected,
                   tone: presentation?.tone === 'success' ? 'success' : 'default'
                 }),
-                'min-w-0 !min-h-[22px] !px-0 !text-xs tabular-nums disabled:cursor-not-allowed disabled:opacity-40',
+                'min-w-0 !min-h-[22px] !px-0 !text-xs tabular-nums',
+                inspectionDrawingKioskDisabledButtonClass,
                 !disabled && !isSelected && presentation?.tone === 'warning' &&
                   '!border-amber-300/70 !bg-amber-950/50 !text-amber-100 hover:!bg-amber-900/70',
                 !disabled && !isSelected && presentation?.tone === 'info' &&

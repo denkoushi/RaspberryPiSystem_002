@@ -219,15 +219,22 @@ export function enrichSessionEntryCountFields<
   };
 }
 
-export function assertEntryUnmodifiedSince(
+export function isEntryUnmodifiedSince(
   ifUnmodifiedSince: string | null | undefined,
   entryUpdatedAt: Date | null
-): void {
+): boolean {
   const clientAt = ifUnmodifiedSince == null ? null : new Date(ifUnmodifiedSince);
   if (clientAt && Number.isNaN(clientAt.getTime())) {
     throw new ApiError(400, 'ifUnmodifiedSince の形式が不正です');
   }
-  if (clientAt?.getTime() !== entryUpdatedAt?.getTime()) {
+  return clientAt?.getTime() === entryUpdatedAt?.getTime();
+}
+
+export function assertEntryUnmodifiedSince(
+  ifUnmodifiedSince: string | null | undefined,
+  entryUpdatedAt: Date | null
+): void {
+  if (!isEntryUnmodifiedSince(ifUnmodifiedSince, entryUpdatedAt)) {
     throw new ApiError(409, '他端末で更新されています。再読み込みしてください。');
   }
 }

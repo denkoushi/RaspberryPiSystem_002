@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import type { SelfInspectionMeasurementReviewStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 
+import { isResentLotEntry } from '../mutation-guards.js';
 import { loadPendingReviewCountsBySessionIds } from '../serialization.js';
 import { createSelfInspectionEntry, updateSelfInspectionEntry, upsertSelfInspectionDraftEntry } from '../use-cases/operator-entry.js';
 
@@ -271,5 +272,42 @@ describe('self-inspection value revisions', () => {
         })
       ]
     });
+  });
+});
+
+describe('isResentLotEntry', () => {
+  const version = new Date('2026-12-26T00:00:00.000Z');
+  const row = (templateItemId: string, value: string | null) => ({
+    templateItemId, value: value === null ? null : new Prisma.Decimal(value),
+    judgementResult: null as 'PASS' | null, outOfToleranceAcknowledgedAt: null as Date | null
+  });
+  const stored = [row('a', '10.50'), row('b', null)];
+  const db = {
+    selfInspectionMeasurementOperation: { findFirst: async () => ({ authenticationId: 'actor' }) }
+  } as unknown as Prisma.TransactionClient;
+  const resent = (values: unknown, authenticationId = 'actor', ifUnmodifiedSince?: string) => isResentLotEntry(
+    db,
+    { sessionId: 's', entryIndex: 0, updatedAt: version, values: stored } as unknown as Parameters<typeof isResentLotEntry>[1],
+    values as Parameters<typeof isResentLotEntry>[2],
+    ifUnmodifiedSince,
+    authenticationId
+  );
+
+  it('is true for the same actor and contents regardless of notation and row order', async () => {
+    await expect(resent([row('b', null), row('a', '10.5')])).resolves.toBe(true);
+  });
+
+  it.each([
+    ['value', [row('a', '10.51'), row('b', null)], 'actor'],
+    ['judgement', [row('a', '10.5'), { ...row('b', null), judgementResult: 'PASS' }], 'actor'],
+    ['acknowledgement', [{ ...row('a', '10.5'), outOfToleranceAcknowledgedAt: new Date() }, row('b', null)], 'actor'],
+    ['row count', [row('a', '10.5')], 'actor'],
+    ['authentication', stored, 'other']
+  ])('is false when the %s differs', async (_name, values, authenticationId) => {
+    await expect(resent(values, authenticationId)).resolves.toBe(false);
+  });
+
+  it('is false when the version is current', async () => {
+    await expect(resent(stored, 'actor', version.toISOString())).resolves.toBe(false);
   });
 });
