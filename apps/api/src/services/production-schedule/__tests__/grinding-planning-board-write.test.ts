@@ -337,6 +337,21 @@ describe('atomic resource move with real item projection', () => {
     }
   });
 
+  it('records the dragged bar when entering it leaves every number as it was', async () => {
+    const { boardTarget } = await import('@raspi-system/shared-types');
+    mocks.cutting.mockReturnValue(true);
+    try {
+      const { keys, read, lanes } = await gappedLane();
+      await updateGrindingPlanningBoardOverrides({ siteKey: 'site', sourceRevision: 'board', entryOrder: true, movedIds: [keys[13]!],
+        laneRevisions: lanes(), items: [{ ...ref(read().find(item => item.itemId === keys[13])!), entered: true }] });
+      const recorded = mocks.tx.$executeRaw.mock.calls.filter(([sql]) =>
+        String(sql).trimStart().startsWith('INSERT INTO "PlanningBoardTargetChange"')).flatMap(call => call.at(-1));
+      expect(recorded).toContain(boardTarget('order', keys[13]!));
+    } finally {
+      mocks.cutting.mockReturnValue(false);
+    }
+  });
+
   it('numbers a partial request from one because unsent bars keep their ranks', async () => {
     const { keys, read, save } = await gappedLane();
     await save([13, 10]);

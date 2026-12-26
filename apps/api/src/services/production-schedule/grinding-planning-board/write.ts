@@ -314,7 +314,9 @@ export async function updateGrindingPlanningBoardOverrides(params: GrindingPlann
         const nextItems = items.map(i => ({ ...i, alternateRank: rankOf(i), entered: requested.get(i.itemId)?.entered ?? i.entered,
           effectiveResourceCd: requested.get(i.itemId)?.resourceCd ?? planningBarResource(i) }));
         const nextTests = tests.map(i => ({ ...i, alternateRank: rankOf(i) ?? i.alternateRank, resourceCd: requested.get(i.itemId)?.resourceCd ?? i.resourceCd }));
-        const ranked = [...nextItems, ...nextTests].filter(i => requested.get(i.itemId)?.alternateRank != null);
+        // An entry that needs no new number arrives with only `entered`.
+        const sent = new Set(params.items.filter(i => i.alternateRank !== null && (i.alternateRank ?? i.entered) !== undefined).map(i => i.itemId));
+        const ranked = [...nextItems, ...nextTests].filter(i => sent.has(i.itemId));
         for (const cd of new Set(ranked.map(planningBarResource))) {
           const order = (rows: readonly GrindingPlanningBoardItem[], bars: readonly GrindingPlanningBoardTestBar[]) =>
             mixedPlanningLane(rows, bars, resourceSeibanOrder(lane.state, policy)(cd), cd).filter(i => requested.get(i.itemId)?.alternateRank !== null);
