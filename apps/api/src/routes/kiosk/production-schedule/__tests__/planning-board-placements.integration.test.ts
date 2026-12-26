@@ -242,7 +242,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     await save([undo], true);
     const restored = (await saved()).bars[0]!;
     expect(ids(restored)).toEqual(ids(a));
-    expect(restored.every(i => i.alternateRank! > 10)).toBe(true);
+    expect(restored.slice(0, 2).map(i => i.alternateRank)).toEqual(a.slice(0, 2).map(i => i.alternateRank));
   });
 
   it('does not restore over an occupied third rank', async () => {
