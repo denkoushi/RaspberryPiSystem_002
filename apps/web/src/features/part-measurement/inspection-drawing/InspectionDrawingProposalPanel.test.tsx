@@ -15,14 +15,14 @@ const row: DrawingProposalMarker = {
 };
 const unplaced = { ...row, id: 'unplaced-1', reason: 'no-candidate' as const };
 
-function renderPanel({ empty = false, disabled = false, reading = false } = {}) {
+function renderPanel({ empty = false, disabled = false, reading = false, initial = row } = {}) {
   const approve = vi.fn();
   const reject = vi.fn();
   const approveAll = vi.fn();
   const arm = vi.fn();
   const selectProposal = vi.fn();
   function Harness() {
-    const [proposals, setProposals] = useState(empty ? [] : [row]);
+    const [proposals, setProposals] = useState(empty ? [] : [initial]);
     const [tab, setTab] = useState<DrawingProposalTab>('proposals');
     const [armedId, setArmedId] = useState<string | null>(null);
     return (
@@ -60,6 +60,13 @@ describe('InspectionDrawingProposalPanel', () => {
     expect(callbacks.approve).toHaveBeenCalledWith(row);
     fireEvent.click(screen.getByRole('button', { name: 'まとめて承認（1）' }));
     expect(callbacks.approveAll).toHaveBeenCalledOnce();
+  });
+
+  it('shows a through proposal as 通し without a value or limits', () => {
+    renderPanel({ initial: { ...row, depthMode: 'through', nominalValue: 0, lowerLimit: 0, upperLimit: 0, dimensionText: null } });
+    expect(screen.getByText('通し')).toBeInTheDocument();
+    expect(screen.queryByText('0.000')).not.toBeInTheDocument();
+    expect(screen.queryByText('0〜0')).not.toBeInTheDocument();
   });
 
   it('rejects and removes the proposal row', () => {

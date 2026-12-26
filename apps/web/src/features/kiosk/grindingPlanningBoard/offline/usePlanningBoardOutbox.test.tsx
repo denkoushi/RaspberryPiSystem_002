@@ -39,12 +39,15 @@ it('requires online maintenance clearance, matching device, site and explicit se
   await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
   expect(replay).not.toHaveBeenCalled();
   const { canSend, send } = vi.mocked(createPlanningBoardOutbox).mock.calls[0][1];
-  await act(async () => { expect(await canSend(op)).toBe(false); });
+  await act(async () => { expect(await canSend(op, vi.fn())).toBe(false); });
   online = true;
   const caps = { localOperationEnabled: true, planningBoardSiteKey: 's' };
   const capabilities = vi.mocked(getMobilePlacementClientCapabilities);
   capabilities.mockResolvedValue(caps as Awaited<ReturnType<typeof getMobilePlacementClientCapabilities>>);
-  await act(async () => { expect(await canSend(op)).toBe(false); });
+  let apply!: () => void;
+  await act(async () => { expect(await canSend(op, publish => { apply = publish; })).toBe(false); });
+  expect(view.result.current.blocked).toBe(false);
+  act(() => apply());
   expect(view.result.current.blocked).toBe(true);
   capabilities.mockResolvedValue({ ...caps, planningBoardSupportedOperations: ['pins'] } as Awaited<ReturnType<typeof getMobilePlacementClientCapabilities>>);
   await act(async () => { expect(await canSend(op)).toBe(true); });
@@ -119,6 +122,25 @@ it.each([['readable offline', false], ['replayed online', true]])('accepts write
   await waitFor(() => expect(view.result.current.failed).toBe(false));
   await view.result.current.enqueue(input);
   expect(enqueue).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it('restores only a missing board from a complete matching query', () => {
+  const scope = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'grinding' } as const;
+  const key = scopeKey(scope);
+  const query = { view: 'resource', completionFilter: 'all', dueSource: 'excel' };
+  const board = { siteKey: 's', view: query.view, items: [] } as unknown as NonNullable<Parameters<typeof useProjectedBoard>[1]>;
+  const restoreBase = vi.fn().mockResolvedValue(undefined);
+  const outbox = { ...scope, restoreBase, operations: [{ ...scope, operationType: 'rank', payload: { itemId: 'a' } }] };
+  type Props = { saved?: boolean; cursor?: string; filter?: Partial<typeof query> };
+  const view = renderHook(({ saved, cursor, filter }: Props) =>
+    useProjectedBoard({ ...outbox, bases: saved ? { [key]: board } : {}, baseQueries: { [key]: { ...query, ...filter } } } as unknown as ReturnType<typeof usePlanningBoardOutbox>,
+      { ...board, nextCursor: cursor ?? null }, true, { ...scope, ...query }, vi.fn()), { initialProps: { cursor: 'next' } as Props });
+  for (const filter of [{ view: 'other' }, { completionFilter: 'completed' }, { dueSource: 'scaw' }]) view.rerender({ filter });
+  view.rerender({ saved: true });
+  expect(restoreBase).not.toHaveBeenCalled();
+  view.rerender({});
+  expect(restoreBase).toHaveBeenCalledExactlyOnceWith(key, { ...board, nextCursor: null });
   view.unmount();
 });
 

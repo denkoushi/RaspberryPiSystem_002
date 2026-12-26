@@ -2,7 +2,7 @@ import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-type
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
-import { readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
+import { isUnchanged, readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
 import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
 import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
@@ -19,7 +19,7 @@ import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { MachineSignalResourceUptime } from '../../../../api/domains/machine-signal';
 import type { DScheduleMinutesData } from '../../../../api/hooks/production-schedule/d-schedule-minutes';
 import type {
-  GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse,
+  GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse,
   GrindingPlanningBoardSeibanCandidatesResponse, GrindingPlanningBoardDueScopeSnapshot,
   GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceCapacityResponse,
   GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardProcessChipsRequest
@@ -298,10 +298,10 @@ export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest[
   const request = useRequest();
   const { chipBoard } = usePlanningBoardOffline();
   const scope = useMemo(() => chipsScope(parts, scheduleSource, plant), [parts, scheduleSource, plant]);
-  return useOfflineRead('chips', scope, signal => readPlanningBoardChipBatches(parts, ({ body, headers }) => {
+  return useOfflineRead('chips', scope, signal => readPlanningBoardChipBatches(parts, scheduleSource, ({ body, headers }) => {
     signal.throwIfAborted();
-    return request<GrindingPlanningBoardProcessChipsResponse>(`${base}/process-chips`, signal,
-      data => !!data.chipsByPartKey && typeof data.chipsByPartKey === 'object', { scheduleSource }, body, headers && { headers });
+    return request<GrindingPlanningBoardProcessChipsResponse | GrindingPlanningBoardProcessChipsUnchangedResponse>(`${base}/process-chips`, signal,
+      data => isUnchanged(data) ? typeof data.version === 'string' : !!data.chipsByPartKey && typeof data.chipsByPartKey === 'object', { scheduleSource }, body, headers && { headers });
   }), !!chipBoard && parts.length > 0);
 }
 export function useOfflineResourceMinutes(enabled: boolean) {

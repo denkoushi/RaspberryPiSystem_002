@@ -103,6 +103,15 @@ describe('proposalToDrawingPoint', () => {
     expect(filterExistingPlacementRows(rows, [{ ...point, depthMode: point.depthMode === 'through' ? 'measured' : 'through' }])).toEqual(rows);
   });
 
+  it('hides a baseline through proposal only near the saved through point', () => {
+    const near = { ...proposal, id: 'near', measurementLabel: 'ネジ穴深さ', measurementPoint: 'ネジ穴深さ',
+      depthMode: 'through' as const, nominalValue: 0, lowerLimit: 0,
+      upperLimit: 0, markerXRatio: 0.3, markerYRatio: 0.4, anchorXRatio: 0.28, anchorYRatio: 0.4, markerAtRatio: true as const };
+    const far = { ...near, id: 'far', markerXRatio: 0.8, anchorXRatio: 0.78 };
+    const saved = { ...proposalToDrawingPoint(near, [], 0.3, 0.4), nominalRaw: '', placementOrigin: undefined };
+    expect(filterExistingPlacementRows([near, far], [saved])).toEqual([far]);
+  });
+
   describe('baseline twins (markerAtRatio rows)', () => {
     const twin: DrawingPlacementProposal = {
       ...proposal, markerXRatio: 0.5, markerYRatio: 0.5, anchorXRatio: 0.6, anchorYRatio: 0.6, markerAtRatio: true

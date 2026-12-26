@@ -607,6 +607,21 @@ describe('placement proposals API / Postgres', () => {
       expect(await prisma.partMeasurementVisualTemplate.count({ where: { id: targetId } })).toBe(0);
     });
 
+    it('accepts feedback only for the processGroups of a proposal', async () => {
+      const base = baselineInput();
+      const input: Parameters<typeof importBaselinePlacementProposals>[0] = {
+        ...base,
+        drawings: [{ ...base.drawings[0], proposals: [
+          { ...base.drawings[0].proposals[0], kind: '公差つき寸法', processGroups: ['GRINDING'] }
+        ] }]
+      };
+      await importBaselinePlacementProposals(input, { apply: true });
+      const { runId, proposals } = await list('grinding');
+      const shown = () => ({ eventKey: randomUUID(), action: 'SHOWN', proposalId: proposals[0].id });
+      await post(url() + '/decisions', { runId, processGroup: 'grinding', events: [shown()] });
+      await post(url() + '/decisions', { runId, processGroup: 'cutting', events: [shown()] }, 400);
+    });
+
     it('rejects invalid and unauthorized feedback and rolls back bad links', async () => {
       const input = baselineInput();
       input.drawings[0].proposals[0].kind = 'ピッチ';
