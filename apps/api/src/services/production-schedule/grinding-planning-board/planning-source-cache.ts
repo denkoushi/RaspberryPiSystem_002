@@ -1,3 +1,4 @@
+import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { logger } from '../../../lib/logger.js';
 import { isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash, sources } from './planning-source-delta.js';
 import { preparePlanningPieces, clearPlanningPiecesForTests } from './planning-piece-cache.js';
@@ -140,7 +141,7 @@ export async function readLaneWinners(client: DbClient, siteKey: string, order: 
   const read = (values: string[]) => readWinnerRowsByFseibans(client, values, { ...scope, presenceCutoff: presence.cutoff });
   const values = uniqueFseibans(order);
   const codes = [...new Set([...scope.resourceCds, ...scope.inboundKeys.map(key => key.fsigencd)])];
-  for (const plant of ['mishima', 'sendai'] as const) {
+  for (const plant of PRODUCTION_SCHEDULE_PLANTS) {
     const cacheKey = sourceKey(plant, category, policy);
     const entry = entries.get(cacheKey);
     if (!entry || !fresh(entry) || entry.generation.rowPresenceKey !== presence.key ||

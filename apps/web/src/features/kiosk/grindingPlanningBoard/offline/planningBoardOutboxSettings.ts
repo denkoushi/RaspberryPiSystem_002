@@ -1,6 +1,8 @@
 import { isPlanningBoardUnitSplitEnabled, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
 import { z } from 'zod';
 
+import { sharesId } from '../planningBoardWriteRecovery';
+
 import { minutesResources, pieceOverlap } from './planningBoardOutboxPieces';
 
 import type { OutboxData, Result } from './planningBoardOutbox';
@@ -67,7 +69,7 @@ export function overlaps(a: Operation, b: Operation, includeSettings = true) {
   if (a.operationType.startsWith('seiban-') && b.operationType.startsWith('seiban-')) return a.category === b.category;
   const other = a.operationType === 'seiban-order' ? b : b.operationType === 'seiban-order' ? a : undefined;
   if (other && ['resource-order', 'resource-order/bulk', 'resource-move', 'overrides', 'rank'].includes(other.operationType)) return true;
-  return (a.targetIds.some(id => b.targetIds.includes(id)) ||
+  return (sharesId(a.targetIds, b.targetIds) ||
     (a.plant === b.plant && Object.keys(a.expected.laneRevisions ?? {}).some(key => b.expected.laneRevisions?.[key])));
 }
 

@@ -243,6 +243,15 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Limit: only when at most 20 of the 101 or more changed bars still have a source row, all lanes of every site are now marked instead of only the affected ones. Nothing is missed, and no API or screen code reads these versions yet (`docs/plans/planning-board-lane-version-execplan.md` is on hold since 2026-12-08).
 - Measured (Mac, production copy, 3 runs each): one UPDATE of about 6,360 rows went from 2.63-4.39 s to 0.24-0.30 s, and the trigger inside it from 2.39-2.82 s to about 0.004 s.
 
+### Lane saves read every row of the machine again (2026-12-26)
+
+- Symptom: saving one moved bar read every schedule row of the lane inside the transaction and, after the write, built every bar again. The lane of machine 021 has about 6,400 bars.
+- Fix: the save checks the board's row cache against the change records inside its transaction and reads only the changed seibans. After the write only the rows whose overrides changed are built again. Without a usable cache, or above 400 changed seibans, it reads everything as before.
+- Unchanged: what is written, the reply, the lane revisions, the 409 conditions, the locks and their order.
+- Checked on a production copy: 1,296 reads over every machine (296,667 bars) matched a full read.
+- Measured on a production copy, on top of the changed-ranks-only write, two runs each: move to another machine 2.02 / 0.99 s to 0.96 / 0.69 s, undo 1.75 / 1.56 s to 1.58 / 1.49 s, whole-lane reorder with 110 bars out of place 1.79 / 2.07 s to 1.33 / 1.25 s.
+- Still proportional to the lane: row locks, row details, pieces and overrides.
+
 ## Open Items
 
 - The first open after CSV imports, process restart, cache expiry or a filter outside the three rewarm candidates still requires a cold build. Board writes now schedule rewarm, but the Pi5 latency benefit has not yet been measured in production. The `/load` generation contract is unchanged.

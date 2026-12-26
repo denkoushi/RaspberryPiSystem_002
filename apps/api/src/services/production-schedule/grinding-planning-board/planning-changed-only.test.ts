@@ -16,8 +16,9 @@ afterEach(() => {
 });
 
 const itemKey = 'row:' + Buffer.from(JSON.stringify(['A', 'H', '1', '1'])).toString('base64url');
-const row = { itemKey, version: 1 };
-const updated = { itemKey, version: 2 };
+const dates = () => ({ createdAt: new Date('2026-12-01'), updatedAt: new Date('2026-12-02') });
+const row = { itemKey, version: 1, ...dates() };
+const updated = { itemKey, version: 2, ...dates() };
 const change = { source: 'ProductionScheduleGrindingPlanningBoardOverride', fseiban: 'A', previousSeenAt: null };
 
 function fixture() {
@@ -38,6 +39,15 @@ it('reloads when the generation changes without a logged override', async () => 
   findMany.mockResolvedValue([updated]);
   expect((await read('b')).get(itemKey)).toEqual(updated);
   expect(logger.warn).toHaveBeenCalledOnce();
+});
+
+it('keeps one copy of the names and dates that repeat across rows', async () => {
+  const { findMany, read } = fixture();
+  findMany.mockResolvedValue(['piece:a', 'piece:b'].map(key => ({ ...row, itemKey: key, ...dates() })));
+  const [first, second] = (await read()).values();
+  expect(second.createdAt).toBe(first.createdAt);
+  expect(second.updatedAt).toBe(first.updatedAt);
+  expect(second).toEqual({ ...first, itemKey: 'piece:b' });
 });
 
 it('discards an incomplete replacement and compares the full copy at expiry', async () => {
@@ -74,7 +84,7 @@ it('returns each concurrent result but publishes only the first completed replac
   const gate = new Promise<void>(resolve => { release = resolve; });
   query.mockImplementationOnce(async () => { await gate; return [change]; }).mockResolvedValueOnce([change]);
   const slow = read('b', '2:2:');
-  const newest = { itemKey, version: 3 };
+  const newest = { itemKey, version: 3, ...dates() };
   findMany.mockResolvedValueOnce([newest]).mockResolvedValueOnce([updated]);
   expect((await read('c', '3:3:')).get(itemKey)).toBe(newest);
   release();
@@ -97,7 +107,7 @@ it('bypasses the piece cache without a repeatable-read snapshot and leaves its s
 it('recovers a new row after an offsetting deletion without a full read or warning', async () => {
   const { query, findMany, read } = fixture();
   await read();
-  const added = { itemKey: 'row:' + Buffer.from(JSON.stringify([' A', 'H', '1', '1'])).toString('base64url'), version: 1 };
+  const added = { itemKey: 'row:' + Buffer.from(JSON.stringify([' A', 'H', '1', '1'])).toString('base64url'), version: 1, ...dates() };
   query.mockResolvedValueOnce([change]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ itemKey: added.itemKey }]);
   findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([added]);
   expect(await read('b')).toEqual(new Map([[added.itemKey, added]]));
