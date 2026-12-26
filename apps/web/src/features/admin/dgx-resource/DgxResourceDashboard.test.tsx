@@ -81,6 +81,18 @@ describe('DGX switch console', () => {
     expect(row('画像モデル B').getByRole('button', { name: '起動' })).toBeEnabled();
   });
 
+  it('disables an open switch confirmation when another use begins', async () => {
+    const { client } = mount(); await loaded();
+    fireEvent.click(row('画像モデル B').getByRole('button', { name: '切り替える' }));
+    const confirm = screen.getByRole('button', { name: '画像モデル B に切り替える' });
+    expect(confirm).toBeEnabled();
+    const data = overview();
+    data.business.otherUse = { resumeAt: new Date(Date.now() + 3_600_000).toISOString() };
+    vi.mocked(fetchDgxResourceOverview).mockResolvedValue(data);
+    await client.invalidateQueries({ queryKey: dgxResourceQueryKeys.overview });
+    await waitFor(() => expect(confirm).toBeDisabled());
+  });
+
   it('keeps the usual state when the API has no otherUse', async () => {
     mount();
     expect(within(await loaded()).getByText('応答 正常')).toBeInTheDocument();
