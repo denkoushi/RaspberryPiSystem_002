@@ -12,6 +12,7 @@ import { getResourceCategoryPolicy } from '../../../services/production-schedule
 import { ApiError } from '../../../lib/errors.js';
 import type { FastifyInstance } from 'fastify';
 
+import { scheduleGrindingPlanningBoardRewarm } from '../../../services/production-schedule/grinding-planning-board.service.js';
 import { alignPlanningBoardMountTiming } from '../../../services/production-schedule/grinding-planning-board/mount-auto-completion.js';
 import {
   completeProductionScheduleRow,
@@ -22,6 +23,7 @@ import {
   productionScheduleCompletionIntentBodySchema,
   type KioskRouteDeps
 } from './shared.js';
+import { rewarmCategory } from './planning-board-operation.js';
 import { resolveProductionScheduleCompletionLocationKey } from './resolve-assignment-location-key.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
 
@@ -56,6 +58,10 @@ export async function registerProductionScheduleCompleteRoute(
     const debugSessionId = typeof debugSessionHeader === 'string' ? debugSessionHeader : undefined;
     const assignmentLocationKey = resolveProductionScheduleCompletionLocationKey(locationScopeContext);
 
+    const rewarmBoard = () => {
+      const category = rewarmCategory(request.body);
+      void scheduleGrindingPlanningBoardRewarm({ siteKey: locationScopeContext.siteKey, snapshotStore: deps.leaderboardShellSnapshotStore, ...(category ? { category } : {}) });
+    };
     const header = request.headers[PLANNING_BOARD_OPERATION_HEADER];
     const raw = request.body as Record<string, unknown>;
     if (header !== undefined || ['expectedCompleted', 'itemRevision', 'overrideVersion'].some(key => key in raw)) {
@@ -116,7 +122,10 @@ export async function registerProductionScheduleCompleteRoute(
           return { ...result, previousLaneRevisions, laneRevisions, sourceRevision: boardRevision(current.state), itemId: item.itemId, itemRevision: item.itemRevision,
             overrideVersion: item.version, isCompleted: item.isCompleted };
         });
-        if (!op?.replayed) for (const record of afterCommit) await record();
+        if (!op?.replayed) {
+          for (const record of afterCommit) await record();
+          rewarmBoard();
+        }
         return saved;
       };
       if (header === undefined) return write();
@@ -132,6 +141,7 @@ export async function registerProductionScheduleCompleteRoute(
     }));
     // A completed head lets the next mounted bar start counting without waiting for the scheduler.
     await alignPlanningBoardMountTiming(locationScopeContext.siteKey);
+    rewarmBoard();
     return result;
   });
 }

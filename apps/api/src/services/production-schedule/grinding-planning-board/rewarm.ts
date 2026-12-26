@@ -2,20 +2,30 @@ import { PRODUCTION_SCHEDULE_PLANTS, type GrindingPlanningBoardCategory } from '
 import { logger } from '../../../lib/logger.js';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import type { LeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
-import { hasTerminalReads, readPlanningPayload } from './read.js';
+import { readPlanningPayload, terminalReadActivity } from './read.js';
 import type { ReusablePlanningPayload } from './shared.js';
 import { fallbackPlanningSnapshotStore, reusablePlanningPayloads } from './state.js';
 
 const MAX_PLANNING_REWARM_ENTRIES = 3;
-const TERMINAL_READ_WAIT_MS = 5_000;
+const TERMINAL_READ_WAIT_MS = 15_000;
 const TERMINAL_READ_POLL_MS = 50;
-type PlanningRewarm = { promise: Promise<void>; timer?: ReturnType<typeof setTimeout>; running: boolean; rerun: boolean; category?: GrindingPlanningBoardCategory; finish: () => void };
+const TERMINAL_READ_QUIET_MS = 500;
+const TERMINAL_READ_AFTER_SAVE_MS = 4_000;
+type PlanningRewarm = { promise: Promise<void>; timer?: ReturnType<typeof setTimeout>; running: boolean; rerun: boolean; savedAt: number; category?: GrindingPlanningBoardCategory; finish: () => void };
 const planningRewarms = new WeakMap<LeaderboardShellSnapshotStore, Map<string, PlanningRewarm>>();
 
 const isCompletedList = (entry: ReusablePlanningPayload) => entry.request.completionFilter === 'complete';
 
+// The saving terminal reads back a while after its save, so an idle server is not enough to start another list.
+function terminalReadsSettled(savedAt: number): boolean {
+  const { running, lastEndedAt, endedReadStartedAt } = terminalReadActivity();
+  const now = Date.now();
+  return running === 0 && now - lastEndedAt >= TERMINAL_READ_QUIET_MS
+    && (endedReadStartedAt > savedAt || now - savedAt >= TERMINAL_READ_AFTER_SAVE_MS);
+}
+
 async function waitForTerminalReads(deadline: number, pending: PlanningRewarm): Promise<void> {
-  while (hasTerminalReads() && !pending.rerun && Date.now() < deadline) {
+  while (!terminalReadsSettled(pending.savedAt) && !pending.rerun && Date.now() < deadline) {
     await new Promise<void>((resolve) => setTimeout(resolve, TERMINAL_READ_POLL_MS));
   }
 }
@@ -38,8 +48,8 @@ async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSn
   entries.sort(([, a], [, b]) => Number(b === saved) - Number(a === saved));
   // One limit for the whole round, so steady reading cannot stall the rewarm.
   let deadline: number | undefined;
-  for (const [index, [previousFingerprint, entry]] of entries.entries()) {
-    if (index > 0) {
+  for (const [previousFingerprint, entry] of entries) {
+    if (entry !== saved) {
       deadline ??= Date.now() + TERMINAL_READ_WAIT_MS;
       await waitForTerminalReads(deadline, pending);
       // The next save would discard what is left of this round.
@@ -67,12 +77,15 @@ export function scheduleGrindingPlanningBoardRewarm(params: { siteKey: string; s
   const existing = sites.get(params.siteKey);
   if (existing?.running) {
     existing.rerun = true;
+    existing.savedAt = Date.now();
     existing.category = params.category ?? existing.category;
     return existing.promise;
   }
   if (existing?.timer) clearTimeout(existing.timer);
   let finish!: () => void;
-  const pending: PlanningRewarm = existing ?? { promise: new Promise<void>((resolve) => { finish = resolve; }), running: false, rerun: false, finish };
+  const pending: PlanningRewarm = existing ?? { promise: new Promise<void>((resolve) => { finish = resolve; }), running: false, rerun: false, savedAt: 0, finish };
+  pending.savedAt = Date.now();
+  // An automatic save has no category and must not hide the list a terminal is about to read.
   pending.category = params.category ?? pending.category;
   // A rescheduled timer uses the same completion promise, including follow-up runs.
   const run = async () => {

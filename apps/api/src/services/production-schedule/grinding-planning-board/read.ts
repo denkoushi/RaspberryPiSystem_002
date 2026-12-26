@@ -353,14 +353,19 @@ export async function readPlanningPayload(params: PlanningPayloadRequest, perf: 
 
 // Process-wide: the background rewarm yields to any terminal that is waiting for its board.
 let terminalReads = 0;
-export const hasTerminalReads = () => terminalReads > 0;
+let terminalReadEndedAt = 0;
+let endedTerminalReadStartedAt = 0;
+export const terminalReadActivity = () => ({ running: terminalReads, lastEndedAt: terminalReadEndedAt, endedReadStartedAt: endedTerminalReadStartedAt });
 
 async function asTerminalRead<T>(read: () => Promise<T>): Promise<T> {
+  const startedAt = Date.now();
   terminalReads += 1;
   try {
     return await read();
   } finally {
     terminalReads -= 1;
+    terminalReadEndedAt = Date.now();
+    endedTerminalReadStartedAt = startedAt;
   }
 }
 
