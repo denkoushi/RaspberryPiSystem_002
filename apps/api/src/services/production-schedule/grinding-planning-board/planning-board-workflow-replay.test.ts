@@ -193,6 +193,24 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
     expect((await request('overrides', { sourceRevision, items: [{ itemId, itemRevision: ref.itemRevision, resourceCd: null }] })).statusCode).toBe(200);
   });
 
+  it.each([false, true])('keeps the omitted revision usable after a no-op order (operation ID %s)', async withId => {
+    const order = ({ ref, sourceRevision, laneRevisions }: Awaited<ReturnType<typeof read>>) =>
+      request('resource-order/bulk', { sourceRevision, laneRevisions, resourceCd: '700', items: [ref] }, withId ? randomUUID() : undefined);
+    expect((await order(await read())).statusCode).toBe(200);
+    const before = await read();
+    const response = await order(before);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().items).toEqual([]);
+    expect(response.json().laneRevisions['700']).toBe(before.laneRevisions['700']);
+    const completed = await request('completion', { ...before.ref, intent: 'complete', expectedCompleted: false }, withId ? randomUUID() : undefined);
+    expect(completed.statusCode, completed.body).toBe(200);
+    expect(completed.json().isCompleted).toBe(true);
+    const restored = await request('completion', { itemId, itemRevision: completed.json().itemRevision, overrideVersion: completed.json().overrideVersion,
+      intent: 'incomplete', expectedCompleted: true }, withId ? randomUUID() : undefined);
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json().isCompleted).toBe(false);
+  });
+
   it('rejects a changed destination without touching either lane and replays move, mount and shift', async () => {
     const before = await read();
     const { ref, laneRevisions, sourceRevision } = before;
