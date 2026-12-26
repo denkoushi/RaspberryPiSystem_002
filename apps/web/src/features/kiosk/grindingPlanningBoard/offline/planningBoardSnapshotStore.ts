@@ -16,7 +16,7 @@ import type { PlanningBoardGanttScale } from '../gantt/usePersistedPlanningBoard
 import type { PlanningBoardAllocation } from '../types';
 import type { Delta } from './planningBoardDifference';
 import type { AlternateRows, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
-import type { DBSchema, IDBPDatabase, IDBPObjectStore } from 'idb';
+import type { DBSchema, IDBPDatabase } from 'idb';
 
 export const MAX_SAVED_PLANNING_BOARD_SCOPES = 8;
 export function normalizeScope(query: KioskGrindingPlanningBoardQuery) {
@@ -51,51 +51,46 @@ export type Partition = { schemaVersion: 1; origin: string; devicePartition: str
 export type Identity = Partition & { siteKey: string };
 type Complete = Identity & BoardSnapshot;
 type SnapshotDelta = Pick<BoardSnapshot, 'fetchedAt' | 'display' | 'hasUnconfirmedWrites' | 'frozenDisplay'> & {
-  board: Delta; auxiliary: BoardAuxiliary; removed: string[]; count: number;
+  board: Delta; auxiliary: Record<string, { data?: unknown; fetchedAt: number | null }>; removed: string[]; count: number;
 };
-type Pointer = Identity & { delta?: SnapshotDelta; current?: string; previous?: string; display?: Display };
-export type Stored = Identity & (BoardSnapshot | PartialBoard);
+type Pointer = Identity & { current?: string; previous?: string; display?: Display };
+export type Stored = (Identity & (BoardSnapshot | PartialBoard)) |
+  // Legacy readers skip incomplete records and evict undated values first.
+  { delta: SnapshotDelta; complete?: never; fetchedAt?: never };
 export interface SnapshotDB extends DBSchema {
   snapshots: { key: string; value: Stored };
   lastDisplayed: { key: string; value: Pointer };
 }
 
-function overlay(base: Complete, pointer: Pointer): Complete {
-  const d = pointer.delta;
-  if (!d) return pointer.display && validDisplay(pointer.display) ? { ...base, display: pointer.display } : base;
+async function readDelta(db: IDBPDatabase<SnapshotDB>, ref: string) {
+  const { value, lost } = await readStored(db.transaction('snapshots'), ref + ':delta');
+  if (!lost && value === undefined) return;
+  return value && typeof value === 'object' && 'delta' in value ? value.delta ?? null : null;
+}
+
+function overlay(base: Complete, ref: string, d: SnapshotDelta | null | undefined): Complete | undefined {
+  if (d === undefined) return base;
+  if (!d) return;
   try {
     const { fields, unset, changed, removed, order } = d.board;
-    if (d.board.key !== pointer.current || !Array.isArray(d.removed) || !d.auxiliary || Array.isArray(d.auxiliary) ||
+    if (d.board.key !== ref || !Array.isArray(d.removed) || !d.auxiliary || Array.isArray(d.auxiliary) ||
       typeof d.auxiliary !== 'object' || (fields !== undefined && (!fields || typeof fields !== 'object' || Array.isArray(fields) || 'items' in fields)) ||
       (changed !== undefined && !Array.isArray(changed)) ||
-      [removed, unset, order].some(v => v !== undefined && (!Array.isArray(v) || !v.every(id => typeof id === 'string')))) return base;
+      [removed, unset, order].some(v => v !== undefined && (!Array.isArray(v) || !v.every(id => typeof id === 'string')))) return;
     const board = restoreBoard(base.board, d.board);
-    const auxiliary = { ...base.auxiliary, ...d.auxiliary };
+    const auxiliary = { ...base.auxiliary };
+    for (const [name, entry] of Object.entries(d.auxiliary)) {
+      auxiliary[name] = { data: 'data' in entry ? entry.data : base.auxiliary[name].data, fetchedAt: entry.fetchedAt };
+    }
     for (const name of d.removed) {
-      if (typeof name !== 'string' || !Object.hasOwn(base.auxiliary, name)) return base;
+      if (typeof name !== 'string' || !Object.hasOwn(base.auxiliary, name)) return;
       delete auxiliary[name];
     }
     const result = { ...base, board, auxiliary, fetchedAt: d.fetchedAt, display: d.display, hasUnconfirmedWrites: d.hasUnconfirmedWrites };
     if ('frozenDisplay' in d) result.frozenDisplay = d.frozenDisplay;
     else delete result.frozenDisplay;
-    if (valid(result, pointer) && board.items.length === d.count && new Set(board.items.map(row => row.itemId)).size === d.count) return result;
+    if (valid(result, base) && board.items.length === d.count && new Set(board.items.map(row => row.itemId)).size === d.count) return result;
   } catch { /* Ignore a malformed delta. */ }
-  return base;
-}
-
-type SnapshotStore = IDBPObjectStore<SnapshotDB, ['snapshots', 'lastDisplayed'], 'snapshots', 'readwrite'>;
-// Keep base keys immutable across tabs. Commit the replacement with the pointer.
-async function materialize(store: SnapshotStore, pointer: Pointer) {
-  const ref = pointer.current;
-  if (!ref || !pointer.delta) return;
-  const base = await store.get(ref);
-  if (!valid(base, pointer)) return;
-  const snapshot = overlay(base, pointer);
-  if (snapshot === base) return;
-  const next = ref.slice(0, ref.lastIndexOf(':') + 1) + crypto.randomUUID();
-  await store.put(snapshot, next);
-  await store.delete(ref);
-  return { ref: next, snapshot };
 }
 
 const failed = () => reportKioskException('window_error', new Error('Planning board snapshot save failed'));
@@ -194,7 +189,8 @@ export function createPlanningBoardSnapshotStore() {
   let partitionPromise: ReturnType<typeof partition> | undefined;
   let persistence: Promise<void> | undefined;
   let currentRef: string | undefined;
-  let verified: { ref: string; base: Complete } | undefined;
+  let verified: { ref: string; base: Complete; at: number } | undefined;
+  const damagedDeltas = new Set<string>();
   const scopes = new Map<string, BoardSnapshot>();
   const scopeRefs = new Map<string, string>();
   async function requestPersistence() {
@@ -229,8 +225,11 @@ export function createPlanningBoardSnapshotStore() {
       const pointer = await tx.objectStore('lastDisplayed').get(id);
       if (!pointer || !matches(pointer, device) || typeof pointer.siteKey !== 'string' || !pointer.siteKey) return;
       const prefix = id + ':' + JSON.stringify([1, pointer.siteKey]) + ':';
-      const keys = (await tx.objectStore('snapshots').getAllKeys()).filter(ref => ref.startsWith(prefix));
-      const entries = await Promise.all(keys.map(async ref => [ref, (await readStored(db.transaction('snapshots'), ref)).value] as const));
+      const keys = (await tx.objectStore('snapshots').getAllKeys()).filter(ref => ref.startsWith(prefix) && !ref.endsWith(':delta'));
+      const entries = await Promise.all(keys.map(async ref => {
+        const [{ value }, delta] = await Promise.all([readStored(db.transaction('snapshots'), ref), readDelta(db, ref)]);
+        return { ref, base: value, delta };
+      }));
       if (key !== getResolvedClientKey()) return;
       verified = undefined;
       scopes.clear();
@@ -239,11 +238,14 @@ export function createPlanningBoardSnapshotStore() {
       let currentKey: string | undefined;
       let previous: BoardSnapshot | undefined;
       let previousKey: string | undefined;
-      for (const [ref, snapshot] of entries) {
-        if (!valid(snapshot, pointer)) continue;
+      for (const { ref, base, delta } of entries) {
+        if (!valid(base, pointer)) continue;
+        const restored = overlay(base, ref, delta);
+        if (!restored) damagedDeltas.add(ref);
+        const snapshot = restored ?? base;
         if (ref === pointer.current) {
-          verified = { ref, base: snapshot };
-          current = overlay(snapshot, pointer);
+          if (restored) verified = { ref, base, at: Date.now() };
+          current = restored && pointer.display && validDisplay(pointer.display) ? { ...snapshot, display: pointer.display } : snapshot;
           currentKey = ref;
         } else if (ref === pointer.previous) {
           previous = snapshot;
@@ -302,11 +304,14 @@ export function createPlanningBoardSnapshotStore() {
     const checkedRef = checked?.current;
     const snapshot = { ...input, ...identity };
     if (!identity.siteKey || !optionalTime(input.fetchedAt) || (input.complete && !valid(snapshot, identity))) { failed(); return; }
-    const base = verified && verified.ref === checkedRef ? verified.base : undefined;
-    const delta = snapshot.complete && base && checkedRef && checked && matches(checked, device) && checked.siteKey === identity.siteKey &&
+    const base = verified && verified.ref === checkedRef && Math.abs(Date.now() - verified.at) < 3600000 ? verified.base : undefined;
+    const missingChips = input.complete && !Object.keys(input.auxiliary).some(isChipKey);
+    const prior = checkedRef && missingChips && !damagedDeltas.has(checkedRef) ? await readDelta(db, checkedRef) : undefined;
+    const latest = base && checkedRef ? overlay(base, checkedRef, prior) : undefined;
+    if (checkedRef && (prior === null || (base && !latest))) damagedDeltas.add(checkedRef);
+    const delta = snapshot.complete && base && checkedRef && !damagedDeltas.has(checkedRef) && checked && matches(checked, device) && checked.siteKey === identity.siteKey &&
       base.siteKey === identity.siteKey && JSON.stringify(base.scope) === JSON.stringify(snapshot.scope)
       ? difference(base.board, snapshot.board, checkedRef) : undefined;
-    const missingChips = input.complete && !Object.keys(input.auxiliary).some(isChipKey);
     const usable = !delta && typeof checkedRef === 'string' && await checkCurrent(db, checkedRef, identity, missingChips ? JSON.stringify(input.scope) : undefined);
     if (generation !== snapshotGeneration || key !== getResolvedClientKey()) return;
     if (input.complete) currentRef = undefined;
@@ -322,17 +327,22 @@ export function createPlanningBoardSnapshotStore() {
       const sitePrefix = prefix + JSON.stringify([1, identity.siteKey]) + ':';
       const scope = sitePrefix + JSON.stringify(input.scope) + ':';
       const partial = scope + 'partial';
-      let saved: Awaited<ReturnType<typeof materialize>>;
       if (snapshot.complete && delta && base && pointer.current === delta.key && await snapshots.getKey(delta.key)) {
-        if (missingChips && (Object.keys(base.auxiliary).some(isChipKey) || Object.keys(pointer.delta?.auxiliary ?? {}).some(isChipKey))) {
-          const chips = Object.entries(overlay(base, pointer).auxiliary).filter(([name]) => isChipKey(name));
+        if (missingChips && latest) {
+          const chips = Object.entries(latest.auxiliary).filter(([name]) => isChipKey(name));
           snapshot.auxiliary = { ...Object.fromEntries(chips), ...snapshot.auxiliary };
         }
         const { auxiliary, fetchedAt, display, hasUnconfirmedWrites } = snapshot;
-        const changed = Object.entries(auxiliary).filter(([name, value]) => replaceEqualDeep(base.auxiliary[name], value) !== base.auxiliary[name]);
-        pointer.delta = { board: delta, count: snapshot.board.items.length, fetchedAt, display, hasUnconfirmedWrites,
+        const changed: SnapshotDelta['auxiliary'] = {};
+        for (const [name, entry] of Object.entries(auxiliary)) {
+          const old = base.auxiliary[name];
+          if (!old || replaceEqualDeep(old.data, entry.data) !== old.data) changed[name] = entry;
+          else if (old.fetchedAt !== entry.fetchedAt) changed[name] = { fetchedAt: entry.fetchedAt };
+        }
+        await snapshots.put({ delta: { board: delta, count: snapshot.board.items.length, fetchedAt, display, hasUnconfirmedWrites,
           ...('frozenDisplay' in snapshot && { frozenDisplay: snapshot.frozenDisplay }),
-          auxiliary: Object.fromEntries(changed), removed: Object.keys(base.auxiliary).filter(name => !Object.hasOwn(auxiliary, name)) };
+          auxiliary: changed, removed: Object.keys(base.auxiliary).filter(name => !Object.hasOwn(auxiliary, name)) } }, delta.key + ':delta');
+        pointer.display = display;
         if (await snapshots.getKey(partial)) await snapshots.delete(partial);
         await pointers.put(pointer, id);
         await tx.done;
@@ -342,23 +352,29 @@ export function createPlanningBoardSnapshotStore() {
       }
       if (input.complete) {
         // A pointer moved since the check refers to a snapshot stored just now.
-        let previous = typeof pointer.current === 'string' && (usable || pointer.current !== checkedRef) ? pointer.current :
+        const previous = typeof pointer.current === 'string' && (usable || pointer.current !== checkedRef) ? pointer.current :
           typeof pointer.previous === 'string' && pointer.previous.startsWith(sitePrefix) ? pointer.previous : undefined;
-        if (previous === pointer.current) saved = await materialize(snapshots, pointer);
-        if (saved) previous = saved.ref;
+        if (checkedRef && damagedDeltas.has(checkedRef) && pointer.current === checkedRef) await snapshots.delete(checkedRef + ':delta');
         const ref = scope + crypto.randomUUID();
         nextRef = ref;
         if (snapshot.complete && pointer.current === checkedRef && typeof usable === 'object') {
-          const chips = saved && JSON.stringify(saved.snapshot.scope) === JSON.stringify(snapshot.scope)
-            ? Object.fromEntries(Object.entries(saved.snapshot.auxiliary).filter(([name]) => isChipKey(name))) : usable;
-          snapshot.auxiliary = { ...chips, ...snapshot.auxiliary };
+          const chips = checkedRef && !damagedDeltas.has(checkedRef) && prior && prior.board?.key === checkedRef
+            ? Object.entries(prior.auxiliary ?? {}).filter(([name, entry]) => isChipKey(name) && entry && typeof entry === 'object')
+            : [];
+          const auxiliary = { ...usable, ...snapshot.auxiliary };
+          if (chips.length && Array.isArray(prior?.removed)) {
+            for (const name of prior.removed) if (typeof name === 'string' && isChipKey(name)) delete auxiliary[name];
+          }
+          for (const [name, entry] of chips) auxiliary[name] = { data: 'data' in entry ? entry.data : usable[name]?.data, fetchedAt: entry.fetchedAt };
+          snapshot.auxiliary = valid({ ...snapshot, auxiliary }, identity) ? auxiliary : { ...usable, ...snapshot.auxiliary };
         }
         await snapshots.put(snapshot, ref);
         await pointers.put({ ...identity, current: ref, previous, display: input.display }, id);
         for (const other of await snapshots.getAllKeys()) {
-          if (other === ref || other === previous || !other.startsWith(prefix)) continue;
+          if (other.endsWith(':delta') || other === ref || other === previous || !other.startsWith(prefix)) continue;
           if (!other.startsWith(sitePrefix) || other.startsWith(scope) || (other === checkedRef && !usable) || (previous && other.startsWith(previous.slice(0, previous.lastIndexOf(':') + 1)) && !other.endsWith(':partial'))) {
             await snapshots.delete(other);
+            await snapshots.delete(other + ':delta');
           }
         }
       } else {
@@ -367,10 +383,9 @@ export function createPlanningBoardSnapshotStore() {
       }
       await tx.done;
       if (!sameSite) { scopes.clear(); scopeRefs.clear(); }
-      if (saved) remember(saved.ref, saved.snapshot);
       if (nextRef && snapshot.complete) {
         currentRef = nextRef;
-        verified = { ref: nextRef, base: snapshot };
+        verified = { ref: nextRef, base: snapshot, at: Date.now() };
         remember(nextRef, snapshot);
       }
     } catch (error) {
@@ -386,14 +401,21 @@ export function createPlanningBoardSnapshotStore() {
     scopeRefs.set(scope, ref);
   }
   async function trimScopes(db: IDBPDatabase<SnapshotDB>, id: string) {
-    const complete = (await db.getAllKeys('snapshots')).filter(ref => ref.startsWith(id + ':') && !ref.endsWith(':partial'));
+    const complete = (await db.getAllKeys('snapshots')).filter(ref => ref.startsWith(id + ':') && !ref.endsWith(':partial') && !ref.endsWith(':delta'));
     if (complete.length <= MAX_SAVED_PLANNING_BOARD_SCOPES) return;
-    const ranked = await Promise.all(complete.map(async ref => ({ ref, fetchedAt: (await readStored(db.transaction('snapshots'), ref)).value?.fetchedAt ?? -Infinity })));
+    const ranked = await Promise.all(complete.map(async ref => {
+      const { value } = await readStored(db.transaction('snapshots'), ref);
+      const delta = value && await readDelta(db, ref);
+      return { ref, fetchedAt: (delta?.board?.key === ref ? delta.fetchedAt : value?.fetchedAt) ?? -Infinity };
+    }));
     ranked.sort((a, b) => a.fetchedAt - b.fetchedAt);
     const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
     const pointer = await tx.objectStore('lastDisplayed').get(id);
     const others = ranked.filter(({ ref }) => ref !== pointer?.current && ref !== pointer?.previous);
-    for (const { ref } of others.slice(0, complete.length - MAX_SAVED_PLANNING_BOARD_SCOPES)) await tx.objectStore('snapshots').delete(ref);
+    for (const { ref } of others.slice(0, complete.length - MAX_SAVED_PLANNING_BOARD_SCOPES)) {
+      await tx.objectStore('snapshots').delete(ref);
+      await tx.objectStore('snapshots').delete(ref + ':delta');
+    }
     await tx.done;
     const retained = new Set(await db.getAllKeys('snapshots'));
     for (const [scope, ref] of scopeRefs) {
@@ -410,9 +432,7 @@ export function createPlanningBoardSnapshotStore() {
         const pointers = tx.objectStore('lastDisplayed');
         const pointer = await pointers.get(id);
         if (pointer && matches(pointer, device) && pointer.current === currentRef) {
-          if (pointer.delta) pointer.delta.display = display;
-          else pointer.display = display;
-          await pointers.put(pointer, id);
+          await pointers.put({ ...pointer, display }, id);
         }
         await tx.done;
       } catch { failed(); }
@@ -431,27 +451,19 @@ export function createPlanningBoardSnapshotStore() {
       if (!connection) return;
       const { db, device, id } = connection;
       await inOrder(id, order, async () => {
-        const { value: target } = await readStored(db.transaction('snapshots'), ref);
+        const [{ value: target }, delta] = await Promise.all([readStored(db.transaction('snapshots'), ref), readDelta(db, ref)]);
         if (key !== getResolvedClientKey()) return;
         const tx = db.transaction(['snapshots', 'lastDisplayed'], 'readwrite');
         const pointers = tx.objectStore('lastDisplayed');
         const pointer = await pointers.get(id);
         const stored = await tx.objectStore('snapshots').getKey(ref);
         if (stored && pointer && matches(pointer, device) && pointer.siteKey === selected.board.siteKey && valid(target, pointer) && pointer.current !== ref) {
-          try {
-            const saved = await materialize(tx.objectStore('snapshots'), pointer);
-            const previous = saved?.ref ?? (typeof pointer.current === 'string' ? pointer.current : pointer.previous);
-            delete pointer.delta;
-            await pointers.put({ ...pointer, current: ref, previous, display: selected.display }, id);
-            await tx.done;
-            if (saved) remember(saved.ref, saved.snapshot);
-            verified = { ref, base: target };
-            currentRef = ref;
-          } catch (error) {
-            try { tx.abort(); } catch { /* Already aborted. */ }
-            await tx.done.catch(() => undefined);
-            throw error;
-          }
+          const previous = typeof pointer.current === 'string' ? pointer.current : pointer.previous;
+          await pointers.put({ ...pointer, current: ref, previous, display: selected.display }, id);
+          await tx.done;
+          if (!overlay(target, ref, delta)) damagedDeltas.add(ref);
+          verified = { ref, base: target, at: Date.now() };
+          currentRef = ref;
         }
         await tx.done;
       });

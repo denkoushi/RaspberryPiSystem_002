@@ -12,7 +12,7 @@ import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../../features/kiosk/grin
 import { usePlanningBoardOffline } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
 import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardRefreshPhase';
-import { clearPlanningBoardLocalSnapshots } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotStore';
+import { clearPlanningBoardLocalSnapshots, createPlanningBoardSnapshotStore } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotStore';
 import { mockSnapshotDb } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotTestDb';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
@@ -90,7 +90,6 @@ describe('planning board offline page', () => {
     await advance(); if (waitForSecondProbe) await advance(5000);
   };
   it('restores the frozen projection, auxiliary reads, viewport and server clock into a fresh client and replaces them on recovery', async () => {
-    const db = mockSnapshotDb();
     localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
     current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhincd: 'PART-B', fhinmei: '部品B' });
     const chipsByPartKey = { '26-1041\0P-A\0PART-A': [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] };
@@ -110,17 +109,20 @@ describe('planning board offline page', () => {
     reachable = false;
     await advance(15000);
     const renderTime = sampledClock();
-    expect(db.current().board.items).toHaveLength(2);
-    expect(db.current().frozenDisplay?.items.map(item => item.itemId)).toEqual(['a']);
-    expect(db.current().hasUnconfirmedWrites).toBe(true);
+    const savedStore = createPlanningBoardSnapshotStore();
+    const saved = (await savedStore.restore())!;
+    abortPut();
+    expect(saved.board.items).toHaveLength(2);
+    expect(saved.frozenDisplay?.items.map(item => item.itemId)).toEqual(['a']);
+    expect(saved.hasUnconfirmedWrites).toBe(true);
     // Recovery can fetch chips for more parts than the frozen projection shows.
-    const auxiliary = db.current().auxiliary;
+    const auxiliary = { ...saved.auxiliary };
     const chipKey = Object.keys(auxiliary).find(key => key.startsWith('chips:'))!;
     const chipScope = JSON.parse(chipKey.slice(6));
     chipScope.parts.push(JSON.stringify(['26-1041', 'P-C', 'PART-C']));
     auxiliary['chips:' + JSON.stringify(chipScope)] = auxiliary[chipKey]!;
     delete auxiliary[chipKey];
-    abortPut();
+    await savedStore.save({ ...saved, auxiliary });
     await advance();
     cleanup();
     put.mockClear();
@@ -151,8 +153,9 @@ describe('planning board offline page', () => {
     expect(control.snapshot.phase).toBe('online');
     expect(screen.getByText('更新後')).toBeVisible();
     expect(control.restored).toBeUndefined();
-    expect(db.current().frozenDisplay).toBeUndefined();
-    expect(db.current().hasUnconfirmedWrites).toBe(false);
+    const recovered = (await savedStore.restore())!;
+    expect(recovered.frozenDisplay).toBeUndefined();
+    expect(recovered.hasUnconfirmedWrites).toBe(false);
   });
   it('restores the Gantt scroll offset and retains per-participant HTTP dates', async () => {
     mockSnapshotDb();
