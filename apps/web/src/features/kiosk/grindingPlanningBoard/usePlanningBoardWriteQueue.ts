@@ -339,8 +339,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
       });
     }
     current.writes.push(queued);
-    // Read again after the independent save so an older GET cannot clear its acknowledgement.
-    current.recovery?.abort.abort();
+    // A guarded successor can use the placement read already in flight.
+    if (!current.placements.length || write.localRequest?.operationType === 'placements' ||
+        ![...current.requiredLanes].some(key => guardsLane(queued, key))) current.recovery?.abort.abort();
     changed();
     if (current.running) return true;
     current.running = true;

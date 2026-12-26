@@ -1,11 +1,13 @@
 import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 
+import { planningBoardItemResource } from '../planningBoardItemResource';
 import { sharePlanningBoardItem, sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
 import { openOutbox } from './planningBoardOutboxRecord';
 import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
+import { checkPlacedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
 import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
 import { MAX_REBUILDS, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
@@ -193,7 +195,7 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
   next.updatedAt = Date.now();
 }
 
-export type OutboxData = PieceData & AdvancedData & { movedPositions?: Record<string, MovedPositions>; resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: (Operation & RestoreDisplay)[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
+export type OutboxData = PieceData & AdvancedData & { placedLanes?: Record<string, Record<string, string>>; movedPositions?: Record<string, MovedPositions>; resourceCapacity?: Record<string, Capacity & { siteKey?: string }>; sameModelResourceGroups?: Record<string, Groups>; originals?: Record<number, Board>; decisions?: Decision[]; sequence: number; operations: (Operation & RestoreDisplay)[]; bases: Record<string, Board>; baseQueries?: Record<string, BaseQuery> };
 export type PairParts = Array<{ partName: string; partCode: string }>;
 const MAX_RETRY_DELAY_MS = 300_000;
 const MAX_UNREADABLE = 10;
@@ -307,7 +309,9 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       }
       op.expected = { ...expected, items: versions(op).items };
       op.dependencyIds = data.operations.filter(o => overlaps(o, op)).map(o => o.operationId);
-      if (!data.bases[key] || !data.operations.some(o => sameScope(o, op))) {
+      const keepPlaced = data.placedLanes?.[key] && data.bases[key]?.snapshotId === board.snapshotId;
+      if (!data.bases[key] || (!keepPlaced && !data.operations.some(o => sameScope(o, op)))) {
+        delete data.placedLanes?.[key];
         data.bases[key] = { ...board, items: sharePlanningBoardItems(data.bases[key]?.items, board.items) };
         if (completionFilter != null && dueSource != null) {
           data.baseQueries ??= {};
@@ -326,6 +330,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   }
   async function replay(): Promise<void> {
     await exclusive('planning-board:' + devicePartition, async () => {
+      const defer = (sequence: number) => commit(d => {
+        const item = d.operations.find(o => o.sequence === sequence)!;
+        item.retryAt = retryAt(++item.attempts);
+      });
       const initial = await read();
       options.changed(initial);
       for (let index = 0; index < initial.operations.length; index++) {
@@ -337,7 +345,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
         if (op.schemaVersion !== 1 || op.devicePartition !== devicePartition ||
             ((op.retryAt ?? 0) > Date.now() && op.retryAt! - Date.now() <= MAX_RETRY_DELAY_MS)) continue;
         const prior = op;
-        if (data.operations.some(o => o.sequence < sequence && (prior.dependencyIds.includes(o.operationId) || overlaps(o, prior)))) continue;
+        if (data.operations.some(o => o.sequence < sequence && (prior.dependencyIds.includes(o.operationId) || overlaps(o, prior) || waitsForDeparture(data, o, prior)))) continue;
         const key = scopeKey(op);
         if (!data.bases[key]) continue;
         const check = checks.get(data);
@@ -368,10 +376,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           try {
             resolved = await resolveBoardOperation(op, data.originals?.[sequence] ?? data.bases[key], data.baseQueries?.[key], data);
           } catch {
-            await commit(d => {
-              const item = d.operations.find(o => o.sequence === sequence)!;
-              item.retryAt = retryAt(++item.attempts);
-            });
+            await defer(sequence);
             continue;
           }
           if (!options.current(op)) return;
@@ -393,6 +398,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               (d.originals ??= {})[next.sequence] ??= sameScope(next, current) ? before : d.bases[scopeKey(next)];
             }
             delete d.originals?.[sequence];
+            delete d.placedLanes?.[key];
             d.bases[key] = board;
             if (pairs) (d.pairs ??= {})[current.siteKey] = pairs;
             if (minutes) (d.resourceMinutes ??= {})[current.siteKey] = minutes;
@@ -414,6 +420,19 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           op = data.operations.find(o => o.sequence === sequence)!;
         }
         if (!options.current(op)) return;
+        const lanes = placedGuards(data, op, key);
+        if (lanes.length) {
+          let apply;
+          try { apply = await checkPlacedLanes(data, op, key, lanes); }
+          catch {
+            await defer(sequence);
+            continue;
+          }
+          if (!options.current(op)) return;
+          data = await commit(apply);
+          op = structuredClone(data.operations.find(o => o.sequence === sequence)!);
+          if (op.state === 'conflict' || !options.current(op)) continue;
+        }
         const { operationId, operatedAt } = op;
         await commit(d => {
           const current = d.operations.find(o => o.operationId === operationId)!;
@@ -478,6 +497,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           }
           acceptSettings(d, op, result);
           acceptAdvanced(d, op, result, base);
+          // Placements check items, never the old lane hashes.
+          if (op.operationType === 'placements') result = { ...result, laneRevisions: undefined, testBars: undefined };
           const rows = new Map(result.items.map(item => [item.itemId, item]));
           const provedItems = new Map(op.expected.items.map(item => [item.itemId, item]));
           const updateBoard = (target: Board, full: boolean): Board => {
@@ -512,6 +533,11 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                 if (op.operationType === 'arrival' || op.operationType === 'first-process-arrival') return i;
                 if (op.operationType === 'due-scope') return { ...i, itemRevision: updated.itemRevision, version: updated.version,
                   effectiveDueDate: updated.effectiveDueDate, alternateRank: updated.alternateRank };
+                if (full && op.operationType === 'placements') {
+                  markPlacedLane(d, key, planningBoardItemResource(i));
+                  markPlacedLane(d, key, planningBoardItemResource(updated));
+                  if (!provedItems.has(i.itemId) && result.previousItemRevisions?.[i.itemId] !== i.itemRevision) return i;
+                }
                 if (full) return sharePlanningBoardItem(i, updated);
                 const proved = provedItems.get(i.itemId);
                 return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||

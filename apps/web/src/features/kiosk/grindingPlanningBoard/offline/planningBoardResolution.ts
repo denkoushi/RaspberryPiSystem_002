@@ -81,7 +81,7 @@ function targets(op: Operation, latest: LatestSettings) {
   return ('itemId' in p ? [p] : op.expected.items).flatMap(row => fields.map(field => boardTarget(field, row.itemId)));
 }
 
-export async function resolveBoardOperation(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
+export async function readRecoveryBoard(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined) {
   const board: Board = await getKioskGrindingPlanningBoardSnapshot({
     category: op.category, scheduleSource: op.scheduleSource, view: base.view, includePieces: base.pieceCapabilities?.includePieces,
     plant: op.plant as import('../../../../api/domains/production-schedule/grinding-planning-board').PlanningBoardPlant, completionFilter: query?.completionFilter as 'all' | 'incomplete',
@@ -89,6 +89,11 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
   });
   if (board.siteKey !== op.siteKey || board.category !== op.category || board.view !== base.view || !board.sourceRevision ||
       !Array.isArray(board.items) || !Array.isArray(board.registeredFseibans)) throw new Error('Invalid recovery board');
+  return board;
+}
+
+export async function resolveBoardOperation(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
+  const board = await readRecoveryBoard(op, base, query);
   const p = op.payload as BoardPayload;
   const latest = await readSettings(op);
   const keys = targets(op, latest), times: Record<string, number> = {}, own = new Set<string>();

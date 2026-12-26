@@ -221,3 +221,42 @@ it('undo without an answer keeps the old null rank and resolves reversed anchors
   reanchor(request, () => ['a','b','c']);
   expect(request.placements[0]).toMatchObject({ after: null, before: 'a' });
 });
+
+it.each([true, false])('reuses the in-flight read for a legacy move just after placement acknowledgement (destination only=%s)', async partial => {
+  const moved = { ...items[0]!, effectiveResourceCd: 'B', alternateRank: 1_000_000, version: 2, itemRevision: 'saved-a' };
+  const revisions = { A: 'fresh-a', B: 'fresh-b' };
+  let finish!: () => void;
+  const read = new Promise<void>(resolve => { finish = resolve; });
+  const refresh = vi.fn(async () => {
+    await read;
+    return { isError: false, data: { items: [moved, ...items.slice(1)], sourceRevision: 'v2', laneRevisions: revisions } };
+  });
+  const options = { scope: 'test', items, order: [], sourceRevision: 'v', laneRevisions: { A: 'old-a', B: 'old-b' },
+    refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() };
+  const hook = renderHook(() => usePlanningBoardWriteQueue(options));
+  const common = { itemIds: ['a'], seibans: ['S'], laneResources: ['A', 'B'], apply: (d: Parameters<PlanningBoardWrite['apply']>[0]) => d };
+  await act(async () => {
+    hook.result.current.enqueue({ ...common, label: 'place',
+      localRequest: { operationType: 'placements', payload: { placements: [{ resourceCd: 'B', after: null, before: null,
+        items: [{ ...ref('a'), expectedMountedResourceCd: null }] }] } },
+      save: async () => ({ items: [moved], sourceRevision: 'v2', laneRevisions: partial ? { B: 'fresh-b' } : undefined }) });
+  });
+  expect(refresh).toHaveBeenCalledOnce();
+  const sent = vi.fn();
+  await act(async () => {
+    hook.result.current.enqueue({ ...common, label: 'move', skipBoardRefresh: true, affectsLoad: false,
+      save: async ctx => {
+        const lanes = ctx.laneGuard('grinding', common.laneResources).laneRevisions;
+        sent(lanes);
+        if (lanes?.A !== revisions.A || lanes.B !== revisions.B) throw { response: { status: 409 } };
+        return { laneRevisions: { A: 'done-a', B: 'done-b' } };
+      } });
+    expect(sent).not.toHaveBeenCalled();
+    finish();
+  });
+  expect(sent).toHaveBeenCalledExactlyOnceWith(revisions);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(options.onError).not.toHaveBeenCalled();
+  expect(hook.result.current.pending).toBe(false);
+  hook.unmount();
+});
