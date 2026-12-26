@@ -10,6 +10,7 @@ import { getLocalLlmRuntimeController } from '../inference/runtime/get-local-llm
 import type { LocalLlmRuntimeControllerPort } from '../inference/runtime/local-llm-runtime-control.port.js';
 import { getImageOcrLayoutPort } from '../ocr/image-ocr-runtime.js';
 import type { ImageOcrLayoutResult } from '../ocr/ports/image-ocr-layout.port.js';
+import { matchesGuideTarget } from './business-hermes-guide-match.js';
 import { hasUnsupportedTorque } from './business-hermes-guide-torque.js';
 
 export const BUSINESS_HERMES_EVENT_CODES = ['USER_REQUEST', 'TORQUE_NG', 'PROCEDURE_LOAD_ERROR', 'CHECK_REQUIRED'] as const;
@@ -502,6 +503,9 @@ export class BusinessHermesService {
     if ('status' in context) return context;
     const evidence = [context.evidence];
     if (!context.procedureBody) return this.unavailable(input, evidence, 'PROCEDURE_BODY_UNAVAILABLE');
+    if (!matchesGuideTarget(context.procedureBody, context.bolt)) {
+      return { status: 'unknown', uiRevision: input.uiRevision, message: null, targetKey: null, evidence, reasonCode: 'PROCEDURE_TARGET_MISMATCH' };
+    }
     const config = this.config;
     if (!isConfigured(config)) return this.unavailable(input, evidence, 'HERMES_NOT_CONFIGURED');
 

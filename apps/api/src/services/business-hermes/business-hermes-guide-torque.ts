@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { toNewtonMetresOrNull } from '../torque-wrenches/torque-upper-limit-ng.policy.js';
 
-type GuideBolt = {
+export type GuideBolt = {
   nominalTorque: Prisma.Decimal;
   lowerLimit: Prisma.Decimal;
   upperLimit: Prisma.Decimal;
@@ -12,7 +12,10 @@ type GuideBolt = {
 const NUMBER = String.raw`\d+(?:,\d{3})*(?:\.\d+)?`;
 const RANGE = String.raw`[〜~\-‐‑–—−]|から`;
 const SEPARATORS = '·・⋅∙•.\\-‐‑−*×';
-const TORQUE_UNIT = String.raw`[(\s]*((?:kgf?|gf|lbf?|ozf?|[ckm]?N)\s*[${SEPARATORS}]?\s*(?:[cm]?m|ft|in)|(?:ニュートン|キログラム)[^\s\d、。]*)(?![A-Za-z])`;
+const FORCE_UNIT = '(?:kgf?|gf|lbf?|ozf?|[ckm]?N)';
+export const STARTS_WITH_FORCE = new RegExp(String.raw`^[(\s]*${FORCE_UNIT}(?![a-z]{3,})`, 'i');
+export const ENDS_WITH_FORCE = new RegExp(String.raw`(?<![a-z])${FORCE_UNIT}\s*[${SEPARATORS}]?\s*$`, 'i');
+const TORQUE_UNIT = String.raw`[(\s]*(${FORCE_UNIT}\s*[${SEPARATORS}]?\s*(?:[cm]?m|ft|in)|(?:ニュートン|キログラム)[^\s\d、。]*)(?![A-Za-z])`;
 const STARTS_WITH_TORQUE_UNIT = new RegExp(`^${TORQUE_UNIT}`, 'i');
 const STARTS_WITH_RANGE_END = new RegExp(String.raw`^\s*(?:${RANGE})\s*${NUMBER}${TORQUE_UNIT}`, 'i');
 const STARTS_WITH_COUNTER = /^\s*(?:回|本(?!締)|個|つ|点|周|台|枚|番|段|[箇かカヶ]所|ページ|秒|分|時(?!計)|度)/;
@@ -23,17 +26,18 @@ const ENDS_WITH_TORQUE = /トルク(?!レンチ)[^\d、。]{0,8}$/;
 /** 値に付いた負号。範囲や箇条書きのハイフンは除く。 */
 const ENDS_WITH_MINUS = /(?:^|[^\dA-Za-z)#°%。\s])\s*[-−]$/;
 const ENDS_WITH_NAME = /(?:(?:製番|番号|No\.?|pageIndex)[\s:「(*]*は?|(?:マーカー|ボルト|丸数字|ページ|手順))[\s:「(*]*$/i;
-/** ボルトの呼び「M8」「M8x25」。「M8 x 25 N·m」の 25 は寸法とみなさない。 */
-const THREAD = new RegExp(String.raw`(?<![A-Za-z\d])M\s*\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)*(?![\d.]*\d|${TORQUE_UNIT})`, 'g');
+export const THREAD_PATTERN = String.raw`(?<![A-Za-z\d])M\s*(\d+(?:\.\d+)?)(?:\s*[x×*]\s*(\d+(?:\.\d+)?))*`;
+// 回答では「M8 x 25 N·m」の 25 を寸法として隠さない。
+const THREAD = new RegExp(String.raw`${THREAD_PATTERN}(?![\d.]*\d|${TORQUE_UNIT})`, 'g');
 /** 「ABC-0025」のような文字で始まる番号。「N·m-26」「Nm-26」は番号ではない。 */
 const CODE = new RegExp(String.raw`(?<![A-Za-z\d])(?<![A-Za-z][${SEPARATORS}])(?!(?:kgf?|[ckm]?N)[-.]?c?m)[A-Za-z][A-Za-z\d]*(?:[-_.]?[A-Za-z\d]+)*`, 'g');
 
-const normalize = (text: string) => text.normalize('NFKC');
+export const normalize = (text: string) => text.normalize('NFKC');
 const isNumber = (text: string) => new RegExp(`^${NUMBER}$`).test(text);
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
 
 /** N·m に換算する。読めない単位は null。 */
-const toNewtonMetres = (value: Prisma.Decimal.Value, unit: string) =>
+export const toNewtonMetres = (value: Prisma.Decimal.Value, unit: string) =>
   toNewtonMetresOrNull(value, unit.replace(new RegExp(`[${SEPARATORS}]`, 'g'), '·'));
 
 /** 「M5×10 / 炭素鋼 / 12.9」の 12.9 のような、呼びの中の数だけの部分を # に置き換える。トルクと紛れないよう、前の部分か「強度区分」に続くときだけ。 */
@@ -58,13 +62,13 @@ function maskKnownNames(text: string, context: string[], procedureBody: string):
     .replace(THREAD, '#');
 }
 
-function readNumbers(text: string) {
+export function readNumbers(text: string) {
   return [...text.matchAll(new RegExp(NUMBER, 'g'))].map((match) => {
     const before = text.slice(Math.max(0, match.index - 40), match.index);
     const after = text.slice(match.index + match[0].length, match.index + match[0].length + 40);
     const value = new Prisma.Decimal(`${ENDS_WITH_MINUS.test(before) ? '-' : ''}${match[0].replaceAll(',', '')}`);
     const unit = (STARTS_WITH_TORQUE_UNIT.exec(after) ?? STARTS_WITH_RANGE_END.exec(after))?.[1];
-    return { before, after, value, unit, torque: unit ? toNewtonMetres(value, unit) : null };
+    return { digits: match[0].split('.')[1]?.length ?? 0, before, after, value, unit, torque: unit ? toNewtonMetres(value, unit) : null };
   });
 }
 
