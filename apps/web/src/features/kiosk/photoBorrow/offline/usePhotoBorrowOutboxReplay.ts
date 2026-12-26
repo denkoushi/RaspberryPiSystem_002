@@ -2,8 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { toolsQueryKeys } from '../../../../api/queryKeys/tools';
-import { isKioskOffline, subscribeKioskOffline } from '../../connectivity/kioskConnectivityState';
 import { usePlanningBoardOfflineConfig } from '../../grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
+import { startOutboxReplayTriggers } from '../../outboxReplayTriggers';
 
 import { hasStoredPhotoBorrowOutboxRecords, subscribePhotoBorrowOutboxPresence } from './photoBorrowOutboxPresence';
 import { photoBorrowOutboxRunner } from './photoBorrowOutboxRunner';
@@ -21,20 +21,10 @@ export function usePhotoBorrowOutboxReplay() {
     const flush = () => {
       void photoBorrowOutboxRunner.flush().catch(error => console.warn('Photo borrow offline replay failed', error));
     };
-    let wasOffline = isKioskOffline();
-    const unsubscribe = subscribeKioskOffline(() => {
-      const offline = isKioskOffline();
-      if (wasOffline && !offline) flush();
-      wasOffline = offline;
-    });
-    flush();
-    const timer = window.setInterval(flush, 30_000);
-    window.addEventListener('online', flush);
+    const stop = startOutboxReplayTriggers(flush);
     return () => {
-      unsubscribe();
+      stop();
       off();
-      window.clearInterval(timer);
-      window.removeEventListener('online', flush);
     };
   }, [active, queryClient]);
 }
