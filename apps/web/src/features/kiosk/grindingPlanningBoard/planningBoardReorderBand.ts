@@ -1,4 +1,6 @@
-import { planningBoardRankBand, type GrindingPlanningBoardBar } from '@raspi-system/shared-types';
+import { planningBoardRankBand, type GrindingPlanningBoardBar, type GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
+
+import { planningBoardItemResource } from './planningBoardItemResource';
 
 /**
  * 並べ替えで2本の棒を同じ帯として扱うか。API の並べ替え(write.ts)と同じ帯で比べる:
@@ -9,11 +11,17 @@ export function samePlanningBoardReorderBand(left: GrindingPlanningBoardBar, rig
   return planningBoardRankBand(left, enteredBand) === planningBoardRankBand(right, enteredBand);
 }
 
+/** A lane holding test bars is saved as one mixed order; other lanes save the moved bar beside its target. */
+export function reordersWithTestBars(item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, testBars: readonly GrindingPlanningBoardTestBar[]) {
+  return item.kind === 'test' || target.kind === 'test' ||
+    testBars.some(bar => !bar.isCompleted && !bar.deletedAt && bar.resourceCd === planningBoardItemResource(item));
+}
+
 export const isPendingPlanningTestBar = (item: GrindingPlanningBoardBar) => item.itemId.startsWith('test:pending:');
 
 /** Ranks that show `itemIds` in order at once. Test bars keep their stored rank until the save answers, so the others are spread around them. */
-export function shownOrderRanks(itemIds: readonly string[], testBars: readonly GrindingPlanningBoardBar[]): Map<string, number> {
-  const stored = new Map(testBars.map(bar => [bar.itemId, bar.alternateRank]));
+export function shownOrderRanks(itemIds: readonly string[], testBars: readonly GrindingPlanningBoardBar[], movedIds: readonly string[] = []): Map<string, number> {
+  const stored = new Map(testBars.filter(bar => !movedIds.includes(bar.itemId)).map(bar => [bar.itemId, bar.alternateRank]));
   const fixed = itemIds.flatMap((id, index) => stored.get(id) == null ? [] : [{ index, rank: stored.get(id)! }]);
   if (!fixed.length || fixed.some((slot, n) => n > 0 && slot.rank <= fixed[n - 1]!.rank)) return new Map(itemIds.map((id, index) => [id, index + 1]));
   return new Map(itemIds.map((id, index) => {

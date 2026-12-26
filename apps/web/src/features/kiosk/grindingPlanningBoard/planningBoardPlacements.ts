@@ -57,7 +57,7 @@ const tableLane = (resourceCd: string | null, items: readonly Item[], tests: rea
   planningBoardRankedLane(items.filter(i => !i.isCompleted && planningBoardItemResource(i) === resourceCd),
     tests.filter(t => !t.deletedAt && !t.isCompleted && t.resourceCd === resourceCd), order, board);
 
-/** The reachable table position nearest to `rank`, beside a bar this one can be ordered against. Undefined: there is no such bar. */
+/** The reachable table position nearest to `rank`, beside a bar this one can be ordered against. Undefined: this is the first bar to be ranked. */
 export function rankMove(item: Item, rank: number, items: readonly Item[], tests: readonly GrindingPlanningBoardTestBar[], order: string[], board?: Board) {
   const { ranked } = tableLane(planningBoardItemResource(item), items, tests, order, board);
   const others = ranked.filter(i => i.itemId !== item.itemId), wanted = Math.min(rank - 1, others.length);
@@ -69,7 +69,10 @@ export function rankMove(item: Item, rank: number, items: readonly Item[], tests
       if (!move || Math.abs(slot - wanted) < Math.abs(move.rank - 1 - wanted)) move = { target, placement, rank: slot + 1 };
     }
   });
-  return move && { ...move, exact: move.rank - 1 === wanted, moved: ranked[move.rank - 1]?.itemId !== item.itemId };
+  const from = ranked.findIndex(i => i.itemId === item.itemId), slot = move ? move.rank - 1 : from;
+  const exact = slot === wanted;
+  if (move && slot !== from) return { ...move, exact, moved: true as const };
+  return from >= 0 && others.length ? { rank: from + 1, exact, moved: false as const } : undefined;
 }
 
 /** Undefined keeps the write on its previous route; null means the bar already has the chosen position. */
