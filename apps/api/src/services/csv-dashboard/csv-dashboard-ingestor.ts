@@ -35,7 +35,9 @@ import {
   calculateDataHash,
   validateProductionScheduleRow,
 } from './csv-dashboard-row-normalizer.js';
-import { computeCsvDashboardDedupDiff } from './diff/csv-dashboard-diff.js';
+import { computeCsvDashboardDedupDiff, UNCHANGED_ROW_MAX_REFRESH_DAYS } from './diff/csv-dashboard-diff.js';
+import { toFkojunstMailNormalizedRow } from '../production-schedule/fkojunst-status-mail-sync.pipeline.js';
+import { buildFkojunstMailStatusKey } from '../production-schedule/fkojunst-mail-status-key.js';
 import { CsvDashboardDedupCleanupService } from './csv-dashboard-dedup-cleanup.service.js';
 import { findCsvDashboardRowsByDataHashes } from './csv-dashboard-existing-rows-by-hash.reader.js';
 import {
@@ -49,7 +51,36 @@ const UNCHANGED_ROW_REFRESH_DASHBOARD_IDS = new Set([
   PRODUCTION_SCHEDULE_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
   PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID,
+  PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID,
 ]);
+
+function toFkojunstStatusMailKeyedRow(rowData: unknown) {
+  const { row } = toFkojunstMailNormalizedRow('', rowData as Record<string, unknown>);
+  return row ? { key: buildFkojunstMailStatusKey(row), hasUnparseableDate: row.hasUnparseableDate } : null;
+}
+
+// 飛ばす行は37日前より後に書いた行だけなので、それより後の取り込みになり得る行は、始まりが直近38日の
+// 取り込みにしか無い(1日は取り込みの長さの余裕)。取り込み番号の無い行は、番号のある行より後にはならない。
+async function findFkojunstStatusMailUnparseableDateKeys(incoming: Array<{ data: NormalizedRowData }>): Promise<Set<string>> {
+  const dashboardId = PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID;
+  const recent = await prisma.$queryRaw<Array<Record<string, string | null>>>`
+    SELECT "rowData"->>'FKOJUN' AS "FKOJUN", "rowData"->>'FKOTEICD' AS "FKOTEICD",
+      "rowData"->>'FSEZONO' AS "FSEZONO", "rowData"->>'FUPDTEDT' AS "FUPDTEDT"
+    FROM "CsvDashboardRow"
+    WHERE "csvDashboardId" = ${dashboardId}
+      AND "sourceIngestRunId" = ANY(ARRAY(
+        SELECT "id" FROM "CsvDashboardIngestRun"
+        WHERE "csvDashboardId" = ${dashboardId}
+          AND "startedAt" > (now() AT TIME ZONE 'UTC') - make_interval(days => ${UNCHANGED_ROW_MAX_REFRESH_DAYS + 1}::int)
+      ))
+  `;
+  const keys = new Set<string>();
+  for (const rowData of [...incoming.map((row) => row.data), ...recent]) {
+    const row = toFkojunstStatusMailKeyedRow(rowData);
+    if (row?.hasUnparseableDate) keys.add(row.key);
+  }
+  return keys;
+}
 
 /**
  * CSVダッシュボード取り込みサービス
@@ -249,11 +280,18 @@ export class CsvDashboardIngestor {
             })
           : [];
 
+        const unparseableDateKeys = dashboardId === PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID
+          ? await findFkojunstStatusMailUnparseableDateKeys(normalizedRows)
+          : new Set<string>();
         const skipUnchangedRowsWithinRefreshWindow = UNCHANGED_ROW_REFRESH_DASHBOARD_IDS.has(dashboardId);
         const diff = computeCsvDashboardDedupDiff({
           dashboardId,
           incomingRows: ingestRows,
-          existingRows,
+          // 日時の読めない行がある工程は、取り込みの順を進めるため、書き直す時期を過ぎた行として扱う。
+          existingRows: unparseableDateKeys.size === 0 ? existingRows : existingRows.map((row) =>
+            unparseableDateKeys.has(toFkojunstStatusMailKeyedRow(row.rowData)?.key ?? '')
+              ? { ...row, occurredAt: new Date(0) }
+              : row),
           completedValue: CsvDashboardIngestor.COMPLETED_PROGRESS_VALUE,
           options: isProductionScheduleDashboard
             ? {
@@ -265,7 +303,8 @@ export class CsvDashboardIngestor {
               ? {
                   firstIncomingHashWins: true,
                   refreshSourceMetadataOnDuplicate: true,
-                  preferLaterUnparseableDuplicate: true
+                  preferLaterUnparseableDuplicate: true,
+                  skipUnchangedRowsWithinRefreshWindow
                 }
               : {
                   skipUnchangedRowsWithinRefreshWindow

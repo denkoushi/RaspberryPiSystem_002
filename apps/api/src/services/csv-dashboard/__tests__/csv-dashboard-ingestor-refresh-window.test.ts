@@ -19,6 +19,7 @@ vi.mock('../../../lib/prisma.js', () => ({ prisma: {
   csvDashboardIngestRun: { create: mocks.createRun, update: mocks.updateRun, findMany: vi.fn().mockResolvedValue([]) },
   csvDashboardRow: { findMany: mocks.findRows, createMany: mocks.createMany, update: mocks.updateRow },
   productionScheduleSessakuPieceSet: { findMany: vi.fn().mockResolvedValue([]) },
+  $queryRaw: vi.fn().mockResolvedValue([]),
   $executeRaw: vi.fn(),
   $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback({
     csvDashboardIngestRun: { update: mocks.updateRun }, $queryRaw: vi.fn(), $executeRaw: vi.fn(),
@@ -48,7 +49,7 @@ describe('CsvDashboardIngestor unchanged row refresh', () => {
     [PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID, true],
     [PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID, true],
     [PRODUCTION_SCHEDULE_DASHBOARD_ID, true],
-    [PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID, false],
+    [PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID, true],
     ['other-dashboard', false],
   ])('enables the option only for target dashboards: %s', async (dashboardId, enabled) => {
     const spy = vi.spyOn(diffModule, 'computeCsvDashboardDedupDiff');
