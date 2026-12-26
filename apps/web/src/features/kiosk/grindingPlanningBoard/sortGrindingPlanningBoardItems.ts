@@ -137,7 +137,7 @@ function compareGrindingPlanningBoardItems(
   );
 }
 
-type ProcessOrders = Partial<Pick<GrindingPlanningBoardResponse, 'category' | 'resourceCategories' | 'processStates'>>;
+export type ProcessOrders = Partial<Pick<GrindingPlanningBoardResponse, 'category' | 'resourceCategories' | 'processStates'>>;
 
 export function planningBoardResourceState(board: ProcessOrders | undefined, resource: string) {
   const process = board?.category === 'all' ? board.resourceCategories?.[resource] : undefined;

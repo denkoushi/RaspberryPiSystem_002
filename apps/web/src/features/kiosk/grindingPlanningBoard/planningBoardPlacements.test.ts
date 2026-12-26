@@ -10,6 +10,7 @@ import { planningBoardDisplayRanks } from './planningBoardDisplayRanks';
 import { buildPlacement, placementGroups, projectPlacements, rankMove, reanchor, restoreGroups } from './planningBoardPlacements';
 import { placementWrites } from './planningBoardPlacementWrites';
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { advancePlacedLanes } from './planningBoardWriteProjection';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
@@ -323,4 +324,16 @@ it('anchors a drop in the order of its own process on the combined board', () =>
   const { placements } = buildPlacement(bulk(['t', 'x', 's'], ['x']), rows, merged, [], board)!;
   expect(placements).toMatchObject([{ after: 't', before: 's' }]);
   expect(shown(projectPlacements(rows, merged, { placements }, undefined, board))).toEqual(['t', 'x', 's']);
+});
+
+it.each([[['T', 'S'], 'new'], [['S', 'T'], 'old']])('advances a waiting lane guard only while its process order is unchanged (%j)', (order, revision) => {
+  const processes = (registeredFseibans: string[]) => ({ category: 'all' as const, resourceCategories: { A: 'cutting' as const },
+    processStates: { cutting: { registeredFseibans, uncheckedFseibans: [] } } }) as unknown as Parameters<typeof buildPlacement>[4];
+  const rows = [bar('s', null), { ...bar('t', null), fseiban: 'T' }, bar('x', 1_000_000)] as Item[];
+  const write = { label: '', itemIds: [], seibans: [], laneResources: ['A'], laneBaseline: { A: 'old' }, apply: d => d, save: async () => ({}) } as PlanningBoardWrite;
+  const waiting = { ...write };
+  const op = { operationType: 'placements' as const, payload: { placements: [{ resourceCd: 'A', items: [ref('x')], after: null, before: 't' }] } };
+  advancePlacedLanes([{ op, items: rows, order: ['S', 'T'], write: { ...write, viewedProcesses: processes(['T', 'S']) }, result: {} }], [waiting], new Set(['A']),
+    { sourceRevision: 'v2', items: rows, registeredFseibans: ['S', 'T'], laneRevisions: { A: 'new' }, ...processes(order) } as Parameters<typeof advancePlacedLanes>[3]);
+  expect(waiting.laneBaseline).toEqual({ A: revision });
 });

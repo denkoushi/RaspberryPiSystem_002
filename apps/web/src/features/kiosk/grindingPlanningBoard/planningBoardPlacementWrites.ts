@@ -34,7 +34,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     payload.laneCategory = query?.category;
     payload.dueSource = query?.dueSource;
     let fallback = false;
-    return enqueue({ ...write, localRequest: op, itemIds: local ? [...moving.keys()] : write.itemIds, skipBoardRefresh: false,
+    return enqueue({ ...write, localRequest: op, viewedProcesses: board, itemIds: local ? [...moving.keys()] : write.itemIds, skipBoardRefresh: false,
       apply: display => ({ ...display, items: projectPlacements(display.items, display.order, payload, op.restoreRuns, board) }),
       save: async context => {
         const body = structuredClone(payload);

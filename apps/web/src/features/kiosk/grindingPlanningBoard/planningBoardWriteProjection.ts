@@ -42,9 +42,9 @@ export function advancePlacedLanes(saved: SavedPlacement[], writes: PlanningBoar
   if (!first || !writes.length) return;
   // Replay only acknowledged placements against the pre-save view, never the incoming GET.
   let expected = first.items;
-  for (const { op, order, result } of saved) {
+  for (const { op, order, write, result } of saved) {
     const returned = new Map(result.items?.map(item => [item.itemId, item]));
-    expected = projectPlacements(expected, order, op.payload, op.restoreRuns, board).map(item => {
+    expected = projectPlacements(expected, order, op.payload, op.restoreRuns, write.viewedProcesses).map(item => {
       const acknowledged = returned.get(item.itemId);
       const prior = result.previousItemRevisions?.[item.itemId];
       return acknowledged && (!prior || prior === item.itemRevision)
@@ -55,7 +55,7 @@ export function advancePlacedLanes(saved: SavedPlacement[], writes: PlanningBoar
     const placed = saved.find(entry => guardsLane(entry.write, lane));
     const revision = board.laneRevisions?.[lane];
     if (!placed || !revision) continue;
-    const before = planningBoardLaneBars(lane, expected, undefined, first.order, board);
+    const before = planningBoardLaneBars(lane, expected, undefined, first.order, first.write.viewedProcesses);
     const after = planningBoardLaneBars(lane, board.items, board.testBars, board.registeredFseibans ?? first.order, board);
     if (before.length !== after.length || before.some((bar, i) => bar.itemId !== after[i]!.itemId ||
       bar.itemRevision !== after[i]!.itemRevision || bar.version !== after[i]!.version)) continue;
