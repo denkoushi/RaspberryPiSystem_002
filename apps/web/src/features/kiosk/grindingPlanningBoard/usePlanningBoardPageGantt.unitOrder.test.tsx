@@ -307,6 +307,8 @@ describe('unit order preview and writes', () => {
 
   it('undoes a move off an alternating lane without saving the lane order', async () => {
     const h = setup(alternatingFixture());
+    const shown = () => h.result.current.page.ganttLayout.groups[0]!.rows[0]!.bars.map(bar => bar.item.itemId);
+    const initial = shown();
     const moved = h.result.current.queue.items.find(item => item.itemId === 'A2')!;
     act(() => h.result.current.page.moveResourceInGantt(moved, '022', null, 'after'));
     await h.acknowledge(0);
@@ -316,6 +318,7 @@ describe('unit order preview and writes', () => {
     expect(h.saveOrder).not.toHaveBeenCalled();
     expect(h.result.current.history).toEqual([]);
     expect(h.result.current.queue.items.find(item => item.itemId === 'A2')!.effectiveResourceCd).toBe('021');
+    expect(shown()).toEqual(initial);
     h.unmount();
   });
 
