@@ -358,6 +358,40 @@ describe('grinding planning board process chips', () => {
     } finally { await app.close(); }
   });
 
+  const postChips = async (app: Awaited<ReturnType<typeof createApp>>, parts: Array<typeof part>, version: string) =>
+    (await app.inject({ method: 'POST', url, payload: { parts, version } })).json();
+  const versionedChips = (isCompleted: boolean) => ({ 'ORDER-1': [{ rowId: 'row-1', resourceCd: '305', isCompleted }] });
+
+  it('returns unchanged only while the parts order and chips stay the same', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    const parts = [part, { ...part, fhincd: 'PART-2' }];
+    mocks.processChips.mockResolvedValue(versionedChips(false));
+    try {
+      const first = await postChips(app, parts, '');
+      expect(first).toEqual({ chipsByPartKey: versionedChips(false), version: expect.stringMatching(/^[0-9a-f]{32}$/) });
+      expect(await postChips(app, parts, first.version)).toEqual({ unchanged: true, version: first.version });
+
+      const reordered = await postChips(app, [...parts].reverse(), first.version);
+      expect(reordered).toEqual({ chipsByPartKey: versionedChips(false), version: expect.any(String) });
+      expect(reordered.version).not.toBe(first.version);
+
+      mocks.processChips.mockResolvedValue(versionedChips(true));
+      const changed = await postChips(app, parts, first.version);
+      expect(changed).toEqual({ chipsByPartKey: versionedChips(true), version: expect.any(String) });
+      expect(changed.version).not.toBe(first.version);
+    } finally { await app.close(); }
+  });
+
+  it('versions the empty reply for empty parts without reading chips', async () => {
+    const app = await createApp(async () => ({ id: 'device-1' }));
+    try {
+      const first = await postChips(app, [], '');
+      expect(first).toEqual({ chipsByPartKey: {}, version: expect.any(String) });
+      expect(await postChips(app, [], first.version)).toEqual({ unchanged: true, version: first.version });
+      expect(mocks.processChips).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
   it.each([1000, 1001])('bounds input before deduplication: %i parts', async (count) => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     try {
@@ -1392,6 +1426,30 @@ describe('planning board conditional GET', () => {
     const other = await app.inject({ url: url + '&includeMountedSeibans=true', headers });
     expect(other.statusCode).toBe(200);
     expect(other.headers.etag).not.toBe(etag);
+  });
+
+  it('boardFields=first trims only continuation pages and keeps their ETag stable across board-wide changes', async () => {
+    const full = { ...page, sourceRevision: 'r1', boardVersion: 1 };
+    mocks.get.mockResolvedValue(full);
+    const nextUrl = '/kiosk/production-schedule/grinding-planning-board?cursor=1&snapshotId=old&pageSize=1';
+    const trimmedUrl = `${nextUrl}&boardFields=first`;
+    const first = await app.inject({ url: trimmedUrl, headers: optIn });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual(page);
+    expect(first.headers['x-planning-board-snapshot-id']).toBe('old');
+    expect((await app.inject({ url: trimmedUrl })).json()).toEqual(page);
+    expect((await app.inject({ url: `${url}&boardFields=first`, headers: optIn })).json()).toEqual(full);
+    expect((await app.inject({ url: nextUrl, headers: optIn })).json()).toEqual(full);
+    const headers = { ...optIn, 'if-none-match': String(first.headers.etag) };
+    mocks.get.mockResolvedValueOnce({ ...full, sourceRevision: 'r2', boardVersion: 2, snapshotId: 'new' });
+    const same = await app.inject({ url: trimmedUrl, headers });
+    expect(same.statusCode).toBe(304);
+    expect(same.headers['x-planning-board-snapshot-id']).toBe('new');
+    mocks.get.mockResolvedValueOnce({ ...full, items: [{ itemId: 'a', arrived: true }] });
+    const changed = await app.inject({ url: trimmedUrl, headers });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.headers.etag).not.toBe(first.headers.etag);
+    expect((await app.inject({ url: `${url}&boardFields=all` })).statusCode).toBe(400);
   });
 
   it('keeps Vary identical between compressed 200 and 304 responses while preserving existing Vary values', async () => {

@@ -1,3 +1,5 @@
+import { gunzipSync } from 'node:zlib';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -57,8 +59,8 @@ async function flush() {
     for (let i = 0; i < 30; i++) await Promise.resolve();
   });
 }
-beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.clearAllMocks(); window.localStorage.clear(); });
-afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.stubGlobal('CompressionStream', undefined); vi.clearAllMocks(); window.localStorage.clear(); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // Real provider, offline reads, Gantt source-change callback and scoped mutation.
 // Only the HTTP boundary is mocked; completion order is controlled explicitly.
@@ -215,6 +217,8 @@ it.each([false, true])('publishes board and load before chips and keeps chips th
   expect(current().chips.data?.chipsByPartKey.c?.[0]?.resourceCd).toBe('022');
   let stale!: Promise<{ isError: boolean }>;
   act(() => { stale = current().chips.refetch(); });
+  await flush();
+  expect(pending).toHaveLength(3);
   hook.rerender({ plant: 'sendai' });
   await flush();
   await finish(2, 'old');
@@ -272,6 +276,36 @@ it.each([false, true])('reads before deploy confirmation, retries and isolates s
   client.clear();
 });
 
+it('gzips a large chip request on a local terminal and drops one whose source changed while packing', async () => {
+  vi.unstubAllGlobals();
+  const board = { ...page('original', 'snapshot', 800), items: [{ ...item('c', 'own'), fhincd: 'P'.repeat(5000) }] };
+  const reply = (data: unknown) => ({ status: 200, headers: { date: new Date().toUTCString() }, data });
+  mocks.get.mockImplementation(async (path: string) => reply(path.endsWith('/resource-capacity')
+    ? { dailyHoursByResource: {}, runsThroughBreaksResources: [] } : board));
+  const data = { chipsByPartKey: { c: [] } };
+  mocks.post.mockImplementation(async () => reply(data));
+  const client = new QueryClient();
+  const settings = { ...config, localOperationEnabled: true };
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
+    <PlanningBoardOfflineProvider config={settings}>{children}</PlanningBoardOfflineProvider>
+  </QueryClientProvider>;
+  let packing!: () => void;
+  const started = new Promise<void>(resolve => { packing = resolve; });
+  const Native = globalThis.CompressionStream;
+  vi.stubGlobal('CompressionStream', class { constructor(format: CompressionFormat) { packing(); return new Native(format); } });
+  const hook = renderHook(({ source }: { source: 'general' | 'dCompany' }) =>
+    useOfflineChips(useOfflineBoard(params).data?.items ?? [], source), { wrapper, initialProps: { source: 'dCompany' } });
+  await act(async () => { await started; });
+  expect(mocks.post).not.toHaveBeenCalled();
+  hook.rerender({ source: 'general' });
+  await vi.waitFor(async () => { await flush(); expect(hook.result.current.data).toEqual(data); });
+  expect(mocks.post.mock.calls.map(([, , options]) => options.params)).toEqual([{ scheduleSource: 'general' }]);
+  const [, body, options] = mocks.post.mock.calls[0]!;
+  expect(options.headers).toMatchObject({ 'content-type': 'application/json', 'content-encoding': 'gzip' });
+  expect(JSON.parse(gunzipSync(Buffer.from(body as ArrayBuffer)).toString()).parts[0].fhincd).toBe('P'.repeat(5000));
+  hook.unmount(); client.clear();
+});
+
 it.each([false, true])('restores matching parts even with a new part (local=%s)', localOperationEnabled => {
   const data = { chipsByPartKey: { c: [] } };
   const key = 'chips:' + JSON.stringify({ parts: [JSON.stringify(['26-1', '1', 'c'])], scheduleSource: 'general' });
@@ -299,6 +333,7 @@ it('retains normal chips on failure and cancels remaining batches on source swit
   await settle();
   expect(hook.result.current).toMatchObject({ data, isError: false });
   hook.rerender({ count: 3001, source: 'general' });
+  await settle();
   hook.rerender({ count: 1, source: 'both' });
   expect(hook.result.current.data).toBeUndefined();
   expect(post.mock.calls[2]?.[2]?.signal?.aborted).toBe(true);

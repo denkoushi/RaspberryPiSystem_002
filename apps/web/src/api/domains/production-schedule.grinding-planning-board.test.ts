@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { gunzipSync } from 'node:zlib';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionScheduleQueryKeys } from '../queryKeys/productionSchedule';
 
@@ -12,6 +14,9 @@ vi.mock('../http', () => ({ api: { get, post, put, delete: remove } }));
 import { updateKioskGrindingPlanningBoardResourceMove, splitKioskSessakuPieceOps, mergeKioskSessakuPieceOps, autoUnitSplitKioskSessakuPieces, setKioskSessakuPieceOpCompletion, getKioskGrindingPlanningBoardResourceMinutes, updateKioskGrindingPlanningBoardResourceMinutesSource, updateKioskGrindingPlanningBoardResourcePartMinutes, updateKioskGrindingPlanningBoardFirstProcessArrival, splitKioskSessakuPieces, mergeKioskSessakuPieces, setKioskSessakuPieceCompletion, updateKioskGrindingPlanningBoardArrival, getKioskGrindingPlanningBoard, getKioskGrindingPlanningBoardLoad, getKioskGrindingPlanningBoardProcessChips, getKioskGrindingPlanningBoardSnapshot } from './production-schedule';
 
 describe('grinding planning board requests', () => {
+  beforeEach(() => { vi.stubGlobal('CompressionStream', undefined); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it('sends a resource move and destination ranks in a single PUT', async () => {
     const item = { itemId: 'row:a', itemRevision: 'r', overrideVersion: 1 };
     const payload = { sourceRevision: 'board', dueSource: 'scaw' as const, scheduleSource: 'general' as const,
@@ -156,6 +161,16 @@ describe('grinding planning board requests', () => {
     await getKioskGrindingPlanningBoardSnapshot(sendai);
     await getKioskGrindingPlanningBoardLoad('all', 'both', 'sendai');
     expect(get.mock.calls.map(([, config]) => config.params.plant)).toEqual(['sendai', 'sendai', 'sendai']);
+  });
+
+  it('gzips a 1000-part chip request and keeps the schedule source', async () => {
+    vi.unstubAllGlobals();
+    const parts = Array.from({ length: 1000 }, (_, i) => ({ fseiban: `ORDER-${i}`, productNo: '', fhincd: 'PART' }));
+    post.mockResolvedValue({ data: { chipsByPartKey: {} } });
+    await getKioskGrindingPlanningBoardProcessChips({ parts }, 'both');
+    const [, body, config] = post.mock.calls[0]!;
+    expect(config).toEqual({ params: { scheduleSource: 'both' }, headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' } });
+    expect(JSON.parse(gunzipSync(Buffer.from(body as ArrayBuffer)).toString())).toEqual({ parts });
   });
 
   it('does not request chips for an empty board', async () => {
