@@ -1,3 +1,5 @@
+import { setImmediate } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { logger } from '../../../lib/logger.js';
 import { isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash, sources } from './planning-source-delta.js';
@@ -131,6 +133,32 @@ function sourceKey(plant: PlanningBoardPlant, category: Request['category'], pol
     [...new Set(policy.grindingResourceCds)].sort(), [...new Set(policy.cuttingExcludedResourceCds)].sort()]);
 }
 
+// Only freshly fetched objects are candidates. Peers can belong to a different snapshot.
+async function shareRows(source: PlanningSource, peers: Entry[]) {
+  if (!peers.length) return;
+  let count = 0;
+  // Comparing every row of a full read would hold up the other requests.
+  const pause = () => ++count % 256 ? undefined : setImmediate();
+  const rows = new Map(source.rows.map((row, i) => [row.id, i]));
+  const progress = new Map(source.progressRows.map((row, i) => [row.rowId, i]));
+  for (const peer of peers) {
+    for (const other of peer.source.rows) {
+      const i = rows.get(other.id);
+      if (i === undefined) continue;
+      if (isDeepStrictEqual(source.rows[i], other)) source.rows[i] = other;
+      const detail = peer.source.details.get(other.id);
+      if (detail && isDeepStrictEqual(source.details.get(other.id), detail)) source.details.set(other.id, detail);
+      await pause();
+    }
+    for (const other of peer.source.progressRows) {
+      const i = progress.get(other.rowId);
+      if (i === undefined) continue;
+      if (isDeepStrictEqual(source.progressRows[i], other)) source.progressRows[i] = other;
+      await pause();
+    }
+  }
+}
+
 function partition(key: SessakuPieceLogicalKey) {
   return { ...key, productNo: key.productNo.replace(/^ +| +$/g, '') };
 }
@@ -145,7 +173,7 @@ export async function readLaneWinners(client: DbClient, siteKey: string, order: 
     const cacheKey = sourceKey(plant, category, policy);
     const entry = entries.get(cacheKey);
     if (!entry || !fresh(entry) || entry.generation.rowPresenceKey !== presence.key ||
-        !codes.every(cd => entry.scope?.includes(cd) && (category === 'all' || isCategoryResource(cd, category, policy)))) continue;
+        !codes.every(cd => entry.scope?.includes(cd) && isCategoryResource(cd, category, policy))) continue;
     if (sourceKey(plant, category, await getResourceCategoryPolicy({ siteKey }, client)) !== cacheKey) break;
     const delta = await readSourceDelta(client, entry.snapshot, presence.key, { tables: sources.rowsRevision });
     if (!delta || !fresh(entry)) break;
@@ -232,6 +260,11 @@ export async function preparePlanningSource(params: Request) {
     ]);
     const phase = partial ? 'sourceChangedSeibans' : narrow ? 'sourceSelectedSeibans' : 'sourceAllRows';
     const [source, resolved] = await (params.perf?.measure(phase, read) ?? read());
+    if (!narrow) {
+      const peers = (['grinding', 'cutting', 'all'] as const).flatMap(kind =>
+        kind === category ? [] : entries.get(sourceKey(params.plant ?? 'mishima', kind, policy)) ?? []);
+      await shareRows(source, peers);
+    }
     return { started, generation, snapshot: params.snapshot, readOrder, registered: new Set(missing), source, names: resolved.machineNames };
   }
 
