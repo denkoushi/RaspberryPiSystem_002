@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { getResolvedClientKey } from '../../../../api/client';
+import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { readSendRights, sendPlanningBoardOperation as send } from './planningBoardOutboxSender';
@@ -195,9 +196,15 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
     const held = pendingRead.current;
     const query = baseQueries?.[key];
     const matchesQuery = !query || (query.view === board.view && query.completionFilter === completionFilter && query.dueSource === dueSource);
-    const useSaved = saved && saved.view === board.view && matchesQuery && (pending || saved.snapshotId === board.snapshotId ||
-      (held?.key === key && held.snapshotId === board.snapshotId));
-    return { ...scope, board: useSaved ? saved : board };
+    if (saved && saved.view === board.view && matchesQuery) {
+      if (pending || saved.snapshotId === board.snapshotId || (held?.key === key && held.snapshotId === board.snapshotId)) {
+        return { ...scope, board: saved };
+      }
+      // Reconcile a new snapshot before both preview and enqueue.
+      const items = sharePlanningBoardItems(saved.items, board.items);
+      return { ...scope, board: { ...board, items } };
+    }
+    return { ...scope, board };
   }, [devicePartition, bases, baseQueries, operations, board, ready, category, plant, scheduleSource, completionFilter, dueSource]);
   const restoreBase = outbox?.restoreBase, replay = outbox?.replay;
   useLayoutEffect(() => {

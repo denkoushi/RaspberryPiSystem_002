@@ -19,6 +19,13 @@ export const scopeKey = (s: Scope) => JSON.stringify([s.devicePartition, s.siteK
 export const sameScope = (a: Scope, b: Scope) => scopeKey(a) === scopeKey(b);
 export const jstArrivalDate = (createdAt: number) => new Date(createdAt + 9 * 3600000).toISOString().slice(0, 10);
 
+function patchItem<T extends BoardBar>(item: T, changes: Partial<T>): T {
+  for (const key in changes) {
+    if (!Object.hasOwn(item, key) || item[key] !== changes[key]) return { ...item, ...changes };
+  }
+  return item;
+}
+
 export function project(confirmed: Confirmed, operations: readonly (Operation & RestoreDisplay)[]): Board {
   const seen = new Set<string>();
   let board = confirmed.board;
@@ -43,22 +50,22 @@ export function project(confirmed: Confirmed, operations: readonly (Operation & 
       }
     } else if (op.operationType === 'mount-timing') {
       const { itemId, countingStartedAt } = op.payload;
-      const shift = <T extends BoardBar>(i: T) => i.itemId === itemId ? { ...i, countingStartedAt } : i;
+      const shift = <T extends BoardBar>(i: T) => i.itemId === itemId && i.countingStartedAt !== countingStartedAt ? { ...i, countingStartedAt } : i;
       board = { ...board, items: board.items.map(shift), testBars: board.testBars?.map(shift) };
     } else if (op.operationType === 'arrival') {
       const { itemId, recorded } = op.payload;
       const date = jstArrivalDate(op.createdAt);
-      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : { ...i,
-        manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) }) };
+      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
+        manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) })) };
     } else if (op.operationType === 'first-process-arrival') {
       const { itemId, state } = op.payload;
-      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : { ...i,
-        firstProcessState: state, arrived: state ? state === 'arrived' : Boolean(i.arrivedWithoutManual) }) };
+      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
+        firstProcessState: state, arrived: state ? state === 'arrived' : Boolean(i.arrivedWithoutManual) })) };
     } else if (op.operationType === 'completion') {
       const { itemId, intent } = op.payload;
       const isCompleted = intent === 'complete';
-      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : { ...i,
-        isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null }) };
+      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
+        isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null })) };
     } else if (op.operationType === 'overrides') {
       const patches = new Map(op.payload.items.map(i => [i.itemId, i]));
       const ranks = restoreDisplayRanks(board.items, op.restoreRuns);
@@ -70,16 +77,16 @@ export function project(confirmed: Confirmed, operations: readonly (Operation & 
           mountedPalletNo: patch.mountedPalletNo ?? null, countingStartedAt: patch.mountedResourceCd ? i.countingStartedAt : null };
       }), testBars: board.testBars?.map(i => {
         const patch = patches.get(i.itemId);
-        return !patch ? i : { ...i, alternateRank: patch.alternateRank ?? i.alternateRank, resourceCd: patch.resourceCd ?? i.resourceCd };
+        return !patch ? i : patchItem(i, { alternateRank: patch.alternateRank ?? i.alternateRank, resourceCd: patch.resourceCd ?? i.resourceCd });
       }) };
     } else if (op.operationType === 'pins') {
       const { pinned } = op.payload;
       const ids = new Set(op.payload.items.map(i => i.itemId));
-      board = { ...board, items: board.items.map(i => ids.has(i.itemId) ? { ...i, orderPinned: pinned } : i) };
+      board = { ...board, items: board.items.map(i => ids.has(i.itemId) && i.orderPinned !== pinned ? { ...i, orderPinned: pinned } : i) };
     } else if (op.operationType === 'rank') {
       const { itemId, alternateRank } = op.payload;
-      board = { ...board, items: board.items.map(i => i.itemId === itemId ? { ...i, alternateRank } : i),
-        testBars: board.testBars?.map(i => i.itemId === itemId && alternateRank != null ? { ...i, alternateRank } : i) };
+      board = { ...board, items: board.items.map(i => i.itemId === itemId && i.alternateRank !== alternateRank ? { ...i, alternateRank } : i),
+        testBars: board.testBars?.map(i => i.itemId === itemId && alternateRank != null && i.alternateRank !== alternateRank ? { ...i, alternateRank } : i) };
     } else if (op.operationType === 'resource-order' || op.operationType === 'resource-order/bulk' || op.operationType === 'resource-move') {
       let ids: string[];
       if (op.operationType !== 'resource-order') {
@@ -89,8 +96,10 @@ export function project(confirmed: Confirmed, operations: readonly (Operation & 
         }
         ids = op.payload.items.map(i => i.itemId);
         const pins = new Map(op.payload.items.map(({ itemId, orderPinned }: { itemId: string; orderPinned?: boolean }) => [itemId, orderPinned]));
-        board = { ...board, items: board.items.map(item => pins.get(item.itemId) === undefined
-          ? item : { ...item, orderPinned: pins.get(item.itemId) }) };
+        board = { ...board, items: board.items.map(item => {
+          const orderPinned = pins.get(item.itemId);
+          return orderPinned === undefined || item.orderPinned === orderPinned ? item : { ...item, orderPinned };
+        }) };
       } else {
         const { itemId, targetItemId, placement } = op.payload;
         const source = board.items.find(i => i.itemId === itemId) ?? board.testBars?.find(i => i.itemId === itemId);
@@ -102,7 +111,10 @@ export function project(confirmed: Confirmed, operations: readonly (Operation & 
         ids.splice(ids.indexOf(targetItemId) + Number(placement === 'after'), 0, itemId);
       }
       const ranks = new Map(ids.map((id, i) => [id, i + 1]));
-      const rank = <T extends { itemId: string }>(i: T) => ranks.has(i.itemId) ? { ...i, alternateRank: ranks.get(i.itemId)! } : i;
+      const rank = <T extends BoardBar>(i: T) => {
+        const alternateRank = ranks.get(i.itemId);
+        return alternateRank === undefined || i.alternateRank === alternateRank ? i : { ...i, alternateRank };
+      };
       board = { ...board, items: board.items.map(rank), testBars: board.testBars?.map(rank) };
     } else board = projectAdvanced(board, op as Operation & PlanningBoardAdvancedRequest);
   }
