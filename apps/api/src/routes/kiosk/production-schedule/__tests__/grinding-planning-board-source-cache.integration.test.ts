@@ -3,8 +3,9 @@ import Fastify from 'fastify';
 import { expect, it, vi } from 'vitest';
 import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID } from '../../../../services/production-schedule/constants.js';
+import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
 
-const url = process.env.TEST_DATABASE_URL?.trim();
+const url = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 const dedicated = url && url === process.env.DATABASE_URL &&
   !['/', '/borrow_return', '/postgres', '/template1'].includes(new URL(url).pathname);
 
