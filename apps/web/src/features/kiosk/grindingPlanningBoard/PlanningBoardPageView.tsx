@@ -16,6 +16,7 @@ import type { PlanningBoardGanttCapacity , PlanningBoardEnteredOrder, PlanningBo
 import type { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import type { OrderPreview } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
+import type { SortedItemsBySeiban } from './usePlanningBoardPageItems';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardCategory, GrindingPlanningBoardItem, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardResponse, GrindingPlanningBoardSpecialDueKind, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
@@ -69,7 +70,7 @@ type Props = {
   activeFseibans: ReadonlySet<string>;
   itemsBySeiban: Map<string, GrindingPlanningBoardItem[]>;
   paneActionsBySeiban: Map<string, { onToggleOpen: () => void; onFocus: () => void; onToggleAll: (selected: boolean) => void }>;
-  sortedItemsBySeiban: Map<string, GrindingPlanningBoardItem[]>;
+  sortedItemsBySeiban: SortedItemsBySeiban;
   openFseibans: ReadonlySet<string>;
   scanFocusKey: number;
   visibleItems: GrindingPlanningBoardItem[];

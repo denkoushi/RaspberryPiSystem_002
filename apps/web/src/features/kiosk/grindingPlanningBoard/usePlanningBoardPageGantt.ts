@@ -37,7 +37,7 @@ type Options = {
   movedBar?: ReturnType<typeof import('./gantt/usePlanningBoardMovedBar').usePlanningBoardMovedBar>;
   localBase?: import('./offline/planningBoardOutbox').Confirmed;
   focusedFseiban: string | null;
-  sortedItemsBySeiban: Map<string, GrindingPlanningBoardItem[]>;
+  sortedItemsBySeiban: import('./usePlanningBoardPageItems').SortedItemsBySeiban;
   view: GrindingPlanningBoardView;
   visibleItems: GrindingPlanningBoardItem[]; ganttItems: GrindingPlanningBoardItem[];
   arrivalFilterEnabled: boolean;

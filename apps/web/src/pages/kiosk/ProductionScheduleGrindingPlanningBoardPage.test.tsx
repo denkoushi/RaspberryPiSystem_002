@@ -1801,7 +1801,14 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(layouts).not.toHaveBeenCalled(); expect(chips).not.toHaveBeenCalled(); expect(strips).not.toHaveBeenCalled();
     board = { ...board, items: board.items.map((item, i) => i ? item : { ...item, requiredMinutes: item.requiredMinutes + 1 }) };
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
-    expect(layouts).toHaveBeenCalled(); expect(chips).toHaveBeenCalled(); expect(strips).toHaveBeenCalled();
+    expect(layouts).toHaveBeenCalled(); expect(chips).not.toHaveBeenCalled(); expect(strips).toHaveBeenCalled();
+    layouts.mockClear(); chips.mockClear(); strips.mockClear();
+    const original = board.items;
+    board = { ...board, items: board.items.map((item, i) => i ? item : { ...item, fhincd: `${item.fhincd}-moved` }) };
+    page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(layouts).toHaveBeenCalled(); expect(chips).toHaveBeenCalled();
+    board = { ...board, items: original };
+    page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
     layouts.mockClear(); chips.mockClear(); strips.mockClear();
     processChips = { chipsByPartKey: { ...processChips.chipsByPartKey,
       ['26-1041\0PRODUCT-a\0PART-a']: [{ rowId: 'chip-a', resourceCd: 'CHANGED', isCompleted: false }] } };

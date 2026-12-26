@@ -101,8 +101,17 @@ export function planningBoardEnteredOrderActions({ only, sourceRevision, disable
       if (disabled && only) return true;
       const items = currentItems().filter(item => !item.standardHoursMissing && !item.isCompleted);
       const testBars = tests.bars.filter(bar => !bar.isCompleted && !bar.deletedAt);
+      const bars = [...items, ...testBars];
+      if (!only && action.kind === 'drop') {
+        // An ordinary drop is left to the drag action. Finding that out only takes the drop target's lane.
+        const { resource } = action.drop;
+        const lane = planningBoardLaneOrder({ ...selection, seibanOrder, allocation: 'alternate',
+          items: items.filter(item => (resolveGrindingPlanningBoardResource(item, 'alternate') ?? '未設定') === resource),
+          testBars: testBars.filter(bar => bar.resourceCd === resource) });
+        if (planEnteredOrder(bars, lane, action, only) === null) return false;
+      }
       const order = planningBoardLaneOrder({ ...selection, items, testBars, seibanOrder, allocation: 'alternate' });
-      const patches = planEnteredOrder([...items, ...testBars], order, action, only);
+      const patches = planEnteredOrder(bars, order, action, only);
       if (patches === null) return false;
       const selected = new Set(action.ids);
       const copies = only && action.kind === 'again'
