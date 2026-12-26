@@ -1193,3 +1193,23 @@ Decision: not adopted; the guide keeps its own container. Every run had fewer co
 - The torque check hid five answers in run 3 whose torque was right (4 / 1), because a name was written differently, such as "Bolt-3" for "bolt-3".
 
 Not measured: replies while chat and guide requests arrive together, and use from the kiosk screen.
+
+## 2026-12-26: assembly guide served from the chat Hermes container, run 4 (adopted by the user)
+
+PR 4045 added a check before the model is asked: when the procedure text does not match the bolt being worked on, the API returns "unknown" itself. It also fixed the torque check that hid right answers. Run 4 repeats the same questions and the same rule as above with 160 replies per form.
+
+| Separate / merged | Model reply alone | What the screen shows |
+| --- | --- | --- |
+| Correct | 91 / 83 of 160 | 159 / 160 of 160 |
+| Answered a contradicting text | 20 / 20 | 0 / 0 |
+| Numbers missing from the procedure | not compared | 0 / 0 |
+| Wrong torque | not compared | 0 / 0 |
+| Over 30 seconds or failed | 0 / 0 | 0 / 0 |
+
+Median 3.1 / 3.3 seconds, longest 5.3 / 6.5 seconds, one request at a time.
+
+- What the screen shows meets the rule. The model reply alone does not: the merged form has fewer correct answers, though the difference is within chance (p = 0.43).
+- On the screen, the new check settles all four kinds of question that should get "unknown", so that column cannot show a difference between the forms there.
+- The gap is again only in questions that should get "unknown" (11 / 3 of 80). When the text has the answer, both forms were right 80 of 80.
+
+Decision: the user saw both columns and chose the merged form, on the condition that replies are not slow when chat and guide requests arrive together.
