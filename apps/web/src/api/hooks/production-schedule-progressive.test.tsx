@@ -425,6 +425,18 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     nextGate.resolve();
   });
 
+  it('2ページ目以降が snapshotId と items だけでも、1ページ目の盤面情報でつなぐ', async () => {
+    mocks.getBoard.mockResolvedValueOnce(response([item('1')], '160')).mockResolvedValueOnce(
+      { snapshotId: 'snapshot-1', items: [item('2')], nextCursor: null } as unknown as GrindingPlanningBoardResponse);
+    const result = renderHook(
+      () => useKioskGrindingPlanningBoardProgressive({ category: 'grinding', view: 'seiban' }),
+      { wrapper: wrapper() }
+    );
+    await waitFor(() => expect(result.result.current.isComplete).toBe(true));
+    expect(result.result.current.data).toMatchObject({ siteKey: 'site-1', sourceRevision: 'revision-1', seibanOrder: ['26-1041'], nextCursor: null });
+    expect(result.result.current.data?.items.map((entry) => entry.itemId)).toEqual(['1', '2']);
+  });
+
   it('追補の重複cursor/itemとscope不一致を表示データへ混ぜない', async () => {
     const first = response([item('1')], '160');
     mocks.getBoard.mockResolvedValueOnce(first).mockResolvedValueOnce(response([item('1')], null));
@@ -436,7 +448,7 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     expect(result.result.current.data?.items).toHaveLength(1);
 
     mocks.getBoard.mockReset();
-    mocks.getBoard.mockResolvedValueOnce(first).mockResolvedValueOnce(response([item('2')], null, { siteKey: 'other-site' }));
+    mocks.getBoard.mockResolvedValueOnce(first).mockResolvedValueOnce(response([item('2')], null, { snapshotId: 'other-snapshot' }));
     const other = renderHook(
       () => useKioskGrindingPlanningBoardProgressive({ category: 'grinding', view: 'seiban' }),
       { wrapper: wrapper() }

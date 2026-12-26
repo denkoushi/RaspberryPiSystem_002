@@ -266,8 +266,18 @@ describe('grinding planning board requests', () => {
       params: { category: 'grinding', view: 'seiban', completionFilter: 'incomplete', cursor: 0, pageSize: 160, includeLoad: false }
     });
     expect(get).toHaveBeenNthCalledWith(2, '/kiosk/production-schedule/grinding-planning-board', {
-      params: { category: 'grinding', view: 'seiban', completionFilter: 'incomplete', cursor: 1, pageSize: 3840, snapshotId: 's1', includeLoad: false }
+      params: { category: 'grinding', view: 'seiban', completionFilter: 'incomplete', cursor: 1, pageSize: 3840, snapshotId: 's1', includeLoad: false, boardFields: 'first' }
     });
+  });
+
+  it('joins pages that carry only the snapshot and items, and rejects another snapshot', async () => {
+    const first = { items: [{ itemId: 'first' }], sourceRevision: 'r1', snapshotId: 's1', nextCursor: '1' };
+    get.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: { snapshotId: 's1', items: [{ itemId: 'second' }], nextCursor: null } });
+    const result = await getKioskGrindingPlanningBoardSnapshot({ category: 'grinding', view: 'seiban' });
+    expect(result).toMatchObject({ sourceRevision: 'r1', snapshotId: 's1', nextCursor: null });
+    expect(result.items.map((item) => item.itemId)).toEqual(['first', 'second']);
+    get.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: { snapshotId: 's2', items: [], nextCursor: null } });
+    await expect(getKioskGrindingPlanningBoardSnapshot({ category: 'grinding', view: 'seiban' })).rejects.toThrow();
   });
 
   it('defers load for individual progressive pages and requests load separately', async () => {

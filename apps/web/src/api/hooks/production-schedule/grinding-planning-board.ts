@@ -308,13 +308,7 @@ export function useKioskGrindingPlanningBoardProgressive(
             snapshotId: initial.snapshotId
           });
           if (cancelled || runId !== runIdRef.current) return;
-          if (
-            page.snapshotId !== initial.snapshotId ||
-            page.sourceRevision !== initial.sourceRevision ||
-            page.siteKey !== initial.siteKey ||
-            page.category !== initial.category ||
-            page.view !== initial.view
-          ) {
+          if (page.snapshotId !== initial.snapshotId) {
             throw new Error('表示中の生産日程が更新されました。再読み込みしてください。');
           }
           const seen = new Set(items.map((item) => item.itemId));
