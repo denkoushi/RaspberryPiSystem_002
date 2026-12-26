@@ -7,7 +7,7 @@ vi.mock('../../../config/env/load-dotenv.js', () => ({}));
 vi.mock('../../../lib/prisma.js', () => ({ prisma: new Proxy({}, { get: (_, key) => key === '$transaction'
   ? async (fn: (tx: unknown) => unknown) => fn(mocks.tx) : mocks.tx[String(key)] }) }));
 vi.mock('../fkojunst-status-mail-critical-lock.js', () => ({ acquireFkojunstStatusMailCriticalTransactionLock: mocks.critical }));
-vi.mock('../sessaku-pieces/piece-operation-definitions.js', () => ({ lockOperationDefinitionPieces: mocks.lock, reconcileOperationDefinitionPieces: mocks.reconcile }));
+vi.mock('../sessaku-pieces/piece-operation-definitions.js', () => ({ lockOperationDefinitionPieces: async () => [], lockOperationDefinitionParts: mocks.lock, reconcileOperationDefinitionPieces: mocks.reconcile }));
 vi.mock('../policies/resource-category-policy.service.js', () => ({
   getResourceCategoryPolicy: async () => ({}), isProductionScheduleGrindingResourceCd: (cd: string) => cd === '305',
   isProductionScheduleCuttingResourceCd: (cd: string) => cd !== '10' && cd !== '305'
@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.clearAllMocks(); resetSiteDirectoryForTest(); values = []; groups = []; sources = [];
   mocks.tx.productionScheduleGrindingPlanningBoardSettingsVersion = { findUnique: async () => null, upsert: vi.fn(async ({ update }) => ({ version: update.version.increment })) };
   mocks.tx.$executeRaw = vi.fn(async () => 1);
-  mocks.lock.mockResolvedValue([]);
+  mocks.lock.mockImplementation(async (_tx: unknown, fhincds: string[]) => new Map(fhincds.map((fhincd) => [fhincd, []])));
   mocks.tx.productionScheduleSameModelResourceGroup = {
     findMany: vi.fn(async ({ where }: any) => groups.filter((g) => matches(g, where))),
     deleteMany: vi.fn(async ({ where }: any) => { groups = groups.filter((g) => !matches(g, where)); }),
@@ -111,7 +111,7 @@ describe('same-model group migration and shared minutes', () => {
     await saveGroups(['022', '021'], ['023', '024', '025']);
     const parts = mocks.tx.productionScheduleGrindingPlanningBoardResourcePartMinutes;
     expect(parts.findMany).toHaveBeenCalledExactlyOnceWith({ where: { ...where, resourceCd: { in: ['023', '024', '025'] } }, include: { ops: { orderBy: { opNo: 'asc' } } } });
-    expect(mocks.lock).toHaveBeenCalledExactlyOnceWith(mocks.tx, 'P');
+    expect(mocks.lock).toHaveBeenCalledExactlyOnceWith(mocks.tx, ['P']);
     expect(mocks.reconcile).toHaveBeenCalledExactlyOnceWith(mocks.tx, { siteKey, resourceCd: '023' }, [], [1, 2]);
     expect(parts.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { ...where, resourceCd: { in: ['023', '024', '025'] }, id: { notIn: ['023-P'] } } });
     expect(values.find((row) => row.resourceCd === '021')).toEqual(unchanged);

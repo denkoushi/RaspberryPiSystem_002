@@ -1,5 +1,4 @@
 import type { PieceSyncWinner } from './piece-sync-filter.js';
-import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { ApiError } from '../../../lib/errors.js';
 import { Prisma } from '@prisma/client';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
@@ -42,15 +41,6 @@ export async function synchronizeSessakuPieceSources(tx: Prisma.TransactionClien
     if (externalChangedKeys.has(encodeSessakuPieceKey(key)) && !changed) await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { version: { increment: 1 } } });
   }
 }
-export async function lockAllSessakuPieceSets(tx: Prisma.TransactionClient, mailCriticalLocked = false) {
-  const sets = await tx.productionScheduleSessakuPieceSet.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }] }
-  });
-  if (sets.length && !mailCriticalLocked) await acquireFkojunstStatusMailCriticalTransactionLock(tx);
-  await lockSessakuPieceParts(tx, sets);
-  return sets;
-}
-
 /** Preserve the published logical parent's completion while its transient source row is replaced. */
 export async function readSessakuPiecePublicationState(tx: Prisma.TransactionClient, keys: readonly SessakuPieceLogicalKey[]) {
   const states = [];

@@ -225,7 +225,7 @@ export async function runAutoUnitSplitLot<T>(work: () => Promise<T>): Promise<T>
   }
 }
 
-async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['laneCategory']; verifyMount?: MountCompletionGuard; lockOperationDefinition?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
+async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['laneCategory']; verifyMount?: MountCompletionGuard; lockOperationDefinition?: boolean; partLockOnly?: boolean; dueSource?: 'excel' | 'scaw'; siteKey: string; parentItemId: string; expectedPieceSetVersion: number; audit?: PieceAuditContext; autoUnitSplit?: boolean; deadline?: number; discoverUnsplitLater?: boolean | ((set: Awaited<ReturnType<typeof readSessakuPieceSet>>) => boolean) }, action: (tx: Prisma.TransactionClient, context: {
   resourceMinutes?: SessakuPiecesMutationResponse['resourceMinutes']; key: SessakuPieceLogicalKey; winner: NonNullable<Awaited<ReturnType<typeof findSessakuPieceWinner>>>;
   set: Awaited<ReturnType<typeof readSessakuPieceSet>>; current: Awaited<ReturnType<typeof projection>>;
   currentSettingsVersion?: number; definitionKeys: SessakuPieceLogicalKey[]; external: boolean; plannedQuantity: number | null; sites: string[]; later: LaterProcess[];
@@ -283,7 +283,9 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
       let lockedKeys: ReadonlySet<string> = new Set();
       const lockedRowIds = new Set<string>();
       if (!batch) await timed(params.audit, 'lockWaitMs', async () => {
-        await acquireFkojunstStatusMailCriticalTransactionLock(tx);
+        // Completion never creates a set, and every writer of an existing set holds its part lock.
+        // Taking the mail lock as well made completion wait for a whole import transaction.
+        if (!params.partLockOnly) await acquireFkojunstStatusMailCriticalTransactionLock(tx);
         if (params.lockOperationDefinition) currentSettingsVersion = await lockSettings(tx, params.siteKey, 'resource_minutes_source');
         if (params.lockOperationDefinition) definitionKeys = await readOperationDefinitionPieceKeys(tx, key.fhincd);
         const candidateRows = (await readWinnerRowsByLogicalKeyFseibans(tx, [...new Set([key.fseiban, ...definitionKeys.map((candidate) => candidate.fseiban)])])).filter((row) => sessakuPieceKeyFromRow(row.rowData).fhincd === key.fhincd);
@@ -500,7 +502,7 @@ export async function setSessakuPieceCompletion(params: PieceCompletionTarget): 
     pieceIds: [params.pieceId], itemRevision: params.itemRevision }, (audit) => setSessakuPieceCompletion({ ...params, audit }));
   const keys = await resolveSessakuPieceItemKeys(prisma, [`piece:${params.pieceId}`]);
   const key = keys.get(`piece:${params.pieceId}`)!;
-  return operate({ ...params, parentItemId: sessakuPieceParentItemId(key) }, async (tx, c) => {
+  return operate({ ...params, partLockOnly: true, parentItemId: sessakuPieceParentItemId(key) }, async (tx, c) => {
     const piece = c.set?.pieces.find((p) => p.id === params.pieceId);
     if (!piece || !c.set) conflict();
     assertRevision(c.current.pieces.find((p) => p.pieceId === piece.id && p.itemId === (params.itemId ?? `piece:${piece.id}`)), params.itemRevision, params.itemId);
@@ -536,7 +538,7 @@ export async function setSessakuPieceOpCompletion(params: PieceCompletionTarget 
     (audit) => setSessakuPieceOpCompletion({ ...params, audit }));
   const keys = await resolveSessakuPieceItemKeys(prisma, [`piece:${params.pieceId}`]);
   const key = keys.get(`piece:${params.pieceId}`)!;
-  return operate({ ...params, parentItemId: sessakuPieceParentItemId(key) }, async (tx, c) => {
+  return operate({ ...params, partLockOnly: true, parentItemId: sessakuPieceParentItemId(key) }, async (tx, c) => {
     const piece = c.set?.pieces.find((piece) => piece.id === params.pieceId);
     const item = c.current.pieces.find((item) => item.pieceId === params.pieceId && (params.itemId ? item.itemId === params.itemId : !item.opRange || (item.ops ?? []).some((op) => op.opNo === opNo)));
     assertRevision(item, body.itemRevision, params.itemId);
