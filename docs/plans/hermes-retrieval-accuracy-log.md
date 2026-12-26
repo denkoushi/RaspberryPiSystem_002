@@ -1171,3 +1171,25 @@ Decision: keep "off". Low was worse on no question, but the gap is two questions
 - Spoken words to work instructions (16 cases with a known answer, two runs): 12 the same, 2 better with low, 2 worse, no lost numbers in either. Stays "off".
 
 Not measured: `high` on these uses (the rule runs it only where low clearly wins), the record search itself, the kiosk operation guide, image reading, summaries, other work-instruction drafts, and drawing marks. They keep their current settings.
+
+## 2026-12-26: assembly guide served from the chat Hermes container (not adopted)
+
+This measures the assembly guide, not record search. Serving the guide from the chat container would remove the separate guide container (about 400 MB on the Pi 5). Eight made-up question types were sent one at a time to both forms with the production prompt and model. Four types have the answer in the procedure text. In the other four the text contradicts the work state, covers another bolt, is unrelated, or is almost empty, and the right reply is "unknown".
+
+The rule was fixed before the runs: the merged form needs at least as many correct answers, and no more answers to a contradicting text, numbers missing from the procedure, wrong torques, or replies over 30 seconds. Run 3 also applies the torque check from PR 4014 to the recorded answers.
+
+| Separate / merged | Runs 1 and 2 (12-25) | Run 3, model reply | Run 3, after the torque check |
+| --- | --- | --- | --- |
+| Correct | 111 / 103 of 200 | 88 / 83 of 160 | 87 / 82 of 160 |
+| Answered a contradicting text | 25 / 24 | 18 / 19 | 17 / 19 |
+| Replied "unknown" | 11 / 4 | 9 / 3 | 13 / 4 |
+| Wrong torque (answers read by hand) | 0 / 2 | 0 / 0 | 0 / 0 |
+| Over 30 seconds | 0 / 0 | 0 / 0 | not affected |
+
+Decision: not adopted; the guide keeps its own container. Every run had fewer correct answers in the merged form.
+
+- When the text has the answer, both forms were right (180 of 180 merged; 179 of 180 separate, where the one miss was a correct "24±2 N·m" that the script does not accept).
+- The gap is only in questions that should get "unknown". Over the three runs the separate form did so in 20 of 180 and the merged form in 7 of 180. Both are weak there. The cause of the gap is not known.
+- The torque check hid five answers in run 3 whose torque was right (4 / 1), because a name was written differently, such as "Bolt-3" for "bolt-3".
+
+Not measured: replies while chat and guide requests arrive together, and use from the kiosk screen.
