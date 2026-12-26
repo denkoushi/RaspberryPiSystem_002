@@ -237,8 +237,9 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   // recovery boards in a single serializable IndexedDB transaction.
   const versionKey = 'outbox-version:' + devicePartition;
   let cached: { version: string | undefined; data: OutboxData; readAt: number } | undefined;
+  const needsFullRead = ({ readAt }: { readAt: number }) => Math.abs(Date.now() - readAt) >= FULL_READ_INTERVAL_MS;
   async function read(poll = true) {
-    if (cached && Math.abs(Date.now() - cached.readAt) >= FULL_READ_INTERVAL_MS) cached = undefined;
+    if (cached && needsFullRead(cached)) cached = undefined;
     const database = await db;
     const { value, version, reused, versionLost } = await readOrStartOver<OutboxData | PairParts>(
       mode => database.transaction('devices', mode, { durability: 'strict' }), devicePartition, empty(),
@@ -257,8 +258,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
     const tx = (await db).transaction('devices', 'readwrite', { durability: 'strict' });
     try {
       const marker = update && cached?.version ? await tx.store.get(versionKey) : undefined;
-      const previous = cached?.version && cached.version === marker &&
-        Math.abs(Date.now() - cached.readAt) < FULL_READ_INTERVAL_MS ? cached : undefined;
+      const previous = cached?.version && cached.version === marker && !needsFullRead(cached) ? cached : undefined;
       const data = previous ? forUpdate(previous.data) : (await tx.store.get(devicePartition)) ?? empty();
       if (typeof data === 'string' || Array.isArray(data)) throw new Error('Invalid outbox');
       for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
@@ -282,7 +282,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   }
   async function enqueue(input: Confirmed & Request & RestoreDisplay & { targetIds: string[] }): Promise<void> {
     const { board: source, completionFilter, dueSource, ...fields } = input;
-    const board = { ...source }, request = structuredClone(fields);
+    const request = structuredClone(fields);
+    let board: Board = { ...source };
     const key = scopeKey(request);
     const now = Date.now(), mark = stamp();
     if (request.operationType === 'seiban-order' || request.operationType === 'seiban-checks') {
@@ -354,9 +355,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       resolveAliases(data, op);
       if (op.operationType === 'test-bar/restore') {
         const deleted = data.deletedBars?.[op.payload.id];
-        const saved = data.bases[key];
-        if (deleted && !board.testBars?.some(b => b.itemId === deleted.itemId)) board.testBars = [...board.testBars ?? [], deleted];
-        if (deleted && saved && !saved.testBars?.some(b => b.itemId === deleted.itemId)) data.bases[key] = { ...saved, testBars: [...saved.testBars ?? [], deleted] };
+        const withDeleted = (target: Board): Board => !deleted || target.testBars?.some(b => b.itemId === deleted.itemId) ? target
+          : { ...target, testBars: [...target.testBars ?? [], deleted] };
+        board = withDeleted(board);
+        if (data.bases[key]) data.bases[key] = withDeleted(data.bases[key]);
       }
       op.expected = { ...expected, items: versions(op).items };
       op.dependencyIds = data.operations.filter(o => overlaps(o, op)).map(o => o.operationId);
