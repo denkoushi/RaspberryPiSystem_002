@@ -37,6 +37,7 @@ import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, boardHeaders, type BoardRequestI
   GrindingPlanningBoardSeibanCandidatesResponse
 } from '@raspi-system/shared-types';
 
+import { compressJsonBody, type CompressedJsonRequest } from '../../compressJsonBody';
 import { api } from '../../http';
 
 import { resourceOrderBody } from './planning-board-resource-order';
@@ -47,7 +48,7 @@ import { resourceOrderBody } from './planning-board-resource-order';
 let activeChipRequests = 0;
 const chipWaiters: (() => void)[] = [];
 type ChipParts = GrindingPlanningBoardProcessChipsRequest['parts'];
-export async function readPlanningBoardChipBatches(parts: ChipParts, request: (batch: ChipParts) => Promise<GrindingPlanningBoardProcessChipsResponse>) {
+export async function readPlanningBoardChipBatches(parts: ChipParts, request: (packed: CompressedJsonRequest<GrindingPlanningBoardProcessChipsRequest>) => Promise<GrindingPlanningBoardProcessChipsResponse>) {
   const batches: GrindingPlanningBoardProcessChipsResponse[] = [];
   let offset = 0;
   let failed = false;
@@ -58,7 +59,8 @@ export async function readPlanningBoardChipBatches(parts: ChipParts, request: (b
       if (activeChipRequests === 2) await new Promise<void>(resolve => chipWaiters.push(resolve));
       else activeChipRequests++;
       try {
-        if (!failed) batches[start / 1000] = await request(parts.slice(start, start + 1000));
+        const packed = await compressJsonBody({ parts: parts.slice(start, start + 1000) });
+        if (!failed) batches[start / 1000] = await request(packed);
       } catch (error) {
         failed = true;
         throw error;
@@ -80,12 +82,13 @@ export async function getKioskGrindingPlanningBoardProcessChips(body: GrindingPl
   const abort = () => controller?.abort();
   signal?.throwIfAborted();
   signal?.addEventListener('abort', abort);
-  return readPlanningBoardChipBatches(body.parts, async parts => {
+  return readPlanningBoardChipBatches(body.parts, async ({ body: packed, headers }) => {
     controller?.signal.throwIfAborted();
     const { data } = await api.post<GrindingPlanningBoardProcessChipsResponse>(
       '/kiosk/production-schedule/grinding-planning-board/process-chips',
-      { parts },
-      ...(controller ? [{ signal: controller.signal, params: { scheduleSource } }] : scheduleSource == null ? [] : [{ params: { scheduleSource } }])
+      packed,
+      ...(controller ? [{ signal: controller.signal, params: { scheduleSource }, ...(headers && { headers }) }]
+        : scheduleSource == null && !headers ? [] : [{ params: { scheduleSource }, ...(headers && { headers }) }])
     );
     return data;
   }).catch(error => { abort(); throw error; }).finally(() => signal?.removeEventListener('abort', abort));

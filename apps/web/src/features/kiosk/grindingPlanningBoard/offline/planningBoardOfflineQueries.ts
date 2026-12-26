@@ -298,10 +298,10 @@ export function useOfflineChips(parts: GrindingPlanningBoardProcessChipsRequest[
   const request = useRequest();
   const { chipBoard } = usePlanningBoardOffline();
   const scope = useMemo(() => chipsScope(parts, scheduleSource, plant), [parts, scheduleSource, plant]);
-  return useOfflineRead('chips', scope, signal => readPlanningBoardChipBatches(parts, batch => {
+  return useOfflineRead('chips', scope, signal => readPlanningBoardChipBatches(parts, ({ body, headers }) => {
     signal.throwIfAborted();
     return request<GrindingPlanningBoardProcessChipsResponse>(`${base}/process-chips`, signal,
-      data => !!data.chipsByPartKey && typeof data.chipsByPartKey === 'object', { scheduleSource }, { parts: batch });
+      data => !!data.chipsByPartKey && typeof data.chipsByPartKey === 'object', { scheduleSource }, body, headers && { headers });
   }), !!chipBoard && parts.length > 0);
 }
 export function useOfflineResourceMinutes(enabled: boolean) {

@@ -57,8 +57,8 @@ async function flush() {
     for (let i = 0; i < 30; i++) await Promise.resolve();
   });
 }
-beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.clearAllMocks(); window.localStorage.clear(); });
-afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.stubGlobal('CompressionStream', undefined); vi.clearAllMocks(); window.localStorage.clear(); });
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // Real provider, offline reads, Gantt source-change callback and scoped mutation.
 // Only the HTTP boundary is mocked; completion order is controlled explicitly.
@@ -215,6 +215,8 @@ it.each([false, true])('publishes board and load before chips and keeps chips th
   expect(current().chips.data?.chipsByPartKey.c?.[0]?.resourceCd).toBe('022');
   let stale!: Promise<{ isError: boolean }>;
   act(() => { stale = current().chips.refetch(); });
+  await flush();
+  expect(pending).toHaveLength(3);
   hook.rerender({ plant: 'sendai' });
   await flush();
   await finish(2, 'old');
@@ -299,6 +301,7 @@ it('retains normal chips on failure and cancels remaining batches on source swit
   await settle();
   expect(hook.result.current).toMatchObject({ data, isError: false });
   hook.rerender({ count: 3001, source: 'general' });
+  await settle();
   hook.rerender({ count: 1, source: 'both' });
   expect(hook.result.current.data).toBeUndefined();
   expect(post.mock.calls[2]?.[2]?.signal?.aborted).toBe(true);
