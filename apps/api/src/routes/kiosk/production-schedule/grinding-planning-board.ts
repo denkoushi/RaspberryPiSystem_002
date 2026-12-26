@@ -108,6 +108,22 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
   };
   const saveOrder = planningBoardWriter(afterBoardWrite);
+  /** What a board holds, without the page. The full read and the changes read must agree on it. */
+  const boardConditions = (query: z.infer<typeof querySchema>, siteKey: string) => ({
+    plant: query.plant,
+    scheduleSource: query.scheduleSource,
+    dueSource: query.dueSource,
+    siteKey,
+    category: query.category,
+    view: query.view,
+    fseibans: parseFseibans(query.fseibans),
+    completionFilter: query.completionFilter,
+    includeLoad: query.includeLoad,
+    // Omit false: the projection cache treats false and undefined as different settings.
+    ...(query.includePieces ? { includePieces: true } : {}),
+    ...(query.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
+    snapshotStore: deps.leaderboardShellSnapshotStore
+  });
   app.post('/kiosk/production-schedule/grinding-planning-board/target-times', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async request => {
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
@@ -124,10 +140,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       fieldVersions: z.record(z.string().max(64), z.string().max(32)).refine(v => Object.keys(v).length <= 100).optional(),
       maxItems: z.number().int().min(1).max(100000).optional()
     }).parse(request.body);
-    // Omit false like the board read does: the projection cache treats false and undefined as different settings.
-    const result = await getBoardChanges({ ...query, siteKey, fseibans: parseFseibans(query.fseibans),
-      includePieces: query.includePieces || undefined, includeMountedSeibans: query.includeMountedSeibans || undefined,
-      snapshotStore: deps.leaderboardShellSnapshotStore }, known);
+    const result = await getBoardChanges(boardConditions(query, siteKey), known);
     return reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8').send(changesStream(result));
   });
 
@@ -162,21 +175,10 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const query = querySchema.parse(request.query);
     const wantsConditional = request.headers['x-planning-board-conditional'] === '1';
     const board = await getGrindingPlanningBoard({
-      plant: query.plant,
-      scheduleSource: query.scheduleSource,
-      dueSource: query.dueSource,
-      siteKey: scope.siteKey,
-      category: query.category,
-      view: query.view,
-      fseibans: parseFseibans(query.fseibans),
+      ...boardConditions(query, scope.siteKey),
       cursor: query.cursor,
       snapshotId: query.snapshotId,
-      pageSize: query.pageSize,
-      completionFilter: query.completionFilter,
-      includeLoad: query.includeLoad,
-      ...(query.includePieces ? { includePieces: true } : {}),
-      ...(query.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
-      snapshotStore: deps.leaderboardShellSnapshotStore
+      pageSize: query.pageSize
     });
     // A client that asks for boardFields=first keeps the board-wide fields of the first page.
     const result = query.boardFields === 'first' && (query.cursor ?? 0) > 0
