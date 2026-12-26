@@ -4,7 +4,7 @@ import { orderChanges, recordChanges } from './target-changes.js';
 import { advanceVersion } from './seiban-write.js';
 import { changedOrderRows, changedOverrideValues, writeRankOverrides, type NextOverride } from './override-batch-write.js';
 import { activePlanningItem, resourceSeibanOrder, assertLaneRevisions, planningBarResource, savedPlanningLaneRevisions } from './lane-revisions.js';
-import { savedItemsWithLaterBars } from './saved-items.js';
+import { resourceOrderReplyItems, savedItemsWithLaterBars } from './saved-items.js';
 import { departurePositions, restoreLanes, readOverrideLanes, type CheckedLanes } from './override-lanes.js';
 import { boardTarget, planningBoardRankBand, savedPlanningBoardAlternateRank } from '@raspi-system/shared-types';
 import { assertOrderIds, expandResourceOrder } from './resource-order-items.js';
@@ -596,7 +596,7 @@ async function saveGrindingPlanningBoardResourceOrderBulk(params: { siteKey: str
       const projected = projectChangedItems(current, overrides);
       const result = { restorePositions, sourceRevision: boardRevision(state),
         laneRevisions: params.laneRevisions && savedPlanningLaneRevisions(current, projected.values(), testBars, resources, params.laneCategory),
-        items: savedItemsWithLaterBars(projected, itemIds) };
+        items: resourceOrderReplyItems(savedItemsWithLaterBars(projected, itemIds), !move && params.laneRevisions ? priorItems : undefined) };
       if (!move || !params.laneRevisions || resource == null || testBars.length) return result;
       prepareLane = () => {
         const ids = new Set(itemIds);
