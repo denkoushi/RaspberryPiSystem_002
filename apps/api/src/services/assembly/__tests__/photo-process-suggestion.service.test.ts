@@ -12,6 +12,7 @@ import { toJstDate } from '../../../lib/jst-date.js';
 import { logger } from '../../../lib/logger.js';
 import { createPrismaClient } from '../../../lib/prisma-client.js';
 import { prisma } from '../../../lib/prisma.js';
+import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 import { FileStorageIntegrityCatalog } from '../../file-storage/file-storage-integrity-catalog.js';
 import { LocalDurableFileStore } from '../../file-storage/local-durable-file-store.js';
 import type { TextCompletionPort } from '../../inference/ports/text-completion.port.js';
@@ -25,7 +26,7 @@ import { readPhotoProcessMetrics } from '../photo-process-metrics.service.js';
 import { PHOTO_PROCESS_SUGGESTION_PROMPT_VERSION, photoProcessSuggestionText } from '../photo-process-suggestion.js';
 import { PhotoProcessSuggestionService } from '../photo-process-suggestion.service.js';
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 const enabledByEnvironment = env.ASSEMBLY_PHOTO_PROCESS_SUGGESTION_ENABLED;
 const value = { fieldId: 'b3-f4', source: 'PROCEDURE', value: '20', evidence: '外径20' };
 const completion = { model: 'test-hermes', rawText: JSON.stringify({ badgeId: 'b3', values: [value] }) };
