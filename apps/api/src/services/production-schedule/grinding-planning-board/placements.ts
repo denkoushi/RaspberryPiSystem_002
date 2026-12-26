@@ -15,7 +15,7 @@ import { encodeSessakuPieceKey, lockSessakuPieceParts, sessakuPieceIdFromItemId,
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import { planningBarResource, resourceSeibanOrder, savedPlanningLaneRevisions } from './lane-revisions.js';
 import { departurePositions, orderedLane, readOverrideLanes, restoreLanes, type CheckedLanes } from './override-lanes.js';
-import { placementRanks } from './lane-ranks.js';
+import { crowdedRanks, placementRanks } from './lane-ranks.js';
 import { visibleMountResource } from './mount-write.js';
 import { projectChangedItems } from './project-changed-items.js';
 import { changedSavedItems, savedItemsWithLaterBars } from './saved-items.js';
@@ -64,6 +64,7 @@ async function fastRanks(client: Prisma.TransactionClient, siteKey: string, curr
   if (!ranks) return;
   const first = after?.alternateRank ?? ranks[0]!;
   const last = after ? ranks.at(-1)! : before?.alternateRank ?? ranks.at(-1)!;
+  if (!restored && crowdedRanks(first, last)) return;
   const alternateRank = restored ? { in: top } : { gte: first, lte: last };
   const excluded = new Set(moved.map(i => i.itemId));
   const edge = after ?? before;

@@ -4,8 +4,17 @@ const BASE = 1 << 20;
 const GAP = 1 << 16;
 const STEP = 4096;
 const MIN_STEP = 64;
-// Larger updates invalidate every lane.
-const WINDOW = 20;
+// Finished orders keep ranks up to about 6,400 for years, so ranks below this are crowded.
+const CROWDED = 1 << 16;
+// The lane triggers mark every lane once the changed bars and their lanes pass 20 together.
+const WINDOW = 16;
+// Marks every lane, but is still far cheaper than renumbering a long one.
+const WIDE_WINDOW = 100;
+
+/** Checking who uses these ranks would read many finished bars. */
+export function crowdedRanks(first: number, last: number) {
+  return first < CROWDED && last - first > MIN_STEP;
+}
 
 export function placementRanks(after: number | null, before: number | null, count: number) {
   if (after === null && before === null) return null;
@@ -27,35 +36,39 @@ export function gappedOrderRanks(bars: readonly Bar[], moved: ReadonlySet<string
     const start = BASE + (version * 7919) % gap;
     return ranks.map((rank, i) => i < end ? start + gap * i : rank);
   };
-  // The window up to WINDOW bars that leaves the widest step, or the smallest one that reaches STEP.
-  const widest = (start: number, stop: number) => {
-    let best = { from: 0, to: 0, low: 0, step: 0 };
-    for (let size = stop - start; size <= WINDOW; size++) {
+  // The window up to `limit` bars that leaves the widest step, or the smallest one that reaches STEP.
+  const widest = (start: number, stop: number, limit: number) => {
+    let best: { from: number; to: number; low: number; step: number; score: number } | undefined;
+    for (let size = stop - start; size <= Math.max(limit, stop - start); size++) {
       for (let from = Math.max(0, stop - size); from <= start && from + size <= end; from++) {
-        const to = from + size, high = ranks[to];
-        if (to < end && high === null) continue;
-        const low = Math.max(CONTIGUOUS_RANKS, ranks[from - 1] ?? 0);
-        const room = high == null ? (MAX_ALTERNATE_RANK - low) / size : (high - low) / (size + 1);
-        const step = Math.min(STEP, Math.floor(room));
-        if (step > best.step) best = { from, to, low, step };
-        if (step === STEP) return best;
+        const to = from + size, high = to < end ? ranks[to] : MAX_ALTERNATE_RANK + 1;
+        if (high == null) continue;
+        const left = from ? ranks[from - 1]! : 0;
+        const low = left < CROWDED && high - CROWDED >= MIN_STEP * (size + 1) ? CROWDED : Math.max(CONTIGUOUS_RANKS, left);
+        const step = Math.min(STEP, Math.floor((high - low) / (size + 1)));
+        if (step < MIN_STEP) continue;
+        // Taking a short head out of the crowded ranks lets the next save beside it skip the lane.
+        const clear = low >= CROWDED && (!from || left >= CROWDED);
+        const score = clear ? STEP + step : step;
+        if (score > (best?.score ?? 0)) best = { from, to, low, step, score };
+        if (score === 2 * STEP) return best;
       }
     }
     return best;
   };
-  const changed = new Set<number>();
+  let rewritten = 0;
   for (let i = 0; i < end; i++) {
     if (ranks[i] !== null) continue;
     let stop = i + 1;
     while (stop < end && ranks[stop] === null) stop++;
-    const { from, to, low, step } = widest(i, stop);
-    if (step < MIN_STEP) return spread();
-    for (let k = from; k < to; k++) {
-      ranks[k] = low + step * (k - from + 1);
-      changed.add(k);
+    const window = widest(i, stop, WINDOW) ?? widest(i, stop, WIDE_WINDOW);
+    if (!window) return spread();
+    for (let k = window.from; k < window.to; k++) {
+      if (ranks[k] !== null) rewritten++;
+      ranks[k] = window.low + window.step * (k - window.from + 1);
     }
-    if (changed.size > WINDOW) return spread();
-    i = to - 1;
+    if (rewritten > WIDE_WINDOW) return spread();
+    i = window.to - 1;
   }
   return ranks;
 }

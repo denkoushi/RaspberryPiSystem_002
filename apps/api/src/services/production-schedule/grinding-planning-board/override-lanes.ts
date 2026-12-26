@@ -108,7 +108,7 @@ export async function restoreLanes(client: Prisma.TransactionClient, siteKey: st
     for (const group of slots.values()) group.sort((a, b) => anchored.get(a.itemId)!.sequence - anchored.get(b.itemId)!.sequence);
     const order = staying.flatMap((bar, i) => [...slots.get(i) ?? [], bar]).concat(slots.get(staying.length) ?? []);
     // An unranked lane falls back into place by itself; ranking it would freeze its due-date order.
-    if (placementVersion === undefined && order.every((bar, i) => bar === lane[i])) continue;
+    if (order.every((bar, i) => bar === lane[i])) continue;
     rewritten?.add(cd);
     if (placementVersion !== undefined) {
       await saveLane(client, siteKey, current, order, tests.nameUsedAt, undefined, { moved: new Set(anchored.keys()), version: placementVersion });

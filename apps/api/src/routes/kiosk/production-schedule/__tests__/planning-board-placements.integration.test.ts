@@ -171,8 +171,11 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       const [lane, , source] = (await saved()).bars;
       const bulk = scenario === 'bulk' && !i;
       if (bulk) expect(lane!.slice(0, 10).map(b => b.alternateRank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      const other = () => db.productionScheduleGrindingPlanningBoardLaneVersion.findMany({ where: { siteKey, resourceCd: '022' } });
+      const untouched = await other();
       const result = await save([group([source![0]!], lane![2]!, lane![3]!)]);
       expect(!!result.laneRevisions).toBe(bulk);
+      expect(await other()).toEqual(untouched);
       expected.splice(3, 0, source![0]!.itemId);
       const next = (await saved()).bars[0]!;
       expect(ids(next)).toEqual(expected);
@@ -203,8 +206,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     await save([group([source![0]!], lane![0]!, lane![1]!)]);
     const next = (await saved()).bars[0]!;
     expect(ids(next.slice(0, 3))).toEqual([a![0]!.itemId, b![0]!.itemId, a![1]!.itemId]);
-    expect(next[0]!.alternateRank).toBe(lane![0]!.alternateRank);
-    expect(next.slice(1, 3).every(item => item.alternateRank! > 10)).toBe(true);
+    expect(next.slice(0, 3).every(item => item.alternateRank! > 10)).toBe(true);
     expect(next.slice(3).map(item => item.alternateRank)).toEqual(a!.slice(2).map(item => item.alternateRank));
   });
 
@@ -242,7 +244,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     await save([undo], true);
     const restored = (await saved()).bars[0]!;
     expect(ids(restored)).toEqual(ids(a));
-    expect(restored.slice(0, 2).map(i => i.alternateRank)).toEqual(a.slice(0, 2).map(i => i.alternateRank));
+    expect(restored.every(i => i.alternateRank! > 10)).toBe(true);
   });
 
   it('does not restore over an occupied third rank', async () => {
@@ -385,7 +387,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       csvDashboardId, siteKey, resourceCd: '021', minutes: 30, sequence: 1, alternateRank: 12 } });
     if (scenario === 'entered' || scenario === 'special') {
       await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey, itemKey: { in: [left.itemId, x.itemId] } },
-        data: scenario === 'entered' ? { entered: true } : { specialDueKind: 'today', specialDueExpiresAt: new Date('2099-01-01') } });
+        data: { alternateRank: 2_000_000, ...(scenario === 'entered' ? { entered: true } : { specialDueKind: 'today', specialDueExpiresAt: new Date('2099-01-01') }) } });
     }
     const [a, b] = (await saved()).bars;
     const source = b!.find(i => i.itemId === x.itemId)!;
@@ -399,6 +401,20 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       expect(testRank).toBeLessThan(lane[at + 2]!.alternateRank!);
     }
     if (scenario === 'entered' || scenario === 'special') expect(result.laneRevisions).toBeUndefined();
+  });
+
+  it('leaves an unranked lane alone when the arriving bar falls into place by itself', async () => {
+    const x = (await saved()).bars[1]![12]!;
+    const override = { where: { siteKey, itemKey: x.itemId } };
+    await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ where: { siteKey }, data: { alternateRank: null } });
+    await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ ...override, data: { overrideResourceCd: '021' } });
+    const natural = (await saved()).bars[0]!, at = ids(natural).indexOf(x.itemId);
+    await db.productionScheduleGrindingPlanningBoardOverride.updateMany({ ...override, data: { overrideResourceCd: null } });
+    const source = (await saved()).bars[1]!.find(i => i.itemId === x.itemId)!;
+    await save([group([source], natural[at - 1] ?? null, natural[at + 1] ?? null)]);
+    const lane = (await saved()).bars[0]!;
+    expect(ids(lane)).toEqual(ids(natural));
+    expect(lane.every(i => i.alternateRank === null)).toBe(true);
   });
 
   it('checks mounts, clears them on departure and replays the committed operation after a board version bump', async () => {
@@ -442,17 +458,17 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
 
   it('ignores other machines in a before-only gap, but respects a hidden predecessor', async () => {
     const [a, b] = (await saved()).bars;
-    await rank(a![12]!, 4125);
-    await rank(a![13]!, 5000);
-    await rank(a![14]!, 6000);
-    await rank(b![11]!, 29);
+    await rank(a![12]!, 2_004_125);
+    await rank(a![13]!, 2_005_000);
+    await rank(a![14]!, 2_006_000);
+    await rank(b![11]!, 2_000_029);
     const p = group([b![12]!], null, a![12]!);
     const placed = await save([p]);
     expect(placed.laneRevisions).toBeUndefined();
-    expect(placed.items[0]!.alternateRank).toBe(29);
+    expect(placed.items[0]!.alternateRank).toBe(2_000_029);
     const again = await save([group([b![13]!], null, a![12]!)]);
     expect(again.laneRevisions).toBeUndefined();
-    expect(again.items[0]!.alternateRank).toBe(2077);
+    expect(again.items[0]!.alternateRank).toBe(2_002_077);
     expect(ids((await saved()).bars[0]!).slice(11, 15)).toEqual([a![11]!.itemId, b![12]!.itemId, b![13]!.itemId, a![12]!.itemId]);
   });
 
@@ -483,14 +499,14 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
 
   it.each(['after last', 'between', 'before second'])('places %s among tied siblings', async scenario => {
     const initial = (await saved()).bars[0]!;
-    for (const i of [10, 11, 12, 13, 14]) await rank(initial[i]!, 5000 + (i - 10) * 10000);
+    for (const i of [10, 11, 12, 13, 14]) await rank(initial[i]!, 2_000_000 + (i - 10) * 10000);
     const row = rows[10]!.rowData;
     await db.productionScheduleSessakuPieceSet.create({ data: { csvDashboardId, fseiban: row.FSEIBAN,
       fhincd: row.FHINCD, fsigencd: row.FSIGENCD, fkojun: row.FKOJUN, productNo: row.ProductNo,
       plannedQuantity: 2, nextPosition: 3, pieces: { create: [1, 2].map(position => ({ position, quantity: 1 })) } } });
     const [a, b] = (await saved()).bars;
     const pair = a!.filter(i => i.pieceId);
-    expect(pair.map(i => i.alternateRank)).toEqual([5000, 5000]);
+    expect(pair.map(i => i.alternateRank)).toEqual([2_000_000, 2_000_000]);
     const attempt = (left: Item, right: Item) => put({ laneCategory: 'cutting', placements: [group([b![12]!], left, right)] });
     expect((await attempt(pair[1]!, pair[0]!)).statusCode).toBe(409);
     const last = scenario === 'after last';
