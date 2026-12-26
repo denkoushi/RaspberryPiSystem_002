@@ -77,5 +77,30 @@ describe('GmailTrashCleanupService', () => {
     });
     expect(result?.deletedCount).toBe(2);
   });
+
+  it('should persist only the new access token when the provider refreshes it', async () => {
+    vi.mocked(BackupConfigLoader.load).mockImplementation(async () => ({
+      storage: {
+        provider: 'local',
+        options: { gmail: { clientId: 'client-id', clientSecret: 'client-secret', accessToken: 'token' } },
+      },
+      targets: [],
+      csvImports: [],
+    }) as never);
+    vi.mocked(StorageProviderFactory.createFromConfig).mockResolvedValueOnce({} as never);
+
+    await service.cleanup();
+    const onTokenUpdate = vi.mocked(StorageProviderFactory.createFromConfig).mock.calls[0][3];
+    await onTokenUpdate?.('new-token');
+
+    expect(BackupConfigLoader.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        storage: {
+          provider: 'local',
+          options: { gmail: { clientId: 'client-id', clientSecret: 'client-secret', accessToken: 'new-token' } },
+        },
+      })
+    );
+  });
 });
 

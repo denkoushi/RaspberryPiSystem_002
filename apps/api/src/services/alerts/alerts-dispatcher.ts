@@ -1,9 +1,9 @@
 import { promises as fs } from 'fs';
-import path from 'path';
 import { logger } from '../../lib/logger.js';
 import { runExclusiveSchedulerTick } from '../../lib/exclusive-scheduler-tick.js';
-import { isAlertFileName, loadAlertsDispatcherConfig, type AlertsRouteKey, resolveRouteKey } from './alerts-config.js';
+import { loadAlertsDispatcherConfig, type AlertsRouteKey, resolveRouteKey } from './alerts-config.js';
 import { sendSlackWebhook } from './slack-sink.js';
+import { listAlertFiles, readAlertFile } from './alert-files.js';
 
 type SlackDeliveryState = {
   status: 'sent' | 'failed';
@@ -134,7 +134,7 @@ export class AlertsDispatcher {
       return;
     }
 
-    const files = await this.listAlertFiles(config.alertsDir);
+    const files = await listAlertFiles(config.alertsDir);
     if (files.length === 0) return;
 
     const nowMs = Date.now();
@@ -143,7 +143,7 @@ export class AlertsDispatcher {
     const candidates = files.slice(-50).reverse();
 
     for (const filePath of candidates) {
-      const alert = await this.readAlert(filePath);
+      const alert = await readAlertFile<AlertFile>(filePath);
       if (!alert) continue;
       if (alert.acknowledged) continue;
 
@@ -180,25 +180,6 @@ export class AlertsDispatcher {
           '[AlertsDispatcher] Slack delivery failed'
         );
       }
-    }
-  }
-
-  private async listAlertFiles(alertsDir: string): Promise<string[]> {
-    try {
-      const entries = await fs.readdir(alertsDir);
-      const files = entries.filter(isAlertFileName);
-      return files.map((f) => path.join(alertsDir, f)).sort();
-    } catch {
-      return [];
-    }
-  }
-
-  private async readAlert(filePath: string): Promise<AlertFile | null> {
-    try {
-      const content = await fs.readFile(filePath, 'utf-8');
-      return JSON.parse(content) as AlertFile;
-    } catch {
-      return null;
     }
   }
 

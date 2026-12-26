@@ -4,6 +4,7 @@ import { StorageProviderFactory } from '../backup/storage-provider-factory.js';
 import type { StorageProvider } from '../backup/storage/storage-provider.interface.js';
 import type { GmailTrashCleanupResult } from '../backup/gmail-api-client.js';
 import { logger } from '../../lib/logger.js';
+import { persistGmailAccessToken } from './gmail-api-client.factory.js';
 
 type GmailTrashCleanupCapableProvider = {
   cleanupProcessedTrash: (params?: {
@@ -48,18 +49,6 @@ export class GmailTrashCleanupService {
       return null;
     }
 
-    const onTokenUpdate = async (newToken: string) => {
-      const currentConfig = await BackupConfigLoader.load();
-      currentConfig.storage.options = {
-        ...(currentConfig.storage.options ?? {}),
-        gmail: {
-          ...(currentConfig.storage.options?.gmail as Record<string, unknown> | undefined),
-          accessToken: newToken,
-        },
-      };
-      await BackupConfigLoader.save(currentConfig);
-    };
-
     const gmailConfig: BackupConfig = {
       ...latestConfig,
       storage: {
@@ -72,7 +61,7 @@ export class GmailTrashCleanupService {
       gmailConfig,
       undefined,
       undefined,
-      onTokenUpdate,
+      persistGmailAccessToken,
       { returnProvider: true, allowFallbackToLocal: false }
     );
 
