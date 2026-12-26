@@ -141,7 +141,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const scope = deps.resolveLocationScopeContext(clientDevice);
     const query = querySchema.parse(request.query);
     const wantsConditional = request.headers['x-planning-board-conditional'] === '1';
-    const result = await getGrindingPlanningBoard({
+    const board = await getGrindingPlanningBoard({
       plant: query.plant,
       scheduleSource: query.scheduleSource,
       dueSource: query.dueSource,
@@ -158,6 +158,10 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       ...(query.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
       snapshotStore: deps.leaderboardShellSnapshotStore
     });
+    // Screens read the board-wide fields from the first page only.
+    const result = query.boardFields === 'first' && (query.cursor ?? 0) > 0
+      ? { snapshotId: board.snapshotId, items: board.items, nextCursor: board.nextCursor }
+      : board;
     if (!wantsConditional) return result;
     reply.header('Cache-Control', 'no-cache, no-store');
     const vary = String(reply.getHeader('Vary') ?? '').split(',').map((name) => name.trim()).filter(Boolean);
