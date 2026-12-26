@@ -8,8 +8,9 @@ import { usePlanningBoardOffline } from './planningBoardOfflineContext';
 export function usePlanningBoardNow(): number {
   const offline = usePlanningBoardOffline();
   const [liveNowMs, setNowMs] = useState(() => Date.now());
-  // `offline` is a new object whenever its now(), frozen state or snapshot changes.
-  const sampledNowMs = useMemo(() => offline.enabled ? offline.now() : liveNowMs, [offline, liveNowMs]);
+  // `offline` is also a new object on every local save and board read. Sampling there would move every bar again.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sampledNowMs = useMemo(() => offline.enabled ? offline.now() : liveNowMs, [offline.enabled, offline.snapshot, offline.restored, liveNowMs]);
   useEffect(() => {
     // A tick that lands mid-drag is skipped and applied once when the drag ends.
     // At most one tick is skipped, so a drag whose end is never reported cannot stop the clock.
