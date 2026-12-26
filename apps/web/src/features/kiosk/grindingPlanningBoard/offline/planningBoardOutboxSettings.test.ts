@@ -1,7 +1,7 @@
 vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async () => undefined) }));
 import { boardTarget } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
 
@@ -18,9 +18,11 @@ const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', category: 'c
   board: { siteKey: 's', sourceRevision: 's0', registeredFseibans: ['S'], resources: ['A'], testBars: [],
     laneRevisions: { A: '0' }, items: [{ itemId: 'i', sourceRowId: 'r', fseiban: 'S', itemRevision: 'v1', version: 1, originalDueDate: '2099-01-01' }] } } as unknown as Confirmed;
 const ref = { itemId: 'test:local-a', itemRevision: 'test:local-a:1', overrideVersion: 1 };
+describe.each([false, true])('split=%s', writeSplitRecord => {
+let boards = new Map<string, unknown>();
 let stored: OutboxData | undefined;
 const send = vi.fn<(op: PlanningBoardOperation, board: Confirmed['board']) => Promise<Result>>();
-const open = () => createPlanningBoardOutbox('d', { send, changed: vi.fn(), canSend: async () => true, current: () => true });
+const open = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true });
 const enqueue = (request: PlanningBoardOperationRequest, targetIds = [ref.itemId]) => open().enqueue({ ...base, ...request, targetIds });
 const view = async () => {
   const data = await open().read();
@@ -28,15 +30,19 @@ const view = async () => {
 };
 beforeEach(() => {
   stored = undefined;
+  boards = new Map();
   vi.mocked(api.get).mockImplementation(async path => ({ data: path.endsWith('/resource-minutes')
     ? { siteKey: 's', values: [{ resourceCd: 'A', fhincd: 'F', perUnitMinutes: 99, setupMinutes: 1 }] }
     : path.endsWith('/pairs') ? { pairs: [{ id: 'other', firstPartCode: 'a', secondPartCode: 'c' }] }
     : path.endsWith('/due-detail') ? { scopeRevision: 'new', sourceGenerationToken: 'g' }
     : { ...base.board, category: 'cutting', items: [] } }));
   vi.mocked(api.post).mockResolvedValue({ data: { siteKey: 's', serverTime: Date.now(), times: {} } });
-  const get = async () => structuredClone(stored);
+  const get = async (key: string) => structuredClone(key === 'd' ? stored : boards.get(key));
   vi.mocked(openDB).mockResolvedValue({ get, close: vi.fn(), transaction: () => ({
-    store: { get, put: async (data: OutboxData) => { stored = structuredClone(data); } }, done: Promise.resolve()
+    store: { get, delete: async (key: string) => boards.delete(key), put: async (data: OutboxData, key: string) => {
+      if (key === 'd') stored = structuredClone(data);
+      else boards.set(key, structuredClone(data));
+    } }, done: Promise.resolve()
   }) } as unknown as Awaited<ReturnType<typeof openDB>>);
   send.mockReset();
 });
@@ -220,4 +226,5 @@ it.each([[{ B: 5 }, 'B'], [{ A: 5, B: 5 }, 'A'], [{}, 'A']])('joins machines wit
     Object.fromEntries(Object.entries(times).map(([cd, time]) => [boardTarget('minutes', 'F', cd), time])),
     { response: { status: 409, data: { errorCode: 'SAME_MODEL_MINUTES_CONFLICT', details: { fhincds: ['F'], values: { F: { B: value, A: value } } } } } });
   expect(payloads).toEqual([{ ...group.payload, expectedSettingsVersion: 7, resolutions: { F: winner } }]);
+});
 });

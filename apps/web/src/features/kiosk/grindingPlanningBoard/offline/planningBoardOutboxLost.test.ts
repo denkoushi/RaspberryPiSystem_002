@@ -12,6 +12,7 @@ vi.mock('../../errorTelemetry', () => ({ reportKioskException: vi.fn() }));
 const get = vi.fn();
 const marker = vi.fn();
 const put = vi.fn();
+const remove = vi.fn();
 const lost = (name = 'UnknownError') => new DOMException('Failed to read large IndexedDB value', name);
 const empty = { sequence: 0, operations: [], bases: {} };
 // Like idb, `done` rejects whenever a read fails. Vitest fails the run when nobody handles it.
@@ -25,6 +26,8 @@ const transaction = () => {
         if (key === 'outbox-version:d') { try { return await marker(); } catch (error) { fail(error); throw error; } }
         try { const value = await get(key); finish(); return value; } catch (error) { fail(error); throw error; }
       },
+      getAllKeys: async () => ['outbox-board:d:old', 'outbox-board:another:keep', 'd'],
+      delete: remove,
       getKey: async (key: string) => { setTimeout(finish); return key; },
       put: async (...args: unknown[]) => {
         try { await put(...args); } catch (error) { fail(error); throw error; }
@@ -49,6 +52,7 @@ it.each(['UnknownError', 'NotReadableError'])('starts over when the record stays
   get.mockRejectedValue(lost(name));
   await expect(read()).resolves.toEqual(empty);
   expect(get).toHaveBeenCalledTimes(5);
+  expect(remove).toHaveBeenCalledExactlyOnceWith('outbox-board:d:old');
   expect(put).toHaveBeenCalledTimes(2);
   expect(put).toHaveBeenCalledWith(expect.any(String), 'outbox-version:d');
   expect(put).toHaveBeenCalledWith(empty, 'd');

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { openDB } from 'idb';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
 import { setKioskOffline } from '../../connectivity/kioskConnectivityState';
@@ -19,6 +19,13 @@ vi.mock('idb', () => ({ openDB: vi.fn() }));
 vi.mock('./planningBoardSnapshotStore', () => ({ partition: async () => ({ devicePartition: 'd' }) }));
 vi.mock('./planningBoardOutboxSender', () => ({ readSendRights: vi.fn(), sendPlanningBoardOperation: vi.fn() }));
 
+const mode = vi.hoisted(() => ({ writeSplitRecord: false }));
+vi.mock('./planningBoardOutbox', async importOriginal => {
+  const actual = await importOriginal<typeof import('./planningBoardOutbox')>();
+  return { ...actual, createPlanningBoardOutbox: (device: string, options: Parameters<typeof actual.createPlanningBoardOutbox>[1]) =>
+    actual.createPlanningBoardOutbox(device, { ...options, ...mode }) };
+});
+
 const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'grinding',
   board: { siteKey: 's', sourceRevision: 'v1', items: [{ itemId: 'a', itemRevision: 'r1' }] } } as unknown as Confirmed;
 const rank = (id = 'a', lane = 'x') => ({ ...base, targetIds: [id], operationType: 'rank' as const,
@@ -31,7 +38,10 @@ const sentIds = () => send.mock.calls.map(([op]) => op.targetIds[0]);
 let stored: OutboxData | undefined;
 let marker: string | undefined;
 
+describe.each([false, true])('split=%s', writeSplitRecord => {
 beforeEach(() => {
+  mode.writeSplitRecord = writeSplitRecord;
+  const boards = new Map<string, unknown>();
   stored = undefined;
   marker = undefined;
   vi.mocked(api.get).mockResolvedValue({ data: { registeredFseibans: [], laneRevisions: { x: 'l2' }, ...base.board, category: base.category } });
@@ -39,10 +49,11 @@ beforeEach(() => {
   send.mockReset().mockResolvedValue(result as never);
   vi.mocked(readSendRights).mockReset().mockResolvedValue({ supported: ['rank'], optedOut: false, allowed: true });
   close.mockReset();
-  const get = async (key?: string) => key?.startsWith('outbox-version:') ? marker : structuredClone(stored);
+  const get = async (key?: string) => key?.startsWith('outbox-version:') ? marker : structuredClone(key && key !== 'd' ? boards.get(key) : stored);
   vi.mocked(openDB).mockResolvedValue({ get, close, transaction() {
     let staged = stored, stagedMarker = marker;
-    return { store: { get, put: async (data: OutboxData | string) => {
+    return { store: { get, delete: async (key: string) => boards.delete(key), put: async (data: OutboxData | string, key: string) => {
+        if (key.startsWith('outbox-board:')) { boards.set(key, structuredClone(data)); return; }
         if (typeof data === 'string') stagedMarker = data; else staged = structuredClone(data);
       } },
       abort() { /* unused */ },
@@ -137,4 +148,5 @@ it('keeps the usual handling of a 409 and still sends the independent operation 
   await waitFor(() => expect(sentIds()).toEqual(['a', 'c']));
   await waitFor(() => expect(stored?.operations.map(o => o.state)).toEqual(['failed', 'pending']));
   expect(hasStoredPlanningBoardOutboxRecords()).toBe(true);
+});
 });
