@@ -67,15 +67,15 @@ export function filterExistingPlacementRows<T extends DrawingPlacementRow>(
     const nominal = point.nominalRaw.trim();
     const isGaugeLabel = isInspectionDrawingGaugeLabel(point.name);
     if (isGaugeLabel && (point.valueKind ?? 'numeric') !== row.valueKind) return false;
-    if (row.nominalValue === 0 && (row.depthMode === 'through' ||
-      (row.valueKind === 'judgement' && (!isGaugeLabel || (row.lowerLimit === null && row.upperLimit === null))))) {
-      return nominal === '' &&
+    const withoutNominal = row.nominalValue === 0 && (row.depthMode === 'through' ||
+      (row.valueKind === 'judgement' && (!isGaugeLabel || (row.lowerLimit === null && row.upperLimit === null))));
+    const sameItem = withoutNominal
+      ? nominal === '' &&
         (point.valueKind ?? 'numeric') === row.valueKind &&
         isInspectionDrawingThroughDepthMode(point.depthMode) === (row.depthMode === 'through') &&
         buildInspectionDrawingMeasurementPoint(point.name, point) ===
-          (normalizeInspectionDrawingSupplementText(row.measurementPoint) || normalizeInspectionDrawingSupplementText(row.measurementLabel));
-    }
-    const sameItem = nominal !== '' && Number(nominal) === row.nominalValue;
+          (normalizeInspectionDrawingSupplementText(row.measurementPoint) || normalizeInspectionDrawingSupplementText(row.measurementLabel))
+      : nominal !== '' && Number(nominal) === row.nominalValue;
     if (!sameItem) return false;
     if (!('markerAtRatio' in row && row.markerAtRatio)) return true;
     const proposal = row as unknown as DrawingPlacementProposal;

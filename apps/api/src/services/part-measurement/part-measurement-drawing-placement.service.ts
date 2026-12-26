@@ -10,7 +10,7 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION } from './part-measurement-drawing-dimension-map-payload.js';
 import { getPartMeasurementDrawingDimensionMapService } from './part-measurement-drawing-dimension-map.service.js';
-import { BASELINE_PLACEMENT_RANKING_METHOD, touchedFeedback } from './part-measurement-drawing-baseline-placement-import.js';
+import { BASELINE_PLACEMENT_RANKING_METHOD, baselineVersionNumber, touchedFeedback } from './part-measurement-drawing-baseline-placement-import.js';
 import { getPartMeasurementDrawingOcrService } from './part-measurement-drawing-ocr.service.js';
 import {
   chooseSourceSibling,
@@ -95,9 +95,8 @@ async function selectBaselineRun(visualTemplateId: string, drawingImageFingerpri
   });
   const decided = runs.filter((run) => run.placementFeedback?.length || run.proposals.some((p) => p.decidedAt != null));
   const candidates = decided.length ? decided : runs;
-  const versionNumber = (run: (typeof candidates)[number]) => Number(/^baseline-v(\d+)$/.exec(run.placementVersion)?.[1] ?? 0);
   // The sort is stable, so equal versions keep the newest-first order.
-  return [...candidates].sort((a, b) => versionNumber(b) - versionNumber(a))[0];
+  return [...candidates].sort((a, b) => baselineVersionNumber(b.placementVersion) - baselineVersionNumber(a.placementVersion))[0];
 }
 
 type EnsureRunResult = { status: 'map-pending'; run: null } | { status: 'ready' | 'no-sibling'; run: PlacementRun };
@@ -148,6 +147,11 @@ function toEditorProposal(row: PlacementProposalRow): EditorProposal {
       typeof row.dimension.text === 'string' ? row.dimension.text : null
   };
 }
+
+/** The editor saves a geometric tolerance as its nominal value; baseline-v1 stored 0 there, which would be saved as a 0-0 range. */
+const baselineNominal = ({ dimension, nominalValue, upperLimit }: PlacementProposalRow): number =>
+  (dimension !== null && typeof dimension === 'object' && 'kind' in dimension && dimension.kind === '幾何公差' && upperLimit
+    ? upperLimit : nominalValue).toNumber();
 
 /** Twin baseline proposals (same label and nominal in different views) stay separate when their markers are farther apart than this (ratio units). */
 export const BASELINE_TWIN_NEAR_DISTANCE = 0.06;
@@ -407,7 +411,7 @@ export class PartMeasurementDrawingPlacementService {
         !(dimension !== null && typeof dimension === 'object' && 'rejectedProcessGroups' in dimension &&
           Array.isArray(dimension.rejectedProcessGroups) && dimension.rejectedProcessGroups.includes(processGroup))
       )
-      .map((row) => ({ ...toEditorProposal(row), markerAtRatio: true as const }))
+      .map((row) => ({ ...toEditorProposal(row), nominalValue: baselineNominal(row), markerAtRatio: true as const }))
       .filter((row) => !baselineItemAlreadyExists(row, existingItems));
     return {
       result: { runId: run.id, status: 'ready', sourceDrawingName: null, proposals, unplaced: [] },

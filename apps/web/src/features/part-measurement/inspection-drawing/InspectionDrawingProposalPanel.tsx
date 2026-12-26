@@ -2,6 +2,8 @@ import { isInspectionDrawingThroughDepthMode } from '@raspi-system/shared-types'
 import clsx from 'clsx';
 import { useEffect, useRef } from 'react';
 
+import { INSPECTION_DRAWING_THROUGH_TEXT } from './inspectionDrawingToleranceDisplay';
+
 import type { DrawingProposalTab, InspectionDrawingPlacementProposals } from './useInspectionDrawingPlacementProposals';
 import type { DrawingPlacementRow } from '../../../api/domains/part-measurement-placement';
 import type { ReactNode } from 'react';
@@ -17,7 +19,7 @@ type Props = {
 
 const circleClass = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-[3px] border-dashed border-[#d97706] bg-amber-100 font-bold text-amber-900';
 const formatNominal = (row: DrawingPlacementRow) =>
-  isInspectionDrawingThroughDepthMode(row.depthMode) ? '通し' : row.nominalValue.toFixed(row.decimalPlaces);
+  isInspectionDrawingThroughDepthMode(row.depthMode) ? INSPECTION_DRAWING_THROUGH_TEXT : row.nominalValue.toFixed(row.decimalPlaces);
 
 export function InspectionDrawingProposalLegend() {
   return (

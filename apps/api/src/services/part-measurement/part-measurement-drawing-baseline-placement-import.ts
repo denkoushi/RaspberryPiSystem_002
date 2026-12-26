@@ -7,6 +7,9 @@ import { getPartMeasurementDrawingOcrService } from './part-measurement-drawing-
 import { MEASUREMENT_DECIMAL_PLACES } from '@raspi-system/shared-types';
 
 export const BASELINE_PLACEMENT_VERSION = 'baseline-v2';
+const baselineVersionPattern = /^baseline-v([1-9]\d*)$/;
+/** The number of a `baseline-vN` version; 0 for any other name. */
+export const baselineVersionNumber = (version: string) => Number(baselineVersionPattern.exec(version)?.[1] ?? 0);
 export const BASELINE_PLACEMENT_RANKING_METHOD = 'baseline';
 
 export const touchedFeedback = {
@@ -47,7 +50,7 @@ const uniqueOrders = (rows: z.infer<typeof proposalList>, ctx: z.RefinementCtx) 
 };
 export const baselineProposalListSchema = proposalList.max(300).superRefine(uniqueOrders);
 export const baselinePlacementImportSchema = z.object({
-  version: z.string().regex(/^baseline-v[1-9]\d*$/),
+  version: z.string().regex(baselineVersionPattern),
   drawings: z.array(z.object({
     visualTemplateId: z.string().min(1),
     imageSha256: z.string().min(1),
