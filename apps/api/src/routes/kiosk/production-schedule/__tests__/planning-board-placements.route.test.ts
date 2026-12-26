@@ -45,10 +45,10 @@ describe('PUT placements', () => {
     expect((await send(body)).statusCode).toBe(400);
   });
 
-  it.each(['overrideVersion', 'expectedMountedResourceCd'])('requires %s only with an operation ID', async key => {
+  it.each(['overrideVersion', 'expectedMountedResourceCd'])('checks %s with and without an operation ID', async key => {
     const payload = { placements: [{ ...group, items: [{ ...item, [key]: undefined }] }] };
     expect((await send(payload, true)).statusCode).toBe(400);
-    expect((await send(payload)).statusCode).toBe(200);
+    expect((await send(payload)).statusCode).toBe(key === 'expectedMountedResourceCd' ? 400 : 200);
   });
 
   it('records all 2000 moved revisions and accepts an explicit null restore rank', async () => {

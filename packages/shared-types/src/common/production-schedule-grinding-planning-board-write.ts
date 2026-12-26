@@ -99,7 +99,6 @@ export interface GrindingPlanningBoardTestBarMutationResponse {
 
 export interface GrindingPlanningBoardPlacementsRequest {
   dueSource?: 'excel' | 'scaw';
-  scheduleSource?: GrindingPlanningBoardScheduleSource;
   laneCategory?: GrindingPlanningBoardCategory;
   restore?: true;
   placements: {
@@ -108,7 +107,7 @@ export interface GrindingPlanningBoardPlacementsRequest {
     before: string | null;
     items: (GrindingPlanningBoardItemReference & {
       orderPinned?: boolean;
-      expectedMountedResourceCd?: string | null;
+      expectedMountedResourceCd: string | null;
       restoreRank?: number | null;
     })[];
   }[];

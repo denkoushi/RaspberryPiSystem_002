@@ -43,6 +43,10 @@ function anchor(current: CurrentProjection, cd: string, id: string | null) {
 
 function restoredRanks(current: CurrentProjection, p: Placement, after?: Item, before?: Item) {
   if ((!after && !before) || p.items.some(i => i.restoreRank === undefined)) return;
+  if (p.items.some(({ itemId }) => {
+    const item = current.byItemId.get(itemId)!;
+    return planningBarResource(item) === p.resourceCd && (item.alternateRank ?? Infinity) <= CONTIGUOUS_RANKS;
+  })) return;
   const moved = p.items.map(i => ({ ...current.byItemId.get(i.itemId)!, effectiveResourceCd: p.resourceCd, alternateRank: i.restoreRank ?? null }));
   const expected = [...(after ? [after] : []), ...moved, ...(before ? [before] : [])];
   const order = resourceSeibanOrder(current.state, current.policy)(p.resourceCd);
@@ -50,9 +54,10 @@ function restoredRanks(current: CurrentProjection, p: Placement, after?: Item, b
   if (sorted.every((item, i) => item === expected[i])) return p.items.map(i => i.restoreRank ?? null);
 }
 
-async function fastRanks(client: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, p: Placement) {
+async function fastRanks(client: Prisma.TransactionClient, siteKey: string, current: CurrentProjection, p: Placement,
+  project: (ids: string[]) => Promise<CurrentProjection>) {
   const cd = p.resourceCd;
-  if (p.after?.startsWith('test:') || p.before?.startsWith('test:') || await hasPlanningTestBars(siteKey, cd, client)) return;
+  if (await hasPlanningTestBars(siteKey, cd, client)) return;
   const left = anchor(current, cd, p.after), right = anchor(current, cd, p.before);
   const moved = p.items.map(i => current.byItemId.get(i.itemId)!);
   const band = planningBoardRankBand(moved[0]!, true);
@@ -61,22 +66,29 @@ async function fastRanks(client: Prisma.TransactionClient, siteKey: string, curr
   const before = right && sameBand(right) ? right : undefined;
   if (!moved.every(sameBand) || (!after && !before)) return;
   const restored = restoredRanks(current, p, left, right);
-  if (restored) return restored;
-  if ((left && right && compareNullableIsoDate(planningBoardRankBand(left, true), planningBoardRankBand(right, true)) > 0) ||
+  // 11以上は前後の間に収まれば同順位の棒との順序は問わない。
+  const top = restored?.filter((n): n is number => n !== null && n <= CONTIGUOUS_RANKS);
+  if (restored && !top?.length) return restored;
+  if (!restored && ((left && right && compareNullableIsoDate(planningBoardRankBand(left, true), planningBoardRankBand(right, true)) > 0) ||
       (after && after.alternateRank == null) ||
-      moved.some(i => planningBarResource(i) === cd && (i.alternateRank ?? Infinity) <= CONTIGUOUS_RANKS)) return;
-  const ranks = placementRanks(after?.alternateRank ?? null, before?.alternateRank ?? null, moved.length);
+      moved.some(i => planningBarResource(i) === cd && (i.alternateRank ?? Infinity) <= CONTIGUOUS_RANKS))) return;
+  const ranks = restored ?? placementRanks(after?.alternateRank ?? null, before?.alternateRank ?? null, moved.length);
   if (!ranks) return;
-  // Only probe the candidate interval. Unknown piece resources conservatively occupy their ranks.
+  if (!restored && after && sessakuPieceIdFromItemId(after.itemId) && !current.overrides.has(after.itemId)) return;
+  const first = after?.alternateRank ?? ranks[0]!, last = ranks.at(-1)!;
+  const alternateRank = restored ? { in: top } : { gte: first, lte: last };
+  const excluded = new Set([...moved.map(i => i.itemId), ...(restored || !after ? [] : [after.itemId])]);
   const rows = await client.productionScheduleGrindingPlanningBoardOverride.findMany({
-    where: { csvDashboardId, siteKey, alternateRank: { gte: ranks[0], lte: ranks.at(-1) } },
+    where: { csvDashboardId, siteKey, alternateRank },
     select: { overrideResourceCd: true, itemKey: true }
   });
+  const same: string[] = [];
   const unknown = new Map<string, { overrideResourceCd: string | null }>();
   for (const row of rows) {
+    if (excluded.has(row.itemKey)) continue;
     const key = row.overrideResourceCd ? null : decodeRowItemId(row.itemKey);
     const resource = normalizeGrindingPlanningBoardResourceCd(row.overrideResourceCd ?? (key ? (JSON.parse(key) as string[])[2] : null));
-    if (resource === cd) return;
+    if (resource === cd) same.push(row.itemKey);
     if (resource) continue;
     if (!sessakuPieceIdFromItemId(row.itemKey)) return;
     unknown.set(row.itemKey, row);
@@ -92,10 +104,17 @@ async function fastRanks(client: Prisma.TransactionClient, siteKey: string, curr
     for (const [i, key] of keys.entries()) {
       const base = resolvePieceOverrideBase(all, ids[i]!, parents[i]);
       const resource = normalizeGrindingPlanningBoardResourceCd(base?.overrideResourceCd) ?? normalizeGrindingPlanningBoardResourceCd(key.fsigencd);
-      if (!resource || resource === cd) return;
+      if (!resource) return;
+      if (resource === cd) same.push(ids[i]!);
     }
   }
-  return ranks;
+  if (!same.length) return ranks;
+  // Finished orders keep their rank rows for years. Only a bar still on the lane occupies its rank.
+  if (same.length > 50) return;
+  const occupied = [...(await project(same)).byItemId.values()].some(i => !i.isCompleted && planningBarResource(i) === cd &&
+    i.alternateRank != null && !excluded.has(i.itemId) &&
+    (restored ? top!.includes(i.alternateRank) : i.alternateRank >= first && i.alternateRank <= last));
+  return occupied ? undefined : ranks;
 }
 
 function staleAnchor(): never {
@@ -122,12 +141,13 @@ function lanePositions(lanes: CheckedLanes, placements: Placement[], moving: Set
     for (const p of groups) {
       const a = p.after === null ? undefined : index.get(p.after);
       const b = p.before === null ? undefined : index.get(p.before);
-      if (a === undefined && b === undefined && (p.after || p.before || lane.some(i => !completed.has(i.itemId)))) staleAnchor();
+      if (a === undefined && b === undefined && (p.after || p.before)) staleAnchor();
       const reversed = a !== undefined && b !== undefined && a >= b;
       if (reversed && !restore) staleAnchor();
       const original = !reversed && !lane.some(i => i.kind === 'test') &&
         restoredRanks(current, p, anchor(current, cd, p.after), anchor(current, cd, p.before));
-      if (original) {
+      if (original && !original.some(n => n !== null && n <= CONTIGUOUS_RANKS &&
+        lane.some(i => i.alternateRank === n))) {
         p.items.forEach((item, i) => ranks.set(item.itemId, original[i]!));
         continue;
       }
@@ -135,7 +155,8 @@ function lanePositions(lanes: CheckedLanes, placements: Placement[], moving: Set
       let slot = a !== undefined && !reversed ? a + 1 : b ?? lane.length;
       while (slot < lane.length && completed.has(lane[slot]!.itemId)) slot++;
       const before = lane[slot]?.itemId ?? null;
-      for (const item of p.items) positions.set(item.itemId, { after: p.after, before, sequence: positions.size });
+      const after = !p.after && !p.before ? lane.filter(i => !completed.has(i.itemId)).at(-1)?.itemId ?? null : p.after;
+      for (const item of p.items) positions.set(item.itemId, { after, before, sequence: positions.size });
     }
   }
   return { positions, ranks };
@@ -153,42 +174,66 @@ export async function savePlanningBoardPlacements(params: GrindingPlanningBoardP
   await ensurePlanningBoardState(siteKey);
   const policy = await getResourceCategoryPolicy({ siteKey });
   try {
-    return await boardTransaction(op, async client => {
+    const attempt = (readLane: boolean) => boardTransaction(op, async client => {
       await lockSessakuPieceParts(client, pieceKeys);
       const state = await lockState(client, siteKey);
-      await lockPlanningSourceRows(client, rowIds);
       const common = { client, siteKey, dueSource, policy, laneCategory, requests, sourceRowIds };
-      const neighbours = [...new Set(placements.flatMap(p => [p.after, p.before]).filter((id): id is string => !!id && !id.startsWith('test:')))];
-      // Empty resource list limits candidate discovery to explicit IDs, tolerating deleted neighbours.
-      const keys = await readLaneCandidateKeys(client, siteKey, [], neighbours);
-      const wanted = new Set(keys.map(encodeSessakuPieceKey));
-      const candidates = await readWinnerRowsByLogicalKeyFseibans(client, keys.map(k => k.fseiban));
-      const anchors = candidates.filter(r => wanted.has(encodeSessakuPieceKey(sessakuPieceKeyFromRow(r.rowData))));
-      const found = new Set(anchors.map(r => r.id));
-      const rows = [...anchors, ...await readWinnerRowsByIds(client, rowIds.filter(id => !found.has(id)))];
-      const current = await resolveCurrentProjectionInTransaction({ ...common, itemIds, preloaded: { state, rows },
-        sourceRowIds: [...new Set([...rowIds, ...found])], includePieceOverrides: true });
+      const lanes = readLane ? await readOverrideLanes(common, state, rowIds) : undefined;
+      if (readLane && (!lanes || itemIds.some(id => !lanes.current.byItemId.has(id)))) {
+        throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
+      }
       const moving = new Set(itemIds);
       let ranks = new Map<string, number | null>();
       let positions = new Map<string, PlanningBoardRestorePosition>();
-      let lanes: CheckedLanes | undefined;
-      if (new Set(placements.map(p => p.resourceCd)).size === placements.length) {
+      let prior: CurrentProjection;
+      if (lanes) {
+        prior = lanes.current;
+        ({ ranks, positions } = lanePositions(lanes, placements, moving, params.restore));
+      } else {
+        await lockPlanningSourceRows(client, rowIds);
+        const neighbours = [...new Set(placements.flatMap(p => [p.after, p.before]).filter((id): id is string => !!id && !id.startsWith('test:')))];
+        const winners = async (ids: string[]) => {
+          // Empty resource list limits candidate discovery to explicit IDs, tolerating deleted bars.
+          const keys = await readLaneCandidateKeys(client, siteKey, [], ids);
+          const wanted = new Set(keys.map(encodeSessakuPieceKey));
+          const candidates = await readWinnerRowsByLogicalKeyFseibans(client, keys.map(k => k.fseiban));
+          return candidates.filter(r => wanted.has(encodeSessakuPieceKey(sessakuPieceKeyFromRow(r.rowData))));
+        };
+        const project = async (ids: string[]) => {
+          const rows = await winners(ids);
+          return resolveCurrentProjectionInTransaction({ ...common, itemIds: [], preloaded: { state, rows },
+            sourceRowIds: rows.map(r => r.id), includePieceOverrides: true });
+        };
+        const anchors = await winners(neighbours);
+        const found = new Set(anchors.map(r => r.id));
+        const rows = [...anchors, ...await readWinnerRowsByIds(client, rowIds.filter(id => !found.has(id)))];
+        prior = await resolveCurrentProjectionInTransaction({ ...common, itemIds, preloaded: { state, rows },
+          sourceRowIds: [...new Set([...rowIds, ...found])], includePieceOverrides: true });
         for (const p of placements) {
-          const chosen = await fastRanks(client, siteKey, current, p);
-          if (!chosen) break;
+          const chosen = await fastRanks(client, siteKey, prior, p, project);
+          if (!chosen) return null;
           p.items.forEach((item, i) => ranks.set(item.itemId, chosen[i]!));
         }
       }
-      if (ranks.size !== requests.length) {
-        const checked = await readOverrideLanes(common, state, rowIds, current);
-        if (!checked || itemIds.some(id => !checked.current.byItemId.has(id))) {
-          throw new ApiError(409, '対象アイテムが更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
+      const changes = requests.filter(i => prior.byItemId.get(i.itemId)!.effectiveResourceCd !== i.resourceCd);
+      if (changes.length) {
+        const mounts = await client.productionScheduleGrindingPlanningBoardMount.findMany({
+          where: { itemKey: { in: changes.map(i => i.itemId) }, sourceRowId: { in: rowIds } },
+          select: { sourceRowId: true, itemKey: true, resourceCd: true }
+        });
+        const actual = new Map(mounts.map(m => [m.itemKey + ':' + m.sourceRowId, m.resourceCd]));
+        for (const request of changes) {
+          const item = prior.byItemId.get(request.itemId)!;
+          const cd = actual.get(item.itemId + ':' + item.sourceRowId);
+          if ((cd && cd === item.effectiveResourceCd ? cd : null) !== request.expectedMountedResourceCd)
+            throw new ApiError(409, '取り付け状態が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
         }
-        lanes = checked;
-        ({ ranks, positions } = lanePositions(lanes, placements, moving, params.restore));
       }
-      for (const request of requests) request.alternateRank = ranks.get(request.itemId);
-      const prior = lanes?.current ?? current;
+      for (const request of requests) {
+        request.alternateRank = ranks.get(request.itemId);
+        // Already checked in bulk for transfers. Reordering leaves mounts untouched.
+        delete request.expectedMountedResourceCd;
+      }
       const applied = await applyOverridesInTransaction({ ...common, placements: true, lockedCurrent: prior,
         sourceRevision: boardRevision(state), pieceKeys, workCalendarModeByResource: new Map() });
       const full = { ...prior, overrides: applied.overrides, byItemId: projectChangedItems(prior, applied.overrides) };
@@ -216,6 +261,9 @@ export async function savePlanningBoardPlacements(params: GrindingPlanningBoardP
       return { sourceRevision: boardRevision(state), items: savedItemsWithLaterBars(full.byItemId, [...saved]),
         previousItemRevisions, laneRevisions, restorePositions, testBars };
     });
+    const direct = new Set(placements.map(p => p.resourceCd)).size !== placements.length ||
+      placements.some(p => (!p.after && !p.before) || p.after?.startsWith('test:') || p.before?.startsWith('test:'));
+    return (!direct && await attempt(false)) || (await attempt(true))!;
   } catch (error) {
     rethrowWriteConflict(error, 'STALE_PLANNING_BOARD', undefined, { uniqueViolation: true });
   }

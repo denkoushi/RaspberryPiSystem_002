@@ -44,7 +44,7 @@ function put(payload: object, path = 'placements', device = 'A', operationId?: s
     ...(operationId ? boardHeaders(operationId).headers : {}) }, payload });
 }
 async function save(placements: Group[], restore?: true) {
-  const res = await put({ laneCategory: 'cutting', scheduleSource: 'general', placements, restore });
+  const res = await put({ laneCategory: 'cutting', placements, restore });
   expect(res.statusCode, res.body.slice(0, 500)).toBe(200);
   return res.json<GrindingPlanningBoardOverridesResponse>();
 }
@@ -142,6 +142,75 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     await db.productionScheduleGrindingPlanningBoardMount.deleteMany({ where: { siteKey } });
     await db.productionScheduleProgress.deleteMany({ where: { csvDashboardRowId: { in: rows.map(r => r.id) } } });
     await seedRanks();
+  });
+
+  it('locks lane and moved rows together in ID order', async () => {
+    const [a, b] = (await saved()).bars;
+    const locks = await import('../../../../services/production-schedule/grinding-planning-board/source-row-lock.js');
+    const lock = vi.spyOn(locks, 'lockPlanningSourceRows');
+    try {
+      await save([group([b![10]!], a![1]!, a![2]!), group([b![11]!], a![3]!, a![4]!)]);
+      expect(lock).toHaveBeenCalledTimes(1);
+      const locked = lock.mock.calls[0]![1];
+      expect(locked).toEqual([...new Set(locked)].sort());
+      expect(locked).toEqual(expect.arrayContaining([a![0]!.sourceRowId, b![10]!.sourceRowId, b![11]!.sourceRowId]));
+    } finally {
+      lock.mockRestore();
+    }
+  });
+
+  it('renumbers the first ten when undoing a move into them', async () => {
+    const a = (await saved()).bars[0]!, x = a[14]!;
+    await save([group([x], a[1]!, a[2]!)]);
+    const lane = (await saved()).bars[0]!;
+    const undo = group([lane[2]!], lane[14]!, null);
+    undo.items[0]!.restoreRank = x.alternateRank;
+    await save([undo], true);
+    const restored = (await saved()).bars[0]!;
+    expect(ids(restored)).toEqual(ids(a));
+    expect(restored.slice(0, 10).map(i => i.alternateRank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it('does not restore over an occupied third rank', async () => {
+    const [a, b] = (await saved()).bars;
+    const undo = group([b![12]!], a![1]!, a![3]!);
+    undo.items[0]!.restoreRank = 3;
+    await save([undo], true);
+    const lane = (await saved()).bars[0]!;
+    expect(ids(lane.filter(i => i.alternateRank === 3))).toEqual([b![12]!.itemId]);
+  });
+
+  it('inserts immediately after the anchor ahead of a hidden tie', async () => {
+    await rank((await saved()).bars[0]![11]!, 11);
+    const [a, b] = (await saved()).bars;
+    await save([group([b![12]!], a![10]!, a![12]!)]);
+    expect(ids((await saved()).bars[0]!.slice(10, 13))).toEqual([a![10]!.itemId, b![12]!.itemId, a![11]!.itemId]);
+  });
+
+  it('reuses the rank of a finished bar without reading the lane', async () => {
+    const [a, b] = (await saved()).bars, x = b![12]!;
+    await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: a![11]!.sourceRowId, isCompleted: true } });
+    const result = await save([group([x], a![10]!, a![12]!)]);
+    expect(result.laneRevisions).toBeUndefined();
+    expect(result.items.find(i => i.itemId === x.itemId)!.alternateRank).toBe(12);
+  });
+
+  it('rejects a stale mount on transfer but allows reordering on the mounted machine', async () => {
+    const [a, b] = (await saved()).bars, x = b![14]!;
+    await db.productionScheduleGrindingPlanningBoardMount.create({ data: { siteKey, sourceRowId: x.sourceRowId, itemKey: x.itemId, resourceCd: '022' } });
+    const res = await put({ placements: [group([x], a![10]!, a![11]!)] });
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toContain('STALE_PLANNING_BOARD_ITEM');
+    await save([group([x], b![10]!, b![11]!, '022')]);
+    expect((await saved()).bars[1]![11]!.itemId).toBe(x.itemId);
+  });
+
+  it('appends in request order after two unseen bars without anchors', async () => {
+    const [a, b, c] = (await saved()).bars;
+    await save([group(a!.slice(2), c![10]!, c![11]!, '023')]);
+    const moved = [b![14]!, b![11]!];
+    await save([group(moved, null, null)]);
+    expect(ids((await saved()).bars[0]!)).toEqual([...ids(a!.slice(0, 2)), ...ids(moved)]);
   });
 
   it.each([

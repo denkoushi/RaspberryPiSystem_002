@@ -16,15 +16,15 @@ export type CheckedLanes = { category?: GrindingPlanningBoardCategory; current: 
 /** Reads the lanes an override save touches, after the state lock and before row locks. */
 export async function readOverrideLanes(params: { strictLanes?: boolean; client: Prisma.TransactionClient; siteKey: string; dueSource?: 'excel' | 'scaw'; laneCategory?: GrindingPlanningBoardCategory;
   testRanks?: readonly OverrideRequest[]; requests: readonly OverrideRequest[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>> },
-state: PlanningState, rowsToLock: string[], locked?: CurrentProjection): Promise<CheckedLanes | undefined> {
+state: PlanningState, rowsToLock: string[]): Promise<CheckedLanes | undefined> {
   const edited = params.requests.filter((request) => params.strictLanes || request.alternateRank !== undefined || request.entered !== undefined ||
     request.resourceCd !== undefined || request.due !== undefined || request.specialDue !== undefined);
-  const rows = new Map((locked?.rows ?? (edited.length ? await readWinnerRowsByIds(params.client, rowsToLock) : [])).map((row) => [row.id, row.rowData]));
+  const rows = new Map((edited.length ? await readWinnerRowsByIds(params.client, rowsToLock) : []).map((row) => [row.id, row.rowData]));
   const parents = new Map(edited.flatMap(({ itemId }) => {
     const row = rows.get(params.sourceRowIds.get(itemId)!);
     return row ? [[itemId, { id: buildGrindingPlanningBoardRowItemId(row), resource: normalizeProductionScheduleResourceCd(valueAsString(asRowData(row), 'FSIGENCD')) || null }] as const] : [];
   }));
-  const overrides = locked?.overrides ?? (edited.length ? await readOverrides(params.client, params.siteKey, [...parents.keys(), ...[...parents.values()].map(({ id }) => id)]) : new Map<string, ProductionScheduleGrindingPlanningBoardOverride>());
+  const overrides = edited.length ? await readOverrides(params.client, params.siteKey, [...parents.keys(), ...[...parents.values()].map(({ id }) => id)]) : new Map<string, ProductionScheduleGrindingPlanningBoardOverride>();
   const resources = new Set<string | null>();
   for (const request of edited) {
     const parent = parents.get(request.itemId);

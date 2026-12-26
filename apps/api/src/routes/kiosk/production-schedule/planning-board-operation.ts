@@ -35,7 +35,7 @@ export function planningBoardWriter(afterBoardWrite: (siteKey: string, result: u
           const mounted = version.extend({ expectedMountedResourceCd: z.string().nullable() });
           const laneRevisions = z.record(z.string(), z.string());
           if (operationType === 'placements') {
-            z.object({ placements: z.array(z.object({ items: z.array(mounted) })) }).parse(body);
+            z.object({ placements: z.array(z.object({ items: z.array(version) })) }).parse(body);
           } else if (operationType === 'overrides') {
             const { items } = z.object({ items: z.array(mounted.passthrough()) }).parse(body);
             if (items.some(item => ['resourceCd', 'restorePosition', 'entered', 'alternateRank'].some(key => key in item))) {

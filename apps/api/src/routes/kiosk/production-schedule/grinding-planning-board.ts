@@ -160,7 +160,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
       ...(query.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
       snapshotStore: deps.leaderboardShellSnapshotStore
     });
-    // Screens read the board-wide fields from the first page only.
+    // A client that asks for boardFields=first keeps the board-wide fields of the first page.
     const result = query.boardFields === 'first' && (query.cursor ?? 0) > 0
       ? { snapshotId: board.snapshotId, items: board.items, nextCursor: board.nextCursor }
       : board;

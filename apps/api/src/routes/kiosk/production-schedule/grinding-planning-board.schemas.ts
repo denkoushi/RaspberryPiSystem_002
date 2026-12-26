@@ -170,13 +170,12 @@ function validChecks(value: { itemIds: string[]; itemRevisionTags: string[]; ite
 const resourceCd = z.string().trim().min(1).max(20);
 export const placementsBodySchema = z.object({
   dueSource: grindingPlanningBoardDueSourceSchema,
-  scheduleSource: scheduleSourceSchema.removeDefault().optional(),
   laneCategory: laneCategorySchema,
   restore: z.literal(true).optional(),
   placements: z.array(z.object({
     resourceCd, after: orderId.nullable(), before: orderId.nullable(),
     items: z.array(rankedItem.extend({
-      expectedMountedResourceCd: resourceCd.nullable().optional(),
+      expectedMountedResourceCd: resourceCd.nullable(),
       restoreRank: z.number().int().min(1).max(MAX_ALTERNATE_RANK).nullable().optional()
     }).strict()).min(1).max(itemLimit)
   }).strict()).min(1).max(itemLimit)
