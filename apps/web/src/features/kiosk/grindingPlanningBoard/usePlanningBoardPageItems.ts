@@ -10,7 +10,6 @@ import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem, Grinding
 
 type Options = {
   displayItems: GrindingPlanningBoardItem[];
-  registeredFseibans: string[];
   view: GrindingPlanningBoardView;
   allocation: PlanningBoardAllocation;
   data: Pick<GrindingPlanningBoardResponse, 'machineNames'> | undefined;
@@ -31,7 +30,7 @@ export function usePlanningBoardItemFilters(displayItems: GrindingPlanningBoardI
 }
 
 export function usePlanningBoardPageItems({
-  displayItems, registeredFseibans, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
+  displayItems, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
 }: Options) {
   const itemsBySeiban = useMemo(() => {
     const grouped = new Map<string, GrindingPlanningBoardItem[]>();
@@ -45,10 +44,11 @@ export function usePlanningBoardPageItems({
   const sortedItemsBySeiban = useMemo(() => {
     const sorted = new Map<string, GrindingPlanningBoardItem[]>();
     for (const [fseiban, group] of itemsBySeiban) {
-      sorted.set(fseiban, sortGrindingPlanningBoardItems(group, registeredFseibans, view, allocation));
+      // Every item here shares one seiban, so the seiban order cannot change the result.
+      sorted.set(fseiban, sortGrindingPlanningBoardItems(group, [], view, allocation));
     }
     return sorted;
-  }, [allocation, itemsBySeiban, registeredFseibans, view]);
+  }, [allocation, itemsBySeiban, view]);
   const boardMachineNames = data?.machineNames;
   const machineNames = useMemo(() => {
     // 区分内に工程が無い登録製番も機種名を出せるよう、サーバーが返す全製番分を土台にする。

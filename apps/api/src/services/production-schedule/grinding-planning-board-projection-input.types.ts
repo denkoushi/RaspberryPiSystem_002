@@ -68,6 +68,7 @@ export type GrindingPlanningBoardProgressRow = {
 };
 
 export type GrindingPlanningBoardProjectionInput = {
+  cache?: import('./grinding-planning-board/projection-cache.js').ProjectionCache;
   includeMovePreviewMinutes?: boolean;
   missingStandardHoursRows?: readonly MissingStandardHoursBoardRow[];
   resourceMinutes?: GrindingPlanningBoardResourceMinutesResponse;

@@ -1,3 +1,4 @@
+import { itemDecorator } from './projection-cache.js';
 import { boardTarget } from '@raspi-system/shared-types';
 import { recordChanges } from './target-changes.js';
 import { Prisma } from '@prisma/client';
@@ -7,7 +8,11 @@ import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { type planningPlantScope, STRING_TRIM_CHARACTERS, type CurrentProjection, type OverrideRequest } from './shared.js';
 
-export async function attachPlanningBoardCompletionBlinks(client: Prisma.TransactionClient, items: readonly GrindingPlanningBoardItem[]): Promise<void> {
+const withBlink = itemDecorator();
+
+export async function attachPlanningBoardCompletionBlinks(client: Prisma.TransactionClient, items: GrindingPlanningBoardItem[],
+  backing = items, withoutBlink?: WeakMap<GrindingPlanningBoardItem, GrindingPlanningBoardItem>) {
+  const replacements = new Map<GrindingPlanningBoardItem, GrindingPlanningBoardItem>();
   const completed = items.filter((item) => item.isCompleted);
   if (!completed.length) return;
   const keys = completed.map(({ sourceRowId, itemId }) => ({ sourceRowId, itemKey: itemId }));
@@ -23,9 +28,13 @@ export async function attachPlanningBoardCompletionBlinks(client: Prisma.Transac
   for (const item of completed) {
     const createdAt = blinkingItems.get(`${item.sourceRowId}:${item.itemId}`);
     if (createdAt) {
-      item.completionBlinking = true;
-      item.completionBlinkCreatedAt = createdAt.toISOString();
+      replacements.set(item, withBlink(item, { completionBlinking: true, completionBlinkCreatedAt: createdAt.toISOString() }));
     }
+  }
+  if (!replacements.size) return;
+  for (const [plain, blinking] of replacements) if (!plain.quantityWarning) withoutBlink?.set(blinking, plain);
+  for (const list of new Set([items, backing])) {
+    for (const [index, item] of list.entries()) list[index] = replacements.get(item) ?? item;
   }
 }
 
