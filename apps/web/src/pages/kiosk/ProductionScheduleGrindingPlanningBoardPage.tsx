@@ -11,6 +11,7 @@ import {
 } from '../../api/hooks';
 import { planningBoardDataQueries, productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
 import { createPlanningBoardSeibanActions, plantDrawerFseibans } from '../../features/kiosk/grindingPlanningBoard/createPlanningBoardSeibanActions';
+import { planningBoardPartKey } from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
 import { PlanningBoardUnitOpMutationContext, usePlanningBoardUnitOpMutation } from '../../features/kiosk/grindingPlanningBoard/gantt/usePlanningBoardUnitOpMutation';
 import { usePlanningBoardOffline, useFrozenValue } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineMinutesProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineMinutesProvider';
@@ -61,6 +62,18 @@ import type { PlanningBoardDisplayItem } from '../../features/kiosk/grindingPlan
 import type {
   GrindingPlanningBoardResponse, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardDueRequest, GrindingPlanningBoardSpecialDueKind
 } from '@raspi-system/shared-types';
+
+/** The previous array while every bar still belongs to the same part, so chip data keyed by part is not rebuilt for a moved bar. */
+function usePartStableItems(items: GrindingPlanningBoardItem[]) {
+  const previous = useRef(items);
+  const stable = useMemo(() => {
+    const last = previous.current;
+    return last.length === items.length && last.every((item, i) => item === items[i] || planningBoardPartKey(item) === planningBoardPartKey(items[i]!))
+      ? last : items;
+  }, [items]);
+  useLayoutEffect(() => { previous.current = stable; }, [stable]);
+  return stable;
+}
 
 export function ProductionScheduleGrindingPlanningBoardPage() { return <PlanningBoardOfflineProvider config={usePlanningBoardOfflineConfig()}><PlanningBoardPage /></PlanningBoardOfflineProvider>; }
 
@@ -243,10 +256,11 @@ export function PlanningBoardPage() {
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
   const displayRanks = useMemo(() => ganttEnabled || !boardQuery.isComplete || (view === 'seiban' && !focusedFseiban) ? undefined : planningBoardDisplayRanks([...displayItems, ...(data?.testBars ?? [])]), [ganttEnabled, boardQuery.isComplete, view, focusedFseiban, displayItems, data?.testBars]);
 
-  const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(displayItems), [displayItems]);
+  const partItems = usePartStableItems(displayItems);
+  const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(partItems), [partItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);
   const chipData = usePlanningBoardQueryData(chipsQuery.data);
-  const chipsByPart = useMemo(() => buildPlanningBoardProcessChipsByPart(displayItems, chipsQuery.isError ? undefined : chipData?.chipsByPartKey), [displayItems, chipsQuery.isError, chipData]);
+  const chipsByPart = useMemo(() => buildPlanningBoardProcessChipsByPart(partItems, chipsQuery.isError ? undefined : chipData?.chipsByPartKey), [partItems, chipsQuery.isError, chipData]);
   const placementByPart = useMemo(() => buildPlanningBoardPlacementByPart(arrivalItems), [arrivalItems]);
 
   const refreshRequired = writeQueue.blocked && !writeQueue.pending;
