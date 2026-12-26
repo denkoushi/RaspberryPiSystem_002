@@ -118,6 +118,23 @@ describe('hasUnsupportedTorque', () => {
     }
   });
 
+  it('呼びの書き方を変えても通し、強度区分をトルクの裏付けにはしない', () => {
+    const context = ['M5×10 / 炭素鋼 / 12.9'];
+    for (const spec of ['M5×10 / 炭素鋼 / 12.9', 'M5×10、炭素鋼、強度区分12.9', 'M5×10 炭素鋼 12.9 のボルト', 'M5x10(炭素鋼/12.9)']) {
+      expect(hasUnsupportedTorque(`${spec}を24 N·mで締めます。`, bolt(), '目次', context)).toBe(false);
+      expect(hasUnsupportedTorque(`${spec}を25 N·mで締めます。`, bolt(), '目次', context)).toBe(true);
+    }
+    for (const torque of ['締付トルクは12.9です', '炭素鋼を12.9で締めます', '炭素鋼 12.9 N·mで締めます', 'M5×10 を 12.9 N·m で締めます', '炭素鋼 12.95 です']) {
+      expect(hasUnsupportedTorque(`${torque}。`, bolt(), '目次', context)).toBe(true);
+    }
+  });
+
+  it('名前の大文字と小文字、小数の呼びの違いでは止めない', () => {
+    expect(hasUnsupportedTorque('Bolt-3(test-0001)を24 N·mで締めます。', bolt(), '目次')).toBe(false);
+    expect(hasUnsupportedTorque('Bolt-4を24 N·mで締めます。', bolt(), '目次')).toBe(true);
+    expect(hasUnsupportedTorque('M2.6×8を24 N·mで締めます。', bolt(), '3 M2.6×8 24 N·m')).toBe(false);
+  });
+
   it('正式値が kgf·cm のときも同じ単位で照合する', () => {
     expect(hasUnsupportedTorque('締付トルクは24 kgf・cmです。', bolt('kgf·cm'), '')).toBe(false);
     expect(hasUnsupportedTorque('締付トルクは24 N·mです。', bolt('kgf·cm'), '')).toBe(true);

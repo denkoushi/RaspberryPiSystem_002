@@ -36,13 +36,25 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
 const toNewtonMetres = (value: Prisma.Decimal.Value, unit: string) =>
   toNewtonMetresOrNull(value, unit.replace(new RegExp(`[${SEPARATORS}]`, 'g'), '·'));
 
-/** 案内役に渡した番号や名前(製番、対象機、文書名、手順本文の品番など)と、ボルトの呼びを # に置き換える。 */
+/** 「M5×10 / 炭素鋼 / 12.9」の 12.9 のような、呼びの中の数だけの部分を # に置き換える。トルクと紛れないよう、前の部分か「強度区分」に続くときだけ。 */
+function maskNumericSpecParts(text: string, context: string[]): string {
+  return context.reduce((masked, name) => {
+    const parts = name.split(/\s*\/\s*/).filter(Boolean);
+    return parts.reduce((current, part, index) => {
+      if (index === 0 || !isNumber(part)) return current;
+      const lead = String.raw`${escapeRegExp(parts[index - 1])}[\s/、,・(]*(?:強度区分[\s:]*)?|強度区分[\s:]*`;
+      return current.replace(new RegExp(String.raw`(${lead})${escapeRegExp(part)}(?![\d.]*\d|\s*で|${TORQUE_UNIT})`, 'gi'), '$1#');
+    }, masked);
+  }, text);
+}
+
+/** 案内役に渡した番号や名前(製番、対象機、文書名、手順本文の品番など)と、ボルトの呼びを # に置き換える。名前の大文字と小文字は区別しない。 */
 function maskKnownNames(text: string, context: string[], procedureBody: string): string {
   const codes = [...context, procedureBody].flatMap((source) => source.match(CODE) ?? []);
   // 「M8」だけを先に置き換えると「M8×25」の 25 が残るので、呼びは THREAD に任せる。
-  const names = [...context, ...codes].filter((name) => /\d/.test(name) && !isNumber(name) && !/^M\d+$/.test(name)).sort((a, b) => b.length - a.length);
+  const names = [...context, ...codes].filter((name) => /\d/.test(name) && !isNumber(name) && !/^M\d+(?:\.\d+)?$/.test(name)).sort((a, b) => b.length - a.length);
   return names
-    .reduce((masked, name) => masked.replace(new RegExp(String.raw`(?<![A-Za-z\d])${escapeRegExp(name)}(?![A-Za-z\d]|\.\d|${TORQUE_UNIT})`, 'g'), '#'), text)
+    .reduce((masked, name) => masked.replace(new RegExp(String.raw`(?<![A-Za-z\d])${escapeRegExp(name)}(?![A-Za-z\d]|\.\d|${TORQUE_UNIT})`, 'gi'), '#'), maskNumericSpecParts(text, context))
     .replace(THREAD, '#');
 }
 
