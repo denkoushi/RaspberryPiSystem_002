@@ -143,6 +143,8 @@ import { createGrindingPlanningBoardStartupWarmup } from '../grinding-planning-b
 import { setGrindingPlanningBoardWarmListener } from '../grinding-planning-board/warm-listener.js';
 import { clearPlanningSourcesForTests } from '../grinding-planning-board/planning-source-cache.js';
 import { isSamePlanningGenerationIgnoringScheduleImport, readPlanningSnapshotGenerationToken, reusablePlanningPayloads } from '../grinding-planning-board/state.js';
+import { readBoardForChanges } from '../grinding-planning-board/read.js';
+import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import { planningGenerationToken } from './planning-generation-token.js';
 
 let databaseGeneration = 0;
@@ -1861,7 +1863,7 @@ describe('grinding planning board service orchestration', () => {
     });
 
     it('only rebuilds the three most recently used entries in the requested site and store', async () => {
-      vi.useFakeTimers();
+      useRewarmTimers();
       try {
         const snapshotStore = createStore();
         const params = { ...request, snapshotStore, includeLoad: false };
@@ -1888,6 +1890,7 @@ describe('grinding planning board service orchestration', () => {
         mocks.projectGrindingPlanningBoard.mockClear();
         const pending = scheduleGrindingPlanningBoardRewarm(params);
         await vi.advanceTimersByTimeAsync(200);
+        await runOutWaits();
         await pending;
         expect(mocks.projectGrindingPlanningBoard).toHaveBeenCalledTimes(3);
         const token = await readPlanningSnapshotGenerationToken(params.siteKey);
@@ -1901,7 +1904,7 @@ describe('grinding planning board service orchestration', () => {
     });
 
     it('rewarms three board payloads and the last used single-seiban completed list', async () => {
-      vi.useFakeTimers();
+      useRewarmTimers();
       try {
         const snapshotStore = createStore();
         const params = { ...request, snapshotStore, includeLoad: false };
@@ -1914,6 +1917,7 @@ describe('grinding planning board service orchestration', () => {
         changeGeneration();
         const pending = scheduleGrindingPlanningBoardRewarm(params);
         await vi.advanceTimersByTimeAsync(200);
+        await runOutWaits();
         await pending;
         const token = await readPlanningSnapshotGenerationToken(params.siteKey);
         const entries = [...reusablePlanningPayloads.get(snapshotStore)!.values()];
@@ -1924,7 +1928,7 @@ describe('grinding planning board service orchestration', () => {
     });
 
     it('gives each plant its own rewarm slots', async () => {
-      vi.useFakeTimers();
+      useRewarmTimers();
       try {
         const snapshotStore = createStore();
         const params = { ...request, snapshotStore, includeLoad: false };
@@ -1937,11 +1941,181 @@ describe('grinding planning board service orchestration', () => {
         changeGeneration();
         const pending = scheduleGrindingPlanningBoardRewarm(params);
         await vi.advanceTimersByTimeAsync(200);
+        await runOutWaits();
         await pending;
         const token = await readPlanningSnapshotGenerationToken(params.siteKey);
         const rewarmed = [...reusablePlanningPayloads.get(snapshotStore)!.values()].filter((entry) => entry.generationToken === token);
         expect(rewarmed.filter((entry) => entry.request.plant === 'mishima')).toHaveLength(3);
         expect(rewarmed.filter((entry) => entry.request.plant === 'sendai')).toHaveLength(1);
+      } finally { vi.useRealTimers(); }
+    });
+
+    const flush = async () => { for (let i = 0; i < 50; i++) await new Promise<void>(resolve => setImmediate(resolve)); };
+    // Lists are listed from the last used to the least, and the rewarmed lists use the seiban view.
+    const cachedLists = async (categories: Array<'grinding' | 'cutting' | 'all'>) => {
+      const snapshotStore = createStore();
+      const params = { ...request, snapshotStore, includeLoad: false };
+      for (const category of categories) await getGrindingPlanningBoard({ ...params, category });
+      for (const entry of reusablePlanningPayloads.get(snapshotStore)!.values()) entry.lastUsedAtMs = Date.now() - categories.indexOf(entry.request.category);
+      changeGeneration();
+      mocks.projectGrindingPlanningBoard.mockClear();
+      return params;
+    };
+    const rebuilt = () => mocks.projectGrindingPlanningBoard.mock.calls.flatMap(([input]) => input.view === 'seiban' ? [input.category] : []);
+    const pageRead = (params: Parameters<typeof getGrindingPlanningBoard>[0]) => getGrindingPlanningBoard(params);
+    const holdTerminalRead = async (readBoard: (params: Parameters<typeof getGrindingPlanningBoard>[0]) => Promise<unknown> = pageRead) => {
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const entered = new Promise<void>(resolve => { started = resolve; });
+      const { $transaction, ...client } = mocks.prisma;
+      $transaction.mockImplementationOnce(async callback => { started(); await gate; return callback(client); });
+      const result = readBoard({ ...request, siteKey: 'site-b', view: 'resource', snapshotStore: createStore(), includeLoad: false });
+      await entered;
+      return { result, release };
+    };
+    const useRewarmTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const advanceRewarm = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await flush(); };
+    // Longer than any wait of one round.
+    const runOutWaits = async () => { await advanceRewarm(0); await vi.advanceTimersByTimeAsync(15_000); };
+
+    it('rebuilds the saved category first even when another list was used last', async () => {
+      useRewarmTimers();
+      try {
+        const params = await cachedLists(['grinding', 'cutting']);
+        const pending = scheduleGrindingPlanningBoardRewarm({ ...params, category: 'cutting', delayMs: 0 });
+        await runOutWaits();
+        await pending;
+        expect(rebuilt()).toEqual(['cutting', 'grinding']);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('starts with the list the saved category was last read from, on either plant', async () => {
+      const snapshotStore = createStore();
+      const params = { ...request, snapshotStore, includeLoad: false };
+      const lists = [{ category: 'grinding' as const, plant: 'mishima' as const }, { category: 'cutting' as const, plant: 'sendai' as const }, { category: 'cutting' as const, plant: 'mishima' as const }];
+      const entries = () => [...reusablePlanningPayloads.get(snapshotStore)!.values()].map(entry => ({ entry, list: `${entry.request.plant} ${entry.request.category}` }));
+      for (const list of lists) await getGrindingPlanningBoard({ ...params, ...list });
+      for (const { entry, list } of entries()) entry.lastUsedAtMs = Date.now() - lists.findIndex(({ category, plant }) => `${plant} ${category}` === list);
+      changeGeneration();
+      useRewarmTimers();
+      try {
+        const pending = scheduleGrindingPlanningBoardRewarm({ ...params, category: 'cutting', delayMs: 0 });
+        await runOutWaits();
+        await pending;
+      } finally { vi.useRealTimers(); }
+      // A rebuilt list moves to the end, so this is the rebuild order.
+      expect(entries().map(({ list }) => list)).toEqual(['sendai cutting', 'mishima grinding', 'mishima cutting']);
+    });
+
+    it.each([
+      ['page', pageRead],
+      ['changes', (params: Parameters<typeof getGrindingPlanningBoard>[0]) =>
+        readBoardForChanges(params, createGrindingPlanningBoardPerformance('grinding-planning-board/changes'))]
+    ])('holds the second list while a terminal %s read is running', async (_name, readBoard) => {
+      useRewarmTimers();
+      try {
+        const params = await cachedLists(['grinding', 'cutting']);
+        const read = await holdTerminalRead(readBoard);
+        const pending = scheduleGrindingPlanningBoardRewarm({ ...params, delayMs: 0 });
+        try {
+          await vi.advanceTimersByTimeAsync(1_000);
+          await flush();
+          expect(rebuilt()).toEqual(['grinding']);
+        } finally { read.release(); await read.result; }
+        // It began before the save, so the read that follows the save is still to come.
+        await advanceRewarm(600);
+        expect(rebuilt()).toEqual(['grinding']);
+        await advanceRewarm(2_400);
+        await pending;
+        expect(rebuilt()).toEqual(['grinding', 'cutting']);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('moves on after fifteen seconds of an unfinished terminal read', async () => {
+      useRewarmTimers();
+      try {
+        const params = await cachedLists(['grinding', 'cutting']);
+        const read = await holdTerminalRead();
+        try {
+          const pending = scheduleGrindingPlanningBoardRewarm({ ...params, delayMs: 0 });
+          await vi.advanceTimersByTimeAsync(0);
+          await flush();
+          await vi.advanceTimersByTimeAsync(14_900);
+          await flush();
+          expect(rebuilt()).toEqual(['grinding']);
+          await vi.advanceTimersByTimeAsync(100);
+          await pending;
+          expect(rebuilt()).toEqual(['grinding', 'cutting']);
+        } finally { read.release(); await read.result; }
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('drops the rest of a stale round for the newly saved category', async () => {
+      useRewarmTimers();
+      try {
+        const params = await cachedLists(['grinding', 'all', 'cutting']);
+        const read = await holdTerminalRead();
+        let pending!: Promise<void>;
+        try {
+          pending = scheduleGrindingPlanningBoardRewarm({ ...params, category: 'grinding', delayMs: 0 });
+          await vi.advanceTimersByTimeAsync(0);
+          await flush();
+          expect(rebuilt()).toEqual(['grinding']);
+          changeGeneration(2);
+          void scheduleGrindingPlanningBoardRewarm({ ...params, category: 'cutting' });
+          await vi.advanceTimersByTimeAsync(50);
+          await flush();
+          expect(rebuilt()).toEqual(['grinding', 'cutting']);
+        } finally { read.release(); await read.result; }
+        await advanceRewarm(4_000);
+        await pending;
+        expect(rebuilt()).toEqual(['grinding', 'cutting', 'grinding', 'all']);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('builds the saved list at once and the next one four seconds after the save when no terminal reads', async () => {
+      useRewarmTimers();
+      try {
+        const params = await cachedLists(['grinding', 'cutting']);
+        const pending = scheduleGrindingPlanningBoardRewarm({ ...params, delayMs: 0 });
+        await advanceRewarm(0);
+        expect(rebuilt()).toEqual(['grinding']);
+        await advanceRewarm(3_950);
+        expect(rebuilt()).toEqual(['grinding']);
+        await advanceRewarm(50);
+        await pending;
+        expect(rebuilt()).toEqual(['grinding', 'cutting']);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('starts the next list half a second after the terminal has read', async () => {
+      useRewarmTimers();
+      try {
+        const params = await cachedLists(['grinding', 'cutting']);
+        const pending = scheduleGrindingPlanningBoardRewarm({ ...params, delayMs: 0 });
+        await advanceRewarm(100);
+        const read = await holdTerminalRead();
+        read.release();
+        await read.result;
+        await advanceRewarm(450);
+        expect(rebuilt()).toEqual(['grinding']);
+        await advanceRewarm(50);
+        await pending;
+        expect(rebuilt()).toEqual(['grinding', 'cutting']);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('holds even the first list after a save without a category', async () => {
+      useRewarmTimers();
+      try {
+        const params = await cachedLists(['grinding', 'cutting']);
+        const pending = scheduleGrindingPlanningBoardRewarm({ ...params, category: undefined, delayMs: 0 });
+        await advanceRewarm(3_950);
+        expect(rebuilt()).toEqual([]);
+        await advanceRewarm(50);
+        await pending;
+        expect(rebuilt()).toEqual(['grinding', 'cutting']);
       } finally { vi.useRealTimers(); }
     });
 

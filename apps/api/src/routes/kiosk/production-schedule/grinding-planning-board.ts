@@ -49,7 +49,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { GRINDING_PLANNING_BOARD_BLINK_DISMISS_ITEM_LIMIT, PLANNING_BOARD_OPERATION_HEADER } from '@raspi-system/shared-types';
-import type { GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardCategory, GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse } from '@raspi-system/shared-types';
 
 import { buildLeaderboardPartFooterChipLookupKey } from '../../../services/production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
 import { readPlanningBoardProcessChips } from '../../../services/production-schedule/grinding-planning-board/process-chips.js';
@@ -99,13 +99,13 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
 ): Promise<void> {
   // Any board write can change which mounted bar heads its machine; start or stop its counting now
   // so the head can be shifted right away instead of after the next scheduler minute.
-  const afterBoardWrite = async (siteKey: string, result?: unknown) => {
+  const afterBoardWrite = async (siteKey: string, result?: unknown, category?: GrindingPlanningBoardCategory) => {
     const timingChanged = await alignPlanningBoardMountTiming(siteKey);
     // The move's display rows predate alignment. A change or an uncertain result requires a fresh board.
     if (timingChanged !== false && result && typeof result === 'object' && 'completeLaneItems' in result) {
       delete result.completeLaneItems;
     }
-    void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore });
+    void scheduleGrindingPlanningBoardRewarm({ siteKey, snapshotStore: deps.leaderboardShellSnapshotStore, ...(category ? { category } : {}) });
   };
   const saveOrder = planningBoardWriter(afterBoardWrite);
   /** What a board holds, without the page. The full read and the changes read must agree on it. */

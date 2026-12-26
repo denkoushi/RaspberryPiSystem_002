@@ -17,7 +17,7 @@ import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
 import type { BoardDueSource } from '../d-schedule-minutes/resolve-board-due-date.js';
 import { planningPieceGeneration } from './planning-piece-generation.js';
 import { planningOverrides } from './planning-overrides.js';
-import { GRINDING_PLANNING_BOARD_PROCESSES, PRODUCTION_SCHEDULE_PLANTS, type GrindingPlanningBoardScheduleSource, type GrindingPlanningBoardCategory, type GrindingPlanningBoardItem, type GrindingPlanningBoardResponse, type GrindingPlanningBoardView } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_PROCESSES, type GrindingPlanningBoardScheduleSource, type GrindingPlanningBoardCategory, type GrindingPlanningBoardItem, type GrindingPlanningBoardResponse, type GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
@@ -262,7 +262,7 @@ async function buildReusablePlanningPayload(client: Prisma.TransactionClient, { 
   return { orderedIds, payload, context };
 }
 
-async function readPlanningPayload(params: PlanningPayloadRequest, perf: PlanningPayloadContext['perf'], lastUsedAtMs = Date.now()): Promise<PlanningPayloadBuild> {
+export async function readPlanningPayload(params: PlanningPayloadRequest, perf: PlanningPayloadContext['perf'], lastUsedAtMs = Date.now()): Promise<PlanningPayloadBuild> {
   await ensurePlanningBoardState(params.siteKey);
   const store = params.snapshotStore ?? fallbackPlanningSnapshotStore;
   let enqueue = planningPayloadBuildQueues.get(store);
@@ -351,9 +351,23 @@ async function readPlanningPayload(params: PlanningPayloadRequest, perf: Plannin
   }
 }
 
-const MAX_PLANNING_REWARM_ENTRIES = 3;
-type PlanningRewarm = { promise: Promise<void>; timer?: ReturnType<typeof setTimeout>; running: boolean; rerun: boolean; finish: () => void };
-const planningRewarms = new WeakMap<LeaderboardShellSnapshotStore, Map<string, PlanningRewarm>>();
+// Process-wide: the background rewarm yields to any terminal that is waiting for its board.
+let terminalReads = 0;
+let terminalReadEndedAt = 0;
+let endedTerminalReadStartedAt = 0;
+export const terminalReadActivity = () => ({ running: terminalReads, lastEndedAt: terminalReadEndedAt, endedReadStartedAt: endedTerminalReadStartedAt });
+
+async function asTerminalRead<T>(read: () => Promise<T>): Promise<T> {
+  const startedAt = Date.now();
+  terminalReads += 1;
+  try {
+    return await read();
+  } finally {
+    terminalReads -= 1;
+    terminalReadEndedAt = Date.now();
+    endedTerminalReadStartedAt = startedAt;
+  }
+}
 
 export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRequest, withArrivals: boolean): Promise<void> {
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/startup-warmup');
@@ -370,69 +384,6 @@ export async function warmGrindingPlanningBoardPayload(params: PlanningPayloadRe
     // The board itself is warm, so its site must still be announced. The next reader reads the missing arrivals.
     logger.warn({ err: error, siteKey: params.siteKey, category: params.category }, 'Grinding planning board startup arrival warmup failed');
   }
-}
-
-const isCompletedList = (entry: ReusablePlanningPayload) => entry.request.completionFilter === 'complete';
-
-async function rewarmPlanningPayloads(siteKey: string, store: LeaderboardShellSnapshotStore): Promise<void> {
-  const candidates = [...(reusablePlanningPayloads.get(store)?.entries() ?? [])]
-    .filter(([, entry]) => entry.siteKey === siteKey && entry.expiresAtMs > Date.now())
-    .sort((a, b) => b[1].lastUsedAtMs - a[1].lastUsedAtMs);
-  // The startup warmup alone fills the board slots, so the last used single-seiban completed list gets its own.
-  // Each plant has its own slots, so terminals on one plant do not push the other plant's boards out.
-  const entries = PRODUCTION_SCHEDULE_PLANTS.flatMap((plant) => {
-    const onPlant = candidates.filter(([, entry]) => entry.request.plant === plant);
-    return [
-      ...onPlant.filter(([, entry]) => !isCompletedList(entry)).slice(0, MAX_PLANNING_REWARM_ENTRIES),
-      ...onPlant.filter(([, entry]) => isCompletedList(entry) && entry.request.requestedFseibans?.length === 1).slice(0, 1)
-    ];
-  });
-  for (const [previousFingerprint, entry] of entries) {
-    try {
-      const { requestedFseibans, ...request } = entry.request;
-      const { context } = await readPlanningPayload({ siteKey, ...request, fseibans: requestedFseibans, snapshotStore: store }, createGrindingPlanningBoardPerformance('grinding-planning-board/rewarm'), entry.lastUsedAtMs);
-      if (previousFingerprint !== context.cacheKey && context.reusablePayloads.get(previousFingerprint) === entry) {
-        context.reusablePayloads.delete(previousFingerprint);
-      }
-    } catch (error) {
-      logger.debug({ err: error, siteKey }, 'Grinding planning board rewarm failed');
-    }
-  }
-}
-
-export function scheduleGrindingPlanningBoardRewarm(params: { siteKey: string; snapshotStore?: LeaderboardShellSnapshotStore; delayMs?: number }): Promise<void> {
-  const store = params.snapshotStore ?? fallbackPlanningSnapshotStore;
-  let sites = planningRewarms.get(store);
-  if (!sites) {
-    sites = new Map();
-    planningRewarms.set(store, sites);
-  }
-  const existing = sites.get(params.siteKey);
-  if (existing?.running) {
-    existing.rerun = true;
-    return existing.promise;
-  }
-  if (existing?.timer) clearTimeout(existing.timer);
-  let finish!: () => void;
-  const pending = existing ?? { promise: new Promise<void>((resolve) => { finish = resolve; }), running: false, rerun: false, finish };
-  // A rescheduled timer uses the same completion promise, including follow-up runs.
-  const run = async () => {
-    pending.running = true;
-    try {
-      do {
-        pending.rerun = false;
-        await rewarmPlanningPayloads(params.siteKey, store);
-      } while (pending.rerun);
-    } catch (error) {
-      logger.debug({ err: error, siteKey: params.siteKey }, 'Grinding planning board rewarm failed');
-    } finally {
-      sites.delete(params.siteKey);
-      pending.finish();
-    }
-  };
-  pending.timer = setTimeout(() => { void run(); }, params.delayMs ?? 200);
-  sites.set(params.siteKey, pending);
-  return pending.promise;
 }
 
 export async function readPlanningItemsWithArrival(page: readonly GrindingPlanningBoardItem[], siteKey: string, perf: ReturnType<typeof createGrindingPlanningBoardPerformance>) {
@@ -634,14 +585,18 @@ async function boardRows(params: PlanningPayloadRequest, payload: PlanningSnapsh
   return { orderedItems, readFields };
 }
 
-export async function readBoardForChanges(params: PlanningPayloadRequest, perf: PlanningPayloadContext['perf']) {
+export const readBoardForChanges = (params: PlanningPayloadRequest, perf: PlanningPayloadContext['perf']) => asTerminalRead(async () => {
   const { context, orderedIds, payload } = await readPlanningPayload(params, perf);
   refreshPlanningPayload(context);
   const rows = await boardRows(params, payload, orderedIds, perf);
   return { ...rows, fields: await boardFields(params, payload, context, undefined) };
-}
+});
 
-export async function getGrindingPlanningBoard(params: PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string }): Promise<GrindingPlanningBoardResponse> {
+type BoardPageRequest = PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string };
+
+export const getGrindingPlanningBoard = (params: BoardPageRequest) => asTerminalRead(() => readBoardPage(params));
+
+async function readBoardPage(params: BoardPageRequest): Promise<GrindingPlanningBoardResponse> {
   if ((params.cursor ?? 0) > 0 && !params.snapshotId) throw new ApiError(400, '続きの cursor には snapshotId が必要です', undefined, 'INVALID_PLANNING_BOARD_CURSOR');
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board');
   const { snapshotId, orderedIds, payload, continuation: { state: stateForRead, order, selected } } = params.snapshotId
