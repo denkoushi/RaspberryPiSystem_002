@@ -1,5 +1,7 @@
 import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 
+import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
+
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
 import { openOutbox } from './planningBoardOutboxRecord';
 import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
@@ -305,7 +307,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
       op.expected = { ...expected, items: versions(op).items };
       op.dependencyIds = data.operations.filter(o => overlaps(o, op)).map(o => o.operationId);
       if (!data.bases[key] || !data.operations.some(o => sameScope(o, op))) {
-        data.bases[key] = board;
+        data.bases[key] = { ...board, items: sharePlanningBoardItems(data.bases[key]?.items, board.items) };
         if (completionFilter != null && dueSource != null) {
           data.baseQueries ??= {};
           data.baseQueries[key] = { view: board.view, completionFilter, dueSource };
