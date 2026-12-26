@@ -92,8 +92,18 @@ describe('meeting transcription worker', () => {
     await expect(access(audioPath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it.each([1, 8])('waits for a busy DGX without using up attempt %d and keeps audio', async attempts => {
+    vi.useFakeTimers();
+    claim(attempts);
+    transcribe.mockRejectedValue(new MeetingTranscriptionError('meeting_transcribe_busy'));
+    await new ProcedureMeetingTranscriptionWorker(transcribe).tick(new AbortController().signal);
+    expect(jobs.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { status: 'QUEUED', retryAt: new Date(Date.now() + 120_000), attempts: { decrement: 1 }, leaseExpiresAt: null }
+    }));
+    await expect(access(audioPath)).resolves.toBeUndefined();
+  });
+
   it.each([
-    new MeetingTranscriptionError('meeting_transcribe_busy'),
     new MeetingTranscriptionError('meeting_transcribe_insufficient_memory'),
     new MeetingTranscriptionError('meeting_transcribe_unavailable'),
     new MeetingTranscriptionError('meeting_transcribe_timeout'),
@@ -114,7 +124,7 @@ describe('meeting transcription worker', () => {
   it.each([[2, 5], [3, 10], [4, 15], [7, 15]])('defers attempt %d for %d minutes', async (attempts, minutes) => {
     vi.useFakeTimers();
     claim(attempts);
-    transcribe.mockRejectedValue(new MeetingTranscriptionError('meeting_transcribe_busy'));
+    transcribe.mockRejectedValue(new MeetingTranscriptionError('meeting_transcribe_unavailable'));
     await new ProcedureMeetingTranscriptionWorker(transcribe).tick(new AbortController().signal);
     expect(jobs.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: { status: 'QUEUED', retryAt: new Date(Date.now() + minutes * 60_000), leaseExpiresAt: null }
@@ -124,10 +134,11 @@ describe('meeting transcription worker', () => {
   it.each(['eighth attempt', 'retention deadline'])('fails and removes audio at the %s', async limit => {
     if (limit === 'eighth attempt') claim(8);
     else claim(1, new Date(Date.now() - PROCEDURE_MEETING_RETENTION_MS + 60_000));
-    transcribe.mockRejectedValue(new MeetingTranscriptionError('meeting_transcribe_busy'));
+    const code = limit === 'eighth attempt' ? 'meeting_transcribe_unavailable' : 'meeting_transcribe_busy';
+    transcribe.mockRejectedValue(new MeetingTranscriptionError(code));
     await new ProcedureMeetingTranscriptionWorker(transcribe).tick(new AbortController().signal);
     expect(jobs.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: { status: 'FAILED', errorCode: 'meeting_transcribe_busy', leaseExpiresAt: null }
+      data: { status: 'FAILED', errorCode: code, leaseExpiresAt: null }
     }));
     await expect(access(audioPath)).rejects.toMatchObject({ code: 'ENOENT' });
   });

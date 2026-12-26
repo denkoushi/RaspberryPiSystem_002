@@ -128,11 +128,12 @@ function failed1214(reason?: string): string {
   }
 }
 
-function startFailureReason(error: unknown): string {
-  const body = error instanceof ApiError && error.details && typeof error.details === 'object'
+function startFailureBody(error: unknown): string {
+  return error instanceof ApiError && error.details && typeof error.details === 'object'
     ? String((error.details as { body?: unknown }).body ?? '') : '';
-  const waiting = businessWaitingTurn(503, body);
-  if (waiting) return otherUseMessage(waiting.resumeAt);
+}
+
+function startFailureReason(body: string): string {
   if (body.includes('business_deepseek_unprepared') || body.includes('business_qwen38_unprepared') ||
       body.includes('business_ds41f_1214_unprepared')) {
     return `${UNPREPARED_REASON}。`;
@@ -253,8 +254,12 @@ export function createDgxResourceService(deps: DgxResourceServiceDeps): DgxResou
       store.appendEvent(`「${displayName(profile)}」に切り替えました。`);
     } catch (error) {
       if (signal?.aborted) return;
-      const reason = startFailureReason(error);
-      store.finishReturn(reason);
+      const body = startFailureBody(error);
+      const otherUse = businessWaitingTurn(503, body);
+      const reason = otherUse ? otherUseMessage(otherUse.resumeAt) : startFailureReason(body);
+      // 使用中の断りは失敗として残さない(再開後も残ると誤りになる)。今の状態は business.otherUse が伝える。
+      if (otherUse) store.clearReturn();
+      else store.finishReturn(reason);
       store.appendEvent(`モデルを起動できませんでした。${reason}`);
     } finally {
       if (!signal?.aborted) store.release();

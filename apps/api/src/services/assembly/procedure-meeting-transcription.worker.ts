@@ -145,13 +145,16 @@ export class ProcedureMeetingTranscriptionWorker {
       } catch (error) {
         if (lostLease.signal.aborted) return;
         const errorCode = error instanceof MeetingTranscriptionError ? error.code : 'meeting_transcribe_failed';
-        const retryDelay = RETRY_DELAYS_MS[job.attempts - 1];
+        // DGX が使用中の間は回数に数えず、録音の保存期限まで待つ(失敗にすると録音が消える)。
+        // 番が来てから5分は業務のために空くので、2分ごとなら間に合う。
+        const busy = errorCode === 'meeting_transcribe_busy';
+        const retryDelay = busy ? RETRY_DELAYS_MS[0] : RETRY_DELAYS_MS[job.attempts - 1];
         const retryAt = retryDelay === undefined ? undefined : Date.now() + retryDelay;
         const retryable = !(error instanceof MeetingTranscriptionError) || error.retryable;
         if (shutdown.aborted) {
           outcome = { status: 'QUEUED', attempts: { decrement: 1 } };
         } else if (retryable && retryAt !== undefined && retryAt < expiresAt) {
-          outcome = { status: 'QUEUED', retryAt: new Date(retryAt) };
+          outcome = { status: 'QUEUED', retryAt: new Date(retryAt), ...(busy ? { attempts: { decrement: 1 } } : {}) };
         } else {
           outcome = { status: 'FAILED', errorCode };
         }

@@ -334,7 +334,8 @@ describe('switch console overview', () => {
       ? Response.json({ error: 'business_waiting_turn' }, { status: 503 }) : base(input, init));
     await test.svc.executeAction({ type: 'RETURN_TO_BUSINESS', modelProfileId: 'model-a' });
     await vi.advanceTimersByTimeAsync(1);
-    expect(test.stateStore.getBusinessReturn().failureReasonJa).toBe('AI は別の用途で使用中です。まもなく再開します。');
+    expect(test.stateStore.getBusinessReturn()).toMatchObject({ state: 'idle', failureReasonJa: null });
+    expect(test.svc.getEvents(1)[0]?.message).toBe('モデルを起動できませんでした。AI は別の用途で使用中です。まもなく再開します。');
   });
   it('limits events to the latest twenty', () => {
     const test = setup();

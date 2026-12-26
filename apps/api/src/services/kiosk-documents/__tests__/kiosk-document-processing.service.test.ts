@@ -11,6 +11,8 @@ import type { MetadataLabelerPort } from '../ports/metadata-labeler.port.js';
 import type { DocumentSearchIndexerPort } from '../ports/document-search-indexer.port.js';
 
 const cronRuns = vi.hoisted(() => [] as Array<() => Promise<void>>);
+const withRuntime = vi.hoisted(() => vi.fn((run: () => Promise<unknown>) => run()));
+vi.mock('../kiosk-document-summary-on-demand-runtime.js', () => ({ withDocumentSummaryOnDemandRuntime: withRuntime }));
 vi.mock('node-cron', () => ({
   default: { validate: () => true, schedule: (_: string, run: () => Promise<void>) => { cronRuns.push(run); return { stop: vi.fn() }; } },
 }));
@@ -196,5 +198,11 @@ describe('while the DGX is in other use', () => {
       expect(alerts.notifyBatchFailure).not.toHaveBeenCalled();
       expect(alerts.notifyPermanentFailure).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
+  });
+
+  it('does not wake the DGX when there is nothing to process', async () => {
+    withRuntime.mockClear();
+    await new KioskDocumentOcrScheduler({ listPendingProcessing: vi.fn(async () => []) } as never, {} as never, {} as never).runOnce();
+    expect(withRuntime).not.toHaveBeenCalled();
   });
 });

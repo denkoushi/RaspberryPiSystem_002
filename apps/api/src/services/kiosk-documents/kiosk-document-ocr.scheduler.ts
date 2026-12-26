@@ -85,8 +85,10 @@ export class KioskDocumentOcrScheduler {
     this.running = true;
 
     try {
+      // 処理するものが無い夜は、DGX を起こさず、使用中の順番にも並ばない。
+      const pending = await this.service.listPendingProcessing(DEFAULT_BATCH_SIZE);
+      if (pending.length === 0) return;
       await withDocumentSummaryOnDemandRuntime(async () => {
-        const pending = await this.service.listPendingProcessing(DEFAULT_BATCH_SIZE);
         for (const doc of pending) {
           try {
             // FIFO / 1並列
