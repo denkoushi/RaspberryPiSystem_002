@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: { ...mocks.tx, $transaction: mocks.transaction } }));
 vi.mock('../../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState: vi.fn(), stateOrder: () => ['S'] }));
-vi.mock('../../grinding-planning-board/source.js', () => ({
+vi.mock('../../grinding-planning-board/source.js', () => ({ disableJit: vi.fn(),
   readWinnerRowsByLogicalKeyFseibans: mocks.rows, readWinnerRowsByFseibans: mocks.rows,
   readRowDetails: mocks.details, readOverrides: mocks.overrides, readRanks: async () => ({ rows: new Map() })
 }));

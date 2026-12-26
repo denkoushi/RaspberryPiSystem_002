@@ -258,7 +258,7 @@ Validation used the supplied localhost:55491/lpp database, a dotenv-disabling No
 ## main #2613 の取り込み (2026-11-07)
 
 - 加工機列への絞り込み、段階別計測、一括書き込みを保持し、後工程の伝播・監査・メール critical → 論理キー → board → 行のロック順を維持。
-- readLaneScope に、各 site の後工程の親／既存片がいる列も追加。その列へ override で流入する別製番の親／片も読み、projection・before.overrides・rank の欠落を防ぐ。
+- （2026-12-26 に、親の製番だけを読む形にして `readLaneScope` を外した）readLaneScope に、各 site の後工程の親／既存片がいる列も追加。その列へ override で流入する別製番の親／片も読み、projection・before.overrides・rank の欠落を防ぐ。
 - 4サイト・約7,500行で、切削と異なる後工程列、サイト別配置、流入行を含め、分割・再分割・部分結合・全結合の永続化結果（sourcePieceId、順位、加工機、override 等）を全列読み取りの従来方式と比較。main の性能・null列テストと後工程の既存テストを両立。
 - web は main の分割画面テストと set 単位の isLaterProcess による操作制限テストを保持。後工程の選択解除テスト2件は #2611 のボタン名「2つに分ける」に合わせた。
 
