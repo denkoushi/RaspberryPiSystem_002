@@ -1,0 +1,36 @@
+import fc from 'fast-check';
+import { expect, it } from 'vitest';
+
+import { sharePlanningBoardItems as legacy } from './__tests__/legacy/usePlanningBoardQueryData';
+import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
+
+it('matches legacy values, order and reference reuse across repeated reads', () => {
+  const row = fc.record({ itemId: fc.constantFrom('a', 'b', 'c', 'd'), rank: fc.integer({ min: 0, max: 2 }),
+    progress: fc.record({ completed: fc.boolean() }), copy: fc.boolean() });
+  const read = fc.uniqueArray(row, { selector: item => item.itemId, maxLength: 4 });
+  fc.assert(fc.property(fc.array(read, { minLength: 4, maxLength: 24 }), reads => {
+    type Item = Omit<(typeof reads)[number][number], 'copy'>;
+    const pool = new Map<string, Item>();
+    let previous: Item[] | undefined;
+    for (const rows of reads) {
+      const incoming: Item[] = rows.map(({ copy, ...item }) => {
+        const key = JSON.stringify(item);
+        if (!pool.has(key)) pool.set(key, item);
+        return copy ? structuredClone(item) : pool.get(key)!;
+      });
+      const expected = legacy(previous, incoming);
+      const actual = sharePlanningBoardItems(previous, incoming);
+      expect(actual).toStrictEqual(expected);
+      expect(actual === previous).toBe(expected === previous);
+      expect(actual === incoming).toBe(expected === incoming);
+      actual.forEach((item, index) => {
+        const old = previous?.find(other => other.itemId === item.itemId);
+        for (const source of [old, incoming[index]]) {
+          expect(item === source).toBe(expected[index] === source);
+          expect(item.progress === source?.progress).toBe(expected[index].progress === source?.progress);
+        }
+      });
+      previous = actual;
+    }
+  }));
+});
