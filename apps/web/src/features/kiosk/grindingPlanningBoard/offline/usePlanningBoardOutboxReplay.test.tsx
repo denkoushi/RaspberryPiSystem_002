@@ -109,6 +109,22 @@ it('does not send the same operation twice when the board screen replays at the 
   expect(send).toHaveBeenCalledOnce();
 });
 
+it('finishes a send that was cut off when the board screen closed its database, under the same operation id', async () => {
+  await box().enqueue(rank('a'));
+  let release: () => void = () => undefined;
+  send.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(result as never); }));
+  const screen = box().replay();
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  renderHook(() => usePlanningBoardOutboxReplay(true, true));
+  const database = await vi.mocked(openDB).mock.results.at(-1)!.value;
+  vi.spyOn(database, 'transaction').mockImplementationOnce(() => { throw new DOMException('closing', 'InvalidStateError'); });
+  release();
+  await expect(screen).rejects.toThrow('closing');
+  await waitFor(() => expect(hasStoredPlanningBoardOutboxRecords()).toBe(false));
+  expect(send.mock.calls.map(([op]) => op.operationId)).toEqual([send.mock.calls[0]![0].operationId, send.mock.calls[0]![0].operationId]);
+  expect(stored?.operations).toEqual([]);
+});
+
 it('keeps the usual handling of a 409 and still sends the independent operation behind it', async () => {
   await box().enqueue(rank('a'));
   await box().enqueue(rank('b'));
