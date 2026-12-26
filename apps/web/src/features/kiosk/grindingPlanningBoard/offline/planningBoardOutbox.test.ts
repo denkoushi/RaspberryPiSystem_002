@@ -165,6 +165,16 @@ it('rolls back the board, queue and marker together on replacement', async () =>
   expect(await create().read()).toStrictEqual(await box.read());
 });
 
+it.each([['invalid'], [[]]])('reads %j as empty but refuses to overwrite it', async value => {
+  stored = value as unknown as OutboxData;
+  marker = 'existing';
+  const box = create();
+  expect((await box.read()).operations).toEqual([]);
+  await expect(box.enqueue(rank())).rejects.toThrow('Invalid outbox');
+  expect(stored).toBe(value);
+  expect(marker).toBe('existing');
+});
+
 if (writeSplitRecord) {
   it('reads marker, queue and board in one transaction', async () => {
     await create().enqueue(rank());
@@ -184,14 +194,37 @@ if (writeSplitRecord) {
     expect((await pending).bases[scopeKey(base)]).toEqual(base.board);
   });
 
-  it('preserves an unconfirmed board on commit failure', async () => {
+  it('saves once after a board read fails during commit', async () => {
     await create().enqueue(rank());
-    const key = [...boards.keys()][0];
+    const [key, record] = [...boards][0];
     boards.set(key, new DOMException('busy', 'NotReadableError'));
     const before = structuredClone(stored);
-    await expect(create().savePairs('s', [])).rejects.toMatchObject({ name: 'NotReadableError' });
+    changed.mockClear();
+    const pending = create().enqueue(rank('b'));
+    await vi.advanceTimersByTimeAsync(999);
     expect(stored).toEqual(before);
-    expect(boards.has(key)).toBe(true);
+    expect(changed).not.toHaveBeenCalled();
+    boards.set(key, record);
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(changed).toHaveBeenCalledTimes(1);
+    const data = await create().read();
+    expect(data.operations).toMatchObject([{ sequence: 1, operationId: before!.operations[0].operationId }, { sequence: 2, targetIds: ['b'] }]);
+    expect(data.bases[scopeKey(base)]).toEqual(base.board);
+  });
+
+  it('keeps the large record across a mostly unchanged fresh snapshot', async () => {
+    const box = create();
+    const items = Array.from({ length: 502 }, (_, i) => ({ ...base.board.items[0], itemId: i ? String(i) : 'a', fhinmei: 'old' }));
+    await box.enqueue({ ...rank(), board: { ...base.board, snapshotId: 'first', items } });
+    await box.replay();
+    const board = structuredClone((await box.read()).bases[scopeKey(base)]);
+    board.snapshotId = 'second';
+    board.items[1].fhinmei = 'new';
+    boardWrites = 0;
+    await box.enqueue({ ...rank(), board });
+    expect(boardWrites).toBe(0);
+    expect((await create().read()).bases[scopeKey(base)]).toStrictEqual(board);
   });
 }
 

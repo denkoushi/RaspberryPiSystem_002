@@ -5,7 +5,7 @@ import { reportKioskException } from '../../errorTelemetry';
 import { setStoredPlanningBoardOutboxRecords } from './planningBoardOutboxPresence';
 import { pruneTestBars } from './planningBoardOutboxTestBars';
 import { operationTime } from './planningBoardResolution';
-import { boardPrefix, isLost, readOrStartOver, readStored, RETRY_DELAYS_MS } from './planningBoardStoredRead';
+import { boardPrefix, isLost, readOrStartOver, readStored, retryLost } from './planningBoardStoredRead';
 
 import type { OutboxData, PairParts } from './planningBoardOutbox';
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
@@ -14,7 +14,7 @@ import type { DBSchema, IDBPTransaction } from 'idb';
 const empty = (): OutboxData => ({ sequence: 0, operations: [], bases: {} });
 // Older tabs may write without changing the marker.
 const FULL_READ_INTERVAL_MS = 300_000;
-const WRITE_SPLIT_RECORD = false;
+const WRITE_SPLIT_RECORD = true;
 type Delta = {
   key: string; fields?: Partial<Board>; unset?: string[];
   changed?: Board['items']; removed?: string[]; order?: string[];
@@ -72,7 +72,8 @@ function restore(base: Board, delta: Delta): Board {
 }
 
 async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>): Promise<OutboxData> {
-  if (!value || typeof value === 'string' || Array.isArray(value)) return empty();
+  if (typeof value === 'string' || Array.isArray(value)) throw new Error('Invalid outbox');
+  if (!value) return empty();
   if ('board' in value) throw new Error('Invalid outbox');
   if (!('format' in value)) return value;
   const { format, bases, originals, ...rest } = value;
@@ -136,10 +137,22 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
   const needsFullRead = ({ readAt }: { readAt: number }) => Math.abs(Date.now() - readAt) >= FULL_READ_INTERVAL_MS;
   // Board keys are immutable. Only a read that exhausted all retries can authorize skipping one.
   const confirmedLost = new Set<string>();
+  async function retryBoard(key: string) {
+    const database = await db;
+    const retry = () => readStored(database.transaction('devices'), key);
+    const result = await retryLost<Awaited<ReturnType<typeof retry>>>({ lost: true }, retry);
+    if (result.lost) confirmedLost.add(key);
+    return result.value;
+  }
   async function read(poll = true) {
     if (cached && needsFullRead(cached)) cached = undefined;
     const database = await db;
+    let invalid = false;
     async function expand(value: StoredRecord | string | undefined, store?: { get(key: string): ReturnType<Store['get']> }) {
+      if (typeof value === 'string' || Array.isArray(value)) {
+        invalid = true;
+        return empty();
+      }
       return unpack(value, async key => {
         if (store) {
           try { return await store.get(key); }
@@ -151,12 +164,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
           const first = await readStored(database.transaction('devices'), key);
           if (!first.lost) return first.value;
         }
-        for (const delay of RETRY_DELAYS_MS) {
-          await new Promise(resolve => setTimeout(resolve, delay));
-          const result = await readStored(database.transaction('devices'), key);
-          if (!result.lost) return result.value;
-        }
-        confirmedLost.add(key);
+        return retryBoard(key);
       });
     }
     const { value, version, reused, versionLost } = await readOrStartOver<StoredRecord>(
@@ -170,19 +178,26 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
     if (!data.operations.every(validProcess)) return commit();
     // Any commit writes a new marker. Without one, every poll would read the whole record again.
     if (versionLost) try { return await commit(); } catch { return data; }
-    cached = { version, data, readAt: Date.now() };
+    cached = invalid ? undefined : { version, data, readAt: Date.now() };
     return data;
   }
-  async function commit(update?: (data: OutboxData) => void, lost = new Set<string>()): Promise<OutboxData> {
-    const skipped = lost.size;
+  // Keep later writes behind a commit even while its transaction is closed for retries.
+  let writes = Promise.resolve();
+  function commit(update?: (data: OutboxData) => void) {
+    const pending = writes.then(() => save(update));
+    writes = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
+  async function save(update?: (data: OutboxData) => void, checked = new Map<string, StoredRecord | string | undefined>()): Promise<OutboxData> {
+    let unreadable: string | undefined;
     const tx = (await db).transaction('devices', 'readwrite', { durability: 'strict' });
     try {
       const marker = update && cached?.version ? await tx.store.get(versionKey) : undefined;
       const previous = cached?.version && cached.version === marker && !needsFullRead(cached) ? cached : undefined;
       const source = previous?.data ?? await unpack(await tx.store.get(devicePartition), async key => {
-        if (lost.has(key)) return;
+        if (checked.has(key)) return checked.get(key);
         try { return await tx.store.get(key); }
-        catch (error) { if (isLost(error) && confirmedLost.has(key)) lost.add(key); throw error; }
+        catch (error) { if (isLost(error)) unreadable = key; throw error; }
       });
       const data = previous ? forUpdate(source) : source;
       for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
@@ -201,7 +216,11 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
       cached = undefined;
       try { tx.abort(); } catch { /* already aborted */ }
       await tx.done.catch(() => undefined);
-      if (lost.size > skipped) return commit(update, lost);
+      if (unreadable !== undefined) {
+        // Only immutable board values survive the retry. Read the latest queue before applying update.
+        checked.set(unreadable, confirmedLost.has(unreadable) ? undefined : await retryBoard(unreadable));
+        return save(update, checked);
+      }
       throw error;
     }
   }
