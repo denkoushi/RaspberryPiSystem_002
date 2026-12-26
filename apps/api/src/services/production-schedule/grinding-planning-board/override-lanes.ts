@@ -14,9 +14,16 @@ import { mixedPlanningLane, saveLane, readPlanningLanes, readPlanningTestBars } 
 export type CheckedLanes = { category?: GrindingPlanningBoardCategory; current: CurrentProjection; resources: (string | null)[]; testBars: GrindingPlanningBoardTestBar[] };
 
 /** Reads the lanes an override save touches, after the state lock and before row locks. */
-export async function readOverrideLanes(params: { strictLanes?: boolean; client: Prisma.TransactionClient; siteKey: string; dueSource?: 'excel' | 'scaw'; laneCategory?: GrindingPlanningBoardCategory;
+export async function readOverrideLanes(params: { destinations?: string[]; strictLanes?: boolean; client: Prisma.TransactionClient; siteKey: string; dueSource?: 'excel' | 'scaw'; laneCategory?: GrindingPlanningBoardCategory;
   testRanks?: readonly OverrideRequest[]; requests: readonly OverrideRequest[]; sourceRowIds: ReadonlyMap<string, string>; policy: Awaited<ReturnType<typeof getResourceCategoryPolicy>> },
 state: PlanningState, rowsToLock: string[]): Promise<CheckedLanes | undefined> {
+  if (params.destinations) {
+    const resources = [...new Set(params.destinations)];
+    const { testBars } = await readPlanningTestBars(params.client, params.siteKey, resources);
+    const current = await readPlanningLanes(params.client, params.siteKey, state, params.policy, params.dueSource,
+      resources, params.requests.map(r => r.itemId), { extraRowIds: rowsToLock, category: params.laneCategory });
+    return { current, resources, testBars, category: params.laneCategory };
+  }
   const edited = params.requests.filter((request) => params.strictLanes || request.alternateRank !== undefined || request.entered !== undefined ||
     request.resourceCd !== undefined || request.due !== undefined || request.specialDue !== undefined);
   const rows = new Map((edited.length ? await readWinnerRowsByIds(params.client, rowsToLock) : []).map((row) => [row.id, row.rowData]));
@@ -77,7 +84,7 @@ export function departurePositions(current: CurrentProjection, tests: CheckedLan
 }
 
 export async function restoreLanes(client: Prisma.TransactionClient, siteKey: string, current: CurrentProjection,
-  positions: Map<string, PlanningBoardRestorePosition>, rewritten?: Set<string | null>) {
+  positions: Map<string, PlanningBoardRestorePosition>, rewritten?: Set<string | null>, placementVersion?: number) {
   const tests = await readPlanningTestBars(client, siteKey);
   for (const cd of new Set([...positions.keys()].map(id => planningBarResource(current.byItemId.get(id)!)))) {
     const lane = orderedLane(current, tests.testBars, cd);
@@ -101,8 +108,12 @@ export async function restoreLanes(client: Prisma.TransactionClient, siteKey: st
     for (const group of slots.values()) group.sort((a, b) => anchored.get(a.itemId)!.sequence - anchored.get(b.itemId)!.sequence);
     const order = staying.flatMap((bar, i) => [...slots.get(i) ?? [], bar]).concat(slots.get(staying.length) ?? []);
     // An unranked lane falls back into place by itself; ranking it would freeze its due-date order.
-    if (order.every((bar, i) => bar === lane[i])) continue;
+    if (placementVersion === undefined && order.every((bar, i) => bar === lane[i])) continue;
     rewritten?.add(cd);
+    if (placementVersion !== undefined) {
+      await saveLane(client, siteKey, current, order, tests.nameUsedAt, undefined, { moved: new Set(anchored.keys()), version: placementVersion });
+      continue;
+    }
     const items = order.filter(bar => bar.kind !== 'test');
     // Test bars take their rank from the position in the lane, so a mixed lane is numbered from one.
     if (items.length < order.length) await saveLane(client, siteKey, current, order, tests.nameUsedAt);

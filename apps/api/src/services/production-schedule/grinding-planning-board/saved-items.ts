@@ -21,3 +21,17 @@ export function resourceOrderReplyItems(items: GrindingPlanningBoardItem[], befo
       prior.alternateRank !== item.alternateRank || prior.orderPinned !== item.orderPinned;
   });
 }
+
+export function changedSavedItems(before: ReadonlyMap<string, GrindingPlanningBoardItem>,
+  after: ReadonlyMap<string, GrindingPlanningBoardItem>, requested: readonly string[]) {
+  const ids = new Set(requested);
+  const previousItemRevisions: Record<string, string> = {};
+  for (const item of after.values()) {
+    const prior = before.get(item.itemId);
+    if (prior && prior.itemRevision !== item.itemRevision && !ids.has(item.itemId)) {
+      ids.add(item.itemId);
+      previousItemRevisions[item.itemId] = prior.itemRevision;
+    }
+  }
+  return { savedIds: [...ids], previousItemRevisions };
+}

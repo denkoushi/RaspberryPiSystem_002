@@ -102,10 +102,14 @@ export async function writePlanningBoardMounts(client: Prisma.TransactionClient,
   await recordChanges(client, siteKey, 'mount', changes);
 }
 
+export function visibleMountResource(item: Pick<GrindingPlanningBoardItem, 'effectiveResourceCd'>, cd?: string) {
+  return cd && cd === item.effectiveResourceCd ? cd : null;
+}
+
 export async function assertExpectedMount(client: Prisma.TransactionClient, item: Pick<GrindingPlanningBoardItem, 'sourceRowId' | 'itemId' | 'effectiveResourceCd'>, expected: string | null | undefined): Promise<void> {
   if (expected === undefined) return;
   // Same visibility rule as the board read: a mount on another machine is not shown.
   const mount = await client.productionScheduleGrindingPlanningBoardMount.findUnique({ where: { sourceRowId_itemKey: { sourceRowId: item.sourceRowId, itemKey: item.itemId } }, select: { resourceCd: true } });
-  const shown = mount && mount.resourceCd === item.effectiveResourceCd ? mount.resourceCd : null;
+  const shown = visibleMountResource(item, mount?.resourceCd);
   if (shown !== expected) throw new ApiError(409, '取り付け状態が更新されています。再読み込みしてください', undefined, 'STALE_PLANNING_BOARD_ITEM');
 }
