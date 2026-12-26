@@ -48,7 +48,7 @@ type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement
 export type ForwardDragPreview = { rowKey?: string; source?: 'queue' | 'shelf' | 'shelf-selection'; bar: GanttBar; x: number; y: number; allowed: ReadonlySet<string>; drop: Drop | null };
 type Drag = { copy?: ReturnType<typeof snapshotMovedBar>; bar: GanttBar; grabbed: GrabbedMount; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
 /** 1台・2台の折り返した行だけが持つ表示。 */
-type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; sendOutButton?: ReactNode };
+type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; heightBars?: GanttRow['bars']; sendOutButton?: ReactNode };
 type Props = {
   nearViewport?: boolean;
   fillRowHeight?: number;
@@ -336,8 +336,8 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     }
   };
   const chipLayout = useMemo(() => showResourceChips
-    ? layoutForwardRowChips(row.bars, chipsByPart, placementByPart, start, dayWidth) : null,
-  [showResourceChips, row.bars, chipsByPart, placementByPart, start, dayWidth]);
+    ? layoutForwardRowChips(foldedRowDisplay?.heightBars ?? row.bars, chipsByPart, placementByPart, start, dayWidth) : null,
+  [showResourceChips, foldedRowDisplay?.heightBars, row.bars, chipsByPart, placementByPart, start, dayWidth]);
   const showContents = nearViewport || Boolean(heldItemId || draggedItemId);
   const visibleBars = useMemo(() => showContents ? row.bars.filter((bar) => {
     // A selected bar's due mark sits on its due day, which can be on screen while the bar itself is not.

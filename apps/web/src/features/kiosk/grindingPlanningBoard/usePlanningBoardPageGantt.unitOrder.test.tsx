@@ -29,7 +29,7 @@ vi.mock('./gantt/usePlanningBoardGantt', async () => {
   const actual = await vi.importActual<typeof import('./gantt/planningBoardGanttLayout')>('./gantt/planningBoardGanttLayout');
   return { usePlanningBoardGantt: (options: Parameters<typeof usePlanningBoardGantt>[0]) => ({
   mode: 'forward', scale: selection.scale, capacityPending: false, dailyHoursByResource: {}, runsThroughBreaks: new Set(),
-  singleResourceCd: selection.resource, singleResourceLanes: ['021', '022', '023'], resourceMinutes: undefined,
+  singleResourceCd: selection.resource, singleResourceLanes: ['021', '022', '023'], resourceMinutes: undefined, trackOrder: vi.fn(), trackUndo: vi.fn(),
   layout: actual.buildForwardPlanningBoardGanttLayout({ alternatePartKeys: options.alternatePartKeys, items: options.items, testBars: options.testBars, seibanOrder: options.seibanOrder,
     resources: ['021', '022', '023'], allocation: 'alternate', view: 'resource', dailyHoursByResource: {}, today: '2026-11-11', scale: selection.scale })
 }) }; });

@@ -88,7 +88,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   minutesResourceCds, minutes, valueSheetOpen = false, onToggleValueSheet, shelfResourceActionsContainer,
   resourceLanes: _resourceLanes, unitSplitEnabledByResource, onUnitSplitChange, unitSplitAvailable, capacityLoaded: _capacityLoaded, machineSelectionLocked, machineSelectionLabel, resourceHeadContainer, valueSheetContainer, sharedValueSheetOpen = false, hideResourceHead = false, machineMode, twoMachineDisabled, onMachineModeChange, chainOwner, onChainFocus, sharedChainTop, sharedChainHeight = 0, onChainTopChange, machineModeButtonRef,
   onSelectedBarResource, fillHeightEligible = false, fitPane = false, onNavigateBar, singleResourceCd = null, singleResourcePickerOpen = false, onOpenSingleResourcePicker, onSingleResourceChange,
-  layout: currentLayout, scale, homeKey = 0, capacity, resourceMove, resourceNameMap,
+  layout: currentLayout, foldedRange, scale, homeKey = 0, capacity, resourceMove, resourceNameMap,
   focusedSeiban, onFocusedSeibanChange: setFocusedSeiban, sharedSeibanLegend = false, onCompleteToggle, mount, completionPendingItemIds,
   category, resourceCategories, colorBySeiban = false, seibanOrder = EMPTY_SEIBAN_ORDER, preferenceScope = 'default', ...interaction
 }, ref) {
@@ -116,10 +116,8 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const sourceLayout = useMemo(() => currentLayout.mode === 'forward' ? sharePlanningBoardGanttLayout(previousLayout.current, currentLayout) : currentLayout, [currentLayout]);
   useLayoutEffect(() => { previousLayout.current = sourceLayout; }, [sourceLayout]);
   // Stable row handlers must still see current callbacks and acknowledgement revisions.
-  const currentBars = useMemo(() => new Map(currentLayout.groups.flatMap((group) => group.rows.flatMap((row) =>
-    row.bars.map((bar) => [bar.item.itemId, bar] as const)))), [currentLayout]);
-  const latest = useRef({ interaction, currentBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource });
-  useLayoutEffect(() => { latest.current = { interaction, currentBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource }; });
+  const fullBars = useMemo(() => new Map(currentLayout.groups.flatMap(group => group.rows.flatMap(row => row.bars.map(bar => [bar.item.itemId, bar] as const)))), [currentLayout]);
+  const latest = useRef({ interaction, currentBars: fullBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource });
   const parentPieceActions = useContext(PlanningBoardPiecesContext);
   const pieceActions = useMemo(() => {
     if (!parentPieceActions) return null;
@@ -206,16 +204,20 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const labelWidth = singleGroup ? 0 : forward ? GANTT_FORWARD_LABEL_WIDTH : GANTT_LABEL_WIDTH;
   const dayWidth = Math.max(1, viewportWidth - labelWidth) / (scale === 1 ? ONE_DAY_VISIBLE_DAYS : scale); const origin = nextWorkingStart(layout.now ?? layout.today, singleHours, singlePauses);
+  const viewport = useRef<HTMLDivElement>(null), range = previewLayout === sourceLayout ? foldedRange : undefined;
   const foldedEnd = useMemo(() => singleGroup
-    ? Math.min(layout.end, Math.max(layout.today + 3, ...singleGroup.rows.flatMap((row) => row.bars.map((bar) => Math.ceil(bar.end ?? layout.today) + 1))))
-    : null, [singleGroup, layout.today, layout.end]);
+    ? range?.end(singleGroup.resource!) ?? Math.min(layout.end, Math.max(layout.today + 3, ...singleGroup.rows.flatMap((row) => row.bars.map((bar) => Math.ceil(bar.end ?? layout.today) + 1))))
+    : null, [singleGroup, layout.today, layout.end, range]);
   const foldedWindows = useMemo(() => foldedEnd == null ? [] : buildSingleResourceWindows(origin, foldedEnd, scale, singleHours, singlePauses),
     [foldedEnd, origin, scale, singleHours, singlePauses]);
   // The first row keeps room on its right for the send-out button, when that button is drawn inside the row.
   const sendOutInRow = Boolean(singleGroup?.resource && (sharedDrag || !showResourceHead || hideResourceHead || resourceHeadContainer === null) && sendOut.button(singleGroup.resource));
   const foldedTicks = useMemo(() => buildSingleResourceTicks(foldedWindows, singleHours, singlePauses, dayWidth, Math.max(1, viewportWidth - labelWidth), sendOutInRow ? 62 : 0, scale), [foldedWindows, singleHours, singlePauses, dayWidth, viewportWidth, labelWidth, sendOutInRow, scale]);
-  const foldedRows = useSharedFoldedRows(singleGroup?.rows, foldedWindows, foldedTicks, dayWidth);
-  // The scheduler still sees every resource. Only these render rows are folded/filtered.
+  const { elements: rowElements, registerRow, active: foldedWindowActive, nearby: nearbyFoldedRows } = usePlanningBoardFoldedRowWindow(viewport, Boolean(range || (enteredOrder && foldedWindows.length > 12)));
+  const foldedRows = useSharedFoldedRows(singleGroup?.rows, foldedWindows, foldedTicks, dayWidth, range, foldedWindowActive ? nearbyFoldedRows : undefined);
+  const currentBars = useMemo(() => range?.deferred ? new Map([...foldedRows.values()].flatMap(({ row }) =>
+    row.bars.map(bar => [bar.item.itemId, bar] as const))) : fullBars, [range, foldedRows, fullBars]);
+  useLayoutEffect(() => { latest.current = { interaction, currentBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource }; });
   const renderedGroups = useMemo(() => singleGroup ? [{ ...singleGroup, rows: [...foldedRows.values()].map(({ row }) => row) }] : layout.groups,
     [singleGroup, foldedRows, layout.groups]);
   const previousRowSelections = useRef(new Map<string, ReadonlySet<string>>());
@@ -263,13 +265,10 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   // Without a live drag, a shelf selection is what rows and lanes show; a live drag is read from dragStore.
   const selectionFallback = sharedDrag?.selectionPreview ?? selectedPreview;
   const queuePopover = useRef<ForwardQueueHandle>(null);
-  const viewport = useRef<HTMLDivElement>(null);
   const { localShelf, shelfInteractionRef, shelfActions, getShelfDrop } = usePlanningBoardShelfInteraction(
     sharedShelfInteraction, singleResourceCd, availableDragLanes, viewport, layout.start, dayWidth, rowActions);
   const startPan = usePlanningBoardGanttPan();
   const content = useRef<HTMLDivElement>(null);
-  const { elements: rowElements, registerRow, active: foldedWindowActive, nearby: nearbyFoldedRows } =
-    usePlanningBoardFoldedRowWindow(viewport, Boolean(enteredOrder && foldedRows.size > 12));
   const barRows = useMemo(() => new Map([...barLocations].map(([id, locations]) => [id, locations.first.rowKey])), [barLocations]);
   const sharedChain = useContext(TwoMachineChainContext);
   const [localPartKey, setFocusedPartKey] = useState<string | null>(null);

@@ -8,21 +8,22 @@ import {
 import { workClock } from './changedLayoutClock';
 import { buildTree, counts, editTree, entryAt } from './changedLayoutTree';
 import { independent, mounted, scheduleRuns, unchanged } from './changedLayoutWait';
-import { expand, working } from './changedLayoutWindow';
+import { expand, rankOf, working } from './changedLayoutWindow';
 import { laneAlternation } from './planningBoardAlternateOrder';
 import { forwardPlanningBoardPredecessors, jstDay } from './planningBoardGanttLayout';
 
 import type { Entry, Gate, Machine, Stats } from './changedLayoutTree';
 import type { Lane } from './changedLayoutWait';
-import type { Timing } from './changedLayoutWindow';
+import type { Interval, Timing } from './changedLayoutWindow';
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar as Bar } from '@raspi-system/shared-types';
 
 export type LayoutMove = { itemId: string; source: string; from: number; target: string; to: number };
 export type ChangedLayout = {
   size(resource: string): number;
+  position(resource: string, itemId: string): number | undefined;
   move(edit: LayoutMove): LayoutResult;
-  window(resource: string, from: number, count: number): { bars: Timing[]; stats: Stats };
+  window(resource: string, from: number, count: number, interval?: Interval): { bars: Timing[]; stats: Stats };
 };
 type LayoutResult = { ok: true; index: ChangedLayout; stats: Stats; touchedBars: number } | { ok: false; reason: string };
 const unsupported = (reason: string): LayoutResult => ({ ok: false, reason });
@@ -65,7 +66,7 @@ function version(context: Context, lanes: Map<string, Lane>, stats: Stats, touch
   }
 
   // Window positions are in actual placement order, including fillers.
-  function window(resource: string, from: number, count: number) {
+  function window(resource: string, from: number, count: number, interval?: Interval) {
     const lane = lanes.get(resource);
     const bars: Timing[] = [];
     const cost = counts();
@@ -73,7 +74,7 @@ function version(context: Context, lanes: Map<string, Lane>, stats: Stats, touch
     if (!lane?.tree || !Number.isInteger(from) || from < 0 || !Number.isInteger(count) || end <= from) return { bars, stats: cost };
     const { tree, machine } = lane;
     if (!mounted(lane) && independent(tree, end, cost)) {
-      expand(machine, { tree, rank: 0, start: working(machine, context.now) }, from, count, cost, bars);
+      expand(machine, { tree, rank: 0, start: working(machine, context.now) }, from, count, cost, bars, interval);
     } else {
       let reader = readers.get(resource);
       if (!reader || (reader.dirty.size && (end > reader.size() || !unchanged(reader, lanes, context.now, cost)))) {
@@ -81,12 +82,16 @@ function version(context: Context, lanes: Map<string, Lane>, stats: Stats, touch
         readers.set(resource, reader);
       }
       const before = { ...reader.stats };
-      for (const run of reader.read(from, end)) expand(machine, run, from - run.offset, count, cost, bars);
+      for (const run of reader.read(from, end, interval)) expand(machine, run, from - run.offset, count, cost, bars, interval);
       for (const key of Object.keys(cost) as (keyof Stats)[]) cost[key] += reader.stats[key] - before[key];
     }
     return { bars, stats: cost };
   }
-  return { ok: true, index: { size, window, move }, stats, touchedBars };
+  function position(resource: string, itemId: string) {
+    const tree = lanes.get(resource)?.tree, serial = context.serials.get(itemId);
+    if (tree && serial !== undefined) return rankOf(tree, serial, counts());
+  }
+  return { ok: true, index: { size, position, window, move }, stats, touchedBars };
 }
 
 export function buildChangedLayout(options: GanttLayoutOptions): LayoutResult {

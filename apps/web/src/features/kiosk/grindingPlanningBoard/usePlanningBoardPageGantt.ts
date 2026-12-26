@@ -108,14 +108,13 @@ export function usePlanningBoardPageGantt({ localBase, movedBar,
   const selection = useMemo(() => ({ seibanOrder: registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled,
     resourceCategories: data?.resourceCategories, processStates: data?.processStates }),
     [registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled, data?.resourceCategories, data?.processStates]);
-  const alternate = useMemo(() => laneAlternation(selection), [selection]);
-  const sourceLimited = Boolean(scheduleSource && scheduleSource !== 'both');
+  const alternate = useMemo(() => laneAlternation(selection), [selection]), sourceLimited = Boolean(scheduleSource && scheduleSource !== 'both');
   const tests = usePlanningBoardTestBars({ data, alternate, scope: plant, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
     disabled: !scopeReady || !rankMutationReady || writeBlocked || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
-  const baseGantt = usePlanningBoardGantt({ plant,
+  const baseGantt = usePlanningBoardGantt({ plant, layoutRevision: sourceRevision,
     saveSettings: localOperationEnabled ? async requests => {
       try {
         if (!localBase || !outbox || !gate.attemptLocal()) throw new Error();
@@ -187,13 +186,12 @@ export function usePlanningBoardPageGantt({ localBase, movedBar,
     if (!enqueueResourceOrder(order, '順番',
       () => rememberResourceOrder(id, before, fromShelf ? item.itemId : undefined))) {
       notify('対象の工程が変わったため並べ替えできません。表示を確認してください。', 'error');
-    }
+    } else if (localOperationEnabled) baseGantt.trackOrder(id, item.itemId, resource, resource, target.itemId, placement);
     return true;
   };
   const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: reorderLane } };
   const orderUnavailable = !bulkReady || !rankMutationReady || writeQueue.blocked || gantt.capacityPending;
-  const orderActionsBlocked = orderUnavailable || writeBlocked;
-  const orderActionsDisabled = orderActionsBlocked || writeQueue.pending;
+  const orderActionsBlocked = orderUnavailable || writeBlocked, orderActionsDisabled = orderActionsBlocked || writeQueue.pending;
   const enteredOnly = gantt.enteredView?.only ?? false;
   const savedTests = useRef(new Map<string, GrindingPlanningBoardTestBar>()).current;
   const enteredOrder = planningBoardEnteredOrderActions({
@@ -304,7 +302,7 @@ export function usePlanningBoardPageGantt({ localBase, movedBar,
       if (members.some((member) => !member || member.standardHoursMissing || member.isCompleted || hasPendingSeiban(member.fseiban, true) ||
         (member.itemId !== item.itemId && (resolveGrindingPlanningBoardResource(member, 'alternate') ?? '未設定') !== targetResource))) return;
       const ranks = new Map(proposed.map((itemId, index) => [itemId, index + 1]));
-      enqueueWrite({ skipBoardRefresh: bulkReady && !localOperationEnabled &&
+      const accepted = enqueueWrite({ skipBoardRefresh: bulkReady && !localOperationEnabled &&
         !tests.bars.some(bar => !bar.deletedAt && (bar.resourceCd === previousResource || bar.resourceCd === targetResource)),
         localRequest: { operationType: 'resource-move', moveKey, payload: { scheduleSource, sourceRevision,
         move: { ...request, expectedMountedResourceCd: seen.mountedResourceCd ?? null },
@@ -325,6 +323,7 @@ export function usePlanningBoardPageGantt({ localBase, movedBar,
         },
         onSaved: rememberMove
       });
+      if (accepted) gantt.trackOrder(id, item.itemId, before[0]!.resourceCd, targetResource, target?.itemId, placement);
       return;
     }
     const members = currentItemsRef.current;
@@ -583,6 +582,7 @@ export function usePlanningBoardPageGantt({ localBase, movedBar,
         notify('対象の工程が変わったため順番を戻せません。表示を確認してください。', 'error'); if (!shelf && itemIds.length > limit(snapshot.resourceCd)) saved(); // Never sendable, so keep it from blocking older undos.
       }
     }
+    if (!shelf) gantt.trackUndo(previous.id);
     return true;
   };
   const returnToShelf = ({ itemId }: GrindingPlanningBoardItem) => {

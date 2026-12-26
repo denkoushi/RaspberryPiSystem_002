@@ -7,7 +7,7 @@ import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } fr
 import type { GanttRow } from './planningBoardGanttLayout';
 
 type Options = {
-  forward: boolean; groups: readonly { rows: readonly GanttRow[] }[]; foldedRows: ReadonlyMap<string, { display: { window: { start: number } } }>; layoutStart: number; dayWidth: number;
+  forward: boolean; groups: readonly { rows: readonly GanttRow[] }[]; foldedRows: ReadonlyMap<string, { display: { window: { start: number }; heightBars?: GanttRow['bars'] } }>; layoutStart: number; dayWidth: number;
   chipsByPart: PlanningBoardProcessChipsByPart; placementByPart: PlanningBoardPlacementByPart;
   singleResourceCd?: string | null; onChange?: (resource: string, height: number) => void;
   /** The chip button lives in the seiban shelf; without a shelf the chips always show. */
@@ -19,7 +19,7 @@ export function usePlanningBoardRemovedChipHeight({ forward, groups, foldedRows,
   const [savedShowResourceChips] = usePersistedPlanningBoardResourceChips();
   const showResourceChips = savedShowResourceChips || !shelfShown;
   const removedChipHeight = useMemo(() => !forward || showResourceChips ? 0 : groups.reduce((height, group) => group.rows.reduce((sum, row) =>
-    sum + layoutForwardRowChips(row.bars, chipsByPart, placementByPart, foldedRows.get(row.key)?.display.window.start ?? layoutStart, dayWidth).lines * CHIP_LINE_HEIGHT, height), 0),
+    sum + layoutForwardRowChips(foldedRows.get(row.key)?.display.heightBars ?? row.bars, chipsByPart, placementByPart, foldedRows.get(row.key)?.display.window.start ?? layoutStart, dayWidth).lines * CHIP_LINE_HEIGHT, height), 0),
   [forward, showResourceChips, groups, chipsByPart, placementByPart, foldedRows, layoutStart, dayWidth]);
   useLayoutEffect(() => {
     if (!singleResourceCd || !onChange) return;

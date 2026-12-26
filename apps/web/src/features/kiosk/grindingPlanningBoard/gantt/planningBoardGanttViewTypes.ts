@@ -104,6 +104,7 @@ export type PlanningBoardGanttProps = Pick<PlanningBoardGanttRowProps, 'completi
   sharedSeibanLegend?: boolean;
   seibanOrder?: readonly string[];
   layout: GanttLayout;
+  foldedRange?: import('./usePlanningBoardGanttLayout').FoldedRange;
   scale: number;
   /** Changes each time a scale button is pressed, so the chart returns to today even on the current scale. */
   homeKey?: number;

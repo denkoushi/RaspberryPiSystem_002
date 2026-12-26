@@ -1,13 +1,19 @@
+import { planningBoardUnitSetupMinutes } from '@raspi-system/shared-types';
+
 import { duration } from './changedLayoutTree';
 import { nextWorkingStart, placeForward } from './planningBoardGanttLayout';
 
 import type { Machine, Stats, Tree } from './changedLayoutTree';
 import type { GrindingPlanningBoardBar as Bar } from '@raspi-system/shared-types';
 
-export type Timing = { itemId: string; resource: string; rank: number; start: number; end: number };
+export type Interval = { start: number; end: number };
+export type Timing = Interval & {
+  itemId: string; resource: string; rank: number;
+  segments: Interval[]; setup: number; waitFrom?: number; predecessorEnd?: number;
+};
 export type Run = {
   tree: Tree; rank: number; start: number; prev?: Bar;
-  mountedEnd?: number;
+  mountedEnd?: number; waitFrom?: number; predecessorEnd?: number;
 };
 
 export function working(machine: Machine, time: number) {
@@ -39,10 +45,18 @@ export function skip(machine: Machine, tree: Tree, start: number, prev: Bar | un
 }
 
 // 'from' is relative to this run; rank stays in the editable lane order.
-export function expand(machine: Machine, run: Run, from: number, count: number, stats: Stats, output: Timing[]) {
+export function expand(machine: Machine, run: Run, from: number, count: number, stats: Stats, output: Timing[], interval?: Interval) {
   let { start, prev } = run;
   function visit(tree: Tree, rank: number, offset: number) {
-    if (offset >= from + count) return;
+    if (offset >= from + count || (interval && start >= interval.end && run.waitFrom == null)) return;
+    if (interval && start < interval.start && run.mountedEnd == null && run.waitFrom == null) {
+      const next = skip(machine, tree, start, prev, stats);
+      if (next <= interval.start) {
+        start = next;
+        prev = tree.last.item;
+        return;
+      }
+    }
     if (offset + tree.size <= from) {
       start = skip(machine, tree, start, prev, stats);
       prev = tree.last.item;
@@ -55,8 +69,13 @@ export function expand(machine: Machine, run: Run, from: number, count: number, 
       return;
     }
     const item = tree.first.item;
-    const end = run.mountedEnd ?? placeForward(start, duration(machine, item, prev), machine.hours, machine.pauses).end;
-    output.push({ itemId: item.itemId, resource: machine.resource, rank, start, end });
+    const { end, segments } = run.mountedEnd == null
+      ? placeForward(start, duration(machine, item, prev), machine.hours, machine.pauses)
+      : { end: run.mountedEnd, segments: [{ start, end: run.mountedEnd }] };
+    const setup = planningBoardUnitSetupMinutes(item, prev?.kind === 'test' ? undefined : prev?.fhincd,
+      prev?.kind === 'piece' ? prev.pieceId : undefined, machine.setup);
+    output.push({ itemId: item.itemId, resource: machine.resource, rank, start, end, segments, setup,
+      waitFrom: run.waitFrom, predecessorEnd: run.predecessorEnd });
     prev = item;
     start = working(machine, end);
   }
@@ -64,14 +83,18 @@ export function expand(machine: Machine, run: Run, from: number, count: number, 
 }
 
 // Initial serial ranges remain searchable through path copies and rotations.
-export function predecessorEnd(machine: Machine, tree: Tree, serial: number, now: number, stats: Stats) {
+export function rankOf(tree: Tree, serial: number, stats: Stats) {
   function find(node: Tree, rank: number): number | undefined {
     stats.nodes++;
     if (serial < node.min || serial > node.max) return;
     if (!node.left) return rank;
     return find(node.left, rank) ?? find(node.right!, rank + node.left.size);
   }
-  const rank = find(tree, 0);
+  return find(tree, 0);
+}
+
+export function predecessorEnd(machine: Machine, tree: Tree, serial: number, now: number, stats: Stats) {
+  const rank = rankOf(tree, serial, stats);
   if (rank === undefined) return;
   stats.dependencies++;
   const output: Timing[] = [];

@@ -147,10 +147,12 @@ function* schedule(lanes: ReadonlyMap<string, Lane>, target: string, now: number
       item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, machine.setup);
     const wall = counting !== undefined && minutes !== null;
     const at = ready(tree.first);
-    const start = wall ? counting : working(machine, Math.max(cursor, Number.isFinite(at) ? at : (wait && gates.get(wait)?.end) ?? now));
+    const readyAt = Number.isFinite(at) ? at : (wait && gates.get(wait)?.end) ?? now;
+    const start = wall ? counting : working(machine, Math.max(cursor, readyAt));
     const mountedEnd = wall ? Math.max(start + minutes / 1440, cursor) : undefined;
     if (wait || signal) stats.dependencies++;
-    if (machine.resource === target) yield { ...pick, start, prev, mountedEnd };
+    if (machine.resource === target) yield { ...pick, start, prev, mountedEnd,
+      ...(!wall && readyAt > cursor + READY_EPSILON ? { waitFrom: cursor, predecessorEnd: readyAt } : {}) };
     if (signal || mountedEnd !== undefined) {
       const end = mountedEnd ?? placeForward(start, duration(machine, item, prev), machine.hours, machine.pauses).end;
       state.cursor = working(machine, end);
@@ -208,7 +210,7 @@ export function scheduleRuns(lanes: ReadonlyMap<string, Lane>, target: string, n
   const stream = schedule(lanes, target, now, stats, serials, observed);
   const runs: (Run & { offset: number })[] = [];
   let size = 0;
-  function read(from: number, end: number) {
+  function read(from: number, end: number, interval?: { start: number; end: number }) {
     while (size < end) {
       const next = stream.next();
       if (next.done) throw new Error('Incomplete forward schedule');
@@ -218,11 +220,15 @@ export function scheduleRuns(lanes: ReadonlyMap<string, Lane>, target: string, n
     let lo = 0, hi = runs.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (runs[mid]!.offset + runs[mid]!.tree.size <= from) lo = mid + 1;
+      if (interval ? (runs[mid + 1]?.start ?? Infinity) <= interval.start : runs[mid]!.offset + runs[mid]!.tree.size <= from) lo = mid + 1;
       else hi = mid;
     }
     const result = [];
-    for (let i = lo; i < runs.length && runs[i]!.offset < end; i++) result.push(runs[i]!);
+    for (let i = lo; i < runs.length && runs[i]!.offset < end; i++) {
+      const run = runs[i]!;
+      if (interval && (run.waitFrom ?? run.start) >= interval.end) break;
+      result.push(run);
+    }
     return result;
   }
   return { read, stats, observed, size: () => size, dirty: new Set<string>() };

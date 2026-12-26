@@ -11,12 +11,11 @@ import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoa
 import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
 
 import { isPlanningBoardEscape } from './planningBoardEscape';
-import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
-import { sameGanttValue } from './planningBoardGanttSharing';
 import { usePersistedPlanningBoardEnteredView } from './usePersistedPlanningBoardEnteredView';
 import { usePersistedPlanningBoardGanttMode } from './usePersistedPlanningBoardGanttMode';
 import { usePlanningBoardGanttScale } from './usePersistedPlanningBoardGanttScale';
 import { usePersistedPlanningBoardSingleResource } from './usePersistedPlanningBoardSingleResource';
+import { usePlanningBoardGanttLayout } from './usePlanningBoardGanttLayout';
 
 import type { PlanningBoardTestBarControls } from '../usePlanningBoardTestBars';
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
@@ -29,6 +28,7 @@ const EMPTY_ITEMS: GanttLayoutOptions['items'] = [];
 export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' | 'dailyHoursByResource' | 'runsThroughBreaks'> & {
   saveSettings?: (requests: Exclude<import('@raspi-system/shared-types').PlanningBoardSettingsRequest, { operationType: 'same-model-resource-groups' }>[]) => Promise<void>;
   enabled: boolean;
+  layoutRevision?: string;
   machineSelectionLocked?: boolean;
   enteredOrderSupported?: boolean;
   plant?: ProductionSchedulePlant;
@@ -148,22 +148,15 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const layoutTests = useMemo(() => only ? options.testBars?.filter(test => pair!.includes(test.resourceCd)) : options.testBars, [only, options.testBars, pair]);
   const effectiveMode = singleResourceCd ? 'forward' : mode;
   const effectiveView = singleResourceCd ? 'resource' : view;
-  const previous = useRef<{ options: GanttLayoutOptions; layout: ReturnType<typeof buildPlanningBoardGanttLayout> } | null>(null);
-  const computed = useMemo(() => {
-    // Cheap values first: a clock tick must not walk every item before it rebuilds.
-    const inputs: GanttLayoutOptions = {
+  const inputs = useMemo<GanttLayoutOptions>(() => ({
       now, today, scale, mode: effectiveMode, view: effectiveView, allocation, category,
       arrivalFilterEnabled: only ? false : arrivalFilterEnabled,
       dailyHoursByResource, runsThroughBreaks, resources: resourceOrder, seibanOrder, resourceCategories, processStates,
       laneOrder, alternatePartKeys, alternateRows, resourceMinutes: layoutMinutes,
       testBars: enabled ? layoutTests : undefined, items: enabled ? layoutItems : EMPTY_ITEMS
-    };
-    const layout = previous.current && sameGanttValue(previous.current.options, inputs)
-      ? previous.current.layout : buildPlanningBoardGanttLayout(inputs);
-    return { options: inputs, layout };
-  }, [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
-  useLayoutEffect(() => { previous.current = computed; }, [computed]);
-  const { layout } = computed;
+  }), [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
+  const { layoutItems: shelfItems, ...placement } = usePlanningBoardGanttLayout(inputs, enabled && singleResourceCd && !only && !machineSelectionLocked
+    ? JSON.stringify([preferenceScope, singleResourceCd, options.layoutRevision]) : '');
   const [selectingTestBarPosition, setSelectingTestBarPosition] = useState(false);
   useEffect(() => { setSelectingTestBarPosition(false); }, [enabled, effectiveMode, effectiveView, singleResourceCd, allocation, preferenceScope]);
   const testBarInsertion = { active: selectingTestBarPosition, setActive: setSelectingTestBarPosition };
@@ -198,7 +191,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     writeCapacity(resourceCd, { unitSplitEnabled }), [writeCapacity]);
   return { plant: options.plant ?? 'mishima', alternatePartKeys, alternateRows, enteredView, openTestBarDialog, testBarInsertion, testBarControls: undefined as PlanningBoardTestBarControls | undefined,
     mode: effectiveMode, changeMode: (next: 'forward' | 'backward') => { if (next === 'backward') changeSingleResource(null); changeMode(next); },
-    resourceMinutesItems: items, resourceMinutes, minutesPending: writeStatus.minutesPending, minutesError: writeStatus.minutesError,
+    resourceMinutesItems: placement.foldedRange?.deferred ? shelfItems : items, resourceMinutes, minutesPending: writeStatus.minutesPending, minutesError: writeStatus.minutesError,
     changeMinutesSource: (sources: Parameters<typeof sourceMutation.mutate>[0][]) => {
       if (localOperationEnabled) {
         const expectedSettingsVersion = resourceMinutes?.settingsVersion;
@@ -215,6 +208,6 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
         Promise.all(['board', 'load', 'resource-minutes'].map(refreshRead))).catch(() => undefined);
     }, valueSheetOpen: valueSheetResource !== null && singleResourceCd !== null && planningBoardResourceMatches(singleResourceCd, valueSheetResource, paneResources),
     valueSheetResource, toggleValueSheet: (resource = singleResourceCd) => setValueSheetResource((current) => current === resource ? null : resource),
-    capacityLoaded: capacityData?.unitSplitEnabledByResource !== undefined, unitSplitEnabledByResource: capacityData?.unitSplitEnabledByResource, singleResourceCd, singleResourcePickerAnchor, openSingleResourcePicker, closeSingleResourcePicker, changeSingleResource, singleResourceLanes: resourceOrder, scrollToNextLate, scale, homeKey, changeScale, layout, viewRef, scrollToNextOverlap, dailyHoursByResource, runsThroughBreaks, changeBreaks, changeUnitSplit,
+    capacityLoaded: capacityData?.unitSplitEnabledByResource !== undefined, unitSplitEnabledByResource: capacityData?.unitSplitEnabledByResource, singleResourceCd, singleResourcePickerAnchor, openSingleResourcePicker, closeSingleResourcePicker, changeSingleResource, singleResourceLanes: resourceOrder, scrollToNextLate, scale, homeKey, changeScale, ...placement, viewRef, scrollToNextOverlap, dailyHoursByResource, runsThroughBreaks, changeBreaks, changeUnitSplit,
     capacityPending: writeStatus.capacityPending, capacityError: writeStatus.capacityError, changeCapacity };
 }
