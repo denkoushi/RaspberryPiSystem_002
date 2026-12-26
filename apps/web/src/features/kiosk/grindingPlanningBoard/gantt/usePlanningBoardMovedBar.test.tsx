@@ -142,7 +142,8 @@ describe.each([false, true])('moved bar with localOperationEnabled=%s', local =>
     const h = setup(local, 'reorder');
     h.change();
     h.frame();
-    expect(h.positions()).toEqual([['300', '80px']]);
+    // The drop edge at 80px minus the 68px this bar leaves behind.
+    expect(h.positions()).toEqual([['300', '12px']]);
     expect(h.build).not.toHaveBeenCalled();
     h.frame();
     expect(h.positions()).toEqual([['300', '24px']]);

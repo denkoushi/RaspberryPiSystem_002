@@ -11,7 +11,7 @@ import type { GanttBar } from './planningBoardGanttLayout';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-function drag(mode: 'flat' | 'folded' | 'empty' | 'other row' | 'split' | 'zero') {
+function drag(mode: 'flat' | 'folded' | 'empty' | 'other row' | 'split' | 'zero' | 'later') {
   vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
@@ -30,8 +30,9 @@ function drag(mode: 'flat' | 'folded' | 'empty' | 'other row' | 'split' | 'zero'
   }
   const target = bar(2, resource, mode === 'zero' ? 0 : 5);
   const empty = mode === 'empty' || mode === 'other row';
+  const own = mode === 'later' ? [source, bar(0, '300', 5)] : [source];
   const lanes = { current: [
-    { resource: '300', rowKey: folded ? 'a' : undefined, bars: [source] },
+    { resource: '300', rowKey: folded ? 'a' : undefined, bars: own },
     { resource, rowKey: folded ? 'b' : undefined, bars: empty ? [] : [target] },
     ...(mode === 'other row' ? [{ resource, rowKey: 'c', bars: [target] }] : [])
   ] };
@@ -58,7 +59,7 @@ function drag(mode: 'flat' | 'folded' | 'empty' | 'other row' | 'split' | 'zero'
         chainPositions={new Map()} pieceRanges={new Map()} onFocusChain={vi.fn()} />;
     }
     return <MovedBarContext.Provider value={moved.place}><section data-testid="planning-board-gantt">
-      <div data-gantt-lane="" data-resource-code="300">{row('a', '300', [source])}</div>
+      <div data-gantt-lane="" data-resource-code="300">{row('a', '300', own)}</div>
       <div data-gantt-lane="" data-resource-code={resource}>
         {mode === 'flat' && row('first', resource, [])}
         {row('b', resource, lanes.current[1]!.bars)}
@@ -68,9 +69,9 @@ function drag(mode: 'flat' | 'folded' | 'empty' | 'other row' | 'split' | 'zero'
   }
   const view = render(<Board />);
   const lane = (key: string) => view.getByTestId('planning-forward-lane-' + key);
-  const hit = lane('b').closest('[data-gantt-lane]')!;
+  const hit = lane(mode === 'later' ? 'a' : 'b').closest('[data-gantt-lane]')!;
   vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 800, 200));
-  const originals = Array.from(lane('a').querySelectorAll<HTMLElement>('[data-gantt-bar-item]'));
+  const originals = Array.from(lane('a').querySelectorAll<HTMLElement>(`[data-gantt-bar-item="${source.item.itemId}"]`));
   const grabbed = originals.at(-1)!;
   fireEvent.pointerDown(grabbed, { button: 0, clientX: 100, clientY: 10 });
   fireEvent.pointerMove(grabbed, { clientX: 20, clientY: 120 });
@@ -104,4 +105,9 @@ it('keeps segment offsets when dragging the second segment and restores both on 
   expect(originals.map(node => node.style.visibility)).toEqual(['hidden', 'hidden']);
   undo();
   expect(positions('a')).toEqual([['100px', '98px'], ['300px', '48px']]);
+});
+
+it('closes the space it leaves when moved later in its own row', () => {
+  const { copies } = drag('later');
+  expect(copies('a').map(node => node.style.left)).toEqual(['402px']);
 });

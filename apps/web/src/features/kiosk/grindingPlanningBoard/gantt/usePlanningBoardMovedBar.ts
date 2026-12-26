@@ -90,7 +90,10 @@ export function usePlanningBoardMovedBar(enqueue: (write: PlanningBoardWrite) =>
     const matches = multiple ? Array.from(tracks).filter(row => buttons(row, targetId).length) : tracks;
     const track = matches.length === 1 ? matches[0] : undefined;
     if (!track) return register();
-    const delta = drop.left - parseFloat(source.style.left);
+    // Moving later in the same row, the bars passed over close the space this bar leaves.
+    const later = track === from && drop.left > parseFloat(source.style.left);
+    const closed = later ? parts.reduce((sum, part) => sum + (part.track === from ? parseFloat(part.copy.style.width) : 0), 0) : 0;
+    const delta = drop.left - closed - parseFloat(source.style.left);
     const moved: Position[] = [];
     for (const part of parts) {
       let destination = track;
