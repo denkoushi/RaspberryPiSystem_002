@@ -1,10 +1,10 @@
 import {
-  ENDS_WITH_FORCE, escapeRegExp, type GuideBolt, normalize, readProcedureTorques, THREAD_PATTERN, toNewtonMetres
+  ENDS_WITH_FORCE, escapeRegExp, type GuideBolt, normalize, readProcedureTorques, STARTS_WITH_PIECE_COUNTER, THREAD_PATTERN, toNewtonMetres
 } from './business-hermes-guide-torque.js';
 
 function lengthOf(raw: string, diameter: string, after: string) {
   const dimensions = raw.split(/[x×*]/i).slice(1).map(Number);
-  if (/^\s*(?:本|個|[箇かヶカ]所)/.test(after)) dimensions.pop();
+  if (STARTS_WITH_PIECE_COUNTER.test(after)) dimensions.pop();
   return dimensions.filter((value) => value > Number(diameter) / 4).pop();
 }
 
