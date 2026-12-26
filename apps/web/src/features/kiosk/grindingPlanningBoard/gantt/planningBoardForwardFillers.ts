@@ -1,6 +1,7 @@
 import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 
-const EPSILON = 1e-10;
+/** A bar is ready for a cursor when its ready time is no later than the cursor plus this tolerance. */
+export const READY_EPSILON = 1e-10;
 
 class MinHeap<T> {
   readonly items: T[] = [];
@@ -82,7 +83,7 @@ export function createForwardReadiness(predecessors: ReadonlyMap<string, readonl
     filler(resource: string, head: number, cursor: number): GrindingPlanningBoardBar | undefined {
       const lane = fillerLanes.get(resource)!;
       while (lane.testAt < lane.tests.length && lane.tests[lane.testAt]! <= head) lane.testAt++;
-      while (lane.waiting.top && lane.waiting.top.at <= cursor + EPSILON) lane.ready.push(lane.waiting.pop()!.index);
+      while (lane.waiting.top && lane.waiting.top.at <= cursor + READY_EPSILON) lane.ready.push(lane.waiting.pop()!.index);
       while (lane.ready.top !== undefined && isPlaced(lane.queue[lane.ready.top]!)) lane.ready.pop();
       const index = lane.ready.top;
       return index !== undefined && index < (lane.tests[lane.testAt] ?? Infinity) ? lane.queue[index] : undefined;

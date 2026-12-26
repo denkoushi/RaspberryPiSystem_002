@@ -4,6 +4,7 @@ import { DAY_MS, JST_OFFSET_MS } from '../../../../lib/time-constants';
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
+  planningBoardPartFields,
   sortMixedPlanningBoardLane,
   comparePlanningBoardItemPosition,
   comparePlanningBoardPieceSlot,
@@ -16,7 +17,7 @@ import {
 } from '../sortGrindingPlanningBoardItems';
 
 import { laneAlternation } from './planningBoardAlternateOrder';
-import { createForwardReadiness } from './planningBoardForwardFillers';
+import { READY_EPSILON, createForwardReadiness } from './planningBoardForwardFillers';
 import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { OpSegment } from './planningBoardUnitSegments';
@@ -39,10 +40,10 @@ export const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 export const weekdayOf = (day: number): number => new Date(day * DAY_MS).getUTCDay();
 export const isWeekend = (day: number): boolean => [0, 6].includes(weekdayOf(day));
 
-// Same identity as the projection: every manufacturing order (productNo) is its own part. Joins planningBoardPartFields without building the array.
+// Same identity as the projection: every manufacturing order (productNo) is its own part.
 export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
   if (item.kind === 'test') return item.itemId;
-  return `${item.fseiban.trim()}\0${item.fhincd.trim()}\0${item.productNo.trim()}`;
+  return planningBoardPartFields(item).join('\0');
 }
 
 export function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
@@ -484,7 +485,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
       ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
       ...(mountedHead ? { mountedHead: true } : {}),
       ...(wallClock && (item.kind !== 'test' || mountedHead) ? { mountedHeadMinutes: countingMinutes } : {}),
-      ...(!wallClock && ready > cursor + 1e-10 ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
+      ...(!wallClock && ready > cursor + READY_EPSILON ? { waitFrom: cursor, predecessorEnd: ready } : {}) });
     cursors.set(resource, Math.max(now, timing.end));
   };
   for (const [resource, queue] of lanes) {
@@ -505,7 +506,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
           const ready = readyAt(item);
           // A bar not waiting on predecessors is ready at "now", which never exceeds the cursor.
           const cursor = ready > now ? nextWorkingStart(cursors.get(resource) ?? now, dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(resource)) : now;
-          if (ready > cursor + 1e-10) {
+          if (ready > cursor + READY_EPSILON) {
             const filler = readiness.filler(resource, head, cursor);
             if (filler) {
               place(filler, resource); progressed = true;
