@@ -1394,6 +1394,30 @@ describe('planning board conditional GET', () => {
     expect(other.headers.etag).not.toBe(etag);
   });
 
+  it('boardFields=first trims only continuation pages and keeps their ETag stable across board-wide changes', async () => {
+    const full = { ...page, sourceRevision: 'r1', boardVersion: 1 };
+    mocks.get.mockResolvedValue(full);
+    const nextUrl = '/kiosk/production-schedule/grinding-planning-board?cursor=1&snapshotId=old&pageSize=1';
+    const trimmedUrl = `${nextUrl}&boardFields=first`;
+    const first = await app.inject({ url: trimmedUrl, headers: optIn });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual(page);
+    expect(first.headers['x-planning-board-snapshot-id']).toBe('old');
+    expect((await app.inject({ url: trimmedUrl })).json()).toEqual(page);
+    expect((await app.inject({ url: `${url}&boardFields=first`, headers: optIn })).json()).toEqual(full);
+    expect((await app.inject({ url: nextUrl, headers: optIn })).json()).toEqual(full);
+    const headers = { ...optIn, 'if-none-match': String(first.headers.etag) };
+    mocks.get.mockResolvedValueOnce({ ...full, sourceRevision: 'r2', boardVersion: 2, snapshotId: 'new' });
+    const same = await app.inject({ url: trimmedUrl, headers });
+    expect(same.statusCode).toBe(304);
+    expect(same.headers['x-planning-board-snapshot-id']).toBe('new');
+    mocks.get.mockResolvedValueOnce({ ...full, items: [{ itemId: 'a', arrived: true }] });
+    const changed = await app.inject({ url: trimmedUrl, headers });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.headers.etag).not.toBe(first.headers.etag);
+    expect((await app.inject({ url: `${url}&boardFields=all` })).statusCode).toBe(400);
+  });
+
   it('keeps Vary identical between compressed 200 and 304 responses while preserving existing Vary values', async () => {
     const compressedApp = Fastify();
     await compressedApp.register(compress, { global: true, threshold: 1024, encodings: ['gzip', 'br'] });

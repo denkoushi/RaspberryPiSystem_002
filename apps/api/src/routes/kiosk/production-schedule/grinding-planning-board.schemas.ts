@@ -23,7 +23,8 @@ export const querySchema = z.object({
   cursor: z.coerce.number().int().min(0).optional(),
   snapshotId: z.string().min(1).max(200).optional(),
   pageSize: z.coerce.number().int().min(1).max(GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE).optional(),
-  completionFilter: z.enum(['all', 'complete', 'incomplete']).default('all')
+  completionFilter: z.enum(['all', 'complete', 'incomplete']).default('all'),
+  boardFields: z.enum(['first']).optional()
 }).superRefine((value, context) => {
   if (value.snapshotId && value.cursor == null) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['cursor'], message: 'snapshotId 指定時は cursor が必要です' });
