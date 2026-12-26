@@ -21,7 +21,6 @@ export type PieceOperationTiming = {
   upsertCount: number; afterProjectionMs: number; totalMs: number;
   sourceWinnerMs: number; sourceDetailsMs: number; sourcePieceSetsMs: number;
   overridesMs: number; ranksMs: number; projectMs: number; sourceRowCount: number;
-  laneDiscoveryMs: number;
   candidateMs: number; candidateSqlCount: number;
   pieceCreationMs: number; propagationMs: number; rerankMs: number; siteVersionMs: number;
   versionUpdateMs: number; placementUpsertMs: number;
@@ -59,7 +58,7 @@ const boundedSnapshot = (snapshot: Prisma.InputJsonObject | undefined): Prisma.I
 export async function runSessakuPieceOperation<T>(context: PieceAuditContext, operation: (audit: PieceAuditContext) => Promise<T>, options?: { tx: Prisma.TransactionClient; successOnly?: boolean; skipSuccessRow?: (result: T) => boolean }): Promise<T> {
   const started = performance.now();
   context.timing = { lockWaitMs: 0, beforeProjectionMs: 0, siteCount: 0, writeMs: 0, upsertCount: 0, afterProjectionMs: 0, totalMs: 0,
-    sourceWinnerMs: 0, sourceDetailsMs: 0, sourcePieceSetsMs: 0, overridesMs: 0, ranksMs: 0, projectMs: 0, sourceRowCount: 0, laneDiscoveryMs: 0,
+    sourceWinnerMs: 0, sourceDetailsMs: 0, sourcePieceSetsMs: 0, overridesMs: 0, ranksMs: 0, projectMs: 0, sourceRowCount: 0,
     candidateMs: 0, candidateSqlCount: 0, pieceCreationMs: 0, propagationMs: 0, rerankMs: 0, siteVersionMs: 0,
     versionUpdateMs: 0, placementUpsertMs: 0, replaceSiteItemsCount: 0, laneWriteCount: 0, repeatedLaneCount: 0,
     pieceSetReadMs: 0, laterReadMs: 0, winnerReadMs: 0, rowDetailsMs: 0,

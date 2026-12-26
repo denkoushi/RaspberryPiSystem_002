@@ -882,7 +882,7 @@ WHERE "parentItemId" = '<parentItemId>' ORDER BY "createdAt" DESC LIMIT 100;
 
 `requestedQuantities` はsplitで要求された数量配列を成功・拒否・失敗とも別のnullable Json列に保存する（数値配列として解決できない入力はnull）。pinoには先頭20件まで記録する。`timing` も `afterJson` とは別のnullable Json列で、pinoには各項目を直接出す: `lockWaitMs`（transaction開始待ちとロック取得）、`beforeProjectionMs`（操作サイトの検証用投影と各サイトの変更前投影）、`siteCount`（対象サイト数）、`writeMs`（片・順位・進捗の書き込み等、変更前投影を除く）、`upsertCount`（override更新/挿入行数）、`afterProjectionMs`（応答用投影）、`totalMs`（監査保存を除く操作全体）。時間はms。拒否・失敗では到達した段階まで、未到達は0。migrationは既存監査表への上記2列追加のみ。
 
-変更前の全サイト投影には、追加で `sourceWinnerMs`（winner SQL）、`sourceDetailsMs`（関連詳細）、`sourcePieceSetsMs`（片集合）、`overridesMs` / `ranksMs` / `projectMs`（各サイト分の合計）、`sourceRowCount`（共有sourceのwinner行数）、`laneDiscoveryMs`（対象列と流入候補の探索）を記録する。これらは `beforeProjections()` 内の内訳であり、操作サイトの検証用投影は従来どおり `beforeProjectionMs` に含む。各値は未到達時0、失敗時も到達分を保持し、行データそのものは保存しない。
+変更前の全サイト投影には、追加で `sourceWinnerMs`（winner SQL）、`sourceDetailsMs`（関連詳細）、`sourcePieceSetsMs`（片集合）、`overridesMs` / `ranksMs` / `projectMs`（各サイト分の合計）、`sourceRowCount`（共有sourceのwinner行数）、`laneDiscoveryMs`（対象列と流入候補の探索。2026-12-26 に、列を読まない形にして外した）を記録する。これらは `beforeProjections()` 内の内訳であり、操作サイトの検証用投影は従来どおり `beforeProjectionMs` に含む。各値は未到達時0、失敗時も到達分を保持し、行データそのものは保存しない。
 
 管理者など既存の閲覧権限で `GET /api/clients/logs?category=sessaku-pieces`（ルートは `/clients/logs?category=sessaku-pieces`）を開き、contextの `action`、`itemId` / `parentItemId`、`errorCode`、`status`、`requestId` を確認する。画面側の失敗だけを既存errorTelemetryのキュー経由で送る。通常は5秒周期で送信し、オフライン時は既存キューに保持する。従業員名、NFCタグ、トークン、ヘッダー全体、任意のエラーオブジェクトは送らない。
 

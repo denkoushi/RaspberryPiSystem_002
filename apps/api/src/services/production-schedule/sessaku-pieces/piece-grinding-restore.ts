@@ -50,7 +50,7 @@ async function restoreGrindingLaterPieceSet(candidate: SessakuPieceLogicalKey & 
     const overrideSites = new Set(overrides.map(({ siteKey }) => siteKey));
     const sites = [...new Set([...overrideSites, ...states.filter((state) =>
       state.process === 'cutting' && stateOrder(state).includes(set.fseiban.trim())).map(({ siteKey }) => siteKey)])];
-    const before = itemIds.length && sites.length ? await beforeProjections(tx, sites, set, itemIds, []) : new Map() as Awaited<ReturnType<typeof beforeProjections>>;
+    const before = itemIds.length && sites.length ? await beforeProjections(tx, sites, set) : new Map() as Awaited<ReturnType<typeof beforeProjections>>;
     for (const [siteKey, placement] of before) {
       await replaceSiteItems(tx, set, placement, siteKey, itemIds, [parentId]);
     }
