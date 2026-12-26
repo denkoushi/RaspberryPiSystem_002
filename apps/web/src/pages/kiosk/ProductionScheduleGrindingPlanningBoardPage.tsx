@@ -60,7 +60,7 @@ import { useSingleFlight } from '../../hooks/useSingleFlight';
 import type { RestoreDisplay, OrderPreview, ResourceOrderSnapshot, ResourceOrderHistory, DueMode, ResourceChoice, FeedbackKind, DuePickerState, PendingDueScopeUpdate } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import type { PlanningBoardSeibanDrawerHandle } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import type { PLANNING_BOARD_DUE_SOURCES } from '../../features/kiosk/grindingPlanningBoard/types';
-import type { PlanningBoardDisplayItem, PlanningBoardWrite } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
+import type { PlanningBoardDisplayItem } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
 import type {
   GrindingPlanningBoardResponse, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardDueRequest, GrindingPlanningBoardSpecialDueKind
 } from '@raspi-system/shared-types';
@@ -529,19 +529,19 @@ export function PlanningBoardPage() {
 
   const { trackOrder } = gantt;
   const reorderResourceByDrag = useCallback((item: GrindingPlanningBoardItem, targetItem: GrindingPlanningBoardItem,
-    placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, capture?: typeof place) => {
+    placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => {
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
     if (!gate.attemptLocal()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
       !resource || resource !== resolveGrindingPlanningBoardResource(targetItem, allocation) ||
       !samePlanningBoardReorderBand(item, targetItem) ||
-      hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true) || (!capture && reorderAlternate?.(item, targetItem, placement, fromShelf))) return;
+      hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true) || reorderAlternate?.(item, targetItem, placement, fromShelf)) return;
     const affected = currentItemsRef.current.filter((candidate) => resolveGrindingPlanningBoardResource(candidate, allocation) === resource);
     const before = snapshotResourceOrder(resource);
     const proposed = before.itemIds.filter((id) => id !== item.itemId);
     proposed.splice(proposed.indexOf(targetItem.itemId) + (placement === 'after' ? 1 : 0), 0, item.itemId);
     if (proposed.every((id, index) => id === before.itemIds[index])) return;
     const historyId = ++resourceOrderHistoryId.current;
-    const accepted = (capture ?? place)({ localRequest: { operationType: 'resource-order', payload: { scheduleSource, sourceRevision: data.sourceRevision,
+    const accepted = place({ localRequest: { operationType: 'resource-order', payload: { scheduleSource, sourceRevision: data.sourceRevision,
       itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, placement,
       targetItemId: targetItem.itemId, targetItemRevision: targetItem.itemRevision, targetOverrideVersion: targetItem.version } },
       skipBoardRefresh: true, affectsLoad: false, label: '資源CD内の順序', itemIds: affected.map((candidate) => candidate.itemId),
@@ -574,21 +574,28 @@ export function PlanningBoardPage() {
         affected.forEach((candidate) => context.item(candidate)); return response;
       }
     }, before);
-    if (accepted && ganttEnabled && !capture) trackOrder(historyId, item.itemId, resource, resource, targetItem.itemId, placement);
+    if (accepted && ganttEnabled) trackOrder(historyId, item.itemId, resource, resource, targetItem.itemId, placement);
   }, [trackOrder, allocation, data, place, rankMutationReady, scopeReady, scheduleSource, updateResourceOrderAsync, writeBlocked, hasPendingSeiban, ganttEnabled, rememberResourceOrder, snapshotResourceOrder, reorderAlternate, gate]);
 
+  const reorderBars = useRef(gantt.testBarControls.reorder);
+  useLayoutEffect(() => { reorderBars.current = gantt.testBarControls.reorder; });
   const changeRank = useCallback((item: GrindingPlanningBoardItem, rank: number | null) => {
     if (!gate.attemptLocal()) return; if (!data || !rankMutationReady || allocation === 'original' || item.isCompleted || writeBlocked || hasPendingSeiban(item.fseiban, true)) return;
-    const move = rank == null ? undefined : rankMove(item, rank, currentItemsRef.current, data.testBars ?? [], registeredFseibans, data);
-    if (move === null) return;
+    const tests = data.testBars ?? [];
+    const move = rank == null ? undefined : rankMove(item, rank, currentItemsRef.current, tests, registeredFseibans, data);
+    if (move) {
+      if (!move.moved) {
+        if (!move.exact) notify(`並びの決まりで${rank}番目には置けません。`, 'error');
+        return;
+      }
+      // The same writes as a drag. A bar without a rank takes one even when the order stays the same.
+      if (move.target.kind === 'test' || item.alternateRank == null || tests.some(test => !test.deletedAt && !test.isCompleted && test.resourceCd === resolveGrindingPlanningBoardResource(item, 'alternate'))) {
+        reorderBars.current(item, move.target, move.placement);
+      } else reorderResourceByDrag(item, move.target, move.placement);
+      return;
+    }
     place({ localRequest: { operationType: 'rank', payload: { sourceRevision: data.sourceRevision,
       itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, alternateRank: rank } },
-      // Where placements cannot take the write, a stored rank would not be the counted table position: move beside the bar holding it instead.
-      legacy: move && (() => {
-        const captured: PlanningBoardWrite[] = [];
-        if (move.target.kind !== 'test') reorderResourceByDrag(item, move.target, move.placement, undefined, write => captured.push(write) > 0);
-        return captured[0];
-      }),
       affectsLoad: false, label: '個別順位', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate')], itemIds: [item.itemId], seibans: [item.fseiban],
       apply: (display) => ({ ...display, items: display.items.map((candidate) => candidate.itemId === item.itemId ? { ...candidate, alternateRank: rank } : candidate) }),
       save: async (context) => {
@@ -600,7 +607,7 @@ export function PlanningBoardPage() {
           itemRevision: result.itemRevision, version: result.overrideVersion }, ...(result.laterItems ?? [])] };
       }
     });
-  }, [allocation, data, place, rankMutationReady, updateRankAsync, writeBlocked, hasPendingSeiban, gate, registeredFseibans, reorderResourceByDrag]);
+  }, [allocation, data, place, rankMutationReady, updateRankAsync, writeBlocked, hasPendingSeiban, gate, registeredFseibans, reorderResourceByDrag, notify]);
 
   useLayoutEffect(() => {
     if (!scopeReady || offline.frozen || !offline.persistence) return;

@@ -11,9 +11,6 @@ import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanning
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
-/** A write that goes through placements; `legacy` builds the previous kind of write for the cases placements cannot take (undefined: nothing to save). */
-type Write = PlanningBoardWrite & { legacy?: () => PlanningBoardWrite | undefined };
-
 export function movedLaneRevision(resource: string, saved?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) {
   const sent = sentLanes?.get(resource);
   return sent && sent === saved?.previousLaneRevisions?.[resource] ? saved?.laneRevisions?.[resource] : undefined;
@@ -31,7 +28,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
   };
   const mixed = (resources: readonly (string | null)[]) => tests.some(t => !t.deletedAt && !t.isCompleted && resources.includes(t.resourceCd));
 
-  function submit(write: Write, op: PlacementOperation, moving: Map<string, Item>, origin?: ResourceOrderSnapshot) {
+  function submit(write: PlanningBoardWrite, op: PlacementOperation, moving: Map<string, Item>, origin?: ResourceOrderSnapshot) {
     const payload = op.payload;
     payload.laneCategory = query?.category;
     payload.dueSource = query?.dueSource;
@@ -50,9 +47,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
           const response = (error as { response?: { status: number; data?: { errorCode?: string } } }).response;
           if (response?.status === 404) {
             fallback = true;
-            const old = write.legacy ? write.legacy() : write;
-            if (!old) throw error;
-            return old.save(context);
+            return write.save(context);
           }
           if (!query || response?.status !== 409 || response.data?.errorCode !== 'STALE_PLANNING_BOARD_ANCHOR') throw error;
           const board = await getKioskGrindingPlanningBoardSnapshot(query);
@@ -76,12 +71,11 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     });
   }
 
-  function place(write: Write, origin?: ResourceOrderSnapshot) {
-    const previous = () => { const old = write.legacy ? write.legacy() : write; return !old || enqueue(old); };
-    if (!write.localRequest || !enabled() || mixed(write.laneResources ?? []) || origin?.pin || origin?.resourceCd === '未設定') return previous();
+  function place(write: PlanningBoardWrite, origin?: ResourceOrderSnapshot) {
+    if (!write.localRequest || !enabled() || mixed(write.laneResources ?? []) || origin?.pin || origin?.resourceCd === '未設定') return enqueue(write);
     const built = buildPlacement(write.localRequest, items.current, order, tests, board);
     if (built === null) return true;
-    if (!built || (origin && [...built.moving.keys()].some(id => !origin.itemIds.includes(id)))) return previous();
+    if (!built || (origin && [...built.moving.keys()].some(id => !origin.itemIds.includes(id)))) return enqueue(write);
     const moveKey = local && origin ? ('moveKey' in write.localRequest && write.localRequest.moveKey || crypto.randomUUID()) : undefined;
     return submit(write, { operationType: 'placements', moveKey, payload: { placements: built.placements } }, built.moving, origin);
   }
