@@ -209,6 +209,16 @@ Production Pi5, 2026-10-13, main `86dd89ef` (includes all four PRs), same kiosk:
 - Limit: requests that together cover more than 6,000 seibans evict each other and read the rows again.
 - Measured on a production copy, two runs, 6 requests for 5,367 parts of 521 seiban: 0.04-0.09 s instead of 0.60-0.81 s when nothing had changed, 0.06-0.07 s instead of 0.76-0.89 s right after one completion, and 0.09-0.11 s instead of 1.08-1.29 s for 4 terminals at once. Every reply matched the old one. When nothing is cached the time stays about the same: 0.73-0.88 s instead of 0.71-0.76 s after a start, and 0.63-1.00 s instead of 0.67-0.78 s after 450 seiban changed at once.
 
+### Completion and piece operations read the lane twice (2026-12-26)
+
+- Symptom: a completion, or a cutting piece operation (completion, operation completion, split, merge), read and built every bar of the machine lane twice inside the save transaction, before and after the write. The lane of machine 021 has about 6,400 bars.
+- Cause: the second read only served the lane revisions of the reply, although they cover just each bar's number, rank, entered and completed state and the order.
+- Fix: after the save only the bars of the changed source rows are read again and swapped in: the completed (or reopened) row, or for a piece operation its row and the later-process rows. A bar that moved to another machine reads that lane too.
+- Still a full reread: process settings that reach other lots, and later-process rows that are unknown.
+- Unchanged: what is written, the reply, the 409 conditions, the locks and their order, and the full read before the save. Both terminal modes use the same path.
+- Limit: if another screen completes a different bar of the same machine during a piece operation, the reply's lane revision does not include it. The next reorder gets 409, and the screen reloads and sends it again.
+- Measured on a production copy: lanes 021 and 022, two alternating passes, median of 6: completing an unsplit bar 1.34 s instead of 1.96 s, reopening it 1.27 s instead of 2.08 s, completing a piece 0.95 s instead of 1.28 s. With the fix, the lane revisions of all 36 replies matched the board read right after the save. Other tests ran on the same Mac, so this run cannot tell a difference for reopening a piece, splitting (5-9 s) or merging (5-11 s).
+
 ### One pass for the board source rows (2026-12-23)
 
 - A cold first page read every board row twice in batches of 900: once for the basic columns and once for the planning details. The planning source now reads both in one pass. Machine display names are read with one query instead of batches of 100.

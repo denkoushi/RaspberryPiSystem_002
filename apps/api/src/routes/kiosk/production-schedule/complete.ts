@@ -72,6 +72,8 @@ export async function registerProductionScheduleCompleteRoute(
         const policy = await getResourceCategoryPolicy({ siteKey });
         const afterCommit: (() => Promise<void>)[] = [];
         const saved = await boardTransaction(op, async tx => {
+          let before: { resource: string | null; lane: Awaited<ReturnType<typeof readPlanningLanes>>;
+            testBars: Awaited<ReturnType<typeof readPlanningTestBars>>['testBars'] } | undefined;
           const read = async () => {
             // Completion only supports unsplit rows. Resolve by row so a missing item has its own conflict code.
             const current = await resolveCurrentProjectionInTransaction({ client: tx, siteKey, policy, dueSource: expected.dueSource,
@@ -80,9 +82,16 @@ export async function registerProductionScheduleCompleteRoute(
             if (!item) throw new ApiError(409, '対象の工程が見つかりません', undefined, 'SOURCE_ITEM_MISSING');
             const resource = planningBarResource(item);
             const resources = resource == null ? [] : [resource];
-            const lane = await readPlanningLanes(tx, siteKey, current.state, policy, expected.dueSource, resources, [],
-              { extraRowIds: [rowId], placementOnly: true, category: expected.laneCategory });
-            const { testBars } = await readPlanningTestBars(tx, siteKey, resources);
+            if (!before || before.resource !== resource) {
+              const lane = await readPlanningLanes(tx, siteKey, current.state, policy, expected.dueSource, resources, [],
+                { extraRowIds: [rowId], placementOnly: true, category: expected.laneCategory, completionItem: item });
+              const { testBars } = await readPlanningTestBars(tx, siteKey, resources);
+              before = { resource, lane, testBars };
+            } else if (before.lane.byItemId.has(item.itemId)) {
+              // A winner outside the lane's order or presence window must stay excluded.
+              before.lane.byItemId.set(item.itemId, item);
+            }
+            const { lane, testBars } = before;
             const laneRevisions = savedPlanningLaneRevisions(lane, lane.byItemId.values(), testBars, [resource], expected.laneCategory);
             return { item, laneRevisions, state: current.state };
           };
