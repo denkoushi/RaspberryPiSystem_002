@@ -35,8 +35,8 @@ export type PlanningBoardTestBarControls = {
   changeMinutes: (item: GrindingPlanningBoardTestBar, minutes: number) => void;
   currentTestBar: (context: PlanningBoardWriteContext, bar: GrindingPlanningBoardTestBar) => GrindingPlanningBoardTestBar;
   accept: (result: PlanningBoardWriteResult) => void;
-  /** Until a save answers, the test bars among `itemIds` take the same temporary ranks as the bars around them. */
-  previewOrder?: (itemIds: readonly string[]) => (() => void) | undefined;
+  /** Until a save answers, test bars take their temporary ranks from the same map as the bars around them. */
+  previewOrder?: (ranks: ReadonlyMap<string, number>) => (() => void) | undefined;
   previewRanks?: (ranks: ReadonlyMap<string, { alternateRank: number; resourceCd?: string }>) => () => void;
   undo: (entry: ResourceOrderHistory, done: () => void) => boolean;
   reorder?: (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after', fromShelf?: true) => void;
@@ -182,9 +182,9 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
   return { bars, currentTestBar, insertionLane, selectedId: selected, selectedBar: bars.find((item) => item.itemId === selected) ?? null,
     nextSequence, disabled,
     previewRanks,
-    previewOrder: itemIds => {
-      const ranks = itemIds.flatMap((id, index) => bars.some(bar => bar.itemId === id) ? [[id, { alternateRank: index + 1 }] as const] : []);
-      return ranks.length ? previewRanks(new Map(ranks)) : undefined;
+    previewOrder: ranks => {
+      const moved = bars.flatMap(({ itemId }) => ranks.has(itemId) ? [[itemId, { alternateRank: ranks.get(itemId)! }] as const] : []);
+      return moved.length ? previewRanks(new Map(moved)) : undefined;
     },
     select: (item, selected) => { if (!isPendingPlanningTestBar(item)) setSelectedId(item.kind === 'test' && selected ? item.itemId : null); }, accept,
     create: async (resourceCd, minutes, after, partName = null) => {
