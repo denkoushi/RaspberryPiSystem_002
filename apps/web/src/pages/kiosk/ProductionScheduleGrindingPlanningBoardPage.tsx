@@ -310,7 +310,7 @@ export function PlanningBoardPage() {
   }, [registeredFseibans]);
 
   const { itemsBySeiban, sortedItemsBySeiban, machineNames, visibleItems, specialDueCounts, selectedItemIds, selectedVisibleItems } = usePlanningBoardPageItems({
-    displayItems: arrivalItems, registeredFseibans, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
+    displayItems: arrivalItems, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
   });
   const editorItems = editorSnapshot?.retry ? refreshedPlanningEditorItems(editorSnapshot.items, data?.items ?? EMPTY_ITEMS) : editorSnapshot?.items ?? [];
   const resourceDragDisabled = tableWriteBlocked;

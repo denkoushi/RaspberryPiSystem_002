@@ -43,6 +43,7 @@ const isOnlyAdded = (members: readonly GrindingPlanningBoardItem[], added: Reado
 function placeCompletedParts(
   parts: ReadonlyMap<string, GrindingPlanningBoardItem[]>, added: ReadonlySet<string>, resources: readonly string[]
 ): [string, GrindingPlanningBoardItem[]][] {
+  if (!added.size) return [...parts];
   const all = [...parts];
   const ordered = all.filter(([, members]) => !isOnlyAdded(members, added));
   const lane = (item: GrindingPlanningBoardItem) => {
@@ -70,25 +71,40 @@ export function buildPlanningBoardSeibanShelf(
 ): SeibanShelfColumn[] {
   // A part or column that once blinked stays forward after the blink is dismissed; the newest blink leads.
   const promotedRank = new Map(promotedIds.map((id, index) => [id, index]));
-  const rankOf = (tiles: readonly SeibanShelfTile[]) => Math.min(Infinity,
-    ...tiles.map(tile => !tile.item.isCompleted ? Infinity : promotedRank.get(tile.item.itemId) ?? (tile.blinking ? -1 : Infinity)));
-  const partRank = (part: SeibanShelfPart) => rankOf(part.units.flat());
+  const partRank = (part: SeibanShelfPart) => {
+    let rank = Infinity;
+    for (const unit of part.units) for (const tile of unit) {
+      if (tile.item.isCompleted) rank = Math.min(rank, promotedRank.get(tile.item.itemId) ?? (tile.blinking ? -1 : Infinity));
+    }
+    return rank;
+  };
   const byRank = (a: readonly [unknown, number], b: readonly [unknown, number]) => a[1] === b[1] ? 0 : a[1] < b[1] ? -1 : 1;
-  const pendingIds = new Set(bars.filter(bar => bar.arrivalPending).map(bar => bar.item.itemId));
+  const pendingIds = new Set<string>();
   const laneIndex = new Map<string, number>();
-  for (const bar of bars) if (bar.alternateIndex != null) laneIndex.set(bar.item.itemId, bar.alternateIndex);
-  const lateIds = new Set(bars.filter(bar => bar.tone === 'late').map(bar => bar.item.itemId));
+  const lateIds = new Set<string>();
+  for (const bar of bars) {
+    if (bar.arrivalPending) pendingIds.add(bar.item.itemId);
+    if (bar.alternateIndex != null) laneIndex.set(bar.item.itemId, bar.alternateIndex);
+    if (bar.tone === 'late') lateIds.add(bar.item.itemId);
+  }
   const bySeiban = new Map<string, Map<string, GrindingPlanningBoardItem[]>>();
-  const completedDates = new Map(completedItems.map(item => [item.itemId, item.completedAt]));
-  const unique = [...new Map(items.map(item => {
-    const completedAt = completedDates.get(item.itemId);
-    return [item.itemId, item.isCompleted && !item.completedAt && completedAt ? { ...item, completedAt } : item];
-  })).values()];
+  const completedDates = completedItems.length ? new Map(completedItems.map(item => [item.itemId, item.completedAt])) : undefined;
+  const members = new Map<string, GrindingPlanningBoardItem>();
+  for (const item of items) {
+    const completedAt = completedDates?.get(item.itemId);
+    members.set(item.itemId, item.isCompleted && !item.completedAt && completedAt ? { ...item, completedAt } : item);
+  }
+  const unique = [...members.values()];
   // Entering a piece changes its rank and resource; the pane must not shuffle under the pointer.
   if (enteredOnly) unique.sort(comparePlanningBoardDueThenProduct);
-  const memberIds = new Set(unique.map(item => item.itemId));
   const extra = new Set<string>();
-  for (const item of completedItems) if (!memberIds.has(item.itemId)) { memberIds.add(item.itemId); extra.add(item.itemId); unique.push(item); }
+  for (const item of completedItems) if (!members.has(item.itemId)) { members.set(item.itemId, item); extra.add(item.itemId); unique.push(item); }
+  const models = new Map<string | null | undefined, { model: string; digits: string }>();
+  const modelOf = (machineName: string | null | undefined) => {
+    let value = models.get(machineName);
+    if (!value) models.set(machineName, value = { model: normalizeMachineName(machineName), digits: extractInspectionDrawingAsciiDigits(normalizeFullMachineName(machineName)) });
+    return value;
+  };
   for (const item of unique) {
     if (!colors.has(item.fseiban)) continue;
     let parts = bySeiban.get(item.fseiban);
@@ -116,8 +132,7 @@ export function buildPlanningBoardSeibanShelf(
         const itemDue = resolveGrindingPlanningBoardDueDate(item, 'alternate');
         if (!added && itemDue && (!due || itemDue < due)) due = itemDue;
         if (!added && !model) {
-          model = normalizeMachineName(item.machineName);
-          modelDigits = extractInspectionDrawingAsciiDigits(normalizeFullMachineName(item.machineName));
+          ({ model, digits: modelDigits } = modelOf(item.machineName));
         }
         const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
         const placedOnMachine = planningBoardMachineIndex(item, resources) >= 0;

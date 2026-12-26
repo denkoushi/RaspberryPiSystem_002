@@ -3,9 +3,16 @@ const SEIBAN_COLORS = [
   'bg-orange-400', 'bg-teal-300', 'bg-lime-300', 'bg-indigo-300', 'bg-cyan-200'
 ] as const;
 
-export function planningBoardSeibanColor(seiban: string, seibanOrder: readonly string[]): string {
+/** The first position of each seiban in the order, as indexOf finds it, for callers that look up many seibans. */
+export function planningBoardSeibanIndexes(seibanOrder: readonly string[]): ReadonlyMap<string, number> {
+  const indexes = new Map<string, number>();
+  seibanOrder.forEach((seiban, index) => { if (!indexes.has(seiban)) indexes.set(seiban, index); });
+  return indexes;
+}
+
+export function planningBoardSeibanColor(seiban: string, seibanOrder: readonly string[], indexes?: ReadonlyMap<string, number>): string {
   if (seiban === '********') return 'bg-slate-400';
-  const index = seibanOrder.indexOf(seiban);
+  const index = indexes ? indexes.get(seiban) ?? -1 : seibanOrder.indexOf(seiban);
   if (index >= 0) return SEIBAN_COLORS[index % SEIBAN_COLORS.length]!;
   let hash = 0;
   for (let i = 0; i < seiban.length; i += 1) hash = (Math.imul(hash, 31) + seiban.charCodeAt(i)) >>> 0;
