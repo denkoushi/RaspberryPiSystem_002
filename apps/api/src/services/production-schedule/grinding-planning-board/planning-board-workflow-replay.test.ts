@@ -268,4 +268,25 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
     expect(restored.isCompleted).toBe(false);
     expect((await request('completion', { intent: 'incomplete' })).statusCode).toBe(200);
   });
+
+  it('checks and completes the row without reading its lane when the lane revisions are omitted', async () => {
+    const cache = await import('./planning-source-cache.js');
+    const lane = vi.spyOn(cache, 'readLaneWinners');
+    try {
+      for (const complete of [true, false]) {
+        const body = { ...(await read()).ref, intent: complete ? 'complete' : 'incomplete', expectedCompleted: !complete, omitLaneRevisions: true };
+        lane.mockClear();
+        const stale = await request('completion', { ...body, itemRevision: 'stale' }, randomUUID());
+        expect(stale.json().details.conflict.kind).toBe('version_conflict');
+        const saved = await twice('completion', body);
+        expect(lane).not.toHaveBeenCalled();
+        expect(saved).not.toHaveProperty('laneRevisions');
+        expect(saved).not.toHaveProperty('previousLaneRevisions');
+        expect(saved.isCompleted).toBe(complete);
+        expect(saved.itemRevision).toEqual((await read()).ref.itemRevision);
+      }
+    } finally {
+      lane.mockRestore();
+    }
+  });
 });

@@ -352,6 +352,8 @@ export interface GrindingPlanningBoardArrivalResponse {
 }
 export interface SessakuPiecesSplitRequest {
   laneCategory?: GrindingPlanningBoardCategory;
+  /** Skips reading the lanes; the reply then has no lane revisions. */
+  omitLaneRevisions?: boolean;
   dueSource?: 'excel' | 'scaw';
   parentItemId: string;
   targetPieceId?: string;
@@ -361,6 +363,7 @@ export interface SessakuPiecesSplitRequest {
 }
 export interface SessakuPiecesMergeRequest {
   laneCategory?: GrindingPlanningBoardCategory;
+  omitLaneRevisions?: boolean;
   dueSource?: 'excel' | 'scaw';
   parentItemId: string;
   pieceIds: string[];
@@ -369,6 +372,7 @@ export interface SessakuPiecesMergeRequest {
 }
 export interface SessakuPieceOpSplitRequest {
   laneCategory?: GrindingPlanningBoardCategory;
+  omitLaneRevisions?: boolean;
   dueSource?: 'excel' | 'scaw';
   itemId: string;
   fromOpNo: number;
@@ -393,6 +397,7 @@ export type SessakuPieceOpMergeResponse = SessakuPiecesMutationResponse;
 
 export interface SessakuPieceCompletionRequest {
   laneCategory?: GrindingPlanningBoardCategory;
+  omitLaneRevisions?: boolean;
   itemId?: string;
   dueSource?: 'excel' | 'scaw';
   intent: 'complete' | 'incomplete';

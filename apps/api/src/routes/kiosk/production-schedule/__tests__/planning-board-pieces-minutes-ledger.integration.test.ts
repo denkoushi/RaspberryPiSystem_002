@@ -366,6 +366,33 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
     expect(itemFor(await board('excel', true)).itemId).toBe(saved.parentItemId);
   });
 
+  it('splits, completes and merges without reading the lanes when their revisions are omitted', async () => {
+    const cache = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-cache.js');
+    const parent = itemFor(await board());
+    const lane = vi.spyOn(cache, 'readLaneWinners');
+    try {
+      const omit = { laneCategory: 'cutting', omitLaneRevisions: true };
+      const saved = await once('/pieces/split', { ...omit, parentItemId: parent.itemId, quantities: [2, 3],
+        expectedPieceSetVersion: parent.pieceSetVersion ?? 0, itemRevision: parent.itemRevision });
+      const piece = saved.pieces[0]!;
+      const completed = await once('/pieces/' + piece.pieceId + '/completion', { ...omit, itemId: piece.itemId,
+        itemRevision: piece.itemRevision, expectedPieceSetVersion: saved.pieceSetVersion, intent: 'complete' });
+      const reopened = await once('/pieces/' + piece.pieceId + '/completion', { ...omit, itemId: piece.itemId,
+        itemRevision: completed.pieces.find(p => p.itemId === piece.itemId)!.itemRevision, expectedPieceSetVersion: completed.pieceSetVersion, intent: 'incomplete' });
+      const merged = await once('/pieces/merge', { ...omit, parentItemId: saved.parentItemId, pieceIds: reopened.pieces.map(p => p.pieceId!),
+        expectedPieceSetVersion: reopened.pieceSetVersion, itemRevisions: Object.fromEntries(reopened.pieces.map(p => [p.itemId, p.itemRevision])) });
+      expect(lane).not.toHaveBeenCalled();
+      for (const reply of [saved, completed, reopened, merged]) {
+        expect(reply.previousItemRevisions).toBeDefined();
+        expect(reply).not.toHaveProperty('laneRevisions');
+        expect(reply).not.toHaveProperty('previousLaneRevisions');
+      }
+      expect(merged.parentItem?.itemId).toBe(parent.itemId);
+    } finally {
+      lane.mockRestore();
+    }
+  });
+
   it('chains a piece completion to another bar on the same lane only with the new revision', async () => {
     const { saved } = await split();
     const before = await board('excel', true);
