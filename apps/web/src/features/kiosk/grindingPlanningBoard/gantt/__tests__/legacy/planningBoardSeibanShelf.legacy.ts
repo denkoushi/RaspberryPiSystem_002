@@ -1,4 +1,5 @@
 // Copied verbatim from a94d411e apps/web/src/features/kiosk/grindingPlanningBoard/gantt/planningBoardSeibanShelfData.ts, before the single-pass bars scan.
+// Test-only answer key (.cursor/rules/02-core-architecture.mdc). The PR that changes one of these rules on purpose deletes this copy and the differential test.
 import { extractInspectionDrawingAsciiDigits, isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 
 import { normalizeFullMachineName, normalizeMachineName } from '../../../../productionSchedule/machineName';

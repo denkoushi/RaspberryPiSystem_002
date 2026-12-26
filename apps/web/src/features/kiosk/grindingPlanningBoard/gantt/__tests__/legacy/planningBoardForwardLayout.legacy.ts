@@ -1,5 +1,6 @@
 // Copied verbatim from a94d411e apps/web/src/features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout.ts
 // (markOperationSplitBars, the working-time helpers and buildForwardPlanningBoardGanttLayout), before the scheduler's readiness gates.
+// Test-only answer key (.cursor/rules/02-core-architecture.mdc). The PR that changes one of these rules on purpose deletes this copy and the differential test.
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, firstCountingPlanningBoardBar, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardRankBand, planningBoardTestBarBand, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../../../isVisibleByArrival';
