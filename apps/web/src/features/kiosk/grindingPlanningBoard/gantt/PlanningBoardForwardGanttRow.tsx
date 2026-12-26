@@ -13,7 +13,7 @@ import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, layoutForwardRowChips } from './planningBoardChipStrips';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
 import { allowedForwardDropResources, findForwardDrop, forwardDropBoard, forwardDropViewportRect, invalidateForwardDropCache, placeForwardBar, resolveForwardDrop, scheduleForwardDrop, subscribeForwardDropGeometry } from './planningBoardForwardDrop';
-import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, operationSplitGap } from './planningBoardGanttGeometry';
+import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, forwardBarVerticalGeometry, operationSplitGap } from './planningBoardGanttGeometry';
 import { dateToDay, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
@@ -29,6 +29,7 @@ import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 import { GANTT_FONT_DEFAULT } from './usePersistedPlanningBoardGanttFontStep';
 import { isSecondaryPress } from './usePlanningBoardHeadShift';
+import { MovedBarContext, snapshotMovedBar } from './usePlanningBoardMovedBar';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
@@ -43,9 +44,9 @@ import type { ComponentProps, PointerEvent, ReactElement, ReactNode } from 'reac
 
 export type ForwardReorder = (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => void;
 export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, target: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, grabbed?: GrabbedMount) => void;
-type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement: GrindingPlanningBoardResourceOrderPlacement; left: number; replace?: boolean };
+type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement: GrindingPlanningBoardResourceOrderPlacement; left: number; replace?: boolean; otherRow?: boolean };
 export type ForwardDragPreview = { rowKey?: string; source?: 'queue' | 'shelf' | 'shelf-selection'; bar: GanttBar; x: number; y: number; allowed: ReadonlySet<string>; drop: Drop | null };
-type Drag = { bar: GanttBar; grabbed: GrabbedMount; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
+type Drag = { copy?: ReturnType<typeof snapshotMovedBar>; bar: GanttBar; grabbed: GrabbedMount; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
 /** 1台・2台の折り返した行だけが持つ表示。 */
 type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; sendOutButton?: ReactNode };
 type Props = {
@@ -165,6 +166,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   lanes, draggedItemId, dragStore, selectionPreview, laneResource, onDragPreview, focusedPartKey, chainPositions, pieceRanges, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
   const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
   const { gate, frozen } = usePlanningBoardOffline();
+  const place = useContext(MovedBarContext);
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
   const shelfReturn = useContext(PlanningBoardShelfReturnContext);
   const nonconformityMarks = useContext(PlanningBoardNonconformityMarksContext);
@@ -323,6 +325,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView) {
       const starting = !pending.allowed;
       const allowed = pending.allowed ??= allowedForwardDropResources(pending.bar, lanes.current, canMoveResource);
+      if (starting && place) pending.copy = snapshotMovedBar(pending.element);
       if (finishing) return;
       const resolve = () => {
         const { x, y } = dragPointer.current;
@@ -414,7 +417,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 normal?.quantityWarning && '!outline !outline-2 !-outline-offset-2 !outline-red-500',
                 split && opIndex > 0 && 'border-l border-slate-950/60',
                 index > 0 && 'border-l-2 border-dashed border-slate-950')}
-              style={{ top: (foldedWindow ? FOLDED_BAR_TOP : NORMAL_BAR_TOP) * verticalScale, height: 70 * verticalScale, fontSize: barFont.fontSize, lineHeight: `${barFont.lineHeight}px`, boxShadow: normal?.orderPinned ? `${sendOutFocused || focusedSeiban === normal?.fseiban ? 'var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), ' : ''}inset 0 0 0 3px rgb(251 191 36)` : undefined, left: (segment.start - start) * dayWidth, width: segmentWidth,
+              style={{ ...forwardBarVerticalGeometry(Boolean(foldedWindow), verticalScale), fontSize: barFont.fontSize, lineHeight: `${barFont.lineHeight}px`, boxShadow: normal?.orderPinned ? `${sendOutFocused || focusedSeiban === normal?.fseiban ? 'var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), ' : ''}inset 0 0 0 3px rgb(251 191 36)` : undefined, left: (segment.start - start) * dayWidth, width: segmentWidth,
                 borderRadius: split && !bar.item.itemId.startsWith('piece:') ? 0 : undefined,
                 clipPath: !split && bar.item.kind === 'piece' && segmentWidth >= PIECE_NOTCH_MIN_WIDTH ? pieceNotchClipPath({ left: index === 0, right: index === segments.length - 1 }) : undefined,
                 backgroundColor: test ? '#c4b5fd' : undefined,
@@ -457,7 +460,11 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                 if (pending.moved && !disabled && !dragDisabled && !pinMode && resourceView && gate.attemptLocal()) {
                   if (entryDrag?.finish(pending.bar.item.itemId, pending.ids, drop, event.clientX, event.clientY)) return;
                   if (!drop && shelfReturn?.(pending.bar, event.clientX, event.clientY)) return;
-                  if (drop) placeForwardBar(pending.bar, drop, onResourceReorder, onResourceMove, pending.grabbed);
+                  if (drop) {
+                    const register = () => placeForwardBar(pending.bar, drop, onResourceReorder, onResourceMove, pending.grabbed);
+                    if (place && pending.copy) place(pending.element, pending.copy, drop, register);
+                    else register();
+                  }
                 }
               }}
               onPointerCancel={() => { suppressClick.current = true; clear(); }}
