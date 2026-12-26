@@ -35,7 +35,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     payload.dueSource = query?.dueSource;
     let fallback = false;
     return enqueue({ ...write, localRequest: op, itemIds: local ? [...moving.keys()] : write.itemIds, skipBoardRefresh: false,
-      apply: display => ({ ...display, items: projectPlacements(display.items, display.order, payload, op.restoreRuns) }),
+      apply: display => ({ ...display, items: projectPlacements(display.items, display.order, payload, op.restoreRuns, board) }),
       save: async context => {
         const body = structuredClone(payload);
         for (const g of body.placements) for (const ref of g.items) {
@@ -51,12 +51,12 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
             return write.save(context);
           }
           if (!query || response?.status !== 409 || response.data?.errorCode !== 'STALE_PLANNING_BOARD_ANCHOR') throw error;
-          const board = await getKioskGrindingPlanningBoardSnapshot(query);
-          const rows = new Map(board.items.map(i => [i.itemId, i]));
-          if (board.category !== query.category || body.placements.some(g => g.items.some(i =>
+          const fresh = await getKioskGrindingPlanningBoardSnapshot(query);
+          const rows = new Map(fresh.items.map(i => [i.itemId, i]));
+          if (fresh.category !== query.category || body.placements.some(g => g.items.some(i =>
             rows.get(i.itemId)?.itemRevision !== i.itemRevision || rows.get(i.itemId)?.version !== i.overrideVersion))) throw error;
-          reanchor(body, (cd, latest) => planningBoardLaneBars(cd, latest ? board.items : items.current, undefined,
-            latest ? board.registeredFseibans : order).map(i => i.itemId));
+          reanchor(body, (cd, latest) => planningBoardLaneBars(cd, latest ? fresh.items : items.current, undefined,
+            latest ? fresh.registeredFseibans : order, latest ? fresh : board).map(i => i.itemId));
           return updateKioskGrindingPlanningBoardPlacements(body);
         }
       },

@@ -44,7 +44,7 @@ export function advancePlacedLanes(saved: SavedPlacement[], writes: PlanningBoar
   let expected = first.items;
   for (const { op, order, result } of saved) {
     const returned = new Map(result.items?.map(item => [item.itemId, item]));
-    expected = projectPlacements(expected, order, op.payload, op.restoreRuns).map(item => {
+    expected = projectPlacements(expected, order, op.payload, op.restoreRuns, board).map(item => {
       const acknowledged = returned.get(item.itemId);
       const prior = result.previousItemRevisions?.[item.itemId];
       return acknowledged && (!prior || prior === item.itemRevision)
@@ -55,8 +55,8 @@ export function advancePlacedLanes(saved: SavedPlacement[], writes: PlanningBoar
     const placed = saved.find(entry => guardsLane(entry.write, lane));
     const revision = board.laneRevisions?.[lane];
     if (!placed || !revision) continue;
-    const before = planningBoardLaneBars(lane, expected, undefined, first.order);
-    const after = planningBoardLaneBars(lane, board.items, board.testBars, board.registeredFseibans ?? first.order);
+    const before = planningBoardLaneBars(lane, expected, undefined, first.order, board);
+    const after = planningBoardLaneBars(lane, board.items, board.testBars, board.registeredFseibans ?? first.order, board);
     if (before.length !== after.length || before.some((bar, i) => bar.itemId !== after[i]!.itemId ||
       bar.itemRevision !== after[i]!.itemRevision || bar.version !== after[i]!.version)) continue;
     for (const pending of writes) {

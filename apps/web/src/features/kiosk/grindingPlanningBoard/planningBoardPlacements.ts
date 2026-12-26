@@ -91,7 +91,7 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
   if (!resourceCd || resourceCd === '未設定') return;
   // Table ranks include unfinished rows without standard hours.
   const table = 'alternateRank' in p ? tableLane(resourceCd, items, tests, order, board) : undefined;
-  const lane = table?.lane ?? planningBoardLaneBars(resourceCd, items, undefined, order);
+  const lane = table?.lane ?? planningBoardLaneBars(resourceCd, items, undefined, order, board);
   const remaining = lane.filter(i => !selected.has(i.itemId)).map(i => i.itemId);
   let wanted: string[];
   if ('items' in p) {
@@ -122,11 +122,11 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
   return { placements, moving };
 }
 
-export function projectPlacements(items: Item[], order: string[], request: Request, runs?: RestoreDisplay['restoreRuns']) {
+export function projectPlacements(items: Item[], order: string[], request: Request, runs?: RestoreDisplay['restoreRuns'], board?: Board) {
   const byId = new Map(items.map(i => [i.itemId, i]));
   const moving = new Set(request.placements.flatMap(g => g.items.map(i => i.itemId)));
   for (const cd of new Set(request.placements.map(g => g.resourceCd))) {
-    const lane = planningBoardLaneBars(cd, items, undefined, order).filter(i => !moving.has(i.itemId));
+    const lane = planningBoardLaneBars(cd, items, undefined, order, board).filter(i => !moving.has(i.itemId));
     const index = new Map(lane.map((i, n) => [i.itemId, n]));
     const slots = new Map<number, string[]>();
     for (const g of request.placements.filter(group => group.resourceCd === cd)) {
@@ -149,7 +149,7 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
     }
     const wanted = lane.flatMap((i, n) => [...slots.get(n) ?? [], i.itemId]).concat(slots.get(lane.length) ?? []);
     const current = wanted.map(id => byId.get(id)!);
-    if (request.restore && planningBoardLaneBars(cd, current, undefined, order).every((i, n) => i.itemId === wanted[n])) continue;
+    if (request.restore && planningBoardLaneBars(cd, current, undefined, order, board).every((i, n) => i.itemId === wanted[n])) continue;
     let end = current.length - 1;
     while (end >= 0 && !moving.has(current[end]!.itemId) && current[end]!.alternateRank == null) end--;
     const ranks = resourceOrderRanks(current.slice(0, end + 1).map(i => moving.has(i.itemId) ? null : i.alternateRank));

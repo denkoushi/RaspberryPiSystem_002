@@ -313,3 +313,14 @@ it.each<[string, Choice, number, boolean]>([
   expect(move).toMatchObject({ rank: reached, exact });
   expect(shown).toEqual(shown.map(() => reached));
 });
+
+it('anchors a drop in the order of its own process on the combined board', () => {
+  const board = { category: 'all', resourceCategories: { A: 'cutting' }, processStates: { cutting: { registeredFseibans: ['T', 'S'], uncheckedFseibans: [] } } } as unknown as Parameters<typeof buildPlacement>[4];
+  const merged = ['S', 'T'];
+  const rows = [bar('s', null), { ...bar('t', null), fseiban: 'T' }, bar('x', 1_000_000)] as Item[];
+  const shown = (items: Item[]) => planningBoardLaneBars('A', items, undefined, merged, board).map(i => i.itemId);
+  expect(shown(rows)).toEqual(['x', 't', 's']);
+  const { placements } = buildPlacement(bulk(['t', 'x', 's'], ['x']), rows, merged, [], board)!;
+  expect(placements).toMatchObject([{ after: 't', before: 's' }]);
+  expect(shown(projectPlacements(rows, merged, { placements }, undefined, board))).toEqual(['t', 'x', 's']);
+});
