@@ -72,7 +72,7 @@ it('reads the record when only its marker is damaged', async () => {
   get.mockResolvedValue(data);
   const box = createPlanningBoardOutbox('d', { send: vi.fn(), changed: vi.fn(), canSend: vi.fn(), current: vi.fn() });
   await expect(box.read()).resolves.toEqual(data);
-  expect(put.mock.calls).toEqual([[expect.any(String), 'outbox-version:d'], [data, 'd']]);
+  expect(put.mock.calls).toEqual([[expect.any(String), 'outbox-version:d'], [{ ...data, format: 2 }, 'd']]);
   // Until the marker can be written, nothing tells whether the record changed, so every poll reads it.
   put.mockRejectedValue(new DOMException('full', 'QuotaExceededError'));
   get.mockResolvedValue({ ...data, sequence: 5 });

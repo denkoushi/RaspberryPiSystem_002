@@ -7,6 +7,7 @@ import { api } from '../../../../api/http';
 import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
 import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
+import { openOutbox } from './planningBoardOutboxRecord';
 
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
 import type { PlanningBoardOperation } from '@raspi-system/shared-types';
@@ -165,6 +166,16 @@ it('rolls back the board, queue and marker together on replacement', async () =>
   expect(await create().read()).toStrictEqual(await box.read());
 });
 
+it.each([['invalid'], [[]]])('reads %j as empty but refuses to overwrite it', async value => {
+  stored = value as unknown as OutboxData;
+  marker = 'existing';
+  const box = create();
+  expect((await box.read()).operations).toEqual([]);
+  await expect(box.enqueue(rank())).rejects.toThrow('Invalid outbox');
+  expect(stored).toBe(value);
+  expect(marker).toBe('existing');
+});
+
 if (writeSplitRecord) {
   it('reads marker, queue and board in one transaction', async () => {
     await create().enqueue(rank());
@@ -184,14 +195,113 @@ if (writeSplitRecord) {
     expect((await pending).bases[scopeKey(base)]).toEqual(base.board);
   });
 
-  it('preserves an unconfirmed board on commit failure', async () => {
+  it('saves once after a board read fails during commit', async () => {
     await create().enqueue(rank());
-    const key = [...boards.keys()][0];
+    const [key, record] = [...boards][0];
     boards.set(key, new DOMException('busy', 'NotReadableError'));
     const before = structuredClone(stored);
-    await expect(create().savePairs('s', [])).rejects.toMatchObject({ name: 'NotReadableError' });
+    changed.mockClear();
+    const pending = create().enqueue(rank('b'));
+    await vi.advanceTimersByTimeAsync(999);
     expect(stored).toEqual(before);
-    expect(boards.has(key)).toBe(true);
+    expect(changed).not.toHaveBeenCalled();
+    boards.set(key, record);
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(changed).toHaveBeenCalledTimes(1);
+    const data = await create().read();
+    expect(data.operations).toMatchObject([{ sequence: 1, operationId: before!.operations[0].operationId }, { sequence: 2, targetIds: ['b'] }]);
+    expect(data.bases[scopeKey(base)]).toEqual(base.board);
+  });
+
+  it('shares one large board across dependent edits after a conflict', async () => {
+    const box = create();
+    const items = Array.from({ length: 502 }, (_, i) => ({ ...base.board.items[0], itemId: i ? String(i) : 'a' }));
+    const board = { ...base.board, category: base.category, items };
+    vi.mocked(api.get).mockResolvedValue({ data: { ...structuredClone(board), registeredFseibans: [], laneRevisions: { x: 'l2' } } });
+    for (const id of ['a', '1', '2']) await box.enqueue({ ...rank(id), board });
+    const [first, second, third] = stored!.operations;
+    first.state = 'conflict';
+    second.retryAt = third.retryAt = Date.now() + 5000;
+    marker = crypto.randomUUID();
+    await box.replay();
+    const reopened = await create().read();
+    expect(reopened.originals).toStrictEqual({
+      [second.sequence]: project({ ...base, board }, [first]),
+      [third.sequence]: project({ ...base, board }, [first, second])
+    });
+    expect(reopened.bases).toStrictEqual((await box.read()).bases);
+    expect(boardWrites).toBe(1);
+    expect(boards.size).toBe(1);
+  });
+
+  it('reads a shared board once and deletes it only after its last reference', async () => {
+    const record = () => openOutbox('d', changed, () => true);
+    await record().commit(data => {
+      data.bases.s = base.board;
+      data.originals = { 1: base.board, 2: base.board };
+    });
+    expect(boardWrites).toBe(1);
+    const box = record();
+    const data = await box.read();
+    expect(data.originals![1]).toBe(data.bases.s);
+    await box.commit(d => { delete d.bases.s; delete d.originals?.[1]; });
+    expect((await record().read()).originals![2]).toEqual(base.board);
+    await box.commit(d => { delete d.originals?.[2]; });
+    expect(boards.size).toBe(0);
+  });
+
+  it('queues a second save behind a retrying save exactly once', async () => {
+    await create().enqueue(rank());
+    const [key, record] = [...boards][0];
+    boards.set(key, new DOMException('busy', 'NotReadableError'));
+    const box = create();
+    const first = box.enqueue(rank('b'));
+    await vi.advanceTimersByTimeAsync(500);
+    boards.set(key, record);
+    const second = box.enqueue(rank('c'));
+    await vi.advanceTimersByTimeAsync(500);
+    await Promise.all([first, second]);
+    expect((await create().read()).operations.map(op => [op.sequence, op.targetIds])).toEqual([[1, ['a']], [2, ['b']], [3, ['c']]]);
+  });
+
+  it('skips only the confirmed lost board during save and resumes after restore', async () => {
+    await create().enqueue(rank());
+    const id = stored!.operations[0].operationId;
+    const other = { ...base.board, siteKey: 'other' };
+    await openOutbox('d', changed, () => true).commit(d => { d.bases.other = other; });
+    boards.set([...boards.keys()][0], new DOMException('lost', 'UnknownError'));
+    const box = create();
+    const pending = box.read();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await pending;
+    marker = crypto.randomUUID();
+    const saved = box.savePairs('s', []);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stored!.pairs).toEqual({ s: [] });
+    await saved;
+    const reopened = await create().read();
+    expect(reopened.bases).toEqual({ other });
+    expect(reopened.operations).toMatchObject([{ operationId: id }]);
+    expect(boards.size).toBe(1);
+    await box.restoreBase(scopeKey(base), base.board);
+    await box.replay();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].operationId).toBe(id);
+  });
+
+  it('keeps the large record across a mostly unchanged fresh snapshot', async () => {
+    const box = create();
+    const items = Array.from({ length: 502 }, (_, i) => ({ ...base.board.items[0], itemId: i ? String(i) : 'a', fhinmei: 'old' }));
+    await box.enqueue({ ...rank(), board: { ...base.board, snapshotId: 'first', items } });
+    await box.replay();
+    const board = structuredClone((await box.read()).bases[scopeKey(base)]);
+    board.snapshotId = 'second';
+    board.items[1].fhinmei = 'new';
+    boardWrites = 0;
+    await box.enqueue({ ...rank(), board });
+    expect(boardWrites).toBe(0);
+    expect((await create().read()).bases[scopeKey(base)]).toStrictEqual(board);
   });
 }
 

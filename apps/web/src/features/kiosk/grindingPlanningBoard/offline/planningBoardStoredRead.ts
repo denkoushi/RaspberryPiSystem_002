@@ -4,7 +4,7 @@ const LOST = new Set(['NotReadableError', 'UnknownError', 'DataError']);
 type Stored<T> = { value?: T | string; lost?: true; version?: string; reused?: true; versionLost?: true };
 export const isLost = (error: unknown) => error instanceof DOMException && LOST.has(error.name);
 export const boardPrefix = (device: string) => 'outbox-board:' + device + ':';
-export const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
 type ReadTx<T> = { store: { get(key: string): Promise<T | undefined> }; done: Promise<void> };
 type ResetTx<T> = ReadTx<T | string> & { store: { getKey(key: string): Promise<unknown>; getAllKeys(): Promise<string[]>; delete?(key: string): Promise<unknown>; put?(value: T | string, key: string): Promise<unknown> } };
 
@@ -20,6 +20,16 @@ export async function readStored<T>({ store, done }: ReadTx<T>, key: string): Pr
     if (isLost(error)) return { lost: true };
     throw error;
   } finally { await settled; }
+}
+
+export async function retryLost<T extends { lost?: true }>(first: T, read: () => Promise<T>, last = read): Promise<T> {
+  let result = first;
+  for (const [index, delay] of RETRY_DELAYS_MS.entries()) {
+    if (!result.lost) return result;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    result = await (index === RETRY_DELAYS_MS.length - 1 ? last : read)();
+  }
+  return result;
 }
 
 /** Read the only copy of a value. Replace it with `initial` only when it stays damaged through every retry. */
@@ -58,27 +68,26 @@ export async function readOrStartOver<T>(
     await tx.done.catch(() => undefined);
     return { value, version };
   }
-  for (const delay of RETRY_DELAYS_MS) {
-    const result = await read(open());
-    if (!result.lost) return result;
-    await new Promise(resolve => setTimeout(resolve, delay));
-  }
-  // Overlapping readwrite transactions run in creation order, so no other write can fall between these two.
-  const check = open('readwrite'), reset = open('readwrite');
-  // A failed reset is thrown below; its `done` must not be reported as an unhandled rejection as well.
-  void reset.done.catch(() => undefined);
-  const [result] = await Promise.all([readStored(check, key), reset.store.getKey(key)]);
-  if (!result.lost) {
+  return retryLost(await read(open()), () => read(open()), checkAndReset);
+
+  async function checkAndReset(): Promise<Stored<T>> {
+    // Overlapping readwrite transactions run in creation order, so no other write can fall between these two.
+    const check = open('readwrite'), reset = open('readwrite');
+    // A failed reset is thrown below; its `done` must not be reported as an unhandled rejection as well.
+    void reset.done.catch(() => undefined);
+    const [result] = await Promise.all([readStored(check, key), reset.store.getKey(key)]);
+    if (!result.lost) {
+      await reset.done;
+      return result;
+    }
+    const version = crypto.randomUUID();
+    for (const id of await reset.store.getAllKeys()) {
+      if (id.startsWith(boardPrefix(key))) await reset.store.delete!(id);
+    }
+    await reset.store.put!(version, versionKey);
+    await reset.store.put!(initial, key);
     await reset.done;
-    return result;
+    onLost();
+    return { value: initial, version };
   }
-  const version = crypto.randomUUID();
-  for (const id of await reset.store.getAllKeys()) {
-    if (id.startsWith(boardPrefix(key))) await reset.store.delete!(id);
-  }
-  await reset.store.put!(version, versionKey);
-  await reset.store.put!(initial, key);
-  await reset.done;
-  onLost();
-  return { value: initial, version };
 }
