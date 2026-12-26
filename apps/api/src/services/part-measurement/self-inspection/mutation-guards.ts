@@ -15,6 +15,7 @@ import {
   assertDecimalPlacesWithinLimit,
   countDecimalPlacesString,
   isBlankValue,
+  isEntryUnmodifiedSince,
   isMisalignedLegacyFullSelfInspectionSession,
   isValueWithinTolerance,
   parseDecimal,
@@ -290,28 +291,64 @@ export async function assertAllInspectorEntriesHaveRegistration(
   }
 }
 
-export function assertLotEntryValuesMatchPayload(
+function describeLotEntryValuesMismatch(
   existing: Prisma.SelfInspectionLotEntryGetPayload<{ include: { values: true } }>,
   normalized: NormalizedMeasurementValue[]
-) {
+): string | null {
   if (existing.values.length !== normalized.length) {
-    throw new ApiError(409, '他端末で既に登録された入力と競合しています');
+    return '他端末で既に登録された入力と競合しています';
   }
   const existingByItem = new Map(existing.values.map((value) => [value.templateItemId, value]));
   for (const value of normalized) {
     const existingValue = existingByItem.get(value.templateItemId);
     if (!existingValue) {
-      throw new ApiError(409, '他端末で既に登録された入力と競合しています');
+      return '他端末で既に登録された入力と競合しています';
     }
     if (existingValue.judgementResult !== value.judgementResult) {
-      throw new ApiError(409, '他端末で既に登録された判定と競合しています');
+      return '他端末で既に登録された判定と競合しています';
     }
     if (existingValue.value == null || value.value == null) {
       if (existingValue.value === value.value) continue;
-      throw new ApiError(409, '他端末で既に登録された測定値と競合しています');
+      return '他端末で既に登録された測定値と競合しています';
     }
     if (!existingValue.value.equals(value.value)) {
-      throw new ApiError(409, '他端末で既に登録された測定値と競合しています');
+      return '他端末で既に登録された測定値と競合しています';
     }
   }
+  return null;
+}
+
+export function assertLotEntryValuesMatchPayload(
+  existing: Prisma.SelfInspectionLotEntryGetPayload<{ include: { values: true } }>,
+  normalized: NormalizedMeasurementValue[]
+) {
+  const mismatch = describeLotEntryValuesMismatch(existing, normalized);
+  if (mismatch) throw new ApiError(409, mismatch);
+}
+
+/**
+ * 版は古いが、もう入っている保存の送り直しか(最後に書いたのが同じ測定者認証で、中身も同じ)。
+ * 通信が切れると返事だけが失われ、アプリやブラウザーが同じ保存をもう一度送る。
+ * 断ると端末は新しい版を知れず、その後の保存も断られ続ける。
+ */
+export async function isResentLotEntry(
+  db: Prisma.TransactionClient,
+  existing: Prisma.SelfInspectionLotEntryGetPayload<{ include: { values: true } }>,
+  normalized: NormalizedMeasurementValue[],
+  ifUnmodifiedSince: string | null | undefined,
+  authenticationId: string
+): Promise<boolean> {
+  if (isEntryUnmodifiedSince(ifUnmodifiedSince, existing.updatedAt)) return false;
+  if (describeLotEntryValuesMismatch(existing, normalized)) return false;
+  const acknowledged = new Map(existing.values.map((value) => [value.templateItemId, value.outOfToleranceAcknowledgedAt != null]));
+  if (normalized.some((value) => acknowledged.get(value.templateItemId) !== (value.outOfToleranceAcknowledgedAt != null))) return false;
+  const last = await db.selfInspectionMeasurementOperation.findFirst({
+    where: {
+      sessionId: existing.sessionId, mode: 'OPERATOR', entryIndex: existing.entryIndex,
+      operationKind: { in: ['DRAFT_AUTOSAVED', 'ENTRY_CONFIRMED'] }
+    },
+    orderBy: { occurredAt: 'desc' },
+    select: { authenticationId: true }
+  });
+  return last?.authenticationId === authenticationId;
 }

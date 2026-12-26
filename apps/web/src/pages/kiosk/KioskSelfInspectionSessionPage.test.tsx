@@ -822,8 +822,8 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
   });
 
   it.each([
-    { label: 'server response message', error: { isAxiosError: true, response: { data: { message: '別の端末で更新されています' } } }, message: '別の端末で更新されています' },
-    { label: 'fallback without a response message', error: { isAxiosError: true, response: { data: {} }, message: 'Network Error' }, message: '入力の保存に失敗しました。' }
+    { label: 'server response message', error: { isAxiosError: true, response: { status: 409, data: { message: '別の端末で更新されています' } } }, message: '別の端末で更新されています' },
+    { label: 'fallback without a response message', error: { isAxiosError: true, response: { status: 400, data: {} }, message: 'Network Error' }, message: '入力の保存に失敗しました。' }
   ])('shows the $label on save failure and preserves the editable draft', async ({ error, message }) => {
     apiMocks.createEntry.mockRejectedValue(error);
     await openAuthenticated();

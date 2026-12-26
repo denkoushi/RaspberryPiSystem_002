@@ -277,4 +277,56 @@ describe('self-inspection confirm guard + draft WIP', () => {
     expect(hit?.status).toBe('in_progress');
     expect(hit?.completedEntryCount).toBe(0);
   });
+
+  it('accepts an outdated version only for a resend of the same contents by the same authentication', async () => {
+    const { sessionId, templateItemId } = await createFirstLastSession();
+    const actor = await authenticateActor(sessionId);
+    const base = `/api/part-measurement/self-inspection/sessions/${sessionId}/entries`;
+    const headers = { 'x-client-key': kioskClient.apiKey };
+    const send = (value: string, ifUnmodifiedSince?: string, measurementActorAuthenticationId = actor) => app.inject({
+      method: 'POST', url: `${base}/draft`, headers,
+      payload: { entryIndex: 0, measurementActorAuthenticationId, ifUnmodifiedSince, values: [{ templateItemId, value }] }
+    });
+    const saved = async (value: string, ifUnmodifiedSince?: string) => {
+      const response = await send(value, ifUnmodifiedSince);
+      expect(response.statusCode).toBe(200);
+      return response.json().entry as { id: string; updatedAt: string };
+    };
+    const first = await saved('10.00');
+    expect((await saved('10.00')).updatedAt).toBe(first.updatedAt);
+    const second = await saved('10.01', first.updatedAt);
+    expect((await saved('10.01', first.updatedAt)).updatedAt).toBe(second.updatedAt);
+    expect((await send('10.02', first.updatedAt)).statusCode).toBe(409);
+    expect((await send('10.01', first.updatedAt, await authenticateActor(sessionId))).statusCode).toBe(409);
+    const confirm = (value: string, ifUnmodifiedSince: string, measurementActorAuthenticationId = actor) => app.inject({
+      method: 'PATCH', url: `${base}/${second.id}`, headers,
+      payload: { measurementActorAuthenticationId, ifUnmodifiedSince, values: [{ templateItemId, value }] }
+    });
+    const confirmed = await confirm('10.01', first.updatedAt);
+    expect(confirmed.statusCode).toBe(200);
+    expect(confirmed.json().entry.persistenceStatus).toBe('confirmed');
+    expect(confirmed.json().entry.updatedAt).not.toBe(second.updatedAt);
+    await prisma.selfInspectionMeasurementOperation.create({
+      data: { sessionId, authenticationId: await authenticateActor(sessionId), mode: 'OPERATOR', entryIndex: 0, operationKind: 'INSTRUMENT_PRE_USE' }
+    });
+    const resent = await confirm('10.01', first.updatedAt);
+    expect(resent.statusCode).toBe(200);
+    expect(resent.json().entry.updatedAt).toBe(confirmed.json().entry.updatedAt);
+    expect((await confirm('10.02', first.updatedAt)).statusCode).toBe(409);
+    expect((await confirm('10.01', first.updatedAt, await authenticateActor(sessionId))).statusCode).toBe(409);
+    const count = (operationKind: 'DRAFT_AUTOSAVED' | 'ENTRY_CONFIRMED') =>
+      prisma.selfInspectionMeasurementOperation.count({ where: { sessionId, operationKind } });
+    await expect(count('DRAFT_AUTOSAVED')).resolves.toBe(2);
+    await expect(count('ENTRY_CONFIRMED')).resolves.toBe(1);
+    const create = async () => {
+      const response = await app.inject({
+        method: 'POST', url: base, headers,
+        payload: { entryIndex: 4, measurementActorAuthenticationId: actor, values: [{ templateItemId, value: '10.00' }] }
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().entry;
+    };
+    expect(await create()).toEqual(await create());
+    await expect(count('ENTRY_CONFIRMED')).resolves.toBe(2);
+  });
 });
