@@ -63,7 +63,7 @@ async function setup() {
   const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
   const frames: string[] = [];
   const refresh = vi.fn(async () => true);
-  const undone = vi.fn();
+  const undone = vi.fn((_id?: string) => {});
   const view = renderHook(({ enabled }) => {
     const outbox = usePlanningBoardOutbox(enabled, gate, false, 60_000);
     const { localBase, projected } = useProjectedBoard(outbox, base.board, true, base, refresh);
@@ -103,7 +103,7 @@ async function setup() {
       if (writes.length) { await finish(); idle = 0; } else idle++;
     }
   }
-  return { view, current, write, finish, drain, frames, onFailed, onError, onSaved, undone, stored: () => stored, closed: () => closed };
+  return { view, current, writes, write, finish, drain, frames, onFailed, onError, onSaved, undone, stored: () => stored, closed: () => closed };
 }
 
 it('moves on the first saving render, rolls back a rejected save and accepts another move', async () => {
@@ -159,6 +159,26 @@ it('undoes the shown move once its save adds the history, and nothing after a fa
   expect(h.undone).toHaveBeenCalledTimes(1);
   act(() => h.current().undo());
   expect(h.undone).toHaveBeenCalledTimes(2);
+  h.view.unmount();
+});
+
+it('undoes three moves with three presses, each landing after a save but before its render', async () => {
+  const h = await setup();
+  act(() => h.current().setHistory(['1', '2', '3']));
+  h.undone.mockImplementation((id: string) => h.write(orderA(['j', 'i', 'k']), ['i', 'j', 'k'], ['A'],
+    () => h.current().setHistory(history => history.filter(entry => entry !== id))));
+  act(() => h.current().undo());
+  for (let press = 0; press < 2; press++) {
+    await act(async () => {
+      await vi.waitFor(() => expect(h.writes).not.toHaveLength(0));
+      h.writes.shift()!.resolve();
+      await vi.waitFor(() => expect(h.current().outbox.movesSaved()).toBeUndefined());
+      expect(h.current().outbox.saving).toBe(true);
+      h.current().undo();
+    });
+  }
+  await h.drain();
+  expect(h.undone.mock.calls).toEqual([['3'], ['2'], ['1']]);
   h.view.unmount();
 });
 
