@@ -1224,3 +1224,12 @@ Two chat requests and two guide requests sent together, 6 rounds per form (12 gu
 | Failed guide or chat replies | 0 | 0 |
 
 The merged form met all three limits. Not measured: use from the kiosk screen, and memory after the switch.
+
+After the switch on the business Pi 5 (PR 4058, 12-26 17:06 JST), one guide request took 5.8 seconds and was correct, and one chat request took 12.9 seconds. Anonymous memory plus swap of the Hermes containers:
+
+| | Before (16:23 JST) | After (17:10 JST) |
+| --- | --- | --- |
+| Separate guide and its proxy | 476 MB (155 MB of it swap) | gone |
+| Chat container, now serving both | 466 MB | 468 MB |
+
+The chat container was not restarted. Not measured: its memory after a day of guide use.
