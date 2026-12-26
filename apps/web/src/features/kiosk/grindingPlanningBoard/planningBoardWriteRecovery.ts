@@ -7,7 +7,7 @@ export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
 
 export type RefreshedPlanningBoard = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision'> & { alternatePartKeys?: string[]; alternateRows?: AlternateRows } &
   Partial<Pick<GrindingPlanningBoardResponse, 'laneRevisions' | 'testBars' | 'nextTestBarSequence' |
-    'registeredFseibans' | 'uncheckedFseibans' | 'excelNonMachineFseibans'>>;
+    'registeredFseibans' | 'uncheckedFseibans' | 'excelNonMachineFseibans' | 'category' | 'resourceCategories' | 'processStates'>>;
 
 export function readRefreshedBoard(result: unknown, requiredLanes: ReadonlySet<string>) {
   if (!result || typeof result !== 'object' || !('isError' in result) || result.isError !== false) {
