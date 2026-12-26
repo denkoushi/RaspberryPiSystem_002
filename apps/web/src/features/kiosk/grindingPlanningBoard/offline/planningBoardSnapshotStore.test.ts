@@ -172,6 +172,15 @@ it('caps retained distinct scopes per site while protecting current and previous
   expect(kept).toContain(`scope-${total - 2}`);
   expect(kept).not.toContain('scope-0');
 });
+it('removes the unfinished load of a scope together with its evicted snapshot', async () => {
+  const scoped = (i: number): BoardSnapshot => ({ ...snapshot(`scope-${i}`), fetchedAt: 1000 + i,
+    scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: [`S-${i}`] }) });
+  const { board, scope, fetchedAt } = scoped(0);
+  await store.save(scoped(0));
+  await store.save({ board: { ...board, nextCursor: '160' }, scope, fetchedAt, complete: false, cursor: 0, pageSize: 160, count: 160 });
+  for (let i = 1; i <= MAX_SAVED_PLANNING_BOARD_SCOPES; i += 1) await store.save(scoped(i));
+  expect([...db.snapshots.values()].map(v => v.board.snapshotId)).not.toContain('scope-0');
+});
 it('restores the previous generation and keeps saving after a power cut damaged the current one', async () => {
   await store.save(snapshot('one'));
   await createPlanningBoardSnapshotStore().save(snapshot('two'));
