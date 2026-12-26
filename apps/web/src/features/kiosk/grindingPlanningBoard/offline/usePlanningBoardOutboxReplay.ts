@@ -1,7 +1,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { getResolvedClientKey } from '../../../../api/client';
-import { isKioskOffline, subscribeKioskOffline } from '../../connectivity/kioskConnectivityState';
+import { isKioskOffline } from '../../connectivity/kioskConnectivityState';
+import { startOutboxReplayTriggers } from '../../outboxReplayTriggers';
 
 import { hasStoredPlanningBoardOutboxRecords, subscribePlanningBoardOutboxPresence } from './planningBoardOutboxPresence';
 
@@ -38,20 +39,10 @@ export function usePlanningBoardOutboxReplay(offBoardScreen: boolean, deployConf
       if (running || !current()) return;
       running = run().catch(error => console.warn('Planning board background replay failed', error)).finally(() => { running = undefined; });
     };
-    let wasOffline = isKioskOffline();
-    const unsubscribe = subscribeKioskOffline(() => {
-      const offline = isKioskOffline();
-      if (wasOffline && !offline) flush();
-      wasOffline = offline;
-    });
-    flush();
-    const timer = window.setInterval(flush, 30_000);
-    window.addEventListener('online', flush);
+    const stop = startOutboxReplayTriggers(flush);
     return () => {
       stopped = true;
-      unsubscribe();
-      window.clearInterval(timer);
-      window.removeEventListener('online', flush);
+      stop();
       // Let a send in progress settle before closing the database.
       void Promise.resolve(running).then(() => store?.close()).catch(() => undefined);
     };

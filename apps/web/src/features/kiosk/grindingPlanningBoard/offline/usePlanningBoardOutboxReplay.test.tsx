@@ -103,6 +103,9 @@ it('does not send the same operation twice when the board screen replays at the 
   renderHook(() => usePlanningBoardOutboxReplay(true, true));
   await waitFor(() => expect(send).toHaveBeenCalledOnce());
   const screen = box().replay();
+  // Long enough for the second sender to reach the operation if nothing held it back.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(send).toHaveBeenCalledOnce();
   release();
   await screen;
   await waitFor(() => expect(hasStoredPlanningBoardOutboxRecords()).toBe(false));
