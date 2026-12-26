@@ -52,6 +52,8 @@ export type PlanningBoardWrite = {
   order?: boolean; guardOrder?: boolean;
   laneBaseline?: GrindingPlanningBoardLaneRevisions;
   laneResources?: readonly (string | null)[];
+  /** The process orders the operator saw, for comparing lanes after a placement. */
+  viewedProcesses?: import('./sortGrindingPlanningBoardItems').ProcessOrders;
   itemWrite?: { id: string; part: string; wait: boolean; rowCompletion?: boolean };
   refreshLanes?: boolean; refreshPart?: boolean;
   apply: (display: PlanningBoardWriteDisplay) => PlanningBoardWriteDisplay;
