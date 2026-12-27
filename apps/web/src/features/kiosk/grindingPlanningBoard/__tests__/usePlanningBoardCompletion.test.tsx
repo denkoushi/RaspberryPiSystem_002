@@ -37,12 +37,13 @@ const board = (items: GrindingPlanningBoardItem[], snapshotId = 'initial', seiba
   siteKey: 'site-1', snapshotId, seibanOrder, sourceRevision: 'board-revision', items, resourceCategories: { '305': 'cutting' }
 } as NonNullable<Options['data']>);
 
-function setup(items = initialPieces()) {
+function setup(items = initialPieces(), withLanes = false) {
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
   const refetch = vi.fn().mockResolvedValue({});
+  const laneRevisions = withLanes ? { '305': 'lane' } : undefined;
   const options: Options = {
-    data: board(items), boardQuery: { isPlaceholderData: false }, category: 'cutting',
+    data: { ...board(items), laneRevisions }, boardQuery: { isPlaceholderData: false }, category: 'cutting',
     queuedItems: items, applyArrival: (item) => item, status: 'incomplete',
     interactionLocked: false, bulkReady: true, writePending: false, runItemWrite: vi.fn(), hasPendingItem: () => false, exclusiveItemIds: new Set(),
     currentItemsRef: { current: items }, completePiece: vi.fn().mockResolvedValue(response()),
@@ -51,9 +52,10 @@ function setup(items = initialPieces()) {
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const hook = renderHook((props: Options) => {
     const queue = usePlanningBoardWriteQueue({ scope: 'board', items: props.queuedItems as GrindingPlanningBoardItem[],
-      order: [], sourceRevision: 'board-revision', refresh: refetch, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() });
+      order: [], laneRevisions, sourceRevision: 'board-revision', refresh: refetch, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() });
     return usePlanningBoardCompletion({ ...props, runItemWrite: queue.runItemWrite,
-      hasPendingItem: props.hasPendingItem });
+      hasPendingItem: withLanes ? queue.hasPendingItem : props.hasPendingItem,
+      exclusiveItemIds: withLanes ? queue.exclusiveItemIds : props.exclusiveItemIds });
   }, { initialProps: options, wrapper });
   return { ...hook, options, refetch, invalidate, wrapper };
 }
@@ -256,19 +258,40 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     }
   );
 
-  it('blocks a sibling in a separate act after the pending completed piece leaves the displayed items', async () => {
-    const h = setup();
-    let finish: (value: SessakuPiecesMutationResponse) => void = () => undefined;
-    const pending = new Promise<SessakuPiecesMutationResponse>((resolve) => { finish = resolve; });
-    vi.mocked(h.options.completePiece).mockReturnValueOnce(pending);
-    let first: Promise<void> = Promise.resolve();
+  it.each(['success', 'first conflict', 'second conflict'])('shows sibling completions immediately and saves in order: %s', async outcome => {
+    const h = setup(initialPieces(), true);
+    const save = vi.mocked(h.options.completePiece);
+    const conflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } };
+    let finishFirst!: () => void, finishSecond!: () => void;
+    save.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finishFirst = () => outcome === 'first conflict' ? reject(conflict) : resolve({ ...response(), pieceSetVersion: 2 });
+    })).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      const both = savedPieces().map(entry => ({ ...entry, pieceSetVersion: 3, isCompleted: true, completionSource: 'manual' as const }));
+      finishSecond = () => outcome === 'second conflict' ? reject(conflict) : resolve({ ...response(both), pieceSetVersion: 3 });
+    }));
+    let first!: Promise<void>, second!: Promise<void>;
     act(() => { first = h.result.current.toggleCompletion(piece('a'), 'complete'); });
-    expect(h.result.current.completionPendingParentIds.has('parent')).toBe(true);
+    expect(h.result.current.shelfPendingItemIds.has('piece:a')).toBe(true);
+    expect(h.result.current.shelfPendingItemIds.has('piece:b')).toBe(false);
+    expect(h.result.current.completionPendingItemIds.has('piece:b')).toBe(true);
     h.options.currentItemsRef.current = [piece('b')];
-    h.rerender({ ...h.options });
-    await act(async () => { await h.result.current.toggleCompletion(piece('b'), 'complete'); });
-    expect(h.options.completePiece).toHaveBeenCalledTimes(1);
-    await act(async () => { finish(response()); await first; });
+    act(() => { second = h.result.current.toggleCompletion(piece('b'), 'complete'); });
+    expect(h.result.current.hiddenCompletedItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pieceId: 'a', expectedPieceSetVersion: 1 }));
+    await act(async () => { finishFirst(); await first; });
+    if (outcome === 'first conflict') {
+      await act(async () => { await second; });
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
+    } else {
+      expect(h.result.current.completionPendingParentIds.has('parent')).toBe(true);
+      expect(h.result.current.hiddenCompletedItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
+      expect(save).toHaveBeenNthCalledWith(2, expect.objectContaining({ pieceId: 'b', expectedPieceSetVersion: 2, itemRevision: 'saved-b' }));
+      await act(async () => { finishSecond(); await second; });
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(outcome === 'success' ? [] : ['piece:b']);
+      expect(h.result.current.hiddenCompletedItems.map(entry => entry.itemId)).toEqual(outcome === 'success' ? ['piece:a', 'piece:b'] : ['piece:a']);
+    }
     expect(h.result.current.completionPendingParentIds.size).toBe(0);
   });
 

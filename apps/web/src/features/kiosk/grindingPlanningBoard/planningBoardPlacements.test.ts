@@ -157,6 +157,26 @@ it('sends one bar and anchors for 6400 rows, preserving operation headers and no
   } finally { put.mockRestore(); }
 });
 
+it('retries after the previous bar when completion removes the anchor during a move', async () => {
+  const rows = { current: items };
+  let write!: PlanningBoardWrite;
+  const submit = placementWrites(w => { write = w; return true; }, rows, [], [], false, undefined,
+    { category: 'grinding', view: 'resource', dueSource: 'excel', scheduleSource: 'general' });
+  submit.drop(items[0]!, { resourceCd: 'A', itemIds: ['b', 'c', 'a'] },
+    { resourceCd: 'A', itemIds: lane(items) }, vi.fn(), vi.fn());
+  const put = vi.spyOn(api, 'put').mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ANCHOR' } } })
+    .mockResolvedValueOnce({ data: {} });
+  const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: {
+    category: 'grinding', registeredFseibans: [], items: [items[0], items[1], bar('d', 6_000_000)]
+  } });
+  try {
+    const saving = write.save(context);
+    rows.current = items.filter(item => item.itemId !== 'c');
+    await saving;
+    expect(put.mock.calls[1]![1]).toMatchObject({ placements: [{ after: 'b', before: 'd' }] });
+  } finally { put.mockRestore(); get.mockRestore(); }
+});
+
 it.each([404, 503])('only falls back after a missing route (%s)', async status => {
   const put = vi.spyOn(api, 'put').mockRejectedValue({ response: { status } });
   try {

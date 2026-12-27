@@ -18,7 +18,7 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 export type PlanningBoardShelfCompletion = {
   items: readonly GrindingPlanningBoardItem[];
   onToggle: (item: GrindingPlanningBoardItem) => void;
-  /** Completes unfinished items one after another, without placing them on the gantt. */
+  /** Completes unfinished items without placing them on the gantt. */
   onComplete?: (items: readonly GrindingPlanningBoardItem[]) => Promise<void>;
   pendingIds: ReadonlySet<string>;
   disabled: boolean;
@@ -89,7 +89,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   toggleCompletion: (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete') => Promise<void>,
   pendingIds: ReadonlySet<string>, disabled: boolean, displayReady: boolean): PlanningBoardShelfCompletion {
   const client = useQueryClient();
-  const { gate, frozen, enabled: offlineEnabled, refreshRead } = usePlanningBoardOffline();
+  const { gate, frozen, localOperationEnabled, enabled: offlineEnabled, refreshRead } = usePlanningBoardOffline();
   const enabled = params.completionFilter === 'incomplete';
   const cutting = params.category === 'cutting';
   const scope = JSON.stringify(planningBoardCompletedQueryParams(params, []));
@@ -182,6 +182,10 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const complete = useLatestCallback((item: GrindingPlanningBoardItem) => toggleCompletion(item, 'complete'));
   const completing = useRef(new Map<string, { ids: Set<string>; done: Promise<void> }>());
   const onComplete = useLatestCallback(async (targets: readonly GrindingPlanningBoardItem[]) => {
+    if (!localOperationEnabled) {
+      await Promise.all(targets.map(complete));
+      return;
+    }
     for (const item of targets) {
       // Pieces of one parent save one at a time; a second request waits instead of being dropped.
       const key = item.parentItemId ?? item.itemId;

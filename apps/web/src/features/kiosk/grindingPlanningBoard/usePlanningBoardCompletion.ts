@@ -64,7 +64,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   const bulkReadyRef = useRef(bulkReady);
   bulkReadyRef.current = bulkReady;
   const completionPendingRef = useRef(new Set<string>());
-  const pendingPieceParentsRef = useRef(new Set<string>());
+  const pendingPieceParentsRef = useRef(new Map<string, number>());
+  const savedPiecesRef = useRef(new Map<string, SessakuPiecesMutationResponse['pieces']>());
   const [completionPendingParentIds, setCompletionPendingParentIds] = useState<ReadonlySet<string>>(new Set());
   const [completionPendingItemIds, setCompletionPendingItemIds] = useState<ReadonlySet<string>>(new Set());
   const mountPending = useRef(new Set<string>());
@@ -199,11 +200,12 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     const parentId = currentItem.kind === 'piece' ? currentItem.parentItemId : undefined;
     if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || hasPendingItem(currentItem) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
       !currentItem.pieceId || currentItem.pieceSetVersion == null || !parentId)) || !data || currentItem.completionSource === 'import' ||
-      completionPendingRef.current.has(item.itemId) || mountPending.current.has(item.itemId) || (parentId && pendingPieceParentsRef.current.has(parentId))) return;
+      completionPendingRef.current.has(item.itemId) || mountPending.current.has(item.itemId) || (localOperationEnabled && parentId && pendingPieceParentsRef.current.has(parentId))) return;
     const previousOverlay = completionOverlayRef.current.get(item.itemId);
     if (parentId) {
-      pendingPieceParentsRef.current.add(parentId);
-      setCompletionPendingParentIds(new Set(pendingPieceParentsRef.current));
+      const count = pendingPieceParentsRef.current.get(parentId) ?? 0;
+      pendingPieceParentsRef.current.set(parentId, count + 1);
+      if (!count) setCompletionPendingParentIds(new Set(pendingPieceParentsRef.current.keys()));
     }
     completionPendingRef.current.add(item.itemId);
     setCompletionPendingItemIds(new Set(completionPendingRef.current));
@@ -252,7 +254,9 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       let savedItem = currentItem;
       if (currentItem.kind === 'piece' && currentItem.pieceId && currentItem.pieceSetVersion != null) {
         const response = await runItemWrite(currentItem, ({ item: latestItem }) => {
-          const target = latestItem(currentItem);
+          const latest = latestItem(currentItem);
+          const saved = savedPiecesRef.current.get(parentId!)?.find((piece) => piece.itemId === item.itemId);
+          const target = saved && (saved.pieceSetVersion ?? 0) > (latest.pieceSetVersion ?? 0) ? saved : latest;
           if (opNo != null && !target.ops?.some((op) => op.opNo === opNo)) throw new Error('Completion target changed');
           showPending(target);
           const payload = { pieceId: target.pieceId!, intent, laneCategory: category,
@@ -260,16 +264,23 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
             expectedPieceSetVersion: target.pieceSetVersion!, itemRevision: target.itemRevision };
           return opNo != null && completePieceOp ? completePieceOp({ ...payload, opNo }) : completePiece(payload);
         }, {
-          pieceSet: (saved) => ({ ...saved, parentItemId: parentId! }), refreshLanes: true, wait: true,
+          pieceCompletion: true, refreshLanes: true, wait: true,
+          pieceSet: (saved) => {
+            // The queue starts the next save before runItemWrite resumes here.
+            savedPiecesRef.current.set(parentId!, saved.pieces);
+            return { ...saved, parentItemId: parentId! };
+          },
           refreshOnFailure: (error) => isAxiosError(error) && error.response?.status === 403
         });
         if (generation !== gate.generation()) return;
         savedItem = response.pieces.find((candidate) => candidate.itemId === item.itemId) ?? currentItem;
         const savedPieces = new Map(response.pieces.map((piece) => [piece.itemId, piece]));
         currentItemsRef.current = currentItemsRef.current.map((candidate) => savedPieces.get(candidate.itemId) ?? candidate);
+        const pending = new Set(completionPendingRef.current);
         setCompletionOverlay((current) => {
           const next = new Map(current);
           for (const piece of response.pieces) {
+            if (piece.itemId !== item.itemId && pending.has(piece.itemId)) continue;
             next.set(piece.itemId, {
               item: piece, isCompleted: piece.isCompleted, completionSource: piece.completionSource,
               clearMount: piece.isCompleted || (piece.itemId === currentItem.itemId && (currentItem.isCompleted || previousOverlay?.clearMount)),
@@ -315,15 +326,18 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         notify(planningBoardWriteErrorMessage(error, '完了状態を保存できませんでした。時間をおいて再試行してください。'), 'error');
       }
     } finally {
-      if (generation !== gate.generation()) { completionPendingRef.current.delete(item.itemId); if (parentId) pendingPieceParentsRef.current.delete(parentId); }
-      else {
-      if (parentId) {
-        pendingPieceParentsRef.current.delete(parentId);
-        setCompletionPendingParentIds(new Set(pendingPieceParentsRef.current));
-      }
       completionPendingRef.current.delete(item.itemId);
-      setCompletionPendingItemIds(new Set(completionPendingRef.current));
+      const active = generation === gate.generation();
+      if (parentId) {
+        const remaining = pendingPieceParentsRef.current.get(parentId)! - 1;
+        if (remaining) pendingPieceParentsRef.current.set(parentId, remaining);
+        else {
+          pendingPieceParentsRef.current.delete(parentId);
+          savedPiecesRef.current.delete(parentId);
+          if (active) setCompletionPendingParentIds(new Set(pendingPieceParentsRef.current.keys()));
+        }
       }
+      if (active) setCompletionPendingItemIds(new Set(completionPendingRef.current));
     }
   });
   const clearPieceCompletion = useLatestCallback((parentItemId: string) => {
@@ -377,5 +391,17 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     }
     return disabledIds;
   }, [pieces, writePending, exclusiveItemIds, bulkReady, completionPendingParentIds, completionPendingItemIds, mountPendingIds]);
-  return { displayItems, hiddenCompletedItems, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, mountActions, clearPieceCompletion };
+  const shelfPendingItemIds = useMemo(() => {
+    if (localOperationEnabled || !pieces || !completionPendingParentIds.size || writePending || !bulkReady) return disabledCompletionItemIds;
+    let ids: Set<string> | undefined;
+    for (const item of pieces) {
+      if (item.parentItemId && completionPendingParentIds.has(item.parentItemId) && item.pieceId && item.pieceSetVersion != null &&
+        !completionPendingItemIds.has(item.itemId) && !mountPendingIds.has(item.itemId) && !hasPendingItem(item)) {
+        (ids ??= new Set(disabledCompletionItemIds)).delete(item.itemId);
+      }
+    }
+    return ids ?? disabledCompletionItemIds;
+  }, [localOperationEnabled, pieces, completionPendingParentIds, writePending, bulkReady, disabledCompletionItemIds,
+    completionPendingItemIds, mountPendingIds, hasPendingItem]);
+  return { displayItems, hiddenCompletedItems, shelfPendingItemIds, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, mountActions, clearPieceCompletion };
 }
