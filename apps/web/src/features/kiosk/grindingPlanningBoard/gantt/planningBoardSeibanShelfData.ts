@@ -157,13 +157,15 @@ export function buildPlanningBoardSeibanShelf(
 }
 
 /** Preserve the part, unit and tile identities outside the shifted alternate range. */
+/** What a tile takes from its bar, apart from the lane number. */
+export const sameShelfBar = (a: GanttBar, b: GanttBar) => a.item === b.item && a.tone === b.tone && a.arrivalPending === b.arrivalPending;
+
 export function updateShelfLanes(column: SeibanShelfColumn, before: readonly GanttBar[], after: readonly GanttBar[]) {
   if (before.length !== after.length) return;
   const lanes = new Map<string, number>();
   for (let i = 0; i < after.length; i++) {
     const bar = after[i]!;
-    const old = before[i]!;
-    if (bar.item !== old.item || bar.tone !== old.tone || bar.arrivalPending !== old.arrivalPending) return;
+    if (!sameShelfBar(before[i]!, bar)) return;
     if (bar.alternateIndex != null) lanes.set(bar.item.itemId, bar.alternateIndex);
   }
   let changed = false;

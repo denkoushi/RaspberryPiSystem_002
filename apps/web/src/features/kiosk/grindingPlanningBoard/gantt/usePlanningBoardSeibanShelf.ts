@@ -6,7 +6,7 @@ import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCom
 
 import { isNormalGanttBar, planningBoardBarStart } from './planningBoardGanttLayout';
 import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
-import { buildPlanningBoardSeibanShelf, updateShelfLanes } from './planningBoardSeibanShelfData';
+import { buildPlanningBoardSeibanShelf, sameShelfBar, updateShelfLanes } from './planningBoardSeibanShelfData';
 
 import type { GanttBar, GanttLayout, NormalGanttBar } from './planningBoardGanttLayout';
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
@@ -14,8 +14,11 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 const EMPTY_COLUMNS: SeibanShelfColumn[] = [];
 
+const onResource = (bar: GanttBar, resource?: string | null): bar is NormalGanttBar =>
+  isNormalGanttBar(bar) && (!resource || bar.resource === resource || planningBoardResourceMatches(resource, bar.resource));
+
 export function planningBoardBarsOnResource(bars: readonly GanttBar[], resource?: string | null): NormalGanttBar[] {
-  return bars.filter(isNormalGanttBar).filter(bar => !resource || bar.resource === resource || planningBoardResourceMatches(resource, bar.resource));
+  return bars.filter((bar): bar is NormalGanttBar => onResource(bar, resource));
 }
 
 export type PlanningBoardSeibanStarts = ReadonlyMap<string, number>;
@@ -25,7 +28,7 @@ type VisibleSeibans = ReadonlySet<string> | PlanningBoardSeibanStarts;
 export function planningBoardSeibanStarts(bars: readonly GanttBar[], resource?: string | null, second?: readonly GanttBar[]): PlanningBoardSeibanStarts {
   const starts = new Map<string, number>();
   for (const pane of second ? [bars, second] : [bars]) for (const bar of pane) {
-    if (!isNormalGanttBar(bar) || (resource && bar.resource !== resource && !planningBoardResourceMatches(resource, bar.resource))) continue;
+    if (!onResource(bar, resource)) continue;
     const start = planningBoardBarStart(bar);
     const seiban = bar.item.fseiban;
     starts.set(seiban, Math.min(starts.get(seiban) ?? Infinity, start));
@@ -93,8 +96,7 @@ type ShelfSnapshot = {
 };
 
 const sameOrder = <T>(a: readonly T[], b: readonly T[]) => a === b || (a.length === b.length && a.every((id, i) => id === b[i]));
-const sameBar = (a: GanttBar, b: GanttBar) => a.item === b.item && a.tone === b.tone &&
-  a.arrivalPending === b.arrivalPending && a.alternateIndex === b.alternateIndex;
+const sameBar = (a: GanttBar, b: GanttBar) => sameShelfBar(a, b) && a.alternateIndex === b.alternateIndex;
 
 // Compare in encounter order. A move across other seibans leaves their buckets intact.
 function shelfBuckets<T>(previous?: Map<string, T[]>, equal?: (a: T, b: T) => boolean) {
@@ -205,28 +207,9 @@ export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): 
     ranks.set(key, rank);
     next.set(key, column);
   }
-  const compare = ({ seiban: a }: SeibanShelfColumn, { seiban: b }: SeibanShelfColumn) =>
-    ranks.get(a)! - ranks.get(b)! || Number(visibleSeibans.has(b)) - Number(visibleSeibans.has(a)) ||
-    start(visibleSeibans, a) - start(visibleSeibans, b) ||
-    (indexes.get(a) ?? seibanOrder.length) - (indexes.get(b) ?? seibanOrder.length) || positions.get(a)! - positions.get(b)!;
-  const columns: SeibanShelfColumn[] = [];
-  const moved = new Set(next.keys());
-  if (old && !rebuild) for (const { seiban: key } of previous!.columns) {
-    if (!next.has(key) || previous!.ranks.get(key) !== ranks.get(key) || old.visibleSeibans.has(key) !== visibleSeibans.has(key) ||
-      start(old.visibleSeibans, key) !== start(visibleSeibans, key)) continue;
-    const column = next.get(key)!;
-    if (columns.length && compare(columns[columns.length - 1]!, column) > 0) continue;
-    columns.push(column);
-    moved.delete(key);
-  }
-  const insert = [...moved].map(key => next.get(key)!).sort(compare);
-  if (insert.length) {
-    let i = 0;
-    for (const column of insert) {
-      while (i < columns.length && compare(columns[i]!, column) < 0) i++;
-      columns.splice(i++, 0, column);
-    }
-  }
+  const rankOf = (key: string) => ranks.get(key)!;
+  const columns = sortPlanningBoardSeibans([...next.keys()], seibanOrder, visibleSeibans)
+    .sort((a, b) => rankOf(a) === rankOf(b) ? 0 : rankOf(a) - rankOf(b)).map(key => next.get(key)!);
   const unchanged = previous?.columns.length === columns.length && columns.every((column, i) => column === previous.columns[i]);
   return { input, members, completed, bars, ranks, completedIds, columns: unchanged ? previous.columns : columns };
 }

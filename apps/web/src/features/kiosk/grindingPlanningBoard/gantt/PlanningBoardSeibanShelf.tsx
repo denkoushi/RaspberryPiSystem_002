@@ -146,12 +146,9 @@ function shelfColumnBars(category: Props['category'], canRecordArrival: boolean,
 
 function shelfBars(columns: readonly SeibanShelfColumn[], columnBars: ReturnType<typeof shelfColumnBars>) {
   const groups = columns.map(columnBars);
-  const get = (id: string) => {
-    for (const group of groups) {
-      const bar = group.entries.get(id);
-      if (bar) return bar;
-    }
-  };
+  // Most renders never look a bar up, so the index of every column waits for the first one that does.
+  let index: ShelfBars['entries'] | undefined;
+  const get = (id: string) => (index ??= new Map(groups.flatMap(group => [...group.entries]))).get(id);
   return { get, has: (id: string) => Boolean(get(id)),
     placed: (id: string) => groups.some(group => group.placed.has(id)),
     *keys() { for (const group of groups) yield* group.entries.keys(); },
