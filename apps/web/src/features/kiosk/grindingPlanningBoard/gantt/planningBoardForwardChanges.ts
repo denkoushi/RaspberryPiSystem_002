@@ -1,6 +1,7 @@
 import { firstCountingPlanningBoardBar, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, laneHasEnteredPiece } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
+import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import { comparePlanningBoardBarOrder, planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortPlanningBoardResources } from '../sortGrindingPlanningBoardItems';
 
 import { laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
@@ -338,11 +339,8 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
       if (forwardQueue === previous.forwardQueue) forwardQueue = forwardQueue.slice();
       const visible = bars.some((bar, i) => i > 0 && bars[i - 1]!.start! > bar.start!)
         ? bars.slice().sort((a, b) => a.start! - b.start!) : bars;
-      let at = 0;
-      for (let i = 0; i < lane.order.length; i++) {
-        const bar = get(lane.order[i]!);
-        forwardQueue[queueStart + i] = numberBar(bar.arrivalPending ? bar : visible[at++]!, queueStart + i);
-      }
+      const queue = mergeVisibleResourceOrder(lane.order.map(bar => bar.itemId), visible.map(bar => bar.item.itemId));
+      for (let i = 0; i < queue.length; i++) forwardQueue[queueStart + i] = numberBar(lane.bars[slot.get(queue[i]!)!]!, queueStart + i);
       if (alternate || base.order !== base.mixed) for (let i = 0; i < bars.length; i++) bars[i] = lane.bars[slot.get(bars[i]!.item.itemId)!]!;
     } else if (alternate || base.order !== base.mixed) {
       for (let i = 0; i < bars.length; i++) bars[i] = numberBar(bars[i]!, lane.slots[i]!);
