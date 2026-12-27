@@ -38,7 +38,7 @@ function invalidRecord(value: unknown): value is string | unknown[] {
   return typeof value === 'string' || Array.isArray(value);
 }
 
-async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>): Promise<OutboxData> {
+async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>, latest?: OutboxData): Promise<OutboxData> {
   if (invalidRecord(value)) throw new Error('Invalid outbox');
   if (!value) return empty();
   if ('board' in value) throw new Error('Invalid outbox');
@@ -48,13 +48,16 @@ async function unpack(value: StoredRecord | string | undefined, get: (key: strin
   const data: OutboxData = { ...rest, bases: {}, ...(originals && { originals: {} }) };
   const loaded: Sources = new Map();
   const refs: Sources = new Map();
+  // A key always names the same board. Every read decodes a new copy of all its rows, and whatever still refers to
+  // an earlier copy keeps that one too, so go on using the copy this page already has.
+  const known = new Map(Array.from((latest && sources.get(latest))?.values() ?? [], ref => [ref.key, ref.board]));
   for (const [name, entries] of Object.entries({ bases, originals })) {
     for (const [id, delta] of Object.entries<Delta>(entries ?? {})) {
       if (!loaded.has(delta.key)) {
         const record = await get(delta.key);
         const board = record && typeof record === 'object' && 'board' in record ? record.board : undefined;
         const valid = board && typeof board.siteKey === 'string' && Array.isArray(board.items) && board.items.every(row => typeof row?.itemId === 'string');
-        loaded.set(delta.key, { key: delta.key, board: valid ? board : undefined });
+        loaded.set(delta.key, { key: delta.key, board: valid ? known.get(delta.key) ?? board : undefined });
       }
       const ref = loaded.get(delta.key)!;
       refs.set(name + id, ref);
@@ -124,6 +127,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
   });
   const versionKey = 'outbox-version:' + devicePartition;
   let cached: { version: string | undefined; data: OutboxData; readAt: number } | undefined;
+  let latest: OutboxData | undefined;
   const needsFullRead = ({ readAt }: { readAt: number }) => Math.abs(Date.now() - readAt) >= FULL_READ_INTERVAL_MS;
   // Board keys are immutable. Only a read that exhausted all retries can authorize skipping one.
   const confirmedLost = new Set<string>();
@@ -155,7 +159,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
           if (!first.lost) return first.value;
         }
         return retryBoard(key);
-      });
+      }, latest);
     }
     const { value, version, reused, versionLost } = await readOrStartOver<StoredRecord>(
       mode => database.transaction('devices', mode, { durability: 'strict' }), devicePartition, empty(),
@@ -169,6 +173,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
     // Any commit writes a new marker. Without one, every poll would read the whole record again.
     if (versionLost) try { return await commit(); } catch { return data; }
     cached = invalid ? undefined : { version, data, readAt: Date.now() };
+    latest = cached?.data;
     return data;
   }
   // Keep later writes behind a commit even while its transaction is closed for retries.
@@ -188,7 +193,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
         if (checked.has(key)) return checked.get(key);
         try { return await tx.store.get(key); }
         catch (error) { if (isLost(error)) unreadable = key; throw error; }
-      });
+      }, latest);
       const data = previous ? forUpdate(source) : source;
       for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
       data.operations = data.operations.filter(validProcess);
@@ -200,6 +205,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
       await writeRecord(tx.store, devicePartition, data, source, writeSplitRecord);
       await tx.done;
       cached = { version, data, readAt: previous?.readAt ?? Date.now() };
+      latest = data;
       setStoredPlanningBoardOutboxRecords(data.operations.length > 0); changed(data);
       return data;
     } catch (error) {

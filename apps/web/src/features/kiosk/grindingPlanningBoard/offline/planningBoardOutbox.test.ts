@@ -251,6 +251,28 @@ if (writeSplitRecord) {
     expect(boards.size).toBe(0);
   });
 
+  it('keeps the rows it already has when a full read finds the same boards', async () => {
+    const other = { ...base.board, siteKey: 'other', items: base.board.items.map(row => ({ ...row })) };
+    const writer = openOutbox('d', changed, () => true);
+    await writer.commit(data => { data.bases.s = base.board; data.bases.other = other; });
+    await writer.commit(data => { data.bases.s = { ...base.board, snapshotId: 'next' }; });
+    const box = openOutbox('d', changed, () => true);
+    const first = await box.read();
+    vi.setSystemTime(Date.now() + 300_000);
+    const second = await box.read();
+    expect(second).not.toBe(first);
+    expect(second).toStrictEqual(first);
+    expect(second.bases.s.items).toBe(first.bases.s.items);
+    expect(second.bases.other).toBe(first.bases.other);
+    vi.setSystemTime(Date.now() + 300_000);
+    const saved = await box.commit(data => { data.pairs = {}; });
+    expect(saved.bases.s.items).toBe(first.bases.s.items);
+    // The rows come from memory only while the stored board is still readable.
+    boards.delete([...boards.keys()].find(key => (boards.get(key) as { board: { siteKey: string } }).board.siteKey === 'other')!);
+    vi.setSystemTime(Date.now() + 300_000);
+    expect(Object.keys((await box.read()).bases)).toEqual(['s']);
+  });
+
   it('queues a second save behind a retrying save exactly once', async () => {
     await create().enqueue(rank());
     const [key, record] = [...boards][0];
@@ -449,7 +471,11 @@ it('does not replace unrelated expectations or resend an ambiguous operation out
   await box.enqueue(rank('b', 'y'));
   const other = (await create().read()).bases[scopeKey(base)];
   other.items.push({ itemId: 'b', itemRevision: 'r1' } as typeof base.board.items[number]);
-  if (writeSplitRecord) boards.set([...boards.keys()][0], { board: other });
+  if (writeSplitRecord) {
+    // A stored board never changes under its key.
+    boards.set('outbox-board:d:other', { board: other });
+    Object.assign(stored!.bases, { [scopeKey(base)]: { key: 'outbox-board:d:other' } });
+  }
   else stored!.bases[scopeKey(base)] = other;
   marker = crypto.randomUUID();
   send.mockResolvedValueOnce(result).mockRejectedValueOnce(new Error('disconnect'));
