@@ -114,14 +114,16 @@ export async function replaceGlobalRowRanks(params: {
     return;
   }
 
-  await tx.productionScheduleGlobalRowRank.createMany({
-    data: params.rankedRows.map((row) => ({
-      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      location: params.locationKey,
-      csvDashboardRowId: row.csvDashboardRowId,
-      fseiban: row.fseiban,
-      globalRank: row.globalRank,
-      sourceType: params.sourceType
-    }))
-  });
+  // createMany は1行ごとに引数を作るので、数万行で API のメモリを使い切る。列ごとの配列で1回に渡す。
+  await tx.$executeRaw`
+    INSERT INTO "ProductionScheduleGlobalRowRank"
+      ("id", "csvDashboardId", "location", "csvDashboardRowId", "fseiban", "globalRank", "sourceType", "updatedAt")
+    SELECT gen_random_uuid()::text, ${PRODUCTION_SCHEDULE_DASHBOARD_ID}, ${params.locationKey},
+      r."rowId", r."fseiban", r."globalRank", ${params.sourceType}, ${new Date()}::timestamp
+    FROM unnest(
+      ${params.rankedRows.map((row) => row.csvDashboardRowId)}::text[],
+      ${params.rankedRows.map((row) => row.fseiban)}::text[],
+      ${params.rankedRows.map((row) => row.globalRank)}::int[]
+    ) AS r("rowId", "fseiban", "globalRank")
+  `;
 }
