@@ -16,6 +16,9 @@ vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async 
 vi.mock('../../../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 vi.mock('idb', () => ({ openDB: vi.fn() }));
+vi.mock('./planningBoardOutboxCheck.worker?worker&inline', () => ({ default: class {
+  constructor() { return new Worker('check'); }
+} }));
 
 const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'grinding',
   board: { siteKey: 's', sourceRevision: 'v1', items: [{ itemId: 'a', itemRevision: 'r1' }] } } as unknown as Confirmed;
@@ -72,7 +75,7 @@ beforeEach(() => {
       } };
   } } as unknown as Awaited<ReturnType<typeof openDB>>);
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it('reopens pending and accepted boards without rewriting unchanged rows', async () => {
   const box = create();
@@ -380,6 +383,39 @@ if (writeSplitRecord) {
     expect((await create().read()).bases[scopeKey(base)]).toStrictEqual(board);
   });
 }
+
+if (writeSplitRecord) it.each([['broken', { board: {} }], ['unreadable', new DOMException('lost', 'UnknownError')]])('notices a %s board kept by an open page after the background check', async (_name, damage) => {
+  const posted: string[][] = [];
+  const workers: { onmessage?: (event: { data: string[] }) => void }[] = [];
+  vi.stubGlobal('Worker', class {
+    onmessage?: (event: { data: string[] }) => void;
+    constructor() { workers.push(this); }
+    postMessage(keys: string[]) { posted.push(keys); }
+    terminate() { /* nothing to stop */ }
+  });
+  const box = create();
+  await box.enqueue(rank());
+  await box.read();
+  const id = stored!.operations[0].operationId;
+  const key = [...boards.keys()][0];
+  boards.set(key, damage);
+  vi.advanceTimersByTime(300_000);
+  expect((await box.read()).bases[scopeKey(base)]).toEqual(base.board);
+  expect(posted).toEqual([[key]]);
+  vi.advanceTimersByTime(300_000);
+  await box.savePairs('s', []);
+  expect(posted).toEqual([[key], [key]]);
+  workers[1].onmessage!({ data: [key] });
+  const pending = box.read();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect((await pending).bases).toEqual({});
+  await box.restoreBase(scopeKey(base), base.board);
+  const reopened = await create().read();
+  expect(reopened.bases[scopeKey(base)]).toEqual(base.board);
+  expect(reopened.operations).toMatchObject([{ operationId: id }]);
+  expect(boards.has(key)).toBe(false);
+  expect(boards.size).toBe(1);
+});
 
 if (writeSplitRecord) it.each(['missing', 'broken', 'unreadable'])('resumes the original operation after a %s board is supplied again', async damage => {
   await create().enqueue(rank());
