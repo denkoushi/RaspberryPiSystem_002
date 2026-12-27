@@ -266,11 +266,11 @@ export function PlanningBoardPage() {
     setCompletionNotice({ item, opNo });
   });
   const onIncomplete = useLatestCallback(() => setCompletionNotice(null));
-  const { displayItems: liveDisplayItems, hiddenCompletedItems, completionPendingParentIds, completionPendingItemIds, toggleCompletion, mountActions, clearPieceCompletion } = usePlanningBoardCompletion({
+  const { displayItems: liveDisplayItems, hiddenCompletedItems, shelfPendingItemIds, completionPendingParentIds, completionPendingItemIds, toggleCompletion, mountActions, clearPieceCompletion } = usePlanningBoardCompletion({
     localBase, data: response, boardQuery, category, plant, scheduleSource, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, saveMount: updateOverridesAsync, notify, onCompleted, onIncomplete
   });
-  const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
+  const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, shelfPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
   const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
 

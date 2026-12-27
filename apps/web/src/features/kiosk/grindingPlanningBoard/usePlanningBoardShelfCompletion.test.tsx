@@ -6,6 +6,7 @@ import { dismissKioskGrindingPlanningBoardMountBlinks, getKioskGrindingPlanningB
 import { LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../leaderOrderBoard/performance/leaderBoardRefetchPolicy';
 
 import { beginForwardDropCache, endForwardDropCache } from './gantt/planningBoardForwardDrop';
+import * as offline from './offline/planningBoardOfflineContext';
 import { setPlanningBoardRefreshPhaseForTest } from './offline/planningBoardRefreshPhase';
 import { usePlanningBoardShelfCompletion } from './usePlanningBoardShelfCompletion';
 
@@ -206,7 +207,28 @@ it('asks only for the shown seibans, after the list is loaded, and keeps the til
   expect(request).toHaveBeenCalledTimes(2);
 });
 
-it('queues a completion of the same parent until the previous one is saved, without delaying other parents', async () => {
+it('starts all shelf completions immediately and waits for every save', async () => {
+  const finish: Array<() => void> = [];
+  const toggle = vi.fn(() => new Promise<void>(resolve => { finish.push(resolve); }));
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const shelf = renderHook(() => usePlanningBoardShelfCompletion(params, [], [], toggle, new Set(), false, true), { wrapper });
+  const targets = ['a', 'b'].map(id => ({ ...row(id, false), kind: 'piece' as const, parentItemId: 'p' }));
+  const done = vi.fn();
+  const all = shelf.result.current.onComplete!(targets).then(done);
+  expect(toggle.mock.calls).toEqual(targets.map(target => [target, 'complete']));
+  finish[1]!();
+  await Promise.resolve();
+  expect(done).not.toHaveBeenCalled();
+  finish[0]!();
+  await all;
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+it('queues same-parent completions in local operation without delaying other parents', async ({ onTestFinished }) => {
+  const { result } = renderHook(offline.usePlanningBoardOffline);
+  const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true });
+  onTestFinished(() => { mock.mockRestore(); });
   const finish: Array<() => void> = [];
   const toggle = vi.fn(() => new Promise<void>(resolve => { finish.push(resolve); }));
   const none: GrindingPlanningBoardItem[] = [];

@@ -31,6 +31,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
   };
 
   function submit(write: PlanningBoardWrite, op: PlacementOperation, moving: Map<string, Item>, origin?: ResourceOrderSnapshot) {
+    const submittedItems = items.current;
     const payload = op.payload;
     // Undo uses the original rank neighbours, including corrections on the destination lane.
     const groups = origin ? [...new Set([...moving.values()].map(planningBoardItemResource))].flatMap(resource => {
@@ -75,7 +76,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
           const rows = new Map(fresh.items.map(i => [i.itemId, i]));
           if (fresh.category !== query.category || body.placements.some(g => g.items.some(i =>
             rows.get(i.itemId)?.itemRevision !== i.itemRevision || rows.get(i.itemId)?.version !== i.overrideVersion))) throw error;
-          reanchor(body, (cd, latest) => planningBoardLaneBars(cd, latest ? fresh.items : items.current, latest ? fresh.testBars : tests,
+          reanchor(body, (cd, latest) => planningBoardLaneBars(cd, latest ? fresh.items : submittedItems, latest ? fresh.testBars : tests,
             latest ? fresh.registeredFseibans : order, latest ? fresh : board).filter(i => !isPendingPlanningTestBar(i)).map(i => i.itemId));
           const result = await updateKioskGrindingPlanningBoardPlacements(body);
           payload.placements = body.placements;

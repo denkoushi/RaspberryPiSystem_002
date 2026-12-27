@@ -50,7 +50,7 @@ export type PlanningBoardWrite = {
   laneResources?: readonly (string | null)[];
   /** The test bars and process orders the operator saw, for comparing lanes after a placement. */
   viewedProcesses?: import('./sortGrindingPlanningBoardItems').ProcessOrders & { testBars?: GrindingPlanningBoardTestBar[] };
-  itemWrite?: { id: string; part: string; wait: boolean; rowCompletion?: boolean };
+  itemWrite?: { id: string; part: string; wait: boolean; rowCompletion?: boolean; pieceParent?: string };
   refreshLanes?: boolean; refreshPart?: boolean;
   apply: (display: PlanningBoardWriteDisplay) => PlanningBoardWriteDisplay;
   save: (context: PlanningBoardWriteContext) => Promise<PlanningBoardWriteResult>;
@@ -451,7 +451,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
               const error = staleWrite();
               // A regular row's completion and undo only send its stable source row ID.
               const dependsOnRead = (pending: PlanningBoardWrite) => Boolean(itemRefresh &&
-                !(next.itemWrite?.rowCompletion && pending.itemWrite?.rowCompletion) && (overlap(next, pending, true) ||
+                !(next.itemWrite?.rowCompletion && pending.itemWrite?.rowCompletion) &&
+                !(next.itemWrite?.pieceParent && next.itemWrite.pieceParent === pending.itemWrite?.pieceParent) && (overlap(next, pending, true) ||
                 pending.itemIds.some((id) => affected.has(id)) || (part && pending.itemWrite?.part === part))) ||
                 [...lanes].some((lane) => guardsLane(pending, lane) && (itemRefresh ||
                   pending.laneBaseline?.[lane] !== result.laneRevisions?.[lane]));
@@ -578,7 +579,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       recover?: (error: unknown) => boolean;
       refreshOnFailure?: (error: unknown) => boolean;
       affectsLoad?: boolean; refreshLanes?: boolean; refreshPart?: boolean;
-      wait?: boolean; rowCompletion?: boolean;
+      wait?: boolean; rowCompletion?: boolean; pieceCompletion?: boolean;
     }): Promise<T> => {
     const parent = item.parentItemId ?? item.itemId;
     const itemIds = new Set([parent, item.itemId]);
@@ -588,7 +589,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       let saved: T;
       const accepted = enqueue({
         label: '', quiet: true, exclusive: true, itemIds: [...itemIds], seibans: [item.fseiban], affectsLoad: options?.affectsLoad,
-        itemWrite: { id: item.itemId, part: item.fhincd?.trim() ?? '', wait: options?.wait ?? false, rowCompletion: options?.rowCompletion },
+        itemWrite: { id: item.itemId, part: item.fhincd?.trim() ?? '', wait: options?.wait ?? false, rowCompletion: options?.rowCompletion, pieceParent: options?.pieceCompletion ? parent : undefined },
         laneResources: [planningBoardItemResource(item)], refreshLanes: options?.refreshLanes, refreshPart: options?.refreshPart,
         apply: (display) => display,
         save: async (context) => {
@@ -607,9 +608,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [enqueue, state, latest]);
   const hasPendingItem = useCallback((item: GrindingPlanningBoardItem) => {
     const parent = item.parentItemId ?? item.itemId;
-    const current = state.current;
-    return current.writes.some((write) => write.itemIds.includes(item.itemId) || write.itemIds.includes(parent) ||
-      (write.wholeSeiban && write.seibans.includes(item.fseiban)));
+    return state.current.writes.some((write) => !(item.kind === 'piece' && write.itemWrite?.pieceParent === parent) &&
+      (write.itemIds.includes(item.itemId) || write.itemIds.includes(parent) ||
+      (write.wholeSeiban && write.seibans.includes(item.fseiban))));
   }, [state]);
   const exclusiveItemIds = useMemo(() => {
     const ids = state.current.writes.flatMap((write) => !write.exclusive ? [] :
