@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { retirePartMeasurementTemplate } from '../../../api/client';
+import { getResolvedClientKey, retirePartMeasurementTemplate } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
 import { useKioskProductionScheduleResources } from '../../../api/hooks';
 
@@ -9,6 +9,7 @@ import {
   INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT,
   INSPECTION_DRAWING_VISUAL_SEARCH_DEBOUNCE_MS
 } from './inspectionDrawingVisualLibraryConstants';
+import { listInspectionDrawingLineageVersions } from './listInspectionDrawingLineageVersions';
 import { useInspectionDrawingResourceCdsByVisualId } from './useInspectionDrawingResourceCdsByVisualId';
 import { useInspectionDrawingTemplateLibrary } from './useInspectionDrawingTemplateLibrary';
 
@@ -22,6 +23,11 @@ function pickLineageCardRepresentative(
   if (group.length === 0) return undefined;
   const active = group.find((row) => row.isActive);
   return active ?? group[0];
+}
+
+function compareLineageRows(a: KioskInspectionDrawingTemplateSummaryDto, b: KioskInspectionDrawingTemplateSummaryDto) {
+  if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+  return b.version - a.version || a.resourceCd.localeCompare(b.resourceCd, 'ja');
 }
 
 export function useInspectionDrawingLibrary({
@@ -82,10 +88,7 @@ export function useInspectionDrawingLibrary({
       const key = inspectionDrawingLineageGroupKey(template);
       const list = map.get(key) ?? [];
       list.push(template);
-      list.sort((a, b) => {
-        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
-        return b.version - a.version || a.resourceCd.localeCompare(b.resourceCd, 'ja');
-      });
+      list.sort(compareLineageRows);
       map.set(key, list);
     }
     return map;
@@ -109,7 +112,34 @@ export function useInspectionDrawingLibrary({
         : allVisibleTemplateRows,
     [allVisibleTemplateRows, debouncedDigitQuery]
   );
-  const activeHistoryTemplates = historyGroupKey ? groupedTemplates.get(historyGroupKey) ?? [] : [];
+  // 「履歴」を押したら、一覧が読んでいない古い版も含めて系列の全部の版を出す。届くまでは一覧にある版を出す。
+  const groupedTemplatesRef = useRef(groupedTemplates);
+  groupedTemplatesRef.current = groupedTemplates;
+  const [fetchedHistory, setFetchedHistory] = useState<{
+    key: string;
+    rows: KioskInspectionDrawingTemplateSummaryDto[];
+  } | null>(null);
+  useEffect(() => {
+    if (tablet || !historyGroupKey) return undefined;
+    const current = groupedTemplatesRef.current.get(historyGroupKey)?.[0];
+    if (!current) return undefined;
+    let cancelled = false;
+    void listInspectionDrawingLineageVersions(current, getResolvedClientKey())
+      .then((rows) => {
+        if (!cancelled) setFetchedHistory({ key: historyGroupKey, rows });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [historyGroupKey, tablet]);
+  const activeHistoryTemplates = useMemo(() => {
+    const listed = historyGroupKey ? groupedTemplates.get(historyGroupKey) ?? [] : [];
+    if (!historyGroupKey || listed.length === 0 || fetchedHistory?.key !== historyGroupKey) return listed;
+    const merged = new Map(fetchedHistory.rows.map((row) => [row.id, row]));
+    for (const row of listed) merged.set(row.id, row);
+    return [...merged.values()].sort(compareLineageRows);
+  }, [fetchedHistory, groupedTemplates, historyGroupKey]);
   const activeHistoryTitle =
     activeHistoryTemplates[0]?.siblingGroup?.displayName ??
     activeHistoryTemplates[0]?.name ??

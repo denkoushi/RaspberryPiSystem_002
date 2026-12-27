@@ -139,6 +139,19 @@ describe('KioskInspectionDrawingLibraryPage', () => {
     expect(history.getByRole('button', { name: '表示' })).toBeVisible();
   });
 
+  it('shows every version of the lineage in the history dialog even when the list loads only active ones', async () => {
+    const oldVersion = { ...template, id: 'old-1', version: 0, isActive: false };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [template, oldVersion] : [template])
+    );
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '履歴' }))[0]!);
+    const history = within(screen.getByRole('dialog'));
+    expect(history.getAllByRole('button', { name: '編集' })).toHaveLength(1);
+    expect(await history.findByRole('button', { name: '表示' })).toBeVisible();
+  });
+
   it('keeps the retire action visible and uses 無効ON/OFF to show or hide inactive templates', async () => {
     apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
       Promise.resolve(includeInactive ? [template, inactiveTemplate] : [template])

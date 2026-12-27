@@ -16,7 +16,7 @@ import {
 } from '../../features/part-measurement/inspection-drawing';
 import {
   KIOSK_INSPECTION_DRAWING_LIBRARY_PATH,
-  KIOSK_INSPECTION_DRAWING_PRINT_RETURN_LABEL,
+  kioskInspectionDrawingPrintReturnLabel,
   parseKioskInspectionDrawingPrintReturnToFromSearch,
   parseInspectionDrawingPrintPlannedQuantityFromSearch
 } from '../../features/part-measurement/inspection-drawing/kioskInspectionDrawingRoutes';
@@ -112,7 +112,6 @@ export function KioskInspectionDrawingPrintPage({ tabletReturnTo }: { tabletRetu
 
   const clientKey = getResolvedClientKey();
   const isPaperReportPrint = Boolean(reportId?.trim());
-  const returnLabel = tabletReturnTo ? '自主検査へ' : KIOSK_INSPECTION_DRAWING_PRINT_RETURN_LABEL;
   const paperReportReturnTo = useMemo(
     () =>
       isPaperReportPrint
@@ -120,6 +119,7 @@ export function KioskInspectionDrawingPrintPage({ tabletReturnTo }: { tabletRetu
         : null,
     [isPaperReportPrint, location.search, tabletReturnTo]
   );
+  const returnLabel = tabletReturnTo ? '自主検査へ' : kioskInspectionDrawingPrintReturnLabel(paperReportReturnTo);
   const paperReportReturnLink = paperReportReturnTo
     ? { to: paperReportReturnTo, label: returnLabel }
     : undefined;

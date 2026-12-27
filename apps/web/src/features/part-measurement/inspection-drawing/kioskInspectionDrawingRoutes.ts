@@ -1,4 +1,5 @@
 import { KIOSK_LEADER_ORDER_BOARD_PATH_PREFIX } from '../../kiosk/leaderOrderBoard/kioskLeaderOrderBoardRoutes';
+import { KIOSK_SELF_INSPECTION_LIST_PATH } from '../selfInspectionRoutes';
 
 import { INSPECTION_DRAWING_PRINT_MAX_ENTRY_COUNT } from './inspectionDrawingPrintConstants';
 import { normalizeInternalInspectionDrawingReturnPath } from './inspectionDrawingReturnNavigation';
@@ -52,6 +53,14 @@ export function kioskInspectionDrawingTemplateEditPath(templateId: string): stri
 const KIOSK_INSPECTION_DRAWING_PRINT_PLANNED_QUANTITY_QUERY = 'plannedQuantity';
 const KIOSK_INSPECTION_DRAWING_PRINT_RETURN_TO_QUERY = 'returnTo';
 export const KIOSK_INSPECTION_DRAWING_PRINT_RETURN_LABEL = '順位ボードに戻る';
+const KIOSK_INSPECTION_DRAWING_PRINT_SELF_INSPECTION_RETURN_LABEL = '自主検査へ';
+
+/** 印刷画面の戻りボタンの文字。戻り先が自主検査の一覧なら「自主検査へ」、それ以外は順位ボード。 */
+export function kioskInspectionDrawingPrintReturnLabel(returnTo: string | null | undefined): string {
+  return normalizeInternalInspectionDrawingReturnPath(returnTo ?? '') === KIOSK_SELF_INSPECTION_LIST_PATH
+    ? KIOSK_INSPECTION_DRAWING_PRINT_SELF_INSPECTION_RETURN_LABEL
+    : KIOSK_INSPECTION_DRAWING_PRINT_RETURN_LABEL;
+}
 
 export function kioskInspectionDrawingTemplatePrintPath(
   templateId: string,
@@ -93,7 +102,10 @@ export function normalizeKioskInspectionDrawingPrintReturnTo(value: string | nul
   if (!raw) return null;
 
   const normalizedPathname = normalizeInternalInspectionDrawingReturnPath(raw);
-  if (normalizedPathname !== KIOSK_LEADER_ORDER_BOARD_PATH_PREFIX) {
+  if (
+    normalizedPathname !== KIOSK_LEADER_ORDER_BOARD_PATH_PREFIX &&
+    normalizedPathname !== KIOSK_SELF_INSPECTION_LIST_PATH
+  ) {
     return null;
   }
 
