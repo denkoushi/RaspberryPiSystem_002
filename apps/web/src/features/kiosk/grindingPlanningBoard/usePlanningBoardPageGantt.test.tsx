@@ -120,10 +120,13 @@ it.each([false, true])('sends alternating pin and undo against rank neighbours (
       else h.result.current.page.reorderAlternate!(item, checked!, 'before');
     });
     expect(put.mock.calls[0]![1]).toMatchObject({ placements: [{ resourceCd: '300', after: null,
-      before: transfer ? first!.itemId : checked!.itemId, items: [{ itemId: item.itemId, orderPinned: true }] }] });
+      before: transfer ? first!.itemId : checked!.itemId, items: [{ itemId: item.itemId, orderPinned: true },
+        // The checked bar was shown ahead of its rank, so its rank follows the screen.
+        ...transfer ? [{ itemId: checked!.itemId }] : []] }] });
     await act(async () => { h.result.current.page.undoResourceOrder(); });
-    expect(put.mock.calls[1]![1]).toMatchObject({ restore: true, placements: [{ resourceCd: item.originalResourceCd,
-      after: null, before: transfer ? null : checked!.itemId, items: [{ itemId: item.itemId, orderPinned: false, itemRevision: 'pinned' }] }] });
+    expect(put.mock.calls[1]![1]).toMatchObject({ restore: true, placements: expect.arrayContaining([expect.objectContaining({ resourceCd: item.originalResourceCd,
+      after: null, before: transfer ? null : checked!.itemId,
+      items: [expect.objectContaining({ itemId: item.itemId, orderPinned: false, itemRevision: 'pinned' })] })]) });
     expect(h.requests).toHaveLength(0);
     expect(h.result.current.history).toHaveLength(0);
   } finally {

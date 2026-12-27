@@ -18,6 +18,7 @@ import { project, sameScope } from './planningBoardProjection';
 import { checkChanges, neighbour, reinsert } from './planningBoardSeibanEdits';
 import { readSettings, regroupable, resolveSettings, settingsTargets } from './planningBoardSettingsResolution';
 
+import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { OutboxData } from './planningBoardOutbox';
 import type { LatestSettings, SavedSettings } from './planningBoardSettingsResolution';
 import type { BoardField, BoardTargetTimes, GrindingPlanningBoardBar as Bar, GrindingPlanningBoardResponse as Board,
@@ -112,7 +113,7 @@ export async function readRecoveryBoard(op: Operation, base: Board, query: NonNu
   return board;
 }
 
-export async function resolveBoardOperation(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
+export async function resolveBoardOperation(op: Operation & RestoreDisplay, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
   const board = await readRecoveryBoard(op, base, query);
   const p = op.payload as BoardPayload;
   const latest = await readSettings(op);
@@ -329,6 +330,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       }
       p.placements = p.placements.filter(g => g.items.length);
       op.targetIds = p.placements.flatMap(g => g.items.map(i => i.itemId));
+      if (op.movedIds && !op.movedIds.some(id => op.targetIds.includes(id))) return false;
       reanchor(p, (cd, latest) => lane(latest ? board : base, cd));
       return !!p.placements.length;
     }

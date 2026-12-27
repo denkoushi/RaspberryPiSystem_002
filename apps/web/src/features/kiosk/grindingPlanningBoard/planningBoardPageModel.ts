@@ -199,7 +199,8 @@ export function withExpectedMount<T extends Pick<GrindingPlanningBoardOverrideIt
 
 /** Returned bars shown next to their neighbours until the server answers. It is display only and never sent. */
 export type RestoreRun = { resourceCd: string; itemIds: string[]; after: string | null; before: string | null };
-export type RestoreDisplay = { restoreRuns?: RestoreRun[] };
+/** `movedIds` are the bars the user moved; the other placed bars only keep the order around them. */
+export type RestoreDisplay = { restoreRuns?: RestoreRun[]; movedIds?: string[] };
 
 /** Ranks between the neighbours as they are ranked now, so a renumbered lane keeps the bars in place. */
 export function restoreDisplayRanks(items: readonly GrindingPlanningBoardItem[], runs: readonly RestoreRun[] | undefined): Map<string, number> {

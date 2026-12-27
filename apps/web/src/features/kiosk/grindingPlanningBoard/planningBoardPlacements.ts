@@ -102,10 +102,10 @@ export function droppedOrder(resourceCd: string, proposed: GrindingPlanningBoard
 const dropLimit = Math.min(96, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT);
 
 export function buildDropPlacement(item: Item, { resourceCd, itemIds, pin }: ResourceOrderSnapshot,
-  lane: GrindingPlanningBoardBar[], alternate?: ReturnType<typeof laneAlternation>) {
-  const id = item.itemId, at = itemIds.indexOf(id);
+  lane: GrindingPlanningBoardBar[]) {
+  const id = item.itemId;
   const rest = lane.filter(bar => bar.itemId !== id);
-  if (at < 0 || itemIds.length !== rest.length + 1 || (pin && pin.itemId !== id)) return;
+  if (!itemIds.includes(id) || itemIds.length !== rest.length + 1 || (pin && pin.itemId !== id)) return;
   const moving = new Map([[id, item]]);
   const finish = (ids: string[]) => {
     const placements = placementGroups(resourceCd, ids, moving);
@@ -117,26 +117,8 @@ export function buildDropPlacement(item: Item, { resourceCd, itemIds, pin }: Res
   const rows = new Map(rest.map((bar, index) => [bar.itemId, { bar, index }]));
   if (new Set(itemIds).size !== itemIds.length || !others.every(key => rows.has(key))) return;
 
-  // A visible neighbour need not be a rank neighbour. Try the slot and the two visible edges in rank order.
-  if (alternate) {
-    const positions = new Map(itemIds.map((key, i) => [key, i]));
-    const moved = { ...item, effectiveResourceCd: resourceCd, orderPinned: pin?.pinned ?? item.orderPinned };
-    const left = rows.get(others[at - 1]!), right = rows.get(others[at]!);
-    for (const slot of new Set([at, left && left.index + 1, right?.index])) {
-      if (slot === undefined) continue;
-      const candidate = [...rest];
-      candidate.splice(slot, 0, moved);
-      if (!alternate(candidate, resourceCd).every((bar, i) => bar.itemId === itemIds[i])) continue;
-      // A later departure must shift the same fixed slots as it would after a bulk write.
-      let furthest = -1;
-      if (candidate.every((bar, i) => {
-        furthest = Math.max(furthest, positions.get(bar.itemId)!);
-        return furthest <= i || movableAlternatePiece(bar, resourceCd);
-      })) return finish(candidate.map(bar => bar.itemId));
-    }
-  }
-
-  // Keep a longest common subsequence between each pair of mandatory test anchors.
+  // Save the order on screen, as a bulk write does. Ranks left in another order would show once a pin, filter or
+  // alternation setting changes later. Keep a longest common subsequence between each pair of mandatory test anchors.
   const tests = rest.flatMap((bar, i) => bar.kind === 'test' ? [i] : []);
   let start = 0, low = -1;
   for (const high of [...tests, rest.length]) {
@@ -157,7 +139,7 @@ export function buildDropPlacement(item: Item, { resourceCd, itemIds, pin }: Res
 
 /** Undefined keeps the write on its previous route; null means the bar already has the chosen position. */
 export function buildPlacement(request: PlanningBoardOperationRequest, items: readonly Item[], order: string[],
-  tests: readonly GrindingPlanningBoardTestBar[] = [], board?: Board, alternate?: ReturnType<typeof laneAlternation>) {
+  tests: readonly GrindingPlanningBoardTestBar[] = [], board?: Board) {
   if (request.operationType !== 'resource-move' && request.operationType !== 'resource-order/bulk' &&
       request.operationType !== 'resource-order' && request.operationType !== 'rank') return;
   const p = request.payload;
@@ -180,7 +162,7 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
       const item = moving.get(ids[0]!)!;
       if (pins.length > 1) return;
       const pin = pins[0] && { itemId: pins[0].itemId, pinned: pins[0].orderPinned! };
-      const built = buildDropPlacement(item, { resourceCd, itemIds: wanted, pin }, lane, alternate);
+      const built = buildDropPlacement(item, { resourceCd, itemIds: wanted, pin }, lane);
       if (built && 'move' in p) {
         const ref = built.placements.flatMap(g => g.items).find(i => i.itemId === item.itemId)!;
         ref.expectedMountedResourceCd = p.move.expectedMountedResourceCd ?? null;

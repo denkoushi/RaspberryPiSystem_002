@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { productionFixture } from './__perf__/fixture';
 import { laneAlternation } from './gantt/planningBoardAlternateOrder';
@@ -17,8 +17,10 @@ vi.mock('./planningBoardPlacementSwitch', () => ({ USE_PLACEMENTS: true }));
 
 const machines = ['021', '022'];
 const order = ['S'];
-const alternate = laneAlternation({ allocation: 'alternate', seibanOrder: order, category: 'cutting',
+const alternation = (arrivalFilterEnabled: boolean) => laneAlternation({ allocation: 'alternate', seibanOrder: order, category: 'cutting', arrivalFilterEnabled,
   alternatePartKeys: machines.flatMap(cd => Array.from({ length: 13 }, (_, i) => JSON.stringify(['S', 'P' + i, 'P' + i, cd]))) })!;
+let alternate = alternation(false);
+beforeEach(() => { alternate = alternation(false); });
 const piece = (item: Item, part: number, position: number, cd = '021'): Item => ({
   ...item, kind: 'piece', originalResourceCd: cd, fseiban: 'S', productNo: 'P' + part, fhincd: 'P' + part,
   parentItemId: 'parent-' + part, pieceId: item.itemId, piecePosition: position, unitRequiredMinutes: 30, specialDue: null
@@ -88,7 +90,8 @@ function drop(board: Board, item: Item, cd: string, at: number, local: boolean) 
   return { target, request: () => write?.localRequest, apply, undo: () => writer.undo(origin, noop, noop, () => false) };
 }
 
-it.each([false, true])('matches bulk display and pins through three alternating edits, transfer and undo (local=%s)', local => {
+it.each([[false, false], [false, true], [true, false], [true, true]])('matches bulk order, display and pins through three alternating edits, transfer and undo (local=%s, arrival filter=%s)', (local, filtered) => {
+  alternate = alternation(filtered);
   fc.assert(fc.property(fc.array(fc.nat(), { minLength: 32, maxLength: 32 }), (values) => {
     const items = productionFixture(26).items.map((row, i) => {
       const cd = i < 13 ? '021' : '022', n = i % 13, part = n < 8 ? n % 3 : 14;
@@ -96,6 +99,7 @@ it.each([false, true])('matches bulk display and pins through three alternating 
       bar.alternateRank = values[i]! % 100 + 1;
       if (n === 1) Object.assign(bar, { ...piece(row, 0, 1, cd), pieceId: 'item-' + String(i - 1).padStart(4, '0'), processOrder: '20' });
       if (n === 3 || values[i]! % 7 === 2) bar.orderPinned = true;
+      if (values[i]! % 5 === 1) bar.arrived = false;
       if (n === 12 && cd === '022') bar.entered = true;
       if (n === 11) bar.specialDue = { kind: 'today', expiresAt: '2026-11-06T08:00:00+09:00' };
       return bar;
@@ -107,15 +111,17 @@ it.each([false, true])('matches bulk display and pins through three alternating 
       const from = step === 2 ? '022' : '021', to = step === 0 ? '021' : '022';
       const choices = visible(legacy, from).filter((i): i is Item => i.kind !== 'test' && !i.specialDue && !i.entered);
       const item = choices[values[26 + step]! % choices.length]!;
-      const lane = visible(legacy, to).filter(i => i.itemId !== item.itemId);
-      const start = lane.findIndex(i => i.kind !== 'test' && !i.specialDue && !i.entered);
-      const at = start + values[29 + step]! % (lane.length - start + 1);
+      const rest = visible(legacy, to).filter(i => i.itemId !== item.itemId);
+      const start = rest.findIndex(i => i.kind !== 'test' && !i.specialDue && !i.entered);
+      const at = start + values[29 + step]! % (rest.length - start + 1);
       const action = drop(actual, actual.items.find(i => i.itemId === item.itemId)!, to, at, local);
       history.push({ action, before: screen(legacy) });
       const { itemIds, pin } = action.target;
       legacy = numbered(legacy, itemIds, to, new Map([[item.itemId, pin?.pinned]]));
       actual = action.apply(actual);
       expect(screen(actual)).toEqual(screen(legacy));
+      // Equal ranks and pins also match after the filter, a part check or a pin changes later.
+      expect(machines.map(cd => ids(lane(actual, cd)))).toEqual(machines.map(cd => ids(lane(legacy, cd))));
     }
     for (const { action, before } of history.reverse()) {
       expect(action.undo()).toBe(true);
@@ -127,7 +133,8 @@ it.each([false, true])('matches bulk display and pins through three alternating 
 
 it('counts placements and bulk fallbacks for five ordinary 021 drops and a table rank', () => {
   const items = productionFixture(325).items.map((row, i) => piece(row, Math.floor(i / 5), i % 5 + 1));
-  const board = { items, testBars: [] };
+  // Every earlier write saved the order on screen.
+  const board = numbered({ items, testBars: [] }, ids(visible({ items, testBars: [] }, '021')), '021', new Map());
   const shown = visible(board, '021');
   const counts: number[] = [];
   let bulk = 0;
@@ -140,11 +147,11 @@ it('counts placements and bulk fallbacks for five ordinary 021 drops and a table
   }
   expect(bulk).toBe(0);
   expect(counts).toEqual([1, 1, 1, 1, 1]);
-  const move = rankMove(items[120]!, 124, items, [], order);
+  const move = rankMove(board.items[120]!, 124, board.items, [], order);
   if (!move?.moved) throw Error('rank');
   const rest = shown.filter(i => i.itemId !== items[120]!.itemId);
   const at = rest.indexOf(move.target) + Number(move.placement === 'after');
-  const choice = drop(board, items[120]!, '021', at, true);
+  const choice = drop(board, board.items[120]!, '021', at, true);
   expect(choice.request()?.operationType).toBe('placements');
   expect(visible(choice.apply(board), '021')[123]!.itemId).toBe(items[120]!.itemId);
 });
@@ -169,7 +176,7 @@ it('keeps 96 bars and falls back when the correction would require a 97th', () =
     const itemIds = ids([...rest].reverse());
     itemIds.splice(20, 0, items[0]!.itemId);
     const target = { resourceCd: '021', itemIds, pin: { itemId: items[0]!.itemId, pinned: true } };
-    const built = buildDropPlacement(items[0]!, target, [items[0]!, ...rest], alternate);
+    const built = buildDropPlacement(items[0]!, target, [items[0]!, ...rest]);
     if (count === 96) expect(built?.moving.size).toBe(96);
     else expect(built).toBeUndefined();
   }

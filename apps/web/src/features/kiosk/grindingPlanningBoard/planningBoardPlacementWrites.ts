@@ -7,6 +7,7 @@ import { USE_PLACEMENTS } from './planningBoardPlacementSwitch';
 import { isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
+import type { laneAlternation } from './gantt/planningBoardAlternateOrder';
 import type { ResourceOrderSnapshot } from './planningBoardPageModel';
 import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
@@ -23,7 +24,7 @@ export const pinChange = (order: ResourceOrderSnapshot, itemId: string) =>
 export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean, items: { current: Item[] }, order: string[],
   tests: GrindingPlanningBoardTestBar[], local: boolean, supported?: readonly string[], query?: KioskGrindingPlanningBoardQuery,
   board?: Parameters<typeof buildPlacement>[4], accept?: (result: PlanningBoardWriteResult) => void,
-  alternate?: Parameters<typeof buildDropPlacement>[3]) {
+  alternate?: ReturnType<typeof laneAlternation>) {
   const enabled = () => {
     const available = supported?.includes('placements') ?? supportsBoardPlacements();
     return USE_PLACEMENTS && (available ?? !local);
@@ -83,7 +84,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
       },
       onSaved: (result, lanes) => {
         if (origin && !fallback) {
-          origin.undoPlacement = { operationType: 'placements', restoresMove: op.moveKey,
+          origin.undoPlacement = { operationType: 'placements', restoresMove: op.moveKey, movedIds: op.movedIds,
             restoreRuns: groups.map(({ items, ...anchors }) => ({ ...anchors, itemIds: items.map(i => i.itemId) })),
             payload: { restore: true, placements: restoreGroups(groups, result.restorePositions) } };
         }
@@ -95,7 +96,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
 
   function place(write: PlanningBoardWrite, origin?: ResourceOrderSnapshot) {
     if (!write.localRequest || !enabled() || origin?.resourceCd === '未設定') return enqueue(write);
-    const built = buildPlacement(write.localRequest, items.current, order, tests, board, alternate);
+    const built = buildPlacement(write.localRequest, items.current, order, tests, board);
     if (built === null) return true;
     if (!built) return enqueue(write);
     const moveKey = local && origin ? ('moveKey' in write.localRequest && write.localRequest.moveKey || crypto.randomUUID()) : undefined;
@@ -106,7 +107,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     legacy: () => void, moveKey?: string) {
     if (!enabled() || origin.resourceCd === '未設定' || target.resourceCd === '未設定') return;
     const lane = planningBoardLaneBars(target.resourceCd, items.current, tests, order, board);
-    const built = buildDropPlacement(item, target, lane, alternate);
+    const built = buildDropPlacement(item, target, lane);
     if (!built) return;
     const { moving, placements } = built;
     const transfer = origin.resourceCd !== target.resourceCd;
@@ -115,7 +116,8 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
       order: true, laneResources: transfer ? [origin.resourceCd, target.resourceCd] : [target.resourceCd],
       affectsLoad: transfer, itemIds: [...moving.keys()], seibans: [...moving.values()].map(i => i.fseiban), apply: display => display,
       save: async () => { fallback = true; return {}; }, onSaved: result => { if (fallback) legacy(); else saved(result); }
-    }, { operationType: 'placements', moveKey: moveKey ?? (local ? crypto.randomUUID() : undefined), payload: { placements } }, moving, origin);
+    }, { operationType: 'placements', moveKey: moveKey ?? (local ? crypto.randomUUID() : undefined), payload: { placements },
+      movedIds: [item.itemId] }, moving, origin);
   }
 
   function undo(origin: ResourceOrderSnapshot | undefined, done: () => void, legacy: () => void, pending: (id: string) => boolean) {

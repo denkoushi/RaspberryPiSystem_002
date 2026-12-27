@@ -407,6 +407,20 @@ it('rebuilds reversed placement anchors after a 409 with a new ID and the same t
   expect(second!.payload).toMatchObject({ placements: [{ after: 'b', before: 'test:t' }] });
 });
 
+it.each([['a', []], ['b', ['a']]])('sends a correction only with the bar the user moved (completed elsewhere=%s)', async (done, resent) => {
+  const box = create();
+  const source = { ...board, items: [...board.items, ...['b','c'].map((itemId, i) => ({ ...board.items[0]!, itemId, effectiveResourceCd: 'Y', alternateRank: i + 1 }))] };
+  const items = ['a','b'].map(itemId => ({ ...ref, itemId, expectedMountedResourceCd: null }));
+  await box.enqueue({ ...place(), board: source, targetIds: ['a','b'], movedIds: ['a'],
+    payload: { placements: [{ resourceCd: 'Y', after: 'c', before: null, items }] } });
+  board = { ...source, items: source.items.map(i => i.itemId === done ? { ...i, itemRevision: 'done', isCompleted: true } : i) };
+  send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ITEM' } } });
+  await box.replay();
+  await box.replay();
+  expect(send.mock.calls.slice(1).flatMap(([op]) =>
+    op.operationType === 'placements' ? op.payload.placements.flatMap(g => g.items.map(i => i.itemId)) : [])).toEqual(resent);
+});
+
 it('uses the server neighbour after two queued orders', async () => {
   const box = create();
   await box.enqueue(order);
