@@ -143,7 +143,8 @@ describe.each([false, true])('moved bar with localOperationEnabled=%s', local =>
       h.advance();
       expect(h.registered).toHaveLength(undo ? 2 : 1);
       expect(h.renders).toHaveBeenCalledOnce();
-      expect(h.build).toHaveBeenCalledOnce();
+      // Only the two lanes change, so the full layout is not built again.
+      expect(h.build).not.toHaveBeenCalled();
       expect(h.positions()).toEqual([[resource, '12px']]);
       expect(h.view.container.querySelector('button[aria-hidden]')).toBeNull();
     }

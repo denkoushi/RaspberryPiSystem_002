@@ -133,3 +133,84 @@ it('rebuilds for changed settings, timing, ambiguous split ties, previews and ba
     expect(result.layout).toEqual(buildPlanningBoardGanttLayout(next));
   }
 });
+
+it('matches full layouts through seeded completions, transfers, sibling revisions and undo', () => {
+  fc.assert(fc.property(fc.integer(), fc.array(fc.nat(), { minLength: 3, maxLength: 5 }), (seed, edits) => {
+    const pick = (n: number) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+    const machines = ['021', '022', '305', '407'].slice(0, 1 + pick(4));
+    const fixed = item(900, '901');
+    const items = Array.from({ length: 4 + pick(21) }, (_, i): GrindingPlanningBoardItem => {
+      const machine = machines[pick(machines.length)]!, unit = Math.floor(i / 2), part = 'P' + unit % 3;
+      const op = i % 2 + 1, piece = unit % 4 !== 3;
+      return { ...item(i, machine), fhincd: part, processOrder: String(10 + unit % 5), alternateRank: pick(20),
+        arrived: !!pick(3), entered: !pick(9), orderPinned: !pick(6), requiredMinutes: pick(150),
+        ...(!pick(12) ? { mountedResourceCd: machine, countingStartedAt: '2026-12-26T08:00:00+09:00' } : {}),
+        ...(piece ? { kind: 'piece' as const, parentItemId: part, pieceId: 'p' + unit, piecePosition: unit + 1,
+          unitRequiredMinutes: 20, setupMinutes: 10, opRange: { fromOpNo: op, toOpNo: op } } : {}) };
+    });
+    const settings: GanttLayoutOptions = { ...board([...items, fixed]), resources: machines.slice(pick(2)),
+      arrivalFilterEnabled: !!pick(2), alternatePartKeys: pick(2) ? machines.flatMap(key =>
+        ['P0', 'P1'].map(part => JSON.stringify(['A', part, 'N', key]))) : [],
+      testBars: pick(2) ? [] : [{ kind: 'test', itemId: 'test', resourceCd: machines[0]!, alternateRank: 5,
+        minutes: 20, name: 'test', partName: null, sequence: 1, itemRevision: 'v1', version: 1,
+        isCompleted: false, completedAt: null, deletedAt: null }] };
+    if (pick(2)) {
+      settings.category = 'all';
+      settings.resourceCategories = { '021': 'cutting', '022': 'grinding' };
+      settings.processStates = {
+        cutting: { registeredFseibans: ['A'], uncheckedFseibans: [], alternatePartKeys: [] },
+        grinding: { registeredFseibans: ['A'], uncheckedFseibans: ['A'], alternatePartKeys: [] }
+      };
+    }
+    let state = planningBoardLayoutState(null, settings);
+    const check = (next: readonly GrindingPlanningBoardItem[]) => {
+      const previous = state, options = { ...settings, items: next };
+      state = planningBoardLayoutState(previous, options);
+      expect(state.layout).toEqual(buildPlanningBoardGanttLayout(options));
+      expect(state.index!.lanes.get('901')!.stored).toBe(previous.index!.lanes.get('901')!.stored);
+      const group = state.layout.groups.find(entry => entry.key === '901')!;
+      const prior = previous.layout.groups.find(entry => entry.key === '901')!;
+      expect(group).toBe(prior);
+      expect(group.rows[0]).toBe(prior.rows[0]);
+      expect(group.rows[0]!.bars[0]).toBe(prior.rows[0]!.bars[0]);
+      for (const bar of state.layout.forwardQueue ?? state.layout.groups.flatMap(entry => entry.rows[0]!.bars)) {
+        if (bar.item.kind !== 'test') expect(bar.item).toEqual(next.find(value => value.itemId === bar.item.itemId));
+      }
+    };
+    for (const edit of edits) {
+      const prior = state.options.items, at = edit % (prior.length - 1), before = prior[at]!;
+      const next = prior.slice();
+      if (edit % 3 === 0) next.splice(at, 1);
+      else if (edit % 3 === 1) next[at] = { ...before, requiredMinutes: pick(90), alternateRank: pick(20),
+        effectiveResourceCd: before.originalResourceCd === '021' ? '022' : '021', orderPinned: !!pick(2) };
+      else next[at] = { ...before, alternateRank: pick(20), orderPinned: true };
+      check(next);
+      check(next.map(value => value === fixed ? value : { ...value, version: 2, itemRevision: 'v2', pieceSetVersion: 2,
+        progress: { ...value.progress, completed: 1 } }));
+      check(prior);
+    }
+  }), { seed: 27122027, numRuns: 300 });
+});
+
+it('refreshes 256 siblings without scheduling and rebuilds above the limit', () => {
+  const items = Array.from({ length: 257 }, (_, i) => ({ ...item(i), kind: 'piece' as const,
+    parentItemId: 'p', pieceId: 'p' + i, piecePosition: i + 1, unitRequiredMinutes: 10 }));
+  const base = planningBoardLayoutState(null, board(items));
+  for (const count of [256, 257]) {
+    const options = board(items.map((bar, i) => i < count ? { ...bar, version: 3, itemRevision: 'v3', pieceSetVersion: 3 } : bar));
+    const state = planningBoardLayoutState(base, options);
+    expect(state.layout).toEqual(buildPlanningBoardGanttLayout(options));
+    expect(state.index!.slot === base.index!.slot).toBe(count === 256);
+    if (count === 256) expect(state.layout.groups[0]!.rows[0]!.bars[256]).toBe(base.layout.groups[0]!.rows[0]!.bars[256]);
+  }
+});
+
+it('preserves the committed layout when the last bar leaves or returns to an unlisted machine', () => {
+  const options = board([item(1, '021')]), base = planningBoardLayoutState(null, options);
+  const empty = planningBoardLayoutState(base, board([]));
+  expect(empty.layout).toEqual(buildPlanningBoardGanttLayout(board([])));
+  expect(planningBoardLayoutState(empty, options).layout).toEqual(base.layout);
+  const moved = board([{ ...options.items[0]!, effectiveResourceCd: '407', requiredMinutes: 90 }]);
+  expect(planningBoardLayoutState(base, moved).layout).toEqual(buildPlanningBoardGanttLayout(moved));
+  expect(base.layout).toEqual(buildPlanningBoardGanttLayout(options));
+});

@@ -94,7 +94,7 @@ export type GanttBar = {
   alternateIndex?: number;
   mountedHeadMinutes?: number | null;
 };
-function markOperationSplitBars(bars: GanttBar[], items: readonly GrindingPlanningBoardItem[]) {
+export function markOperationSplitBars(bars: GanttBar[], items: readonly GrindingPlanningBoardItem[]) {
   const pieces = new Map<string, GrindingPlanningBoardItem[]>();
   for (const item of items) {
     if (item.kind !== 'piece' || !item.opRange || !item.pieceId) continue;
@@ -375,6 +375,14 @@ export function forwardPlanningBoardPredecessors(items: readonly GrindingPlannin
   return { parts, predecessors, processCounts };
 }
 
+export function pendingForwardBar(item: GrindingPlanningBoardBar, resource: string, allocation: PlanningBoardAllocation): GanttBar {
+  return {
+    item, resource, due: resolveGrindingPlanningBoardDueDate(item, allocation), partKey: planningBoardPartKey(item),
+    start: null, end: null, unknown: requiredMinutesUnknown(item),
+    tone: 'planned', overlaps: [], flagged: false, arrivalPending: true
+  };
+}
+
 export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions, capture?: ForwardCapture): GanttLayout {
   const { allocation, view, seibanOrder, resources, scale } = options;
   const now = jstDay(options.now ?? new Date());
@@ -470,11 +478,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   }
   // Keep pending items in their ranked slots while arrived items follow actual scheduling (including fillers).
   const forwardQueue = options.arrivalFilterEnabled ? [...allLanes].flatMap(([resource, queue]) => {
-    const byId = new Map(queue.map((item): [string, GanttBar] => [item.itemId, scheduled.get(item.itemId) ?? {
-      item, resource, due: resolveGrindingPlanningBoardDueDate(item, allocation), partKey: planningBoardPartKey(item),
-      start: null, end: null, unknown: requiredMinutesUnknown(item),
-      tone: 'planned', overlaps: [], flagged: false, arrivalPending: true
-    }]));
+    const byId = new Map(queue.map((item): [string, GanttBar] => [item.itemId, scheduled.get(item.itemId) ?? pendingForwardBar(item, resource, allocation)]));
     const visibleOrder = [...byResource.get(resource) ?? []].sort((a, b) => a.start! - b.start!)
       .map((bar) => bar.item.itemId);
     return mergeVisibleResourceOrder(queue.map((item) => item.itemId), visibleOrder).map((id) => byId.get(id)!);
