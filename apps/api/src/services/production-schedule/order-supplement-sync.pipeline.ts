@@ -22,8 +22,21 @@ const CREATE_MANY_CHUNK_SIZE = 200;
 const UPDATE_CHUNK_SIZE = 100;
 /** Interactive transaction: avoid default ~5s cap on slow hosts / large CSVs */
 const REPLACEMENT_TX_TIMEOUT_MS = 60_000;
-const REPLACEMENT_TX_MAX_WAIT_MS = 15_000;
+export const REPLACEMENT_TX_MAX_WAIT_MS = 15_000;
 const RETENTION_YEARS = 1;
+function retentionLimit(now: Date): Date {
+  const limit = new Date(now);
+  limit.setUTCFullYear(limit.getUTCFullYear() - RETENTION_YEARS);
+  return limit;
+}
+/** Rows the final prune deletes, as a query and as the same test for rows not yet written. */
+function expiredSupplements(cutoff: Date) {
+  return {
+    where: { plannedStartDate: { lt: cutoff }, plannedStartDateManuallySet: false },
+    matches: (row: Prisma.ProductionScheduleOrderSupplementCreateManyInput) =>
+      !!row.plannedStartDate && new Date(row.plannedStartDate) < cutoff && !row.plannedStartDateManuallySet
+  };
+}
 const SOURCE_RETENTION_DELETE_CHUNK_SIZE = 2_000;
 
 export type SupplementNormalizedRow = {
@@ -297,8 +310,7 @@ export function collectExpiredUnmatchedSupplementSourceRowIds(params: {
   winnerIdByKey: ReadonlyMap<string, string>;
   now: Date;
 }): string[] {
-  const retentionCutoff = new Date(params.now);
-  retentionCutoff.setUTCFullYear(retentionCutoff.getUTCFullYear() - RETENTION_YEARS);
+  const retentionCutoff = retentionLimit(params.now);
 
   return params.normalizedRows.flatMap((row) => {
     const retentionBasis = row.plannedEndDate ?? row.plannedStartDate;
@@ -340,6 +352,7 @@ export function buildReplacementCreateInputs(
   now: Date,
   fallbackMatches: QuantityFallbackMatch[] = []
 ): {
+  retentionCutoff: Date;
   matched: number;
   unmatched: number;
   createInputs: Prisma.ProductionScheduleOrderSupplementCreateManyInput[];
@@ -453,7 +466,9 @@ export function buildReplacementCreateInputs(
     }
   }
 
-  return { matched, unmatched, createInputs, updateInputs, pieceQuantityByRowId, fallbackIdsToRetain };
+  const retentionCutoff = retentionLimit(now);
+  retentionCutoff.setUTCHours(0, 0, 0, 0);
+  return { retentionCutoff, matched, unmatched, createInputs, updateInputs, pieceQuantityByRowId, fallbackIdsToRetain };
 }
 
 export async function runOrderSupplementReplacementTransaction(
@@ -465,19 +480,24 @@ export async function runOrderSupplementReplacementTransaction(
     unmatched: number;
     createInputs: Prisma.ProductionScheduleOrderSupplementCreateManyInput[];
     updateInputs: ReplacementUpdateInput[];
+    retentionCutoff: Date;
+    withoutSets?: ReadonlySet<string>;
     lastSeenOnly?: { count: number; update: () => Promise<void> };
     pieceQuantityByRowId?: ReadonlyMap<string, number | null>;
     fallbackIdsToRetain?: string[];
   }
 ): Promise<OrderSupplementSyncResult> {
-  const retentionCutoff = new Date();
-  retentionCutoff.setUTCFullYear(retentionCutoff.getUTCFullYear() - RETENTION_YEARS);
+  const expired = expiredSupplements(params.retentionCutoff);
+  // A part with sets still needs the row until the prune, because the piece sync reads its quantity.
+  const createInputs = params.createInputs.filter(row =>
+    !(expired.matches(row) && params.withoutSets?.has(row.csvDashboardRowId))
+  );
 
   const propagationAudits: LaterPiecePropagationAudit[] = [];
   try {
     let inserted = 0;
-    for (let i = 0; i < params.createInputs.length; i += CREATE_MANY_CHUNK_SIZE) {
-      const chunk = params.createInputs.slice(i, i + CREATE_MANY_CHUNK_SIZE);
+    for (let i = 0; i < createInputs.length; i += CREATE_MANY_CHUNK_SIZE) {
+      const chunk = createInputs.slice(i, i + CREATE_MANY_CHUNK_SIZE);
       if (chunk.length === 0) continue;
       const committed = await client.$transaction(
         async (tx) => {
@@ -570,8 +590,7 @@ export async function runOrderSupplementReplacementTransaction(
           where: {
             csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
             sourceCsvDashboardId: PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID,
-            plannedStartDate: { lt: retentionCutoff },
-            plannedStartDateManuallySet: false,
+            ...expired.where,
             ...(params.fallbackIdsToRetain?.length ? { id: { notIn: params.fallbackIdsToRetain } } : {}),
           },
         });

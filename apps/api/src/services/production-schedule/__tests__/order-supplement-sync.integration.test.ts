@@ -8,6 +8,7 @@ import {
 import { loadExistingSupplementsByKey, runOrderSupplementReplacementTransaction } from '../order-supplement-sync.pipeline.js';
 import { splitSupplementUpdates } from '../order-supplement-sync.updates.js';
 import { ProductionScheduleOrderSupplementSyncService } from '../order-supplement-sync.service.js';
+import { lockSessakuPieceParts } from '../sessaku-pieces/piece-key.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 
@@ -92,13 +93,13 @@ describe('order-supplement-sync.service (integration)', () => {
     await prisma.$disconnect();
   });
 
-  async function createPair(productNo: string) {
-    const key = { ProductNo: productNo, FSIGENCD: '503', FKOJUN: '200' };
+  async function createPair(productNo: string, resource = '503', part = productNo) {
+    const key = { ProductNo: productNo, FSIGENCD: resource, FKOJUN: '200' };
     const occurredAt = new Date();
     const main = await prisma.csvDashboardRow.create({
       data: {
         csvDashboardId: MAIN_DASHBOARD_ID, occurredAt, dataHash: `${DATA_HASH_PREFIX}-main-${productNo}`,
-        rowData: { ...key, FSEIBAN: 'SYNC-CHANGE', FHINCD: productNo },
+        rowData: { ...key, FSEIBAN: 'SYNC-CHANGE', FHINCD: part },
       },
     });
     const source = await prisma.csvDashboardRow.create({
@@ -110,7 +111,7 @@ describe('order-supplement-sync.service (integration)', () => {
     const read = () => prisma.productionScheduleOrderSupplement.findUniqueOrThrow({
       where: { csvDashboardRowId: main.id },
     });
-    return { source, key, read };
+    return { main, source, key, read };
   }
 
   it('再同期は全行の lastSeenAt だけを進め、数量変更時はその行だけ updatedAt も進める', async () => {
@@ -137,6 +138,182 @@ describe('order-supplement-sync.service (integration)', () => {
     expect(same.lastSeenAt).toEqual(changed.lastSeenAt);
     expect(same.lastSeenAt.getTime()).toBeGreaterThan(second[1].lastSeenAt.getTime());
     expect(same).toEqual({ ...second[1], lastSeenAt: same.lastSeenAt });
+  });
+
+  const site = { csvDashboardId: MAIN_DASHBOARD_ID, siteKey: DATA_HASH_PREFIX };
+  const sets = prisma.productionScheduleSessakuPieceSet;
+  const service = new ProductionScheduleOrderSupplementSyncService();
+
+  async function createUnits(productNo: string, quantity: number, part = productNo) {
+    return sets.create({
+      data: {
+        csvDashboardId: MAIN_DASHBOARD_ID, fseiban: 'SYNC-CHANGE', fhincd: part,
+        fsigencd: '021', fkojun: '200', productNo, plannedQuantity: quantity, nextPosition: quantity + 1,
+        pieces: { create: Array.from({ length: quantity }, (_, i) => ({ position: i + 1, quantity: 1 })) },
+      },
+    });
+  }
+
+  async function readUnits(id: string) {
+    return sets.findUniqueOrThrow({ where: { id }, include: { pieces: { orderBy: { position: 'asc' } } } });
+  }
+
+  async function enableUnitSplit() {
+    await prisma.productionScheduleGrindingPlanningBoardState.create({ data: { ...site, seibanOrder: [] } });
+    const process = { ...site, process: 'cutting' };
+    await prisma.productionScheduleGrindingPlanningBoardProcessState.upsert({
+      where: { csvDashboardId_siteKey_process: process },
+      create: { ...process, seibanOrder: ['SYNC-CHANGE'] },
+      update: { seibanOrder: ['SYNC-CHANGE'] },
+    });
+    await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.create({
+      data: { ...site, resourceCd: '021', dailyHours: 8, unitSplitEnabled: true },
+    });
+  }
+
+  async function clearUnits() {
+    await sets.deleteMany({ where: { csvDashboardId: MAIN_DASHBOARD_ID, fseiban: 'SYNC-CHANGE' } });
+    await prisma.productionScheduleGrindingPlanningBoardResourceCapacity.deleteMany({ where: site });
+    await prisma.productionScheduleGrindingPlanningBoardState.deleteMany({ where: site });
+  }
+
+  async function setSource(pair: Awaited<ReturnType<typeof createPair>>, plannedQuantity: string, plannedStartDate?: string) {
+    await prisma.csvDashboardRow.update({
+      where: { id: pair.source.id },
+      data: { rowData: { ...pair.key, plannedQuantity, ...(plannedStartDate ? { plannedStartDate } : {}) } },
+    });
+  }
+
+  async function changeCount() {
+    const [row] = await prisma.$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM "ProductionSchedulePlanningSourceChange" WHERE fseiban = 'SYNC-CHANGE'`;
+    return row.count;
+  }
+
+  it('保持境目の前日だけ作成を省き、当日は残し、期限外の組は3片から5片にしてから片付ける', async () => {
+    const cutoff = new Date();
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
+    cutoff.setUTCHours(0, 0, 0, 0);
+    const yesterday = new Date(cutoff.getTime() - 86_400_000).toISOString().slice(0, 10);
+    const old = await createPair('9000000010');
+    const today = await createPair('9000000011');
+    const grouped = await createPair('9000000012', '021');
+    await setSource(old, '5', yesterday);
+    await setSource(today, '5', cutoff.toISOString().slice(0, 10));
+    await setSource(grouped, '5', yesterday);
+    try {
+      await enableUnitSplit();
+      const set = await createUnits(grouped.key.ProductNo, 3);
+      expect(await service.syncFromSupplementDashboard()).toMatchObject({ matched: 3, upserted: 2, pruned: 1 });
+      expect((await today.read()).plannedStartDate).toEqual(cutoff);
+      expect(await prisma.productionScheduleOrderSupplement.count({
+        where: { csvDashboardRowId: { in: [old.main.id, grouped.main.id] } },
+      })).toBe(0);
+      expect((await readUnits(set.id)).pieces.map(piece => piece.quantity)).toEqual([1, 1, 1, 1, 1]);
+    } finally {
+      await clearUnits();
+    }
+  });
+
+  it('2通目は作成・片付け・通常更新・変更の印がなく、3通目は数量・有効行・追加された組と完了を同期する', async () => {
+    const a = await createPair('9000000020', '021');
+    const b = await createPair('9000000021', '021');
+    const c = await createPair('9000000022', '021');
+    const old = await createPair('9000000023');
+    await setSource(old, '5', '2001-01-01');
+    try {
+      await enableUnitSplit();
+      const set = await createUnits(a.key.ProductNo, 3);
+      const moving = await createUnits(b.key.ProductNo, 5);
+      const before = await changeCount();
+      expect(await service.syncFromSupplementDashboard()).toMatchObject({ matched: 4, upserted: 3, pruned: 0 });
+      const first = await Promise.all([a.read(), b.read(), c.read()]);
+      const units = await readUnits(set.id);
+      expect(units.plannedQuantity).toBe(5);
+      expect(units.pieces).toHaveLength(5);
+      const marks = await changeCount();
+      expect(marks).toBeGreaterThan(before);
+
+      expect(await service.syncFromSupplementDashboard()).toMatchObject({ matched: 4, upserted: 3, pruned: 0 });
+      const second = await Promise.all([a.read(), b.read(), c.read()]);
+      for (const [index, row] of second.entries()) {
+        expect(row.lastSeenAt.getTime()).toBeGreaterThan(first[index]!.lastSeenAt.getTime());
+        expect(row).toEqual({ ...first[index], lastSeenAt: row.lastSeenAt });
+      }
+      expect(await readUnits(set.id)).toEqual(units);
+      expect(await changeCount()).toBe(marks);
+
+      await setSource(a, '7');
+      await prisma.csvDashboardRow.update({ where: { id: b.main.id }, data: { supersededAt: new Date() } });
+      const next = await createPair('9000000024', '021', b.key.ProductNo);
+      // 生産日程の公開時に組が新しい注文番号へ引き継がれた状態。
+      await sets.update({ where: { id: moving.id }, data: { productNo: next.key.ProductNo } });
+      const added = await createUnits(c.key.ProductNo, 5);
+      await prisma.productionScheduleExternalCompletion.create({
+        data: { csvDashboardId: MAIN_DASHBOARD_ID, csvDashboardRowId: c.main.id, isExternallyCompleted: true },
+      });
+      await service.syncFromSupplementDashboard();
+      expect((await a.read()).plannedQuantity).toBe(7);
+      expect((await readUnits(set.id)).pieces.map(piece => piece.quantity)).toEqual(Array(7).fill(1));
+      expect((await next.read()).plannedQuantity).toBe(5);
+      expect(await readUnits(moving.id)).toMatchObject({ productNo: next.key.ProductNo, plannedQuantity: 5 });
+      expect((await readUnits(added.id)).pieces).toHaveLength(5);
+      expect(await prisma.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: c.main.id } }))
+        .toMatchObject({ isCompleted: true });
+    } finally {
+      await clearUnits();
+    }
+  });
+
+  it('片の保存用の部品ロックを別取引が保持したままでも変化のない再同期が終わる', async () => {
+    const pair = await createPair('9000000040', '021');
+    try {
+      await enableUnitSplit();
+      const set = await createUnits(pair.key.ProductNo, 5);
+      await service.syncFromSupplementDashboard();
+      const before = await pair.read();
+      await prisma.$transaction(async tx => {
+        await lockSessakuPieceParts(tx, [set]);
+        expect(await service.syncFromSupplementDashboard()).toMatchObject({ matched: 1, upserted: 1, pruned: 0 });
+        const after = await tx.productionScheduleOrderSupplement.findUniqueOrThrow({ where: { id: before.id } });
+        expect(after.lastSeenAt.getTime()).toBeGreaterThan(before.lastSeenAt.getTime());
+        expect(after).toEqual({ ...before, lastSeenAt: after.lastSeenAt });
+      });
+    } finally {
+      await clearUnits();
+    }
+  });
+
+  it.each(['数量変更', '新規', '有効行交替'])('別工程の%sでは同じ部品の無変更行も通常更新する', async mode => {
+    const pair = await createPair('9000000030', '021');
+    const other = () => createPair('9000000031', '1', pair.key.ProductNo);
+    const sibling = mode === '新規' ? null : await other();
+    const set = await createUnits(pair.key.ProductNo, 5);
+    try {
+      await service.syncFromSupplementDashboard();
+      const first = await pair.read();
+      if (!sibling) {
+        await other();
+      } else if (mode === '数量変更') {
+        await setSource(sibling, '6');
+      } else {
+        await prisma.csvDashboardRow.update({ where: { id: sibling.main.id }, data: { supersededAt: new Date() } });
+        const replacement = await prisma.csvDashboardRow.create({
+          data: {
+            csvDashboardId: MAIN_DASHBOARD_ID, occurredAt: new Date(), dataHash: DATA_HASH_PREFIX + '-replacement',
+            rowData: { ...sibling.key, FSEIBAN: 'SYNC-CHANGE', FHINCD: pair.key.ProductNo },
+          },
+        });
+        const previous = await sibling.read();
+        await service.syncFromSupplementDashboard();
+        expect(await prisma.productionScheduleOrderSupplement.findUnique({ where: { id: previous.id } }))
+          .toMatchObject({ csvDashboardRowId: replacement.id });
+      }
+      if (mode !== '有効行交替') await service.syncFromSupplementDashboard();
+      expect((await pair.read()).updatedAt.getTime()).toBeGreaterThan(first.updatedAt.getTime());
+    } finally {
+      await sets.delete({ where: { id: set.id } });
+    }
   });
 
   it('別工程に片がある部品は同じ数量でも通常更新する', async () => {
@@ -174,6 +351,7 @@ describe('order-supplement-sync.service (integration)', () => {
     expect(lastSeenOnly.count).toBe(0);
     await runOrderSupplementReplacementTransaction(prisma, {
       scanned: 2, normalized: 2, matched: 2, unmatched: 0, createInputs: [], updateInputs, lastSeenOnly,
+      retentionCutoff: new Date(0),
     });
     expect((await pair.read()).plannedQuantity).toBe(5);
   });

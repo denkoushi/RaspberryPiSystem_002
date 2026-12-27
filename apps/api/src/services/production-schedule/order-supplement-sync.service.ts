@@ -39,13 +39,14 @@ export class ProductionScheduleOrderSupplementSyncService {
       fallbackMatches
     );
 
-    const { updateInputs, lastSeenOnly } = await splitSupplementUpdates(
-      prisma, plan.updateInputs, existingByKey, plan.pieceQuantityByRowId, now
+    const { updateInputs, lastSeenOnly, withoutSets } = await splitSupplementUpdates(
+      prisma, plan.updateInputs, existingByKey, plan.pieceQuantityByRowId, now, plan.createInputs
     );
     const result = await runOrderSupplementReplacementTransaction(prisma, {
       scanned,
       normalized: dedupedRows.length,
       ...plan,
+      withoutSets,
       updateInputs,
       lastSeenOnly,
     });
