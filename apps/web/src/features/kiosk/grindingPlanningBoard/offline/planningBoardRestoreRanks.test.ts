@@ -2,13 +2,16 @@ import { openDB } from 'idb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
+import { placementWrites } from '../planningBoardPlacementWrites';
 import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
 import { createPlanningBoardOutbox, project, scopeKey } from './planningBoardOutbox';
 import { MAX_REBUILDS } from './planningBoardResolution';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
-import type { GrindingPlanningBoardTestBar, PlanningBoardOperation } from '@raspi-system/shared-types';
+import type { ResourceOrderSnapshot } from '../planningBoardPageModel';
+import type { PlanningBoardWrite } from '../usePlanningBoardWriteQueue';
+import type { GrindingPlanningBoardTestBar, PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
 
 vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async () => undefined) }));
 vi.mock('../../../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
@@ -407,18 +410,34 @@ it('rebuilds reversed placement anchors after a 409 with a new ID and the same t
   expect(second!.payload).toMatchObject({ placements: [{ after: 'b', before: 'test:t' }] });
 });
 
-it.each([['a', []], ['b', ['a']]])('sends a correction only with the bar the user moved (completed elsewhere=%s)', async (done, resent) => {
-  const box = create();
-  const source = { ...board, items: [...board.items, ...['b','c'].map((itemId, i) => ({ ...board.items[0]!, itemId, effectiveResourceCd: 'Y', alternateRank: i + 1 }))] };
-  const items = ['a','b'].map(itemId => ({ ...ref, itemId, expectedMountedResourceCd: null }));
-  await box.enqueue({ ...place(), board: source, targetIds: ['a','b'], movedIds: ['a'],
-    payload: { placements: [{ resourceCd: 'Y', after: 'c', before: null, items }] } });
-  board = { ...source, items: source.items.map(i => i.itemId === done ? { ...i, itemRevision: 'done', isCompleted: true } : i) };
-  send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ITEM' } } });
-  await box.replay();
-  await box.replay();
-  expect(send.mock.calls.slice(1).flatMap(([op]) =>
-    op.operationType === 'placements' ? op.payload.placements.flatMap(g => g.items.map(i => i.itemId)) : [])).toEqual(resent);
+it.each([['place','a','completed'], ['place','a','moved'], ['place','b','completed'], ['drop','a','completed'], ['drop','a','moved'], ['drop','b','completed']])(
+  'sends a correction only with the bar moved to another machine, also on undo (%s, %s %s elsewhere)', async (route, id, change) => {
+  const rows = ['b','c','d'].map((itemId, i) => ({ ...board.items[0]!, itemId, effectiveResourceCd: 'Y', alternateRank: i + 1 }));
+  const source = { ...board, items: [...board.items, ...rows] };
+  const queued: PlanningBoardWrite[] = [];
+  const origin: ResourceOrderSnapshot = { resourceCd: 'X', itemIds: ['a'] };
+  // The screen shows b after c and d, so its rank follows with the move.
+  const writes = placementWrites(write => { queued.push(write); return true; }, { current: source.items }, [], [], true, ['placements']);
+  const shown = ['c','a','d','b'];
+  if (route === 'drop') writes.drop(source.items[0]!, { resourceCd: 'Y', itemIds: shown }, origin, vi.fn(), vi.fn());
+  else writes.place({ label: '資源CD', itemIds: ['a'], seibans: [], apply: d => d, save: vi.fn(), localRequest: { operationType: 'resource-move', moveKey: 'one',
+    payload: { ...guard, move: { ...ref, expectedMountedResourceCd: null, resourceCd: 'Y' }, items: shown.map(itemId => ({ ...ref, itemId })) } } }, origin);
+  queued[0]!.onSaved!({}, new Map());
+  const sent = (op: PlanningBoardOperationRequest) => op.operationType === 'placements' ? op.payload.placements.flatMap(g => g.items.map(i => i.itemId)).sort() : [];
+  for (const op of [queued[0]!.localRequest!, origin.undoPlacement!]) {
+    expect(sent(op)).toEqual(['a','b']);
+    stored = undefined;
+    send.mockClear();
+    const box = create();
+    const at = op === origin.undoPlacement ? { ...source, items: source.items.map(i => i.itemId === 'a' ? { ...i, effectiveResourceCd: 'Y', alternateRank: 1.5 } : i) } : source;
+    await box.enqueue({ ...input, ...op, board: at, targetIds: ['a','b'] });
+    board = { ...at, items: at.items.map(i => i.itemId !== id ? i
+      : { ...i, itemRevision: 'other', ...change === 'moved' ? { effectiveResourceCd: 'Z', alternateRank: 1 } : { isCompleted: true } }) };
+    send.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ITEM' } } });
+    await box.replay();
+    await box.replay();
+    expect(send.mock.calls.slice(1).flatMap(([next]) => sent(next))).toEqual(id === 'a' ? [] : ['a']);
+  }
 });
 
 it('uses the server neighbour after two queued orders', async () => {

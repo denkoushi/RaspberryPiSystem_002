@@ -167,7 +167,7 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
         const ref = built.placements.flatMap(g => g.items).find(i => i.itemId === item.itemId)!;
         ref.expectedMountedResourceCd = p.move.expectedMountedResourceCd ?? null;
       }
-      return built;
+      return built && { ...built, movedIds: ids };
     }
     if (pins.length) return;
     const others = wanted.filter(id => !selected.has(id));
@@ -192,7 +192,7 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
     wanted.splice(at, 0, p.itemId);
   }
   const placements = placementGroups(resourceCd, wanted, moving);
-  return { placements, moving };
+  return { placements, moving, movedIds: ids };
 }
 
 export function projectPlacements(items: Item[], order: string[], request: Request, runs?: RestoreDisplay['restoreRuns'], board?: Board,

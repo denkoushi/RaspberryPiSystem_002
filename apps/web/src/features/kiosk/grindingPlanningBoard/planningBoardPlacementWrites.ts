@@ -100,7 +100,8 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
     if (built === null) return true;
     if (!built) return enqueue(write);
     const moveKey = local && origin ? ('moveKey' in write.localRequest && write.localRequest.moveKey || crypto.randomUUID()) : undefined;
-    return submit(write, { operationType: 'placements', moveKey, payload: { placements: built.placements } }, built.moving, origin);
+    return submit(write, { operationType: 'placements', moveKey, payload: { placements: built.placements },
+      movedIds: built.movedIds }, built.moving, origin);
   }
 
   function drop(item: Item, target: ResourceOrderSnapshot, origin: ResourceOrderSnapshot, saved: (result: PlanningBoardWriteResult) => void,
