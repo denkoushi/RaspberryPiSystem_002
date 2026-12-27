@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from '@tanstack/react-query';
 import { openDB } from 'idb';
 
 import { reportKioskException } from '../../errorTelemetry';
@@ -29,6 +30,7 @@ type Store = IDBPTransaction<OutboxDB, ['devices'], 'readwrite'>['store'];
 type Source = { key: string; board?: Board };
 type Sources = Map<string, Source>;
 const sources = new WeakMap<OutboxData, Sources>();
+const records = new WeakMap<OutboxData, Split>();
 
 function forUpdate({ bases, originals, ...rest }: OutboxData): OutboxData {
   // Boards are replaced on edit. Operations and settings are mutated in place.
@@ -39,7 +41,8 @@ function invalidRecord(value: unknown): value is string | unknown[] {
   return typeof value === 'string' || Array.isArray(value);
 }
 
-async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>, latest?: OutboxData): Promise<OutboxData> {
+async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>,
+  has: (key: string) => Promise<boolean>, latest?: OutboxData): Promise<OutboxData> {
   if (invalidRecord(value)) throw new Error('Invalid outbox');
   if (!value) return empty();
   if ('board' in value) throw new Error('Invalid outbox');
@@ -52,12 +55,15 @@ async function unpack(value: StoredRecord | string | undefined, get: (key: strin
   }
   const { format, bases, originals, ...rest } = value;
   if (format !== 2) throw new Error('Unknown outbox format');
-  const data: OutboxData = { ...rest, bases: {}, ...(originals && { originals: {} }) };
-  const loaded: Sources = new Map();
-  const refs: Sources = new Map();
-  // A key always names the same board. Every read decodes a new copy of all its rows, and whatever still refers to
-  // an earlier copy keeps that one too, so go on using the copy this page already has.
   const known = new Map(Array.from((latest && sources.get(latest))?.values() ?? [], ref => [ref.key, ref.board]));
+  // A key always names the same board, so one this page already has only needs to be still stored.
+  // Decoding it again would stop the screen, and whatever refers to the earlier copy would keep that one too.
+  const loaded: Sources = new Map();
+  for (const [key, board] of known) if (board && await has(key)) loaded.set(key, { key, board });
+  const record = latest && records.get(latest);
+  if (record && loaded.size === known.size && replaceEqualDeep(record, value) === record) return latest;
+  const data: OutboxData = { ...rest, bases: {}, ...(originals && { originals: {} }) };
+  const refs: Sources = new Map();
   for (const [name, entries] of Object.entries({ bases, originals })) {
     for (const [id, delta] of Object.entries<Delta>(entries ?? {})) {
       if (!loaded.has(delta.key)) {
@@ -75,6 +81,7 @@ async function unpack(value: StoredRecord | string | undefined, get: (key: strin
     }
   }
   sources.set(data, refs);
+  records.set(data, value);
   return data;
 }
 
@@ -122,6 +129,7 @@ async function writeRecord(store: Store, device: string, data: OutboxData, previ
       }
     }
     sources.set(data, refs);
+    records.set(data, record);
     await store.put(record, device);
   } else await store.put(data, device);
   for (const key of unused) if (key.startsWith(boardPrefix(device))) await store.delete(key);
@@ -149,7 +157,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
     if (cached && needsFullRead(cached)) cached = undefined;
     const database = await db;
     let invalid = false;
-    async function expand(value: StoredRecord | string | undefined, store?: { get(key: string): ReturnType<Store['get']> }) {
+    async function expand(value: StoredRecord | string | undefined, store?: Pick<Store, 'get'> & { getKey(key: string): Promise<unknown> }) {
       if (invalidRecord(value)) {
         invalid = true;
         return empty();
@@ -166,6 +174,13 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
           if (!first.lost) return first.value;
         }
         return retryBoard(key);
+      }, async key => {
+        try { return await store?.getKey(key) !== undefined; }
+        catch (error) {
+          if (!isLost(error)) throw error;
+          store = undefined;
+          return false;
+        }
       }, latest);
     }
     const { value, version, reused, versionLost } = await readOrStartOver<StoredRecord>(
@@ -200,8 +215,12 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
         if (checked.has(key)) return checked.get(key);
         try { return await tx.store.get(key); }
         catch (error) { if (isLost(error)) unreadable = key; throw error; }
+      }, async key => {
+        if (checked.has(key)) return checked.get(key) !== undefined;
+        try { return await tx.store.getKey(key) !== undefined; }
+        catch (error) { if (isLost(error)) unreadable = key; throw error; }
       }, latest);
-      const data = previous ? forUpdate(source) : source;
+      const data = forUpdate(source);
       for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
       data.operations = data.operations.filter(validProcess);
       for (const item of data.operations) item.operatedAt ??= operationTime(item.stamp);

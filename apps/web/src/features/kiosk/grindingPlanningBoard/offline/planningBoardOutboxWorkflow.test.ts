@@ -45,7 +45,7 @@ beforeEach(() => {
   version = undefined;
   get.mockClear();
   vi.mocked(openDB).mockResolvedValue({ get, transaction: () => ({
-    store: { get, delete: async (key: string) => boards.delete(key), put: async (data: OutboxData | string, key: string) => {
+    store: { get, getKey: async (key: string) => boards.has(key) ? key : undefined, delete: async (key: string) => boards.delete(key), put: async (data: OutboxData | string, key: string) => {
       if (typeof data === 'string' && key === 'outbox-version:d') version = data;
       else if (typeof data !== 'string' && key === 'd') stored = structuredClone(data);
       else boards.set(key, structuredClone(data));
@@ -91,7 +91,7 @@ it('keeps an intervening write from another tab when committing', async () => {
   await enqueue(mount);
   get.mockClear();
   await box.enqueue({ ...base, ...completion(false), targetIds: ['i'] });
-  expect(get.mock.calls).toEqual([['outbox-version:d'], ['d'], ...(writeSplitRecord ? [[expect.stringMatching(/^outbox-board:/)]] : [])]);
+  expect(get.mock.calls).toEqual([['outbox-version:d'], ['d']]);
   expect(stored!.operations.map(op => op.operationType)).toEqual(['resource-move', 'overrides', 'completion']);
 });
 
