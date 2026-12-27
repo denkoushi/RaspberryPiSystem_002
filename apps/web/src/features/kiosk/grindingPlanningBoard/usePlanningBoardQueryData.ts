@@ -14,11 +14,21 @@ function match(row: object) {
   return token;
 }
 
+// replaceEqualDeep copies into an empty object one key at a time. Past about 16 keys V8 turns that copy into a
+// hash table (about 800 bytes per row, slower to read), so spread the incoming row and reuse only the nested values it shared.
+function shareRow<T extends object>(before: T, item: T): T {
+  const shared = replaceEqualDeep(before, item);
+  if (shared === before) return before;
+  const row = { ...item };
+  for (const key of Object.keys(item) as (keyof T)[]) if (shared[key] !== item[key]) row[key] = shared[key];
+  return row;
+}
+
 export function sharePlanningBoardItem<T extends { itemId: string }>(before: T | undefined, item: T): T {
   if (!before || before === item) return item;
   const left = match(before), right = match(item);
   if (left && left === right) return before;
-  const shared = replaceEqualDeep(before, item);
+  const shared = shareRow(before, item);
   if (shared === before) {
     const token = left ?? right ?? {};
     if (left && right) right.parent = left;

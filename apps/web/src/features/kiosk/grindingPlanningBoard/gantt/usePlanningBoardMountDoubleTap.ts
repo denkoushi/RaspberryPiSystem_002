@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { planningBoardItemCategory } from '../planningBoardPageModel';
 import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
+
+import { useLatestCallback } from './useLatestCallback';
 
 import type { PlanningBoardTestBarControls } from '../usePlanningBoardTestBars';
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -37,6 +39,11 @@ const DOUBLE_TAP_DISTANCE = 24;
 const DRAG_START_DISTANCE = 8;
 const SAVE_WAIT_MS = 5000;
 
+// Built outside the component so the cleanup that stays registered until unmount does not keep the first render's variables alive.
+function disarmOnUnmount(disarm: { readonly current: (() => void) | null }) {
+  return () => disarm.current?.();
+}
+
 /** Double tapping a cutting bar toggles its 段取マーク like the chain strip's 「段」 button; a new mark asks the strip to open the pallet keypad.
  * The first tap may open the strip or resize rows under the finger, so the second tap is matched by place and time, whatever it lands on but another bar. */
 export function usePlanningBoardMountDoubleTap({ mount, testBarControls, selectedTestId, completionPendingItemIds, category, resourceCategories, mode, latest, focusChain, closed }: Params) {
@@ -45,14 +52,11 @@ export function usePlanningBoardMountDoubleTap({ mount, testBarControls, selecte
     setPalletRequest((request) => request && (request.itemId.startsWith('test:') ? request.itemId === selectedTestId : !closed) ? request : null);
   }, [closed, selectedTestId]);
   useEffect(() => setPalletRequest(null), [mode]);
-  const current = useRef({ mount, testBarControls, completionPendingItemIds, category, resourceCategories });
   /** Never reused, so a keypad host that closed an earlier request still opens for the next mark. */
   const nextSeq = useRef(0);
-  useLayoutEffect(() => { current.current = { mount, testBarControls, completionPendingItemIds, category, resourceCategories }; });
   /** A tap made while the previous mark is still saving waits for the save instead of being lost. */
   const [waiting, setWaiting] = useState<{ bar: GanttBar; until: number } | null>(null);
-  const mountByDoubleTap = useCallback((original: GanttBar) => {
-    const { mount, testBarControls, completionPendingItemIds, category, resourceCategories } = current.current;
+  const mountByDoubleTap = useLatestCallback((original: GanttBar) => {
     const bar = latest.current!.currentBars.get(original.item.itemId) ?? original;
     const item = bar.item;
     if (!planningBoardCanMount(category, resourceCategories, item) || latest.current!.interaction.disabled || item.isCompleted) return true;
@@ -67,10 +71,10 @@ export function usePlanningBoardMountDoubleTap({ mount, testBarControls, selecte
     if (item.kind !== 'test') mount?.toggle(item, bar.resource);
     setPalletRequest(mounted ? null : { itemId: item.itemId, seq: ++nextSeq.current });
     return true;
-  }, [latest, focusChain]);
-  const tryMount = useCallback((bar: GanttBar) => {
+  });
+  const tryMount = useLatestCallback((bar: GanttBar) => {
     setWaiting(mountByDoubleTap(bar) ? null : { bar, until: Date.now() + SAVE_WAIT_MS });
-  }, [mountByDoubleTap]);
+  });
   useEffect(() => {
     if (!waiting) return undefined;
     if (Date.now() > waiting.until) { setWaiting(null); return undefined; }
@@ -79,9 +83,9 @@ export function usePlanningBoardMountDoubleTap({ mount, testBarControls, selecte
     return () => clearTimeout(timer);
   }, [waiting, mount, testBarControls, completionPendingItemIds, mountByDoubleTap]);
   const disarm = useRef<(() => void) | null>(null);
-  useEffect(() => () => disarm.current?.(), []);
-  const tapBar = useCallback((first: PlanningBoardBarTap) => {
-    if (!planningBoardCanMount(current.current.category, current.current.resourceCategories, first.bar.item)) return;
+  useEffect(() => disarmOnUnmount(disarm), []);
+  const tapBar = useLatestCallback((first: PlanningBoardBarTap) => {
+    if (!planningBoardCanMount(category, resourceCategories, first.bar.item)) return;
     disarm.current?.();
     let down: { x: number; y: number } | null = null;
     const press = (event: PointerEvent) => { down = { x: event.clientX, y: event.clientY }; };
@@ -99,6 +103,6 @@ export function usePlanningBoardMountDoubleTap({ mount, testBarControls, selecte
     document.addEventListener('click', second, true);
     const timer = setTimeout(() => disarm.current?.(), DOUBLE_TAP_MS * 3);
     disarm.current = () => { document.removeEventListener('pointerdown', press, true); document.removeEventListener('click', second, true); clearTimeout(timer); disarm.current = null; };
-  }, [tryMount]);
+  });
   return { palletRequest, tapBar };
 }
