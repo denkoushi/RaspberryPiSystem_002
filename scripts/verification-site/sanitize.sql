@@ -57,7 +57,8 @@ update "ProcedureVideo" set "fromEmail" = null where "fromEmail" is not null;
 
 drop extension pgcrypto;
 
--- 本番の鍵らしい文字が残っている表は空にする(名前は PC の画面にだけ出す)。端末と利用者の表に残っていたら、写しごと取り消す。日程の行は件数が多く、鍵を持たないので見ない
+-- 本番の鍵らしい文字が残っている表は空にする(名前は PC の画面にだけ出す)。端末と利用者の表に残っていたら、写しごと取り消す。日程の行は件数が多く、鍵を持たないので見ない。
+-- JSON の引用符は、行を文字にしたとき "" や \" になるので、どの書き方でも当たる式にする
 do $$
 declare
   item record;
@@ -69,7 +70,7 @@ begin
   loop
     execute format('select exists (select 1 from %s x where x::text ~* %L)', item.name,
       '(client-key-(?!kenshoba-)[a-z0-9]|hooks\.slack\.com|xox[bap]-|gh[pousr]_[a-z0-9]{20}|github_pat_|-----BEGIN'
-      '|bearer [a-z0-9]{16}|"[a-z]*(password|secret|token|apikey)" *: *"[^"]{8,}|(rtsp|https?|postgres(ql)?)://[^/ "]+:[^@/ "]+@)') into found;
+      '|bearer [a-z0-9]{16}|[a-z_]*(password|secret|token|api_?key|credential|private_?key)[a-z_]*["\\]+ *: *["\\]+[^"\\]{8,}|(rtsp|https?|postgres(ql)?)://[^/ "]+:[^@/ "]+@)') into found;
     if found then
       if item.name::text in ('"ClientDevice"', '"User"') then
         raise exception '本番の鍵らしい文字が % に残っています', item.name;
