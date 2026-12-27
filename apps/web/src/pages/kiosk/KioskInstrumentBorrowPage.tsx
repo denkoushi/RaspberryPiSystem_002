@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { useMatch, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 
 import {
   getResolvedClientKey,
@@ -24,6 +24,11 @@ import { Card } from '../../components/ui/Card';
 import { isRetryableLoanError } from '../../features/kiosk/loan/offline/loanOutboxRunner';
 import { useLoanOfflineQueue } from '../../features/kiosk/loan/offline/useLoanOfflineQueue';
 import {
+  matchSelfInspectionActorHandoff,
+  sameEmployeeTagUid,
+  toSelfInspectionActorHandoffState
+} from '../../features/part-measurement/selfInspectionActorHandoff';
+import {
   kioskSelfInspectionInspectorSessionPath,
   kioskSelfInspectionSessionPath
 } from '../../features/part-measurement/selfInspectionRoutes';
@@ -41,6 +46,7 @@ export function KioskInstrumentBorrowPage() {
   const { data: kioskConfig } = useKioskConfig();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const resolvedClientKey = getResolvedClientKey();
   const resolvedClientId = undefined;
   const selfInspectionSessionId = searchParams.get('selfInspectionSessionId')?.trim() ?? '';
@@ -384,7 +390,18 @@ export function KioskInstrumentBorrowPage() {
         );
         setMessage('使用前点検済');
         resetForm();
-        navigate(returnPath, { replace: true });
+        // 点検でかざした人が測定者と同じときだけ、戻った測定画面でもその人のまま続ける。
+        const actorHandoff = matchSelfInspectionActorHandoff(location.state, {
+          sessionId: selfInspectionSessionId,
+          mode: selfInspectionMode,
+          authenticationId: measurementActorAuthenticationId
+        });
+        navigate(returnPath, {
+          replace: true,
+          state: actorHandoff && sameEmployeeTagUid(actorHandoff.employeeTagUid, effectiveEmployeeUid)
+            ? toSelfInspectionActorHandoffState(actorHandoff)
+            : undefined
+        });
         return;
       }
 
@@ -455,6 +472,7 @@ export function KioskInstrumentBorrowPage() {
     resolvedClientId,
     resolvedClientKey,
     isSelfInspectionPreUseMode,
+    location.state,
     measurementActorAuthenticationId,
     selfInspectionMode,
     selfInspectionEntryIndex,

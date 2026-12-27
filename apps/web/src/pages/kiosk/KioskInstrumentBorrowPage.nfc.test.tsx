@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const borrowMeasuringInstrumentMock = vi.fn();
@@ -50,23 +50,38 @@ vi.mock('../../api/client', async (importOriginal) => {
 
 import { KioskInstrumentBorrowPage } from './KioskInstrumentBorrowPage';
 
+function ReturnedScreen() {
+  return <div data-testid="returned-state">{JSON.stringify(useLocation().state)}</div>;
+}
+
+function handoffState(overrides: Record<string, string> = {}) {
+  return {
+    selfInspectionActorHandoff: {
+      authenticationId: 'auth-1', employeeDisplayName: '検査 太郎', employeeTagUid: 'employee-nfc-uid-99',
+      sessionId: 'session-1', mode: 'operator', ...overrides
+    }
+  };
+}
+
 function Harness({
   nfc,
-  mode
+  mode,
+  state
 }: {
   nfc: { uid: string; timestamp: string } | null;
   mode?: 'operator' | 'inspector';
+  state?: unknown;
 }) {
   nfcStreamState.event = nfc;
   const selfInspectionQuery = mode
     ? `&selfInspectionSessionId=session-1&selfInspectionEntryIndex=2&selfInspectionMode=${mode}&measurementActorAuthenticationId=auth-1`
     : '';
   return (
-    <MemoryRouter initialEntries={[`/kiosk/instruments/borrow?tagUid=inst-rfid-1${selfInspectionQuery}`]}>
+    <MemoryRouter initialEntries={[{ pathname: '/kiosk/instruments/borrow', search: `?tagUid=inst-rfid-1${selfInspectionQuery}`, state }]}>
       <Routes>
         <Route path="/kiosk/instruments/borrow" element={<KioskInstrumentBorrowPage />} />
         <Route path="/kiosk/tag" element={<div>kiosk-tag</div>} />
-        <Route path="/kiosk/part-measurement/self-inspection/*" element={<div>self-inspection</div>} />
+        <Route path="/kiosk/part-measurement/self-inspection/*" element={<ReturnedScreen />} />
       </Routes>
     </MemoryRouter>
   );
@@ -223,6 +238,34 @@ describe('KioskInstrumentBorrowPage NFC', () => {
     });
     await waitFor(() => {
       expect(screen.queryByText('kiosk-tag')).not.toBeInTheDocument();
+    });
+  });
+  describe('actor handoff back to the measurement screen', () => {
+    async function scanEmployee(mode: 'operator' | 'inspector', uid: string, state: unknown) {
+      getMeasuringInstrumentInspectionProfileMock.mockResolvedValueOnce({
+        genre: { id: 'g1', imageUrlPrimary: 'https://example.com/a.png' },
+        inspectionItems: [{ id: 'insp-1', name: '外観確認' }]
+      });
+      const { rerender } = render(<Harness nfc={null} mode={mode} state={state} />);
+      await screen.findByText('外観確認');
+      rerender(<Harness nfc={{ uid, timestamp: new Date().toISOString() }} mode={mode} state={state} />);
+      return screen.findByTestId('returned-state');
+    }
+
+    it.each(['operator', 'inspector'] as const)('hands the %s back when the same employee tag is scanned', async (mode) => {
+      const returned = await scanEmployee(mode, ' employee-nfc-uid-99 ', handoffState({ mode }));
+      expect(JSON.parse(returned.textContent ?? '')).toEqual(handoffState({ mode }));
+    });
+
+    it.each([
+      ['another employee', 'someone-else', handoffState()],
+      ['another inspection', 'employee-nfc-uid-99', handoffState({ sessionId: 'session-9' })],
+      ['another mode', 'employee-nfc-uid-99', handoffState({ mode: 'inspector' })],
+      ['another authentication', 'employee-nfc-uid-99', handoffState({ authenticationId: 'auth-9' })],
+      ['no state', 'employee-nfc-uid-99', undefined]
+    ] as const)('does not hand back for %s', async (_label, uid, state) => {
+      const returned = await scanEmployee('operator', uid, state);
+      expect(returned.textContent).toBe('null');
     });
   });
 });

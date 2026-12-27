@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { selfInspectionQueryKeys } from '../../api/queryKeys/selfInspection';
@@ -161,6 +161,23 @@ function measurementValues(value: string, judgement: 'PASS' | 'FAIL' = 'PASS'): 
 }
 
 const basePath = '/kiosk/part-measurement/self-inspection';
+const locationSpy: { state: unknown } = { state: null };
+function LocationSpy() {
+  locationSpy.state = useLocation().state;
+  return null;
+}
+// 使用前点検の画面の代わり。点検後に「同じ人で戻った」ときの、画面の移動に付く状態をそのまま持ち回る。
+function BorrowStub() {
+  const { state } = useLocation();
+  return <>
+    <Link to={`${basePath}/sessions/session-1/inspector`}>使用前点検から戻る</Link>
+    <Link to={`${basePath}/sessions/session-2/inspector`}>別の検査を開く</Link>
+    <Link to={basePath}>自主検査一覧に戻る</Link>
+    <Link to={`${basePath}/sessions/session-1`} state={state}>同じ人で作業者の画面へ戻る</Link>
+    <Link to={`${basePath}/sessions/session-1/inspector`} state={state}>同じ人で検査員の画面へ戻る</Link>
+    <Link to={`${basePath}/sessions/session-2/inspector`} state={state}>同じ人で別の検査へ</Link>
+  </>;
+}
 let serverSession: SelfInspectionSessionDetailDto;
 let queryClient: QueryClient;
 
@@ -170,12 +187,9 @@ function pageTree(path = `${basePath}/sessions/session-1`, dock = false, nameAut
       <MemoryRouter initialEntries={[path]}>
         <FingerPointerProvider>
           {dock && <KioskHeader clientKey="test" clientId="id" pathname={path} navTabOrder={[]} />}
+        <LocationSpy />
         <Routes>
-          <Route path="/kiosk/instruments/borrow" element={<>
-            <Link to={`${basePath}/sessions/session-1/inspector`}>使用前点検から戻る</Link>
-            <Link to={`${basePath}/sessions/session-2/inspector`}>別の検査を開く</Link>
-            <Link to={basePath}>自主検査一覧に戻る</Link>
-          </>} />
+          <Route path="/kiosk/instruments/borrow" element={<BorrowStub />} />
           <Route path={basePath} element={<>
             <KioskSelfInspectionPage />
             <Link to={`${basePath}/sessions/session-1/inspector`}>元の検査を開く</Link>
@@ -1149,5 +1163,93 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       expect(apiMocks.complete).toHaveBeenCalledExactlyOnceWith('session-1');
       expect(screen.getByRole('heading', { name: '自主検査', exact: true })).toBeInTheDocument();
     }
+  });
+  describe('pre-use inspection actor handoff', () => {
+    const instrumentTag = (second = false) => {
+      apiMocks.resolveTag.mockResolvedValueOnce({
+        kind: 'instrument', instrument: {
+          id: 'instrument-1', tagUid: 'instrument-tag', name: 'マイクロメータ', managementNumber: 'M001'
+        }
+      });
+      nfc.event = { uid: 'instrument-tag', timestamp: second ? '2026-10-01T00:00:05.000Z' : timestamp };
+    };
+    async function goToBorrow(mode: 'operator' | 'inspector') {
+      if (mode === 'inspector') {
+        serverSession = {
+          ...buildSession(), decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
+          inspectorSlotStates: [{ entryIndex: 0, operatorState: 'confirmed', inspectorState: 'in_progress' }]
+        };
+      }
+      const path = `${basePath}/sessions/session-1${mode === 'inspector' ? '/inspector' : ''}`;
+      nfc.event = { uid: 'employee-tag', timestamp };
+      const view = renderPage(path);
+      await settle();
+      instrumentTag();
+      view.rerender(pageTree(path));
+      await settle();
+      nfc.event = null;
+      expect(screen.getByRole('link', { name: '使用前点検から戻る' })).toBeInTheDocument();
+      expect(locationSpy.state).toEqual({ selfInspectionActorHandoff: expect.objectContaining({
+        authenticationId: 'auth-1', employeeTagUid: 'employee-tag', sessionId: 'session-1', mode
+      }) });
+      return view;
+    }
+    const actorText = (mode: 'operator' | 'inspector') => `現在の${mode === 'inspector' ? '検査員' : '測定者'}: 検査 太郎`;
+
+    it.each(['operator', 'inspector'] as const)('keeps the same %s after the pre-use inspection and clears the state', async (mode) => {
+      await goToBorrow(mode);
+      const authenticatedBefore = apiMocks.authenticate.mock.calls.length;
+      fireEvent.click(screen.getByRole('link', { name: mode === 'inspector' ? '同じ人で検査員の画面へ戻る' : '同じ人で作業者の画面へ戻る' }));
+      await settle();
+      expect(screen.getByText(actorText(mode))).toBeInTheDocument();
+      expect(apiMocks.authenticate).toHaveBeenCalledTimes(authenticatedBefore);
+      expect(locationSpy.state).toBeNull();
+    });
+
+    it('asks for the employee tag again when no state is handed back', async () => {
+      await goToBorrow('inspector');
+      fireEvent.click(screen.getByRole('link', { name: '使用前点検から戻る' }));
+      await settle();
+      expect(screen.queryByText(/現在の検査員/)).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['another inspection', '同じ人で別の検査へ', 'inspector'],
+      ['another mode', '同じ人で作業者の画面へ戻る', 'inspector']
+    ] as const)('does not use the state of %s', async (_label, link, mode) => {
+      await goToBorrow(mode);
+      fireEvent.click(screen.getByRole('link', { name: link }));
+      await settle();
+      expect(screen.queryByText(/現在の(検査員|測定者)/)).not.toBeInTheDocument();
+      expect(locationSpy.state).toBeNull();
+    });
+
+    it('hands the same person over again for a second instrument and replaces them on another employee tag', async () => {
+      const view = await goToBorrow('operator');
+      fireEvent.click(screen.getByRole('link', { name: '同じ人で作業者の画面へ戻る' }));
+      await settle();
+      instrumentTag(true);
+      view.rerender(pageTree(`${basePath}/sessions/session-1`));
+      await settle();
+      expect(locationSpy.state).toEqual({ selfInspectionActorHandoff: expect.objectContaining({
+        authenticationId: 'auth-1', employeeTagUid: 'employee-tag', mode: 'operator'
+      }) });
+
+      fireEvent.click(screen.getByRole('link', { name: '同じ人で作業者の画面へ戻る' }));
+      await settle();
+      expect(screen.getByText(actorText('operator'))).toBeInTheDocument();
+      apiMocks.resolveTag.mockResolvedValueOnce({
+        kind: 'employee', employee: { id: 'employee-2', displayName: '別の人', nfcTagUid: 'other-tag' }
+      });
+      apiMocks.authenticate.mockResolvedValueOnce({
+        id: 'auth-2', measurementMode: 'operator',
+        employee: { id: 'employee-2', employeeCode: 'E002', displayName: '別の人' },
+        authenticatedAt: timestamp
+      });
+      nfc.event = { uid: 'other-tag', timestamp: '2026-10-01T00:00:09.000Z' };
+      view.rerender(pageTree(`${basePath}/sessions/session-1`));
+      await settle();
+      expect(screen.getByText('現在の測定者: 別の人')).toBeInTheDocument();
+    });
   });
 });
