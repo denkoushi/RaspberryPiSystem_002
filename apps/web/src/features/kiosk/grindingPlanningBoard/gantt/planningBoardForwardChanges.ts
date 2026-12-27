@@ -5,10 +5,12 @@ import { comparePlanningBoardBarOrder, planningBoardSortKeys, resolveGrindingPla
 
 import { laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
 import { replayForwardReadiness } from './planningBoardForwardFillers';
-import { buildPlanningBoardGanttLayout, comparePlanningBoardChainOrder, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
+import { changeMembership, linkPart } from './planningBoardForwardMembership';
+import { buildPlanningBoardGanttLayout, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
 import { sameGanttValue } from './planningBoardGanttSharing';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
+import type { Membership } from './planningBoardForwardMembership';
 import type { GanttBar, GanttLayout, GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar as Bar, GrindingPlanningBoardItem as Item } from '@raspi-system/shared-types';
 
@@ -22,20 +24,20 @@ type Full = {
 export type ForwardCapture = (full: Full) => void;
 
 // The display, test slots, alternate slots and actual placements may all differ.
-type Lane = {
+export type Lane = {
   stored: Bar[]; mixed: Bar[]; order: Bar[]; queue: Bar[]; placed: Bar[];
   block?: AlternateBlock; head?: Bar; normal: number; slots: number[];
   bars: GanttBar[]; offset: number;
 };
-type Index = {
+export type Index = {
   lanes: Map<string, Lane>; slot: Map<string, number>; predecessors: Links; signals: Links;
-  neighbours: Map<string, Set<string>>; tied: Set<string>;
+  neighbours: Map<string, Map<string, number>>; tied: Set<string>;
 };
 export type PlanningBoardLayoutState = { options: GanttLayoutOptions; layout: GanttLayout; index?: Index };
 
 function captureIndex(full: Full, layout: GanttLayout): Index {
   const lanes = new Map<string, Lane>(), slot = new Map<string, number>();
-  const neighbours = new Map<string, Set<string>>(), tied = new Set<string>();
+  const neighbours = new Map<string, Map<string, number>>(), tied = new Set<string>();
   let offset = 0;
   for (const [resource, order] of full.allLanes) {
     const mixed = full.mixedLanes.get(resource) ?? order;
@@ -51,35 +53,19 @@ function captureIndex(full: Full, layout: GanttLayout): Index {
     lanes.set(resource, { stored, mixed, order, queue, bars, offset, slots: [], placed: [],
       normal: firstTest < 0 ? stored.length : firstTest, block: full.blocks.get(resource), head: full.countingHeads.get(resource) });
     offset += order.length;
-    neighbours.set(resource, new Set());
+    neighbours.set(resource, new Map());
   }
   for (const bar of full.scheduled.values()) lanes.get(bar.resource)!.placed.push(bar.item);
   if (full.blocks.size && !layout.forwardQueue) full.bars.forEach((bar, i) => lanes.get(bar.resource)!.slots.push(i));
-  for (const chain of full.parts.values()) {
-    for (let i = 1; i < chain.length; i++) if (!comparePlanningBoardChainOrder(chain[i - 1]!, chain[i]!)) {
-      tied.add(chain[i - 1]!.itemId);
-      tied.add(chain[i]!.itemId);
-    }
-  }
-  const signals: Links = new Map();
-  const connect = (a: string, b: string) => {
-    neighbours.get(a)!.add(b);
-    neighbours.get(b)!.add(a);
-  };
-  for (const [id, ids] of full.predecessors) {
-    if (!ids.length) continue;
-    const source = full.scheduled.get(ids[0]!)!.resource;
-    connect(source, full.scheduled.get(id)!.resource);
-    if (signals.has(ids[0]!)) continue;
-    for (const before of ids) {
-      signals.set(before, ids);
-      connect(source, full.scheduled.get(before)!.resource);
-    }
-  }
-  return { lanes, slot, predecessors: full.predecessors, signals, neighbours, tied };
+  const index: Index = { lanes, slot, predecessors: full.predecessors, signals: new Map(), neighbours, tied };
+  for (const chain of full.parts.values()) if (chain.length > 1) linkPart(index, chain, item => full.scheduled.get(item.itemId)!.resource, 1);
+  return index;
 }
 
-const rankFields = new Set(['alternateRank', 'displayRank', 'orderPinned', 'version', 'itemRevision']);
+const metadata = new Set(['version', 'itemRevision', 'pieceSetVersion', 'progress', 'parentPlannedQuantity', 'quantityWarning', 'plannedQuantity', 'quantity']);
+const ranks = new Set(['alternateRank', 'displayRank', 'orderPinned']);
+const timing = new Set(['effectiveResourceCd', 'requiredMinutes', 'requiredMinutesKnown', 'requiredMinutesSource', 'ownRequiredMinutes',
+  'mountedResourceCd', 'mountedPalletNo', 'countingStartedAt']);
 type Change = { before: Item; item: Item; resource: string; rank: boolean };
 type Compare = (a: Item, b: Item) => number;
 
@@ -97,41 +83,69 @@ function lowerBound(values: Bar[], end: number, compare: (bar: Bar) => number) {
 function changeSince(previous: PlanningBoardLayoutState, options: GanttLayoutOptions, index: Index, compare: Compare) {
   const { items, ...settings } = options;
   const { items: old, ...prior } = previous.options;
-  if (old.length !== items.length || !sameGanttValue(prior, settings)) return;
-  if (old === items) return { change: undefined };
+  const delta = items.length - old.length;
+  if (Math.abs(delta) > 1 || !sameGanttValue(prior, settings)) return;
+  const updates = new Map<string, Item>();
+  let membership: Membership | undefined, change: Change | undefined;
+  // Equal rows can arrive as new objects. The index finds bars by identity, so keep the rows it was built from.
+  let rows = items;
+  if (old === items) return { updates, change, membership, rows };
   const moved = new Map<string, Item>(), changes: number[] = [];
-  for (let i = 0; i < items.length; i++) {
-    if (old[i] === items[i]) continue;
-    if (moved.size >= 32) return;
-    moved.set(old[i]!.itemId, old[i]!);
-    changes.push(i);
+  for (let i = 0, j = 0; i < items.length || j < old.length;) {
+    if (old[j] !== items[i]) {
+      if (delta && !membership && old[j]?.itemId !== items[i]?.itemId) {
+        membership = delta > 0 ? { item: items[i++]! } : { before: old[j++]! };
+        continue;
+      }
+      if (moved.size >= 256 || !old[j] || !items[i]) return;
+      moved.set(old[j]!.itemId, old[j]!);
+      changes.push(i);
+    }
+    i++; j++;
   }
-  let change: Change | undefined;
   for (const i of changes) {
     const item = items[i]!;
     const before = moved.get(item.itemId);
     if (!before) return;
     moved.delete(item.itemId);
-    const reordered = old[i] !== before;
-    if (reordered && item.opRange && items.some(other => other !== item && other.pieceId === item.pieceId &&
-      other.opRange?.fromOpNo === item.opRange!.fromOpNo)) return;
+    const reordered = old[i] !== before && (!delta || old[i - delta] !== before);
+    if (reordered && (delta || changes.length > 32 || (item.opRange && items.some(other => other !== item &&
+      other.pieceId === item.pieceId && other.opRange?.fromOpNo === item.opRange!.fromOpNo)))) return;
+    const resource = resolveGrindingPlanningBoardResource(item, options.allocation) ?? '未設定';
+    const transfer = resource !== (resolveGrindingPlanningBoardResource(before, options.allocation) ?? '未設定');
     const rank = before.alternateRank !== item.alternateRank ||
       ('displayRank' in before ? before.displayRank : undefined) !== ('displayRank' in item ? item.displayRank : undefined);
-    if (rank || reordered) {
-      if (index.tied.has(item.itemId)) return;
+    if (rank || reordered || transfer) {
+      if (!transfer && index.tied.has(item.itemId)) return;
       for (const { stored, normal } of index.lanes.values()) {
         const at = lowerBound(stored, normal, bar => compare(bar as Item, item));
         for (let j = at; j < normal && !compare(stored[j] as Item, item); j++) if (stored[j] !== before) return;
       }
     }
     if (before === item) continue;
-    if (change) return;
-    for (const key of new Set([...Object.keys(before), ...Object.keys(item)]) as Set<keyof Item>) {
-      if (!rankFields.has(key) && !sameGanttValue(before[key], item[key])) return;
+    if (sameGanttValue(before, item)) {
+      if (rows === items) rows = items.slice();
+      rows[i] = before;
+      continue;
     }
-    change = { before, item, rank, resource: resolveGrindingPlanningBoardResource(item, options.allocation) ?? '未設定' };
+    let placement = false;
+    for (const key of new Set([...Object.keys(before), ...Object.keys(item)]) as Set<keyof Item>) {
+      if (metadata.has(key) || sameGanttValue(before[key], item[key])) continue;
+      if (!ranks.has(key) && !(transfer && timing.has(key))) return;
+      placement = true;
+    }
+    if (!placement) updates.set(item.itemId, item);
+    else if (change || membership) return;
+    else if (transfer) membership = { before, item };
+    else change = { before, item, rank, resource };
   }
-  return { change };
+  if (membership?.item && !membership.before) {
+    for (const { stored, normal } of index.lanes.values()) {
+      const at = lowerBound(stored, normal, bar => compare(bar as Item, membership!.item!));
+      if (at < normal && !compare(stored[at] as Item, membership.item)) return;
+    }
+  }
+  return { change, membership, updates, rows };
 }
 
 function replace<T>(values: T[], before: T, value: T, to = values.indexOf(before)) {
@@ -227,10 +241,10 @@ function moveSlots(lanes: Map<string, Lane>, change: Change, from: number, compa
   return true;
 }
 
-function replay(index: Index, old: Map<string, Lane>, resource: string, options: GanttLayoutOptions, now: number) {
+function replay(index: Index, baseIndex: Index, connected: Set<string>, options: GanttLayoutOptions, now: number) {
   const { lanes, slot, predecessors, signals } = index;
-  const connected = new Set([resource]);
-  for (const key of connected) for (const neighbour of index.neighbours.get(key)!) connected.add(neighbour);
+  const old = baseIndex.lanes;
+  for (const key of connected) for (const neighbour of index.neighbours.get(key)?.keys() ?? []) connected.add(neighbour);
   const queues: Orders = new Map(), heads = new Map<string, Bar | undefined>();
   const counts = new Map<string, number>(), ahead = new Set<string>();
   for (const [key, lane] of lanes) if (connected.has(key)) {
@@ -246,7 +260,7 @@ function replay(index: Index, old: Map<string, Lane>, resource: string, options:
     counts.set(key, at + 1);
     if (early) ahead.add(id);
     if (lane.placed[at] !== bar.item) {
-      if (lane.placed === base.placed) lane.placed = base.placed.slice();
+      if (lane.placed === base?.placed && base) lane.placed = base.placed.slice();
       lane.placed[at] = bar.item;
     }
     const i = slot.get(id)!, before = lane.bars[i]!;
@@ -255,44 +269,48 @@ function replay(index: Index, old: Map<string, Lane>, resource: string, options:
       bar.opSplitIndex = before.opSplitIndex;
       bar.opSplitLast = before.opSplitLast;
     }
-    if (before.start === bar.start && before.end === bar.end && before.waitFrom === bar.waitFrom &&
+    if (before.item === bar.item && before.start === bar.start && before.end === bar.end && before.waitFrom === bar.waitFrom &&
         before.predecessorEnd === bar.predecessorEnd && before.mountedHead === bar.mountedHead &&
         before.mountedHeadMinutes === bar.mountedHeadMinutes && before.unknown === bar.unknown &&
         sameGanttValue(before.segments, bar.segments) && sameGanttValue(before.setupSegments, bar.setupSegments) &&
         sameGanttValue(before.opSegments, bar.opSegments)) return;
-    if (lane.bars === base.bars) lane.bars = base.bars.slice();
+    if (lane.bars === base?.bars && base) lane.bars = base.bars.slice();
     lane.bars[i] = bar;
   }, (key, head, cursor, part, piece) => {
     // No holes, identical setup and cursor. A waiting head still needs the filler search.
     if (counts.get(key) !== head) return;
     const base = old.get(key)!, queue = queues.get(key)!;
+    if (!base) return;
+    const oldSlot = baseIndex.slot;
     const prev = base.placed[head - 1];
+    if (head && prev !== lanes.get(key)!.placed[head - 1]) return;
     if ((prev && prev.kind !== 'test' ? prev.fhincd : undefined) !== part ||
         (prev?.kind === 'piece' ? prev.pieceId : undefined) !== piece ||
-        (prev ? Math.max(now, base.bars[slot.get(prev.itemId)!]!.end!) : now) !== cursor) return;
+        (prev ? Math.max(now, base.bars[oldSlot.get(prev.itemId)!]!.end!) : now) !== cursor) return;
     const mounted = heads.get(key);
     let end = head;
     while (end < queue.length) {
       const item = queue[end]!;
       if (base.placed[end] !== item || ((base.head === item || mounted === item) && item.mountedResourceCd === key)) break;
+      if (predecessors.get(item.itemId) !== baseIndex.predecessors.get(item.itemId)) break;
       if (predecessors.size && predecessors.has(item.itemId)) {
-        const bar = base.bars[slot.get(item.itemId)!]!;
+        const bar = base.bars[oldSlot.get(item.itemId)!]!;
         if (bar.waitFrom != null || !readiness.isReady(item)) break;
-        const time = end === head ? cursor : Math.max(now, base.bars[slot.get(queue[end - 1]!.itemId)!]!.end!);
+        const time = end === head ? cursor : Math.max(now, base.bars[oldSlot.get(queue[end - 1]!.itemId)!]!.end!);
         const working = nextWorkingStart(time, options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS,
           !options.runsThroughBreaks?.has(key));
         if (working !== bar.start || readiness.readyAt(item) > working) break;
       }
-      if (signals.size && signals.has(item.itemId)) readiness.placed(item, base.bars[slot.get(item.itemId)!]!.end!);
+      if (signals.size && signals.has(item.itemId)) readiness.placed(item, base.bars[oldSlot.get(item.itemId)!]!.end!);
       end++;
     }
     if (end === head) return;
     counts.set(key, end);
-    return { count: end - head, bar: base.bars[slot.get(queue[end - 1]!.itemId)!]! };
+    return { count: end - head, bar: base.bars[oldSlot.get(queue[end - 1]!.itemId)!]! };
   });
 }
 
-function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Index, options: GanttLayoutOptions, change: Change, onlyItem: boolean) {
+function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Index, options: GanttLayoutOptions, change?: Change) {
   const { lanes, slot } = index;
   let { forwardQueue, lateCount = 0 } = previous;
   let offset = 0, start = previous.today, end = start + options.scale + 2;
@@ -306,11 +324,11 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
     }
     const queueStart = offset;
     offset += source.order.length;
-    if (source.bars === base.bars && source.order === base.order && (source.order === source.mixed || source.slots === base.slots) &&
+    if (source.bars === base?.bars && source.order === base.order && (source.order === source.mixed || source.slots === base.slots) &&
         (!forwardQueue || queueStart === base.offset)) continue;
     const lane = source === base ? { ...source } : source;
     const group = groups.get(resource), row = group?.rows[0];
-    if (onlyItem) {
+    if (change) {
       const at = slot.get(change.item.itemId)!, before = base.bars[at]!, bar = lane.bars[at]!;
       if (forwardQueue) forwardQueue = replace(forwardQueue, before, bar);
       if (!before.arrivalPending && group && row) groups.set(resource, { ...group, rows: [{ ...row, bars: replace(row.bars, before, bar) }] });
@@ -328,7 +346,7 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
       if (bar.alternateIndex === alternateIndex) return bar;
       const updated = { ...bar, alternateIndex };
       if (!alternate) delete updated.alternateIndex;
-      if (lane.bars === base.bars) lane.bars = base.bars.slice();
+      if (lane.bars === base?.bars && base) lane.bars = base.bars.slice();
       lane.bars[slot.get(bar.item.itemId)!] = updated;
       return updated;
     };
@@ -343,20 +361,35 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
         const bar = get(lane.order[i]!);
         forwardQueue[queueStart + i] = numberBar(bar.arrivalPending ? bar : visible[at++]!, queueStart + i);
       }
-      if (alternate || base.order !== base.mixed) for (let i = 0; i < bars.length; i++) bars[i] = lane.bars[slot.get(bars[i]!.item.itemId)!]!;
-    } else if (alternate || base.order !== base.mixed) {
+      if (alternate || base?.order !== base?.mixed) for (let i = 0; i < bars.length; i++) bars[i] = lane.bars[slot.get(bars[i]!.item.itemId)!]!;
+    } else if (alternate || base?.order !== base?.mixed) {
       for (let i = 0; i < bars.length; i++) bars[i] = numberBar(bars[i]!, lane.slots[i]!);
     }
-    if (!group || !row || bars.every((bar, i) => bar === row.bars[i])) continue;
+    if (row && bars.length === row.bars.length && bars.every((bar, i) => bar === row.bars[i])) continue;
+    for (const bar of row?.bars ?? []) if (bar.tone === 'late') lateCount--;
+    if (!bars.length && !options.resources.includes(resource)) {
+      groups.delete(resource);
+      continue;
+    }
     const connectors = [];
     for (let i = 0; i < bars.length; i++) {
       const bar = bars[i]!;
-      lateCount += Number(bar.tone === 'late') - Number(row.bars[i]!.tone === 'late');
+      if (bar.tone === 'late') lateCount++;
       if (bar.waitFrom != null) connectors.push({ start: bar.waitFrom, end: bar.start! });
     }
-    groups.set(resource, { ...group, rows: [{ ...row, bars, connectors }] });
+    groups.set(resource, { key: resource, label: resource, resource,
+      category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined,
+      rows: [{ key: resource, label: resource, detail: '', flagged: false, bars, connectors }] });
   }
-  return { ...previous, groups: [...groups.values()], start, end: Math.min(previous.today + 400, end), lateCount, forwardQueue };
+  for (const [key, group] of groups) if (!lanes.has(key) && group.rows[0]!.bars.length) {
+    const row = group.rows[0]!;
+    for (const bar of row.bars) if (bar.tone === 'late') lateCount--;
+    if (!options.resources.includes(key)) groups.delete(key);
+    else groups.set(key, { ...group, rows: [{ ...row, bars: [], connectors: [] }] });
+  }
+  if (forwardQueue && forwardQueue.length !== offset) forwardQueue = forwardQueue.slice(0, offset);
+  const completedOnly = !!(options.items.length || options.testBars?.length) && !lanes.size;
+  return { ...previous, completedOnly, groups: [...groups.values()], start, end: Math.min(previous.today + 400, end), lateCount, forwardQueue };
 }
 
 function patch(previous: GanttLayout, base: Index, options: GanttLayoutOptions, change: Change, compare: Compare) {
@@ -376,10 +409,16 @@ function patch(previous: GanttLayout, base: Index, options: GanttLayoutOptions, 
   const index = { ...base, lanes };
   const shifted = change.rank && old.slots.length > 0 && moveSlots(lanes, change, old.slots[old.stored.indexOf(before)]!, compare);
   const schedule = reordered || (!sameOrder && (lane.head?.itemId !== old.head?.itemId || lane.queue.some((bar, i) => bar.itemId !== old.queue[i]!.itemId)));
-  if (schedule) replay(index, base.lanes, resource, options, previous.now!);
+  if (schedule) replay(index, base, new Set([resource]), options, previous.now!);
   const onlyItem = sameOrder && !reordered && !shifted;
-  const layout = updateLayout(previous, base.lanes, index, options, change, onlyItem);
-  if (!onlyItem && layout.groups.some(group => !options.resources.includes(group.key))) {
+  const layout = updateLayout(previous, base.lanes, index, options, onlyItem ? change : undefined);
+  if (!onlyItem) sortGroups(layout, index, options, compare);
+  return { options, layout, index };
+}
+
+function sortGroups(layout: GanttLayout, index: Index, options: GanttLayoutOptions, compare: Compare) {
+  const { lanes } = index;
+  if (layout.groups.some(group => !options.resources.includes(group.key))) {
     const first = (lane: Lane) => lane.stored.find(bar => !lane.bars[index.slot.get(bar.itemId)!]!.arrivalPending);
     const added = [...lanes.values()].map(first).filter((bar): bar is Bar => !!bar).sort((a, b) =>
       a.kind === 'test' ? b.kind === 'test' ? options.testBars!.findIndex(t => t.itemId === a.itemId) - options.testBars!.findIndex(t => t.itemId === b.itemId) : 1 :
@@ -388,7 +427,62 @@ function patch(previous: GanttLayout, base: Index, options: GanttLayoutOptions, 
     const groups = new Map(layout.groups.map(group => [group.key, group]));
     layout.groups = sortPlanningBoardResources([...keys], options.category, options.resourceCategories).map(key => groups.get(key)!);
   }
-  return { options, layout, index };
+}
+
+function refreshItems(state: PlanningBoardLayoutState & { index: Index }, updates: Map<string, Item>) {
+  const { index, options, layout } = state;
+  const lanes = new Map(index.lanes), replacements = new Map<GanttBar, GanttBar>();
+  const touched = new Set<string>();
+  for (const [id, item] of updates) {
+    const at = index.slot.get(id);
+    if (at === undefined) continue;
+    const key = resolveGrindingPlanningBoardResource(item, options.allocation) ?? '未設定';
+    const old = lanes.get(key)!;
+    const lane = touched.has(key) ? old : { ...old, bars: old.bars.slice() };
+    const before = lane.bars[at]!;
+    const bar = { ...before, item };
+    replacements.set(before, bar);
+    lane.bars[at] = bar;
+    lanes.set(key, lane);
+    touched.add(key);
+  }
+  if (!touched.size) return state;
+  const refresh = <T extends Bar>(bars: T[]) => {
+    let result = bars;
+    for (let i = 0; i < bars.length; i++) {
+      const item = updates.get(bars[i]!.itemId);
+      if (!item) continue;
+      if (result === bars) result = bars.slice();
+      result[i] = item as T;
+    }
+    return result;
+  };
+  for (const key of touched) {
+    const lane = lanes.get(key)!, old = index.lanes.get(key)!;
+    lane.stored = refresh(old.stored);
+    lane.mixed = old.mixed === old.stored ? lane.stored : refresh(old.mixed);
+    lane.order = old.order === old.mixed ? lane.mixed : refresh(old.order);
+    lane.queue = old.queue === old.order ? lane.order : refresh(old.queue);
+    lane.placed = refresh(old.placed);
+    if (old.head) lane.head = updates.get(old.head.itemId) ?? old.head;
+    if (old.block) lane.block = { ...old.block, block: refresh(old.block.block) };
+  }
+  const swap = (bars: GanttBar[]) => {
+    let result = bars;
+    for (let i = 0; i < bars.length; i++) {
+      const bar = replacements.get(bars[i]!);
+      if (!bar) continue;
+      if (result === bars) result = bars.slice();
+      result[i] = bar;
+    }
+    return result;
+  };
+  const groups = layout.groups.map(group => {
+    if (!touched.has(group.key)) return group;
+    const row = group.rows[0]!, bars = swap(row.bars);
+    return bars === row.bars ? group : { ...group, rows: [{ ...row, bars }] };
+  });
+  return { options, index: { ...index, lanes }, layout: { ...layout, groups, forwardQueue: layout.forwardQueue && swap(layout.forwardQueue) } };
 }
 
 export function planningBoardLayoutState(previous: PlanningBoardLayoutState | null, options: GanttLayoutOptions): PlanningBoardLayoutState {
@@ -401,11 +495,22 @@ export function planningBoardLayoutState(previous: PlanningBoardLayoutState | nu
     };
     const edits = changeSince(previous, options, previous.index, order);
     if (edits) {
-      if (!edits.change || !previous.index.slot.has(edits.change.item.itemId)) return { ...previous, options };
-      return patch(previous.layout, previous.index, options, edits.change, order);
+      const base = previous.index;
+      options = edits.rows === options.items ? options : { ...options, items: edits.rows };
+      let state = { options, index: base, layout: previous.layout };
+      if (edits.membership) {
+        const { index, connected } = changeMembership(base, options, edits.membership, order);
+        replay(index, base, connected, options, previous.layout.now!);
+        const layout = updateLayout(previous.layout, base.lanes, index, options);
+        sortGroups(layout, index, options, order);
+        state = { options, index, layout };
+      } else if (edits.change && base.slot.has(edits.change.item.itemId)) {
+        state = patch(previous.layout, base, options, edits.change, order);
+      }
+      return edits.updates.size ? refreshItems(state, edits.updates) : state;
     }
   }
-  if (previous && sameGanttValue(previous.options, options)) return { ...previous, options };
+  if (previous && sameGanttValue(previous.options, options)) return { ...previous, options: { ...options, items: previous.options.items } };
   let full: Full | undefined;
   const layout = buildPlanningBoardGanttLayout(options, forward ? value => { full = value; } : undefined);
   return { options, layout, index: full && captureIndex(full, layout) };
