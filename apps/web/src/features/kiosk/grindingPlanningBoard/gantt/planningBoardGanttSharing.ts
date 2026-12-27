@@ -55,3 +55,10 @@ export function sharePlanningBoardGanttLayout(previous: GanttLayout | null, next
     groups.length === previous.groups.length && groups.every((group, index) => group === previous.groups[index])
     ? previous : { ...next, groups };
 }
+
+export function sameGanttDetails<T>(next: ReadonlyMap<string, T>, previous: ReadonlyMap<string, T>) {
+  if (next === previous) return true;
+  if (next.size !== previous.size) return false;
+  for (const [key, value] of next) if (!sameGanttValue(value, previous.get(key))) return false;
+  return true;
+}

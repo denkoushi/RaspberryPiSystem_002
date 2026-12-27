@@ -197,14 +197,18 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
 
 export function projectPlacements(items: Item[], order: string[], request: Request, runs?: RestoreDisplay['restoreRuns'], board?: Board,
   tests: GrindingPlanningBoardTestBar[] = []) {
-  const byId = new Map(items.map(i => [i.itemId, i]));
+  const byId = new Map<string, Item>();
   const testById = new Map(tests.map(i => [i.itemId, i]));
   const moving = new Set(request.placements.flatMap(g => g.items.map(i => i.itemId)));
+  for (const item of items) if (moving.has(item.itemId)) byId.set(item.itemId, item);
   for (const cd of new Set(request.placements.map(g => g.resourceCd))) {
     const lane = planningBoardLaneBars(cd, items, tests, order, board).filter(i => !moving.has(i.itemId));
-    const index = new Map(lane.map((i, n) => [i.itemId, n]));
+    const groups = request.placements.filter(group => group.resourceCd === cd);
+    const anchors = new Set([...groups, ...runs ?? []].flatMap(g => [g.after, g.before]));
+    const index = new Map<string, number>();
+    lane.forEach((bar, n) => { if (anchors.has(bar.itemId)) index.set(bar.itemId, n); });
     const slots = new Map<number, string[]>();
-    for (const g of request.placements.filter(group => group.resourceCd === cd)) {
+    for (const g of groups) {
       let a = g.after ? index.get(g.after) : undefined, b = g.before ? index.get(g.before) : undefined;
       // The server may name two neighbours hidden by this screen's source filter.
       if (a === undefined && b === undefined && (g.after || g.before)) {
@@ -222,10 +226,14 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
           orderPinned: ref.orderPinned ?? item.orderPinned });
       }
     }
-    const wanted = lane.flatMap((i, n) => [...slots.get(n) ?? [], i.itemId]).concat(slots.get(lane.length) ?? []);
-    const current = wanted.map(id => byId.get(id) ?? testById.get(id)!);
+    const current: GrindingPlanningBoardBar[] = [];
+    for (let n = 0; n <= lane.length; n++) {
+      const slot = slots.get(n);
+      if (slot) for (const id of slot) current.push(byId.get(id)!);
+      if (n < lane.length) current.push(lane[n]!);
+    }
     if (request.restore && !holdsTestBars([cd], tests) &&
-        planningBoardLaneBars(cd, current as Item[], undefined, order, board).every((i, n) => i.itemId === wanted[n])) continue;
+        planningBoardLaneBars(cd, current as Item[], undefined, order, board).every((i, n) => i.itemId === current[n]!.itemId)) continue;
     let end = current.length - 1;
     while (end >= 0 && !moving.has(current[end]!.itemId) && current[end]!.alternateRank == null) end--;
     const ranks = resourceOrderRanks(current.slice(0, end + 1).map(i => moving.has(i.itemId) ? null : i.alternateRank));
@@ -236,10 +244,18 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
       else byId.set(item.itemId, { ...item, alternateRank: rank });
     });
   }
-  const shared = items.map(i => sharePlanningBoardItem(i, byId.get(i.itemId)!));
+  let shared = items;
+  for (let n = 0; n < items.length; n++) {
+    const old = items[n]!, patch = byId.get(old.itemId);
+    if (!patch) continue;
+    const item = sharePlanningBoardItem(old, patch);
+    if (item === old) continue;
+    if (shared === items) shared = items.slice();
+    shared[n] = item;
+  }
   const testBars = [...testById.values()];
   // Unchanged arrays keep the layout memos.
-  return { items: shared.every((i, n) => i === items[n]) ? items : shared, testBars: testBars.every((t, n) => t === tests[n]) ? tests : testBars };
+  return { items: shared, testBars: testBars.every((t, n) => t === tests[n]) ? tests : testBars };
 }
 
 export function reanchor(p: Request, lane: (cd: string, latest: boolean) => string[], removed?: RestoreDisplay & { id: string }) {

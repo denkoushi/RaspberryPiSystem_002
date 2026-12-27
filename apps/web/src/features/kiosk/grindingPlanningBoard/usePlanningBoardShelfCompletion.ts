@@ -10,6 +10,7 @@ import { useLatestCallback } from './gantt/useLatestCallback';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { dragDeferredInterval } from './offline/planningBoardOfflineQueries';
 import { planningBoardRefreshSlot } from './offline/planningBoardRefreshPhase';
+import { useItemPass } from './planningBoardItemChanges';
 import { planningBoardCompletedQueryParams, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
@@ -47,7 +48,9 @@ export const PlanningBoardShelfCompletionContext = createContext<PlanningBoardSh
 /** Hold the previous selection while the board is still loading. */
 function useReadySeibans(scope: string, items: readonly GrindingPlanningBoardItem[], ready: boolean) {
   const [held, setHeld] = useState<{ scope: string; seibans: string[] }>();
-  const shown = useMemo(() => [...new Set(items.map(item => item.fseiban).filter(Boolean))].sort(), [items]);
+  const shown = useItemPass<string[]>(items, [], previous =>
+    previous?.changes.every(({ before, item }) => before.fseiban === item.fseiban)
+      ? previous.value : [...new Set(items.map(item => item.fseiban).filter(Boolean))].sort());
   if (ready && (held?.scope !== scope || held.seibans.join() !== shown.join())) setHeld({ scope, seibans: shown });
   return held?.scope === scope ? held.seibans : undefined;
 }
@@ -102,7 +105,8 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const canRead = enabled && readySeibans !== undefined && (cutting || seibans.length > 0) && (!cutting || !frozen);
   const { query, refresh } = useShelfQuery(params, scope, seibans, canRead);
   const queried = query.data?.items;
-  const items = useMemo(() => {
+  const items = useItemPass<GrindingPlanningBoardItem[]>(displayItems, [hiddenCompletedItems, queried, enabled, cutting], previous => {
+    if (previous?.changes.every(({ before, item }) => !before.isCompleted && !item.isCompleted)) return previous.value;
     const merged = new Map<string, GrindingPlanningBoardItem>();
     for (const source of [displayItems, hiddenCompletedItems, enabled ? queried ?? NO_ITEMS : NO_ITEMS]) {
       for (const item of source) {
@@ -124,7 +128,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
       }
     }
     return [...merged.values()].filter(item => item.isCompleted);
-  }, [displayItems, hiddenCompletedItems, queried, enabled, cutting]);
+  });
   const blinking = useMemo(() => cutting ? items.filter(item => item.completionBlinking) : NO_ITEMS, [items, cutting]);
   const previousBlinks = useRef<ReadonlySet<string>>(NO_IDS);
   useEffect(() => {

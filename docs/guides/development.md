@@ -178,7 +178,7 @@ Webアプリケーションは`http://localhost:5173`で起動します。
    pnpm lint --max-warnings=0
    ```
    
-   **注意**: pre-commitフックが有効になっているため、コミット時に自動的にlintチェックが実行されます。
+   **注意**: pre-commitフックが有効になっているため、コミット時に、コミットするファイルのlintチェックが自動的に実行されます（全体のlintはCIが実行します）。
    lint違反がある場合はコミットが拒否されます。
 
 5. **テスト実行**
@@ -345,7 +345,8 @@ curl -X POST http://localhost:8080/api/tools/employees \
 
 本プロジェクトでは、**仕組み上、必ずlint準拠のコードが生成される**ようになっています：
 
-1. **pre-commitフック**: コミット時に自動的にlintチェックが実行されます
+1. **pre-commitフック**: コミット時に、コミットするファイルのlintチェックが自動的に実行されます
+   - lintの設定・`package.json`・`tsconfig` を変えたコミットでは、全体のlintが実行されます
    - lint違反がある場合はコミットが拒否されます
    - `.husky/pre-commit`で設定されています
 

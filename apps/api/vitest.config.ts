@@ -1,4 +1,18 @@
 import { defineConfig } from 'vitest/config';
+import { BaseSequencer, type TestSpecification } from 'vitest/node';
+
+// Vitest starts larger files first. These files are small because their workload lives in fixtures,
+// so they would start last and leave one worker running alone. Start them first instead.
+const LONG_RUNNING_FILES =
+  /\/(sessaku-pieces\.(batch-rollback|batch-audit|lane-scale|quantity-scale)|grinding-planning-board-write-contract\.lanes)\.integration\.test\.ts$/;
+
+class LongRunningFirstSequencer extends BaseSequencer {
+  async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const sorted = await super.sort(files);
+    const isLongRunning = (file: TestSpecification) => LONG_RUNNING_FILES.test(file.moduleId);
+    return [...sorted.filter(isLongRunning), ...sorted.filter((file) => !isLongRunning(file))];
+  }
+}
 
 const coverageThresholds = process.env.COVERAGE_ENFORCE_THRESHOLDS === 'true'
   ? {
@@ -18,7 +32,8 @@ export default defineConfig({
     // overrides fileParallelism/maxWorkers on the CLI after provisioning worker DBs.
     fileParallelism: false,
     sequence: {
-      concurrent: false
+      concurrent: false,
+      sequencer: LongRunningFirstSequencer
     },
     testTimeout: 30000, // 30秒のタイムアウト
     hookTimeout: 30000, // フックのタイムアウトも30秒

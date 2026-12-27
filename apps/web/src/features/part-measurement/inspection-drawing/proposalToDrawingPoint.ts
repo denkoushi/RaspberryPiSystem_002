@@ -20,6 +20,11 @@ export function proposalToDrawingPoint(
   const hasAnchor = proposal?.anchorXRatio != null && proposal.anchorYRatio != null;
   const anchorX = hasAnchor ? proposal.anchorXRatio! : xRatio;
   const anchorY = hasAnchor ? proposal.anchorYRatio! : yRatio;
+  // A marker placed beside the dimension needs no tip (the tip badge would sit on the dimension text),
+  // unless the proposal names one because it points at a shape such as a screw.
+  const shapeTip = proposal?.markerAtRatio && proposal.calloutTipXRatio != null && proposal.calloutTipYRatio != null
+    ? { x: proposal.calloutTipXRatio, y: proposal.calloutTipYRatio } : null;
+  const tip = proposal && !proposal.markerAtRatio ? { x: anchorX, y: anchorY } : shapeTip;
   const point = templateItemToDrawingPoint({
     ...row,
     id: createHaizenClientRecordId(),
@@ -35,9 +40,8 @@ export function proposalToDrawingPoint(
     upperLimit: row.upperLimit === null ? null : String(row.upperLimit),
     markerXRatio: String(proposal && !proposal.markerAtRatio ? Math.min(1, anchorX + 0.03) : xRatio),
     markerYRatio: String(proposal && !proposal.markerAtRatio ? Math.max(0, anchorY - 0.03) : yRatio),
-    // A marker placed beside the dimension needs no tip; the tip badge would sit on the dimension text.
-    calloutTipXRatio: proposal && !proposal.markerAtRatio ? String(anchorX) : null,
-    calloutTipYRatio: proposal && !proposal.markerAtRatio ? String(anchorY) : null,
+    calloutTipXRatio: tip ? String(tip.x) : null,
+    calloutTipYRatio: tip ? String(tip.y) : null,
     calloutDims: []
   });
   if (point.valueKind === 'numeric' && !isInspectionDrawingThroughDepthMode(point.depthMode)) {

@@ -122,6 +122,39 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
   onFocusSeiban: (seiban: string) => void;
 };
 
+// These outlive a render, so they stay outside the component: a closure there would keep that render's whole board.
+type ShelfBars = { entries: Map<string, GanttBar & { laneIndex?: number }>; placed: Set<string> };
+function shelfColumnBars(category: Props['category'], canRecordArrival: boolean, canRecordFirstProcessArrival: boolean) {
+  const cache = new WeakMap<SeibanShelfColumn, ShelfBars>();
+  return (column: SeibanShelfColumn) => {
+    const cached = cache.get(column);
+    if (cached) return cached;
+    const result: ShelfBars = { entries: new Map(), placed: new Set() };
+    for (const part of column.parts) for (const unit of part.units) for (const tile of unit) {
+      const canRecord = !tile.item.standardHoursMissing && (tile.item.isFirstProcess ? canRecordFirstProcessArrival : canRecordArrival);
+      // Shelf drops use the arrived bar's placement rules when the shelf can record arrival first.
+      const arrivalPending = !canRecord && (tile.arrivalPending || (category === 'grinding' && !tile.placed));
+      result.entries.set(tile.item.itemId, { item: tile.item, resource: tile.resource ?? '未設定', partKey: part.key,
+        arrivalPending, due: column.due, start: null, end: null, unknown: true, tone: tile.late ? 'late' : 'planned',
+        overlaps: [], flagged: false, laneIndex: tile.laneIndex });
+      if (tile.placed) result.placed.add(tile.item.itemId);
+    }
+    cache.set(column, result);
+    return result;
+  };
+}
+
+function shelfBars(columns: readonly SeibanShelfColumn[], columnBars: ReturnType<typeof shelfColumnBars>) {
+  const groups = columns.map(columnBars);
+  // Most renders never look a bar up, so the index of every column waits for the first one that does.
+  let index: ShelfBars['entries'] | undefined;
+  const get = (id: string) => (index ??= new Map(groups.flatMap(group => [...group.entries]))).get(id);
+  return { get, has: (id: string) => Boolean(get(id)),
+    placed: (id: string) => groups.some(group => group.placed.has(id)),
+    *keys() { for (const group of groups) yield* group.entries.keys(); },
+    *values() { for (const group of groups) yield* group.entries.values(); } };
+}
+
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
   resourceActionsRef, extraChipHeight = 0,
   category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onRevealItem
@@ -165,16 +198,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const canRecordFirstProcessArrival = category === 'grinding' && Boolean(onFirstProcessArrivalChange);
   const { gate, frozen: offline } = usePlanningBoardOffline();
   const frozen = isPlanningBoardWriteBlocked(offline, gate);
-  const bars = useMemo(() => new Map(columns.flatMap(column => column.parts.flatMap(part => part.units.flat().map(tile => {
-    const canRecord = !tile.item.standardHoursMissing && (tile.item.isFirstProcess ? canRecordFirstProcessArrival : canRecordArrival);
-    // Shelf drops use the arrived bar's placement rules when the shelf can record arrival first.
-    const arrivalPending = !canRecord && (tile.arrivalPending || (category === 'grinding' && !tile.placed));
-    const bar: GanttBar = { item: tile.item, resource: tile.resource ?? '未設定', partKey: part.key,
-      arrivalPending, due: column.due, start: null, end: null, unknown: true, tone: tile.late ? 'late' : 'planned', overlaps: [], flagged: false };
-    return [tile.item.itemId, { ...bar, laneIndex: tile.laneIndex }] as const;
-  })))), [columns, category, canRecordArrival, canRecordFirstProcessArrival]);
-  const placedIds = useMemo(() => new Set(columns.flatMap(column => column.parts.flatMap(part => part.units.flat()
-    .filter(tile => tile.placed).map(tile => tile.item.itemId)))), [columns]);
+  const columnBars = useMemo(() => shelfColumnBars(category, canRecordArrival, canRecordFirstProcessArrival), [category, canRecordArrival, canRecordFirstProcessArrival]);
+  const bars = useMemo(() => shelfBars(columns, columnBars), [columns, columnBars]);
   const signature = (bar: GanttBar) => JSON.stringify([bar.item.itemRevision, bar.item.version]);
   useEffect(() => {
     if (enteredOnly && entered?.selectedBars.size) { setSelected(current => current.size ? new Set() : current); setCompletedSelected(null); }
@@ -448,7 +473,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     clickTile: (id: string) => {
       if (!bars.get(id)?.item.isCompleted) {
         // A click that ends a drag only clears the drag; it must not scroll back to the old bar.
-        if (!suppressClick.current && !selected.has(id) && placedIds.has(id)) onRevealItem?.(id);
+        if (!suppressClick.current && !selected.has(id) && bars.placed(id)) onRevealItem?.(id);
         toggle([id]);
         return;
       }

@@ -97,11 +97,13 @@ function alternateSlot(
   return { piece: item, key, checked: selected.has(key) };
 }
 
+export type AlternateBlock = { checked: Set<string>; block: GrindingPlanningBoardItem[]; stable?: boolean };
+
 /** Fixed slots keep their lane indices while selected units form a single block in the first movable slots. */
 export function alternateLane<T extends GrindingPlanningBoardBar>(
   lane: readonly T[], resource: string, seibanRanks: ReadonlyMap<string, number>,
   selected: ReadonlyMap<string, number>, visible: (item: GrindingPlanningBoardItem) => boolean,
-  turns?: ReadonlyMap<string, number>
+  turns?: ReadonlyMap<string, number>, cache?: AlternateBlock
 ): readonly T[] {
   const parts = new Map<string, AlternatePart>();
   const slots: number[] = [];
@@ -126,7 +128,21 @@ export function alternateLane<T extends GrindingPlanningBoardBar>(
   // A completed unit leaves a gap in its part's rounds. Stable sorting keeps part order within a round.
   const block = checked.flatMap(part => [...part.units.values()].map((bars, index) => ({
     position: bars[0]!.piecePosition ?? index + 1, bars: bars.sort(compareUnits)
-  }))).sort((a, b) => a.position - b.position).flatMap(unit => unit.bars) as T[];
+  }))).sort((a, b) => a.position - b.position).flatMap(unit => unit.bars);
+  if (cache) {
+    cache.block = block;
+    // With unique, explicit unit positions, pinning only removes a turn.
+    cache.stable = checked.every(part => {
+      const positions = new Set<number>();
+      for (const bars of part.units.values()) {
+        const first = bars[0]!;
+        if (bars.length !== 1 || first.fseiban !== part.item.fseiban || first.piecePosition == null || positions.has(first.piecePosition)) return false;
+        positions.add(first.piecePosition);
+      }
+      return true;
+    });
+    for (const item of block) cache.checked.add(item.itemId);
+  }
   const replacements = [...block, ...movable.filter(entry => !entry.checked).map(entry => entry.item)];
   if (slots.every((slot, index) => lane[slot] === replacements[index])) return lane;
   const result = [...lane];
@@ -155,9 +171,9 @@ export function laneAlternation(options: LaneSelection) {
     return state ? byState.get(state)! : fallback;
   };
   const visible = (item: GrindingPlanningBoardItem) => active(item) && isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
-  const order = <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string) => {
+  const order = <T extends GrindingPlanningBoardBar>(lane: readonly T[], resource: string, cache?: AlternateBlock) => {
     const { ranks, selected, turns } = prepared(resource);
-    return selected.size ? alternateLane(lane, resource, ranks, selected, visible, turns) : lane;
+    return selected.size ? alternateLane(lane, resource, ranks, selected, visible, turns, cache) : lane;
   };
   /** The lane without this piece's pin, when alternation alone keeps the piece at the same index. */
   const unpinned = (lane: readonly GrindingPlanningBoardBar[], index: number, resource: string) => {

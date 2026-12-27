@@ -155,3 +155,33 @@ export function buildPlanningBoardSeibanShelf(
       Math.min(Infinity, ...ranked.map(([, rank]) => rank))]];
   }).sort(byRank).map(([column]) => column);
 }
+
+/** Preserve the part, unit and tile identities outside the shifted alternate range. */
+/** What a tile takes from its bar, apart from the lane number. */
+export const sameShelfBar = (a: GanttBar, b: GanttBar) => a.item === b.item && a.tone === b.tone && a.arrivalPending === b.arrivalPending;
+
+export function updateShelfLanes(column: SeibanShelfColumn, before: readonly GanttBar[], after: readonly GanttBar[]) {
+  if (before.length !== after.length) return;
+  const lanes = new Map<string, number>();
+  for (let i = 0; i < after.length; i++) {
+    const bar = after[i]!;
+    if (!sameShelfBar(before[i]!, bar)) return;
+    if (bar.alternateIndex != null) lanes.set(bar.item.itemId, bar.alternateIndex);
+  }
+  let changed = false;
+  const parts = column.parts.map(part => {
+    let units: SeibanShelfTile[][] | undefined;
+    part.units.forEach((unit, i) => {
+      let tiles: SeibanShelfTile[] | undefined;
+      unit.forEach((tile, j) => {
+        const laneIndex = lanes.get(tile.item.itemId);
+        if (laneIndex !== tile.laneIndex) (tiles ??= unit.slice())[j] = { ...tile, laneIndex };
+      });
+      if (tiles) (units ??= part.units.slice())[i] = tiles;
+    });
+    if (!units) return part;
+    changed = true;
+    return { ...part, units };
+  });
+  return changed ? { ...column, parts } : column;
+}
