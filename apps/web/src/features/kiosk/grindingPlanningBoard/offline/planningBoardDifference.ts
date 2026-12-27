@@ -1,4 +1,4 @@
-import { sharePlanningBoardItem } from '../usePlanningBoardQueryData';
+import { internPlanningBoardItem, sharePlanningBoardItem } from '../usePlanningBoardQueryData';
 
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
 
@@ -38,7 +38,7 @@ export function restore(base: Board, delta: Delta): Board {
   if (delta.changed || delta.removed || delta.order) {
     const rows = new Map(base.items.map(row => [row.itemId, row]));
     for (const id of delta.removed ?? []) rows.delete(id);
-    for (const row of delta.changed ?? []) rows.set(row.itemId, row);
+    for (const row of delta.changed ?? []) rows.set(row.itemId, internPlanningBoardItem(row, board.category));
     board.items = delta.order ? delta.order.map(id => rows.get(id)!) : [...rows.values()];
   }
   return board;

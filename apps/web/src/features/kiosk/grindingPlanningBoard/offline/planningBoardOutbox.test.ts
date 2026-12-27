@@ -251,6 +251,32 @@ if (writeSplitRecord) {
     expect(boards.size).toBe(0);
   });
 
+  it('shares cutting and all bases and restores the same changed row after five minutes', async () => {
+    const writer = openOutbox('d', changed, () => true);
+    const cutting = { ...base.board, category: 'cutting' as const,
+      items: ['common', 'edited'].map(itemId => ({ ...base.board.items[0]!, itemId })) };
+    await writer.commit(data => {
+      data.bases.cutting = cutting;
+      data.bases.all = { ...structuredClone(cutting), category: 'all' };
+    });
+    expect(boards.size).toBe(2);
+    const edited = { ...cutting.items[1]!, itemRevision: 'r2' };
+    await writer.commit(data => {
+      data.bases.cutting = { ...cutting, items: [cutting.items[0]!, edited] };
+    });
+    expect(boards.size).toBe(2);
+    const box = openOutbox('d', changed, () => true);
+    const first = await box.read();
+    expect(first.bases.cutting.items[0]).toBe(first.bases.all.items[0]);
+    expect(first.bases.cutting.items[1]).toStrictEqual(edited);
+    expect(first.bases.all.items[1]).toStrictEqual(cutting.items[1]);
+    vi.setSystemTime(Date.now() + 300_000);
+    const second = await box.read();
+    expect(second).not.toBe(first);
+    expect(second.bases.cutting.items[1]).toBe(first.bases.cutting.items[1]);
+    expect(second.bases.all.items[1]).toBe(first.bases.all.items[1]);
+  });
+
   it('keeps the rows it already has when a full read finds the same boards', async () => {
     const other = { ...base.board, siteKey: 'other', items: base.board.items.map(row => ({ ...row })) };
     const writer = openOutbox('d', changed, () => true);

@@ -5,6 +5,7 @@ import { getKioskGrindingPlanningBoardSnapshot } from '../../../api/domains/prod
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 
 import { useItemPass } from './planningBoardItemChanges';
+import { internPlanningBoard, sharePlanningBoard } from './usePlanningBoardQueryData';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
@@ -42,7 +43,8 @@ export function usePlanningBoardChainItems(params: KioskGrindingPlanningBoardQue
   const chainKey = [...planningBoardChainCompletedKey, queryParams];
   const query = useQuery({
     queryKey: chainKey,
-    queryFn: () => getKioskGrindingPlanningBoardSnapshot(queryParams),
+    queryFn: async () => internPlanningBoard(await getKioskGrindingPlanningBoardSnapshot(queryParams)),
+    structuralSharing: sharePlanningBoard,
     enabled,
     // Show what the shelf already loaded at once; the request still runs, so the strip stays as fresh as before.
     // After a failed request, keep waiting for a retry instead of settling on the shelf's copy.
