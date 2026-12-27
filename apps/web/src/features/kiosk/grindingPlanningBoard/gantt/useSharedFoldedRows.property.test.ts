@@ -4,10 +4,10 @@ import { StrictMode } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { planningBoardPieceRanges, usePlanningBoardPieceRanges } from './planningBoardChainStripBars';
-import { foldedChipLines, layoutForwardRowChips } from './planningBoardChipStrips';
+import { layoutForwardRowChips } from './planningBoardChipStrips';
 import { nextWorkingStart, placeForward, type GanttBar, type GanttLayout, type GanttRow } from './planningBoardGanttLayout';
 import { buildSingleResourceTicks, singleResourceTickReader } from './planningBoardSingleResourceTicks';
-import { buildSingleResourceWindows, foldSingleResourceRows } from './planningBoardSingleResourceWindows';
+import { buildSingleResourceWindows, foldedBarStart, foldSingleResourceRows } from './planningBoardSingleResourceWindows';
 import { useSharedFoldedRows } from './useSharedFoldedRows';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -74,7 +74,8 @@ it('matches full folds, ticks and chip heights after edits, clock steps and unor
         const entry = hook.result.current.get(key)!;
         expect(entry.display.ticks).toEqual(allTicks[i]);
         expect(entry.row).toEqual(expected[i]);
-        if (entry.clipWindow) expect(foldedChipLines(entry.members.bars, chips, placements, entry.clipWindow, dayWidth))
+        const clip = entry.clipWindow;
+        if (clip) expect(layoutForwardRowChips(entry.members.bars, chips, placements, clip.start, dayWidth, bar => foldedBarStart(bar, clip)).lines)
           .toEqual(layoutForwardRowChips(expected[i]!.bars, chips, placements, windows[i]!.start, dayWidth).lines);
         if (edit !== 5) expect(hook.result.current.get(`305:single:${i}`)).toBe(before.get(`305:single:${i}`));
         if (edit === 0) {

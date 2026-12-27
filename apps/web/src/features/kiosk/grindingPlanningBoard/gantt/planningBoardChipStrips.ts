@@ -1,5 +1,3 @@
-import { foldedBarStart, type SingleResourceWindow } from './planningBoardSingleResourceWindows';
-
 import type { KioskResourceProgressProcessChip } from '../../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -94,35 +92,10 @@ export function layoutChipStrips<T extends { left: number; chips: readonly Kiosk
   return { strips: placed, lines: lastOnLine.length };
 }
 
-// In time order, the first collision fixes the height at two lines. No truncation can reduce it.
-export function foldedChipLines(bars: readonly GanttBar[], chipsByPart: PlanningBoardProcessChipsByPart,
-  placementByPart: PlanningBoardPlacementByPart, window: SingleResourceWindow, dayWidth: number) {
-  const seen = new Set<string>();
-  let next = -Infinity;
-  for (const bar of bars) {
-    if (bar.item.kind === 'test' || seen.has(bar.partKey)) continue;
-    const chips = chipsByPart.get(bar.partKey);
-    const badge = planningBoardBadgeWidth(placementByPart.get(bar.partKey) ?? bar.item.placement);
-    if (!chips?.length && !badge) continue;
-    const left = (foldedBarStart(bar, window)! - window.start) * dayWidth;
-    if (left < next) return CHIP_STRIP_FIT.maxLines;
-    seen.add(bar.partKey);
-    let width = badge + (badge && chips?.length ? CHIP_GAP : 0);
-    let done = 0;
-    if (chips) for (const chip of chips) {
-      if (chip.isCompleted) done++;
-      else width += chipWidth(chip.resourceCd) + CHIP_GAP;
-    }
-    if (done) width += chipWidth(doneChipLabel(done)) + CHIP_GAP;
-    next = left + width + STRIP_GAP;
-  }
-  return seen.size ? 1 : 0;
-}
-
 // One chip strip per part under its first bar: completed chips fold into 「済N」, at most two lines, and what still does not fit becomes 「+N」.
 export function layoutForwardRowChips(bars: readonly GanttBar[], chipsByPart: PlanningBoardProcessChipsByPart,
-  placementByPart: PlanningBoardPlacementByPart, start: number, dayWidth: number) {
-  const barStart = (bar: GanttBar) => bar.unknown ? bar.start : bar.segments?.[0]?.start;
+  placementByPart: PlanningBoardPlacementByPart, start: number, dayWidth: number,
+  barStart = (bar: GanttBar) => bar.unknown ? bar.start : bar.segments?.[0]?.start) {
   const placementOf = (bar: GanttBar) => placementByPart.get(bar.partKey) ?? (bar.item.kind !== 'test' ? bar.item.placement : null) ?? null;
   const firstBars = new Map<string, GanttBar & { start: number }>();
   for (const bar of bars) {

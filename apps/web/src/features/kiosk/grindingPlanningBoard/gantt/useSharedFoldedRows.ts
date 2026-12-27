@@ -7,7 +7,7 @@ import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
 import type { SingleRowTicks } from './planningBoardSingleResourceTicks';
 
 type Ticks = SingleRowTicks[] | ((index: number) => SingleRowTicks);
-type Display = { window: SingleResourceWindow; ticks: SingleRowTicks };
+type Display = { window: SingleResourceWindow; readonly ticks: SingleRowTicks; readonly built?: SingleRowTicks };
 export type FoldedRow = {
   source: GanttRow; members: GanttRow; readonly row: GanttRow; display: Display;
   clipWindow?: SingleResourceWindow;
@@ -26,7 +26,8 @@ export function foldedLinkBar(bar: GanttBar, window: SingleResourceWindow, dayWi
 }
 
 function rowDisplay(window: SingleResourceWindow, ticks: Ticks, index: number): Display {
-  return { window, get ticks() { return typeof ticks === 'function' ? ticks(index) : ticks[index]!; } };
+  let built: SingleRowTicks | undefined;
+  return { window, get built() { return built; }, get ticks() { return built ??= typeof ticks === 'function' ? ticks(index) : ticks[index]!; } };
 }
 
 export function readFoldedRow(members: GanttRow, window: SingleResourceWindow, dayWidth: number) {
@@ -83,7 +84,12 @@ export function useSharedFoldedRows(rows: readonly GanttRow[] | undefined, windo
         const key = `${source.key}:single:${window.key}`;
         const old = last?.entries.get(key);
         const before = old && last?.dayWidth === dayWidth && sameGanttValue(old.display.window, window) ? old : undefined;
-        const display = before && last?.ticks === ticks ? before.display : rowDisplay(window, ticks, index);
+        let display = before?.display;
+        if (!display || last?.ticks !== ticks) {
+          const next = rowDisplay(window, ticks, index);
+          // A drawn row keeps its display when a later end day leaves its own ticks as they were.
+          if (!display?.built || !sameGanttValue(display.built, next.ticks)) display = next;
+        }
         if (before?.source === source && display === before.display) {
           entries.set(key, before);
           return;

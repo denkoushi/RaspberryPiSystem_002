@@ -55,7 +55,7 @@ import { usePlanningBoardChainPartChange, usePlanningBoardChainVisibility } from
 import { usePlanningBoardGanttBlankTap } from './usePlanningBoardGanttBlankTap';
 import { usePlanningBoardCurrentPieceActions, usePlanningBoardLaneAt, usePlanningBoardResourceLabel } from './usePlanningBoardGanttCallbacks';
 import { usePlanningBoardGanttPan } from './usePlanningBoardGanttPan';
-import { usePlanningBoardFoldedRowWindow, usePlanningBoardGanttWindow } from './usePlanningBoardGanttWindow';
+import { usePlanningBoardFoldedRowWindow, usePlanningBoardGanttWindow, usePlanningBoardKeyboardNavigation } from './usePlanningBoardGanttWindow';
 import { usePlanningBoardHeadShiftDrag, usePlanningBoardHeadShiftPreview } from './usePlanningBoardHeadShift';
 import { planningBoardCanMount, usePlanningBoardMountDoubleTap } from './usePlanningBoardMountDoubleTap';
 import { usePlanningBoardRemovedChipHeight } from './usePlanningBoardRemovedChipHeight';
@@ -275,7 +275,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const content = useRef<HTMLDivElement>(null);
   const { elements: rowElements, registerRow, active: foldedWindowActive, nearby: nearbyFoldedRows } =
     usePlanningBoardFoldedRowWindow(viewport, foldedRows.size > 12);
-  const [keyboardNavigation, setKeyboardNavigation] = useState(false);
+  const keyboardNavigation = usePlanningBoardKeyboardNavigation(foldedWindowActive);
   // A drag snapshot includes every continuation of a bar visible at pointer-down.
   const mountedRows = useMemo(() => {
     if (!foldedWindowActive || keyboardNavigation) return null;
@@ -533,8 +533,6 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
       {/* An opaque background lets Chromium scroll this pane on the compositor at DPR 1; a transparent one repaints the whole pane per scroll step (0.40 s vs 0.07 s on the 4K Pi 4). */}
       <div ref={viewport} data-gantt-viewport onScroll={(event) => { persistence?.scroll('gantt', event.currentTarget); queuePopover.current?.closeUnlessPinned(); updateWindow(); }} className={clsx('relative overflow-auto bg-slate-900', fitPane ? 'min-h-0 flex-1 overscroll-contain' : 'min-h-48')}
         style={{ height: fitPane ? undefined : viewportHeight ?? undefined, overflowAnchor: 'none', scrollPaddingBottom: `${bottomInset}px` }} tabIndex={0} aria-label="ガントの日付と工程"
-        onKeyDownCapture={event => { if (foldedWindowActive && event.key === 'Tab') setKeyboardNavigation(true); }}
-        onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setKeyboardNavigation(false); }}
         {...blankTap} onPointerDown={startPan} {...headShift.handlers}
         onAuxClick={(event) => { if (event.button === 1) event.preventDefault(); }}>
         <div ref={content} className="relative isolate" style={{ width: labelWidth + width, paddingBottom: bottomInset }}>

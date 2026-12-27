@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
-import { CHIP_LINE_HEIGHT, foldedChipLines, layoutForwardRowChips } from './planningBoardChipStrips';
+import { CHIP_LINE_HEIGHT, layoutForwardRowChips } from './planningBoardChipStrips';
+import { foldedBarStart } from './planningBoardSingleResourceWindows';
 import { usePersistedPlanningBoardResourceChips } from './usePersistedPlanningBoardResourceChips';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
@@ -33,9 +34,9 @@ export function usePlanningBoardRemovedChipHeight({ forward, groups, foldedRows,
           chipsByPart.get(partKey) === old.chipsByPart.get(partKey) && placementByPart.get(partKey) === old.placementByPart.get(partKey)))) {
         result.set(row, cached);
       } else {
-        result.set(row, folded?.clipWindow
-          ? foldedChipLines(row.bars, chipsByPart, placementByPart, folded.clipWindow, dayWidth)
-          : layoutForwardRowChips(row.bars, chipsByPart, placementByPart, folded?.display.window.start ?? layoutStart, dayWidth).lines);
+        const clip = folded?.clipWindow;
+        result.set(row, layoutForwardRowChips(row.bars, chipsByPart, placementByPart, folded?.display.window.start ?? layoutStart, dayWidth,
+          clip && (bar => foldedBarStart(bar, clip))).lines);
       }
     }
     return result;
