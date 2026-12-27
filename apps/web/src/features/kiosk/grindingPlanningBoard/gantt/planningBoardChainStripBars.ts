@@ -33,11 +33,12 @@ export function planningBoardPieceQuantity(item: GrindingPlanningBoardItem, rang
 
 const EMPTY_PIECE_RANGES: ReadonlyMap<string, string> = new Map();
 
-function planningBoardPieceRanges(items: Iterable<GrindingPlanningBoardItem>): ReadonlyMap<string, string> {
+export function planningBoardPieceRanges(items: Iterable<GrindingPlanningBoardItem>, parents?: Set<string>): ReadonlyMap<string, string> {
   const groups = new Map<string, GrindingPlanningBoardItem[]>();
   for (const item of items) {
     if (item.kind !== 'piece' || !item.parentItemId) continue;
     const key = planningBoardProcessGroupKey(item);
+    if (parents && !parents.has(key)) continue;
     const group = groups.get(key);
     if (group) group.push(item);
     else groups.set(key, [item]);
@@ -71,15 +72,54 @@ function planningBoardPieceRanges(items: Iterable<GrindingPlanningBoardItem>): R
   return ranges.size ? ranges : EMPTY_PIECE_RANGES;
 }
 
+type PieceRanges = { pieces: GrindingPlanningBoardItem[]; ranges: ReadonlyMap<string, string> };
+const byInput = new WeakMap<readonly GrindingPlanningBoardItem[] | GanttLayout['groups'], PieceRanges>();
+
+function samePiece(a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) {
+  return a === b || (a.itemId === b.itemId && a.parentItemId === b.parentItemId && a.pieceId === b.pieceId &&
+    a.piecePosition === b.piecePosition && a.parentPlannedQuantity === b.parentPlannedQuantity &&
+    (a.quantity ?? a.plannedQuantity) === (b.quantity ?? b.plannedQuantity));
+}
+
+function updatePieceRanges(pieces: GrindingPlanningBoardItem[], previous: PieceRanges | null): ReadonlyMap<string, string> {
+  if (!previous) return planningBoardPieceRanges(pieces);
+  if (pieces.length === previous.pieces.length && pieces.every((item, i) => samePiece(item, previous.pieces[i]!))) return previous.ranges;
+
+  const old = new Map<string, GrindingPlanningBoardItem>();
+  for (const item of previous.pieces) old.set(item.itemId, item);
+  const changed = new Set<string>();
+  const seen = new Set<string>();
+  for (const item of pieces) {
+    seen.add(item.itemId);
+    const before = old.get(item.itemId);
+    if (!before || !samePiece(before, item)) {
+      if (before) changed.add(before.parentItemId!);
+      changed.add(item.parentItemId!);
+    }
+  }
+  for (const [id, item] of old) if (!seen.has(id)) changed.add(item.parentItemId!);
+  // Duplicate ids have no unambiguous parent. Group bulk replacements in one pass.
+  if (old.size !== previous.pieces.length || seen.size !== pieces.length || changed.size > 32) return planningBoardPieceRanges(pieces);
+  if (!changed.size) return previous.ranges;
+  const ranges = new Map(previous.ranges);
+  for (const [id, item] of old) if (changed.has(item.parentItemId!)) ranges.delete(id);
+  for (const [id, label] of planningBoardPieceRanges(pieces, changed)) ranges.set(id, label);
+  return ranges.size ? ranges : EMPTY_PIECE_RANGES;
+}
+
 export function usePlanningBoardPieceRanges(items: readonly GrindingPlanningBoardItem[] | undefined, layout: GanttLayout): ReadonlyMap<string, string> {
   const groups = items ? undefined : layout.groups;
-  const previousRanges = useRef(EMPTY_PIECE_RANGES);
-  const ranges = useMemo(() => {
-    const next = planningBoardPieceRanges(items ?? (groups ?? [])
-      .flatMap((group) => group.rows.flatMap((row) => planningBoardNormalItems(row.bars))));
-    const previous = previousRanges.current;
-    return next.size === previous.size && [...next].every(([id, label]) => previous.get(id) === label) ? previous : next;
+  const previous = useRef<PieceRanges | null>(null);
+  const result = useMemo(() => {
+    const input = items ?? groups!;
+    const shared = byInput.get(input);
+    if (shared) return shared;
+    const pieces = (items ?? groups!.flatMap(group => group.rows.flatMap(row => planningBoardNormalItems(row.bars))))
+      .filter(item => item.kind === 'piece' && item.parentItemId);
+    const next = { pieces, ranges: updatePieceRanges(pieces, previous.current) };
+    byInput.set(input, next);
+    return next;
   }, [items, groups]);
-  useLayoutEffect(() => { previousRanges.current = ranges; }, [ranges]);
-  return ranges;
+  useLayoutEffect(() => { previous.current = result; }, [result]);
+  return result.ranges;
 }

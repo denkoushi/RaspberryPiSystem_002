@@ -1,3 +1,5 @@
+import { foldedBarStart, type SingleResourceWindow } from './planningBoardSingleResourceWindows';
+
 import type { KioskResourceProgressProcessChip } from '../../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -12,7 +14,11 @@ export type ChipStripFit = { maxLines: number; collapseDone: boolean };
 /** The board's choice: fold completed chips and use at most two lines, so lanes stay short. */
 export const CHIP_STRIP_FIT: ChipStripFit = { maxLines: 2, collapseDone: true };
 
-const chipWidth = (text: string) => [...text].reduce((sum, char) => sum + (char.charCodeAt(0) > 0xff ? 11 : 7), 0) + 12;
+function chipWidth(text: string) {
+  let width = 12;
+  for (const char of text) width += char.charCodeAt(0) > 0xff ? 11 : 7;
+  return width;
+}
 /** Reserve the placement badge's text, pin and gaps using the same conservative glyph widths as process chips. */
 export function planningBoardBadgeWidth(placement: GrindingPlanningBoardItem['placement']): number {
   const shelves = placement?.shelves;
@@ -86,6 +92,31 @@ export function layoutChipStrips<T extends { left: number; chips: readonly Kiosk
     lastOnLine[line] = next;
   }
   return { strips: placed, lines: lastOnLine.length };
+}
+
+// In time order, the first collision fixes the height at two lines. No truncation can reduce it.
+export function foldedChipLines(bars: readonly GanttBar[], chipsByPart: PlanningBoardProcessChipsByPart,
+  placementByPart: PlanningBoardPlacementByPart, window: SingleResourceWindow, dayWidth: number) {
+  const seen = new Set<string>();
+  let next = -Infinity;
+  for (const bar of bars) {
+    if (bar.item.kind === 'test' || seen.has(bar.partKey)) continue;
+    const chips = chipsByPart.get(bar.partKey);
+    const badge = planningBoardBadgeWidth(placementByPart.get(bar.partKey) ?? bar.item.placement);
+    if (!chips?.length && !badge) continue;
+    const left = (foldedBarStart(bar, window)! - window.start) * dayWidth;
+    if (left < next) return CHIP_STRIP_FIT.maxLines;
+    seen.add(bar.partKey);
+    let width = badge + (badge && chips?.length ? CHIP_GAP : 0);
+    let done = 0;
+    if (chips) for (const chip of chips) {
+      if (chip.isCompleted) done++;
+      else width += chipWidth(chip.resourceCd) + CHIP_GAP;
+    }
+    if (done) width += chipWidth(doneChipLabel(done)) + CHIP_GAP;
+    next = left + width + STRIP_GAP;
+  }
+  return seen.size ? 1 : 0;
 }
 
 // One chip strip per part under its first bar: completed chips fold into 「済N」, at most two lines, and what still does not fit becomes 「+N」.

@@ -26,11 +26,12 @@ export function buildSingleResourceWindows(origin: number, end: number, scale: n
     }
     return windows;
   }
+  const shifts = workingPeriods(hours, pausesForBreaks);
   const minRows = Math.ceil(hours * 3 / 6);
   let periods: Period[] = [];
   let remaining = 360 / 1440;
   for (let day = Math.floor(origin + EPSILON); day < origin + 3660; day++) {
-    for (const period of workingPeriods(hours, pausesForBreaks)) {
+    for (const period of shifts) {
       let cursor = Math.max(origin, day + period.start);
       const periodEnd = day + period.end;
       while (cursor < periodEnd - EPSILON) {
@@ -61,12 +62,57 @@ export function singleResourceWindowTime(window: SingleResourceWindow, time: num
   return window.start + elapsed;
 }
 
-export function clipSingleResourceBar(bar: GanttBar, window: SingleResourceWindow, dayWidth: number): GanttBar | null {
-  const clip = <T extends Period>(segments: T[]): T[] => segments.flatMap((segment) => window.periods.flatMap((period) => {
+/** The first visible segment, without making clipped copies for row height and marks. */
+export function foldedBarStart(bar: GanttBar, window: SingleResourceWindow): number | undefined {
+  for (const segment of bar.segments ?? []) for (const period of window.periods) {
     const start = Math.max(period.start, segment.start);
-    const end = Math.min(period.end, segment.end);
-    return end > start + EPSILON ? [{ ...segment, start: singleResourceWindowTime(window, start), end: singleResourceWindowTime(window, end) }] : [];
-  }));
+    if (Math.min(period.end, segment.end) > start + EPSILON) return singleResourceWindowTime(window, start);
+  }
+}
+
+/** Only ordered, disjoint intervals with known bounds support the two binary searches. */
+export function canIndexFoldedBars(bars: readonly GanttBar[]) {
+  let end = -Infinity;
+  for (const bar of bars) {
+    if (bar.unknown || bar.start == null || bar.end == null || !Number.isFinite(bar.start) ||
+      !Number.isFinite(bar.end) || bar.start < end || bar.end < bar.start) return false;
+    end = bar.start;
+    for (const segment of bar.segments ?? []) {
+      if (!(segment.start >= end && segment.end >= segment.start && segment.end <= bar.end)) return false;
+      end = segment.end;
+    }
+    end = bar.end;
+  }
+  return true;
+}
+
+export function foldedBarBounds(bars: readonly GanttBar[], window: SingleResourceWindow) {
+  let low = 0, high = bars.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (bars[mid]!.end! <= window.start) low = mid + 1;
+    else high = mid;
+  }
+  const first = low;
+  high = bars.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (bars[mid]!.start! < window.end) low = mid + 1;
+    else high = mid;
+  }
+  return { first, limit: low };
+}
+
+export function clipSingleResourceBar(bar: GanttBar, window: SingleResourceWindow, dayWidth: number): GanttBar | null {
+  const clip = <T extends Period>(segments: T[]): T[] => {
+    const result: T[] = [];
+    for (const segment of segments) for (const period of window.periods) {
+      const start = Math.max(period.start, segment.start);
+      const end = Math.min(period.end, segment.end);
+      if (end > start + EPSILON) result.push({ ...segment, start: singleResourceWindowTime(window, start), end: singleResourceWindowTime(window, end) });
+    }
+    return result;
+  };
   const segments = clip(bar.unknown && bar.start != null ? [{ start: bar.start, end: bar.start + 70 / dayWidth }] : bar.segments ?? []);
   if (!segments.length) return null;
   return { ...bar,
@@ -79,14 +125,18 @@ export function clipSingleResourceBar(bar: GanttBar, window: SingleResourceWindo
     ...(bar.opSegments ? { opSegments: clip(bar.opSegments) } : {}) };
 }
 
+export function foldSingleResourceConnectors(row: GanttRow, window: SingleResourceWindow) {
+  return row.connectors.flatMap((link) => {
+    const start = Math.max(window.start, link.start);
+    const end = Math.min(window.end, link.end);
+    return end > start ? [{ start: singleResourceWindowTime(window, start), end: singleResourceWindowTime(window, end) }] : [];
+  });
+}
+
 export function foldSingleResourceRow(row: GanttRow, window: SingleResourceWindow, dayWidth: number): GanttRow {
   return { ...row, key: `${row.key}:single:${window.key}`,
     bars: row.bars.flatMap((bar) => clipSingleResourceBar(bar, window, dayWidth) ?? []),
-    connectors: row.connectors.flatMap((link) => {
-      const start = Math.max(window.start, link.start);
-      const end = Math.min(window.end, link.end);
-      return end > start ? [{ start: singleResourceWindowTime(window, start), end: singleResourceWindowTime(window, end) }] : [];
-    }) };
+    connectors: foldSingleResourceConnectors(row, window) };
 }
 
 /** Fold chronological, non-overlapping windows using a start-time index and active bars. */

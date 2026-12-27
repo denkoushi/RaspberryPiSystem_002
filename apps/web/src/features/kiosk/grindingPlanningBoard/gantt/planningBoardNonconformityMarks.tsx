@@ -1,10 +1,14 @@
-import { createContext, useContext, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 
 import { normalizeWorkInstructionPartNumber } from '../../../../lib/workInstructionRules';
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 
-import { isNormalGanttBar, planningBoardBarStart, type GanttGroup } from './planningBoardGanttLayout';
+import { isNormalGanttBar, planningBoardBarStart, type GanttGroup, type GanttRow } from './planningBoardGanttLayout';
+import { foldedBarStart } from './planningBoardSingleResourceWindows';
 
+import type { FoldedRow } from './useSharedFoldedRows';
+
+type Mark = { part: string; key: string; start: number };
 const NONE: ReadonlySet<string> = new Set();
 
 /** The bars that carry the nonconformity triangle, by planningBoardNonconformityMarkKey. */
@@ -14,24 +18,39 @@ export const PlanningBoardNonconformityMarksContext = createContext(NONE);
 export const planningBoardNonconformityMarkKey = (rowKey: string, itemId: string) => `${rowKey}\n${itemId}`;
 
 /** One triangle per machine and 品番, on its first bar not yet completed. The content of the window depends on nothing else. */
-export function PlanningBoardNonconformityMarksProvider({ groups, children }: { groups: readonly GanttGroup[]; children: ReactNode }) {
+export function PlanningBoardNonconformityMarksProvider({ groups, foldedRows, children }: {
+  groups: readonly GanttGroup[]; foldedRows?: ReadonlyMap<string, FoldedRow>; children: ReactNode
+}) {
   const nonconformities = useContext(PlanningBoardNonconformitiesContext);
+  const marks = useMemo(() => {
+    const cache = new WeakMap<GanttRow, Mark[]>();
+    return (row: GanttRow, window?: FoldedRow['clipWindow']) => {
+      const cached = cache.get(row);
+      if (cached) return cached;
+      const result: Mark[] = [];
+      for (const bar of row.bars) {
+        if (!isNormalGanttBar(bar) || bar.item.isCompleted || (!bar.unknown && bar.segments?.length === 0)) continue;
+        if (!planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length) continue;
+        const start = window ? foldedBarStart(bar, window)! : planningBoardBarStart(bar);
+        if (!Number.isFinite(start)) continue;
+        const part = `${bar.resource}\n${normalizeWorkInstructionPartNumber(bar.item.fhincd)}`;
+        result.push({ part, key: planningBoardNonconformityMarkKey(row.key, bar.item.itemId), start });
+      }
+      cache.set(row, result);
+      return result;
+    };
+  }, [nonconformities]);
+  const previous = useRef(NONE);
   const next = useMemo(() => {
     if (nonconformities.size === 0) return NONE;
-    const first = new Map<string, { key: string; start: number }>();
-    for (const { rows } of groups) for (const row of rows) for (const bar of row.bars) {
-      if (!isNormalGanttBar(bar) || bar.item.isCompleted) continue;
-      if (bar.segments?.length === 0 && !bar.unknown) continue; // A bar of 0 minutes is not drawn.
-      const start = planningBoardBarStart(bar);
-      if (!Number.isFinite(start) || planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length === 0) continue;
-      const part = `${bar.resource}\n${normalizeWorkInstructionPartNumber(bar.item.fhincd)}`;
-      const found = first.get(part);
-      if (!found || start < found.start) first.set(part, { key: planningBoardNonconformityMarkKey(row.key, bar.item.itemId), start });
+    const first = new Map<string, Mark>();
+    for (const { rows } of groups) for (const row of rows) for (const mark of marks(row, foldedRows?.get(row.key)?.clipWindow)) {
+      const found = first.get(mark.part);
+      if (!found || mark.start < found.start) first.set(mark.part, mark);
     }
-    return new Set([...first.values()].map(({ key }) => key));
-  }, [groups, nonconformities]);
-  // Rows re-render only when a triangle moves, not on every layout change.
-  const previous = useRef(next);
-  if (next.size !== previous.current.size || [...next].some((key) => !previous.current.has(key))) previous.current = next;
-  return <PlanningBoardNonconformityMarksContext.Provider value={previous.current}>{children}</PlanningBoardNonconformityMarksContext.Provider>;
+    const keys = new Set([...first.values()].map(({ key }) => key));
+    return keys.size === previous.current.size && [...keys].every(key => previous.current.has(key)) ? previous.current : keys;
+  }, [groups, foldedRows, marks, nonconformities]);
+  useLayoutEffect(() => { previous.current = next; }, [next]);
+  return <PlanningBoardNonconformityMarksContext.Provider value={next}>{children}</PlanningBoardNonconformityMarksContext.Provider>;
 }
