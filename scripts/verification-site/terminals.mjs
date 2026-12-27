@@ -87,6 +87,8 @@ export async function openTerminal({ name, clientKey, port, profileDir, path, cl
     timezoneId: 'Asia/Tokyo',
     chromiumSandbox: false,
   });
+  // 囲いの中は外への口が無く、Chromium はいつも「つながっていない」と答える。実機は通信断の間も true のままなので、それに合わせる
+  await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => true }));
   let current = context.pages()[0] ?? (await context.newPage());
   const terminal = {
     name,

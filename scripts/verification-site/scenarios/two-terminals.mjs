@@ -44,20 +44,17 @@ await step('自主検査: 2台が同じ測定点へほぼ同時に違う値', as
   await fillEntry(ctx.s.page, ctx.session, ctx.v.sessaku01);
   await fillEntry(ctx.k.page, ctx.session, ctx.v.kensakumain);
   await Promise.all([ctx.s, ctx.k].map((d) => d.page.getByRole('button', { name: '入力を保存' }).click()));
-  await Promise.all([ctx.s, ctx.k].map((d) => d.page.waitForTimeout(3000)));
-  ctx.notices2 = { sessaku01: await notices(ctx.s.page), kensakumain: await notices(ctx.k.page) };
-  console.log(`     入れた値 ${JSON.stringify(ctx.v)}、画面の通知 ${JSON.stringify(ctx.notices2)}`);
   await until('保存で確定した DB の測定値', () => dbValue(ctx.session, 1, { saved: true }), (v) => v !== undefined && Object.values(ctx.v).some((x) => Math.abs(x - v) < 1e-6));
 });
-await step('自主検査: 最後に両方の画面と DB が同じ値', async () => {
+await step('自主検査: 断られた側に案内が出て、開き直すと DB の値になる', async () => {
   const db = await dbValue(ctx.session, 1);
-  const shown = async (d) => { await showFirstEntry(d.page); return pointButton(d.page, 1).textContent(); };
-  // 断られた側の画面に何と出ているか(入力件の見出しの文字)を記録する
-  for (const [name, d] of [['sessaku01', ctx.s], ['kensakumain', ctx.k]]) {
-    console.log(`     ${name}: 入力件の見出し「${(await d.page.getByText('入力件', { exact: true }).locator('xpath=..').innerText()).replace(/\s+/g, ' ')}」`);
-  }
-  console.log(`     DB の値 ${db}`);
-  await until('2台の画面の値', async () => [await shown(ctx.s), await shown(ctx.k)], (t) => t.every((x) => x.includes(String(db))), 90_000);
+  const loser = Math.abs(ctx.v.sessaku01 - db) < 1e-6 ? ctx.k : ctx.s;
+  // 入力件のボタンを押すと案内が消えるので、触る前に見る
+  await loser.page.getByText(/^他端末で(更新されています|既に登録された)/).first().waitFor({ timeout: 15_000 });
+  await loser.reopen(INSPECTIONS);
+  await openInspection(loser, ctx.insp);
+  await showFirstEntry(loser.page);
+  await until('開き直した画面の値', () => pointButton(loser.page, 1).textContent(), (t) => t.includes(String(db)));
 });
 await closeAll();
 finish('two-terminals');
