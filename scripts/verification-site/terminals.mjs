@@ -72,7 +72,7 @@ function browserRssMb(profileDir) {
   return Math.round(kb / 1024);
 }
 
-export async function openTerminal({ name, clientKey, port, profileDir, path }) {
+export async function openTerminal({ name, clientKey, port, profileDir, path, clock = false }) {
   const relay = await startRelay(port);
   const origin = `http://127.0.0.1:${port}`;
   const url = new URL(path, origin);
@@ -97,11 +97,11 @@ export async function openTerminal({ name, clientKey, port, profileDir, path }) 
       return relay.link;
     },
     setLink: (state) => relay.setLink(state),
-    // ページが落ちたときの開き直し(直接動かしたときに使う)
-    async reopen() {
+    // 画面を閉じて、同じ profile(端末の中身つき)で開き直す。ページが落ちたときにも使う
+    async reopen(next) {
       await current.close().catch(() => {});
       current = await context.newPage();
-      await current.goto(url.href, { waitUntil: 'domcontentloaded' });
+      await current.goto(next ? new URL(next, origin).href : url.href, { waitUntil: 'domcontentloaded' });
       return current;
     },
     async memory() {
@@ -125,6 +125,7 @@ export async function openTerminal({ name, clientKey, port, profileDir, path }) 
       await relay.close();
     },
   };
+  if (clock) await current.clock.install(); // 画面の時計を進められるようにする(定期の読み直しを待たないため)
   await current.goto(url.href, { waitUntil: 'domcontentloaded' });
   return terminal;
 }

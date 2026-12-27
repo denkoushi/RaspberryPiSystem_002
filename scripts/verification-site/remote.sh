@@ -10,8 +10,8 @@ SELF=$K/bin/remote.sh
 POD=kenshoba
 STORAGE=$K/moto/storage
 DEFAULT_DUMP=$HOME/keisoku/dump/bench_sdc_page_m.dump
-BROWSER_IMAGE=localhost/kenshoba-browser:1
-SPEC=2   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
+BROWSER_IMAGE=localhost/kenshoba-browser:2
+SPEC=3   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
 STORAGE_DIRS=(photos voice-eval knowledge-assets procedure-materials procedure-videos assembly-check-sheet-sources
   knowledge-git thumbnails pdfs pdf-pages signage-rendered part-measurement-drawings part-measurement-drawings-derivatives
   work-instruction-thumbnails assembly-procedure-images assembly-procedure-assets work-instruction-assets
@@ -120,7 +120,7 @@ ensure_pg() {
   fi
   if ! podman container exists kenshoba-pg; then
     podman run -d --pod $POD --name kenshoba-pg --label "kenshoba.spec=$SPEC" --security-opt no-new-privileges \
-      --cpus 4 --memory 2560m --memory-swap 2560m \
+      --cpus 4 --memory 2g --memory-swap 2g \
       -e POSTGRES_PASSWORD=kenshoba -e POSTGRES_DB=borrow_return -v kenshoba-pg:/var/lib/postgresql \
       docker.io/pgvector/pgvector:pg18 -c shared_buffers=1GB -c work_mem=16MB -c max_wal_size=4GB \
       -c shared_preload_libraries=pg_stat_statements >/dev/null
@@ -192,6 +192,7 @@ KIOSK_PRODUCTION_SCHEDULE_ORDER_SPLIT_ENABLED=false
 PART_MEASUREMENT_DRAWING_DIMENSION_MAP_ENABLED=true
 WEBRTC_ENABLED=true
 ALERTS_DISPATCHER_ENABLED=false
+NODE_OPTIONS=--max-old-space-size=2048
 EOF
   )
 }
@@ -220,10 +221,11 @@ prepare_storage() { # /app/storage の元(overlay の下側)。API は箱の中�
   podman unshare sh -c 'cd "$1" && shift && mkdir -p "$@" && chown -R 1000:1000 .' _ "$STORAGE" "${STORAGE_DIRS[@]}"
 }
 
+# API のメモリの使える量(NODE_OPTIONS)は本番の Pi5(8GB、上限 2240MB)に合わせる。落ちたら本番と同じく始め直す
 start_boxes() {
   local sha=$1
   podman run -d --pod $POD --name kenshoba-api --read-only --cap-drop ALL --security-opt no-new-privileges --init \
-    --memory 2g --memory-swap 2g --cpus 2 --env-file "$K/api.env" \
+    --restart always --memory 3g --memory-swap 3g --cpus 2 --env-file "$K/api.env" \
     --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g \
     --tmpfs /app/alerts:rw,nosuid,nodev,mode=1777,size=64m --tmpfs /app/power-actions:rw,nosuid,nodev,mode=1777,size=64m \
     --tmpfs /app/config:rw,nosuid,nodev,mode=1777,size=64m --tmpfs /opt/backups:rw,nosuid,nodev,mode=1777,size=256m \
@@ -248,7 +250,7 @@ wait_health() {
 
 start_terminals() {
   rm -f "$K/log/memory-"*.jsonl "$K/sock/web.sock"
-  podman run -d --pod $POD --name kenshoba-terminals --init --memory 3g --memory-swap 3g --cpus 2 \
+  podman run -d --pod $POD --name kenshoba-terminals --init --memory 2g --memory-swap 2g --cpus 2 \
     --oom-score-adj 500 -v "$K/bin:/pw/k:ro" -v "$K/log:/out" -v "$K/sock:/sock" \
     -e OUT_DIR=/out -w /pw/k "$BROWSER_IMAGE" node terminals.mjs >/dev/null
 }
@@ -295,6 +297,7 @@ cmd_status() {
   [[ $(podman inspect -f '{{.State.Running}}' kenshoba-api 2>/dev/null || echo false) == true ]] || die "API の箱が動いていません"
   [[ -f $K/state.json ]] && cat "$K/state.json" || echo "state.json なし(立っていません)"
   podman ps -a --filter name='^kenshoba' --format '{{.Names}}  {{.Status}}'
+  echo "サーバーが落ちて始め直した回数: $(podman inspect -f '{{.RestartCount}}' kenshoba-api)"
   podman stats --no-stream --format '{{.Name}}  {{.MemUsage}}' kenshoba-pg kenshoba-api kenshoba-web kenshoba-terminals 2>/dev/null || true
   echo "health: $(pod_fetch /api/system/health 2>&1 | head -c 200 || echo 'NG')"
   podman exec kenshoba-terminals curl -s http://127.0.0.1:4500/status || echo '端末役に問い合わせできません'
