@@ -32,6 +32,7 @@ const baselineProposalSchema = z.strictObject({
   anchorXRatio: ratio,
   anchorYRatio: ratio,
   leader: z.tuple([z.number(), z.number()]).nullable(),
+  calloutTip: z.tuple([ratio, ratio]).optional(),
   processGroups: z.array(z.enum(['CUTTING', 'GRINDING'])).min(1)
     .refine((groups) => new Set(groups).size === groups.length, 'duplicate processGroups').optional(),
   depthMode: z.enum(['measured', 'through']).optional()
@@ -110,7 +111,8 @@ const proposalData = (visualTemplateId: string, runId: string, proposal: Baselin
     // The reason is explanatory text for operators of the import; it is stored under `reason`, not `text`, so the kiosk never shows it.
     reason: proposal.reason, xRatio: proposal.anchorXRatio, yRatio: proposal.anchorYRatio,
     kind: proposal.kind, leader: proposal.leader,
-    ...(proposal.processGroups && { processGroups: proposal.processGroups })
+    ...(proposal.processGroups && { processGroups: proposal.processGroups }),
+    ...(proposal.calloutTip && { calloutTip: proposal.calloutTip })
   } satisfies Prisma.InputJsonObject,
   candidates: []
 });

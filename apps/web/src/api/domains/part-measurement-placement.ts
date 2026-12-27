@@ -23,6 +23,9 @@ export type DrawingPlacementProposal = DrawingPlacementRow & {
   dimensionText: string | null;
   /** Baseline proposals only: draw the marker at markerX/YRatio; the anchor is the callout tip. */
   markerAtRatio?: true;
+  /** Set only when a proposal points at a shape such as a screw; the tip is kept after approval. */
+  calloutTipXRatio?: number;
+  calloutTipYRatio?: number;
 };
 
 export type DrawingPlacementUnplaced = DrawingPlacementRow & { reason: 'no-candidate' };
