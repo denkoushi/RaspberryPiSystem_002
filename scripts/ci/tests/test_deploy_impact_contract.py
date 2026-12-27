@@ -129,6 +129,14 @@ class DeployImpactContractTests(unittest.TestCase):
         self.assertEqual(result.inferred_targets, frozenset())
         self.assertEqual(result.deploy_components, tuple())
 
+    def test_verification_site_has_no_runtime_target(self) -> None:
+        result = assess(
+            parse_table(table(Risk="db-auth-systemd-deploy", **{"Changed surfaces": "ci"})),
+            actual_classification("scripts/verification-site/remote.sh"),
+        )
+        self.assertEqual(result.inferred_targets, frozenset())
+        self.assertEqual(result.deploy_components, tuple())
+
     def test_dgx_local_llm_system_has_no_runtime_target(self) -> None:
         for path, surfaces in (
             ("scripts/dgx-local-llm-system/control-server.py", {"ci"}),

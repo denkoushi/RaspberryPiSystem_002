@@ -187,10 +187,11 @@ PLANNING_BOARD_SERVER_PREFIXES = (
 )
 PLANNING_BOARD_SHARED_TYPES = re.compile(r"^packages/shared-types/src/(?:.+/)?[^/]*planning-board[^/]*$")
 DGX_LOCAL_LLM_SYSTEM_PREFIX = "scripts/dgx-local-llm-system"
-# Developer / DGX host tools that are never copied into Pi images or Ansible roles.
+# Developer / DGX host / home PC tools that are never copied into Pi images or Ansible roles.
 REPO_POLICY_ONLY_TOOL_PREFIXES = (
     "scripts/git_lifecycle",
     DGX_LOCAL_LLM_SYSTEM_PREFIX,
+    "scripts/verification-site",
 )
 JS_TS_CODEQL_EXTENSIONS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 HERMES_SEARCH_PREFIX = "scripts/hermes-search"

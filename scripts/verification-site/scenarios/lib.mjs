@@ -1,0 +1,289 @@
+// 試しの台本の共通部品: 端末を開く、偽の NFC、DB の読み取り、手順の記録。
+// 守っていること: DB は読むだけ(書き込みは必ず画面から)。待つときは秒数ではなく、画面か DB の状態を待つ。
+// 記録は /out(= PC の ~/kenshoba/log/run-<台本>-<時刻>/)の result.json と、失敗時の PNG・events.jsonl。
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import pg from 'pg';
+import { BOARD, keyOf, openTerminal } from '../terminals.mjs';
+
+const OUT = process.env.OUT_DIR ?? '/out';
+export { BOARD };
+export const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
+const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514 };
+
+// ---- 手順の記録 ----
+const steps = [];
+const open = new Map();
+const started = new Date().toISOString();
+const note = (row) => fs.appendFileSync(`${OUT}/events.jsonl`, `${JSON.stringify({ t: new Date().toISOString(), ...row })}\n`);
+
+export async function step(name, fn) {
+  const t0 = Date.now();
+  let ok = true;
+  let error;
+  try {
+    await fn();
+  } catch (e) {
+    ok = false;
+    error = String(e?.message ?? e).split('\n').slice(0, 6).join(' | ');
+    for (const [dev, d] of open) {
+      await d.page.screenshot({ path: `${OUT}/fail-${steps.length + 1}-${dev}.png` }).catch(() => {});
+    }
+  }
+  const seconds = Math.round((Date.now() - t0) / 100) / 10;
+  steps.push({ name, seconds, ok, ...(error ? { error } : {}) });
+  console.log(`${ok ? 'OK  ' : 'NG  '} ${name} ${seconds}s${error ? `\n     ${error}` : ''}`);
+  return ok;
+}
+
+export function finish(script) {
+  const ok = steps.every((s) => s.ok);
+  fs.writeFileSync(`${OUT}/result.json`, JSON.stringify({ script, started, finished: new Date().toISOString(), ok, steps }, null, 2));
+  console.log(`${ok ? '合格' : '不合格'}: ${steps.filter((s) => s.ok).length}/${steps.length}`);
+  process.exitCode = ok ? 0 : 1;
+}
+
+// ---- 端末 ----
+// 4xx/5xx・通信の失敗・pageerror・console の error を events.jsonl に残す
+function watch(dev, page) {
+  page.on('response', (r) => r.status() >= 400 && note({ dev, kind: 'http', status: r.status(), method: r.request().method(), url: r.url().replace(/clientKey=[^&]*/, '') }));
+  const outside = (u) => !/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u);
+  page.on('requestfailed', (r) => !outside(r.url()) && note({ dev, kind: 'requestfailed', url: r.url(), error: r.failure()?.errorText }));
+  page.on('pageerror', (e) => note({ dev, kind: 'pageerror', message: String(e) }));
+  page.on('console', (m) => m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/.test(m.text()) && note({ dev, kind: 'console', text: m.text().slice(0, 300) }));
+}
+
+/** 偽の NFC エージェント。実機と同じく、タグを読んだときの1件だけを流す(つながった直後に何も流さない) */
+function installFakeNfc(context) {
+  const sockets = new Set();
+  let eventId = Date.now();
+  context.routeWebSocket('ws://localhost:7071/stream', (ws) => {
+    sockets.add(ws);
+    ws.onClose(() => sockets.delete(ws));
+  });
+  return async (uid) => {
+    for (let i = 0; i < 100 && sockets.size === 0; i++) await new Promise((r) => setTimeout(r, 100));
+    if (sockets.size === 0) throw new Error('画面が NFC の口(ws://localhost:7071/stream)につながっていません');
+    eventId += 1;
+    const message = JSON.stringify({ uid, eventId, timestamp: new Date(Date.now() + 500).toISOString() });
+    for (const ws of sockets) ws.send(message);
+  };
+}
+
+/** 端末を開く。profile は毎回新しい。戻り値の reopen() は同じ profile で開き直す */
+export async function openDevice(name, path = BOARD, { clock = false } = {}) {
+  const key = keyOf(name);
+  const port = PORTS[name];
+  const profileDir = `/tmp/profile-${name}-${Date.now()}`;
+  const terminal = await openTerminal({ name, clientKey: key, port, profileDir, path, clock });
+  watch(name, terminal.page);
+  terminal.context.on('page', (p) => watch(name, p));
+  const tap = installFakeNfc(terminal.context);
+  const device = {
+    name, key, terminal, tap,
+    get page() { return terminal.page; },
+    setLink: (state) => terminal.setLink(state),
+    async goto(next) { await terminal.page.goto(new URL(next, terminal.origin).href); },
+    // 画面を閉じて、同じ profile(保存された端末の中身つき)で開き直す
+    reopen: (next = path) => terminal.reopen(next),
+    close: async () => { open.delete(name); await terminal.close(); },
+  };
+  open.set(name, device);
+  return device;
+}
+
+// ---- DB(読むだけ) ----
+let client;
+export async function sql(text, params = []) {
+  if (!client) {
+    client = new pg.Client({ host: '127.0.0.1', port: 5432, user: 'postgres', password: 'kenshoba', database: 'borrow_return', options: '-c default_transaction_read_only=on' });
+    await client.connect();
+  }
+  return (await client.query(text, params)).rows;
+}
+
+/** 条件が満たされるまで待つ(秒数で待たない)。満たされなければ最後の値つきで落とす */
+export async function until(label, read, ok = Boolean, timeoutMs = 30_000) {
+  const t0 = Date.now();
+  let last;
+  while (Date.now() - t0 < timeoutMs) {
+    last = await read();
+    if (ok(last)) return last;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`${label}: ${timeoutMs / 1000}秒待っても満たされません(最後の値 ${JSON.stringify(last)})`);
+}
+
+/** 開いたままの端末を全部閉じる(台本が途中で落ちても、次の端末が同じ口を使えるように) */
+export async function closeOpen() {
+  for (const d of [...open.values()])  await d.close().catch(() => {});
+}
+
+export async function closeAll() {
+  for (const d of open.values()) await d.close().catch(() => {});
+  await client?.end().catch(() => {});
+}
+
+/** 1件目の入力件が「入力を保存」で確定された回数(サーバーの記録) */
+export const confirmCount = async (sessionId) =>
+  (await sql(`select count(*)::int as n from "SelfInspectionMeasurementOperation" where "sessionId" = $1 and "entryIndex" = 0 and "operationKind" = 'ENTRY_CONFIRMED'`, [sessionId]))[0].n;
+
+// ---- 製番ボード ----
+const RANK = 'button[aria-label$="の個別指定"]';
+const rankButton = (page, id) => page.locator(`[data-planning-board-item-id="${id}"] ${RANK}`);
+
+/** ガントを閉じて、機械ごとの列の表示にする(開き直した直後は表示が揺れるので、列が出るまで繰り返す) */
+export async function showBoardList(page) {
+  const gantt = page.getByRole('button', { name: 'ガント', exact: true });
+  const rows = page.locator('[data-planning-board-item-id]');
+  await until('製番ボードの列表示', async () => {
+    if ((await rows.count()) > 0) return true;
+    if (await gantt.isVisible() && (await gantt.getAttribute('aria-pressed')) === 'true') await gantt.click();
+    await page.waitForTimeout(1500);
+    return (await rows.count()) > 0;
+  }, Boolean, 90_000);
+}
+
+export const siteOf = async (key) => (await sql('select "siteKey" from "ClientDevice" where "apiKey" = $1', [key]))[0].siteKey;
+export const overrideOf = async (site, id) =>
+  (await sql('select "alternateRank" as rank, version from "ProductionScheduleGrindingPlanningBoardOverride" where "siteKey" = $1 and "itemKey" = $2', [site, id]))[0];
+
+/** 画面の行から、個別指定の番号が付いていて DB にも載っているものを選ぶ(同じ機械の列の2つは番号が押し合うので、avoidLanes で避けられる) */
+export async function pickRanked(page, site, avoid = [], avoidLanes = []) {
+  const rows = await page.locator('[data-planning-board-item-id]').evaluateAll((rs, sel) =>
+    rs.map((r) => ({ id: r.getAttribute('data-planning-board-item-id'), rank: r.querySelector(sel)?.textContent.trim() })), RANK);
+  for (const row of rows) {
+    const lane = JSON.parse(Buffer.from(row.id.slice(4), 'base64').toString())[2]; // 品目の識別子の3番目が資源CD
+    if (!/^\d+$/.test(row.rank) || avoid.includes(row.id) || avoidLanes.includes(lane)) continue;
+    const db = await overrideOf(site, row.id);
+    if (db?.rank != null) return { ...row, lane, db };
+  }
+  throw new Error('個別指定の番号が付いた行が画面に見つかりません');
+}
+
+export async function setRank(page, id, n, { wait = true } = {}) {
+  await rankButton(page, id).click();
+  const pop = page.getByText('順位を選択', { exact: true }).locator('xpath=ancestor::*[.//button][1]');
+  await pop.getByRole('button', { name: String(n), exact: true }).click();
+  if (wait) await until(`番号 ${n}`, () => rankButton(page, id).textContent(), (t) => t.trim() === String(n), 30_000);
+}
+
+/** 今の番号と違う番号(3 か 4) */
+export const rankText = async (page, id) => (await rankButton(page, id).textContent()).trim();
+export const otherRank = (current) => (Number(current) === 3 ? 4 : 3);
+
+/** 操作の番号(x-planning-board-operation-id)を付けて送った要求と、その返事の状態 */
+export function trackOps(page) {
+  const ops = [];
+  page.on('request', (r) => {
+    const id = r.headers()['x-planning-board-operation-id'];
+    if (id) ops.push({ id, method: r.method(), status: null });
+  });
+  page.on('response', (r) => {
+    const id = r.request().headers()['x-planning-board-operation-id'];
+    const op = ops.find((o) => o.id === id && o.status === null);
+    if (op) op.status = r.status();
+  });
+  return ops;
+}
+
+/** 端末の送信待ち(IndexedDB の outbox)。ローカル運用の端末だけにある */
+export function outboxIds(page, key) {
+  return page.evaluate(async ({ name, partition }) => {
+    if (!(await indexedDB.databases()).some((db) => db.name === name)) return [];
+    const db = await new Promise((ok, ng) => { const o = indexedDB.open(name); o.onsuccess = () => ok(o.result); o.onerror = () => ng(o.error); });
+    try {
+      return await new Promise((ok, ng) => {
+        const r = db.transaction('devices').objectStore('devices').get(partition);
+        r.onsuccess = () => ok((r.result?.operations ?? []).map((op) => op.operationId));
+        r.onerror = () => ng(r.error);
+      });
+    } finally { db.close(); }
+  }, { name: 'kiosk-planning-board-outbox', partition: createHash('sha256').update(key).digest('hex') });
+}
+
+/** 操作台帳に、その操作がそれぞれ何回あるか */
+export async function ledgerCounts(ids) {
+  const rows = await sql('select "operationId" as id, count(*)::int as n from "ProductionScheduleGrindingPlanningBoardOperationLedger" where "operationId" = any($1) group by 1', [ids]);
+  return Object.fromEntries(ids.map((id) => [id, rows.find((r) => r.id === id)?.n ?? 0]));
+}
+
+// ---- 自主検査 ----
+/** 一覧で製造order を入れて進行中の検査を探し、再開(または検査方法でデジタル入力)して、偽の NFC で測定者を通す。開いた検査の id を返す */
+export async function openInspection(dev, { productNo, resourceCd }) {
+  const p = dev.page;
+  await p.getByLabel('製造order / 製番 / 品番', { exact: true }).fill(productNo);
+  const row = p.locator('tr').filter({ hasText: productNo }).filter({ hasText: `/ ${resourceCd} /` }).first();
+  await row.waitFor({ timeout: 60_000 });
+  const resume = row.getByText('再開', { exact: true });
+  if (await resume.count()) await resume.click();
+  else {
+    await row.getByText('検査方法を選択').click();
+    await p.getByRole('dialog').getByRole('button', { name: 'デジタル入力' }).click();
+  }
+  await p.waitForURL(/self-inspection\/sessions\//);
+  const id = p.url().match(/sessions\/([^/?]+)/)[1];
+  await p.getByText('測定者NFCタグをスキャン').waitFor({ timeout: 30_000 });
+  const [tag] = await sql(`select "nfcTagUid" as uid from "Employee" where status = 'ACTIVE' and "nfcTagUid" is not null order by "employeeCode" limit 1`);
+  await dev.tap(tag.uid);
+  await p.getByText('測定者NFCタグをスキャン').waitFor({ state: 'detached', timeout: 30_000 });
+  return id;
+}
+
+/** 試す検査: 進行中のうち測定点が一番少ないもの(DB から。値を入れても毎回同じものを選ぶ)と、1つ目の測定点に入れる4つの値(今の値と違うものを2つ以上選べる) */
+export async function pickInspection() {
+  const [s] = await sql(`select s.id, s."productNo", s."resourceCd", i."nominalValue"::float8 as nominal, i."lowerLimit"::float8 as lo, i."upperLimit"::float8 as hi
+    from "SelfInspectionSession" s join "PartMeasurementTemplateItem" i on i."templateId" = s."templateId" and i."sortOrder" = 0
+    where s."completedAt" is null and s."invalidatedAt" is null and s."supersededAt" is null and i."lowerLimit" is not null and i."upperLimit" is not null
+    order by (select count(*) from "PartMeasurementTemplateItem" x where x."templateId" = s."templateId"), s.id limit 1`);
+  const at = (f) => Number((s.lo + (s.hi - s.lo) * f).toFixed(3));
+  return { ...s, values: [0.2, 0.4, 0.6, 0.8].map(at) };
+}
+
+/** 1件目の入力件を表示する(保存すると画面は次の入力件へ進むので、値を見るときは戻す) */
+export const showFirstEntry = (page) => page.locator('[data-self-inspection-entry-slots] button').first().click();
+export const pointButton = (page, no) => page.getByRole('button', { name: new RegExp(`^測定点 No\\.${no} .* を選択$`) });
+/** 1件目の入力件(entryIndex 0)の、no 番目の測定点の値。saved なら「入力を保存」で確定した物だけ(自動保存の下書きは数えない) */
+export async function dbValue(sessionId, no, { saved = false } = {}) {
+  const [r] = await sql('select v.value::float8 as value from "SelfInspectionMeasurementValue" v join "SelfInspectionLotEntry" e on e.id = v."entryId" join "PartMeasurementTemplateItem" i on i.id = v."templateItemId" where e."sessionId" = $1 and e."entryIndex" = 0 and i."sortOrder" = $2 and (not $3 or e."persistenceStatus" = \'CONFIRMED\')', [sessionId, no - 1, saved]);
+  return r?.value;
+}
+
+/** 1件目の入力件の全部の測定点に値を入れて「入力を保存」する(下書きの自動保存では保存ボタンは押せない)。1つ目の点には firstValue、ほかは許容範囲の真ん中 */
+export async function fillEntry(page, sessionId, firstValue) {
+  const points = await sql(`select i."sortOrder" + 1 as no, i."lowerLimit"::float8 as lo, i."upperLimit"::float8 as hi
+    from "PartMeasurementTemplateItem" i join "SelfInspectionSession" s on s."templateId" = i."templateId" where s.id = $1 order by i."sortOrder"`, [sessionId]);
+  await showFirstEntry(page);
+  for (const pt of points) {
+    await pointButton(page, pt.no).click();
+    await page.getByLabel('測定値（直接入力）').fill(String(pt.no === 1 ? firstValue : Number(((pt.lo + pt.hi) / 2).toFixed(3))));
+  }
+}
+
+export async function saveEntry(page, sessionId, firstValue, { beforeSave } = {}) {
+  await fillEntry(page, sessionId, firstValue);
+  await beforeSave?.();
+  await page.getByRole('button', { name: '入力を保存' }).click();
+}
+
+/** 画面に出ている通知・警告の文字(断られたときに何と出たかの記録用) */
+export const notices = (page) => page.locator('[role=alert], [role=status]').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean));
+
+/** ローカル運用の端末が、通信なしでも再起動できる準備(端末の中の写しと service worker)を終えるまで待つ */
+export async function waitLocalReady(dev) {
+  const p = dev.page;
+  await p.waitForFunction((key) => localStorage.getItem('kiosk.local-operation.enabled:' + key) === 'true' && Boolean(navigator.serviceWorker.controller), dev.key, { timeout: 90_000 });
+  await until('端末の中の写し', () => p.evaluate(async () => {
+    if (!(await indexedDB.databases()).some((db) => db.name === 'kiosk-planning-board-offline')) return false;
+    const db = await new Promise((ok, ng) => { const o = indexedDB.open('kiosk-planning-board-offline'); o.onsuccess = () => ok(o.result); o.onerror = () => ng(o.error); });
+    try {
+      return await new Promise((ok, ng) => {
+        const r = db.transaction('snapshots').objectStore('snapshots').getAll();
+        r.onsuccess = () => ok(r.result.some((x) => x.complete && x.board.items.length > 0));
+        r.onerror = () => ng(r.error);
+      });
+    } finally { db.close(); }
+  }), Boolean, 60_000);
+}
+
+export const band = (page) => page.locator('#planning-board-connectivity-slot [role=status]');
