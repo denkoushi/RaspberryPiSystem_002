@@ -125,6 +125,7 @@ export function useInspectionDrawingLibrary({
     if (!current) return undefined;
     let cancelled = false;
     setFetchedHistory(null);
+    setTemplateMessage(null);
     void listInspectionDrawingLineageVersions(current, getResolvedClientKey())
       .then((rows) => {
         if (!cancelled && rows.length > 0) setFetchedHistory({ key: historyGroupKey, rows: rows.sort(compareLineageRows) });

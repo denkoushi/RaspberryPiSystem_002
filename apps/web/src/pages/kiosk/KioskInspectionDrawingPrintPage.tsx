@@ -16,6 +16,7 @@ import {
 } from '../../features/part-measurement/inspection-drawing';
 import {
   KIOSK_INSPECTION_DRAWING_LIBRARY_PATH,
+  KIOSK_INSPECTION_DRAWING_PRINT_SELF_INSPECTION_RETURN_LABEL,
   kioskInspectionDrawingPrintReturnLabel,
   parseKioskInspectionDrawingPrintReturnToFromSearch,
   parseInspectionDrawingPrintPlannedQuantityFromSearch
@@ -119,7 +120,9 @@ export function KioskInspectionDrawingPrintPage({ tabletReturnTo }: { tabletRetu
         : null,
     [isPaperReportPrint, location.search, tabletReturnTo]
   );
-  const returnLabel = tabletReturnTo ? '自主検査へ' : kioskInspectionDrawingPrintReturnLabel(paperReportReturnTo);
+  const returnLabel = tabletReturnTo
+    ? KIOSK_INSPECTION_DRAWING_PRINT_SELF_INSPECTION_RETURN_LABEL
+    : kioskInspectionDrawingPrintReturnLabel(paperReportReturnTo);
   const paperReportReturnLink = paperReportReturnTo
     ? { to: paperReportReturnTo, label: returnLabel }
     : undefined;

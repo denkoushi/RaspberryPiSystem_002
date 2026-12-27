@@ -175,6 +175,11 @@ describe('KioskInspectionDrawingLibraryPage', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: '履歴' }))[0]!);
     expect(await screen.findByText('履歴の取得に失敗しました。')).toBeInTheDocument();
     expect(within(screen.getByRole('dialog')).getAllByRole('button', { name: '編集' })).toHaveLength(1);
+
+    apiMocks.listTemplates.mockResolvedValue([template]);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent.click(screen.getAllByRole('button', { name: '履歴' })[0]!);
+    await waitFor(() => expect(screen.queryByText('履歴の取得に失敗しました。')).not.toBeInTheDocument());
   });
 
   it('keeps the retire action visible and uses 無効ON/OFF to show or hide inactive templates', async () => {
