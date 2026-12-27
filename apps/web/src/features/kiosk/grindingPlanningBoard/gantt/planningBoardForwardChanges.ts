@@ -1,12 +1,12 @@
-import { firstCountingPlanningBoardBar, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, laneHasEnteredPiece } from '@raspi-system/shared-types';
+import { firstCountingPlanningBoardBar, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
-import { comparePlanningBoardBarOrder, planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortPlanningBoardResources } from '../sortGrindingPlanningBoardItems';
+import { planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortMixedPlanningBoardLane, sortPlanningBoardResources } from '../sortGrindingPlanningBoardItems';
 
 import { laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
 import { replayForwardReadiness } from './planningBoardForwardFillers';
-import { changeMembership, linkPart } from './planningBoardForwardMembership';
+import { changeMembership, linkPart, lowerBound, positionOf, sortLanes } from './planningBoardForwardMembership';
 import { buildPlanningBoardGanttLayout, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
 import { sameGanttValue } from './planningBoardGanttSharing';
 
@@ -69,16 +69,6 @@ const timing = new Set(['effectiveResourceCd', 'requiredMinutes', 'requiredMinut
   'mountedResourceCd', 'mountedPalletNo', 'countingStartedAt']);
 type Change = { before: Item; item: Item; resource: string; rank: boolean };
 type Compare = (a: Item, b: Item) => number;
-
-function lowerBound(values: Bar[], end: number, compare: (bar: Bar) => number) {
-  let start = 0;
-  while (start < end) {
-    const mid = (start + end) >>> 1;
-    if (compare(values[mid]!) < 0) start = mid + 1;
-    else end = mid;
-  }
-  return start;
-}
 
 // Accept one edit and small permutations of the response. Stable sort ties need the original input order.
 function changeSince(previous: PlanningBoardLayoutState, options: GanttLayoutOptions, index: Index, compare: Compare) {
@@ -199,11 +189,8 @@ function editLane(old: Lane, change: Change, options: GanttLayoutOptions, compar
   const lane = { ...old };
   lane.stored = rank ? insert(old.stored, old.normal, change, bar => compare(bar as Item, item)) : replace(old.stored, before, item);
   if (old.mixed === old.stored) lane.mixed = lane.stored;
-  else if (rank) {
-    const entered = laneHasEnteredPiece(old.mixed);
-    lane.mixed = insert(old.mixed, old.mixed.length, change, bar => comparePlanningBoardBarOrder(bar, item, entered) ||
-      (bar.kind === 'test' ? 1 : compare(bar, item)));
-  } else lane.mixed = replace(old.mixed, before, item);
+  else if (rank) lane.mixed = sortMixedPlanningBoardLane(lane.stored.slice());
+  else lane.mixed = replace(old.mixed, before, item);
   const sameOrder = (!rank || old.mixed.indexOf(before) === lane.mixed.indexOf(item)) && before.orderPinned === item.orderPinned;
   if (sameOrder) {
     lane.order = old.order === old.mixed ? lane.mixed : replace(old.order, before, item);
@@ -222,8 +209,7 @@ function editLane(old: Lane, change: Change, options: GanttLayoutOptions, compar
 // Without the arrival queue, alternateIndex counts interleaved slots across all machines.
 function moveSlots(lanes: Map<string, Lane>, change: Change, from: number, compare: Compare) {
   const { item, resource } = change;
-  let to = 0;
-  for (const lane of lanes.values()) to += lowerBound(lane.stored, lane.normal, bar => compare(bar as Item, item));
+  const to = positionOf(lanes, item, compare);
   if (to === from) return false;
   const low = Math.min(from, to), high = Math.max(from, to);
   for (const [key, lane] of lanes) {
@@ -398,8 +384,7 @@ function patch(previous: GanttLayout, base: Index, options: GanttLayoutOptions, 
   let lanes = new Map(base.lanes).set(resource, lane);
   let reordered = false;
   if (change.rank && (old.stored[0] === before || lane.stored[0] === item)) {
-    lanes = new Map([...lanes].sort(([, a], [, b]) => a.normal && b.normal
-      ? compare(a.stored[0] as Item, b.stored[0] as Item) : Number(!a.normal) - Number(!b.normal)));
+    lanes = sortLanes(lanes, options, compare);
     const keys = [...base.lanes.keys()];
     reordered = [...lanes.keys()].some((key, i) => key !== keys[i]);
   }

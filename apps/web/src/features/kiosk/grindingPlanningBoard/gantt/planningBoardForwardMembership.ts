@@ -7,12 +7,37 @@ import { laneAlternation } from './planningBoardAlternateOrder';
 import { comparePlanningBoardChainOrder, forwardPlanningBoardPredecessors, markOperationSplitBars, pendingForwardBar, planningBoardPartKey } from './planningBoardGanttLayout';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
-import type { Index } from './planningBoardForwardChanges';
+import type { Index, Lane } from './planningBoardForwardChanges';
 import type { GanttBar, GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar as Bar, GrindingPlanningBoardItem as Item } from '@raspi-system/shared-types';
 
 export type Membership = { before?: Item; item?: Item };
 type Compare = (a: Item, b: Item) => number;
+
+export function lowerBound(values: Bar[], end: number, compare: (bar: Bar) => number) {
+  let start = 0;
+  while (start < end) {
+    const mid = (start + end) >>> 1;
+    if (compare(values[mid]!) < 0) start = mid + 1;
+    else end = mid;
+  }
+  return start;
+}
+
+/** How many normal bars of every machine come before this one. */
+export function positionOf(lanes: ReadonlyMap<string, Lane>, item: Item, compare: Compare) {
+  let position = 0;
+  for (const lane of lanes.values()) position += lowerBound(lane.stored, lane.normal, bar => compare(bar as Item, item));
+  return position;
+}
+
+/** Machines follow their first bar, then those with test bars only. */
+export function sortLanes(lanes: ReadonlyMap<string, Lane>, options: GanttLayoutOptions, compare: Compare) {
+  const testIndex = (bar: Bar) => options.testBars!.findIndex(test => test.itemId === bar.itemId);
+  return new Map([...lanes].sort(([, a], [, b]) => a.normal && b.normal
+    ? compare(a.stored[0] as Item, b.stored[0] as Item) : Number(!a.normal) - Number(!b.normal) ||
+      testIndex(a.stored[0]!) - testIndex(b.stored[0]!)));
+}
 
 // Several parts can independently connect the same pair of machines.
 export function linkPart(index: Index, items: Iterable<Item>, resource: (item: Item) => string, delta: number) {
@@ -84,16 +109,7 @@ export function changeMembership(base: Index, options: GanttLayoutOptions, edit:
   const alternate = laneAlternation(options);
   const from = removed && resource(removed), to = added && resource(added);
   if (removed) slot.delete(removed.itemId);
-  let position = 0;
-  if (added) for (const lane of base.lanes.values()) {
-    let low = 0, high = lane.normal;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (compare(lane.stored[mid] as Item, added) < 0) low = mid + 1;
-      else high = mid;
-    }
-    position += low;
-  }
+  let position = added ? positionOf(base.lanes, added, compare) : 0;
   if (removed && added && compare(removed, added) < 0) position--;
   const deleted = removed && base.lanes.get(from!)!.slots[base.lanes.get(from!)!.stored.indexOf(removed)];
   for (const key of new Set([from, to])) {
@@ -137,10 +153,7 @@ export function changeMembership(base: Index, options: GanttLayoutOptions, edit:
     if (added && key === to) next.splice(lane.stored.indexOf(added), 0, position);
     if (next.length !== slots.length || next.some((value, i) => value !== slots[i])) lanes.set(key, { ...lane, slots: next });
   }
-  const testIndex = (bar: Bar) => options.testBars!.findIndex(test => test.itemId === bar.itemId);
-  index.lanes = new Map([...lanes].sort(([, a], [, b]) => a.normal && b.normal
-    ? compare(a.stored[0] as Item, b.stored[0] as Item) : Number(!a.normal) - Number(!b.normal) ||
-      testIndex(a.stored[0]!) - testIndex(b.stored[0]!)));
+  index.lanes = sortLanes(lanes, options, compare);
   if (pieces.length) {
     const copies: GanttBar[] = [];
     for (const piece of pieces) if (slot.has(piece.itemId)) copies.push({ ...index.lanes.get(resource(piece))!.bars[slot.get(piece.itemId)!]! });
