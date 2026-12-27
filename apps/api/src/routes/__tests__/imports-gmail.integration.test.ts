@@ -102,6 +102,7 @@ describe('POST /api/imports/master/from-dropbox (Gmail provider)', () => {
     await prisma.loan.deleteMany({});
     await prisma.transaction.deleteMany({});
     await prisma.item.deleteMany({});
+    await prisma.inspectionRecord.deleteMany({}); // 点検記録があると従業員を消せない
     await prisma.employee.deleteMany({});
   });
 
