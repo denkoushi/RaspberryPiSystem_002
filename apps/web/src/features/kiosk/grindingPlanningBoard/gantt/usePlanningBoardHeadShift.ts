@@ -5,6 +5,7 @@ import { isMacEnvironment } from '../../../../lib/client-key/resolver';
 import { pageZoom } from '../pageZoom';
 
 import { DAY_MS, jstDayToMs } from './planningBoardGanttLayout';
+import { useLatestCallback } from './useLatestCallback';
 
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
@@ -33,19 +34,22 @@ function previewHeadShift(layout: GanttLayout, resource: string, delta: number):
   return { ...layout, groups, start, end: Math.min(layout.today + 400, end) };
 }
 
+// Built outside the hook so the listener that stays registered does not keep the render's variables alive.
+function cancelOnBlur(cancel: () => void) {
+  window.addEventListener('blur', cancel);
+  return () => window.removeEventListener('blur', cancel);
+}
+
 /** The layout with the dragged lane moved; call before the layout is used for sizes. */
 export function usePlanningBoardHeadShiftPreview(sourceLayout: GanttLayout) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const drag = useRef<HeadShift | null>(null);
   const layout = useMemo(() => preview ? previewHeadShift(sourceLayout, preview.resource, preview.delta) : sourceLayout, [sourceLayout, preview]);
-  const cancel = useCallback(() => {
+  const cancel = useLatestCallback(() => {
     drag.current = null;
     setPreview(null);
-  }, []);
-  useEffect(() => {
-    window.addEventListener('blur', cancel);
-    return () => window.removeEventListener('blur', cancel);
-  }, [cancel]);
+  });
+  useEffect(() => cancelOnBlur(cancel), [cancel]);
   return { layout, drag, setPreview, cancel };
 }
 

@@ -85,6 +85,12 @@ const HOUR_TICK_MIN_DAY_WIDTH = 160;
 // The ‹ › buttons move the chart by two hours at any scale.
 const NUDGE_DAYS = 2 / 24;
 
+// Built outside the component so the cleanup that stays registered does not keep the render's variables alive.
+function listenForPlanningBoardKeydown(listener: (event: KeyboardEvent) => void) {
+  document.addEventListener('keydown', listener);
+  return () => document.removeEventListener('keydown', listener);
+}
+
 type RowActionsLatest = { readonly current: {
   interaction: Pick<PlanningBoardGanttProps, 'onToggleItem' | 'onTogglePin'>;
   currentBars: ReadonlyMap<string, GanttBar>;
@@ -255,12 +261,11 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   useEffect(() => {
     if (!sharedSeibanLegend && focusedSeiban !== null && !seibanColors?.has(focusedSeiban) && !shelfColumns.some(column => column.seiban === focusedSeiban)) setFocusedSeiban(null);
   }, [focusedSeiban, seibanColors, setFocusedSeiban, sharedSeibanLegend, shelfColumns]);
+  const clearFocusedSeiban = useLatestCallback((event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[role="dialog"], [data-planning-board-popover], [data-forward-queue], [data-planning-board-value-sheet]')) setFocusedSeiban(null); });
   useEffect(() => {
     if (focusedSeiban === null) return;
-    const clear = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[role="dialog"], [data-planning-board-popover], [data-forward-queue], [data-planning-board-value-sheet]')) setFocusedSeiban(null); };
-    document.addEventListener('keydown', clear);
-    return () => document.removeEventListener('keydown', clear);
-  }, [focusedSeiban, setFocusedSeiban]);
+    return listenForPlanningBoardKeydown(clearFocusedSeiban);
+  }, [focusedSeiban, clearFocusedSeiban]);
   const legend = useRef<HTMLDivElement>(null);
   const [legendHeight, setLegendHeight] = useState(0);
   const chainStrip = useRef<HTMLDivElement>(null);
