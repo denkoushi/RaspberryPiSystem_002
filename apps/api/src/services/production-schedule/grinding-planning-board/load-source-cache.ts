@@ -101,8 +101,8 @@ async function replacementKeys(client: Prisma.TransactionClient, base: Entry, ke
   }
   for (const seiban of delta.changed) changed.add(seiban);
   if (changed.size > MAX_CHANGED_SEIBANS) return;
-  // Blank and NULL seibans share a bucket and have no change records.
-  if (changed.size) changed.add('');
+  // Blank and NULL seibans share a bucket and have no change records, not even when they come back on a new day.
+  if (changed.size || before.rowPresenceKey !== key.rowPresenceKey) changed.add('');
   return changed;
 }
 

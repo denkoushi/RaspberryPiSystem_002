@@ -270,9 +270,9 @@ it('reads the full load on a backwards day or a transition to or from none', asy
   }
 });
 
-it('refreshes the blank load bucket even when only blank or null rows drop out', async () => {
+it.each([[[{ fseiban: '' }]], [[]]])('refreshes the blank load bucket on a new day when the dropped rows are %j', async dropped => {
   await rowRead('2026-12-26', '1', async () => source(1));
-  tx.delta.mockReturnValueOnce([]).mockReturnValueOnce([{ fseiban: '' }]);
+  tx.delta.mockReturnValueOnce([]).mockReturnValueOnce(dropped);
   const build = vi.fn(async () => source(2));
   await rowRead('2026-12-27', '1', build);
   expect(build).toHaveBeenCalledExactlyOnceWith({ source: source(1), seibans: new Set(['']) });

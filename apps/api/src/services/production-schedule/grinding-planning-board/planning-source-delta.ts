@@ -67,10 +67,8 @@ export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$q
   const before = options?.previousPresence ?? presence;
   const delta = collectDelta(rows, before, options);
   if (!delta || before === presence) return delta;
-  const from = scheduleRowPresenceCutoff(before);
-  const to = scheduleRowPresenceCutoff(presence);
-  if (!from || !to || !(from < to)) return;
-  for (const { fseiban } of await readDroppedSeibans(client, from, to)) {
+  if (!canReusePresence(before, presence)) return;
+  for (const { fseiban } of await readDroppedSeibans(client, scheduleRowPresenceCutoff(before)!, scheduleRowPresenceCutoff(presence)!)) {
     const key = options?.preserveWhitespace ? fseiban : fseiban.trim();
     if (!options?.registered || options.registered.has(key)) delta.changed.add(key);
     if (delta.changed.size > MAX_CHANGED_SEIBANS) return;
