@@ -1,3 +1,6 @@
+import v8 from 'node:v8';
+import vm from 'node:vm';
+
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
 import { act, fireEvent, render as renderComponent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,10 +14,12 @@ import * as errorTelemetry from '../../features/kiosk/errorTelemetry';
 import * as chipStrips from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardChipStrips';
 import * as ganttLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
 import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardRefreshPhase';
+import * as pageView from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
 import * as piecePopover from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import * as planningBoardSorting from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { CATEGORY_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCategory';
+import * as completionHook from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCompletion';
 import { LARGE_SCREEN_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardLargeScreen';
 import * as pageGanttHook from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageGantt';
 import { SCHEDULE_SOURCE_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
@@ -1570,6 +1575,113 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('keeps no board between the first and the preceding one after three rounds of five different page refreshes', async () => {
+    v8.setFlagsFromString('--expose_gc');
+    const collect = vm.runInNewContext('gc') as () => void;
+    vi.spyOn(machineSignalApi, 'getMachineSignalResourceUptime').mockResolvedValue({ endDate: null, days: 30, resources: [] });
+    localStorage.setItem('kiosk-planning-board-gantt-mode', JSON.stringify({ schemaVersion: 1, mode: 'forward' }));
+    const page = vi.spyOn(pageView, 'PlanningBoardPageView');
+    const completion = vi.spyOn(completionHook, 'usePlanningBoardCompletion');
+    const generations: Array<Record<string, WeakRef<object>>> = [];
+    let board = fixture();
+    board.items[0]!.arrived = false;
+    const publish = () => mocks.snapshot.mockReturnValue({ data: board, isLoading: false, isError: false, refetch: mocks.refetch });
+    const record = () => {
+      const props = page.mock.calls.at(-1)![0];
+      const { currentItemsRef, data } = completion.mock.calls.at(-1)![0];
+      const display = currentItemsRef.current!;
+      expect(props.data?.sourceRevision).toBe(board.sourceRevision);
+      expect(display[0]?.requiredMinutes).toBe(board.items[0]!.requiredMinutes);
+      generations.push({
+        response: new WeakRef(data!), data: new WeakRef(props.data!), items: new WeakRef(props.data!.items), display: new WeakRef(display),
+        bar: new WeakRef(display[0]!), layout: new WeakRef(props.ganttLayout)
+      });
+      // Spies and network mocks also own their arguments and results.
+      vi.clearAllMocks();
+    };
+    publish();
+    const view = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(screen.getAllByTestId('planning-board-gantt')).toHaveLength(1);
+    record();
+    for (let round = 0; round < 3; round++) {
+      for (const change of ['duration', 'order', 'replacement', 'registration', 'filter']) {
+        const generation = generations.length;
+        const items = board.items.map(item => ({ ...item, requiredMinutes: 30 + generation, itemRevision: item.itemId + '-' + generation }));
+        if (change === 'order') items.reverse();
+        if (change === 'replacement') {
+          const id = 'new-' + round;
+          items[1] = { ...items[1]!, itemId: id, sourceRowId: id, fhincd: 'PART-' + id, productNo: id };
+        }
+        const registeredFseibans = change === 'registration' ? [...board.registeredFseibans, '26-200' + round] : board.registeredFseibans;
+        board = { ...board, items, registeredFseibans, seibanOrder: registeredFseibans,
+          sourceRevision: 'refresh-' + generation, snapshotId: 'snapshot-' + generation };
+        publish();
+        if (change === 'filter') {
+          const filter = screen.getByRole('button', { name: '前工程が済んだものだけ表示' });
+          const before = filter.getAttribute('aria-pressed');
+          fireEvent.click(filter);
+          expect(filter.getAttribute('aria-pressed')).not.toBe(before);
+        } else view.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+        record();
+      }
+    }
+    expect(generations).toHaveLength(16);
+    for (let pass = 0; pass < 5; pass++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      collect();
+    }
+    const live = generations.map((refs, index) => ({ index,
+      retained: Object.keys(refs).filter(key => refs[key]!.deref() !== undefined) }));
+    expect(live.at(-1)!.retained).toContain('data');
+    const previous = live.slice(0, -1).filter(entry => entry.retained.length);
+    // Gantt callbacks made on mount may keep the first board. No board in between may stay, however many refreshes follow.
+    // A lone bar can outlive its board while an animation still points at it.
+    expect(previous.filter(entry => entry.index !== 0 && entry.index !== 14 && entry.retained.some(key => key !== 'bar'))).toEqual([]);
+    view.unmount();
+  });
+
+  it('keeps page actions and chip inputs stable while updating render predicates only on their dependencies', () => {
+    vi.spyOn(machineSignalApi, 'getMachineSignalResourceUptime').mockResolvedValue({ endDate: null, days: 30, resources: [] });
+    const page = vi.spyOn(pageView, 'PlanningBoardPageView');
+    const queue = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue');
+    const gantt = vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt');
+    const completion = vi.spyOn(completionHook, 'usePlanningBoardCompletion');
+    const props = () => page.mock.calls.at(-1)![0];
+    const actions = () => {
+      const p = props();
+      const q = queue.mock.calls.at(-1)![0];
+      const g = gantt.mock.calls.at(-1)![0];
+      return [p.onOpenDrawer, p.toggleItem, p.toggleCompletion, p.mountActions, p.onArrivalChange, p.onFirstProcessArrivalChange,
+        p.moveDueByDrag, p.moveResourceByDrag, p.reorderResourceByDrag, p.changeRank, p.openEditorForItem,
+        p.writeQueue.enqueue, g.rememberResourceOrder, g.enqueueOverrides, q.refresh, q.refreshLoad, q.invalidateBoard, q.onStart,
+        completion.mock.calls.at(-1)![0].applyArrival, mocks.processChips.mock.calls.at(-1)![0]];
+    };
+    const board = fixture();
+    const publish = (ready: boolean) => mocks.snapshot.mockReturnValue({ data: { ...board }, hasStableData: ready,
+      isLoading: false, isError: false, refetch: mocks.refetch });
+    publish(true);
+    const view = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const initial = actions();
+    const first = props();
+    initial.forEach(action => expect(action).toBeDefined());
+    board.items = board.items.map(item => ({ ...item, requiredMinutes: 90 }));
+    publish(true);
+    view.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    actions().forEach((action, index) => expect(action).toBe(initial[index]));
+    expect(props().rankDisabled).toBe(first.rankDisabled);
+    expect(props().canMoveResource).toBe(first.canMoveResource);
+    const item = board.items[0]!;
+    expect(first.rankDisabled(item)).toBe(false);
+    expect(first.canMoveResource(item, '584')).toBe(true);
+    board.resourceCategories = { ...board.resourceCategories, '584': 'cutting' };
+    publish(false);
+    view.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(props().rankDisabled).not.toBe(first.rankDisabled);
+    expect(props().rankDisabled(item)).toBe(true);
+    expect(props().canMoveResource).not.toBe(first.canMoveResource);
+    expect(props().canMoveResource(item, '584')).toBe(false);
   });
 
   it.each([{ mode: 'forward', pair: false }, { mode: 'forward', pair: true }, { mode: 'backward', pair: false }] as const)(

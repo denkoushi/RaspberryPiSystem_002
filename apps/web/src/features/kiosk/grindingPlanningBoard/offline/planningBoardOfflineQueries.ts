@@ -5,6 +5,7 @@ import { api, getResolvedClientKey } from '../../../../api/client';
 import { isUnchanged, readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
 import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
+import { useLatestCallback } from '../gantt/useLatestCallback';
 import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
 
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
@@ -100,7 +101,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     ...(chips ? { scopeKey, plant, source } : {}), isError: false, error: null
   }));
   const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
-  const cancel = useCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); }, []);
+  const cancel = useLatestCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); });
   useLayoutEffect(() => cancel, [scopeKey, gate, enabled, chipBoard, cancel]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
@@ -329,6 +330,12 @@ export function useOfflineUptime(enabled: boolean) {
   return useOfflineRead('uptime', { days: 30 }, (signal) => request<MachineSignalResourceUptime>('/machine-signal/resource-uptime', signal, (data) => Array.isArray(data.resources), { days: 30 }), enabled);
 }
 
+function useLatestBoard<T>(board: T) {
+  const latest = useRef(board);
+  useLayoutEffect(() => { latest.current = board; }, [board]);
+  return latest;
+}
+
 function usePlanningBoardArrivalRefresh(paused: boolean, board: {
   scopeReady: boolean; isFetching: boolean; isAppending: boolean; isAppendRunning?: () => boolean;
   refetch: (options: { cancelRefetch: false }) => Promise<{ isError: boolean }>;
@@ -337,8 +344,7 @@ function usePlanningBoardArrivalRefresh(paused: boolean, board: {
   const request = useRequest();
   const latestRequest = useRef(request); latestRequest.current = request;
   const online = snapshot.phase === 'online';
-  const latestBoard = useRef(board);
-  useLayoutEffect(() => { latestBoard.current = board; }, [board]);
+  const latestBoard = useLatestBoard(board);
   const previous = useRef<{ identity: ReturnType<typeof getResolvedClientKey>; revision: string } | undefined>(undefined);
   const refreshing = useRef(false);
   // A revision requested before the startup full refresh reads the board is a safe baseline, so the first online poll need not read the board again.
@@ -395,7 +401,7 @@ function usePlanningBoardArrivalRefresh(paused: boolean, board: {
     };
     const stop = dragDeferredInterval(() => { void poll(); }, 15_000, true);
     return () => { stop(); pending?.abort(); unsubscribe(); };
-  }, [paused, frozen, online, gate, subscribeFreeze]);
+  }, [paused, frozen, online, gate, subscribeFreeze, latestBoard]);
 }
 
 export function usePlanningBoardPageQueries(params: KioskGrindingPlanningBoardQuery, options: {

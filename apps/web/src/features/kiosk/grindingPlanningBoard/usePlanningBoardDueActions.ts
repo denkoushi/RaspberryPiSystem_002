@@ -50,6 +50,7 @@ export function usePlanningBoardDueActions({
   duePickerState, writeBlocked, enqueueWrite, updateDueScope, setPendingDueScope
 }: Options) {
   const { gate, localOperationEnabled } = usePlanningBoardOffline();
+  const refetchBoard = boardQuery?.refetch;
   const mounted = useRef(true);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const openDueDetail = useCallback((fseiban: string) => {
@@ -96,7 +97,7 @@ export function usePlanningBoardDueActions({
     setDueError('最新状態を取得しています…');
     notify('最新状態を取得しています…', 'processing');
     try {
-      const [detailResult, boardAccepted] = await Promise.all([dueDetailQuery.refetch(), acceptRefreshedState(() => boardQuery.refetch())]);
+      const [detailResult, boardAccepted] = await Promise.all([dueDetailQuery.refetch(), acceptRefreshedState(refetchBoard)]);
       if (detailResult.isError || !boardAccepted) throw new Error('Planning board due refresh failed');
       setDueConflict(false);
       setDueError(null);
@@ -107,7 +108,7 @@ export function usePlanningBoardDueActions({
     }
   // Preserve the original dependencies; the page supplies stable React setters and refs.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardQuery, dueDetailQuery, notify, acceptRefreshedState]);
+  }, [refetchBoard, dueDetailQuery, notify, acceptRefreshedState]);
 
   const commitDueDate = useCallback((nextDueDate: string) => {
     if (!(localOperationEnabled ? gate.attemptLocal() : gate.attempt())) return;
@@ -133,7 +134,7 @@ export function usePlanningBoardDueActions({
         setPendingDueScope((pending) => pending?.fseiban === current.fseiban
           ? { ...pending, responseScopeRevision: result.scopeRevision } : pending);
         // Refresh both views before this seiban becomes editable again.
-        const [detail, board] = await Promise.allSettled([dueDetailQuery.refetch(), boardQuery.refetch()]);
+        const [detail, board] = await Promise.allSettled([dueDetailQuery.refetch(), refetchBoard()]);
         if (!mounted.current || generation !== gate.generation()) return {};
         const detailFailed = detail.status === 'rejected' || detail.value?.isError;
         const boardFailed = board.status === 'rejected' || board.value?.isError;
@@ -160,7 +161,7 @@ export function usePlanningBoardDueActions({
     if (accepted) { setPendingDueScope(pendingUpdate); setDuePickerState(null); }
   // Preserve the original dependencies; the page supplies stable React setters and refs.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gate, localOperationEnabled, allocation, boardQuery, dueDetailQuery, duePickerState, enqueueWrite, updateDueScope, writeBlocked, hasPendingSeiban]);
+  }, [gate, localOperationEnabled, allocation, refetchBoard, dueDetailQuery, duePickerState, enqueueWrite, updateDueScope, writeBlocked, hasPendingSeiban]);
 
   return { openDueDetail, closeDueDetail, openDuePicker, refreshDueDetail, commitDueDate };
 }

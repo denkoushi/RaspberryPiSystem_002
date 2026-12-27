@@ -244,7 +244,6 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const activeReads = useRef(new Set<AbortController>());
   const refreshReads = useRef(new Map<string, number>());
   const reads = useRef(new Map<string, BoardReadParticipant>());
-  const staged = useRef(new Map<string, unknown>());
   const freezeListeners = useRef(new Set<() => void>());
   const identity = useRef(getResolvedClientKey());
   const retryBootstrap = useRef<() => void>(noop);
@@ -430,7 +429,6 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
       void (async () => {
         try {
           await gate.waitForIdle(abort.signal);
-          staged.current.clear();
           const entries = [...reads.current].filter(([key]) => key !== 'chips').sort(([a], [b]) => Number(b === 'board') - Number(a === 'board'));
           const [board, ...others] = entries;
           if (board?.[0] !== 'board') throw new Error('Missing board');
@@ -439,19 +437,19 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
               throw new Error('Stale full refresh');
             }
           };
-          const read = async ([key, participant]: (typeof entries)[number]) => {
+          const read = async ([, participant]: (typeof entries)[number]) => {
             assertCurrent();
             const result = await participant.read(abort.signal);
             assertCurrent();
-            staged.current.set(key, result);
+            return result;
           };
-          await Promise.all([read(board), ...others.map(read)]);
+          const staged = await Promise.all([read(board), ...others.map(read)]);
           assertCurrent();
           complete = true;
           flushSync(() => {
             persistence?.reset(restored);
             setRestored(undefined);
-            for (const [key, participant] of entries) participant.commit(staged.current.get(key));
+            entries.forEach(([, participant], index) => participant.commit(staged[index]));
             setDisplayedAt(persistence ? persistence.displayDate(lastReadDate.current) : lastReadDate.current);
             frozenNow.current = null;
             report(true);

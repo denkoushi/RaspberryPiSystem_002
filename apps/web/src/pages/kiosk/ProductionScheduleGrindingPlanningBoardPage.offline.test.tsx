@@ -131,7 +131,8 @@ describe('planning board offline page', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     const buildChips = vi.spyOn(chipData, 'buildPlanningBoardProcessChipsByPart');
     await mount(false, true);
-    expect(buildChips).toHaveBeenCalledWith([expect.objectContaining({ itemId: 'a' })], chipsByPartKey);
+    const { fseiban, fhincd, productNo } = board().items.find(item => item.itemId === 'a')!;
+    expect(buildChips).toHaveBeenCalledWith([{ fseiban, fhincd, productNo }], chipsByPartKey);
     expect(screen.getByText('部品A')).toBeVisible();
     expect(screen.queryByText('部品B')).not.toBeInTheDocument();
     expect(screen.getByText('12:00 の表示')).toBeVisible();
