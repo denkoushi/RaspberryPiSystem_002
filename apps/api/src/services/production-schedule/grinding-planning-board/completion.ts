@@ -7,7 +7,7 @@ import { isSerializationFailure } from '../../../lib/serialization-failure.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
-import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
+import { getResourceCategoryPolicy, type ResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { asRowData, isCategoryResource, valueAsString } from './shared.js';
 import { readRowDetails, readWinnerRowsByFseibans } from './source.js';
@@ -25,9 +25,19 @@ export async function pruneCompletedGrindingPlanningBoardSeibans(): Promise<void
     for (const seiban of stateOrder(board)) order.add(seiban);
     snapshots.set(board.siteKey, order);
   }
+  // Completion depends only on the seiban and the policy, and sites register nearly the same seibans:
+  // each site reads just the ones no earlier site has judged.
+  const judged = new Map<string, Map<string, MachiningCompletion>>();
   for (const [siteKey, order] of snapshots) {
     try {
-      await pruneBoard(siteKey, [...order]);
+      const policy = await getResourceCategoryPolicy({ siteKey });
+      const key = JSON.stringify([policy.grindingResourceCds, policy.cuttingExcludedResourceCds]);
+      const known = judged.get(key) ?? new Map<string, MachiningCompletion>();
+      judged.set(key, known);
+      const unread = [...order].filter((fseiban) => !known.has(fseiban));
+      for (const [fseiban, status] of await readMachiningCompletionBySeiban(siteKey, unread, policy)) known.set(fseiban, status);
+      // Seibans added after this site's snapshot stay, even when another site had them registered.
+      await pruneBoard(siteKey, new Set([...order].filter((fseiban) => known.get(fseiban) === 'completed')));
     } catch (error) {
       // One failing site must not stop the other boards from being pruned.
       logger.error({ err: error, siteKey }, '[pruneCompletedGrindingPlanningBoardSeibans] site prune failed');
@@ -37,10 +47,11 @@ export async function pruneCompletedGrindingPlanningBoardSeibans(): Promise<void
 
 type MachiningCompletion = 'unfinished' | 'completed' | 'no-machining';
 
-export async function readMachiningCompletionBySeiban(siteKey: string, order: readonly string[]): Promise<Map<string, MachiningCompletion>> {
+export async function readMachiningCompletionBySeiban(siteKey: string, order: readonly string[],
+  knownPolicy?: ResourceCategoryPolicy): Promise<Map<string, MachiningCompletion>> {
   const completion = new Map<string, MachiningCompletion>(order.map((fseiban) => [fseiban, 'no-machining']));
   if (order.length === 0) return completion;
-  const policy = await getResourceCategoryPolicy({ siteKey });
+  const policy = knownPolicy ?? await getResourceCategoryPolicy({ siteKey });
   // Heavy reads stay outside the locking transaction, like the order write path.
   const rows = await readWinnerRowsByFseibans(prisma, order);
   const details = await readRowDetails(prisma, rows.map((row) => row.id));
@@ -69,19 +80,12 @@ export async function readMachiningCompletionBySeiban(siteKey: string, order: re
   return completion;
 }
 
-async function findCompletedSeibans(siteKey: string, order: string[]): Promise<Set<string>> {
-  const completion = await readMachiningCompletionBySeiban(siteKey, order);
-  return new Set([...completion].filter(([, status]) => status === 'completed').map(([fseiban]) => fseiban));
-}
-
-async function pruneBoard(siteKey: string, snapshotOrder: string[]): Promise<void> {
-  const completed = await findCompletedSeibans(siteKey, snapshotOrder);
+async function pruneBoard(siteKey: string, completed: ReadonlySet<string>): Promise<void> {
   if (completed.size === 0) return;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       await prisma.$transaction(async (client) => {
         const state = await lockState(client, siteKey);
-        // Seibans added after the snapshot were not judged, so they are never in `completed`.
         const keep = (fseiban: string) => !completed.has(fseiban);
         await saveSeibanOrderInTransaction(client, state, {
           grinding: stateOrder(state.processStates.grinding).filter(keep),
