@@ -12,7 +12,7 @@ STORAGE=$K/moto/storage
 DEFAULT_DUMP=$HOME/keisoku/dump/bench_sdc_page_m.dump
 BROWSER_IMAGE=localhost/kenshoba-browser:2
 SPEC=4   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
-LOG_OPTS=(--log-driver k8s-file --log-opt max-size=20m) # 記録も自分の利用者だけが読める所に置く(既定の journald は管理者の組からも読める)
+LOG_OPTS=(--log-driver k8s-file --log-opt max-size=20m) # 記録は ~ の中に置く
 STORAGE_DIRS=(photos voice-eval knowledge-assets procedure-materials procedure-videos assembly-check-sheet-sources
   knowledge-git thumbnails pdfs pdf-pages signage-rendered part-measurement-drawings part-measurement-drawings-derivatives
   work-instruction-thumbnails assembly-procedure-images assembly-procedure-assets work-instruction-assets

@@ -56,7 +56,7 @@
 ## Context and Orientation
 
 
-PC は自宅の Ubuntu PC(接続先は Mac の `~/.config/verification-site-host`。x86_64、16スレッド、メモリ31GB、Ubuntu 24.04、podman)。検査(lint、型、テスト)と製番ボードの測定が同じ PC を使い、`~/bin/junban` で順番待ちに並ぶ。`prod-copy-pg` という箱は別の作業の DB なので触らない。検証場の物はすべて PC の `~/kenshoba` と、名前が `kenshoba` で始まる箱に置く。
+PC は自宅の Ubuntu PC(x86_64、podman)。接続先は Mac の `~/.config/verification-site-host` に書く。検査(lint、型、テスト)と製番ボードの測定が同じ PC を使うので、重い仕事は順番待ちに並べる。ほかの作業の DB には触らない。検証場の物はすべて PC の `~/kenshoba` と、名前が `kenshoba` で始まる箱に置く。
 
 本番の Pi5 は、PostgreSQL 18(`pgvector/pgvector:pg18`)、API(`infrastructure/docker/Dockerfile.api`)、画面を配る Caddy(`infrastructure/docker/Dockerfile.web`)を Docker で動かす。検証場は同じ Dockerfile から PC 用(linux/amd64)のイメージを作り、画面の箱は本番の片側と同じ `Caddyfile.slot.template` で動かす。
 
