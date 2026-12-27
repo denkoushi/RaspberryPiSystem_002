@@ -1,6 +1,7 @@
 import { getResolvedClientKey } from '../../../../api/client';
 import { isStalePlanningBoardSnapshotError } from '../../../../api/hooks/production-schedule/stalePlanningBoardSnapshotError';
 import { parseEntityTag, weakEntityTag } from '../../offline/httpEtag';
+import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
@@ -81,6 +82,7 @@ export class PlanningBoardPageCache {
               }
             } : {}),
             onResponse: (headers, data, status) => {
+              if (status !== 304) internPlanningBoard(data, params.category);
               if (!conditional) return;
               const etag = status === 304 && cached ? cached.etag : parseEntityTag(headers.etag);
               if (etag) pending.set(key, { etag, data });

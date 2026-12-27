@@ -42,6 +42,36 @@ beforeEach(() => {
   mocks.get.mockReset();
 });
 
+it('shares unchanged rows across 200 pages and keeps both category versions on 304', async () => {
+  const cache = new PlanningBoardPageCache();
+  const read = (category: 'cutting' | 'all', status = 200) => cache.read(
+    { category, view: 'resource' },
+    async (_, options) => {
+      const headers = { etag: '"v1"' };
+      const data = status === 304 ? options.onNotModified!(headers) : {
+        ...page('common').data,
+        items: [{ itemId: 'common' }, { itemId: 'variant', fhinmei: category }]
+      } as unknown as import('@raspi-system/shared-types').GrindingPlanningBoardResponse;
+      options.onResponse(headers, data, status);
+      return data;
+    },
+    fetch => fetch(0, 160)
+  );
+  const cutting = await read('cutting');
+  const all = await read('all');
+  expect(cutting.items[0]).toBe(all.items[0]);
+  expect(cutting.items[1]).not.toBe(all.items[1]);
+  expect(cutting.items[1]?.fhinmei).toBe('cutting');
+  expect(all.items[1]?.fhinmei).toBe('all');
+  for (const status of [200, 200, 304]) {
+    for (const [category, original] of [['cutting', cutting], ['all', all]] as const) {
+      const next = await read(category, status);
+      expect(next.items[0]).toBe(original.items[0]);
+      expect(next.items[1]).toBe(original.items[1]);
+    }
+  }
+});
+
 it('reads full pages without conditional headers on display-only terminals', async () => {
   mocks.local = false;
   mocks.get.mockResolvedValue(page('first'));

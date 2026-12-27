@@ -1,6 +1,7 @@
 import { openDB } from 'idb';
 
 import { reportKioskException } from '../../errorTelemetry';
+import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
 import { difference, restore } from './planningBoardDifference';
 import { setStoredPlanningBoardOutboxRecords } from './planningBoardOutboxPresence';
@@ -42,7 +43,13 @@ async function unpack(value: StoredRecord | string | undefined, get: (key: strin
   if (invalidRecord(value)) throw new Error('Invalid outbox');
   if (!value) return empty();
   if ('board' in value) throw new Error('Invalid outbox');
-  if (!('format' in value)) return value;
+  if (!('format' in value)) {
+    const groups: Record<string, Board>[] = [value.bases, value.originals ?? {}];
+    for (const entries of groups) {
+      for (const board of Object.values(entries ?? {})) if (Array.isArray(board?.items)) internPlanningBoard(board);
+    }
+    return value;
+  }
   const { format, bases, originals, ...rest } = value;
   if (format !== 2) throw new Error('Unknown outbox format');
   const data: OutboxData = { ...rest, bases: {}, ...(originals && { originals: {} }) };
@@ -57,7 +64,7 @@ async function unpack(value: StoredRecord | string | undefined, get: (key: strin
         const record = await get(delta.key);
         const board = record && typeof record === 'object' && 'board' in record ? record.board : undefined;
         const valid = board && typeof board.siteKey === 'string' && Array.isArray(board.items) && board.items.every(row => typeof row?.itemId === 'string');
-        loaded.set(delta.key, { key: delta.key, board: valid ? known.get(delta.key) ?? board : undefined });
+        loaded.set(delta.key, { key: delta.key, board: valid ? known.get(delta.key) ?? internPlanningBoard(board) : undefined });
       }
       const ref = loaded.get(delta.key)!;
       refs.set(name + id, ref);
