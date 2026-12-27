@@ -6,6 +6,7 @@ import { dismissKioskGrindingPlanningBoardMountBlinks, getKioskGrindingPlanningB
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 import { LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../leaderOrderBoard/performance/leaderBoardRefetchPolicy';
 
+import { useLatestCallback } from './gantt/useLatestCallback';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { dragDeferredInterval } from './offline/planningBoardOfflineQueries';
 import { planningBoardRefreshSlot } from './offline/planningBoardRefreshPhase';
@@ -99,12 +100,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const readySeibans = useReadySeibans(scope, displayItems, displayReady && enabled);
   const seibans = readySeibans ?? NO_SEIBANS;
   const canRead = enabled && readySeibans !== undefined && (cutting || seibans.length > 0) && (!cutting || !frozen);
-  const query = useQuery({
-    queryKey: [...planningBoardShelfCompletedKey, scope, seibans],
-    queryFn: () => readShelfCompleted(params, seibans),
-    enabled: canRead,
-    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[planningBoardShelfCompletedKey.length] === scope ? previous : undefined
-  });
+  const { query, refresh } = useShelfQuery(params, scope, seibans, canRead);
   const queried = query.data?.items;
   const items = useMemo(() => {
     const merged = new Map<string, GrindingPlanningBoardItem>();
@@ -156,7 +152,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   }, [blinkEvents, cutting, displayReady, enabled, query.isPlaceholderData, query.isSuccess]);
   const visibleBlinks = useMemo(() => blinking.filter(item => !dismissed.has(blinkEvent(item))), [blinking, dismissed]);
   const ids = useMemo(() => new Set(visibleBlinks.map(item => item.itemId)), [visibleBlinks]);
-  const dismiss = useCallback((id?: string) => {
+  const dismiss = useLatestCallback((id?: string) => {
     const selected = id === undefined ? visibleBlinks : visibleBlinks.filter(item => item.itemId === id);
     if (!selected.length || !gate.attemptLocal()) return;
     setDismissed(current => new Set([...current, ...selected.map(blinkEvent)]));
@@ -181,24 +177,36 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
         });
       }
     })();
-  }, [client, enabled, gate, offlineEnabled, params, refreshRead, visibleBlinks]);
-  const onToggle = useCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); }, [toggleCompletion]);
-  const latestToggle = useRef(toggleCompletion);
-  useEffect(() => { latestToggle.current = toggleCompletion; });
+  });
+  const onToggle = useLatestCallback((item: GrindingPlanningBoardItem) => { void toggleCompletion(item, 'incomplete'); });
+  const complete = useLatestCallback((item: GrindingPlanningBoardItem) => toggleCompletion(item, 'complete'));
   const completing = useRef(new Map<string, { ids: Set<string>; done: Promise<void> }>());
-  const onComplete = useCallback(async (targets: readonly GrindingPlanningBoardItem[]) => {
+  const onComplete = useLatestCallback(async (targets: readonly GrindingPlanningBoardItem[]) => {
     for (const item of targets) {
       // Pieces of one parent save one at a time; a second request waits instead of being dropped.
       const key = item.parentItemId ?? item.itemId;
       const previous = completing.current.get(key);
       if (previous?.ids.has(item.itemId)) { await previous.done; continue; }
-      const run = () => latestToggle.current(item, 'complete');
+      const run = () => complete(item);
       const entry = { ids: new Set([...(previous?.ids ?? []), item.itemId]), done: previous ? previous.done.then(run, run) : run() };
       completing.current.set(key, entry);
       try { await entry.done; }
       finally { if (completing.current.get(key) === entry) completing.current.delete(key); }
     }
-  }, []);
+  });
+  const dismissAll = useLatestCallback(() => dismiss());
+  const beacons = useMemo(() => ({ ids, promoted, dismiss, dismissAll }), [ids, promoted, dismiss, dismissAll]);
+  return useMemo(() => ({ items, onToggle, onComplete, pendingIds, disabled, refresh, beacons }),
+    [items, onToggle, onComplete, pendingIds, disabled, refresh, beacons]);
+}
+
+function useShelfQuery(params: KioskGrindingPlanningBoardQuery, scope: string, seibans: string[], canRead: boolean) {
+  const query = useQuery({
+    queryKey: [...planningBoardShelfCompletedKey, scope, seibans],
+    queryFn: () => readShelfCompleted(params, seibans),
+    enabled: canRead,
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[planningBoardShelfCompletedKey.length] === scope ? previous : undefined
+  });
   const { refetch } = query;
   useEffect(() => {
     if (!canRead) return;
@@ -207,7 +215,5 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
     }, LEADER_BOARD_SCHEDULE_REFETCH_MS, false, { phaseSlot: planningBoardRefreshSlot('shelf') });
   }, [canRead, refetch]);
   const refresh = useCallback(() => { if (canRead) void refetch(); }, [canRead, refetch]);
-  const beacons = useMemo(() => ({ ids, promoted, dismiss, dismissAll: () => dismiss() }), [ids, promoted, dismiss]);
-  return useMemo(() => ({ items, onToggle, onComplete, pendingIds, disabled, refresh, beacons }),
-    [items, onToggle, onComplete, pendingIds, disabled, refresh, beacons]);
+  return { query, refresh };
 }

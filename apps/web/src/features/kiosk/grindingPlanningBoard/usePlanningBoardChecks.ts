@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { useLatestCallback } from './gantt/useLatestCallback';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { planningBoardCheckWrite } from './planningBoardCheckWrite';
 
@@ -21,17 +22,18 @@ export function usePlanningBoardChecks(options: Pick<CheckWrite, 'sourceRevision
   const [, redraw] = useState(0);
   // waiting: edits this device is still saving; the board draws each one only after that.
   const accepted = useRef({ scope, unchecked: uncheckedFseibans, waiting: 0 });
-  useEffect(() => gate.subscribeReadOnly(() => {
+  const resetWaiting = useLatestCallback(() => {
     // The write queue drops its callbacks here, so nothing would end the wait.
     accepted.current = { ...accepted.current, waiting: 0 };
     redraw(value => value + 1);
-  }), [gate]);
+  });
+  useEffect(() => gate.subscribeReadOnly(resetWaiting), [gate, resetWaiting]);
   useLayoutEffect(() => {
     if (accepted.current.scope !== scope) accepted.current = { scope, unchecked: uncheckedFseibans, waiting: 0 };
     else if (!accepted.current.waiting) accepted.current.unchecked = uncheckedFseibans;
   });
 
-  const persist = (nextUncheckedFseibans: string[], change?: Pick<CheckWrite, 'alternateChange' | 'alternateMove'>) => {
+  const persist = useLatestCallback((nextUncheckedFseibans: string[], change?: Pick<CheckWrite, 'alternateChange' | 'alternateMove'>) => {
     if (options.process === 'all') return;
     const current = accepted.current;
     const write = planningBoardCheckWrite({ process: options.process, sourceRevision: options.sourceRevision,
@@ -49,7 +51,7 @@ export function usePlanningBoardChecks(options: Pick<CheckWrite, 'sourceRevision
       onFailed: settle
     } : write)) { settle(); return; }
     current.unchecked = nextUncheckedFseibans;
-  };
+  });
 
   return {
     toggle: (fseiban: string) => {

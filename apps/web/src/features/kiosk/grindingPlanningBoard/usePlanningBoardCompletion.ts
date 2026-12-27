@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useSetKioskProductionScheduleRowCompletion } from '../../../api/hooks';
 import { reportSessakuPieceError } from '../errorTelemetry';
 
+import { useLatestCallback } from './gantt/useLatestCallback';
 import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardOutboxPreconditionError } from './offline/planningBoardOutbox';
@@ -81,7 +82,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       return next.size === current.size ? current : next;
     });
   }, [data, boardQuery.isPlaceholderData]);
-  const saveMountState = useCallback(async (item: GrindingPlanningBoardItem, resourceCd: string, decide: (mountedResourceCd: string | null | undefined) => { mountedResourceCd: string | null; palletNo?: number } | null) => {
+  const saveMountState = useLatestCallback(async (item: GrindingPlanningBoardItem, resourceCd: string, decide: (mountedResourceCd: string | null | undefined) => { mountedResourceCd: string | null; palletNo?: number } | null) => {
     if (!gate.attemptLocal()) return;
     const data = latestDataRef.current;
     const current = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId);
@@ -137,11 +138,11 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         return next;
       });
     }
-  }, [localBase, localOperationEnabled, outbox, category, currentItemsRef, gate, interactionLocked, mountOverlay, notify, runItemWrite, saveMount]);
-  const toggleMount = useCallback((item: GrindingPlanningBoardItem, resourceCd: string) =>
-    saveMountState(item, resourceCd, (mounted) => ({ mountedResourceCd: mounted === resourceCd ? null : resourceCd })), [saveMountState]);
-  const setMountPallet = useCallback((item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) =>
-    saveMountState(item, resourceCd, (mounted) => mounted === resourceCd ? { mountedResourceCd: resourceCd, palletNo } : null), [saveMountState]);
+  });
+  const toggleMount = useLatestCallback((item: GrindingPlanningBoardItem, resourceCd: string) =>
+    saveMountState(item, resourceCd, (mounted) => ({ mountedResourceCd: mounted === resourceCd ? null : resourceCd })));
+  const setMountPallet = useLatestCallback((item: GrindingPlanningBoardItem, resourceCd: string, palletNo: number) =>
+    saveMountState(item, resourceCd, (mounted) => mounted === resourceCd ? { mountedResourceCd: resourceCd, palletNo } : null));
   const mountActions = useMemo<PlanningBoardMountActions>(() => ({ toggle: toggleMount, setPallet: setMountPallet }), [toggleMount, setMountPallet]);
   useEffect(() => {
     if (!data || boardQuery.isPlaceholderData) return;
@@ -189,7 +190,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       return next.size === current.size && [...next].every(([key, value]) => current.get(key) === value) ? current : next;
     });
   }, [data, boardQuery.isPlaceholderData, completionPendingItemIds]);
-  const toggleCompletion = useCallback(async (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete', opNo?: number) => {
+  const toggleCompletion = useLatestCallback(async (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete', opNo?: number) => {
     if (!gate.attemptLocal()) return;
     const data = latestDataRef.current;
     const generation = gate.generation();
@@ -322,11 +323,11 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       setCompletionPendingItemIds(new Set(completionPendingRef.current));
       }
     }
-  }, [localBase, localOperationEnabled, outbox, interactionLocked, category, plant, scheduleSource, setCompletionAsync, completePiece, completePieceOp, queryClient, notify, onCompleted, onIncomplete, runItemWrite, hasPendingItem, currentItemsRef, gate]);
-  const clearPieceCompletion = useCallback((parentItemId: string) => {
+  });
+  const clearPieceCompletion = useLatestCallback((parentItemId: string) => {
     setCompletionOverlay((current) => new Map([...current].filter(([, overlay]) =>
       overlay.item.itemId !== parentItemId && (overlay.item.kind !== 'piece' || overlay.item.parentItemId !== parentItemId))));
-  }, []);
+  });
   const seibanOrder = usePlanningBoardQueryData(scheduleSource === 'both' ? undefined : data?.seibanOrder);
   const { displayItems, hiddenCompletedItems, pieces } = useMemo(() => {
     const items = [...queuedItems];

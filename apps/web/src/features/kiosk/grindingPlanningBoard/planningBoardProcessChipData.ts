@@ -1,6 +1,7 @@
 import { buildLeaderBoardPartResourceProcessKey } from '../leaderOrderBoard/buildLeaderBoardPartResourceProcessKey';
 
 import { planningBoardPartKey } from './gantt/planningBoardGanttLayout';
+import { planningBoardPartFieldsKey } from './sortGrindingPlanningBoardItems';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from './planningBoardProcessChips';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
@@ -8,7 +9,7 @@ import type { GrindingPlanningBoardItem, GrindingPlanningBoardProcessChipsReques
 const serverPartKey = (part: GrindingPlanningBoardProcessChipsRequest['parts'][number]) =>
   buildLeaderBoardPartResourceProcessKey({ seibanJoinKey: part.fseiban, productNo: part.productNo, fhincd: part.fhincd });
 
-export function collectPlanningBoardProcessChipParts(items: readonly GrindingPlanningBoardItem[]): GrindingPlanningBoardProcessChipsRequest['parts'] {
+export function collectPlanningBoardProcessChipParts(items: readonly GrindingPlanningBoardProcessChipsRequest['parts'][number][]): GrindingPlanningBoardProcessChipsRequest['parts'] {
   const parts = new Map<string, GrindingPlanningBoardProcessChipsRequest['parts'][number]>();
   for (const item of items) {
     const part = { fseiban: item.fseiban.trim(), productNo: item.productNo.trim(), fhincd: item.fhincd.trim() };
@@ -19,13 +20,13 @@ export function collectPlanningBoardProcessChipParts(items: readonly GrindingPla
 }
 
 export function buildPlanningBoardProcessChipsByPart(
-  items: readonly GrindingPlanningBoardItem[],
+  items: readonly GrindingPlanningBoardProcessChipsRequest['parts'][number][],
   chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'] | undefined
 ): PlanningBoardProcessChipsByPart {
   const result = new Map<string, GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'][string]>();
   if (!chipsByPartKey) return result;
   for (const item of items) {
-    const key = planningBoardPartKey(item);
+    const key = planningBoardPartFieldsKey(item);
     const chips = chipsByPartKey[serverPartKey(item)];
     if (!result.has(key) && chips?.length) result.set(key, chips);
   }
