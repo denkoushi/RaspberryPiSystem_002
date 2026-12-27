@@ -67,6 +67,7 @@ import { usePlanningBoardShelfInteraction, useShelfSelectionPreview, type Shared
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
 import { usePlanningBoardToolbarValueSheet } from './usePlanningBoardToolbarValueSheet';
 import { useSharedFoldedRows } from './useSharedFoldedRows';
+import { watchPlanningBoardSize } from './watchPlanningBoardSize';
 
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { GrindingPlanningBoardBar , GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -331,16 +332,12 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const showChain = (stripChain.length > 0 || selectedTest !== null) && !interaction.pinMode && (chainOwner === undefined || chainOwner === singleResourceCd);
   usePlanningBoardChainPartChange(showChain && !selectedTest ? chain[0]?.item.fseiban ?? null : null, onChainPartChange);
   usePlanningBoardChainVisibility(showChain, setFocusedPartKey, setCurrentItemId);
+  const measureChainStrip = useLatestCallback(() => { if (chainStrip.current) setChainStripHeight(chainStrip.current.offsetHeight); });
   useLayoutEffect(() => {
     const element = chainStrip.current;
     if (!showChain || !element) return;
-    const measure = () => setChainStripHeight(element.offsetHeight);
-    measure();
-    window.addEventListener('resize', measure);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(element);
-    return () => { window.removeEventListener('resize', measure); observer?.disconnect(); };
-  }, [showChain, valueSheetContainer]);
+    return watchPlanningBoardSize(measureChainStrip, [element]);
+  }, [showChain, valueSheetContainer, measureChainStrip]);
   const toggleSheet = () => onToggleValueSheet?.(singleResourceCd ?? undefined);
   const valueSheet = sheetResource && (picked || (showResourceHead && valueSheetOpen)) ? <PlanningBoardResourceMinutesSheet key={sheetResource} resourceCd={sheetResource} resourceCds={minutesResourceCds} resourceNameMap={resourceNameMap} items={singleItems} unitSplitEnabledByResource={unitSplitEnabledByResource} picker={toolbarSheet.picker}
     siteKey={resourceMinutes?.siteKey} sameModelResourceGroups={resourceMinutes?.sameModelResourceGroups} values={resourceMinutes?.values ?? []} disabled={interaction.disabled || !resourceMinutes || sheetResource === '未設定'} onClose={picked ? toolbarSheet.toggle : onToggleValueSheet ? toggleSheet : undefined} /> : null;
@@ -384,26 +381,22 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const { window: ganttWindow, onScroll: updateWindow, measure: measureWindow } = usePlanningBoardGanttWindow(viewport, labelWidth, `${scale}:${dayWidth}:${width}`);
   const showHours = dayWidth >= HOUR_TICK_MIN_DAY_WIDTH;
   const hourTicks = scale === 1 ? EVERY_HOUR : HOUR_TICKS;
+  // Fill the screen down to the bottom edge instead of guessing the height of the chrome above.
+  const measureViewport = useLatestCallback(() => {
+    const element = viewport.current;
+    if (!element) return;
+    measureWindow();
+    setViewportClientHeight(element.clientHeight); if (element.clientWidth > 0) setViewportWidth(element.clientWidth);
+    const top = element.getBoundingClientRect().top;
+    setLegendHeight(legend.current?.offsetHeight ?? 0);
+    if (fitPane) setViewportHeight(element.clientHeight);
+    else if (window.innerHeight > 0) setViewportHeight(Math.max(192, Math.floor((window.innerHeight - top) / pageZoom() - GANTT_BOTTOM_GAP - (legend.current?.offsetHeight ?? 0))));
+  });
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element) return;
-    // Fill the screen down to the bottom edge instead of guessing the height of the chrome above.
-    const measure = () => {
-      measureWindow();
-      setViewportClientHeight(element.clientHeight); if (element.clientWidth > 0) setViewportWidth(element.clientWidth);
-      const top = element.getBoundingClientRect().top;
-      setLegendHeight(legend.current?.offsetHeight ?? 0);
-      if (fitPane) setViewportHeight(element.clientHeight);
-      else if (window.innerHeight > 0) setViewportHeight(Math.max(192, Math.floor((window.innerHeight - top) / pageZoom() - GANTT_BOTTOM_GAP - (legend.current?.offsetHeight ?? 0))));
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(element);
-    if (legend.current) observer?.observe(legend.current);
-    const toolbar = fitPane ? null : element.closest('main')?.querySelector('[data-planning-board-toolbar]'); if (toolbar) observer?.observe(toolbar);
-    return () => { window.removeEventListener('resize', measure); observer?.disconnect(); };
-  }, [colorBySeiban, singleResourceCd, measureWindow, fitPane, setViewportClientHeight]);
+    return watchPlanningBoardSize(measureViewport, [element, legend.current, fitPane ? null : element.closest('main')?.querySelector('[data-planning-board-toolbar]')]);
+  }, [colorBySeiban, singleResourceCd, measureWindow, fitPane, setViewportClientHeight, measureViewport]);
   // Before paint, so the mounted window follows the new position without a blank frame.
   useLayoutEffect(() => {
     if (!viewport.current) return;

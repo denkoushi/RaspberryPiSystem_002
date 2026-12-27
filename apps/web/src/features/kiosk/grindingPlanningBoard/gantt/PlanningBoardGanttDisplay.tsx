@@ -27,6 +27,7 @@ import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSe
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 import { shelfSelectionPreview } from './usePlanningBoardShelfInteraction';
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
+import { watchPlanningBoardSize } from './watchPlanningBoardSize';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -245,18 +246,10 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       handles.current.get(bar.resource)?.scrollToItem(bar.item.itemId);
     }
   }));
-  useLayoutEffect(() => {
-    const measure = () => {
-      if (container) setHeight(Math.max(0, Math.floor((window.innerHeight - container.getBoundingClientRect().top) / pageZoom() - 10)));
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    if (container?.parentElement) observer?.observe(container.parentElement);
-    const toolbar = container?.closest('main')?.querySelector('[data-planning-board-toolbar]');
-    if (toolbar) observer?.observe(toolbar);
-    return () => { window.removeEventListener('resize', measure); observer?.disconnect(); };
-  }, [container]);
+  const measureHeight = useLatestCallback(() => {
+    if (container) setHeight(Math.max(0, Math.floor((window.innerHeight - container.getBoundingClientRect().top) / pageZoom() - 10)));
+  });
+  useLayoutEffect(() => watchPlanningBoardSize(measureHeight, [container?.parentElement, container?.closest('main')?.querySelector('[data-planning-board-toolbar]')]), [container, measureHeight]);
   const nextSelection = (resource: string) => {
     const next = [...resources];
     if (resource === resources[1 - picker!.index]) next.reverse();
