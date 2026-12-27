@@ -46,7 +46,8 @@ export default tseslint.config(
       sourceType: 'module',
       parser: tseslint.parser,
       parserOptions: {
-        project: ['./tsconfig.json', './tsconfig.test.json'],
+        // No enabled rule needs type information, so do not set `project`: it loads every program
+        // and doubles lint memory. Add it back only together with a type-checked rule.
         ecmaFeatures: { jsx: true },
         tsconfigRootDir: import.meta.dirname
       }

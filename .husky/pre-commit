@@ -1,10 +1,36 @@
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+PNPM_EXACT="${REPO_ROOT}/scripts/ci/pnpm-exact.sh"
+cd "$REPO_ROOT" || exit 1
 
-# Lint check before commit
-echo "Running lint check..."
-"${REPO_ROOT}/scripts/ci/pnpm-exact.sh" lint --max-warnings=0
+# Lint only the staged sources; GitHub Actions still runs the full `pnpm lint`.
+# Changes to the lint setup itself can affect any file, so they run the full lint here too.
+staged="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)"
+# --no-renames also lists deleted files and the old names of renamed ones.
+changed="$(git -c core.quotePath=false diff --cached --name-only --no-renames)"
+failed=0
 
-if [ $? -ne 0 ]; then
+if printf '%s\n' "$changed" | grep -qE '(^|/)(eslint[^/]*\.(mjs|cjs|json)|tsconfig[^/]*\.json|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$'; then
+  echo "Running full lint check..."
+  "$PNPM_EXACT" lint --max-warnings=0 || failed=1
+else
+  # Same targets as each package's lint script: the web app lints only src.
+  for target in apps/api apps/web/src packages/*; do
+    package="$(printf '%s' "$target" | cut -d/ -f1,2)"
+    [ -f "$package/eslint.config.mjs" ] || continue
+    files="$(printf '%s\n' "$staged" | grep -E "^${target}/.*\.tsx?$" | sed "s|^${package}/||")" || true
+    [ -n "$files" ] || continue
+    echo "Running lint check on staged files in ${package}..."
+    # Split only on newlines so that paths with spaces stay intact.
+    old_ifs="$IFS"; IFS='
+'; set -f
+    # shellcheck disable=SC2086
+    set -- $files
+    set +f; IFS="$old_ifs"
+    "$PNPM_EXACT" --filter "./${package}" exec eslint --max-warnings=0 --no-warn-ignored "$@" || failed=1
+  done
+fi
+
+if [ "$failed" -ne 0 ]; then
   echo "❌ Lint check failed. Please fix lint errors before committing."
   exit 1
 fi
