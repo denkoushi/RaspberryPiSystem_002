@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DScheduleMinutesContext } from '../productionSchedule/DScheduleMinutesContext';
-import { normalizeMachineName } from '../productionSchedule/machineName';
+import { normalizeFullMachineName, normalizeMachineName } from '../productionSchedule/machineName';
 
 import { PlanningBoardSeibanDrawer } from './PlanningBoardSeibanDrawer';
 
@@ -12,7 +12,7 @@ import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 vi.mock('../productionSchedule/machineName', async (original) => {
   const actual = await original<typeof import('../productionSchedule/machineName')>();
-  return { ...actual, normalizeMachineName: vi.fn(actual.normalizeMachineName) };
+  return { ...actual, normalizeFullMachineName: vi.fn(actual.normalizeFullMachineName), normalizeMachineName: vi.fn(actual.normalizeMachineName) };
 });
 
 const props = (): PlanningBoardSeibanDrawerProps => ({
@@ -346,4 +346,13 @@ describe('cutting resource and alternate checks', () => {
     expect(cutting.onAlternateChange).toHaveBeenLastCalledWith([b, c], false, expect.any(Object));
     expect(values.onToggle).not.toHaveBeenCalled();
   });
+});
+
+it('renders only the registered row whose check changed', () => {
+  const values = { ...props(), registeredFseibans: ['A', 'B', 'C'], machineNameBySeiban: new Map([['B', '研削盤']]) };
+  const view = render(<PlanningBoardSeibanDrawer {...values} />);
+  vi.mocked(normalizeFullMachineName).mockClear();
+  view.rerender(<PlanningBoardSeibanDrawer {...values} selectedFseibans={new Set(['B'])} />);
+  expect(vi.mocked(normalizeFullMachineName).mock.calls).toEqual([['研削盤']]);
+  expect(within(rows()[1]!).getByRole('button', { pressed: true })).toHaveTextContent('B');
 });
