@@ -80,7 +80,7 @@ import {
 import { grindingPlanningBoardCategorySchema, type KioskRouteDeps } from './shared.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../../lib/terminal-route-rate-limit.js';
 
-// An order of up to 10,000 bars does not fit Fastify's 1 MiB default.
+// An order of up to 20,000 bars (about 60 bytes each) does not fit Fastify's 1 MiB default.
 const RESOURCE_ORDER_BODY_LIMIT = 4 * 1024 * 1024;
 
 async function splitAfterSeibanSave(request: FastifyRequest, siteKey: string, actorClientDeviceId: string | undefined, fseibans: string[]) {
