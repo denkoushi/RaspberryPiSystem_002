@@ -5,9 +5,11 @@ cd "$REPO_ROOT" || exit 1
 # Lint only the staged sources; GitHub Actions still runs the full `pnpm lint`.
 # Changes to the lint setup itself can affect any file, so they run the full lint here too.
 staged="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)"
+# --no-renames also lists deleted files and the old names of renamed ones.
+changed="$(git -c core.quotePath=false diff --cached --name-only --no-renames)"
 failed=0
 
-if printf '%s\n' "$staged" | grep -qE '(^|/)(eslint[^/]*\.(mjs|cjs|json)|tsconfig[^/]*\.json|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$'; then
+if printf '%s\n' "$changed" | grep -qE '(^|/)(eslint[^/]*\.(mjs|cjs|json)|tsconfig[^/]*\.json|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$'; then
   echo "Running full lint check..."
   "$PNPM_EXACT" lint --max-warnings=0 || failed=1
 else
