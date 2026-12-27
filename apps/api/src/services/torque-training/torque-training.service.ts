@@ -2,8 +2,8 @@ import { Prisma, type TorqueTrainingAttemptJudgement } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
-import { resolveActiveAssemblyOperatorNfcUid } from '../assembly/assembly-operator-nfc-resolve.service.js';
 import { runTrainingTransaction } from './torque-training.transaction.js';
+import { resolveTrainingEmployee } from './torque-training-employee.js';
 import {
   TorqueTrainingLeaseService,
   type TrainingLeaseAcquireInput,
@@ -204,17 +204,6 @@ function serializeSession(session: Prisma.TorqueTrainingSessionGetPayload<{
     cancelReason: session.cancelReason,
     excludedAt: session.excludedAt?.toISOString() ?? null,
     exclusionReason: session.exclusionReason
-  };
-}
-
-async function resolveTrainingEmployee(rawUid: string) {
-  if (!rawUid.trim()) throw new ApiError(400, 'NFC UIDが必要です', undefined, 'NFC_UID_REQUIRED');
-  const resolved = await resolveActiveAssemblyOperatorNfcUid(prisma, rawUid);
-  return {
-    id: resolved.employeeId,
-    employeeCode: resolved.employeeCode,
-    displayName: resolved.displayName,
-    nfcTagUid: resolved.nfcTagUid
   };
 }
 
@@ -468,19 +457,9 @@ export class TorqueTrainingService {
         sessions: rows.map((session) => ({
           sessionId: session.id,
           completedAt: session.completedAt?.toISOString() ?? null,
-          ...summarizeTrainingAttempts(session.attempts.map((attempt) => ({
-            accepted: attempt.accepted,
-            judgement: attempt.judgement,
-            deviationPercent: attempt.deviationPercent,
-            absoluteDeviationPercent: attempt.absoluteDeviationPercent
-          })))
+          ...summarizeTrainingAttempts(session.attempts)
         })),
-        ...summarizeTrainingAttempts(rows.flatMap((session) => session.attempts.map((attempt) => ({
-          accepted: attempt.accepted,
-          judgement: attempt.judgement,
-          deviationPercent: attempt.deviationPercent,
-          absoluteDeviationPercent: attempt.absoluteDeviationPercent
-        }))))
+        ...summarizeTrainingAttempts(rows.flatMap((session) => session.attempts))
       };
     });
     return {
@@ -781,7 +760,7 @@ export class TorqueTrainingService {
       excludedAt: session.excludedAt?.toISOString() ?? null,
       exclusionReason: session.exclusionReason,
       completedAt: session.completedAt?.toISOString() ?? null,
-      metrics: summarizeTrainingAttempts(session.attempts.map((attempt) => ({ accepted: attempt.accepted, judgement: attempt.judgement, deviationPercent: attempt.deviationPercent, absoluteDeviationPercent: attempt.absoluteDeviationPercent })))
+      metrics: summarizeTrainingAttempts(session.attempts)
     }));
   }
 

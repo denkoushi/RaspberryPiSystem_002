@@ -40,8 +40,7 @@ export async function registerTorqueTrainingRoutes(app: FastifyInstance): Promis
   const kioskSettingsRateLimit = { max: 10, timeWindow: '1 minute' };
 
   app.get('/torque-training/programs', async (request) => {
-    const { clientDevice } = await requireKioskClientDevice(request.headers['x-client-key']);
-    void clientDevice;
+    await requireKioskClientDevice(request.headers['x-client-key']);
     return { programs: await service.listPrograms(false) };
   });
 
