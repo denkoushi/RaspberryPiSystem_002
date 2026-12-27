@@ -26,6 +26,7 @@ import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/of
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
 import { planningBoardDisplayRanks, PlanningBoardDisplayRanksContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardDisplayRanks';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
+import { useItemPass } from '../../features/kiosk/grindingPlanningBoard/planningBoardItemChanges';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
 import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, restoreDisplayRanks, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
@@ -67,14 +68,18 @@ import type {
 
 /** Keep chip inputs stable across moves without keeping the bars. */
 function usePartStableItems(items: GrindingPlanningBoardItem[]) {
-  const previous = useRef<Pick<GrindingPlanningBoardItem, 'fseiban' | 'fhincd' | 'productNo'>[]>([]);
-  const stable = useMemo(() => {
-    const last = previous.current;
-    return last.length === items.length && last.every((part, i) => planningBoardPartFieldsKey(part) === planningBoardPartFieldsKey(items[i]!))
-      ? last : items.map(({ fseiban, fhincd, productNo }) => ({ fseiban, fhincd, productNo }));
-  }, [items]);
-  useLayoutEffect(() => { previous.current = stable; }, [stable]);
-  return stable;
+  type Part = Pick<GrindingPlanningBoardItem, 'fseiban' | 'fhincd' | 'productNo'>;
+  const part = ({ fseiban, fhincd, productNo }: GrindingPlanningBoardItem) => ({ fseiban, fhincd, productNo });
+  return useItemPass<Part[]>(items, [], previous => {
+    if (!previous) return items.map(part);
+    let result = previous.value;
+    for (const { index, item } of previous.changes) {
+      if (planningBoardPartFieldsKey(result[index]!) === planningBoardPartFieldsKey(item)) continue;
+      if (result === previous.value) result = result.slice();
+      result[index] = part(item);
+    }
+    return result;
+  });
 }
 
 function useBoardFocus() {

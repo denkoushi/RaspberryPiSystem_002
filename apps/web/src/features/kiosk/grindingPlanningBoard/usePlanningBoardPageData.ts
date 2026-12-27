@@ -12,14 +12,15 @@ function selectContent({ snapshotId: _snapshotId, nextCursor: _nextCursor, items
 /** Response metadata stays live while unchanged board contents retain their identity. */
 export function usePlanningBoardPageData(response: GrindingPlanningBoardResponse | undefined, scope: string) {
   type Content = Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor' | 'items'>;
-  const previous = useRef<{ scope: string; content: Content; items: GrindingPlanningBoardResponse['items'] } | undefined>(undefined);
+  const previous = useRef<{ scope: string; source: GrindingPlanningBoardResponse['items']; content: Content; items: GrindingPlanningBoardResponse['items'] } | undefined>(undefined);
   const stable = useMemo(() => {
     if (!response) return undefined;
     const content = selectContent(response);
     const items = response.items;
     const before = previous.current;
-    if (before?.scope !== scope || before.content.siteKey !== content.siteKey) return { scope, content, items };
-    return { scope, content: replaceEqualDeep(before.content, content), items: sharePlanningBoardItems(before.items, items) };
+    if (before?.scope !== scope || before.content.siteKey !== content.siteKey) return { scope, source: items, content, items };
+    return { scope, source: items, content: replaceEqualDeep(before.content, content),
+      items: before.source === items ? before.items : sharePlanningBoardItems(before.items, items) };
   }, [response, scope]);
   useLayoutEffect(() => { previous.current = stable; }, [stable]);
   const content = stable?.content;

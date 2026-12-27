@@ -197,7 +197,7 @@ function useQueueDisplay(options: Options, { state, revision, changed }: ReturnT
         current.awaitingItems.delete(seiban); dirty = true;
       }
     }
-    for (const item of options.items) {
+    if (current.confirmed.size) for (const item of options.items) {
       const saved = current.confirmed.get(item.itemId);
       if (saved && saved.fullFor !== item && (item.itemRevision === saved.item.itemRevision || !saved.stale.has(item.itemRevision))) {
         current.confirmed.delete(item.itemId); current.unreadSaves.delete(item.itemId); dirty = true;
@@ -206,9 +206,7 @@ function useQueueDisplay(options: Options, { state, revision, changed }: ReturnT
     for (const [id, timing] of current.mountTimings) {
       if (id.startsWith('test:')) continue;
       const counting = options.items.find((item) => item.itemId === id)?.countingStartedAt;
-      if (!counting || !timing.superseded.has(counting)) {
-        current.mountTimings.delete(id); dirty = true;
-      }
+      if (!counting || !timing.superseded.has(counting)) { current.mountTimings.delete(id); dirty = true; }
     }
     for (const [resource, saved] of current.laneRevisions) {
       const viewed = options.laneRevisions?.[resource];
@@ -228,26 +226,24 @@ function useQueueDisplay(options: Options, { state, revision, changed }: ReturnT
   const display = useMemo<PlanningBoardWriteDisplay>(() => {
     const current = state.current;
     if (current.scope !== options.scope) return { items: options.items, order: options.order, alternatePartKeys: options.alternatePartKeys, alternateRows: options.alternateRows, uncheckedFseibans: options.uncheckedFseibans ?? [] };
-    const sourceItems = read?.items ?? options.items;
-    // With nothing saved locally, the source list is already the projection;
-    // keeping its identity also lets sharePlanningBoardItems return at once.
-    const nothingSaved = current.pieceSets.size === 0 && current.confirmed.size === 0 && current.mountTimings.size === 0;
+    let rows = read?.items ?? options.items;
+    for (const saved of current.pieceSets.values()) rows = withPieceOpResult(rows, saved);
+    let items: PlanningBoardDisplayItem[] | undefined;
+    if (current.confirmed.size || current.mountTimings.size) rows.forEach((item, index) => {
+      const saved = current.confirmed.get(item.itemId), timing = current.mountTimings.get(item.itemId);
+      if (!saved && !timing) return;
+      const base = !saved ? item : saved.fullFor ? saved.item : savedFields(item, saved.item);
+      (items ??= rows.slice())[index] = applySavedMountTiming(base, timing);
+    });
     let result: PlanningBoardWriteDisplay = {
-      items: nothingSaved ? sourceItems : [...current.pieceSets.values()].reduce<PlanningBoardDisplayItem[]>((items, saved) => withPieceOpResult(items, saved), sourceItems).map((item) => {
-        const saved = current.confirmed.get(item.itemId);
-        const base = !saved ? item : saved.fullFor ? saved.item : savedFields(item, saved.item);
-        return applySavedMountTiming(base, current.mountTimings.get(item.itemId));
-      }),
+      items: items ?? rows,
       order: current.confirmedOrder?.order ?? read?.registeredFseibans ?? options.order,
       alternatePartKeys: current.confirmedOrder?.alternatePartKeys ?? (read ? read.alternatePartKeys : options.alternatePartKeys), alternateRows: current.confirmedOrder?.alternateRows ?? (read ? read.alternateRows : options.alternateRows),
       uncheckedFseibans: current.confirmedOrder?.uncheckedFseibans ?? read?.uncheckedFseibans ?? read?.excelNonMachineFseibans ?? options.uncheckedFseibans ?? []
     };
     for (const write of current.writes) result = write.apply(result);
-    if (previousDisplay.current?.scope === options.scope) {
-      // Acknowledgements and the subsequent GET can produce the same projection.
-      result = { ...result, items: sharePlanningBoardItems(previousDisplay.current.items, result.items) };
-    }
-    return result;
+    const previous = previousDisplay.current;
+    return previous?.scope === options.scope ? { ...result, items: sharePlanningBoardItems(previous.items, result.items) } : result;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.scope, options.items, options.order, options.uncheckedFseibans, options.alternatePartKeys, options.alternateRows, read, revision]);
   useLayoutEffect(() => { previousDisplay.current = { scope: options.scope, items: display.items }; }, [options.scope, display.items]);
