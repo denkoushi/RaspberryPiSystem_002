@@ -149,7 +149,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const effectiveView = singleResourceCd ? 'resource' : view;
   const previous = useRef<ReturnType<typeof planningBoardLayoutState> | null>(null);
   const computed = useMemo(() => {
-    // Cheap values first: a clock tick must not walk every item before it rebuilds.
+    // Cheap values first: a changed setting must not walk every item before it rebuilds.
     const inputs: GanttLayoutOptions = {
       now, today, scale, mode: effectiveMode, view: effectiveView, allocation, category,
       arrivalFilterEnabled: only ? false : arrivalFilterEnabled,
