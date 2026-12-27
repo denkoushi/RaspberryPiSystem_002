@@ -1,3 +1,8 @@
+import { randomUUID } from 'node:crypto';
+import { access, mkdir, rename, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { createWorker, PSM } from 'tesseract.js';
 
 import type { ImageOcrInput, ImageOcrPort, ImageOcrResult } from '../ports/image-ocr.port.js';
@@ -157,15 +162,37 @@ export class TesseractJsImageOcrAdapter implements ImageOcrPort, ImageOcrLayoutP
   }
 }
 
+/** tesseract.js が既定で取りに行く場所(LSTM のみの版)と同じ。 */
+const languageDataUrl = (lang: string) =>
+  `https://cdn.jsdelivr.net/npm/@tesseract.js-data/${lang}/4.0.0_best_int/${lang}.traineddata.gz`;
+const LANGUAGE_DATA_TIMEOUT_MS = 60_000;
+
 /**
- * tesseract.js は言語データの読み込みに失敗しても createWorker の Promise を解決も reject もせず、
- * errorHandler が無いと捕まえられない例外を投げる。errorHandler から reject して、その読み取りだけの失敗にする。
+ * 言語データを worker より先に手元へ置く。worker の中で取得に失敗すると、
+ * tesseract.js はその worker を止める手段を返さず、失敗のたびに worker が残るため。
  */
-function createReadyWorker(langs: string): Promise<Worker> {
+async function ensureLanguageData(langs: string): Promise<string> {
+  const dir = join(tmpdir(), 'tesseract-lang');
+  await mkdir(dir, { recursive: true });
+  await Promise.all(langs.split('+').map(async (lang) => {
+    const file = join(dir, `${lang}.traineddata`);
+    if (await access(file).then(() => true, () => false)) return;
+    const response = await fetch(languageDataUrl(lang), { signal: AbortSignal.timeout(LANGUAGE_DATA_TIMEOUT_MS) });
+    if (!response.ok) throw new Error(`OCR language data download failed: ${lang} HTTP ${response.status}`);
+    // 書きかけのファイルを読まれないよう、別名で書いてから改名する
+    const partial = `${file}.${randomUUID()}`;
+    await writeFile(partial, Buffer.from(await response.arrayBuffer()));
+    await rename(partial, file);
+  }));
+  return dir;
+}
+
+/** errorHandler が無いと、準備の失敗で捕まえられない例外が飛び API ごと落ちる。その読み取りだけの失敗にする。 */
+async function createReadyWorker(langs: string): Promise<Worker> {
+  const cachePath = await ensureLanguageData(langs);
   return new Promise<Worker>((resolve, reject) => {
-    createWorker(langs, undefined, {
-      errorHandler: (error: unknown) =>
-        reject(error instanceof Error ? error : new Error(`tesseract.js worker failed: ${String(error)}`))
-    }).then(resolve, reject);
+    const fail = (error: unknown) =>
+      reject(error instanceof Error ? error : new Error(`tesseract.js worker failed: ${String(error)}`));
+    createWorker(langs, undefined, { cachePath, errorHandler: fail }).then(resolve, fail);
   });
 }

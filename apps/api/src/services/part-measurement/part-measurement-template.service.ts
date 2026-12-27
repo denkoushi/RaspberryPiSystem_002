@@ -849,7 +849,9 @@ export class PartMeasurementTemplateService {
       for (const resourceCd of resourceCds) {
         await acquireThreeKeyLineageTransactionLock(tx, group.fhincd, group.processGroup, resourceCd);
       }
-      if (body.sourceTemplateId) await assertActiveSource(tx, body.sourceTemplateId, siblingGroupId);
+      if (body.sourceTemplateId) await assertActiveSource(tx, [body.sourceTemplateId], siblingGroupId);
+      // ロックを待つ間に個別に改版された兄弟を、上書きしない。
+      await assertActiveSource(tx, members.map(({ id }) => id), siblingGroupId);
       const updatedGroup = await tx.partMeasurementTemplateSiblingGroup.update({
         where: { id: siblingGroupId },
         data: { displayName: name }
@@ -1233,8 +1235,8 @@ export class PartMeasurementTemplateService {
         );
         lineageLockHeld = true;
       }
-      // 事前の確認は同時の保存を防げない。ロックの後で、元の版がまだ有効かを確かめ直す。
-      await assertActiveSource(tx, sourceTemplateId);
+      // 事前の確認は同時の保存を防げない。元の版をロックし、まだ有効かを確かめ直す。
+      await assertActiveSource(tx, [sourceTemplateId]);
 
       return insertNextTemplateVersionInTransaction(
         tx,
