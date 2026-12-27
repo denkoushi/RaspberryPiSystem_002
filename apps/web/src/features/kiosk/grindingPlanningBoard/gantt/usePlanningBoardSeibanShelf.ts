@@ -57,13 +57,17 @@ export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly
 }
 
 export function usePlanningBoardSeibanColors(visibleSeibans: VisibleSeibans, colorBySeiban: boolean, seibanOrder: readonly string[]) {
-  const incomingColors = useMemo(() => {
+  return useStableSeibanColors(useMemo(() => {
     if (!colorBySeiban) return undefined;
     // The legend follows the gantt bar start order, then the left pane's seiban priority.
     const seibans = sortPlanningBoardSeibans([...visibleSeibans.keys()], seibanOrder, visibleSeibans);
     const indexes = planningBoardSeibanIndexes(seibanOrder);
     return new Map(seibans.map((seiban) => [seiban, planningBoardSeibanColor(seiban, seibanOrder, indexes)] as const));
-  }, [colorBySeiban, visibleSeibans, seibanOrder]);
+  }, [colorBySeiban, visibleSeibans, seibanOrder]));
+}
+
+/** The previous map while the colours and their order are the same, so the shelf is not drawn again. */
+export function useStableSeibanColors(incomingColors: Map<string, string> | undefined) {
   const previousColors = useRef(incomingColors);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- previousColors is a ref read only to keep the prior identity.
   const seibanColors = useMemo(() => JSON.stringify([...(incomingColors ?? [])]) === JSON.stringify([...(previousColors.current ?? [])]) && Boolean(incomingColors) === Boolean(previousColors.current)

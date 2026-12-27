@@ -22,7 +22,7 @@ import { PlanningBoardTwoMachineChainLinks, TwoMachineChainContext, type ChainPa
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePlanningBoardChainPartChange } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
-import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
+import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf, useStableSeibanColors } from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 import { shelfSelectionPreview } from './usePlanningBoardShelfInteraction';
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
@@ -175,13 +175,13 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const chainContext = useMemo(() => ({ partKey: chainBars.length ? partKey : null, focus, bars: chainBars, enteredPressedItemId, view: effectiveView, changeView, register }),
     [chainBars, partKey, focus, enteredPressedItemId, effectiveView, changeView, register]);
   const visibleSeibans = useMemo(() => planningBoardSeibanStarts(paneBars[0]!, null, paneBars[1]), [paneBars]);
-  const seibanColors = useMemo(() => {
+  const seibanColors = useStableSeibanColors(useMemo(() => {
     if (!props.colorBySeiban && !enteredOnly) return undefined;
     const seibanOrder = props.seibanOrder ?? [];
     const seibans = sortPlanningBoardSeibans(enteredOnly ? [...new Set(shelfMembers.map(item => item.fseiban))] : [...visibleSeibans.keys()], seibanOrder, visibleSeibans);
     const indexes = planningBoardSeibanIndexes(seibanOrder);
     return new Map(seibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder, indexes)] as const));
-  }, [props.colorBySeiban, props.seibanOrder, visibleSeibans, enteredOnly, shelfMembers]);
+  }, [props.colorBySeiban, props.seibanOrder, visibleSeibans, enteredOnly, shelfMembers]));
   const [shelfSearching, setShelfSearching] = useState(false);
   // Searching finds pieces assigned to any resource, so they can be dropped on the shown machines.
   const shelfItems = useMemo(() => enteredOnly && shelfSearching ? resourceMinutesItems.filter(item => !item.isCompleted) : shelfMembers,
