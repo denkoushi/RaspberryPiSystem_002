@@ -48,10 +48,11 @@ for (const name of ['sendai01', 'stonebase01']) {
   await step(`${name} 検査図面: 測定点を1つ変えて保存`, async () => {
     const [t] = await sql(`select t.id, t.fhincd, t.version from "PartMeasurementTemplate" t join "PartMeasurementTemplateItem" i on i."templateId" = t.id and i."sortOrder" = 0
       where t."isActive" and t."visualTemplateId" is not null and i."measurementLabel" ~ '径|長|幅|厚|高'
-      and t.fhincd in (select fhincd from "PartMeasurementTemplate" where "isActive" group by 1 having count(*) = 1) order by t.id limit 1`);
+      and not exists (select 1 from "PartMeasurementTemplate" o where o."isActive" and o.id <> t.id and o.fhincd like '%' || t.fhincd || '%') order by t.id limit 1`);
     ctx.template = t;
     await dev.reopen(LIST);
     await p().getByPlaceholder('品番').fill(t.fhincd);
+    await p().getByText('1件', { exact: true }).waitFor({ timeout: 15_000 }); // 絞り込みが効く前に押すと、別の図面が開く
     await p().getByText('編集', { exact: true }).first().click();
     await p().waitForURL(new RegExp(`templates/${t.id}/edit`));
     await pointButton(p(), 1).click();
