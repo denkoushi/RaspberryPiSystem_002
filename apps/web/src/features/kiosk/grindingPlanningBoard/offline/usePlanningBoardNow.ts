@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
 
@@ -18,7 +18,8 @@ export function usePlanningBoardNow(): number {
     const interval = window.setInterval(() => {
       if (isForwardDragActive() && !missed) { missed = true; return; }
       missed = false;
-      setNowMs(Date.now());
+      // A tick moves every bar. As a transition, a press during that work is handled first.
+      startTransition(() => setNowMs(Date.now()));
     }, 30_000);
     const unsubscribe = subscribeForwardDragActivity(() => {
       if (!isForwardDragActive() && missed) { missed = false; setNowMs(Date.now()); }
