@@ -1,9 +1,11 @@
 import { pruneAlternateRows } from '@raspi-system/shared-types';
+import { replaceEqualDeep } from '@tanstack/react-query';
 
 import { applyOptimisticOverride, restoreDisplayRanks, type RestoreDisplay } from '../planningBoardPageModel';
 import { projectPlacements } from '../planningBoardPlacements';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
+import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { projectPiece } from './planningBoardOutboxPieces';
 import { projectAdvanced } from './planningBoardOutboxTestBars';
@@ -27,13 +29,46 @@ function patchItem<T extends BoardBar>(item: T, changes: Partial<T>): T {
   return item;
 }
 
-export function project(confirmed: Confirmed, operations: readonly (Operation & RestoreDisplay)[]): Board {
+type Edit = Operation & RestoreDisplay;
+
+function applicable(confirmed: Confirmed, operations: readonly Edit[]) {
   const seen = new Set<string>();
-  let board = confirmed.board;
-  for (const op of operations.filter(o => o.operationType === 'resource-minutes/source'
-    ? o.siteKey === confirmed.siteKey && o.devicePartition === confirmed.devicePartition : sameScope(o, confirmed)).sort((a, b) => a.sequence - b.sequence)) {
-    if (seen.has(op.operationId)) continue;
-    seen.add(op.operationId);
+  return operations.filter(o => o.operationType === 'resource-minutes/source'
+    ? o.siteKey === confirmed.siteKey && o.devicePartition === confirmed.devicePartition : sameScope(o, confirmed))
+    .sort((a, b) => a.sequence - b.sequence).filter(op => {
+      if (seen.has(op.operationId)) return false;
+      seen.add(op.operationId);
+      return true;
+    });
+}
+
+type Projection = { base: Board; edits: Edit[]; board: Board };
+
+export function projectDisplay(confirmed: Confirmed, operations: readonly Edit[], previous?: Projection): Projection {
+  const edits = applicable(confirmed, operations);
+  let base = confirmed.board;
+  if (previous && edits.length && edits.length === previous.edits.length && edits.every((op, i) => {
+    const old = previous.edits[i]!;
+    return op.operationType === 'placements' && old.operationType === 'placements' &&
+      replaceEqualDeep(old.payload.placements, op.payload.placements) === old.payload.placements &&
+      old.payload.restore === op.payload.restore && replaceEqualDeep(old.restoreRuns, op.restoreRuns) === old.restoreRuns;
+  })) {
+    if (base !== previous.base) {
+      const items = sharePlanningBoardItems(previous.base.items, base.items);
+      if (items === previous.base.items) base = replaceEqualDeep(previous.base, { ...base, items });
+    }
+    if (base === previous.base) return previous;
+  }
+  return { base, edits, board: applyEdits(base, edits) };
+}
+
+export function project(confirmed: Confirmed, operations: readonly Edit[]): Board {
+  return applyEdits(confirmed.board, applicable(confirmed, operations));
+}
+
+function applyEdits(base: Board, edits: Edit[]): Board {
+  let board = base;
+  for (const op of edits) {
     if ('fhincd' in op.payload || op.operationType === 'resource-minutes/source') board = projectPiece(board, op);
     else if ('expectedSettingsVersion' in op.payload) continue;
     else if (op.operationType === 'seiban-order') {

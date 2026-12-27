@@ -1,6 +1,8 @@
 import { replaceEqualDeep } from '@tanstack/react-query';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
+import { planningBoardItemChanges } from './planningBoardItemChanges';
+
 // Immutable rows from the page and the outbox may arrive in either order.
 // Share only an equality token, so neither copy keeps the other alive.
 type Match = { parent?: Match };
@@ -29,6 +31,15 @@ export function sharePlanningBoardItem<T extends { itemId: string }>(before: T |
 /** A save can reorder the next response. Match items by ID while keeping the incoming order. */
 export function sharePlanningBoardItems<A extends readonly { itemId: string }[]>(previous: A | undefined, incoming: A): A {
   if (!previous || previous === incoming) return incoming;
+  const changes = planningBoardItemChanges(previous, incoming);
+  if (changes) {
+    let result: A[number][] | undefined;
+    for (const { index, before, item } of changes) {
+      const shared = sharePlanningBoardItem(before, item);
+      if (shared !== before) (result ??= previous.slice())[index] = shared;
+    }
+    return (result ?? previous) as A;
+  }
   const byId = new Map<string, A[number]>();
   for (const item of previous) byId.set(item.itemId, item);
   const items = incoming.map(item => sharePlanningBoardItem(byId.get(item.itemId), item));

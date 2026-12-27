@@ -92,7 +92,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const latest = useRef({ fetcher, publishRead }); latest.current = { fetcher, publishRead };
   const [fetching, setFetching] = useState(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
-  const scopeKey = JSON.stringify(scope);
+  const scopeKey = useMemo(() => JSON.stringify(scope), [scope]);
   const plant = (scope as { plant?: PlanningBoardPlant } | null)?.plant;
   const source = chips ? (scope as ReturnType<typeof chipsScope>).scheduleSource : undefined;
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
