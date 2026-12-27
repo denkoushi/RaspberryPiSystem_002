@@ -172,11 +172,16 @@ export function sortGrindingPlanningBoardItems(
   allocation: PlanningBoardAllocation,
   board?: ProcessOrders
 ): GrindingPlanningBoardItem[] {
-  const ranks = (order: readonly string[]) => new Map(order.map((fseiban, index) => [fseiban, index] as const));
-  const merged = ranks(seibanOrder);
+  const { key, compare, merged } = planningBoardSortKeys(seibanOrder, allocation, board);
   if (view !== 'resource' || (allocation !== 'alternate' && board?.category !== 'all')) {
     return items.slice().sort((left, right) => compareGrindingPlanningBoardItems(left, right, merged, allocation));
   }
+  return items.map(key).sort(compare).map(entry => entry.item);
+}
+
+export function planningBoardSortKeys(seibanOrder: readonly string[], allocation: PlanningBoardAllocation, board?: ProcessOrders) {
+  const ranks = (order: readonly string[]) => new Map(order.map((fseiban, index) => [fseiban, index] as const));
+  const merged = ranks(seibanOrder);
   const byOrder = new Map<readonly string[], Map<string, number>>();
   const itemRanks = (item: GrindingPlanningBoardItem) => {
     if (board?.category !== 'all' || !board.processStates) return merged;
@@ -187,14 +192,14 @@ export function sortGrindingPlanningBoardItems(
     return byOrder.get(order)!;
   };
   // Resolve process-specific orders and the leading resource keys once per item.
-  const keyed = items.map(item => ({
+  const key = (item: GrindingPlanningBoardItem) => ({
     item, order: itemRanks(item),
     band: allocation === 'alternate' ? planningBoardRankBand(item, true) : null,
     rank: allocation === 'alternate' ? resolveGrindingPlanningBoardRank(item, allocation) ?? UNKNOWN_ORDER : 0
-  }));
-  return keyed.sort((a, b) => compareNullableIsoDate(a.band, b.band) || a.rank - b.rank ||
-    compareGrindingPlanningBoardItems(a.item, b.item, a.order, allocation, b.order)
-  ).map(entry => entry.item);
+  });
+  const compare = (a: ReturnType<typeof key>, b: ReturnType<typeof key>) => compareNullableIsoDate(a.band, b.band) || a.rank - b.rank ||
+    compareGrindingPlanningBoardItems(a.item, b.item, a.order, allocation, b.order);
+  return { key, compare, merged };
 }
 
 /** The unfinished bars of one machine in the order its lane shows them. */

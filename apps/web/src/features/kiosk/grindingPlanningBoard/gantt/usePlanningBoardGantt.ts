@@ -11,8 +11,7 @@ import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoa
 import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
 
 import { isPlanningBoardEscape } from './planningBoardEscape';
-import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
-import { sameGanttValue } from './planningBoardGanttSharing';
+import { planningBoardLayoutState } from './planningBoardForwardChanges';
 import { usePersistedPlanningBoardEnteredView } from './usePersistedPlanningBoardEnteredView';
 import { usePersistedPlanningBoardGanttMode } from './usePersistedPlanningBoardGanttMode';
 import { usePlanningBoardGanttScale } from './usePersistedPlanningBoardGanttScale';
@@ -148,7 +147,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const layoutTests = useMemo(() => only ? options.testBars?.filter(test => pair!.includes(test.resourceCd)) : options.testBars, [only, options.testBars, pair]);
   const effectiveMode = singleResourceCd ? 'forward' : mode;
   const effectiveView = singleResourceCd ? 'resource' : view;
-  const previous = useRef<{ options: GanttLayoutOptions; layout: ReturnType<typeof buildPlanningBoardGanttLayout> } | null>(null);
+  const previous = useRef<ReturnType<typeof planningBoardLayoutState> | null>(null);
   const computed = useMemo(() => {
     // Cheap values first: a clock tick must not walk every item before it rebuilds.
     const inputs: GanttLayoutOptions = {
@@ -158,9 +157,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
       laneOrder, alternatePartKeys, alternateRows, resourceMinutes: layoutMinutes,
       testBars: enabled ? layoutTests : undefined, items: enabled ? layoutItems : EMPTY_ITEMS
     };
-    const layout = previous.current && sameGanttValue(previous.current.options, inputs)
-      ? previous.current.layout : buildPlanningBoardGanttLayout(inputs);
-    return { options: inputs, layout };
+    return planningBoardLayoutState(previous.current, inputs);
   }, [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
   useLayoutEffect(() => { previous.current = computed; }, [computed]);
   const { layout } = computed;
