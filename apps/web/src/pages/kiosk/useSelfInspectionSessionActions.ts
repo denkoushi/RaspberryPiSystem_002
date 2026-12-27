@@ -260,6 +260,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     guideHint,
     saveReason: saveReasonMessage,
     saveReasonIsOutOfTolerance: saveActionState.reason === 'ng_value',
+    saveReasonIsNoChanges: saveActionState.reason === 'no_changes',
     completeHint: visibleCompleteHint
   });
 

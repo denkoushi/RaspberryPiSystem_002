@@ -11,6 +11,8 @@ type Inputs = {
   guideHint?: string | null;
   saveReason?: string | null;
   saveReasonIsOutOfTolerance?: boolean;
+  /** 保存する変更が無いだけの理由。完了できない理由があるときは、そちらを先に出す。 */
+  saveReasonIsNoChanges?: boolean;
   completeHint?: string | null;
 };
 
@@ -21,12 +23,13 @@ export function resolveSelfInspectionSessionNotice({
   guideHint,
   saveReason,
   saveReasonIsOutOfTolerance = false,
+  saveReasonIsNoChanges = false,
   completeHint
 }: Inputs): SelfInspectionSessionNotice | null {
   if (actionError) return { message: actionError, tone: 'amber' };
   if (nfcMessage) return { message: nfcMessage, tone: 'amber' };
   if (guideHint) return { message: guideHint, tone: 'cyan' };
-  if (saveReason) {
+  if (saveReason && !(saveReasonIsNoChanges && completeHint)) {
     return { message: saveReason, tone: saveReasonIsOutOfTolerance ? 'red' : 'neutral' };
   }
   if (completeHint) return { message: completeHint, tone: 'cyan' };
