@@ -115,10 +115,12 @@ export function changeMembership(base: Index, options: GanttLayoutOptions, edits
   const deleted: number[] = [];
   const incoming = new Map<string, Item[]>();
   for (const bar of removed) {
-    const key = resource(bar), old = base.lanes.get(key)!;
-    touched.add(key);
+    touched.add(resource(bar));
     slot.delete(bar.itemId);
-    if (old.slots.length) deleted.push(old.slots[old.stored.indexOf(bar)]!);
+  }
+  for (const key of touched) {
+    const { stored, slots } = base.lanes.get(key)!;
+    if (slots.length) stored.forEach((bar, i) => { if (removed.has(bar as Item)) deleted.push(slots[i]!); });
   }
   for (const bar of added) {
     const key = resource(bar);

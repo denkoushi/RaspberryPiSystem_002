@@ -69,8 +69,9 @@ export function projectDueDetail(snapshot: import('@raspi-system/shared-types').
 export function projectAdvanced(board: Board, op: PlanningBoardAdvancedRequest & { createdAt: number; targetIds: string[] }): Board {
   if (op.operationType === 'due-scope') {
     const { fseiban } = op.payload;
+    const targets = new Set(op.targetIds);
     return { ...board, items: board.items.map(i => i.fseiban === fseiban &&
-      op.targetIds.includes(i.sourceRowId)
+      targets.has(i.sourceRowId)
       ? { ...i, effectiveDueDate: projectedDate(op.payload, i.originalDueDate) } : i) };
   }
   if (op.operationType === 'pair/create' || op.operationType === 'pair/delete') return board;
