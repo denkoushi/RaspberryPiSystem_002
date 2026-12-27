@@ -4,9 +4,9 @@ import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { planningBoardMachineIndex } from '../sortGrindingPlanningBoardItems';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
-import { isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems } from './planningBoardGanttLayout';
+import { isNormalGanttBar, planningBoardBarStart } from './planningBoardGanttLayout';
 import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
-import { buildPlanningBoardSeibanShelf } from './planningBoardSeibanShelfData';
+import { buildPlanningBoardSeibanShelf, updateShelfLanes } from './planningBoardSeibanShelfData';
 
 import type { GanttBar, GanttLayout, NormalGanttBar } from './planningBoardGanttLayout';
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
@@ -22,9 +22,10 @@ export type PlanningBoardSeibanStarts = ReadonlyMap<string, number>;
 type VisibleSeibans = ReadonlySet<string> | PlanningBoardSeibanStarts;
 
 /** Earliest bar start per seiban among the bars shown on the gantt (Infinity when a shown bar has no start). */
-export function planningBoardSeibanStarts(bars: readonly GanttBar[], resource?: string | null): PlanningBoardSeibanStarts {
+export function planningBoardSeibanStarts(bars: readonly GanttBar[], resource?: string | null, second?: readonly GanttBar[]): PlanningBoardSeibanStarts {
   const starts = new Map<string, number>();
-  for (const bar of planningBoardBarsOnResource(bars, resource)) {
+  for (const pane of second ? [bars, second] : [bars]) for (const bar of pane) {
+    if (!isNormalGanttBar(bar) || (resource && bar.resource !== resource && !planningBoardResourceMatches(resource, bar.resource))) continue;
     const start = planningBoardBarStart(bar);
     const seiban = bar.item.fseiban;
     starts.set(seiban, Math.min(starts.get(seiban) ?? Infinity, start));
@@ -45,21 +46,14 @@ export function sortPlanningBoardSeibans(seibans: readonly string[], seibanOrder
 export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly GrindingPlanningBoardItem[] | undefined,
   resources: readonly string[], seibanOrder: readonly string[], visibleSeibans: VisibleSeibans, enabled = true, category?: 'grinding' | 'cutting' | 'all', includeAllSeibans = false, enteredOnly = false) {
   const { items: completedAll, beacons } = useContext(PlanningBoardShelfCompletionContext);
-  return useMemo(() => {
-    if (!enabled) return EMPTY_COLUMNS;
-    const bars = [...layout.groups.flatMap(group => group.rows.flatMap(row => row.bars)), ...(layout.forwardQueue ?? [])];
-    const members = items ?? planningBoardNormalItems(bars);
-    // Completing the last bar on the shown machine must not take away the column that can undo it.
-    const onMachines = (item: GrindingPlanningBoardItem) => planningBoardMachineIndex(item, resources) >= 0;
-    const undoable = new Set(completedAll.filter(item => item.completionSource !== 'import' && onMachines(item)).map(item => item.fseiban));
-    const seibans = [...new Set(members.filter(item => includeAllSeibans || visibleSeibans.has(item.fseiban) || undoable.has(item.fseiban)).map(item => item.fseiban))];
-    const completed = enteredOnly ? completedAll.filter(onMachines) : completedAll;
-    const blinkingSeibans = completed.filter(item => beacons?.ids.has(item.itemId)).map(item => item.fseiban);
-    const includedSeibans = [...new Set([...seibans, ...blinkingSeibans])];
-    const indexes = planningBoardSeibanIndexes(seibanOrder);
-    const colors = new Map(sortPlanningBoardSeibans(includedSeibans, seibanOrder, visibleSeibans).map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder, indexes)]));
-    return buildPlanningBoardSeibanShelf(members, bars, resources, colors, category, enteredOnly, completed, beacons?.ids, beacons?.promoted);
-  }, [layout, items, completedAll, resources, seibanOrder, visibleSeibans, enabled, category, includeAllSeibans, enteredOnly, beacons?.ids, beacons?.promoted]);
+  const previous = useRef<ShelfSnapshot | undefined>(undefined);
+  const snapshot = useMemo(() => enabled ? updateSeibanShelf({
+    layout, items, resources, seibanOrder, visibleSeibans, category, includeAllSeibans, enteredOnly,
+    completedAll, blinking: beacons?.ids, promoted: beacons?.promoted
+  }, previous.current) : undefined, [layout, items, resources, seibanOrder, visibleSeibans, category, includeAllSeibans,
+    enteredOnly, completedAll, beacons?.ids, beacons?.promoted, enabled]);
+  useLayoutEffect(() => { previous.current = snapshot; }, [snapshot]);
+  return snapshot?.columns ?? EMPTY_COLUMNS;
 }
 
 export function usePlanningBoardSeibanColors(visibleSeibans: VisibleSeibans, colorBySeiban: boolean, seibanOrder: readonly string[]) {
@@ -76,4 +70,159 @@ export function usePlanningBoardSeibanColors(visibleSeibans: VisibleSeibans, col
     ? previousColors.current : incomingColors, [incomingColors]);
   useLayoutEffect(() => { previousColors.current = seibanColors; }, [seibanColors]);
   return seibanColors;
+}
+
+type Item = GrindingPlanningBoardItem;
+type ShelfInput = {
+  layout: GanttLayout; items?: readonly Item[]; resources: readonly string[]; seibanOrder: readonly string[];
+  visibleSeibans: VisibleSeibans; category?: 'grinding' | 'cutting' | 'all'; includeAllSeibans: boolean; enteredOnly: boolean;
+  completedAll: readonly Item[]; blinking?: ReadonlySet<string>; promoted?: readonly string[];
+};
+type ShelfSnapshot = {
+  input: ShelfInput;
+  members: Map<string, Item[]>;
+  completed: Map<string, Item[]>;
+  bars: Map<string, GanttBar[]>;
+  columns: SeibanShelfColumn[];
+  ranks: Map<string, number>;
+  completedIds: Map<string, string[]>;
+};
+
+const sameOrder = <T>(a: readonly T[], b: readonly T[]) => a === b || (a.length === b.length && a.every((id, i) => id === b[i]));
+const sameBar = (a: GanttBar, b: GanttBar) => a.item === b.item && a.tone === b.tone &&
+  a.arrivalPending === b.arrivalPending && a.alternateIndex === b.alternateIndex;
+
+// Compare in encounter order. A move across other seibans leaves their buckets intact.
+function shelfBuckets<T>(previous?: Map<string, T[]>, equal?: (a: T, b: T) => boolean) {
+  const cursors = new Map<string, { values: T[]; count: number }>();
+  function add(key: string, value: T) {
+    let cursor = cursors.get(key);
+    if (!cursor) {
+      cursor = { values: previous?.get(key) ?? [], count: 0 };
+      cursors.set(key, cursor);
+    }
+    const index = cursor.count++;
+    const old = cursor.values[index];
+    if (old === value || (old !== undefined && equal?.(old, value))) return;
+    if (cursor.values === previous?.get(key)) cursor.values = cursor.values.slice(0, index);
+    cursor.values.push(value);
+  }
+  function finish() {
+    const buckets = new Map<string, T[]>();
+    for (const [key, { values, count }] of cursors) buckets.set(key, count === values.length ? values : values.slice(0, count));
+    return buckets;
+  }
+  return { add, finish };
+}
+
+export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): ShelfSnapshot {
+  const { layout, items, completedAll, resources, category, enteredOnly, includeAllSeibans, seibanOrder, visibleSeibans, blinking, promoted = [] } = input;
+  const old = previous?.input;
+  const memberBuckets = shelfBuckets(previous?.members);
+  const barBuckets = shelfBuckets(previous?.bars, sameBar);
+  const sameBars = (a?: GanttBar[], b?: GanttBar[]) => a === b || Boolean(a && b && a.length === b.length &&
+    a.every((bar, i) => bar === b[i] || sameBar(bar, b[i]!)));
+  const sameLayout = old && sameBars(old.layout.forwardQueue, layout.forwardQueue) && (old.layout.groups === layout.groups ||
+    (old.layout.groups.length === layout.groups.length && layout.groups.every((group, i) => {
+      const prior = old.layout.groups[i]!;
+      return group.rows === prior.rows || (group.rows.length === prior.rows.length && group.rows.every((row, j) => sameBars(row.bars, prior.rows[j]!.bars)));
+    })));
+  const reuseMembers = items ? old?.items && sameOrder(items, old.items) : sameLayout && !old?.items;
+  if (!reuseMembers && items) for (const item of items) memberBuckets.add(item.fseiban, item);
+  function visit(row: readonly GanttBar[]) {
+    for (const bar of row) if (isNormalGanttBar(bar)) {
+      if (!sameLayout) barBuckets.add(bar.item.fseiban, bar);
+      if (!items && !reuseMembers) memberBuckets.add(bar.item.fseiban, bar.item);
+    }
+  }
+  if (!sameLayout || (!items && !reuseMembers)) {
+    for (const group of layout.groups) for (const row of group.rows) visit(row.bars);
+    if (layout.forwardQueue) visit(layout.forwardQueue);
+  }
+  const members = reuseMembers ? previous!.members : memberBuckets.finish();
+  const bars = sameLayout ? previous!.bars : barBuckets.finish();
+  const sameResources = old && sameOrder(resources, old.resources);
+  const done = shelfBuckets(previous?.completed);
+  const reuseCompleted = old && sameResources && old.enteredOnly === enteredOnly && old.completedAll === completedAll;
+  const onMachine = (item: Item) => planningBoardMachineIndex(item, resources) >= 0;
+  if (!reuseCompleted) for (const item of completedAll) if (!enteredOnly || onMachine(item)) done.add(item.fseiban, item);
+  const completed = reuseCompleted ? previous!.completed : done.finish();
+  const sameConditions = old && sameResources && old.category === category && old.enteredOnly === enteredOnly &&
+    old.includeAllSeibans === includeAllSeibans && old.layout.mode === layout.mode && sameOrder(old.seibanOrder, seibanOrder);
+  const start = (visible: VisibleSeibans, key: string) => visible instanceof Map ? visible.get(key) ?? Infinity : Infinity;
+  if (previous && old && sameConditions && reuseMembers && sameLayout && reuseCompleted && old.blinking === blinking &&
+    old.promoted === input.promoted && old.visibleSeibans.size === visibleSeibans.size) {
+    let unchanged = true;
+    if (old.visibleSeibans !== visibleSeibans) for (const key of visibleSeibans.keys()) {
+      if (!old.visibleSeibans.has(key) || start(old.visibleSeibans, key) !== start(visibleSeibans, key)) { unchanged = false; break; }
+    }
+    if (unchanged) return { ...previous, input };
+  }
+  const positions = new Map<string, number>();
+  for (const key of members.keys()) {
+    if (includeAllSeibans || visibleSeibans.has(key) || completed.get(key)?.some(item => item.completionSource !== 'import' && onMachine(item))) {
+      positions.set(key, positions.size);
+    }
+  }
+  if (blinking?.size) for (const item of completedAll) {
+    if (!positions.has(item.fseiban) && blinking.has(item.itemId) && (!enteredOnly || onMachine(item))) positions.set(item.fseiban, positions.size);
+  }
+  const indexes = planningBoardSeibanIndexes(seibanOrder);
+  const promotedRank = new Map(promoted.map((id, index) => [id, index]));
+  const ranks = new Map<string, number>();
+  const completedIds = new Map<string, string[]>();
+  const prior = new Map(previous?.columns.map(column => [column.seiban, column]));
+  const dirty = new Set<string>();
+  for (const key of positions.keys()) {
+    if (!prior.has(key) || members.get(key) !== previous?.members.get(key) || completed.get(key) !== previous?.completed.get(key)) dirty.add(key);
+    else if (old?.blinking !== blinking || old?.promoted !== input.promoted) {
+      const ids = previous!.completedIds.get(key)!;
+      if (ids.some(id => blinking?.has(id) !== old?.blinking?.has(id)) ||
+        (ids.length > 0 && !sameOrder(promoted.filter(id => ids.includes(id)), old?.promoted?.filter(id => ids.includes(id)) ?? []))) dirty.add(key);
+    }
+  }
+  const rebuild = !sameConditions || dirty.size > Math.max(32, positions.size / 2);
+  const next = new Map<string, SeibanShelfColumn>();
+  for (const key of positions.keys()) {
+    let column = rebuild || dirty.has(key) ? undefined : prior.get(key);
+    if (column && bars.get(key) !== previous?.bars.get(key)) column = updateShelfLanes(column, previous?.bars.get(key) ?? [], bars.get(key) ?? []);
+    let ids = previous?.completedIds.get(key);
+    if (!column) {
+      const colors = new Map([[key, planningBoardSeibanColor(key, seibanOrder, indexes)]]);
+      column = buildPlanningBoardSeibanShelf(members.get(key) ?? [], bars.get(key) ?? [], resources, colors, category, enteredOnly,
+        completed.get(key), blinking, promoted)[0];
+      if (!column) continue;
+      ids = [];
+      for (const part of column.parts) for (const unit of part.units) for (const tile of unit) if (tile.item.isCompleted) ids.push(tile.item.itemId);
+    }
+    completedIds.set(key, ids!);
+    let rank = Infinity;
+    for (const id of ids!) rank = Math.min(rank, promotedRank.get(id) ?? (blinking?.has(id) ? -1 : Infinity));
+    ranks.set(key, rank);
+    next.set(key, column);
+  }
+  const compare = ({ seiban: a }: SeibanShelfColumn, { seiban: b }: SeibanShelfColumn) =>
+    ranks.get(a)! - ranks.get(b)! || Number(visibleSeibans.has(b)) - Number(visibleSeibans.has(a)) ||
+    start(visibleSeibans, a) - start(visibleSeibans, b) ||
+    (indexes.get(a) ?? seibanOrder.length) - (indexes.get(b) ?? seibanOrder.length) || positions.get(a)! - positions.get(b)!;
+  const columns: SeibanShelfColumn[] = [];
+  const moved = new Set(next.keys());
+  if (old && !rebuild) for (const { seiban: key } of previous!.columns) {
+    if (!next.has(key) || previous!.ranks.get(key) !== ranks.get(key) || old.visibleSeibans.has(key) !== visibleSeibans.has(key) ||
+      start(old.visibleSeibans, key) !== start(visibleSeibans, key)) continue;
+    const column = next.get(key)!;
+    if (columns.length && compare(columns[columns.length - 1]!, column) > 0) continue;
+    columns.push(column);
+    moved.delete(key);
+  }
+  const insert = [...moved].map(key => next.get(key)!).sort(compare);
+  if (insert.length) {
+    let i = 0;
+    for (const column of insert) {
+      while (i < columns.length && compare(columns[i]!, column) < 0) i++;
+      columns.splice(i++, 0, column);
+    }
+  }
+  const unchanged = previous?.columns.length === columns.length && columns.every((column, i) => column === previous.columns[i]);
+  return { input, members, completed, bars, ranks, completedIds, columns: unchanged ? previous.columns : columns };
 }
