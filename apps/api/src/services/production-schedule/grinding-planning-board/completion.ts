@@ -31,7 +31,7 @@ export async function pruneCompletedGrindingPlanningBoardSeibans(): Promise<void
   for (const [siteKey, order] of snapshots) {
     try {
       const policy = await getResourceCategoryPolicy({ siteKey });
-      const key = JSON.stringify([policy.grindingResourceCds, policy.cuttingExcludedResourceCds]);
+      const key = JSON.stringify(policy);
       const known = judged.get(key) ?? new Map<string, MachiningCompletion>();
       judged.set(key, known);
       const unread = [...order].filter((fseiban) => !known.has(fseiban));
