@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
-import type { ExistingSupplementMap, ReplacementUpdateInput } from './order-supplement-sync.pipeline.js';
+import { REPLACEMENT_TX_MAX_WAIT_MS, type ExistingSupplementMap, type ReplacementUpdateInput } from './order-supplement-sync.pipeline.js';
 import { loadPieceWinners, planPieces } from './sessaku-pieces/piece-sync-plan.js';
 import { encodeSessakuPieceKey, LIVE_PIECE_SET, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './sessaku-pieces/piece-key.js';
 
@@ -99,7 +99,7 @@ export async function splitSupplementUpdates(
       if (missing.has(rowId) || (key && changed.has(partKey(key)))) candidates.delete(id);
     }
     return unrelatedCreates;
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 15_000, timeout: SPLIT_TX_TIMEOUT_MS });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: REPLACEMENT_TX_MAX_WAIT_MS, timeout: SPLIT_TX_TIMEOUT_MS });
 
   const ids = [...candidates.keys()];
   return {
