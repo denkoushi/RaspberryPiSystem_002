@@ -274,7 +274,7 @@ describe('KioskInstrumentBorrowPage NFC', () => {
       ['another employee', 'someone-else', handoffState()],
       ['another inspection', 'employee-nfc-uid-99', handoffState({ sessionId: 'session-9' })],
       ['another mode', 'employee-nfc-uid-99', handoffState({ mode: 'inspector' })],
-      ['another authentication', 'employee-nfc-uid-99', handoffState({ authenticationId: 'auth-9' })],
+      ['another sign-in', 'employee-nfc-uid-99', handoffState({ authenticationId: 'auth-9' })],
       ['no state', 'employee-nfc-uid-99', undefined]
     ] as const)('does not hand back for %s', async (_label, uid, state) => {
       const returned = await scanEmployee('operator', uid, state);
