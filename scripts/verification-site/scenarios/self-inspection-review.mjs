@@ -2,7 +2,7 @@
 // 使い方: site.sh run <この台本の絶対パス> [S1 S5 …](番号を付けるとその番号だけ。どの番号も単独で流せる)。
 // 使う製造order・図面・社員・計測機器は、すべて条件で DB と一覧から選ぶ。選べない番号は「流せず」(理由つきで落とす)。
 import { INSPECTIONS, closeAll, dbValue, finish, openDevice, pointButton, sql, until } from './lib.mjs';
-import { S, bodyText, expect, note, obs, shot, softExpect, timed } from './review-lib.mjs';
+import { S, bodyText, expect, note, obs, shot, softExpect, timed, timeObs } from './review-lib.mjs';
 
 const LABEL_ORDER = '製造order / 製番 / 品番';
 const field = (p, label) => p.getByLabel(label, { exact: true });
@@ -17,7 +17,6 @@ const rowsOf = async (p) => {
   const secondary = await p.locator('tr[data-testid=self-inspection-item-secondary-row]').allInnerTexts();
   return secondary.map((s, i) => `${(primary[i] ?? '').replace(/\s+/g, ' ')} ## ${s.replace(/\s+/g, ' ')}`);
 };
-const timeObs = (id, label, t0) => obs(id, { kind: 'time', label, seconds: (Date.now() - t0) / 1000, slow: Date.now() - t0 > 2000 });
 
 // ---- 値と DB ----
 const employee = async (nth = 0) => (await sql(`select "nfcTagUid" as uid, "displayName" as name from "Employee" where status = 'ACTIVE' and "nfcTagUid" is not null order by "employeeCode" limit 1 offset $1`, [nth]))[0];
@@ -30,11 +29,11 @@ const inspectorCount = async (sid) => (await sql(`select count(*)::int as n from
 const UNREGISTERED_UID = 'FFFF0000FFFF00';
 
 // ---- 端末と一覧 ----
-/** 開いた直後は「圏外」で入力が止まる。検証場の箱は外へつながらず navigator.onLine=false になるため(不具合ではない)。消えるまで待って秒だけ残す */
+/** 「圏外」の間は入力が止まるので、消えるまで待って秒を残す */
 async function awaitOnline(dev, id) {
   const t0 = Date.now();
   await until('圏外が消える', () => bodyText(dev.page), (t) => !t.includes('圏外'), 60_000);
-  obs(id, { kind: 'time', label: '圏外の帯が消えるまで(検証場の箱の仕組み。不具合ではない)', seconds: (Date.now() - t0) / 1000, slow: false });
+  obs(id, { kind: 'time', label: '圏外の帯が消えるまで', seconds: (Date.now() - t0) / 1000, slow: false });
 }
 async function openList(id) {
   const dev = await openDevice('sessaku01', INSPECTIONS);
@@ -234,13 +233,19 @@ await S('S3', '検査方法の選択(帳票紙印刷・デジタル入力、検�
 await S('S4', '測定者の社員証(読む前は入力できない・未登録タグ)', async (id) => {
   const { dev, sid } = await newSession(id, { items: [1, 40] }, { auth: false });
   const p = dev.page;
-  note(id, `読む前の知らせ: 「${await noticeOf(p)}」、navigator.onLine=${await p.evaluate(() => navigator.onLine)}(検証場の箱は外へつながらない)`);
+  note(id, `読む前の知らせ: 「${await noticeOf(p)}」`);
   expect(await saveButton(p).isDisabled(), '社員証を読む前に「入力を保存」が押せる');
   await pointButton(p, 1).click({ timeout: 3_000 }).catch(() => {});
   expect(await p.getByText('測定者NFCタグをスキャン').isVisible(), '測定点を押したら、社員証の案内が消えた');
   for (const [label, uid] of [['未登録タグ', UNREGISTERED_UID], ['計測機器タグ', (await instrument())?.uid]]) {
     if (!uid) { note(id, `流せず(${label}): DB に無い`); continue; }
+    await p.reload(); // 前のタグの知らせを消してから試す
+    await p.getByText('測定者NFCタグをスキャン').waitFor({ timeout: 30_000 });
+    await awaitOnline(dev, id);
+    expect(!(await noticeOf(p)).includes('最初に測定者の社員NFCタグ'), 'かざす前から案内が出ている');
+    const resolved = p.waitForResponse((r) => /nfc-tags\/resolve/.test(r.url()), { timeout: 15_000 });
     await dev.tap(uid);
+    await resolved;
     await until(`${label}の知らせ`, () => noticeOf(p), (t) => t.includes('最初に測定者の社員NFCタグ'), 10_000).catch(async () => { throw new Error(`期待外: ${label}を読んでも「最初に測定者の社員NFCタグをスキャンしてください。」が出ない(「${await noticeOf(p)}」)`); });
     expect(await p.getByText('測定者NFCタグをスキャン').isVisible(), `${label}で入力できる状態になった`);
   }
@@ -401,15 +406,18 @@ await S('S10', '記録確認・承認', async (id) => {
   await p.getByRole('button', { name: 'クリア' }).click();
   await filter.getByRole('button', { name: '削除履歴' }).click();
   const inv = await sql(`select "productNoSnapshot" as p from "SelfInspectionItemInvalidation"`);
-  await until('削除履歴', () => bodyText(p), (t) => inv.every((r) => t.includes(r.p)), 10_000).catch(() => { throw new Error('期待外: 削除履歴に DB の削除記録が全部出ない'); });
+  if (!inv.length) note(id, '流せず(削除履歴): DB に削除記録が無い');
+  else await until('削除履歴', () => bodyText(p), (t) => inv.every((r) => t.includes(r.p)), 10_000).catch(() => { throw new Error('期待外: 削除履歴に DB の削除記録が全部出ない'); });
   await filter.getByRole('button', { name: '未完了' }).click();
   const policy = async () => (await sql(`select "requireMeasuringInstrumentTag" as r from "SelfInspectionRegistrationPolicyConfig" where key = 'shared'`))[0]?.r;
   const before = await policy();
   await p.getByRole('button', { name: /計測機器の使用前点検必須/ }).click();
   const dlg = p.getByRole('dialog');
   await dlg.getByLabel('操作時パスワード').fill('wrong-password');
+  const denied = p.waitForResponse((r) => r.request().method() === 'PUT' && /registration-policy/.test(r.url()), { timeout: 15_000 });
   await dlg.locator('button[type=submit]').click();
-  await until('パスワード誤りの結果', () => dlg.innerText().catch(() => ''), (t) => !t.includes('変更中'), 10_000).catch(() => { throw new Error('期待外: 誤ったパスワードの後、窓が「変更中...」のまま戻らない'); });
+  expect((await denied).status() === 403, '誤ったパスワードなのに断られない');
+  await until('パスワード誤りの結果', () => dlg.innerText().catch(() => ''), (t) => !t.includes('変更中') && t.includes('パスワードが違います'), 10_000).catch(() => { throw new Error('期待外: 誤ったパスワードで断られた理由が窓に出ない'); });
   note(id, `誤ったパスワードの窓: ${(await dlg.innerText().catch(() => '(窓なし)')).replace(/\s+/g, ' ')}(403 は期待した断り)`);
   expect((await policy()) === before, '誤ったパスワードで使用前点検必須が変わった');
   note(id, '流せず(承認の実行): 承認できる記録(承認可の状態)を、画面の操作だけで作る手順が無い');
@@ -490,9 +498,8 @@ await S('S13', '計測機器の使用前点検', async (id) => {
   await p.waitForTimeout(1500);
   await dev.tap((await employee()).uid);
   await timed(id, '社員タグをかざして測定画面へ戻るまで', () => p.waitForURL(/self-inspection\/sessions\//, { timeout: 20_000 })).catch(async () => { throw new Error(`期待外: 社員タグをかざしても測定画面へ戻らない(${(await bodyText(p)).slice(0, 200)})`); });
-  const gate = await p.getByText('測定者NFCタグをスキャン').waitFor({ timeout: 10_000 }).then(() => true).catch(() => false);
-  note(id, `戻った測定画面は社員証の読み取りから: ${gate ? 'はい(認証がやり直し。直すか未決のため合否にしない)' : 'いいえ'}`);
-  if (gate) await authenticate(dev, id);
+  // 点検でかざした人が測定者と同じなら、もう一度かざさずに続く
+  await until('測定者', () => bodyText(p), (t) => t.includes('現在の測定者: '), 15_000).catch(() => { throw new Error('期待外: 同じ人が点検したのに、戻った後に社員証を求められる'); });
   await p.waitForTimeout(800);
   expect((await panel()).includes(a.mn), `使用前点検を済ませたのに「計測機器」欄に ${a.mn} が出ない(${await panel()})`);
   expect((await sql(`select count(*)::int as n from "SelfInspectionLotEntryInstrumentUsage" u join "SelfInspectionLotEntry" e on e.id = u."entryId" where e."sessionId" = $1`, [sid]))[0].n >= 1, 'DB の入力件に使用前点検が残らない');

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { BOARD, keyOf, openTerminal } from '../terminals.mjs';
 
-const OUT = process.env.OUT_DIR ?? '/out';
+export const OUT = process.env.OUT_DIR ?? '/out';
 export { BOARD };
 export const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
 const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514 };
@@ -37,7 +37,7 @@ export async function step(name, fn) {
 }
 
 export function finish(script) {
-  const ok = steps.every((s) => s.ok);
+  const ok = steps.length > 0 && steps.every((s) => s.ok); // 番号の間違いで1つも流れなかったときも不合格
   fs.writeFileSync(`${OUT}/result.json`, JSON.stringify({ script, started, finished: new Date().toISOString(), ok, steps }, null, 2));
   console.log(`${ok ? '合格' : '不合格'}: ${steps.filter((s) => s.ok).length}/${steps.length}`);
   process.exitCode = ok ? 0 : 1;

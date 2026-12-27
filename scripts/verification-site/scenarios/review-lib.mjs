@@ -2,9 +2,10 @@
 // 記録: observations.jsonl(秒・画面の文字・DB の値)、events.jsonl は lib.mjs が書く(4xx/5xx・pageerror・console error)、PNG。
 // 「期待外:」で始まる失敗は不具合の候補、それ以外(タイムアウトなど)は台本側の問題の可能性が高い。
 import fs from 'node:fs';
-import { closeOpen, step } from './lib.mjs';
+import { closeOpen, OUT, step } from './lib.mjs';
 
-export const OUT = process.env.OUT_DIR ?? '/out';
+/** これを超えたら「遅い」と記録する秒 */
+const SLOW_SECONDS = 2;
 /** 台本が作る物の名前の頭(本番の図面と見分ける) */
 export const TEST_PREFIX = '検証台本';
 const only = new Set(process.argv.slice(2));
@@ -20,13 +21,19 @@ export const shot = (dev, id, name) => dev.page.screenshot({ path: `${OUT}/${id}
 export const bodyText = async (page) => (await page.locator('body').innerText()).replace(/\s+/g, ' ');
 
 /** 秒を測って残す(limit 秒を超えたら slow) */
-export async function timed(id, label, fn, limit = 2) {
+export async function timed(id, label, fn, limit = SLOW_SECONDS) {
   const t0 = Date.now();
   const value = await fn();
   const seconds = Math.round((Date.now() - t0) / 100) / 10;
   obs(id, { kind: 'time', label, seconds, slow: seconds > limit });
   console.log(`     ${seconds}s ${label}${seconds > limit ? '  (遅い)' : ''}`);
   return value;
+}
+
+/** t0 からの秒を残す */
+export function timeObs(id, label, t0) {
+  const seconds = (Date.now() - t0) / 1000;
+  obs(id, { kind: 'time', label, seconds, slow: seconds > SLOW_SECONDS });
 }
 
 /** 番号ごとに流す。台本の引数に番号を付けるとその番号だけ。番号の前に、開いたままの端末を閉じる */
