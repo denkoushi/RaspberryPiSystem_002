@@ -66,6 +66,9 @@ export type PartMeasurementDrawingPlacementEditorResult = {
     dimensionText: string | null;
     /** Present only on baseline rows: the marker is drawn at markerX/YRatio and the anchor is the callout tip. */
     markerAtRatio?: true;
+    /** Set only when a proposal points at a shape such as a screw; the tip is kept after approval. */
+    calloutTipXRatio?: number;
+    calloutTipYRatio?: number;
   }[];
   unplaced: {
     id: string;
@@ -147,6 +150,13 @@ function toEditorProposal(row: PlacementProposalRow): EditorProposal {
       typeof row.dimension.text === 'string' ? row.dimension.text : null
   };
 }
+
+const baselineCalloutTip = ({ dimension }: PlacementProposalRow): { calloutTipXRatio?: number; calloutTipYRatio?: number } => {
+  const tip = dimension !== null && typeof dimension === 'object' && 'calloutTip' in dimension ? dimension.calloutTip : null;
+  if (!Array.isArray(tip) || tip.length !== 2) return {};
+  const [x, y] = tip;
+  return typeof x === 'number' && typeof y === 'number' ? { calloutTipXRatio: x, calloutTipYRatio: y } : {};
+};
 
 /** The editor saves a geometric tolerance as its nominal value; baseline-v1 stored 0 there, which would be saved as a 0-0 range. */
 const baselineNominal = ({ dimension, nominalValue, upperLimit }: PlacementProposalRow): number =>
@@ -411,7 +421,7 @@ export class PartMeasurementDrawingPlacementService {
         !(dimension !== null && typeof dimension === 'object' && 'rejectedProcessGroups' in dimension &&
           Array.isArray(dimension.rejectedProcessGroups) && dimension.rejectedProcessGroups.includes(processGroup))
       )
-      .map((row) => ({ ...toEditorProposal(row), nominalValue: baselineNominal(row), markerAtRatio: true as const }))
+      .map((row) => ({ ...toEditorProposal(row), ...baselineCalloutTip(row), nominalValue: baselineNominal(row), markerAtRatio: true as const }))
       .filter((row) => !baselineItemAlreadyExists(row, existingItems));
     return {
       result: { runId: run.id, status: 'ready', sourceDrawingName: null, proposals, unplaced: [] },

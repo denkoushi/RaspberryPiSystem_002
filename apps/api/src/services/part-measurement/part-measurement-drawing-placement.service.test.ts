@@ -837,6 +837,13 @@ describe('baseline placement', () => {
     expect(candidates).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: baselineKey }));
   });
 
+  it('returns the callout tip of a baseline proposal that has one', async () => {
+    mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['*'] as never;
+    candidates.mockResolvedValue([run({ proposals: [{ ...proposal(), dimension: { kind: '外寸', calloutTip: [0, 0.6] } }] })]);
+    const result = await service.listForEditor('target', 'CUTTING');
+    expect(result.proposals[0]).toMatchObject({ calloutTipXRatio: 0, calloutTipYRatio: 0.6 });
+  });
+
   it('returns baseline proposals with markerAtRatio for an allowlisted client, without inference or ensureRun', async () => {
     mocks.env.INSPECTION_DRAWING_BASELINE_PLACEMENT_CLIENTS = ['kiosk-a'] as never;
     candidates.mockResolvedValue([baselineRun()]);
