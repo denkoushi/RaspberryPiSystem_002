@@ -257,6 +257,20 @@ describe('KioskInstrumentBorrowPage NFC', () => {
       expect(JSON.parse(returned.textContent ?? '')).toEqual(handoffState({ mode }));
     });
 
+    it('hands back when the tag was scanned before the inspection items arrived', async () => {
+      let arrive = (_profile: unknown) => {};
+      getMeasuringInstrumentInspectionProfileMock.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+      const { rerender } = render(<Harness nfc={null} mode="operator" state={handoffState()} />);
+      await waitFor(() => expect(getMeasuringInstrumentInspectionProfileMock).toHaveBeenCalled());
+      rerender(<Harness nfc={{ uid: 'employee-nfc-uid-99', timestamp: new Date().toISOString() }} mode="operator" state={handoffState()} />);
+      arrive({
+        genre: { id: 'g1', imageUrlPrimary: 'https://example.com/a.png' },
+        inspectionItems: [{ id: 'insp-1', name: '外観確認' }]
+      });
+      const returned = await screen.findByTestId('returned-state', {}, { timeout: 5000 });
+      expect(JSON.parse(returned.textContent ?? '')).toEqual(handoffState());
+    });
+
     it('does not hand back when the employee tag number is typed in', async () => {
       getMeasuringInstrumentInspectionProfileMock.mockResolvedValueOnce({
         genre: { id: 'g1', imageUrlPrimary: 'https://example.com/a.png' },

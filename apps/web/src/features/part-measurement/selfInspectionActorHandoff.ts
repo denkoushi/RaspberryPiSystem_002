@@ -67,3 +67,16 @@ export function matchSelfInspectionActorHandoff(
   if (target.authenticationId !== undefined && handoff.authenticationId !== target.authenticationId) return null;
   return handoff;
 }
+
+/** 点検で社員証をかざした人が測定者と同じときだけ、戻る移動に付ける状態を返す。番号の手入力(scannedTagUid なし)では引き継がない。 */
+export function returnSelfInspectionActorHandoffState(
+  state: unknown,
+  target: { sessionId: string; mode: 'operator' | 'inspector'; authenticationId: string },
+  employee: { scannedTagUid: string | null; submittedTagUid: string }
+): ReturnType<typeof toSelfInspectionActorHandoffState> | undefined {
+  const handoff = matchSelfInspectionActorHandoff(state, target);
+  if (!handoff || !sameEmployeeTagUid(employee.scannedTagUid, employee.submittedTagUid)) return undefined;
+  return sameEmployeeTagUid(handoff.employeeTagUid, employee.scannedTagUid)
+    ? toSelfInspectionActorHandoffState(handoff)
+    : undefined;
+}
