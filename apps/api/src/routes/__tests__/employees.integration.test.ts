@@ -23,6 +23,7 @@ describe('GET /api/tools/employees', () => {
 
   beforeEach(async () => {
     // テストの独立性を保つため、Employeeテーブルをクリーンアップ
+    await prisma.inspectionRecord.deleteMany({}); // 点検記録があると従業員を消せない
     await prisma.employee.deleteMany({});
     const admin = await createTestUser('ADMIN');
     adminToken = admin.token;
@@ -97,6 +98,7 @@ describe('POST /api/tools/employees', () => {
 
   beforeEach(async () => {
     // テストの独立性を保つため、Employeeテーブルをクリーンアップ
+    await prisma.inspectionRecord.deleteMany({}); // 点検記録があると従業員を消せない
     await prisma.employee.deleteMany({});
     const admin = await createTestUser('ADMIN');
     adminToken = admin.token;
@@ -164,6 +166,7 @@ describe('DELETE /api/tools/employees/:id', () => {
 
   beforeEach(async () => {
     // テストの独立性を保つため、Employeeテーブルをクリーンアップ
+    await prisma.inspectionRecord.deleteMany({}); // 点検記録があると従業員を消せない
     await prisma.employee.deleteMany({});
     const admin = await createTestUser('ADMIN');
     adminToken = admin.token;
