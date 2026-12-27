@@ -415,10 +415,10 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     });
     return result;
   });
-  const { disabledCompletionItemIds, shelfPendingItemIds } = useMemo(() => {
-    if (!pieces && !mountPendingIds.size && !exclusiveItemIds.size) return { disabledCompletionItemIds: completionPendingItemIds, shelfPendingItemIds: completionPendingItemIds };
+  const { disabledCompletionItemIds, completionBlockedItemIds } = useMemo(() => {
+    if (!pieces && !mountPendingIds.size && !exclusiveItemIds.size) return { disabledCompletionItemIds: completionPendingItemIds, completionBlockedItemIds: completionPendingItemIds };
     const disabledIds = new Set([...completionPendingItemIds, ...mountPendingIds, ...exclusiveItemIds]);
-    // The shelf queues a piece whose only obstacle is a sibling's completion still being saved.
+    // A sibling's completion still being saved does not block completing this piece; the write queue orders them.
     const queueableIds = new Set<string>();
     if (pieces) for (const item of pieces) {
       if (writePending || !bulkReady || !item.pieceId || item.pieceSetVersion == null || !item.parentItemId) disabledIds.add(item.itemId);
@@ -427,7 +427,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         if (!localOperationEnabled && !completionPendingItemIds.has(item.itemId) && !mountPendingIds.has(item.itemId) && !hasPendingItem(item)) queueableIds.add(item.itemId);
       }
     }
-    return { disabledCompletionItemIds: disabledIds, shelfPendingItemIds: queueableIds.size ? new Set([...disabledIds].filter((id) => !queueableIds.has(id))) : disabledIds };
+    return { disabledCompletionItemIds: disabledIds, completionBlockedItemIds: queueableIds.size ? new Set([...disabledIds].filter((id) => !queueableIds.has(id))) : disabledIds };
   }, [pieces, writePending, exclusiveItemIds, bulkReady, completionPendingParentIds, completionPendingItemIds, mountPendingIds, localOperationEnabled, hasPendingItem]);
-  return { displayItems, hiddenCompletedItems, shelfPendingItemIds, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, mountActions, clearPieceCompletion };
+  return { displayItems, hiddenCompletedItems, completionBlockedItemIds, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, mountActions, clearPieceCompletion };
 }

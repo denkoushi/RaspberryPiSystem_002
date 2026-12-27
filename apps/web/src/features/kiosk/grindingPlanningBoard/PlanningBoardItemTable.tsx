@@ -71,7 +71,7 @@ type PlanningBoardItemTableRowProps = {
   seibanFocus: 'match' | 'dim' | null;
   onToggleItem: (item: GrindingPlanningBoardItem, selected: boolean) => void;
   onCompleteToggle?: (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete') => void;
-  completionPending: boolean;
+  bulkDisabled: boolean;
   pieceDisabled: boolean;
   onResourceClick: (item: GrindingPlanningBoardItem) => void;
   onRankChange?: (item: GrindingPlanningBoardItem, rank: number | null) => void;
@@ -101,7 +101,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
   seibanFocus,
   onToggleItem,
   onCompleteToggle,
-  completionPending,
+  bulkDisabled,
   pieceDisabled,
   onResourceClick,
   onRankChange,
@@ -354,7 +354,7 @@ const PlanningBoardItemTableRow = memo(function PlanningBoardItemTableRow({
       </td>
       {onCompleteToggle && <td className="px-1 align-middle">
         <PlanningBoardCompletionButton item={item} onToggle={onCompleteToggle}
-          disabled={item.standardHoursMissing || disabled || completionPending} />
+          disabled={item.standardHoursMissing || disabled || bulkDisabled} />
       </td>}
     </tr>
   );
@@ -493,8 +493,7 @@ export const PlanningBoardItemTable = memo(function PlanningBoardItemTable({
                   selected={selected}
                   onToggleItem={rowActions.onToggleItem}
                   onCompleteToggle={onCompleteToggle ? rowActions.onCompleteToggle : undefined}
-                  completionPending={Boolean(completionPendingItemIds?.has(item.itemId) || (item.kind === 'piece' &&
-                    (bulkDisabled || (item.parentItemId && pieceActions?.completionPendingParentIds?.has(item.parentItemId)))))}
+                  bulkDisabled={item.kind === 'piece' && bulkDisabled}
                   pieceDisabled={Boolean(pieceActions?.enabled && (item.kind === 'piece' || pieceActions.createEnabled) &&
                     (disabled || (item.kind === 'piece' && (bulkDisabled || itemRankDisabled)) || completionPendingItemIds?.has(item.itemId) ||
                       (item.parentItemId != null && pieceActions.completionPendingParentIds?.has(item.parentItemId))))}

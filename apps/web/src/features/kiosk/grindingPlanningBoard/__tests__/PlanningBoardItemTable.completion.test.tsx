@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { PlanningBoardCompletionBlockedContext } from '../planningBoardCompletionBlocked';
 import { PlanningBoardItemTable } from '../PlanningBoardItemTable';
 import { PlanningBoardPiecesContext } from '../PlanningBoardPiecePopover';
 
@@ -103,7 +104,8 @@ describe('PlanningBoardItemTable completion', () => {
     const siblings = [item('piece:a', { kind: 'piece', sourceRowId: 'parent', quantityWarning: 'INVALID_PLANNED_QUANTITY' }),
       item('piece:b', { kind: 'piece', sourceRowId: 'parent' })];
     const onCompleteToggle = vi.fn();
-    render(<PlanningBoardItemTable {...props} items={siblings} onCompleteToggle={onCompleteToggle} completionPendingItemIds={new Set(['piece:a'])} />);
+    render(<PlanningBoardCompletionBlockedContext.Provider value={new Set(['piece:a'])}>
+      <PlanningBoardItemTable {...props} items={siblings} onCompleteToggle={onCompleteToggle} /></PlanningBoardCompletionBlockedContext.Provider>);
     const a = screen.getByTestId('planning-board-item-piece:a');
     expect(a).toHaveClass('!outline-red-500');
     expect(within(a).getByRole('button', { name: '完了にする' })).toBeDisabled();
@@ -163,10 +165,27 @@ describe('PlanningBoardItemTable completion', () => {
     const onCompleteToggle = vi.fn();
     rerender(<PlanningBoardItemTable {...props} onCompleteToggle={onCompleteToggle} />);
     expect(screen.getByRole('button', { name: '未完了に戻す' })).toBeEnabled();
-    rerender(<PlanningBoardItemTable {...props} onCompleteToggle={onCompleteToggle} completionPendingItemIds={new Set(['done'])} />);
+    rerender(<PlanningBoardCompletionBlockedContext.Provider value={new Set(['done'])}><PlanningBoardItemTable {...props} onCompleteToggle={onCompleteToggle} /></PlanningBoardCompletionBlockedContext.Provider>);
     expect(screen.getByRole('button', { name: '未完了に戻す' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '完了にする' })).toBeEnabled();
     rerender(<PlanningBoardItemTable {...props} onCompleteToggle={onCompleteToggle} disabled />);
     expect(screen.getByRole('button', { name: '未完了に戻す' })).toBeDisabled();
+  });
+
+  it.each([false, true])('completes a piece while a sibling saves, keeping the split window off (blocked=%s)', (blocked) => {
+    const pieces = ['a', 'b'].map((id) => item(`piece:${id}`, { kind: 'piece', parentItemId: 'parent', pieceId: id, pieceSetVersion: 1, quantity: 2, plannedQuantity: 2, parentPlannedQuantity: 5 }));
+    const actions = { enabled: true, createEnabled: true, isCutting: () => true, selectedItemsByParent: new Map(),
+      subscribeBlocking: () => () => {}, getBlocking: () => ({ blocked: false, message: '保存中…', isError: false }),
+      completionPendingParentIds: new Set(['parent']), onSplit: vi.fn(), onMerge: vi.fn() };
+    const onCompleteToggle = vi.fn();
+    render(<PlanningBoardPiecesContext.Provider value={actions}><PlanningBoardCompletionBlockedContext.Provider value={new Set(blocked ? ['piece:b'] : [])}>
+      <PlanningBoardItemTable {...props} items={pieces} onCompleteToggle={onCompleteToggle} completionPendingItemIds={new Set(['piece:a', 'piece:b'])} />
+    </PlanningBoardCompletionBlockedContext.Provider></PlanningBoardPiecesContext.Provider>);
+    const row = within(screen.getByTestId('planning-board-item-piece:b'));
+    expect(row.getByRole('button', { name: /の数量/ })).toBeDisabled();
+    const button = row.getByRole('button', { name: '完了にする' });
+    if (blocked) expect(button).toBeDisabled(); else expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(onCompleteToggle).toHaveBeenCalledTimes(blocked ? 0 : 1);
   });
 });
