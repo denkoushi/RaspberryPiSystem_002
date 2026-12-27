@@ -6,7 +6,8 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-HOST=${KENSHOBA_HOST:-gyomu@100.68.202.113}
+HOST_FILE=$HOME/.config/verification-site-host # PC の接続先(利用者@住所)を1行。リポジトリには書かない
+HOST=${KENSHOBA_HOST:-$(cat "$HOST_FILE" 2>/dev/null || true)}
 SSH_OPTS=(-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 export GIT_SSH_COMMAND="ssh ${SSH_OPTS[*]}"
 
@@ -61,7 +62,7 @@ PY
       } <<<"$info"
     )
   fi
-  git push -q "ssh://$HOST/home/gyomu/kenshoba/repo.git" "$sha:refs/kenshoba/$sha" >&2
+  git push -q "ssh://$HOST/~/kenshoba/repo.git" "$sha:refs/kenshoba/$sha" >&2
   echo "$sha"
 }
 
@@ -80,7 +81,7 @@ cmd_up() {
     [[ $sha == "$(git rev-parse HEAD)" ]] || name="$name(未コミット込み)"
   else
     sha=$(git rev-parse --verify "$target^{commit}")
-    git push -q "ssh://$HOST/home/gyomu/kenshoba/repo.git" "$sha:refs/kenshoba/$sha"
+    git push -q "ssh://$HOST/~/kenshoba/repo.git" "$sha:refs/kenshoba/$sha"
     name="$target ${sha:0:7}"
   fi
   sync_bin
@@ -107,13 +108,14 @@ cmd_run() {
 
 cmd_view() {
   sync_bin
-  echo "次の2つを Mac のブラウザで開く(別々の枠になるよう、ホスト名を変えてある)。止めるときは Ctrl-C。"
-  echo "  仙台01(ローカル運用): http://127.0.0.1:4480/kiosk/production-schedule/planning-board?clientKey=client-key-kenshoba-sendai01"
-  echo "  stonebase01(圏外表示): http://localhost:4480/kiosk/production-schedule/planning-board?clientKey=client-key-kenshoba-stonebase01"
-  exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L 127.0.0.1:4480:/home/gyomu/kenshoba/sock/web.sock "$HOST"
+  local sock
+  remote _view # 開く URL と、検証用のパスワードを出す
+  sock=$(ssh "${SSH_OPTS[@]}" "$HOST" 'echo ~/kenshoba/sock/web.sock')
+  exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST"
 }
 
 main() {
+  [[ -n $HOST ]] || die "PC の接続先を $HOST_FILE に1行で書いてください(利用者@住所)"
   local sub=${1:-}
   [[ $# -gt 0 ]] && shift
   case $sub in

@@ -1,6 +1,6 @@
 -- 検証場: 本番の写し(DB genpon)の中の秘密を、検証用の値に替える。何度流しても同じ結果になる。
 -- 使い方: psql -d genpon -f sanitize.sql(remote.sh の data が流す)
--- 検証用のパスワード: 管理者 kenshoba-admin、納期管理 2520。端末の鍵は client-key-kenshoba-<端末名から決めた文字>(画面は client-key- で始まる鍵しか受け付けない)。
+-- 検証用のパスワードは PC で作った乱数(remote.sh が渡す)。端末の鍵は client-key-kenshoba-<端末名から決めた文字>(画面は client-key- で始まる鍵しか受け付けない)。
 \set ON_ERROR_STOP on
 begin;
 
@@ -38,27 +38,26 @@ $$;
 
 -- パスワード。すでに検証用の値なら作り直さない
 update "User"
-set "passwordHash" = crypt('kenshoba-admin', gen_salt('bf', 10))
-where "passwordHash" !~ '^\$2[aby]\$' or crypt('kenshoba-admin', "passwordHash") is distinct from "passwordHash";
+set "passwordHash" = crypt(:'admin_password', gen_salt('bf', 10))
+where "passwordHash" !~ '^\$2[aby]\$' or crypt(:'admin_password', "passwordHash") is distinct from "passwordHash";
 
 update "User" set "mfaEnabled" = false, "totpSecret" = null, "mfaBackupCodes" = '{}';
 
 update "ProductionScheduleAccessPasswordConfig"
-set "dueManagementPasswordHash" = crypt('2520', gen_salt('bf', 10))
-where "dueManagementPasswordHash" !~ '^\$2[aby]\$' or crypt('2520', "dueManagementPasswordHash") is distinct from "dueManagementPasswordHash";
+set "dueManagementPasswordHash" = crypt(:'due_password', gen_salt('bf', 10))
+where "dueManagementPasswordHash" !~ '^\$2[aby]\$' or crypt(:'due_password', "dueManagementPasswordHash") is distinct from "dueManagementPasswordHash";
 
 delete from "AuthSession";
 
--- 3機能の試しに使わない記録と宛先は空にする
-truncate "BackupConfigChange", "BackupHistory", "ClientLog", "ProductionScheduleOrderSplitAuditLog",
-         "DueManagementProposalEvent", "DueManagementOperatorDecisionEvent", "ProcedureManualMailDelivery";
+-- 試しに使わない宛先は空にする
+truncate "ProcedureManualMailDelivery";
 update "SignageSchedule" set "targetClientKeys" = '{}';
 update "ProcedureMaterial" set "fromEmail" = null where "fromEmail" is not null;
 update "ProcedureVideo" set "fromEmail" = null where "fromEmail" is not null;
 
 drop extension pgcrypto;
 
--- 本番の鍵らしい文字がどこかに残っていれば、ここで止める(写しごと取り消す)。日程の行は件数が多く、鍵を持たないので見ない
+-- 本番の鍵らしい文字が残っている表は空にする(名前は PC の画面にだけ出す)。端末と利用者の表に残っていたら、写しごと取り消す。日程の行は件数が多く、鍵を持たないので見ない
 do $$
 declare
   item record;
@@ -72,7 +71,11 @@ begin
       '(client-key-(?!kenshoba-)[a-z0-9]|hooks\.slack\.com|xox[bap]-|gh[pousr]_[a-z0-9]{20}|github_pat_|-----BEGIN'
       '|bearer [a-z0-9]{16}|"[a-z]*(password|secret|token|apikey)" *: *"[^"]{8,}|(rtsp|https?|postgres(ql)?)://[^/ "]+:[^@/ "]+@)') into found;
     if found then
-      raise exception '本番の鍵らしい文字が % に残っています', item.name;
+      if item.name::text in ('"ClientDevice"', '"User"') then
+        raise exception '本番の鍵らしい文字が % に残っています', item.name;
+      end if;
+      raise notice '本番の鍵らしい文字があるので空にします: %', item.name;
+      execute format('truncate %s', item.name);
     end if;
   end loop;
 end

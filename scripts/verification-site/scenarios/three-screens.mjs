@@ -18,8 +18,9 @@ for (const name of ['sendai01', 'stonebase01']) {
     await setRank(p(), ctx.target.id, ctx.next);
     const db = await until('DB の個別指定', () => overrideOf(site, ctx.target.id), (o) => o.version > ctx.target.db.version);
     if (db.rank === ctx.target.db.rank) throw new Error(`DB の順位が変わっていません(${db.rank})`);
-    const accepted = ops.filter((o) => o.status !== null && o.status < 300).map((o) => o.id);
-    if (name === 'sendai01' && !accepted.length) throw new Error('操作の番号の付いた保存が送られていません');
+    const acceptedOps = () => ops.filter((o) => o.status !== null && o.status < 300).map((o) => o.id);
+    // 操作の番号が付くのはローカル運用の端末だけ。返事は DB への反映より後に届くことがある
+    const accepted = name === 'sendai01' ? await until('操作の番号の付いた保存の返事', acceptedOps, (ids) => ids.length > 0) : acceptedOps();
     for (const [id, n] of Object.entries(await ledgerCounts(accepted))) if (n !== 1) throw new Error(`操作台帳に ${id} が ${n} 回`);
   });
   await step(`${name} 製番ボード: 開き直しても同じ番号`, async () => {

@@ -39,10 +39,13 @@ pod_fetch() {
 }
 
 ensure_secrets() {
-  [[ -f $K/himitsu.env ]] && return
+  local n
   (
     umask 077
-    for n in JWT_ACCESS_SECRET JWT_REFRESH_SECRET MIGRATION_PASSWORD APP_PASSWORD; do echo "$n=$(openssl rand -hex 24)"; done >"$K/himitsu.env"
+    touch "$K/himitsu.env"
+    for n in JWT_ACCESS_SECRET JWT_REFRESH_SECRET MIGRATION_PASSWORD APP_PASSWORD ADMIN_PASSWORD DUE_PASSWORD; do
+      grep -q "^$n=" "$K/himitsu.env" || echo "$n=$(openssl rand -hex 24)" >>"$K/himitsu.env"
+    done
   )
 }
 
@@ -154,7 +157,13 @@ restore_data() {
   junban karui -n "検証場:写しを戻す" -t 20 \
     podman exec kenshoba-pg pg_restore -U postgres -d genpon_new -j 3 --no-owner --no-privileges /tmp/genpon.dump
   podman exec kenshoba-pg rm -f /tmp/genpon.dump
-  pg -d genpon_new -f - <"$K/bin/sanitize.sql" || {
+  ensure_secrets
+  # shellcheck disable=SC1091
+  . "$K/himitsu.env"
+  {
+    printf "\\\\set admin_password '%s'\n\\\\set due_password '%s'\n" "$ADMIN_PASSWORD" "$DUE_PASSWORD"
+    cat "$K/bin/sanitize.sql"
+  } | pg -d genpon_new -f - || {
     pg -d postgres -c 'drop database genpon_new with (force)'
     die "秘密の値を替えられなかったので、この写しは消しました"
   }
@@ -327,7 +336,7 @@ const tcp = (h, p) => new Promise((ok) => {
   s.on("timeout", () => { s.destroy(); ok(false); });
 });
 (async () => {
-  const r = { "https://1.1.1.1": await web("https://1.1.1.1"), "https://www.google.com": await web("https://www.google.com"), "100.106.158.2:443": await tcp("100.106.158.2", 443) };
+  const r = { "https://1.1.1.1": await web("https://1.1.1.1"), "https://www.google.com": await web("https://www.google.com"), "1.1.1.1:53": await tcp("1.1.1.1", 53) };
   console.log(JSON.stringify(r));
   process.exit(Object.values(r).some(Boolean) ? 1 : 0);
 })();') || bad=1
@@ -336,6 +345,18 @@ const tcp = (h, p) => new Promise((ok) => {
     exit 1
   fi
   echo "囲いの確認: 外へつながらない(成功=true の接続が無い) $res"
+}
+
+# view の案内。端末役が今開いている URL から、Mac で開く URL を作る(ホスト名を変えて、別々の枠になるようにする)
+cmd_view_info() {
+  # shellcheck disable=SC1091
+  . "$K/himitsu.env"
+  podman exec kenshoba-terminals curl -s http://127.0.0.1:4500/status | python3 -c '
+import json, sys
+for host, t in zip(("127.0.0.1", "localhost"), json.load(sys.stdin)):
+    print("  %s: http://%s:4480/%s" % (t["name"], host, t["url"].split("/", 3)[3]))'
+  echo "  管理画面: admin / $ADMIN_PASSWORD  納期の管理: $DUE_PASSWORD(検証場だけの値)"
+  echo "止めるときは Ctrl-C"
 }
 
 cmd_memory() {
@@ -383,6 +404,7 @@ main() {
     memory) cmd_memory ;;
     data) cmd_data "$@" ;;
     run) cmd_run "$@" ;;
+    _view) cmd_view_info ;;
     _build) build_images "$@" ;;
     *) die "使い方: remote.sh up|down|status|memory|data|run" ;;
   esac
