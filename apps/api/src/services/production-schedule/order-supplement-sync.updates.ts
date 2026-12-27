@@ -2,9 +2,12 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import type { ExistingSupplementMap, ReplacementUpdateInput } from './order-supplement-sync.pipeline.js';
-import { sessakuPieceKeyFromRow } from './sessaku-pieces/piece-key.js';
+import { loadPieceWinners, planPieces } from './sessaku-pieces/piece-sync-plan.js';
+import { encodeSessakuPieceKey, LIVE_PIECE_SET, sessakuPieceKeyFromRow, type SessakuPieceLogicalKey } from './sessaku-pieces/piece-key.js';
 
 const BATCH_SIZE = 2_000;
+// Read-only and lock-free. The Pi 5 may need more than a minute, and a timeout would fail the whole sync.
+const SPLIT_TX_TIMEOUT_MS = 600_000;
 
 function partKey({ fseiban, fhincd }: { fseiban: string; fhincd: string }): string {
   return JSON.stringify([fseiban, fhincd]);
@@ -15,7 +18,8 @@ export async function splitSupplementUpdates(
   inputs: ReplacementUpdateInput[],
   existingByKey: ExistingSupplementMap,
   pieceQuantityByRowId: ReadonlyMap<string, number | null>,
-  now: Date
+  now: Date,
+  creates: Prisma.ProductionScheduleOrderSupplementCreateManyInput[] = []
 ) {
   const existingById = new Map([...existingByKey.values()].map((row) => [row.id, row]));
   const seen = new Set<string>();
@@ -43,35 +47,63 @@ export async function splitSupplementUpdates(
     if (unchanged) candidates.set(id, existing.csvDashboardRowId);
   }
 
-  if (candidates.size) {
-    const sets = await client.productionScheduleSessakuPieceSet.findMany({
-      where: {
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-        OR: [{ pieces: { some: {} } }, { sourcePieceSetId: { not: null } }]
-      },
-      select: { fseiban: true, fhincd: true }
+  const createIds = new Set(creates.map(row => row.csvDashboardRowId));
+  const changedRows = new Set(createIds);
+  for (const { id, data } of inputs) {
+    if (candidates.has(id)) continue;
+    const previous = existingById.get(id);
+    if (previous) changedRows.add(previous.csvDashboardRowId);
+    if (typeof data.csvDashboardRowId === 'string') changedRows.add(data.csvDashboardRowId);
+  }
+  const withoutSets = await client.$transaction(async tx => {
+    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+    const sets = await tx.productionScheduleSessakuPieceSet.findMany({
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ...LIVE_PIECE_SET },
+      select: { id: true, fseiban: true, fhincd: true, fsigencd: true, fkojun: true, productNo: true }
     });
     const partsWithSets = new Set(sets.map(partKey));
-    if (partsWithSets.size) {
-      const rowIds = [...new Set(candidates.values())];
-      const unrelated = new Set<string>();
-      for (let i = 0; i < rowIds.length; i += BATCH_SIZE) {
-        const rows = await client.csvDashboardRow.findMany({
-          where: { id: { in: rowIds.slice(i, i + BATCH_SIZE) } },
-          select: { id: true, rowData: true }
-        });
-        for (const row of rows) {
-          if (!partsWithSets.has(partKey(sessakuPieceKeyFromRow(row.rowData)))) unrelated.add(row.id);
+    const unrelatedCreates = new Set<string>();
+    const changed = new Set<string>();
+    const check = new Set<string>();
+    const byRow = new Map<string, SessakuPieceLogicalKey>();
+    const missing = new Set([...candidates.values(), ...changedRows]);
+    const rowIds = [...missing];
+    for (let i = 0; i < rowIds.length; i += BATCH_SIZE) {
+      const rows = await tx.csvDashboardRow.findMany({
+        where: { id: { in: rowIds.slice(i, i + BATCH_SIZE) } },
+        select: { id: true, rowData: true }
+      });
+      for (const { id, rowData } of rows) {
+        missing.delete(id);
+        const key = sessakuPieceKeyFromRow(rowData);
+        const part = partKey(key);
+        if (!partsWithSets.has(part)) {
+          if (createIds.has(id)) unrelatedCreates.add(id);
+          continue;
         }
-      }
-      for (const [id, rowId] of candidates) {
-        if (!unrelated.has(rowId)) candidates.delete(id);
+        byRow.set(id, key);
+        if (changedRows.has(id)) changed.add(part);
+        else check.add(part);
       }
     }
-  }
+    const stable = sets.filter(set => check.has(partKey(set)) && !changed.has(partKey(set)));
+    const winners = await loadPieceWinners(tx, stable, { filterBySeiban: true });
+    const { keys } = await planPieces(tx, stable, winners, new Map());
+    for (const key of keys) changed.add(partKey(key));
+    for (const [rowId, key] of byRow) {
+      const winner = winners.get(encodeSessakuPieceKey(key));
+      if (winner !== undefined && winner !== rowId) changed.add(partKey(key));
+    }
+    for (const [id, rowId] of candidates) {
+      const key = byRow.get(rowId);
+      if (missing.has(rowId) || (key && changed.has(partKey(key)))) candidates.delete(id);
+    }
+    return unrelatedCreates;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 15_000, timeout: SPLIT_TX_TIMEOUT_MS });
 
   const ids = [...candidates.keys()];
   return {
+    withoutSets,
     updateInputs: inputs.filter(({ id }) => !candidates.has(id)),
     lastSeenOnly: { count: ids.length, update: () => updateSupplementLastSeen(client, ids, now) }
   };

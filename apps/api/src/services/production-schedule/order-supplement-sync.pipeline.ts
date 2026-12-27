@@ -340,6 +340,7 @@ export function buildReplacementCreateInputs(
   now: Date,
   fallbackMatches: QuantityFallbackMatch[] = []
 ): {
+  retentionCutoff: Date;
   matched: number;
   unmatched: number;
   createInputs: Prisma.ProductionScheduleOrderSupplementCreateManyInput[];
@@ -453,7 +454,10 @@ export function buildReplacementCreateInputs(
     }
   }
 
-  return { matched, unmatched, createInputs, updateInputs, pieceQuantityByRowId, fallbackIdsToRetain };
+  const retentionCutoff = new Date(now);
+  retentionCutoff.setUTCFullYear(retentionCutoff.getUTCFullYear() - RETENTION_YEARS);
+  retentionCutoff.setUTCHours(0, 0, 0, 0);
+  return { retentionCutoff, matched, unmatched, createInputs, updateInputs, pieceQuantityByRowId, fallbackIdsToRetain };
 }
 
 export async function runOrderSupplementReplacementTransaction(
@@ -465,19 +469,24 @@ export async function runOrderSupplementReplacementTransaction(
     unmatched: number;
     createInputs: Prisma.ProductionScheduleOrderSupplementCreateManyInput[];
     updateInputs: ReplacementUpdateInput[];
+    retentionCutoff: Date;
+    withoutSets?: ReadonlySet<string>;
     lastSeenOnly?: { count: number; update: () => Promise<void> };
     pieceQuantityByRowId?: ReadonlyMap<string, number | null>;
     fallbackIdsToRetain?: string[];
   }
 ): Promise<OrderSupplementSyncResult> {
-  const retentionCutoff = new Date();
-  retentionCutoff.setUTCFullYear(retentionCutoff.getUTCFullYear() - RETENTION_YEARS);
+  const { retentionCutoff } = params;
+  const createInputs = params.createInputs.filter(row =>
+    !row.plannedStartDate || row.plannedStartDateManuallySet ||
+    new Date(row.plannedStartDate) >= retentionCutoff || !params.withoutSets?.has(row.csvDashboardRowId)
+  );
 
   const propagationAudits: LaterPiecePropagationAudit[] = [];
   try {
     let inserted = 0;
-    for (let i = 0; i < params.createInputs.length; i += CREATE_MANY_CHUNK_SIZE) {
-      const chunk = params.createInputs.slice(i, i + CREATE_MANY_CHUNK_SIZE);
+    for (let i = 0; i < createInputs.length; i += CREATE_MANY_CHUNK_SIZE) {
+      const chunk = createInputs.slice(i, i + CREATE_MANY_CHUNK_SIZE);
       if (chunk.length === 0) continue;
       const committed = await client.$transaction(
         async (tx) => {

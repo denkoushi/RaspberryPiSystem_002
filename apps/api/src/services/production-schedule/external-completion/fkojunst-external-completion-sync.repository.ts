@@ -1,5 +1,4 @@
-import { buildMaxProductNoRankedRowsSql } from '../row-resolver/max-product-no-winner-materialization.js';
-import { filterPieceSyncKeys, type PieceWinnerState } from '../sessaku-pieces/piece-sync-filter.js';
+import { loadPieceWinners, planPieces } from '../sessaku-pieces/piece-sync-plan.js';
 import { acquireSessakuPieceBoardStateLocks, encodeSessakuPieceKey, findSessakuPieceWinner, LIVE_PIECE_SET, lockSessakuPieceParts, sessakuPieceLockName, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from '../fkojunst-status-mail-critical-lock.js';
 import { synchronizeSessakuPieceSources } from '../sessaku-pieces/piece-sync.js';
@@ -120,9 +119,6 @@ type PendingCompletion = SessakuPieceLogicalKey & {
   id: string; mailStatusComplete: boolean; resourceSwapComplete: boolean;
   loadResourceCd: string | null; isExternallyCompleted: boolean;
 };
-type SetKey = SessakuPieceLogicalKey & { id: string };
-
-const PIECE_READ_SEIBANS = 100;
 
 // 状態メールの同期と、生産日程の取り込み後の作り直しで使う。どちらも状態の置き換えと外部完了の作り直しを同じ transaction で行う。
 // Pi5で約8万行の世代確認と全件置換に、分割した組の外部完了の作り直しが続く。途中で切ると全部を取り消してやり直し、鍵を持つ時間がかえって延びる(KB-458)。
@@ -173,23 +169,7 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
   const sets = await executor.productionScheduleSessakuPieceSet.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ...LIVE_PIECE_SET }
   });
-  const winnerIdBySetKey = new Map<string, string | null>(sets.map(set => [encodeSessakuPieceKey(set), null]));
-  if (sets.length) {
-    const rows = await executor.$queryRaw<Array<SessakuPieceLogicalKey & { id: string }>>`
-      WITH ranked AS (${buildMaxProductNoRankedRowsSql({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, withRowData: true })})
-      SELECT r."id", s."fseiban", s."fhincd", s."fsigencd", s."fkojun", s."productNo"
-      FROM ranked r
-      JOIN "ProductionScheduleSessakuPieceSet" s ON s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-        AND s."fseiban" = COALESCE(r."rowData"->>'FSEIBAN', '') AND s."fhincd" = COALESCE(r."rowData"->>'FHINCD', '')
-        AND s."fsigencd" = COALESCE(r."rowData"->>'FSIGENCD', '') AND s."fkojun" = COALESCE(r."rowData"->>'FKOJUN', '')
-        AND s."productNo" = COALESCE(r."rowData"->>'ProductNo', '')
-      WHERE r."rn" = 1 ORDER BY r."id"`;
-    for (const row of rows) {
-      const key = encodeSessakuPieceKey(row);
-      if (winnerIdBySetKey.get(key) !== null) continue;
-      winnerIdBySetKey.set(key, row.id);
-    }
-  }
+  const winnerIdBySetKey = await loadPieceWinners(executor, sets);
   const initial = await planPieces(executor, sets, winnerIdBySetKey, proposed);
   const parts = new Map<string, SessakuPieceLogicalKey>();
   for (const key of pending) parts.set(sessakuPieceLockName(key), key);
@@ -262,51 +242,6 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
   ` : 0;
   if (keys.length) await synchronizeSessakuPieceSources(executor, keys, changed, winners);
   return written;
-}
-
-async function planPieces(executor: Prisma.TransactionClient, sets: SetKey[],
-  winnerIdBySetKey: Map<string, string | null>, proposed: Map<string, boolean>) {
-  const winnerIds = [...winnerIdBySetKey.values()].filter((id): id is string => id !== null);
-  const changed = new Set<string>();
-  const winners = new Map<string, PieceWinnerState & { id: string }>();
-  if (!sets.length) return { keys: [], changed, winners };
-  const where = { csvDashboardRowId: { in: winnerIds } };
-  const external = await executor.productionScheduleExternalCompletion.findMany({
-    where, select: { csvDashboardRowId: true, isExternallyCompleted: true }
-  });
-  const supplements = await executor.productionScheduleOrderSupplement.findMany({
-    where, select: { csvDashboardRowId: true, csvDashboardId: true, plannedQuantity: true }
-  });
-  const progress = await executor.productionScheduleProgress.findMany({
-    where, select: { csvDashboardRowId: true, isCompleted: true }
-  });
-  const current = new Map(external.map(row => [row.csvDashboardRowId, row.isExternallyCompleted]));
-  const planned = new Map(supplements.map(row => [row.csvDashboardRowId, row]));
-  const completed = new Map(progress.map(row => [row.csvDashboardRowId, row.isCompleted]));
-  for (const [key, id] of winnerIdBySetKey) {
-    if (id === null) continue;
-    const previous = current.get(id) === true;
-    const externalCompleted = proposed.get(id) ?? previous;
-    if (previous !== externalCompleted) changed.add(key);
-    const supplement = planned.get(id);
-    if (supplement && supplement.csvDashboardId !== PRODUCTION_SCHEDULE_DASHBOARD_ID) continue;
-    winners.set(key, { id, external: externalCompleted, plannedQuantity: supplement?.plannedQuantity ?? null, previousCompleted: completed.get(id) });
-  }
-  // Pieces are read a few seibans at a time: holding all of them at once has exhausted the API heap (KB-467).
-  // A part never spans two seibans, so every part is judged with all of its sets.
-  const needed = new Set<SessakuPieceLogicalKey>();
-  const fseibans = [...new Set(sets.map(set => set.fseiban))];
-  for (let i = 0; i < fseibans.length; i += PIECE_READ_SEIBANS) {
-    const chunk = new Set(fseibans.slice(i, i + PIECE_READ_SEIBANS));
-    const group = sets.filter(set => chunk.has(set.fseiban));
-    const live = await executor.productionScheduleSessakuPieceSet.findMany({
-      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: group.map(set => set.id) }, ...LIVE_PIECE_SET },
-      include: { pieces: { include: { opCompletions: { select: { opNo: true } }, opSplits: { select: { fromOpNo: true, sourceResourceCd: true } } } } }
-    });
-    for (const set of live) set.pieces.sort((a, b) => a.position - b.position);
-    for (const key of filterPieceSyncKeys(group, live, winners, changed)) needed.add(key);
-  }
-  return { keys: sets.filter(set => needed.has(set)), changed, winners };
 }
 
 /**
