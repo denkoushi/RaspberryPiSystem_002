@@ -70,7 +70,7 @@ import type {
 function usePartStableItems(items: GrindingPlanningBoardItem[]) {
   type Part = Pick<GrindingPlanningBoardItem, 'fseiban' | 'fhincd' | 'productNo'>;
   const part = ({ fseiban, fhincd, productNo }: GrindingPlanningBoardItem) => ({ fseiban, fhincd, productNo });
-  return useItemPass<Part[]>(items, [], previous => {
+  const parts = useItemPass<Part[]>(items, [], previous => {
     if (!previous) return items.map(part);
     let result = previous.value;
     for (const { index, item } of previous.changes) {
@@ -80,6 +80,12 @@ function usePartStableItems(items: GrindingPlanningBoardItem[]) {
     }
     return result;
   });
+  // A read that changes many bars at once still leaves most parts lists as they were.
+  const last = useRef(parts);
+  const stable = useMemo(() => last.current.length === parts.length && last.current.every((old, i) => planningBoardPartFieldsKey(old) === planningBoardPartFieldsKey(parts[i]!))
+    ? last.current : parts, [parts]);
+  useLayoutEffect(() => { last.current = stable; }, [stable]);
+  return stable;
 }
 
 function useBoardFocus() {
