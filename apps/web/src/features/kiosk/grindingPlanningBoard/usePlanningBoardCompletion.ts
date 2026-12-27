@@ -225,6 +225,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         plant, scheduleSource, snapshotId: data.snapshotId
       }));
     };
+    // A completion cancelled in the queue was never sent, so it is not reported as an error.
+    let sent = localOperationEnabled;
     try {
       if (localOperationEnabled && currentItem.kind === 'piece') {
         if (!outbox || !localBase) return;
@@ -254,6 +256,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       let savedItem = currentItem;
       if (currentItem.kind === 'piece' && currentItem.pieceId && currentItem.pieceSetVersion != null) {
         const response = await runItemWrite(currentItem, ({ item: latestItem }) => {
+          sent = true;
           const latest = latestItem(currentItem);
           const saved = savedPiecesRef.current.get(parentId!)?.find((piece) => piece.itemId === item.itemId);
           const target = saved && (saved.pieceSetVersion ?? 0) > (latest.pieceSetVersion ?? 0) ? saved : latest;
@@ -315,7 +318,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         notify(error.message, 'error');
         return;
       }
-      if (currentItem.kind === 'piece' && !(error instanceof PieceOperationBlockedError)) reportSessakuPieceError(intent === 'complete' ? 'complete' : 'uncomplete', currentItem, error);
+      if (sent && currentItem.kind === 'piece' && !(error instanceof PieceOperationBlockedError)) reportSessakuPieceError(intent === 'complete' ? 'complete' : 'uncomplete', currentItem, error);
       setCompletionOverlay((current) => {
         const next = new Map(current);
         if (opNo != null && previousOverlay) next.set(item.itemId, previousOverlay);
@@ -382,26 +385,19 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     });
     return { displayItems, hiddenCompletedItems, pieces };
   }, [queuedItems, completionOverlay, applyArrival, data?.siteKey, seibanOrder, category, plant, scheduleSource, status, boardQuery.isPlaceholderData, boardQuery.scopeReady, mountOverlay]);
-  const disabledCompletionItemIds = useMemo(() => {
-    if (!pieces && !mountPendingIds.size && !exclusiveItemIds.size) return completionPendingItemIds;
+  const { disabledCompletionItemIds, shelfPendingItemIds } = useMemo(() => {
+    if (!pieces && !mountPendingIds.size && !exclusiveItemIds.size) return { disabledCompletionItemIds: completionPendingItemIds, shelfPendingItemIds: completionPendingItemIds };
     const disabledIds = new Set([...completionPendingItemIds, ...mountPendingIds, ...exclusiveItemIds]);
+    // The shelf queues a piece whose only obstacle is a sibling's completion still being saved.
+    const queueableIds = new Set<string>();
     if (pieces) for (const item of pieces) {
-      if (writePending || !bulkReady || !item.pieceId || item.pieceSetVersion == null || !item.parentItemId ||
-        completionPendingParentIds.has(item.parentItemId)) disabledIds.add(item.itemId);
-    }
-    return disabledIds;
-  }, [pieces, writePending, exclusiveItemIds, bulkReady, completionPendingParentIds, completionPendingItemIds, mountPendingIds]);
-  const shelfPendingItemIds = useMemo(() => {
-    if (localOperationEnabled || !pieces || !completionPendingParentIds.size || writePending || !bulkReady) return disabledCompletionItemIds;
-    let ids: Set<string> | undefined;
-    for (const item of pieces) {
-      if (item.parentItemId && completionPendingParentIds.has(item.parentItemId) && item.pieceId && item.pieceSetVersion != null &&
-        !completionPendingItemIds.has(item.itemId) && !mountPendingIds.has(item.itemId) && !hasPendingItem(item)) {
-        (ids ??= new Set(disabledCompletionItemIds)).delete(item.itemId);
+      if (writePending || !bulkReady || !item.pieceId || item.pieceSetVersion == null || !item.parentItemId) disabledIds.add(item.itemId);
+      else if (completionPendingParentIds.has(item.parentItemId)) {
+        disabledIds.add(item.itemId);
+        if (!localOperationEnabled && !completionPendingItemIds.has(item.itemId) && !mountPendingIds.has(item.itemId) && !hasPendingItem(item)) queueableIds.add(item.itemId);
       }
     }
-    return ids ?? disabledCompletionItemIds;
-  }, [localOperationEnabled, pieces, completionPendingParentIds, writePending, bulkReady, disabledCompletionItemIds,
-    completionPendingItemIds, mountPendingIds, hasPendingItem]);
+    return { disabledCompletionItemIds: disabledIds, shelfPendingItemIds: queueableIds.size ? new Set([...disabledIds].filter((id) => !queueableIds.has(id))) : disabledIds };
+  }, [pieces, writePending, exclusiveItemIds, bulkReady, completionPendingParentIds, completionPendingItemIds, mountPendingIds, localOperationEnabled, hasPendingItem]);
   return { displayItems, hiddenCompletedItems, shelfPendingItemIds, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, mountActions, clearPieceCompletion };
 }
