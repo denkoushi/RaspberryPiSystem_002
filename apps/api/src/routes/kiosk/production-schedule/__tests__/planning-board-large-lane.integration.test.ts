@@ -125,7 +125,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       { itemChecks: [{ ...ref, itemRevision: 'old' }] }]) {
       expect((await put(bulk, { ...body, ...patch }, randomUUID())).statusCode).toBe(409);
     }
-    for (const [count, status] of [[10_000, 409], [10_001, 400]] as const) {
+    for (const [count, status] of [[20_000, 409], [20_001, 400]] as const) {
       const itemIds = Array.from({ length: count }, (_, i) => 'row:' + String(i).padStart(120, '0'));
       const large = { ...body, itemIds, itemRevisionTags: itemIds.map(() => '0'.repeat(12)) };
       expect(Buffer.byteLength(JSON.stringify(large))).toBeGreaterThan(1024 ** 2);
