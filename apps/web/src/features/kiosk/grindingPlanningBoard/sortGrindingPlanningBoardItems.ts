@@ -73,7 +73,7 @@ export function planningBoardMachineIndex(item: GrindingPlanningBoardBar, resour
   return resource === null ? -1 : resources.indexOf(resource);
 }
 
-export function planningBoardPartFields(item: GrindingPlanningBoardItem) {
+export function planningBoardPartFields(item: Pick<GrindingPlanningBoardItem, 'fseiban' | 'fhincd' | 'productNo'>) {
   return [item.fseiban.trim(), item.fhincd.trim(), item.productNo.trim()];
 }
 

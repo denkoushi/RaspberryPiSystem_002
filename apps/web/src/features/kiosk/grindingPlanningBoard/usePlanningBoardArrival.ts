@@ -1,33 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useUpdateKioskGrindingPlanningBoardArrival, useUpdateKioskGrindingPlanningBoardFirstProcessArrival } from '../../../api/hooks';
 import { usePersistedArrivalFilter } from '../usePersistedArrivalFilter';
 
+import { useLatestCallback } from './gantt/useLatestCallback';
 import { useFrozenValue, usePlanningBoardOffline, useRestoredOverride } from './offline/planningBoardOfflineContext';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 
 import type { GrindingPlanningBoardFirstProcessState, GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
 type LocalBase = import('./offline/planningBoardOutbox').Confirmed;
-type CancelEntry = { siteKey: string; arrived: boolean; savedWith?: GrindingPlanningBoardResponse; newerResponse?: boolean };
+type CancelEntry = { siteKey: string; arrived: boolean; savedWith?: symbol; newerResponse?: boolean };
 
-export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw', onConflict?: (message: string) => Promise<void>, base?: LocalBase) {
-  const { gate, localOperationEnabled, outbox, snapshot, enabled, refreshRead, restored } = usePlanningBoardOffline();
-  useLayoutEffect(() => { if (enabled && snapshot.phase === 'online') { setOverlay(new Map()); setFirstProcessOverlay(new Map()); setCancelOverlay(new Map()); } }, [enabled, snapshot.phase]);
-  const { arrivalFilterEnabled: localFilter, toggleArrivalFilter: toggleLocal } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
-  const [arrivalFilterEnabled, changeFilter] = useRestoredOverride(restored?.display.arrivalFilterEnabled, localFilter,
-    next => { if (next !== localFilter) toggleLocal(); });
-  const toggleArrivalFilter = () => changeFilter(!arrivalFilterEnabled);
-  const mutation = useUpdateKioskGrindingPlanningBoardArrival(dueSource);
-  const firstProcessMutation = useUpdateKioskGrindingPlanningBoardFirstProcessArrival(dueSource);
+function useArrivalOverlays(siteKey: string | undefined) {
   const [firstProcessOverlay, setFirstProcessOverlay] = useState<ReadonlyMap<string, { siteKey: string; state: GrindingPlanningBoardFirstProcessState }>>(new Map());
-  const pending = useRef(false);
   const [overlay, setOverlay] = useState<ReadonlyMap<string, { siteKey: string; date: string }>>(new Map());
   // A cancelled manual arrival is shown from the click. Once saved, it lasts until a board response agrees,
   // or until a second new response (another kiosk may have recorded it again).
   const [cancelOverlay, setCancelOverlay] = useState<ReadonlyMap<string, CancelEntry>>(new Map());
-  const latestData = useRef(data); latestData.current = data;
-  const siteKey = data?.siteKey;
   const applyArrival = useCallback((item: GrindingPlanningBoardItem): GrindingPlanningBoardItem => {
     if (item.isFirstProcess) {
       const firstProcess = firstProcessOverlay.get(item.itemId);
@@ -41,19 +31,36 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
     return arrival && arrival.siteKey === siteKey
       ? { ...item, arrived: true, manualArrivalDate: arrival.date } : item;
   }, [overlay, firstProcessOverlay, cancelOverlay, siteKey]);
+  return { setFirstProcessOverlay, setOverlay, setCancelOverlay, applyArrival };
+}
+
+export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw', onConflict?: (message: string) => Promise<void>, base?: LocalBase) {
+  const { gate, localOperationEnabled, outbox, snapshot, enabled, refreshRead, restored } = usePlanningBoardOffline();
+  const pending = useRef(false);
+  const response = useMemo(() => data && Symbol(), [data]);
+  const latestResponse = useRef(response); latestResponse.current = response;
+  const siteKey = data?.siteKey;
+  const { setFirstProcessOverlay, setOverlay, setCancelOverlay, applyArrival } = useArrivalOverlays(siteKey);
+  useLayoutEffect(() => { if (enabled && snapshot.phase === 'online') { setOverlay(new Map()); setFirstProcessOverlay(new Map()); setCancelOverlay(new Map()); } }, [enabled, snapshot.phase, setOverlay, setFirstProcessOverlay, setCancelOverlay]);
+  const { arrivalFilterEnabled: localFilter, toggleArrivalFilter: toggleLocal } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
+  const [arrivalFilterEnabled, changeFilter] = useRestoredOverride(restored?.display.arrivalFilterEnabled, localFilter,
+    next => { if (next !== localFilter) toggleLocal(); });
+  const toggleArrivalFilter = () => changeFilter(!arrivalFilterEnabled);
+  const mutation = useUpdateKioskGrindingPlanningBoardArrival(dueSource);
+  const firstProcessMutation = useUpdateKioskGrindingPlanningBoardFirstProcessArrival(dueSource);
   useEffect(() => {
     setCancelOverlay((previous) => {
       let changed = false;
       const next = new Map<string, CancelEntry>();
       for (const [id, entry] of previous) {
         const agreed = entry.savedWith && data?.items.some((item) => item.itemId === id && item.manualArrivalDate == null);
-        const fresh = entry.savedWith && entry.savedWith !== data;
+        const fresh = entry.savedWith && entry.savedWith !== response;
         if (entry.siteKey !== data?.siteKey || agreed || (fresh && entry.newerResponse)) { changed = true; continue; }
-        if (fresh) { changed = true; next.set(id, { ...entry, savedWith: data, newerResponse: true }); } else next.set(id, entry);
+        if (fresh) { changed = true; next.set(id, { ...entry, savedWith: response, newerResponse: true }); } else next.set(id, entry);
       }
       return changed ? next : previous;
     });
-  }, [data]);
+  }, [data, response, setCancelOverlay]);
   const updateCancel = (itemId: string, entry: CancelEntry | undefined) => setCancelOverlay((previous) => {
     if (!entry && !previous.has(itemId)) return previous;
     const next = new Map(previous);
@@ -66,7 +73,7 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
         !data?.items.some((item) => item.itemId === id && item.manualArrivalDate != null)));
       return next.size === previous.size ? previous : next;
     });
-  }, [data]);
+  }, [data, setOverlay]);
   useEffect(() => {
     setFirstProcessOverlay((previous) => {
       // The mutation invalidates the board, so the next response for the item is authoritative.
@@ -74,12 +81,12 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
         !data?.items.some((item) => item.itemId === id)));
       return next.size === previous.size ? previous : next;
     });
-  }, [data]);
+  }, [data, setFirstProcessOverlay]);
   const handleFailure = async (error: unknown, generation: number) => {
     if (generation === gate.generation() && isPlanningBoardWriteConflict(error)) await onConflict?.(planningBoardStaleWriteMessage);
     return false;
   };
-  const changeFirstProcessArrival = async (item: GrindingPlanningBoardItem, state: GrindingPlanningBoardFirstProcessState) => {
+  const changeFirstProcessArrival = useLatestCallback(async (item: GrindingPlanningBoardItem, state: GrindingPlanningBoardFirstProcessState) => {
     if (!gate.attemptLocal()) return false;
     const generation = gate.generation();
     if (item.standardHoursMissing || pending.current || !siteKey) return false;
@@ -104,8 +111,8 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
     } catch (error) {
       return await handleFailure(error, generation);
     } finally { pending.current = false; }
-  };
-  const changeArrival = async (item: GrindingPlanningBoardItem, recorded: boolean) => {
+  });
+  const changeArrival = useLatestCallback(async (item: GrindingPlanningBoardItem, recorded: boolean) => {
     if (!gate.attemptLocal()) return false;
     const generation = gate.generation();
     if (item.standardHoursMissing || pending.current || !siteKey) return false;
@@ -129,7 +136,7 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
         else next.delete(item.itemId);
         return next;
       });
-      updateCancel(item.itemId, cancel && !result.manualArrivalDate ? { ...cancel, savedWith: latestData.current } : undefined);
+      updateCancel(item.itemId, cancel && !result.manualArrivalDate ? { ...cancel, savedWith: latestResponse.current } : undefined);
       saved = true;
       if (enabled) void Promise.all([refreshRead('board'), refreshRead('load')]).catch(() => undefined);
       return true;
@@ -139,7 +146,7 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
       pending.current = false;
       if (cancel && !saved) updateCancel(item.itemId, undefined);
     }
-  };
+  });
   return { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, changeArrival, changeFirstProcessArrival,
     arrivalPending: useFrozenValue(mutation.isPending || firstProcessMutation.isPending), arrivalError: useFrozenValue((mutation.isError && !isPlanningBoardWriteConflict(mutation.error)) ||
       (firstProcessMutation.isError && !isPlanningBoardWriteConflict(firstProcessMutation.error))) };

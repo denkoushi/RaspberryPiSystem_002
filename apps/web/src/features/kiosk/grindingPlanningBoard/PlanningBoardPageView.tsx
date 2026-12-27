@@ -1,11 +1,12 @@
 import { isProductionScheduleGrindingResourceCd } from '@raspi-system/shared-types';
-import { useCallback, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 
 import { updateKioskGrindingPlanningBoardMountTiming } from '../../../api/domains/production-schedule/grinding-planning-board';
 
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
 import { planningBoardLaneResources } from './gantt/planningBoardGanttLayout';
 import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
+import { useLatestCallback } from './gantt/useLatestCallback';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
 import { reordersWithTestBars } from './planningBoardReorderBand';
@@ -98,7 +99,7 @@ export function PlanningBoardPageView({
   const { outbox } = usePlanningBoardOffline();
   // The server may clamp a move; a move queued behind it then starts from the saved time and keeps its own step.
   const savedShifts = useRef(new Map<string, { requested: string; saved: string }>());
-  const shiftHead = useCallback((item: GrindingPlanningBoardBar, countingStartedAt: string) => {
+  const shiftHead = useLatestCallback((item: GrindingPlanningBoardBar, countingStartedAt: string) => {
     const optimisticStart = item.countingStartedAt;
     if (!optimisticStart) return;
     const { itemId } = item;
@@ -121,7 +122,7 @@ export function PlanningBoardPageView({
         return { mountTiming: { itemId, expectedCountingStartedAt, ...saved } };
       }
     });
-  }, [enqueue]);
+  });
   const dailyHoursByResource = orderPreview?.options.dailyHoursByResource ?? gantt.dailyHoursByResource;
   const runsThroughBreaks = orderPreview?.options.runsThroughBreaks ?? gantt.runsThroughBreaks;
   const drawerDisabled = Boolean(orderPreview);
