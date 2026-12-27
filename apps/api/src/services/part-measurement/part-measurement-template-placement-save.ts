@@ -75,10 +75,10 @@ export async function preparePlacementSave(
   return { replay };
 }
 
-/** Call while holding the lineage locks: a retried group save must not overwrite someone else's newer revision. */
-export async function assertActiveGroupSource(tx: Prisma.TransactionClient, siblingGroupId: string, id: string) {
+/** Call while holding the lineage locks: a retried or concurrent save must not overwrite someone else's newer revision. */
+export async function assertActiveSource(tx: Prisma.TransactionClient, id: string, siblingGroupId?: string) {
   const source = await tx.partMeasurementTemplate.findFirst({
-    where: { id, siblingGroupId, isActive: true }, select: { id: true }
+    where: { id, ...(siblingGroupId && { siblingGroupId }), isActive: true }, select: { id: true }
   });
   if (!source) throw new ApiError(409, SOURCE_REPLACED_MESSAGE);
 }

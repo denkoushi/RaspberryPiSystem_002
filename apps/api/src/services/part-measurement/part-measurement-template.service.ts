@@ -42,7 +42,7 @@ import {
 import { deleteUnreferencedVisualTemplate, lockActiveVisualTemplateForBindingInTransaction } from './part-measurement-visual-template.service.js';
 import { recordPlacementSave } from './part-measurement-drawing-placement-feedback.js';
 import {
-  assertActiveGroupSource, drawingTemplateInclude, preparePlacementSave, resolvePreviousTemplateId,
+  assertActiveSource, drawingTemplateInclude, preparePlacementSave, resolvePreviousTemplateId,
   type PlacementFeedback, type PlacementSave, type TemplateItemInput
 } from './part-measurement-template-placement-save.js';
 
@@ -849,7 +849,7 @@ export class PartMeasurementTemplateService {
       for (const resourceCd of resourceCds) {
         await acquireThreeKeyLineageTransactionLock(tx, group.fhincd, group.processGroup, resourceCd);
       }
-      if (body.sourceTemplateId) await assertActiveGroupSource(tx, siblingGroupId, body.sourceTemplateId);
+      if (body.sourceTemplateId) await assertActiveSource(tx, body.sourceTemplateId, siblingGroupId);
       const updatedGroup = await tx.partMeasurementTemplateSiblingGroup.update({
         where: { id: siblingGroupId },
         data: { displayName: name }
@@ -1233,6 +1233,8 @@ export class PartMeasurementTemplateService {
         );
         lineageLockHeld = true;
       }
+      // 事前の確認は同時の保存を防げない。ロックの後で、元の版がまだ有効かを確かめ直す。
+      await assertActiveSource(tx, sourceTemplateId);
 
       return insertNextTemplateVersionInTransaction(
         tx,
