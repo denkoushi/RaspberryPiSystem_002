@@ -2,7 +2,7 @@ import { getKioskGrindingPlanningBoardSnapshot, updateKioskGrindingPlanningBoard
 
 import { supportsBoardPlacements } from './offline/usePlanningBoardOfflineConfig';
 import { planningBoardItemResource } from './planningBoardItemResource';
-import { buildPlacement, placementGroups, projectPlacements, reanchor, restoreGroups, type PlacementOperation } from './planningBoardPlacements';
+import { buildDropPlacement, buildPlacement, placementGroups, projectPlacements, reanchor, restoreGroups, type PlacementOperation } from './planningBoardPlacements';
 import { USE_PLACEMENTS } from './planningBoardPlacementSwitch';
 import { isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
@@ -22,7 +22,8 @@ export const pinChange = (order: ResourceOrderSnapshot, itemId: string) =>
 
 export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean, items: { current: Item[] }, order: string[],
   tests: GrindingPlanningBoardTestBar[], local: boolean, supported?: readonly string[], query?: KioskGrindingPlanningBoardQuery,
-  board?: Parameters<typeof buildPlacement>[4], accept?: (result: PlanningBoardWriteResult) => void) {
+  board?: Parameters<typeof buildPlacement>[4], accept?: (result: PlanningBoardWriteResult) => void,
+  alternate?: Parameters<typeof buildDropPlacement>[3]) {
   const enabled = () => {
     const available = supported?.includes('placements') ?? supportsBoardPlacements();
     return USE_PLACEMENTS && (available ?? !local);
@@ -30,6 +31,17 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
 
   function submit(write: PlanningBoardWrite, op: PlacementOperation, moving: Map<string, Item>, origin?: ResourceOrderSnapshot) {
     const payload = op.payload;
+    // Undo uses the original rank neighbours, including corrections on the destination lane.
+    const groups = origin ? [...new Set([...moving.values()].map(planningBoardItemResource))].flatMap(resource => {
+      const cd = resource ?? '未設定';
+      const ids = !alternate && cd === origin.resourceCd ? origin.itemIds
+        : planningBoardLaneBars(cd, items.current, tests, order, board).map(i => i.itemId);
+      return placementGroups(cd, ids, moving, true);
+    }) : [];
+    const pins = new Set(payload.placements.flatMap(g => g.items.filter(i => i.orderPinned !== undefined).map(i => i.itemId)));
+    for (const group of groups) for (const ref of group.items) {
+      if (pins.has(ref.itemId)) ref.orderPinned = !!moving.get(ref.itemId)!.orderPinned;
+    }
     payload.laneCategory = query?.category;
     payload.dueSource = query?.dueSource;
     let fallback = false;
@@ -71,7 +83,6 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
       },
       onSaved: (result, lanes) => {
         if (origin && !fallback) {
-          const groups = placementGroups(origin.resourceCd, origin.itemIds, moving, true);
           origin.undoPlacement = { operationType: 'placements', restoresMove: op.moveKey,
             restoreRuns: groups.map(({ items, ...anchors }) => ({ ...anchors, itemIds: items.map(i => i.itemId) })),
             payload: { restore: true, placements: restoreGroups(groups, result.restorePositions) } };
@@ -83,25 +94,26 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
   }
 
   function place(write: PlanningBoardWrite, origin?: ResourceOrderSnapshot) {
-    if (!write.localRequest || !enabled() || origin?.pin || origin?.resourceCd === '未設定') return enqueue(write);
-    const built = buildPlacement(write.localRequest, items.current, order, tests, board);
+    if (!write.localRequest || !enabled() || origin?.resourceCd === '未設定') return enqueue(write);
+    const built = buildPlacement(write.localRequest, items.current, order, tests, board, alternate);
     if (built === null) return true;
-    if (!built || (origin && [...built.moving.keys()].some(id => !origin.itemIds.includes(id)))) return enqueue(write);
+    if (!built) return enqueue(write);
     const moveKey = local && origin ? ('moveKey' in write.localRequest && write.localRequest.moveKey || crypto.randomUUID()) : undefined;
     return submit(write, { operationType: 'placements', moveKey, payload: { placements: built.placements } }, built.moving, origin);
   }
 
-  function drop(item: Item, order: ResourceOrderSnapshot, origin: ResourceOrderSnapshot, saved: (result: PlanningBoardWriteResult) => void,
+  function drop(item: Item, target: ResourceOrderSnapshot, origin: ResourceOrderSnapshot, saved: (result: PlanningBoardWriteResult) => void,
     legacy: () => void, moveKey?: string) {
-    if (!enabled() || order.pin || origin.resourceCd === '未設定') return;
-    const moving = new Map([[item.itemId, item]]);
-    const placements = placementGroups(order.resourceCd, order.itemIds, moving);
-    if (!placements.length) return;
-    const transfer = origin.resourceCd !== order.resourceCd;
+    if (!enabled() || origin.resourceCd === '未設定' || target.resourceCd === '未設定') return;
+    const lane = planningBoardLaneBars(target.resourceCd, items.current, tests, order, board);
+    const built = buildDropPlacement(item, target, lane, alternate);
+    if (!built) return;
+    const { moving, placements } = built;
+    const transfer = origin.resourceCd !== target.resourceCd;
     let fallback = false;
     return submit({ label: transfer ? '資源CD' : '順番', successLabel: transfer ? '資源CDと順番' : undefined,
-      order: true, laneResources: transfer ? [origin.resourceCd, order.resourceCd] : [order.resourceCd],
-      affectsLoad: transfer, itemIds: [item.itemId], seibans: [item.fseiban], apply: display => display,
+      order: true, laneResources: transfer ? [origin.resourceCd, target.resourceCd] : [target.resourceCd],
+      affectsLoad: transfer, itemIds: [...moving.keys()], seibans: [...moving.values()].map(i => i.fseiban), apply: display => display,
       save: async () => { fallback = true; return {}; }, onSaved: result => { if (fallback) legacy(); else saved(result); }
     }, { operationType: 'placements', moveKey: moveKey ?? (local ? crypto.randomUUID() : undefined), payload: { placements } }, moving, origin);
   }
@@ -119,7 +131,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
       moving.set(item.itemId, item);
     }
     const members = [...moving.values()];
-    const laneResources = [...new Set([origin.resourceCd, ...members.map(planningBoardItemResource)])];
+    const laneResources = [...new Set([...op.payload.placements.map(g => g.resourceCd), ...members.map(planningBoardItemResource)])];
     let fallback = false;
     return submit({ label: laneResources.length > 1 ? '資源CDを戻す' : '順番を戻す', laneResources, order: true,
       itemIds: [...moving.keys()], seibans: members.map(i => i.fseiban), affectsLoad: laneResources.length > 1,

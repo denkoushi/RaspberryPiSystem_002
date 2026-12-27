@@ -236,6 +236,40 @@ const createTest = (tempId: string, after?: string) => ({ ...input, board, targe
   operationType: 'test-bar/create' as const, payload: { ...guard, resourceCd: 'Y', tempId, minutes: 30,
     afterItem: after ? { ...ref, itemId: after } : undefined } });
 
+it('replays bulk, pinned placement, test minutes and alternate checks after reopening', async () => {
+  const box = create();
+  const source = board = { ...base.board, registeredFseibans: ['S'], testBars: [testBar('t', 100)] };
+  const key = JSON.stringify(['S', 'part', 'product', 'Y']);
+  await box.enqueue({ ...order, board: source });
+  await box.enqueue({ ...place(), board: source, payload: { placements: [{ ...place().payload.placements[0]!,
+    before: 'test:t', items: [{ ...ref, expectedMountedResourceCd: null, orderPinned: true }] }] } });
+  await box.enqueue({ ...input, board: source, targetIds: ['test:t'], operationType: 'test-bar/minutes',
+    payload: { ...guard, laneRevisions: { Y: 'y' }, id: 't', minutes: 45, expectedVersion: 1 } });
+  await box.enqueue({ ...input, board: source, targetIds: [], operationType: 'seiban-checks', payload: {
+    process: 'grinding', sourceRevision: 's', uncheckedFseibans: [], expectedUncheckedFseibans: [],
+    alternateChange: { keys: [key], checked: true } } });
+  await box.close();
+  const reopened = create();
+  send.mockImplementation(async op => {
+    if (op.operationType === 'resource-order/bulk') {
+      board = { ...source, items: [{ ...source.items[0]!, itemRevision: 'bulk', version: 1 }], laneRevisions: { X: 'x1', Y: 'y1' } };
+    } else if (op.operationType === 'placements') {
+      board = { ...board, items: [{ ...board.items[0]!, itemRevision: 'pin', version: 2, orderPinned: true,
+        effectiveResourceCd: 'Y', alternateRank: 50 }], laneRevisions: { X: 'x2', Y: 'y2' } };
+      return { sourceRevision: 's', items: board.items };
+    }
+    return { ...board, ...(op.operationType === 'seiban-checks' ? { seibanOrder: ['S'], uncheckedFseibans: [], alternatePartKeys: [key] } : {}) };
+  });
+  await reopened.replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['resource-order/bulk','placements','test-bar/minutes','seiban-checks']);
+  expect(send.mock.calls[1]![0].payload).toMatchObject({ placements: [{ items: [{ orderPinned: true, itemRevision: 'bulk', overrideVersion: 1 }] }] });
+  expect(send.mock.calls[2]![0].payload).toMatchObject({ laneRevisions: { Y: 'y2' } });
+  expect(send.mock.calls[3]![0].payload).toMatchObject({ expectedAlternatePartKeys: [], expectedSeibanOrder: ['S'] });
+  const data = await reopened.read();
+  expect(data.operations).toHaveLength(0);
+  expect(data.bases[scopeKey(base)]!.items[0]!.orderPinned).toBe(true);
+});
+
 it.each(['own', 'other', 'mismatch', 'legacy'])('guards a queued test edit after a placement returns one rank revision (%s)', async change => {
   const previousItemRevisions: Record<string, string> = {};
   if (change === 'own' || change === 'mismatch') previousItemRevisions['test:t'] = change === 'own' ? 'test:t:1' : 'other';

@@ -428,11 +428,12 @@ export function usePlanningBoardWriteQueue(options: Options) {
               laneGuard: (category, resources) => laneRevisions ? { laneCategory: category, laneRevisions: laneRevisions(resources) } : {},
             }));
             if (!isCurrent()) return;
-            current.saving = false;
-            current.writes.shift();
+            current.saving = false; current.writes.shift();
             if (next.localRequest?.operationType === 'placements' && !sentLanes.size && result.items) {
               requireLanes((next.laneResources ?? []).map(laneKey));
-              if (current.requiredLanes.size) current.placements.push({ op: next.localRequest, items: requestItems, order: next.viewedOrder, write: next, result });
+              // The first placement can follow an acknowledged legacy order before the next GET.
+              if (current.requiredLanes.size) current.placements.push({ op: next.localRequest, order: next.viewedOrder, write: next, result,
+                items: current.placements.length || !current.confirmed.size ? requestItems : requestItems.map(i => current.confirmed.get(i.itemId)?.item ?? i) });
             }
             const unproven = acceptSavedLaneRevisions(current.laneRevisions, current.writes, result, sentLanes);
             if (next.refreshLanes || next.refreshPart || unproven.size) {

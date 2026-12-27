@@ -101,6 +101,38 @@ it('falls back on undo 404 and removes history only after the queued bulk order 
   }
 });
 
+it.each([false, true])('sends alternating pin and undo against rank neighbours (transfer=%s)', async transfer => {
+  const fixture = productionFixture(4, 1);
+  fixture.resources.push('301');
+  fixture.items = fixture.items.map((item, i) => ({ ...item, kind: 'piece', unitRequiredMinutes: 30,
+    pieceId: item.itemId, piecePosition: 1, fhincd: String(i), specialDue: null, originalResourceCd: i === 3 ? '301' : '300' }));
+  const [first, checked, , incoming] = fixture.items;
+  const item = transfer ? incoming! : first!;
+  const key = JSON.stringify([checked!.fseiban, checked!.fhincd, checked!.productNo, '300']);
+  const pinned = { ...item, effectiveResourceCd: '300', alternateRank: 1, orderPinned: true, itemRevision: 'pinned', version: 2 };
+  const put = vi.spyOn(api, 'put').mockResolvedValueOnce({ data: { items: [pinned], sourceRevision: 'source-0' } })
+    .mockResolvedValueOnce({ data: { items: [{ ...item, orderPinned: false, itemRevision: 'undo', version: 3 }], sourceRevision: 'source-0' } });
+  vi.mocked(supportsBoardPlacements).mockReturnValue(true);
+  const h = setup(fixture, { data: boardData(fixture), alternatePartKeys: [key] });
+  try {
+    await act(async () => {
+      if (transfer) h.result.current.page.moveResourceInGantt(item, '300', checked!, 'before');
+      else h.result.current.page.reorderAlternate!(item, checked!, 'before');
+    });
+    expect(put.mock.calls[0]![1]).toMatchObject({ placements: [{ resourceCd: '300', after: null,
+      before: transfer ? first!.itemId : checked!.itemId, items: [{ itemId: item.itemId, orderPinned: true }] }] });
+    await act(async () => { h.result.current.page.undoResourceOrder(); });
+    expect(put.mock.calls[1]![1]).toMatchObject({ restore: true, placements: [{ resourceCd: item.originalResourceCd,
+      after: null, before: transfer ? null : checked!.itemId, items: [{ itemId: item.itemId, orderPinned: false, itemRevision: 'pinned' }] }] });
+    expect(h.requests).toHaveLength(0);
+    expect(h.result.current.history).toHaveLength(0);
+  } finally {
+    h.unmount();
+    vi.mocked(supportsBoardPlacements).mockReturnValue(false);
+    put.mockRestore();
+  }
+});
+
 describe('planning board mixed test-bar order', () => {
   it.each([false, true])('reports a blocked reorder across bands or during a save (pending=%s)', pending => {
     const { fixture, data, test } = mixedLane();

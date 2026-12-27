@@ -1,5 +1,6 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, laneHasEnteredPiece, planningBoardRankBand, resourceOrderRanks } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, laneHasEnteredPiece, longestNonDecreasing, planningBoardRankBand, resourceOrderRanks } from '@raspi-system/shared-types';
 
+import { movableAlternatePiece, type laneAlternation } from './gantt/planningBoardAlternateOrder';
 import { neighbour } from './offline/planningBoardSeibanEdits';
 import { planningBoardRankedLane } from './planningBoardDisplayRanks';
 import { planningBoardItemResource } from './planningBoardItemResource';
@@ -8,7 +9,7 @@ import { holdsTestBars, isPendingPlanningTestBar } from './planningBoardReorderB
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 import { sharePlanningBoardItem } from './usePlanningBoardQueryData';
 
-import type { RestoreDisplay } from './planningBoardPageModel';
+import type { ResourceOrderSnapshot, RestoreDisplay } from './planningBoardPageModel';
 import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem as Item, GrindingPlanningBoardPlacementsRequest as Request,
   GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardTestBar, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
 
@@ -79,15 +80,89 @@ export function rankMove(item: Item, rank: number, items: readonly Item[], tests
   return from >= 0 && others.length ? { rank: from + 1, exact, moved: false as const } : undefined;
 }
 
+export function droppedOrder(resourceCd: string, proposed: GrindingPlanningBoardBar[], item: GrindingPlanningBoardBar,
+  before: ResourceOrderSnapshot, alternate: ReturnType<typeof laneAlternation>): ResourceOrderSnapshot {
+  const index = proposed.indexOf(item);
+  const unpinned = alternate?.unpinned(proposed, index, resourceCd);
+  if (unpinned) {
+    before.pin = { itemId: item.itemId, pinned: true };
+    return { resourceCd, movedIds: [item.itemId], itemIds: unpinned.map(bar => bar.itemId),
+      pin: { itemId: item.itemId, pinned: false } };
+  }
+  const recalculated = alternate?.(proposed, resourceCd) ?? proposed;
+  if (alternate && recalculated[index]?.itemId !== item.itemId && movableAlternatePiece(item, resourceCd)) {
+    before.pin = { itemId: item.itemId, pinned: false };
+    proposed[index] = { ...item, orderPinned: true };
+    return { resourceCd, movedIds: [item.itemId], itemIds: alternate(proposed, resourceCd).map(bar => bar.itemId),
+      pin: { itemId: item.itemId, pinned: true } };
+  }
+  return { resourceCd, movedIds: [item.itemId], itemIds: recalculated.map(bar => bar.itemId) };
+}
+
+const dropLimit = Math.min(96, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT);
+
+export function buildDropPlacement(item: Item, { resourceCd, itemIds, pin }: ResourceOrderSnapshot,
+  lane: GrindingPlanningBoardBar[], alternate?: ReturnType<typeof laneAlternation>) {
+  const id = item.itemId, at = itemIds.indexOf(id);
+  const rest = lane.filter(bar => bar.itemId !== id);
+  if (at < 0 || itemIds.length !== rest.length + 1 || (pin && pin.itemId !== id)) return;
+  const moving = new Map([[id, item]]);
+  const finish = (ids: string[]) => {
+    const placements = placementGroups(resourceCd, ids, moving);
+    if (pin) placements.flatMap(g => g.items).find(i => i.itemId === id)!.orderPinned = pin.pinned;
+    return { moving, placements };
+  };
+  const others = itemIds.filter(key => key !== id);
+  if (rest.every((bar, i) => bar.itemId === others[i])) return finish(itemIds);
+  const rows = new Map(rest.map((bar, index) => [bar.itemId, { bar, index }]));
+  if (new Set(itemIds).size !== itemIds.length || !others.every(key => rows.has(key))) return;
+
+  // A visible neighbour need not be a rank neighbour. Try the slot and the two visible edges in rank order.
+  if (alternate) {
+    const positions = new Map(itemIds.map((key, i) => [key, i]));
+    const moved = { ...item, effectiveResourceCd: resourceCd, orderPinned: pin?.pinned ?? item.orderPinned };
+    const left = rows.get(others[at - 1]!), right = rows.get(others[at]!);
+    for (const slot of new Set([at, left && left.index + 1, right?.index])) {
+      if (slot === undefined) continue;
+      const candidate = [...rest];
+      candidate.splice(slot, 0, moved);
+      if (!alternate(candidate, resourceCd).every((bar, i) => bar.itemId === itemIds[i])) continue;
+      // A later departure must shift the same fixed slots as it would after a bulk write.
+      let furthest = -1;
+      if (candidate.every((bar, i) => {
+        furthest = Math.max(furthest, positions.get(bar.itemId)!);
+        return furthest <= i || movableAlternatePiece(bar, resourceCd);
+      })) return finish(candidate.map(bar => bar.itemId));
+    }
+  }
+
+  // Keep a longest common subsequence between each pair of mandatory test anchors.
+  const tests = rest.flatMap((bar, i) => bar.kind === 'test' ? [i] : []);
+  let start = 0, low = -1;
+  for (const high of [...tests, rest.length]) {
+    const end = high === rest.length ? others.length : others.indexOf(rest[high]!.itemId, start);
+    if (end < start) return;
+    const run = others.slice(start, end).map(key => rows.get(key)!);
+    const keep = new Set(longestNonDecreasing(run.map(({ index }) => low < index && index < high ? index : null)));
+    for (const [i, { bar }] of run.entries()) {
+      if (keep.has(i)) continue;
+      if (bar.kind === 'test' || moving.size >= dropLimit) return;
+      moving.set(bar.itemId, bar);
+    }
+    start = end + 1;
+    low = high;
+  }
+  return finish(itemIds);
+}
+
 /** Undefined keeps the write on its previous route; null means the bar already has the chosen position. */
 export function buildPlacement(request: PlanningBoardOperationRequest, items: readonly Item[], order: string[],
-  tests: readonly GrindingPlanningBoardTestBar[] = [], board?: Board) {
+  tests: readonly GrindingPlanningBoardTestBar[] = [], board?: Board, alternate?: ReturnType<typeof laneAlternation>) {
   if (request.operationType !== 'resource-move' && request.operationType !== 'resource-order/bulk' &&
       request.operationType !== 'resource-order' && request.operationType !== 'rank') return;
   const p = request.payload;
   const ids = 'move' in p ? [p.move.itemId] : 'items' in p ? p.movedIds : [p.itemId];
-  if (!ids?.length || ids.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT ||
-      ('items' in p && p.items.some(i => i.orderPinned !== undefined))) return;
+  if (!ids?.length || ids.length > GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT) return;
   const selected = new Set(ids);
   const moving = new Map(items.filter(i => selected.has(i.itemId)).map(i => [i.itemId, i]));
   if (moving.size !== ids.length) return;
@@ -100,6 +175,19 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
   let wanted: string[];
   if ('items' in p) {
     wanted = p.items.map(i => i.itemId);
+    const pins = p.items.filter(i => i.orderPinned !== undefined);
+    if (ids.length === 1) {
+      const item = moving.get(ids[0]!)!;
+      if (pins.length > 1) return;
+      const pin = pins[0] && { itemId: pins[0].itemId, pinned: pins[0].orderPinned! };
+      const built = buildDropPlacement(item, { resourceCd, itemIds: wanted, pin }, lane, alternate);
+      if (built && 'move' in p) {
+        const ref = built.placements.flatMap(g => g.items).find(i => i.itemId === item.itemId)!;
+        ref.expectedMountedResourceCd = p.move.expectedMountedResourceCd ?? null;
+      }
+      return built;
+    }
+    if (pins.length) return;
     const others = wanted.filter(id => !selected.has(id));
     if (wanted.length !== remaining.length + ids.length || others.length !== remaining.length ||
         others.some((id, i) => id !== remaining[i])) return;
@@ -122,7 +210,6 @@ export function buildPlacement(request: PlanningBoardOperationRequest, items: re
     wanted.splice(at, 0, p.itemId);
   }
   const placements = placementGroups(resourceCd, wanted, moving);
-  if ('move' in p) placements[0]!.items[0]!.expectedMountedResourceCd = p.move.expectedMountedResourceCd ?? null;
   return { placements, moving };
 }
 

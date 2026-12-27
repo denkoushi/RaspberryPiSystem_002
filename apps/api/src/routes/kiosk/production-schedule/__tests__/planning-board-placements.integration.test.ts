@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
-  boardHeaders,
+  boardHeaders, boardTarget,
   type GrindingPlanningBoardItem,
   type GrindingPlanningBoardOverridesResponse,
   type GrindingPlanningBoardPlacementsRequest
@@ -499,6 +499,53 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     const lane = (await saved()).bars[0]!;
     expect(ids(lane)).toEqual(ids(natural));
     expect(lane.every(i => i.alternateRank === null)).toBe(true);
+  });
+
+  it('records a pin and its undo on the fast path and replays each operation once', async () => {
+    const lane = (await saved()).bars[0]!, x = lane[14]!;
+    const cache = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-cache.js');
+    const read = vi.spyOn(cache, 'readLaneWinners');
+    const where = { siteKey, targetKey: boardTarget('pin', x.itemId) };
+    const send = async (placement: Group, pinned: boolean, device: string) => {
+      const operationId = randomUUID();
+      placement.items[0]!.orderPinned = pinned;
+      if (!pinned) placement.items[0]!.restoreRank = x.alternateRank;
+      const submit = () => put({ laneCategory: 'cutting', placements: [placement], restore: pinned ? undefined : true },
+        'placements', device, operationId);
+      const response = await submit();
+      expect(response.statusCode, response.body).toBe(200);
+      const result = response.json<GrindingPlanningBoardOverridesResponse>();
+      expect(result.laneRevisions).toBeUndefined();
+      expect((await submit()).json()).toEqual(result);
+      expect(await db.planningBoardTargetChange.findFirstOrThrow({ where })).toMatchObject({
+        operationType: 'placements', clientDeviceId: 'source-' + device
+      });
+      const changed = result.items.find(i => i.itemId === x.itemId)!;
+      expect(changed.orderPinned).toBe(pinned);
+      return changed;
+    };
+    try {
+      const pinned = await send(group([x], lane[10]!, lane[11]!), true, 'A');
+      expect(pinned.alternateRank).toBe(15);
+      const restored = await send(group([pinned], lane[13]!, null), false, 'B');
+      expect(restored.alternateRank).toBe(x.alternateRank);
+      expect(read).not.toHaveBeenCalled();
+    } finally { read.mockRestore(); }
+    const after = (await saved()).bars[0]!;
+    expect(ids(after)).toEqual(ids(lane));
+    expect(after[14]!.orderPinned).toBe(false);
+  });
+
+  it('rejects a stale fast placement after another device changes only the pin', async () => {
+    const lane = (await saved()).bars[0]!, x = lane[14]!;
+    const placed = group([x], lane[10]!, lane[11]!);
+    placed.items[0]!.orderPinned = false;
+    const changed = await put({ sourceRevision: 'board', items: [ref(x)], pinned: true }, 'pins', 'B');
+    expect(changed.statusCode, changed.body).toBe(200);
+    const response = await put({ placements: [placed] });
+    expect(response.statusCode).toBe(409);
+    expect(response.body).toContain('STALE_PLANNING_BOARD_ITEM');
+    expect((await saved()).bars[0]![14]).toMatchObject({ itemId: x.itemId, orderPinned: true, alternateRank: x.alternateRank });
   });
 
   it('checks mounts, clears them on departure and replays the committed operation after a board version bump', async () => {

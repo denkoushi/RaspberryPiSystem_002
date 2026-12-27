@@ -308,6 +308,11 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       }
       return true;
     }
+    const pin = (id: string, wanted?: boolean) => {
+      const a = old.get(id), b = now.get(id);
+      return wanted != null && a && b && a.kind !== 'test' && b.kind !== 'test' && !b.isCompleted &&
+        keep(boardTarget('pin', id), !!a.orderPinned, !!b.orderPinned, wanted);
+    };
     if ('placements' in p) {
       if (op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR') return false;
       for (const g of p.placements) {
@@ -317,6 +322,7 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
           const id = item.itemId, a = old.get(id), b = now.get(id);
           if (!a || !b || b.isCompleted || b.kind === 'test' || !canMoveUnless(id, displaced)) return false;
           if (resource(b) !== g.resourceCd && !keep(boardTarget('resourceCd', id), resource(a), resource(b), g.resourceCd)) return false;
+          if (item.orderPinned !== undefined && !pin(id, item.orderPinned)) delete item.orderPinned;
           Object.assign(item, ref(b), { expectedMountedResourceCd: b.mountedResourceCd ?? null });
           return true;
         });
@@ -327,11 +333,6 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       return !!p.placements.length;
     }
     if ('items' in p) {
-      const pin = (id: string, wanted?: boolean) => {
-        const a = old.get(id), b = now.get(id);
-        return wanted != null && a && b && a.kind !== 'test' && b.kind !== 'test' && !b.isCompleted &&
-          keep(boardTarget('pin', id), !!a.orderPinned, !!b.orderPinned, wanted);
-      };
       if ('pinned' in p) {
         p.items = p.items.filter(i => pin(i.itemId, p.pinned)).map(i => ref(now.get(i.itemId)!));
         return !!p.items.length;
