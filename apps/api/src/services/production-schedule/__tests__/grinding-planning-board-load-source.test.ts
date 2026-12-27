@@ -223,6 +223,26 @@ it('waits for another row generation and patches rows and pieces together', asyn
   expect(build).toHaveBeenCalledExactlyOnceWith({ source: source(1), seibans: new Set(['　A　', 'B', '']) });
 });
 
+it('waits for a running read of the new day instead of starting from the previous day', async () => {
+  await rowRead('2026-12-26', '1', async () => source(1));
+  const entered = gate();
+  const blocked = gate();
+  const first = rowRead('2026-12-27', '1', async () => {
+    entered.release();
+    await blocked.wait;
+    return source(2);
+  });
+  await entered.wait;
+  tx.delta.mockReturnValueOnce([change('ProductionScheduleProgress', 'A')]);
+  const build = vi.fn(async () => source(3));
+  const second = rowRead('2026-12-27', '2', build);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(build).not.toHaveBeenCalled();
+  blocked.release();
+  await Promise.all([first, second]);
+  expect(build).toHaveBeenCalledExactlyOnceWith({ source: source(2), seibans: new Set(['A', '']) });
+});
+
 it('reads all rows in an older transaction without publishing over the newer source', async () => {
   const blocked = gate();
   const build = vi.fn(async () => source(1));

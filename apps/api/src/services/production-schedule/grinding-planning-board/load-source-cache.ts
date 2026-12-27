@@ -135,7 +135,9 @@ export async function readWithLoadSource<T>(read: (client: Prisma.TransactionCli
         while (!entry) {
           const keys = [...pending.keys()];
           const exact = keys.find(matches);
-          const running = exact ?? (!base && !waited && keys.find(other => other.rowPresenceKey === key.rowPresenceKey));
+          // On a new day the previous day's source can still need a full read, so prefer one of today already running.
+          const running = exact ?? (base?.key.rowPresenceKey !== key.rowPresenceKey && !waited &&
+            keys.find(other => other.rowPresenceKey === key.rowPresenceKey));
           if (!running) break;
           const result = await pending.get(running)!;
           waited = true;
