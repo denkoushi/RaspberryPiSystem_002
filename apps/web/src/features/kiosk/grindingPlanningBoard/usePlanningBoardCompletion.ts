@@ -247,6 +247,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         else onIncomplete();
         return;
       }
+      // Earlier saves may take seconds; show the result before this write reaches the front of the queue.
+      showPending(currentItem);
       let savedItem = currentItem;
       if (currentItem.kind === 'piece' && currentItem.pieceId && currentItem.pieceSetVersion != null) {
         const response = await runItemWrite(currentItem, ({ item: latestItem }) => {

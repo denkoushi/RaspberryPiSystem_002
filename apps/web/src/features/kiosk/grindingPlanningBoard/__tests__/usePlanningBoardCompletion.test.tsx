@@ -290,6 +290,23 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     if (status === 409) expect(h.options.notify).toHaveBeenCalledWith('ほかの変更と重なったため保存しませんでした', 'error');
   });
 
+  it.each(['saved', 'failed'] as const)('shows a completion while an earlier save is still running, then follows its own result: %s', async (outcome) => {
+    const rows = [item('ordinary'), piece('a'), piece('b')];
+    const h = setup(rows);
+    let finish: () => void = () => undefined;
+    mocks.rowCompletion.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    if (outcome === 'failed') vi.mocked(h.options.completePiece).mockRejectedValueOnce(new Error('offline'));
+    let first: Promise<void> = Promise.resolve(), second: Promise<void> = Promise.resolve();
+    act(() => { first = h.result.current.toggleCompletion(rows[0]!, 'complete'); });
+    act(() => { second = h.result.current.toggleCompletion(rows[1]!, 'complete'); });
+    expect(h.options.completePiece).not.toHaveBeenCalled();
+    expect(h.result.current.displayItems.map(row => row.itemId)).toEqual(['piece:b']);
+    expect(h.result.current.hiddenCompletedItems.map(row => row.itemId)).toEqual(['ordinary', 'piece:a']);
+    await act(async () => { finish(); await first; await second; });
+    expect(h.options.completePiece).toHaveBeenCalledTimes(1);
+    expect(h.result.current.displayItems.map(row => row.itemId)).toEqual(outcome === 'saved' ? ['piece:b'] : ['piece:a', 'piece:b']);
+  });
+
   it('performs one explicit board GET on successful piece completion', async () => {
     const h = setup();
     await act(async () => { await h.result.current.toggleCompletion(piece('a'), 'complete'); });
