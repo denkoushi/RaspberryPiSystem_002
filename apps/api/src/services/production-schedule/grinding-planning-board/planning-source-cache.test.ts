@@ -314,6 +314,22 @@ it.each([
   expect(readPlanningSource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scopedWinners: false }));
 });
 
+it.each([
+  ['2026-12-27', '2', true],
+  ['2026-12-27', '3', false],
+  ['2026-12-26', '2', false],
+  ['2026-12-27', '2x', false]
+] as const)('checks board reads on %s with unlogged revision %s', async (rowPresenceKey, rowsRevision, scoped) => {
+  (await prepare(1, { generation: { ...generation, rowPresenceKey: '2026-12-26' } })).retain();
+  const query = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ fseiban: 'A' }]);
+  const client = { $queryRaw: query } as unknown as Request['client'];
+  vi.mocked(readPlanningSource).mockClear();
+  await prepare(2, { client, generation: { ...generation, rowPresenceKey, leaderboardGeneration: JSON.stringify({ rowsRevision }) } });
+  expect(readPlanningSource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    scopedWinners: scoped, fseibans: scoped ? ['A'] : ['B', 'A']
+  }));
+});
+
 it.each([400, 401])('counts %i registered seibans across logged and dropped rows', async count => {
   const order = Array.from({ length: 401 }, (_, i) => String(i));
   const logged = order.slice(0, count - 1).map(fseiban => ({ source: 'CsvDashboardRow', fseiban, previousSeenAt: null }));
