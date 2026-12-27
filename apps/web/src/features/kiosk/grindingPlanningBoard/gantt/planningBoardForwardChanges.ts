@@ -7,7 +7,7 @@ import { planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortMixedP
 import { laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
 import { replayForwardReadiness } from './planningBoardForwardFillers';
 import { changeMembership, linkPart, lowerBound, positionOf, sortLanes } from './planningBoardForwardMembership';
-import { buildPlanningBoardGanttLayout, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
 import { sameGanttValue } from './planningBoardGanttSharing';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
@@ -227,7 +227,7 @@ function moveSlots(lanes: Map<string, Lane>, change: Change, from: number, compa
   return true;
 }
 
-function replay(index: Index, baseIndex: Index, connected: Set<string>, options: GanttLayoutOptions, now: number) {
+function replay(index: Index, baseIndex: Index, connected: Set<string>, options: GanttLayoutOptions, now: number, baseNow = now) {
   const { lanes, slot, predecessors, signals } = index;
   const old = baseIndex.lanes;
   for (const key of connected) for (const neighbour of index.neighbours.get(key)?.keys() ?? []) connected.add(neighbour);
@@ -271,8 +271,12 @@ function replay(index: Index, baseIndex: Index, connected: Set<string>, options:
     const prev = base.placed[head - 1];
     if (head && prev !== lanes.get(key)!.placed[head - 1]) return;
     if ((prev && prev.kind !== 'test' ? prev.fhincd : undefined) !== part ||
-        (prev?.kind === 'piece' ? prev.pieceId : undefined) !== piece ||
-        (prev ? Math.max(now, base.bars[oldSlot.get(prev.itemId)!]!.end!) : now) !== cursor) return;
+        (prev?.kind === 'piece' ? prev.pieceId : undefined) !== piece) return;
+    const working = (time: number) => nextWorkingStart(time, options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS,
+      !options.runsThroughBreaks?.has(key));
+    const baseCursor = prev ? Math.max(baseNow, base.bars[oldSlot.get(prev.itemId)!]!.end!) : baseNow;
+    // After a clock tick, a machine that is off work still starts at the same moment.
+    if (baseCursor !== cursor && (now === baseNow || working(baseCursor) !== working(cursor))) return;
     const mounted = heads.get(key);
     let end = head;
     while (end < queue.length) {
@@ -283,9 +287,8 @@ function replay(index: Index, baseIndex: Index, connected: Set<string>, options:
         const bar = base.bars[oldSlot.get(item.itemId)!]!;
         if (bar.waitFrom != null || !readiness.isReady(item)) break;
         const time = end === head ? cursor : Math.max(now, base.bars[oldSlot.get(queue[end - 1]!.itemId)!]!.end!);
-        const working = nextWorkingStart(time, options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS,
-          !options.runsThroughBreaks?.has(key));
-        if (working !== bar.start || readiness.readyAt(item) > working) break;
+        const start = working(time);
+        if (start !== bar.start || readiness.readyAt(item) > start) break;
       }
       if (signals.size && signals.has(item.itemId)) readiness.placed(item, base.bars[oldSlot.get(item.itemId)!]!.end!);
       end++;
@@ -411,6 +414,13 @@ function sortGroups(layout: GanttLayout, index: Index, options: GanttLayoutOptio
   }
 }
 
+// A tick keeps every order. Only the times move, on machines that are working or wait for one that is.
+function advanceClock(previous: GanttLayout, base: Index, options: GanttLayoutOptions, now: number) {
+  const index = { ...base, lanes: new Map(base.lanes) };
+  replay(index, base, new Set(base.lanes.keys()), options, now, previous.now!);
+  return { index, layout: { ...updateLayout(previous, base.lanes, index, options), now } };
+}
+
 function refreshItems(state: PlanningBoardLayoutState & { index: Index }, updates: Map<string, Item>) {
   const { index, options, layout } = state;
   const lanes = new Map(index.lanes), replacements = new Map<GanttBar, GanttBar>();
@@ -475,19 +485,22 @@ export function planningBoardLayoutState(previous: PlanningBoardLayoutState | nu
       const { key, compare } = keys ??= planningBoardSortKeys(options.seibanOrder, options.allocation, options);
       return compare(key(a), key(b));
     };
-    const edits = changeSince(previous, options, previous.index, order);
+    const now = jstDay(options.now!);
+    const edits = Math.floor(now) === previous.layout.today &&
+      changeSince({ ...previous, options: { ...previous.options, now: options.now } }, options, previous.index, order);
     if (edits) {
-      const base = previous.index;
       options = edits.rows === options.items ? options : { ...options, items: edits.rows };
-      let state = { options, index: base, layout: previous.layout };
+      const { index: base, layout: current } = now === previous.layout.now ? { index: previous.index, layout: previous.layout }
+        : advanceClock(previous.layout, previous.index, options, now);
+      let state = { options, index: base, layout: current };
       if (edits.membership) {
         const { index, connected } = changeMembership(base, options, edits.membership, order);
-        replay(index, base, connected, options, previous.layout.now!);
-        const layout = updateLayout(previous.layout, base.lanes, index, options);
+        replay(index, base, connected, options, now);
+        const layout = updateLayout(current, base.lanes, index, options);
         sortGroups(layout, index, options, order);
         state = { options, index, layout };
       } else if (edits.change && base.slot.has(edits.change.item.itemId)) {
-        state = patch(previous.layout, base, options, edits.change, order);
+        state = patch(current, base, options, edits.change, order);
       }
       return edits.updates.size ? refreshItems(state, edits.updates) : state;
     }

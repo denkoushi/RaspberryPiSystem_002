@@ -55,11 +55,12 @@ it('matches a fresh schedule after seeded moves, pins, acknowledgements and resp
       if (edit % 7 === 0) [next[0], next[1]] = [next[1]!, next[0]!];
       else next[at] = edit % 5 === 0 ? { ...before, version: before.version + 1, itemRevision: String(edit) } :
         { ...before, alternateRank: pick(20), orderPinned: !!pick(2) };
-      const options = { ...settings, items: next };
+      const tick = edit % 11 === 0 ? 30000 * pick(600) : 0;
+      const options = { ...settings, now: new Date(state.options.now!.getTime() + tick), items: next };
       const changed = planningBoardLayoutState(state, options);
-      expect(changed.index!.slot).toBe(state.index!.slot);
+      if (options.now.getTime() < Date.parse('2026-12-27T00:00:00+09:00')) expect(changed.index!.slot).toBe(state.index!.slot);
       expect(changed.layout).toEqual(buildPlanningBoardGanttLayout(options));
-      if (edit % 7 === 0) expect(changed.layout).toBe(state.layout);
+      if (edit % 7 === 0 && !tick) expect(changed.layout).toBe(state.layout);
       state = changed;
     }
   }), { seed: 27122026, numRuns: 300 });
@@ -124,7 +125,7 @@ it('keeps split flags and alternate indices immutable across pin and undo', () =
 it('rebuilds for changed settings, timing, ambiguous split ties, previews and backward mode', () => {
   const items = [item(1), item(2)].map(bar => ({ ...bar, kind: 'piece' as const, pieceId: 'x', opRange: { fromOpNo: 1, toOpNo: 2 } }));
   const options = board(items), base = planningBoardLayoutState(null, options);
-  for (const overrides of [{ now: new Date(now.getTime() + 1) }, { items: items.slice().reverse() },
+  for (const overrides of [{ now: new Date(now.getTime() + 86400000), today: '2026-12-27' }, { items: items.slice().reverse() },
     { items: [{ ...items[0]!, requiredMinutes: 75 }, items[1]!] }, { laneOrder: { '305': ['i2', 'i1'] } },
     { mode: 'backward' as const }, { allocation: 'original' as const }, { view: 'seiban' as const }]) {
     const next = { ...options, ...overrides };
@@ -213,4 +214,36 @@ it('preserves the committed layout when the last bar leaves or returns to an unl
   const moved = board([{ ...options.items[0]!, effectiveResourceCd: '407', requiredMinutes: 90 }]);
   expect(planningBoardLayoutState(base, moved).layout).toEqual(buildPlanningBoardGanttLayout(moved));
   expect(base.layout).toEqual(buildPlanningBoardGanttLayout(options));
+});
+
+it('matches full layouts through seeded clock ticks and keeps bars of machines that are off work', () => {
+  const at = (time: string) => new Date(`2026-12-26T${time}+09:00`);
+  fc.assert(fc.property(fc.integer(), seed => {
+    const pick = (n: number) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+    const machines = ['021', '022', '305', '407'].slice(0, 1 + pick(4));
+    const items = Array.from({ length: 4 + pick(30) }, (_, i): GrindingPlanningBoardItem => {
+      const machine = machines[pick(machines.length)]!;
+      return { ...item(i, machine), fhincd: 'P' + pick(6), processOrder: String(10 + pick(4)), alternateRank: pick(20),
+        arrived: !!pick(3), requiredMinutes: pick(6) ? pick(400) : null,
+        ...(!pick(8) ? { mountedResourceCd: machine, countingStartedAt: at('07:50:00').toISOString() } : {}) };
+    });
+    const settings: GanttLayoutOptions = { ...board(items), resources: machines, arrivalFilterEnabled: !!pick(2),
+      runsThroughBreaks: new Set(pick(2) ? ['305'] : []),
+      dailyHoursByResource: Object.fromEntries(machines.map(key => [key, ([8, 10, 24] as const)[pick(3)]!])),
+      alternatePartKeys: pick(2) ? machines.flatMap(key => ['P0', 'P1'].map(part => JSON.stringify(['A', part, 'N', key]))) : [] };
+    let state = planningBoardLayoutState(null, { ...settings, now: at('07:40:00') });
+    const { slot } = state.index!;
+    for (const time of ['07:40:30', '08:00:00', '08:00:30', '10:01:00', '12:20:00', '12:20:30', '11:59:30', '16:59:45', '17:00:15', '21:00:00', '23:59:30']) {
+      const options = { ...settings, now: at(time) };
+      state = planningBoardLayoutState(state, options);
+      expect(state.index!.slot).toBe(slot);
+      expect(state.layout).toEqual(buildPlanningBoardGanttLayout(options));
+    }
+  }), { seed: 27122028, numRuns: 300 });
+
+  const options = { ...board([item(1), item(2), item(3, '407')]), now: at('22:00:00') };
+  const night = planningBoardLayoutState(null, options), later = planningBoardLayoutState(night, { ...options, now: at('22:00:30') });
+  expect(later.layout.now).toBeGreaterThan(night.layout.now!);
+  expect(later.layout.groups.find(group => group.key === '305')).toBe(night.layout.groups.find(group => group.key === '305'));
+  expect(later.layout.groups.find(group => group.key === '407')).not.toBe(night.layout.groups.find(group => group.key === '407'));
 });
