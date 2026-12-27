@@ -265,12 +265,15 @@ if (writeSplitRecord) {
     expect(second.bases.s.items).toBe(first.bases.s.items);
     expect(second.bases.other).toBe(first.bases.other);
     vi.setSystemTime(Date.now() + 300_000);
-    const saved = await box.commit(data => { data.pairs = {}; });
+    const added = { ...base.board, siteKey: 'added', items: base.board.items.map(row => ({ ...row })) };
+    const saved = await box.commit(data => { data.bases.added = added; });
     expect(saved.bases.s.items).toBe(first.bases.s.items);
+    vi.setSystemTime(Date.now() + 300_000);
+    expect((await box.read()).bases.added.items).toBe(added.items);
     // The rows come from memory only while the stored board is still readable.
     boards.delete([...boards.keys()].find(key => (boards.get(key) as { board: { siteKey: string } }).board.siteKey === 'other')!);
     vi.setSystemTime(Date.now() + 300_000);
-    expect(Object.keys((await box.read()).bases)).toEqual(['s']);
+    expect(Object.keys((await box.read()).bases)).toEqual(['s', 'added']);
   });
 
   it('queues a second save behind a retrying save exactly once', async () => {
