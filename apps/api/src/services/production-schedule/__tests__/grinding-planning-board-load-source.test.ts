@@ -223,6 +223,26 @@ it('waits for another row generation and patches rows and pieces together', asyn
   expect(build).toHaveBeenCalledExactlyOnceWith({ source: source(1), seibans: new Set(['　A　', 'B', '']) });
 });
 
+it('waits for a running read of the new day instead of starting from the previous day', async () => {
+  await rowRead('2026-12-26', '1', async () => source(1));
+  const entered = gate();
+  const blocked = gate();
+  const first = rowRead('2026-12-27', '1', async () => {
+    entered.release();
+    await blocked.wait;
+    return source(2);
+  });
+  await entered.wait;
+  tx.delta.mockReturnValueOnce([change('ProductionScheduleProgress', 'A')]);
+  const build = vi.fn(async () => source(3));
+  const second = rowRead('2026-12-27', '2', build);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(build).not.toHaveBeenCalled();
+  blocked.release();
+  await Promise.all([first, second]);
+  expect(build).toHaveBeenCalledExactlyOnceWith({ source: source(2), seibans: new Set(['A', '']) });
+});
+
 it('reads all rows in an older transaction without publishing over the newer source', async () => {
   const blocked = gate();
   const build = vi.fn(async () => source(1));
@@ -258,4 +278,34 @@ it('limits the union of changed rows and pieces to 400 seibans', async () => {
   const build = vi.fn(async () => source(2));
   await rowRead('union', '2', build, 'new');
   expect(build).toHaveBeenCalledExactlyOnceWith(undefined);
+});
+
+it('reads the full load on a backwards day or a transition to or from none', async () => {
+  const build = vi.fn(async () => source(1));
+  await rowRead('2026-12-27', '1', build);
+  for (const day of ['2026-12-26', 'none', '2026-12-27']) {
+    build.mockClear();
+    await rowRead(day, '1', build);
+    expect(build).toHaveBeenCalledExactlyOnceWith(undefined);
+  }
+});
+
+it.each([[[{ fseiban: '' }]], [[]]])('refreshes the blank load bucket on a new day when the dropped rows are %j', async dropped => {
+  await rowRead('2026-12-26', '1', async () => source(1));
+  tx.delta.mockReturnValueOnce([]).mockReturnValueOnce(dropped);
+  const build = vi.fn(async () => source(2));
+  await rowRead('2026-12-27', '1', build);
+  expect(build).toHaveBeenCalledExactlyOnceWith({ source: source(1), seibans: new Set(['']) });
+});
+
+it.each([400, 401])('counts %i load seibans across logged and dropped rows', async count => {
+  await rowRead('2026-12-26', '1', async () => source(1));
+  const logged = Array.from({ length: count - 1 }, (_, i) => change('CsvDashboardRow', String(i)));
+  tx.delta.mockReturnValueOnce(logged).mockReturnValueOnce([{ fseiban: '0' }, { fseiban: 'extra' }]);
+  const build = vi.fn(async () => source(2));
+  await rowRead('2026-12-27', '2', build);
+  if (count === 401) expect(build).toHaveBeenCalledExactlyOnceWith(undefined);
+  else expect(build).toHaveBeenCalledExactlyOnceWith({
+    source: source(1), seibans: new Set([...logged.map(row => row.fseiban), 'extra', ''])
+  });
 });
