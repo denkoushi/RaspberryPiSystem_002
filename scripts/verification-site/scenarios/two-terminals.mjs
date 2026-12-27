@@ -1,9 +1,8 @@
 // 試し3: 2台で同じ物をほぼ同時に違う値へ変え、最後に両方の画面と DB が同じ値になるかを確かめる。
 // 製番ボード(sendai01 と stonebase01 が同じ品目の個別指定の番号)と、自主検査(sessaku01 と kensakumain が同じ検査の同じ測定点)。
 // 画面の定期の読み直しは5分ごと。画面の時計を進めると通信の確認が飛んで圏外になってしまうので、実際の時間で待つ(最大7分)。断られたときは画面に出た文字を記録する。
-import { BOARD, closeAll, dbValue, fillEntry, finish, notices, openDevice, openInspection, overrideOf, pickInspection, pickRanked, pointButton, rankText, setRank, showBoardList, showFirstEntry, siteOf, step, until } from './lib.mjs';
+import { BOARD, INSPECTIONS, closeAll, dbValue, fillEntry, finish, notices, openDevice, openInspection, overrideOf, pickInspection, pickRanked, pointButton, rankText, setRank, showBoardList, showFirstEntry, siteOf, step, until } from './lib.mjs';
 
-const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
 const ctx = {};
 
 await step('製番ボード: 2台が同じ品目の番号をほぼ同時に違う値へ', async () => {
@@ -48,7 +47,7 @@ await step('自主検査: 2台が同じ測定点へほぼ同時に違う値', as
   await Promise.all([ctx.s, ctx.k].map((d) => d.page.waitForTimeout(3000)));
   ctx.notices2 = { sessaku01: await notices(ctx.s.page), kensakumain: await notices(ctx.k.page) };
   console.log(`     入れた値 ${JSON.stringify(ctx.v)}、画面の通知 ${JSON.stringify(ctx.notices2)}`);
-  await until('DB の測定値', () => dbValue(ctx.session, 1), (v) => v !== undefined && Object.values(ctx.v).some((x) => Math.abs(x - v) < 1e-6));
+  await until('保存で確定した DB の測定値', () => dbValue(ctx.session, 1, { saved: true }), (v) => v !== undefined && Object.values(ctx.v).some((x) => Math.abs(x - v) < 1e-6));
 });
 await step('自主検査: 最後に両方の画面と DB が同じ値', async () => {
   const db = await dbValue(ctx.session, 1);

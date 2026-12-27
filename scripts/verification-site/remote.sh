@@ -2,7 +2,7 @@
 # 検証場の PC 側(site.sh が ssh で呼ぶ)。使い方:
 #   remote.sh up <sha> <表示名> [--keep-data] | down | status | memory | data [dump のパス] | run <台本.mjs> [引数…]
 # 守っていること: 箱は pod kenshoba(--network none)の中だけ。触るのは ~/kenshoba と、名前が kenshoba で始まる箱・volume・イメージだけ。
-# 重い仕事は junban(順番待ち)を通す。up/down/data は lock を排他で、run は共有で取り、取れなければ待たずに終わる。
+# 重い仕事は junban(順番待ち)を通す。up/down/data/run は lock を取り、取れなければ待たずに終わる(run 同士も端末役の口と DB がぶつかる)。
 set -euo pipefail
 
 K=$HOME/kenshoba
@@ -11,7 +11,8 @@ POD=kenshoba
 STORAGE=$K/moto/storage
 DEFAULT_DUMP=$HOME/keisoku/dump/bench_sdc_page_m.dump
 BROWSER_IMAGE=localhost/kenshoba-browser:2
-SPEC=3   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
+SPEC=4   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
+LOG_OPTS=(--log-driver k8s-file --log-opt max-size=20m) # 記録も自分の利用者だけが読める所に置く(既定の journald は管理者の組からも読める)
 STORAGE_DIRS=(photos voice-eval knowledge-assets procedure-materials procedure-videos assembly-check-sheet-sources
   knowledge-git thumbnails pdfs pdf-pages signage-rendered part-measurement-drawings part-measurement-drawings-derivatives
   work-instruction-thumbnails assembly-procedure-images assembly-procedure-assets work-instruction-assets
@@ -28,7 +29,7 @@ lap() { echo "[kenshoba] $1 $((SECONDS - LAST))秒"; LAST=$SECONDS; }
 take_lock() {
   mkdir -p "$K/log" "$K/sock"
   exec 9>"$K/lock"
-  flock "$@" -n 9 || die "別の操作(試しの実行や立ち上げ)が動いています。終わってからやり直してください"
+  flock -n 9 || die "別の操作(試しの実行や立ち上げ)が動いています。終わってからやり直してください"
 }
 pg() { podman exec -i kenshoba-pg psql -X -q -v ON_ERROR_STOP=1 -U postgres "$@"; }
 # API の箱は pod の中(127.0.0.1)にいるので、中の node で pod の中へ問い合わせる
@@ -119,7 +120,7 @@ ensure_pg() {
     podman rm -f -t 30 kenshoba-pg >/dev/null
   fi
   if ! podman container exists kenshoba-pg; then
-    podman run -d --pod $POD --name kenshoba-pg --label "kenshoba.spec=$SPEC" --security-opt no-new-privileges \
+    podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-pg --label "kenshoba.spec=$SPEC" --security-opt no-new-privileges \
       --cpus 4 --memory 2g --memory-swap 2g \
       -e POSTGRES_PASSWORD=kenshoba -e POSTGRES_DB=borrow_return -v kenshoba-pg:/var/lib/postgresql \
       docker.io/pgvector/pgvector:pg18 -c shared_buffers=1GB -c work_mem=16MB -c max_wal_size=4GB \
@@ -133,19 +134,32 @@ ensure_pg() {
   die "DB が起動しません"
 }
 
-# 写しを DB genpon へ戻し、秘密を検証用の値へ替える
+# 囲いが外とつながっていないこと(lo しか無い)を、サーバーを始める前に毎回見る。つながっていたら全部止める
+assert_isolated() {
+  local nics
+  nics=$(podman exec kenshoba-pg sh -c 'tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d " "')
+  [[ $nics == lo ]] && return
+  podman pod rm -f $POD >/dev/null 2>&1 || true
+  die "囲いの中に外とつながる口があります($nics)。検証場を止めました"
+}
+
+# 写しを戻し、秘密を検証用の値へ替える。最後まで通った物だけを genpon と呼ぶ(途中で落ちた写しを次の up が使わないように)
 restore_data() {
   local dump=${1:-$DEFAULT_DUMP}
   [[ -r $dump ]] || die "dump を読めません: $dump"
   ensure_pod
   ensure_pg
-  pg -d postgres -c 'drop database if exists genpon with (force)' -c 'create database genpon'
+  pg -d postgres -c 'drop database if exists genpon_new with (force)' -c 'create database genpon_new'
   podman cp "$dump" kenshoba-pg:/tmp/genpon.dump
   junban karui -n "検証場:写しを戻す" -t 20 \
-    podman exec kenshoba-pg pg_restore -U postgres -d genpon -j 3 --no-owner --no-privileges /tmp/genpon.dump
+    podman exec kenshoba-pg pg_restore -U postgres -d genpon_new -j 3 --no-owner --no-privileges /tmp/genpon.dump
   podman exec kenshoba-pg rm -f /tmp/genpon.dump
-  pg -d genpon -f - <"$K/bin/sanitize.sql"
-  pg -d genpon -c analyze
+  pg -d genpon_new -f - <"$K/bin/sanitize.sql" || {
+    pg -d postgres -c 'drop database genpon_new with (force)'
+    die "秘密の値を替えられなかったので、この写しは消しました"
+  }
+  pg -d genpon_new -c analyze
+  pg -d postgres -c 'drop database if exists genpon with (force)' -c 'alter database genpon_new rename to genpon'
 }
 
 cmd_data() {
@@ -224,13 +238,13 @@ prepare_storage() { # /app/storage の元(overlay の下側)。API は箱の中�
 # API のメモリの使える量(NODE_OPTIONS)は本番の Pi5(8GB、上限 2240MB)に合わせる。落ちたら本番と同じく始め直す
 start_boxes() {
   local sha=$1
-  podman run -d --pod $POD --name kenshoba-api --read-only --cap-drop ALL --security-opt no-new-privileges --init \
+  podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-api --read-only --cap-drop ALL --security-opt no-new-privileges --init \
     --restart always --memory 3g --memory-swap 3g --cpus 2 --env-file "$K/api.env" \
     --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g \
     --tmpfs /app/alerts:rw,nosuid,nodev,mode=1777,size=64m --tmpfs /app/power-actions:rw,nosuid,nodev,mode=1777,size=64m \
     --tmpfs /app/config:rw,nosuid,nodev,mode=1777,size=64m --tmpfs /opt/backups:rw,nosuid,nodev,mode=1777,size=256m \
     -v "$STORAGE:/app/storage:O" "localhost/kenshoba-api:$sha" >/dev/null
-  podman run -d --pod $POD --name kenshoba-web --read-only --cap-drop ALL --security-opt no-new-privileges \
+  podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-web --read-only --cap-drop ALL --security-opt no-new-privileges \
     --memory 256m --memory-swap 256m -e SLOT_API_UPSTREAM=127.0.0.1:8080 \
     --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m \
     --tmpfs /config:rw,nosuid,nodev,mode=1777,size=16m \
@@ -250,7 +264,7 @@ wait_health() {
 
 start_terminals() {
   rm -f "$K/log/memory-"*.jsonl "$K/sock/web.sock"
-  podman run -d --pod $POD --name kenshoba-terminals --init --memory 2g --memory-swap 2g --cpus 2 \
+  podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-terminals --init --memory 2g --memory-swap 2g --cpus 2 \
     --oom-score-adj 500 -v "$K/bin:/pw/k:ro" -v "$K/log:/out" -v "$K/sock:/sock" \
     -e OUT_DIR=/out -w /pw/k "$BROWSER_IMAGE" node terminals.mjs >/dev/null
 }
@@ -266,6 +280,7 @@ cmd_up() {
   ensure_pod
   podman rm -f --ignore -t 10 kenshoba-api kenshoba-web kenshoba-terminals kenshoba-migrate >/dev/null 2>&1 || true
   ensure_pg
+  assert_isolated
   write_env_files
   prepare_database "$sha" "$keep"
   lap "DB(作り直し・役割・migration)"
@@ -344,7 +359,7 @@ cmd_run() {
   local script=${1:-} base stamp out rc=0
   [[ -n $script && -f $K/bin/$script ]] || die "台本が見つかりません: $script"
   shift
-  take_lock -s
+  take_lock
   podman pod exists $POD && [[ -f $K/state.json ]] || die "検証場が立っていません(site.sh up)"
   base=$(basename "$script" .mjs)
   stamp=$(date +%Y%m%d-%H%M%S)

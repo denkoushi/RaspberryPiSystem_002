@@ -1,8 +1,7 @@
 // 試し2: 通信を切って(refuse=接続を断つ / hang=返事を返さない)操作し、戻して、1回だけ届くことを確かめる。
-// sendai01 の製番ボード(圏外表示 → 2つの操作 → 復帰後に送信待ち0・操作台帳に1回ずつ)と、sessaku01 の自主検査(入力直後に切る → 復帰後に画面と DB が同じ・二重の登録なし)。
-import { BOARD, band, closeAll, closeOpen, dbValue, finish, ledgerCounts, openDevice, openInspection, otherRank, outboxIds, overrideOf, pickInspection, pickRanked, saveEntry, showFirstEntry, setRank, showBoardList, siteOf, sql, step, trackOps, until, waitLocalReady, pointButton } from './lib.mjs';
+// sendai01 の製番ボード(圏外表示 → 2つの操作 → 復帰後に送信待ち0・操作台帳に1回ずつ)と、sessaku01 の自主検査(入力直後に切る → 復帰後に画面と DB が同じ)。
+import { BOARD, INSPECTIONS, band, closeAll, closeOpen, confirmCount, dbValue, finish, ledgerCounts, openDevice, openInspection, otherRank, outboxIds, overrideOf, pickInspection, pickRanked, rankText, saveEntry, showFirstEntry, setRank, showBoardList, siteOf, step, trackOps, until, waitLocalReady, pointButton } from './lib.mjs';
 
-const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
 
 for (const mode of ['refuse', 'hang']) {
   await closeOpen();
@@ -37,7 +36,7 @@ for (const mode of ['refuse', 'hang']) {
   await step(`[${mode}] sendai01 製番ボード: 復帰後も画面と DB が同じ`, async () => {
     await ctx.dev.reopen(BOARD);
     await showBoardList(ctx.dev.page);
-    for (const t of ctx.targets) await until('番号', () => ctx.dev.page.locator(`[data-planning-board-item-id="${t.id}"] button[aria-label$="の個別指定"]`).textContent(), (x) => x.trim() === String(t.next), 120_000);
+    for (const t of ctx.targets) await until('番号', () => rankText(ctx.dev.page, t.id), (x) => x === String(t.next), 120_000);
     await ctx.dev.close();
   });
 
@@ -48,21 +47,24 @@ for (const mode of ['refuse', 'hang']) {
     const session = await openInspection(dev, insp);
     const cur = await dbValue(session, 1);
     const value = insp.values.find((v) => cur === undefined || Math.abs(v - cur) > 1e-6);
-    const saveRequest = p.waitForRequest((r) => r.method() !== 'GET' && r.url().includes('/api/part-measurement/self-inspection'), { timeout: 60_000 });
-    await saveEntry(p, session, value, { beforeSave: () => dev.setLink(mode) });
-    const request = await saveRequest;
-    // 切れている間に保存の要求が失敗する(refuse)/返事が来ない(hang)ことを見てから戻す
-    if (mode === 'refuse') await p.waitForEvent('requestfailed', { predicate: (r) => r === request, timeout: 60_000 });
-    else if (await p.waitForResponse((r) => r.request() === request, { timeout: 5_000 }).then(() => true, () => false)) throw new Error('hang なのに保存の返事が来ました');
+    // 切れている間に、保存(下書きの自動保存を含む)の要求が失敗する(refuse)/返事が来ない(hang)ことを見てから戻す。切った後の要求だけを待つ
+    const isSave = (r) => r.method() !== 'GET' && r.url().includes('/api/part-measurement/self-inspection');
+    const before = await confirmCount(session);
+    let cut;
+    await saveEntry(p, session, value, { beforeSave: () => {
+      dev.setLink(mode);
+      cut = mode === 'refuse' ? p.waitForEvent('requestfailed', { predicate: isSave, timeout: 60_000 }) : p.waitForRequest(isSave, { timeout: 60_000 });
+      cut.catch(() => {});
+    } });
+    const request = await cut;
+    if (mode === 'hang' && await p.waitForResponse((r) => r.request() === request, { timeout: 5_000 }).then(() => true, () => false)) throw new Error('hang なのに保存の返事が来ました');
     await p.screenshot({ path: `${process.env.OUT_DIR ?? '/out'}/outage-${mode}.png` });
     console.log(`     切れている間の DB の測定値: ${await dbValue(session, 1)}(入れた値 ${value})`);
     dev.setLink('ok');
-    await until('復帰後の DB の測定値', () => dbValue(session, 1), (v) => v !== undefined && Math.abs(v - value) < 1e-6, 120_000);
+    await until('復帰後に保存で確定した DB の測定値', () => dbValue(session, 1, { saved: true }), (v) => v !== undefined && Math.abs(v - value) < 1e-6, 120_000);
     await until('復帰後の画面の測定値', async () => { await showFirstEntry(p); return pointButton(p, 1).textContent(); }, (t) => t.includes(String(value)), 60_000);
-    const dup = await sql(`select count(*)::int as n from (select e."entryIndex", v."templateItemId" from "SelfInspectionMeasurementValue" v join "SelfInspectionLotEntry" e on e.id = v."entryId"
-      where e."sessionId" = $1 group by 1, 2 having count(*) > 1) d`, [session]);
-    const entries = await sql(`select "entryIndex" from "SelfInspectionLotEntry" where "sessionId" = $1 group by 1 having count(*) > 1`, [session]);
-    if (dup[0].n || entries.length) throw new Error(`二重の登録があります(測定値 ${dup[0].n} 件、入力件 ${entries.length} 件)`);
+    const times = (await confirmCount(session)) - before;
+    if (times !== 1) throw new Error(`確定が ${times} 回記録されています(1回のはず)`);
     await dev.close();
   });
 }

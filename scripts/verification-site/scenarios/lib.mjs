@@ -4,16 +4,12 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { openTerminal } from '../terminals.mjs';
+import { BOARD, keyOf, openTerminal } from '../terminals.mjs';
 
 const OUT = process.env.OUT_DIR ?? '/out';
-export const BOARD = '/kiosk/production-schedule/planning-board';
-const DEVICES = {
-  sendai01: { key: 'client-key-kenshoba-sendai01', port: 4511 },
-  stonebase01: { key: 'client-key-kenshoba-stonebase01', port: 4512 },
-  sessaku01: { key: 'client-key-kenshoba-sessaku01', port: 4513 },
-  kensakumain: { key: 'client-key-kenshoba-kensakumain', port: 4514 },
-};
+export { BOARD };
+export const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
+const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514 };
 
 // ---- 手順の記録 ----
 const steps = [];
@@ -76,7 +72,8 @@ function installFakeNfc(context) {
 
 /** 端末を開く。profile は毎回新しい。戻り値の reopen() は同じ profile で開き直す */
 export async function openDevice(name, path = BOARD, { clock = false } = {}) {
-  const { key, port } = DEVICES[name];
+  const key = keyOf(name);
+  const port = PORTS[name];
   const profileDir = `/tmp/profile-${name}-${Date.now()}`;
   const terminal = await openTerminal({ name, clientKey: key, port, profileDir, path, clock });
   watch(name, terminal.page);
@@ -126,6 +123,10 @@ export async function closeAll() {
   for (const d of open.values()) await d.close().catch(() => {});
   await client?.end().catch(() => {});
 }
+
+/** 1件目の入力件が「入力を保存」で確定された回数(サーバーの記録) */
+export const confirmCount = async (sessionId) =>
+  (await sql(`select count(*)::int as n from "SelfInspectionMeasurementOperation" where "sessionId" = $1 and "entryIndex" = 0 and "operationKind" = 'ENTRY_CONFIRMED'`, [sessionId]))[0].n;
 
 // ---- 製番ボード ----
 const RANK = 'button[aria-label$="の個別指定"]';
@@ -242,9 +243,9 @@ export async function pickInspection() {
 /** 1件目の入力件を表示する(保存すると画面は次の入力件へ進むので、値を見るときは戻す) */
 export const showFirstEntry = (page) => page.locator('[data-self-inspection-entry-slots] button').first().click();
 export const pointButton = (page, no) => page.getByRole('button', { name: new RegExp(`^測定点 No\\.${no} .* を選択$`) });
-/** 1件目の入力件(entryIndex 0)の、no 番目の測定点の値 */
-export async function dbValue(sessionId, no) {
-  const [r] = await sql('select v.value::float8 as value from "SelfInspectionMeasurementValue" v join "SelfInspectionLotEntry" e on e.id = v."entryId" join "PartMeasurementTemplateItem" i on i.id = v."templateItemId" where e."sessionId" = $1 and e."entryIndex" = 0 and i."sortOrder" = $2', [sessionId, no - 1]);
+/** 1件目の入力件(entryIndex 0)の、no 番目の測定点の値。saved なら「入力を保存」で確定した物だけ(自動保存の下書きは数えない) */
+export async function dbValue(sessionId, no, { saved = false } = {}) {
+  const [r] = await sql('select v.value::float8 as value from "SelfInspectionMeasurementValue" v join "SelfInspectionLotEntry" e on e.id = v."entryId" join "PartMeasurementTemplateItem" i on i.id = v."templateItemId" where e."sessionId" = $1 and e."entryIndex" = 0 and i."sortOrder" = $2 and (not $3 or e."persistenceStatus" = \'CONFIRMED\')', [sessionId, no - 1, saved]);
   return r?.value;
 }
 

@@ -7,6 +7,9 @@ import net from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
+export const BOARD = '/kiosk/production-schedule/planning-board';
+/** 検証用の端末の鍵(sanitize.sql が付ける) */
+export const keyOf = (name) => `client-key-kenshoba-${name}`;
 const LINKS = ['ok', 'refuse', 'hang'];
 
 // ok=通す / refuse=今の接続も新しい接続も切る / hang=受け付けるが何も返さない
@@ -133,17 +136,16 @@ export async function openTerminal({ name, clientKey, port, profileDir, path, cl
 // ---- 直接動かしたとき ----
 async function main() {
   const out = process.env.OUT_DIR ?? '/out';
-  const board = '/kiosk/production-schedule/planning-board';
   const specs = [
-    { name: 'sendai01', clientKey: 'client-key-kenshoba-sendai01', port: 4501 },
-    { name: 'stonebase01', clientKey: 'client-key-kenshoba-stonebase01', port: 4502 },
+    { name: 'sendai01', port: 4501 },
+    { name: 'stonebase01', port: 4502 },
   ];
   const terminals = new Map();
   const note = (name, row) =>
     fs.appendFileSync(`${out}/memory-${name}.jsonl`, `${JSON.stringify({ t: new Date().toISOString(), name, ...row })}\n`);
 
   for (const spec of specs) {
-    const terminal = await openTerminal({ ...spec, profileDir: `/tmp/profile-${spec.name}`, path: board }).catch((e) => {
+    const terminal = await openTerminal({ ...spec, clientKey: keyOf(spec.name), profileDir: `/tmp/profile-${spec.name}`, path: BOARD }).catch((e) => {
       note(spec.name, { event: 'open-failed', error: String(e) });
       throw e;
     });

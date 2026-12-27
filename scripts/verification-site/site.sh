@@ -20,10 +20,11 @@ sync_bin() { rsync -a --delete --exclude .DS_Store -e "ssh ${SSH_OPTS[*]}" "$HER
 
 # 今の中身を一時の commit にして PC の repo.git へ送り、sha を返す(HEAD と同じ中身なら HEAD)
 snapshot() {
-  local tmp real idx sha head_tree tree
+  set -e # $(snapshot) の中には呼んだ側の set -e が引き継がれない。途中で落ちたら HEAD を立てずに終わる
+  local real idx sha head_tree tree
   cd "$(git rev-parse --show-toplevel)"
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/kenshoba.XXXXXX")
-  trap 'rm -rf "$tmp"' RETURN
+  trap 'rm -rf "$tmp"' EXIT
   real=$(cd "$(git rev-parse --git-path objects)" && pwd)
   idx=$(git rev-parse --git-path index)
   mkdir "$tmp/obj"
@@ -109,7 +110,7 @@ cmd_view() {
   echo "次の2つを Mac のブラウザで開く(別々の枠になるよう、ホスト名を変えてある)。止めるときは Ctrl-C。"
   echo "  仙台01(ローカル運用): http://127.0.0.1:4480/kiosk/production-schedule/planning-board?clientKey=client-key-kenshoba-sendai01"
   echo "  stonebase01(圏外表示): http://localhost:4480/kiosk/production-schedule/planning-board?clientKey=client-key-kenshoba-stonebase01"
-  exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L 4480:/home/gyomu/kenshoba/sock/web.sock "$HOST"
+  exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L 127.0.0.1:4480:/home/gyomu/kenshoba/sock/web.sock "$HOST"
 }
 
 main() {

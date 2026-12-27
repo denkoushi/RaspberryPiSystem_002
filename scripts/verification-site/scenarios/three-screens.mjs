@@ -1,9 +1,8 @@
 // 試し1: 端末 sendai01(ローカル運用)と stonebase01(圏外表示だけ)で、画面の操作だけで3機能を使い、DB と開き直しで確かめる。
 // 製番ボードの個別指定の番号、自主検査の測定値、検査図面の測定点(上限公差)を1つずつ変える。対象は毎回 DB から選ぶので、2回流しても通る。
-import { BOARD, closeAll, dbValue, finish, openDevice, openInspection, otherRank, pickInspection, overrideOf, pickRanked, pointButton, saveEntry, showFirstEntry, setRank, showBoardList, siteOf, sql, step, trackOps, ledgerCounts, until } from './lib.mjs';
+import { BOARD, INSPECTIONS, closeAll, dbValue, finish, openDevice, openInspection, otherRank, pickInspection, overrideOf, pickRanked, pointButton, rankText, saveEntry, showFirstEntry, setRank, showBoardList, siteOf, sql, step, trackOps, ledgerCounts, until } from './lib.mjs';
 
 const LIST = '/kiosk/part-measurement/inspection';
-const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
 
 for (const name of ['sendai01', 'stonebase01']) {
   const dev = await openDevice(name);
@@ -20,12 +19,13 @@ for (const name of ['sendai01', 'stonebase01']) {
     const db = await until('DB の個別指定', () => overrideOf(site, ctx.target.id), (o) => o.version > ctx.target.db.version);
     if (db.rank === ctx.target.db.rank) throw new Error(`DB の順位が変わっていません(${db.rank})`);
     const accepted = ops.filter((o) => o.status !== null && o.status < 300).map((o) => o.id);
-    if (accepted.length) for (const [id, n] of Object.entries(await ledgerCounts(accepted))) if (n !== 1) throw new Error(`操作台帳に ${id} が ${n} 回`);
+    if (name === 'sendai01' && !accepted.length) throw new Error('操作の番号の付いた保存が送られていません');
+    for (const [id, n] of Object.entries(await ledgerCounts(accepted))) if (n !== 1) throw new Error(`操作台帳に ${id} が ${n} 回`);
   });
   await step(`${name} 製番ボード: 開き直しても同じ番号`, async () => {
     await dev.reopen(BOARD);
     await showBoardList(p());
-    await until('開き直した後の番号', () => p().locator(`[data-planning-board-item-id="${ctx.target.id}"] button[aria-label$="の個別指定"]`).textContent(), (t) => t.trim() === String(ctx.next));
+    await until('開き直した後の番号', () => rankText(p(), ctx.target.id), (t) => t === String(ctx.next));
   });
 
   await step(`${name} 自主検査: 測定値を1つ入れて保存`, async () => {
@@ -35,7 +35,7 @@ for (const name of ['sendai01', 'stonebase01']) {
     const cur = await dbValue(ctx.session, 1);
     ctx.value = ctx.insp.values.find((v) => cur === undefined || Math.abs(v - cur) > 1e-6);
     await saveEntry(p(), ctx.session, ctx.value);
-    await until('DB の測定値', () => dbValue(ctx.session, 1), (v) => v !== undefined && Math.abs(v - ctx.value) < 1e-6);
+    await until('保存で確定した DB の測定値', () => dbValue(ctx.session, 1, { saved: true }), (v) => v !== undefined && Math.abs(v - ctx.value) < 1e-6);
   });
   await step(`${name} 自主検査: 開き直しても値が残る`, async () => {
     await dev.reopen(INSPECTIONS);

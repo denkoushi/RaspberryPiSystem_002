@@ -49,17 +49,32 @@ where "dueManagementPasswordHash" !~ '^\$2[aby]\$' or crypt('2520', "dueManageme
 
 delete from "AuthSession";
 
+-- 3機能の試しに使わない記録と宛先は空にする
+truncate "BackupConfigChange", "BackupHistory", "ClientLog", "ProductionScheduleOrderSplitAuditLog",
+         "DueManagementProposalEvent", "DueManagementOperatorDecisionEvent", "ProcedureManualMailDelivery";
+update "SignageSchedule" set "targetClientKeys" = '{}';
+update "ProcedureMaterial" set "fromEmail" = null where "fromEmail" is not null;
+update "ProcedureVideo" set "fromEmail" = null where "fromEmail" is not null;
+
 drop extension pgcrypto;
 
+-- 本番の鍵らしい文字がどこかに残っていれば、ここで止める(写しごと取り消す)。日程の行は件数が多く、鍵を持たないので見ない
 do $$
+declare
+  item record;
+  found boolean;
 begin
-  if exists (select 1 from "ClientDevice" where "apiKey" not like 'client-key-kenshoba-%') then
-    raise exception 'ClientDevice に検証用でない鍵が残っています';
-  end if;
-  if to_regclass('public."ClientDevice_backup_20260228_dupfix"') is not null
-     and exists (select 1 from "ClientDevice_backup_20260228_dupfix" where "apiKey" is null or "apiKey" not like 'client-key-kenshoba-%') then
-    raise exception 'ClientDevice の控えに検証用でない鍵が残っています';
-  end if;
+  for item in
+    select c.oid::regclass as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind = 'r' and c.relname <> 'CsvDashboardRow'
+  loop
+    execute format('select exists (select 1 from %s x where x::text ~* %L)', item.name,
+      '(client-key-(?!kenshoba-)[a-z0-9]|hooks\.slack\.com|xox[bap]-|gh[pousr]_[a-z0-9]{20}|github_pat_|-----BEGIN'
+      '|bearer [a-z0-9]{16}|"[a-z]*(password|secret|token|apikey)" *: *"[^"]{8,}|(rtsp|https?|postgres(ql)?)://[^/ "]+:[^@/ "]+@)') into found;
+    if found then
+      raise exception '本番の鍵らしい文字が % に残っています', item.name;
+    end if;
+  end loop;
 end
 $$;
 
