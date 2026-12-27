@@ -120,26 +120,25 @@ export function useInspectionDrawingLibrary({
     rows: KioskInspectionDrawingTemplateSummaryDto[];
   } | null>(null);
   useEffect(() => {
-    if (tablet || !historyGroupKey) return undefined;
+    if (!historyGroupKey) return undefined;
     const current = groupedTemplatesRef.current.get(historyGroupKey)?.[0];
     if (!current) return undefined;
     let cancelled = false;
+    setFetchedHistory(null);
     void listInspectionDrawingLineageVersions(current, getResolvedClientKey())
       .then((rows) => {
-        if (!cancelled) setFetchedHistory({ key: historyGroupKey, rows });
+        if (!cancelled && rows.length > 0) setFetchedHistory({ key: historyGroupKey, rows: rows.sort(compareLineageRows) });
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (!cancelled) setTemplateMessage(getApiErrorMessage(error, '履歴の取得に失敗しました。', { responseOnly: true }));
+      });
     return () => {
       cancelled = true;
     };
-  }, [historyGroupKey, tablet]);
-  const activeHistoryTemplates = useMemo(() => {
-    const listed = historyGroupKey ? groupedTemplates.get(historyGroupKey) ?? [] : [];
-    if (!historyGroupKey || listed.length === 0 || fetchedHistory?.key !== historyGroupKey) return listed;
-    const merged = new Map(fetchedHistory.rows.map((row) => [row.id, row]));
-    for (const row of listed) merged.set(row.id, row);
-    return [...merged.values()].sort(compareLineageRows);
-  }, [fetchedHistory, groupedTemplates, historyGroupKey]);
+  }, [historyGroupKey]);
+  // 開いた後に届いた版は、一覧より新しい。同じ版が両方にあっても、届いた方だけを使う。
+  const listedHistory = (historyGroupKey && groupedTemplates.get(historyGroupKey)) || [];
+  const activeHistoryTemplates = fetchedHistory?.key === historyGroupKey ? fetchedHistory.rows : listedHistory;
   const activeHistoryTitle =
     activeHistoryTemplates[0]?.siblingGroup?.displayName ??
     activeHistoryTemplates[0]?.name ??

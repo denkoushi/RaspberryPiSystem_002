@@ -152,6 +152,31 @@ describe('KioskInspectionDrawingLibraryPage', () => {
     expect(await history.findByRole('button', { name: '表示' })).toBeVisible();
   });
 
+  it('prefers the versions read on opening the history over the older list', async () => {
+    const revised = { ...template, id: 'new-1', version: template.version + 1 };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [revised, { ...template, isActive: false }] : [template])
+    );
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '履歴' }))[0]!);
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByRole('button', { name: '表示' })).toBeVisible();
+    expect(history.getAllByRole('button', { name: '編集' })).toHaveLength(1);
+    expect(history.getByText(`v${revised.version} 有効`)).toBeVisible();
+  });
+
+  it('keeps the listed version and says so when the history cannot be read', async () => {
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      includeInactive ? Promise.reject(new Error('offline')) : Promise.resolve([template])
+    );
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '履歴' }))[0]!);
+    expect(await screen.findByText('履歴の取得に失敗しました。')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getAllByRole('button', { name: '編集' })).toHaveLength(1);
+  });
+
   it('keeps the retire action visible and uses 無効ON/OFF to show or hide inactive templates', async () => {
     apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
       Promise.resolve(includeInactive ? [template, inactiveTemplate] : [template])
