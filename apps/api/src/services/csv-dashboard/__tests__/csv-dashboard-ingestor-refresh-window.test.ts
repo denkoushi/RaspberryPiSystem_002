@@ -57,6 +57,8 @@ describe('CsvDashboardIngestor unchanged row refresh', () => {
       await new CsvDashboardIngestor().ingestFromGmail(dashboardId as string, 'key,quantity,active,empty\n');
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy.mock.calls[0]?.[0].options?.skipUnchangedRowsWithinRefreshWindow === true).toBe(enabled);
+      expect(spy.mock.calls[0]?.[0].options?.unchangedIgnoredColumns)
+        .toEqual(dashboardId === PRODUCTION_SCHEDULE_DASHBOARD_ID ? ['FSIGENMEI'] : undefined);
     } finally { spy.mockRestore(); }
   });
 

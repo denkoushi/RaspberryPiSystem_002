@@ -64,6 +64,8 @@ type MaxProductNoDiffOptions = {
   firstIncomingHashWins?: boolean;
   refreshSourceMetadataOnDuplicate?: boolean;
   preferLaterUnparseableDuplicate?: boolean;
+  /** 中身が同じかを比べるときに見ない列。 */
+  unchangedIgnoredColumns?: readonly string[];
 };
 
 /** 中身が同じ行を書き直すまでの最長日数。 */
@@ -168,6 +170,13 @@ export function computeCsvDashboardDedupDiff(params: {
     row.sourceIngestRunId == null ||
     (row.sourceIngestRun?.status === 'COMPLETED' && row.sourceIngestRun.completedAt != null);
 
+  const withoutIgnoredColumns = (rowData: Prisma.JsonValue): Prisma.JsonValue => {
+    if (!options?.unchangedIgnoredColumns?.length) return rowData;
+    const copy = { ...(rowData as Record<string, Prisma.JsonValue>) };
+    for (const column of options.unchangedIgnoredColumns) delete copy[column];
+    return copy;
+  };
+
   const shouldSkipUnchanged = (existing: ExistingRow, incoming: IncomingRow, hash: string): boolean => {
     if (!options?.skipUnchangedRowsWithinRefreshWindow || !isReaderVisibleExistingRow(existing)) {
       return false;
@@ -179,7 +188,10 @@ export function computeCsvDashboardDedupDiff(params: {
     }
     const refreshAfterMs = (UNCHANGED_ROW_MAX_REFRESH_DAYS - 14 + jitterHash % 15) * 24 * 60 * 60 * 1000;
     return existing.occurredAt.getTime() > now.getTime() - refreshAfterMs &&
-      isDeepStrictEqual(JSON.parse(JSON.stringify(incoming.data)), existing.rowData);
+      isDeepStrictEqual(
+        withoutIgnoredColumns(JSON.parse(JSON.stringify(incoming.data))),
+        withoutIgnoredColumns(existing.rowData)
+      );
   };
 
   const shouldReplaceExistingCandidate = (current: ExistingRow, next: ExistingRow): boolean => {

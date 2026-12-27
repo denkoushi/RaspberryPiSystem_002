@@ -54,6 +54,9 @@ const UNCHANGED_ROW_REFRESH_DASHBOARD_IDS = new Set([
   PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID,
 ]);
 
+// 資源名は表記が日によって揺れる。業務の処理では読まず、生産日程の表の表示列にも入れていないので、違っても行を書き直さない。
+const PRODUCTION_SCHEDULE_UNCHANGED_IGNORED_COLUMNS = ['FSIGENMEI'] as const;
+
 function toFkojunstStatusMailKeyedRow(rowData: unknown) {
   const { row } = toFkojunstMailNormalizedRow('', rowData as Record<string, unknown>);
   return row ? { key: buildFkojunstMailStatusKey(row), hasUnparseableDate: row.hasUnparseableDate } : null;
@@ -298,6 +301,7 @@ export class CsvDashboardIngestor {
                 maxProductNoWins: true,
                 productNoColumn: PRODUCTION_SCHEDULE_PRODUCT_NO_COLUMN,
                 skipUnchangedRowsWithinRefreshWindow,
+                unchangedIgnoredColumns: PRODUCTION_SCHEDULE_UNCHANGED_IGNORED_COLUMNS,
               }
             : dashboardId === PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID
               ? {

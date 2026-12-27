@@ -424,4 +424,34 @@ describe('unchanged row refresh window', () => {
     expect(result.updates).toHaveLength(updates);
     expect(result.rowsSkippedUnchanged).toBe(skippedUnchanged);
   });
+
+  describe('ignored columns', () => {
+    const options = { skipUnchangedRowsWithinRefreshWindow: true, unchangedIgnoredColumns: ['FSIGENMEI'] };
+    const stored = { value: 'same', FSIGENMEI: 'old' };
+    const renamed = { value: 'same', FSIGENMEI: 'new' };
+    const compare = (data: Params['incomingRows'][number]['data'], rowData: typeof stored | { value: string } = stored,
+      overrides: Partial<Params> = {}, ageDays = 1) => diff({ options,
+      incomingRows: [{ hash: 'hash-1', data, occurredAt: now }],
+      existingRows: [{ id: 'row-1', dataHash: 'hash-1', rowData, occurredAt: new Date(+now - ageDays * day) }],
+      ...overrides }, ageDays);
+
+    it('skips a row that differs only in an ignored column', () => {
+      expect(compare(renamed)).toMatchObject({ updates: [], rowsAdded: 0, rowsSkipped: 1, rowsSkippedUnchanged: 1 });
+    });
+
+    it('writes the incoming data when another column also differs', () => {
+      const data = { value: 'changed', FSIGENMEI: 'new' };
+      expect(compare(data).updates.map((row) => row.rowData)).toEqual([data]);
+    });
+
+    it('rewrites after the refresh window, and without the option', () => {
+      expect(compare(renamed, stored, {}, 38).updates).toHaveLength(1);
+      expect(compare(renamed, stored, { options: { skipUnchangedRowsWithinRefreshWindow: true } }).updates).toHaveLength(1);
+    });
+
+    it('treats a column missing on either side as equal', () => {
+      expect(compare({ value: 'same' }).rowsSkippedUnchanged).toBe(1);
+      expect(compare(renamed, { value: 'same' }).rowsSkippedUnchanged).toBe(1);
+    });
+  });
 });
