@@ -1,7 +1,5 @@
-import { procedurePhotoConfirmationSelect } from './assembly-procedure-photo-badges.js';
 import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { AssemblyProcedureDocumentEditLeaseService, type AssemblyProcedureEditActor } from './assembly-procedure-document-edit-lease.service.js';
-import { procedureVideoLinksInclude } from './procedure-video.service.js';
 import { PrismaKnowledgeReviewerRepository } from '../knowledge/prisma-knowledge-reviewer.repository.js';
 import type { KnowledgeReviewEmployee } from '../knowledge/knowledge-position-rank.js';
 import { procedureManualApprovalInclude } from './assembly-procedure-document-revision.serializer.js';
@@ -17,27 +15,7 @@ import {
 import { collectAssemblyProcedureAssetIds } from './assembly-procedure-document-asset-lifecycle.js';
 import { runAssemblyTransaction } from './assembly-transaction.js';
 import { AssemblyTemplateAccessService } from './assembly-template-access.service.js';
-
-const procedureDocumentInclude = {
-  pages: {
-    orderBy: { pageIndex: 'asc' as const }
-  },
-  overlayElements: {
-    orderBy: [
-      { pageIndex: 'asc' as const },
-      { zIndex: 'asc' as const },
-      { createdAt: 'asc' as const }
-    ],
-    include: {
-      asset: { include: { derivedFromAsset: true } },
-      photoProcessConfirmation: { select: procedurePhotoConfirmationSelect }
-    }
-  },
-  ownedAssets: { include: { derivedFromAsset: true } },
-  procedureVideoLinks: procedureVideoLinksInclude,
-  procedureManualApprovals: procedureManualApprovalInclude,
-  revisionMetadata: true
-} satisfies Prisma.AssemblyProcedureDocumentInclude;
+import { procedureDocumentInclude } from './assembly-procedure-document-include.js';
 
 const procedureDocumentListInclude = {
   pages: {

@@ -15,6 +15,8 @@ export const CHANGES_UNKNOWN_SINCE_PREV = Prisma.sql`(
   OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceCleanup" WHERE "deletedThrough" >= pg_snapshot_xmin(prev))
   OR EXISTS (SELECT FROM "ProductionSchedulePlanningSourceChange" WHERE xid >= pg_snapshot_xmax(pg_current_snapshot())))`;
 
+const DAY_SWITCH = 'scheduleDaySwitch';
+
 const optInSources = [
   'PurchaseOrderLookupRow', 'FkojunstStatusMail',
   'ProductionScheduleGrindingPlanningBoardOverride',
@@ -73,6 +75,7 @@ export async function readSourceDelta(client: Pick<Prisma.TransactionClient, '$q
     if (!options?.registered || options.registered.has(key)) delta.changed.add(key);
     if (delta.changed.size > MAX_CHANGED_SEIBANS) return;
   }
+  delta.tables.add(DAY_SWITCH);
   return delta;
 }
 
@@ -115,7 +118,17 @@ export const sources: Record<string, string[]> = {
   machineName: ['ProductionScheduleSeibanMachineNameSupplement']
 };
 
+// advanceScheduleDay alone moves the presence key, and bumps the revision exactly once in the same transaction without
+// a row record. Any other unrecorded bump makes the difference larger, so everything is read again.
+export function daySwitchOnly(before: unknown, after: unknown, tables: Set<string>) {
+  return tables.has(DAY_SWITCH) &&
+    typeof before === 'string' && /^\d+$/.test(before) &&
+    typeof after === 'string' && /^\d+$/.test(after) &&
+    BigInt(after) - BigInt(before) === 1n;
+}
+
 export function recorded(key: string, before: unknown, after: unknown, tables: Set<string>) {
+  if (key === 'rowsRevision' && daySwitchOnly(before, after, tables)) return true;
   if (key === 'rowEditFingerprint') {
     // Keep the numeric sums as text: they exceed JS integer precision.
     const parts = (v: unknown) => typeof v === 'string' && /^\[(?:null|-?\d+)(?:, *(?:null|-?\d+)){3}\]$/.test(v)
