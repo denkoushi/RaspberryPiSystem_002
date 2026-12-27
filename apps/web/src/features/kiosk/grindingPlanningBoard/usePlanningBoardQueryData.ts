@@ -3,6 +3,51 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { planningBoardItemChanges } from './planningBoardItemChanges';
 
+import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
+
+type Row = Board['items'][number];
+// Categories can have different live versions of the same ID. Only row content is shared.
+type Versions = WeakRef<Row>[] & { preferred?: Map<string, WeakRef<Row>> };
+const versions = new Map<string, Versions>();
+const representatives = new WeakSet<object>();
+const collected = new FinalizationRegistry<string>(id => {
+  const rows = versions.get(id);
+  if (!rows) return;
+  for (let i = rows.length - 1; i >= 0; i--) if (!rows[i]!.deref()) rows.splice(i, 1);
+  if (!rows.length) versions.delete(id);
+});
+
+export function internPlanningBoardItem(item: Row, category: string): Row {
+  if (typeof item?.itemId !== 'string') return item;
+  if (representatives.has(item)) return item;
+  const rows: Versions = versions.get(item.itemId) ?? [];
+  const preferred = rows.preferred?.get(category);
+  const candidate = preferred?.deref();
+  if (candidate && candidate.itemRevision === item.itemRevision && replaceEqualDeep(candidate, item) === candidate) return candidate;
+  for (const ref of rows) {
+    if (ref === preferred) continue;
+    const row = ref.deref();
+    if (row && row.itemRevision === item.itemRevision && replaceEqualDeep(row, item) === row) {
+      rows.preferred?.set(category, ref);
+      return row;
+    }
+  }
+  const ref = new WeakRef(item);
+  // Only conflicting versions need a per-category shortcut.
+  if (rows.length) (rows.preferred ??= new Map()).set(category, ref);
+  rows.push(ref);
+  versions.set(item.itemId, rows);
+  representatives.add(item);
+  collected.register(item, item.itemId);
+  return item;
+}
+
+/** Only for a board that was just decoded: it replaces the rows in place, so entries that share the board still do. */
+export function internPlanningBoard(board: Board, category = board.category): Board {
+  board.items.forEach((item, index) => { board.items[index] = internPlanningBoardItem(item, category); });
+  return board;
+}
+
 // Immutable rows from the page and the outbox may arrive in either order.
 // Share only an equality token, so neither copy keeps the other alive.
 type Match = { parent?: Match };
@@ -26,6 +71,8 @@ function shareRow<T extends object>(before: T, item: T): T {
 
 export function sharePlanningBoardItem<T extends { itemId: string }>(before: T | undefined, item: T): T {
   if (!before || before === item) return item;
+  // Distinct representatives already failed the content comparison at ingestion.
+  if (representatives.has(before) && representatives.has(item)) return item;
   const left = match(before), right = match(item);
   if (left && left === right) return before;
   const shared = shareRow(before, item);
@@ -54,6 +101,14 @@ export function sharePlanningBoardItems<A extends readonly { itemId: string }[]>
   for (const item of previous) byId.set(item.itemId, item);
   const items = incoming.map(item => sharePlanningBoardItem(byId.get(item.itemId), item));
   return previous.length === items.length && items.every((item, index) => item === previous[index]) ? previous : items as unknown as A;
+}
+
+/** structuralSharing for board queries. The default copies every changed row, which the comment on shareRow is about. */
+export function sharePlanningBoard(previous: unknown, incoming: unknown): unknown {
+  if (!previous) return incoming;
+  const { items: before, ...content } = previous as Board, { items: rows, ...next } = incoming as Board;
+  const items = sharePlanningBoardItems(before, rows), shared = replaceEqualDeep(content, next);
+  return shared === content && items === before ? previous : { ...shared, items };
 }
 
 /** Board/chip/minutes query payloads contain JSON values; retain their identity on equal ordered contents. */

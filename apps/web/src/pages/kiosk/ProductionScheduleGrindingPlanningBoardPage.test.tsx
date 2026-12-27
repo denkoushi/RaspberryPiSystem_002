@@ -974,7 +974,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(mocks.pieceCompletion).toHaveBeenCalledTimes(2);
       expect(mocks.refetch).toHaveBeenCalledTimes(2);
     });
-    it('ignores a second sibling completion before the first PUT responds', async () => {
+    it('shows a second sibling completion at once and sends it with the revision of the first', async () => {
       const data = splitBoard();
       mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
       let finish!: (value: unknown) => void;
@@ -984,12 +984,13 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       act(() => { clickComplete(0); });
       expect(screen.queryByTestId('planning-board-item-piece:0')).not.toBeInTheDocument();
       act(() => { clickComplete(1); });
+      expect(screen.queryByTestId('planning-board-item-piece:1')).not.toBeInTheDocument();
       await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenCalledTimes(1));
       const pieces = data.items.map((item, index) => ({ ...item, pieceSetVersion: 5, itemRevision: `saved-${index}`,
         isCompleted: index === 0, completionSource: index === 0 ? 'manual' as const : null }));
+      mocks.pieceCompletion.mockResolvedValue({ pieces: pieces.map((item) => ({ ...item, pieceSetVersion: 6, isCompleted: true, completionSource: 'manual' })) });
       await act(async () => finish({ pieces }));
-      mocks.pieceCompletion.mockResolvedValue({ pieces });
-      clickComplete(1);
+      await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', pieceId: 'id-1', intent: 'complete', expectedPieceSetVersion: 5, itemRevision: 'saved-1' }));
     });
     it('uses the GET revision for a split after only the parent CSV changed at the same piece set and own version', async () => {
@@ -1112,7 +1113,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       renderSeibanBoard();
       fireEvent.click(within(screen.getByTestId('planning-board-item-piece:0')).getByRole('button', { name: '完了にする' }));
       await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenCalledExactlyOnceWith({ laneCategory: 'grinding', pieceId: 'id-0', intent: 'complete', expectedPieceSetVersion: 4, itemRevision: 'revision-a' }));
-      expect(within(screen.getByTestId('planning-board-item-piece:1')).getByRole('button', { name: '完了にする' })).toBeDisabled();
+      expect(within(screen.getByTestId('planning-board-item-piece:1')).getByRole('button', { name: '完了にする' })).toBeEnabled();
       const saved = { ...data.items[0]!, isCompleted: true, itemRevision: 'saved', pieceSetVersion: 5 };
       await act(async () => finish({ pieces: [saved, { ...data.items[1], pieceSetVersion: 5 }] }));
       mocks.pieceCompletion.mockResolvedValue({ pieces: [{ ...saved, isCompleted: false }] });
@@ -1358,7 +1359,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       const sibling = screen.getByTestId('planning-board-item-piece:1');
       fireEvent.click(within(sibling).getByRole('button', { name: '部品aの個別指定' }));
       expect(screen.queryByRole('dialog', { name: '順位を選択' })).not.toBeInTheDocument();
-      expect(within(sibling).getByRole('button', { name: '完了にする' })).toBeDisabled();
+      expect(within(sibling).getByRole('button', { name: '完了にする' })).toBeEnabled();
       fireEvent.click(within(sibling).getByRole('button', { name: '資源CD 305を変更' }));
       expect(screen.queryByRole('dialog', { name: '対象を変更' })).not.toBeInTheDocument();
       expect(mocks.rank).not.toHaveBeenCalled(); expect(mocks.overrides).not.toHaveBeenCalled();

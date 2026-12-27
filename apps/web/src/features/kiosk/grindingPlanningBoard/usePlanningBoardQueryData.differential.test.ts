@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { expect, it } from 'vitest';
 
 import { sharePlanningBoardItems as legacy } from './__tests__/legacy/usePlanningBoardQueryData';
-import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
+import { sharePlanningBoard, sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 it('matches legacy values, order and reference reuse across repeated reads', () => {
   const row = fc.record({ itemId: fc.constantFrom('a', 'b', 'c', 'd'), rank: fc.integer({ min: 0, max: 2 }),
@@ -33,4 +33,18 @@ it('matches legacy values, order and reference reuse across repeated reads', () 
       previous = actual;
     }
   }));
+});
+
+it('keeps an equal board, and otherwise only the rows and contents that did not change', () => {
+  const before = { snapshotId: 's1', registeredFseibans: ['F1'], items: [{ itemId: 'a', n: 1 }, { itemId: 'b', n: 1 }] };
+  expect(sharePlanningBoard(undefined, before)).toBe(before);
+  expect(sharePlanningBoard(before, structuredClone(before))).toBe(before);
+  const next = { ...structuredClone(before), items: [{ itemId: 'a', n: 1 }, { itemId: 'b', n: 2 }] };
+  const shared = sharePlanningBoard(before, next) as typeof before;
+  expect(shared).toStrictEqual(next);
+  expect(shared.registeredFseibans).toBe(before.registeredFseibans);
+  expect(shared.items[0]).toBe(before.items[0]);
+  const moved = sharePlanningBoard(before, { ...structuredClone(before), snapshotId: 's2' }) as typeof before;
+  expect(moved.snapshotId).toBe('s2');
+  expect(moved.items).toBe(before.items);
 });

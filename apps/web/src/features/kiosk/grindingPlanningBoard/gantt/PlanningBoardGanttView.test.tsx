@@ -3,6 +3,7 @@ import { createRef, forwardRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
+import { PlanningBoardCompletionBlockedContext } from '../planningBoardCompletionBlocked';
 import { PlanningBoardPiecesContext, usePlanningBoardPieceActions } from '../PlanningBoardPiecePopover';
 import { buildPlanningBoardPlacementByPart } from '../planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
@@ -308,6 +309,46 @@ describe('PlanningBoardGanttView', () => {
     expect(values.onToggleItem).not.toHaveBeenCalled();
   });
 
+  it('completes a bar whose sibling piece is saving while its quantity window stays off', () => {
+    const items = ['a', 'b'].map((id) => item({ itemId: `piece:${id}`, kind: 'piece', parentItemId: 'parent', plannedQuantity: 3, parentPlannedQuantity: 6, requiredMinutes: 60 }));
+    const actions = { enabled: true, createEnabled: true, isCutting: () => true, selectedItemsByParent: new Map(),
+      subscribeBlocking: () => () => {}, getBlocking: () => ({ blocked: false, message: '保存中…', isError: false }),
+      completionPendingParentIds: new Set(['parent']), onSplit: vi.fn(), onMerge: vi.fn() };
+    const onCompleteToggle = vi.fn();
+    const draw = (blocked: ReadonlySet<string>) => <PlanningBoardPiecesContext.Provider value={actions}>
+      <PlanningBoardCompletionBlockedContext.Provider value={blocked}>
+        <PlanningBoardGanttView {...props(items)} onCompleteToggle={onCompleteToggle} completionPendingItemIds={new Set(['piece:a', 'piece:b'])} />
+      </PlanningBoardCompletionBlockedContext.Provider>
+    </PlanningBoardPiecesContext.Provider>;
+    const { rerender } = render(draw(new Set(['piece:a'])));
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-piece:b'));
+    expect(document.querySelector('[data-planning-board-quantity-item="piece:b"]')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '完了にする' }));
+    expect(onCompleteToggle).toHaveBeenCalledExactlyOnceWith(items[1], 'complete');
+    rerender(draw(new Set(['piece:b'])));
+    expect(screen.getByRole('button', { name: '完了にする' })).toBeDisabled();
+  });
+  it('completes a chain strip piece whose sibling is saving while its mount button stays off', () => {
+    const items = ['a', 'b'].map((id) => item({ itemId: `piece:${id}`, kind: 'piece', parentItemId: 'parent', effectiveResourceCd: '305', requiredMinutes: 60 }));
+    const onCompleteToggle = vi.fn();
+    const layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource', seibanOrder: [], resources: ['305'],
+      dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T00:00:00Z'), scale: 14 });
+    const draw = (blocked: ReadonlySet<string>) => <PlanningBoardCompletionBlockedContext.Provider value={blocked}>
+      <PlanningBoardGanttView {...props(items)} layout={layout} category="cutting" chainItems={items} onCompleteToggle={onCompleteToggle}
+        completionPendingItemIds={new Set(['piece:a', 'piece:b'])} mount={{ toggle: vi.fn(), setPallet: vi.fn(), disabled: false }} />
+    </PlanningBoardCompletionBlockedContext.Provider>;
+    const { rerender } = render(draw(new Set(['piece:a'])));
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-piece:a'));
+    const strip = within(screen.getByTestId('planning-gantt-chain-strip'));
+    const [first, second] = strip.getAllByRole('button', { name: '完了にする' });
+    expect(first).toBeDisabled();
+    expect(second).toBeEnabled();
+    for (const button of strip.getAllByRole('button', { name: '取り付け' })) expect(button).toBeDisabled();
+    fireEvent.click(second!);
+    expect(onCompleteToggle).toHaveBeenCalledExactlyOnceWith(items[1], 'complete');
+    rerender(draw(new Set(['piece:b'])));
+    expect(strip.getAllByRole('button', { name: '完了にする' })[1]).toBeDisabled();
+  });
   it('toggles the cutting chain mount and marks only the last segment at its right edge', () => {
     const target = item({ effectiveResourceCd: '305', requiredMinutes: 900 });
     const done = item({ itemId: 'b', processOrder: '20', isCompleted: true });
@@ -600,14 +641,16 @@ describe('PlanningBoardGanttView', () => {
     const parents = [item(), item({ itemId: 'b' })];
     const values = props(parents);
     const onCompleteToggle = vi.fn();
-    const { rerender } = render(<PlanningBoardGanttView {...values} onCompleteToggle={onCompleteToggle} />);
+    const draw = (blocked: ReadonlySet<string>, disabled = false) => <PlanningBoardCompletionBlockedContext.Provider value={blocked}>
+      <PlanningBoardGanttView {...values} onCompleteToggle={onCompleteToggle} disabled={disabled} /></PlanningBoardCompletionBlockedContext.Provider>;
+    const { rerender } = render(draw(new Set()));
     fireEvent.click(screen.getByTestId('planning-gantt-bar-b'));
     fireEvent.click(screen.getByRole('button', { name: '完了にする' }));
     expect(onCompleteToggle).toHaveBeenCalledWith(parents[1], 'complete');
     fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
-    rerender(<PlanningBoardGanttView {...values} onCompleteToggle={onCompleteToggle} completionPendingItemIds={new Set(['a'])} />);
+    rerender(draw(new Set(['a'])));
     expect(screen.getByRole('button', { name: '完了にする' })).toBeDisabled();
-    rerender(<PlanningBoardGanttView {...values} onCompleteToggle={onCompleteToggle} disabled />);
+    rerender(draw(new Set(), true));
     expect(screen.getByRole('button', { name: '完了にする' })).toBeDisabled();
   });
 
@@ -2375,8 +2418,9 @@ describe('forward PlanningBoardGanttView', () => {
       item({ itemId: 'piece:b', kind: 'piece', parentItemId: 'parent', requiredMinutes: 60 })];
     const values = mode === 'forward' ? forwardProps(items) : props(items);
     const onCompleteToggle = vi.fn();
-    const draw = (disabledIds: ReadonlySet<string>) => <PlanningBoardGanttView {...values}
-      onCompleteToggle={onCompleteToggle} completionPendingItemIds={disabledIds} />;
+    const draw = (disabledIds: ReadonlySet<string>) => <PlanningBoardCompletionBlockedContext.Provider value={disabledIds}>
+      <PlanningBoardGanttView {...values} onCompleteToggle={onCompleteToggle} completionPendingItemIds={disabledIds} />
+    </PlanningBoardCompletionBlockedContext.Provider>;
     const view = render(draw(new Set(items.map((entry) => entry.itemId))));
     if (mode === 'forward') tap(screen.getAllByTestId('planning-gantt-bar-piece:a')[0]!);
     else fireEvent.click(screen.getByTestId('planning-gantt-bar-piece:a'));

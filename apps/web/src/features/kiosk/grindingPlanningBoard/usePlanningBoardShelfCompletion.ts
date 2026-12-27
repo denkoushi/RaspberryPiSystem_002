@@ -12,6 +12,7 @@ import { dragDeferredInterval } from './offline/planningBoardOfflineQueries';
 import { planningBoardRefreshSlot } from './offline/planningBoardRefreshPhase';
 import { useItemPass } from './planningBoardItemChanges';
 import { planningBoardCompletedQueryParams, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
+import { internPlanningBoard, sharePlanningBoard } from './usePlanningBoardQueryData';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -211,7 +212,8 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
 function useShelfQuery(params: KioskGrindingPlanningBoardQuery, scope: string, seibans: string[], canRead: boolean) {
   const query = useQuery({
     queryKey: [...planningBoardShelfCompletedKey, scope, seibans],
-    queryFn: () => readShelfCompleted(params, seibans),
+    queryFn: async () => internPlanningBoard(await readShelfCompleted(params, seibans)),
+    structuralSharing: sharePlanningBoard,
     enabled: canRead,
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[planningBoardShelfCompletedKey.length] === scope ? previous : undefined
   });

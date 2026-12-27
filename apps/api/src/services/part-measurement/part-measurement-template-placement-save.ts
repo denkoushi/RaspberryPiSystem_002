@@ -75,12 +75,16 @@ export async function preparePlacementSave(
   return { replay };
 }
 
-/** Call while holding the lineage locks: a retried group save must not overwrite someone else's newer revision. */
-export async function assertActiveGroupSource(tx: Prisma.TransactionClient, siblingGroupId: string, id: string) {
-  const source = await tx.partMeasurementTemplate.findFirst({
-    where: { id, siblingGroupId, isActive: true }, select: { id: true }
-  });
-  if (!source) throw new ApiError(409, SOURCE_REPLACED_MESSAGE);
+/**
+ * A retried or concurrent save must not overwrite someone else's newer revision.
+ * The row locks also cover scopes that take no lineage lock: a waiting save re-reads isActive after the other one commits.
+ */
+export async function assertActiveSource(tx: Prisma.TransactionClient, ids: string[], siblingGroupId?: string) {
+  const active = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "PartMeasurementTemplate"
+    WHERE "id" = ANY(${ids}) AND "isActive" AND (${siblingGroupId ?? null}::text IS NULL OR "siblingGroupId" = ${siblingGroupId ?? null})
+    ORDER BY "id" FOR UPDATE`;
+  if (active.length !== ids.length) throw new ApiError(409, SOURCE_REPLACED_MESSAGE);
 }
 
 /** The version being revised, when it still uses the same drawing; its missing points are recorded as removed. */

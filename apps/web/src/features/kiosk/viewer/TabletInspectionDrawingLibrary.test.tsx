@@ -107,6 +107,17 @@ describe('TabletInspectionDrawingLibrary', () => {
     expect(await screen.findByRole('dialog')).toBeVisible();
   });
 
+  it('一覧に無い古い版も、履歴に出す', async () => {
+    const get = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation(async (url, config) =>
+      url === '/part-measurement/inspection-drawing/templates' && config?.params?.fhincd
+        ? { data: { templates: [template, { ...template, id: 'old-1', version: 0, isActive: false }] } }
+        : get(url, config));
+    renderScreen();
+    fireEvent.click(await screen.findByRole('button', { name: '履歴' }));
+    expect(await within(await screen.findByRole('dialog')).findByText('v0 履歴')).toBeVisible();
+  });
+
   it('前回の図面を先に出している間は名称を変えられない', async () => {
     setLandscape(true);
     vi.spyOn(mobileLocalDataStore, 'readFeatureData').mockImplementation(async (key) =>

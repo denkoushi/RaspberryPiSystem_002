@@ -26,6 +26,21 @@ describe('resolveSelfInspectionSessionNotice', () => {
       .toEqual({ message: '公差外未確認', tone: 'red' });
   });
 
+  it('shows the complete hint instead of a no-changes save reason, but keeps other save reasons first', () => {
+    expect(
+      resolveSelfInspectionSessionNotice({
+        saveReason: '保存する変更がありません。',
+        saveReasonIsNoChanges: true,
+        completeHint: '完了できない理由'
+      })
+    ).toEqual({ message: '完了できない理由', tone: 'cyan' });
+    expect(
+      resolveSelfInspectionSessionNotice({ saveReason: '保存する変更がありません。', saveReasonIsNoChanges: true })
+    ).toEqual({ message: '保存する変更がありません。', tone: 'neutral' });
+    expect(resolveSelfInspectionSessionNotice({ saveReason: '未入力あり', completeHint: '完了できない理由' }))
+      .toEqual({ message: '未入力あり', tone: 'neutral' });
+  });
+
   it('returns null when no notice exists', () => {
     expect(resolveSelfInspectionSessionNotice({})).toBeNull();
   });

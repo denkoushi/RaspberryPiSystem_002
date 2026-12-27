@@ -5,7 +5,7 @@ import type { readPlanningSnapshotGenerationDetails } from './state.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { SESSAKU_PIECE_GENERATION_COLUMNS, SESSAKU_PIECE_GENERATION_SELECT } from '../sessaku-pieces/piece-key.js';
-import { canReusePresence, MAX_CHANGED_SEIBANS, readSourceDelta, readSourceSnapshot, recorded, sources } from './planning-source-delta.js';
+import { canReusePresence, daySwitchOnly, MAX_CHANGED_SEIBANS, readSourceDelta, readSourceSnapshot, recorded, sources } from './planning-source-delta.js';
 import { type LoadReplacement, type LoadSource } from './load-source.js';
 import { trimLoadSeiban } from './planning-cache-snapshot.js';
 
@@ -96,8 +96,9 @@ async function replacementKeys(client: Prisma.TransactionClient, base: Entry, ke
     const a = before.rows[name];
     const b = key.rows[name];
     if (a === b) continue;
-    if (name === 'rowsRevision' && !delta.tables.has('CsvDashboardRow')) return;
-    if (!recorded(name, a, b, delta.tables)) return;
+    // Blank seibans bump the revision without any record, so a RowSeen record alone does not explain it here.
+    if (!(name === 'rowsRevision' ? delta.tables.has('CsvDashboardRow') || daySwitchOnly(a, b, delta.tables)
+      : recorded(name, a, b, delta.tables))) return;
   }
   for (const seiban of delta.changed) changed.add(seiban);
   if (changed.size > MAX_CHANGED_SEIBANS) return;
