@@ -404,7 +404,8 @@ export function planningBoardLayoutState(previous: PlanningBoardLayoutState | nu
       if (!edits.change || !previous.index.slot.has(edits.change.item.itemId)) return { ...previous, options };
       return patch(previous.layout, previous.index, options, edits.change, order);
     }
-  } else if (previous && sameGanttValue(previous.options, options)) return { ...previous, options };
+  }
+  if (previous && sameGanttValue(previous.options, options)) return { ...previous, options };
   let full: Full | undefined;
   const layout = buildPlanningBoardGanttLayout(options, forward ? value => { full = value; } : undefined);
   return { options, layout, index: full && captureIndex(full, layout) };

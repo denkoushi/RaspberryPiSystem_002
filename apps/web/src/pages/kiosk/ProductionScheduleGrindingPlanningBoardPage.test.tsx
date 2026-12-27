@@ -1933,7 +1933,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     layouts.mockClear(); chips.mockClear();
     board = { ...board, items: [...board.items].reverse() };
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
-    expect(layouts).toHaveBeenCalled(); expect(chips).toHaveBeenCalled(); expect(strips).toHaveBeenCalled();
+    // The bars keep their own order, so only the parts list follows the response.
+    expect(layouts).not.toHaveBeenCalled(); expect(chips).toHaveBeenCalled();
   });
 
   it('provides loaded part chips and hides them after a chip fetch error without breaking the board', () => {
