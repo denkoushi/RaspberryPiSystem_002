@@ -1,6 +1,7 @@
 import { firstCountingPlanningBoardBar, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, laneHasEnteredPiece } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
+import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import { comparePlanningBoardBarOrder, planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortPlanningBoardResources } from '../sortGrindingPlanningBoardItems';
 
 import { laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
@@ -88,8 +89,8 @@ function changeSince(previous: PlanningBoardLayoutState, options: GanttLayoutOpt
   const updates = new Map<string, Item>();
   let membership: Membership | undefined, change: Change | undefined;
   // Equal rows can arrive as new objects. The index finds bars by identity, so keep the rows it was built from.
-  let rows = items;
-  if (old === items) return { updates, change, membership, rows };
+  let rows: Item[] | undefined;
+  if (old === items) return { updates, change, membership, rows: items };
   const moved = new Map<string, Item>(), changes: number[] = [];
   for (let i = 0, j = 0; i < items.length || j < old.length;) {
     if (old[j] !== items[i]) {
@@ -124,8 +125,7 @@ function changeSince(previous: PlanningBoardLayoutState, options: GanttLayoutOpt
     }
     if (before === item) continue;
     if (sameGanttValue(before, item)) {
-      if (rows === items) rows = items.slice();
-      rows[i] = before;
+      (rows ??= items.slice())[i] = before;
       continue;
     }
     let placement = false;
@@ -145,7 +145,7 @@ function changeSince(previous: PlanningBoardLayoutState, options: GanttLayoutOpt
       if (at < normal && !compare(stored[at] as Item, membership.item)) return;
     }
   }
-  return { change, membership, updates, rows };
+  return { change, membership, updates, rows: rows ?? items };
 }
 
 function replace<T>(values: T[], before: T, value: T, to = values.indexOf(before)) {
@@ -356,11 +356,8 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
       if (forwardQueue === previous.forwardQueue) forwardQueue = forwardQueue.slice();
       const visible = bars.some((bar, i) => i > 0 && bars[i - 1]!.start! > bar.start!)
         ? bars.slice().sort((a, b) => a.start! - b.start!) : bars;
-      let at = 0;
-      for (let i = 0; i < lane.order.length; i++) {
-        const bar = get(lane.order[i]!);
-        forwardQueue[queueStart + i] = numberBar(bar.arrivalPending ? bar : visible[at++]!, queueStart + i);
-      }
+      const queue = mergeVisibleResourceOrder(lane.order.map(bar => bar.itemId), visible.map(bar => bar.item.itemId));
+      for (let i = 0; i < queue.length; i++) forwardQueue[queueStart + i] = numberBar(lane.bars[slot.get(queue[i]!)!]!, queueStart + i);
       if (alternate || base?.order !== base?.mixed) for (let i = 0; i < bars.length; i++) bars[i] = lane.bars[slot.get(bars[i]!.item.itemId)!]!;
     } else if (alternate || base?.order !== base?.mixed) {
       for (let i = 0; i < bars.length; i++) bars[i] = numberBar(bars[i]!, lane.slots[i]!);
