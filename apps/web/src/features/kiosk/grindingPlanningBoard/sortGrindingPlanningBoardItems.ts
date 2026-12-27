@@ -77,6 +77,10 @@ export function planningBoardPartFields(item: Pick<GrindingPlanningBoardItem, 'f
   return [item.fseiban.trim(), item.fhincd.trim(), item.productNo.trim()];
 }
 
+export function planningBoardPartFieldsKey(part: Parameters<typeof planningBoardPartFields>[0]): string {
+  return planningBoardPartFields(part).join('\0');
+}
+
 export function comparePlanningBoardDueThenProduct(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
   return resolveGrindingPlanningBoardSortDueDate(left, 'alternate').localeCompare(resolveGrindingPlanningBoardSortDueDate(right, 'alternate')) ||
     (left.productNo ?? '').localeCompare(right.productNo ?? '');

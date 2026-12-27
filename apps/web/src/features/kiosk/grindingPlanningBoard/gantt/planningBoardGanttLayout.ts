@@ -4,7 +4,7 @@ import { DAY_MS, JST_OFFSET_MS } from '../../../../lib/time-constants';
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
-  planningBoardPartFields,
+  planningBoardPartFieldsKey,
   sortMixedPlanningBoardLane,
   comparePlanningBoardItemPosition,
   comparePlanningBoardPieceSlot,
@@ -43,7 +43,7 @@ export const isWeekend = (day: number): boolean => [0, 6].includes(weekdayOf(day
 // Same identity as the projection: every manufacturing order (productNo) is its own part.
 export function planningBoardPartKey(item: GrindingPlanningBoardBar): string {
   if (item.kind === 'test') return item.itemId;
-  return planningBoardPartFields(item).join('\0');
+  return planningBoardPartFieldsKey(item);
 }
 
 export function comparePlanningBoardChainOrder(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {

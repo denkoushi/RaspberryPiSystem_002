@@ -38,7 +38,7 @@ import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindi
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
-import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
+import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
 import { usePlanningBoardPageChainItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChainItems';
 import { usePlanningBoardChecks } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChecks';
@@ -70,10 +70,8 @@ function usePartStableItems(items: GrindingPlanningBoardItem[]) {
   const previous = useRef<Pick<GrindingPlanningBoardItem, 'fseiban' | 'fhincd' | 'productNo'>[]>([]);
   const stable = useMemo(() => {
     const last = previous.current;
-    return last.length === items.length && last.every((part, i) => {
-      const item = items[i]!;
-      return part.fseiban === item.fseiban.trim() && part.fhincd === item.fhincd.trim() && part.productNo === item.productNo.trim();
-    }) ? last : items.map(({ fseiban, fhincd, productNo }) => ({ fseiban: fseiban.trim(), fhincd: fhincd.trim(), productNo: productNo.trim() }));
+    return last.length === items.length && last.every((part, i) => planningBoardPartFieldsKey(part) === planningBoardPartFieldsKey(items[i]!))
+      ? last : items.map(({ fseiban, fhincd, productNo }) => ({ fseiban, fhincd, productNo }));
   }, [items]);
   useLayoutEffect(() => { previous.current = stable; }, [stable]);
   return stable;

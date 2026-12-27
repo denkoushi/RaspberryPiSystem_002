@@ -1,6 +1,7 @@
 import { buildLeaderBoardPartResourceProcessKey } from '../leaderOrderBoard/buildLeaderBoardPartResourceProcessKey';
 
-import { planningBoardPartFields } from './sortGrindingPlanningBoardItems';
+import { planningBoardPartKey } from './gantt/planningBoardGanttLayout';
+import { planningBoardPartFieldsKey } from './sortGrindingPlanningBoardItems';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from './planningBoardProcessChips';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardProcessChipsRequest, GrindingPlanningBoardProcessChipsResponse } from '@raspi-system/shared-types';
@@ -25,7 +26,7 @@ export function buildPlanningBoardProcessChipsByPart(
   const result = new Map<string, GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'][string]>();
   if (!chipsByPartKey) return result;
   for (const item of items) {
-    const key = planningBoardPartFields(item).join('\0');
+    const key = planningBoardPartFieldsKey(item);
     const chips = chipsByPartKey[serverPartKey(item)];
     if (!result.has(key) && chips?.length) result.set(key, chips);
   }
@@ -37,7 +38,7 @@ export function buildPlanningBoardPlacementByPart(items: readonly GrindingPlanni
   const shelvesByPart = new Map<string, Map<string, NonNullable<GrindingPlanningBoardItem['placement']>['shelves'][number]>>();
   for (const item of items) {
     if (!item.placement?.shelves.length) continue;
-    const key = planningBoardPartFields(item).join('\0');
+    const key = planningBoardPartKey(item);
     const shelves = shelvesByPart.get(key) ?? new Map();
     for (const shelf of item.placement.shelves) {
       const current = shelves.get(shelf.shelfCodeRaw);
