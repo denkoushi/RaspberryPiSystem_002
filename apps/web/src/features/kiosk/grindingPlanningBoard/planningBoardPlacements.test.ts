@@ -130,7 +130,7 @@ function writer(local: boolean, supported?: string[], tests: GrindingPlanningBoa
 }
 const context = { sourceRevision: 'v', item: (i: Item) => i, order: [], laneGuard: () => ({}) };
 
-it('requires local support and retains legacy writes on incomplete, pinned, full and oversized orders', () => {
+it('requires local support and retains legacy writes on incomplete orders, unrelated pins, full and oversized orders', () => {
   expect(writer(true).write().localRequest!.operationType).toBe('resource-order/bulk');
   expect(writer(false, []).write().localRequest!.operationType).toBe('resource-order/bulk');
   expect(writer(true, ['placements'], [testBar('missing', 3)]).write().localRequest!.operationType).toBe('resource-order/bulk');
@@ -202,6 +202,38 @@ it.each(['unchanged', 'order', 'itemRevision', 'version'])('guards a queued orde
     expect(planningBoardWriteErrorMessage(onError.mock.calls[0]![0], '')).toBe(planningBoardStaleWriteMessage);
     expect(lane(hook.result.current.items)).toEqual(lane(rows));
   }
+  hook.unmount();
+});
+
+it('uses the acknowledged bulk order before a pinned placement and a guarded successor', async () => {
+  const swapped = [{ ...items[0]!, alternateRank: 4_000_000, version: 2, itemRevision: 'a2' },
+    { ...items[1]!, alternateRank: 2_000_000, version: 2, itemRevision: 'b2' }, items[2]!];
+  const saved = { ...items[2]!, alternateRank: 1_000_000, orderPinned: true, version: 2, itemRevision: 'c2' };
+  const refresh = vi.fn().mockResolvedValue({ isError: false, data: { items: [...swapped.slice(0, 2), saved],
+    sourceRevision: 'v2', laneRevisions: { A: 'fresh' } } });
+  const options = { scope: 'test', items, order: [], sourceRevision: 'v', laneRevisions: { A: 'old' },
+    refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() };
+  const hook = renderHook(() => usePlanningBoardWriteQueue(options));
+  const sent = vi.fn();
+  const common = { label: 'order', laneResources: ['A'], order: true, seibans: ['S'], itemIds: ['a','b','c'],
+    apply: (d: Parameters<PlanningBoardWrite['apply']>[0]) => d };
+  await act(async () => {
+    hook.result.current.enqueue({ ...common, localRequest: bulk(['b','a','c'], ['b']), save: async ctx => {
+      ctx.laneGuard('grinding', ['A']);
+      return { items: swapped, laneRevisions: { A: 'bulk' } };
+    } });
+    const submit = placementWrites(write => hook.result.current.enqueue({ ...write, save: async () => ({
+      items: [saved], sourceRevision: 'v2'
+    }) }), { current: swapped }, [], [], false);
+    submit.drop(items[2]!, { resourceCd: 'A', itemIds: ['c','b','a'], pin: { itemId: 'c', pinned: true } },
+      { resourceCd: 'A', itemIds: ['b','a','c'] }, vi.fn(), vi.fn());
+    hook.result.current.enqueue({ ...common, save: async ctx => {
+      sent(ctx.laneGuard('grinding', ['A']).laneRevisions?.A);
+      return { laneRevisions: { A: 'done' } };
+    } });
+  });
+  expect(sent).toHaveBeenCalledExactlyOnceWith('fresh');
+  expect(options.onError).not.toHaveBeenCalled();
   hook.unmount();
 });
 

@@ -18,6 +18,7 @@ import { project, sameScope } from './planningBoardProjection';
 import { checkChanges, neighbour, reinsert } from './planningBoardSeibanEdits';
 import { readSettings, regroupable, resolveSettings, settingsTargets } from './planningBoardSettingsResolution';
 
+import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { OutboxData } from './planningBoardOutbox';
 import type { LatestSettings, SavedSettings } from './planningBoardSettingsResolution';
 import type { BoardField, BoardTargetTimes, GrindingPlanningBoardBar as Bar, GrindingPlanningBoardResponse as Board,
@@ -112,7 +113,7 @@ export async function readRecoveryBoard(op: Operation, base: Board, query: NonNu
   return board;
 }
 
-export async function resolveBoardOperation(op: Operation, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
+export async function resolveBoardOperation(op: Operation & RestoreDisplay, base: Board, query: NonNullable<OutboxData['baseQueries']>[string] | undefined, saved: SavedSettings) {
   const board = await readRecoveryBoard(op, base, query);
   const p = op.payload as BoardPayload;
   const latest = await readSettings(op);
@@ -308,6 +309,11 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
       }
       return true;
     }
+    const pin = (id: string, wanted?: boolean) => {
+      const a = old.get(id), b = now.get(id);
+      return wanted != null && a && b && a.kind !== 'test' && b.kind !== 'test' && !b.isCompleted &&
+        keep(boardTarget('pin', id), !!a.orderPinned, !!b.orderPinned, wanted);
+    };
     if ('placements' in p) {
       if (op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR') return false;
       for (const g of p.placements) {
@@ -317,21 +323,18 @@ export async function resolveBoardOperation(op: Operation, base: Board, query: N
           const id = item.itemId, a = old.get(id), b = now.get(id);
           if (!a || !b || b.isCompleted || b.kind === 'test' || !canMoveUnless(id, displaced)) return false;
           if (resource(b) !== g.resourceCd && !keep(boardTarget('resourceCd', id), resource(a), resource(b), g.resourceCd)) return false;
+          if (item.orderPinned !== undefined && !pin(id, item.orderPinned)) delete item.orderPinned;
           Object.assign(item, ref(b), { expectedMountedResourceCd: b.mountedResourceCd ?? null });
           return true;
         });
       }
       p.placements = p.placements.filter(g => g.items.length);
       op.targetIds = p.placements.flatMap(g => g.items.map(i => i.itemId));
+      if (op.movedIds && !op.movedIds.some(id => op.targetIds.includes(id))) return false;
       reanchor(p, (cd, latest) => lane(latest ? board : base, cd));
       return !!p.placements.length;
     }
     if ('items' in p) {
-      const pin = (id: string, wanted?: boolean) => {
-        const a = old.get(id), b = now.get(id);
-        return wanted != null && a && b && a.kind !== 'test' && b.kind !== 'test' && !b.isCompleted &&
-          keep(boardTarget('pin', id), !!a.orderPinned, !!b.orderPinned, wanted);
-      };
       if ('pinned' in p) {
         p.items = p.items.filter(i => pin(i.itemId, p.pinned)).map(i => ref(now.get(i.itemId)!));
         return !!p.items.length;
