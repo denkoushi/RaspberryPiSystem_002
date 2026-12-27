@@ -3,10 +3,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getResolvedClientKey } from '../../../../api/client';
 import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
-import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
+import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, scopeKey } from './planningBoardOutbox';
 import { readSendRights, sendPlanningBoardOperation as send } from './planningBoardOutboxSender';
 import { isMinutesWrite, isSettings, overlaps } from './planningBoardOutboxSettings';
 import { resolveAliases } from './planningBoardOutboxTestBars';
+import { projectDisplay } from './planningBoardProjection';
 import { readTimes } from './planningBoardResolution';
 import { partition } from './planningBoardSnapshotStore';
 
@@ -287,11 +288,13 @@ export function useProjectedBoard(outbox: ReturnType<typeof usePlanningBoardOutb
       pendingRead.current = undefined;
     }
   }, [localBase, board, operations, refresh]);
-  const projected = useMemo(() => {
-    if (!localBase || !operations) return board;
-    // project sorts previews last and skips IDs already published by changed.
-    return project(localBase, previews?.length ? [...operations, ...previews] : operations);
-  }, [board, localBase, operations, previews]);
+  const previous = useRef<ReturnType<typeof projectDisplay> | undefined>(undefined);
+  const projection = useMemo(() => {
+    if (!localBase || !operations) return;
+    return projectDisplay(localBase, previews?.length ? [...operations, ...previews] : operations, previous.current);
+  }, [localBase, operations, previews]);
+  useLayoutEffect(() => { previous.current = projection; }, [projection]);
+  const projected = projection?.board ?? board;
   return { localBase, projected };
 }
 

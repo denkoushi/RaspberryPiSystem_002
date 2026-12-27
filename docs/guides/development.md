@@ -178,7 +178,7 @@ Webアプリケーションは`http://localhost:5173`で起動します。
    pnpm lint --max-warnings=0
    ```
    
-   **注意**: pre-commitフックが有効になっているため、コミット時に自動的にlintチェックが実行されます。
+   **注意**: pre-commitフックが有効になっているため、コミット時に、コミットするファイルのlintチェックが自動的に実行されます（全体のlintはCIが実行します）。
    lint違反がある場合はコミットが拒否されます。
 
 5. **テスト実行**
@@ -345,7 +345,8 @@ curl -X POST http://localhost:8080/api/tools/employees \
 
 本プロジェクトでは、**仕組み上、必ずlint準拠のコードが生成される**ようになっています：
 
-1. **pre-commitフック**: コミット時に自動的にlintチェックが実行されます
+1. **pre-commitフック**: コミット時に、コミットするファイルのlintチェックが自動的に実行されます
+   - lintの設定・`package.json`・`tsconfig` を変えたコミットでは、全体のlintが実行されます
    - lint違反がある場合はコミットが拒否されます
    - `.husky/pre-commit`で設定されています
 
@@ -357,6 +358,9 @@ curl -X POST http://localhost:8080/api/tools/employees \
 
 ### TypeScript
 
+- 型チェックは `pnpm --filter @raspi-system/api typecheck` と `pnpm --filter @raspi-system/web typecheck` を使う（TypeScript 7。API・Webとも数秒で終わる）
+  - 先に `pnpm --filter "./packages/*" run build` と `pnpm --filter @raspi-system/api exec prisma generate` を流す。共通パッケージや Prisma の schema を変えたら流し直す（`typecheck` は作り直さない）
+  - `dist` を作る `build`、ESLint、エディタは TypeScript 5.9 のまま。typescript-eslint が 7 に対応したら1つにまとめる
 - ESLintとPrettierを使用
 - 型安全性を重視
 - 明示的な型注釈を推奨

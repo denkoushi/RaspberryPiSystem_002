@@ -48,6 +48,24 @@ export function usePlanningBoardGanttWindow(viewport: RefObject<HTMLDivElement |
 }
 
 /** Keep folded row geometry for drag and links while mounting contents near the vertical viewport. */
+/** Rows far off screen are empty, so Tab needs all of them before the focus moves, also when it enters from outside the gantt. */
+export function usePlanningBoardKeyboardNavigation(enabled: boolean) {
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const start = (event: KeyboardEvent) => { if (event.key === 'Tab') setActive(true); };
+    const stop = () => setActive(false);
+    document.addEventListener('keydown', start, true);
+    document.addEventListener('pointerdown', stop, true);
+    return () => {
+      document.removeEventListener('keydown', start, true);
+      document.removeEventListener('pointerdown', stop, true);
+      stop();
+    };
+  }, [enabled]);
+  return active;
+}
+
 export function usePlanningBoardFoldedRowWindow(viewport: RefObject<HTMLDivElement | null>, enabled: boolean) {
   const active = enabled && typeof IntersectionObserver !== 'undefined';
   const elements = useRef(new Map<string, HTMLDivElement>());

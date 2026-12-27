@@ -139,12 +139,13 @@ describe('per-proposal process groups and through holes', () => {
     ({ version, drawings: [{ visualTemplateId: 'vt-1', imageSha256: 'hash-a', proposals: [item] }] });
 
   it('stores THROUGH and processGroups, and keeps the shape of a proposal without them', async () => {
-    await importBaselinePlacementProposals(baselinePlacementImportSchema.parse(value(through())), { apply: true, getFingerprint });
+    await importBaselinePlacementProposals(baselinePlacementImportSchema.parse(value(through({ calloutTip: [0, 0.6] }))), { apply: true, getFingerprint });
     await importBaselinePlacementProposals(input(), { apply: true, getFingerprint });
     const [[{ data: withFields }], [{ data: without }]] = db.partMeasurementDrawingPlacementProposal.createMany.mock.calls;
-    expect(withFields[0]).toMatchObject({ sourceItemId: 'baseline-v3:1', depthMode: 'THROUGH', dimension: { processGroups: ['GRINDING'] } });
+    expect(withFields[0]).toMatchObject({ sourceItemId: 'baseline-v3:1', depthMode: 'THROUGH', dimension: { processGroups: ['GRINDING'], calloutTip: [0, 0.6] } });
     expect(without[0].depthMode).toBe('MEASURED');
     expect(without[0].dimension).not.toHaveProperty('processGroups');
+    expect(without[0].dimension).not.toHaveProperty('calloutTip');
   });
 
   it.each([
@@ -152,6 +153,8 @@ describe('per-proposal process groups and through holes', () => {
     ['non-zero through', value(through({ upperLimit: 1 }))],
     ['null through limit', value(through({ lowerLimit: null }))],
     ['duplicate process group', value(through({ processGroups: ['GRINDING', 'GRINDING'] }))],
+    ['callout tip out of range', value(through({ calloutTip: [1.2, 0.5] }))],
+    ['callout tip with one element', value(through({ calloutTip: [0.5] }))],
     ['version zero', value(through(), 'baseline-v0')],
     ['version shape', value(through(), 'baseline-3')]
   ])('rejects %s', (_name, invalid) => {

@@ -1,5 +1,5 @@
 import { isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useKioskGrindingPlanningBoardResourceMinutes, useUpdateKioskGrindingPlanningBoardResourceMinutesSource, useKioskGrindingPlanningBoardResourceCapacity, useUpdateKioskGrindingPlanningBoardResourceCapacity } from '../../../../api/hooks';
 import { useFrozenValue, usePlanningBoardOffline, useRestoredOverride } from '../offline/planningBoardOfflineContext';
@@ -11,8 +11,8 @@ import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoa
 import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
 
 import { isPlanningBoardEscape } from './planningBoardEscape';
-import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
-import { sameGanttValue } from './planningBoardGanttSharing';
+import { planningBoardLayoutState } from './planningBoardForwardChanges';
+import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardEnteredView } from './usePersistedPlanningBoardEnteredView';
 import { usePersistedPlanningBoardGanttMode } from './usePersistedPlanningBoardGanttMode';
 import { usePlanningBoardGanttScale } from './usePersistedPlanningBoardGanttScale';
@@ -91,11 +91,9 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     const base = outbox.resourceCapacity?.[site] ?? capacityRead;
     return base && projectCapacity(base, outbox.operations, site);
   }, [localOperationEnabled, site, outbox, capacityRead]);
+  const capacitySettingsVersion = capacityData?.settingsVersion;
   const capacityMutation = useUpdateKioskGrindingPlanningBoardResourceCapacity({ invalidateOnSuccess: !offlineEnabled });
   const { isPending, isError, mutate, mutateAsync } = capacityMutation;
-  const capacityWrite = { gate, isPending, offlineEnabled, refreshRead, saveSettings: options.saveSettings, capacitySettingsVersion: capacityData?.settingsVersion };
-  const latestCapacityWrite = useRef(capacityWrite);
-  useLayoutEffect(() => { latestCapacityWrite.current = capacityWrite; });
   const writeStatus = useFrozenValue({ capacityPending: isPending, capacityError: isError,
     minutesPending: sourceMutation.isPending || (!(localOperationEnabled && resourceMinutes) && (minutes.isPending || minutes.isError)), minutesError: sourceMutation.isError || minutes.isError });
   const dailyHoursByResource = capacityData?.dailyHoursByResource ?? DEFAULT_CAPACITY;
@@ -117,14 +115,14 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   }, [enabled, preferenceScope, paneResources]);
   const { resourceCd: singleResourceCd, changeResource } = usePersistedPlanningBoardSingleResource(preferenceScope, paneResources, options.plant);
   const [singleResourcePickerAnchor, setSingleResourcePickerAnchor] = useState<HTMLElement | null>(null);
-  const closeSingleResourcePicker = useCallback(() => setSingleResourcePickerAnchor(null), []);
-  const openSingleResourcePicker = useCallback((anchor: HTMLElement) => setSingleResourcePickerAnchor((current) => current === anchor ? null : anchor), []);
-  const changeSingleResource = useCallback((resource: string | null) => {
+  const closeSingleResourcePicker = useLatestCallback(() => setSingleResourcePickerAnchor(null));
+  const openSingleResourcePicker = useLatestCallback((anchor: HTMLElement) => setSingleResourcePickerAnchor((current) => current === anchor ? null : anchor));
+  const changeSingleResource = useLatestCallback((resource: string | null) => {
     setValueSheetResource(null);
     changeResource(resource);
     setSingleResourcePickerAnchor(null);
     if (resource) changeMode('forward');
-  }, [changeResource, changeMode]);
+  });
   useEffect(() => {
     if (!enabled) setSingleResourcePickerAnchor(null);
     if (!enabled || !singleResourceCd) return;
@@ -148,9 +146,9 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const layoutTests = useMemo(() => only ? options.testBars?.filter(test => pair!.includes(test.resourceCd)) : options.testBars, [only, options.testBars, pair]);
   const effectiveMode = singleResourceCd ? 'forward' : mode;
   const effectiveView = singleResourceCd ? 'resource' : view;
-  const previous = useRef<{ options: GanttLayoutOptions; layout: ReturnType<typeof buildPlanningBoardGanttLayout> } | null>(null);
+  const previous = useRef<ReturnType<typeof planningBoardLayoutState> | null>(null);
   const computed = useMemo(() => {
-    // Cheap values first: a clock tick must not walk every item before it rebuilds.
+    // Cheap values first: a changed setting must not walk every item before it rebuilds.
     const inputs: GanttLayoutOptions = {
       now, today, scale, mode: effectiveMode, view: effectiveView, allocation, category,
       arrivalFilterEnabled: only ? false : arrivalFilterEnabled,
@@ -158,9 +156,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
       laneOrder, alternatePartKeys, alternateRows, resourceMinutes: layoutMinutes,
       testBars: enabled ? layoutTests : undefined, items: enabled ? layoutItems : EMPTY_ITEMS
     };
-    const layout = previous.current && sameGanttValue(previous.current.options, inputs)
-      ? previous.current.layout : buildPlanningBoardGanttLayout(inputs);
-    return { options: inputs, layout };
+    return planningBoardLayoutState(previous.current, inputs);
   }, [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
   useLayoutEffect(() => { previous.current = computed; }, [computed]);
   const { layout } = computed;
@@ -170,15 +166,14 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   // The page already passes this callback to the toolbar. Share its pressed state on the same prop.
   const openTestBarDialog = Object.assign(() => setSelectingTestBarPosition((active) => !active), { pressed: selectingTestBarPosition });
   const viewRef = useRef<PlanningBoardGanttHandle>(null);
-  const scrollToNextOverlap = useCallback(() => viewRef.current?.scrollToNextOverlap(), []);
-  const scrollToNextLate = useCallback(() => viewRef.current?.scrollToNextLate(), []);
+  const scrollToNextOverlap = useLatestCallback(() => viewRef.current?.scrollToNextOverlap());
+  const scrollToNextLate = useLatestCallback(() => viewRef.current?.scrollToNextLate());
   // 2台表示では上下段の機械を同じ値にそろえるため、資源CDを複数受け取って順に書く。
-  const writeCapacity = useCallback((resourceCds: string | readonly string[], change: { unitSplitEnabled?: boolean; dailyHours?: GrindingPlanningBoardResourceDailyHours; runsThroughBreaks?: boolean }) => {
-    const { gate, isPending, offlineEnabled, refreshRead, saveSettings, capacitySettingsVersion } = latestCapacityWrite.current;
+  const writeCapacity = useLatestCallback((resourceCds: string | readonly string[], change: { unitSplitEnabled?: boolean; dailyHours?: GrindingPlanningBoardResourceDailyHours; runsThroughBreaks?: boolean }) => {
     const targets = typeof resourceCds === 'string' ? [resourceCds] : [...new Set(resourceCds)];
     if (targets.length === 0) return;
     if (localOperationEnabled) {
-      void saveSettings?.(targets.map(resourceCd => ({ operationType: 'resource-capacity',
+      void options.saveSettings?.(targets.map(resourceCd => ({ operationType: 'resource-capacity',
         payload: { resourceCd, ...change, expectedSettingsVersion: capacitySettingsVersion! } })));
       return;
     }
@@ -188,14 +183,14 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     if (!offlineEnabled) { void writeAll().catch(() => undefined); return; }
     void gate.run(writeAll).finally(() =>
       Promise.all(['board', 'load', 'resource-capacity'].map(refreshRead))).catch(() => undefined);
-  }, [mutate, mutateAsync, localOperationEnabled]);
+  });
   // 2台表示では押していない側の値も渡し、上下段の行の区切りを決める2つの値をまとめてそろえる。
-  const changeCapacity = useCallback((resourceCds: string | readonly string[], dailyHours: GrindingPlanningBoardResourceDailyHours, runsThroughBreaks?: boolean) =>
-    writeCapacity(resourceCds, runsThroughBreaks === undefined ? { dailyHours } : { dailyHours, runsThroughBreaks }), [writeCapacity]);
-  const changeBreaks = useCallback((resourceCds: string | readonly string[], runsThroughBreaks: boolean, dailyHours?: GrindingPlanningBoardResourceDailyHours) =>
-    writeCapacity(resourceCds, dailyHours === undefined ? { runsThroughBreaks } : { dailyHours, runsThroughBreaks }), [writeCapacity]);
-  const changeUnitSplit = useCallback((resourceCd: string, unitSplitEnabled: boolean) =>
-    writeCapacity(resourceCd, { unitSplitEnabled }), [writeCapacity]);
+  const changeCapacity = useLatestCallback((resourceCds: string | readonly string[], dailyHours: GrindingPlanningBoardResourceDailyHours, runsThroughBreaks?: boolean) =>
+    writeCapacity(resourceCds, runsThroughBreaks === undefined ? { dailyHours } : { dailyHours, runsThroughBreaks }));
+  const changeBreaks = useLatestCallback((resourceCds: string | readonly string[], runsThroughBreaks: boolean, dailyHours?: GrindingPlanningBoardResourceDailyHours) =>
+    writeCapacity(resourceCds, dailyHours === undefined ? { runsThroughBreaks } : { dailyHours, runsThroughBreaks }));
+  const changeUnitSplit = useLatestCallback((resourceCd: string, unitSplitEnabled: boolean) =>
+    writeCapacity(resourceCd, { unitSplitEnabled }));
   return { plant: options.plant ?? 'mishima', alternatePartKeys, alternateRows, enteredView, openTestBarDialog, testBarInsertion, testBarControls: undefined as PlanningBoardTestBarControls | undefined,
     mode: effectiveMode, changeMode: (next: 'forward' | 'backward') => { if (next === 'backward') changeSingleResource(null); changeMode(next); },
     resourceMinutesItems: items, resourceMinutes, minutesPending: writeStatus.minutesPending, minutesError: writeStatus.minutesError,

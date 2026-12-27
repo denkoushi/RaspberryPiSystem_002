@@ -15,17 +15,19 @@ import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragConte
 import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardLaneResources, planningBoardNormalItems, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
-import { planningBoardSeibanColor } from './planningBoardSeibanColor';
+import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
 import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { PlanningBoardTwoMachineChainLinks, TwoMachineChainContext, type ChainPane } from './PlanningBoardTwoMachineChainLinks';
+import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePlanningBoardChainPartChange } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
-import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
+import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf, useStableSeibanColors } from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 import { shelfSelectionPreview } from './usePlanningBoardShelfInteraction';
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
+import { watchPlanningBoardSize } from './watchPlanningBoardSize';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
@@ -43,47 +45,59 @@ type Props = PlanningBoardGanttProps & {
   testBarInsertion?: { active: boolean; setActive: (active: boolean) => void };
 };
 
+type LatestResourceMove = { readonly current: Pick<Props, 'resourceMove'> };
+type EnteredResourceMove = NonNullable<Props['resourceMove']>;
+
+// Built outside the component so the returned functions close over the ref alone, not the first render's variables.
+function planningBoardShelfActions(latestProps: LatestResourceMove): ShelfPlacementActions {
+  return {
+    move: (...args) => latestProps.current.resourceMove?.onResourceMove?.(...args),
+    reorder: (...args) => latestProps.current.resourceMove?.onResourceReorder?.(...args),
+    canMove: (...args) => latestProps.current.resourceMove?.canMoveResource?.(...args) ?? false
+  };
+}
+
+function planningBoardEnteredResourceMove(latestProps: LatestResourceMove, resources: readonly string[]) {
+  return {
+    onResourceMove: (...args: Parameters<NonNullable<EnteredResourceMove['onResourceMove']>>) => latestProps.current.resourceMove?.onResourceMove?.(...args),
+    onResourceReorder: (...args: Parameters<NonNullable<EnteredResourceMove['onResourceReorder']>>) => latestProps.current.resourceMove?.onResourceReorder?.(...args),
+    canMoveResource: (item: Parameters<NonNullable<EnteredResourceMove['canMoveResource']>>[0], resource: string) =>
+      (item as GrindingPlanningBoardBar).kind === 'test' ? resources.includes(resource) : latestProps.current.resourceMove?.canMoveResource?.(item, resource) ?? false
+  };
+}
+
 const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function TwoMachineGantt(props, ref) {
   const candidates = props.resourceLanes ?? planningBoardLaneResources(props.layout);
   const resources = useMemo(() => planningBoardPair(props.singleResourceCd, props.resourceLanes)!, [props.singleResourceCd, props.resourceLanes]);
   const { setPreview: setDragPreview, subscribe: subscribeDragPreview, store: dragStore } = usePlanningBoardDragPreview();
   const paneDragLanes = useRef(new Map<string, readonly ForwardDragLane[]>());
   const dragLanes = useRef<readonly ForwardDragLane[]>([]);
-  const registerDragLanes = useCallback((resource: string, lanes: readonly ForwardDragLane[] | null) => {
+  const registerDragLanes = useLatestCallback((resource: string, lanes: readonly ForwardDragLane[] | null) => {
     if (lanes) paneDragLanes.current.set(resource, lanes); else paneDragLanes.current.delete(resource);
     dragLanes.current = [...paneDragLanes.current.values()].flat();
-  }, []);
+  });
   const [shelfSelection, setShelfSelection] = useState<ShelfSelection | null>(null);
   const shelfHandle = useRef<SeibanShelfHandle | null>(null);
   const shelfResolvers = useRef(new Map<string, ShelfDropResolver>());
   const shelfInteraction = useMemo<SharedShelfInteraction>(() => ({ shelf: shelfHandle, resolvers: shelfResolvers }), []);
-  const getShelfDrop = useCallback<ShelfDropResolver>((...args) => {
+  const getShelfDrop = useLatestCallback<Parameters<ShelfDropResolver>, ReturnType<ShelfDropResolver>>((...args) => {
     for (const resolve of shelfResolvers.current.values()) { const drop = resolve(...args); if (drop) return drop; }
     return null;
-  }, []);
+  });
   const latestProps = useRef(props);
   useLayoutEffect(() => { latestProps.current = props; });
-  const shelfActions = useMemo<ShelfPlacementActions>(() => ({
-    move: (...args) => latestProps.current.resourceMove?.onResourceMove?.(...args),
-    reorder: (...args) => latestProps.current.resourceMove?.onResourceReorder?.(...args),
-    canMove: (...args) => latestProps.current.resourceMove?.canMoveResource?.(...args) ?? false
-  }), []);
+  const [shelfActions] = useState(() => planningBoardShelfActions(latestProps));
   const hasEnteredOrder = Boolean(props.enteredOrder);
   const hasResourceMove = Boolean(props.resourceMove);
-  const resourceMove = useMemo(() => hasEnteredOrder && hasResourceMove ? {
-    onResourceMove: (...args: Parameters<NonNullable<NonNullable<Props['resourceMove']>['onResourceMove']>>) => latestProps.current.resourceMove?.onResourceMove?.(...args),
-    onResourceReorder: (...args: Parameters<NonNullable<NonNullable<Props['resourceMove']>['onResourceReorder']>>) => latestProps.current.resourceMove?.onResourceReorder?.(...args),
-    canMoveResource: (item: Parameters<NonNullable<NonNullable<Props['resourceMove']>['canMoveResource']>>[0], resource: string) =>
-      (item as GrindingPlanningBoardBar).kind === 'test' ? resources.includes(resource) : latestProps.current.resourceMove?.canMoveResource?.(item, resource) ?? false
-  } : undefined, [hasEnteredOrder, hasResourceMove, resources]);
+  const resourceMove = useMemo(() => hasEnteredOrder && hasResourceMove ? planningBoardEnteredResourceMove(latestProps, resources) : undefined, [hasEnteredOrder, hasResourceMove, resources]);
   const [chainOwner, setChainOwner] = useState<string | null>(null);
   const [partKey, setPartKey] = useState<string | null>(null);
   const { view: chainView, changeView } = usePersistedPlanningBoardChainView();
   const { pieceLinks } = usePersistedPlanningBoardPieceLinks();
   const [panes, setPanes] = useState<ReadonlyMap<string, ChainPane>>(new Map());
-  const register = useCallback((resource: string, pane: ChainPane | null) => {
+  const register = useLatestCallback((resource: string, pane: ChainPane | null) => {
     setPanes(current => { const next = new Map(current); if (pane) next.set(resource, pane); else next.delete(resource); return next; });
-  }, []);
+  });
   const piecePanes = useMemo(() => resources.flatMap(resource => {
     const pane = panes.get(resource);
     return pane ? [pane] : [];
@@ -94,17 +108,17 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const sharedDrag = useMemo<SharedForwardDrag>(() => ({ setPreview: setDragPreview, subscribe: subscribeDragPreview, store: dragStore,
     lanes: dragLanes, registerLanes: registerDragLanes, selectionPreview }),
   [setDragPreview, subscribeDragPreview, dragStore, registerDragLanes, selectionPreview]);
-  const focus = useCallback((key: string | null, resource: string | null) => { setPartKey(key); if (resource) setChainOwner(resource); }, []);
+  const focus = useLatestCallback((key: string | null, resource: string | null) => { setPartKey(key); if (resource) setChainOwner(resource); });
   const selectedTestResource = props.testBarControls?.selectedBar?.resourceCd;
   useEffect(() => { if (selectedTestResource) { setChainOwner(selectedTestResource); setPartKey(null); } }, [selectedTestResource, props.testBarControls?.selectedId]);
   const [chainTops, setChainTops] = useState<Record<string, { top: number | null; height: number }>>({});
-  const onChainTopChange = useCallback((resource: string, top: number | null, height: number) => {
+  const onChainTopChange = useLatestCallback((resource: string, top: number | null, height: number) => {
     setChainTops(current => current[resource]?.top === top && current[resource]?.height === height ? current : { ...current, [resource]: { top, height } });
-  }, []);
+  });
   const [removedChipHeights, setRemovedChipHeights] = useState<Record<string, number>>({});
-  const onRemovedChipHeightChange = useCallback((resource: string, height: number) => {
+  const onRemovedChipHeightChange = useLatestCallback((resource: string, height: number) => {
     setRemovedChipHeights(current => (current[resource] ?? 0) === height ? current : { ...current, [resource]: height });
-  }, []);
+  });
   const extraChipHeight = resources.reduce((sum, resource) => sum + (removedChipHeights[resource] ?? 0), 0);
   const [headContainer, setHeadContainer] = useState<HTMLDivElement | null>(null);
   const [shelfResourceActionsContainer, setShelfResourceActionsContainer] = useState<HTMLDivElement | null>(null);
@@ -174,13 +188,14 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const effectiveView = hasPieces ? chainView : 'process';
   const chainContext = useMemo(() => ({ partKey: chainBars.length ? partKey : null, focus, bars: chainBars, enteredPressedItemId, view: effectiveView, changeView, register }),
     [chainBars, partKey, focus, enteredPressedItemId, effectiveView, changeView, register]);
-  const visibleSeibans = useMemo(() => planningBoardSeibanStarts(paneBars.flat()), [paneBars]);
-  const seibanColors = useMemo(() => {
+  const visibleSeibans = useMemo(() => planningBoardSeibanStarts(paneBars[0]!, null, paneBars[1]), [paneBars]);
+  const seibanColors = useStableSeibanColors(useMemo(() => {
     if (!props.colorBySeiban && !enteredOnly) return undefined;
     const seibanOrder = props.seibanOrder ?? [];
     const seibans = sortPlanningBoardSeibans(enteredOnly ? [...new Set(shelfMembers.map(item => item.fseiban))] : [...visibleSeibans.keys()], seibanOrder, visibleSeibans);
-    return new Map(seibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder)] as const));
-  }, [props.colorBySeiban, props.seibanOrder, visibleSeibans, enteredOnly, shelfMembers]);
+    const indexes = planningBoardSeibanIndexes(seibanOrder);
+    return new Map(seibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder, indexes)] as const));
+  }, [props.colorBySeiban, props.seibanOrder, visibleSeibans, enteredOnly, shelfMembers]));
   const [shelfSearching, setShelfSearching] = useState(false);
   // Searching finds pieces assigned to any resource, so they can be dropped on the shown machines.
   const shelfItems = useMemo(() => enteredOnly && shelfSearching ? resourceMinutesItems.filter(item => !item.isCompleted) : shelfMembers,
@@ -208,9 +223,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     const bar = props.layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars)).find((bar) => bar.item.itemId === itemId);
     return bar ? handles.current.get(bar.resource)?.scrollToItem(itemId) ?? false : false;
   };
-  const latestNavigate = useRef(navigate);
-  useLayoutEffect(() => { latestNavigate.current = navigate; });
-  const revealPlaced = useCallback((itemId: string) => { latestNavigate.current(itemId); }, []);
+  const revealPlaced = useLatestCallback((itemId: string) => { navigate(itemId); });
   useLayoutEffect(() => {
     if (!enteredRevealIds.length) return;
     for (const itemId of enteredRevealIds) revealPlaced(itemId);
@@ -233,18 +246,10 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       handles.current.get(bar.resource)?.scrollToItem(bar.item.itemId);
     }
   }));
-  useLayoutEffect(() => {
-    const measure = () => {
-      if (container) setHeight(Math.max(0, Math.floor((window.innerHeight - container.getBoundingClientRect().top) / pageZoom() - 10)));
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    if (container?.parentElement) observer?.observe(container.parentElement);
-    const toolbar = container?.closest('main')?.querySelector('[data-planning-board-toolbar]');
-    if (toolbar) observer?.observe(toolbar);
-    return () => { window.removeEventListener('resize', measure); observer?.disconnect(); };
-  }, [container]);
+  const measureHeight = useLatestCallback(() => {
+    if (container) setHeight(Math.max(0, Math.floor((window.innerHeight - container.getBoundingClientRect().top) / pageZoom() - 10)));
+  });
+  useLayoutEffect(() => watchPlanningBoardSize(measureHeight, [container?.parentElement, container?.closest('main')?.querySelector('[data-planning-board-toolbar]')]), [container, measureHeight]);
   const nextSelection = (resource: string) => {
     const next = [...resources];
     if (resource === resources[1 - picker!.index]) next.reverse();
@@ -316,12 +321,12 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
   const canPair = Boolean(top && enabled.includes(top) && partners.length > 0);
   const partnerKey = `kiosk.planning-board.machine-partners:${props.preferenceScope ?? 'default'}`;
   const pendingModeFocus = useRef(false);
-  const machineModeButtonRef = useCallback((button: HTMLButtonElement | null) => {
+  const machineModeButtonRef = useLatestCallback((button: HTMLButtonElement | null) => {
     if (button && pendingModeFocus.current) {
       button.focus();
       pendingModeFocus.current = false;
     }
-  }, []);
+  });
   const lastSelected = useRef<string | null>(null);
   const changeSelection = (selection: string | null) => {
     const nextPair = planningBoardPair(selection, resources) ?? pair;
@@ -366,7 +371,7 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
   const [testDialog, setTestDialog] = useState<{ resource: string; after?: GrindingPlanningBoardBar; legacyResources?: string[] } | null>(null);
   const insertion = props.testBarInsertion;
   const testAnchor = useRef<GrindingPlanningBoardBar | null>(null);
-  const onTestBarAnchorChange = useCallback((item: GrindingPlanningBoardBar | null) => { testAnchor.current = item; }, []);
+  const onTestBarAnchorChange = useLatestCallback((item: GrindingPlanningBoardBar | null) => { testAnchor.current = item; });
   const eligibleResources = (props.testBarResources ?? []).filter((resource) => pair ? pair.includes(resource) : !top || resource === top);
   const insertionAvailable = (props.category === 'grinding' || props.category === 'cutting') && props.testBarCreationEnabled && props.layout.mode === 'forward'
     && Boolean(insertion && props.testBarControls && eligibleResources.length);

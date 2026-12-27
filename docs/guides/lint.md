@@ -15,6 +15,8 @@
 - importルール強化: `import/no-cycle` を有効化（API/Web/shared-types）。`import/order` は Web/shared-types のみ有効（API は off）
 - shared-typesも lint 対象 (`pnpm -r lint` で `packages/shared-types` を含む)
 - dist/生成物は lint 対象外（各パッケージの flat config `eslint.config.mjs` の全体 `ignores` で除外。API/shared-types は `dist/**`、全パッケージで `**/*.{js,cjs,mjs}`）
+- 型情報（`parserOptions.project`）は API/Web では読み込まない。今の規則に型情報を使うものが無く、読むだけでメモリが約2倍になるため。`recommended-type-checked` などの規則を足すときは一緒に戻す
+- コミット時は変えたファイルだけ、CI は全体を lint する（`.husky/pre-commit`、`.github/workflows/ci.yml`）
 - 厳格化（`recommended-type-checked`, securityルール）は影響範囲を見て段階導入する
 
 ### import/order 運用メモ

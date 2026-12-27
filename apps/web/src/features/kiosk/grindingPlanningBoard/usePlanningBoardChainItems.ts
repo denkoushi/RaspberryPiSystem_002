@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 
 import { getKioskGrindingPlanningBoardSnapshot } from '../../../api/domains/production-schedule/grinding-planning-board';
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
+
+import { useItemPass } from './planningBoardItemChanges';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
 import type { GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
@@ -49,11 +51,17 @@ export function usePlanningBoardChainItems(params: KioskGrindingPlanningBoardQue
   });
   // The refetch keeps an unchanged list as the same array, so the strip is not drawn twice.
   const completedItems = query.data?.items;
-  return useMemo(() => {
-    const merged = new Map((items ?? []).map(item => [item.itemId, item]));
+  const rows = items ?? [];
+  return useItemPass<GrindingPlanningBoardItem[]>(rows, [enabled && completedItems], previous => {
+    if (previous) {
+      const result = previous.value.slice();
+      for (const { index, item } of previous.changes) result[index] = item;
+      return result;
+    }
+    const merged = new Map(rows.map(item => [item.itemId, item]));
     if (enabled) for (const item of completedItems ?? []) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
     return [...merged.values()];
-  }, [items, enabled, completedItems]);
+  });
 }
 
 export function usePlanningBoardPageChainItems(params: KioskGrindingPlanningBoardQuery, items: readonly GrindingPlanningBoardItem[] | undefined) {

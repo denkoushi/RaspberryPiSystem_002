@@ -44,7 +44,8 @@ export default tseslint.config(
       sourceType: 'module',
       parser: tseslint.parser,
       parserOptions: {
-        project: './tsconfig.eslint.json',
+        // No enabled rule needs type information, so do not set `project`: it loads every program
+        // and doubles lint memory. Add it back only together with a type-checked rule.
         tsconfigRootDir: import.meta.dirname
       }
     },

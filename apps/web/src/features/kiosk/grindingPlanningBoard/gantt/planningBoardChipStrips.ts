@@ -12,7 +12,11 @@ export type ChipStripFit = { maxLines: number; collapseDone: boolean };
 /** The board's choice: fold completed chips and use at most two lines, so lanes stay short. */
 export const CHIP_STRIP_FIT: ChipStripFit = { maxLines: 2, collapseDone: true };
 
-const chipWidth = (text: string) => [...text].reduce((sum, char) => sum + (char.charCodeAt(0) > 0xff ? 11 : 7), 0) + 12;
+function chipWidth(text: string) {
+  let width = 12;
+  for (const char of text) width += char.charCodeAt(0) > 0xff ? 11 : 7;
+  return width;
+}
 /** Reserve the placement badge's text, pin and gaps using the same conservative glyph widths as process chips. */
 export function planningBoardBadgeWidth(placement: GrindingPlanningBoardItem['placement']): number {
   const shelves = placement?.shelves;
@@ -90,8 +94,8 @@ export function layoutChipStrips<T extends { left: number; chips: readonly Kiosk
 
 // One chip strip per part under its first bar: completed chips fold into 「済N」, at most two lines, and what still does not fit becomes 「+N」.
 export function layoutForwardRowChips(bars: readonly GanttBar[], chipsByPart: PlanningBoardProcessChipsByPart,
-  placementByPart: PlanningBoardPlacementByPart, start: number, dayWidth: number) {
-  const barStart = (bar: GanttBar) => bar.unknown ? bar.start : bar.segments?.[0]?.start;
+  placementByPart: PlanningBoardPlacementByPart, start: number, dayWidth: number,
+  barStart = (bar: GanttBar) => bar.unknown ? bar.start : bar.segments?.[0]?.start) {
   const placementOf = (bar: GanttBar) => placementByPart.get(bar.partKey) ?? (bar.item.kind !== 'test' ? bar.item.placement : null) ?? null;
   const firstBars = new Map<string, GanttBar & { start: number }>();
   for (const bar of bars) {

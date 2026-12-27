@@ -90,3 +90,38 @@ export function createForwardReadiness(predecessors: ReadonlyMap<string, readonl
     }
   };
 }
+
+// Replays jump over runs with no gates. Only gates reached in this pass need counters.
+export function replayForwardReadiness(predecessors: ReadonlyMap<string, string[]>, signals: ReadonlyMap<string, string[]>,
+  lanes: ReadonlyMap<string, readonly GrindingPlanningBoardBar[]>, now: number, ahead: Set<string>) {
+  const gates = new Map<string[], { remaining: number; ready: number }>();
+  const isReady = (item: GrindingPlanningBoardBar) => {
+    const ids = predecessors.get(item.itemId);
+    return !ids?.length || gates.get(ids)?.remaining === 0;
+  };
+  const readyAt = (item: GrindingPlanningBoardBar) => gates.get(predecessors.get(item.itemId)!)?.ready ?? now;
+  const starts = new Map<string, number>();
+  return {
+    isReady, readyAt,
+    placed(item: GrindingPlanningBoardBar, end: number) {
+      const ids = signals.get(item.itemId);
+      if (!ids) return;
+      let gate = gates.get(ids);
+      if (!gate) gates.set(ids, gate = { remaining: ids.length, ready: now });
+      gate.ready = Math.max(gate.ready, end);
+      gate.remaining--;
+    },
+    filler(resource: string, head: number, cursor: number) {
+      const queue = lanes.get(resource)!;
+      // Many fillers in a row must not rescan the ones already placed.
+      let start = Math.max(head + 1, starts.get(resource) ?? 0);
+      while (start < queue.length && queue[start]!.kind !== 'test' && ahead.has(queue[start]!.itemId)) start++;
+      starts.set(resource, start);
+      for (let i = start; i < queue.length; i++) {
+        const item = queue[i]!;
+        if (item.kind === 'test') break;
+        if (!ahead.has(item.itemId) && isReady(item) && readyAt(item) <= cursor + READY_EPSILON) return item;
+      }
+    }
+  };
+}

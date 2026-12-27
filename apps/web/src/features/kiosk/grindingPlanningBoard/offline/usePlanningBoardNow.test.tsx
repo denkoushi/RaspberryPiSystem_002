@@ -51,4 +51,18 @@ describe('usePlanningBoardNow', () => {
     drag.unmount();
     expect(now.result.current).toBe(START + 30_000);
   });
+
+  it('drops a tick that is still being drawn when a drag starts, and applies the latest value after the drop', () => {
+    const drag = renderHook(() => usePlanningBoardDragPreview());
+    const now = renderHook(() => usePlanningBoardNow());
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+      // The transition is queued, not shown yet.
+      drag.result.current.setPreview(preview);
+    });
+    expect(now.result.current).toBe(START);
+    vi.setSystemTime(START + 40_000);
+    act(() => drag.result.current.setPreview(null));
+    expect(now.result.current).toBe(START + 40_000);
+  });
 });

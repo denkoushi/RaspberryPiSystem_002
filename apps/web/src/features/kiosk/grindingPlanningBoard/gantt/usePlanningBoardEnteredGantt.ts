@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isOverSeibanShelf } from './planningBoardShelfReturnContext';
+import { useLatestCallback } from './useLatestCallback';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -35,33 +36,29 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
     setSelected(new Set());
     if (testBarControls?.selectedBar) testBarControls.select(testBarControls.selectedBar, false);
   }, [testBarControls]);
-  const toggle = useCallback((id: string) => setSelected(current => {
+  const toggle = useLatestCallback((id: string) => setSelected(current => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     return next;
-  }), []);
-  const latest = useRef({ mode, lanes, container, dragIds });
-  useLayoutEffect(() => { latest.current = { mode, lanes, container, dragIds }; });
-  const place = useCallback((ids: readonly string[], drop: NonNullable<ForwardDragPreview['drop']>) => latest.current.mode?.commit({
+  }));
+  const place = useLatestCallback((ids: readonly string[], drop: NonNullable<ForwardDragPreview['drop']>) => mode?.commit({
     kind: 'drop', ids, drop: { resource: drop.resource, targetId: drop.bar?.item.itemId ?? null,
       placement: drop.placement, replace: drop.replace,
-      visibleIds: latest.current.lanes.find(bars => bars[0]?.resource === drop.resource)?.map(bar => bar.item.itemId) }
-  }, reveal) ?? false, [reveal]);
-  const drag = useMemo<EnteredGanttDrag | undefined>(() => available ? {
-    only,
-    idsFor: id => only && latest.current.dragIds.has(id) ? latest.current.dragIds : undefined,
-    finish: (id, ids, drop, x, y) => {
-      const moving = ids ? [...ids] : [id];
-      if (drop) return place(moving, drop);
-      if (!only) return false;
-      if (isOverSeibanShelf(latest.current.container, x, y)) {
-        latest.current.mode?.commit({ kind: 'remove', ids: moving });
-        return true;
-      }
-      return false;
+      visibleIds: lanes.find(bars => bars[0]?.resource === drop.resource)?.map(bar => bar.item.itemId) }
+  }, reveal) ?? false);
+  const idsFor = useLatestCallback((id: string) => only && dragIds.has(id) ? dragIds : undefined);
+  const finish = useLatestCallback((id: string, ids: ReadonlySet<string> | undefined, drop: ForwardDragPreview['drop'], x: number, y: number) => {
+    const moving = ids ? [...ids] : [id];
+    if (drop) return place(moving, drop);
+    if (!only) return false;
+    if (isOverSeibanShelf(container, x, y)) {
+      mode?.commit({ kind: 'remove', ids: moving });
+      return true;
     }
-  } : undefined, [available, only, place]);
+    return false;
+  });
+  const drag = useMemo<EnteredGanttDrag | undefined>(() => available ? { only, idsFor, finish } : undefined, [available, only, idsFor, finish]);
   return { selectedIds, testSelected: selectedIds.size > dragIds.size, highlightedIds, clear, toggle, place, drag,
     again: () => mode?.commit({ kind: 'again', ids: [...selectedIds] }, reveal),
     selected };

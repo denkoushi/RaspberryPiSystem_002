@@ -1,4 +1,6 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+
+import { useLatestCallback } from './useLatestCallback';
 
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
 
@@ -8,14 +10,31 @@ const COLUMN_WIDTH = 228;
 const PADDING = 4;
 const OVERSCAN = 2;
 
+// Built outside the hook so the listeners that stay registered close over `measure` and the element alone, not the render's variables.
+function watchShelfWindow(element: HTMLElement, measure: () => void) {
+  let frame: number | null = null;
+  const schedule = () => {
+    if (frame !== null) return;
+    frame = requestAnimationFrame(() => { frame = null; measure(); });
+  };
+  measure();
+  element.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('resize', schedule);
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+  observer?.observe(element);
+  return () => {
+    element.removeEventListener('scroll', schedule);
+    window.removeEventListener('resize', schedule);
+    observer?.disconnect();
+    if (frame !== null) cancelAnimationFrame(frame);
+  };
+}
+
 export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[], open: boolean,
   focusedSeiban: string | null, highlightedSeiban: string | null, highlightedItemId: string | null) {
   const viewport = useRef<HTMLDivElement>(null);
-  const latestColumns = useRef(columns);
-  useLayoutEffect(() => { latestColumns.current = columns; }, [columns]);
   const [range, setRange] = useState({ start: 0, end: 0, canScrollLeft: false, canScrollRight: false });
-  const measure = useCallback(() => {
-    const columns = latestColumns.current;
+  const measure = useLatestCallback(() => {
     const element = viewport.current;
     if (!element) return;
     const width = element.clientWidth || COLUMN_WIDTH;
@@ -29,7 +48,7 @@ export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[
     setRange(current => current.start === start && current.end === end &&
       current.canScrollLeft === canScrollLeft && current.canScrollRight === canScrollRight
       ? current : { start, end, canScrollLeft, canScrollRight });
-  }, []);
+  });
   const scrollPage = (direction: -1 | 1, behavior: ScrollBehavior = 'smooth') => {
     const element = viewport.current;
     if (!element) return;
@@ -39,26 +58,11 @@ export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element) return;
-    let frame: number | null = null;
-    const schedule = () => {
-      if (frame !== null) return;
-      frame = requestAnimationFrame(() => { frame = null; measure(); });
-    };
-    measure();
-    element.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', schedule);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
-    observer?.observe(element);
-    return () => {
-      element.removeEventListener('scroll', schedule);
-      window.removeEventListener('resize', schedule);
-      observer?.disconnect();
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
+    return watchShelfWindow(element, measure);
   }, [open, columns.length, measure]);
-  const reveal = useCallback((seiban: string | null) => {
+  const reveal = useLatestCallback((seiban: string | null) => {
     const element = viewport.current;
-    const index = latestColumns.current.findIndex(column => column.seiban === seiban);
+    const index = columns.findIndex(column => column.seiban === seiban);
     if (!element || index < 0) return;
     const left = PADDING + index * SHELF_COLUMN_STRIDE;
     const right = left + COLUMN_WIDTH;
@@ -66,7 +70,7 @@ export function usePlanningBoardShelfWindow(columns: readonly SeibanShelfColumn[
     if (left < element.scrollLeft + PADDING) element.scrollLeft = left - PADDING;
     else if (right > element.scrollLeft + width - PADDING) element.scrollLeft = right - width + PADDING;
     measure();
-  }, [measure]);
+  });
   // Reveal only when focus/selection changes or the strip reopens.
   useLayoutEffect(() => { if (open) reveal(focusedSeiban); }, [open, focusedSeiban, reveal]);
   useLayoutEffect(() => { if (open) reveal(highlightedSeiban); }, [open, highlightedItemId, highlightedSeiban, reveal]);

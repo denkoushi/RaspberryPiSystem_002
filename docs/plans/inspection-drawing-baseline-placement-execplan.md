@@ -32,6 +32,7 @@ It is shown first on the trial terminal only (raspi4-kensaku-stonebase01). Respo
 - [x] (2026-11-22) Local screen check: on an allowlisted terminal the 3 imported proposals appear at their computed positions with dashed leaders, away from the dimension text; approving them leaves no badge on the dimension text. Other terminals get today's response.
 - [ ] Deploy PR1 to production and import the proposals computed for the 51 drawings (dry-run first).
 - [ ] PR2: compute proposals for new drawings at night with a Python worker inside the API container.
+- [x] (2026-12-27) A proposal may carry an optional `calloutTip: [x, y]` when it points at a shape such as a screw; that tip is kept after approval. Proposals that point at a dimension text still have no tip.
 
 ## Surprises & Discoveries
 

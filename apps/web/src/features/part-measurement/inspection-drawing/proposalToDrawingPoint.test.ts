@@ -66,6 +66,12 @@ describe('proposalToDrawingPoint', () => {
     expect(regular).toMatchObject({ xRatio: 0.23, yRatio: 0.47, calloutTipXRatio: 0.2, calloutTipYRatio: 0.5 });
   });
 
+  it('keeps the callout tip of a baseline proposal that points at a shape', () => {
+    const baseline = { ...proposal, anchorXRatio: 0.2, anchorYRatio: 0.5, markerAtRatio: true as const, calloutTipXRatio: 0, calloutTipYRatio: 0.6 };
+    const point = proposalToDrawingPoint(baseline, [], 0.35, 0.45);
+    expect(point).toMatchObject({ xRatio: 0.35, yRatio: 0.45, calloutTipXRatio: 0, calloutTipYRatio: 0.6 });
+  });
+
   it('numbers proposals above the current maximum in proposal order, but approves into available gaps', () => {
     const points = [createInspectionDrawingPoint(0, 0, 1), createInspectionDrawingPoint(0, 0, 4)];
     const rows = [{ ...proposal, id: 'later', sortOrder: 5 }, proposal];

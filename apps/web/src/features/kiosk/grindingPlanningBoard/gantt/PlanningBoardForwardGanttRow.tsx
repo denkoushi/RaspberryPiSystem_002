@@ -30,6 +30,7 @@ import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 import { GANTT_FONT_DEFAULT } from './usePersistedPlanningBoardGanttFontStep';
 import { isSecondaryPress } from './usePlanningBoardHeadShift';
 import { MovedBarContext, snapshotMovedBar } from './usePlanningBoardMovedBar';
+import { readFoldedRow } from './useSharedFoldedRows';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
@@ -44,6 +45,7 @@ import type { ComponentProps, PointerEvent, ReactElement, ReactNode } from 'reac
 
 export type ForwardReorder = (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => void;
 export type ForwardMove = (item: GrindingPlanningBoardItem, resource: string, target: GrindingPlanningBoardItem | null, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true, grabbed?: GrabbedMount) => void;
+const NO_BARS: GanttBar[] = [];
 type Drop = { rowKey?: string; resource: string; bar: GanttBar | null; placement: GrindingPlanningBoardResourceOrderPlacement; left: number; replace?: boolean; otherRow?: boolean };
 export type ForwardDragPreview = { rowKey?: string; source?: 'queue' | 'shelf' | 'shelf-selection'; bar: GanttBar; x: number; y: number; allowed: ReadonlySet<string>; drop: Drop | null };
 type Drag = { copy?: ReturnType<typeof snapshotMovedBar>; bar: GanttBar; grabbed: GrabbedMount; x: number; y: number; tapCancelled: boolean; longPressed: boolean; selected: boolean; pointerId: number; element: HTMLButtonElement; moved: boolean; ids?: ReadonlySet<string>; allowed?: ReadonlySet<string> };
@@ -51,6 +53,8 @@ type Drag = { copy?: ReturnType<typeof snapshotMovedBar>; bar: GanttBar; grabbed
 type FoldedRowDisplay = { window: SingleResourceWindow; ticks: SingleRowTicks; sendOutButton?: ReactNode };
 type Props = {
   nearViewport?: boolean;
+  offscreenWindow?: SingleResourceWindow;
+  chipLines?: number;
   fillRowHeight?: number;
   showResourceChips: boolean;
   foldedRowDisplay?: FoldedRowDisplay;
@@ -161,10 +165,14 @@ function ForwardBarLayer({ itemId, children, ...props }: RowDragOverlay & {
   });
 }
 
-export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, row, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
+export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, offscreenWindow, chipLines, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, row: members, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, dragStore, selectionPreview, laneResource, onDragPreview, focusedPartKey, chainPositions, pieceRanges, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
-  const { window: foldedWindow, ticks, sendOutButton } = foldedRowDisplay ?? {};
+  const { window: foldedWindow, sendOutButton } = foldedRowDisplay ?? {};
+  const [heldItemId, setHeldItemId] = useState<string | null>(null);
+  const showContents = nearViewport || Boolean(heldItemId || draggedItemId);
+  const ticks = showContents ? foldedRowDisplay?.ticks : undefined;
+  const row = showContents && offscreenWindow ? readFoldedRow(members, offscreenWindow, dayWidth) : members;
   const { gate, frozen } = usePlanningBoardOffline();
   const place = useContext(MovedBarContext);
   const entryDrag = useContext(PlanningBoardEnteredDragContext);
@@ -172,9 +180,8 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const nonconformityMarks = useContext(PlanningBoardNonconformityMarksContext);
   const overlay = { store: dragStore, fallback: selectionPreview, rowKey: foldedWindow ? row.key : undefined, resource: laneResource };
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow?.(row.key, element), [registerRow, row.key]);
-  const [heldItemId, setHeldItemId] = useState<string | null>(null);
   const currentDay = today ?? Math.floor(now);
-  const lateStars = usePlanningBoardLateStars(row.bars, currentDay);
+  const lateStars = usePlanningBoardLateStars(showContents ? row.bars : NO_BARS, currentDay);
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const dragPointer = useRef({ x: 0, y: 0 });
@@ -197,7 +204,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   // A row that starts partway through a day shifts the whole set left by that part, so the bands keep the day's phase.
   const bandShift = (start - Math.floor(start + 1e-9)) * dayWidth;
   const calendarBands = useMemo(() => {
-    if (hours >= 24) return false;
+    if (!showContents || foldedWindow?.working || hours >= 24) return false;
     const bands = <>
       {offHours.map((gap, index) => <span key={index} data-gantt-decoration="offHourBands" className="pointer-events-none absolute inset-y-0"
         style={{ left: gap.start * dayWidth, width: width + bandShift - gap.start * dayWidth,
@@ -209,7 +216,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
           maskImage: `repeating-linear-gradient(to right, black 0 ${(gap.end - gap.start) * dayWidth}px, transparent ${(gap.end - gap.start) * dayWidth}px ${dayWidth}px)` }} />)}
     </>;
     return bandShift > 0 ? <div className="pointer-events-none absolute inset-y-0" style={{ left: -bandShift, width: width + bandShift }}>{bands}</div> : bands;
-  }, [hours, width, offHours, breaks, dayWidth, bandShift]);
+  }, [showContents, foldedWindow, hours, width, offHours, breaks, dayWidth, bandShift]);
   const clear = () => {
     cancelLongPress();
     const pending = drag.current;
@@ -335,10 +342,9 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       updateEdgeScroll.current?.();
     }
   };
-  const chipLayout = useMemo(() => showResourceChips
+  const chipLayout = useMemo(() => showContents && showResourceChips
     ? layoutForwardRowChips(row.bars, chipsByPart, placementByPart, start, dayWidth) : null,
-  [showResourceChips, row.bars, chipsByPart, placementByPart, start, dayWidth]);
-  const showContents = nearViewport || Boolean(heldItemId || draggedItemId);
+  [showContents, showResourceChips, row.bars, chipsByPart, placementByPart, start, dayWidth]);
   const visibleBars = useMemo(() => showContents ? row.bars.filter((bar) => {
     // A selected bar's due mark sits on its due day, which can be on screen while the bar itself is not.
     if (!window || bar.item.itemId === heldItemId || bar.item.itemId === draggedItemId || selectedItemIds.has(bar.item.itemId)) return true;
@@ -348,7 +354,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   }) : [], [showContents, row.bars, window, heldItemId, draggedItemId, selectedItemIds, start, dayWidth]);
   const visibleIds = new Set(visibleBars.map((bar) => bar.item.itemId));
   const rowBaseHeight = foldedWindow ? FOLDED_ROW_BASE_HEIGHT : NORMAL_ROW_BASE_HEIGHT;
-  const originalHeight = rowBaseHeight + (chipLayout?.lines ?? 0) * CHIP_LINE_HEIGHT;
+  const originalHeight = rowBaseHeight + (chipLayout?.lines ?? (showResourceChips ? chipLines : 0) ?? 0) * CHIP_LINE_HEIGHT;
   const rowHeight = Math.max(originalHeight, fillRowHeight ?? 0);
   const verticalScale = fillRowHeight === undefined ? 1 : rowHeight / originalHeight;
   // Text grows less than the bar so names and part numbers still fit the fixed-width columns.
@@ -359,10 +365,11 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   })), { ...CHIP_STRIP_FIT, maxLines: chipLayout.lines }), [chipLayout, verticalScale]);
   return <div ref={rowRef} data-planning-day-goal-row={row.key} data-gantt-vertical-scale={verticalScale} data-gantt-window-row={foldedWindow ? row.key : undefined}
     data-gantt-lane={foldedWindow ? '' : undefined} data-resource-code={foldedWindow ? row.label : undefined} className="relative flex border-b border-slate-600" style={{ minHeight: rowHeight }} data-testid={`planning-forward-lane-${row.key}`}>
-    {showContents && <>{!foldedWindow && <div data-gantt-lane-label className="sticky left-0 z-20 flex shrink-0 flex-col border-r border-slate-700 px-2 py-0.5 text-xs bg-slate-900 justify-evenly" style={{ width: GANTT_FORWARD_LABEL_WIDTH, fontSize: 12 * textScale, lineHeight: `${16 * textScale}px` }}>
+    {showContents && !foldedWindow && <div data-gantt-lane-label className="sticky left-0 z-20 flex shrink-0 flex-col border-r border-slate-700 px-2 py-0.5 text-xs bg-slate-900 justify-evenly" style={{ width: GANTT_FORWARD_LABEL_WIDTH, fontSize: 12 * textScale, lineHeight: `${16 * textScale}px` }}>
       {label ?? <><strong className="truncate">{row.label}</strong><span className="truncate text-slate-400">{row.detail}</span></>}
     </div>}
     <div ref={track} data-gantt-track className="relative shrink-0 overflow-hidden" style={{ width }}>
+      {showContents && <>
       {insertionMarkers}
       <PlanningBoardGanttSendOutStars bars={row.bars} window={window} start={start} dayWidth={dayWidth} foldedWindow={foldedWindow} />
       {(!foldedWindow || !foldedWindow.working) && calendarBands}
@@ -506,6 +513,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         </div>;
       })}
       <ForwardInsertionLine {...overlay} />
-    </div></>}
+      </>}
+    </div>
   </div>;
 });

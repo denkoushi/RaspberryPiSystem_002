@@ -311,6 +311,7 @@ describe('planning board offline page', () => {
     await advance(1000);
     const sampled = sampledClock();
     const build = vi.spyOn(ganttLayout, 'buildPlanningBoardGanttLayout');
+    const schedule = vi.spyOn(ganttLayout, 'scheduleForward');
     const { outbox } = control;
     let saved!: Promise<void>;
     act(() => {
@@ -322,13 +323,16 @@ describe('planning board offline page', () => {
         } });
     });
     expect(control.outbox!.previews).toHaveLength(1);
-    expect(build).toHaveBeenCalledTimes(1);
+    // Only the changed machines are placed again, once.
+    expect(build).not.toHaveBeenCalled();
+    expect(schedule).toHaveBeenCalledTimes(1);
     await advance(1000);
     await act(async () => { await saved; });
     await advance(1000);
     expect(api.put).toHaveBeenCalledTimes(1);
     expect(control.outbox!.operations).toEqual([expect.objectContaining({ operationType: 'resource-move', state: 'sending' })]);
-    expect(build).toHaveBeenCalledTimes(1);
+    expect(build).not.toHaveBeenCalled();
+    expect(schedule).toHaveBeenCalledTimes(1);
     expect(sampledClock()).toBe(sampled);
   });
   it('keeps the sampled time frozen through clock ticks and samples again on recovery', async () => {

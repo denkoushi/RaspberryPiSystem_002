@@ -48,6 +48,7 @@ describe('Backup API integration', () => {
   afterEach(async () => {
     vi.unstubAllEnvs();
     // テストデータをクリーンアップ
+    await prisma.inspectionRecord.deleteMany({}); // 点検記録があると従業員を消せない
     await prisma.employee.deleteMany({});
     await prisma.item.deleteMany({});
     if (testUser) {
@@ -66,6 +67,7 @@ describe('Backup API integration', () => {
 
   it('should backup employees CSV', async () => {
     // テストデータをクリーンアップ（他のテストの影響を防ぐ）
+    await prisma.inspectionRecord.deleteMany({}); // 点検記録があると従業員を消せない
     await prisma.employee.deleteMany({});
     
     // テストデータを作成（一意のemployeeCodeを使用）

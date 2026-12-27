@@ -1,5 +1,5 @@
 import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useCallback,
   useEffect,
@@ -34,10 +34,13 @@ import type {
 } from '@raspi-system/shared-types';
 
 export function useKioskGrindingPlanningBoardProcessChips(parts: GrindingPlanningBoardProcessChipsRequest['parts'], scheduleSource?: GrindingPlanningBoardScheduleSource, enabled = true, plant?: KioskGrindingPlanningBoardQuery['plant']) {
-  const queryKey = productionScheduleQueryKeys.grindingPlanningBoardProcessChips(parts, scheduleSource, plant);
+  const queryKey = useMemo(() => productionScheduleQueryKeys.grindingPlanningBoardProcessChips(parts, scheduleSource, plant),
+    [parts, scheduleSource, plant]);
+  const hash = useMemo(() => hashKey(queryKey), [queryKey]);
   const scope = JSON.stringify(queryKey.slice(3));
   const result = useQuery({
     queryKey,
+    queryKeyHashFn: key => key === queryKey ? hash : hashKey(key),
     queryFn: ({ signal }) => getKioskGrindingPlanningBoardProcessChips({ parts }, scheduleSource, signal),
     enabled: enabled && parts.length > 0,
     placeholderData: (previous, query) => JSON.stringify(query?.queryKey.slice(3)) === scope ? previous : undefined,
