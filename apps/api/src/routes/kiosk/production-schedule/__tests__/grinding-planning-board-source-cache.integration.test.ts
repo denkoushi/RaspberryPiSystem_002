@@ -381,6 +381,21 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
       csvDashboardId, messageId: messages[1]!, status: 'COMPLETED', scheduleDayCompletedAt: next, sourceReceivedAt: next
     } });
     await compare(order.slice(1));
+
+    const following = new Date('2099-01-03T00:00:00+09:00');
+    await db.productionScheduleRowSeen.updateMany({
+      where: { dataHash: { in: [0, 2].map(i => dayRows[i]!.dataHash) } }, data: { lastSeenAt: following }
+    });
+    // Build the source after the last import, so only the day switch is left to explain.
+    await db.csvDashboardRow.update({ where: { id: edit.id }, data: { rowData: { ...edit.rowData, FSIGENSHOYORYO: '99' } } });
+    await compare([edit.rowData.FSEIBAN]);
+    await db.$transaction([
+      db.csvDashboardIngestRun.create({ data: {
+        csvDashboardId, messageId: messages[2]!, status: 'COMPLETED', scheduleDayCompletedAt: following, sourceReceivedAt: following
+      } }),
+      db.$executeRaw`SELECT "bump_production_schedule_raw_revision"()`
+    ]);
+    await compare([edit.rowData.FSEIBAN]);
   } finally {
     vi.restoreAllMocks();
     cache.clearPlanningSourcesForTests();
