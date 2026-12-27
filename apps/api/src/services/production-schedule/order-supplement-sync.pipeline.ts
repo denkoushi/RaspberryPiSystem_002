@@ -24,6 +24,11 @@ const UPDATE_CHUNK_SIZE = 100;
 const REPLACEMENT_TX_TIMEOUT_MS = 60_000;
 const REPLACEMENT_TX_MAX_WAIT_MS = 15_000;
 const RETENTION_YEARS = 1;
+function retentionLimit(now: Date): Date {
+  const limit = new Date(now);
+  limit.setUTCFullYear(limit.getUTCFullYear() - RETENTION_YEARS);
+  return limit;
+}
 const SOURCE_RETENTION_DELETE_CHUNK_SIZE = 2_000;
 
 export type SupplementNormalizedRow = {
@@ -297,8 +302,7 @@ export function collectExpiredUnmatchedSupplementSourceRowIds(params: {
   winnerIdByKey: ReadonlyMap<string, string>;
   now: Date;
 }): string[] {
-  const retentionCutoff = new Date(params.now);
-  retentionCutoff.setUTCFullYear(retentionCutoff.getUTCFullYear() - RETENTION_YEARS);
+  const retentionCutoff = retentionLimit(params.now);
 
   return params.normalizedRows.flatMap((row) => {
     const retentionBasis = row.plannedEndDate ?? row.plannedStartDate;
@@ -454,8 +458,7 @@ export function buildReplacementCreateInputs(
     }
   }
 
-  const retentionCutoff = new Date(now);
-  retentionCutoff.setUTCFullYear(retentionCutoff.getUTCFullYear() - RETENTION_YEARS);
+  const retentionCutoff = retentionLimit(now);
   retentionCutoff.setUTCHours(0, 0, 0, 0);
   return { retentionCutoff, matched, unmatched, createInputs, updateInputs, pieceQuantityByRowId, fallbackIdsToRetain };
 }
@@ -477,6 +480,8 @@ export async function runOrderSupplementReplacementTransaction(
   }
 ): Promise<OrderSupplementSyncResult> {
   const { retentionCutoff } = params;
+  // Skip only what the prune below would delete again; keep both conditions in step.
+  // A part with sets still needs the row, because the piece sync reads its quantity.
   const createInputs = params.createInputs.filter(row =>
     !row.plannedStartDate || row.plannedStartDateManuallySet ||
     new Date(row.plannedStartDate) >= retentionCutoff || !params.withoutSets?.has(row.csvDashboardRowId)
