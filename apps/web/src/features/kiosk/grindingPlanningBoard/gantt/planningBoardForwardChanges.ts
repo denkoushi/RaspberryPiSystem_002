@@ -405,7 +405,8 @@ export function planningBoardLayoutState(previous: PlanningBoardLayoutState | nu
       return patch(previous.layout, previous.index, options, edits.change, order);
     }
   }
-  if (previous && sameGanttValue(previous.options, options)) return { ...previous, options };
+  // Equal rows can arrive as new objects. The index finds bars by identity, so keep the rows it was built from.
+  if (previous && sameGanttValue(previous.options, options)) return { ...previous, options: { ...options, items: previous.options.items } };
   let full: Full | undefined;
   const layout = buildPlanningBoardGanttLayout(options, forward ? value => { full = value; } : undefined);
   return { options, layout, index: full && captureIndex(full, layout) };

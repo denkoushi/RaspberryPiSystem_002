@@ -94,6 +94,19 @@ it('shares untouched bars, rows and groups and keeps the latest item after a dis
   }
 });
 
+it('moves a bar after equal rows arrive as new objects', () => {
+  const options = board([item(1), item(2), item(3)]);
+  const copied = { ...options, items: options.items.map(bar => ({ ...bar })) };
+  const base = planningBoardLayoutState(null, options), same = planningBoardLayoutState(base, copied);
+  expect(same.layout).toBe(base.layout);
+  let state = same;
+  for (const [at, alternateRank] of [[0, 25], [2, 5], [0, 40]] as const) {
+    const next = { ...options, items: copied.items.map((bar, i) => i === at ? { ...bar, alternateRank } : bar) };
+    state = planningBoardLayoutState(state, next);
+    expect(state.layout).toEqual(buildPlanningBoardGanttLayout(next));
+  }
+});
+
 it('keeps split flags and alternate indices immutable across pin and undo', () => {
   const items = [item(1), item(2), item(3), item(4)].map((bar, i) => ({
     ...bar, kind: 'piece' as const, pieceId: 'u' + Math.floor(i / 2), piecePosition: 2 - Math.floor(i / 2),
