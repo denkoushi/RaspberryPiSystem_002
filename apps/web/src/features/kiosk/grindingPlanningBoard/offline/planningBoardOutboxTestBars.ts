@@ -25,7 +25,7 @@ export function projectPairs(base: PlanningPairRecord[], operations: readonly Op
 }
 
 type DuePayload = Extract<PlanningBoardAdvancedRequest, { operationType: 'due-scope' }>['payload'];
-function projectedDate(p: DuePayload, original?: string | null) {
+export function projectedDate(p: DuePayload, original?: string | null) {
   return p.dueDate || (p.scope.kind === 'processing' ? p.inheritedDueDate : null) || original || null;
 }
 

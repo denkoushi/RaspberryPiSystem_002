@@ -21,7 +21,8 @@ import type {
 
 type Store = ReturnType<typeof createPlanningBoardOutbox>;
 type PendingMove = { op: PlanningBoardOperation; followUp: boolean; save: Promise<void> };
-const SHOWN_AT_ONCE: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
+const UNDO_MOVES: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
+const undoMove = (move: PendingMove) => UNDO_MOVES.includes(move.op.operationType);
 let followingUp = false;
 
 export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWriteGate, online: boolean, interval: number) {
@@ -125,7 +126,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     setSaving(count => count + 1);
     let move: PendingMove | undefined;
     const save = store.enqueue(input, op => {
-      if (SHOWN_AT_ONCE.includes(op.operationType)) {
+      if (UNDO_MOVES.includes(op.operationType) || op.operationType === 'seiban-checks' || op.operationType === 'due-scope' ||
+          (op.operationType === 'seiban-order' && !op.payload.addByDueDate)) {
         // The transaction may rewrite test bar IDs and restore positions.
         const shown = { op: structuredClone(op), followUp: followingUp, save: Promise.resolve() };
         if (state && op.operationType === 'placements') resolveAliases(state.data, shown.op);
@@ -137,7 +139,11 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       return earlier.length ? Promise.all(earlier.map(other => other.save)) : undefined;
     });
     saves.current.add(save);
-    if (move) { move.save = save; moves.current = [...moves.current, move]; lastMove.current = move; }
+    if (move) {
+      move.save = save;
+      moves.current = [...moves.current, move];
+      if (undoMove(move)) lastMove.current = move;
+    }
     try { await save; }
     catch (error) {
       if (store === active.current && !(error instanceof PlanningBoardOutboxPreconditionError)) setFailed(true);
@@ -151,14 +157,14 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     void replay();
   }, [gate, site, failed, replay, state]);
   /** Undefined when no shown move is being saved. Otherwise tells whether the last one was saved, with the saves that follow it, and is still the last move. */
-  const movesSaved = useCallback(() => !moves.current.length ? undefined : (async () => {
-    let pending = moves.current, saved = false;
+  const movesSaved = useCallback(() => !moves.current.some(undoMove) ? undefined : (async () => {
+    let pending = moves.current.filter(undoMove), saved = false;
     const known = new Set(pending);
     while (pending.length) {
       saved = (await Promise.allSettled(pending.map(move => move.save))).at(-1)!.status === 'fulfilled';
       // onSaved starts the follow-up right after the save settles.
       await new Promise(resolve => setTimeout(resolve, 0));
-      pending = moves.current.filter(move => move.followUp);
+      pending = moves.current.filter(move => move.followUp && undoMove(move));
       for (const move of pending) known.add(move);
     }
     return saved && lastMove.current !== undefined && known.has(lastMove.current);

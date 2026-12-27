@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { getMobilePlacementClientCapabilities } from '../../../../api/domains/mobile-placement';
 
-import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, scopeKey } from './planningBoardOutbox';
+import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { createPlanningBoardWriteGate } from './planningBoardWriteGate';
 import { usePlanningBoardOutbox, useProjectedBoard } from './usePlanningBoardOutbox';
 
@@ -221,4 +221,67 @@ it('does not open the device settings outbox on non-local terminals', async () =
   expect(view.result.current.saveCapacity).toBeUndefined();
   expect(view.result.current.saveGroups).toBeUndefined();
   view.unmount();
+});
+
+it.each(['seiban-checks', 'seiban-order', 'due-scope'] as const)('previews two %s edits and rolls back failed saves', async operationType => {
+  type Input = Parameters<ReturnType<typeof usePlanningBoardOutbox>['enqueue']>[0];
+  const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'cutting',
+    board: { siteKey: 's', registeredFseibans: ['A', 'B', 'C'], uncheckedFseibans: [],
+      items: [{ itemId: 'a', sourceRowId: 'row', fseiban: 'A', effectiveDueDate: null }] } } as unknown as Parameters<typeof project>[0];
+  const edit = (second: boolean): Input => {
+    const common = { ...base, targetIds: ['row'] };
+    const process = 'cutting', sourceRevision = 'v';
+    if (operationType === 'seiban-checks') return { ...common, operationType, payload: { process, sourceRevision,
+      expectedUncheckedFseibans: second ? ['A'] : [], uncheckedFseibans: second ? [] : ['A'] } };
+    if (operationType === 'seiban-order') return { ...common, operationType, payload: { process, sourceRevision,
+      expectedSeibanOrder: second ? ['B', 'A', 'C'] : ['A', 'B', 'C'], movedIds: ['A'],
+      fseibans: second ? ['B', 'C', 'A'] : ['B', 'A', 'C'] } };
+    return { ...common, operationType, payload: { fseiban: 'A', sourceGenerationToken: 'g', scopeRevision: 'v',
+      scope: { kind: 'seiban' }, dueDate: second ? '2027-01-02' : '2027-01-01' } };
+  };
+  for (const failAt of [0, 1, 2]) {
+    const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+    const finish: (() => void)[] = [], saved: PlanningBoardOperation[] = [];
+    vi.mocked(createPlanningBoardOutbox).mockImplementation((_, options) => ({
+      read: async () => ({ bases: {}, operations: [], sequence: 0 }), close: async () => undefined, replay: vi.fn(),
+      async enqueue(input, prepare) {
+        const sequence = finish.length + 1;
+        const op = { ...input, operationId: String(sequence), sequence, expected: { items: [] } } as unknown as PlanningBoardOperation;
+        const earlier = prepare?.(op);
+        const stored = new Promise<void>(resolve => finish.push(resolve));
+        await earlier;
+        await stored;
+        if (sequence === failAt) throw new PlanningBoardOutboxPreconditionError();
+        saved.push(op);
+        options.changed({ bases: {}, operations: saved.slice(), sequence });
+      }
+    } as ReturnType<typeof createPlanningBoardOutbox>));
+    const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 60000));
+    act(() => view.result.current.setSite('s'));
+    await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+    const display = () => {
+      const box = view.result.current;
+      const board = project(base, [...box.operations, ...box.previews]);
+      if (operationType === 'seiban-checks') return board.uncheckedFseibans;
+      if (operationType === 'seiban-order') return board.registeredFseibans;
+      return board.items[0]!.effectiveDueDate;
+    };
+    const expected = operationType === 'seiban-checks' ? [[], ['A'], []] : operationType === 'seiban-order'
+      ? [['A', 'B', 'C'], ['B', 'A', 'C'], ['B', 'C', 'A']] : [null, '2027-01-01', '2027-01-02'];
+    const writes: Promise<void>[] = [];
+    for (const second of [false, true]) {
+      act(() => { writes.push(view.result.current.enqueue(edit(second))); });
+      expect(display()).toEqual(expected[writes.length]);
+      expect(view.result.current.movesSaved()).toBeUndefined();
+    }
+    expect(saved).toHaveLength(0);
+    await act(async () => {
+      finish.forEach(resolve => resolve());
+      await Promise.allSettled(writes);
+    });
+    expect(view.result.current.previews).toEqual([]);
+    expect(saved).toHaveLength(failAt ? failAt - 1 : 2);
+    expect(display()).toEqual(expected[saved.length]);
+    view.unmount();
+  }
 });

@@ -20,7 +20,7 @@ export function usePlanningBoardChecks(options: Pick<CheckWrite, 'sourceRevision
   const { scope, registeredFseibans, uncheckedFseibans } = options;
   const { gate, localOperationEnabled } = usePlanningBoardOffline();
   const [, redraw] = useState(0);
-  // waiting: edits this device is still saving; the board draws each one only after that.
+  // Keep the last accepted checks until all saves settle, even across partial preview renders.
   const accepted = useRef({ scope, unchecked: uncheckedFseibans, waiting: 0 });
   const resetWaiting = useLatestCallback(() => {
     // The write queue drops its callbacks here, so nothing would end the wait.
