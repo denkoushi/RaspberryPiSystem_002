@@ -390,7 +390,7 @@ export function KioskInstrumentBorrowPage() {
         );
         setMessage('使用前点検済');
         resetForm();
-        // 点検でかざした人が測定者と同じときだけ、戻った測定画面でもその人のまま続ける。
+        // 点検で社員証をかざした人が測定者と同じときだけ、戻った測定画面でもその人のまま続ける。番号の手入力では引き継がない。
         const actorHandoff = matchSelfInspectionActorHandoff(location.state, {
           sessionId: selfInspectionSessionId,
           mode: selfInspectionMode,
@@ -398,7 +398,7 @@ export function KioskInstrumentBorrowPage() {
         });
         navigate(returnPath, {
           replace: true,
-          state: actorHandoff && sameEmployeeTagUid(actorHandoff.employeeTagUid, effectiveEmployeeUid)
+          state: actorHandoff && sameEmployeeTagUid(actorHandoff.employeeTagUid, employeeTagUidOverride)
             ? toSelfInspectionActorHandoffState(actorHandoff)
             : undefined
         });

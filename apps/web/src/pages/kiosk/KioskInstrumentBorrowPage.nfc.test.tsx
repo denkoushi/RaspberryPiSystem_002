@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -255,6 +255,19 @@ describe('KioskInstrumentBorrowPage NFC', () => {
     it.each(['operator', 'inspector'] as const)('hands the %s back when the same employee tag is scanned', async (mode) => {
       const returned = await scanEmployee(mode, ' employee-nfc-uid-99 ', handoffState({ mode }));
       expect(JSON.parse(returned.textContent ?? '')).toEqual(handoffState({ mode }));
+    });
+
+    it('does not hand back when the employee tag number is typed in', async () => {
+      getMeasuringInstrumentInspectionProfileMock.mockResolvedValueOnce({
+        genre: { id: 'g1', imageUrlPrimary: 'https://example.com/a.png' },
+        inspectionItems: [{ id: 'insp-1', name: '外観確認' }]
+      });
+      render(<Harness nfc={null} mode="operator" state={handoffState()} />);
+      await screen.findByText('外観確認');
+      const input = screen.getByLabelText(/氏名タグ/);
+      fireEvent.change(input, { target: { value: 'employee-nfc-uid-99' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect((await screen.findByTestId('returned-state')).textContent).toBe('null');
     });
 
     it.each([

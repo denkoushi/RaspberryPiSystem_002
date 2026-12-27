@@ -35,7 +35,8 @@ import { normalizeInspectionDrawingProcessGroup, useInspectionDrawingZoom } from
 import {
   buildSelfInspectionActorHandoffState,
   hasSelfInspectionActorHandoffState,
-  matchSelfInspectionActorHandoff
+  matchSelfInspectionActorHandoff,
+  sameEmployeeTagUid
 } from '../../features/part-measurement/selfInspectionActorHandoff';
 import { selfInspectionEntryPageForEntryIndex } from '../../features/part-measurement/selfInspectionEntryDraft';
 import { inspectorSlotStateForEntry, presentSelfInspectionInspectorSlotState } from '../../features/part-measurement/selfInspectionInspectorSlotState';
@@ -303,6 +304,15 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
             setActionError(`最初に${measurementActorLabel}の社員NFCタグをスキャンしてください。`);
           }
           return;
+        }
+        // 別の人に替わるときは、認証が終わるまで前の人の名前で保存できないようにする。失敗しても前の人へは戻さない。
+        if (
+          activeMeasurementActorAuthentication &&
+          !sameEmployeeTagUid(activeMeasurementActorAuthentication.employeeTagUid, result.employee.nfcTagUid)
+        ) {
+          flushBeforeActorChange.current();
+          actorHandoffRef.current = null;
+          setActiveMeasurementActorAuthentication(null);
         }
         const authentication = await authenticateActorMutation.mutateAsync({
           sessionId: session.id,

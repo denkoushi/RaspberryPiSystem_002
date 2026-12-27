@@ -1251,5 +1251,23 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       await settle();
       expect(screen.getByText('現在の測定者: 別の人')).toBeInTheDocument();
     });
+
+    it('stops measuring as the previous person while another employee is authenticated, even if that fails', async () => {
+      const view = await goToBorrow('operator');
+      fireEvent.click(screen.getByRole('link', { name: '同じ人で作業者の画面へ戻る' }));
+      await settle();
+      apiMocks.resolveTag.mockResolvedValue({
+        kind: 'employee', employee: { id: 'employee-2', displayName: '別の人', nfcTagUid: 'other-tag' }
+      });
+      let fail = (_error: Error) => {};
+      apiMocks.authenticate.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+      nfc.event = { uid: 'other-tag', timestamp: '2026-10-01T00:00:09.000Z' };
+      view.rerender(pageTree(`${basePath}/sessions/session-1`));
+      await settle();
+      expect(screen.queryByText(actorText('operator'))).not.toBeInTheDocument();
+      fail(new Error('offline'));
+      await settle();
+      expect(screen.queryByText(/現在の測定者/)).not.toBeInTheDocument();
+    });
   });
 });
