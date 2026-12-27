@@ -15,14 +15,14 @@ import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragConte
 import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardLaneResources, planningBoardNormalItems, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
-import { planningBoardSeibanColor } from './planningBoardSeibanColor';
+import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
 import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { PlanningBoardTwoMachineChainLinks, TwoMachineChainContext, type ChainPane } from './PlanningBoardTwoMachineChainLinks';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePlanningBoardChainPartChange } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
-import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
+import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf, useStableSeibanColors } from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 import { shelfSelectionPreview } from './usePlanningBoardShelfInteraction';
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
@@ -174,13 +174,14 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const effectiveView = hasPieces ? chainView : 'process';
   const chainContext = useMemo(() => ({ partKey: chainBars.length ? partKey : null, focus, bars: chainBars, enteredPressedItemId, view: effectiveView, changeView, register }),
     [chainBars, partKey, focus, enteredPressedItemId, effectiveView, changeView, register]);
-  const visibleSeibans = useMemo(() => planningBoardSeibanStarts(paneBars.flat()), [paneBars]);
-  const seibanColors = useMemo(() => {
+  const visibleSeibans = useMemo(() => planningBoardSeibanStarts(paneBars[0]!, null, paneBars[1]), [paneBars]);
+  const seibanColors = useStableSeibanColors(useMemo(() => {
     if (!props.colorBySeiban && !enteredOnly) return undefined;
     const seibanOrder = props.seibanOrder ?? [];
     const seibans = sortPlanningBoardSeibans(enteredOnly ? [...new Set(shelfMembers.map(item => item.fseiban))] : [...visibleSeibans.keys()], seibanOrder, visibleSeibans);
-    return new Map(seibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder)] as const));
-  }, [props.colorBySeiban, props.seibanOrder, visibleSeibans, enteredOnly, shelfMembers]);
+    const indexes = planningBoardSeibanIndexes(seibanOrder);
+    return new Map(seibans.map(seiban => [seiban, planningBoardSeibanColor(seiban, seibanOrder, indexes)] as const));
+  }, [props.colorBySeiban, props.seibanOrder, visibleSeibans, enteredOnly, shelfMembers]));
   const [shelfSearching, setShelfSearching] = useState(false);
   // Searching finds pieces assigned to any resource, so they can be dropped on the shown machines.
   const shelfItems = useMemo(() => enteredOnly && shelfSearching ? resourceMinutesItems.filter(item => !item.isCompleted) : shelfMembers,
