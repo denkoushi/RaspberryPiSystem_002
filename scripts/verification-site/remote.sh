@@ -287,6 +287,9 @@ cmd_up() {
   ensure_images "$sha"
   lap "イメージ"
   ensure_pod
+  # 入れ替えると記録も消えるので、後から調べられるように前のサーバーの記録を10回分残す
+  if podman container exists kenshoba-api; then podman logs kenshoba-api >"$K/log/api-$(date +%Y%m%d-%H%M%S).log" 2>&1 || true; fi
+  find "$K/log" -maxdepth 1 -name 'api-*.log' | sort -r | tail -n +11 | xargs -r rm -f
   podman rm -f --ignore -t 10 kenshoba-api kenshoba-web kenshoba-terminals kenshoba-migrate >/dev/null 2>&1 || true
   ensure_pg
   assert_isolated

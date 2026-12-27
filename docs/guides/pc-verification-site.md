@@ -23,6 +23,8 @@ scripts/verification-site/site.sh status             # 動いている版、箱�
 scripts/verification-site/site.sh run three-screens  # 3機能を開いて保存する
 scripts/verification-site/site.sh run offline-recovery
 scripts/verification-site/site.sh run two-terminals
+scripts/verification-site/site.sh run self-inspection-review      # 自主検査の点検(後ろに S5 S9 のように番号を付けて選べる)
+scripts/verification-site/site.sh run inspection-drawing-review   # 検査図面の点検(同じく D1 D4 など)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)
 scripts/verification-site/site.sh view               # Mac のブラウザで見る(表示された URL を開く)
 scripts/verification-site/site.sh down               # 止める
@@ -33,12 +35,6 @@ scripts/verification-site/site.sh down               # 止める
 - 試しの記録(手順ごとの合否と秒、落ちた時点の画面、通信の失敗)は PC の `~/kenshoba/log/run-<台本>-<時刻>/` に残る。
 
 3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。
-
-## 分かっている不合格
-
-次の1つは台本の誤りではなく、画面の側の課題として不合格のまま残してある。直したらここから消す。
-
-- `two-terminals` の「自主検査: 最後に両方の画面と DB が同じ値」。2台で同じ測定点へほぼ同時に違う値を入れると、断られた側の画面は自分の値を出したまま「下書き 未同期」になり、相手の値に置き換わったことが分からない。
 
 ## 端末の役
 
