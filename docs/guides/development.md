@@ -357,6 +357,9 @@ curl -X POST http://localhost:8080/api/tools/employees \
 
 ### TypeScript
 
+- 型チェックは `pnpm --filter @raspi-system/api typecheck` と `pnpm --filter @raspi-system/web typecheck` を使う（TypeScript 7。API・Webとも数秒で終わる）
+  - 先に共通パッケージの `dist` と Prisma の生成物が要る（手順1〜3と同じ）
+  - `dist` を作る `build`、ESLint、エディタは TypeScript 5.9 のまま。typescript-eslint が 7 に対応したら1つにまとめる
 - ESLintとPrettierを使用
 - 型安全性を重視
 - 明示的な型注釈を推奨
