@@ -2,7 +2,7 @@ import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { GRINDING_PLANNING_BOARD_PROCESSES, PRODUCTION_SCHEDULE_PLANTS } from '@raspi-system/shared-types';
 import { logger } from '../../../lib/logger.js';
-import { isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash, sources } from './planning-source-delta.js';
+import { canReusePresence, isSourceUnchanged, MAX_CHANGED_SEIBANS, mergeRows, readSourceDelta, recorded, sourceHash, sources } from './planning-source-delta.js';
 import { preparePlanningPieces, clearPlanningPiecesForTests } from './planning-piece-cache.js';
 import { prisma } from '../../../lib/prisma.js';
 import { isRecord } from '../../../lib/type-guards.js';
@@ -233,9 +233,13 @@ export async function preparePlanningSource(params: Request) {
   const key = sourceKey(params.plant ?? 'mishima', category, policy);
   const last = entries.get(key);
   async function reusable(entry?: Entry) {
-    const delta = entry && await readSourceDelta(client, entry.snapshot, generation.rowPresenceKey);
-    if (!delta || !canReuseRows(entry.generation, generation, delta.tables)) return;
-    const targets = [...new Set([...entry.registered, ...order])]
+    if (!entry || !canReusePresence(entry.generation.rowPresenceKey, generation.rowPresenceKey)) return;
+    const registered = [...new Set([...entry.registered, ...order])];
+    const delta = await readSourceDelta(client, entry.snapshot, generation.rowPresenceKey, {
+      previousPresence: entry.generation.rowPresenceKey, registered: new Set(registered.map(f => f.trim()))
+    });
+    if (!delta || !canReuseRows({ ...entry.generation, rowPresenceKey: generation.rowPresenceKey }, generation, delta.tables)) return;
+    const targets = registered
       .filter(f => !entry.registered.has(f) || delta.changed.has(f.trim()));
     if (targets.length <= MAX_CHANGED_SEIBANS) return { entry, tables: delta.tables, targets };
   }

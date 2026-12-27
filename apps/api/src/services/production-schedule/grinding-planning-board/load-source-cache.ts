@@ -5,7 +5,7 @@ import type { readPlanningSnapshotGenerationDetails } from './state.js';
 import type { LeaderboardGenerationParts } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { SESSAKU_PIECE_GENERATION_COLUMNS, SESSAKU_PIECE_GENERATION_SELECT } from '../sessaku-pieces/piece-key.js';
-import { MAX_CHANGED_SEIBANS, readSourceDelta, readSourceSnapshot, recorded, sources } from './planning-source-delta.js';
+import { canReusePresence, MAX_CHANGED_SEIBANS, readSourceDelta, readSourceSnapshot, recorded, sources } from './planning-source-delta.js';
 import { type LoadReplacement, type LoadSource } from './load-source.js';
 import { trimLoadSeiban } from './planning-cache-snapshot.js';
 
@@ -88,7 +88,9 @@ async function replacementKeys(client: Prisma.TransactionClient, base: Entry, ke
     ? new Set<string>() : changedSeibans(base.sets, sets);
   if (!changed || sameRows(before, key)) return changed;
 
-  const delta = await readSourceDelta(client, base.snapshot, key.rowPresenceKey, { tables: loadTables, preserveWhitespace: true });
+  const delta = await readSourceDelta(client, base.snapshot, key.rowPresenceKey, {
+    tables: loadTables, preserveWhitespace: true, previousPresence: before.rowPresenceKey
+  });
   if (!delta) return;
   for (const name of new Set([...Object.keys(before.rows), ...Object.keys(key.rows)])) {
     const a = before.rows[name];
@@ -124,7 +126,7 @@ export async function readWithLoadSource<T>(read: (client: Prisma.TransactionCli
       async get(key, summaryKey, cacheOnly, build, summarize) {
         const matches = (other: LoadKey) => sameRows(other, key) && other.pieceSetFingerprint === key.pieceSetFingerprint;
         const fresh = (candidate: Entry) => Date.now() - candidate.created < SOURCE_TTL_MS;
-        let base = current?.key.rowPresenceKey === key.rowPresenceKey && fresh(current) ? current : undefined;
+        let base = current && fresh(current) && canReusePresence(current.key.rowPresenceKey, key.rowPresenceKey) ? current : undefined;
         if (base && matches(base.key)) entry = base;
         if (cacheOnly) return entry?.summaries.get(summaryKey);
 

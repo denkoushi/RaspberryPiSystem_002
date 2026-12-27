@@ -304,3 +304,37 @@ it.each(['all', 'grinding'] as const)('shares only equal source objects with %s 
   expect(refreshed.source.progressRows[0]).toBe(a.progressRows[0]);
   expect(refreshed.source.rows[1]).not.toBe(b.rows[1]);
 });
+
+it.each([
+  ['2026-12-27', '2026-12-26'], ['none', '2026-12-27'], ['2026-12-27', 'none']
+])('reads all board rows when presence goes from %s to %s', async (before, after) => {
+  (await prepare(1, { generation: { ...generation, rowPresenceKey: before } })).retain();
+  vi.mocked(readPlanningSource).mockClear();
+  await prepare(2, { generation: { ...generation, rowPresenceKey: after } });
+  expect(readPlanningSource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scopedWinners: false }));
+});
+
+it.each([400, 401])('counts %i registered seibans across logged and dropped rows', async count => {
+  const order = Array.from({ length: 401 }, (_, i) => String(i));
+  const logged = order.slice(0, count - 1).map(fseiban => ({ source: 'CsvDashboardRow', fseiban, previousSeenAt: null }));
+  const query = vi.fn().mockResolvedValueOnce(logged).mockResolvedValueOnce([
+    { fseiban: '0' }, { fseiban: '400' }, { fseiban: 'outside' }
+  ]);
+  const client = { $queryRaw: query } as unknown as Request['client'];
+  const read = (readOrder: number, rowPresenceKey: string) =>
+    prepare(readOrder, { order, selected: order, client, generation: { ...generation, rowPresenceKey } });
+  (await read(1, '2026-12-26')).retain();
+  vi.mocked(readPlanningSource).mockClear();
+  await read(2, '2026-12-27');
+  expect(readPlanningSource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scopedWinners: count === 400 }));
+  expect(vi.mocked(readPlanningSource).mock.calls[0]![0].fseibans).toHaveLength(count);
+});
+
+it('keeps table evidence and full markers when filtering unregistered seibans', async () => {
+  const { collectDelta } = await import('./planning-source-delta.js');
+  const options = { registered: new Set(['A']) };
+  const row = { source: 'CsvDashboardRow', fseiban: 'B', previousSeenAt: null };
+  expect(collectDelta([row], 'none', options)).toEqual({ tables: new Set([row.source]), changed: new Set() });
+  expect(collectDelta([{ ...row, fseiban: '' }], 'none', options)).toBeUndefined();
+  expect(collectDelta([{ ...row, source: '', fseiban: '' }], 'none', options)).toBeUndefined();
+});

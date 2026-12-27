@@ -30,6 +30,20 @@ export function buildLastSeenWithinCutoffSql(lastSeenAt: Prisma.Sql, cutoff: Dat
   return Prisma.sql`${lastSeenAt} >= ${cutoff}`;
 }
 
+export async function readDroppedSeibans(client: Pick<Prisma.TransactionClient, '$queryRaw'>, before: Date, current: Date) {
+  const seen = Prisma.sql`"lastSeenAt"`;
+  // Right after an import the statistics still count every row of the previous day as dropped,
+  // and a join would scan the whole CsvDashboardRow table. ARRAY() keeps the hash index in use.
+  return client.$queryRaw<{ fseiban: string }[]>`
+    SELECT DISTINCT COALESCE(BTRIM("rowData"->>'FSEIBAN'), '') AS fseiban
+    FROM "CsvDashboardRow"
+    WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND "dataHash" = ANY(ARRAY(
+      SELECT "dataHash" FROM "ProductionScheduleRowSeen"
+      WHERE ${buildLastSeenWithinCutoffSql(seen, before)} AND NOT (${buildLastSeenWithinCutoffSql(seen, current)})
+    ))
+  `;
+}
+
 export function buildScheduleRowPresenceCondition(cutoff: Date | null): Prisma.Sql {
   return cutoff == null ? Prisma.sql`TRUE` : Prisma.sql`EXISTS (
     SELECT 1 FROM "ProductionScheduleRowSeen" s
