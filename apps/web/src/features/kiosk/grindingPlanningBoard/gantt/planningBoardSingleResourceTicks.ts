@@ -45,10 +45,12 @@ function calendarRow(window: SingleResourceWindow, first: boolean, dayWidth: num
  * Vertical lines, dates and weekend bands of every row of the single-machine view, as px from the row's left edge.
  * `firstRowReserve` is the width the first row keeps free on its right (the send-out button).
  */
-export function buildSingleResourceTicks(windows: readonly SingleResourceWindow[], hours: number, pausesForBreaks: boolean, dayWidth: number, width: number, firstRowReserve: number, scale: number): SingleRowTicks[] {
+export function singleResourceTickReader(windows: readonly SingleResourceWindow[], hours: number, pausesForBreaks: boolean, dayWidth: number, width: number, firstRowReserve: number, scale: number) {
   const shiftStart = workingPeriods(hours, pausesForBreaks)[0]!.start;
-  let carried = false;
-  return windows.map((window, index) => {
+  const cache: SingleRowTicks[] = [];
+  const carries: boolean[] = [];
+  const build = (index: number, carried: boolean): SingleRowTicks => {
+    const window = windows[index]!;
     const reserve = index === 0 ? firstRowReserve : 0;
     if (!window.working) return calendarRow(window, index === 0, dayWidth, width, reserve, scale);
     let elapsed = 0;
@@ -100,7 +102,7 @@ export function buildSingleResourceTicks(windows: readonly SingleResourceWindow[
     }
     const atDayStart = Math.abs(window.start - dayOf(window.start) - shiftStart) < EPSILON;
     const frame = index === 0 || carried || atDayStart;
-    carried = dayLines.length > dateLines.length;
+    carries[index] = dayLines.length > dateLines.length;
     if (frame && !(dateLines[0] && dateLines[0].x < DATE_SPAN)) dates.unshift({ x: LEFT_DATE_X, label: dateText(dayOf(window.start)) });
     for (const tick of ticks) {
       if (!tick.label) continue;
@@ -112,5 +114,18 @@ export function buildSingleResourceTicks(windows: readonly SingleResourceWindow[
       if (hidden) delete tick.label;
     }
     return { ticks, dates, weekends };
-  });
+  };
+  return (index: number) => {
+    if (cache[index]) return cache[index]!;
+    // Carry depends only on the preceding working row's day lines, never on its frame.
+    let previous = index - 1;
+    while (windows[index]!.working && previous >= 0 && !windows[previous]!.working) previous--;
+    if (windows[index]!.working && previous >= 0 && carries[previous] === undefined) build(previous, false);
+    return cache[index] = build(index, Boolean(carries[previous]));
+  };
+}
+
+export function buildSingleResourceTicks(...args: Parameters<typeof singleResourceTickReader>): SingleRowTicks[] {
+  const read = singleResourceTickReader(...args);
+  return args[0].map((_, index) => read(index));
 }

@@ -30,7 +30,7 @@ import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
 import { isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
-import { sameGanttValue, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
+import { sameGanttDetails, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
 import { PlanningBoardMountKeypadHost } from './PlanningBoardMountKeypadHost'; import { PlanningBoardNonconformityLongPress } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardNonconformityMarksProvider } from './planningBoardNonconformityMarks';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
@@ -42,19 +42,20 @@ import { planningBoardSharedBottomInset, planningBoardSheetGeometry } from './pl
 import { PlanningBoardShelfResourceActions, planningBoardMinutesSourceChanges, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
 import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { PlanningBoardSingleResourceHead } from './PlanningBoardSingleResourceHead';
-import { buildSingleResourceTicks } from './planningBoardSingleResourceTicks';
-import { buildSingleResourceWindows, singleResourceWindowTime, type GanttBarLocation, type GanttBarLocations } from './planningBoardSingleResourceWindows';
+import { singleResourceTickReader } from './planningBoardSingleResourceTicks';
+import { buildSingleResourceWindows, singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardTestBarInsertionMarkers, planningBoardTestBarInsertionSlots } from './planningBoardTestBarInsertion';
 import { TwoMachineChainContext, useTwoMachineChainPane } from './PlanningBoardTwoMachineChainLinks';
 import { PlanningBoardUnitOpContext } from './PlanningBoardUnitOpEditor';
 import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
+import { usePlanningBoardBarLocations } from './usePlanningBoardBarLocations';
 import { usePlanningBoardChainPartChange, usePlanningBoardChainVisibility } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardGanttBlankTap } from './usePlanningBoardGanttBlankTap';
 import { usePlanningBoardCurrentPieceActions, usePlanningBoardLaneAt, usePlanningBoardResourceLabel } from './usePlanningBoardGanttCallbacks';
 import { usePlanningBoardGanttPan } from './usePlanningBoardGanttPan';
-import { usePlanningBoardFoldedRowWindow, usePlanningBoardGanttWindow } from './usePlanningBoardGanttWindow';
+import { usePlanningBoardFoldedRowWindow, usePlanningBoardGanttWindow, usePlanningBoardKeyboardNavigation } from './usePlanningBoardGanttWindow';
 import { usePlanningBoardHeadShiftDrag, usePlanningBoardHeadShiftPreview } from './usePlanningBoardHeadShift';
 import { planningBoardCanMount, usePlanningBoardMountDoubleTap } from './usePlanningBoardMountDoubleTap';
 import { usePlanningBoardRemovedChipHeight } from './usePlanningBoardRemovedChipHeight';
@@ -108,17 +109,20 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const previousDetails = useRef({ chips: incomingChips, placements: incomingPlacements });
   // Drag previews re-render this view on every pointer move; compare contents only when a context map changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- previousDetails is a ref read only to keep the prior identity.
-  const chipsByPart = useMemo(() => sameGanttValue([...incomingChips], [...previousDetails.current.chips]) ? previousDetails.current.chips : incomingChips, [incomingChips]);
+  const chipsByPart = useMemo(() => sameGanttDetails(incomingChips, previousDetails.current.chips) ? previousDetails.current.chips : incomingChips, [incomingChips]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- previousDetails is a ref read only to keep the prior identity.
-  const placementByPart = useMemo(() => sameGanttValue([...incomingPlacements], [...previousDetails.current.placements])
+  const placementByPart = useMemo(() => sameGanttDetails(incomingPlacements, previousDetails.current.placements)
     ? previousDetails.current.placements : incomingPlacements, [incomingPlacements]);
   useLayoutEffect(() => { previousDetails.current = { chips: chipsByPart, placements: placementByPart }; }, [chipsByPart, placementByPart]);
   const previousLayout = useRef<GanttLayout | null>(null);
   const sourceLayout = useMemo(() => currentLayout.mode === 'forward' ? sharePlanningBoardGanttLayout(previousLayout.current, currentLayout) : currentLayout, [currentLayout]);
   useLayoutEffect(() => { previousLayout.current = sourceLayout; }, [sourceLayout]);
   // Stable row handlers must still see current callbacks and acknowledgement revisions.
-  const currentBars = useMemo(() => new Map(currentLayout.groups.flatMap((group) => group.rows.flatMap((row) =>
-    row.bars.map((bar) => [bar.item.itemId, bar] as const)))), [currentLayout]);
+  const currentBars = useMemo(() => {
+    const bars = new Map<string, GanttBar>();
+    for (const group of currentLayout.groups) for (const row of group.rows) for (const bar of row.bars) bars.set(bar.item.itemId, bar);
+    return bars;
+  }, [currentLayout.groups]);
   const latest = useRef({ interaction, currentBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource });
   useLayoutEffect(() => { latest.current = { interaction, currentBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource }; });
   const parentPieceActions = useContext(PlanningBoardPiecesContext);
@@ -186,50 +190,58 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const singleGroup = forward ? resourceGroup : undefined;
   const showResourceHead = Boolean(singleGroup || (fitPane && resourceGroup));
   const singleMode = Boolean(singleGroup); const toolbarSheet = usePlanningBoardToolbarValueSheet(layout, singleResourceCd, resourceMinutes), picked = toolbarSheet.picked, sheetResource = singleResourceCd ?? picked;
-  const singleItems = useMemo(() => { if (!sheetResource) return []; const items = resourceMinutesItems ?? (resourceGroup ? [resourceGroup] : layout.groups).flatMap((group) => group.rows.flatMap((row) => planningBoardNormalItems(row.bars)));
-    return [...new Map(items.filter((item) => hasPlanningBoardMinutesRow(item, minutesResourceCds ?? [sheetResource])).map((item) => [item.itemId, item])).values()];
-  }, [resourceMinutesItems, resourceGroup, layout.groups, sheetResource, minutesResourceCds]);
+  const renderResourceHead = showResourceHead && !hideResourceHead && resourceHeadContainer !== null;
+  const needMinutes = renderResourceHead || picked || (showResourceHead && valueSheetOpen);
+  const minutesGroups = resourceMinutesItems ? undefined : resourceGroup ?? layout.groups;
+  const singleItems = useMemo(() => {
+    if (!sheetResource || !needMinutes) return [];
+    const items = resourceMinutesItems ?? (Array.isArray(minutesGroups) ? minutesGroups : [minutesGroups!])
+      .flatMap(group => group.rows.flatMap(row => planningBoardNormalItems(row.bars)));
+    const resources = minutesResourceCds ?? [sheetResource];
+    const unique = new Map<string, GrindingPlanningBoardItem>();
+    for (const item of items) if (hasPlanningBoardMinutesRow(item, resources)) unique.set(item.itemId, item);
+    return [...unique.values()];
+  }, [resourceMinutesItems, minutesGroups, sheetResource, minutesResourceCds, needMinutes]);
   const singleHours = dailyHoursByResource[singleResourceCd ?? ''] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
   const singlePauses = !runsThroughBreaks?.has(singleResourceCd ?? '');
   const [viewportWidth, setViewportWidth] = useState(1120);
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const labelWidth = singleGroup ? 0 : forward ? GANTT_FORWARD_LABEL_WIDTH : GANTT_LABEL_WIDTH;
   const dayWidth = Math.max(1, viewportWidth - labelWidth) / (scale === 1 ? ONE_DAY_VISIBLE_DAYS : scale); const origin = nextWorkingStart(layout.now ?? layout.today, singleHours, singlePauses);
-  const foldedEnd = useMemo(() => singleGroup
-    ? Math.min(layout.end, Math.max(layout.today + 3, ...singleGroup.rows.flatMap((row) => row.bars.map((bar) => Math.ceil(bar.end ?? layout.today) + 1))))
-    : null, [singleGroup, layout.today, layout.end]);
+  const foldedEnd = useMemo(() => {
+    if (!singleGroup) return null;
+    let end = layout.today + 3;
+    for (const row of singleGroup.rows) for (const bar of row.bars) end = Math.max(end, Math.ceil(bar.end ?? layout.today) + 1);
+    return Math.min(layout.end, end);
+  }, [singleGroup, layout.today, layout.end]);
   const foldedWindows = useMemo(() => foldedEnd == null ? [] : buildSingleResourceWindows(origin, foldedEnd, scale, singleHours, singlePauses),
     [foldedEnd, origin, scale, singleHours, singlePauses]);
   // The first row keeps room on its right for the send-out button, when that button is drawn inside the row.
   const sendOutInRow = Boolean(singleGroup?.resource && (sharedDrag || !showResourceHead || hideResourceHead || resourceHeadContainer === null) && sendOut.button(singleGroup.resource));
-  const foldedTicks = useMemo(() => buildSingleResourceTicks(foldedWindows, singleHours, singlePauses, dayWidth, Math.max(1, viewportWidth - labelWidth), sendOutInRow ? 62 : 0, scale), [foldedWindows, singleHours, singlePauses, dayWidth, viewportWidth, labelWidth, sendOutInRow, scale]);
+  const foldedTicks = useMemo(() => singleResourceTickReader(foldedWindows, singleHours, singlePauses, dayWidth, Math.max(1, viewportWidth - labelWidth), sendOutInRow ? 62 : 0, scale), [foldedWindows, singleHours, singlePauses, dayWidth, viewportWidth, labelWidth, sendOutInRow, scale]);
   const foldedRows = useSharedFoldedRows(singleGroup?.rows, foldedWindows, foldedTicks, dayWidth);
   // The scheduler still sees every resource. Only these render rows are folded/filtered.
-  const renderedGroups = useMemo(() => singleGroup ? [{ ...singleGroup, rows: [...foldedRows.values()].map(({ row }) => row) }] : layout.groups,
+  const renderedGroups = useMemo(() => singleGroup ? [{ ...singleGroup, rows: [...foldedRows.values()].map(({ members }) => members) }] : layout.groups,
     [singleGroup, foldedRows, layout.groups]);
   const previousRowSelections = useRef(new Map<string, ReadonlySet<string>>());
-  const rowSelections = useMemo(() => new Map(renderedGroups.flatMap((group) => group.rows.map((row) => {
-    const next = new Set(row.bars.filter((bar) => interaction.selectedItemIds.has(bar.item.itemId)).map((bar) => bar.item.itemId));
-    const previous = previousRowSelections.current.get(row.key);
-    const selected = next.size === 0 ? EMPTY_SELECTION
-      : previous && next.size === previous.size && [...next].every((id) => previous.has(id)) ? previous : next;
-    return [row.key, selected] as const;
-  }))), [renderedGroups, interaction.selectedItemIds]);
-  useLayoutEffect(() => { previousRowSelections.current = rowSelections; }, [rowSelections]);
-  const barLocations = useMemo<GanttBarLocations>(() => {
-    const result = new Map<string, { first: GanttBarLocation; last: GanttBarLocation }>();
-    for (const group of renderedGroups) for (const row of group.rows) for (const bar of row.bars) {
-      const location = { rowKey: row.key, bar, start: foldedRows.get(row.key)?.display.window.start ?? layout.start };
-      const previous = result.get(bar.item.itemId);
-      result.set(bar.item.itemId, { first: previous?.first ?? location, last: location });
+  const rowSelections = useMemo(() => {
+    const result = new Map<string, ReadonlySet<string>>();
+    if (!interaction.selectedItemIds.size) return result;
+    for (const group of renderedGroups) for (const row of group.rows) {
+      let next: Set<string> | undefined;
+      for (const { item } of row.bars) if (interaction.selectedItemIds.has(item.itemId)) (next ??= new Set()).add(item.itemId);
+      if (!next) continue;
+      const previous = previousRowSelections.current.get(row.key);
+      result.set(row.key, previous && next.size === previous.size && [...next].every(id => previous.has(id)) ? previous : next);
     }
     return result;
-  }, [renderedGroups, foldedRows, layout.start]);
+  }, [renderedGroups, interaction.selectedItemIds]);
+  useLayoutEffect(() => { previousRowSelections.current = rowSelections; }, [rowSelections]);
   const showShelf = Boolean(singleResourceCd || (interaction.resourceView && (category === 'grinding' || category === 'cutting')));
   const shelfResources = useMemo(() => (singleResourceCd ? [singleResourceCd] : laneResources).filter(resource => resource !== '未設定'), [singleResourceCd, laneResources]);
   const visibleSeibans = useMemo(() => planningBoardSeibanStarts(planningBoardVisibleBars(layout), singleGroup ? singleResourceCd : null), [layout, singleGroup, singleResourceCd]);
   const shelfColumns = usePlanningBoardSeibanShelf(sourceLayout, resourceMinutesItems, shelfResources, seibanOrder, visibleSeibans, Boolean(showShelf && colorBySeiban && !sharedSeibanLegend), category, category === 'grinding' && !singleResourceCd);
-  const seibanColors = usePlanningBoardSeibanColors(visibleSeibans, colorBySeiban, seibanOrder); const { showResourceChips, removedChipHeight } = usePlanningBoardRemovedChipHeight({ forward, groups: renderedGroups, foldedRows, layoutStart: layout.start, dayWidth, chipsByPart, placementByPart, singleResourceCd, onChange: onRemovedChipHeightChange, shelfShown: sharedSeibanLegend ? Boolean(onRemovedChipHeightChange) : Boolean(showShelf && seibanColors) });
+  const seibanColors = usePlanningBoardSeibanColors(visibleSeibans, colorBySeiban, seibanOrder); const { showResourceChips, removedChipHeight, lines } = usePlanningBoardRemovedChipHeight({ forward, groups: renderedGroups, foldedRows, layoutStart: layout.start, dayWidth, chipsByPart, placementByPart, singleResourceCd, onChange: onRemovedChipHeightChange, shelfShown: sharedSeibanLegend ? Boolean(onRemovedChipHeightChange) : Boolean(showShelf && seibanColors) });
   useEffect(() => {
     if (!sharedSeibanLegend && focusedSeiban !== null && !seibanColors?.has(focusedSeiban) && !shelfColumns.some(column => column.seiban === focusedSeiban)) setFocusedSeiban(null);
   }, [focusedSeiban, seibanColors, setFocusedSeiban, sharedSeibanLegend, shelfColumns]);
@@ -244,8 +256,12 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const chainStrip = useRef<HTMLDivElement>(null);
   const [chainStripHeight, setChainStripHeight] = useState(0); const { frozen, gate } = usePlanningBoardOffline();
   const dragLanes = useMemo(() => renderedGroups.flatMap((group) => group.resource
-    ? singleGroup ? group.rows.map((row) => ({ resource: group.resource!, bars: row.bars.filter((bar) => bar.item.kind === 'test' || !bar.item.standardHoursMissing), rowKey: row.key,
-      start: foldedRows.get(row.key)!.display.window.start, end: foldedRows.get(row.key)!.display.window.end }))
+    ? singleGroup ? group.rows.map((row) => {
+      const folded = foldedRows.get(row.key)!;
+      let bars: GanttBar[] | undefined;
+      return { resource: group.resource!, rowKey: row.key, start: folded.display.window.start, end: folded.display.window.end,
+        get bars() { return bars ??= folded.row.bars.filter(bar => bar.item.kind === 'test' || !bar.item.standardHoursMissing); } };
+    })
       : [{ resource: group.resource, bars: group.rows.flatMap((row) => row.bars).filter((bar) => bar.item.kind === 'test' || !bar.item.standardHoursMissing) }] : []), [renderedGroups, singleGroup, foldedRows]);
   const { dragStore, subscribePreview, setDragPreview, dragLanes: availableDragLanes } = usePlanningBoardSharedDrag(sharedDrag, singleResourceCd, dragLanes);
   const [selectedPreview, setShelfSelection] = useShelfSelectionPreview(dragLanes, layout.start, dayWidth);
@@ -258,8 +274,17 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const startPan = usePlanningBoardGanttPan();
   const content = useRef<HTMLDivElement>(null);
   const { elements: rowElements, registerRow, active: foldedWindowActive, nearby: nearbyFoldedRows } =
-    usePlanningBoardFoldedRowWindow(viewport, Boolean(enteredOrder && foldedRows.size > 12));
-  const barRows = useMemo(() => new Map([...barLocations].map(([id, locations]) => [id, locations.first.rowKey])), [barLocations]);
+    usePlanningBoardFoldedRowWindow(viewport, foldedRows.size > 12);
+  const keyboardNavigation = usePlanningBoardKeyboardNavigation(foldedWindowActive);
+  // A drag snapshot includes every continuation of a bar visible at pointer-down.
+  const mountedRows = useMemo(() => {
+    if (!foldedWindowActive || keyboardNavigation) return null;
+    const keys = new Set(nearbyFoldedRows ?? Array.from(foldedRows.keys()).slice(0, 6));
+    const ids = new Set<string>();
+    for (const key of keys) for (const bar of foldedRows.get(key)?.members.bars ?? []) ids.add(bar.item.itemId);
+    for (const [key, entry] of foldedRows) if (!keys.has(key) && entry.members.bars.some(bar => ids.has(bar.item.itemId))) keys.add(key);
+    return keys;
+  }, [foldedWindowActive, keyboardNavigation, nearbyFoldedRows, foldedRows]);
   const sharedChain = useContext(TwoMachineChainContext);
   const [localPartKey, setFocusedPartKey] = useState<string | null>(null);
   const focusedPartKey = sharedChain ? sharedChain.partKey : localPartKey;
@@ -271,6 +296,11 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const chain = useMemo(() => forward && focusedPartKey ? layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))
     .filter(isNormalGanttBar).filter((bar) => !bar.item.standardHoursMissing && bar.partKey === focusedPartKey).sort(compareChainStripBars) : EMPTY_CHAIN, [forward, layout, focusedPartKey]);
   const stripChain = useMemo(() => forward && focusedPartKey ? planningBoardChainStripBars(chain, chainItems, focusedPartKey, chainAllocation) : EMPTY_CHAIN, [forward, focusedPartKey, chain, chainItems, chainAllocation]);
+  // The shared layout can keep display-only bars across an acknowledgement.
+  const currentStrip = useMemo(() => stripChain.length ? stripChain.map(bar => {
+    const item = currentBars.get(bar.item.itemId)?.item;
+    return item && item.kind !== 'test' && item !== bar.item ? { ...bar, item } : bar;
+  }) : stripChain, [stripChain, currentBars]);
   const stripResource = (itemId: string | null) => stripChain.find((bar) => bar.item.itemId === itemId)?.resource;
   const activeStripId = [currentItemId, enteredPressedItemId ?? pressedItemId].find((id) => stripResource(id) !== undefined) ?? null;
   const { view: chainView, changeView: changeChainView } = usePersistedPlanningBoardChainView(); const [fontStep] = usePersistedPlanningBoardGanttFontStep();
@@ -317,6 +347,8 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const sharedBottomInset = sharedChainTop == null ? sharedGeometry.bottomInset : planningBoardSharedBottomInset(sharedBounds.top, sharedBounds.bottom, sharedGeometry.sheetOverlap, sharedChainTop, sharedChainHeight); const bottomInset = valueSheetContainer ? sharedBottomInset : valueSheet ? viewportHeight ?? 0 : showChain ? chainStripHeight : 0;
   const { fillRowHeight, rowGeometryKey, setViewportClientHeight } = usePlanningBoardFillRowHeight(fillHeightEligible && forward && Boolean(interaction.resourceView), viewportHeight, renderedGroups, Boolean(singleGroup), bottomInset, chipsByPart, placementByPart, showResourceChips);
   const { pieceLinks } = usePersistedPlanningBoardPieceLinks(); const pieceLayer = useRef<HTMLDivElement>(null);
+  const needAllLocations = Boolean(testBarInsertionMarkers);
+  const { barRows, barLocations, firstLocation } = usePlanningBoardBarLocations({ groups: renderedGroups, foldedRows, layoutStart: layout.start, dayWidth, linkBars, pieceLinks, needAllLocations });
   const linkGeometry = useMemo(() => ({ content, barLocations, rowElements, barRows, labelWidth, layout, dayWidth, viewportWidth, viewportHeight, rowGeometryKey, pieceLayer }), [barLocations, barRows, rowElements, labelWidth, layout, dayWidth, viewportWidth, viewportHeight, rowGeometryKey]);
   const localPiecePanes = useMemo(() => [{ ...linkGeometry, bars: [], viewport: null }], [linkGeometry]);
   useTwoMachineChainPane(sharedChain?.register, singleResourceCd, viewport, { ...linkGeometry, bars: linkBars, headerHeight: singleGroup ? 0 : GANTT_HEADER_HEIGHT });
@@ -401,14 +433,14 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
               <span>{dayWidth >= 44 || weekday === 1 ? `${dayLabel(day)} ` : ''}{WEEKDAYS[weekday]}{showHours && hourTicks.includes(12) && <b className="ml-1.5 text-xs opacity-90">12時</b>}</span>
               {showHours && hourTicks.filter((hour) => hour > 0 && hour !== 12).map((hour) => <span key={hour} className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 text-xs font-bold leading-4 opacity-90" style={{ left: `${hour / 24 * 100}%` }}>{hour}時</span>)}
             </div>), [visibleDays, dayWidth, layout.start, layout.today, labelWidth, showHours, hourTicks]);
-  const selectedParts = useMemo(() => new Set(layout.groups.flatMap((group) => group.rows.flatMap((row) =>
+  const selectedParts = useMemo(() => forward || !interaction.selectedItemIds.size ? EMPTY_SELECTION : new Set(layout.groups.flatMap((group) => group.rows.flatMap((row) =>
     row.bars.filter((bar) => interaction.selectedItemIds.has(bar.item.itemId)).map((bar) => bar.partKey)
-  ))), [interaction.selectedItemIds, layout]);
+  ))), [forward, interaction.selectedItemIds, layout]);
   // Fixed identity: a new callback per layout would let each render's variables chain to the last one.
   const scrollToBar = useLatestCallback((bar: GanttBar) => {
     const element = viewport.current;
     const rowElement = rowElements.current.get(barRows.get(bar.item.itemId)!);
-    const location = barLocations.get(bar.item.itemId)?.first;
+    const location = firstLocation(bar.item.itemId);
     const rect = ganttBarGeometry(location?.bar ?? bar, location?.start ?? layout.start, dayWidth, forward, false, singleMode, Number(rowElement?.dataset.ganttVerticalScale ?? 1));
     if (!element || !rowElement || !rect) return false;
     const bounds = element.getBoundingClientRect();
@@ -437,25 +469,25 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     measureWindow();
   }, scrollToNextLate: () => {
     const element = viewport.current;
-    const bars = forward ? planningBoardVisibleBars(layout).filter((bar) => bar.tone === 'late' && (!singleGroup || barLocations.has(bar.item.itemId))) : [];
+    const bars = forward ? planningBoardVisibleBars(layout).filter((bar) => bar.tone === 'late' && (!singleGroup || barRows.has(bar.item.itemId))) : [];
     if (!element || !bars.length) return;
     flaggedIndex.current = (flaggedIndex.current + 1) % bars.length;
     const bar = bars[flaggedIndex.current]!;
-    const location = barLocations.get(bar.item.itemId)?.first;
+    const location = firstLocation(bar.item.itemId);
     const rowElement = rowElements.current.get(barRows.get(bar.item.itemId)!);
     const rect = ganttBarGeometry(location?.bar ?? bar, location?.start ?? layout.start, dayWidth, forward, false, singleMode, Number(rowElement?.dataset.ganttVerticalScale ?? 1));
     if (!rowElement || !rect) return;
     element.scrollTop += (rowElement.getBoundingClientRect().top - element.getBoundingClientRect().top) / pageZoom() + rect.top - 70;
     element.scrollLeft = Math.max(0, rect.left - (viewportWidth - labelWidth) / 2);
     measureWindow();
-  } }), [currentBars, scrollToBar, layout, forward, dayWidth, viewportWidth, labelWidth, barRows, barLocations, rowElements, measureWindow, singleGroup, singleMode]);
+  } }), [currentBars, scrollToBar, layout, forward, dayWidth, viewportWidth, labelWidth, barRows, firstLocation, rowElements, measureWindow, singleGroup, singleMode]);
   const [pendingJump, setPendingJump] = useState<string | null>(null), [localActionsContainer, setLocalActionsContainer] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
-    if (!pendingJump || !barLocations.has(pendingJump)) return;
+    if (!pendingJump || !barRows.has(pendingJump)) return;
     const bar = currentBars.get(pendingJump);
     if (bar) scrollToBar(bar);
     setPendingJump(null);
-  }, [pendingJump, barLocations, currentBars, scrollToBar]);
+  }, [pendingJump, barRows, currentBars, scrollToBar]);
   const scrollToStep = (bar: GanttBar) => {
     if (!machineSelectionLocked && singleGroup && bar.resource !== singleResourceCd && !onNavigateBar?.(bar)) { onSingleResourceChange?.(bar.resource); setPendingJump(bar.item.itemId); }
     else scrollToBar(bar);
@@ -470,7 +502,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   useLayoutEffect(() => { latestJumpToSeiban.current = jumpToSeiban; });
   const focusSeiban = useCallback((seiban: string) => latestJumpToSeiban.current(seiban), []);
   const resourceLabels = usePlanningBoardSendOutLabels(layout.groups, sendOut, resourceLabel);
-  const renderResourceHead = showResourceHead && !hideResourceHead && resourceHeadContainer !== null, addTestBar = forward ? onTestBarAdd : undefined;
+  const addTestBar = forward ? onTestBarAdd : undefined;
   const testBarDisabled = testBarControls?.disabled || interaction.pieceDisabled, resourceHeadDisabled = singleResourceCd === '未設定' || capacityPending || interaction.disabled, testBarSelecting = category === 'grinding' || category === 'cutting' ? Boolean(testBarInsertionMarkers) : undefined;
   const resourceHead = renderResourceHead ? <PlanningBoardSingleResourceHead enteredOrder={enteredOrder} sendOutButton={singleGroup && !sharedDrag ? sendOut.button(singleResourceCd!) : null} testBarSelecting={testBarSelecting} testBarDisabled={testBarDisabled} onTestBarAdd={addTestBar} testMinutes={testBarControls?.bars.filter((bar) => (minutesResourceCds ?? [singleResourceCd]).includes(bar.resourceCd) && !bar.isCompleted && !bar.deletedAt).reduce((sum, bar) => sum + bar.minutes, 0)} machineModeButtonRef={machineModeButtonRef} machineSelectionLocked={machineSelectionLocked} machineSelectionLabel={machineSelectionLabel} machineMode={machineMode} twoMachineDisabled={twoMachineDisabled} onMachineModeChange={onMachineModeChange} resourceCd={singleResourceCd!} names={resourceNameMap[singleResourceCd!]}
         unitSplitEnabledByResource={unitSplitEnabledByResource} onUnitSplitChange={onUnitSplitChange} unitSplitAvailable={unitSplitAvailable?.(singleResourceCd!)}
@@ -483,7 +515,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     valueCount={planningBoardValueCount(resourceMinutes, minutesResourceCds ?? [singleResourceCd!])} /> : null;
   const chainStripView = selectedTest && testBarControls ? <PlanningBoardTestBarStrip ref={chainStrip} item={selectedTest}
         bottom={valueSheetContainer ? sharedGeometry.chainBottom : legendHeight} disabled={testBarControls.disabled || interaction.pieceDisabled || interaction.disabled}
-        onComplete={testBarControls.complete} onChangeMinutes={testBarControls.changeMinutes} onRename={category === 'grinding' || category === 'cutting' ? testBarControls.rename : undefined} onRemove={testBarControls.remove} onClose={() => testBarControls.select(selectedTest, false)} /> : <PlanningBoardChainStrip selectedItemIds={interaction.selectedItemIds} ref={chainStrip} bottom={valueSheetContainer ? sharedGeometry.chainBottom : legendHeight} bars={stripChain} seibanColors={seibanColors} pieceRanges={pieceRanges} resourceNameMap={resourceNameMap} currentItemId={activeStripId}
+        onComplete={testBarControls.complete} onChangeMinutes={testBarControls.changeMinutes} onRename={category === 'grinding' || category === 'cutting' ? testBarControls.rename : undefined} onRemove={testBarControls.remove} onClose={() => testBarControls.select(selectedTest, false)} /> : <PlanningBoardChainStrip selectedItemIds={interaction.selectedItemIds} ref={chainStrip} bottom={valueSheetContainer ? sharedGeometry.chainBottom : legendHeight} bars={currentStrip} seibanColors={seibanColors} pieceRanges={pieceRanges} resourceNameMap={resourceNameMap} currentItemId={activeStripId}
         nonconformityResourceCd={stripResource(currentItemId) ?? singleResourceCd ?? stripResource(activeStripId) ?? stripChain[0]?.resource}
         onCompleteToggle={onCompleteToggle} completionPendingItemIds={completionPendingItemIds} pieceDisabled={interaction.pieceDisabled} disabled={interaction.disabled}
         mount={category === 'cutting' || category === 'all' ? mount : undefined} canMount={(item) => planningBoardCanMount(category, resourceCategories, item)} palletRequest={palletRequest}
@@ -494,7 +526,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     loading: minutesPending || minutesError || !resourceMinutes }), [resourceMinutes, resourceMinutesItems, currentBars, minutesPending, minutesError]);
   const sectionRef = useRef<HTMLElement | null>(null), outerShelfReturn = useContext(PlanningBoardShelfReturnContext), shelfReturn = usePlanningBoardShelfReturn({ category, resourceMove, onArrivalChange: interaction.onArrivalChange, onFirstProcessArrivalChange: interaction.onFirstProcessArrivalChange, arrivalPending: interaction.arrivalPending }, () => sectionRef.current);
   return (
-    <PlanningBoardShelfReturnContext.Provider value={sharedSeibanLegend ? outerShelfReturn : shelfReturn}><PlanningBoardUnitOpContext.Provider value={unitOpContext}><PlanningBoardPiecesContext.Provider value={pieceActions}><PlanningBoardNonconformityMarksProvider groups={renderedGroups}>
+    <PlanningBoardShelfReturnContext.Provider value={sharedSeibanLegend ? outerShelfReturn : shelfReturn}><PlanningBoardUnitOpContext.Provider value={unitOpContext}><PlanningBoardPiecesContext.Provider value={pieceActions}><PlanningBoardNonconformityMarksProvider groups={renderedGroups} foldedRows={foldedRows}>
     <section ref={sectionRef} data-seiban-focus={focusedSeiban != null ? '' : undefined} aria-label="製番ボード ガント" data-testid="planning-board-gantt" className={clsx('relative overflow-hidden rounded-lg border border-slate-800 bg-slate-900 [&[data-seiban-focus]_[data-seiban-unfocused]]:opacity-20 [&[data-seiban-focus]_[data-seiban-unfocused=bar]]:saturate-[.3]', fitPane ? 'flex h-full min-h-0 flex-col' : 'mt-2 group-data-[top-hidden]/board:mt-0')}>
       <PlanningBoardGanttAlerts minutesError={minutesError} capacityError={capacityError} siteKey={resourceMinutes?.siteKey} items={resourceMinutesItems} />{toolbarSheet.button}
       {resourceHead && (resourceHeadContainer ? createPortal(resourceHead, resourceHeadContainer) : <div className="group-data-[top-hidden]/board:hidden">{resourceHead}</div>)}{shelfActionsContainer && createPortal(shelfResourceActions, shelfActionsContainer)}<div className={clsx('relative', fitPane && 'flex min-h-0 flex-1 flex-col')}>
@@ -550,9 +582,10 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
             <div className="relative">
             {forward ? group.rows.map((row, rowIndex) => {
               const folded = foldedRows.get(row.key);
+              const nearViewport = !mountedRows || mountedRows.has(row.key);
               const rowStart = folded?.display.window.start ?? layout.start;
               const rowEnd = folded?.display.window.end ?? layout.end;
-              return <PlanningBoardForwardRowBinding insertionMarkers={insertionSlots?.has(row.key) ? <PlanningBoardTestBarInsertionMarkers slots={insertionSlots.get(row.key)!} width={width} folded={Boolean(folded)} onChoose={(after) => testBarInsertionMarkers!.choose(group.resource!, after)} /> : undefined} store={dragStore} fallback={selectionFallback} resource={group.resource} folded={Boolean(folded)} nearViewport={!foldedWindowActive || (nearbyFoldedRows?.has(row.key) ?? rowIndex < 6)} fillRowHeight={fillRowHeight} showResourceChips={showResourceChips} foldedRowDisplay={folded && rowIndex === 0 && sendOutInRow ? { ...folded.display, sendOutButton: sendOut.button(group.resource!) } : folded?.display} window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={row.bars.some((bar) => bar.item.kind !== 'test' && bar.item.fseiban === focusedSeiban) ? focusedSeiban : null} sendOutFocusId={row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={row} chipsByPart={chipsByPart} placementByPart={placementByPart} start={rowStart} end={rowEnd} today={layout.today} now={folded ? layout.now! >= folded.display.window.start && layout.now! < folded.display.window.end ? singleResourceWindowTime(folded.display.window, layout.now!) : NaN : layout.now!} width={width} dayWidth={dayWidth} scale={scale} fontStep={fontStep}
+              return <PlanningBoardForwardRowBinding insertionMarkers={insertionSlots?.has(row.key) ? <PlanningBoardTestBarInsertionMarkers slots={insertionSlots.get(row.key)!} width={width} folded={Boolean(folded)} onChoose={(after) => testBarInsertionMarkers!.choose(group.resource!, after && (currentBars.get(after.itemId)?.item ?? after))} /> : undefined} store={dragStore} fallback={selectionFallback} resource={group.resource} folded={Boolean(folded)} nearViewport={nearViewport} offscreenWindow={nearViewport ? undefined : folded?.clipWindow} chipLines={lines.get(row)} fillRowHeight={fillRowHeight} showResourceChips={showResourceChips} foldedRowDisplay={folded && rowIndex === 0 && sendOutInRow ? { ...folded.display, sendOutButton: sendOut.button(group.resource!) } : folded?.display} window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={focusedSeiban != null && row.bars.some((bar) => bar.item.kind !== 'test' && bar.item.fseiban === focusedSeiban) ? focusedSeiban : null} sendOutFocusId={sendOut.focusId != null && row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={nearViewport && folded ? folded.row : row} chipsByPart={chipsByPart} placementByPart={placementByPart} start={rowStart} end={rowEnd} today={layout.today} now={folded ? layout.now! >= folded.display.window.start && layout.now! < folded.display.window.end ? singleResourceWindowTime(folded.display.window, layout.now!) : NaN : layout.now!} width={width} dayWidth={dayWidth} scale={scale} fontStep={fontStep}
                 pausesForBreaks={group.resource ? !runsThroughBreaks?.has(group.resource) : row.bars.some((bar) => !runsThroughBreaks?.has(bar.resource))}
                 hours={group.resource ? dailyHoursByResource[group.resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS : Math.max(...row.bars.map((bar) => dailyHoursByResource[bar.resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS), GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS)}
                 onShowQueue={testBarInsertionMarkers ? closeQueue : showQueue} onLeaveQueue={leaveQueue} onCloseQueue={closeQueue} selectedItemIds={rowSelections.get(row.key) ?? EMPTY_SELECTION} disabled={interaction.disabled || Boolean(testBarInsertionMarkers)} dragDisabled={interaction.dragDisabled}
@@ -560,7 +593,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
                 lanes={availableDragLanes} onDragPreview={setDragPreview}
                 focusedPartKey={sharedChain ? focusedPartKey : showChain ? focusedPartKey : null} chainPositions={chainPositions} pieceRanges={pieceRanges} onFocusChain={focusChain} onBarTap={category !== 'grinding' ? tapBar : undefined} onHeadShiftStart={headShift.start}
                 label={folded ? undefined : group.resource ? resourceLabels.get(group.resource)?.node : undefined} />;
-            }) : group.rows.map((row) => <PlanningBoardGanttRow window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={focusedSeiban} sendOutFocusId={row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={row} start={layout.start} width={width} dayWidth={dayWidth}
+            }) : group.rows.map((row) => <PlanningBoardGanttRow window={ganttWindow} registerRow={registerRow} seibanColors={seibanColors} focusedSeiban={focusedSeiban} sendOutFocusId={sendOut.focusId != null && row.bars.some((bar) => bar.item.itemId === sendOut.focusId) ? sendOut.focusId : null} key={row.key} row={row} start={layout.start} width={width} dayWidth={dayWidth}
               showPieceQuantity={layout.mode !== 'forward'} onBarTap={category !== 'grinding' ? tapBar : undefined} completionTargetId={completionTargetId} onCompletionTarget={toggleCompletionTarget} onCompleteToggle={onCompleteToggle} completionPendingItemIds={completionPendingItemIds}
               today={dayToDate(layout.today)} selectedParts={selectedParts} {...interaction} />)}
             {forward && !singleGroup && group.resource && <div data-later-queue-host={`column-${dragLanes.findIndex((lane) => lane.resource === group.resource)}`}
