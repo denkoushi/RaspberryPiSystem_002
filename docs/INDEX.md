@@ -11,6 +11,8 @@
 - 切削の片操作・障害時のrequestId追跡・監査ログ: [Plan](./plans/2026-11-05-sessaku-split-pieces.md#不具合時に操作を追う)
 - 在庫の準備（取込エラー取消・検索・タグ交換・課別選択肢）: [Plan](./plans/kiosk-inventory-setup-seigi.md)
 
+- 件数が増えて遅くなった画面を軽くする方法（内訳の並べ方、変わった所だけ計算する形、同じ結果かの確かめ、実機での合否）: [Guide](./guides/large-data-responsiveness-method.md) · 実例 [KB-471](./knowledge-base/KB-471-planning-board-changed-only-performance.md)
+
 - 10年安定稼働に向けた予防の計画（保守期限と更新の習慣、機械の寿命、データの増え方、期限のあるもの、100台の性能、担当の引き継ぎ）: [ExecPlan](./plans/ten-year-prevention-lifecycle-execplan.md)
 - 端末100台規模に向けた不足点と改善計画（サーバーの予備機、全台の監視、停止中の記録、更新の並列化、使い捨て端末、SD保護、非力な機種）: [ExecPlan](./plans/fleet-100-scale-gap-execplan.md)
 - 業務用 Pi5 の予備機と PostgreSQL 18 の複製、手動切り替え（100台計画の M2）: [ExecPlan](./plans/pi5-standby-replication-execplan.md)

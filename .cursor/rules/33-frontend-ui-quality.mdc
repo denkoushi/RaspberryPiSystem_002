@@ -41,6 +41,7 @@ alwaysApply: false
 - 大きい面積への `blur()` / `backdrop-filter` の多用は避ける
 - `will-change` は常用しない（必要な範囲・期間に限定）
 - `useEffect` で書かなくてよい処理は、レンダリング/派生値として表現する
+- 件数が増えて操作が遅い画面を直すときは、`docs/guides/large-data-responsiveness-method.md` の手順で内訳を全部並べてから始める
 
 ## キオスク取説（kiosk-sop）の鮮度
 
