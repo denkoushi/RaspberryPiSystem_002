@@ -282,6 +282,34 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
       env.GRINDING_PLANNING_BOARD_LOAD_SOURCE_CACHE_ENABLED = false;
       expect(await query()).toEqual(present);
       expect(reads).not.toHaveBeenCalled();
+
+      env.GRINDING_PLANNING_BOARD_LOAD_SOURCE_CACHE_ENABLED = enabled;
+      const yesterday = new Date('2098-01-01T00:00:00+09:00');
+      const tomorrow = new Date('2098-01-02T00:00:00+09:00');
+      const dayRows = ['stay', 'drop', 'return', 'edit', 'done'].map((name, i) => ({
+        id: randomUUID(), csvDashboardId, occurredAt: today, dataHash: randomUUID(),
+        rowData: { ...data, FSEIBAN: siteKey + name, ProductNo: String(i + 10) }
+      }));
+      hashes.push(...dayRows.map(r => r.dataHash));
+      ids.push(...dayRows.map(r => r.id));
+      await db.csvDashboardRow.createMany({ data: dayRows });
+      await seen.createMany({ data: dayRows.map(({ dataHash }, i) => ({
+        dataHash, lastSeenAt: i === 2 ? new Date(yesterday.getTime() - 1) : yesterday
+      })) });
+      await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: dayRows[4]!.id, isCompleted: true } });
+      await query();
+      await seen.updateMany({
+        where: { dataHash: { in: [dataHash, ...[0, 2, 3].map(i => dayRows[i]!.dataHash)] } }, data: { lastSeenAt: tomorrow }
+      });
+      const edit = dayRows[3]!;
+      await db.csvDashboardRow.update({ where: { id: edit.id }, data: { rowData: { ...edit.rowData, FSIGENSHOYORYO: '88' } } });
+      await db.csvDashboardIngestRun.create({ data: {
+        csvDashboardId, messageId: ids[1]!, status: 'COMPLETED', scheduleDayCompletedAt: tomorrow, sourceReceivedAt: tomorrow
+      } });
+      reads.mockClear();
+      await query();
+      expect(reads).toHaveBeenCalledOnce();
+      expect(reads.mock.calls[0]![2]?.seibans).toEqual(new Set(['', ...dayRows.slice(1).map(r => r.rowData.FSEIBAN)]));
     } finally {
       env.GRINDING_PLANNING_BOARD_LOAD_SOURCE_CACHE_ENABLED = enabled;
       reads.mockRestore();

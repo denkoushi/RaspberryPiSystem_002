@@ -100,10 +100,14 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
   const prepare = vi.spyOn(cache, 'preparePlanningSource');
   const fullLoad = load.readGrindingPlanningBoardLoadSummary;
   const summary = vi.spyOn(load, 'readGrindingPlanningBoardLoadSummary');
-  async function compare(read: 'all' | 'none' | 'added' | 'changed', extra: Record<string, string> = {}) {
+  async function compare(read: 'all' | 'none' | 'added' | 'changed' | string[], extra: Record<string, string> = {}) {
     source.mockClear();
     prepare.mockClear();
     const warm = await pages(extra);
+    if (Array.isArray(read)) expect(source).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      fseibans: expect.arrayContaining(read), scopedWinners: true
+    }));
+    if (Array.isArray(read)) expect(source.mock.calls[0]![0].fseibans).toHaveLength(read.length);
     if (read === 'none') {
       expect(prepare).toHaveBeenCalledOnce();
       expect(source).not.toHaveBeenCalled();
@@ -345,6 +349,38 @@ it.skipIf(!dedicated)('matches every conditional HTTP page against a fresh selec
     })) });
     await compareLane([[a, b]]);
     expect((await compare('all')).items).toHaveLength(0);
+
+    const prior = new Date('2099-01-01T00:00:00+09:00');
+    const next = new Date('2099-01-02T00:00:00+09:00');
+    const dayRows = ['stay', 'drop', 'return', 'edit', 'done'].map((name, i) => ({
+      id: randomUUID(), csvDashboardId, occurredAt: now, dataHash: randomUUID(),
+      rowData: { ...data, FSEIBAN: tag + name, ProductNo: String(i + 10) }
+    }));
+    hashes.push(...dayRows.map(r => r.dataHash));
+    await db.csvDashboardRow.createMany({ data: dayRows });
+    await db.productionScheduleRowSeen.createMany({ data: dayRows.map(({ dataHash }, i) => ({
+      dataHash, lastSeenAt: i === 2 ? now : prior
+    })) });
+    await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: dayRows[4]!.id, isCompleted: true } });
+    const order = dayRows.map(r => r.rowData.FSEIBAN);
+    await changeState(order);
+    cache.clearPlanningSourcesForTests();
+    await compare('all');
+    const outside = Array.from({ length: 401 }, (_, i) => ({
+      csvDashboardId, occurredAt: now, dataHash: randomUUID(), rowData: { ...data, FSEIBAN: tag + i }
+    }));
+    hashes.push(...outside.map(r => r.dataHash));
+    await db.csvDashboardRow.createMany({ data: outside });
+    await compare('none');
+    await db.productionScheduleRowSeen.updateMany({
+      where: { dataHash: { in: [0, 2, 3].map(i => dayRows[i]!.dataHash) } }, data: { lastSeenAt: next }
+    });
+    const edit = dayRows[3]!;
+    await db.csvDashboardRow.update({ where: { id: edit.id }, data: { rowData: { ...edit.rowData, FSIGENSHOYORYO: '88' } } });
+    await db.csvDashboardIngestRun.create({ data: {
+      csvDashboardId, messageId: messages[1]!, status: 'COMPLETED', scheduleDayCompletedAt: next, sourceReceivedAt: next
+    } });
+    await compare(order.slice(1));
   } finally {
     vi.restoreAllMocks();
     cache.clearPlanningSourcesForTests();
