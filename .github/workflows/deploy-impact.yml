@@ -1,0 +1,52 @@
+name: Deploy impact
+
+permissions:
+  contents: read
+
+# Separate from ci.yml so that editing a PR description re-checks only the
+# declaration. With `edited` in ci.yml, every edit cancelled or repeated the
+# whole suite for an unchanged commit.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+  merge_group:
+
+concurrency:
+  group: deploy-impact-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deploy-impact:
+    name: deploy-impact
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # A merge group has no PR description; the job still reports its fixed name.
+      - name: Checkout code with history
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Classify changes
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/classify_event_changes.py \
+            --event-name "$EVENT_NAME" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --format json > "$RUNNER_TEMP/ci-classification.json"
+
+      - name: Validate PR Deploy impact declaration
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          python3 scripts/ci/validate_deploy_impact.py \
+            --event-path "$GITHUB_EVENT_PATH" \
+            --classification-json "$RUNNER_TEMP/ci-classification.json" \
+            --markdown-file "$GITHUB_STEP_SUMMARY"

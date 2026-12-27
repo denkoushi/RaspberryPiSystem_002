@@ -1,7 +1,7 @@
 # `main` ruleset contract
 
 `main` is protected with one repository ruleset. The ruleset is applied only
-after a representative pull request reports all three fixed checks below.
+after a representative pull request reports all fixed checks below.
 
 ## Required settings
 
@@ -9,7 +9,8 @@ after a representative pull request reports all three fixed checks below.
 - Enforcement: active
 - Pull request required: yes
 - Required approving reviews: `0`
-- Required status checks: `ci-required`, `codeql`, `gitleaks`
+- Required status checks: `ci-required`, `codeql`, `gitleaks`,
+  `torque-release-required`, `deploy-impact`
 - Require branch to be up to date: no
 - Force pushes: prohibited
 - Branch deletion: prohibited
@@ -21,8 +22,8 @@ skipped.
 
 Pull requests use the shared classifier to select source validation. Exact
 `main` pushes use it only to select publication artifacts; successful PR
-tests, CodeQL analysis, and Gitleaks scanning are not repeated. The three fixed
-check names remain present on both events, while exact published artifacts are
+tests, CodeQL analysis, and Gitleaks scanning are not repeated. `ci-required`,
+`codeql`, and `gitleaks` remain present on both events, while exact published artifacts are
 built and scanned on `main`. See
 [`ADR-20260728`](../docs/decisions/ADR-20260728-change-aware-main-ci-and-server-web-ownership.md).
 
