@@ -1548,6 +1548,29 @@ describeIntegration('grinding planning board service real Postgres integration',
     expect([registered.get(otherOverdue), registered.get(earlier), registered.get(ownOnly), registered.get(viaOther)])
       .toEqual(['2026-07-01', '2026-09-12', '2026-09-20', '2026-09-25']);
   });
+
+  it('counts an overlapping order row once in seiban candidates and ignores superseded rows', async () => {
+    const fixture = await createFixture();
+    const overlapping = await createFixture(); // the supplement source key allows one such row per fixture
+    const fseiban = `${fixture.prefix.slice(-8)}-DUP`;
+    const row: RowSpec = { fseiban, fhincd: 'PART-DUP', processOrder: '1', productNo: '1', dueDate: '2026-09-20' };
+    const [, superseded] = await addRows(fixture, [
+      row,
+      { fseiban, fhincd: 'PART-OLD', processOrder: '2', productNo: '2', dueDate: '2026-09-12' }
+    ]);
+    await addRows(overlapping, [row]);
+    await db().csvDashboardRow.update({ where: { id: superseded! }, data: { supersededAt: new Date() } });
+
+    const result = await candidates().getGrindingPlanningBoardSeibanCandidates({
+      siteKey: fixture.siteKey,
+      category: 'grinding',
+      completionFilter: 'all',
+      now: new Date('2026-09-10T15:00:00.000Z')
+    });
+    expect(result.candidates.filter((candidate) => candidate.fseiban === fseiban)).toEqual([
+      expect.objectContaining({ dueDate: '2026-09-20', totalProcessCount: 1 })
+    ]);
+  });
   describe('テスト加工の棒', () => {
     const testApi = () => import('../grinding-planning-board/test-bars.js');
     const ref = (item: import('@raspi-system/shared-types').GrindingPlanningBoardBar) => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version });
