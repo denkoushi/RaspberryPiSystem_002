@@ -9,7 +9,7 @@ import {
   INSPECTION_DRAWING_VISUAL_LIBRARY_LIMIT,
   INSPECTION_DRAWING_VISUAL_SEARCH_DEBOUNCE_MS
 } from './inspectionDrawingVisualLibraryConstants';
-import { listInspectionDrawingLineageVersions } from './listInspectionDrawingLineageVersions';
+import { listInspectionDrawingLineageVersions, selectInspectionDrawingHistory } from './listInspectionDrawingLineageVersions';
 import { useInspectionDrawingResourceCdsByVisualId } from './useInspectionDrawingResourceCdsByVisualId';
 import { useInspectionDrawingTemplateLibrary } from './useInspectionDrawingTemplateLibrary';
 
@@ -138,7 +138,8 @@ export function useInspectionDrawingLibrary({
     };
   }, [historyGroupKey]);
   // 開いた後に届いた版は、一覧より新しい。同じ版が両方にあっても、届いた方だけを使う。
-  const listedHistory = (historyGroupKey && groupedTemplates.get(historyGroupKey)) || [];
+  const representative = historyGroupKey && groupedTemplates.get(historyGroupKey)?.[0];
+  const listedHistory = representative ? selectInspectionDrawingHistory(templates, representative).sort(compareLineageRows) : [];
   const activeHistoryTemplates = fetchedHistory?.key === historyGroupKey ? fetchedHistory.rows : listedHistory;
   const activeHistoryTitle =
     activeHistoryTemplates[0]?.siblingGroup?.displayName ??

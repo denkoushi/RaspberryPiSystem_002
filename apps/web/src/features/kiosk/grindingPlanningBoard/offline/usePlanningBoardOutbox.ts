@@ -20,9 +20,11 @@ import type {
 } from '@raspi-system/shared-types';
 
 type Store = ReturnType<typeof createPlanningBoardOutbox>;
+type Item = GrindingPlanningBoardResponse['items'][number];
 type PendingMove = { op: PlanningBoardOperation; followUp: boolean; save: Promise<void> };
 const UNDO_MOVES: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
 const undoMove = (move: PendingMove) => UNDO_MOVES.includes(move.op.operationType);
+export const RECENT_COMPLETIONS = 10;
 let followingUp = false;
 
 export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWriteGate, online: boolean, interval: number) {
@@ -37,6 +39,18 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   const moves = useRef<PendingMove[]>([]);
   const lastMove = useRef<PendingMove | undefined>(undefined);
   const saves = useRef(new Set<Promise<void>>());
+  const completions = useRef<{ operationId: string; parentItemId?: string; before?: number; items: Item[] }[]>([]);
+  /** The row as this terminal's own completions left it, from the given operation's reply or else from the given row. */
+  const savedCompletion = useCallback((item: Item, operationId?: string) => {
+    let row = operationId === undefined ? item : undefined;
+    for (const reply of completions.current) {
+      // Pieces share a set version, so a later completion of a sibling moves it too. Another kiosk's save breaks the chain.
+      if (!row ? reply.operationId === operationId : row.kind === 'piece' && reply.parentItemId === row.parentItemId && reply.before === row.pieceSetVersion) {
+        row = reply.items.find(({ itemId }) => itemId === item.itemId) ?? row;
+      }
+    }
+    return row;
+  }, []);
   const active = useRef<Store | undefined>(undefined);
   const replay = useCallback(async () => {
     const store = active.current;
@@ -47,7 +61,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
 
   useLayoutEffect(() => {
     if (!enabled || !site) return;
-    const accepted = saves.current;
+    const accepted = saves.current, replies = completions.current;
     let disposed = false;
     optedOut.current = false;
     setSupported(undefined);
@@ -75,6 +89,12 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
           });
           return !optedOut.current && !rights.optedOut && rights.allowed;
         },
+        saved(op, { items }) {
+          if (disposed || (op.operationType !== 'completion' && op.operationType !== 'piece/completion' && op.operationType !== 'piece/op-completion')) return;
+          replies.push({ operationId: op.originalOperationId ?? op.operationId, items,
+            ...(op.operationType !== 'completion' && { parentItemId: op.payload.parentItemId, before: op.payload.expectedPieceSetVersion }) });
+          if (replies.length > RECENT_COMPLETIONS) replies.shift();
+        },
         changed(data) {
           const source = store;
           if (!disposed && source) setState(old => old?.store === source && old.data === data
@@ -90,6 +110,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     return () => {
       disposed = true;
       active.current = undefined;
+      replies.length = 0;
       setPreviews([]);
       moves.current = [];
       // The operator already sees these edits, so store them before closing.
@@ -125,7 +146,9 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     const store = active.current;
     setSaving(count => count + 1);
     let move: PendingMove | undefined;
+    let operationId!: string;
     const save = store.enqueue(input, op => {
+      operationId = op.operationId;
       if (UNDO_MOVES.includes(op.operationType) || op.operationType === 'seiban-checks' || op.operationType === 'due-scope' ||
           (op.operationType === 'seiban-order' && !op.payload.addByDueDate)) {
         // The transaction may rewrite test bar IDs and restore positions.
@@ -155,6 +178,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       setSaving(count => count - 1);
     }
     void replay();
+    return operationId;
   }, [gate, site, failed, replay, state]);
   /** Undefined when no shown move is being saved. Otherwise tells whether the last one was saved, with the saves that follow it, and is still the last move. */
   const movesSaved = useCallback(() => !moves.current.some(undoMove) ? undefined : (async () => {
@@ -175,7 +199,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     if (!operations.length) setBlocked(false);
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
-  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, replay, failed, saving: saving > 0, movesSaved,
+  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, savedCompletion, replay, failed, saving: saving > 0, movesSaved,
     resourceCapacity: state?.data.resourceCapacity, saveCapacity: state?.store.saveCapacity,
     sameModelResourceGroups: state?.data.sameModelResourceGroups, saveGroups: state?.store.saveGroups,
     resourceMinutes: state?.data.resourceMinutes, saveMinutes: state?.store.saveMinutes,
@@ -183,7 +207,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
     pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
     restoreBase: state?.store.restoreBase, devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
-  [site, blocked, operations, previews, issues, supportedOperations, enqueue, replay, failed, saving, movesSaved, state]);
+  [site, blocked, operations, previews, issues, supportedOperations, enqueue, savedCompletion, replay, failed, saving, movesSaved, state]);
 }
 
 

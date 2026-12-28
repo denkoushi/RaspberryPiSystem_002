@@ -1,11 +1,14 @@
 import * as fc from 'fast-check';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { planningBoardLayoutState } from './planningBoardForwardChanges';
 import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+// Hundreds of full layouts take longer than the default limit on a slow CI machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const now = new Date('2026-12-26T09:55:00+09:00');
 const item = (i: number, resource = '305'): GrindingPlanningBoardItem => ({

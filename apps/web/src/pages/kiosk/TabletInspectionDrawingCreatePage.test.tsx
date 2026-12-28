@@ -333,7 +333,7 @@ describe('TabletInspectionDrawingCreatePage', () => {
     pressKeys('C', '1', '2');
     fireEvent.click(button('保存'));
     await waitFor(() => expect(mocks.revise).toHaveBeenCalledExactlyOnceWith(template.id, {
-      name: template.name, visualTemplateId: visual.id, selfInspectionMode: 'full',
+      saveId: expect.any(String), name: template.name, visualTemplateId: visual.id, selfInspectionMode: 'full',
       selfInspectionFixedCount: null, detachFromSiblingGroup: false,
       items: [expect.objectContaining({ displayMarker: '1', nominalValue: 12, lowerLimit: 11.9, upperLimit: 12.1 })]
     }, 'tablet-key'));
@@ -366,6 +366,20 @@ describe('TabletInspectionDrawingCreatePage', () => {
     setOnline(true);
     expect(await screen.findByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
     expect(mocks.revise).toHaveBeenCalledOnce();
+  });
+
+  it('confirms its own save when only the reply was lost, instead of reporting a conflict', async () => {
+    mocks.revise.mockRejectedValueOnce(Object.assign(new Error('lost'), { isAxiosError: true, response: { status: 504 } }));
+    await editNominal();
+    fireEvent.click(button('保存'));
+    await waitFor(async () => expect((await tabletDrawingOutbox.list())[0]).toMatchObject({ status: 'pending', attempted: true }));
+    mocks.getTemplate.mockResolvedValue({ ...template, isActive: false });
+    setOnline(false);
+    setOnline(true);
+    expect(await screen.findByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
+    const [[, first], [, second]] = mocks.revise.mock.calls;
+    expect(first.saveId).toEqual(expect.any(String));
+    expect(second).toEqual(first);
   });
 
   it('replays the exact tracked revision from the offline draft without fetching new proposals', async () => {
@@ -508,6 +522,32 @@ describe('TabletInspectionDrawingCreatePage', () => {
       items: [expect.objectContaining({ nominalValue: 42 })]
     }), 'tablet-key'));
     expect(screen.queryByRole('button', { name: '最新に載せ替え' })).toBeNull();
+  });
+
+  it('reloads the uncached template list once when connectivity returns', async () => {
+    setOnline(false);
+    mocks.listTemplates.mockResolvedValue([{ ...template, itemCount: 1, updatedAt: '2026-12-09' }]);
+    renderPage(TABLET_INSPECTION_DRAWING_LIBRARY_PATH, true);
+    expect(await screen.findByText('検査図面テンプレートの取得に失敗しました。')).toBeVisible();
+    expect(mocks.listTemplates).not.toHaveBeenCalled();
+    setOnline(true);
+    expect(await screen.findByRole('link', { name: '編集' })).toBeVisible();
+    setOnline(true);
+    expect(mocks.listTemplates).toHaveBeenCalledOnce();
+  });
+
+  it('refreshes the stored template list when connectivity returns', async () => {
+    const listed = { ...template, itemCount: 1, updatedAt: '2026-12-09' };
+    mocks.listTemplates.mockResolvedValue([listed]);
+    renderPage(TABLET_INSPECTION_DRAWING_LIBRARY_PATH, true);
+    expect(await screen.findByText('PART-9000')).toBeVisible();
+    cleanup();
+    setOnline(false);
+    renderPage(TABLET_INSPECTION_DRAWING_LIBRARY_PATH, true);
+    expect(await screen.findByText('PART-9000')).toBeVisible();
+    mocks.listTemplates.mockResolvedValue([{ ...listed, fhincd: 'PART-9001' }]);
+    setOnline(true);
+    expect(await screen.findByText('PART-9001')).toBeVisible();
   });
 
   it('lists local drafts and queue states, refreshes on sync, and opens the same new draft', async () => {
