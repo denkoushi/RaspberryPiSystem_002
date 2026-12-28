@@ -71,6 +71,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
           fkojun: body.fkojun,
           name: body.name,
           displayName: body.displayName,
+          saveId: body.saveId,
           items: body.items,
           placementFeedback: body.placementFeedback,
           visualTemplateId: body.visualTemplateId,
@@ -101,6 +102,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
         if (body.placementFeedback) await assertFeedbackClient(request.headers['x-client-key']);
         const selfInspectionPatch = selfInspectionPatchFromReviseBody(body);
         const result = await templateService.reviseInspectionDrawingTemplateSiblingGroup(params.id, {
+          saveId: body.saveId,
           sourceTemplateId: body.sourceTemplateId,
           name: body.name,
           items: body.items,
@@ -218,6 +220,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
         if (body.placementFeedback) await assertFeedbackClient(request.headers['x-client-key']);
         const selfInspectionPatch = selfInspectionPatchFromReviseBody(body);
         const template = await templateService.reviseKioskInspectionDrawingTemplate(params.id, {
+          saveId: body.saveId,
           name: body.name,
           items: body.items,
           placementFeedback: body.placementFeedback,

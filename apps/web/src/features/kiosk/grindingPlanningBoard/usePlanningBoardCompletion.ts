@@ -9,6 +9,7 @@ import { useLatestCallback } from './gantt/useLatestCallback';
 import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardOutboxPreconditionError } from './offline/planningBoardOutbox';
+import { RECENT_COMPLETIONS } from './offline/usePlanningBoardOutbox';
 import { useItemPass } from './planningBoardItemChanges';
 import { planningBoardItemCategory } from './planningBoardPageModel';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
@@ -49,6 +50,8 @@ type Options = {
   onIncomplete: () => void;
 };
 
+const sameVersion = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => a.itemRevision === b.itemRevision && a.version === b.version && a.pieceSetVersion === b.pieceSetVersion;
+
 export function usePlanningBoardCompletion({ data, boardQuery, category, plant, scheduleSource = 'both', queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending,
   localBase, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef, completePiece, completePieceOp, saveMount, notify, onCompleted, onIncomplete }: Options) {
   const { gate, localOperationEnabled, outbox, snapshot, enabled } = usePlanningBoardOffline();
@@ -66,6 +69,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   bulkReadyRef.current = bulkReady;
   const completionPendingRef = useRef(new Set<string>());
   const pendingPieceParentsRef = useRef(new Map<string, number>());
+  const undoRef = useRef<{ before: GrindingPlanningBoardItem; operationId: string }[]>([]);
   const savedPiecesRef = useRef(new Map<string, SessakuPiecesMutationResponse['pieces']>());
   const [completionPendingParentIds, setCompletionPendingParentIds] = useState<ReadonlySet<string>>(new Set());
   const [completionPendingItemIds, setCompletionPendingItemIds] = useState<ReadonlySet<string>>(new Set());
@@ -196,7 +200,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     if (!gate.attemptLocal()) return;
     const data = latestDataRef.current;
     const generation = gate.generation();
-    const currentItem = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
+    const localUndo = localOperationEnabled && intent === 'incomplete';
+    const currentItem = localUndo ? item : currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
     if (opNo != null && (currentItem.kind !== 'piece' || !completePieceOp || !currentItem.ops?.some((op) => op.opNo === opNo))) return;
     const parentId = currentItem.kind === 'piece' ? currentItem.parentItemId : undefined;
     if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || hasPendingItem(currentItem) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
@@ -229,27 +234,41 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     // A completion cancelled in the queue was never sent, so it is not reported as an error.
     let sent = localOperationEnabled;
     try {
-      if (localOperationEnabled && currentItem.kind === 'piece') {
-        if (!outbox || !localBase) return;
-        const base = { ...localBase, targetIds: [item.itemId] };
-        const payload = { omitLaneRevisions: true, parentItemId: parentId!, fhincd: currentItem.fhincd, pieceId: currentItem.pieceId!,
-            intent, itemId: item.itemId, itemRevision: currentItem.itemRevision, expectedPieceSetVersion: currentItem.pieceSetVersion!,
-            dueSource: localBase.dueSource as 'excel' | 'scaw' };
-        await outbox.enqueue(opNo == null ? { ...base, operationType: 'piece/completion', payload }
-          : { ...base, operationType: 'piece/op-completion', payload: { ...payload, opNo } });
-        if (intent === 'complete') onCompleted(currentItem, opNo);
-        else onIncomplete();
-        return;
-      }
       if (localOperationEnabled) {
         if (!outbox || !localBase) return;
-        await outbox.enqueue({ ...localBase, targetIds: [item.itemId], operationType: 'completion', payload: {
-          omitLaneRevisions: true, rowId: currentItem.sourceRowId, itemId: item.itemId, itemRevision: currentItem.itemRevision,
-          overrideVersion: currentItem.version, expectedCompleted: currentItem.isCompleted, intent,
-          dueSource: localBase.dueSource as 'excel' | 'scaw'
-        } });
-        if (intent === 'complete') onCompleted({ ...currentItem, isCompleted: true, mountedResourceCd: null });
-        else onIncomplete();
+        const base = { ...localBase, targetIds: [item.itemId] };
+        const undo = localUndo ? undoRef.current.find(entry => entry.before.itemId === item.itemId && sameVersion(entry.before, item)) : undefined;
+        let target = currentItem;
+        if (undo) {
+          const saved = outbox.savedCompletion(item, undo.operationId);
+          const pending = !saved && outbox.operations.find(op => (op.originalOperationId ?? op.operationId) === undo.operationId);
+          if (saved) target = saved;
+          else if (pending && pending.operationType === 'completion') {
+            target = { ...item, itemRevision: pending.payload.itemRevision, version: pending.payload.overrideVersion };
+          } else if (pending && (pending.operationType === 'piece/completion' || pending.operationType === 'piece/op-completion')) {
+            target = { ...item, itemRevision: pending.payload.itemRevision, pieceSetVersion: pending.payload.expectedPieceSetVersion };
+          }
+        } else if (localUndo) target = outbox.savedCompletion(item) ?? item;
+        const dueSource = localBase.dueSource as 'excel' | 'scaw';
+        let operationId: string;
+        if (currentItem.kind === 'piece') {
+          const payload = { omitLaneRevisions: true, parentItemId: parentId!, fhincd: currentItem.fhincd, pieceId: currentItem.pieceId!,
+            intent, itemId: item.itemId, itemRevision: target.itemRevision, expectedPieceSetVersion: target.pieceSetVersion!, dueSource };
+          operationId = await outbox.enqueue(opNo == null ? { ...base, operationType: 'piece/completion', payload }
+            : { ...base, operationType: 'piece/op-completion', payload: { ...payload, opNo } });
+        } else {
+          operationId = await outbox.enqueue({ ...base, operationType: 'completion', payload: {
+            omitLaneRevisions: true, rowId: currentItem.sourceRowId, itemId: item.itemId, itemRevision: target.itemRevision,
+            overrideVersion: target.version, expectedCompleted: undo ? true : currentItem.isCompleted, intent, dueSource
+          } });
+        }
+        undoRef.current = undoRef.current.filter(entry => entry.before.itemId !== item.itemId);
+        if (intent === 'complete') {
+          undoRef.current.unshift({ before: currentItem, operationId });
+          if (undoRef.current.length > RECENT_COMPLETIONS) undoRef.current.pop();
+          if (currentItem.kind === 'piece') onCompleted(currentItem, opNo);
+          else onCompleted({ ...currentItem, isCompleted: true, mountedResourceCd: null });
+        } else onIncomplete();
         return;
       }
       // Earlier saves may take seconds; show the result before this write reaches the front of the queue.
