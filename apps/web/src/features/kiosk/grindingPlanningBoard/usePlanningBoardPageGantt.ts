@@ -138,9 +138,10 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return false;
     const { lane, alternating } = readLane(resource);
     if (tests.disabled || (alternating && !bulkReady) || isPendingPlanningTestBar(item) || isPendingPlanningTestBar(target) || item.isCompleted || target.isCompleted) return true;
-    const staleOrder = () => { notify('対象の工程が変わったため並べ替えできません。表示を確認してください。', 'error'); return true; };
+    const refuse = (text: string) => { notify(text, 'error'); return true; };
     const entered = target.kind !== 'test' || laneHasEnteredPiece(lane);
-    if (item.kind !== 'test' && (hasPendingSeiban(item.fseiban, true) || planningBoardRankBand(item, entered) !== planningBoardRankBand(target, entered))) return staleOrder();
+    if (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)) return refuse('この製番の変更を保存しています。終わってから並べ替えてください。');
+    if (item.kind !== 'test' && planningBoardRankBand(item, entered) !== planningBoardRankBand(target, entered)) return refuse('投入済みや特急の期限が違う棒とは並べ替えできません。');
     const proposed = lane.filter(member => member.itemId !== item.itemId);
     const at = proposed.findIndex(member => member.itemId === target.itemId);
     if (at < 0 || proposed.length === lane.length) return true;
@@ -154,7 +155,8 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const remember = () => rememberResourceOrder(id, before, fromShelf ? item.itemId : undefined);
     const legacy = () => enqueueResourceOrder(order, '順番', remember);
     const placed = item.kind !== 'test' ? placements.drop(item, order, before, remember, legacy) : undefined;
-    if (!(placed ?? legacy())) return staleOrder();
+    if (!(placed ?? legacy())) return refuse(writeQueue.pending || writeQueue.blocked ? '前の変更を保存しています。終わってから並べ替えてください。'
+      : '対象の工程が変わったため並べ替えできません。表示を確認してください。');
     return true;
   };
   const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: reorderLane } };
