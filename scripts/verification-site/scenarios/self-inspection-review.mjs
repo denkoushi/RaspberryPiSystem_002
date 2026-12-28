@@ -1,7 +1,7 @@
 // 自主検査の総点検(S1〜S13)。見つけて証拠を残すだけで、アプリは直さない。
 // 使い方: site.sh run <この台本の絶対パス> [S1 S5 …](番号を付けるとその番号だけ。どの番号も単独で流せる)。
 // 使う製造order・図面・社員・計測機器は、すべて条件で DB と一覧から選ぶ。選べない番号は「流せず」(理由つきで落とす)。
-import { INSPECTIONS, closeAll, dbValue, finish, openDevice, pointButton, sql, until } from './lib.mjs';
+import { INSPECTIONS, closeAll, confirmed, dbValue, finish, itemsOf, ngValue, okValue, openDevice, pointButton, sql, until } from './lib.mjs';
 import { S, bodyText, expect, note, obs, shot, softExpect, timed, timeObs } from './review-lib.mjs';
 
 const LABEL_ORDER = '製造order / 製番 / 品番';
@@ -21,10 +21,6 @@ const rowsOf = async (p) => {
 // ---- 値と DB ----
 const employee = async (nth = 0) => (await sql(`select "nfcTagUid" as uid, "displayName" as name from "Employee" where status = 'ACTIVE' and "nfcTagUid" is not null order by "employeeCode" limit 1 offset $1`, [nth]))[0];
 const instrument = async () => (await sql(`select t."rfidTagUid" as uid, i."managementNumber" as mn from "MeasuringInstrumentTag" t join "MeasuringInstrument" i on i.id = t."measuringInstrumentId" where i.status = 'AVAILABLE' order by i."managementNumber" limit 1`))[0];
-const itemsOf = (sid) => sql(`select i."lowerLimit"::float8 as lo, i."upperLimit"::float8 as hi from "PartMeasurementTemplateItem" i join "SelfInspectionSession" s on s."templateId" = i."templateId" where s.id = $1 order by i."sortOrder"`, [sid]);
-const okValue = (it, f = 0.5) => Number((it.lo + (it.hi - it.lo) * f).toFixed(3));
-const ngValue = (it) => Number((it.hi + Math.max(it.hi - it.lo, 0.01)).toFixed(3));
-const confirmed = async (sid) => (await sql(`select count(*)::int as n from "SelfInspectionLotEntry" where "sessionId" = $1 and "persistenceStatus" = 'CONFIRMED'`, [sid]))[0].n;
 const inspectorCount = async (sid) => (await sql(`select count(*)::int as n from "SelfInspectionInspectorEntry" where "sessionId" = $1`, [sid]))[0].n;
 const UNREGISTERED_UID = 'FFFF0000FFFF00';
 

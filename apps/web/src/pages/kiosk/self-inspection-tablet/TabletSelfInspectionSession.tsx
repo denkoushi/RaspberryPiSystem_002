@@ -172,8 +172,8 @@ function Session() {
       </div>
       {actor && <SelfInspectionAutosaveBadge status={ctx.draftAutosaveStatus} savedAtLabel={ctx.draftAutosaveAtLabel} />}
       {!actor && !ctx.isSessionReadOnly && <s className="text-[13px] text-amber-200">自動保存</s>}
-      <button className="tsi-btn tsi-save" data-save-button disabled={!actor || !actions.saveActionState.enabled}
-        onClick={() => void actions.persistCurrentEntry()}>入力を保存</button>
+      <button className="tsi-btn tsi-save min-w-[102px]" data-save-button aria-label="入力を保存" disabled={!actor || !actions.saveActionState.enabled}
+        onClick={() => void actions.persistCurrentEntry()}>{actions.isPersistingEntry ? '保存中' : '入力を保存'}</button>
       <button className="tsi-btn !border-emerald-500 !bg-emerald-600 text-white"
         disabled={!actor || !actions.completeActionState.enabled} onClick={() => void actions.completeSession()}>自主検査を完了</button>
     </header>
