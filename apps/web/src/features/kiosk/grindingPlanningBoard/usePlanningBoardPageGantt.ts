@@ -141,7 +141,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const refuse = (text: string) => { notify(text, 'error'); return true; };
     const entered = target.kind !== 'test' || laneHasEnteredPiece(lane);
     if (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)) return refuse('この製番の変更を反映しています。終わってから並べ替えてください。');
-    if (item.kind !== 'test' && planningBoardRankBand(item, entered) !== planningBoardRankBand(target, entered)) return refuse('投入済みや特急の期限が違う棒とは並べ替えできません。');
+    if (item.kind !== 'test' && planningBoardRankBand(item, entered) !== planningBoardRankBand(target, entered)) return refuse('投入済みや特別納期が違う棒とは並べ替えできません。');
     const proposed = lane.filter(member => member.itemId !== item.itemId);
     const at = proposed.findIndex(member => member.itemId === target.itemId);
     if (at < 0 || proposed.length === lane.length) return true;
