@@ -4,8 +4,8 @@ import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { alignPlanningBoardMountTimingForActiveSites } from '../grinding-planning-board/mount-auto-completion.js';
-import { uniqueFseibans } from '../grinding-planning-board/shared.js';
 import { readSourceDelta, readSourceSnapshot, sources } from '../grinding-planning-board/planning-source-delta.js';
+import { stateOrder } from '../grinding-planning-board/state.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { AUTO_UNIT_SPLIT_BUDGET_MS, autoSplitSessakuUnits, hasPendingAutoSplitInputs } from './auto-unit-split.service.js';
 import { restoreGrindingLaterPieceSets } from './piece-grinding-restore.js';
@@ -263,8 +263,7 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
       const sites: Array<{ siteKey: string; fingerprint?: string; seibanOrder?: Prisma.JsonValue; fseibans?: string[]; audit?: SplitAudit }> = priorityRound
         ? [...priority].map(([siteKey, entry]) => ({ siteKey, ...entry }))
         : await readAutoSplitSites();
-      const registered = new Set(uniqueFseibans(sites.flatMap(({ seibanOrder }) =>
-        Array.isArray(seibanOrder) ? seibanOrder.filter((v): v is string => typeof v === 'string') : [])));
+      const registered = new Set(sites.flatMap(({ seibanOrder = null }) => stateOrder({ seibanOrder })));
       for (const { siteKey, fseibans, audit, fingerprint } of sites) {
         if (stopped) return;
         if (!siteKey.trim()) continue;
@@ -282,10 +281,12 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
             else if (delayed || (!previous.hourly && hasPendingAutoSplitInputs(siteKey))) fullReason = 'pending';
             else {
               const { snapshot } = previous;
-              if (!checks.has(snapshot)) checks.set(snapshot, await readAutoSplitChanges(snapshot, source.key, registered));
+              const hourlyDue = !!previous.hourly || checkedAt - previous.checkedAt >= 3600000;
+              // Read again right before each hourly site, or a change made during this round would count as missed.
+              if (hourlyDue || !checks.has(snapshot)) checks.set(snapshot, await readAutoSplitChanges(snapshot, source.key, registered));
               if (stopped) return;
               const changes = checks.get(snapshot);
-              if (previous.hourly || checkedAt - previous.checkedAt >= 3600000) {
+              if (hourlyDue) {
                 fullReason = 'hourly';
                 hourly = previous.hourly ??= { changed: new Set<string>(), missed: new Set<string>() };
                 if (!changes) hourly.changed = undefined;

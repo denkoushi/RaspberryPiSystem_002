@@ -127,6 +127,16 @@ describe('sessaku background splitting', () => {
       expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({ event: 'sessaku_piece.auto_unit_split_missed',
         siteKey: 'site-a', missedSplitCount: 1, fseibans: ['U'] }), expect.any(String));
     });
+    it('does not count a change made while the hourly round checked another site', async () => {
+      await vi.advanceTimersByTimeAsync(3629999);
+      mocks.split.mockImplementationOnce(async () => {
+        mocks.delta.mockResolvedValue([change('U')]);
+        return { splitCount: 0, hasMore: false };
+      }).mockImplementationOnce(async ({ onSplit }) => { onSplit('U'); return { splitCount: 1, hasMore: false }; });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(background().at(-1)).toMatchObject({ siteKey: 'site-b', fullReason: 'hourly', splitCount: 1, missedSplitCount: 0 });
+      expect(mocks.warn).not.toHaveBeenCalled();
+    });
     it('reports unknown hourly history and stops counting on settings changes', async () => {
       await vi.advanceTimersByTimeAsync(3629999);
       mocks.delta.mockResolvedValueOnce([{ ...change(''), source: '' }]);
