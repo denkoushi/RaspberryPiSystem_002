@@ -232,9 +232,14 @@ scripts/verification-site/site.sh up <SHA>
 scripts/verification-site/site.sh run three-screens
 scripts/verification-site/site.sh run offline-recovery
 scripts/verification-site/site.sh run two-terminals
+scripts/verification-site/site.sh status   # 版が <SHA> のままか
 ```
 
-- 例外: 急ぎの復旧や、PC が使えないときは、理由を反映の記録に残して進める。反映の道具に、自動で止める仕組みは入れていない。
+- 反映する SHA を取り出した、未コミットの変更が無い作業フォルダから流す。サーバーと画面は指定した版になるが、台本は手元の作業フォルダの物が使われる。
+- 3本の後の `status` で、版が反映する SHA のままで、立ち上げの時刻も変わっていないことを見る。途中でほかの人が載せ替えていたら、流し直す。
+- 分かっている不合格は、今は無い(2026-12-28)。落ちたときは、今の本番の版でも同じ台本を流し、そちらでも落ちるなら前からの物とみて、ここに書き足す。
+
+- 例外: 急ぎの復旧や、PC が使えないときは、理由を、反映する PR のコメントに残して進める。反映の道具に、自動で止める仕組みは入れていない。
 - 検証場の合格は、仙台01 か stonebase01 での確かめを省く理由にならない。速さと読み取り機は実機で見る。
 - 検証場は1つなので、使う前に `site.sh status` でだれの版かを見る。使い方は[検証場の使い方](pc-verification-site.md)にある。
 
