@@ -41,6 +41,7 @@ import {
   serializeSelfInspectionMode
 } from '../../self-inspection-config.js';
 import { activeSelfInspectionSessionWhere, assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
+import { readProductionScheduleRowKeyFields } from '../../../production-schedule/production-schedule-snapshot-fields.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../../../production-schedule/seiban-machine-display-names.service.js';
 import { isMissingSeibanMachineName } from '../../../production-schedule/seiban-machine-name-state.js';
 import { LIST_SESSIONS_MAX } from './constants.js';
@@ -101,10 +102,9 @@ export async function listSelfInspectionSessions(query: {
       where: { id: { in: scheduleRowIds } },
       select: { id: true, rowData: true }
     });
-    for (const scheduleRow of scheduleRows) {
-      const value = (scheduleRow.rowData as Record<string, unknown> | null)?.FKOJUN;
-      const fkojun = typeof value === 'string' || typeof value === 'number' ? normalizeText(String(value)) : '';
-      if (fkojun) fkojunByScheduleRowId.set(scheduleRow.id, fkojun);
+    for (const { id, rowData } of scheduleRows) {
+      const fkojun = normalizeText(String(readProductionScheduleRowKeyFields(rowData).processOrder ?? ''));
+      if (fkojun) fkojunByScheduleRowId.set(id, fkojun);
     }
   }
   const summaries = boundedRows.map((row) => {
