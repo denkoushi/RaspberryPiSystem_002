@@ -89,6 +89,24 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn('--head-sha "$HEAD_SHA"', classifier)
         self.assertNotIn("collect_changed_files.py", classifier)
 
+    def test_pull_requests_are_compared_with_current_main(self) -> None:
+        for name, workflow, expected in (
+            ("ci", CI, 1),
+            ("codeql", CODEQL, 1),
+            ("deploy-impact", DEPLOY_IMPACT, 1),
+            ("torque-release", TORQUE_RELEASE, 2),
+        ):
+            with self.subTest(workflow=name):
+                self.assertNotIn("github.event.pull_request.base.sha", workflow)
+                bases = re.findall(r"(?m)^ +(?:EVENT_)?BASE_SHA: (.+)$", workflow)
+                self.assertEqual(len(bases), expected)
+                for base in bases:
+                    self.assertIn("origin/main", base)
+        # A plain two-tree diff would also count main's changes the PR lacks.
+        self.assertEqual(
+            TORQUE_RELEASE.count('git diff --quiet --merge-base "$EVENT_BASE_SHA" "$TARGET_SHA"'), 2
+        )
+
     def test_description_edits_recheck_only_the_deploy_impact_declaration(self) -> None:
         for name, workflow in (
             ("ci", CI),

@@ -57,6 +57,33 @@ class CollectChangedFilesTests(unittest.TestCase):
         )
         self.assertNotEqual(root, base_tip)
 
+    def test_pull_request_that_took_main_in_reports_only_its_own_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            self.git(repo, "init", "-b", "main")
+            self.git(repo, "config", "user.name", "CI Test")
+            self.git(repo, "config", "user.email", "ci@example.invalid")
+            self.commit_file(repo, "root.txt", "root\n", "root")
+            self.git(repo, "switch", "-c", "feature")
+            self.commit_file(repo, "feature.txt", "feature\n", "feature")
+            self.git(repo, "switch", "main")
+            self.commit_file(repo, "taken-in.txt", "main\n", "main before the merge")
+            self.git(repo, "switch", "feature")
+            self.git(repo, "merge", "--no-edit", "main")
+            head = self.git(repo, "rev-parse", "HEAD")
+            self.git(repo, "switch", "main")
+            self.commit_file(repo, "not-taken-in.txt", "main\n", "main after the merge")
+            self.git(repo, "update-ref", "refs/remotes/origin/main", "main")
+
+            result = parse_name_status_z(
+                collect_changed_files(repo, "pull_request", "origin/main", head)
+            )
+
+        self.assertEqual(
+            [(change.status, change.path) for change in result],
+            [("A", "feature.txt")],
+        )
+
     def test_push_uses_before_commit_as_diff_base(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
