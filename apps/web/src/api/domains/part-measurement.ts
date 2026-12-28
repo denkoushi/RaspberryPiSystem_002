@@ -1010,6 +1010,7 @@ export async function changeKioskInspectionDrawingTemplateProcessGroup(
 export async function reviseKioskInspectionDrawingTemplate(
   templateId: string,
   body: {
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     name: string;
     visualTemplateId?: string | null;
@@ -1039,13 +1040,14 @@ export async function reviseKioskInspectionDrawingTemplate(
       calloutDims?: InspectionDrawingCalloutDim[] | null;
     }>;
   },
-  clientKey?: string
+  clientKey?: string,
+  signal?: AbortSignal
 ): Promise<PartMeasurementTemplateDto> {
   const { data } = await api.post<{ template: PartMeasurementTemplateDto }>(
     `/part-measurement/inspection-drawing/templates/${templateId}/revise`,
     body,
     {
-      headers: clientKey ? { 'x-client-key': clientKey } : undefined
+      signal, headers: clientKey ? { 'x-client-key': clientKey } : undefined
     }
   );
   return data.template;
@@ -1053,6 +1055,7 @@ export async function reviseKioskInspectionDrawingTemplate(
 
 export async function createKioskInspectionDrawingTemplateGroup(
   body: {
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     fhincd: string;
     processGroup: PartMeasurementProcessGroup;
@@ -1086,13 +1089,14 @@ export async function createKioskInspectionDrawingTemplateGroup(
       calloutDims?: InspectionDrawingCalloutDim[] | null;
     }>;
   },
-  clientKey?: string
+  clientKey?: string,
+  signal?: AbortSignal
 ): Promise<{ group: PartMeasurementTemplateSiblingGroupDto; templates: PartMeasurementTemplateDto[] }> {
   const { data } = await api.post<{
     group: PartMeasurementTemplateSiblingGroupDto;
     templates: PartMeasurementTemplateDto[];
   }>('/part-measurement/inspection-drawing/template-groups', body, {
-    headers: clientKey ? { 'x-client-key': clientKey } : undefined
+    signal, headers: clientKey ? { 'x-client-key': clientKey } : undefined
   });
   return data;
 }
@@ -1101,6 +1105,7 @@ export async function reviseKioskInspectionDrawingTemplateGroup(
   siblingGroupId: string,
   body: {
     sourceTemplateId?: string;
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     name: string;
     visualTemplateId?: string | null;
@@ -1129,13 +1134,14 @@ export async function reviseKioskInspectionDrawingTemplateGroup(
       calloutDims?: InspectionDrawingCalloutDim[] | null;
     }>;
   },
-  clientKey?: string
+  clientKey?: string,
+  signal?: AbortSignal
 ): Promise<{ group: PartMeasurementTemplateSiblingGroupDto; templates: PartMeasurementTemplateDto[] }> {
   const { data } = await api.post<{
     group: PartMeasurementTemplateSiblingGroupDto;
     templates: PartMeasurementTemplateDto[];
   }>(`/part-measurement/inspection-drawing/template-groups/${siblingGroupId}/revise`, body, {
-    headers: clientKey ? { 'x-client-key': clientKey } : undefined
+    signal, headers: clientKey ? { 'x-client-key': clientKey } : undefined
   });
   return data;
 }
@@ -1351,6 +1357,7 @@ export async function previewPartMeasurementDrawing(
 
 export async function createPartMeasurementTemplate(
   body: {
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     templateScope?: PartMeasurementTemplateScope;
     fhincd: string;
@@ -1388,10 +1395,11 @@ export async function createPartMeasurementTemplate(
       calloutDims?: InspectionDrawingCalloutDim[] | null;
     }>;
   },
-  clientKey?: string
+  clientKey?: string,
+  signal?: AbortSignal
 ): Promise<PartMeasurementTemplateDto> {
   const { data } = await api.post<{ template: PartMeasurementTemplateDto }>('/part-measurement/templates', body, {
-    headers: clientKey ? { 'x-client-key': clientKey } : undefined
+    signal, headers: clientKey ? { 'x-client-key': clientKey } : undefined
   });
   return data.template;
 }
@@ -1401,6 +1409,7 @@ export async function createPartMeasurementTemplate(
 export async function revisePartMeasurementTemplate(
   templateId: string,
   body: {
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     name: string;
     detachFromSiblingGroup?: boolean;

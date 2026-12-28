@@ -64,9 +64,10 @@ async function flushTabletDrawingOutbox(clientKey: string | undefined) {
     if (!canSyncNow()) break;
     if (record.status !== 'pending' || record.clientKey !== clientKey) continue;
     const { base, request } = record;
+    const replayable = Boolean(request.body.placementFeedback ?? request.body.saveId);
     let saved: PartMeasurementTemplateDto | undefined;
     try {
-      if (base && !(record.attempted && request.body.placementFeedback)) {
+      if (base && !(record.attempted && replayable)) {
         const current = await mobileRequest(() => getKioskInspectionDrawingTemplate(base.id, clientKey));
         if (!current.isActive || tabletDrawingRevision(current) !== base.revision) {
           await tabletDrawingOutbox.put({ ...record, status: 'needs_check', reason: tabletDrawingConflictMessage });
@@ -74,7 +75,7 @@ async function flushTabletDrawingOutbox(clientKey: string | undefined) {
         }
       }
       if (!canSyncNow()) break;
-      if (request.body.placementFeedback && !record.attempted) {
+      if (replayable && !record.attempted) {
         record.attempted = true;
         await tabletDrawingOutbox.put(record);
       }
