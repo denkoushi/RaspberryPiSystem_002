@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { productionFixture } from '../__perf__/fixture';
 import * as ingestion from '../usePlanningBoardQueryData';
 
-import { PlanningBoardChanges, planningBoardSeibanGroups, StaleBoardRead } from './planningBoardChanges';
+import { PlanningBoardChanges, planningBoardSeibanGroups } from './planningBoardChanges';
 
 import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Response,
@@ -253,6 +253,6 @@ it('drops an unadopted full refresh when a newer read starts from the same saved
     expect(cache['scopes'].get('board')!.board).toBe(before);
     return server(state, body);
   });
-  expect(() => cache.commit(pending)).toThrow(StaleBoardRead);
+  cache.commit(pending);
   expect(cache['scopes'].get('board')!.board).toBe(latest);
 });

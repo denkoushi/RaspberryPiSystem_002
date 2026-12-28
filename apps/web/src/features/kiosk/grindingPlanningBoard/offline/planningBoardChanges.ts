@@ -112,6 +112,7 @@ function sortChanged(fields: Fields, previous: Saved | undefined, removed: Set<I
     if (source[index] !== item) index = source.indexOf(item);
     return index;
   }).sort((a, b) => a - b);
+  if (drops[0]! < 0) return;
   const items: Item[] = [];
   let start = 0, drop = 0;
   const copy = (end: number) => {
@@ -239,19 +240,21 @@ export class PlanningBoardChanges {
       }
       if (!response.complete) continue;
       const rows = changedRows(chunks, previous);
-      if (!rows) {
+      const sorted = rows && sortChanged(fields as Fields, previous, rows.removed, rows.added);
+      if (!rows || !sorted) {
         restart();
         continue;
       }
-      const { items, compare } = sortChanged(fields as Fields, previous, rows.removed, rows.added);
+      const { items, compare } = sorted;
       const board: Board = { ...fields as Fields, items, nextCursor: null, snapshotId: crypto.randomUUID() };
       const next = { board, chunks, fieldVersions, ids: rows.ids, compare };
       this.pending.set(board, () => {
-        if (!current()) throw new StaleBoardRead();
+        remember(board, next.chunks, fieldVersions);
+        // The full refresh may adopt this board after a newer read has started; that read keeps the versions it sent.
+        if (!current()) return;
         for (const id of rows.deleted) rows.ids.delete(id);
         for (const id of rows.incoming) rows.ids.add(id);
         this.retain(scope, next);
-        remember(board, next.chunks, fieldVersions);
       });
       return board;
     }

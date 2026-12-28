@@ -56,7 +56,7 @@ it('keys headers and parts by digest and normalized scope, excluding pagination 
     .toEqual({ ...input.scope, scheduleSource: 'both', completionFilter: 'all', dueSource: 'excel', fseibans: ['a', 'b'] });
   await store.save(input);
   expect(openDB).toHaveBeenCalledWith('kiosk-planning-board-offline-chunks', 1, expect.anything());
-  expect(db.transaction).toHaveBeenCalledWith(['snapshots', 'parts'], 'readwrite');
+  expect(db.transaction).toHaveBeenCalledWith(['snapshots', 'parts'], 'readwrite', { durability: 'strict' });
   expect(db.digest).toHaveBeenCalledWith('SHA-256', expect.anything());
   expect(db.current().devicePartition).toMatch(/^[0-9a-f]{64}$/);
   expect(JSON.stringify([[...db.snapshots], [...db.parts]])).not.toContain(key);

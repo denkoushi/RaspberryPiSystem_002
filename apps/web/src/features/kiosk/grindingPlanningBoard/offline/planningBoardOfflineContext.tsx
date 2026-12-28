@@ -58,7 +58,7 @@ function createPersistence(onSiteChange: (site: string) => void, expectedSite: s
     full = false;
     saving = true;
     const nextSave = store.save({ ...boardData, complete: true, auxiliary, display,
-      frozenDisplay: frozen ? presentation.projection : undefined, hasUnconfirmedWrites: frozen && presentation.pending })
+      frozenDisplay: frozen && presentation.pending ? presentation.projection : undefined, hasUnconfirmedWrites: frozen && presentation.pending })
       .finally(() => { if (pendingSave === nextSave) saving = false; });
     pendingSave = nextSave;
   };

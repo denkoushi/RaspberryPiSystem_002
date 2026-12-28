@@ -67,7 +67,9 @@ async function flush() {
     for (let i = 0; i < 30; i++) await Promise.resolve();
   });
 }
-beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.stubGlobal('CompressionStream', undefined); vi.clearAllMocks(); window.localStorage.clear(); });
+// The first read looks at the saved copy; a real digest would finish on another thread, whenever that gets its turn.
+beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.stubGlobal('CompressionStream', undefined); vi.clearAllMocks(); window.localStorage.clear();
+  vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new ArrayBuffer(32)); });
 afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // Real provider, offline reads, Gantt source-change callback and scoped mutation.

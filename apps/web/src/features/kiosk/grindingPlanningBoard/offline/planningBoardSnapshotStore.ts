@@ -52,9 +52,11 @@ export type Header = Identity & Omit<BoardSnapshot, 'board' | 'auxiliary' | 'fro
   fields: Record<string, string>;
   chunkCount: number; chunks: { key: string; version: string; count: number }[];
   fieldVersions?: Changes['fieldVersions'];
+  /** By slot. The chips' own name lists every part, so only the stored part carries it. */
   auxiliary: Record<string, { key: string; fetchedAt: number | null }>;
   frozen?: string;
 };
+const auxiliarySlot = (name: string) => isChipKey(name) ? 'chips:' : name;
 export interface SnapshotDB extends DBSchema {
   snapshots: { key: string; value: Header };
   parts: { key: string; value: Part };
@@ -116,8 +118,11 @@ function decode(entry: Entry, device: Partition, parts: Map<string, Part | undef
     };
     const values = Object.fromEntries(Object.entries(fields).map(([name, key]) => [name, data(key, 'field:' + name, fieldVersions?.[name])]));
     const board = { ...base.board, ...values, items: rows.flatMap(chunk => chunk.items) } as GrindingPlanningBoardResponse;
-    const snapshot = { ...base, board, auxiliary: Object.fromEntries(Object.entries(auxiliary).map(([name, value]) =>
-      [name, { data: data(value.key, name), fetchedAt: value.fetchedAt }])),
+    const snapshot = { ...base, board, auxiliary: Object.fromEntries(Object.entries(auxiliary).map(([slot, { key, fetchedAt }]) => {
+      const part = parts.get(key), name = part && 'name' in part ? part.name : '';
+      if (auxiliarySlot(name) !== slot) throw new Error('Invalid part');
+      return [name, { data: data(key, name), fetchedAt }];
+    })),
       frozenDisplay: frozen ? data(frozen, 'frozen') as BoardProjection : undefined };
     if (!valid(snapshot, { ...device, siteKey: entry.siteKey }) ||
       new Set(board.items.map(item => item.itemId)).size !== board.items.length) return;
@@ -333,13 +338,13 @@ export function createPlanningBoardSnapshotStore() {
     if (old && old === entries[0]) {
       inheritChips(snapshot, before);
       if (!before && !Object.keys(snapshot.auxiliary).some(isChipKey)) {
-        for (const [name, link] of Object.entries(old.auxiliary)) {
-          if (!isChipKey(name)) continue;
+        for (const [slot, link] of Object.entries(old.auxiliary)) {
+          if (!isChipKey(slot)) continue;
           const { value } = await readStored(db.transaction('parts'), link.key);
           if (generation !== snapshotGeneration || key !== getResolvedClientKey()) return;
-          if (!value || typeof value !== 'object' || !('name' in value) || value.name !== name) continue;
+          if (!value || typeof value !== 'object' || !('name' in value) || !isChipKey(value.name)) continue;
           const chip = { data: value.data, fetchedAt: link.fetchedAt };
-          if (validAuxiliary(name, chip)) snapshot.auxiliary = { ...snapshot.auxiliary, [name]: chip };
+          if (validAuxiliary(value.name, chip)) snapshot.auxiliary = { ...snapshot.auxiliary, [value.name]: chip };
         }
       }
     }
@@ -372,10 +377,10 @@ export function createPlanningBoardSnapshotStore() {
       frozen: frozen ?? (frozenDisplay && add({ name: 'frozen', data: frozenDisplay })),
       auxiliary: Object.fromEntries(Object.entries(auxiliary).map(([name, value]) => {
         if (!optionalTime(value.fetchedAt)) throw new Error('Invalid time');
-        const prior = old?.auxiliary[name];
-        if (prior && before?.auxiliary[name]?.data === value.data) return [name, { ...prior, fetchedAt: value.fetchedAt }];
+        const slot = auxiliarySlot(name), prior = old?.auxiliary[slot];
+        if (prior && before?.auxiliary[name]?.data === value.data) return [slot, { ...prior, fetchedAt: value.fetchedAt }];
         if (!validAuxiliary(name, value)) throw new Error('Invalid auxiliary');
-        return [name, { key: add({ name, data: value.data }), fetchedAt: value.fetchedAt }];
+        return [slot, { key: add({ name, data: value.data }), fetchedAt: value.fetchedAt }];
       })) };
     // Sort by commit order, independent of the server clock or a missing last header.
     const serial = Number(refs[0]?.slice(id.length + 1, id.length + 17) ?? 0) + 1;
@@ -397,7 +402,8 @@ export function createPlanningBoardSnapshotStore() {
     const next = keep.filter(entry => seen.has(entry.scope));
     const retained = new Set(next.map(entry => entry.ref));
     const used = new Set(next.flatMap(partKeys));
-    const tx = db.transaction(['snapshots', 'parts'], 'readwrite');
+    // Flush before the next save: a power cut must not damage both generations.
+    const tx = db.transaction(['snapshots', 'parts'], 'readwrite', { durability: 'strict' });
     try {
       const heads = tx.objectStore('snapshots'), parts = tx.objectStore('parts');
       const keys = (await heads.getAllKeys()).filter(key => key.startsWith(id + ':')).sort().reverse();

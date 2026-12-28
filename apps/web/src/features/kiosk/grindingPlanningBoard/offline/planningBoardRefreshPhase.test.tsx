@@ -23,6 +23,8 @@ const record = (key: string, times: number[]) => dragDeferredInterval(
 );
 
 beforeEach(() => {
+  // The first read looks at the saved copy; a real digest would finish on another thread, whenever that gets its turn.
+  vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new ArrayBuffer(32));
   get.mockReset();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   setPlanningBoardRefreshPhaseForTest(10_000);
