@@ -49,7 +49,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
   items?: GrindingPlanningBoardItem[];
   enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
   testBarTiming?: ReturnType<typeof usePlanningBoardWriteQueue>['testBarTiming'];
-  remember: (item: GrindingPlanningBoardTestBar, action: 'delete' | 'restore', restoreAfterItemId?: string | null) => void;
+  remember: (item: GrindingPlanningBoardTestBar, action: NonNullable<ResourceOrderHistory['testBarUndo']>['action'], restoreAfterItemId?: string | null) => void;
   disabled: boolean;
 }): PlanningBoardTestBarControls {
   const { enabled: offlineEnabled, refreshRead, localOperationEnabled, outbox } = usePlanningBoardOffline();
@@ -259,14 +259,19 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       const restoreAfterItemId = at < 0 ? undefined : unbanded[at - 1]?.itemId ?? null;
       mutate(item, 'delete', (result) => { remember(result, 'restore', restoreAfterItemId); setSelectedId(null); });
     },
-    complete: (item, intent) => { mutate(item, intent); },
+    complete: (item, intent) => { mutate(item, intent, saved => remember(saved, intent === 'complete' ? 'incomplete' : 'complete')); },
     setMount: (item, mounted, mountedPalletNo) => !item.isCompleted &&
       mutate(item, mounted ? 'mount' : 'unmount', undefined, { mountedPalletNo }),
     changeMinutes: (item, minutes) => { mutate(item, 'minutes', undefined, { minutes }); },
     rename: (item, partName) => mutate(item, 'rename', refreshCandidates, { partName }),
     undo: (entry, done) => {
       if (!entry.testBarUndo) return false;
-      return mutate(entry.testBarUndo.item, entry.testBarUndo.action, () => { setSelectedId(entry.testBarUndo!.action === 'restore' ? entry.testBarUndo!.item.itemId : null); done(); }, { restoreAfterItemId: entry.testBarUndo.restoreAfterItemId });
+      const { item, action, restoreAfterItemId } = entry.testBarUndo;
+      return mutate(item, action, () => {
+        if (action === 'restore') setSelectedId(item.itemId);
+        else if (action === 'delete') setSelectedId(null);
+        done();
+      }, { restoreAfterItemId });
     }
   };
 }
