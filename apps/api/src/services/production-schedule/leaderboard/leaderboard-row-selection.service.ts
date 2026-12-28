@@ -7,7 +7,9 @@ import {
 } from '../policies/fkojunst-production-schedule-list-visibility.policy.js';
 import {
   buildProductionScheduleCompletionFilterWhereSql,
-  type ProductionScheduleCompletionFilter
+  buildProductionScheduleEffectiveCompletedSql,
+  type ProductionScheduleCompletionFilter,
+  productionScheduleCompletionJoinSql
 } from '../production-schedule-effective-completion.sql.js';
 import { buildLeaderboardProcessChangeResidualFilterWhereSql } from './leaderboard-process-change-residual.sql.js';
 import type { ProcessChangeResidualMode } from './leaderboard-process-change-residual.types.js';
@@ -26,7 +28,7 @@ import {
   buildLeaderboardShellManualOrderBy,
 } from './leaderboard-shell-row-projection.sql.js';
 import { queryLeaderboardShellScheduleRows } from './leaderboard-shell-row-query.sql.js';
-import type { LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
+import type { LeaderboardPlanningProgressRowSql, LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
 
 export type { LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
 
@@ -564,7 +566,7 @@ export async function fetchLeaderboardShellRowsContinuationChunk(params: {
   });
 }
 
-/** Enumerate the registered seiban scope and mark the category subset in the same scan. */
+/** Enumerate the registered seiban scope and read the category mark and the completion in the same scan. */
 export async function fetchLeaderboardPlanningScopedParentRows(params: {
   client?: Prisma.TransactionClient;
   leaderboardMaterializedBaseWhere: Prisma.Sql;
@@ -575,7 +577,7 @@ export async function fetchLeaderboardPlanningScopedParentRows(params: {
   completionFilter?: ProductionScheduleCompletionFilter;
   processChangeResidualMode?: ProcessChangeResidualMode;
   processChangeResidualStrongEvidenceKeys?: ReadonlySet<string>;
-}): Promise<Array<{ id: string; inCategory: boolean }>> {
+}): Promise<Array<LeaderboardPlanningProgressRowSql & { inCategory: boolean }>> {
   const where = buildLeaderboardShellListWhereSql({
     leaderboardMaterializedBaseWhere: params.leaderboardMaterializedBaseWhere,
     queryWhere: params.queryWhere,
@@ -584,9 +586,15 @@ export async function fetchLeaderboardPlanningScopedParentRows(params: {
     processChangeResidualStrongEvidenceKeys: params.processChangeResidualStrongEvidenceKeys,
     includeLegacyVisibility: false
   });
-  const rows = await (params.client ?? prisma).$queryRaw<Array<{ id: string; inCategory: boolean }>>(Prisma.sql`
-    SELECT "CsvDashboardRow"."id", (TRUE ${params.categoryCondition ?? Prisma.empty}) IS TRUE AS "inCategory"
+  const rows = await (params.client ?? prisma).$queryRaw<Array<LeaderboardPlanningProgressRowSql & { inCategory: boolean }>>(Prisma.sql`
+    SELECT "CsvDashboardRow"."id", (TRUE ${params.categoryCondition ?? Prisma.empty}) IS TRUE AS "inCategory",
+      "CsvDashboardRow"."rowData"->>'FSEIBAN' AS "fseiban",
+      "CsvDashboardRow"."rowData"->>'ProductNo' AS "productNo",
+      "CsvDashboardRow"."rowData"->>'FHINCD' AS "fhincd",
+      "CsvDashboardRow"."rowData"->>'FSIGENCD' AS "resourceCd",
+      ${buildProductionScheduleEffectiveCompletedSql()} AS "isCompleted"
     FROM "CsvDashboardRow"
+    ${productionScheduleCompletionJoinSql}
     WHERE ${where}
     ORDER BY "CsvDashboardRow"."id" ASC
   `);

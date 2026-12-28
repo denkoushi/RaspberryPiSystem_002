@@ -19,6 +19,9 @@ TORQUE_RELEASE = (
 ).read_text(encoding="utf-8")
 CODEQL = (ROOT / ".github/workflows/codeql.yml").read_text(encoding="utf-8")
 GITLEAKS = (ROOT / ".github/workflows/gitleaks.yml").read_text(encoding="utf-8")
+DEPLOY_IMPACT = (
+    ROOT / ".github/workflows/deploy-impact.yml"
+).read_text(encoding="utf-8")
 DEPLOY_CONTRACT_RUNNER = (
     ROOT / "scripts/ci/run-deploy-contracts-local.sh"
 ).read_text(encoding="utf-8")
@@ -85,10 +88,34 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn('--base-sha "$BASE_SHA"', classifier)
         self.assertIn('--head-sha "$HEAD_SHA"', classifier)
         self.assertNotIn("collect_changed_files.py", classifier)
-        self.assertIn("types: [opened, synchronize, reopened, edited]", CI)
-        self.assertIn("--format json > \"$RUNNER_TEMP/ci-classification.json\"", classifier)
-        self.assertIn("scripts/ci/validate_deploy_impact.py", classifier)
-        self.assertIn('github.event_name == \'pull_request\'', classifier)
+
+    def test_description_edits_recheck_only_the_deploy_impact_declaration(self) -> None:
+        for name, workflow in (
+            ("ci", CI),
+            ("codeql", CODEQL),
+            ("gitleaks", GITLEAKS),
+            ("torque-release", TORQUE_RELEASE),
+        ):
+            with self.subTest(workflow=name):
+                triggers = workflow[workflow.index("\non:\n") : workflow.index("\njobs:\n")]
+                self.assertNotIn("edited", triggers)
+        self.assertNotIn("validate_deploy_impact.py", CI)
+
+        self.assertIn("types: [opened, synchronize, reopened, edited]", DEPLOY_IMPACT)
+        self.assertIn("  merge_group:\n", DEPLOY_IMPACT)
+        job = job_block(DEPLOY_IMPACT, "deploy-impact")
+        # The ruleset requires this fixed name, so the job must always report.
+        self.assertIn("    name: deploy-impact\n", job)
+        self.assertNotRegex(job, r"(?m)^    if:")
+        # A mistyped step condition would skip the check and still report success.
+        self.assertEqual(
+            re.findall(r"(?m)^        if: (.+)$", job),
+            ["${{ github.event_name == 'pull_request' }}"] * 3,
+        )
+        self.assertIn("scripts/ci/classify_event_changes.py", job)
+        self.assertIn('--format json > "$RUNNER_TEMP/ci-classification.json"', job)
+        self.assertIn("scripts/ci/validate_deploy_impact.py", job)
+        self.assertNotIn("continue-on-error", job)
 
     def test_classifier_outputs_drive_every_conditional_job(self) -> None:
         categories = {

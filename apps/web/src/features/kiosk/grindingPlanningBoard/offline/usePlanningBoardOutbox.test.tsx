@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { getMobilePlacementClientCapabilities } from '../../../../api/domains/mobile-placement';
 
-import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, scopeKey } from './planningBoardOutbox';
+import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { createPlanningBoardWriteGate } from './planningBoardWriteGate';
 import { usePlanningBoardOutbox, useProjectedBoard } from './usePlanningBoardOutbox';
 
@@ -67,6 +67,50 @@ it('requires online maintenance clearance, matching device, site and explicit se
   await act(async () => { expect(await canSend(op)).toBe(false); });
   view.unmount();
   await act(async () => { expect(await canSend(op)).toBe(false); });
+});
+
+it('returns the enqueue ID and keeps recent completion replies only for the active store', async () => {
+  const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, replay: vi.fn(),
+    async enqueue(_, prepare) { prepare?.({ operationId: 'own', operationType: 'completion' } as PlanningBoardOperation); }
+  } as ReturnType<typeof createPlanningBoardOutbox>);
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 60_000));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  const input = { siteKey: 's' } as Parameters<typeof view.result.current.enqueue>[0];
+  await act(async () => { expect(await view.result.current.enqueue(input)).toBe('own'); });
+  const { saved } = vi.mocked(createPlanningBoardOutbox).mock.calls[0][1];
+  type Reply = Parameters<NonNullable<typeof saved>>;
+  const row = { itemId: 'i', itemRevision: 'saved' } as Reply[1]['items'][number];
+  const reply = (operationId: string, operationType = 'completion', payload = {}, items = [row]) =>
+    saved!({ operationId, operationType, targetIds: ['i'], payload } as unknown as Reply[0], { items } as unknown as Reply[1]);
+  const box = view.result.current;
+  const notify = vi.fn();
+  const unsubscribe = box.subscribeCompletion(notify);
+  const payload = { itemId: 'i', intent: 'complete' };
+  reply('own', 'completion', payload);
+  reply('own', 'completion', payload);
+  reply('move', 'rank', payload);
+  expect(notify).toHaveBeenCalledExactlyOnceWith(row, 'complete');
+  unsubscribe();
+  expect(box.savedCompletion(row, 'own')).toBe(row);
+  expect(box.savedCompletion(row, 'move')).toBeUndefined();
+  for (let i = 0; i < 10; i++) reply(String(i));
+  expect(box.savedCompletion(row, 'own')).toBeUndefined();
+  expect(box.savedCompletion(row, '9')).toBe(row);
+  // Completing a sibling moves the version both pieces share; a version this terminal did not make stays as it is.
+  const a = (pieceSetVersion: number) => ({ ...row, kind: 'piece', parentItemId: 'parent', itemRevision: 'a' + pieceSetVersion, pieceSetVersion }) as typeof row;
+  for (const before of [1, 2, 4]) reply('piece-' + before, 'piece/completion', { parentItemId: 'parent', expectedPieceSetVersion: before }, [a(before + 1)]);
+  expect(box.savedCompletion(a(1), 'piece-1')).toMatchObject({ itemRevision: 'a3', pieceSetVersion: 3 });
+  expect(box.savedCompletion(a(2))).toMatchObject({ itemRevision: 'a3', pieceSetVersion: 3 });
+  expect(box.savedCompletion({ ...a(2), parentItemId: 'other' })).toMatchObject({ pieceSetVersion: 2 });
+  expect(view.result.current).toBe(box);
+  act(() => view.result.current.setSite('other'));
+  reply('old');
+  expect(box.savedCompletion(row, '9')).toBeUndefined();
+  expect(box.savedCompletion(row, 'old')).toBeUndefined();
+  view.unmount();
 });
 
 it('allows retry after a precondition error and stops accepting writes on quota failure', async () => {
@@ -221,4 +265,67 @@ it('does not open the device settings outbox on non-local terminals', async () =
   expect(view.result.current.saveCapacity).toBeUndefined();
   expect(view.result.current.saveGroups).toBeUndefined();
   view.unmount();
+});
+
+it.each(['seiban-checks', 'seiban-order', 'due-scope'] as const)('previews two %s edits and rolls back failed saves', async operationType => {
+  type Input = Parameters<ReturnType<typeof usePlanningBoardOutbox>['enqueue']>[0];
+  const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'cutting',
+    board: { siteKey: 's', registeredFseibans: ['A', 'B', 'C'], uncheckedFseibans: [],
+      items: [{ itemId: 'a', sourceRowId: 'row', fseiban: 'A', effectiveDueDate: null }] } } as unknown as Parameters<typeof project>[0];
+  const edit = (second: boolean): Input => {
+    const common = { ...base, targetIds: ['row'] };
+    const process = 'cutting', sourceRevision = 'v';
+    if (operationType === 'seiban-checks') return { ...common, operationType, payload: { process, sourceRevision,
+      expectedUncheckedFseibans: second ? ['A'] : [], uncheckedFseibans: second ? [] : ['A'] } };
+    if (operationType === 'seiban-order') return { ...common, operationType, payload: { process, sourceRevision,
+      expectedSeibanOrder: second ? ['B', 'A', 'C'] : ['A', 'B', 'C'], movedIds: ['A'],
+      fseibans: second ? ['B', 'C', 'A'] : ['B', 'A', 'C'] } };
+    return { ...common, operationType, payload: { fseiban: 'A', sourceGenerationToken: 'g', scopeRevision: 'v',
+      scope: { kind: 'seiban' }, dueDate: second ? '2027-01-02' : '2027-01-01' } };
+  };
+  for (const failAt of [0, 1, 2]) {
+    const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+    const finish: (() => void)[] = [], saved: PlanningBoardOperation[] = [];
+    vi.mocked(createPlanningBoardOutbox).mockImplementation((_, options) => ({
+      read: async () => ({ bases: {}, operations: [], sequence: 0 }), close: async () => undefined, replay: vi.fn(),
+      async enqueue(input, prepare) {
+        const sequence = finish.length + 1;
+        const op = { ...input, operationId: String(sequence), sequence, expected: { items: [] } } as unknown as PlanningBoardOperation;
+        const earlier = prepare?.(op);
+        const stored = new Promise<void>(resolve => finish.push(resolve));
+        await earlier;
+        await stored;
+        if (sequence === failAt) throw new PlanningBoardOutboxPreconditionError();
+        saved.push(op);
+        options.changed({ bases: {}, operations: saved.slice(), sequence });
+      }
+    } as ReturnType<typeof createPlanningBoardOutbox>));
+    const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 60000));
+    act(() => view.result.current.setSite('s'));
+    await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+    const display = () => {
+      const box = view.result.current;
+      const board = project(base, [...box.operations, ...box.previews]);
+      if (operationType === 'seiban-checks') return board.uncheckedFseibans;
+      if (operationType === 'seiban-order') return board.registeredFseibans;
+      return board.items[0]!.effectiveDueDate;
+    };
+    const expected = operationType === 'seiban-checks' ? [[], ['A'], []] : operationType === 'seiban-order'
+      ? [['A', 'B', 'C'], ['B', 'A', 'C'], ['B', 'C', 'A']] : [null, '2027-01-01', '2027-01-02'];
+    const writes: Promise<string>[] = [];
+    for (const second of [false, true]) {
+      act(() => { writes.push(view.result.current.enqueue(edit(second))); });
+      expect(display()).toEqual(expected[writes.length]);
+      expect(view.result.current.movesSaved()).toBeUndefined();
+    }
+    expect(saved).toHaveLength(0);
+    await act(async () => {
+      finish.forEach(resolve => resolve());
+      await Promise.allSettled(writes);
+    });
+    expect(view.result.current.previews).toEqual([]);
+    expect(saved).toHaveLength(failAt ? failAt - 1 : 2);
+    expect(display()).toEqual(expected[saved.length]);
+    view.unmount();
+  }
 });

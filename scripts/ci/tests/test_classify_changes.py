@@ -346,6 +346,16 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertFalse(result["runtimeRehearsal"])
                 self.assertEqual(result["pi4AgentMatrix"], [])
 
+    def test_verification_site_paths_select_repo_policy_only(self) -> None:
+        for name in ("site.sh", "sanitize.sql", "browser.Dockerfile", "scenarios/lib.mjs"):
+            with self.subTest(name=name):
+                result = self.classify(Change("M", f"scripts/verification-site/{name}"))
+                self.assertEqual(self.selected(result), {"repo_policy"})
+                self.assertFalse(result["fullSuite"])
+                self.assertFalse(result["dockerApi"])
+                self.assertFalse(result["dockerWeb"])
+                self.assertFalse(result["releasePair"])
+
     def test_dgx_local_llm_system_paths_select_repo_policy_only(self) -> None:
         for status, relative_path, codeql in (
             ("M", "control-server.py", True),

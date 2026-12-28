@@ -135,6 +135,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('一覧の品名の右に工順を出し、工順の無い行には出さない', async () => {
+  api.sessions.mockImplementation(async ({ status }) => ({ sessions: status === 'in_progress'
+    ? [{ ...session, fkojun: '210' }, { ...session, id: 'two', productNo: '2412180031', fhincd: 'AX-02' }] : [] }));
+  mount();
+  await screen.findByText('AX-02');
+  const fkojun = screen.getAllByLabelText('工順 210');
+  expect(fkojun).toHaveLength(1);
+  expect(fkojun[0]).toHaveTextContent(/^210$/);
+  expect(fkojun[0]!.previousElementSibling).toHaveTextContent('シャフト');
+});
+
 it('文字キーで打った製造order・製番・品番を生産日程の検索に渡す', async () => {
   mount();
   await screen.findByText('SH-01');

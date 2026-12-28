@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { productionFixture } from '../__perf__/fixture';
 import { planningBoardPartKey } from '../gantt/planningBoardGanttLayout';
+import { PlanningBoardCompletionBlockedContext } from '../planningBoardCompletionBlocked';
 import { PlanningBoardItemTable } from '../PlanningBoardItemTable';
 import { PlanningBoardPiecesContext } from '../PlanningBoardPiecePopover';
 import { PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
@@ -32,10 +33,12 @@ describe('PlanningBoardItemTable render isolation', () => {
       selectedItemsByParent: new Map(), subscribeBlocking: () => () => {},
       getBlocking: () => ({ blocked: false, message: '保存中…', isError: false }), onSplit: vi.fn(), onMerge: vi.fn() };
     const draw = (pending: boolean) => <PlanningBoardPiecesContext.Provider value={{ ...actions }}>
-      <PlanningBoardProcessChipsContext.Provider value={new Map()}>
-        <PlanningBoardItemTable {...base} items={items} rankDisabled={() => false}
-          completionPendingItemIds={new Set(pending && pieces ? [items[0].itemId] : [])} />
-      </PlanningBoardProcessChipsContext.Provider>
+      <PlanningBoardCompletionBlockedContext.Provider value={new Set(pending && pieces ? [items[0].itemId] : [])}>
+        <PlanningBoardProcessChipsContext.Provider value={new Map()}>
+          <PlanningBoardItemTable {...base} items={items} rankDisabled={() => false}
+            completionPendingItemIds={new Set(pending && pieces ? [items[0].itemId] : [])} />
+        </PlanningBoardProcessChipsContext.Provider>
+      </PlanningBoardCompletionBlockedContext.Provider>
     </PlanningBoardPiecesContext.Provider>;
     const view = render(draw(false));
     vi.mocked(normalizeMachineName).mockClear();
@@ -103,8 +106,10 @@ describe('PlanningBoardItemTable render isolation', () => {
 
   it('updates all visibly disabled rank and drag controls while keeping completion scoped', () => {
     const pointerDown = vi.fn();
-    const draw = (pending: boolean) => <PlanningBoardItemTable {...base} rankDisabled={pending}
-      resourceDragDisabled={pending} onResourcePointerDown={pointerDown} completionPendingItemIds={new Set(pending ? [base.items[0].itemId] : [])} />;
+    const draw = (pending: boolean) => <PlanningBoardCompletionBlockedContext.Provider value={new Set(pending ? [base.items[0].itemId] : [])}>
+      <PlanningBoardItemTable {...base} rankDisabled={pending}
+        resourceDragDisabled={pending} onResourcePointerDown={pointerDown} completionPendingItemIds={new Set(pending ? [base.items[0].itemId] : [])} />
+    </PlanningBoardCompletionBlockedContext.Provider>;
     const view = render(draw(false));
     vi.mocked(normalizeMachineName).mockClear();
     view.rerender(draw(true));

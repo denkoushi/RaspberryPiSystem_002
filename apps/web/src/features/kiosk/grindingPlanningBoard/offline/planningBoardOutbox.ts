@@ -219,6 +219,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   canSend(op: Operation, publish?: (apply: () => void) => void): Promise<boolean>;
   current(op: Operation): boolean;
   send(op: Operation, base: Board): Promise<Result>;
+  saved?(op: Operation, result: Result): void;
   changed(data: OutboxData): void;
 }) {
   type Check = { started: number; generation?: number; answer: Promise<boolean>; apply?: () => void };
@@ -553,8 +554,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                 ? [...(result.testBars ?? target.testBars ?? []).filter(b => b.itemId !== result.testBar!.itemId &&
                   (!allowedResources || allowedResources.has(b.resourceCd))), result.testBar]
                 : full
-                ? (result.testBars && allowedResources
-                  ? result.testBars.filter(b => allowedResources.has(b.resourceCd)) : result.testBars ?? target.testBars)
+                ? (result.testBars && allowedResources ? result.testBars.filter(b => allowedResources.has(b.resourceCd)) : result.testBars ?? target.testBars)
                 : target.testBars
             };
           };
@@ -569,6 +569,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           for (const next of d.operations) if (next.sequence > op.sequence) advance(next, op, result, base, timing);
           rewriteRestorePositions(d);
         });
+        options.saved?.(op, result);
         if (log) reportDecision(log);
       }
     });

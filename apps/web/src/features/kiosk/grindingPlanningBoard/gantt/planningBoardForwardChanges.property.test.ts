@@ -1,11 +1,14 @@
 import * as fc from 'fast-check';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { planningBoardLayoutState } from './planningBoardForwardChanges';
 import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 
 import type { GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+// Hundreds of full layouts take longer than the default limit on a slow CI machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const now = new Date('2026-12-26T09:55:00+09:00');
 const item = (i: number, resource = '305'): GrindingPlanningBoardItem => ({
@@ -246,4 +249,98 @@ it('matches full layouts through seeded clock ticks and keeps bars of machines t
   expect(later.layout.now).toBeGreaterThan(night.layout.now!);
   expect(later.layout.groups.find(group => group.key === '305')).toBe(night.layout.groups.find(group => group.key === '305'));
   expect(later.layout.groups.find(group => group.key === '407')).not.toBe(night.layout.groups.find(group => group.key === '407'));
+});
+
+it.each(['mishima', 'sendai'] as const)('patches checks, order and scoped dates between moves at %s', plant => {
+  // The layout receives the plant's lanes, not the plant name.
+  const [first, second] = plant === 'mishima' ? ['305', '407'] as const : ['021', '022'] as const;
+  for (const alternate of [false, true]) for (const arrivalFilterEnabled of [false, true]) {
+    fc.assert(fc.property(fc.array(fc.nat(20), { minLength: 8, maxLength: 8 }), ranks => {
+      const fixed = { ...item(900, '901'), fseiban: 'C' };
+      const members = ranks.map((rank, i): GrindingPlanningBoardItem => ({
+        ...item(i, i % 2 ? second : first), kind: 'piece', pieceId: 'unit' + i, piecePosition: 1 + Math.floor(i / 4),
+        parentItemId: 'parent' + i % 4, unitRequiredMinutes: 15, fseiban: i % 4 < 2 ? 'A' : 'B',
+        processOrder: i % 2 ? '20' : '10', fhincd: 'P', alternateRank: i < 4 ? 10 : rank,
+        arrived: i !== 5, orderPinned: i === 6
+      }));
+      const settings: GanttLayoutOptions = { ...board([...members, fixed]), resources: [first, second, '901'],
+        arrivalFilterEnabled, alternatePartKeys: alternate ? [first, second].flatMap(resource =>
+          ['A', 'B'].map(id => JSON.stringify([id, 'P', 'N', resource]))) : [],
+        testBars: [{ kind: 'test', itemId: 't', resourceCd: first, alternateRank: 5, minutes: 20, name: 'test',
+          partName: null, sequence: 1, itemRevision: 'v1', version: 1, isCompleted: false, completedAt: null, deletedAt: null }] };
+      let state = planningBoardLayoutState(null, settings);
+      const check = (changes: Partial<GanttLayoutOptions>) => {
+        const previous = state, options = { ...state.options, ...changes };
+        state = planningBoardLayoutState(previous, options);
+        expect(state.index!.lanes.get('901')!.stored).toBe(previous.index!.lanes.get('901')!.stored);
+        expect(state.layout).toEqual(buildPlanningBoardGanttLayout(options));
+        expect(previous.layout).toEqual(buildPlanningBoardGanttLayout(previous.options));
+      };
+      check({ items: settings.items.filter(row => row.fseiban !== 'B') });
+      check({ items: state.options.items.map(row => row.itemId === 'i0' ? { ...row, alternateRank: 42, orderPinned: true } : row) });
+      check({ items: members.map(row => row.itemId === 'i0' ? state.options.items[0]! : row).concat(fixed) });
+      check({ seibanOrder: ['B', 'A'] });
+      check({ items: state.options.items.map(row => row.fseiban === 'B' ? { ...row, effectiveDueDate: '2026-12-24' } : row) });
+      check({ now: new Date(now.getTime() + 30000) });
+      check({ items: state.options.items.map(row => row.fseiban === 'B' && row.originalResourceCd === first
+        ? { ...row, effectiveDueDate: '2027-01-02' } : row) });
+      check({ seibanOrder: ['A', 'B'] });
+    }), { seed: 28122026, numRuns: 12 });
+  }
+});
+
+it('matches a fresh schedule after seeded seiban checks, orders and due dates', () => {
+  let patched = 0, total = 0;
+  fc.assert(fc.property(fc.integer(), fc.array(fc.nat(), { minLength: 4, maxLength: 8 }), (seed, edits) => {
+    const pick = (n: number) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+    const resources = ['305', '407', '021', '022'].slice(0, 1 + pick(4)), seibans = ['A', 'B', 'C', 'D', 'E'];
+    let all = Array.from({ length: 6 + pick(30) }, (_, i): GrindingPlanningBoardItem => {
+      const resource = resources[pick(resources.length)]!, piece = pick(3) > 0, part = 'P' + pick(3), processOrder = String(10 * (1 + pick(3)));
+      return { ...item(i, resource), kind: piece ? 'piece' : 'row', fhincd: part, processOrder, fseiban: seibans[pick(5)]!,
+        alternateRank: pick(2) ? pick(6) : null, requiredMinutes: pick(5) ? pick(180) : null, effectiveDueDate: pick(2) ? `2026-12-2${pick(9)}` : null,
+        entered: !pick(8), orderPinned: !pick(5), arrived: !!pick(4), isCompleted: !pick(12),
+        ...(!pick(12) ? { mountedResourceCd: resource, countingStartedAt: new Date(now.getTime() - pick(3600000)).toISOString() } : {}),
+        ...(piece ? { pieceId: 'u' + pick(20), parentItemId: part + processOrder, piecePosition: 1 + pick(4), unitRequiredMinutes: 10 + pick(80),
+          ...(!pick(3) ? { opRange: { fromOpNo: 1 + pick(3), toOpNo: 4 }, setupMinutes: 5, ops: [{ opNo: 1, minutes: 10 }] } : {}) } : {}) };
+    });
+    const alternatePartKeys = pick(2) ? resources.flatMap(key => ['A', 'B', 'C'].map(id => JSON.stringify([id, 'P0', 'N', key]))) : [];
+    const settings: GanttLayoutOptions = { ...board(all), resources: resources.slice(pick(2)), seibanOrder: seibans, alternatePartKeys,
+      ...(alternatePartKeys.length && pick(2) ? { alternateRows: { B: [alternatePartKeys[0]!] } } : {}), arrivalFilterEnabled: !!pick(2),
+      testBars: pick(2) ? [] : [{ kind: 'test', itemId: 't', name: 'test', partName: null, itemRevision: 't1', version: 1, sequence: 1,
+        resourceCd: resources[0]!, minutes: 45, alternateRank: pick(15), isCompleted: false, completedAt: null, deletedAt: null }] };
+    if (pick(2)) {
+      settings.category = 'all';
+      settings.resourceCategories = { '305': 'cutting', '407': 'grinding' };
+      settings.processStates = {
+        cutting: { registeredFseibans: ['B', 'A', 'D'], uncheckedFseibans: [], alternatePartKeys },
+        grinding: { registeredFseibans: ['A', 'C', 'B'], uncheckedFseibans: ['B'], alternatePartKeys }
+      };
+    }
+    const hidden = new Set<string>();
+    let state = planningBoardLayoutState(null, settings), { now: at, seibanOrder } = settings;
+    for (const edit of edits) {
+      const id = seibans[pick(5)]!, kind = edit % 5;
+      if (kind === 0) { if (!hidden.delete(id)) hidden.add(id); }
+      else if (kind === 1) { seibanOrder = seibanOrder.filter(value => value !== id); seibanOrder = seibanOrder.toSpliced(pick(5), 0, id); }
+      else if (kind === 4) { const i = pick(all.length); all = all.with(i, { ...all[i]!, alternateRank: pick(8), orderPinned: !!pick(2) }); }
+      else { const due = pick(3) ? `2026-12-${10 + pick(20)}` : null; all = all.map(row => row.fseiban === id && (kind === 2 || row.fhincd === 'P0') ? { ...row, effectiveDueDate: due, version: row.version + 1 } : row); }
+      if (!pick(6)) at = new Date(at!.getTime() + 30000);
+      const options = { ...settings, now: at, seibanOrder, items: all.filter(row => !hidden.has(row.fseiban)) };
+      const changed = planningBoardLayoutState(state, options);
+      expect(changed.layout).toEqual(buildPlanningBoardGanttLayout(options));
+      total++;
+      if ([...changed.index!.lanes].some(([key, lane]) => lane.stored === state.index!.lanes.get(key)?.stored)) patched++;
+      state = changed;
+    }
+  }), { seed: 28122027, numRuns: 400 });
+  expect(patched / total).toBeGreaterThan(0.3);
+});
+
+it('rebuilds at JST midnight even before the today label changes', () => {
+  const options = board([item(1), item(2, '407')]);
+  const previous = planningBoardLayoutState(null, { ...options, now: new Date('2026-12-26T23:59:59+09:00') });
+  const next = { ...options, now: new Date('2026-12-27T00:00:00+09:00') };
+  const state = planningBoardLayoutState(previous, next);
+  expect(state.index!.slot).not.toBe(previous.index!.slot);
+  expect(state.layout).toEqual(buildPlanningBoardGanttLayout(next));
 });

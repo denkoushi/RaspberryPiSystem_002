@@ -164,11 +164,12 @@ export function KioskScreenWatchHost() {
   const { pathname } = useLocation();
   const [clientKey, setClientKey] = useState(getResolvedClientKey);
   useEffect(() => {
-    const check = () => setClientKey(getResolvedClientKey());
+    // React queues even an unchanged value until the next render, which may never come.
+    const check = () => { const next = getResolvedClientKey(); if (next !== clientKey) setClientKey(next); };
     const timer = window.setInterval(check, 2000);
     window.addEventListener('storage', check);
     return () => { window.clearInterval(timer); window.removeEventListener('storage', check); };
-  }, []);
+  }, [clientKey]);
   return pathname.startsWith('/kiosk') && clientKey
     ? <ScreenWatchHost key={clientKey} clientKey={clientKey} /> : null;
 }

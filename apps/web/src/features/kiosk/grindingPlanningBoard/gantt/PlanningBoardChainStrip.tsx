@@ -6,6 +6,7 @@ import { normalizeMachineName } from '../../productionSchedule/machineName';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { isPlanningBoardWriteBlocked } from '../offline/planningBoardWriteGate';
 import { pageZoom } from '../pageZoom';
+import { PlanningBoardCompletionBlockedContext } from '../planningBoardCompletionBlocked';
 import { PlanningBoardCompletionButton } from '../PlanningBoardCompletionButton';
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 import { PlanningBoardPiecePopover } from '../PlanningBoardPiecePopover';
@@ -65,6 +66,7 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, seibanCo
   const { gate, frozen: offline } = usePlanningBoardOffline();
   const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const nonconformities = useContext(PlanningBoardNonconformitiesContext);
+  const completionBlockedItemIds = useContext(PlanningBoardCompletionBlockedContext);
   const processes = new Map<string, ChainStripBar[]>();
   for (const bar of bars) {
     const key = planningBoardProcessGroupKey(bar.item);
@@ -93,9 +95,10 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, seibanCo
         const current = !item.isCompleted && currentItemId === item.itemId;
         const imported = item.completionSource === 'import';
         const pending = disabled || completionPendingItemIds?.has(item.itemId);
+        const completionBlocked = disabled || completionBlockedItemIds.has(item.itemId);
         const machine = ganttResourceLabel(normalizeMachineName(resource), resourceNameMap[resource]);
         const press = item.isCompleted
-          ? onCompleteToggle && !imported && !pending ? () => setUndoFor(undoFor === item.itemId ? null : item.itemId) : undefined
+          ? onCompleteToggle && !imported && !completionBlocked ? () => setUndoFor(undoFor === item.itemId ? null : item.itemId) : undefined
           : () => { setUndoFor(null); onStep(bar); };
         const machineClass = clsx('text-[13px]', item.isCompleted ? 'text-slate-400' : current ? 'font-bold text-slate-900' : 'font-bold text-slate-700');
         const stepLabel = `工順${item.processOrder} ${quantity ? `${quantity} ` : ''}${machine}`;
@@ -117,11 +120,11 @@ export function PlanningBoardChainStrip({ ref, bottom, selectedItemIds, seibanCo
               {quantity && <span className="text-sm font-bold tabular-nums">{quantity}</span>}{machine}
             </span>}
             {item.isCompleted ? (undoFor === item.itemId && onCompleteToggle && !imported
-              ? <button type="button" data-planning-board-piece-write="completion" disabled={pending} aria-disabled={frozen || undefined}
+              ? <button type="button" data-planning-board-piece-write="completion" disabled={completionBlocked} aria-disabled={frozen || undefined}
                 className="h-7 shrink-0 rounded border-2 border-[#b91c1c] bg-white px-2 font-bold text-[#b91c1c]"
                 onClick={() => { setUndoFor(null); onCompleteToggle(item, 'incomplete'); }}>戻す</button>
               : <span className="text-sm" title={imported ? '取込で完了' : undefined}>{imported ? '取込' : '✓'}</span>)
-              : onCompleteToggle && <PlanningBoardCompletionButton item={item} onToggle={onCompleteToggle} tone="light" disabled={pending} />}
+              : onCompleteToggle && <PlanningBoardCompletionButton item={item} onToggle={onCompleteToggle} tone="light" disabled={disabled} />}
             {mount && !item.isCompleted && (!canMount || canMount(item)) && <button type="button" aria-label="取り付け"
               aria-pressed={item.mountedResourceCd === resource} aria-disabled={frozen || undefined}
               disabled={pending || mount.disabled || resource !== item.effectiveResourceCd}

@@ -16,6 +16,9 @@ vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async 
 vi.mock('../../../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 vi.mock('idb', () => ({ openDB: vi.fn() }));
+vi.mock('./planningBoardOutboxCheck.worker?worker&inline', () => ({ default: class {
+  constructor() { return new Worker('check'); }
+} }));
 
 const base = { devicePartition: 'd', siteKey: 's', plant: 'sendai', scheduleSource: 'both', category: 'grinding',
   board: { siteKey: 's', sourceRevision: 'v1', items: [{ itemId: 'a', itemRevision: 'r1' }] } } as unknown as Confirmed;
@@ -29,6 +32,7 @@ const current = vi.fn();
 describe.each([false, true])('split=%s', writeSplitRecord => {
 let boards = new Map<string, unknown>();
 let boardWrites = 0;
+let boardReads = 0;
 const transaction = vi.fn();
 const create = (split = writeSplitRecord) => createPlanningBoardOutbox('d', { writeSplitRecord: split, send, changed, canSend, current });
 let stored: OutboxData | undefined;
@@ -39,7 +43,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   stored = undefined;
   boards = new Map();
-  boardWrites = 0;
+  boardWrites = boardReads = 0;
   vi.mocked(api.get).mockResolvedValue({ data: { registeredFseibans: [], laneRevisions: { x: 'l2' }, ...base.board, category: base.category } });
   vi.mocked(api.post).mockImplementation(async () => ({ data: { siteKey: 's', serverTime: Date.now(), times: {} } }));
   quota = false;
@@ -49,6 +53,7 @@ beforeEach(() => {
   current.mockReset().mockReturnValue(true);
   marker = undefined;
   const get = async (key: string) => {
+    if (key.startsWith('outbox-board:')) boardReads++;
     const value = key === 'd' ? stored : key === 'outbox-version:d' ? marker : boards.get(key);
     if (value instanceof DOMException) throw value;
     return structuredClone(value);
@@ -58,7 +63,7 @@ beforeEach(() => {
     const next = new Map(boards);
     let staged = stored, stagedMarker = marker;
     let aborted = false;
-    return { store: { get, delete: async (key: string) => next.delete(key), put: async (data: OutboxData | string, key: string) => {
+    return { store: { get, getKey: async (key: string) => boards.has(key) ? key : undefined, delete: async (key: string) => next.delete(key), put: async (data: OutboxData | string, key: string) => {
         if (key.startsWith('outbox-board:')) { boardWrites++; next.set(key, structuredClone(data)); return; }
         if (typeof data === 'string') stagedMarker = data; else staged = structuredClone(data);
       } },
@@ -70,7 +75,7 @@ beforeEach(() => {
       } };
   } } as unknown as Awaited<ReturnType<typeof openDB>>);
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it('reopens pending and accepted boards without rewriting unchanged rows', async () => {
   const box = create();
@@ -251,6 +256,55 @@ if (writeSplitRecord) {
     expect(boards.size).toBe(0);
   });
 
+  it('shares cutting and all bases and restores the same changed row after five minutes', async () => {
+    const writer = openOutbox('d', changed, () => true);
+    const cutting = { ...base.board, category: 'cutting' as const,
+      items: ['common', 'edited'].map(itemId => ({ ...base.board.items[0]!, itemId })) };
+    await writer.commit(data => {
+      data.bases.cutting = cutting;
+      data.bases.all = { ...structuredClone(cutting), category: 'all' };
+    });
+    expect(boards.size).toBe(2);
+    const edited = { ...cutting.items[1]!, itemRevision: 'r2' };
+    await writer.commit(data => {
+      data.bases.cutting = { ...cutting, items: [cutting.items[0]!, edited] };
+    });
+    expect(boards.size).toBe(2);
+    const box = openOutbox('d', changed, () => true);
+    const first = await box.read();
+    expect(first.bases.cutting.items[0]).toBe(first.bases.all.items[0]);
+    expect(first.bases.cutting.items[1]).toStrictEqual(edited);
+    expect(first.bases.all.items[1]).toStrictEqual(cutting.items[1]);
+    // Another tab changes the record.
+    await openOutbox('d', changed, () => true).commit(data => { data.pairs = { s: [] }; });
+    vi.setSystemTime(Date.now() + 300_000);
+    const second = await box.read();
+    expect(second).not.toBe(first);
+    expect(second.bases.cutting.items[1]).toBe(first.bases.cutting.items[1]);
+    expect(second.bases.all.items[1]).toBe(first.bases.all.items[1]);
+  });
+
+  it('neither decodes the boards again nor replaces the data when a full read finds the same record', async () => {
+    const writer = openOutbox('d', changed, () => true);
+    await writer.commit(data => { data.bases.s = base.board; data.resourceCapacity = { s: {} } as never; });
+    await writer.commit(data => { data.bases.s = { ...base.board, snapshotId: 'next' }; });
+    const box = openOutbox('d', changed, () => true);
+    const first = await box.read();
+    boardReads = 0;
+    vi.setSystemTime(Date.now() + 300_000);
+    expect(await box.read()).toBe(first);
+    const own = await box.commit(data => { data.pairs = { s: [] }; });
+    vi.setSystemTime(Date.now() + 300_000);
+    expect(await box.read()).toBe(own);
+    expect(boardReads).toBe(0);
+    // A save that starts from a full read must not edit the data the screen is using.
+    vi.setSystemTime(Date.now() + 300_000);
+    const before = structuredClone(own);
+    await box.commit(data => { data.sequence = 7; data.resourceCapacity!.s = {} as never; });
+    expect(own).toStrictEqual(before);
+    expect(boardReads).toBe(0);
+  });
+
   it('keeps the rows it already has when a full read finds the same boards', async () => {
     const other = { ...base.board, siteKey: 'other', items: base.board.items.map(row => ({ ...row })) };
     const writer = openOutbox('d', changed, () => true);
@@ -258,10 +312,10 @@ if (writeSplitRecord) {
     await writer.commit(data => { data.bases.s = { ...base.board, snapshotId: 'next' }; });
     const box = openOutbox('d', changed, () => true);
     const first = await box.read();
-    vi.setSystemTime(Date.now() + 300_000);
+    await writer.commit(data => { data.pairs = { s: [] }; });
     const second = await box.read();
     expect(second).not.toBe(first);
-    expect(second).toStrictEqual(first);
+    expect(second).toStrictEqual({ ...first, pairs: { s: [] } });
     expect(second.bases.s.items).toBe(first.bases.s.items);
     expect(second.bases.other).toBe(first.bases.other);
     vi.setSystemTime(Date.now() + 300_000);
@@ -270,7 +324,7 @@ if (writeSplitRecord) {
     expect(saved.bases.s.items).toBe(first.bases.s.items);
     vi.setSystemTime(Date.now() + 300_000);
     expect((await box.read()).bases.added.items).toBe(added.items);
-    // The rows come from memory only while the stored board is still readable.
+    // The rows come from memory only while the board is still stored.
     boards.delete([...boards.keys()].find(key => (boards.get(key) as { board: { siteKey: string } }).board.siteKey === 'other')!);
     vi.setSystemTime(Date.now() + 300_000);
     expect(Object.keys((await box.read()).bases)).toEqual(['s', 'added']);
@@ -329,6 +383,39 @@ if (writeSplitRecord) {
     expect((await create().read()).bases[scopeKey(base)]).toStrictEqual(board);
   });
 }
+
+if (writeSplitRecord) it.each([['broken', { board: {} }], ['unreadable', new DOMException('lost', 'UnknownError')]])('notices a %s board kept by an open page after the background check', async (_name, damage) => {
+  const posted: string[][] = [];
+  const workers: { onmessage?: (event: { data: string[] }) => void }[] = [];
+  vi.stubGlobal('Worker', class {
+    onmessage?: (event: { data: string[] }) => void;
+    constructor() { workers.push(this); }
+    postMessage(keys: string[]) { posted.push(keys); }
+    terminate() { /* nothing to stop */ }
+  });
+  const box = create();
+  await box.enqueue(rank());
+  await box.read();
+  const id = stored!.operations[0].operationId;
+  const key = [...boards.keys()][0];
+  boards.set(key, damage);
+  vi.advanceTimersByTime(300_000);
+  expect((await box.read()).bases[scopeKey(base)]).toEqual(base.board);
+  expect(posted).toEqual([[key]]);
+  vi.advanceTimersByTime(300_000);
+  await box.savePairs('s', []);
+  expect(posted).toEqual([[key], [key]]);
+  workers[1].onmessage!({ data: [key] });
+  const pending = box.read();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect((await pending).bases).toEqual({});
+  await box.restoreBase(scopeKey(base), base.board);
+  const reopened = await create().read();
+  expect(reopened.bases[scopeKey(base)]).toEqual(base.board);
+  expect(reopened.operations).toMatchObject([{ operationId: id }]);
+  expect(boards.has(key)).toBe(false);
+  expect(boards.size).toBe(1);
+});
 
 if (writeSplitRecord) it.each(['missing', 'broken', 'unreadable'])('resumes the original operation after a %s board is supplied again', async damage => {
   await create().enqueue(rank());

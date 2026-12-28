@@ -4,6 +4,7 @@ import { deleteDB, openDB } from 'idb';
 import { getResolvedClientKey } from '../../../../api/client';
 import { reportKioskException } from '../../errorTelemetry';
 import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
+import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
 import { difference, restore as restoreBoard } from './planningBoardDifference';
 import SnapshotWorker from './planningBoardSnapshot.worker?worker&inline';
@@ -240,6 +241,7 @@ export function createPlanningBoardSnapshotStore() {
       let previousKey: string | undefined;
       for (const { ref, base, delta } of entries) {
         if (!valid(base, pointer)) continue;
+        internPlanningBoard(base.board);
         const restored = overlay(base, ref, delta);
         if (!restored) damagedDeltas.add(ref);
         const snapshot = restored ?? base;
@@ -463,6 +465,7 @@ export function createPlanningBoardSnapshotStore() {
           const previous = typeof pointer.current === 'string' ? pointer.current : pointer.previous;
           await pointers.put({ ...pointer, current: ref, previous, display: selected.display }, id);
           await tx.done;
+          internPlanningBoard(target.board);
           if (!overlay(target, ref, delta)) damagedDeltas.add(ref);
           verified = { ref, base: target, at: Date.now() };
           currentRef = ref;

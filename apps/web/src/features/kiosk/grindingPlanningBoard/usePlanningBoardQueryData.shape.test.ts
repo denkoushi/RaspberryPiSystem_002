@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { setFlagsFromString } from 'node:v8';
 
+import { replaceEqualDeep } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
 
 import { sharePlanningBoardItem } from './usePlanningBoardQueryData';
@@ -41,4 +42,25 @@ it('reuses unchanged nested values, leaves the incoming row alone and returns th
   expect(item.detail).toBe(incomingDetail);
   expect(item.marks).not.toBe(before.marks);
   expect(sharePlanningBoardItem(before, row(rowText(0)))).toBe(before);
+});
+
+it('matches replaceEqualDeep identity for nested JSON, key presence and undefined values', () => {
+  const cases: [unknown, unknown][] = [
+    [{ a: [null, { b: 1 }], c: undefined }, { c: undefined, a: [null, { b: 1 }] }],
+    [[{ a: 1 }], [{ a: 2 }]],
+    [[1, 2], [2, 1]],
+    [[null], []],
+    [[1], { 0: 1 }],
+    [null, undefined],
+    [{ a: undefined }, {}],
+    [{ a: undefined }, { b: undefined }],
+    [{ a: 1 }, { a: 1, b: null }],
+    [{ a: 1 }, { b: 1 }]
+  ];
+  for (const [left, right] of cases) {
+    const before = { itemId: 'a', value: left };
+    const item = { itemId: 'a', value: right };
+    expect(sharePlanningBoardItem(before, item) === before).toBe(replaceEqualDeep(before, item) === before);
+    expect(sharePlanningBoardItem(item, before) === item).toBe(replaceEqualDeep(item, before) === item);
+  }
 });

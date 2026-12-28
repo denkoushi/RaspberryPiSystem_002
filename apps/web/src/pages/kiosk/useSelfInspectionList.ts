@@ -70,6 +70,7 @@ function mapEligibleRow(row: ProductionScheduleRow): SelfInspectionCandidateRow 
     resourceCd: String(rowData.FSIGENCD ?? '').trim(),
     fhincd: String(rowData.FHINCD ?? '').trim(),
     fhinmei: String(rowData.FHINMEI ?? '').trim(),
+    fkojun: String(rowData.FKOJUN ?? '').trim() || null,
     machineName: typeof row.resolvedMachineName === 'string' ? row.resolvedMachineName.trim() : null,
     updatedAt: row.updatedAt ?? null,
     processGroup: normalizeInspectionDrawingProcessGroup(row.partMeasurementProcessGroup),

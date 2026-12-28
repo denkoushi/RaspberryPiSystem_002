@@ -24,6 +24,7 @@ import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/
 import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOutbox';
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
+import { PlanningBoardCompletionBlockedContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardCompletionBlocked';
 import { planningBoardDisplayRanks, PlanningBoardDisplayRanksContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardDisplayRanks';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
 import { useItemPass } from '../../features/kiosk/grindingPlanningBoard/planningBoardItemChanges';
@@ -66,26 +67,24 @@ import type {
   GrindingPlanningBoardResponse, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardDueRequest, GrindingPlanningBoardSpecialDueKind
 } from '@raspi-system/shared-types';
 
-/** Keep chip inputs stable across moves without keeping the bars. */
+/** Chip requests are sorted by the server key, so only part membership matters here. */
 function usePartStableItems(items: GrindingPlanningBoardItem[]) {
   type Part = Pick<GrindingPlanningBoardItem, 'fseiban' | 'fhincd' | 'productNo'>;
-  const part = ({ fseiban, fhincd, productNo }: GrindingPlanningBoardItem) => ({ fseiban, fhincd, productNo });
-  const parts = useItemPass<Part[]>(items, [], previous => {
-    if (!previous) return items.map(part);
-    let result = previous.value;
-    for (const { index, item } of previous.changes) {
-      if (planningBoardPartFieldsKey(result[index]!) === planningBoardPartFieldsKey(item)) continue;
-      if (result === previous.value) result = result.slice();
-      result[index] = part(item);
+  const last = useRef<Map<string, Part> | undefined>(undefined);
+  const parts = useItemPass<Map<string, Part>>(items, [], previous => {
+    if (previous?.changes.every(({ before, item }) => planningBoardPartFieldsKey(before) === planningBoardPartFieldsKey(item))) return previous.value;
+    const found = new Map<string, Part>();
+    for (const item of items) {
+      const key = planningBoardPartFieldsKey(item);
+      if (!found.has(key)) found.set(key, { fseiban: item.fseiban, fhincd: item.fhincd, productNo: item.productNo });
     }
-    return result;
+    const old = last.current;
+    if (!old || old.size !== found.size) return found;
+    for (const key of found.keys()) if (!old.has(key)) return found;
+    return old;
   });
-  // A read that changes many bars at once still leaves most parts lists as they were.
-  const last = useRef(parts);
-  const stable = useMemo(() => last.current.length === parts.length && last.current.every((old, i) => planningBoardPartFieldsKey(old) === planningBoardPartFieldsKey(parts[i]!))
-    ? last.current : parts, [parts]);
-  useLayoutEffect(() => { last.current = stable; }, [stable]);
-  return stable;
+  useLayoutEffect(() => { last.current = parts; }, [parts]);
+  return useMemo(() => [...parts.values()], [parts]);
 }
 
 function useBoardFocus() {
@@ -277,11 +276,11 @@ export function PlanningBoardPage() {
     setCompletionNotice({ item, opNo });
   });
   const onIncomplete = useLatestCallback(() => setCompletionNotice(null));
-  const { displayItems: liveDisplayItems, hiddenCompletedItems, shelfPendingItemIds, completionPendingParentIds, completionPendingItemIds, toggleCompletion, mountActions, clearPieceCompletion } = usePlanningBoardCompletion({
+  const { displayItems: liveDisplayItems, hiddenCompletedItems, completionBlockedItemIds, completionPendingParentIds, completionPendingItemIds, toggleCompletion, mountActions, clearPieceCompletion } = usePlanningBoardCompletion({
     localBase, data: response, boardQuery, category, plant, scheduleSource, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, saveMount: updateOverridesAsync, notify, onCompleted, onIncomplete
   });
-  const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, shelfPendingItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
+  const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionBlockedItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
   const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
 
@@ -738,12 +737,12 @@ export function PlanningBoardPage() {
       />
       {completionNotice && <div role="status" className="fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-3 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">
         <span>完了にしました</span>
-        <button type="button" className="min-h-7 rounded border border-emerald-300 px-2 disabled:opacity-60" disabled={interactionLocked || writeBlocked || completionPendingItemIds.has(completionNotice.item.itemId)}
+        <button type="button" className="min-h-7 rounded border border-emerald-300 px-2 disabled:opacity-60" disabled={interactionLocked || writeBlocked || completionBlockedItemIds.has(completionNotice.item.itemId)}
           onClick={() => { if (!gate.attemptLocal()) return; void toggleCompletion(completionNotice.item, 'incomplete', completionNotice.opNo); setCompletionNotice(null); }}>↶ 戻す</button>
       </div>}
       {scanNotice && <p role="status" className="pointer-events-none fixed left-1/2 top-16 z-[90] -translate-x-1/2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">{scanNotice.text}</p>}
       {boardQuery.isError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
-      <PlanningBoardDisplayRanksContext.Provider value={displayRanks}><MovedBarContext.Provider value={movedBar.place}><PlanningBoardPageView
+      <PlanningBoardCompletionBlockedContext.Provider value={completionBlockedItemIds}><PlanningBoardDisplayRanksContext.Provider value={displayRanks}><MovedBarContext.Provider value={movedBar.place}><PlanningBoardPageView
         onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
         colorBySeiban={colorBySeiban} registeredFseibans={registeredFseibans} gantt={gantt} ganttLayout={ganttLayout}
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
@@ -759,7 +758,7 @@ export function PlanningBoardPage() {
         openFseibans={openFseibans} scanFocusKey={scanFocusKey} visibleItems={visibleItems}
         moveResourceByDrag={moveResourceByDrag} specialDueMode={specialDueMode} updateSpecialDue={updateSpecialDue}
         nowMs={nowMs} resourceDragDisabled={resourceDragDisabled}
-      /></MovedBarContext.Provider></PlanningBoardDisplayRanksContext.Provider>
+      /></MovedBarContext.Provider></PlanningBoardDisplayRanksContext.Provider></PlanningBoardCompletionBlockedContext.Provider>
       <PlanningBoardSeibanDrawerController
         ref={drawerRef}
         plant={plant}

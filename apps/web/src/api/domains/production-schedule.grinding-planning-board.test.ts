@@ -231,12 +231,29 @@ describe('grinding planning board requests', () => {
       post.mockResolvedValue({ data: { chipsByPartKey: { a: chip('a') }, version: 'v1' } });
       await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
       await getKioskGrindingPlanningBoardProcessChips({ parts }, 'both');
+      await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
+      expect(sentVersions()).toEqual(['', '', 'v1']);
       terminal.key = 'terminal-b';
       await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
       terminal.key = 'terminal-a';
-      expect(sentVersions()).toEqual(['', '', '']);
+      expect(sentVersions()).toEqual(['', '', 'v1', '']);
       await getKioskGrindingPlanningBoardProcessChips({ parts }, 'general');
-      expect(sentVersions()).toEqual(['', '', '', 'v1']);
+      expect(sentVersions()).toEqual(['', '', 'v1', '', 'v1']);
+    });
+
+    it('drops the answers of part lists before the last two', async () => {
+      post.mockResolvedValue({ data: { chipsByPartKey: { a: chip('a') }, version: 'v1' } });
+      const list = (n: number) => [part(`import-${n}`), ...Array.from({ length: 1000 }, (_, i) => part(`kept-${i}`))];
+      const read = async (n: number) => {
+        post.mockClear();
+        await getKioskGrindingPlanningBoardProcessChips({ parts: list(n) }, 'general');
+        return sentVersions();
+      };
+      expect(await read(1)).toEqual(['', '']);
+      expect(await read(2)).toEqual(['', 'v1']); // Only the first batch differs here.
+      expect(await read(1)).toEqual(['v1', 'v1']);
+      expect(await read(3)).toEqual(['', 'v1']);
+      expect(await read(2)).toEqual(['', 'v1']);
     });
 
     it('still works with an old server that sends no version', async () => {

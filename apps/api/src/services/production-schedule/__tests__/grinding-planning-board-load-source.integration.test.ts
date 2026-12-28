@@ -310,6 +310,22 @@ it.skipIf(!url || ['/', '/postgres', '/borrow_return', '/template1'].includes(ne
       await query();
       expect(reads).toHaveBeenCalledOnce();
       expect(reads.mock.calls[0]![2]?.seibans).toEqual(new Set(['', ...dayRows.slice(1).map(r => r.rowData.FSEIBAN)]));
+
+      const following = new Date('2098-01-03T00:00:00+09:00');
+      await seen.updateMany({
+        where: { dataHash: { in: [dataHash, dayRows[0]!.dataHash, dayRows[2]!.dataHash] } }, data: { lastSeenAt: following }
+      });
+      await query();
+      await db.$transaction([
+        db.csvDashboardIngestRun.create({ data: {
+          csvDashboardId, messageId: ids[2]!, status: 'COMPLETED', scheduleDayCompletedAt: following, sourceReceivedAt: following
+        } }),
+        db.$executeRaw`SELECT "bump_production_schedule_raw_revision"()`
+      ]);
+      reads.mockClear();
+      await query();
+      expect(reads).toHaveBeenCalledOnce();
+      expect(reads.mock.calls[0]![2]?.seibans).toEqual(new Set(['', edit.rowData.FSEIBAN]));
     } finally {
       env.GRINDING_PLANNING_BOARD_LOAD_SOURCE_CACHE_ENABLED = enabled;
       reads.mockRestore();

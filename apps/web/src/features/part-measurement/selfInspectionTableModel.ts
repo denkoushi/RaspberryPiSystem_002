@@ -28,6 +28,7 @@ export type SelfInspectionCandidateDisplaySource = {
   resourceCd: string;
   fhincd: string;
   fhinmei: string;
+  fkojun?: string | null;
   machineName: string | null;
   updatedAt: string | null;
   processGroup: PartMeasurementProcessGroup;
@@ -56,6 +57,7 @@ type SelfInspectionTableRowBase = {
   fseiban: string | null;
   machineName: string | null;
   fhinmei: string;
+  fkojun?: string | null;
   resourceCd: string;
   resourceLabel: string;
   updatedAt: string | null;
@@ -327,6 +329,7 @@ export function presentSelfInspectionSessionRow(
     fseiban: session.fseiban,
     machineName: normalizeSelfInspectionMachineName(session.machineName),
     fhinmei: session.fhinmei,
+    fkojun: session.fkojun?.trim() || null,
     resourceCd: session.resourceCd,
     resourceLabel,
     updatedAt: session.updatedAt,
@@ -380,6 +383,7 @@ export function presentSelfInspectionCandidateRow(
     fseiban: candidate.fseiban,
     machineName: normalizeSelfInspectionMachineName(candidate.machineName),
     fhinmei: candidate.fhinmei,
+    fkojun: candidate.fkojun?.trim() || null,
     resourceCd: candidate.resourceCd,
     resourceLabel,
     updatedAt: candidate.updatedAt,

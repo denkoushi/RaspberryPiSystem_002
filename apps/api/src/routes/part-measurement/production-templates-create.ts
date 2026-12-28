@@ -47,6 +47,7 @@ export function registerProductionTemplateCreateRoutes(app: FastifyInstance, dep
         fkojun: body.fkojun,
         name: body.name,
         items: body.items,
+        saveId: body.saveId,
         placementFeedback: body.placementFeedback,
         visualTemplateId: body.visualTemplateId ?? null,
         templateScope,

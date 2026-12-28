@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { getResolvedClientKey } from '../../../../api/client';
 import { reportKioskException } from '../../errorTelemetry';
+import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
 import { clearPlanningBoardLocalSnapshots, createPlanningBoardSnapshotStore, MAX_SAVED_PLANNING_BOARD_SCOPES, normalizeScope } from './planningBoardSnapshotStore';
 import { mockSnapshotDb } from './planningBoardSnapshotTestDb';
@@ -247,6 +248,21 @@ const reopen = () => createPlanningBoardSnapshotStore().restore();
 
 const deltaKey = () => pointer().current + ':delta';
 const currentDelta = () => Reflect.get(db.snapshots.get(deltaKey())!, 'delta');
+
+it('shares startup rows with a later page and distinguishes missing keys and array order', async () => {
+  const input = snapshot('startup');
+  input.board.items = [{ ...row('startup'), completedOpNos: [1, 2] }];
+  await store.save(input);
+  const restored = (await reopen())!.board.items[0]!;
+  const page = structuredClone(input.board);
+  expect(internPlanningBoard(page).items[0]).toBe(restored);
+  for (const patch of [{ ops: undefined }, { completedOpNos: [2, 1] }]) {
+    const incoming = { ...page.items[0]!, ...patch };
+    const result = internPlanningBoard({ ...page, items: [incoming] }).items[0];
+    expect(result).not.toBe(restored);
+    expect(result).toStrictEqual(incoming);
+  }
+});
 
 it('writes only a delta and lastDisplayed for one edit and restores cumulative row and auxiliary changes', async () => {
   const base = snapshot('one');

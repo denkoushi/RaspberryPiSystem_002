@@ -827,6 +827,17 @@ describe('KioskSelfInspectionPage HID scan workflow', () => {
     expect(await screen.findByText('digital input opened')).toBeInTheDocument();
   });
 
+  it('tells apart candidates that differ only in the process order', async () => {
+    const { rowData } = buildScheduleRow();
+    scheduleRows = ['210', '220'].map((FKOJUN) => buildScheduleRow({ id: `row-${FKOJUN}`, rowData: { ...rowData, FKOJUN } }));
+    renderPage();
+
+    await scanHidText('0002178005');
+
+    expect(await screen.findByLabelText('工順 210')).toBeInTheDocument();
+    expect(screen.getByLabelText('工順 220')).toBeInTheDocument();
+  });
+
   it('issues a paper report from the shared workflow modal', async () => {
     scheduleRows = [buildScheduleRow()];
     renderPage();

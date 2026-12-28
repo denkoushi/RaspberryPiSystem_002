@@ -37,6 +37,7 @@ function sessionTarget(session: SelfInspectionSessionSummaryDto) {
     fseiban: session.fseiban ?? '',
     fhincd: session.fhincd,
     fhinmei: session.fhinmei,
+    fkojun: session.fkojun,
     machineName: session.machineName,
     resourceCd: session.resourceCd,
     scheduleRowId: session.scheduleRowId ?? '',
@@ -160,7 +161,9 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
         return <button key={row.id} className="tsi-row" onClick={() => list.openInspectionRow(row)}>
           <span className="tsi-row-resource"><b>{row.resourceCd}</b>
             <small>{resourceName !== row.resourceCd && resourceName}</small></span>
-          <span className="tsi-row-part"><strong>{row.fhinmei}</strong>
+          <span className="tsi-row-part">
+            <span className="tsi-row-name"><strong>{row.fhinmei}</strong>
+              {row.fkojun && <span className="tsi-row-fkojun" aria-label={`工順 ${row.fkojun}`}>{row.fkojun}</span>}</span>
             <small>{row.fhincd}</small><small>{normalizeMachineName(row.machineName)}</small></span>
           <span className="tsi-row-order"><span>{row.fseiban}</span><small>{row.productNo}</small></span>
           {session && <time dateTime={session.updatedAt}>{formatTokyoDateTime(new Date(session.updatedAt)).slice(5).replace('-', '/')}</time>}

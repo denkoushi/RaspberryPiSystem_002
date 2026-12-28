@@ -99,7 +99,10 @@
 .tsi-row * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: var(--h); }
 .tsi-row > span { display: contents; }
 .tsi-row small { font-size: 18px; color: #a8b5c8; }
-.tsi-row strong { grid-area: 1 / 2; font-size: 21px; font-weight: 700; }
+.tsi-row strong, .tsi-row-fkojun { font-size: 21px; font-weight: 700; }
+.tsi-row-name { display: flex; grid-area: 1 / 2; gap: 1ch; min-width: 0; }
+.tsi-row-name > strong { min-width: 0; }
+.tsi-row-name > .tsi-row-fkojun { flex: none; overflow: visible; }
 .tsi-row b { font-size: 22px; font-weight: 800; }
 .tsi-row > b { grid-area: 1 / 7 / 3; text-align: right; }
 .tsi-row > b[data-long] { font-size: 17px; }
@@ -140,7 +143,7 @@
   .tsi-row > time { grid-area: 3 / 1; }
   .tsi-row-resource b { flex: none; }
   .tsi-row > .tsi-row-part { display: grid; grid-template: repeat(3, var(--h)) / minmax(0, 1fr); grid-area: 1 / 2 / 4; }
-  .tsi-row strong, .tsi-row-part small:nth-child(2), .tsi-row-part small:last-child { grid-area: auto; }
+  .tsi-row-name, .tsi-row-part small:nth-child(2), .tsi-row-part small:last-child { grid-area: auto; }
   .tsi-row > .tsi-row-stage { display: grid; grid-template: repeat(2, var(--h)) / minmax(0, 1fr); grid-area: 1 / 3 / 3; align-items: center; }
   .tsi-row em, .tsi-row-stage > span { grid-area: auto; }
   .tsi-row > b { grid-area: 3 / 3; }

@@ -9,6 +9,7 @@ import {
   useState
 } from 'react';
 
+import { internPlanningBoard, internPlanningBoardItem, sharePlanningBoard } from '../../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { normalizeLeaderboardContinueFailure } from '../../../features/kiosk/leaderOrderBoard/leaderboardContinueErrorPolicy';
 import { LEADER_BOARD_LEADER_PHASED_STALE_MS, LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../../../features/kiosk/leaderOrderBoard/performance/leaderBoardRefetchPolicy';
 import {
@@ -67,7 +68,8 @@ export function useKioskGrindingPlanningBoard(
 ) {
   return useQuery({
     queryKey: productionScheduleQueryKeys.grindingPlanningBoard(params),
-    queryFn: () => getKioskGrindingPlanningBoard(params!),
+    queryFn: async () => internPlanningBoard(await getKioskGrindingPlanningBoard(params!)),
+    structuralSharing: sharePlanningBoard,
     enabled: (options?.enabled ?? true) && Boolean(params),
     refetchInterval: options?.refetchIntervalMs ?? 30000,
     staleTime: options?.staleTime,
@@ -315,10 +317,10 @@ export function useKioskGrindingPlanningBoardProgressive(
             throw new Error('表示中の生産日程が更新されました。再読み込みしてください。');
           }
           const seen = new Set(items.map((item) => item.itemId));
-          const pageItems = page.items.filter((item) => {
+          const pageItems = page.items.map((item) => {
             if (seen.has(item.itemId)) throw new Error('生産日程のページに重複があります。再読み込みしてください。');
             seen.add(item.itemId);
-            return true;
+            return internPlanningBoardItem(item, initial.category);
           });
           items = [...items, ...pageItems];
           previousCursor = nextCursor;
