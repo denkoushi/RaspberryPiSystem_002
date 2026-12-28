@@ -8,6 +8,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PNPM="${ROOT_DIR}/scripts/ci/pnpm-exact.sh"
 INSTALL_COLLECTIONS=0
+# Both sources below install this exact version.
+COMMUNITY_GENERAL_VERSION="14.1.0"
 
 usage() {
   cat <<'EOF'
@@ -52,7 +54,14 @@ echo "[deploy-contract] resolve repository pnpm toolchain before side effects"
 "$PNPM" --version
 
 if ((INSTALL_COLLECTIONS)); then
-  ansible-galaxy collection install community.general
+  # --no-deps: the only dependency serves inventory plugins this repository does
+  # not use, and resolving it needs Galaxy even when installing from GitHub.
+  if ! ansible-galaxy collection install --no-deps \
+    "community.general:${COMMUNITY_GENERAL_VERSION}"; then
+    echo "[deploy-contract] Galaxy is unavailable; install the same version from GitHub" >&2
+    ansible-galaxy collection install --no-deps \
+      "git+https://github.com/ansible-collections/community.general.git,${COMMUNITY_GENERAL_VERSION}"
+  fi
 elif ! ansible-galaxy collection list community.general 2>/dev/null \
   | grep -Eq '^community\.general[[:space:]]'; then
   echo "[ERROR] required Ansible collection is missing: community.general" >&2

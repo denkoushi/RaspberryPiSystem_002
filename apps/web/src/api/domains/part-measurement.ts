@@ -577,6 +577,11 @@ export async function authenticateSelfInspectionMeasurementActor(
   return data.authentication;
 }
 
+/** 返事が来ないまま止まると、その間は入力画面が押せない。共通の120秒を待たずに打ち切り、同じ内容を送り直す(useResendEntry)。 */
+const ENTRY_SAVE_TIMEOUT_MS = 10_000;
+/** 検査員の保存は送り直しをサーバーが見分けられず、自動で送り直さないので、作業者の10秒より長く待つ。 */
+const INSPECTOR_SAVE_TIMEOUT_MS = 30_000;
+
 export async function createSelfInspectionEntry(
   sessionId: string,
   body: {
@@ -591,6 +596,7 @@ export async function createSelfInspectionEntry(
     `/part-measurement/self-inspection/sessions/${sessionId}/entries`,
     body,
     {
+      timeout: ENTRY_SAVE_TIMEOUT_MS,
       headers: clientKey ? { 'x-client-key': clientKey } : undefined
     }
   );
@@ -612,6 +618,7 @@ export async function upsertSelfInspectionDraftEntry(
     `/part-measurement/self-inspection/sessions/${sessionId}/entries/draft`,
     body,
     {
+      timeout: ENTRY_SAVE_TIMEOUT_MS,
       headers: clientKey ? { 'x-client-key': clientKey } : undefined
     }
   );
@@ -633,6 +640,7 @@ export async function updateSelfInspectionEntry(
     `/part-measurement/self-inspection/sessions/${sessionId}/entries/${entryId}`,
     body,
     {
+      timeout: ENTRY_SAVE_TIMEOUT_MS,
       headers: clientKey ? { 'x-client-key': clientKey } : undefined
     }
   );
@@ -653,6 +661,7 @@ export async function createSelfInspectionInspectorEntry(
     `/part-measurement/self-inspection/sessions/${sessionId}/inspector-entries`,
     body,
     {
+      timeout: INSPECTOR_SAVE_TIMEOUT_MS,
       headers: clientKey ? { 'x-client-key': clientKey } : undefined
     }
   );
@@ -675,6 +684,7 @@ export async function updateSelfInspectionInspectorEntry(
     `/part-measurement/self-inspection/sessions/${sessionId}/inspector-entries/${entryId}`,
     body,
     {
+      timeout: INSPECTOR_SAVE_TIMEOUT_MS,
       headers: clientKey ? { 'x-client-key': clientKey } : undefined
     }
   );
@@ -698,6 +708,7 @@ export async function saveSelfInspectionInspectorJudgements(
     `/part-measurement/self-inspection/sessions/${sessionId}/inspector-entries/${entryId}/judgements`,
     body,
     {
+      timeout: INSPECTOR_SAVE_TIMEOUT_MS,
       headers: clientKey ? { 'x-client-key': clientKey } : undefined
     }
   );

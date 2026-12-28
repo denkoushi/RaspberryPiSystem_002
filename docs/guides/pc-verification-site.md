@@ -29,12 +29,14 @@ scripts/verification-site/site.sh run two-terminals
 scripts/verification-site/site.sh run self-inspection-review      # 自主検査の点検(後ろに S5 S9 のように番号を付けて選べる)
 scripts/verification-site/site.sh run inspection-drawing-review   # 検査図面の点検(同じく D1 D4 など)
 scripts/verification-site/site.sh run planning-board-review B6 B8s  # 製番ボードの点検(番号を分けて流す。後ろの s は stonebase01 の方式)
+scripts/verification-site/site.sh run viewer-tablet-review V1 V4    # 閲覧タブレットの自主検査・検査図面の点検(V11 は PW=<操作時パスワード> も付ける)
 scripts/verification-site/site.sh run --pace=home pace   # 速さを実機に合わせた設定で、4つの画面を開く秒を測る(次の節)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)
 scripts/verification-site/site.sh memory-compare <始まり1> <終わり1> <始まり2> <終わり2>   # 2つの時間帯のメモリを端末ごとに並べる(次の節)
 scripts/verification-site/site.sh import once        # 本番と同じ取り込みを1回流す(次の節)
 scripts/verification-site/site.sh import start --every 10   # 10分おきに流し続ける。止めるのは import stop
 scripts/verification-site/site.sh view               # Mac のブラウザで見る(表示された URL を開く)
+scripts/verification-site/site.sh view aiwa          # 閲覧タブレットの大きさと指の操作で開く(横向きは --yoko)
 scripts/verification-site/site.sh down               # 止める
 ```
 
@@ -82,6 +84,12 @@ scripts/verification-site/site.sh down               # 止める
 | stonebase01(開きっぱなし) | 圏外表示だけ | `client-key-kenshoba-stonebase01` |
 | sessaku01、kensakumain | 圏外表示だけ | `client-key-kenshoba-<名前>` |
 | aiwa(閲覧タブレット) | どちらも無し | `client-key-kenshoba-aiwa` |
+
+端末の大きさと指の有無は `scripts/verification-site/devices.json` に1か所で持つ(書いていない名前は 1920x1080 のマウス)。台本からは `openDevice('aiwa')` で開ける。足すときは、ここに1行と、`scenarios/lib.mjs` の `PORTS` に口を1つ足す。
+
+`site.sh view aiwa` は、Mac の Chrome を別の設定(一時フォルダ)で開き、幅 800 高さ 1280(`--yoko` は 1280x800)、マウスが指として働く形で `/kiosk/viewer` を出す。Mac の画面に収まるように縮めて表示する。窓を閉じるか Ctrl-C で、窓と ssh の口と一時フォルダが片付く。写しの aiwa に拠点が無いときは、`sanitize.sql` が stonebase01 の拠点を入れる。
+
+試せないこと(アプリの中だけの物): 撮影と文字の読み取り、アプリの先読みと写真の同期、夜と土日の黒い画面、画面の固定、アプリの自動更新。指の押しやすさ・速さ・現場の Wi-Fi は実機で見る。
 
 管理画面と納期の管理のパスワードは、PC が作った乱数で、`site.sh view` が表示する。検証場だけの値である。
 

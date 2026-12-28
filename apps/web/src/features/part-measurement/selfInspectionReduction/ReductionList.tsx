@@ -17,7 +17,7 @@ import {
 import type { SelfInspectionReductionVerdict } from '@raspi-system/shared-types';
 
 const GRID =
-  'grid grid-cols-[minmax(150px,1.1fr)_minmax(118px,0.75fr)_minmax(150px,1.3fr)_minmax(84px,0.5fr)_minmax(104px,0.6fr)_112px] items-center gap-x-3 px-4';
+  'grid grid-cols-[minmax(150px,1.1fr)_minmax(118px,0.75fr)_minmax(150px,1.3fr)_minmax(84px,0.5fr)_minmax(104px,0.6fr)_112px] items-center gap-x-3 px-4 max-[1399px]:grid-cols-[minmax(140px,1.1fr)_112px_minmax(110px,1.3fr)_84px_96px_96px] max-[1399px]:gap-x-2 max-[1399px]:px-3';
 
 export function ReductionList({
   rows,

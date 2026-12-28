@@ -1,6 +1,6 @@
 #!/bin/bash
 # 検証場の入口(Mac から呼ぶ)。使い方:
-#   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view | run [--pace=<home|factory>] <台本> [引数…]
+#   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view [<端末名> [--yoko]] | run [--pace=<home|factory>] <台本> [引数…]
 #   | import start|once [--every 分] [--changed 行] [--kinds …] | import stop(写しの行から作った CSV を本番と同じ取り込み口へ流す)
 #   | follow(本番の版・設定に追いつく) | release(手で載せた版の使い終わり) | refresh-data(本番の新しい写しへ替える)
 # follow と refresh-data だけは本番の Pi5 を読む(名前は環境変数 VERIFICATION_PROD_HOST か ~/.config/verification-site-prod-host)。
@@ -145,12 +145,48 @@ PY
   remote run ${pace:+"--pace=$pace"} "$rel" "$@"
 }
 
+# 端末の形(devices.json)に名前があれば、その入口の path を出す。無ければ使える名前を示して断る
+device_path() {
+  python3 - "$HERE/devices.json" "$1" <<'PY'
+import json, sys
+devices = json.load(open(sys.argv[1]))["devices"]
+if sys.argv[2] not in devices:
+    sys.exit("[kenshoba] %s は知らない端末です(使えるのは %s)" % (sys.argv[2], " / ".join(devices)))
+print(devices[sys.argv[2]]["path"])
+PY
+}
+
+# 引数なし: Mac のブラウザで見る口を作る。<端末名>: 加えて、その端末の大きさと指の操作をまねた Chrome の窓を開く(--yoko は横向き)
 cmd_view() {
+  local name='' yoko='' arg path='' sock
+  for arg in "$@"; do
+    case $arg in
+      --yoko) yoko=--yoko ;;
+      -*) die "使い方: site.sh view [<端末名> [--yoko]]" ;;
+      *) [[ -z $name ]] || die "使い方: site.sh view [<端末名> [--yoko]]"; name=$arg ;;
+    esac
+  done
+  [[ -z $yoko || -n $name ]] || die "--yoko は端末名と一緒に使います(例: site.sh view aiwa --yoko)"
+  if [[ -n $name ]]; then
+    path=$(device_path "$name") || exit 1
+    command -v node >/dev/null || die "Mac に node がありません"
+  fi
   sync_bin
-  local sock
   remote _view # 開く URL と、検証用のパスワードを出す
   sock=$(ssh "${SSH_OPTS[@]}" "$HOST" 'echo ~/kenshoba/sock/web.sock')
-  exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST"
+  if [[ -z $name ]]; then
+    exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST"
+  fi
+  ! nc -z 127.0.0.1 4480 2>/dev/null || die "4480 番はすでに使われています(別の view が動いていませんか)"
+  ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST" &
+  VIEW_SSH_PID=$! # local にすると、関数を抜けた後の trap から見えず、口が残る
+  trap 'kill "$VIEW_SSH_PID" 2>/dev/null || true' EXIT # 窓を閉じても Ctrl-C でも、ssh の口を残さない
+  trap 'exit 130' INT TERM HUP
+  until nc -z 127.0.0.1 4480 2>/dev/null; do
+    kill -0 "$VIEW_SSH_PID" 2>/dev/null || die "ssh の口を作れませんでした"
+    sleep 0.3
+  done
+  node "$HERE/view-device.mjs" --name "$name" --url "http://127.0.0.1:4480$path?clientKey=client-key-kenshoba-$name" ${yoko:+"$yoko"}
 }
 
 # ---- 本番に追いつく ----
@@ -328,7 +364,7 @@ main() {
   case $sub in
     up) cmd_up "$@" ;;
     run) cmd_run "$@" ;;
-    view) cmd_view ;;
+    view) cmd_view "$@" ;;
     down | status | memory | memory-compare | import | data) sync_bin; remote "$sub" "$@" ;;
     follow) cmd_follow ;;
     release) cmd_release ;;

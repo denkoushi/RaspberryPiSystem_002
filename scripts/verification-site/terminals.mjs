@@ -84,15 +84,23 @@ function paceOf(name) {
   return profiles[name];
 }
 
+// 端末の形(devices.json)。書いていない名前は 1920x1080 のマウス
+export function deviceOf(name) {
+  const { devices } = JSON.parse(fs.readFileSync(new URL('./devices.json', import.meta.url), 'utf8'));
+  return devices[name] ?? null;
+}
+
 export async function openTerminal({ name, clientKey, port, profileDir, path, clock = false, pace = process.env.PACE }) {
   const profile = paceOf(pace);
+  const form = deviceOf(name);
   const relay = await startRelay(port);
   const origin = `http://127.0.0.1:${port}`;
   const url = new URL(path, origin);
   url.searchParams.set('clientKey', clientKey);
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: true,
-    viewport: { width: 1920, height: 1080 },
+    viewport: form ? { width: form.width, height: form.height } : { width: 1920, height: 1080 },
+    ...(form?.touch ? { hasTouch: true, isMobile: true } : {}),
     locale: 'ja-JP',
     timezoneId: 'Asia/Tokyo',
     chromiumSandbox: false,

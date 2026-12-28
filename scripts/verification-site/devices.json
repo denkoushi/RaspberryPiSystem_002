@@ -1,0 +1,6 @@
+{
+  "_comment": "検証場で使う端末の形。名前・大きさ(縦向きの CSS px)・指の有無・入口を1か所で持つ。書いていない名前は 1920x1080 のマウス。AQUOS を足すときは、ここに1行足す(scenarios/lib.mjs の PORTS にも口を1つ)",
+  "devices": {
+    "aiwa": { "width": 800, "height": 1280, "touch": true, "path": "/kiosk/viewer" }
+  }
+}

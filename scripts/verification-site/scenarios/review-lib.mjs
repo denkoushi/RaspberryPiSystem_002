@@ -8,7 +8,8 @@ import { closeOpen, OUT, step } from './lib.mjs';
 const SLOW_SECONDS = 2;
 /** 台本が作る物の名前の頭(本番の図面と見分ける) */
 export const TEST_PREFIX = '検証台本';
-const only = new Set(process.argv.slice(2));
+// 流す番号に数えるのは番号の形の引数(V10b・B8s・S5・D1 など)だけ。PW=… や ONLYPLAIN、NOSLOT は選択に使わない
+const only = new Set(process.argv.slice(2).filter((a) => /^[A-Z]\d+[a-z]?$/.test(a)));
 let soft = [];
 
 export const obs = (id, row) => fs.appendFileSync(`${OUT}/observations.jsonl`, `${JSON.stringify({ t: new Date().toISOString(), id, ...row })}\n`);
