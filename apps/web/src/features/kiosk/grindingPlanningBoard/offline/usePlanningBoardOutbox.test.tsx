@@ -86,8 +86,14 @@ it('returns the enqueue ID and keeps recent completion replies only for the acti
   const reply = (operationId: string, operationType = 'completion', payload = {}, items = [row]) =>
     saved!({ operationId, operationType, targetIds: ['i'], payload } as unknown as Reply[0], { items } as unknown as Reply[1]);
   const box = view.result.current;
-  reply('own');
-  reply('move', 'rank');
+  const notify = vi.fn();
+  const unsubscribe = box.subscribeCompletion(notify);
+  const payload = { itemId: 'i', intent: 'complete' };
+  reply('own', 'completion', payload);
+  reply('own', 'completion', payload);
+  reply('move', 'rank', payload);
+  expect(notify).toHaveBeenCalledExactlyOnceWith(row, 'complete');
+  unsubscribe();
   expect(box.savedCompletion(row, 'own')).toBe(row);
   expect(box.savedCompletion(row, 'move')).toBeUndefined();
   for (let i = 0; i < 10; i++) reply(String(i));

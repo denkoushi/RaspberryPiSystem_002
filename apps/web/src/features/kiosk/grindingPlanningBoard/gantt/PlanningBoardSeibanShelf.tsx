@@ -122,6 +122,9 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
   onFocusSeiban: (seiban: string) => void;
 };
 
+// A press handled late may already have been released: let that queued event arrive before the hold counts.
+const QUEUED_RELEASE_MS = 50;
+
 // These outlive a render, so they stay outside the component: a closure there would keep that render's whole board.
 type ShelfBars = { entries: Map<string, GanttBar & { laneIndex?: number }>; placed: Set<string> };
 function shelfColumnBars(category: Props['category'], canRecordArrival: boolean, canRecordFirstProcessArrival: boolean) {
@@ -371,7 +374,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       ((category === 'grinding' && bar.item.arrived === false) || !atDestination(bar, { ids: [], resource: selectionDrop!.resource,
         targetId: selectionDrop!.bar?.item.itemId ?? null, placement: selectionDrop!.placement }));
   }));
-  const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement; longPress?: ReturnType<typeof setTimeout> } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement; pressedAt: number; longPress?: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
   const clearDrag = useCallback(() => {
     const previous = drag.current;
@@ -414,9 +417,9 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     const source = bars.get(id);
     if (!source || source.item.isCompleted) return;
     const ids = !single && activeSelected.has(id) ? [...bars.keys()].filter(id => activeSelected.has(id)) : [id];
-    drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, source, ids,
+    drag.current = { pressedAt: event.timeStamp, pointerId: event.pointerId, x: event.clientX, y: event.clientY, source, ids,
       allowed: allowedFor(ids), moving: new Set(ids), active: false, element: event.currentTarget,
-      longPress: single || event.isPrimary === false ? undefined : setTimeout(() => latestHandlers.current.completePressed(), LONG_PRESS_MS) };
+      longPress: single || event.isPrimary === false ? undefined : setTimeout(() => latestHandlers.current.completePressed(), Math.min(LONG_PRESS_MS, Math.max(QUEUED_RELEASE_MS, LONG_PRESS_MS - (performance.now() - event.timeStamp)))) };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const completable = (item: GanttBar['item']): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId);
@@ -447,6 +450,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const endDrag = (event: PointerEvent<HTMLButtonElement>) => {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
+    if (!current.active && current.longPress !== undefined && event.timeStamp - current.pressedAt >= LONG_PRESS_MS) completePressed();
     if (current.active) invalidateForwardDropCache();
     const drop = current.active ? getDrop?.(event.clientX, event.clientY, current.source, current.allowed, current.moving, entryMode) : null;
     clearDrag();
