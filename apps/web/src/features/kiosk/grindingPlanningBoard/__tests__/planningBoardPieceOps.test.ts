@@ -25,6 +25,7 @@ describe('withPieceOpResult', () => {
     const saved = withPieceOpResult(board, result([piece('p1'), piece('p2'), piece('p3')]));
     const response = JSON.parse(JSON.stringify(saved)) as Item[];
     expect(sharePlanningBoardItems(saved, response)).toBe(saved);
+    expect(saved.flatMap(item => Object.values(item))).not.toContain(undefined);
   });
 
   it('puts the pieces of a split where the parent was', () => {
@@ -32,13 +33,15 @@ describe('withPieceOpResult', () => {
     expect(ids(withPieceOpResult(items, result([piece('p1'), piece('p2')])))).toEqual(['a', 'p1', 'p2', 'b']);
   });
 
-  it('puts a new piece after the last remaining one and drops a merged one', () => {
+  it('puts a new piece after the one before it in the reply and drops a merged one', () => {
+    expect(ids(withPieceOpResult(board, result([piece('p1'), piece('p1-later'), piece('p2'), piece('p3')])))).toEqual(['a', 'p1', 'p1-later', 'b', 'p2', 'p3', 'c']);
+    expect(ids(withPieceOpResult(board, result([piece('p0'), piece('p1'), piece('p3')])))).toEqual(['a', 'p0', 'p1', 'b', 'p3', 'c']);
     expect(ids(withPieceOpResult(board, result([piece('p1'), piece('p2'), piece('p3'), piece('p4')])))).toEqual(['a', 'p1', 'b', 'p2', 'p3', 'p4', 'c']);
     expect(ids(withPieceOpResult(board, result([piece('p1'), piece('p2')])))).toEqual(['a', 'p1', 'b', 'p2', 'c']);
   });
 
-  it('puts the parent back where its last piece was, and adds a parent that was not on the board at the end', () => {
-    expect(ids(withPieceOpResult(board, result([], { parentItem: row('parent') })))).toEqual(['a', 'b', 'parent', 'c']);
+  it('puts the parent back where its first piece was, and adds a parent that was not on the board at the end', () => {
+    expect(ids(withPieceOpResult(board, result([], { parentItem: row('parent') })))).toEqual(['a', 'parent', 'b', 'c']);
     expect(ids(withPieceOpResult([row('a')], result([piece('p1')])))).toEqual(['a', 'p1']);
   });
 });
