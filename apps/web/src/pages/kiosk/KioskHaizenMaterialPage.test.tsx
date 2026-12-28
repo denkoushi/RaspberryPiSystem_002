@@ -76,7 +76,7 @@ describe('KioskHaizenMaterialPage', () => {
     mount();
     await screen.findByText('配膳情報を読み込んでいます…');
     expect(screen.queryByRole('button', { name: /BA1/ })).not.toBeInTheDocument();
-    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [], unplaced: [], material: [] });
+    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [], unplaced: [], material: [] }, expect.any(AbortSignal));
     finish();
     const heading = await screen.findByRole('button', { name: /BA1/ });
     fireEvent.click(heading);
@@ -142,7 +142,7 @@ describe('KioskHaizenMaterialPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '再読込' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     const versions = ['v1', 'o1'];
-    expect(syncHaizenOverview).toHaveBeenLastCalledWith({ placed: versions, unplaced: versions, material: versions });
+    expect(syncHaizenOverview).toHaveBeenLastCalledWith({ placed: versions, unplaced: versions, material: versions }, expect.any(AbortSignal));
   });
   it('keeps the table when the material lookup fails', async () => {
     vi.mocked(syncHaizenOverview).mockResolvedValue({ ...lists, material: { error: true } });

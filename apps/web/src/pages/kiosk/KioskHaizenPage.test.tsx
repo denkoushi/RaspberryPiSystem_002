@@ -75,11 +75,11 @@ describe('KioskHaizenPage', () => {
       { ...part, fseiban: 'UNDATED', productNo: '500', dueDate: null, fhinmei: '日付なし部品' }
     ];
     mount(); await screen.findByText('棚名1');
-    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] });
+    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] }, expect.any(AbortSignal));
     fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
-    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] });
+    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] }, expect.any(AbortSignal));
     fireEvent.click(screen.getByRole('button', { name: '新しい順' }));
-    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] });
+    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] }, expect.any(AbortSignal));
     fireEvent.click(screen.getByRole('button', { name: '納期順' }));
     await screen.findByText('未照合部品');
     const bodyRows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
@@ -100,7 +100,7 @@ describe('KioskHaizenPage', () => {
     expect(screen.getByRole('table')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '棚順' }));
     expect(screen.queryByText('未照合部品')).not.toBeInTheDocument();
-    expect(syncHaizenOverview).toHaveBeenNthCalledWith(2, { placed: ['v1', 'o1'], unplaced: [] });
+    expect(syncHaizenOverview).toHaveBeenNthCalledWith(2, { placed: ['v1', 'o1'], unplaced: [] }, expect.any(AbortSignal));
   });
   it.each([['製番', 'UNPLACED'], ['品番', 'UP-PART'], ['機種名', 'UP-MACHINE']])('finds and highlights an unplaced row by %s without a matching shelf', async (kind, value) => {
     unplaced = [{ fseiban: 'UNPLACED', productNo: 'ORDER-999', fhincd: 'UP-PART', fhinmei: '棚なし検索部品', verified: false, machineName: 'UP-MACHINE', dueDate: null }];
@@ -331,7 +331,7 @@ describe('KioskHaizenPage', () => {
     expect(await screen.findByText('「ブラケット」を消しました')).toBeInTheDocument();
     expect(screen.queryByRole('article')).not.toBeInTheDocument();
     expect(syncHaizenOverview).toHaveBeenCalledTimes(2);
-    expect(syncHaizenOverview).toHaveBeenLastCalledWith({ placed: ['v1', 'o1'] });
+    expect(syncHaizenOverview).toHaveBeenLastCalledWith({ placed: ['v1', 'o1'] }, expect.any(AbortSignal));
     await waitFor(() => expect(screen.queryByText('「ブラケット」を消しました')).not.toBeInTheDocument(), { timeout: 4500 });
   });
   it('shows, searches and deletes a Zero2W row independently of a branch with the same id', async () => {
@@ -399,5 +399,28 @@ describe('KioskHaizenPage', () => {
     await client.invalidateQueries({ queryKey: ['mobile-placement', 'haizen-overview'] });
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('前回取得した情報'));
     expect(screen.getByText('棚名1')).toBeInTheDocument();
+  });
+  it('keeps the placed items when the first due refresh after switching fails', async () => {
+    mount(); await screen.findByText('棚名1');
+    vi.mocked(syncHaizenOverview).mockRejectedValue(new Error('offline'));
+    fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
+    fireEvent.click(screen.getByRole('button', { name: '納期順' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('前回取得した情報'));
+    expect(within(screen.getByRole('table', { name: '配膳の一覧' })).getAllByRole('row')).toHaveLength(rows.length + 1);
+  });
+  it('does not bring back a deleted item when returning to the due order', async () => {
+    mount(); await screen.findByText('棚名1');
+    fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
+    fireEvent.click(screen.getByRole('button', { name: '納期順' }));
+    await waitFor(() => expect(syncHaizenOverview).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: '棚順' }));
+    overview = { rows: rows.slice(0, 2), truncated: false };
+    await client.invalidateQueries({ queryKey: ['mobile-placement', 'haizen-overview'] });
+    await waitFor(() => expect(screen.queryByText('新しい部品')).not.toBeInTheDocument());
+    vi.mocked(syncHaizenOverview).mockRejectedValue(new Error('offline'));
+    fireEvent.click(screen.getByRole('button', { name: '納期順' }));
+    expect(screen.queryByText('新しい部品')).not.toBeInTheDocument();
+    await screen.findByRole('alert');
+    expect(screen.queryByText('新しい部品')).not.toBeInTheDocument();
   });
 });

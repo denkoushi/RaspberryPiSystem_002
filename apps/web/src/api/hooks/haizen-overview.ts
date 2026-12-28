@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { applyBucketDiff, type Snapshot } from '../bucketDiff';
 import { deleteHaizenCurrentPlacement, deleteOrderPlacementBranch, getHaizenMaterialView, getMobilePlacementRegisteredShelves, syncHaizenOverview } from '../domains/mobile-placement';
@@ -14,32 +14,33 @@ type Overview = {
   materialError: boolean;
 };
 
+const snapshotKey = ['mobile-placement', 'haizen-overview', 'snapshot'];
+
+/** 受け取りは表示の種類ごと、控えは1か所。切り替えや失敗のときも、最後に受け取った一覧を出す。 */
 export function useHaizenOverview(mode: 'placed' | 'due' | 'material') {
   const client = useQueryClient();
-  const queryKey = ['mobile-placement', 'haizen-overview', mode];
-  return useQuery<Overview>({
-    queryKey, refetchInterval: 60_000, structuralSharing: false,
-    placeholderData: previous => previous,
-    queryFn: async () => {
-      const previous = client.getQueryData<Overview>(queryKey);
-      const placed = previous?.placed ?? client.getQueryData<Overview>(
-        ['mobile-placement', 'haizen-overview', mode === 'placed' ? 'due' : 'placed']
-      )?.placed;
+  const { data, dataUpdatedAt } = useQuery<Overview>({ queryKey: snapshotKey, queryFn: skipToken, structuralSharing: false });
+  const { isError, isPending, refetch } = useQuery({
+    queryKey: ['mobile-placement', 'haizen-overview', mode], refetchInterval: 60_000,
+    queryFn: async ({ signal }) => {
+      const previous = client.getQueryData<Overview>(snapshotKey);
       const diff = await syncHaizenOverview({
-        placed: placed?.versions ?? [],
+        placed: previous?.placed.versions ?? [],
         ...(mode !== 'placed' && { unplaced: previous?.unplaced?.versions ?? [] }),
         ...(mode === 'material' && { material: previous?.material?.versions ?? [] })
-      });
-      return {
-        placed: applyBucketDiff(placed, diff.placed),
+      }, signal);
+      client.setQueryData<Overview>(snapshotKey, {
+        placed: applyBucketDiff(previous?.placed, diff.placed),
         truncated: diff.placed.truncated,
-        unplaced: diff.unplaced && applyBucketDiff(previous?.unplaced, diff.unplaced),
+        unplaced: diff.unplaced ? applyBucketDiff(previous?.unplaced, diff.unplaced) : previous?.unplaced,
         material: diff.material && 'changes' in diff.material
           ? applyBucketDiff(previous?.material, diff.material) : previous?.material,
-        materialError: !!diff.material && 'error' in diff.material
-      };
+        materialError: diff.material ? 'error' in diff.material : !!previous?.materialError
+      });
+      return null;
     }
   });
+  return { data, dataUpdatedAt, isError, isPending, refetch };
 }
 
 export function useHaizenShelves() {

@@ -447,11 +447,11 @@ export type HaizenMaterialArrivalItem = {
   basis: MaterialArrivalBasis;
 };
 
-export async function syncHaizenOverview(versions: { placed: string[]; unplaced?: string[]; material?: string[] }) {
+export async function syncHaizenOverview(versions: { placed: string[]; unplaced?: string[]; material?: string[] }, signal?: AbortSignal) {
   const { data } = await api.post<{
     placed: BucketDiff<HaizenOverviewRow> & { truncated: boolean };
     unplaced?: BucketDiff<HaizenUnplacedPart>;
     material?: BucketDiff<HaizenMaterialArrivalItem> | { error: true };
-  }>('/mobile-placement/haizen-overview/sync', versions);
+  }>('/mobile-placement/haizen-overview/sync', versions, { signal });
   return data;
 }
