@@ -83,14 +83,11 @@ describe('planning source bounded winner scope', () => {
         expect(query.sql).toContain('s."dataHash" = "CsvDashboardRow"."dataHash"');
         expect(query.values).toContainEqual(cutoff);
         expect(query.sql).toContain(`UPPER(BTRIM("CsvDashboardRow"."rowData"->>'FSIGENCD')) IN (?)`);
-        return candidates.map(({ id, rowData }) => ({ id, inCategory: rowData.FSIGENCD.trim() === '305' }));
-      }
-      if (query.sql.includes('AS "isCompleted"')) {
-        expect(query.values).toContainEqual(['a', 'c', 'd', 'e', 'f']);
+        // Completion comes from this one scan; nothing re-reads the same rows by ID for it.
         expect(query.sql).toContain('COALESCE("p"."isCompleted", FALSE) OR COALESCE("ext"."isExternallyCompleted", FALSE)');
         expect(query.sql).not.toMatch(/ProductionScheduleRowNote|ProductionScheduleOrderSupplement|planningDetail/);
-        return [...candidates].reverse().filter((r) => winnerIds.includes(r.id)).map(({ id, rowData, planningDetail }) => ({
-          id, fseiban: rowData.FSEIBAN, productNo: rowData.ProductNo, fhincd: rowData.FHINCD, resourceCd: rowData.FSIGENCD,
+        return candidates.map(({ id, rowData, planningDetail }) => ({
+          id, inCategory: rowData.FSIGENCD.trim() === '305', fseiban: rowData.FSEIBAN, productNo: rowData.ProductNo, fhincd: rowData.FHINCD, resourceCd: rowData.FSIGENCD,
           isCompleted: (manualCompletion && planningDetail.isCompleted) || planningDetail.isExternallyCompleted
         }));
       }
@@ -121,10 +118,10 @@ describe('planning source bounded winner scope', () => {
 
     queries.length = 0;
     expect(await readPlanningSource(params)).toEqual(source);
-    expect(queries).toHaveLength(3); // Selection, hydration and progress bypass the shared row cache.
+    expect(queries).toHaveLength(2); // Selection (with progress) and hydration bypass the shared row cache.
     const scoped = await readPlanningSource({ ...params, plantScope: planningPlantScope(new Set(['100']), 'mishima') });
     expect(scoped.progressRows.map(row => row.rowId)).toEqual(['c', 'd']);
-    expect(queries.at(-3)?.values).toContainEqual(['100']);
+    expect(queries.at(-2)?.values).toContainEqual(['100']);
     manualCompletion = false;
     const next = await readPlanningSource({ ...params, leaderboardGenerationToken: 'generation-b' });
     expect(next.progressRows[0]).toMatchObject({ rowId: 'a', isCompleted: false });
