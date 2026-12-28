@@ -103,6 +103,12 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
   const paged = hasSearchInput && (list.hasMore || list.page > 1);
   const activeResource = !paged && resources.some(([code]) => code === resource) ? resource : '';
   const visible = activeResource ? shown.filter(row => row.resourceCd === activeResource) : shown;
+  const pending = hasSearchInput ? list.candidateSearchPending || list.resourceWipPending : list.wipListPending;
+  const failed = hasSearchInput ? list.candidateSearchFailed : list.wipListFailed;
+  const emptyMessage = shown.length > 0 || list.hasMore || list.isTextSearchTooShort ? null
+    : pending ? '読込中…'
+      : failed ? (hasSearchInput ? '検索できませんでした。' : '仕掛中を読み込めませんでした。')
+        : hasSearchInput ? '自主検査対象の候補がありません。' : '仕掛中の自主検査はありません。';
   const part = shown[0]?.fhincd;
   const uniquePart = part && shown.every(row => row.fhincd === part) && !paged ? part : '';
   useEffect(() => {
@@ -154,6 +160,7 @@ export default function TabletSelfInspectionList({ plant, setPlant }: {
           onClick={() => setResource(code === activeResource ? '' : code)}>{code} <small>{count}</small></button>)}
     </div>}
     <div className="min-h-0 flex-1 overflow-auto">
+      {emptyMessage && <div role="status" className="py-12 text-center text-white/60">{emptyMessage}</div>}
       {visible.map(row => {
         const session = sessionByPath.get(row.selfInspectionEntryPath ?? '');
         const stage = selfInspectionStageLabel(session?.status ?? row.status, session);

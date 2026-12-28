@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -180,6 +180,35 @@ it.each([
   expect(api.detail).toHaveBeenCalledWith('one', expect.anything());
   expect(screen.queryByRole('button', { name: other })).toBeNull();
   expect(screen.queryByRole('button', { name: '鈴木' })).toBeNull();
+});
+
+it('検索と仕掛中の一覧で、0件と失敗を見分けられる', async () => {
+  api.schedule.mockResolvedValue({ rows: [], hasMore: false });
+  mount();
+  const field = screen.getByRole('textbox', { name: '資源CD' });
+  fireEvent.change(field, { target: { value: '999' } });
+  api.sessions.mockResolvedValue({ sessions: [] });
+  expect(await screen.findByText('自主検査対象の候補がありません。')).toBeInTheDocument();
+  api.schedule.mockRejectedValue(new AxiosError('Conflict', 'ERR_BAD_REQUEST'));
+  fireEvent.change(field, { target: { value: '998' } });
+  expect(await screen.findByText('検索できませんでした。')).toBeInTheDocument();
+  expect(screen.queryByText('自主検査対象の候補がありません。')).toBeNull();
+  cleanup();
+  mount();
+  expect(await screen.findByText('仕掛中の自主検査はありません。')).toBeInTheDocument();
+  cleanup();
+  api.sessions.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+  mount();
+  expect(await screen.findByText('仕掛中を読み込めませんでした。')).toBeInTheDocument();
+});
+
+it('資源CDの検索で仕掛中の取得だけ失敗して0件のときも、検索できませんでしたと出す', async () => {
+  api.schedule.mockResolvedValue({ rows: [], hasMore: false });
+  api.sessions.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+  mount();
+  fireEvent.change(screen.getByRole('textbox', { name: '資源CD' }), { target: { value: '999' } });
+  expect(await screen.findByText('検索できませんでした。')).toBeInTheDocument();
+  expect(screen.queryByText('自主検査対象の候補がありません。')).toBeNull();
 });
 
 it('資源ボタンで仕掛中の一覧を絞り、機種名は半角で出す', async () => {
@@ -386,6 +415,7 @@ it('「入力を保存」から保存が終わるまで移動と入力を止め�
   await autosave.finish(draft);
   await waitFor(() => expect(api.update).toHaveBeenCalled());
   expectHeld();
+  expect(button('入力を保存')).toHaveTextContent('保存中');
   await update.finish({ ...draft, persistenceStatus: 'confirmed' });
   await waitFor(() => expect(button('2件目')).toHaveAttribute('aria-pressed', 'true'));
   expect(button('一覧へ')).toBeEnabled();
@@ -479,6 +509,21 @@ it('返事が無い確定は、画面に居る間は3回で失敗を見せ、一
   await act(() => vi.advanceTimersByTimeAsync(90000));
   expect(api.update).toHaveBeenCalledTimes(sent + 1);
   expect(api.update.mock.lastCall).toEqual(api.update.mock.calls[0]);
+});
+
+it('ブラウザーが「つながっていない」と判断していても、保存が失敗すれば失敗を見せてまた押せる', async () => {
+  api.update.mockRejectedValue(new Error('offline'));
+  mount(`${tabletInspectionList}/sessions/one`);
+  await fillAllPoints();
+  onlineManager.setOnline(false);
+  try {
+    press('入力を保存');
+    expect(await screen.findByRole('alert')).toHaveTextContent('入力の保存に失敗しました。');
+    expect(button('入力を保存')).toBeEnabled();
+    expect(api.update).toHaveBeenCalledOnce();
+  } finally {
+    onlineManager.setOnline(true);
+  }
 });
 
 it('サーバーが断った自動保存は送り直さない', async () => {

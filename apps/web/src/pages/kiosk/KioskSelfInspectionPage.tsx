@@ -28,10 +28,10 @@ function SelfInspectionList({ plant, onPlantChange }: React.ComponentProps<typeo
     scanFocusRef, scanStatus, instructionTargets, instructionTargetCounts,
     instructionSimilarMatch, openInstructionTarget, instructionManualErrorMessage,
     canShortenPartNumber, shortenPartNumber, canRestorePartNumber, restorePartNumber, partScanArmed,
-    handleStartPartScan, hasSearchInput, isTextSearchTooShort, candidateSearchPending,
+    handleStartPartScan, hasSearchInput, isTextSearchTooShort, candidateSearchPending, candidateSearchFailed,
     resourceWipPending, hasListFilters, rows, page, hasMore, searchTableRows,
     handleOpenInvalidation, setInspectionWorkflowTarget, hasScannedProductFilter,
-    exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipListPending,
+    exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipListPending, wipListFailed,
     employeeFilter, wipTableRows, instructionTarget,
     instructionPartNumber, instructionGroupQuery, instructionManualSequence,
     instructionHasWorkInstruction, nonconformitiesQuery, closeInstructionViewer,
@@ -227,7 +227,9 @@ function SelfInspectionList({ plant, onPlantChange }: React.ComponentProps<typeo
                 </>
               ) : (
                 <div className="py-12 text-center text-white/60">
-                  {hasMore
+                  {candidateSearchFailed
+                    ? '検索できませんでした。'
+                    : hasMore
                     ? 'さらに検索しています。条件を絞るか、しばらくしてから再度お試しください。'
                     : hasScannedProductFilter
                       ? `スキャンした製造order「${exactScannedProductNo}」の自主検査対象候補がありません。`
@@ -269,7 +271,9 @@ function SelfInspectionList({ plant, onPlantChange }: React.ComponentProps<typeo
               <div className="py-12 text-center text-white/60">仕掛中を読込中…</div>
             ) : wipTableRows.length === 0 ? !wipListTruncated && (
               <div className="py-12 text-center text-white/60">
-                {employeeFilter
+                {wipListFailed
+                  ? '仕掛中を読み込めませんでした。'
+                  : employeeFilter
                   ? `氏名「${employeeFilter.displayName}」の仕掛中自主検査はありません。`
                   : '仕掛中の自主検査はありません。検索して新規開始できます。'}
               </div>

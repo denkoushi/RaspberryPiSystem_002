@@ -980,6 +980,16 @@ describe('KioskSelfInspectionPage HID scan workflow', () => {
     expect(screen.queryByText(/仕掛中の自主検査はありません/)).not.toBeInTheDocument();
   });
 
+  it('does not report failed loads as an empty list', async () => {
+    mockUseKioskProductionSchedule.mockReturnValue({ data: undefined, isError: true });
+    mockUseSelfInspectionSessions.mockReturnValue({ data: undefined, isError: true });
+    renderPage();
+    expect(screen.getByText('仕掛中を読み込めませんでした。')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: '資源CD' }), { target: { value: '581' } });
+    expect(await screen.findByText('検索できませんでした。')).toBeInTheDocument();
+    expect(screen.queryByText(/自主検査対象の候補がありません/)).not.toBeInTheDocument();
+  });
+
   it('hides actions on old rows during debounce and while the new query shows placeholder data', async () => {
     scheduleRows = [buildScheduleRow()];
     mockUseKioskProductionSchedule.mockImplementation(({ q }: { q?: string }) => ({

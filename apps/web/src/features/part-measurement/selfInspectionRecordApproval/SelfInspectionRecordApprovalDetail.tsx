@@ -72,15 +72,15 @@ function DetailTable({
       <table className="w-full table-fixed text-left text-sm" aria-label="測定値一覧">
         <colgroup>
           <col className="w-[6%]" />
-          <col className="w-[10%]" />
-          <col className="w-[10%]" />
+          <col className="w-[10%] max-[1399px]:w-[9%]" />
+          <col className="w-[10%] max-[1399px]:w-[9%]" />
           <col className="w-[4%]" />
-          <col className="w-[14%]" />
+          <col className="w-[14%] max-[1399px]:w-[12%]" />
           <col className="w-[13%]" />
           <col className="w-[13%]" />
           <col className="w-[7%]" />
           <col className="w-[9%]" />
-          <col className="w-[14%]" />
+          <col className="w-[14%] max-[1399px]:w-[18%]" />
         </colgroup>
         <thead className="sticky top-0 bg-slate-950 text-xs text-white/55">
           <tr>
@@ -205,24 +205,24 @@ function DetailTable({
                   </td>
                   <td
                     className={clsx(
-                      'whitespace-nowrap px-2 py-1 font-mono',
+                      'whitespace-nowrap px-2 py-1 font-mono max-[1399px]:whitespace-normal',
                       outOfTolerance ? 'text-red-100' : missing ? 'text-amber-100' : 'text-white'
                     )}
                   >
-                    <span className="text-[1.75rem] font-bold leading-none">{operatorDisplay}</span>
+                    <span className="whitespace-nowrap text-[1.75rem] font-bold leading-none max-[1399px]:text-xl">{operatorDisplay}</span>
                     {!isJudgement && value.value && value.unit ? (
                       <span className="ml-1 text-xs text-current/75">{value.unit}</span>
                     ) : null}
                   </td>
                   <td
                     className={clsx(
-                      'whitespace-nowrap px-2 py-1 font-mono',
+                      'whitespace-nowrap px-2 py-1 font-mono max-[1399px]:whitespace-normal',
                       (isJudgement ? value.inspectorJudgementResult : value.inspectorValue) == null
                         ? 'text-amber-100'
                         : 'text-sky-100'
                     )}
                   >
-                    <span className="text-[1.75rem] font-bold leading-none">{inspectorDisplay}</span>
+                    <span className="whitespace-nowrap text-[1.75rem] font-bold leading-none max-[1399px]:text-xl">{inspectorDisplay}</span>
                     {!isJudgement && value.inspectorValue && value.unit ? (
                       <span className="ml-1 text-xs text-current/75">{value.unit}</span>
                     ) : null}
@@ -233,7 +233,7 @@ function DetailTable({
                   <td className="truncate px-2 py-1 text-white/75">
                     {inspectorJudgementLabel(value.inspectorJudgementStatus)}
                   </td>
-                  <td className={clsx('px-2 py-1 font-mono text-white/75', !isGauge && 'truncate')}>
+                  <td className={clsx('px-2 py-1 font-mono text-white/75', !isGauge && 'truncate max-[1399px]:overflow-visible max-[1399px]:whitespace-normal')}>
                     {specification}
                   </td>
                 </tr>

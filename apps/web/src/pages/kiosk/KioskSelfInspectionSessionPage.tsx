@@ -55,7 +55,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
-    persistCurrentEntry, completeActionState, completeActionHint, completeSession,
+    persistCurrentEntry, isPersistingEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
   } = useSelfInspectionSessionActions(sessionContext, pathFor(KIOSK_SELF_INSPECTION_LIST_PATH));
   const isLeaveLocked = useSelfInspectionLeaveLock(isSavingEntry);
@@ -366,12 +366,13 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
                   type="button"
                   size="actionCompact"
                   data-save-button
+                  aria-label="入力を保存"
                   disabled={!saveActionState.enabled}
                   highlighted={saveActionState.enabled}
                   onPointerDownCapture={consumeNextBlurGuideAdvance}
                   onClick={() => void persistCurrentEntry()}
                 >
-                  入力を保存
+                  {isPersistingEntry ? '保存中' : '入力を保存'}
                 </SelfInspectionKioskButton>
                 <SelfInspectionKioskButton
                   type="button"

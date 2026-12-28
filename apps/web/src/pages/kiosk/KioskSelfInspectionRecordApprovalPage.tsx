@@ -351,7 +351,7 @@ export function KioskSelfInspectionRecordApprovalPage() {
         plantControl={<KioskPlantToggleButton plant={plant} onPlantChange={changePlant} />}
       />
 
-      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[22rem_1fr]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-[22rem_minmax(0,1fr)]">
         <SelfInspectionRecordApprovalList
           filter={filter}
           sessions={sessions}

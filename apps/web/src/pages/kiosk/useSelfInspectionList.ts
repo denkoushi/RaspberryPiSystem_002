@@ -281,6 +281,7 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
     wipSessionsQuery.isLoading || wipSessionsQuery.isPlaceholderData ||
     reviewPendingSessionsQuery.isLoading || reviewPendingSessionsQuery.isPlaceholderData
   );
+  const wipListFailed = !wipListPending && [wipSessionsQuery, reviewPendingSessionsQuery].some((query) => query.isError && !query.data);
   const resourceWipPending = resourceWipSearch && page === 1 && wipListPending;
   const resourceWipRows = resourceWipSearch && page === 1 && !candidateSearchPending && !resourceWipPending
     ? filteredWipSessions.filter((row) =>
@@ -295,6 +296,9 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
           (candidate.selfInspectionResourceCd || candidate.resourceCd) === row.resourceCd))
     ).map((row) => presentSelfInspectionSessionRow(row, resourceNameMap)) : [];
   const searchTableRows = rows.map((row) => presentSelfInspectionCandidateRow(row, resourceNameMap)).concat(resourceWipRows);
+  // 資源CDの検索は仕掛中も合わせて出すので、仕掛中の取得だけ失敗して行が0件のときも検索失敗とする
+  const candidateSearchFailed = !candidateSearchPending && ((scheduleQuery.isError && !scheduleQuery.data) ||
+    (resourceWipSearch && wipListFailed && searchTableRows.length === 0));
   const wipListTruncated =
     wipSessionsQuery.data?.truncated === true ||
     reviewPendingSessionsQuery.data?.truncated === true ||
@@ -628,10 +632,10 @@ export function useSelfInspectionList(plant: ProductionSchedulePlant, entryPath?
     scanFocusRef, scanStatus, instructionTargets, instructionTargetCounts,
     instructionSimilarMatch, openInstructionTarget, instructionManualErrorMessage,
     canShortenPartNumber, shortenPartNumber, canRestorePartNumber, restorePartNumber, partScanArmed,
-    handleStartPartScan, hasSearchInput, isTextSearchTooShort, candidateSearchPending,
+    handleStartPartScan, hasSearchInput, isTextSearchTooShort, candidateSearchPending, candidateSearchFailed,
     resourceWipPending, hasListFilters, rows, page, hasMore, searchTableRows,
     handleOpenInvalidation, openInspectionRow, setInspectionWorkflowTarget, hasScannedProductFilter,
-    exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipListPending,
+    exactScannedProductNo, scheduleQuery, setPage, wipListTruncated, wipListLimit, wipListPending, wipListFailed,
     employeeFilter, wipTableRows, instructionTarget,
     instructionPartNumber, instructionGroupQuery, instructionManualSequence,
     instructionHasWorkInstruction, nonconformitiesQuery, closeInstructionViewer,
