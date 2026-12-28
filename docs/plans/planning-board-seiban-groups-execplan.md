@@ -69,6 +69,12 @@
 - Decision: 通常の端末は、開いた一覧を出し終えてから裏で `changes` を1回読み、版だけを覚える。かたまりの記憶は、条件ごとの問い合わせに1つずつ持つ。
   Rationale: 1つを共有すると、条件を切り替えたときに、前の条件の返事が後の条件を追い越す。
   Date/Author: 2026-12-28 / Claude
+- Decision: 上の決定のうち「裏で `changes` を1回読む」をやめる。`GET` の返事に、その返事で送った行の版を付け(`boardVersions=1` を付けたときだけ)、端末は全部のページがそろった所で版を覚える。サーバーと共有型を変えないという決まりは、この1点だけ外す。
+  Rationale: 一覧の全部を2回受け取るので、PC(倍率5、各8回の中央)で、開いて30秒の固まりの合計が 1.15秒から 1.45秒、初めて工程を切り替えた後の30秒が 3.52秒から 4.58秒に増えた。間隔をずらしても合計は減らない。版は実際に送った行から計算するので、ページの間に中身が変わっても、古い行に新しい版は付かない。
+  Date/Author: 2026-12-29 / Claude
+- Decision: かたまりの版は、行ごとの48ビットの値の合計(2^48 で割った余り)にする。
+  Rationale: 1つのかたまりがページをまたいでも、端末が足すだけで求められる。前の形の版を持つ端末は、反映の後に1回だけ全部を受け取り直す。
+  Date/Author: 2026-12-29 / Claude
 
 ## Outcomes & Retrospective
 
@@ -100,7 +106,7 @@
 
 この段の終わりでは、後ろの計算のために、組から今までと同じ1本の配列も作って渡す。この連結は件数に比例して残り、段3 の終わりに消える。
 
-最初に開くときの出方は変えない。控えのある端末は控えを先に出す。控えの無い端末と通常の端末は、今までどおり `GET` のページを届いた順に出し、全部を出し終えてから、裏で `changes` を1回最後まで読んで、かたまりと版をそろえる。このとき、開くたびに1回だけ、一覧をもう一度受け取る(写しで約1.3MB)。
+最初に開くときの出方は変えない。控えのある端末は控えを先に出す。控えの無い、ローカル運用と圏外表示の端末は、`changes` を最後まで読む。通常の端末は、今までどおり `GET` のページを届いた順に出し、返事に付いた版で、かたまりと版をそろえる。一覧の全部を受け取るのは1回だけである。
 
 返事が途中で切れたとき(`complete: false`)は、受け取った版を足して、`true` になるまで頼み直す。それまでは前の盤面を出したままにし、途中の中身を画面に出さず、確定した控えとしても保存しない。取り込みで多くの製番が変わったときも同じである。途中で圏外になったら、受け取った分を捨てて前の盤面を残す。`chunkCount` が手元と違えば、手元のかたまりを全部捨ててから足す。
 
@@ -187,7 +193,7 @@ PR は、2乗の所、操作の当てはめと完了、ページの振り分け�
 
 ## Interfaces and Dependencies
 
-外部のライブラリは増やさない。サーバーと共有型は変えない。段1 の窓口の形は `packages/shared-types/src/common/production-schedule-grinding-planning-board.ts` の `GrindingPlanningBoardChangesRequest` と `GrindingPlanningBoardChangesResponse` である。
+外部のライブラリは増やさない。サーバーと共有型は、`GET` の返事に版を付ける所のほかは変えない。段1 の窓口の形は `packages/shared-types/src/common/production-schedule-grinding-planning-board.ts` の `GrindingPlanningBoardChangesRequest` と `GrindingPlanningBoardChangesResponse` である。
 
 段1 の終わりに、`apps/web/src/features/kiosk/grindingPlanningBoard/` に次の形がある。
 
