@@ -9,6 +9,7 @@ import {
   reviseKioskInspectionDrawingTemplateGroup
 } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
+import { isRetryableHttpError } from '../../../lib/retryable-http-error';
 import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
 import { buildSelfInspectionTemplateApiBody } from '../selfInspectionTemplateForm';
 
@@ -41,7 +42,7 @@ const SAVE_TIMEOUT_MS = 30_000;
 export type PendingDrawingSave = {
   content: string;
   saveId: string;
-  upload?: { file: File; id: string; cleanupToken: string };
+  upload?: { file: File; name: string; id: string; cleanupToken: string };
 };
 
 export type InspectionDrawingCreateSaveContext = {
@@ -242,11 +243,11 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
           : null;
 
     if (visualSource === 'upload' && saveFile) {
-      if (previous?.upload?.file === saveFile) {
+      if (previous?.upload?.file === saveFile && previous.upload.name === name) {
         upload = previous.upload;
       } else {
         const created = await createPartMeasurementVisualTemplate(name, saveFile, clientKey);
-        upload = { file: saveFile, id: created.visualTemplate.id, cleanupToken: created.cleanupToken };
+        upload = { file: saveFile, name, id: created.visualTemplate.id, cleanupToken: created.cleanupToken };
       }
       visualTemplateId = upload.id;
     }
@@ -321,7 +322,7 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
     onTemplateVersionChange(saved.id);
   } catch (e: unknown) {
     // 応答不明なら再送に同じ図面IDが必要。明示的な拒否時だけ未使用図面を回収する。
-    if (upload && axios.isAxiosError(e) && e.response && e.response.status >= 400 && e.response.status < 500) {
+    if (upload && axios.isAxiosError(e) && !isRetryableHttpError(e)) {
       ctx.pendingSave.current = null;
       void deleteUnusedPartMeasurementVisualTemplate(upload.id, upload.cleanupToken, clientKey).catch(() => undefined);
     }

@@ -7,7 +7,7 @@ import type { KioskInspectionDrawingTemplateSummaryDto } from '../types';
 type Summary = KioskInspectionDrawingTemplateSummaryDto;
 type Lineage = Pick<Summary, 'fhincd' | 'fkojun' | 'processGroup' | 'resourceCd' | 'siblingGroupId'>;
 
-const lineageKey = (row: Lineage) => JSON.stringify([row.fhincd, row.processGroup, row.resourceCd, row.fkojun?.trim() ?? '']);
+const lineageKey = (row: Lineage) => inspectionDrawingLineageGroupKey({ ...row, siblingGroupId: null });
 
 /** 一覧の1行(まとめた図面なら今の全部の資源)の履歴。まとめる前の版も、品番・工程・資源・工順が同じなら含む。まとまりから外した資源は、外す前の版だけを出す。 */
 export function selectInspectionDrawingHistory(rows: Summary[], current: Lineage): Summary[] {

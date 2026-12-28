@@ -1409,6 +1409,7 @@ export async function createPartMeasurementTemplate(
 export async function revisePartMeasurementTemplate(
   templateId: string,
   body: {
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     name: string;
     detachFromSiblingGroup?: boolean;
