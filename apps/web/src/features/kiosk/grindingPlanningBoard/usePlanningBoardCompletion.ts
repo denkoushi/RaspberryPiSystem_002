@@ -71,6 +71,12 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         return { ...old, items };
       });
     }
+    // Invalidation leaves a first read running, because it has no data yet. Stop it before asking again.
+    const first = queryClient.getQueryCache().findAll({ queryKey: planningBoardShelfCompletedKey, fetchStatus: 'fetching', predicate: query => query.state.data === undefined });
+    if (first.length) {
+      const filters = { predicate: (query: typeof first[number]) => first.includes(query) };
+      void queryClient.cancelQueries(filters).then(() => queryClient.refetchQueries({ ...filters, type: 'active' }));
+    }
     void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey, ...(!refetch && { refetchType: 'none' as const }) });
     void queryClient.invalidateQueries({ queryKey: planningBoardChainCompletedKey });
   });

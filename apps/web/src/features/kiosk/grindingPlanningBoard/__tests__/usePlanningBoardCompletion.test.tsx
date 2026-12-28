@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { memo } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -133,6 +133,17 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       void h.client.fetchQuery({ queryKey: key, queryFn: () => new Promise(() => undefined) });
       act(() => saved(done, 'complete'));
       expect(h.invalidate.mock.calls.at(-2)![0]).toEqual({ queryKey: planningBoardShelfCompletedKey });
+      // The first read of a new list has no data to add the row to.
+      const answers: ((value: ReturnType<typeof board>) => void)[] = [];
+      const first = new QueryObserver(h.client, { queryKey: [...planningBoardShelfCompletedKey, 'first'],
+        queryFn: () => new Promise<ReturnType<typeof board>>(resolve => { answers.push(resolve); }) });
+      const stop = first.subscribe(() => undefined);
+      act(() => saved(done, 'complete'));
+      await waitFor(() => expect(answers).toHaveLength(2));
+      answers[0]!(board([]));
+      answers[1]!(board([done]));
+      await waitFor(() => expect(first.getCurrentResult().data?.items).toEqual([done]));
+      stop();
     } finally { mock.mockRestore(); }
   });
 
