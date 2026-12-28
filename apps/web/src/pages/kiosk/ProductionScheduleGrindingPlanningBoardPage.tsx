@@ -67,26 +67,24 @@ import type {
   GrindingPlanningBoardResponse, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardDueRequest, GrindingPlanningBoardSpecialDueKind
 } from '@raspi-system/shared-types';
 
-/** Keep chip inputs stable across moves without keeping the bars. */
+/** Chip requests are sorted by the server key, so only part membership matters here. */
 function usePartStableItems(items: GrindingPlanningBoardItem[]) {
   type Part = Pick<GrindingPlanningBoardItem, 'fseiban' | 'fhincd' | 'productNo'>;
-  const part = ({ fseiban, fhincd, productNo }: GrindingPlanningBoardItem) => ({ fseiban, fhincd, productNo });
-  const parts = useItemPass<Part[]>(items, [], previous => {
-    if (!previous) return items.map(part);
-    let result = previous.value;
-    for (const { index, item } of previous.changes) {
-      if (planningBoardPartFieldsKey(result[index]!) === planningBoardPartFieldsKey(item)) continue;
-      if (result === previous.value) result = result.slice();
-      result[index] = part(item);
+  const last = useRef<Map<string, Part> | undefined>(undefined);
+  const parts = useItemPass<Map<string, Part>>(items, [], previous => {
+    if (previous?.changes.every(({ before, item }) => planningBoardPartFieldsKey(before) === planningBoardPartFieldsKey(item))) return previous.value;
+    const found = new Map<string, Part>();
+    for (const item of items) {
+      const key = planningBoardPartFieldsKey(item);
+      if (!found.has(key)) found.set(key, { fseiban: item.fseiban, fhincd: item.fhincd, productNo: item.productNo });
     }
-    return result;
+    const old = last.current;
+    if (!old || old.size !== found.size) return found;
+    for (const key of found.keys()) if (!old.has(key)) return found;
+    return old;
   });
-  // A read that changes many bars at once still leaves most parts lists as they were.
-  const last = useRef(parts);
-  const stable = useMemo(() => last.current.length === parts.length && last.current.every((old, i) => planningBoardPartFieldsKey(old) === planningBoardPartFieldsKey(parts[i]!))
-    ? last.current : parts, [parts]);
-  useLayoutEffect(() => { last.current = stable; }, [stable]);
-  return stable;
+  useLayoutEffect(() => { last.current = parts; }, [parts]);
+  return useMemo(() => [...parts.values()], [parts]);
 }
 
 function useBoardFocus() {
