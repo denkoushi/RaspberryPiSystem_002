@@ -6,9 +6,9 @@ import { beginForwardDropCache, endForwardDropCache } from '../gantt/planningBoa
 
 import { changesFixture } from './planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
-import { usePlanningBoardOffline } from './planningBoardOfflineContext';
+import { PlanningBoardDeployConfirmed, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
-import { useOfflineBoard, usePlanningBoardPageQueries } from './planningBoardOfflineQueries';
+import { useOfflineBoard, useOfflineResourceMinutes, usePlanningBoardPageQueries } from './planningBoardOfflineQueries';
 import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
@@ -227,4 +227,77 @@ it('takes the startup baseline again after a StrictMode remount', async () => {
   await act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
   await advance(0);
   expect(boardCalls()).toBe(1);
+});
+
+it.each(['the first read', 'the deploy confirmation'])('reads the scope and the panel chosen while waiting for %s', async (waitingFor) => {
+  const holdsFirstRead = waitingFor === 'the first read';
+  let releaseFirst: (() => void) | undefined;
+  mocks.get.mockImplementation(async (path: string, config: { params?: { category?: string } }) => {
+    const category = config.params?.category;
+    if (path.endsWith('/resource-minutes')) return { status: 200, headers: {}, data: { values: [], ownSourceResourceCds: [] } };
+    if (category === 'grinding' && holdsFirstRead) await new Promise<void>((resolve) => { releaseFirst = resolve; });
+    return { status: 200, headers: {}, data: {
+      items: [], sourceRevision: category, siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: []
+    } };
+  });
+  let minutes: ReturnType<typeof useOfflineResourceMinutes>;
+  function ScopeHarness({ category, panel }: { category: 'grinding' | 'cutting'; panel: boolean }) {
+    query = useOfflineBoard({ category, view: 'resource' });
+    minutes = useOfflineResourceMinutes(panel);
+    return null;
+  }
+  const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
+  const tree = (confirmed: boolean, category: 'grinding' | 'cutting', panel: boolean) => <PlanningBoardDeployConfirmed.Provider value={confirmed}>
+    <PlanningBoardOfflineProvider config={config}><ScopeHarness category={category} panel={panel} /></PlanningBoardOfflineProvider>
+  </PlanningBoardDeployConfirmed.Provider>;
+  const settle = () => act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
+  const reads = (path: string, category?: string) => mocks.get.mock.calls.filter(([called, options]) =>
+    called.includes(path) && options.params?.category === category).length;
+  const view = render(tree(holdsFirstRead, 'grinding', false));
+  await settle();
+  view.rerender(tree(holdsFirstRead, 'cutting', true));
+  await settle();
+  expect(reads('/grinding-planning-board', 'cutting')).toBe(0);
+  if (holdsFirstRead) await act(async () => { releaseFirst!(); });
+  else view.rerender(tree(true, 'cutting', true));
+  await settle();
+  await advance(1_000);
+  expect(query.data?.sourceRevision).toBe('cutting');
+  expect(query.isPlaceholderData).toBe(false);
+  expect(minutes!.data).toEqual({ values: [], ownSourceResourceCds: [] });
+  expect([reads('/grinding-planning-board', 'grinding'), reads('/grinding-planning-board', 'cutting'), reads('/resource-minutes')]).toEqual([1, 1, 1]);
+});
+
+it.each([['stays', 'cutting', [1, 1]], ['goes back', 'grinding', [2, 1]]] as const)('shows the chosen scope once when a failed first read is retried and the scope %s', async (_, last, expected) => {
+  let releaseRetry: (() => void) | undefined;
+  let failFirst = true;
+  mocks.get.mockImplementation(async (path: string, config: { params?: { category?: string } }) => {
+    const category = config.params?.category;
+    if (category === 'grinding' && failFirst) { failFirst = false; throw new Error('lost'); }
+    if (category === 'cutting') await new Promise<void>((resolve) => { releaseRetry = resolve; });
+    return { status: 200, headers: {}, data: {
+      items: [], sourceRevision: category, siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: []
+    } };
+  });
+  function ScopeHarness({ category }: { category: 'grinding' | 'cutting' }) {
+    query = useOfflineBoard({ category, view: 'resource' });
+    return null;
+  }
+  const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
+  const tree = (category: 'grinding' | 'cutting') => <PlanningBoardOfflineProvider config={config}><ScopeHarness category={category} /></PlanningBoardOfflineProvider>;
+  const settle = () => act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
+  const reads = (category: string) => mocks.get.mock.calls.filter(([, options]) => options.params?.category === category).length;
+  const view = render(tree('grinding'));
+  await settle();
+  view.rerender(tree('cutting'));
+  await advance(config.probeIntervalMs);
+  await settle();
+  expect(reads('cutting')).toBe(1);
+  view.rerender(tree(last));
+  await act(async () => { releaseRetry!(); });
+  await settle();
+  await advance(1_000);
+  expect(query.data?.sourceRevision).toBe(last);
+  expect(query.isPlaceholderData).toBe(false);
+  expect([reads('grinding'), reads('cutting')]).toEqual(expected);
 });

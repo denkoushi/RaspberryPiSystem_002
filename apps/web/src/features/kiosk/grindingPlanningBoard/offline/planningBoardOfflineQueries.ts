@@ -1,5 +1,5 @@
 import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { isUnchanged, readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
@@ -12,7 +12,7 @@ import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
 import { PlanningBoardChanges, StaleBoardRead } from './planningBoardChanges';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
-import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
+import { PlanningBoardDeployConfirmed, useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
 import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
@@ -161,12 +161,15 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     }
   }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope]);
   const previousScope = useRef(scopeKey);
-  const needsInitialRead = !chips && !result.data && !(isolateScope && result.isError && result.scopeKey === scopeKey);
+  const deployConfirmed = useContext(PlanningBoardDeployConfirmed);
+  const canRead = offline.snapshot?.phase === 'online' && (chips || deployConfirmed);
+  // The full refresh reads whichever scope was chosen when it ran, so compare with the scope that was committed.
+  const needsRead = !chips && (result.scopeKey !== scopeKey || (!result.data && !(isolateScope && result.isError)));
   useEffect(() => {
-    if (!enabled || offline.frozen || (chips && !chipsOnline)) return;
-    if (chips || previousScope.current !== scopeKey || needsInitialRead) void refetch();
+    if (!enabled) return;
+    if (canRead && (chips || previousScope.current !== scopeKey || needsRead)) void refetch();
     previousScope.current = scopeKey;
-  }, [scopeKey, enabled, offline.frozen, refetch, needsInitialRead, chips, chipsOnline, chipBoard]);
+  }, [scopeKey, enabled, canRead, refetch, needsRead, chips, chipBoard]);
   useEffect(() => {
     if (!enabled || offline.snapshot?.phase !== 'online' || refetchIntervalMs === false) return;
     return dragDeferredInterval(() => { void refetch({ cancelRefetch: false }); }, refetchIntervalMs, false, { phaseSlot: planningBoardRefreshSlot(key) });
