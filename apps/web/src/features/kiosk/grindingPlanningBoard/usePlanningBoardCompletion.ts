@@ -72,7 +72,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       });
     }
     // Invalidation leaves a first read running, because it has no data yet. Stop it before asking again.
-    const first = queryClient.getQueryCache().findAll({ queryKey: planningBoardShelfCompletedKey, fetchStatus: 'fetching', predicate: query => query.state.data === undefined });
+    const first = [planningBoardShelfCompletedKey, planningBoardChainCompletedKey].flatMap(queryKey =>
+      queryClient.getQueryCache().findAll({ queryKey, fetchStatus: 'fetching', predicate: query => query.state.data === undefined }));
     if (first.length) {
       const filters = { predicate: (query: typeof first[number]) => first.includes(query) };
       void queryClient.cancelQueries(filters).then(() => queryClient.refetchQueries({ ...filters, type: 'active' }));

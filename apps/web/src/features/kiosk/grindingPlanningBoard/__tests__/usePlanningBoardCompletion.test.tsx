@@ -64,6 +64,26 @@ function setup(items = initialPieces(), withLanes = false) {
 beforeEach(() => { mocks.rowCompletion.mockReset().mockResolvedValue({}); });
 
 describe('usePlanningBoardCompletion piece overlays', () => {
+  it('restarts the first chain read after a piece completion', async () => {
+    const h = setup();
+    h.invalidate.mockRestore();
+    const answers: ((value: ReturnType<typeof board>) => void)[] = [];
+    const chain = new QueryObserver(h.client, { queryKey: [...planningBoardChainCompletedKey, 'S1'],
+      queryFn: () => new Promise<ReturnType<typeof board>>(resolve => { answers.push(resolve); }) });
+    const stop = chain.subscribe(() => undefined);
+    try {
+      expect(answers).toHaveLength(1);
+      await act(async () => { await h.result.current.toggleCompletion(piece('a'), 'complete'); });
+      await waitFor(() => expect(answers).toHaveLength(2));
+      const done = savedPieces()[0]!;
+      answers[1]!(board([done]));
+      await waitFor(() => expect(chain.getCurrentResult().data?.items).toEqual([done]));
+      answers[0]!(board([]));
+      await Promise.resolve();
+      expect(chain.getCurrentResult().data?.items).toEqual([done]);
+    } finally { stop(); }
+  });
+
   it('keeps the completion callback stable and captures the latest response snapshot', async () => {
     const rows = [item('ordinary')];
     const h = setup(rows);

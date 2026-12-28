@@ -52,6 +52,40 @@ function renderShelf(shown: GrindingPlanningBoardItem[]) {
   { wrapper, initialProps: { display: shown } });
 }
 
+it.each([false, true])('keeps a missing chip until the first shelf reply includes it or drops it: %s', async included => {
+  const a = finished('a', false);
+  const other = finished('other', false);
+  let resolve!: (value: ReturnType<typeof response>) => void;
+  request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const { result, rerender } = renderShelf([mount('b')]);
+  rerender({ display: [mount('b')], hidden: [a] });
+  rerender({ display: [mount('b')] });
+  expect(result.current.items).toEqual([a]);
+  const saved = included ? [a, other] : [other];
+  resolve(response(saved));
+  await waitFor(() => expect(result.current.items).toEqual(saved));
+});
+
+it('drops a held chip on undo before the first shelf reply', () => {
+  request.mockImplementation(() => new Promise(() => undefined));
+  const { result, rerender } = renderShelf([finished('a', false), mount('b')]);
+  rerender({ display: [mount('b')] });
+  expect(result.current.items).toHaveLength(1);
+  rerender({ display: [mount('a'), mount('b')] });
+  expect(result.current.items).toEqual([]);
+});
+
+it('drops a held chip on scope change before the first shelf reply', () => {
+  request.mockImplementation(() => new Promise(() => undefined));
+  const display = [mount('b')];
+  const { result, rerender } = renderShelf(display);
+  rerender({ display, hidden: [finished('a', false)] });
+  rerender({ display });
+  expect(result.current.items).toHaveLength(1);
+  rerender({ display, category: 'grinding' });
+  expect(result.current.items).toEqual([]);
+});
+
 it('defers shelf polling during a drag and catches up once after release', async () => {
   vi.useFakeTimers({ now: 1_800_000_000_000 });
   setPlanningBoardRefreshPhaseForTest(0);

@@ -14,6 +14,14 @@ const ids = (items: readonly Item[]) => items.map(item => item.itemId);
 describe('withPieceOpResult', () => {
   const board = [row('a'), piece('p1'), row('b'), piece('p2'), piece('p3'), row('c')];
 
+  it.each([
+    [null, 'old'], ['', 'old'], [undefined, 'old'], ['new', 'new']
+  ] as const)('uses the saved machine name when present: %s', (machineName, expected) => {
+    const reply = piece('p1', machineName === undefined ? {} : { machineName });
+    const saved = withPieceOpResult([piece('p1', { machineName: 'old' })], result([reply]));
+    expect(saved[0]?.machineName).toBe(expected);
+  });
+
   it('keeps every row where it was when a completion returns the same pieces', () => {
     const saved = withPieceOpResult(board, result([piece('p1'), piece('p2', { isCompleted: true }), piece('p3')]));
     expect(ids(saved)).toEqual(ids(board));
