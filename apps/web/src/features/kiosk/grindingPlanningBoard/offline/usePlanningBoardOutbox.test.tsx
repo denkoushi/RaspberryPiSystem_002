@@ -82,22 +82,28 @@ it('returns the enqueue ID and keeps recent completion replies only for the acti
   await act(async () => { expect(await view.result.current.enqueue(input)).toBe('own'); });
   const { saved } = vi.mocked(createPlanningBoardOutbox).mock.calls[0][1];
   type Reply = Parameters<NonNullable<typeof saved>>;
-  const row = { itemId: 'i', itemRevision: 'saved' };
-  const reply = (operationId: string, operationType = 'completion') =>
-    saved!({ operationId, operationType, targetIds: ['i'], payload: {} } as unknown as Reply[0], { items: [row] } as unknown as Reply[1]);
+  const row = { itemId: 'i', itemRevision: 'saved' } as Reply[1]['items'][number];
+  const reply = (operationId: string, operationType = 'completion', payload = {}, items = [row]) =>
+    saved!({ operationId, operationType, targetIds: ['i'], payload } as unknown as Reply[0], { items } as unknown as Reply[1]);
   const box = view.result.current;
   reply('own');
   reply('move', 'rank');
-  expect(box.savedCompletion('own')).toBe(row);
-  expect(box.savedCompletion('move')).toBeUndefined();
+  expect(box.savedCompletion(row, 'own')).toBe(row);
+  expect(box.savedCompletion(row, 'move')).toBeUndefined();
   for (let i = 0; i < 10; i++) reply(String(i));
-  expect(box.savedCompletion('own')).toBeUndefined();
-  expect(box.savedCompletion('9')).toBe(row);
+  expect(box.savedCompletion(row, 'own')).toBeUndefined();
+  expect(box.savedCompletion(row, '9')).toBe(row);
+  // Completing a sibling moves the version both pieces share; a version this terminal did not make stays as it is.
+  const a = (pieceSetVersion: number) => ({ ...row, kind: 'piece', parentItemId: 'parent', itemRevision: 'a' + pieceSetVersion, pieceSetVersion }) as typeof row;
+  for (const before of [1, 2, 4]) reply('piece-' + before, 'piece/completion', { parentItemId: 'parent', expectedPieceSetVersion: before }, [a(before + 1)]);
+  expect(box.savedCompletion(a(1), 'piece-1')).toMatchObject({ itemRevision: 'a3', pieceSetVersion: 3 });
+  expect(box.savedCompletion(a(2))).toMatchObject({ itemRevision: 'a3', pieceSetVersion: 3 });
+  expect(box.savedCompletion({ ...a(2), parentItemId: 'other' })).toMatchObject({ pieceSetVersion: 2 });
   expect(view.result.current).toBe(box);
   act(() => view.result.current.setSite('other'));
   reply('old');
-  expect(box.savedCompletion('9')).toBeUndefined();
-  expect(box.savedCompletion('old')).toBeUndefined();
+  expect(box.savedCompletion(row, '9')).toBeUndefined();
+  expect(box.savedCompletion(row, 'old')).toBeUndefined();
   view.unmount();
 });
 

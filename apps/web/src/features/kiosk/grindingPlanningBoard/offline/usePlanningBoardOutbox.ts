@@ -20,9 +20,11 @@ import type {
 } from '@raspi-system/shared-types';
 
 type Store = ReturnType<typeof createPlanningBoardOutbox>;
+type Item = GrindingPlanningBoardResponse['items'][number];
 type PendingMove = { op: PlanningBoardOperation; followUp: boolean; save: Promise<void> };
 const UNDO_MOVES: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
 const undoMove = (move: PendingMove) => UNDO_MOVES.includes(move.op.operationType);
+export const RECENT_COMPLETIONS = 10;
 let followingUp = false;
 
 export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWriteGate, online: boolean, interval: number) {
@@ -37,8 +39,18 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
   const moves = useRef<PendingMove[]>([]);
   const lastMove = useRef<PendingMove | undefined>(undefined);
   const saves = useRef(new Set<Promise<void>>());
-  const completions = useRef(new Map<string, GrindingPlanningBoardResponse['items'][number]>());
-  const savedCompletion = useCallback((operationId: string) => completions.current.get(operationId), []);
+  const completions = useRef<{ operationId: string; parentItemId?: string; before?: number; items: Item[] }[]>([]);
+  /** The row as this terminal's own completions left it, from the given operation's reply or else from the given row. */
+  const savedCompletion = useCallback((item: Item, operationId?: string) => {
+    let row = operationId === undefined ? item : undefined;
+    for (const reply of completions.current) {
+      // Pieces share a set version, so a later completion of a sibling moves it too. Another kiosk's save breaks the chain.
+      if (!row ? reply.operationId === operationId : row.kind === 'piece' && reply.parentItemId === row.parentItemId && reply.before === row.pieceSetVersion) {
+        row = reply.items.find(({ itemId }) => itemId === item.itemId) ?? row;
+      }
+    }
+    return row;
+  }, []);
   const active = useRef<Store | undefined>(undefined);
   const replay = useCallback(async () => {
     const store = active.current;
@@ -79,9 +91,9 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
         },
         saved(op, { items }) {
           if (disposed || (op.operationType !== 'completion' && op.operationType !== 'piece/completion' && op.operationType !== 'piece/op-completion')) return;
-          const itemId = op.payload.itemId ?? op.targetIds[0], item = items.find(row => row.itemId === itemId);
-          if (item) replies.set(op.originalOperationId ?? op.operationId, item);
-          if (replies.size > 10) replies.delete(replies.keys().next().value!);
+          replies.push({ operationId: op.originalOperationId ?? op.operationId, items,
+            ...(op.operationType !== 'completion' && { parentItemId: op.payload.parentItemId, before: op.payload.expectedPieceSetVersion }) });
+          if (replies.length > RECENT_COMPLETIONS) replies.shift();
         },
         changed(data) {
           const source = store;
@@ -98,7 +110,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     return () => {
       disposed = true;
       active.current = undefined;
-      replies.clear();
+      replies.length = 0;
       setPreviews([]);
       moves.current = [];
       // The operator already sees these edits, so store them before closing.

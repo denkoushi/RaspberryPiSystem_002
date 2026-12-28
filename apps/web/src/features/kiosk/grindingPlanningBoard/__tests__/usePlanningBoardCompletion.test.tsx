@@ -127,7 +127,7 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       const saved = new Map<string, GrindingPlanningBoardItem>();
       const operations: object[] = [];
       const { result } = renderHook(offline.usePlanningBoardOffline);
-      const outbox = { enqueue, operations, savedCompletion: (id: string) => saved.get(id) } as unknown as typeof result.current.outbox;
+      const outbox = { enqueue, operations, savedCompletion: (row: GrindingPlanningBoardItem, id?: string) => id === undefined ? row : saved.get(id) } as unknown as typeof result.current.outbox;
       const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true, outbox });
       try {
         const h = setup(rows);
@@ -135,14 +135,13 @@ describe('usePlanningBoardCompletion piece overlays', () => {
         const toggle = h.result.current.toggleCompletion;
         if (siblings) await act(async () => { await toggle(a, 'complete'); });
         await act(async () => { await toggle(entry, 'complete'); });
-        if (siblings) saved.set('first', savedPieces()[0]!);
         const done = { ...entry, isCompleted: true, completionSource: 'manual' as const };
         const newer = { ...done, itemRevision: 'other', version: 9 };
         const own = enqueue.mock.lastCall![0];
-        if (kind === 'pending piece' || kind === 'pending row' || kind === 'rejected') {
-          operations.push({ ...own, operationId: 'retry', originalOperationId: 'own', state: kind === 'rejected' ? 'conflict' : 'sending',
+        if (kind === 'pending piece' || kind === 'pending row') {
+          operations.push({ ...own, operationId: 'retry', originalOperationId: 'own', state: kind === 'pending row' ? 'failed' : 'sending',
             payload: { ...own.payload, itemRevision: 'advanced', overrideVersion: 2, expectedPieceSetVersion: 2 } });
-        } else {
+        } else if (kind !== 'rejected') {
           saved.set('own', { ...done, itemRevision: 'saved', ...(entry.kind === 'piece' ? { pieceSetVersion: siblings ? 3 : 2 } : {}) });
         }
         h.rerender({ ...h.options, localBase, queuedItems: [newer], currentItemsRef: { current: [newer] } });
@@ -152,11 +151,6 @@ describe('usePlanningBoardCompletion piece overlays', () => {
         expect(enqueue.mock.lastCall![0].payload).toMatchObject({ intent: 'incomplete', itemRevision,
           ...(entry.kind === 'piece' ? { expectedPieceSetVersion: kind === 'siblings' ? 3 : 2 }
             : { expectedCompleted: true, overrideVersion: pending ? 2 : kind === 'newer chip' ? 9 : entry.version }) });
-        if (kind === 'siblings') {
-          await act(async () => { await toggle(a, 'incomplete'); });
-          expect(enqueue.mock.lastCall![0].payload).toMatchObject({ itemId: a.itemId, intent: 'incomplete',
-            itemRevision: 'saved-a', expectedPieceSetVersion: 2 });
-        }
       } finally { mock.mockRestore(); }
     });
 

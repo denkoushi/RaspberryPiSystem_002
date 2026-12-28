@@ -9,6 +9,7 @@ import { useLatestCallback } from './gantt/useLatestCallback';
 import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardOutboxPreconditionError } from './offline/planningBoardOutbox';
+import { RECENT_COMPLETIONS } from './offline/usePlanningBoardOutbox';
 import { useItemPass } from './planningBoardItemChanges';
 import { planningBoardItemCategory } from './planningBoardPageModel';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
@@ -239,16 +240,15 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         const undo = localUndo ? undoRef.current.find(entry => entry.before.itemId === item.itemId && sameVersion(entry.before, item)) : undefined;
         let target = currentItem;
         if (undo) {
-          const saved = outbox.savedCompletion(undo.operationId);
-          const pending = !saved && outbox.operations.find(op => (op.originalOperationId ?? op.operationId) === undo.operationId &&
-            (op.state === 'pending' || op.state === 'sending'));
+          const saved = outbox.savedCompletion(item, undo.operationId);
+          const pending = !saved && outbox.operations.find(op => (op.originalOperationId ?? op.operationId) === undo.operationId);
           if (saved) target = saved;
           else if (pending && pending.operationType === 'completion') {
             target = { ...item, itemRevision: pending.payload.itemRevision, version: pending.payload.overrideVersion };
           } else if (pending && (pending.operationType === 'piece/completion' || pending.operationType === 'piece/op-completion')) {
             target = { ...item, itemRevision: pending.payload.itemRevision, pieceSetVersion: pending.payload.expectedPieceSetVersion };
           }
-        }
+        } else if (localUndo) target = outbox.savedCompletion(item) ?? item;
         const dueSource = localBase.dueSource as 'excel' | 'scaw';
         let operationId: string;
         if (currentItem.kind === 'piece') {
@@ -265,7 +265,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         undoRef.current = undoRef.current.filter(entry => entry.before.itemId !== item.itemId);
         if (intent === 'complete') {
           undoRef.current.unshift({ before: currentItem, operationId });
-          if (undoRef.current.length > 10) undoRef.current.pop();
+          if (undoRef.current.length > RECENT_COMPLETIONS) undoRef.current.pop();
           if (currentItem.kind === 'piece') onCompleted(currentItem, opNo);
           else onCompleted({ ...currentItem, isCompleted: true, mountedResourceCd: null });
         } else onIncomplete();
