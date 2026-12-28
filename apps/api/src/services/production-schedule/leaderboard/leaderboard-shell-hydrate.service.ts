@@ -7,7 +7,10 @@ import {
   buildFkojunstProductionScheduleListRowDataFkojunstSql,
   buildFkojunstProductionScheduleListVisibilityWhereSql
 } from '../policies/fkojunst-production-schedule-list-visibility.policy.js';
-import { buildProductionScheduleEffectiveCompletedSql } from '../production-schedule-effective-completion.sql.js';
+import {
+  buildProductionScheduleEffectiveCompletedSql,
+  productionScheduleCompletionJoinSql
+} from '../production-schedule-effective-completion.sql.js';
 import { resolveLeaderboardMaterializedBaseWhere } from '../row-resolver/index.js';
 import {
   buildLeaderboardShellRankJoinContext
@@ -16,35 +19,8 @@ import {
   chunkLeaderboardRowIdsForHydrate,
   normalizeLeaderboardDisplayRowIdScope
 } from './leaderboard-display-row-scope.js';
-import type { LeaderboardPlanningProgressRowSql, LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
+import type { LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
 import { getLatestLeaderboardCanonicalRows, putLeaderboardCanonicalRows } from './leaderboard-canonical-row-cache.js';
-
-const progressJoins = Prisma.sql`
-    LEFT JOIN "ProductionScheduleProgress" AS "p"
-      ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
-      ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}`;
-
-/** Read completion for winner-filtered IDs without the board due/detail joins. */
-export function fetchLeaderboardPlanningProgressRows(
-  rowIds: readonly string[],
-  rowScopeWhere: Prisma.Sql,
-  client: Prisma.TransactionClient = prisma
-): Promise<LeaderboardPlanningProgressRowSql[]> {
-  return client.$queryRaw<LeaderboardPlanningProgressRowSql[]>(Prisma.sql`
-    SELECT "CsvDashboardRow"."id",
-      "CsvDashboardRow"."rowData"->>'FSEIBAN' AS "fseiban",
-      "CsvDashboardRow"."rowData"->>'ProductNo' AS "productNo",
-      "CsvDashboardRow"."rowData"->>'FHINCD' AS "fhincd",
-      "CsvDashboardRow"."rowData"->>'FSIGENCD' AS "resourceCd",
-      ${buildProductionScheduleEffectiveCompletedSql()} AS "isCompleted"
-    FROM "CsvDashboardRow"
-    ${progressJoins}
-    WHERE ${rowScopeWhere} AND "CsvDashboardRow"."id" = ANY(${rowIds}::text[])
-  `);
-}
 
 /**
  * 単一チャンク（長さ <= LEADERBOARD_HYDRATE_SQL_BATCH_MAX）向け hydrate。
@@ -154,7 +130,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
       "supplement"."plannedEndDate" AS "plannedEndDate"
       ${planningDetailSelect}
     FROM "CsvDashboardRow"
-    ${progressJoins}
+    ${productionScheduleCompletionJoinSql}
     LEFT JOIN "ProductionScheduleRowNote" AS "n"
       ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
