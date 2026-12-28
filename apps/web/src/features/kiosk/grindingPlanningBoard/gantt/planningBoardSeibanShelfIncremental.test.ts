@@ -83,7 +83,8 @@ describe('updateSeibanShelf', () => {
     const completedAll: GrindingPlanningBoardItem[] = [];
     const input = (items: GrindingPlanningBoardItem[], done = completedAll): Input => ({
       items, layout: layout([row(items.map(bar))]), visibleSeibans: new Set(['0']), resources: ['305', '306'],
-      seibanOrder: ['0'], category: 'cutting', includeAllSeibans: false, enteredOnly: false, completedAll: done
+      seibanOrder: ['0'], category: 'cutting', includeAllSeibans: false, enteredOnly: false, completedAll: done,
+      blinking: new Set() // The page makes a new set whenever the completed list changes.
     });
     const order = (shelf: ReturnType<typeof updateSeibanShelf>) => shelf.columns[0]!.parts.map(part => part.code);
     const first = updateSeibanShelf(input([a, b, c, d]));
@@ -95,6 +96,8 @@ describe('updateSeibanShelf', () => {
     const reread = updateSeibanShelf(input([b, { ...c, version: 2 }, d], [...done]), completed);
     expect(order(reread)).toEqual(['1', '2', '3']);
     expect(order(updateSeibanShelf(input([d, b, c], done), reread))).toEqual(['3', '2', '1']);
+    expect(order(updateSeibanShelf({ ...input([b, c, d], done), blinking: new Set(['1']) }, reread))[0]).toBe('1');
+    expect(order(updateSeibanShelf({ ...input([b, c, d]), blinking: new Set(['other']) }, reread))).toEqual(['1', '2', '3']);
   });
 
   it('promotes a single completed part and keeps the other column through blink dismissal', () => {

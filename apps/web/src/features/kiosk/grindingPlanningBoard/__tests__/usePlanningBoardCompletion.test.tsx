@@ -107,7 +107,9 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       const h = setup([a]);
       h.rerender({ ...h.options, localBase });
       const key = [...planningBoardShelfCompletedKey, 'scope'];
-      h.client.setQueryData(key, board([]));
+      h.client.setQueryData(key, { ...board([]), category: 'cutting' });
+      const grinding = { ...board([]), category: 'grinding' };
+      h.client.setQueryData([...planningBoardShelfCompletedKey, 'grinding'], grinding);
       const rows = () => h.client.getQueryData<ReturnType<typeof board>>(key)?.items;
       const keys = () => h.invalidate.mock.calls.map(([filters]) => filters?.queryKey);
       const both = [planningBoardShelfCompletedKey, planningBoardChainCompletedKey];
@@ -118,7 +120,9 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       act(() => saved(done, 'complete'));
       h.rerender({ ...h.options, localBase });
       expect(rows()).toEqual([done]);
+      expect(h.client.getQueryData([...planningBoardShelfCompletedKey, 'grinding'])).toBe(grinding);
       expect(keys()).toEqual(both);
+      expect(h.invalidate.mock.calls.map(([filters]) => filters?.refetchType)).toEqual(['none', undefined]);
       await act(async () => { await h.result.current.toggleCompletion(done, 'incomplete'); });
       expect(rows()).toEqual([done]);
       expect(keys()).toEqual(both);

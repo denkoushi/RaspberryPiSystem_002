@@ -59,22 +59,24 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   useLayoutEffect(() => { latestDataRef.current = data; }, [data]);
   useLayoutEffect(() => { if (enabled && snapshot.recoveredUntil !== null) { setCompletionOverlay(new Map()); setCompletionPendingParentIds(new Set()); setCompletionPendingItemIds(new Set()); } }, [enabled, snapshot.recoveredUntil]);
   const queryClient = useQueryClient();
-  const refreshCompleted = useLatestCallback((item: GrindingPlanningBoardItem, action: 'add' | 'remove' | 'refresh') => {
+  const refreshCompleted = useLatestCallback((item: GrindingPlanningBoardItem, action: 'add' | 'remove' | 'refresh', refetchShelf = true) => {
     if (action !== 'refresh') {
       queryClient.setQueriesData<GrindingPlanningBoardResponse>({ queryKey: planningBoardShelfCompletedKey }, old => {
-        if (!old?.seibanOrder?.includes(item.fseiban)) return old;
+        const itemCategory = planningBoardItemCategory(old?.resourceCategories, item);
+        if (!old?.seibanOrder?.includes(item.fseiban) || (itemCategory && ['grinding', 'cutting'].includes(old.category) && old.category !== itemCategory)) return old;
         const items = old.items.filter(candidate => candidate.itemId !== item.itemId);
         if (action === 'add') items.push({ ...item, isCompleted: true, completionSource: 'manual' });
         return { ...old, items };
       });
     }
-    void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey });
+    void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey, ...(!refetchShelf && { refetchType: 'none' as const }) });
     void queryClient.invalidateQueries({ queryKey: planningBoardChainCompletedKey });
   });
   const subscribeCompletion = outbox?.subscribeCompletion;
   useLayoutEffect(() => {
+    // The reply holds the row, and completions come in quick succession: leave the whole list to its periodic read.
     if (localOperationEnabled) return subscribeCompletion?.((item, intent) =>
-      refreshCompleted(item, intent === 'incomplete' ? 'remove' : item.isCompleted ? 'add' : 'refresh'));
+      refreshCompleted(item, intent === 'incomplete' ? 'remove' : item.isCompleted ? 'add' : 'refresh', false));
   }, [localOperationEnabled, subscribeCompletion, refreshCompleted]);
   const { mutateAsync: setCompletionAsync } = useSetKioskProductionScheduleRowCompletion();
   const [completionOverlay, setCompletionOverlay] = useState<ReadonlyMap<string, CompletionOverlay>>(new Map());

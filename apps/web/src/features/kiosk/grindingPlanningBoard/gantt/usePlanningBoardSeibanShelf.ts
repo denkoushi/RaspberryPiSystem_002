@@ -212,12 +212,14 @@ export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): 
       column = buildPlanningBoardSeibanShelf(members.get(key) ?? [], bars.get(key) ?? [], resources, colors, category, enteredOnly,
         completed.get(key), blinking, promoted)[0];
       if (!column) continue;
+      const done: string[] = ids = [];
+      for (const part of column.parts) for (const unit of part.units) for (const tile of unit) if (tile.item.isCompleted) done.push(tile.item.itemId);
+      // Blinking parts lead their column, so only a change among this column's own blinks takes the new order.
+      const leads = (blinks?: ReadonlySet<string>, order: readonly string[] = []) => [...done.filter(id => blinks?.has(id)).sort(), '', ...order.filter(id => done.includes(id))];
       const before = prior.get(key);
-      if (before && sameConditions && old?.blinking === blinking && old?.promoted === input.promoted) {
+      if (before && sameConditions && !enteredOnly && sameOrder(leads(old?.blinking, old?.promoted), leads(blinking, promoted))) {
         column = keepPartOrder(before, column, previous?.members.get(key) ?? [], members.get(key) ?? []);
       }
-      ids = [];
-      for (const part of column.parts) for (const unit of part.units) for (const tile of unit) if (tile.item.isCompleted) ids.push(tile.item.itemId);
     }
     completedIds.set(key, ids!);
     let rank = Infinity;
