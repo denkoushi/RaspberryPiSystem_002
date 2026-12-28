@@ -267,6 +267,12 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     undo: (entry, done) => {
       if (!entry.testBarUndo) return false;
       const { item, action, restoreAfterItemId } = entry.testBarUndo;
+      const currentId = outbox?.testBarIds?.[item.itemId.slice(5)]?.serverItemId ?? item.itemId;
+      // Another terminal may have put the bar back and mounted it since. Sending again would clear that mount.
+      if ((action === 'complete' || action === 'incomplete') && bars.find(bar => bar.itemId === currentId)?.isCompleted === (action === 'complete')) {
+        done();
+        return true;
+      }
       return mutate(item, action, () => {
         if (action === 'restore') setSelectedId(item.itemId);
         else if (action === 'delete') setSelectedId(null);
