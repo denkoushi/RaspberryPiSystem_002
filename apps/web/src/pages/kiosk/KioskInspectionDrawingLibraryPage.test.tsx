@@ -182,6 +182,21 @@ describe('KioskInspectionDrawingLibraryPage', () => {
     expect(history.queryByText('v5 有効 R002')).toBeNull();
   });
 
+  it('shows only its own versions for a group whose every resource has left', async () => {
+    const before = { ...template, id: 'left-before', siblingGroupId: 'group', version: 4, isActive: false };
+    const now = { ...template, id: 'left-now', siblingGroupId: null, version: 5 };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [now, before] : [now])
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '無効ON' }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '履歴' })).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole('button', { name: '履歴' })[1]!);
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByText('v4 履歴')).toBeVisible();
+    expect(history.queryByText('v5 有効')).toBeNull();
+  });
+
   it('shows every version of the lineage in the history dialog even when the list loads only active ones', async () => {
     const oldVersion = { ...template, id: 'old-1', version: 0, isActive: false };
     apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
