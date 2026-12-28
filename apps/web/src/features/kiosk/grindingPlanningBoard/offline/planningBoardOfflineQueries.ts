@@ -61,8 +61,7 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
 const INITIAL_BOARD_PAGE_SIZE = 160;
 // The server keeps computing after the device gives up, so asking again early only lengthens its queue.
 const CHANGES_TIMEOUT_MS = 60_000;
-// A read that overtook ours gives up after fifteen seconds.
-const REPLACED_READ_RETRY_MS = 20_000;
+const BOARD_RETRY_MS = 5_000;
 class BoardPageMismatch extends Error {}
 
 // Each participant has its own signal, including all pages/batches of that read.
@@ -107,18 +106,22 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     ...(chips ? { scopeKey, plant, source } : {}), isError: false, error: null
   }));
   const activeScope = useLatestBoard(scopeKey);
-  const shownResult = useLatestBoard(result);
+  // The full refresh reads whichever scope was chosen when it ran, so compare with the scope that was committed.
+  const needsRead = !chips && (result.scopeKey !== scopeKey || (!result.data && !(isolateScope && result.isError)));
+  const stillNeedsRead = useLatestBoard(needsRead);
   const cancel = useLatestCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); });
   useLayoutEffect(() => cancel, [scopeKey, gate, enabled, chipBoard, cancel]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
+  const reading = useRef(0);
   const read = useCallback(async (signal: AbortSignal) => {
     // The full refresh shares a cancellation signal. Keep response dates local to a participant.
     const participant = new AbortController();
     const abort = () => participant.abort();
     if (signal.aborted) abort();
     signal.addEventListener('abort', abort, { once: true });
-    const data = await latest.current.fetcher(participant.signal).finally(() => signal.removeEventListener('abort', abort));
+    reading.current += 1;
+    const data = await latest.current.fetcher(participant.signal).finally(() => { reading.current -= 1; signal.removeEventListener('abort', abort); });
     const metadata = responses.get(participant.signal);
     if (metadata && data && typeof data === 'object') adopted.set(data, metadata);
     return data;
@@ -154,27 +157,25 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
       if (mounted.current && !abort.signal.aborted && generation === gate.generation() && scopeKey === activeScope.current) {
         const attempt = options?.attempt ?? 0;
         const replaced = error instanceof StaleBoardRead;
-        const notShown = () => !shownResult.current.data || shownResult.current.scopeKey !== scopeKey;
-        // Chips retry quickly; a board that is not on screen yet retries slowly and never alongside another read.
+        // Chips retry quickly; a board that is not on screen yet retries slowly and waits for any other read of it to end.
         const delay = chips ? (attempt < 3 ? 1000 * 2 ** attempt : undefined)
-          : key === 'board' && notShown() ? (replaced ? REPLACED_READ_RETRY_MS : Math.min(5_000 * 2 ** attempt, 30_000)) : undefined;
-        if (delay !== undefined) {
-          retry.current = setTimeout(() => {
-            if (generation === gate.generation() && (chips || notShown())) void refetch({ attempt: attempt + 1, ...(chips ? {} : { cancelRefetch: false }) });
-          }, delay);
-        }
+          : key === 'board' && stillNeedsRead.current ? Math.min(BOARD_RETRY_MS * 2 ** attempt, 30_000) : undefined;
+        const again = () => {
+          if (generation !== gate.generation() || !(chips || stillNeedsRead.current)) return;
+          if (!chips && reading.current > 0) retry.current = setTimeout(again, BOARD_RETRY_MS);
+          else void refetch({ attempt: attempt + 1 });
+        };
+        if (delay !== undefined) retry.current = setTimeout(again, delay);
         if (!replaced) setResult((previous) => previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
       }
       return next;
     } finally {
       if (inFlight.current === abort) { inFlight.current = undefined; if (mounted.current) setFetching(false); }
     }
-  }, [gate, read, key, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope, shownResult]);
+  }, [gate, read, key, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope, stillNeedsRead]);
   const previousScope = useRef(scopeKey);
   const deployConfirmed = useContext(PlanningBoardDeployConfirmed);
   const canRead = chips ? chipsOnline : offline.snapshot?.phase === 'online' && deployConfirmed;
-  // The full refresh reads whichever scope was chosen when it ran, so compare with the scope that was committed.
-  const needsRead = !chips && (result.scopeKey !== scopeKey || (!result.data && !(isolateScope && result.isError)));
   useEffect(() => {
     if (!enabled) return;
     if (canRead && (chips || previousScope.current !== scopeKey || needsRead)) void refetch();

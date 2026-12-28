@@ -316,11 +316,11 @@ const changesCalls = (category: Category) => mocks.get.mock.calls.filter(([path,
 const boardReply = (category?: string) => ({ status: 200, headers: {}, data: {
   items: [], sourceRevision: category, siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: []
 } });
-async function startOnGrinding(onCutting: (call: number) => Promise<ReturnType<typeof boardReply>>) {
+async function startOnGrinding(onCutting: (call: number, signal?: AbortSignal) => Promise<ReturnType<typeof boardReply>>) {
   let cuttingCalls = 0;
-  mocks.get.mockImplementation(async (path: string, config?: { params?: { category?: Category } }) => {
+  mocks.get.mockImplementation(async (path: string, config?: { params?: { category?: Category }; signal?: AbortSignal }) => {
     const category = config?.params?.category;
-    return path.endsWith('/changes') && category === 'cutting' ? onCutting(++cuttingCalls) : boardReply(category);
+    return path.endsWith('/changes') && category === 'cutting' ? onCutting(++cuttingCalls, config?.signal) : boardReply(category);
   });
   const view = render(switchTree('grinding'));
   await settleReads();
@@ -350,19 +350,19 @@ it('reads the chosen scope again at 5 and 10 seconds when its first reads fail, 
   expect(mocks.get.mock.calls.filter(([path]) => path.endsWith('/changes')).every(([, options]) => options.timeout === 60_000)).toBe(true);
 });
 
-it('reads the chosen scope itself twenty seconds after another read overtook it and gave up', async () => {
-  await startOnGrinding(async (call) => {
+it('reads the chosen scope itself after another read overtook it and gave up, never alongside it', async () => {
+  await startOnGrinding(async (call, signal) => {
     if (call === 1) await new Promise(resolve => setTimeout(resolve, 2_000));
-    if (call === 2) await new Promise(() => undefined);
+    if (call === 2) await new Promise((_, reject) => { signal?.addEventListener('abort', () => reject(new Error('canceled'))); });
     return boardReply('cutting');
   });
   act(() => { void offlineApi.refreshRead('board').catch(() => undefined); });
   await settleReads();
   expect(changesCalls('cutting')).toHaveLength(2);
-  await advance(2_000);
-  await advance(19_999);
+  // The overtaking read is given up at 15 seconds. The checks run at 7, 12 and 17 seconds.
+  await advance(16_900);
   expect(changesCalls('cutting')).toHaveLength(2);
-  await advance(1);
+  await advance(200);
   await settleReads();
   expect(changesCalls('cutting')).toHaveLength(3);
   expect(query.data?.sourceRevision).toBe('cutting');
