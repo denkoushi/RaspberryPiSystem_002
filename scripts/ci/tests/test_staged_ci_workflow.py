@@ -90,6 +90,24 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn('--head-sha "$HEAD_SHA"', classifier)
         self.assertNotIn("collect_changed_files.py", classifier)
 
+    def test_pull_requests_are_compared_with_current_main(self) -> None:
+        for name, workflow, expected in (
+            ("ci", CI, 1),
+            ("codeql", CODEQL, 1),
+            ("deploy-impact", DEPLOY_IMPACT, 1),
+            ("torque-release", TORQUE_RELEASE, 2),
+        ):
+            with self.subTest(workflow=name):
+                self.assertNotIn("github.event.pull_request.base.sha", workflow)
+                bases = re.findall(r"(?m)^ +(?:EVENT_)?BASE_SHA: (.+)$", workflow)
+                self.assertEqual(len(bases), expected)
+                for base in bases:
+                    self.assertIn("origin/main", base)
+        # A plain two-tree diff would also count main's changes the PR lacks.
+        self.assertEqual(
+            TORQUE_RELEASE.count('git diff --quiet --merge-base "$EVENT_BASE_SHA" "$TARGET_SHA"'), 2
+        )
+
     def test_description_edits_recheck_only_the_deploy_impact_declaration(self) -> None:
         for name, workflow in (
             ("ci", CI),
@@ -213,7 +231,7 @@ class StagedCiWorkflowTests(unittest.TestCase):
     def test_api_shards_every_event_and_enforces_thresholds_on_merged_coverage(self) -> None:
         api = job_block(CI, "api")
         self.assertNotIn('shard: "all"', api)
-        for shard in ("1/3", "2/3", "3/3"):
+        for shard in ("1/5", "2/5", "3/5", "4/5", "5/5"):
             self.assertIn(f'shard: "{shard}"', api)
         self.assertIn("Run API tests (coverage shard)", api)
         self.assertIn("pnpm test:coverage --shard=${{ matrix.shard }}", api)
@@ -226,7 +244,7 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name != 'push'", coverage)
         self.assertIn("needs.change-classification.outputs.api == 'true'", coverage)
         self.assertIn("pattern: api-blob-*", coverage)
-        self.assertIn("-eq 3", coverage)
+        self.assertIn("-eq 5", coverage)
         self.assertIn("--merge-reports=vitest-blob --coverage", coverage)
         self.assertIn("COVERAGE_ENFORCE_THRESHOLDS: 'true'", coverage)
 
