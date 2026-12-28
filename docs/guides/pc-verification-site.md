@@ -35,7 +35,7 @@ scripts/verification-site/site.sh down               # 止める
 - `up` は DB を元の写しから作り直す。試しで変えたデータは残らない。
 - 試しの記録(手順ごとの合否と秒、落ちた時点の画面、通信の失敗)は PC の `~/kenshoba/log/run-<台本>-<時刻>/` に残る。
 
-3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。
+`three-screens`、`offline-recovery`、`two-terminals` は基本の3本で、Pi5 への反映の直前にも、反映の担当が流す([決まり](deployment.md#反映の直前の検証場))。3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。
 
 ## 端末の役
 
