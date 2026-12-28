@@ -1,3 +1,4 @@
+import { addPlanningBoardVersion } from '@raspi-system/shared-types';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { prisma as db } from '../../../lib/prisma.js';
@@ -93,7 +94,7 @@ it.skipIf(!dedicated).each([
       let page = first;
       for (;;) {
         for (const { index, sum } of page.boardVersions!.parts) {
-          chunkVersions[index] = String((Number(chunkVersions[index]) + sum) % 2 ** 48);
+          chunkVersions[index] = String(addPlanningBoardVersion(Number(chunkVersions[index]), sum));
         }
         if (!page.nextCursor) break;
         page = await getGrindingPlanningBoard({ ...params, boardVersions: true, snapshotId, cursor: Number(page.nextCursor) });

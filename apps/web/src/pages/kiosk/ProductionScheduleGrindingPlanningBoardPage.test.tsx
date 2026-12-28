@@ -2484,8 +2484,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       if (url.endsWith('/arrival-revision')) return { status: 200, data: { revision: 'arrival-1' } };
       return { status: 200, data: {
         dailyHoursByResource: {}, runsThroughBreaksResources: [], load: [], resources: [],
-        rows: [], values: [], ownSourceResourceCds: [], candidates: []
-      } };
+        rows: [], values: [], ownSourceResourceCds: [], candidates: [], ...(url.endsWith('/grinding-planning-board') && fixture())
+      }, headers: {} };
     });
     const post = vi.spyOn(api, 'post').mockImplementation(async (url, body) => ({ status: 200, headers: {}, data: url.endsWith('/changes')
       ? changesFixture(fixture(), body as GrindingPlanningBoardChangesRequest) : { chipsByPartKey: {} } }));

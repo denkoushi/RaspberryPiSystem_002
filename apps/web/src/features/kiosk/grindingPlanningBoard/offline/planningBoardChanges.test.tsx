@@ -95,14 +95,15 @@ it('reads versioned GET pages once and refreshes only the changed seiban', async
   expect(result.current.data?.items[2]).toEqual(changed);
 });
 
-it('reads changes from scratch until complete when a GET page lacks versions', async () => {
+it.each([1, 2])('stops at GET page %i without versions and reads changes from scratch until complete', async plain => {
   const { firstPage, lastPage } = versionedPages();
-  mocks.get.mockResolvedValueOnce(firstPage).mockResolvedValueOnce({ ...lastPage, data: { ...lastPage.data, boardVersions: undefined } });
+  const pages = [firstPage, lastPage].map((page, i) => i + 1 === plain ? { ...page, data: { ...page.data, boardVersions: undefined } } : page);
+  mocks.get.mockResolvedValueOnce(pages[0]).mockResolvedValueOnce(pages[1]);
   const partial = reply('partial', false);
   mocks.post.mockResolvedValueOnce(partial).mockResolvedValueOnce(reply('final'));
   const { result } = renderHook(() => useOfflineBoard(params));
   await waitFor(() => expect(result.current.isComplete).toBe(true));
-  expect(mocks.get).toHaveBeenCalledTimes(2);
+  expect(mocks.get).toHaveBeenCalledTimes(plain);
   expect(mocks.post.mock.calls[0]![1]).toEqual({ maxItems: 3840 });
   expect(versions()).toEqual([undefined, partial.data.chunks[0]!.version]);
   expect(result.current.data?.items).toEqual([row('final')]);

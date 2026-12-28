@@ -3,6 +3,7 @@ import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Response,
   GrindingPlanningBoardFields, GrindingPlanningBoardItem as Item
 } from '@raspi-system/shared-types';
+import { planningBoardChunkKey } from '@raspi-system/shared-types';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
 import { addItem, boardFieldChanges, chunkCount, chunkIndex, digest } from './board-versions.js';
 import { readBoardForChanges, type PlanningPayloadRequest } from './read.js';
@@ -13,7 +14,7 @@ export async function boardChanges(orderedItems: Item[], board: GrindingPlanning
   const groups = Array.from({ length: chunkCount }, (_, index) => ({ index, items: [] as Item[] }));
   const indices = new Map<string, number>();
   for (const item of orderedItems) {
-    const key = item.fseiban || item.itemId;
+    const key = planningBoardChunkKey(item);
     const index = indices.get(key) ?? chunkIndex(key);
     indices.set(key, index);
     groups[index]!.items.push(item);

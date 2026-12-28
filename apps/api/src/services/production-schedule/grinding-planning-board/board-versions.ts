@@ -3,6 +3,7 @@ import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Response,
   GrindingPlanningBoardFields, GrindingPlanningBoardItem as Item
 } from '@raspi-system/shared-types';
+import { addPlanningBoardVersion, planningBoardChunkKey } from '@raspi-system/shared-types';
 import { sha256Hex } from '../../../lib/sha256.js';
 
 export const chunkCount = 256;
@@ -21,7 +22,7 @@ export function addItem(sum: number, item: Item, fields: Partial<Item>) {
     cached = { own, extra, version: createHash('sha256').update(own).update(extra).digest().readUIntBE(0, 6) };
     itemVersions.set(item, cached);
   }
-  return (sum + cached.version) % 2 ** 48;
+  return addPlanningBoardVersion(sum, cached.version);
 }
 
 export function boardFieldChanges(board: GrindingPlanningBoardFields, known: Request) {
@@ -40,7 +41,7 @@ export function pageVersions(page: Item[], additions: Partial<Item>[], board?: G
   const parts = new Map<number, { index: number; sum: number; fseibans: string[] }>();
   const indices = new Map<string, number>();
   page.forEach((item, i) => {
-    const key = item.fseiban || item.itemId;
+    const key = planningBoardChunkKey(item);
     const index = indices.get(key) ?? chunkIndex(key);
     const part = parts.get(index) ?? { index, sum: 0, fseibans: [] as string[] };
     if (!indices.has(key)) part.fseibans.push(key);

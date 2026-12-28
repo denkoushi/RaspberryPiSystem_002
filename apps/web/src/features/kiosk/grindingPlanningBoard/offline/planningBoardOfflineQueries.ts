@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
+import { planningBoardChunkKey, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
@@ -243,7 +243,7 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
     const pageVersions = (page: GrindingPlanningBoardResponse) => {
       const versions = page.boardVersions;
       if (!isCurrent || !Array.isArray(versions?.parts)) return;
-      const keys = new Set(page.items.map(item => item.fseiban || item.itemId));
+      const keys = new Set(page.items.map(planningBoardChunkKey));
       for (const part of versions.parts) {
         if (!part.fseibans?.length || !part.fseibans.every(key => keys.delete(key))) return;
       }
@@ -259,6 +259,8 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
         const first = await readPage(0);
         if (!isCurrent) persistence?.confirmSite(first.siteKey);
         const pages = [pageVersions(first)];
+        // An older server sends no versions, so the remaining pages could not be used.
+        if (isCurrent && !pages[0]) return;
         const items = [...first.items]; const seen = new Set(items.map(item => item.itemId));
         if (seen.size !== items.length) throw new BoardPageMismatch('Duplicate item');
         let cursor = first.nextCursor; let previous = 0;
@@ -267,6 +269,7 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
           if (!Number.isInteger(next) || next <= previous) throw new BoardPageMismatch('Invalid cursor');
           const page = await readPage(next, first.snapshotId);
           pages.push(pageVersions(page));
+          if (isCurrent && !pages.at(-1)) return;
           if (page.snapshotId !== first.snapshotId) throw new BoardPageMismatch('Changed snapshot');
           for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
           previous = next; cursor = page.nextCursor;
@@ -288,7 +291,7 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
       ), site => persistence?.confirmSite(site), () => !signal.aborted && generation === gate.generation(),
         persistence ? () => persistence.seed(scope) : undefined, current => readPages(signal, current));
     }
-    return (await readPages(signal)).board;
+    return (await readPages(signal))!.board;
   }, true, options?.refetchIntervalMs, false, changes);
   // A category switch can keep exactly the same part keys. Cancel chips while the new board loads.
   const chipBoard = query.data && !query.isPlaceholderData ? JSON.stringify([query.data.siteKey, params.category, params.plant, params.scheduleSource]) : undefined;
