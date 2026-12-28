@@ -29,6 +29,9 @@ scripts/verification-site/site.sh run two-terminals
 scripts/verification-site/site.sh run self-inspection-review      # 自主検査の点検(後ろに S5 S9 のように番号を付けて選べる)
 scripts/verification-site/site.sh run inspection-drawing-review   # 検査図面の点検(同じく D1 D4 など)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)
+scripts/verification-site/site.sh memory-compare <始まり1> <終わり1> <始まり2> <終わり2>   # 2つの時間帯のメモリを端末ごとに並べる(次の節)
+scripts/verification-site/site.sh import once        # 本番と同じ取り込みを1回流す(次の節)
+scripts/verification-site/site.sh import start --every 10   # 10分おきに流し続ける。止めるのは import stop
 scripts/verification-site/site.sh view               # Mac のブラウザで見る(表示された URL を開く)
 scripts/verification-site/site.sh down               # 止める
 ```
@@ -38,6 +41,25 @@ scripts/verification-site/site.sh down               # 止める
 - 試しの記録(手順ごとの合否と秒、落ちた時点の画面、通信の失敗)は PC の `~/kenshoba/log/run-<台本>-<時刻>/` に残る。
 
 3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。
+
+## 取り込みを流してメモリを比べる
+
+開きっぱなしの製番ボードのメモリが、取り込みの後に増えるかを調べるための道具である。`import` は、写しの今の行から本番と同じ本数・行数の CSV を作り、管理画面の手動の取り込み口(`POST /api/csv-dashboards/:id/upload`、取り込みの後の処理も同じ)へ順に送る。外へは何も送らない。結果は PC の `~/kenshoba/log/import.jsonl` に、ファイルごとの行数・足された行・秒として残る。
+
+- 種類: `--kinds schedule,status,supplement,purchase`(生産日程、工程の進み、補助、購買。既定は先頭の3つ)。
+- 間隔(`--every` 分): 既定は本番の中央値の 1 日 1 回(1440)。メモリを調べるときは `--every 10` から `--every 20` を付ける。
+- 変える行数(`--changed`): 既定は種類ごとの本番の値(`importer.mjs` の先頭に数え方がある)。付けると全部の種類にその数を使う。
+- 行の数が増え続けないように、変えた行は次の回で元に戻り、足した行は3つの枠を順に使う。何時間流しても CSV の行数はほぼ同じで、DB は足した行の分(最大で1種類あたり変える数の3回分)だけ増える。
+- `import` が動いているあいだ(箱 `kenshoba-importer` があるあいだ)は、`follow` が待ち、`up` は理由を出して断る。立て直す前に `import stop` を流す。
+- 写しが古いと、最初の1回は、書き直す時期を過ぎた行が一度に書き直されて足された行が多くなる。2回目から本番の割合になる。
+
+メモリの比べ方(流れの全体は約4時間半):
+
+1. `site.sh up` で立て直す。
+2. 取り込みなしで2時間置く。`site.sh memory` で5分ごとの記録が出ていることを見る。
+3. `site.sh up` で立て直す。メモリの記録は消えず、立て直しの印が入る。
+4. `site.sh import start --every 10` を流し、2時間置く。終わったら `site.sh import stop`。
+5. `site.sh memory-compare <2の始め> <2の終わり> <4の始め> <4の終わり>` を流す。時刻は PC の時刻(JST)で `2026-12-28T10:30` の形。端末ごとに、始めと終わりのメモリ、増えた量、1時間あたりの増え方、DOM の数が2つの時間帯で並ぶ。始まりから10分以内の値は、開いた直後なので使わない。`site.sh memory` の右端の2列は、その5分に取り込みがあったか、足された行がいくつだったか。
 
 ## 端末の役
 
@@ -55,7 +77,7 @@ scripts/verification-site/site.sh down               # 止める
 - 全部の箱は、外とつながらない1つの囲い(podman の pod、`--network none`)の中にある。メール、Dropbox、DGX、Slack、本番のサーバーへは、設定の誤りがあっても届かない。`up` は、囲いに外への口が無いことを見てからサーバーを始め、口があれば止める。`status` は、外へつながらないことを実際に試す。
 - 本番の `.env`、鍵、トークンは写さない。写しの DB にあった端末の鍵とパスワードは、戻した直後に検証用の値へ替える(`scripts/verification-site/sanitize.sql`)。鍵らしい文字が残っている表は空にし、端末と利用者の表に残っていたら写しごと取り消して止まる。空にした表の名前は、戻すときの画面に出る。ほかの表から参照されていて空にできないときも、写しごと取り消して止まる。社員の名前と NFC タグの番号は、自主検査で使うので残る。
 - 写しの DB と図面の画像は PC の外へ出さない。画面を撮った画像にも業務のデータが写るので、PR に貼らない。
-- 立てたままの箱の上限は、DB 2GB、サーバー 3GB、画面 0.25GB、端末役 2GB。サーバーが使えるメモリの量は本番の Pi5 と同じにしてあり、落ちたら本番と同じく始め直す(回数は `status` に出る)。イメージ作りと試しの実行は、ほかの検査と同じ順番待ちに並ぶ。
+- 立てたままの箱の上限は、DB 2GB、サーバー 3GB、画面 0.25GB、端末役 2GB、取り込み役 1GB。サーバーが使えるメモリの量は本番の Pi5 と同じにしてあり、落ちたら本番と同じく始め直す(回数は `status` に出る)。イメージ作りと試しの実行は、ほかの検査と同じ順番待ちに並ぶ。
 
 ## 本番に追いつく仕組み
 

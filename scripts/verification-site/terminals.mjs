@@ -163,6 +163,7 @@ async function main() {
     watch(terminal.page);
   }
 
+  for (const name of terminals.keys()) note(name, { event: 'start' }); // 立て直しの印(memory は、ここから後を見せる)
   const sample = async () => {
     for (const [name, terminal] of terminals) {
       await terminal.memory().then((m) => note(name, m)).catch((e) => note(name, { event: 'memory-failed', error: String(e) }));

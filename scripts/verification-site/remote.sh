@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 検証場の PC 側(site.sh が ssh で呼ぶ)。使い方:
-#   remote.sh up <sha> <表示名> [--keep-data] [--follow] | down | status | memory | data [dump のパス] | run <台本.mjs> [引数…]
+#   remote.sh up <sha> <表示名> [--keep-data] [--follow] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2>
+#   | import start|once [--every 分] [--changed 行] [--kinds 種類,…] | import stop | data [dump のパス] | run <台本.mjs> [引数…]
 #   | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv
 # 守っていること: 箱は pod kenshoba(--network none)の中だけ。触るのは ~/kenshoba と、名前が kenshoba で始まる箱・volume・イメージだけ。
 # 重い仕事は junban(順番待ち)を通す。up/down/data/run は lock を取り、取れなければ待たずに終わる(run 同士も端末役の口と DB がぶつかる)。
@@ -17,6 +18,7 @@ SETTING_PREFIX='KIOSK_|GRINDING_|LEADERBOARD_|SESSAKU_|ACTUAL_HOURS_|PART_MEASUR
 SETTING_SECRET='SECRET|PASSWORD|TOKEN|KEY|URL|WEBHOOK|DATABASE|CREDENTIAL'
 FOLLOW=0 # 1 のとき(本番に追いつく動き)は、使われていれば何もせず終わる
 BROWSER_IMAGE=localhost/kenshoba-browser:2
+IMPORTER=kenshoba-importer # 取り込み役の箱。あるあいだは up と follow が立て直さない
 SPEC=4   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
 LOG_OPTS=(--log-driver k8s-file --log-opt max-size=20m) # 記録は ~ の中に置く
 STORAGE_DIRS=(photos voice-eval knowledge-assets procedure-materials procedure-videos assembly-check-sheet-sources
@@ -75,6 +77,10 @@ PY
 # 使っている人がいれば、理由を1行出して 0 を返す
 busy_reason() {
   local last others
+  if podman container exists $IMPORTER 2>/dev/null; then
+    echo "取り込みを流しています(止めるのは site.sh import stop)"
+    return 0
+  fi
   eval "$(state_vars)"
   if [[ -n $S_SHA && $S_MODE == manual && $S_RELEASED == 0 ]]; then
     last=$S_UP
@@ -380,7 +386,7 @@ wait_health() {
 }
 
 start_terminals() {
-  rm -f "$K/log/memory-"*.jsonl "$K/sock/web.sock"
+  rm -f "$K/sock/web.sock" # メモリの記録(memory-*.jsonl)は残す。端末役が始まりの印を書き足すので、立て直しをまたいで比べられる
   podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-terminals --init --memory 2g --memory-swap 2g --cpus 2 \
     --oom-score-adj 500 -v "$K/bin:/pw/k:ro" -v "$K/log:/out" -v "$K/sock:/sock" \
     -e OUT_DIR=/out -w /pw/k "$BROWSER_IMAGE" node terminals.mjs >/dev/null
@@ -401,6 +407,7 @@ cmd_up() {
     echo "[kenshoba] 待ちます: $reason。次の回に任せます"
     exit 0
   fi
+  ! podman container exists $IMPORTER 2>/dev/null || die "取り込みを流しているので、立て直しません。先に site.sh import stop を流してください"
   follow_log "始まり $mode ${sha:0:8}"
   trap 'follow_log "終わり $? '"${sha:0:8}"'"' EXIT
   ensure_secrets
@@ -512,21 +519,111 @@ for host, t in zip(("127.0.0.1", "localhost"), json.load(sys.stdin)):
   echo "止めるときは Ctrl-C"
 }
 
+# メモリの記録(5分ごと)と、取り込みの記録(import.jsonl)を読む共通の部品。列: 時刻・端末・JS・DOM・プロセス・その5分の取り込み回数と足された行
+MEMORY_PY='
+import datetime, glob, json, os
+def when(s):
+    d = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return d if d.tzinfo else d.astimezone()
+def load(log):
+    cycles = []
+    try:
+        cycles = [(when(r["t"]), r.get("rowsAdded", 0)) for r in (json.loads(l) for l in open(log + "/import.jsonl") if l.strip()) if r.get("event") == "cycle"]
+    except OSError:
+        pass
+    out = {}
+    for path in sorted(glob.glob(log + "/memory-*.jsonl")):
+        rows = []
+        for l in open(path):
+            if not l.strip():
+                continue
+            r = json.loads(l)
+            if r.get("event") == "start":
+                rows = []  # 立て直しの印。記録は残るが、memory は最後の立て直しからを見せる
+            elif "jsHeapMb" in r:
+                r["at"] = when(r["t"])
+                prev = rows[-1]["at"] if rows else r["at"] - datetime.timedelta(minutes=5)
+                hit = [a for t, a in cycles if prev < t <= r["at"]]
+                r["imports"], r["changed"] = len(hit), sum(hit)
+                rows.append(r)
+        if rows:
+            out[rows[0]["name"]] = rows
+    return out, cycles
+'
 cmd_memory() {
-  python3 - "$K/log" <<'PY'
-import glob, json, sys
-for path in sorted(glob.glob(sys.argv[1] + "/memory-*.jsonl")):
-    rows = [r for r in (json.loads(l) for l in open(path) if l.strip()) if "jsHeapMb" in r]
-    if not rows:
-        continue
+  python3 -c "$MEMORY_PY
+out, _ = load('$K/log')
+for name, rows in out.items():
     if len(rows) > 40:
         step = (len(rows) - 1) / 39
         rows = [rows[round(i * step)] for i in range(40)]
-    print(rows[0]["name"])
-    print("  時刻                      JS(MB)  DOM数    プロセス(MB)")
+    print(name)
+    print('  時刻(JST)         JS(MB)  DOM数    プロセス(MB)  取込(回) 変更行')
     for r in rows:
-        print("  %-24s %7.1f %8d %8d" % (r["t"], r["jsHeapMb"], r["domNodes"], r["rssMb"]))
-PY
+        print('  %-16s %7.1f %8d %8d %8s %8s' % (r['at'].astimezone().strftime('%Y-%m-%dT%H:%M'), r['jsHeapMb'], r['domNodes'], r['rssMb'], r['imports'] or '', r['changed'] or ''))
+"
+}
+
+# 2つの時間帯(取り込みなし・あり)のメモリを、端末ごとに並べる。時刻は PC の時刻(JST)で 2026-12-28T10:30 の形。始まりから10分以内は、開いた直後なので使わない
+cmd_memory_compare() {
+  [[ $# == 4 ]] || die "使い方: memory-compare <始まり1> <終わり1> <始まり2> <終わり2>(例 2026-12-28T10:30)"
+  python3 -c "$MEMORY_PY
+import sys
+out, cycles = load('$K/log')
+wins = [(when(sys.argv[1]), when(sys.argv[2])), (when(sys.argv[3]), when(sys.argv[4]))]
+if not out:
+    print('メモリの記録がありません')
+for name, rows in out.items():
+    print(name)
+    print('  時間帯  記録数 取込  変更行   JS(MB) 始め→終わり(増え, MB/時)    プロセス(MB) 始め→終わり(増え, MB/時)   DOM数 始め→終わり')
+    for i, (s, e) in enumerate(wins, 1):
+        inside = [r for r in rows if s <= r['at'] <= e]
+        use = [r for r in inside if r['at'] >= s + datetime.timedelta(minutes=10)]
+        hit = [a for t, a in cycles if s <= t <= e]
+        if len(use) < 2:
+            print('  %-6d 数字なし(10分より後の記録が%d個。2個要る)  取込 %d' % (i, len(use), len(hit)))
+            continue
+        a, b = use[0], use[-1]
+        h = (b['at'] - a['at']).total_seconds() / 3600
+        f = lambda k: '%7.1f→%-7.1f (%+6.1f, %+7.1f)' % (a[k], b[k], b[k] - a[k], (b[k] - a[k]) / h)
+        print('  %-6d %6d %4d %7d   %s   %s   %d→%d' % (i, len(use), len(hit), sum(hit), f('jsHeapMb'), f('rssMb'), a['domNodes'], b['domNodes']))
+" "$@"
+}
+
+# ---- 取り込みを流す ----
+# 本番と同じ取り込み口へ、写しの行から作った CSV を送る。箱(IMPORTER)があるあいだ、up と follow は立て直さない
+cmd_import() {
+  local act=${1:-} arg site
+  [[ $# -gt 0 ]] && shift
+  case $act in
+    stop)
+      podman container exists $IMPORTER || { echo "[kenshoba] 取り込みは動いていません"; return; }
+      podman stop -t 30 $IMPORTER >/dev/null 2>&1 || true
+      podman rm -f $IMPORTER >/dev/null
+      echo "[kenshoba] 取り込みを止めました(記録は $K/log/import.jsonl)"
+      return
+      ;;
+    start | once) ;;
+    *) die "使い方: import start|once [--every 分] [--changed 行] [--kinds schedule,status,supplement,purchase] | import stop" ;;
+  esac
+  for arg in "$@"; do [[ $arg == --* || $arg =~ ^[0-9a-z,]+$ ]] || die "引数が読めません: $arg"; done
+  take_lock
+  podman pod exists $POD && [[ -f $K/state.json ]] || die "検証場が立っていません(site.sh up)"
+  ! podman container exists $IMPORTER || die "取り込みがすでに動いています(止めるのは site.sh import stop)"
+  ensure_secrets
+  # shellcheck disable=SC1091
+  . "$K/himitsu.env"
+  (umask 077; echo "ADMIN_PASSWORD=$ADMIN_PASSWORD" >"$K/import.env")
+  mkdir -p "$K/import"
+  site=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["startedAt"])' "$K/state.json")
+  local run=(podman run --pod "$POD" "${LOG_OPTS[@]}" --name "$IMPORTER" --init --memory 1g --memory-swap 1g --cpus 1 --env-file "$K/import.env"
+    -e "SITE_ID=$site" -e OUT_DIR=/out -e NODE_OPTIONS=--max-old-space-size=700 -v "$K/bin:/pw/k:ro" -v "$K/log:/out" -v "$K/import:/state" -w /pw/k "$BROWSER_IMAGE")
+  if [[ $act == once ]]; then
+    "${run[@]:0:2}" --rm "${run[@]:2}" node importer.mjs once "$@"
+  else
+    "${run[@]:0:2}" -d "${run[@]:2}" node importer.mjs loop "$@" >/dev/null
+    echo "[kenshoba] 取り込みを始めました。止めるのは site.sh import stop。記録: $K/log/import.jsonl"
+  fi
 }
 
 cmd_run() {
@@ -626,6 +723,8 @@ main() {
     down) cmd_down ;;
     status) cmd_status ;;
     memory) cmd_memory ;;
+    memory-compare) cmd_memory_compare "$@" ;;
+    import) cmd_import "$@" ;;
     data) cmd_data "$@" ;;
     run) cmd_run "$@" ;;
     release) cmd_release ;;
@@ -638,7 +737,7 @@ main() {
     _storage-recv) cmd_storage_recv ;;
     _view) cmd_view_info ;;
     _build) build_images "$@" ;;
-    *) die "使い方: remote.sh up|down|status|memory|data|run" ;;
+    *) die "使い方: remote.sh up|down|status|memory|memory-compare|import|data|run" ;;
   esac
 }
 main "$@"
