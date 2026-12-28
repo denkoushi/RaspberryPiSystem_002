@@ -51,7 +51,8 @@ const chipWaiters: (() => void)[] = [];
 type ChipParts = GrindingPlanningBoardProcessChipsRequest['parts'];
 type ChipReply = GrindingPlanningBoardProcessChipsResponse | GrindingPlanningBoardProcessChipsUnchangedResponse;
 type ChipBatch = { chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey']; version?: string };
-// Last full answer per 1,000 parts, and the last merged result per read. Oldest entries go first.
+// Last full answer per 1,000 parts, and the merged results of the last two part lists. One added part shifts every later batch,
+// so keep only the batches those results use; otherwise each import leaves a whole set behind.
 const chipBatches = new Map<string, ChipBatch>();
 const chipResults = new Map<string, { versions: string; result: GrindingPlanningBoardProcessChipsResponse }>();
 function remember<T>(cache: Map<string, T>, key: string, value: T, limit: number) {
@@ -107,11 +108,18 @@ export async function readPlanningBoardChipBatches(parts: ChipParts, scheduleSou
   const versions = batches.map(batch => batch.version).join(',');
   const resultKey = chunks.map(chunk => chunk.key).join('\n');
   const last = chipResults.get(resultKey);
-  if (versioned && last?.versions === versions) return last.result;
+  if (versioned && last?.versions === versions) {
+    remember(chipResults, resultKey, last, 2);
+    return last.result;
+  }
   const chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'] = {};
   for (const batch of batches) Object.assign(chipsByPartKey, batch.chipsByPartKey);
   const result = { chipsByPartKey };
-  if (versioned) remember(chipResults, resultKey, { versions, result }, 4);
+  if (versioned) {
+    remember(chipResults, resultKey, { versions, result }, 2);
+    const used = new Set([...chipResults.keys()].flatMap(key => key.split('\n')));
+    for (const key of chipBatches.keys()) if (!used.has(key)) chipBatches.delete(key);
+  }
   return result;
 }
 
