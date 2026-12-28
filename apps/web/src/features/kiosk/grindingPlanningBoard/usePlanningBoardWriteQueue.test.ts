@@ -243,6 +243,46 @@ describe('planning board background writes', () => {
     expect(h.onError).not.toHaveBeenCalled();
   });
 
+  it.each(['while the completion is being saved', 'while the board is read after it'])('sends a reorder of another bar on the same machine %s', async (when) => {
+    const h = setup({ '305': 'old' });
+    let finishCompletion!: () => void;
+    let finishRead!: (result: unknown) => void;
+    h.refresh.mockImplementation(() => new Promise((resolve) => { finishRead = resolve; }));
+    let completion!: Promise<void>;
+    act(() => { completion = h.result.current.runItemWrite(items[0]!, () => new Promise<void>((resolve) => { finishCompletion = resolve; }),
+      { refreshLanes: true, wait: true, rowCompletion: true }); });
+    const complete = () => act(async () => { finishCompletion(); await completion; });
+    if (when.includes('read')) await complete();
+    let accepted!: boolean;
+    act(() => { accepted = h.result.current.enqueue({ label: '順番', order: true, itemIds: ['b'], seibans: ['b'], laneResources: ['305'],
+      localRequest: { operationType: 'placements', payload: { placements: [{ resourceCd: '305', after: null, before: null,
+        items: [{ itemId: 'b', itemRevision: 'b-0', overrideVersion: 0, expectedMountedResourceCd: null }] }] } },
+      apply: (display) => display, save: h.save, onFailed: h.failed }); });
+    expect(accepted).toBe(true);
+    if (!when.includes('read')) await complete();
+    await act(async () => {});
+    expect(h.save).toHaveBeenCalledOnce();
+    await act(async () => h.requests[0]!.resolve(h.saved('b', 1, 1)));
+    await act(async () => finishRead(refetched({ items: [h.saved('b', 1, 1).items![0]!], laneRevisions: { '305': 'fresh' } })));
+    expect(h.result.current).toMatchObject({ pending: false, blocked: false });
+    expect(h.result.current.items).toMatchObject([{ itemId: 'b', alternateRank: 1 }]);
+    expect(h.failed).not.toHaveBeenCalled();
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
+  it.each([['named in the reply', 'b-1', true], ['read before the completion', 'b-0', false]] as const)('takes a reorder of a sibling piece only from the revision %s', async (_, itemRevision, expected) => {
+    const h = setup({ '305': 'old' });
+    h.refresh.mockImplementation(() => new Promise(() => {}));
+    const sibling = { ...items[1]!, parentItemId: 'a', itemRevision: 'b-1' };
+    await act(async () => { await h.result.current.runItemWrite(items[0]!, async () => {}, { refreshLanes: true, wait: true, pieceCompletion: true,
+      pieceSet: () => ({ parentItemId: 'a', sourceRowId: 'source', parentIsCompleted: false, pieces: [sibling], pieceSetVersion: 2, affectedItemIds: ['b'] }) }); });
+    await act(async () => { expect(h.result.current.enqueue({ label: '順番', order: true, itemIds: ['b'], seibans: ['b'], laneResources: ['305'],
+      localRequest: { operationType: 'placements', payload: { placements: [{ resourceCd: '305', after: null, before: null,
+        items: [{ itemId: 'b', itemRevision, overrideVersion: 0, expectedMountedResourceCd: null }] }] } },
+      apply: (display) => display, save: h.save })).toBe(expected); });
+    expect(h.save).toHaveBeenCalledTimes(Number(expected));
+  });
+
   it('ends a queued write for another lot when configuring their shared part cannot prove its old revision', async () => {
     const rows = items.map((item) => ({ ...item, fhincd: 'PART', pieceSetVersion: 1 }));
     const fresh = { ...rows[1]!, pieceSetVersion: 2, itemRevision: 'b-after-configure-and-external-change' };
