@@ -7,12 +7,12 @@ import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRe
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedBoardRows, savedFields } from './planningBoardWriteProjection';
-import { advanceWaiting, cancelDependents, cancelWrites, continuesMove, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, overlap, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
+import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, cancelDependents, cancelWrites, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, overlap, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
+import { usePlanningBoardAutoReread } from './usePlanningBoardAutoReread';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { Confirmed } from './offline/planningBoardOutbox';
-import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision, SavedPlacement } from './planningBoardWriteProjection';
-import type { AwaitingItems, OrderRefusal, RefreshedPlanningBoard, WaitingBar } from './planningBoardWriteRecovery';
+import type { OrderRefusal, RefreshedPlanningBoard, WaitingBar } from './planningBoardWriteRecovery';
 import type { GrindingPlanningBoardOverridesResponse, PlanningBoardOperationRequest, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse, AlternateRows } from '@raspi-system/shared-types';
 
 /** `displayRank` only places a returned bar while its save waits; it is never remembered or sent as a rank. */
@@ -61,7 +61,7 @@ export type PlanningBoardWrite = {
   onDiscarded?: () => void;
 };
 const NO_ITEM_IDS: ReadonlySet<string> = new Set();
-type QueuedWrite = PlanningBoardWrite & { viewedRevision: string; viewedChecks: string[]; viewedOrder: string[] };
+export type QueuedWrite = PlanningBoardWrite & { viewedRevision: string; viewedChecks: string[]; viewedOrder: string[] };
 type Options = {
   localBase?: Confirmed; dueSource?: 'excel' | 'scaw';
   scope: string;
@@ -71,23 +71,13 @@ type Options = {
   /** savedSourceRevision: the board revision after this batch's own saves; load may be kept only if the refetch returns it. */
   refresh: (affectsLoad?: boolean, savedSourceRevision?: string) => Promise<unknown>;
   invalidateBoard?: () => void; refreshLoad?: () => Promise<unknown>;
+  /** Reads the board without cutting short one already running. Without it a blocked queue waits for a person or the next poll. */
+  reread?: () => Promise<unknown>; onReread?: () => void;
   onStart: (label: string) => void; onSuccess: (label: string) => void;
   onError: (error: unknown) => void;
 };
 
 const staleWrite = () => new PieceOperationBlockedError(planningBoardStaleWriteMessage, true);
-
-const createState = (options: Options) => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, ConfirmedPlanningBoardItem>(),
-  pieceSets: new Map<string, SessakuPiecesMutationResponse>(), placements: [] as SavedPlacement[],
-  mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedLaneRevision>(),
-  requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean } | undefined,
-  refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
-  refreshed: undefined as { board: RefreshedPlanningBoard; viewed: Options } | undefined,
-  saving: false, unreadSaves: new Set<string>(),
-  confirmedOrder: null as null | { order: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
-  sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
-  awaitingItems: new Map<string, AwaitingItems>(),
-  blockedAt: null as null | { items: GrindingPlanningBoardItem[]; sourceRevision: string }, running: false, blocked: false });
 
 const viewedRefresh = (current: ReturnType<typeof createState>, viewed: Options) =>
   current.refreshed && sameBoardView(current.refreshed.viewed, viewed) ? current.refreshed.board : undefined;
@@ -133,8 +123,10 @@ function useQueueState(options: Options) {
     changed();
   }, [changed]);
 
-  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => latest.current.refresh(affectsLoad), blocking = true) => {
-    if (current.recovery) {
+  const recover = useCallback((current: typeof state.current, affectsLoad?: boolean, read = () => latest.current.refresh(affectsLoad), blocking = true, silent = false) => {
+    // A person's reread replaces a silent one, so it always starts a new read.
+    if (current.recovery?.silent && !silent) current.recovery.abort.abort();
+    else if (current.recovery) {
       if (blocking && !current.recovery.blocking) { current.recovery.blocking = true; changed(); }
       return current.recovery.done;
     }
@@ -142,24 +134,26 @@ function useQueueState(options: Options) {
     const isCurrent = () => mounted.current && state.current === current && latest.current.scope === current.scope && generation === gate.generation();
     const done = (async () => {
       try {
-        const result = await waitForPlanningBoardRead(read, abort.signal);
+        const result = await waitForPlanningBoardRead(read, abort.signal, silent ? PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS : undefined);
         if (!isCurrent() || abort.signal.aborted) return false;
         const board = readRefreshedBoard(result, current.requiredLanes);
         if (isOlderPlanningBoardRevision(board.sourceRevision, current.sourceRevision)) throw staleWrite();
         acceptBoard(current, board);
+        if (silent) { void latest.current.refreshLoad?.().catch(() => undefined); latest.current.onReread?.(); }
         return true;
       } catch {
         if (isCurrent() && !abort.signal.aborted) {
-          current.blockedAt = { items: latest.current.items, sourceRevision: latest.current.sourceRevision };
+          // A poll that arrived during this read still unblocks, so the first failure's baseline stays.
+          if (!current.blocked) current.blockedAt = { items: latest.current.items, sourceRevision: latest.current.sourceRevision };
           current.blocked = true;
         }
         return false;
       } finally {
-        current.recovery = undefined;
+        if (current.recovery?.abort === abort) current.recovery = undefined;
         if (isCurrent()) changed();
       }
     })();
-    current.recovery = { abort, done, blocking };
+    current.recovery = { abort, done, blocking: blocking && !silent, silent };
     changed();
     return done;
   }, [acceptBoard, changed, gate]);
@@ -610,9 +604,14 @@ export function usePlanningBoardWriteQueue(options: Options) {
     requireViewedLanes(current.requiredLanes, resources.map(laneKey), (viewedRefresh(current, latest.current) ?? latest.current).laneRevisions);
     await recover(current);
   }, [recover, state, latest]);
+  const rereadSilently = useCallback(() => {
+    const current = state.current;
+    if (latest.current.reread && current.blocked && !current.running) void recover(current, undefined, latest.current.reread, false, true);
+  }, [recover, state, latest]);
+  usePlanningBoardAutoReread(Boolean(options.reread) && state.current.blocked && !state.current.recovery && !state.current.running, state.current.blocked, rereadSilently);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), [state]);
   return { ...display, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds,
-    pending: state.current.running || Boolean(state.current.recovery),
+    pending: state.current.running || Boolean(state.current.recovery && !state.current.recovery.silent),
     blocked: state.current.blocked || Boolean(state.current.recovery?.blocking), hasPendingSeiban, acceptRefreshedState, recoverConflict };
 }

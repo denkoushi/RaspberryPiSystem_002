@@ -219,6 +219,8 @@ export function PlanningBoardPage() {
   const refreshLoad = useLatestCallback(() => offline.enabled ? loadQuery.refetch() : queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll }));
   const writeQueue = usePlanningBoardWriteQueue({
     localBase, dueSource, invalidateBoard, refreshLoad, scope: writeScope,
+    reread: useLatestCallback(() => boardQuery.refetch({ cancelRefetch: false })),
+    onReread: useLatestCallback(() => { if (feedback === '最新状態を取得できませんでした。再試行してください。') clearFeedback(); }),
     items: data?.items ?? EMPTY_ITEMS, order: data?.registeredFseibans ?? EMPTY_ORDER,
     alternatePartKeys: data?.alternatePartKeys, alternateRows: data?.alternateRows, uncheckedFseibans: data?.uncheckedFseibans ?? data?.excelNonMachineFseibans ?? EMPTY_ORDER,
     sourceRevision, snapshotId: response?.snapshotId, laneRevisions: data?.laneRevisions,

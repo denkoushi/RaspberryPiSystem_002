@@ -2660,6 +2660,23 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1);
   });
 
+  it('rereads a blocked board by itself and clears the failed refresh notice', async () => {
+    const data = fixture();
+    data.sourceRevision = JSON.stringify({ boardVersion: 1, orderHash: 'a'.repeat(64) });
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    mocks.resourceOrderBulk.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } });
+    mocks.refetch.mockResolvedValueOnce({ isError: true }).mockResolvedValueOnce({ isError: true });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getByRole('button', { name: '納期順に並べる' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: '最新状態を取得' }));
+    await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(2));
+    mocks.refetch.mockResolvedValueOnce({ data, isError: false });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument(), { timeout: 5000 });
+    expect(mocks.refetch).toHaveBeenLastCalledWith({ cancelRefetch: false });
+    expect(screen.queryByText('最新状態を取得できませんでした。再試行してください。')).not.toBeInTheDocument();
+  }, 10_000);
+
   it.each(['納期順に並べる', '並べ替え'])('%s saves through the queue and undoes with acknowledged revisions', async (action) => {
     const data = fixture();
     data.items[0]!.originalDueDate = '2026-10-20';
