@@ -808,6 +808,46 @@ describe('holding a chip', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal('PointerEvent', TestPointerEvent); });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+  it.each([499, 500, 600])('uses a %dms hold when pointerdown is processed 600ms late', duration => {
+    const { onComplete } = renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    act(() => { vi.advanceTimersByTime(700); });
+    const start = performance.now() - 600;
+    const send = (type: string, timeStamp: number) => fireEvent(chip, Object.defineProperty(
+      new TestPointerEvent(type, { ...press, bubbles: true }), 'timeStamp', { value: timeStamp }));
+    send('pointerdown', start);
+    send('pointerup', start + duration);
+    fireEvent.click(chip);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(onComplete).toHaveBeenCalledTimes(duration >= 500 ? 1 : 0);
+    expect(chip).toHaveAttribute('aria-pressed', String(duration < 500));
+  });
+
+  it('does not count a short press released while the screen was busy', () => {
+    const { onComplete } = renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    act(() => { vi.advanceTimersByTime(700); });
+    const start = performance.now() - 600;
+    const send = (type: string, timeStamp: number) => fireEvent(chip, Object.defineProperty(
+      new TestPointerEvent(type, { ...press, bubbles: true }), 'timeStamp', { value: timeStamp }));
+    send('pointerdown', start);
+    act(() => { vi.advanceTimersByTime(30); });
+    send('pointerup', start + 100);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('counts the delay before pointerdown toward the hold timer', () => {
+    const { onComplete } = renderHoldable();
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent(screen.getByTestId('planning-shelf-tile-a'), Object.defineProperty(
+      new TestPointerEvent('pointerdown', { ...press, bubbles: true }), 'timeStamp', { value: performance.now() - 200 }));
+    act(() => { vi.advanceTimersByTime(299); });
+    expect(onComplete).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+
   it('completes that chip once at 500ms, and the release does not select it', () => {
     const { onComplete } = renderHoldable();
     const chip = screen.getByTestId('planning-shelf-tile-a');
