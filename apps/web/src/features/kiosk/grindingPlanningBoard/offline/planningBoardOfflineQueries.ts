@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
+import { planningBoardChunkKey, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
@@ -236,9 +236,51 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
   const { persistence, gate, setChipBoard } = usePlanningBoardOffline();
   const request = useRequest();
   const [changes] = useState(() => new PlanningBoardChanges());
+  const { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces } = params;
+  const filters = { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces, includeLoad: false };
+  const readPages = async (signal: AbortSignal, isCurrent?: () => boolean) => {
+    const queryParams = isCurrent ? { ...filters, boardVersions: 1 } : params;
+    const pageVersions = (page: GrindingPlanningBoardResponse) => {
+      const versions = page.boardVersions;
+      if (!isCurrent || !Array.isArray(versions?.parts)) return;
+      const keys = new Set(page.items.map(planningBoardChunkKey));
+      for (const part of versions.parts) {
+        if (!part.fseibans?.length || !part.fseibans.every(key => keys.delete(key))) return;
+      }
+      if (!keys.size) return versions;
+    };
+    for (let retry = false; ; retry = true) {
+      try {
+        const readPage = async (cursor: number, snapshotId?: string) => internPlanningBoard(await request<GrindingPlanningBoardResponse>(
+          base, signal, data => Array.isArray(data.items) && (cursor > 0 || (typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string')),
+          { ...queryParams, includeLoad: false, cursor, pageSize: cursor ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE,
+            snapshotId, ...(cursor ? { boardFields: 'first' } : {}) }, undefined, { isCurrent, staleError: () => new StaleBoardRead(), timeoutMs: isCurrent && CHANGES_TIMEOUT_MS }
+        ), category);
+        const first = await readPage(0);
+        if (!isCurrent) persistence?.confirmSite(first.siteKey);
+        const pages = [pageVersions(first)];
+        // An older server sends no versions, so the remaining pages could not be used.
+        if (isCurrent && !pages[0]) return;
+        const items = [...first.items]; const seen = new Set(items.map(item => item.itemId));
+        if (seen.size !== items.length) throw new BoardPageMismatch('Duplicate item');
+        let cursor = first.nextCursor; let previous = 0;
+        while (cursor != null) {
+          const next = Number(cursor);
+          if (!Number.isInteger(next) || next <= previous) throw new BoardPageMismatch('Invalid cursor');
+          const page = await readPage(next, first.snapshotId);
+          pages.push(pageVersions(page));
+          if (isCurrent && !pages.at(-1)) return;
+          if (page.snapshotId !== first.snapshotId) throw new BoardPageMismatch('Changed snapshot');
+          for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
+          previous = next; cursor = page.nextCursor;
+        }
+        return { board: { ...first, items, nextCursor: null }, pages };
+      } catch (error) {
+        if (retry || !(error instanceof BoardPageMismatch || isStalePlanningBoardSnapshotError(error))) throw error;
+      }
+    }
+  };
   const query = useOfflineRead('board', params, async (signal) => {
-    const { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces } = params;
-    const filters = { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces, includeLoad: false };
     if (supportsBoardChanges(params)) {
       const generation = gate.generation();
       const scope = JSON.stringify(persistence ? normalizeScope(params) : filters);
@@ -247,33 +289,9 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
           typeof data.complete === 'boolean' && Number.isInteger(data.chunkCount) && data.chunkCount > 0 && !!data.fieldVersions && !!data.fields,
         filters, body, { isCurrent, staleError: () => new StaleBoardRead(), timeoutMs: CHANGES_TIMEOUT_MS }
       ), site => persistence?.confirmSite(site), () => !signal.aborted && generation === gate.generation(),
-        persistence ? () => persistence.seed(scope) : undefined);
+        persistence ? () => persistence.seed(scope) : undefined, current => readPages(signal, current));
     }
-    for (let retry = false; ; retry = true) {
-      try {
-        const readPage = async (cursor: number, snapshotId?: string) => internPlanningBoard(await request<GrindingPlanningBoardResponse>(
-          base, signal, data => Array.isArray(data.items) && (cursor > 0 || (typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string')),
-          { ...params, includeLoad: false, cursor, pageSize: cursor ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE,
-            snapshotId, ...(cursor ? { boardFields: 'first' } : {}) }, undefined, { staleError: () => new StaleBoardRead() }
-        ), category);
-        const first = await readPage(0);
-        persistence?.confirmSite(first.siteKey);
-        const items = [...first.items]; const seen = new Set(items.map(item => item.itemId));
-        if (seen.size !== items.length) throw new BoardPageMismatch('Duplicate item');
-        let cursor = first.nextCursor; let previous = 0;
-        while (cursor != null) {
-          const next = Number(cursor);
-          if (!Number.isInteger(next) || next <= previous) throw new BoardPageMismatch('Invalid cursor');
-          const page = await readPage(next, first.snapshotId);
-          if (page.snapshotId !== first.snapshotId) throw new BoardPageMismatch('Changed snapshot');
-          for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
-          previous = next; cursor = page.nextCursor;
-        }
-        return { ...first, items, nextCursor: null };
-      } catch (error) {
-        if (retry || !(error instanceof BoardPageMismatch || isStalePlanningBoardSnapshotError(error))) throw error;
-      }
-    }
+    return (await readPages(signal))!.board;
   }, true, options?.refetchIntervalMs, false, changes);
   // A category switch can keep exactly the same part keys. Cancel chips while the new board loads.
   const chipBoard = query.data && !query.isPlaceholderData ? JSON.stringify([query.data.siteKey, params.category, params.plant, params.scheduleSource]) : undefined;
