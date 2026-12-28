@@ -898,6 +898,7 @@ await S('V15', '自主検査: 切れている間に入れた下書き(値を戻�
   const before = await autosaves();
   await dev.setLink('refuse');
   await commitPoint(p, 0, b);
+  expect((await pointButtons(p).nth(0).innerText()).includes(String(b)), '流せず: 切れている間に入れた値が画面に入っていない');
   await p.waitForTimeout(1500); // 送っている間に、元の値へ戻す
   await commitPoint(p, 0, a);
   await p.waitForTimeout(9_000);
@@ -909,6 +910,7 @@ await S('V15', '自主検査: 切れている間に入れた下書き(値を戻�
   await commitPoint(p, 0, c);
   await p.waitForTimeout(1500);
   await slotButtons(p).nth(1).click();
+  expect((await slotButtons(p).nth(1).getAttribute('aria-pressed')) === 'true', '流せず: 2件目へ移っていない');
   await p.waitForTimeout(15_000);
   await shot(dev, id, 'second');
   expect((await drafts())[0].v === a, '切れているのに届いた');

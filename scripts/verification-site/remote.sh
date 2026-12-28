@@ -646,7 +646,7 @@ cmd_run() {
   base=$(basename "$script" .mjs)
   stamp=$(date +%Y%m%d-%H%M%S)
   out=$K/log/run-$base-$stamp
-  mkdir -p "$out" "$K/profiles" # profiles: 端末役のブラウザのフォルダの置き場所(up をまたいで残す。使うのは planning-board-restart だけ)
+  mkdir -p "$out" "$K/profiles" # profiles: 端末役のブラウザのフォルダの置き場所(up をまたいで残す。控えが次の版でも読めるかを見る台本が使う)
   cp -r "$K/bin" "$out/bin" # 流している間に別の命令(10分おきの follow など)が bin を入れ替えても、変わらないように
   junban karui -n "検証場:$base" -t 20 \
     podman run --rm --pod $POD --name "kenshoba-run-$base-$stamp" --init --memory 5g --memory-swap 5g \
