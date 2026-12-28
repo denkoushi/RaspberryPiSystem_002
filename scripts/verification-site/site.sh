@@ -191,11 +191,11 @@ cmd_view() {
 
 # ---- 本番に追いつく ----
 # shellcheck source=setting-names.sh
-. "$HERE/setting-names.sh" # 設定名の接頭辞と、除く語(remote.sh と共通)
+. "$HERE/setting-names.sh" # 設定名の接頭辞、除く語、値の形(remote.sh と共通)
 # 本番の API の箱の中の node で動かす。名前(\$1 の JSON)の環境変数のうち、値が true・false・数の物だけと、メンテナンス中かを返す
 prod_probe() {
   local js
-  js="const N=$1,v={};for(const n of N){const x=process.env[n];if(x!==undefined&&/^(true|false|[0-9]+(\\.[0-9]+)?)\$/.test(x))v[n]=x}
+  js="const N=$1,v={};for(const n of N){const x=process.env[n];if(x!==undefined&&/^($SETTING_VALUE)\$/.test(x))v[n]=x}
 let m=false;try{const j=JSON.parse(require('fs').readFileSync(process.env.DEPLOY_STATUS_FILE_PATH||'/app/config/deploy-status.json','utf8'));
 for(const e of Object.values(j.kioskByClient||{})){if(e&&e.maintenance===true){const t=Date.parse(e.startedAt||e.noticeStartedAt||'');
 if(!(['notice','preparing','deploying','failed'].includes(e.phase)&&isFinite(t)&&Date.now()-t>1800000))m=true}}}catch(e){}

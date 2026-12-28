@@ -15,7 +15,7 @@ DEFAULT_DUMP=$HOME/keisoku/dump/bench_sdc_page_m.dump
 DUMP_DIR=$K/dump
 PROD_SETTINGS=$K/prod-settings.env # 本番の設定のうち、3機能に関わる true|false|数の物だけ。秘密は置かない
 # shellcheck source=setting-names.sh
-. "$(dirname "${BASH_SOURCE[0]}")/setting-names.sh" # 設定名の接頭辞と、除く語(site.sh と共通)
+. "$(dirname "${BASH_SOURCE[0]}")/setting-names.sh" # 設定名の接頭辞、除く語、値の形(site.sh と共通)
 FOLLOW=0 # 1 のとき(本番に追いつく動き)は、使われていれば何もせず終わる
 BROWSER_IMAGE=localhost/kenshoba-browser:2
 IMPORTER=kenshoba-importer # 取り込み役の箱。あるあいだは up と follow が立て直さない
@@ -103,7 +103,7 @@ busy_reason() {
   fi
   return 1
 }
-setting_line_ok() { [[ $1 =~ ^($SETTING_PREFIX)[A-Z0-9_]*=(true|false|[0-9]+(\.[0-9]+)?)$ ]] && ! [[ ${1%%=*} =~ ($SETTING_SECRET) ]]; }
+setting_line_ok() { [[ $1 =~ ^($SETTING_PREFIX)[A-Z0-9_]*=($SETTING_VALUE)$ ]] && ! [[ ${1%%=*} =~ ($SETTING_SECRET) ]]; }
 valid_settings() { # 全部の行が正しければ 0。違う行があれば理由(行の番号だけ)を出して 1
   [[ -s $PROD_SETTINGS ]] || return 0
   local line n=0
@@ -609,13 +609,6 @@ cmd_import() {
     *) die "使い方: import start|once [--every 分] [--changed 行] [--kinds schedule,status,supplement,purchase] | import stop" ;;
   esac
   for arg in "$@"; do [[ $arg == --* || $arg =~ ^[0-9a-z,]+$ ]] || die "引数が読めません: $arg"; done
-  local args=("$@") i k v
-  for ((i = 0; i < ${#args[@]}; i++)); do # --kinds の名前は、起動の前に検査する
-    [[ ${args[i]} == --kinds ]] || continue
-    v=${args[i + 1]:-}
-    [[ -n $v ]] || die "--kinds に名前がありません"
-    for k in ${v//,/ }; do [[ $k =~ ^(schedule|status|supplement|purchase)$ ]] || die "--kinds の名前が正しくありません: $k"; done
-  done
   take_lock
   podman pod exists $POD && [[ -f $K/state.json ]] || die "検証場が立っていません(site.sh up)"
   ! podman container exists $IMPORTER || die "取り込みがすでに動いています(止めるのは site.sh import stop)"
@@ -675,13 +668,13 @@ cmd_follow_check() {
   local prod=${1:-} want kind='' reason json
   [[ $prod =~ ^[0-9a-f]{40}$ ]] || die "使い方: follow-check <40桁のsha>(標準入力に設定の JSON)"
   json=$(cat)
-  SETTINGS_JSON=$json python3 - "$PROD_SETTINGS" "$K/prod-read.json" "$prod" "$SETTING_PREFIX" "$SETTING_SECRET" <<'PY' || die "本番の設定を読めませんでした(形が違います)"
+  SETTINGS_JSON=$json python3 - "$PROD_SETTINGS" "$K/prod-read.json" "$prod" "$SETTING_PREFIX" "$SETTING_SECRET" "$SETTING_VALUE" <<'PY' || die "本番の設定を読めませんでした(形が違います)"
 import datetime, json, os, re, sys
-path, readf, sha, pre, sec = sys.argv[1:]
+path, readf, sha, pre, sec, val = sys.argv[1:]
 vals = json.loads(os.environ["SETTINGS_JSON"])["values"]
 lines = []
 for k in sorted(vals):  # 箱の中で絞ってあるが、こちらでももう一度絞る
-    if re.fullmatch("(%s)[A-Z0-9_]*" % pre, k) and not re.search(sec, k) and re.fullmatch(r"true|false|[0-9]+(\.[0-9]+)?", str(vals[k])):
+    if re.fullmatch("(%s)[A-Z0-9_]*" % pre, k) and not re.search(sec, k) and re.fullmatch(val, str(vals[k])):
         lines.append("%s=%s\n" % (k, vals[k]))
 os.umask(0o077)
 open(path + ".new", "w").write("".join(lines))
