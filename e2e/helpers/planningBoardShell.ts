@@ -9,7 +9,7 @@ import { expect } from '@playwright/test';
 
 export const board = '/kiosk/production-schedule/planning-board';
 export const shellCache = 'kiosk-planning-board-shell-v1';
-export const snapshotDb = 'kiosk-planning-board-offline';
+export const snapshotDb = 'kiosk-planning-board-offline-chunks';
 export const outboxDb = 'kiosk-planning-board-outbox';
 
 /** The board separates terminals in one browser profile by this hash of their (fixture) key. */

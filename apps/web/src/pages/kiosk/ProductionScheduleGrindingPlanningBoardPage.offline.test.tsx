@@ -16,6 +16,7 @@ import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindi
 import { clearPlanningBoardLocalSnapshots, createPlanningBoardSnapshotStore } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotStore';
 import { mockSnapshotDb } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotTestDb';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
+import * as offlineConfig from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { CATEGORY_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCategory';
 
@@ -213,14 +214,13 @@ describe('planning board offline page', () => {
     expect(screen.getByText('--:-- の表示')).toBeVisible();
   });
   it.each([false, true])('switches only to saved offline categories (restart %s)', async restart => {
-    const db = mockSnapshotDb();
     await mount();
-    const saved = structuredClone(db.current());
+    const store = control.persistence!.store;
+    const saved = structuredClone(store.latest()!);
     saved.scope.category = saved.board.category = 'cutting';
     saved.board.items[0]!.fhinmei = '切削部品';
     saved.display.ganttEnabled = false;
-    const currentKey = [...db.lastDisplayed.values()][0]!.current;
-    db.snapshots.set(currentKey.replace('"grinding"', '"cutting"'), saved);
+    await store.save(saved);
     reachable = false;
     await advance(15000);
     if (restart) {
@@ -253,11 +253,33 @@ describe('planning board offline page', () => {
     expect(control.gate.canWrite()).toBe(false);
     expect(control.restored).toBeUndefined();
   });
+  it.each([true, false])('reads while capabilities are pending and restarts on a site change (same=%s)', async same => {
+    localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
+    await mount();
+    const saved = control.persistence!.store.latest()!;
+    cleanup();
+    vi.mocked(api.post).mockClear();
+    const { fieldVersions } = changesFixture(current);
+    if (!same) current.siteKey = 'other';
+    const original = get.getMockImplementation()!;
+    get.mockImplementation((url, config) => url === '/mobile-placement/client-capabilities'
+      ? new Promise(() => {}) : original(url, config));
+    renderHook(() => offlineConfig.usePlanningBoardOfflineConfig());
+    expect(get).toHaveBeenCalledWith('/mobile-placement/client-capabilities');
+    await mount();
+    const requests = vi.mocked(api.post).mock.calls.filter(([url]) => url.endsWith('/changes'));
+    expect(requests.map(([, body]) => body)).toEqual([
+      { maxItems: 3840, chunkVersions: [JSON.stringify(saved.board.items)], fieldVersions },
+      ...(same ? [] : [{ maxItems: 3840 }])
+    ]);
+    expect(control.restored).toBeUndefined();
+    expect(control.persistence!.store.latest()!.board.siteKey).toBe(current.siteKey);
+  });
   it('isolates site changes and does not show the previous client on offline boot', async () => {
     const db = mockSnapshotDb();
     localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
     await mount();
-    expect(db.current().board.siteKey).toBe('site-1');
+    expect(db.current().siteKey).toBe('site-1');
     reachable = false;
     await advance(15000);
     current = board();
@@ -265,8 +287,8 @@ describe('planning board offline page', () => {
     current.items[0]!.fhinmei = '新所属';
     reachable = true;
     await advance(10000); await advance(500);
-    expect(db.current().board.siteKey).toBe('site-2');
-    expect([...db.lastDisplayed.values()][0]?.previous).toBeUndefined();
+    expect(db.current().siteKey).toBe('site-2');
+    expect([...db.snapshots.values()].every(head => head.siteKey === 'site-2')).toBe(true);
     cleanup();
     reachable = false;
     localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-b'));

@@ -226,11 +226,13 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
     const filters = { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces, includeLoad: false };
     if (completionFilter !== 'complete' && !includeMountedSeibans && !fseibans?.length) {
       const generation = gate.generation();
-      return changes.read(JSON.stringify(filters), (body, isCurrent) => request<GrindingPlanningBoardChangesResponse>(
+      const scope = JSON.stringify(persistence ? normalizeScope(params) : filters);
+      return changes.read(scope, (body, isCurrent) => request<GrindingPlanningBoardChangesResponse>(
         `${base}/changes`, signal, data => Array.isArray(data.chunks) && typeof data.siteKey === 'string' &&
           typeof data.complete === 'boolean' && Number.isInteger(data.chunkCount) && data.chunkCount > 0 && !!data.fieldVersions && !!data.fields,
         filters, body, { isCurrent, staleError: () => new StaleBoardRead() }
-      ), site => persistence?.confirmSite(site), () => !signal.aborted && generation === gate.generation());
+      ), site => persistence?.confirmSite(site), () => !signal.aborted && generation === gate.generation(),
+        persistence ? () => persistence.seed(scope) : undefined);
     }
     for (let retry = false; ; retry = true) {
       try {

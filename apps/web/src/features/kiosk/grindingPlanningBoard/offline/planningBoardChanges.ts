@@ -4,19 +4,39 @@ import { getResolvedClientKey } from '../../../../api/client';
 import { comparePlanningBoardItemPosition, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate } from '../sortGrindingPlanningBoardItems';
 import { internPlanningBoardItem } from '../usePlanningBoardQueryData';
 
-import { MAX_SAVED_PLANNING_BOARD_SCOPES } from './planningBoardSnapshotStore';
-
 import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Changes,
   GrindingPlanningBoardFields as Fields, GrindingPlanningBoardItem as Item, GrindingPlanningBoardResponse as Board
 } from '@raspi-system/shared-types';
 
+export const MAX_SAVED_PLANNING_BOARD_SCOPES = 8;
 export class StaleBoardRead extends Error {}
 export type SeibanGroups = ReadonlyMap<string, readonly Item[]>;
 type Chunk = Changes['chunks'][number] & { groups: SeibanGroups };
 type Saved = {
   board: Board; chunks: Chunk[]; fieldVersions: Changes['fieldVersions']; ids: Set<string>; compare: ReturnType<typeof resourceOrder>;
 };
+
+const versionsByBoard = new WeakMap<Board, Pick<Saved, 'chunks' | 'fieldVersions'>>();
+export const boardVersions = (board: Board) => versionsByBoard.get(board);
+
+function remember(board: Board, chunks: Chunk[], fieldVersions: Changes['fieldVersions']) {
+  versionsByBoard.set(board, { chunks, fieldVersions });
+  if (!grouped.has(board.items)) grouped.set(board.items, { parts: chunks.map(chunk => chunk.groups) });
+}
+
+export function restoreChunks(board: Board, parts: Changes['chunks'], versions?: Changes['fieldVersions']) {
+  let position = 0;
+  for (const part of parts) part.items.forEach((row, index) => {
+    const item = internPlanningBoardItem(row, board.category);
+    part.items[index] = item;
+    board.items[position++] = item;
+  });
+  if (versions) {
+    board.items.sort(resourceOrder(board));
+    remember(board, parts.map(part => ({ ...part, groups: group(part.items) })), versions);
+  }
+}
 
 // View switches copy the board but keep its items. Join the small maps only on demand.
 const grouped = new WeakMap<Item[], { parts: SeibanGroups[]; groups?: SeibanGroups }>();
@@ -142,6 +162,12 @@ export class PlanningBoardChanges {
     return identity;
   }
 
+  private retain(scope: string, next: Saved) {
+    this.scopes.delete(scope);
+    this.scopes.set(scope, next);
+    if (this.scopes.size > MAX_SAVED_PLANNING_BOARD_SCOPES) this.scopes.delete(this.scopes.keys().next().value!);
+  }
+
   // A full refresh may still fail in another participant.
   commit(board: Board) {
     this.pending.get(board)?.();
@@ -149,9 +175,16 @@ export class PlanningBoardChanges {
   }
 
   async read(scope: string, request: (body: Request, current: () => boolean) => Promise<Changes>,
-    confirmSite: (site: string) => void, active: () => boolean) {
+    confirmSite: (site: string) => void, active: () => boolean, seed?: () => Promise<Board | undefined>) {
     const identity = this.device(), sequence = ++this.sequence;
     const current = () => this.device() === identity && this.sequence === sequence && active();
+    if (seed && !this.scopes.has(scope)) {
+      const board = await seed();
+      if (!current()) throw new StaleBoardRead();
+      const stored = board && boardVersions(board);
+      if (board && stored) this.retain(scope, { board, ...stored, compare: resourceOrder(board),
+        ids: new Set(board.items.map(row => row.itemId)) });
+    }
     const saved = this.scopes.get(scope);
     let previous = saved;
     let chunks = saved?.chunks.slice();
@@ -217,10 +250,8 @@ export class PlanningBoardChanges {
         if (!current()) throw new StaleBoardRead();
         for (const id of rows.deleted) rows.ids.delete(id);
         for (const id of rows.incoming) rows.ids.add(id);
-        this.scopes.delete(scope);
-        this.scopes.set(scope, next);
-        if (this.scopes.size > MAX_SAVED_PLANNING_BOARD_SCOPES) this.scopes.delete(this.scopes.keys().next().value!);
-        if (!grouped.has(items)) grouped.set(items, { parts: next.chunks.map(chunk => chunk.groups) });
+        this.retain(scope, next);
+        remember(board, next.chunks, fieldVersions);
       });
       return board;
     }

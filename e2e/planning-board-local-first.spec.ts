@@ -36,9 +36,12 @@ const withSmallPages = (req: IncomingMessage) => {
   url.searchParams.set('pageSize', '640');
   return url.pathname + url.search;
 };
+/** The same for the local terminal: one chunk per answer. */
+const withSmallChanges = (body: Buffer) => Buffer.from(JSON.stringify({ ...JSON.parse(body.toString()), maxItems: 1 }));
 
 /** Relays /api to the real API. `dropSuccess` makes the API commit a write but lose the success response; `betweenPages` runs once, before the next continuation page is read. */
 function forward(control: Control, reached: Reached[]) {
+  let unfinished = false;
   return (req: IncomingMessage, res: ServerResponse, pathname: string) => {
     if (control.maintenance && pathname === '/api/system/deploy-status') {
       control.maintenanceServed++;
@@ -52,13 +55,21 @@ function forward(control: Control, reached: Reached[]) {
     res.on('error', () => undefined);
     req.on('data', chunk => chunks.push(chunk));
     req.on('end', async () => {
-      const betweenPages = isContinuation(req) ? control.betweenPages : undefined;
+      const changes = pathname === boardApi + '/changes';
+      const betweenPages = isContinuation(req) || (changes && unfinished) ? control.betweenPages : undefined;
       if (betweenPages) {
         control.betweenPages = undefined;
         await betweenPages().catch(() => req.socket.destroy());
       }
-      const upstream = httpRequest({ host: '127.0.0.1', port: 8080, method: req.method, path: withSmallPages(req), headers: { ...req.headers, host: '127.0.0.1:8080' } }, answer => {
+      const body = changes ? withSmallChanges(Buffer.concat(chunks)) : Buffer.concat(chunks);
+      const headers = { ...req.headers, host: '127.0.0.1:8080', ...(changes ? { 'accept-encoding': 'identity', 'content-length': String(body.length) } : {}) };
+      const upstream = httpRequest({ host: '127.0.0.1', port: 8080, method: req.method, path: withSmallPages(req), headers }, answer => {
         entry.status = answer.statusCode;
+        if (changes) {
+          let tail = '';
+          answer.on('data', data => { tail = (tail + data).slice(-200); });
+          answer.on('end', () => { unfinished = tail.includes('"complete":false'); });
+        }
         if (entry.operationId && answer.statusCode! < 300 && control.dropSuccess > 0) {
           control.dropSuccess--;
           entry.dropped = true;
@@ -71,7 +82,7 @@ function forward(control: Control, reached: Reached[]) {
       });
       upstream.on('error', () => req.socket.destroy());
 
-      upstream.end(Buffer.concat(chunks));
+      upstream.end(body);
     });
   };
 }
@@ -156,8 +167,16 @@ function snapshotSaved(page: Page) {
     });
     try {
       return await new Promise<boolean>((resolve, reject) => {
-        const read = db.transaction('snapshots').objectStore('snapshots').getAll();
-        read.onsuccess = () => resolve(read.result.some(snapshot => snapshot.complete && snapshot.board.items.length > 0));
+        const tx = db.transaction(['snapshots', 'parts']);
+        const read = tx.objectStore('snapshots').getAll();
+        read.onsuccess = () => {
+          const head = read.result.at(-1);
+          const chunk = head?.chunks.find((part: { count: number }) => part.count > 0);
+          if (!head?.complete || !chunk) return resolve(false);
+          const part = tx.objectStore('parts').get(chunk.key);
+          part.onsuccess = () => resolve(part.result?.items.length > 0);
+          part.onerror = () => reject(part.error);
+        };
         read.onerror = () => reject(read.error);
       });
     } finally { db.close(); }
