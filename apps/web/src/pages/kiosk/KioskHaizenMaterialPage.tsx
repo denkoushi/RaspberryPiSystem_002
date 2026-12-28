@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-import { useHaizenMaterialArrival, useHaizenMaterialView, useHaizenOverview, useHaizenShelves, useHaizenUnplacedParts } from '../../api/hooks/haizen-overview';
+import { useHaizenMaterialView, useHaizenOverview, useHaizenShelves } from '../../api/hooks/haizen-overview';
 import { MaterialArrivalBadge } from '../../components/kiosk/MaterialArrivalBadge';
 import { SCHEDULE_SOURCE_OPTIONS, usePlanningBoardScheduleSource } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 import { buildHaizenDueGroups, buildHaizenUnplacedRows, materialArrivalKey } from '../../features/kiosk/haizen/haizenDueRows';
@@ -25,26 +25,24 @@ export function KioskHaizenMaterialPage() {
   const { scheduleSource, changeScheduleSource } = usePlanningBoardScheduleSource('kiosk-haizen-material-schedule-source');
   const [openSeibans, setOpenSeibans] = useState(new Set<string | null>());
   const { values: picked, toggle: togglePicked } = useStoredToggleSet(PICKED_SEIBANS_STORAGE_KEY, storedSeibanToggleOptions);
-  const overview = useHaizenOverview();
   const master = useHaizenShelves();
-  const unplaced = useHaizenUnplacedParts(true);
+  const overview = useHaizenOverview('material');
   const view = useHaizenMaterialView(scheduleSource);
-  const listRows = useMemo(() => [...buildHaizenUnplacedRows(unplaced.data ?? []), ...(overview.data?.rows ?? [])], [overview.data, unplaced.data]);
+  const listRows = useMemo(() => [...buildHaizenUnplacedRows(overview.data?.unplaced?.items ?? []), ...(overview.data?.placed.items ?? [])], [overview.data?.placed.items, overview.data?.unplaced?.items]);
   const boardGroups = useMemo(() => buildHaizenDueGroups(listRows, view.data?.seibanOrder ?? [], view.data?.excludedFseibans ?? []), [listRows, view.data]);
   const groups = useMemo(() => {
     const isPicked = (fseiban: string | null) => fseiban !== null && picked.has(fseiban);
     return [...boardGroups.filter(group => isPicked(group.fseiban)), ...boardGroups.filter(group => !isPicked(group.fseiban))];
   }, [boardGroups, picked]);
-  const loadingRows = overview.isPending || unplaced.isPending;
-  const material = useHaizenMaterialArrival(!loadingRows);
-  const materialByPart = useMemo(() => new Map((material.data ?? []).map(item => [materialArrivalKey(item.fseiban, item.fhincd), item])), [material.data]);
+  const material = overview.data?.material?.items;
+  const materialByPart = useMemo(() => new Map((material ?? []).map(item => [materialArrivalKey(item.fseiban, item.fhincd), item])), [material]);
   const shelfLabels = useMemo(() => new Map((master.data?.shelves ?? []).map(shelf => [shelf.shelfCodeRaw, shelf.displayLabel])), [master.data]);
-  const updatedAt = Math.min(overview.dataUpdatedAt || Infinity, unplaced.dataUpdatedAt || Infinity);
+  const updatedAt = overview.dataUpdatedAt || Infinity;
   const now = Date.now();
   const openShelf = (shelf: string) => navigate('/kiosk/inventory/haizen', { state: { shelf } });
-  const unavailable = !overview.data || !unplaced.data || !view.data;
-  const failed = overview.isError || master.isError || unplaced.isError || view.isError;
-  const loading = loadingRows || view.isPending || master.isPending;
+  const unavailable = !overview.data?.unplaced || !view.data;
+  const failed = overview.isError || master.isError || view.isError;
+  const loading = overview.isPending || view.isPending || master.isPending;
   const toggleSeiban = (fseiban: string | null) => setOpenSeibans(previous => {
     const next = new Set(previous);
     if (next.has(fseiban)) next.delete(fseiban);
@@ -62,8 +60,8 @@ export function KioskHaizenMaterialPage() {
       </div>
       <span className="w-[76px] shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{loading ? '読込中…' : Number.isFinite(updatedAt) ? `${formatHaizenClock(updatedAt)} 更新` : '—'}</span>
     </div>
-    {failed && <div role="alert" className="flex items-center gap-3 text-inv-red">配膳情報を更新できません。<button type="button" className={invButton} onClick={() => { void overview.refetch(); void master.refetch(); void unplaced.refetch(); void view.refetch(); }}>再読込</button></div>}
-    {material.isError && <div role="alert" className="flex items-center gap-3 text-inv-red">材料の入荷状況を取得できません。<button type="button" className={invButton} onClick={() => void material.refetch()}>再読込</button></div>}
+    {failed && <div role="alert" className="flex items-center gap-3 text-inv-red">配膳情報を更新できません。<button type="button" className={invButton} onClick={() => { void overview.refetch(); void master.refetch(); void view.refetch(); }}>再読込</button></div>}
+    {overview.data?.materialError && <div role="alert" className="flex items-center gap-3 text-inv-red">材料の入荷状況を取得できません。<button type="button" className={invButton} onClick={() => void overview.refetch()}>再読込</button></div>}
     <div className="min-h-0 flex-1 overflow-y-auto pb-1">
       {unavailable ? <p className="py-12 text-center text-inv-muted">{loading ? '配膳情報を読み込んでいます…' : '配膳情報を取得できません'}</p> : groups.length === 0 ? <p className="py-12 text-center text-inv-muted">表示する部品がありません</p> : <div className={`${invPanel} divide-y divide-inv-line`}>
         {groups.map(({ fseiban, machineName, dueDate, rows, verified, placed }) => {

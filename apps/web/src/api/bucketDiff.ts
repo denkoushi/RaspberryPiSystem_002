@@ -1,5 +1,3 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-
 export type BucketDiff<T> = {
   full?: boolean;
   changes: { index: number; version: string; items: T[] }[];
@@ -7,7 +5,7 @@ export type BucketDiff<T> = {
   orderVersion?: string;
 };
 
-type Snapshot<T> = {
+export type Snapshot<T> = {
   buckets: T[][];
   versions: string[];
   order: [number, number][];
@@ -33,20 +31,4 @@ export function applyBucketDiff<T>(previous: Snapshot<T> | undefined, diff: Buck
     for (let i = 0; i < count; i++) items.push(buckets[index][offsets[index]++]);
   }
   return { buckets, versions, order, items };
-}
-
-export function useBucketQuery<T>(
-  queryKey: string[], fetchDiff: (versions: string[]) => Promise<BucketDiff<T>>, enabled: boolean
-) {
-  const client = useQueryClient();
-  return useQuery({
-    queryKey, enabled, refetchInterval: 60_000,
-    // 行が移動しても位置による再比較で参照を置き換えない。
-    structuralSharing: false,
-    queryFn: async () => {
-      const previous = client.getQueryData<Snapshot<T>>(queryKey);
-      return applyBucketDiff(previous, await fetchDiff(previous?.versions ?? []));
-    },
-    select: snapshot => snapshot.items
-  });
 }

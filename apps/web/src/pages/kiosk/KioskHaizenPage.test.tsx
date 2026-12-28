@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { deleteHaizenCurrentPlacement, deleteOrderPlacementBranch, getHaizenOverview, getHaizenUnplacedParts, getMobilePlacementRegisteredShelves } from '../../api/domains/mobile-placement';
+import { deleteHaizenCurrentPlacement, deleteOrderPlacementBranch, getMobilePlacementRegisteredShelves, syncHaizenOverview, type HaizenOverviewRow, type HaizenUnplacedPart } from '../../api/domains/mobile-placement';
 import { startVoiceTranscription } from '../../features/voice/voiceTranscription';
 
 import { KioskHaizenPage } from './KioskHaizenPage';
@@ -12,7 +12,7 @@ function snapshot<T>(items: T[]) {
   return { changes: [{ index: 0, version: 'v1', items }], order: [[0, items.length] as [number, number]], orderVersion: 'o1' };
 }
 
-vi.mock('../../api/domains/mobile-placement', () => ({ deleteHaizenCurrentPlacement: vi.fn(), deleteOrderPlacementBranch: vi.fn(), getHaizenOverview: vi.fn(), getHaizenUnplacedParts: vi.fn(), getMobilePlacementRegisteredShelves: vi.fn() }));
+vi.mock('../../api/domains/mobile-placement', () => ({ deleteHaizenCurrentPlacement: vi.fn(), deleteOrderPlacementBranch: vi.fn(), syncHaizenOverview: vi.fn(), getMobilePlacementRegisteredShelves: vi.fn() }));
 vi.mock('../../features/mobile-placement/shelfPhoto/useShelfPhoto', () => ({ useShelfPhoto: () => ({ url: undefined, isError: false }) }));
 vi.mock('../../features/voice/voiceTranscription', () => ({ startVoiceTranscription: vi.fn(), disposeVoiceSession: vi.fn() }));
 const base = { verified: false, dueDate: null, sendOutDate: null, source: 'branch' as const, manufacturingOrderBarcodeRaw: '123', fseiban: 'BA1S2320', fhincd: 'K0381', fhinmei: 'ブラケット', machineName: 'ＲＶ－１２Ａ' };
@@ -21,6 +21,8 @@ const rows = [
   { ...base, id: '2', shelfCodeRaw: '西-北-02', branchNo: 2, updatedAt: '2026-10-22T01:00:00Z' },
   { ...base, id: '3', shelfCodeRaw: '西-北-02', branchNo: 1, manufacturingOrderBarcodeRaw: '456', fseiban: 'UNIQUE', fhincd: 'ONLY', fhinmei: '新しい部品', updatedAt: '2026-10-22T02:00:00Z' }
 ];
+let overview: { rows: HaizenOverviewRow[]; truncated: boolean };
+let unplaced: HaizenUnplacedPart[];
 let client: QueryClient;
 const mount = () => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -31,19 +33,23 @@ const search = async (input: string) => {
 };
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(getHaizenUnplacedParts).mockResolvedValue(snapshot([]));
-  vi.mocked(getHaizenOverview).mockResolvedValue({ rows, truncated: false });
+  unplaced = [];
+  vi.mocked(syncHaizenOverview).mockImplementation(async versions => ({
+    placed: { ...snapshot(overview.rows), truncated: overview.truncated },
+    unplaced: versions.unplaced && snapshot(unplaced)
+  }));
+  overview = { rows, truncated: false };
   vi.mocked(getMobilePlacementRegisteredShelves).mockResolvedValue({ shelves: [3, 2, 1].map(index => ({ shelfCodeRaw: `西-北-0${index}`, displayLabel: `棚名${index}`, isStructured: true })) });
 });
 afterEach(() => { cleanup(); client.clear(); vi.useRealTimers(); });
 
 describe('KioskHaizenPage', () => {
   it('sorts the list by due date with undated rows last and shows the due date', async () => {
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: [
+    overview = { rows: [
       { ...rows[0], dueDate: null, fseiban: 'UNDATED', fhinmei: '日付なし' },
       { ...rows[1], dueDate: '2026-11-10', fhinmei: '後の部品' },
       { ...rows[2], dueDate: '2026-11-07', fhinmei: '先の部品' }
-    ], truncated: false });
+    ], truncated: false };
     mount(); await screen.findByText('棚名1');
     fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
     fireEvent.click(screen.getByRole('button', { name: '納期順' }));
@@ -55,25 +61,25 @@ describe('KioskHaizenPage', () => {
     expect(bodyRows[0]).toHaveTextContent('2026-11-07');
   });
   it('fetches unplaced parts only for the due list and groups pending, verified and placed parts by seiban', async () => {
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: [
+    overview = { rows: [
       { ...rows[0], fseiban: 'BA1', dueDate: '2026-11-07', fhinmei: '棚の古い部品' },
       { ...rows[1], fseiban: 'BA1', dueDate: '2026-11-07', fhinmei: '棚の新しい部品', verified: true },
       { ...rows[2], fseiban: 'OUTSIDE', fhinmei: '日程外' }
-    ], truncated: false });
+    ], truncated: false };
     const part = { fseiban: 'BA1', productNo: '100', fhincd: 'UP1', fhinmei: '未照合部品', verified: false, machineName: 'UP-MACHINE', dueDate: '2026-11-07' };
-    vi.mocked(getHaizenUnplacedParts).mockResolvedValue(snapshot([
+    unplaced = [
       { ...part, productNo: '200', fhinmei: '照合済み部品', verified: true },
       { ...part, fseiban: 'BA2', productNo: '300', fhinmei: '別製番' },
       { ...part, fseiban: 'EARLY', productNo: '400', dueDate: '2026-11-06', fhinmei: '早い製番' },
       part,
       { ...part, fseiban: 'UNDATED', productNo: '500', dueDate: null, fhinmei: '日付なし部品' }
-    ]));
+    ];
     mount(); await screen.findByText('棚名1');
-    expect(getHaizenUnplacedParts).not.toHaveBeenCalled();
+    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] });
     fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
-    expect(getHaizenUnplacedParts).not.toHaveBeenCalled();
+    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] });
     fireEvent.click(screen.getByRole('button', { name: '新しい順' }));
-    expect(getHaizenUnplacedParts).not.toHaveBeenCalled();
+    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [] });
     fireEvent.click(screen.getByRole('button', { name: '納期順' }));
     await screen.findByText('未照合部品');
     const bodyRows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
@@ -94,10 +100,10 @@ describe('KioskHaizenPage', () => {
     expect(screen.getByRole('table')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '棚順' }));
     expect(screen.queryByText('未照合部品')).not.toBeInTheDocument();
-    expect(getHaizenUnplacedParts).toHaveBeenCalledTimes(1);
+    expect(syncHaizenOverview).toHaveBeenNthCalledWith(2, { placed: ['v1', 'o1'], unplaced: [] });
   });
   it.each([['製番', 'UNPLACED'], ['品番', 'UP-PART'], ['機種名', 'UP-MACHINE']])('finds and highlights an unplaced row by %s without a matching shelf', async (kind, value) => {
-    vi.mocked(getHaizenUnplacedParts).mockResolvedValue(snapshot([{ fseiban: 'UNPLACED', productNo: 'ORDER-999', fhincd: 'UP-PART', fhinmei: '棚なし検索部品', verified: false, machineName: 'UP-MACHINE', dueDate: null }]));
+    unplaced = [{ fseiban: 'UNPLACED', productNo: 'ORDER-999', fhincd: 'UP-PART', fhinmei: '棚なし検索部品', verified: false, machineName: 'UP-MACHINE', dueDate: null }];
     mount(); await screen.findByText('棚名1');
     fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
     fireEvent.click(screen.getByRole('button', { name: '納期順' }));
@@ -135,7 +141,7 @@ describe('KioskHaizenPage', () => {
     expect(screen.getAllByRole('button', { name: /^棚 西/ })).toHaveLength(3);
   });
   it('orders by natural shelf code then newest, or newest then id across shelves', async () => {
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: [{ ...rows[2], id: '4', shelfCodeRaw: '西-北-10', manufacturingOrderBarcodeRaw: '789' }, ...rows], truncated: false });
+    overview = { rows: [{ ...rows[2], id: '4', shelfCodeRaw: '西-北-10', manufacturingOrderBarcodeRaw: '789' }, ...rows], truncated: false };
     mount(); await screen.findByText('棚名1');
     fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
     const table = screen.getByRole('table', { name: '配膳の一覧' });
@@ -199,10 +205,10 @@ describe('KioskHaizenPage', () => {
   });
   it('normalizes list machine names and renders empty values and distribution labels', async () => {
     vi.mocked(getMobilePlacementRegisteredShelves).mockResolvedValue({ shelves: [{ shelfCodeRaw: '西-北-01', displayLabel: '', isStructured: true }] });
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: [
+    overview = { rows: [
       { ...rows[0], branchNo: 0 },
       { ...rows[1], source: 'zero2w', branchNo: null, fhinmei: '', fseiban: '', fhincd: '', machineName: '', manufacturingOrderBarcodeRaw: '' }
-    ], truncated: false });
+    ], truncated: false };
     mount(); await screen.findByRole('button', { name: '棚 西-北-01' });
     fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
     const listRows = within(screen.getByRole('table', { name: '配膳の一覧' })).getAllByRole('row').slice(1);
@@ -212,7 +218,7 @@ describe('KioskHaizenPage', () => {
     expect(within(listRows[0]).getAllByRole('cell')[9]).toHaveClass('text-right');
   });
   it('renders branch zero as なし', async () => {
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: [{ ...rows[0], branchNo: 0 }], truncated: false });
+    overview = { rows: [{ ...rows[0], branchNo: 0 }], truncated: false };
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '棚 西-北-01 棚名1' }));
     const part = screen.getByRole('article', { name: 'ブラケット 分配なし' });
@@ -294,7 +300,7 @@ describe('KioskHaizenPage', () => {
     expect(card).not.toHaveAttribute('aria-describedby');
   });
   it('limits hover content to 15 rows and describes empty shelves', async () => {
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: Array.from({ length: 18 }, (_, index) => ({ ...rows[0], id: String(index) })), truncated: false });
+    overview = { rows: Array.from({ length: 18 }, (_, index) => ({ ...rows[0], id: String(index) })), truncated: false };
     mount(); await screen.findByText('棚名1');
     fireEvent.pointerEnter(screen.getByRole('button', { name: '棚 西-北-01 棚名1' }));
     const tooltip = await screen.findByRole('tooltip');
@@ -320,15 +326,17 @@ describe('KioskHaizenPage', () => {
     await waitFor(() => expect(deleteOrderPlacementBranch).toHaveBeenCalledExactlyOnceWith('1'));
     expect(within(card).getByRole('button', { name: '🗑 消す' })).toBeDisabled();
     expect(within(card).getByRole('button', { name: 'やめる' })).toBeDisabled();
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: rows.slice(1), truncated: false });
+    overview = { rows: rows.slice(1), truncated: false };
     resolveDelete({ deleted: rows[0] });
     expect(await screen.findByText('「ブラケット」を消しました')).toBeInTheDocument();
     expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(syncHaizenOverview).toHaveBeenCalledTimes(2);
+    expect(syncHaizenOverview).toHaveBeenLastCalledWith({ placed: ['v1', 'o1'] });
     await waitFor(() => expect(screen.queryByText('「ブラケット」を消しました')).not.toBeInTheDocument(), { timeout: 4500 });
   });
   it('shows, searches and deletes a Zero2W row independently of a branch with the same id', async () => {
     const zero2w = { ...rows[0], source: 'zero2w' as const, branchNo: null, fseiban: 'ZERO', fhinmei: '棚番端末の部品', updatedAt: '2026-10-24T00:00:00Z' };
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: [...rows, zero2w], truncated: false });
+    overview = { rows: [...rows, zero2w], truncated: false };
     vi.mocked(deleteHaizenCurrentPlacement).mockResolvedValue({ deleted: zero2w });
     mount(); await screen.findByText('棚名1'); await search('zero');
     const shelf = screen.getByRole('button', { name: '棚 西-北-01 棚名1' });
@@ -349,7 +357,7 @@ describe('KioskHaizenPage', () => {
     fireEvent.click(within(card).getByRole('button', { name: '消す', exact: true }));
     expect(branch).not.toHaveTextContent('この品物を消しますか？');
     expect(deleteHaizenCurrentPlacement).not.toHaveBeenCalled();
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows, truncated: false });
+    overview = { rows, truncated: false };
     fireEvent.click(within(card).getByRole('button', { name: '🗑 消す' }));
     await waitFor(() => expect(deleteHaizenCurrentPlacement).toHaveBeenCalledExactlyOnceWith('1'));
     expect(deleteOrderPlacementBranch).not.toHaveBeenCalled();
@@ -376,7 +384,7 @@ describe('KioskHaizenPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('マイクを使えません');
   });
   it('keeps a branch on a shelf absent from the master reachable', async () => {
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows: [{ ...rows[2], shelfCodeRaw: 'LEGACY-A' }], truncated: false });
+    overview = { rows: [{ ...rows[2], shelfCodeRaw: 'LEGACY-A' }], truncated: false };
     mount(); await screen.findByText('棚マスタ未登録');
     await search('unique');
     fireEvent.click(screen.getByRole('button', { name: '棚 LEGACY-A 棚マスタ未登録' }));
@@ -385,9 +393,9 @@ describe('KioskHaizenPage', () => {
   });
 
   it('shows truncation and refresh failures without presenting stale data as freshly updated', async () => {
-    vi.mocked(getHaizenOverview).mockResolvedValue({ rows, truncated: true });
+    overview = { rows, truncated: true };
     mount(); await screen.findByText(/最新3,000件/);
-    vi.mocked(getHaizenOverview).mockRejectedValue(new Error('offline'));
+    vi.mocked(syncHaizenOverview).mockRejectedValue(new Error('offline'));
     await client.invalidateQueries({ queryKey: ['mobile-placement', 'haizen-overview'] });
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('前回取得した情報'));
     expect(screen.getByText('棚名1')).toBeInTheDocument();

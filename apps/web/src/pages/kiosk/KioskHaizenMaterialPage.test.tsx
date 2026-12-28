@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getHaizenMaterialArrival, getHaizenMaterialView, getHaizenOverview, getHaizenUnplacedParts, getMobilePlacementRegisteredShelves } from '../../api/domains/mobile-placement';
+import { getHaizenMaterialView, getMobilePlacementRegisteredShelves, syncHaizenOverview } from '../../api/domains/mobile-placement';
 import { SCHEDULE_SOURCE_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 
 import { KioskHaizenMaterialPage, PICKED_SEIBANS_STORAGE_KEY } from './KioskHaizenMaterialPage';
@@ -14,7 +14,7 @@ function snapshot<T>(items: T[]) {
   return { changes: [{ index: 0, version: 'v1', items }], order: [[0, items.length] as [number, number]], orderVersion: 'o1' };
 }
 
-vi.mock('../../api/domains/mobile-placement', () => ({ getHaizenMaterialArrival: vi.fn(), getHaizenMaterialView: vi.fn(), getHaizenOverview: vi.fn(), getHaizenUnplacedParts: vi.fn(), getMobilePlacementRegisteredShelves: vi.fn() }));
+vi.mock('../../api/domains/mobile-placement', () => ({ syncHaizenOverview: vi.fn(), getHaizenMaterialView: vi.fn(), getMobilePlacementRegisteredShelves: vi.fn() }));
 const base = { verified: false, dueDate: null, sendOutDate: null, source: 'branch' as const, manufacturingOrderBarcodeRaw: '123', fseiban: 'BA1', fhincd: 'K1', fhinmei: 'ブラケット', machineName: null, branchNo: 1 };
 const rows = [
   { ...base, id: '1', shelfCodeRaw: '西-北-01', dueDate: '2026-11-10', fhinmei: '後の部品', updatedAt: '2026-10-21T01:00:00Z', fseiban: 'LATE' },
@@ -24,6 +24,7 @@ const rows = [
 ];
 const part = { fseiban: 'BA1', productNo: '100', fhincd: 'UP1', fhinmei: '未配置部品', verified: false, machineName: 'ｒｖ－１２ａ', dueDate: '2026-11-07' };
 const arrival: HaizenMaterialArrivalItem = { fseiban: 'BA1', fhincd: 'K1', status: 'ordered', basis: 'material' };
+const lists = { placed: { ...snapshot(rows), truncated: false }, unplaced: snapshot([part]) };
 let client: QueryClient;
 const mount = () => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -35,10 +36,8 @@ const mount = () => {
 beforeEach(() => {
   vi.resetAllMocks();
   window.localStorage.clear();
-  vi.mocked(getHaizenOverview).mockResolvedValue({ rows, truncated: false });
-  vi.mocked(getHaizenUnplacedParts).mockResolvedValue(snapshot([part]));
   vi.mocked(getMobilePlacementRegisteredShelves).mockResolvedValue({ shelves: [{ shelfCodeRaw: '西-北-02', displayLabel: '棚名2', isStructured: true }, { shelfCodeRaw: '西-北-01', displayLabel: '棚名1', isStructured: true }] });
-  vi.mocked(getHaizenMaterialArrival).mockResolvedValue(snapshot<HaizenMaterialArrivalItem>([arrival, { ...arrival, fhincd: 'K2', status: 'partial' }, { ...arrival, fhincd: 'K3', status: 'unordered' }]));
+  vi.mocked(syncHaizenOverview).mockResolvedValue({ ...lists, material: snapshot<HaizenMaterialArrivalItem>([arrival, { ...arrival, fhincd: 'K2', status: 'partial' }, { ...arrival, fhincd: 'K3', status: 'unordered' }]) });
   vi.mocked(getHaizenMaterialView).mockImplementation(async source => ({
     seibanOrder: ['LATE', 'BA1'], excludedFseibans: source === 'general' ? ['LATE'] : source === 'dCompany' ? ['BA1'] : []
   }));
@@ -69,25 +68,20 @@ describe('KioskHaizenMaterialPage', () => {
     await screen.findByText('配膳の場所の画面');
   });
   it('waits for unplaced parts so progress is not overstated, then fills badges without waiting for the shelf master', async () => {
-    let resolveUnplaced!: (parts: typeof part[]) => void;
-    let resolveMaterial!: (result: { items: HaizenMaterialArrivalItem[] }) => void;
+    let finish!: () => void;
     vi.mocked(getMobilePlacementRegisteredShelves).mockReturnValue(new Promise(() => {}));
-    vi.mocked(getHaizenUnplacedParts).mockReturnValue(new Promise(resolve => { resolveUnplaced = items => resolve(snapshot(items)); }));
-    vi.mocked(getHaizenMaterialArrival).mockReturnValue(new Promise(resolve => { resolveMaterial = result => resolve(snapshot(result.items)); }));
+    vi.mocked(syncHaizenOverview).mockReturnValue(new Promise(resolve => {
+      finish = () => resolve({ ...lists, material: snapshot([arrival]) });
+    }));
     mount();
     await screen.findByText('配膳情報を読み込んでいます…');
     expect(screen.queryByRole('button', { name: /BA1/ })).not.toBeInTheDocument();
-    expect(getHaizenMaterialArrival).not.toHaveBeenCalled();
-    resolveUnplaced([part]);
+    expect(syncHaizenOverview).toHaveBeenCalledExactlyOnceWith({ placed: [], unplaced: [], material: [] });
+    finish();
     const heading = await screen.findByRole('button', { name: /BA1/ });
     fireEvent.click(heading);
     expect(screen.getAllByRole('button', { name: '棚 西-北-02 西-北-02' })).toHaveLength(2);
     expect(screen.getByText('未配置部品')).toBeInTheDocument();
-    expect(screen.queryByText('材料未入荷')).not.toBeInTheDocument();
-    expect(screen.queryByText('材料未入荷 1')).not.toBeInTheDocument();
-    await waitFor(() => expect(getHaizenMaterialArrival).toHaveBeenCalledTimes(1));
-    expect(getHaizenMaterialArrival).toHaveBeenCalledWith([]);
-    resolveMaterial({ items: [arrival] });
     await screen.findByText('材料未入荷');
     expect(screen.getByText('材料未入荷 1')).toBeInTheDocument();
   });
@@ -140,17 +134,18 @@ describe('KioskHaizenMaterialPage', () => {
   it('shows the arrival alert on failed refresh and retries with the last versions', async () => {
     mount();
     await screen.findByText('材料未入荷 1');
-    vi.mocked(getHaizenMaterialArrival).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ changes: [] });
+    vi.mocked(syncHaizenOverview).mockResolvedValueOnce({ ...lists, material: { error: true } })
+      .mockResolvedValueOnce({ ...lists, material: { changes: [] } });
     await client.invalidateQueries({ queryKey: ['mobile-placement', 'haizen-overview'] });
     await screen.findByText('材料の入荷状況を取得できません。');
     expect(screen.getByText('材料未入荷 1')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '再読込' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
-    expect(getHaizenMaterialArrival).toHaveBeenLastCalledWith(['v1', 'o1']);
-    expect(getHaizenUnplacedParts).toHaveBeenLastCalledWith(['v1', 'o1']);
+    const versions = ['v1', 'o1'];
+    expect(syncHaizenOverview).toHaveBeenLastCalledWith({ placed: versions, unplaced: versions, material: versions });
   });
   it('keeps the table when the material lookup fails', async () => {
-    vi.mocked(getHaizenMaterialArrival).mockRejectedValue(new Error('boom'));
+    vi.mocked(syncHaizenOverview).mockResolvedValue({ ...lists, material: { error: true } });
     mount();
     await screen.findByText('材料の入荷状況を取得できません。');
     fireEvent.click(screen.getByRole('button', { name: /BA1/ }));

@@ -13,6 +13,7 @@ import { listHaizenMaterialArrival } from '../../services/mobile-placement/haize
 import { listHaizenUnplacedParts } from '../../services/mobile-placement/schedule-seiban-status.service.js';
 import { registerMobilePlacementRoutes } from '../mobile-placement/index.js';
 
+const syncUrl = '/mobile-placement/haizen-overview/sync';
 afterEach(() => vi.resetAllMocks());
 describe('haizen overview routes', () => {
   it('authenticates both endpoints and exempts both from rate limits', async () => {
@@ -40,9 +41,7 @@ describe('haizen overview routes', () => {
     vi.mocked(requireClientDevice).mockRejectedValue(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
     try {
       for (const url of ['/mobile-placement/haizen-overview', '/mobile-placement/haizen-overview/unplaced-parts']) expect((await app.inject({ url })).statusCode).toBe(401);
-      for (const path of ['haizen-overview/unplaced-parts', 'haizen-material-arrival']) {
-        expect((await app.inject({ method: 'POST', url: '/mobile-placement/' + path + '/sync', payload: {} })).statusCode).toBe(401);
-      }
+      expect((await app.inject({ method: 'POST', url: syncUrl, payload: {} })).statusCode).toBe(401);
       expect(listHaizenOverview).not.toHaveBeenCalled();
       expect(listHaizenUnplacedParts).not.toHaveBeenCalled();
     } finally { await app.close(); }
@@ -50,11 +49,11 @@ describe('haizen overview routes', () => {
   it('syncs unchanged, edited and emptied buckets and resets invalid versions', async () => {
     const app = Fastify();
     await registerMobilePlacementRoutes(app);
-    const url = '/mobile-placement/haizen-overview/unplaced-parts/sync';
     const sync = async (versions?: unknown) => {
-      const response = await app.inject({ method: 'POST', url, headers: { 'x-client-key': 'key' }, payload: { versions } });
+      const response = await app.inject({ method: 'POST', url: syncUrl, headers: { 'x-client-key': 'key' }, payload: { unplaced: versions ?? [] } });
       expect(response.statusCode).toBe(200);
-      return response.json();
+      expect(Object.keys(response.json())).toEqual(['unplaced']);
+      return response.json().unplaced;
     };
     const part = { fseiban: 'BA1', productNo: '1', fhincd: 'P1', fhinmei: '部品', verified: false, machineName: null, dueDate: null };
     vi.mocked(requireClientDevice).mockResolvedValue({} as never);
@@ -94,12 +93,32 @@ describe('haizen overview routes', () => {
     const items = [{ ...placed, status: 'ordered' as const, basis: 'material' as const }];
     vi.mocked(listHaizenMaterialArrival).mockResolvedValue({ items });
     try {
-      const result = await app.inject({ method: 'POST', url: url + '/sync', headers, payload: {} });
+      const result = await app.inject({ method: 'POST', url: syncUrl, headers, payload: { placed: [], unplaced: [], material: [] } });
       expect(result.statusCode).toBe(200);
-      expect(listHaizenMaterialArrival).toHaveBeenCalledWith([...parts, placed]);
-      expect(result.json().changes.flatMap((change: { items: typeof items }) => change.items)).toEqual(items);
+      expect(listHaizenOverview).toHaveBeenCalledTimes(1);
+      expect(listHaizenUnplacedParts).toHaveBeenCalledTimes(1);
+      expect(listHaizenMaterialArrival).toHaveBeenCalledExactlyOnceWith([...parts, placed]);
+      expect(result.json().material.changes.flatMap((change: { items: typeof items }) => change.items)).toEqual(items);
       const legacy = await app.inject({ method: 'POST', url, headers, payload: { parts } });
       expect(legacy.json()).toEqual({ items });
+    } finally { await app.close(); }
+  });
+  it('keeps both lists on material failure and sends one bucket after deleting a placement', async () => {
+    const app = Fastify();
+    await registerMobilePlacementRoutes(app);
+    const sync = (payload: object) => app.inject({ method: 'POST', url: syncUrl, headers: { 'x-client-key': 'key' }, payload });
+    vi.mocked(requireClientDevice).mockResolvedValue({} as never);
+    vi.mocked(listHaizenUnplacedParts).mockResolvedValue([]);
+    vi.mocked(listHaizenOverview).mockResolvedValue({ rows: [{ fseiban: 'A', fhincd: '1' }], truncated: true } as never);
+    vi.mocked(listHaizenMaterialArrival).mockRejectedValue(new Error('offline'));
+    try {
+      const initial = (await sync({ placed: [], unplaced: [], material: [] })).json();
+      expect(initial).toMatchObject({ placed: { truncated: true }, unplaced: { full: true }, material: { error: true } });
+      const versions = initial.placed.changes.map((change: { version: string }) => change.version);
+      vi.mocked(listHaizenOverview).mockResolvedValue({ rows: [], truncated: false });
+      const next = (await sync({ placed: [...versions, initial.placed.orderVersion] })).json();
+      expect(next).toEqual({ placed: expect.objectContaining({ truncated: false, changes: [expect.objectContaining({ items: [] })] }) });
+      expect(listHaizenUnplacedParts).toHaveBeenCalledTimes(1);
     } finally { await app.close(); }
   });
   it('returns material arrival for posted parts', async () => {

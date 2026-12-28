@@ -313,20 +313,33 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
     return listHaizenUnplacedParts();
   });
 
-  app.post('/mobile-placement/haizen-overview/unplaced-parts/sync', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  app.post('/mobile-placement/haizen-overview/sync', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await requireClientDevice(request.headers['x-client-key']);
-    return bucketDiff(await listHaizenUnplacedParts(), part => part.fseiban, request.body);
-  });
-
-  app.post('/mobile-placement/haizen-material-arrival/sync', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
-    await requireClientDevice(request.headers['x-client-key']);
-    const [unplaced, overview] = await Promise.all([listHaizenUnplacedParts(), listHaizenOverview()]);
+    const body = z.object({ placed: z.unknown().optional(), unplaced: z.unknown().optional(), material: z.unknown().optional() }).parse(request.body);
+    const material = body.material !== undefined;
+    const [unplaced, overview] = await Promise.all([
+      material || body.unplaced !== undefined ? listHaizenUnplacedParts() : [],
+      material || body.placed !== undefined ? listHaizenOverview() : undefined
+    ]);
+    const lists = {
+      placed: overview && body.placed !== undefined
+        ? { ...bucketDiff(overview.rows, row => row.fseiban ?? '', { versions: body.placed }), truncated: overview.truncated }
+        : undefined,
+      unplaced: body.unplaced !== undefined ? bucketDiff(unplaced, part => part.fseiban, { versions: body.unplaced }) : undefined
+    };
+    if (!material || !overview) return lists;
     const parts = new Map<string, { fseiban: string; fhincd: string }>();
     for (const { fseiban, fhincd } of [...unplaced, ...overview.rows]) {
       if (fseiban && fhincd) parts.set(`${fseiban}\t${fhincd}`, { fseiban, fhincd });
     }
-    const { items } = await listHaizenMaterialArrival([...parts.values()]);
-    return bucketDiff(items, item => item.fseiban, request.body);
+    try {
+      const { items } = await listHaizenMaterialArrival([...parts.values()]);
+      items.sort((a, b) => a.fseiban.localeCompare(b.fseiban) || a.fhincd.localeCompare(b.fhincd));
+      return { ...lists, material: bucketDiff(items, item => item.fseiban, { versions: body.material }) };
+    } catch (err) {
+      request.log.warn({ err }, 'Haizen material arrival failed');
+      return { ...lists, material: { error: true } };
+    }
   });
 
   app.get('/mobile-placement/haizen-material-view', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {

@@ -425,11 +425,6 @@ export type HaizenOverviewRow = {
   updatedAt: string;
 };
 
-export async function getHaizenOverview() {
-  const { data } = await api.get<{ rows: HaizenOverviewRow[]; truncated: boolean }>('/mobile-placement/haizen-overview');
-  return data;
-}
-
 export type HaizenUnplacedPart = {
   fseiban: string;
   productNo: string;
@@ -439,11 +434,6 @@ export type HaizenUnplacedPart = {
   machineName: string | null;
   dueDate: string | null;
 };
-
-export async function getHaizenUnplacedParts(versions: string[]) {
-  const { data } = await api.post<BucketDiff<HaizenUnplacedPart>>('/mobile-placement/haizen-overview/unplaced-parts/sync', { versions });
-  return data;
-}
 
 export async function getHaizenMaterialView(scheduleSource: GrindingPlanningBoardScheduleSource) {
   const { data } = await api.get<{ seibanOrder: string[]; excludedFseibans: string[] }>('/mobile-placement/haizen-material-view', { params: { scheduleSource } });
@@ -457,7 +447,11 @@ export type HaizenMaterialArrivalItem = {
   basis: MaterialArrivalBasis;
 };
 
-export async function getHaizenMaterialArrival(versions: string[]) {
-  const { data } = await api.post<BucketDiff<HaizenMaterialArrivalItem>>('/mobile-placement/haizen-material-arrival/sync', { versions });
+export async function syncHaizenOverview(versions: { placed: string[]; unplaced?: string[]; material?: string[] }) {
+  const { data } = await api.post<{
+    placed: BucketDiff<HaizenOverviewRow> & { truncated: boolean };
+    unplaced?: BucketDiff<HaizenUnplacedPart>;
+    material?: BucketDiff<HaizenMaterialArrivalItem> | { error: true };
+  }>('/mobile-placement/haizen-overview/sync', versions);
   return data;
 }
