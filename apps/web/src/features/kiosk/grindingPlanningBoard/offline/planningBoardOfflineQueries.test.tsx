@@ -301,3 +301,77 @@ it.each([['stays', 'cutting', [1, 1]], ['goes back', 'grinding', [2, 1]]] as con
   expect(query.isPlaceholderData).toBe(false);
   expect([reads('grinding'), reads('cutting')]).toEqual(expected);
 });
+
+type Category = 'grinding' | 'cutting';
+let offlineApi: ReturnType<typeof usePlanningBoardOffline>;
+function SwitchHarness({ category }: { category: Category }) {
+  query = useOfflineBoard({ category, view: 'resource' });
+  offlineApi = usePlanningBoardOffline();
+  return null;
+}
+const switchConfig = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
+const switchTree = (category: Category) => <PlanningBoardOfflineProvider config={switchConfig}><SwitchHarness category={category} /></PlanningBoardOfflineProvider>;
+const settleReads = () => act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); });
+const changesCalls = (category: Category) => mocks.get.mock.calls.filter(([path, options]) => path.endsWith('/changes') && options.params?.category === category);
+const boardReply = (category?: string) => ({ status: 200, headers: {}, data: {
+  items: [], sourceRevision: category, siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: []
+} });
+async function startOnGrinding(onCutting: (call: number) => Promise<ReturnType<typeof boardReply>>) {
+  let cuttingCalls = 0;
+  mocks.get.mockImplementation(async (path: string, config?: { params?: { category?: Category } }) => {
+    const category = config?.params?.category;
+    return path.endsWith('/changes') && category === 'cutting' ? onCutting(++cuttingCalls) : boardReply(category);
+  });
+  const view = render(switchTree('grinding'));
+  await settleReads();
+  await advance(10_000);
+  expect(offlineApi.snapshot.phase).toBe('online');
+  expect(query.data?.sourceRevision).toBe('grinding');
+  view.rerender(switchTree('cutting'));
+  await settleReads();
+  expect(changesCalls('cutting')).toHaveLength(1);
+  return view;
+}
+
+it('reads the chosen scope again at 5 and 10 seconds when its first reads fail, without waiting for the periodic read', async () => {
+  await startOnGrinding(async (call) => { if (call <= 2) throw new Error('timed out'); return boardReply('cutting'); });
+  await advance(4_999);
+  expect(changesCalls('cutting')).toHaveLength(1);
+  await advance(1);
+  expect(changesCalls('cutting')).toHaveLength(2);
+  await advance(9_999);
+  expect(changesCalls('cutting')).toHaveLength(2);
+  await advance(1);
+  await settleReads();
+  expect(changesCalls('cutting')).toHaveLength(3);
+  expect(query.data?.sourceRevision).toBe('cutting');
+  await advance(60_000);
+  expect(changesCalls('cutting')).toHaveLength(3);
+  expect(mocks.get.mock.calls.filter(([path]) => path.endsWith('/changes')).every(([, options]) => options.timeout === 60_000)).toBe(true);
+});
+
+it('reads the chosen scope itself twenty seconds after another read overtook it and gave up', async () => {
+  await startOnGrinding(async (call) => {
+    if (call === 1) await new Promise(resolve => setTimeout(resolve, 2_000));
+    if (call === 2) await new Promise(() => undefined);
+    return boardReply('cutting');
+  });
+  act(() => { void offlineApi.refreshRead('board').catch(() => undefined); });
+  await settleReads();
+  expect(changesCalls('cutting')).toHaveLength(2);
+  await advance(2_000);
+  await advance(19_999);
+  expect(changesCalls('cutting')).toHaveLength(2);
+  await advance(1);
+  await settleReads();
+  expect(changesCalls('cutting')).toHaveLength(3);
+  expect(query.data?.sourceRevision).toBe('cutting');
+});
+
+it.each(['the scope goes back', 'the page closes'])('does not read the chosen scope again after a failure when %s', async (change) => {
+  const view = await startOnGrinding(async () => { throw new Error('timed out'); });
+  if (change === 'the page closes') view.unmount();
+  else { view.rerender(switchTree('grinding')); await settleReads(); }
+  await advance(60_000);
+  expect(changesCalls('cutting')).toHaveLength(1);
+});

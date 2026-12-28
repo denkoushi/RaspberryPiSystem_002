@@ -59,6 +59,10 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
 }
 
 const INITIAL_BOARD_PAGE_SIZE = 160;
+// The server keeps computing after the device gives up, so asking again early only lengthens its queue.
+const CHANGES_TIMEOUT_MS = 60_000;
+// A read that overtook ours gives up after fifteen seconds.
+const REPLACED_READ_RETRY_MS = 20_000;
 class BoardPageMismatch extends Error {}
 
 // Each participant has its own signal, including all pages/batches of that read.
@@ -103,6 +107,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     ...(chips ? { scopeKey, plant, source } : {}), isError: false, error: null
   }));
   const activeScope = useLatestBoard(scopeKey);
+  const shownResult = useLatestBoard(result);
   const cancel = useLatestCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); });
   useLayoutEffect(() => cancel, [scopeKey, gate, enabled, chipBoard, cancel]);
   const mounted = useRef(true);
@@ -146,20 +151,25 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
       const next = { data, isError: false, error: null, scopeKey, plant, source }; if (mounted.current) { persist(data); commits.current += 1; setResult(next); latest.current.publishRead(generation); } return next;
     } catch (error) {
       const next = { data: undefined, isError: true, error, scopeKey, plant, source };
-      if (mounted.current && !abort.signal.aborted && !(error instanceof StaleBoardRead) && generation === gate.generation() && scopeKey === activeScope.current) {
+      if (mounted.current && !abort.signal.aborted && generation === gate.generation() && scopeKey === activeScope.current) {
         const attempt = options?.attempt ?? 0;
-        if (chips && attempt < 3) {
+        const replaced = error instanceof StaleBoardRead;
+        const notShown = () => !shownResult.current.data || shownResult.current.scopeKey !== scopeKey;
+        // Chips retry quickly; a board that is not on screen yet retries slowly and never alongside another read.
+        const delay = chips ? (attempt < 3 ? 1000 * 2 ** attempt : undefined)
+          : key === 'board' && notShown() ? (replaced ? REPLACED_READ_RETRY_MS : Math.min(5_000 * 2 ** attempt, 30_000)) : undefined;
+        if (delay !== undefined) {
           retry.current = setTimeout(() => {
-            if (generation === gate.generation()) void refetch({ attempt: attempt + 1 });
-          }, 1000 * 2 ** attempt);
+            if (generation === gate.generation() && (chips || notShown())) void refetch({ attempt: attempt + 1, ...(chips ? {} : { cancelRefetch: false }) });
+          }, delay);
         }
-        setResult((previous) => previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
+        if (!replaced) setResult((previous) => previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
       }
       return next;
     } finally {
       if (inFlight.current === abort) { inFlight.current = undefined; if (mounted.current) setFetching(false); }
     }
-  }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope]);
+  }, [gate, read, key, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope, shownResult]);
   const previousScope = useRef(scopeKey);
   const deployConfirmed = useContext(PlanningBoardDeployConfirmed);
   const canRead = chips ? chipsOnline : offline.snapshot?.phase === 'online' && deployConfirmed;
@@ -193,6 +203,7 @@ function useRequest() {
     params?: unknown, body?: unknown, options?: {
       background?: boolean;
       headers?: Record<string, string>;
+      timeoutMs?: number;
       isCurrent?: () => boolean;
       staleError?: () => Error;
     }): Promise<T> => {
@@ -200,7 +211,7 @@ function useRequest() {
     const current = () => !signal.aborted && identity === getResolvedClientKey() && generation === gate.generation() && (options?.isCurrent?.() ?? true);
     if (!current() && options?.staleError) throw options.staleError();
     const config = {
-      signal, timeout: 15_000, params,
+      signal, timeout: options?.timeoutMs ?? 15_000, params,
       headers: { ...PLANNING_BOARD_NO_CACHE_HEADERS, ...options?.headers },
       ...(options?.background ? { kioskTelemetry: 'background' as const } : {})
     };
@@ -233,7 +244,7 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
       return changes.read(scope, (body, isCurrent) => request<GrindingPlanningBoardChangesResponse>(
         `${base}/changes`, signal, data => Array.isArray(data.chunks) && typeof data.siteKey === 'string' &&
           typeof data.complete === 'boolean' && Number.isInteger(data.chunkCount) && data.chunkCount > 0 && !!data.fieldVersions && !!data.fields,
-        filters, body, { isCurrent, staleError: () => new StaleBoardRead() }
+        filters, body, { isCurrent, staleError: () => new StaleBoardRead(), timeoutMs: CHANGES_TIMEOUT_MS }
       ), site => persistence?.confirmSite(site), () => !signal.aborted && generation === gate.generation(),
         persistence ? () => persistence.seed(scope) : undefined);
     }
