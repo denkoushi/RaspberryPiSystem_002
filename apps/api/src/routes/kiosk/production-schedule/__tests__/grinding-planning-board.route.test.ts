@@ -1441,6 +1441,10 @@ describe('planning board conditional GET', () => {
     expect((await app.inject({ url: trimmedUrl })).json()).toEqual(page);
     expect((await app.inject({ url: `${url}&boardFields=first`, headers: optIn })).json()).toEqual(full);
     expect((await app.inject({ url: nextUrl, headers: optIn })).json()).toEqual(full);
+    const boardVersions = { chunkCount: 256, parts: [] };
+    mocks.get.mockResolvedValueOnce({ ...full, boardVersions });
+    expect((await app.inject({ url: `${trimmedUrl}&boardVersions=1` })).json()).toEqual({ ...page, boardVersions });
+    expect(mocks.get).toHaveBeenLastCalledWith(expect.objectContaining({ boardVersions: true }));
     const headers = { ...optIn, 'if-none-match': String(first.headers.etag) };
     mocks.get.mockResolvedValueOnce({ ...full, sourceRevision: 'r2', boardVersion: 2, snapshotId: 'new' });
     const same = await app.inject({ url: trimmedUrl, headers });
@@ -1513,7 +1517,7 @@ describe('planning board changes', () => {
   it('rejects pagination and invalid version or item limits', async () => {
     const app = await createApp(async () => ({ id: 'device-1' }));
     try {
-      for (const q of ['cursor=0', 'pageSize=1', 'snapshotId=x&cursor=0', 'boardFields=first']) {
+      for (const q of ['cursor=0', 'pageSize=1', 'snapshotId=x&cursor=0', 'boardFields=first', 'boardVersions=1']) {
         expect((await app.inject({ method: 'POST', url: url + '?' + q, payload: {} })).statusCode).toBe(400);
       }
       for (const payload of [{ chunkVersions: Array(4097).fill('') }, { chunkVersions: ['x'.repeat(33)] },

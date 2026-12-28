@@ -24,6 +24,7 @@ export const querySchema = z.object({
   snapshotId: z.string().min(1).max(200).optional(),
   pageSize: z.coerce.number().int().min(1).max(GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE).optional(),
   completionFilter: z.enum(['all', 'complete', 'incomplete']).default('all'),
+  boardVersions: z.literal('1').optional(),
   boardFields: z.enum(['first']).optional()
 }).superRefine((value, context) => {
   if (value.snapshotId && value.cursor == null) {
