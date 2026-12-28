@@ -1,17 +1,18 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { publishSignaling, registerSignalingSender } from '../../webrtc/signalingBus';
 
-import { ScreenWatchHost } from './KioskScreenWatchHost';
+import { KioskScreenWatchHost, ScreenWatchHost } from './KioskScreenWatchHost';
 import { MockPeerConnection, mockStream } from './peerTestHelpers';
 import { startWatch } from './startWatch';
 
 import type { WatchMessageType } from '../../webrtc/types';
 
-const mocks = vi.hoisted(() => ({ post: vi.fn(), useAuth: vi.fn() }));
-vi.mock('../../../api/client', () => ({ api: { post: mocks.post }, getResolvedClientKey: () => 'device' }));
+const mocks = vi.hoisted(() => ({ post: vi.fn(), useAuth: vi.fn(), clientKey: 'device' }));
+vi.mock('../../../api/client', () => ({ api: { post: mocks.post }, getResolvedClientKey: () => mocks.clientKey }));
 vi.mock('../../../contexts/AuthContext', () => ({ useAuth: mocks.useAuth }));
 const loggedIn = { user: { role: 'MANAGER' }, token: 'token' };
 const loggedOut = { user: null, token: null };
@@ -27,6 +28,7 @@ beforeEach(() => {
   release = registerSignalingSender(send);
   mocks.post.mockReset().mockResolvedValue({ data: { watchId: 'watch-1' } });
   mocks.useAuth.mockReset().mockReturnValue(loggedOut);
+  mocks.clientKey = 'device';
 });
 afterEach(() => { release(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -42,6 +44,16 @@ describe('screen watch UI', () => {
     expect(screen.getByText('StoneBase01 が見ています')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '止める' }));
     expect(send).toHaveBeenLastCalledWith({ type: 'watch.stop', payload: { watchId: 'watch-1' } });
+  });
+  it('follows a client key that changes while the page stays open', async () => {
+    vi.useFakeTimers();
+    render(<MemoryRouter initialEntries={['/kiosk/borrow']}><KioskScreenWatchHost /></MemoryRouter>);
+    for (const key of ['device', 'second', 'third']) {
+      mocks.clientKey = key;
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      await act(() => startWatch('thread', 'badge', '加工キオスク'));
+      expect(mocks.post).toHaveBeenLastCalledWith('/kiosk/inquiries/thread/watch', { employeeTagUid: 'badge' }, { headers: { 'x-client-key': key } });
+    }
   });
   it('denies and closes consent', () => {
     render(<ScreenWatchHost clientKey="device" />); receive('watch.request');
