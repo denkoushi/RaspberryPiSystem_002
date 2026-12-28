@@ -94,7 +94,8 @@ async function seedProductionScheduleRow(input: {
         FSEIBAN: input.fseiban,
         FHINCD: input.fhincd,
         FSIGENCD: input.resourceCd,
-        FHINMEI: '自主検査品'
+        FHINMEI: '自主検査品',
+        FKOJUN: '210'
       }
     }
   });
@@ -3441,6 +3442,7 @@ describe('part-measurement templates API', () => {
     );
     expect(listedSession).toBeTruthy();
     expect(listedSession?.participantEmployeeNames).toEqual(['Self Inspection Operator']);
+    expect(listedSession?.fkojun).toBe('210');
     expect(listedSession?.participantEmployees).toEqual([
       { employeeId: auditEmployee.id, displayName: 'Self Inspection Operator' }
     ]);

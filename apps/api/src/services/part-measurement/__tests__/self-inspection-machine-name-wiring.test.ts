@@ -328,8 +328,8 @@ describe('self-inspection machine-name API wiring', () => {
     }));
     expect(mocks.resolveMachineNames).toHaveBeenCalledWith(['FS-1']);
     expect(result.sessions).toEqual([
-      { id: 'session-missing', status: 'in_progress', machineName: '正本機種名' },
-      { id: 'session-existing', status: 'in_progress', machineName: '保存済み機種' }
+      { id: 'session-missing', status: 'in_progress', machineName: '正本機種名', fkojun: null },
+      { id: 'session-existing', status: 'in_progress', machineName: '保存済み機種', fkojun: null }
     ]);
   });
 
@@ -352,7 +352,8 @@ describe('self-inspection machine-name API wiring', () => {
       {
         id: 'session-sentinel',
         status: 'in_progress',
-        machineName: '後日解決した正本機種名'
+        machineName: '後日解決した正本機種名',
+        fkojun: null
       }
     ]);
   });

@@ -92,6 +92,21 @@ export async function listSelfInspectionSessions(query: {
     .map((row) => normalizeText(row.fseiban))
     .filter((fseiban) => fseiban.length > 0);
   const { machineNames } = await resolveSeibanMachineDisplayNamesBatched(missingMachineNameFseibans);
+  const scheduleRowIds = [
+    ...new Set(boundedRows.map((row) => row.scheduleRowId).filter((id): id is string => Boolean(id)))
+  ];
+  const fkojunByScheduleRowId = new Map<string, string>();
+  if (scheduleRowIds.length > 0) {
+    const scheduleRows = await prisma.csvDashboardRow.findMany({
+      where: { id: { in: scheduleRowIds } },
+      select: { id: true, rowData: true }
+    });
+    for (const scheduleRow of scheduleRows) {
+      const value = (scheduleRow.rowData as Record<string, unknown> | null)?.FKOJUN;
+      const fkojun = typeof value === 'string' || typeof value === 'number' ? normalizeText(String(value)) : '';
+      if (fkojun) fkojunByScheduleRowId.set(scheduleRow.id, fkojun);
+    }
+  }
   const summaries = boundedRows.map((row) => {
     const participantSummary = participantSummariesBySessionId.get(row.id);
     const fseiban = normalizeText(row.fseiban);
@@ -100,12 +115,15 @@ export async function listSelfInspectionSessions(query: {
       : fseiban.length > 0
         ? machineNames[fseiban] ?? null
         : null;
-    return serializeSessionSummary(
-      { ...row, machineName },
-      participantSummary?.participantEmployeeNames ?? [],
-      pendingReviewCounts.get(row.id) ?? 0,
-      participantSummary?.participantEmployees ?? []
-    );
+    return {
+      ...serializeSessionSummary(
+        { ...row, machineName },
+        participantSummary?.participantEmployeeNames ?? [],
+        pendingReviewCounts.get(row.id) ?? 0,
+        participantSummary?.participantEmployees ?? []
+      ),
+      fkojun: (row.scheduleRowId && fkojunByScheduleRowId.get(row.scheduleRowId)) || null
+    };
   });
   const sessions =
     query.status === 'in_progress'
