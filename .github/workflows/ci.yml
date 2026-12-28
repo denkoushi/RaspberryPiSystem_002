@@ -501,10 +501,14 @@ jobs:
           docker rm postgres-test || true
 
   deploy-contract:
-    name: deploy-contract
+    name: deploy-contract (${{ matrix.part }})
     needs: change-classification
     if: ${{ github.event_name != 'push' && needs.change-classification.outputs.deploy_contract == 'true' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [contracts, python-release, python-pi4, python-rest]
     steps:
       - name: Checkout code with migration base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -512,6 +516,7 @@ jobs:
           fetch-depth: 2
 
       - name: Check new migrations add only, or are declared
+        if: ${{ matrix.part == 'contracts' }}
         run: |
           python3 scripts/ci/check_new_migrations.py --base-ref "$GITHUB_SHA^1" --candidate-ref "$GITHUB_SHA"
 
@@ -532,7 +537,7 @@ jobs:
           key: ansible-collections-${{ runner.os }}-community-general-v1
 
       - name: Validate deploy contracts
-        run: bash scripts/ci/run-deploy-contracts-local.sh --install-collections
+        run: bash scripts/ci/run-deploy-contracts-local.sh --install-collections --part ${{ matrix.part }}
 
   container-runtime-rehearsal:
     name: container-runtime-rehearsal
