@@ -55,13 +55,15 @@ describe('planning source bounded winner scope', () => {
     mocks.queryRaw.mockImplementation(async (query: Prisma.Sql) => {
       expect(query.sql).toContain('ORDER BY "CsvDashboardRow"."id" ASC');
       // Model SQL membership for the legacy query; the new query returns all scoped candidates.
-      return candidates.filter((r) => (query.values.some(Array.isArray) || query.sql.includes('FALSE')) ? winners.has(r.id) : true);
+      // Only look from the first WHERE on: selected columns contain COALESCE(..., FALSE) too.
+      return candidates.filter((r) => (query.values.some(Array.isArray) || query.sql.slice(query.sql.indexOf('WHERE')).includes('FALSE')) ? winners.has(r.id) : true);
     });
     const legacy = await fetchLeaderboardPlanningScopedParentRowIds({ leaderboardMaterializedBaseWhere: fullWhere, queryWhere });
     const bounded = await fetchLeaderboardPlanningScopedParentRowIds({ leaderboardMaterializedBaseWhere: dashboardWhere, winnerRowIds: winners, queryWhere });
     expect(bounded).toEqual(legacy);
     expect(bounded).toEqual(candidates.filter((r) => winners.has(r.id)).map((r) => r.id));
     expect(bounded).not.toContain('b');
+    await expect(mocks.queryRaw.mock.results[1]!.value).resolves.toHaveLength(candidates.length);
     const boundedQuery = mocks.queryRaw.mock.calls[1]![0] as Prisma.Sql;
     expect(boundedQuery.values).not.toContainEqual(ids);
   });

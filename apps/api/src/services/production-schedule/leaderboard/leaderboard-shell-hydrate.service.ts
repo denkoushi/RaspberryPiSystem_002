@@ -7,7 +7,10 @@ import {
   buildFkojunstProductionScheduleListRowDataFkojunstSql,
   buildFkojunstProductionScheduleListVisibilityWhereSql
 } from '../policies/fkojunst-production-schedule-list-visibility.policy.js';
-import { buildProductionScheduleEffectiveCompletedSql } from '../production-schedule-effective-completion.sql.js';
+import {
+  buildProductionScheduleEffectiveCompletedSql,
+  productionScheduleCompletionJoinSql
+} from '../production-schedule-effective-completion.sql.js';
 import { resolveLeaderboardMaterializedBaseWhere } from '../row-resolver/index.js';
 import {
   buildLeaderboardShellRankJoinContext
@@ -18,14 +21,6 @@ import {
 } from './leaderboard-display-row-scope.js';
 import type { LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
 import { getLatestLeaderboardCanonicalRows, putLeaderboardCanonicalRows } from './leaderboard-canonical-row-cache.js';
-
-export const leaderboardProgressJoins = Prisma.sql`
-    LEFT JOIN "ProductionScheduleProgress" AS "p"
-      ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
-      ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}`;
 
 /**
  * 単一チャンク（長さ <= LEADERBOARD_HYDRATE_SQL_BATCH_MAX）向け hydrate。
@@ -135,7 +130,7 @@ async function fetchLeaderboardScheduleHydratedRowsSingleBatch(params: {
       "supplement"."plannedEndDate" AS "plannedEndDate"
       ${planningDetailSelect}
     FROM "CsvDashboardRow"
-    ${leaderboardProgressJoins}
+    ${productionScheduleCompletionJoinSql}
     LEFT JOIN "ProductionScheduleRowNote" AS "n"
       ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
       AND "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}

@@ -8,7 +8,8 @@ import {
 import {
   buildProductionScheduleCompletionFilterWhereSql,
   buildProductionScheduleEffectiveCompletedSql,
-  type ProductionScheduleCompletionFilter
+  type ProductionScheduleCompletionFilter,
+  productionScheduleCompletionJoinSql
 } from '../production-schedule-effective-completion.sql.js';
 import { buildLeaderboardProcessChangeResidualFilterWhereSql } from './leaderboard-process-change-residual.sql.js';
 import type { ProcessChangeResidualMode } from './leaderboard-process-change-residual.types.js';
@@ -28,7 +29,6 @@ import {
 } from './leaderboard-shell-row-projection.sql.js';
 import { queryLeaderboardShellScheduleRows } from './leaderboard-shell-row-query.sql.js';
 import type { LeaderboardPlanningProgressRowSql, LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
-import { leaderboardProgressJoins } from './leaderboard-shell-hydrate.service.js';
 
 export type { LeaderboardScheduleRowSql } from './leaderboard-schedule-row.types.js';
 
@@ -594,7 +594,7 @@ export async function fetchLeaderboardPlanningScopedParentRows(params: {
       "CsvDashboardRow"."rowData"->>'FSIGENCD' AS "resourceCd",
       ${buildProductionScheduleEffectiveCompletedSql()} AS "isCompleted"
     FROM "CsvDashboardRow"
-    ${leaderboardProgressJoins}
+    ${productionScheduleCompletionJoinSql}
     WHERE ${where}
     ORDER BY "CsvDashboardRow"."id" ASC
   `);
