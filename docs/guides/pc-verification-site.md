@@ -35,6 +35,7 @@ scripts/verification-site/site.sh memory-compare <始まり1> <終わり1> <始�
 scripts/verification-site/site.sh import once        # 本番と同じ取り込みを1回流す(次の節)
 scripts/verification-site/site.sh import start --every 10   # 10分おきに流し続ける。止めるのは import stop
 scripts/verification-site/site.sh view               # Mac のブラウザで見る(表示された URL を開く)
+scripts/verification-site/site.sh view aiwa          # 閲覧タブレットの大きさと指の操作で開く(横向きは --yoko)
 scripts/verification-site/site.sh down               # 止める
 ```
 
@@ -82,6 +83,12 @@ scripts/verification-site/site.sh down               # 止める
 | stonebase01(開きっぱなし) | 圏外表示だけ | `client-key-kenshoba-stonebase01` |
 | sessaku01、kensakumain | 圏外表示だけ | `client-key-kenshoba-<名前>` |
 | aiwa(閲覧タブレット) | どちらも無し | `client-key-kenshoba-aiwa` |
+
+端末の大きさと指の有無は `scripts/verification-site/devices.json` に1か所で持つ(書いていない名前は 1920x1080 のマウス)。台本からは `openDevice('aiwa')` で開ける。足すときは、ここに1行と、`scenarios/lib.mjs` の `PORTS` に口を1つ足す。
+
+`site.sh view aiwa` は、Mac の Chrome を別の設定(一時フォルダ)で開き、幅 800 高さ 1280(`--yoko` は 1280x800)、マウスが指として働く形で `/kiosk/viewer` を出す。Mac の画面に収まるように縮めて表示する。窓を閉じるか Ctrl-C で、窓と ssh の口と一時フォルダが片付く。写しの aiwa に拠点が無いときは、`sanitize.sql` が stonebase01 の拠点を入れる。
+
+試せないこと(アプリの中だけの物): 撮影と文字の読み取り、アプリの先読みと写真の同期、夜と土日の黒い画面、画面の固定、アプリの自動更新。指の押しやすさ・速さ・現場の Wi-Fi は実機で見る。
 
 管理画面と納期の管理のパスワードは、PC が作った乱数で、`site.sh view` が表示する。検証場だけの値である。
 

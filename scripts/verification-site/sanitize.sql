@@ -26,6 +26,11 @@ set "apiKey" = 'client-key-kenshoba-' || case name
     end,
     "signagePreviewTargetApiKey" = null;
 
+-- 閲覧タブレット(aiwa)の拠点が空なら、同じ写しの stonebase01 の拠点を入れる(空だと自主検査の検索がサーバーに断られる)。入っていれば触らない
+update "ClientDevice"
+set "siteKey" = (select "siteKey" from "ClientDevice" where "apiKey" = 'client-key-kenshoba-stonebase01' limit 1)
+where "apiKey" = 'client-key-kenshoba-aiwa' and ("siteKey" is null or "siteKey" = '');
+
 do $$
 begin
   if to_regclass('public."ClientDevice_backup_20260228_dupfix"') is not null then

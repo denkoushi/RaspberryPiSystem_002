@@ -4,12 +4,12 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { BOARD, keyOf, openTerminal } from '../terminals.mjs';
+import { BOARD, deviceOf, keyOf, openTerminal } from '../terminals.mjs';
 
 export const OUT = process.env.OUT_DIR ?? '/out';
 export { BOARD };
 export const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
-const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514 };
+const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514, aiwa: 4515 };
 
 // ---- 手順の記録 ----
 const steps = [];
@@ -71,7 +71,7 @@ function installFakeNfc(context) {
 }
 
 /** 端末を開く。profile は毎回新しい。戻り値の reopen() は同じ profile で開き直す */
-export async function openDevice(name, path = BOARD, { clock = false } = {}) {
+export async function openDevice(name, path = deviceOf(name)?.path ?? BOARD, { clock = false } = {}) {
   const key = keyOf(name);
   const port = PORTS[name];
   const profileDir = `/tmp/profile-${name}-${Date.now()}`;
