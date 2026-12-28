@@ -69,8 +69,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   const completionPendingRef = useRef(new Set<string>());
   const pendingPieceParentsRef = useRef(new Map<string, number>());
   // The undo button still holds the row from before the save, and the filtered list drops completed rows.
-  // Only the version from our own save may be undone: a later one can be another kiosk's completion.
-  const undoRef = useRef<{ before: GrindingPlanningBoardItem; saved?: GrindingPlanningBoardItem } | undefined>(undefined);
+  // Follow it until our save is acknowledged: earlier saves can move it first, and a later version can be another kiosk's completion.
+  const undoRef = useRef<{ before: GrindingPlanningBoardItem; saved?: GrindingPlanningBoardItem; state?: 'sending' | 'sent' } | undefined>(undefined);
   const savedPiecesRef = useRef(new Map<string, SessakuPiecesMutationResponse['pieces']>());
   const [completionPendingParentIds, setCompletionPendingParentIds] = useState<ReadonlySet<string>>(new Set());
   const [completionPendingItemIds, setCompletionPendingItemIds] = useState<ReadonlySet<string>>(new Set());
@@ -425,8 +425,13 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   });
   useLayoutEffect(() => {
     const undo = undoRef.current;
-    if (undo && !undo.saved) undo.saved = hiddenCompletedItems.find(item => item.itemId === undo.before.itemId && !sameVersion(item, undo.before));
-  }, [hiddenCompletedItems]);
+    if (!undo || undo.state === 'sent') return;
+    const { itemId } = undo.before;
+    // The acknowledged row and the shorter queue arrive in the same render.
+    undo.saved = hiddenCompletedItems.find(item => item.itemId === itemId) ?? undo.saved;
+    if (outbox?.operations?.some(op => op.operationType.endsWith('completion') && op.targetIds.includes(itemId))) undo.state = 'sending';
+    else if (undo.state) undo.state = 'sent';
+  }, [hiddenCompletedItems, outbox?.operations]);
   const { disabledCompletionItemIds, completionBlockedItemIds } = useMemo(() => {
     if (!pieces && !mountPendingIds.size && !exclusiveItemIds.size) return { disabledCompletionItemIds: completionPendingItemIds, completionBlockedItemIds: completionPendingItemIds };
     const disabledIds = new Set([...completionPendingItemIds, ...mountPendingIds, ...exclusiveItemIds]);

@@ -115,30 +115,36 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     } finally { mock.mockRestore(); }
   });
 
-  it.each(['row', 'piece'] as const)('undoes a locally saved %s completion with the version the server returned', async (kind) => {
+  it.each(['row', 'piece', 'sibling'] as const)('undoes a locally saved completion with the version its own save returned: %s', async (kind) => {
     const entry = kind === 'row' ? item('ordinary') : piece('a');
+    const done = { ...entry, isCompleted: true, completionSource: 'manual' as const };
     // Completing a row changes its revision but not its override version.
-    const saved = { ...entry, isCompleted: true, completionSource: 'manual' as const, itemRevision: 'saved',
-      ...(kind === 'piece' ? { pieceSetVersion: entry.pieceSetVersion! + 1 } : {}) };
+    const version = (step: number) => ({ ...done, itemRevision: 'saved-' + step, ...(kind === 'row' ? {} : { pieceSetVersion: entry.pieceSetVersion! + step }) });
     const localBase = { board: board([entry]), devicePartition: 'd', siteKey: 'site-1',
       category: 'cutting', plant: 'sendai', scheduleSource: 'both', dueSource: 'excel' } as const;
     const enqueue = vi.fn().mockResolvedValue(undefined);
     const { result } = renderHook(offline.usePlanningBoardOffline);
-    const outbox = { enqueue } as unknown as typeof result.current.outbox;
-    const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true, outbox });
+    const queue = (operations: object[]) => ({ ...result.current, localOperationEnabled: true,
+      outbox: { enqueue, operations } as unknown as typeof result.current.outbox });
+    const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue(queue([]));
     try {
       const h = setup([entry]);
-      const show = (rows: typeof entry[]) => h.rerender({ ...h.options, localBase, queuedItems: rows, currentItemsRef: { current: rows.filter(row => !row.isCompleted) } });
-      show([entry]);
+      const show = (rows: typeof entry[], operations: object[]) => {
+        mock.mockReturnValue(queue(operations));
+        h.rerender({ ...h.options, localBase, queuedItems: rows, currentItemsRef: { current: rows.filter(row => !row.isCompleted) } });
+      };
+      const own = { operationType: kind === 'row' ? 'completion' : 'piece/completion', targetIds: [entry.itemId] };
+      show([entry], []);
       await act(async () => { await h.result.current.toggleCompletion(entry, 'complete'); });
-      show([{ ...entry, isCompleted: true }]);
-      show([saved]);
-      // Another kiosk's later completion must be refused, not undone.
-      show([{ ...saved, itemRevision: 'other', ...(kind === 'piece' ? { pieceSetVersion: saved.pieceSetVersion! + 2 } : {}) }]);
-      show([]); // The next read leaves completed rows out.
+      show([done], [own]);
+      const last = kind === 'sibling' ? 2 : 1;
+      if (kind === 'sibling') show([version(1)], [own]); // A sibling saved first moves the shared version.
+      show([version(last)], []);
+      show([version(9)], []); // Another kiosk's later completion must be refused, not undone.
+      show([], []); // The next read leaves completed rows out.
       await act(async () => { await h.result.current.toggleCompletion(entry, 'incomplete'); });
-      expect(enqueue.mock.lastCall![0]).toMatchObject({ payload: { intent: 'incomplete', itemRevision: 'saved',
-        ...(kind === 'row' ? { overrideVersion: saved.version, expectedCompleted: true } : { expectedPieceSetVersion: saved.pieceSetVersion }) } });
+      expect(enqueue.mock.lastCall![0]).toMatchObject({ payload: { intent: 'incomplete', itemRevision: 'saved-' + last,
+        ...(kind === 'row' ? { overrideVersion: entry.version, expectedCompleted: true } : { expectedPieceSetVersion: entry.pieceSetVersion! + last }) } });
     } finally { mock.mockRestore(); }
   });
 
