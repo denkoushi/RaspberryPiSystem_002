@@ -121,6 +121,15 @@ function shelfBuckets<T>(previous?: Map<string, T[]>, equal?: (a: T, b: T) => bo
   return { add, finish };
 }
 
+/** Completing the first piece of a part must not move the part away from under the next press; any other change takes the new order. */
+function keepPartOrder(before: SeibanShelfColumn, column: SeibanShelfColumn, was: readonly Item[], now: readonly Item[]) {
+  const open = now.filter(item => !item.isCompleted).map(item => item.itemId), ids = new Set(open);
+  if (!sameOrder(open, was.filter(item => !item.isCompleted && ids.has(item.itemId)).map(item => item.itemId))) return column;
+  const places = new Map(before.parts.map((part, index) => [part.key, index]));
+  if (column.parts.some(part => !places.has(part.key))) return column;
+  return { ...column, parts: [...column.parts].sort((a, b) => places.get(a.key)! - places.get(b.key)!) };
+}
+
 export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): ShelfSnapshot {
   const { layout, items, completedAll, resources, category, enteredOnly, includeAllSeibans, seibanOrder, visibleSeibans, blinking, promoted = [] } = input;
   const old = previous?.input;
@@ -203,6 +212,10 @@ export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): 
       column = buildPlanningBoardSeibanShelf(members.get(key) ?? [], bars.get(key) ?? [], resources, colors, category, enteredOnly,
         completed.get(key), blinking, promoted)[0];
       if (!column) continue;
+      const before = prior.get(key);
+      if (before && sameConditions && old?.blinking === blinking && old?.promoted === input.promoted) {
+        column = keepPartOrder(before, column, previous?.members.get(key) ?? [], members.get(key) ?? []);
+      }
       ids = [];
       for (const part of column.parts) for (const unit of part.units) for (const tile of unit) if (tile.item.isCompleted) ids.push(tile.item.itemId);
     }

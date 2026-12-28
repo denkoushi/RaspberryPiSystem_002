@@ -78,6 +78,25 @@ describe('updateSeibanShelf', () => {
     }
   });
 
+  it('keeps the part order when its first piece is completed, until the open pieces are reordered', () => {
+    const [a, b, c, d] = [item(1, 0), item(2, 0), { ...item(5, 0), productNo: '1' }, item(3, 0)] as const; // Parts 1 (a, c), 2 (b) and 3 (d).
+    const completedAll: GrindingPlanningBoardItem[] = [];
+    const input = (items: GrindingPlanningBoardItem[], done = completedAll): Input => ({
+      items, layout: layout([row(items.map(bar))]), visibleSeibans: new Set(['0']), resources: ['305', '306'],
+      seibanOrder: ['0'], category: 'cutting', includeAllSeibans: false, enteredOnly: false, completedAll: done
+    });
+    const order = (shelf: ReturnType<typeof updateSeibanShelf>) => shelf.columns[0]!.parts.map(part => part.code);
+    const first = updateSeibanShelf(input([a, b, c, d]));
+    expect(order(first)).toEqual(['1', '2', '3']);
+    const done = [{ ...a, isCompleted: true, completionSource: 'manual' as const }];
+    const completed = updateSeibanShelf(input([b, c, d], done), first);
+    expect(order(completed)).toEqual(['1', '2', '3']);
+    expect(completed.columns[0]!.parts[0]!.units.flat().map(tile => tile.item.itemId).sort()).toEqual(['1', '5']);
+    const reread = updateSeibanShelf(input([b, { ...c, version: 2 }, d], [...done]), completed);
+    expect(order(reread)).toEqual(['1', '2', '3']);
+    expect(order(updateSeibanShelf(input([d, b, c], done), reread))).toEqual(['3', '2', '1']);
+  });
+
   it('promotes a single completed part and keeps the other column through blink dismissal', () => {
     const items = [item(1, 1), item(2, 2)];
     const done = { ...item(3, 1), isCompleted: true };
