@@ -154,7 +154,8 @@ cmd_view() {
 }
 
 # ---- 本番に追いつく ----
-SETTING_PREFIX='KIOSK_|GRINDING_|LEADERBOARD_|SESSAKU_|ACTUAL_HOURS_|PART_MEASUREMENT_|INSPECTION_DRAWING_|WEBRTC_'
+# shellcheck source=setting-names.sh
+. "$HERE/setting-names.sh" # 設定名の接頭辞と、除く語(remote.sh と共通)
 # 本番の API の箱の中の node で動かす。名前(\$1 の JSON)の環境変数のうち、値が true・false・数の物だけと、メンテナンス中かを返す
 prod_probe() {
   local js
@@ -180,7 +181,7 @@ read_prod_sha() {
 }
 setting_names() { # 本番の版の API のコードと docker.env.j2 に出てくる、3機能に関わる名前(秘密らしい物を除く)を JSON にする
   git -C "$HERE" grep -hE "($SETTING_PREFIX)" "$1" -- ':(top)apps/api/src' ':(top)infrastructure/ansible/templates/docker.env.j2' ':(exclude,top,glob)**/__tests__/**' |
-    grep -oE "(^|[^A-Z0-9_])($SETTING_PREFIX)[A-Z0-9_]*[A-Z0-9]" | sed -E 's/^[^A-Z]*//' | grep -vE 'SECRET|PASSWORD|TOKEN|KEY|URL|WEBHOOK|DATABASE|CREDENTIAL' |
+    grep -oE "(^|[^A-Z0-9_])($SETTING_PREFIX)[A-Z0-9_]*[A-Z0-9]" | sed -E 's/^[^A-Z]*//' | grep -vE "$SETTING_SECRET" |
     sort -u | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().split()))'
 }
 have_commit() { git -C "$HERE" cat-file -e "$1^{commit}" 2>/dev/null || { git -C "$HERE" fetch -q origin 2>/dev/null; git -C "$HERE" cat-file -e "$1^{commit}" 2>/dev/null; }; }
@@ -261,8 +262,18 @@ sync_drawings() {
   miss=$(grep -c . "$d/miss" || true)
   echo "[kenshoba] 図面の画像: 送るファイル $miss 個"
   if ((miss > 0)); then
+    local rcs
+    set +e
     tmo "$1" ssh "${SSH_OPTS[@]}" "$PROD_HOST" "docker exec -i \$(docker ps -q --filter 'name=^bluegreen-api-(blue|green)' | head -n 1) sh -c 'cd /app/storage && exec nice -n 19 \$(command -v ionice >/dev/null && echo ionice -c3) tar -cf - -T -'" <"$d/miss" |
       remote _storage-recv
+    rcs=("${PIPESTATUS[@]}")
+    set -e
+    # 送る側の失敗(時間切れを含む)は受ける側の tar には見えないので、両方の成功を確かめてから置く
+    if ((rcs[0] != 0 || rcs[1] != 0)) || ! remote _storage-commit </dev/null; then
+      remote _storage-abort </dev/null || true
+      rm -rf "$d"
+      return 1
+    fi
   fi
   rm -rf "$d"
 }

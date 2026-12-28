@@ -2,7 +2,7 @@
 # 検証場の PC 側(site.sh が ssh で呼ぶ)。使い方:
 #   remote.sh up <sha> <表示名> [--keep-data] [--follow] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2>
 #   | import start|once [--every 分] [--changed 行] [--kinds 種類,…] | import stop | data [dump のパス] | run [--pace=名前] <台本.mjs> [引数…]
-#   | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv
+#   | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv | _storage-commit | _storage-abort
 # 守っていること: 箱は pod kenshoba(--network none)の中だけ。触るのは ~/kenshoba と、名前が kenshoba で始まる箱・volume・イメージだけ。
 # 重い仕事は junban(順番待ち)を通す。up/down/data/run は lock を取り、取れなければ待たずに終わる(run 同士も端末役の口と DB がぶつかる)。
 set -euo pipefail
@@ -14,8 +14,8 @@ STORAGE=$K/moto/storage
 DEFAULT_DUMP=$HOME/keisoku/dump/bench_sdc_page_m.dump
 DUMP_DIR=$K/dump
 PROD_SETTINGS=$K/prod-settings.env # 本番の設定のうち、3機能に関わる true|false|数の物だけ。秘密は置かない
-SETTING_PREFIX='KIOSK_|GRINDING_|LEADERBOARD_|SESSAKU_|ACTUAL_HOURS_|PART_MEASUREMENT_|INSPECTION_DRAWING_|WEBRTC_'
-SETTING_SECRET='SECRET|PASSWORD|TOKEN|KEY|URL|WEBHOOK|DATABASE|CREDENTIAL'
+# shellcheck source=setting-names.sh
+. "$(dirname "${BASH_SOURCE[0]}")/setting-names.sh" # 設定名の接頭辞と、除く語(site.sh と共通)
 FOLLOW=0 # 1 のとき(本番に追いつく動き)は、使われていれば何もせず終わる
 BROWSER_IMAGE=localhost/kenshoba-browser:2
 IMPORTER=kenshoba-importer # 取り込み役の箱。あるあいだは up と follow が立て直さない
@@ -331,6 +331,7 @@ EOF
       cat "$PROD_SETTINGS" >>"$K/api.env.new"
       mv "$K/api.env.new" "$K/api.env"
     fi
+    settings_hash >"$K/api-settings.hash" # api.env を作った時点の値。state.json にはこれを書く(follow-check が途中で設定を書き換えても、ずれない)
   )
 }
 
@@ -437,7 +438,7 @@ cmd_up() {
   wait_health
   start_terminals
   lap "API・画面・端末役の起動"
-  python3 - "$sha" "$name" "$mode" "$(settings_hash)" "$(data_date)" >"$K/state.json" <<'PY'
+  python3 - "$sha" "$name" "$mode" "$(cat "$K/api-settings.hash")" "$(data_date)" >"$K/state.json" <<'PY'
 import datetime, json, sys
 sha, name, mode, shash, ddate = sys.argv[1:]
 print(json.dumps({"sha": sha, "name": name, "mode": mode, "settingsHash": shash, "dataDate": ddate,
@@ -533,16 +534,16 @@ def load(log):
         pass
     out = {}
     for path in sorted(glob.glob(log + "/memory-*.jsonl")):
-        rows = []
+        rows, gen = [], 0
         for l in open(path):
             if not l.strip():
                 continue
             r = json.loads(l)
             if r.get("event") == "start":
-                rows = []  # 立て直しの印。記録は残るが、memory は最後の立て直しからを見せる
+                gen += 1  # 立て直しの印。全部の行を返し、memory の表示だけが最後の立て直しからに絞る
             elif "jsHeapMb" in r:
-                r["at"] = when(r["t"])
-                prev = rows[-1]["at"] if rows else r["at"] - datetime.timedelta(minutes=5)
+                r["at"], r["gen"] = when(r["t"]), gen
+                prev = rows[-1]["at"] if rows and rows[-1]["gen"] == gen else r["at"] - datetime.timedelta(minutes=5)
                 hit = [a for t, a in cycles if prev < t <= r["at"]]
                 r["imports"], r["changed"] = len(hit), sum(hit)
                 rows.append(r)
@@ -554,6 +555,7 @@ cmd_memory() {
   python3 -c "$MEMORY_PY
 out, _ = load('$K/log')
 for name, rows in out.items():
+    rows = [r for r in rows if r['gen'] == rows[-1]['gen']]  # 最後の立て直しから
     if len(rows) > 40:
         step = (len(rows) - 1) / 39
         rows = [rows[round(i * step)] for i in range(40)]
@@ -607,6 +609,13 @@ cmd_import() {
     *) die "使い方: import start|once [--every 分] [--changed 行] [--kinds schedule,status,supplement,purchase] | import stop" ;;
   esac
   for arg in "$@"; do [[ $arg == --* || $arg =~ ^[0-9a-z,]+$ ]] || die "引数が読めません: $arg"; done
+  local args=("$@") i k v
+  for ((i = 0; i < ${#args[@]}; i++)); do # --kinds の名前は、起動の前に検査する
+    [[ ${args[i]} == --kinds ]] || continue
+    v=${args[i + 1]:-}
+    [[ -n $v ]] || die "--kinds に名前がありません"
+    for k in ${v//,/ }; do [[ $k =~ ^(schedule|status|supplement|purchase)$ ]] || die "--kinds の名前が正しくありません: $k"; done
+  done
   take_lock
   podman pod exists $POD && [[ -f $K/state.json ]] || die "検証場が立っていません(site.sh up)"
   ! podman container exists $IMPORTER || die "取り込みがすでに動いています(止めるのは site.sh import stop)"
@@ -622,6 +631,12 @@ cmd_import() {
     "${run[@]:0:2}" --rm "${run[@]:2}" node importer.mjs once "$@"
   else
     "${run[@]:0:2}" -d "${run[@]:2}" node importer.mjs loop "$@" >/dev/null
+    sleep 5
+    if [[ $(podman inspect -f '{{.State.Running}}' $IMPORTER 2>/dev/null) != true ]]; then # 起動直後に落ちた箱は残さない
+      podman logs --tail 10 $IMPORTER >&2 2>&1 || true
+      podman rm -f $IMPORTER >/dev/null 2>&1 || true
+      die "取り込みが起動直後に止まりました(記録の終わりを上に出しました)"
+    fi
     echo "[kenshoba] 取り込みを始めました。止めるのは site.sh import stop。記録: $K/log/import.jsonl"
   fi
 }
@@ -712,9 +727,19 @@ cmd_dump_commit() {
   mv "$part" "$DUMP_DIR/latest.dump"
   echo "[kenshoba] 新しい写しを置きました($(du -h "$DUMP_DIR/latest.dump" | cut -f1))"
 }
-# 検査図面の画像(標準入力は tar)。持ち主は prepare_storage に合わせる
+# 検査図面の画像(標準入力は tar)。一時のフォルダ(~/kenshoba/moto の中)へ展開し、tar が最後まで正しく終わったときだけ残す。
+# 送る側の失敗は tar からは見えないので、置くのは Mac が両方の成功を確かめて呼ぶ _storage-commit だけ。失敗したら _storage-abort で消す。持ち主は prepare_storage に合わせる
+DRAW_TMP=$K/moto/draw-recv.tmp
+draw_guard() { [[ -n $K && $DRAW_TMP == "$K/moto/draw-recv.tmp" ]] || die "一時のフォルダの名前が正しくありません"; }
+cmd_storage_abort() { draw_guard; podman unshare rm -rf "$DRAW_TMP"; }
 cmd_storage_recv() {
-  podman unshare sh -c 'mkdir -p "$1" && cd "$1" && tar -x --no-same-owner -f - && chown -R 1000:1000 part-measurement-drawings part-measurement-drawings-derivatives' _ "$STORAGE"
+  cmd_storage_abort # 前回の残りを消す
+  podman unshare sh -c 'mkdir -p "$1" && cd "$1" && tar -x --no-same-owner -f - && chown -R 1000:1000 .' _ "$DRAW_TMP" || { cmd_storage_abort; return 1; }
+}
+cmd_storage_commit() {
+  draw_guard
+  [[ -d $DRAW_TMP ]] || die "届いた画像がありません"
+  podman unshare sh -c 'mkdir -p "$2" && cp -aln "$1"/. "$2"/ && rm -rf "$1"' _ "$DRAW_TMP" "$STORAGE" || { cmd_storage_abort; return 1; }
 }
 
 main() {
@@ -738,6 +763,8 @@ main() {
     _dump-commit) cmd_dump_commit ;;
     _dump-abort) cmd_dump_abort ;;
     _storage-recv) cmd_storage_recv ;;
+    _storage-commit) cmd_storage_commit ;;
+    _storage-abort) cmd_storage_abort ;;
     _view) cmd_view_info ;;
     _build) build_images "$@" ;;
     *) die "使い方: remote.sh up|down|status|memory|memory-compare|import|data|run" ;;

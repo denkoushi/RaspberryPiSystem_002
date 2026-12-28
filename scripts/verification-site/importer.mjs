@@ -11,9 +11,8 @@
 //   無くなる=その回だけ CSV から外す行(これも A・B 交互)。
 //   足す=その回の新しい行(番号は 99 から始める)。3つの枠を順に使い、枠が一周したあとは同じ行の中身を変えて送る。
 import fs from 'node:fs';
-import pg from 'pg';
+import { OUT, sql as q, closeAll } from './scenarios/lib.mjs'; // DB の読み取り接続と記録先は台本と共通
 
-const OUT = process.env.OUT_DIR ?? '/out';
 const STATE = '/state';
 const API = 'http://127.0.0.1:8080/api';
 const KINDS = {
@@ -33,8 +32,6 @@ const kinds = opt('--kinds', 'schedule,status,supplement').split(',').filter(Boo
 for (const k of kinds) if (!KINDS[k]) throw new Error(`知らない種類: ${k}`);
 
 const note = (row) => fs.appendFileSync(`${OUT}/import.jsonl`, `${JSON.stringify({ t: new Date().toISOString(), ...row })}\n`);
-const db = new pg.Client({ host: '127.0.0.1', port: 5432, user: 'postgres', password: 'kenshoba', database: 'borrow_return', options: '-c default_transaction_read_only=on' });
-const q = async (sql, params = []) => (await db.query(sql, params)).rows;
 
 // ---- 元の行の控え ----
 async function profile(kind) { // 直近の本番の取り込み(メール由来)の本数と行数。間が40分以上空いたら別の回
@@ -171,7 +168,6 @@ async function once(site) {
   return failed;
 }
 
-await db.connect();
 const site = process.env.SITE_ID ?? 'none';
 if (mode === 'once') {
   process.exitCode = (await once(site)) ? 1 : 0;
@@ -184,4 +180,4 @@ if (mode === 'once') {
     await new Promise((r) => setTimeout(r, Math.max(0, every * 60 * 1000 - (Date.now() - t0))));
   }
 }
-await db.end();
+await closeAll();

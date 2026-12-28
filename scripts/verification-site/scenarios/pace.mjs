@@ -1,4 +1,4 @@
-// 読むだけの4つの画面を開く秒を測り、実機で測った秒(pace.json の real)と並べる。書き込みは一切しない(GET と読み取りの POST 以外の /api は止める)。
+// 読むだけの4つの画面を開く秒を測り、実機で測った秒(pace.json の real)と並べる。書き込みは一切しない(GET と読み取りの POST 以外の /api は止める。端末のログと生存通知の POST は、検証場では通し、実機では止める)。
 // 検証場: site.sh run --pace=home pace   (CPU と通信は --pace の設定。この台本では絞らない。合否は「測れたか」だけ。ずれでは落とさない)
 // 実機:   CDP=http://127.0.0.1:9222 node pace.mjs   (本番の画面とは別の窓を開いて閉じるだけ。終わりに pace.json の real へ貼れる JSON を1行出す)
 import { createRequire } from 'node:module';
@@ -8,7 +8,7 @@ const E = process.env;
 const ROUNDS = Number(E.ROUNDS ?? 3);
 const OUT = E.OUT_DIR ?? E.OUT ?? '.';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const BOARD = '/kiosk/production-schedule/grinding-planning-board';
+const BOARD = '/kiosk/production-schedule/planning-board'; // terminals.mjs の BOARD と同じ値(実機では読めないので写す。検証場では下で突き合わせる)
 const LIB = '/kiosk/part-measurement/inspection';
 const SELF = '/kiosk/part-measurement/self-inspection';
 const { real } = JSON.parse(fs.readFileSync(new URL('../pace.json', import.meta.url), 'utf8'));
@@ -28,11 +28,12 @@ if (E.CDP) {
   done = async () => { await page.close(); await browser.close(); };
 } else {
   lib = await import('./lib.mjs');
+  if (lib.BOARD !== BOARD) throw new Error(`BOARD が terminals.mjs とずれています: ${BOARD} / ${lib.BOARD}`);
   const dev = await lib.openDevice(E.DEVICE ?? 'stonebase01', LIB); // CPU と通信は、端末を開くときに --pace の設定が掛かる
   page = dev.page; origin = dev.terminal.origin;
   done = lib.closeAll;
 }
-const READ_POST = /process-chips|target-times|\/changes|\/load|\/search|clients\/logs|heartbeat/;
+const READ_POST = E.CDP ? /process-chips|target-times|\/changes|\/load|\/search/ : /process-chips|target-times|\/changes|\/load|\/search|clients\/logs|heartbeat/; // 実機では端末のログと生存通知(書き込み)を通さない
 await page.route('**/api/**', (route) => {
   const q = route.request();
   return q.method() === 'GET' || READ_POST.test(q.url()) ? route.continue() : route.abort();
