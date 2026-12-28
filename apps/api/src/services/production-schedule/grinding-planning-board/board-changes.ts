@@ -1,35 +1,21 @@
-import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Response,
   GrindingPlanningBoardFields, GrindingPlanningBoardItem as Item
 } from '@raspi-system/shared-types';
-import { sha256Hex } from '../../../lib/sha256.js';
+import { planningBoardChunkKey } from '@raspi-system/shared-types';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
+import { addItem, boardFieldChanges, chunkCount, chunkIndex, digest } from './board-versions.js';
 import { readBoardForChanges, type PlanningPayloadRequest } from './read.js';
 import { MAX_PAGE_SIZE } from './shared.js';
-
-const chunkCount = 256;
-// A bar in a finished payload is never edited; a change replaces the object, so its hash can be kept with it.
-const itemVersions = new WeakMap<Item, string>();
-const digest = (value: string) => createHash('sha256').update(value).digest('base64url').slice(0, 8);
-
-function itemVersion(item: Item) {
-  let version = itemVersions.get(item);
-  if (!version) {
-    version = digest(JSON.stringify(item));
-    itemVersions.set(item, version);
-  }
-  return version;
-}
 
 export async function boardChanges(orderedItems: Item[], board: GrindingPlanningBoardFields,
   readFields: (page: Item[]) => Promise<Partial<Item>[]>, known: Request): Promise<Response> {
   const groups = Array.from({ length: chunkCount }, (_, index) => ({ index, items: [] as Item[] }));
   const indices = new Map<string, number>();
   for (const item of orderedItems) {
-    const key = item.fseiban || item.itemId;
-    const index = indices.get(key) ?? parseInt(sha256Hex(key).slice(0, 8), 16) % chunkCount;
+    const key = planningBoardChunkKey(item);
+    const index = indices.get(key) ?? chunkIndex(key);
     indices.set(key, index);
     groups[index]!.items.push(item);
   }
@@ -54,7 +40,7 @@ export async function boardChanges(orderedItems: Item[], board: GrindingPlanning
       const extra = additions.slice(offset, offset + items.length);
       offset += items.length;
       const version = items.length
-        ? digest(items.map((item, i) => itemVersion(item) + JSON.stringify(extra[i])).sort().join('')) : '';
+        ? String(items.reduce((sum, item, i) => addItem(sum, item, extra[i]!), 0)) : '';
       versions.push(version);
       if (version === (previous[index] ?? '')) continue;
       if (sent >= maxItems) {
@@ -67,14 +53,7 @@ export async function boardChanges(orderedItems: Item[], board: GrindingPlanning
     start = end;
   }
 
-  const fieldVersions: Record<string, string> = {};
-  const fields: Response['fields'] = {};
-  for (const [key, value] of Object.entries(board)) {
-    if (value === undefined) continue;
-    const version = digest(JSON.stringify(value));
-    fieldVersions[key] = version;
-    if (known.fieldVersions?.[key] !== version) Object.assign(fields, { [key]: value });
-  }
+  const { fieldVersions, fields } = boardFieldChanges(board, known);
   return { siteKey: board.siteKey, category: board.category, chunkCount, chunks, fieldVersions, fields, complete,
     ...(complete ? { version: digest(JSON.stringify([versions, fieldVersions])) } : {}) };
 }

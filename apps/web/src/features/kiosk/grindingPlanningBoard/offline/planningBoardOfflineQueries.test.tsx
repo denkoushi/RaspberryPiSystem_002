@@ -243,9 +243,7 @@ it.each(['board', 'panel'])('publishes only the chosen scope when the first %s r
       first = options.signal;
       if (held === 'board') return new Promise(() => {});
     }
-    return { status: 200, headers: {}, data: {
-      items: [], sourceRevision: category, siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: []
-    } };
+    return emptyScopeReply(category);
   });
   function Scope({ category }: { category: 'grinding' | 'cutting' }) {
     const { data } = useOfflineBoard({ category, view: 'resource' });
@@ -269,6 +267,14 @@ it.each(['board', 'panel'])('publishes only the chosen scope when the first %s r
   expect([...seen]).toEqual(['cutting']);
 });
 
+function emptyScopeReply(category?: string) {
+  const board = { category, items: [], sourceRevision: category, siteKey: 'test', registeredFseibans: [], load: [],
+    nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: [] };
+  return { status: 200, headers: {}, data: { ...board,
+    boardVersions: { chunkCount: 1, parts: [], fieldVersions: changesFixture(board).fieldVersions }
+  } };
+}
+
 it.each(['the first read', 'the deploy confirmation'])('reads the scope and the panel chosen while waiting for %s', async (waitingFor) => {
   const holdsFirstRead = waitingFor === 'the first read';
   let releaseFirst: (() => void) | undefined;
@@ -276,9 +282,7 @@ it.each(['the first read', 'the deploy confirmation'])('reads the scope and the 
     const category = config.params?.category;
     if (path.endsWith('/resource-minutes')) return { status: 200, headers: {}, data: { values: [], ownSourceResourceCds: [] } };
     if (category === 'grinding' && holdsFirstRead) await new Promise<void>((resolve) => { releaseFirst = resolve; });
-    return { status: 200, headers: {}, data: {
-      items: [], sourceRevision: category, siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: []
-    } };
+    return emptyScopeReply(category);
   });
   let minutes: ReturnType<typeof useOfflineResourceMinutes>;
   function ScopeHarness({ category, panel }: { category: 'grinding' | 'cutting'; panel: boolean }) {
@@ -315,9 +319,7 @@ it.each([['stays', 'cutting', [1, 1]], ['goes back', 'grinding', [2, 1]]] as con
     const category = config.params?.category;
     if (category === 'grinding' && failFirst) { failFirst = false; throw new Error('lost'); }
     if (category === 'cutting') await new Promise<void>((resolve) => { releaseRetry = resolve; });
-    return { status: 200, headers: {}, data: {
-      items: [], sourceRevision: category, siteKey: 'test', nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: []
-    } };
+    return emptyScopeReply(category);
   });
   function ScopeHarness({ category }: { category: 'grinding' | 'cutting' }) {
     query = useOfflineBoard({ category, view: 'resource' });

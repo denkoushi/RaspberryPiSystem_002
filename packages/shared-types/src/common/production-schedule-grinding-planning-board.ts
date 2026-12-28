@@ -5,6 +5,11 @@ export const PLANNING_BOARD_MAX_DUE_OFFSET_DAYS = 3650;
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT = 2000;
 /** Items per board page after the first. Each page repeats the per-board data and queries, so few large pages load a board of about 10,000 items faster than many small ones. */
 export const GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE = 3840;
+
+/** 一覧を分けるかたまりの鍵。製番の無い行は、行の番号。 */
+export const planningBoardChunkKey = (item: { fseiban: string; itemId: string }) => item.fseiban || item.itemId;
+/** かたまりの版は、行の版(48ビット)の合計。足す順によらないので、ページごとの合計を足しても同じになる。 */
+export const addPlanningBoardVersion = (sum: number, version: number) => (sum + version) % 2 ** 48;
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT = 20_000;
 /** Items one overrides request may change, such as bars that an automatic reorder moves to another resource. */
 export const GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT = 2000;
@@ -297,6 +302,11 @@ export interface GrindingPlanningBoardResponse {
   machineNames?: Record<string, string | null>;
   snapshotId: string;
   nextCursor: string | null;
+  boardVersions?: {
+    chunkCount: number;
+    parts: { index: number; sum: number; fseibans: string[] }[];
+    fieldVersions?: Record<string, string>;
+  };
 }
 
 /** 製番登録ペインに表示する、期間内の製番候補。 */
@@ -426,7 +436,7 @@ export interface GrindingPlanningBoardChangesRequest {
   maxItems?: number;
 }
 
-export type GrindingPlanningBoardFields = Omit<GrindingPlanningBoardResponse, 'items' | 'snapshotId' | 'nextCursor'>;
+export type GrindingPlanningBoardFields = Omit<GrindingPlanningBoardResponse, 'items' | 'snapshotId' | 'nextCursor' | 'boardVersions'>;
 
 export interface GrindingPlanningBoardChangesResponse {
   siteKey: string;
