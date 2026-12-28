@@ -8,6 +8,10 @@ import { startVoiceTranscription } from '../../features/voice/voiceTranscription
 
 import { KioskHaizenPage } from './KioskHaizenPage';
 
+function snapshot<T>(items: T[]) {
+  return { changes: [{ index: 0, version: 'v1', items }], order: [[0, items.length] as [number, number]], orderVersion: 'o1' };
+}
+
 vi.mock('../../api/domains/mobile-placement', () => ({ deleteHaizenCurrentPlacement: vi.fn(), deleteOrderPlacementBranch: vi.fn(), getHaizenOverview: vi.fn(), getHaizenUnplacedParts: vi.fn(), getMobilePlacementRegisteredShelves: vi.fn() }));
 vi.mock('../../features/mobile-placement/shelfPhoto/useShelfPhoto', () => ({ useShelfPhoto: () => ({ url: undefined, isError: false }) }));
 vi.mock('../../features/voice/voiceTranscription', () => ({ startVoiceTranscription: vi.fn(), disposeVoiceSession: vi.fn() }));
@@ -27,7 +31,7 @@ const search = async (input: string) => {
 };
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(getHaizenUnplacedParts).mockResolvedValue([]);
+  vi.mocked(getHaizenUnplacedParts).mockResolvedValue(snapshot([]));
   vi.mocked(getHaizenOverview).mockResolvedValue({ rows, truncated: false });
   vi.mocked(getMobilePlacementRegisteredShelves).mockResolvedValue({ shelves: [3, 2, 1].map(index => ({ shelfCodeRaw: `西-北-0${index}`, displayLabel: `棚名${index}`, isStructured: true })) });
 });
@@ -57,13 +61,13 @@ describe('KioskHaizenPage', () => {
       { ...rows[2], fseiban: 'OUTSIDE', fhinmei: '日程外' }
     ], truncated: false });
     const part = { fseiban: 'BA1', productNo: '100', fhincd: 'UP1', fhinmei: '未照合部品', verified: false, machineName: 'UP-MACHINE', dueDate: '2026-11-07' };
-    vi.mocked(getHaizenUnplacedParts).mockResolvedValue([
+    vi.mocked(getHaizenUnplacedParts).mockResolvedValue(snapshot([
       { ...part, productNo: '200', fhinmei: '照合済み部品', verified: true },
       { ...part, fseiban: 'BA2', productNo: '300', fhinmei: '別製番' },
       { ...part, fseiban: 'EARLY', productNo: '400', dueDate: '2026-11-06', fhinmei: '早い製番' },
       part,
       { ...part, fseiban: 'UNDATED', productNo: '500', dueDate: null, fhinmei: '日付なし部品' }
-    ]);
+    ]));
     mount(); await screen.findByText('棚名1');
     expect(getHaizenUnplacedParts).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
@@ -93,7 +97,7 @@ describe('KioskHaizenPage', () => {
     expect(getHaizenUnplacedParts).toHaveBeenCalledTimes(1);
   });
   it.each([['製番', 'UNPLACED'], ['品番', 'UP-PART'], ['機種名', 'UP-MACHINE']])('finds and highlights an unplaced row by %s without a matching shelf', async (kind, value) => {
-    vi.mocked(getHaizenUnplacedParts).mockResolvedValue([{ fseiban: 'UNPLACED', productNo: 'ORDER-999', fhincd: 'UP-PART', fhinmei: '棚なし検索部品', verified: false, machineName: 'UP-MACHINE', dueDate: null }]);
+    vi.mocked(getHaizenUnplacedParts).mockResolvedValue(snapshot([{ fseiban: 'UNPLACED', productNo: 'ORDER-999', fhincd: 'UP-PART', fhinmei: '棚なし検索部品', verified: false, machineName: 'UP-MACHINE', dueDate: null }]));
     mount(); await screen.findByText('棚名1');
     fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }));
     fireEvent.click(screen.getByRole('button', { name: '納期順' }));

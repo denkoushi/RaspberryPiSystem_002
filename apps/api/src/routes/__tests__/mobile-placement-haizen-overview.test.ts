@@ -40,8 +40,66 @@ describe('haizen overview routes', () => {
     vi.mocked(requireClientDevice).mockRejectedValue(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
     try {
       for (const url of ['/mobile-placement/haizen-overview', '/mobile-placement/haizen-overview/unplaced-parts']) expect((await app.inject({ url })).statusCode).toBe(401);
+      for (const path of ['haizen-overview/unplaced-parts', 'haizen-material-arrival']) {
+        expect((await app.inject({ method: 'POST', url: '/mobile-placement/' + path + '/sync', payload: {} })).statusCode).toBe(401);
+      }
       expect(listHaizenOverview).not.toHaveBeenCalled();
       expect(listHaizenUnplacedParts).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+  it('syncs unchanged, edited and emptied buckets and resets invalid versions', async () => {
+    const app = Fastify();
+    await registerMobilePlacementRoutes(app);
+    const url = '/mobile-placement/haizen-overview/unplaced-parts/sync';
+    const sync = async (versions?: unknown) => {
+      const response = await app.inject({ method: 'POST', url, headers: { 'x-client-key': 'key' }, payload: { versions } });
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    const part = { fseiban: 'BA1', productNo: '1', fhincd: 'P1', fhinmei: '部品', verified: false, machineName: null, dueDate: null };
+    vi.mocked(requireClientDevice).mockResolvedValue({} as never);
+    vi.mocked(listHaizenUnplacedParts).mockResolvedValue([part]);
+    try {
+      const initial = await sync();
+      expect(initial.changes).toHaveLength(256);
+      const versions = initial.changes.map((change: { version: string }) => change.version);
+      versions.push(initial.orderVersion);
+      expect(await sync(versions)).toEqual({ changes: [] });
+      expect(await sync(versions.slice(1))).toEqual(initial);
+      expect(await sync([...versions.slice(0, -1), 'broken'])).toEqual(initial);
+      expect(await sync('broken')).toEqual(initial);
+      const edited = { ...part, verified: true };
+      vi.mocked(listHaizenUnplacedParts).mockResolvedValue([edited]);
+      const delta = await sync(versions);
+      expect(delta.changes).toHaveLength(1);
+      expect(delta.changes[0].items).toEqual([edited]);
+      vi.mocked(listHaizenUnplacedParts).mockResolvedValue([]);
+      const empty = await sync(versions);
+      expect(empty.order).toEqual([]);
+      expect(empty.changes).toEqual([{ index: delta.changes[0].index, version: expect.any(String), items: [] }]);
+    } finally { await app.close(); }
+  });
+  it('collects over 6000 unique pairs from both lists and accepts legacy clients', async () => {
+    const app = Fastify();
+    await registerMobilePlacementRoutes(app);
+    const url = '/mobile-placement/haizen-material-arrival';
+    const headers = { 'x-client-key': 'key' };
+    const parts = Array.from({ length: 6001 }, (_, i) => ({ fseiban: 'BA1', fhincd: `P${i}` }));
+    const placed = { fseiban: 'BA2', fhincd: 'P1' };
+    vi.mocked(requireClientDevice).mockResolvedValue({} as never);
+    vi.mocked(listHaizenUnplacedParts).mockResolvedValue(parts.map(pair => ({
+      ...pair, productNo: pair.fhincd, fhinmei: '', verified: false, machineName: null, dueDate: null
+    })));
+    vi.mocked(listHaizenOverview).mockResolvedValue({ rows: [parts[0], placed, { ...placed, fhincd: null }], truncated: false } as never);
+    const items = [{ ...placed, status: 'ordered' as const, basis: 'material' as const }];
+    vi.mocked(listHaizenMaterialArrival).mockResolvedValue({ items });
+    try {
+      const result = await app.inject({ method: 'POST', url: url + '/sync', headers, payload: {} });
+      expect(result.statusCode).toBe(200);
+      expect(listHaizenMaterialArrival).toHaveBeenCalledWith([...parts, placed]);
+      expect(result.json().changes.flatMap((change: { items: typeof items }) => change.items)).toEqual(items);
+      const legacy = await app.inject({ method: 'POST', url, headers, payload: { parts } });
+      expect(legacy.json()).toEqual({ items });
     } finally { await app.close(); }
   });
   it('returns material arrival for posted parts', async () => {
@@ -86,7 +144,7 @@ describe('haizen overview routes', () => {
       expect(unauthorized.statusCode).toBe(401);
       expect(listHaizenMaterialArrival).not.toHaveBeenCalled();
       vi.mocked(requireClientDevice).mockResolvedValue({} as never);
-      const parts = Array.from({ length: 6001 }, (_, i) => ({ fseiban: 'BA1', fhincd: `P${i}` }));
+      const parts = Array.from({ length: 50_001 }, (_, i) => ({ fseiban: 'BA1', fhincd: `P${i}` }));
       const tooMany = await app.inject({ method: 'POST', url: '/mobile-placement/haizen-material-arrival', headers: { 'x-client-key': 'key' }, payload: { parts } });
       // 本番では error-handler が ZodError を 400 にする。この最小構成では既定の 500。
       expect(tooMany.statusCode).not.toBe(200);

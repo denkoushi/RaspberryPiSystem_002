@@ -1,5 +1,6 @@
 import { api } from '../http';
 
+import type { BucketDiff } from '../bucketDiff';
 import type { ProductionScheduleListResponse } from './production-schedule';
 import type { MachineFactory } from './tools';
 import type { RegisteredShelfEntryDto } from '../../features/mobile-placement/registeredShelves/types';
@@ -439,8 +440,8 @@ export type HaizenUnplacedPart = {
   dueDate: string | null;
 };
 
-export async function getHaizenUnplacedParts() {
-  const { data } = await api.get<HaizenUnplacedPart[]>('/mobile-placement/haizen-overview/unplaced-parts');
+export async function getHaizenUnplacedParts(versions: string[]) {
+  const { data } = await api.post<BucketDiff<HaizenUnplacedPart>>('/mobile-placement/haizen-overview/unplaced-parts/sync', { versions });
   return data;
 }
 
@@ -456,7 +457,7 @@ export type HaizenMaterialArrivalItem = {
   basis: MaterialArrivalBasis;
 };
 
-export async function getHaizenMaterialArrival(parts: Array<{ fseiban: string; fhincd: string }>) {
-  const { data } = await api.post<{ items: HaizenMaterialArrivalItem[] }>('/mobile-placement/haizen-material-arrival', { parts });
+export async function getHaizenMaterialArrival(versions: string[]) {
+  const { data } = await api.post<BucketDiff<HaizenMaterialArrivalItem>>('/mobile-placement/haizen-material-arrival/sync', { versions });
   return data;
 }

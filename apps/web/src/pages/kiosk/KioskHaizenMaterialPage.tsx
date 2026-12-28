@@ -36,16 +36,8 @@ export function KioskHaizenMaterialPage() {
     return [...boardGroups.filter(group => isPicked(group.fseiban)), ...boardGroups.filter(group => !isPicked(group.fseiban))];
   }, [boardGroups, picked]);
   const loadingRows = overview.isPending || unplaced.isPending;
-  const parts = useMemo(() => {
-    if (loadingRows) return [];
-    const seen = new Map<string, { fseiban: string; fhincd: string }>();
-    for (const row of listRows) {
-      if (row.fseiban && row.fhincd) seen.set(materialArrivalKey(row.fseiban, row.fhincd), { fseiban: row.fseiban, fhincd: row.fhincd });
-    }
-    return [...seen.values()];
-  }, [listRows, loadingRows]);
-  const material = useHaizenMaterialArrival(parts);
-  const materialByPart = useMemo(() => new Map((material.data?.items ?? []).map(item => [materialArrivalKey(item.fseiban, item.fhincd), item])), [material.data]);
+  const material = useHaizenMaterialArrival(!loadingRows);
+  const materialByPart = useMemo(() => new Map((material.data ?? []).map(item => [materialArrivalKey(item.fseiban, item.fhincd), item])), [material.data]);
   const shelfLabels = useMemo(() => new Map((master.data?.shelves ?? []).map(shelf => [shelf.shelfCodeRaw, shelf.displayLabel])), [master.data]);
   const updatedAt = Math.min(overview.dataUpdatedAt || Infinity, unplaced.dataUpdatedAt || Infinity);
   const now = Date.now();

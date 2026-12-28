@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES } from '@raspi-system/shared-types';
 
 import { applyGrindingPlanningBoardScanArrival } from '../../services/production-schedule/grinding-planning-board/write-scan-arrival.js';
+import { bucketDiff } from '../../lib/bucket-diff.js';
 import { ApiError } from '../../lib/errors.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 import { resolveCredentialIdentity, resolveSiteKey } from '../../lib/location-scope-resolver.js';
@@ -55,7 +56,7 @@ import {
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
 const haizenMaterialArrivalBodySchema = z.object({
-  parts: z.array(z.object({ fseiban: z.string().min(1).max(100), fhincd: z.string().min(1).max(100) })).max(6000)
+  parts: z.array(z.object({ fseiban: z.string().min(1).max(100), fhincd: z.string().min(1).max(100) })).max(50_000)
 });
 
 const haizenMaterialViewQuerySchema = z.object({ scheduleSource: z.enum(GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES).default('both') });
@@ -312,6 +313,22 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
     return listHaizenUnplacedParts();
   });
 
+  app.post('/mobile-placement/haizen-overview/unplaced-parts/sync', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+    await requireClientDevice(request.headers['x-client-key']);
+    return bucketDiff(await listHaizenUnplacedParts(), part => part.fseiban, request.body);
+  });
+
+  app.post('/mobile-placement/haizen-material-arrival/sync', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const [unplaced, overview] = await Promise.all([listHaizenUnplacedParts(), listHaizenOverview()]);
+    const parts = new Map<string, { fseiban: string; fhincd: string }>();
+    for (const { fseiban, fhincd } of [...unplaced, ...overview.rows]) {
+      if (fseiban && fhincd) parts.set(`${fseiban}\t${fhincd}`, { fseiban, fhincd });
+    }
+    const { items } = await listHaizenMaterialArrival([...parts.values()]);
+    return bucketDiff(items, item => item.fseiban, request.body);
+  });
+
   app.get('/mobile-placement/haizen-material-view', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
     const { scheduleSource } = haizenMaterialViewQuerySchema.parse(request.query);
@@ -319,7 +336,7 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
     return getHaizenMaterialView(siteKey, scheduleSource);
   });
 
-  app.post('/mobile-placement/haizen-material-arrival', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  app.post('/mobile-placement/haizen-material-arrival', { bodyLimit: 8 * 1024 * 1024, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await requireClientDevice(request.headers['x-client-key']);
     const body = haizenMaterialArrivalBodySchema.parse(request.body);
     return listHaizenMaterialArrival(body.parts);

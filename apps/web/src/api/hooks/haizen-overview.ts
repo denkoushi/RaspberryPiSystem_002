@@ -1,5 +1,6 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { useBucketQuery } from '../bucketDiff';
 import { deleteHaizenCurrentPlacement, deleteOrderPlacementBranch, getHaizenMaterialArrival, getHaizenMaterialView, getHaizenOverview, getHaizenUnplacedParts, getMobilePlacementRegisteredShelves } from '../domains/mobile-placement';
 
 import type { HaizenOverviewRow } from '../domains/mobile-placement';
@@ -32,7 +33,7 @@ export function useDeleteHaizenPlacement() {
 }
 
 export function useHaizenUnplacedParts(enabled: boolean) {
-  return useQuery({ queryKey: ['mobile-placement', 'haizen-overview', 'unplaced-parts'], queryFn: getHaizenUnplacedParts, enabled, refetchInterval: 60_000 });
+  return useBucketQuery(['mobile-placement', 'haizen-overview', 'unplaced-parts'], getHaizenUnplacedParts, enabled);
 }
 
 export function useHaizenMaterialView(scheduleSource: GrindingPlanningBoardScheduleSource) {
@@ -43,12 +44,6 @@ export function useHaizenMaterialView(scheduleSource: GrindingPlanningBoardSched
   });
 }
 
-export function useHaizenMaterialArrival(parts: Array<{ fseiban: string; fhincd: string }>) {
-  return useQuery({
-    queryKey: ['mobile-placement', 'haizen-material-arrival', parts],
-    queryFn: () => getHaizenMaterialArrival(parts),
-    enabled: parts.length > 0,
-    placeholderData: keepPreviousData,
-    refetchInterval: 60_000
-  });
+export function useHaizenMaterialArrival(enabled: boolean) {
+  return useBucketQuery(['mobile-placement', 'haizen-overview', 'material-arrival'], getHaizenMaterialArrival, enabled);
 }
