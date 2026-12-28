@@ -20,4 +20,5 @@ PR本文の変更後、次の9行を実際の影響に合わせて記入して�
 
 - Commands and environments:
 - Evidence:
+- 検証場で試した操作と結果（使わないときは理由）:
 - Not run / reason:
