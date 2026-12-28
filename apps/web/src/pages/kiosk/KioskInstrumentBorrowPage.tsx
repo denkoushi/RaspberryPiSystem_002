@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { useMatch, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 
 import {
   getResolvedClientKey,
@@ -23,6 +23,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { isRetryableLoanError } from '../../features/kiosk/loan/offline/loanOutboxRunner';
 import { useLoanOfflineQueue } from '../../features/kiosk/loan/offline/useLoanOfflineQueue';
+import { returnSelfInspectionActorHandoffState } from '../../features/part-measurement/selfInspectionActorHandoff';
 import {
   kioskSelfInspectionInspectorSessionPath,
   kioskSelfInspectionSessionPath
@@ -37,10 +38,13 @@ type InstrumentSource = 'select' | 'tag' | null;
 export function KioskInstrumentBorrowPage() {
   const { message: outboxMessage, submit } = useLoanOfflineQueue();
   const scanReadAtRef = useRef<string | undefined>(undefined);
+  // 社員証を実際にかざして入った番号。手入力では入らない。点検項目の読み込みを待って送るときも残る。
+  const scannedEmployeeTagUidRef = useRef<string | null>(null);
   const { data: instruments, isLoading: isLoadingInstruments } = useMeasuringInstruments();
   const { data: kioskConfig } = useKioskConfig();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const resolvedClientKey = getResolvedClientKey();
   const resolvedClientId = undefined;
   const selfInspectionSessionId = searchParams.get('selfInspectionSessionId')?.trim() ?? '';
@@ -320,6 +324,7 @@ export function KioskInstrumentBorrowPage() {
       e.preventDefault();
     }
     const effectiveEmployeeUid = (employeeTagUidOverride ?? employeeTagUid).trim();
+    const scannedEmployeeTagUid = scannedEmployeeTagUidRef.current;
     if (!hasInstrument) {
       setMessage('計測機器を選択するかタグUIDを入力してください。');
       return;
@@ -384,7 +389,14 @@ export function KioskInstrumentBorrowPage() {
         );
         setMessage('使用前点検済');
         resetForm();
-        navigate(returnPath, { replace: true });
+        navigate(returnPath, {
+          replace: true,
+          state: returnSelfInspectionActorHandoffState(location.state, {
+            sessionId: selfInspectionSessionId,
+            mode: selfInspectionMode,
+            authenticationId: measurementActorAuthenticationId
+          }, { scannedTagUid: scannedEmployeeTagUid, submittedTagUid: effectiveEmployeeUid })
+        });
         return;
       }
 
@@ -455,6 +467,7 @@ export function KioskInstrumentBorrowPage() {
     resolvedClientId,
     resolvedClientKey,
     isSelfInspectionPreUseMode,
+    location.state,
     measurementActorAuthenticationId,
     selfInspectionMode,
     selfInspectionEntryIndex,
@@ -499,6 +512,7 @@ export function KioskInstrumentBorrowPage() {
     // 2枚目のスキャンは氏名タグとみなす（setStateは次描画まで反映されないため、APIは nfcEvent.uid を明示渡しする）
     if (!employeeTagUid) {
       setEmployeeTagUid(nfcEvent.uid);
+      scannedEmployeeTagUidRef.current = nfcEvent.uid.trim();
       if (isNg || isSubmitting) {
         return;
       }
@@ -601,7 +615,10 @@ export function KioskInstrumentBorrowPage() {
                 instrumentInputDisabled={instrumentSource === 'select' && Boolean(resolvedInstrumentTagUid)}
                 instrumentRequired={selectedInstrumentId.trim().length === 0}
                 employeeTagUid={employeeTagUid}
-                onEmployeeTagUidChange={setEmployeeTagUid}
+                onEmployeeTagUidChange={(value) => {
+                  scannedEmployeeTagUidRef.current = null;
+                  setEmployeeTagUid(value);
+                }}
                 onEmployeeKeyDown={(e) => {
                   if (e.key === 'Enter' && !isNg && !isSubmitting && employeeTagUid.trim() && hasInstrument) {
                     e.preventDefault();

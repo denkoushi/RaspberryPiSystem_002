@@ -154,9 +154,10 @@ export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): 
   if (!reuseCompleted) for (const item of completedAll) if (!enteredOnly || onMachine(item)) done.add(item.fseiban, item);
   const completed = reuseCompleted ? previous!.completed : done.finish();
   const sameConditions = old && sameResources && old.category === category && old.enteredOnly === enteredOnly &&
-    old.includeAllSeibans === includeAllSeibans && old.layout.mode === layout.mode && sameOrder(old.seibanOrder, seibanOrder);
+    old.includeAllSeibans === includeAllSeibans && old.layout.mode === layout.mode;
+  const samePriority = old && sameOrder(old.seibanOrder, seibanOrder);
   const start = (visible: VisibleSeibans, key: string) => visible instanceof Map ? visible.get(key) ?? Infinity : Infinity;
-  if (previous && old && sameConditions && reuseMembers && sameLayout && reuseCompleted && old.blinking === blinking &&
+  if (previous && old && sameConditions && samePriority && reuseMembers && sameLayout && reuseCompleted && old.blinking === blinking &&
     old.promoted === input.promoted && old.visibleSeibans.size === visibleSeibans.size) {
     let unchanged = true;
     if (old.visibleSeibans !== visibleSeibans) for (const key of visibleSeibans.keys()) {
@@ -192,6 +193,10 @@ export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): 
   for (const key of positions.keys()) {
     let column = rebuild || dirty.has(key) ? undefined : prior.get(key);
     if (column && bars.get(key) !== previous?.bars.get(key)) column = updateShelfLanes(column, previous?.bars.get(key) ?? [], bars.get(key) ?? []);
+    if (column && !samePriority) {
+      const color = planningBoardSeibanColor(key, seibanOrder, indexes);
+      if (column.color !== color) column = { ...column, color };
+    }
     let ids = previous?.completedIds.get(key);
     if (!column) {
       const colors = new Map([[key, planningBoardSeibanColor(key, seibanOrder, indexes)]]);

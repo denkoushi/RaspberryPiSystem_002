@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 import { normalizeDueDateInput } from '../productionSchedule/dueManagement';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
-import { protectedProcessingTypes } from './offline/planningBoardOutboxTestBars';
+import { projectedDate, protectedProcessingTypes } from './offline/planningBoardOutboxTestBars';
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
@@ -122,10 +122,13 @@ export function usePlanningBoardDueActions({
     const rows = detail.parts.filter(part => scope.kind === 'processing' ? part.processingType === scope.processingType
       : !nextDueDate || !protectedTypes.has(part.processingType ?? ''))
       .flatMap(part => part.processes.map(process => process.rowId));
-    const accepted = enqueueWrite({ localRequest: { operationType: 'due-scope',
-      payload: { ...current.snapshot, fseiban: current.fseiban, scope, dueDate: nextDueDate, inheritedDueDate: detail.dueDate,
-        scopeDates: { seiban: detail.dueDate, ...Object.fromEntries((detail.processingTypeDueDates ?? []).map(d => ['processing:' + d.processingType, d.dueDate])) } } }, label: `${current.fseiban}の納期`, itemIds: localOperationEnabled ? ['seiban:' + current.fseiban, ...rows] : [], seibans: [current.fseiban], wholeSeiban: true,
-      apply: (display) => display,
+    const targets = new Set(rows);
+    const payload = { ...current.snapshot, fseiban: current.fseiban, scope, dueDate: nextDueDate, inheritedDueDate: detail.dueDate,
+        scopeDates: { seiban: detail.dueDate, ...Object.fromEntries((detail.processingTypeDueDates ?? []).map(d => ['processing:' + d.processingType, d.dueDate])) } };
+    const accepted = enqueueWrite({ localRequest: { operationType: 'due-scope', payload }, label: `${current.fseiban}の納期`, itemIds: localOperationEnabled ? ['seiban:' + current.fseiban, ...rows] : [], seibans: [current.fseiban], wholeSeiban: true,
+      apply: (display) => ({ ...display, items: display.items.map(item =>
+        item.fseiban === current.fseiban && targets.has(item.sourceRowId)
+          ? { ...item, effectiveDueDate: projectedDate(payload, item.originalDueDate) } : item) }),
       save: async () => {
         const generation = gate.generation();
         const result = await gate.run(() => updateDueScope.mutateAsync({ fseiban: current.fseiban,

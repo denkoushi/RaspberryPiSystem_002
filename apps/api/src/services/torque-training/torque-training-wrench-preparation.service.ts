@@ -2,7 +2,6 @@ import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
-import { resolveActiveAssemblyOperatorNfcUid } from '../assembly/assembly-operator-nfc-resolve.service.js';
 import { appendTorqueWrenchSetting } from '../torque-wrenches/torque-wrench-setting-writer.js';
 import {
   normalizeTorqueWrenchSettingVerificationMode,
@@ -28,6 +27,7 @@ import {
   type TrainingSetupVersion
 } from './torque-training-setup.service.js';
 import { runTrainingTransaction } from './torque-training.transaction.js';
+import { resolveTrainingEmployee } from './torque-training-employee.js';
 
 type Client = { id: string; name: string };
 
@@ -89,21 +89,6 @@ function serializePreparation(
     confirmedAt: confirmation.confirmedAt.toISOString(),
     duplicate
   };
-}
-
-async function resolveTrainingEmployee(rawUid: string) {
-  if (!rawUid.trim()) throw new ApiError(400, 'NFC UIDが必要です', undefined, 'NFC_UID_REQUIRED');
-  const resolved = await resolveActiveAssemblyOperatorNfcUid(prisma, rawUid);
-  return {
-    id: resolved.employeeId,
-    employeeCode: resolved.employeeCode,
-    displayName: resolved.displayName,
-    nfcTagUid: resolved.nfcTagUid
-  };
-}
-
-function setupVersionCondition(version: TrainingSetupVersion) {
-  return conditionFromTrainingVersion(version);
 }
 
 function preparationProfile(
@@ -216,7 +201,7 @@ export class TorqueTrainingWrenchPreparationService {
         const mode = normalizeTorqueWrenchSettingVerificationMode(
           profile.model.settingVerificationMode
         );
-        const condition = setupVersionCondition(session.programVersion);
+        const condition = conditionFromTrainingVersion(session.programVersion);
         const readiness = evaluateTrainingProfileSetup(
           condition,
           profile,

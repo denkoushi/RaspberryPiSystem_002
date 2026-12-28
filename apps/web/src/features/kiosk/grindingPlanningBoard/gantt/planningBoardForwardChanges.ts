@@ -1,4 +1,4 @@
-import { firstCountingPlanningBoardBar, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
+import { alternatePartSeiban, firstCountingPlanningBoardBar, GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, movedBoardIds } from '@raspi-system/shared-types';
 
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
@@ -70,6 +70,49 @@ const timing = new Set(['effectiveResourceCd', 'requiredMinutes', 'requiredMinut
 type Change = { before: Item; item: Item; resource: string; rank: boolean };
 type Compare = (a: Item, b: Item) => number;
 
+// A changed sort key leaves its old slot and rejoins the same machine.
+function seibanChanges(previous: GanttLayoutOptions, options: GanttLayoutOptions) {
+  const { items, seibanOrder, ...settings } = options;
+  const { items: old, seibanOrder: order, ...prior } = previous;
+  if (!sameGanttValue(prior, settings)) return;
+  const moved = new Set<string>();
+  if (!sameGanttValue(order, seibanOrder)) {
+    const ids = new Set(order);
+    if (ids.size !== order.length || seibanOrder.length !== order.length || new Set(seibanOrder).size !== ids.size ||
+        seibanOrder.some(id => !ids.has(id))) return;
+    for (const id of movedBoardIds([...order], [...seibanOrder])) moved.add(id);
+    // A moved host can carry checked parts belonging to another seiban.
+    for (const host of [...moved]) for (const key of options.alternateRows?.[host] ?? []) moved.add(alternatePartSeiban(key)!);
+    // Process-specific ranks can cross a shifted rank even when neither seiban moved directly.
+    if (options.category === 'all' && options.processStates) {
+      seibanOrder.forEach((id, i) => { if (id !== order[i]) moved.add(id); });
+    }
+  }
+  const edits: Membership[] = [], updates = new Map<string, Item>();
+  let rows: Item[] | undefined;
+  for (let i = 0, j = 0; i < items.length || j < old.length;) {
+    const item = items[i], before = old[j];
+    if (!item || !before || before.itemId !== item.itemId) {
+      if (items.length > old.length && item) { edits.push({ item }); i++; }
+      else if (items.length < old.length && before) { edits.push({ before }); j++; }
+      else return;
+      continue;
+    }
+    let next = item;
+    if (before !== item && sameGanttValue(before, item)) (rows ??= items.slice())[i] = next = before;
+    if (before !== next) {
+      for (const key of new Set([...Object.keys(before), ...Object.keys(next)]) as Set<keyof Item>) {
+        if (key !== 'effectiveDueDate' && !metadata.has(key) && !sameGanttValue(before[key], next[key])) return;
+      }
+    }
+    if (moved.has(item.fseiban) || before.effectiveDueDate !== next.effectiveDueDate) edits.push({ before, item: next });
+    else if (before !== next) updates.set(next.itemId, next);
+    i++; j++;
+  }
+  if (!edits.length && (!moved.size || updates.size > 256)) return;
+  return { membership: edits, updates, rows: rows ?? items, change: undefined };
+}
+
 // Accept one edit and small permutations of the response. Stable sort ties need the original input order.
 function changeSince(previous: PlanningBoardLayoutState, options: GanttLayoutOptions, index: Index, compare: Compare) {
   const { items, ...settings } = options;
@@ -80,7 +123,7 @@ function changeSince(previous: PlanningBoardLayoutState, options: GanttLayoutOpt
   let membership: Membership | undefined, change: Change | undefined;
   // Equal rows can arrive as new objects. The index finds bars by identity, so keep the rows it was built from.
   let rows: Item[] | undefined;
-  if (old === items) return { updates, change, membership, rows: items };
+  if (old === items) return { updates, change, membership: undefined, rows: items };
   const moved = new Map<string, Item>(), changes: number[] = [];
   for (let i = 0, j = 0; i < items.length || j < old.length;) {
     if (old[j] !== items[i]) {
@@ -135,7 +178,7 @@ function changeSince(previous: PlanningBoardLayoutState, options: GanttLayoutOpt
       if (at < normal && !compare(stored[at] as Item, membership.item)) return;
     }
   }
-  return { change, membership, updates, rows: rows ?? items };
+  return { change, membership: membership && [membership], updates, rows: rows ?? items };
 }
 
 function replace<T>(values: T[], before: T, value: T, to = values.indexOf(before)) {
@@ -486,8 +529,9 @@ export function planningBoardLayoutState(previous: PlanningBoardLayoutState | nu
       return compare(key(a), key(b));
     };
     const now = jstDay(options.now!);
+    const prior = { ...previous.options, now: options.now };
     const edits = Math.floor(now) === previous.layout.today &&
-      changeSince({ ...previous, options: { ...previous.options, now: options.now } }, options, previous.index, order);
+      (changeSince({ ...previous, options: prior }, options, previous.index, order) ?? seibanChanges(prior, options));
     if (edits) {
       options = edits.rows === options.items ? options : { ...options, items: edits.rows };
       const { index: base, layout: current } = now === previous.layout.now ? { index: previous.index, layout: previous.layout }

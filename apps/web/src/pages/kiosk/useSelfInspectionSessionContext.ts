@@ -32,6 +32,12 @@ import {
 } from '../../api/hooks';
 import { useFingerInput } from '../../features/kiosk/finger-pointer/FingerPointer';
 import { normalizeInspectionDrawingProcessGroup, useInspectionDrawingZoom } from '../../features/part-measurement/inspection-drawing';
+import {
+  buildSelfInspectionActorHandoffState,
+  hasSelfInspectionActorHandoffState,
+  matchSelfInspectionActorHandoff,
+  sameEmployeeTagUid
+} from '../../features/part-measurement/selfInspectionActorHandoff';
 import { selfInspectionEntryPageForEntryIndex } from '../../features/part-measurement/selfInspectionEntryDraft';
 import { inspectorSlotStateForEntry, presentSelfInspectionInspectorSlotState } from '../../features/part-measurement/selfInspectionInspectorSlotState';
 import { kioskSelfInspectionSessionPath } from '../../features/part-measurement/selfInspectionRoutes';
@@ -77,6 +83,8 @@ type PendingOutOfToleranceCommit = ValuePanelCommit & {
 type ActiveMeasurementActorAuthentication = {
   id: string;
   employeeDisplayName: string;
+  /** 社員証で認証したときだけ入る。使用前点検から戻ったとき、同じ人か確かめるのに使う。 */
+  employeeTagUid?: string;
 };
 
 export type SelfInspectionSessionPageProps = {
@@ -97,7 +105,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
   const { sessionId } = useParams();
   const startState = useMemo(() => {
     const locationState = (location.state ?? null) as StartState | null;
-    if (locationState) return locationState;
+    if (locationState && !hasSelfInspectionActorHandoffState(locationState)) return locationState;
     const templateId = searchParams.get('templateId')?.trim() ?? '';
     const productNo = searchParams.get('productNo')?.trim() ?? '';
     const processGroup = normalizeInspectionDrawingProcessGroup(searchParams.get('processGroup'));
@@ -152,6 +160,10 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
   const beforeInstrumentNavigation = useRef<() => void>(() => undefined);
   const flushBeforeActorChange = useRef<() => void>(() => undefined);
   const actorRequestGeneration = useRef(0);
+  // 使用前点検から戻ったときに引き継ぐ測定者。最初に開いたときの状態だけを見る。
+  const actorHandoffRef = useRef(
+    matchSelfInspectionActorHandoff(location.state, { sessionId: sessionId ?? '', mode })
+  );
   const lastActorNfcEventKeyRef = useRef<string | null>(null);
   const isActiveRoute = useMatch(
     isInspectorMode
@@ -221,13 +233,19 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
         measurementActorAuthenticationId: activeMeasurementActorAuthentication?.id ?? ''
       });
       beforeInstrumentNavigation.current();
-      navigate(`/kiosk/instruments/borrow?${params.toString()}`);
+      navigate(`/kiosk/instruments/borrow?${params.toString()}`, {
+        state: buildSelfInspectionActorHandoffState(activeMeasurementActorAuthentication, {
+          sessionId: session.id,
+          mode
+        })
+      });
       return true;
     },
     [
-      activeMeasurementActorAuthentication?.id,
+      activeMeasurementActorAuthentication,
       isInspectorMode,
       isSessionReadOnly,
+      mode,
       navigate,
       selectedEntryIndex,
       selectedInspectorSlotBlocked,
@@ -249,11 +267,28 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     return isSessionReadOnly || activeMeasurementActorAuthentication !== null;
   }, [activeMeasurementActorAuthentication, isSessionReadOnly]);
 
+  // 受け取ったら(一致しなくても)すぐに状態を消し、読み込み直しや戻る操作で古い測定者が復活しないようにする。
   useEffect(() => {
-    setActiveMeasurementActorAuthentication(null);
+    if (!hasSelfInspectionActorHandoffState(location.state)) return;
+    navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
+  }, [location.hash, location.pathname, location.search, location.state, navigate]);
+
+  const loadedSessionId = session?.id;
+  useEffect(() => {
+    const handoff = actorHandoffRef.current;
+    if (handoff && isActiveRoute && (!loadedSessionId || loadedSessionId === handoff.sessionId)) {
+      setActiveMeasurementActorAuthentication({
+        id: handoff.authenticationId,
+        employeeDisplayName: handoff.employeeDisplayName,
+        employeeTagUid: handoff.employeeTagUid
+      });
+    } else {
+      actorHandoffRef.current = null;
+      setActiveMeasurementActorAuthentication(null);
+    }
     lastActorNfcEventKeyRef.current = null;
     return () => { actorRequestGeneration.current += 1; };
-  }, [isActiveRoute, isInspectorMode, session?.id]);
+  }, [isActiveRoute, isInspectorMode, loadedSessionId]);
 
   useEffect(() => {
     if (nameAuthDevice || !session || !isActiveRoute || isSessionReadOnly || !nfcEvent?.uid) return;
@@ -270,6 +305,15 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
           }
           return;
         }
+        // 別の人に替わるときは、認証が終わるまで前の人の名前で保存できないようにする。失敗しても前の人へは戻さない。
+        if (
+          activeMeasurementActorAuthentication &&
+          !sameEmployeeTagUid(activeMeasurementActorAuthentication.employeeTagUid, result.employee.nfcTagUid)
+        ) {
+          flushBeforeActorChange.current();
+          actorHandoffRef.current = null;
+          setActiveMeasurementActorAuthentication(null);
+        }
         const authentication = await authenticateActorMutation.mutateAsync({
           sessionId: session.id,
           body: {
@@ -279,9 +323,11 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
         });
         if (generation !== actorRequestGeneration.current) return;
         flushBeforeActorChange.current();
+        actorHandoffRef.current = null;
         setActiveMeasurementActorAuthentication({
           id: authentication.id,
-          employeeDisplayName: authentication.employee.displayName
+          employeeDisplayName: authentication.employee.displayName,
+          employeeTagUid: result.employee.nfcTagUid
         });
         setActionError(null);
       })

@@ -48,6 +48,7 @@ vi.mock('../policies/resource-category-policy.service.js', async (importOriginal
 }));
 
 import { prisma } from '../../../lib/prisma.js';
+import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { pruneCompletedGrindingPlanningBoardSeibans, readMachiningCompletionBySeiban } from '../grinding-planning-board/completion.js';
 import { boardRevision } from '../grinding-planning-board/state.js';
 import { updateGrindingPlanningBoardSeibanChecks, updateGrindingPlanningBoardSeibanOrder } from '../grinding-planning-board/write.js';
@@ -287,6 +288,27 @@ describe('post-ingest completion pruning', () => {
     mocks.readWinners.mockRejectedValueOnce(new Error('boom'));
     await pruneCompletedGrindingPlanningBoardSeibans();
     expect(mocks.state.seibanOrder).toEqual(['B', 'C', 'D', 'E', 'F']);
+    expect(mocks.readWinners.mock.calls.map((call) => call[1])).toEqual([['A'], ['A', 'B', 'C', 'D', 'E', 'F']]);
+  });
+  it('reads each seiban once per policy and prunes each site by its own snapshot', async () => {
+    vi.mocked(prisma.productionScheduleGrindingPlanningBoardProcessState.findMany).mockResolvedValueOnce([
+      { siteKey: 'one', seibanOrder: ['A', 'B'] }, { siteKey: 'two', seibanOrder: ['B', 'C'] }, { siteKey: 'other', seibanOrder: ['A', 'D'] }
+    ] as never);
+    vi.mocked(getResourceCategoryPolicy).mockImplementation(async (scope) => ({
+      grindingResourceCds: ['305'], cuttingExcludedResourceCds: [(scope as { siteKey: string }).siteKey === 'other' ? '581' : '999'] }));
+    process('1', 'A', '305', true); process('2', 'A', '581', false);
+    process('3', 'B', '305', true); process('4', 'C', '305', true); process('5', 'D', '305', false);
+    mocks.readWinners.mockImplementation(async (_client, order: string[]) => mocks.rows.filter((row) => order.includes(row.rowData.FSEIBAN!)));
+    // Each site locks a board that has gained every seiban since the snapshot.
+    const kept: string[][] = [];
+    mocks.transaction.mockImplementation(async (fn, _options, client) => {
+      mocks.state.seibanOrder = ['A', 'B', 'C', 'D'];
+      await fn(client);
+      kept.push(mocks.state.seibanOrder);
+    });
+    await pruneCompletedGrindingPlanningBoardSeibans();
+    expect(mocks.readWinners.mock.calls.map((call) => call[1])).toEqual([['A', 'B'], ['C'], ['A', 'D']]);
+    expect(kept).toEqual([['A', 'C', 'D'], ['A', 'D'], ['B', 'C', 'D']]);
   });
 });
 

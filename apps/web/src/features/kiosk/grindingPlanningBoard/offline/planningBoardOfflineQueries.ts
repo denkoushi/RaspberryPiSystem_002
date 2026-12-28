@@ -279,7 +279,11 @@ export function useOfflineDueDetail(fseiban: string | null, dueSource?: import('
   const request = useRequest();
   const query = useOfflineRead('due-detail', [fseiban, dueSource ?? null], (signal) => request<GrindingPlanningBoardDueScopeSnapshot>(`${base}/seiban/${encodeURIComponent(fseiban!)}/due-detail`, signal, (data) => data.alternate?.fseiban === fseiban && data.original?.fseiban === fseiban, dueSource ? { dueSource } : undefined), !!fseiban, 300_000, true);
   const { outbox, refreshRead, frozen } = usePlanningBoardOffline();
-  const operations = outbox?.operations;
+  const saved = outbox?.operations, previews = outbox?.previews;
+  const operations = useMemo(() => {
+    const due = previews?.filter(op => op.operationType === 'due-scope' && !saved?.some(other => other.operationId === op.operationId));
+    return due?.length ? [...saved ?? [], ...due] : saved;
+  }, [saved, previews]);
   const pending = operations?.some(op => op.operationType === 'due-scope' && op.payload.fseiban === fseiban);
   const previous = useRef<string | null>(null);
   useEffect(() => {

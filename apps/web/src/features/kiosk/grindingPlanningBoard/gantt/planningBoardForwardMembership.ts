@@ -79,23 +79,28 @@ export function linkPart(index: Index, items: Iterable<Item>, resource: (item: I
   }
 }
 
-export function changeMembership(base: Index, options: GanttLayoutOptions, edit: Membership, compare: Compare) {
-  const { before, item } = edit;
+export function changeMembership(base: Index, options: GanttLayoutOptions, edits: Membership[], compare: Compare) {
   const active = activePlanningBoardItem(options);
   const resource = (bar: Bar) => resolveGrindingPlanningBoardResource(bar, options.allocation) ?? '未設定';
   const visible = (bar: Bar) => bar.kind === 'test' || isVisibleByArrival(bar, !!options.arrivalFilterEnabled);
-  const removed = before && base.slot.has(before.itemId) ? before : undefined;
-  const added = item && !item.isCompleted && active(item) ? item : undefined;
-  const changed = (before ?? item)!;
-  const part = planningBoardPartKey(changed);
+  const removed = new Set<Item>(), added = new Set<Item>(), parts = new Set<string>(), split = new Set<string>();
+  const touched = new Set<string>(), codes = new Set<string>();
+  for (const { before, item } of edits) {
+    if (before && base.slot.has(before.itemId)) removed.add(before);
+    if (item && !item.isCompleted && active(item)) added.add(item);
+    const changed = (before ?? item)!;
+    parts.add(planningBoardPartKey(changed));
+    codes.add(changed.fhincd.trim());
+    if (changed.opRange && changed.pieceId) split.add(changed.pieceId);
+  }
   const chain: Item[] = [], pieces: Item[] = [];
   for (const bar of options.items) {
-    if (changed.opRange && bar.pieceId === changed.pieceId && bar.opRange) pieces.push(bar);
-    if (bar.fhincd.trim() === changed.fhincd.trim() && planningBoardPartKey(bar) === part &&
+    if (bar.opRange && bar.pieceId && split.has(bar.pieceId)) pieces.push(bar);
+    if (codes.has(bar.fhincd.trim()) && parts.has(planningBoardPartKey(bar)) &&
         !bar.isCompleted && active(bar) && visible(bar)) chain.push(bar);
   }
-  const oldChain = added ? chain.filter(bar => bar !== added) : chain.slice();
-  if (removed && visible(removed)) oldChain.push(removed);
+  const oldChain = chain.filter(bar => !added.has(bar));
+  for (const bar of removed) if (visible(bar)) oldChain.push(bar);
   const connected = new Set([...oldChain, ...chain].map(resource));
   const lanes = new Map(base.lanes), slot = new Map(base.slot);
   const index = { lanes, slot, predecessors: new Map(base.predecessors), signals: new Map(base.signals),
@@ -104,25 +109,36 @@ export function changeMembership(base: Index, options: GanttLayoutOptions, edit:
   linkPart(index, oldChain, resource, -1);
   const links = forwardPlanningBoardPredecessors(chain.sort(compare));
   for (const [id, ids] of links.predecessors) index.predecessors.set(id, ids);
-  linkPart(index, links.parts.get(part) ?? [], resource, 1);
+  for (const group of links.parts.values()) linkPart(index, group, resource, 1);
 
   const alternate = laneAlternation(options);
-  const from = removed && resource(removed), to = added && resource(added);
-  if (removed) slot.delete(removed.itemId);
-  let position = added ? positionOf(base.lanes, added, compare) : 0;
-  if (removed && added && compare(removed, added) < 0) position--;
-  const deleted = removed && base.lanes.get(from!)!.slots[base.lanes.get(from!)!.stored.indexOf(removed)];
-  for (const key of new Set([from, to])) {
-    if (key === undefined) continue;
+  const deleted: number[] = [];
+  const incoming = new Map<string, Item[]>();
+  for (const bar of removed) {
+    touched.add(resource(bar));
+    slot.delete(bar.itemId);
+  }
+  for (const key of touched) {
+    const { stored, slots } = base.lanes.get(key)!;
+    if (slots.length) stored.forEach((bar, i) => { if (removed.has(bar as Item)) deleted.push(slots[i]!); });
+  }
+  for (const bar of added) {
+    const key = resource(bar);
+    touched.add(key);
+    if (!incoming.has(key)) incoming.set(key, []);
+    incoming.get(key)!.push(bar);
+  }
+  for (const key of touched) {
     connected.add(key);
     const old = base.lanes.get(key);
-    const stored = old?.stored.filter(bar => bar !== removed) ?? [];
-    let normal = (old?.normal ?? 0) - Number(key === from);
-    if (added && key === to) {
-      const at = stored.findIndex(bar => bar.kind === 'test' || compare(bar, added) > 0);
-      stored.splice(at < 0 ? stored.length : at, 0, added);
-      normal++;
+    const stored: Bar[] = old ? (old.stored.slice(0, old.normal) as Item[]).filter(bar => !removed.has(bar)) : [];
+    const additions = incoming.get(key);
+    if (additions) {
+      stored.push(...additions);
+      (stored as Item[]).sort(compare);
     }
+    const normal = stored.length;
+    if (old) stored.push(...old.stored.slice(old.normal));
     if (!stored.length) {
       lanes.delete(key);
       index.neighbours.delete(key);
@@ -135,23 +151,34 @@ export function changeMembership(base: Index, options: GanttLayoutOptions, edit:
     const queue = options.arrivalFilterEnabled ? order.filter(visible) : order;
     const bars = stored.map((bar, i) => {
       slot.set(bar.itemId, i);
-      return bar === added ? pendingForwardBar(bar, key, options.allocation) : old!.bars[base.slot.get(bar.itemId)!]!;
+      return bar.kind !== 'test' && added.has(bar) && !removed.has(bar) ? pendingForwardBar(bar, key, options.allocation) : old!.bars[base.slot.get(bar.itemId)!]!;
     });
     const placed = old?.placed.slice(0, queue.length) ?? [];
     lanes.set(key, { stored, normal, mixed, order, queue, block, bars, placed, offset: 0, slots: old?.slots ?? [],
       head: firstCountingPlanningBoardBar(mixed, bar => bar.mountedResourceCd === key) });
   }
-  if (alternate && !options.arrivalFilterEnabled) for (const [key, lane] of lanes) {
-    const slots = lane.slots;
-    if (key !== from && key !== to && slots.at(-1)! < Math.min(deleted ?? Infinity, added ? position : Infinity)) continue;
-    const next: number[] = [];
-    for (const value of slots) {
-      if (value === deleted) continue;
-      const at = value - Number(deleted !== undefined && value > deleted);
-      next.push(at + Number(!!added && at >= position));
+  if (alternate && !options.arrivalFilterEnabled) {
+    // Remove old global slots first, then merge the new slots in final order.
+    deleted.sort((a, b) => a - b);
+    const inserted = [...added].map(bar => ({ key: resource(bar), at: positionOf(lanes, bar, compare) })).sort((a, b) => a.at - b.at);
+    for (const [key, lane] of lanes) {
+      const slots = lane.slots;
+      if (!touched.has(key) && slots.at(-1)! < Math.min(deleted[0] ?? Infinity, inserted[0]?.at ?? Infinity)) continue;
+      const next: number[] = [];
+      let d = 0, i = 0;
+      const merge = () => {
+        const entry = inserted[i++]!;
+        if (entry.key === key) next.push(entry.at);
+      };
+      for (const value of slots) {
+        while (d < deleted.length && deleted[d]! < value) d++;
+        if (deleted[d] === value) continue;
+        while (i < inserted.length && inserted[i]!.at <= value - d + i) merge();
+        next.push(value - d + i);
+      }
+      while (i < inserted.length) merge();
+      if (next.length !== slots.length || next.some((value, i) => value !== slots[i])) lanes.set(key, { ...lane, slots: next });
     }
-    if (added && key === to) next.splice(lane.stored.indexOf(added), 0, position);
-    if (next.length !== slots.length || next.some((value, i) => value !== slots[i])) lanes.set(key, { ...lane, slots: next });
   }
   index.lanes = sortLanes(lanes, options, compare);
   if (pieces.length) {
