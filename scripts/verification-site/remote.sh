@@ -464,7 +464,7 @@ cmd_down() {
 cmd_status() {
   local bad=0 res
   [[ $(podman inspect -f '{{.State.Running}}' kenshoba-api 2>/dev/null || echo false) == true ]] || die "API の箱が動いていません"
-  [[ -f $K/state.json ]] && cat "$K/state.json" || echo "state.json なし(立っていません)"
+  [[ -f $K/state.json ]] && echo "$(<"$K/state.json")" || echo "state.json なし(立っていません)"
   python3 - "$K/state.json" "$K/prod-read.json" "$(data_date)" <<'PY'
 import json, sys
 def load(p):
