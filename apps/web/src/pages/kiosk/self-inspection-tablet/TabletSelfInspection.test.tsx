@@ -546,6 +546,38 @@ it('通信が切れて届かなかった自動保存は、入力を変えなく�
   expect(await screen.findByText(/^下書き 自動保存済/)).toBeInTheDocument();
 });
 
+it('通信が切れている間に別の件へ移っても、つながると前の件の下書きが届く', async () => {
+  api.detail.mockResolvedValue({ ...session, template: { ...session.template, items: [item, { ...item, id: 'p2', displayMarker: '2', sortOrder: 1 }] } });
+  await inputWhileOffline();
+  const sent = api.autosave.mock.lastCall;
+  press('2件目');
+  expect(button('2件目')).toHaveAttribute('aria-pressed', 'true');
+  await act(() => vi.advanceTimersByTimeAsync(8000));
+  api.autosave.mockClear();
+  api.autosave.mockResolvedValue(draft);
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  expect(api.autosave).toHaveBeenCalledExactlyOnceWith(...sent!);
+});
+
+it('送っている間に前の値へ戻したら、送信が失敗しても、戻す前の値を後から送らない', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  expect(await screen.findByText(/^下書き 自動保存済/)).toBeInTheDocument();
+  api.autosave.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+  press('10.01');
+  await waitFor(() => expect(api.autosave).toHaveBeenCalledTimes(2));
+  press('10.00');
+  await act(() => vi.advanceTimersByTimeAsync(8000));
+  api.autosave.mockClear();
+  api.autosave.mockResolvedValue(draft);
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(api.autosave).not.toHaveBeenCalled();
+});
+
 it('自動保存が届かない間も、「入力を保存」は15秒を待たずに確定の要求を出す', async () => {
   await inputWhileOffline();
   api.create.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
