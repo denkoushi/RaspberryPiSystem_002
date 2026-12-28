@@ -76,7 +76,16 @@ function browserRssMb(profileDir) {
   return Math.round(kb / 1024);
 }
 
-export async function openTerminal({ name, clientKey, port, profileDir, path, clock = false }) {
+// 速さの設定(pace.json の profiles)。名前を渡さなければ何も掛けない。知らない名前は理由つきで断る
+function paceOf(name) {
+  if (!name) return null;
+  const { profiles } = JSON.parse(fs.readFileSync(new URL('./pace.json', import.meta.url), 'utf8'));
+  if (!profiles[name]) throw new Error(`--pace=${name} は知らない名前です(使えるのは ${Object.keys(profiles).join(' / ')})`);
+  return profiles[name];
+}
+
+export async function openTerminal({ name, clientKey, port, profileDir, path, clock = false, pace = process.env.PACE }) {
+  const profile = paceOf(pace);
   const relay = await startRelay(port);
   const origin = `http://127.0.0.1:${port}`;
   const url = new URL(path, origin);
@@ -90,7 +99,24 @@ export async function openTerminal({ name, clientKey, port, profileDir, path, cl
   });
   // 囲いの中は外への口が無く、Chromium はいつも「つながっていない」と答える。実機は通信断の間も true のままなので、それに合わせる
   await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => true }));
+  // 速さ: ページごとに CPU と通信を絞る(接続は開いたまま。ページの開き直しや新しい窓にも掛ける)
+  const shaped = new WeakMap();
+  const shape = (page) => {
+    if (!profile) return Promise.resolve();
+    if (!shaped.has(page)) {
+      shaped.set(page, (async () => {
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: profile.cpu });
+        const bps = profile.mbps ? profile.mbps * 125000 : -1;
+        await cdp.send('Network.enable');
+        await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: profile.latencyMs, downloadThroughput: bps, uploadThroughput: bps });
+      })());
+    }
+    return shaped.get(page);
+  };
+  context.on('page', (p) => shape(p).catch(() => {}));
   let current = context.pages()[0] ?? (await context.newPage());
+  await shape(current);
   const terminal = {
     name,
     origin,
@@ -107,6 +133,7 @@ export async function openTerminal({ name, clientKey, port, profileDir, path, cl
     async reopen(next) {
       await current.close().catch(() => {});
       current = await context.newPage();
+      await shape(current);
       await current.goto(next ? new URL(next, origin).href : url.href, { waitUntil: 'domcontentloaded' });
       return current;
     },
@@ -163,6 +190,7 @@ async function main() {
     watch(terminal.page);
   }
 
+  for (const name of terminals.keys()) note(name, { event: 'start' }); // 立て直しの印(memory は、ここから後を見せる)
   const sample = async () => {
     for (const [name, terminal] of terminals) {
       await terminal.memory().then((m) => note(name, m)).catch((e) => note(name, { event: 'memory-failed', error: String(e) }));

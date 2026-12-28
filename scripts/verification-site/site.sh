@@ -1,6 +1,9 @@
 #!/bin/bash
 # 検証場の入口(Mac から呼ぶ)。使い方:
-#   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | data [<PC 上の dump>] | view | run <台本> [引数…]
+#   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view | run [--pace=<home|factory>] <台本> [引数…]
+#   | import start|once [--every 分] [--changed 行] [--kinds …] | import stop(写しの行から作った CSV を本番と同じ取り込み口へ流す)
+#   | follow(本番の版・設定に追いつく) | release(手で載せた版の使い終わり) | refresh-data(本番の新しい写しへ替える)
+# follow と refresh-data だけは本番の Pi5 を読む(名前は環境変数 VERIFICATION_PROD_HOST か ~/.config/verification-site-prod-host)。
 # 守っていること: 今の作業フォルダの未コミット分も含めた一時の commit を作るが、本物の index・リポジトリ・作業ツリーは書き換えない。
 # .gitignore の物(.env など)と大きいファイル・鍵は送らない。本番の Pi5 や端末へは接続しない。呼ぶたびに本フォルダを PC の ~/kenshoba/bin/ へ送る。
 set -euo pipefail
@@ -8,6 +11,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 HOST_FILE=$HOME/.config/verification-site-host # PC の接続先(利用者@住所)を1行。リポジトリには書かない
 HOST=${KENSHOBA_HOST:-$(cat "$HOST_FILE" 2>/dev/null || true)}
+PROD_HOST=${VERIFICATION_PROD_HOST:-$(cat "$HOME/.config/verification-site-prod-host" 2>/dev/null || true)}
 SSH_OPTS=(-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 export GIT_SSH_COMMAND="ssh ${SSH_OPTS[*]}"
 
@@ -16,6 +20,28 @@ remote() { # PC の remote.sh を、引数を守ったまま呼ぶ
   local cmd='bash ~/kenshoba/bin/remote.sh' arg
   for arg in "$@"; do cmd="$cmd $(printf '%q' "$arg")"; done
   ssh "${SSH_OPTS[@]}" "$HOST" "$cmd"
+}
+# 本番を読む ssh は20秒で切る(macOS に timeout が無いので perl の alarm)
+tmo() { local sec=$1; shift; perl -e 'alarm shift; exec @ARGV' "$sec" "$@"; }
+prod() { tmo 20 ssh "${SSH_OPTS[@]}" "$PROD_HOST" "$@"; }
+fail3() { echo "[kenshoba] $*" >&2; exit 3; }
+# 同じ命令が重ならないようにする(macOS に flock が無いので mkdir)。残った印は、持ち主のプロセスが居なければ外す
+ON_EXIT=''
+once() {
+  ONCE_DIR=$HOME/.cache/verification-site/$1.lock
+  mkdir -p "$(dirname "$ONCE_DIR")"
+  if ! mkdir "$ONCE_DIR" 2>/dev/null; then
+    [[ -s $ONCE_DIR/pid ]] || sleep 1
+    if kill -0 "$(cat "$ONCE_DIR/pid" 2>/dev/null)" 2>/dev/null; then
+      echo "[kenshoba] 前の $1 がまだ動いています。次の回に任せます"
+      exit 0
+    fi
+    rm -rf "$ONCE_DIR"
+    mkdir "$ONCE_DIR" || die "$1 の印を作れません"
+  fi
+  echo $$ >"$ONCE_DIR/pid"
+  trap 'trap - EXIT; [[ -z $ON_EXIT ]] || $ON_EXIT; rm -rf "$ONCE_DIR"' EXIT
+  trap 'exit 130' INT TERM HUP
 }
 sync_bin() { rsync -a --delete --exclude .DS_Store -e "ssh ${SSH_OPTS[*]}" "$HERE/" "$HOST:kenshoba/bin/"; }
 
@@ -89,9 +115,22 @@ cmd_up() {
 }
 
 cmd_run() {
-  local script=${1:-} rel
-  [[ -n $script ]] || die "使い方: site.sh run <台本> [引数…]"
+  local script pace='' rel arg rest=()
+  for arg in "$@"; do # --pace=名前 は台本へ渡さず、端末役の設定にする(名前は pace.json の profiles)
+    if [[ $arg == --pace=* ]]; then pace=${arg#--pace=}; else rest+=("$arg"); fi
+  done
+  set -- ${rest[@]+"${rest[@]}"}
+  script=${1:-}
+  [[ -n $script ]] || die "使い方: site.sh run [--pace=<home|factory>] <台本> [引数…]"
   shift
+  if [[ -n $pace ]]; then
+    python3 - "$HERE/pace.json" "$pace" <<'PY' || exit 1
+import json, sys
+names = list(json.load(open(sys.argv[1]))["profiles"])
+if sys.argv[2] not in names:
+    sys.exit("[kenshoba] --pace=%s は知らない名前です(使えるのは %s)" % (sys.argv[2], " / ".join(names)))
+PY
+  fi
   [[ -f $script ]] || script="$HERE/scenarios/${script%.mjs}.mjs"
   [[ -f $script ]] || die "台本が見つかりません"
   script=$(cd "$(dirname "$script")" && pwd)/$(basename "$script")
@@ -103,7 +142,7 @@ cmd_run() {
     ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p ~/kenshoba/bin/scenarios'
     rsync -a -e "ssh ${SSH_OPTS[*]}" "$script" "$HOST:kenshoba/bin/$rel"
   fi
-  remote run "$rel" "$@"
+  remote run ${pace:+"--pace=$pace"} "$rel" "$@"
 }
 
 cmd_view() {
@@ -114,6 +153,163 @@ cmd_view() {
   exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST"
 }
 
+# ---- 本番に追いつく ----
+SETTING_PREFIX='KIOSK_|GRINDING_|LEADERBOARD_|SESSAKU_|ACTUAL_HOURS_|PART_MEASUREMENT_|INSPECTION_DRAWING_|WEBRTC_'
+# 本番の API の箱の中の node で動かす。名前(\$1 の JSON)の環境変数のうち、値が true・false・数の物だけと、メンテナンス中かを返す
+prod_probe() {
+  local js
+  js="const N=$1,v={};for(const n of N){const x=process.env[n];if(x!==undefined&&/^(true|false|[0-9]+(\\.[0-9]+)?)\$/.test(x))v[n]=x}
+let m=false;try{const j=JSON.parse(require('fs').readFileSync(process.env.DEPLOY_STATUS_FILE_PATH||'/app/config/deploy-status.json','utf8'));
+for(const e of Object.values(j.kioskByClient||{})){if(e&&e.maintenance===true){const t=Date.parse(e.startedAt||e.noticeStartedAt||'');
+if(!(['notice','preparing','deploying','failed'].includes(e.phase)&&isFinite(t)&&Date.now()-t>1800000))m=true}}}catch(e){}
+console.log(JSON.stringify({values:v,maintenance:m}))"
+  prod 'docker exec -i $(docker ps -q --filter "name=^bluegreen-api-(blue|green)" | head -n 1) node -' <<<"$js"
+}
+# 本番の版を読む。PROD_SHA に入れる。箱が2つ・無い・起動から10分未満(反映の途中)は何もせず終了コード 3
+read_prod_sha() {
+  local rows rc=0 n started age
+  [[ -n $PROD_HOST ]] || die "本番の接続名を環境変数 VERIFICATION_PROD_HOST か ~/.config/verification-site-prod-host に書いてください"
+  rows=$(prod 'ids=$(docker ps -q --filter "name=^bluegreen-api-(blue|green)"); [ -n "$ids" ] && docker inspect --format "{{.Name}} {{index .Config.Labels \"org.opencontainers.image.revision\"}} {{.State.StartedAt}}" $ids') || rc=$?
+  ((rc != 255 && rc != 142)) || fail3 "本番につながりません"
+  n=$(grep -c . <<<"$rows" || true)
+  [[ $rc == 0 && $n == 1 ]] || fail3 "本番の API の箱が $n 個見えます(反映の途中とみて、何もしません)"
+  read -r _ PROD_SHA started <<<"$rows"
+  [[ $PROD_SHA =~ ^[0-9a-f]{40}$ ]] || fail3 "本番の版の印(ラベル)が40桁ではありません"
+  age=$(python3 -c 'import sys,datetime as d;print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(sys.argv[1][:19]+"+00:00")).total_seconds()))' "$started")
+  ((age >= 600)) || fail3 "本番の API は起動から10分たっていません(反映の途中とみて、何もしません)"
+}
+setting_names() { # 本番の版の API のコードと docker.env.j2 に出てくる、3機能に関わる名前(秘密らしい物を除く)を JSON にする
+  git -C "$HERE" grep -hE "($SETTING_PREFIX)" "$1" -- ':(top)apps/api/src' ':(top)infrastructure/ansible/templates/docker.env.j2' ':(exclude,top,glob)**/__tests__/**' |
+    grep -oE "(^|[^A-Z0-9_])($SETTING_PREFIX)[A-Z0-9_]*[A-Z0-9]" | sed -E 's/^[^A-Z]*//' | grep -vE 'SECRET|PASSWORD|TOKEN|KEY|URL|WEBHOOK|DATABASE|CREDENTIAL' |
+    sort -u | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().split()))'
+}
+have_commit() { git -C "$HERE" cat-file -e "$1^{commit}" 2>/dev/null || { git -C "$HERE" fetch -q origin 2>/dev/null; git -C "$HERE" cat-file -e "$1^{commit}" 2>/dev/null; }; }
+
+cmd_follow() {
+  local json out sha names kind flag=''
+  once follow
+  ssh "${SSH_OPTS[@]}" "$HOST" true 2>/dev/null || fail3 "PC につながりません。検証場は触りません"
+  read_prod_sha
+  sha=$PROD_SHA
+  have_commit "$sha" || fail3 "本番の版 ${sha:0:7} が手元のリポジトリに無く、取得もできません"
+  names=$(setting_names "$sha") || fail3 "設定の名前を読めません"
+  json=$(prod_probe "$names") || fail3 "本番の設定を読めません"
+  [[ $json == *'"maintenance":false'* ]] || fail3 "本番はメンテナンス中です(反映の途中とみて、何もしません)"
+  sync_bin
+  out=$(remote follow-check "$sha" <<<"$json") || fail3 "検証場の状態を確かめられません"
+  case $out in
+    SAME) echo "[kenshoba] 本番と同じです(${sha:0:7}、設定も同じ)" ;;
+    WAIT*) echo "[kenshoba] 待ちます: ${out#WAIT }。次の回に任せます(本番 ${sha:0:7})" ;;
+    GO*)
+      kind=${out#GO }
+      [[ $kind != settings ]] || flag=--keep-data # 設定だけの変わりなら DB は残す
+      echo "[kenshoba] 本番 ${sha:0:7} に追いつきます(理由: $kind)"
+      git -C "$HERE" push -q "ssh://$HOST/~/kenshoba/repo.git" "$sha:refs/kenshoba/$sha"
+      remote up "$sha" "本番 ${sha:0:7}" --follow ${flag:+"$flag"}
+      ;;
+    *) fail3 "検証場から想定外の答え: $out" ;;
+  esac
+}
+
+cmd_release() { sync_bin; remote release; }
+
+# ---- 本番の写しへ替える(週1回、夜) ----
+# 送り元の命令。VERIFICATION_DUMP_SOURCE があればそれ(試し用)。本番の pg_dump は、$1 秒で止め、$2 を application_name にする
+dump_source() {
+  if [[ -n ${VERIFICATION_DUMP_SOURCE:-} ]]; then
+    bash -c "$VERIFICATION_DUMP_SOURCE"
+    return
+  fi
+  ssh "${SSH_OPTS[@]}" "$PROD_HOST" "timeout -k 20 $1 docker exec -e PGAPPNAME=$2 docker-db-1 nice -n 19 pg_dump -U postgres --lock-wait-timeout=30s -Fc -Z zstd:1 borrow_return"
+}
+# 送る速さの上限(KB/秒)。VERIFICATION_DUMP_RATE_KB が無ければ上限なし
+throttle() {
+  [[ -n ${VERIFICATION_DUMP_RATE_KB:-} ]] || { cat; return; }
+  python3 -c '
+import sys, time
+rate = float(sys.argv[1]) * 1024
+t0, sent = time.time(), 0
+while True:
+    b = sys.stdin.buffer.read(65536)
+    if not b:
+        break
+    sys.stdout.buffer.write(b)
+    sent += len(b)
+    ahead = sent / rate - (time.time() - t0)
+    if ahead > 0:
+        time.sleep(ahead)' "$VERIFICATION_DUMP_RATE_KB"
+}
+# 終わり方に関わらず、別の ssh で自分の接続(application_name)が残っていないかを見て止める。ほかの接続には触らない
+dump_cleanup() {
+  [[ -z ${VERIFICATION_DUMP_SOURCE:-} ]] || return 0
+  tmo 45 ssh "${SSH_OPTS[@]}" "$PROD_HOST" "q() { docker exec docker-db-1 psql -U postgres -Atc \"\$1\"; }
+w=\"application_name='$1'\"; q \"select pg_cancel_backend(pid) from pg_stat_activity where \$w\" >/dev/null; sleep 4
+[ \"\$(q \"select count(*) from pg_stat_activity where \$w\")\" = 0 ] || q \"select pg_terminate_backend(pid) from pg_stat_activity where \$w\" >/dev/null" ||
+    echo "[kenshoba] !!!! 本番の pg_dump の接続を止められたか確かめられませんでした($1)" >&2
+}
+part_abort() { remote _dump-abort || true; }
+refresh_exit() { dump_cleanup "$APP_NAME"; part_abort; }
+jst_secs() { local t; t=$(TZ=Asia/Tokyo date +%H:%M:%S); echo $((10#${t:0:2} * 3600 + 10#${t:3:2} * 60 + 10#${t:6:2})); }
+
+# 検査図面の画像2フォルダを、PC に無いファイルだけ送る。$1 秒以内
+sync_drawings() {
+  local dirs='part-measurement-drawings part-measurement-drawings-derivatives' d miss
+  d=$(mktemp -d "${TMPDIR:-/tmp}/kenshoba-draw.XXXXXX")
+  ssh "${SSH_OPTS[@]}" "$HOST" "cd ~/kenshoba/moto/storage 2>/dev/null && find $dirs -type f 2>/dev/null | LC_ALL=C sort" >"$d/pc" || true
+  tmo 120 ssh "${SSH_OPTS[@]}" "$PROD_HOST" "docker exec -i \$(docker ps -q --filter 'name=^bluegreen-api-(blue|green)' | head -n 1) sh -c 'cd /app/storage && find $dirs -type f 2>/dev/null' | LC_ALL=C sort" >"$d/prod" || { rm -rf "$d"; return 1; }
+  LC_ALL=C comm -23 "$d/prod" "$d/pc" >"$d/miss"
+  miss=$(grep -c . "$d/miss" || true)
+  echo "[kenshoba] 図面の画像: 送るファイル $miss 個"
+  if ((miss > 0)); then
+    tmo "$1" ssh "${SSH_OPTS[@]}" "$PROD_HOST" "docker exec -i \$(docker ps -q --filter 'name=^bluegreen-api-(blue|green)' | head -n 1) sh -c 'cd /app/storage && exec nice -n 19 \$(command -v ionice >/dev/null && echo ionice -c3) tar -cf - -T -'" <"$d/miss" |
+      remote _storage-recv
+  fi
+  rm -rf "$d"
+}
+
+cmd_refresh() {
+  local secs left rc rcs
+  once refresh-data
+  secs=$(jst_secs)
+  ((secs < 22 * 3600 + 40 * 60)) || fail3 "22:40 JST を過ぎているので、始めません"
+  left=$((23 * 3600 - secs))
+  ((left > 2400)) && left=2400 # 上限は40分。23:00 JST までには必ず終える
+  APP_NAME=kenshoba-refresh-$(date +%s)-$$
+  ssh "${SSH_OPTS[@]}" "$HOST" true 2>/dev/null || fail3 "PC につながりません"
+  if [[ -z ${VERIFICATION_DUMP_SOURCE:-} ]]; then
+    [[ -n $PROD_HOST ]] || die "本番の接続名を環境変数 VERIFICATION_PROD_HOST か ~/.config/verification-site-prod-host に書いてください"
+    local stat load cpus clam dump
+    stat=$(prod 'read l _ </proc/loadavg; echo $l $(nproc) $(pgrep -cx clamscan) $(pgrep -cx pg_dump)') || fail3 "本番につながりません"
+    read -r load cpus clam dump <<<"$stat"
+    awk -v l="$load" -v c="$cpus" 'BEGIN{exit !(l > c / 2)}' && fail3 "本番の load($load)が高いので、今回は流しません"
+    ((clam == 0 && dump == 0)) || fail3 "本番で clamscan か pg_dump が動いているので、今回は流しません"
+    [[ $(prod_probe '[]') == *'"maintenance":false'* ]] || fail3 "本番はメンテナンス中なので、今回は流しません"
+  fi
+  sync_bin
+  echo "[kenshoba] 本番の写しを受け取ります(上限 $((left / 60))分)"
+  ON_EXIT=refresh_exit
+  set +e
+  dump_source "$left" "$APP_NAME" | throttle | remote _dump-recv
+  rcs=("${PIPESTATUS[@]}")
+  set -e
+  dump_cleanup "$APP_NAME"
+  ON_EXIT=part_abort
+  if ((rcs[0] != 0 || rcs[1] != 0 || rcs[2] != 0)); then
+    remote _dump-abort || true
+    ((rcs[0] == 124)) && fail3 "時間切れ(上限)で止めました。前の写しを使い続けます"
+    fail3 "写しを受け取れませんでした(終了 ${rcs[*]})。前の写しを使い続けます"
+  fi
+  remote _dump-commit || fail3 "受け取った写しは使えません。前の写しを使い続けます"
+  ON_EXIT=''
+  if [[ -z ${VERIFICATION_DUMP_SOURCE:-} ]]; then
+    left=$((23 * 3600 - $(jst_secs)))
+    ((left > 60)) && { sync_drawings "$left" || echo "[kenshoba] 図面の画像は送れませんでした(写しは受け取り済み)" >&2; }
+  fi
+  rc=0
+  remote refresh-apply || rc=$?
+  return "$rc"
+}
+
 main() {
   [[ -n $HOST ]] || die "PC の接続先を $HOST_FILE に1行で書いてください(利用者@住所)"
   local sub=${1:-}
@@ -122,8 +318,11 @@ main() {
     up) cmd_up "$@" ;;
     run) cmd_run "$@" ;;
     view) cmd_view ;;
-    down | status | memory | data) sync_bin; remote "$sub" "$@" ;;
-    *) die "使い方: site.sh up|down|status|memory|data|view|run" ;;
+    down | status | memory | memory-compare | import | data) sync_bin; remote "$sub" "$@" ;;
+    follow) cmd_follow ;;
+    release) cmd_release ;;
+    refresh-data) cmd_refresh ;;
+    *) die "使い方: site.sh up|down|status|memory|memory-compare|import|data|view|run|follow|release|refresh-data" ;;
   esac
 }
 main "$@"
