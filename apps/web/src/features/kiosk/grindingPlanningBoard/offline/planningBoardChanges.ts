@@ -4,6 +4,7 @@ import { getResolvedClientKey } from '../../../../api/client';
 import { comparePlanningBoardItemPosition, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate } from '../sortGrindingPlanningBoardItems';
 import { internPlanningBoardItem } from '../usePlanningBoardQueryData';
 
+import type { KioskGrindingPlanningBoardQuery as Query } from '../../../../api/client';
 import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Changes,
   GrindingPlanningBoardFields as Fields, GrindingPlanningBoardItem as Item, GrindingPlanningBoardResponse as Board
@@ -11,6 +12,8 @@ import type {
 
 export const MAX_SAVED_PLANNING_BOARD_SCOPES = 8;
 export class StaleBoardRead extends Error {}
+export const supportsBoardChanges = ({ completionFilter, includeMountedSeibans, fseibans }: Pick<Query, 'completionFilter' | 'includeMountedSeibans' | 'fseibans'>) =>
+  completionFilter !== 'complete' && !includeMountedSeibans && !fseibans?.length;
 export type SeibanGroups = ReadonlyMap<string, readonly Item[]>;
 type Chunk = Changes['chunks'][number] & { groups: SeibanGroups };
 type Saved = {

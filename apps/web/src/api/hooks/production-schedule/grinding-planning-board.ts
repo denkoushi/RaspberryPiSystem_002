@@ -9,7 +9,7 @@ import {
   useState
 } from 'react';
 
-import { boardVersions, PlanningBoardChanges, StaleBoardRead } from '../../../features/kiosk/grindingPlanningBoard/offline/planningBoardChanges';
+import { boardVersions, PlanningBoardChanges, StaleBoardRead, supportsBoardChanges } from '../../../features/kiosk/grindingPlanningBoard/offline/planningBoardChanges';
 import { progressiveChangesItems } from '../../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageData';
 import { internPlanningBoard, internPlanningBoardItem, sharePlanningBoard } from '../../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { normalizeLeaderboardContinueFailure } from '../../../features/kiosk/leaderOrderBoard/leaderboardContinueErrorPolicy';
@@ -404,8 +404,7 @@ export function useKioskGrindingPlanningBoardProgressive(
 
   useLayoutEffect(() => {
     if (!enabled || !isComplete || !mergedData ||
-      stableParams?.view !== 'resource' || stableParams.completionFilter === 'complete' ||
-      stableParams.includeMountedSeibans || stableParams.fseibans?.length) return;
+      stableParams?.view !== 'resource' || !supportsBoardChanges(stableParams)) return;
     const published = completeDataRef.current.get(paramsKey);
     if (published?.data !== mergedData || published.signature !== firstSignature) return;
     const key = productionScheduleQueryKeys.grindingPlanningBoard(stableParams);

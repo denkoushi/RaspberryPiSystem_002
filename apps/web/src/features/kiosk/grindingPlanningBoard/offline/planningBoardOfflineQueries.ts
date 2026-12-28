@@ -10,7 +10,7 @@ import { useLatestCallback } from '../gantt/useLatestCallback';
 import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
 import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
-import { PlanningBoardChanges, StaleBoardRead } from './planningBoardChanges';
+import { PlanningBoardChanges, StaleBoardRead, supportsBoardChanges } from './planningBoardChanges';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { PlanningBoardDeployConfirmed, useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
@@ -225,9 +225,9 @@ export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options
   const request = useRequest();
   const [changes] = useState(() => new PlanningBoardChanges());
   const query = useOfflineRead('board', params, async (signal) => {
-    const { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces, includeMountedSeibans, fseibans } = params;
+    const { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces } = params;
     const filters = { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces, includeLoad: false };
-    if (completionFilter !== 'complete' && !includeMountedSeibans && !fseibans?.length) {
+    if (supportsBoardChanges(params)) {
       const generation = gate.generation();
       const scope = JSON.stringify(persistence ? normalizeScope(params) : filters);
       return changes.read(scope, (body, isCurrent) => request<GrindingPlanningBoardChangesResponse>(
