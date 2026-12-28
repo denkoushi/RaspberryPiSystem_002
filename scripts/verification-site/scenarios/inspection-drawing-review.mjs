@@ -3,7 +3,7 @@
 // 編集に使う図面・登録に使う図面は、条件で DB から選ぶ。選べない番号は「流せず」(理由つきで落とす)。
 // 台本が作る図面・テンプレートは、名前や品番の頭に TEST_PREFIX / KS を付けて、本番の物と見分ける。
 import zlib from 'node:zlib';
-import { closeAll, finish, openDevice, pointButton, sql, until } from './lib.mjs';
+import { activeOf, closeAll, finish, openDevice, pickEditable, pointButton, sql, until, versionCount } from './lib.mjs';
 import { S, TEST_PREFIX, bodyText, expect, note, obs, shot, softExpect, timed, timeObs } from './review-lib.mjs';
 
 const LIB = '/kiosk/part-measurement/inspection';
@@ -14,20 +14,6 @@ const save = (p) => p.getByRole('button', { name: '保存', exact: true });
 const blur = (p) => p.evaluate(() => document.activeElement?.blur());
 
 // ---- 編集に使う図面と DB ----
-/** 条件: 有効なテンプレ(3つの鍵・兄弟グループなし・図面あり)で、同じ品番・工程の有効版が1つだけ、点が 6〜40 個の数値だけ、1つ目の点が寸法(径・長・幅・厚・高) */
-async function pickEditable() {
-  const [t] = await sql(`select t.id, t.fhincd, t."processGroup" as pg, t."resourceCd" as rc, v.name as vname from "PartMeasurementTemplate" t join "PartMeasurementVisualTemplate" v on v.id = t."visualTemplateId"
-    where t."isActive" and t."templateScope" = 'THREE_KEY' and t."siblingGroupId" is null
-    and not exists (select 1 from "PartMeasurementTemplate" x where x."isActive" and x.id <> t.id and x.fhincd like '%' || t.fhincd || '%')
-    and (select count(*) from "PartMeasurementTemplateItem" i where i."templateId" = t.id) between 6 and 40
-    and not exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id and i."valueKind" <> 'NUMERIC')
-    and exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id and i."sortOrder" = 0 and i."measurementLabel" ~ '径|長|幅|厚|高')
-    order by t.id limit 1`);
-  if (!t) throw new Error('流せず: 条件(有効版が1つだけ・点 6〜40 個の数値だけ・1つ目が寸法の図面)に合うテンプレが DB に無い');
-  return t;
-}
-const activeOf = async (T) => (await sql(`select id, version from "PartMeasurementTemplate" where fhincd = $1 and "processGroup" = $2 and "isActive" order by version desc limit 1`, [T.fhincd, T.pg]))[0];
-const versionCount = async (T) => (await sql(`select count(*)::int as n from "PartMeasurementTemplate" where fhincd = $1 and "processGroup" = $2`, [T.fhincd, T.pg]))[0].n;
 const itemsOf = (tid) => sql(`select "markerXRatio"::float8 as x, "markerYRatio"::float8 as y, ("upperLimit" - "nominalValue")::float8 as u from "PartMeasurementTemplateItem" where "templateId" = $1 order by "sortOrder"`, [tid]);
 async function openEdit(id, name, tid) {
   const dev = await openDevice(name, `${LIB}/templates/${tid}/edit`);

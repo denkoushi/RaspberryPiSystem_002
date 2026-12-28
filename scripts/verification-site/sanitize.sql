@@ -20,10 +20,16 @@ set "apiKey" = 'client-key-kenshoba-' || case name
       when 'raspi4-kensaku-stonebase01' then 'stonebase01'
       when 'raspi4-sessaku-01' then 'sessaku01'
       when 'raspi4_kensakuMain' then 'kensakumain'
+      when 'aiwa タブレット' then 'aiwa'
       when 'aiwa タブレット(閲覧)' then 'aiwa'
       else left(regexp_replace(id, '[^a-zA-Z0-9]', '', 'g'), 8)
     end,
     "signagePreviewTargetApiKey" = null;
+
+-- 閲覧タブレット(aiwa)の拠点が空なら、同じ写しの stonebase01 の拠点を入れる(空だと自主検査の検索がサーバーに断られる)。入っていれば触らない
+update "ClientDevice"
+set "siteKey" = (select "siteKey" from "ClientDevice" where "apiKey" = 'client-key-kenshoba-stonebase01' limit 1)
+where "apiKey" = 'client-key-kenshoba-aiwa' and ("siteKey" is null or "siteKey" = '');
 
 do $$
 begin

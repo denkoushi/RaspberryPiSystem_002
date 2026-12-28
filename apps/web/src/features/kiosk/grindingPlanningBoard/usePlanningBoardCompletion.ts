@@ -59,6 +59,34 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   useLayoutEffect(() => { latestDataRef.current = data; }, [data]);
   useLayoutEffect(() => { if (enabled && snapshot.recoveredUntil !== null) { setCompletionOverlay(new Map()); setCompletionPendingParentIds(new Set()); setCompletionPendingItemIds(new Set()); } }, [enabled, snapshot.recoveredUntil]);
   const queryClient = useQueryClient();
+  const refreshCompleted = useLatestCallback((item: GrindingPlanningBoardItem, action: 'add' | 'remove' | 'refresh', refetchShelf = true) => {
+    // An answer already on its way was built before this save and would replace the row, so read again then.
+    const refetch = refetchShelf || queryClient.isFetching({ queryKey: planningBoardShelfCompletedKey }) > 0;
+    if (action !== 'refresh') {
+      queryClient.setQueriesData<GrindingPlanningBoardResponse>({ queryKey: planningBoardShelfCompletedKey }, old => {
+        const itemCategory = planningBoardItemCategory(old?.resourceCategories, item);
+        if (!old?.seibanOrder?.includes(item.fseiban) || (itemCategory && ['grinding', 'cutting'].includes(old.category) && old.category !== itemCategory)) return old;
+        const items = old.items.filter(candidate => candidate.itemId !== item.itemId);
+        if (action === 'add') items.push({ ...item, isCompleted: true, completionSource: 'manual' });
+        return { ...old, items };
+      });
+    }
+    // Invalidation leaves a first read running, because it has no data yet. Stop it before asking again.
+    const first = [planningBoardShelfCompletedKey, planningBoardChainCompletedKey].flatMap(queryKey =>
+      queryClient.getQueryCache().findAll({ queryKey, fetchStatus: 'fetching', predicate: query => query.state.data === undefined }));
+    if (first.length) {
+      const filters = { predicate: (query: typeof first[number]) => first.includes(query) };
+      void queryClient.cancelQueries(filters).then(() => queryClient.refetchQueries({ ...filters, type: 'active' }));
+    }
+    void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey, ...(!refetch && { refetchType: 'none' as const }) });
+    void queryClient.invalidateQueries({ queryKey: planningBoardChainCompletedKey });
+  });
+  const subscribeCompletion = outbox?.subscribeCompletion;
+  useLayoutEffect(() => {
+    // The reply holds the row, and completions come in quick succession: leave the whole list to its periodic read.
+    if (localOperationEnabled) return subscribeCompletion?.((item, intent) =>
+      refreshCompleted(item, intent === 'incomplete' ? 'remove' : item.isCompleted ? 'add' : 'refresh', false));
+  }, [localOperationEnabled, subscribeCompletion, refreshCompleted]);
   const { mutateAsync: setCompletionAsync } = useSetKioskProductionScheduleRowCompletion();
   const [completionOverlay, setCompletionOverlay] = useState<ReadonlyMap<string, CompletionOverlay>>(new Map());
   const completionOverlayRef = useRef(completionOverlay);
@@ -323,13 +351,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         const overlay = current.get(item.itemId);
         return overlay ? new Map(current).set(item.itemId, { ...overlay, item: savedItem, saved: true }) : current;
       });
-      if (intent === 'complete' && (item.kind === 'piece' ? savedItem.isCompleted : opNo == null)) {
-        const completed = { ...savedItem, isCompleted: true, completionSource: 'manual' as const };
-        queryClient.setQueriesData<GrindingPlanningBoardResponse>({ queryKey: planningBoardShelfCompletedKey }, (old) => old?.seibanOrder?.includes(completed.fseiban)
-          ? { ...old, items: [...old.items.filter((candidate) => candidate.itemId !== completed.itemId), completed] } : old);
-      }
-      void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey });
-      void queryClient.invalidateQueries({ queryKey: planningBoardChainCompletedKey });
+      refreshCompleted(savedItem, intent === 'complete' && (item.kind === 'piece' ? savedItem.isCompleted : opNo == null) ? 'add' : 'refresh');
       if (opNo == null ? intent === 'complete' : savedItem.isCompleted) onCompleted(savedItem, opNo);
       else if (intent === 'incomplete') onIncomplete();
     } catch (error) {

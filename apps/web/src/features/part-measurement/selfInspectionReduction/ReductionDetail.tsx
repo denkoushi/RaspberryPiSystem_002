@@ -235,7 +235,7 @@ export function ReductionDetail({
             <div
               key={item.key}
               className={clsx(
-                'relative grid min-h-0 grid-rows-[auto_1fr] rounded-[10px] border bg-[#101925] px-3 pb-1.5 pt-2.5',
+                'relative grid min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] rounded-[10px] border bg-[#101925] px-3 pb-1.5 pt-2.5',
                 worst ? 'border-[#4a5a2a] ring-1 ring-inset ring-[#4a5a2a]' : 'border-[#1f2d3f]'
               )}
             >

@@ -61,7 +61,7 @@ export function Segmented<T extends string | number>({
 }) {
   return (
     <div role="group" aria-label={label} className="inline-flex h-11 items-stretch rounded-[9px] border border-[#243347] bg-[#0a111a] p-[3px]">
-      {prefix ? <span className="self-center pl-2.5 pr-2 text-[13px] text-[#72849b]">{prefix}</span> : null}
+      {prefix ? <span className="self-center whitespace-nowrap pl-2.5 pr-2 text-[13px] text-[#72849b]">{prefix}</span> : null}
       {options.map((option) => {
         const selected = option.value === value;
         return (
@@ -71,7 +71,7 @@ export function Segmented<T extends string | number>({
             aria-pressed={selected}
             onClick={() => onChange(option.value)}
             className={clsx(
-              'rounded-md px-3.5 text-[15px] font-bold transition-colors',
+              'whitespace-nowrap rounded-md px-3.5 text-[15px] font-bold transition-colors',
               selected ? 'bg-[#1f2f45] text-[#e8eef6] ring-1 ring-inset ring-[#3a5476]' : 'text-[#72849b] hover:text-[#aab8ca]'
             )}
           >

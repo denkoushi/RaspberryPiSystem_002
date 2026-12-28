@@ -54,6 +54,7 @@ type ChipBatch = { chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['ch
 // Last full answer per 1,000 parts, and the merged results of the last two part lists. One added part shifts every later batch,
 // so keep only the batches those results use; otherwise each import leaves a whole set behind.
 const chipBatches = new Map<string, ChipBatch>();
+const CHIP_RESULT_LIMIT = 2;
 const chipResults = new Map<string, { versions: string; result: GrindingPlanningBoardProcessChipsResponse }>();
 function remember<T>(cache: Map<string, T>, key: string, value: T, limit: number) {
   cache.delete(key);
@@ -109,14 +110,14 @@ export async function readPlanningBoardChipBatches(parts: ChipParts, scheduleSou
   const resultKey = chunks.map(chunk => chunk.key).join('\n');
   const last = chipResults.get(resultKey);
   if (versioned && last?.versions === versions) {
-    remember(chipResults, resultKey, last, 2);
+    remember(chipResults, resultKey, last, CHIP_RESULT_LIMIT);
     return last.result;
   }
   const chipsByPartKey: GrindingPlanningBoardProcessChipsResponse['chipsByPartKey'] = {};
   for (const batch of batches) Object.assign(chipsByPartKey, batch.chipsByPartKey);
   const result = { chipsByPartKey };
   if (versioned) {
-    remember(chipResults, resultKey, { versions, result }, 2);
+    remember(chipResults, resultKey, { versions, result }, CHIP_RESULT_LIMIT);
     const used = new Set([...chipResults.keys()].flatMap(key => key.split('\n')));
     for (const key of chipBatches.keys()) if (!used.has(key)) chipBatches.delete(key);
   }

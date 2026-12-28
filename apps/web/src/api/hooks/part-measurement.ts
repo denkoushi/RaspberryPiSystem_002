@@ -276,12 +276,16 @@ function useResendEntry() {
     (!mounted.current || failureCount < 3) && isRetryableHttpError(error);
 }
 
+/** 既定の 'online' では、ブラウザーが「つながっていない」と判断すると保存が止まったまま戻らず、入力画面が押せない。常に送って失敗を返させる。 */
+const SAVE_NETWORK_MODE = { networkMode: 'always' } as const;
+
 export function useCreateSelfInspectionEntry() {
   const queryClient = useQueryClient();
   const scope = useTabletInspection();
   return useMutation({
     mutationFn: ({ sessionId, body }: { sessionId: string; body: Parameters<typeof createSelfInspectionEntry>[1] }) =>
       createSelfInspectionEntry(sessionId, body),
+    ...SAVE_NETWORK_MODE,
     retry: useResendEntry(),
     onSuccess: (entry, variables) => {
       const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
@@ -306,6 +310,7 @@ export function useUpsertSelfInspectionDraftEntry() {
       sessionId: string;
       body: Parameters<typeof upsertSelfInspectionDraftEntry>[1];
     }) => upsertSelfInspectionDraftEntry(sessionId, body),
+    ...SAVE_NETWORK_MODE,
     retry: useResendEntry(),
     onSuccess: (entry, variables) => {
       patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
@@ -328,6 +333,7 @@ export function useUpdateSelfInspectionEntry() {
       entryId: string;
       body: Parameters<typeof updateSelfInspectionEntry>[2];
     }) => updateSelfInspectionEntry(sessionId, entryId, body),
+    ...SAVE_NETWORK_MODE,
     retry: useResendEntry(),
     onSuccess: (entry, variables) => {
       const needsApprovalStateRefresh = patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'operator', scope && scope.data.tabletPartition(scope));
@@ -352,6 +358,7 @@ export function useCreateSelfInspectionInspectorEntry() {
       sessionId: string;
       body: Parameters<typeof createSelfInspectionInspectorEntry>[1];
     }) => createSelfInspectionInspectorEntry(sessionId, body),
+    ...SAVE_NETWORK_MODE,
     onSuccess: (entry, variables) => {
       patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'inspector', scope && scope.data.tabletPartition(scope));
       if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, true);
@@ -376,6 +383,7 @@ export function useUpdateSelfInspectionInspectorEntry() {
       entryId: string;
       body: Parameters<typeof updateSelfInspectionInspectorEntry>[2];
     }) => updateSelfInspectionInspectorEntry(sessionId, entryId, body),
+    ...SAVE_NETWORK_MODE,
     onSuccess: (entry, variables) => {
       patchSelfInspectionSessionCachesAfterEntrySave(queryClient, variables.sessionId, entry, 'inspector', scope && scope.data.tabletPartition(scope));
       if (scope) scope.data.saveTabletEntry(scope, variables.sessionId, entry, true);
@@ -400,6 +408,7 @@ export function useSaveSelfInspectionInspectorJudgements() {
       entryId: string;
       body: Parameters<typeof saveSelfInspectionInspectorJudgements>[2];
     }) => saveSelfInspectionInspectorJudgements(sessionId, entryId, body),
+    ...SAVE_NETWORK_MODE,
     onSuccess: (_entry, variables) => {
       if (scope) scope.data.clearTabletSession(scope, queryClient, variables.sessionId);
       void queryClient.invalidateQueries({ queryKey: selfInspectionQueryKeys.inspectorSessionEntriesAll(variables.sessionId) });

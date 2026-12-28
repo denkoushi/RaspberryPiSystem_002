@@ -1,10 +1,11 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { memo } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionScheduleQueryKeys } from '../../../../api/queryKeys/productionSchedule';
 import * as offline from '../offline/planningBoardOfflineContext';
+import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from '../usePlanningBoardChainItems';
 import { usePlanningBoardCompletion } from '../usePlanningBoardCompletion';
 import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 
@@ -57,12 +58,32 @@ function setup(items = initialPieces(), withLanes = false) {
       hasPendingItem: withLanes ? queue.hasPendingItem : props.hasPendingItem,
       exclusiveItemIds: withLanes ? queue.exclusiveItemIds : props.exclusiveItemIds });
   }, { initialProps: options, wrapper });
-  return { ...hook, options, refetch, invalidate, wrapper };
+  return { ...hook, client, options, refetch, invalidate, wrapper };
 }
 
 beforeEach(() => { mocks.rowCompletion.mockReset().mockResolvedValue({}); });
 
 describe('usePlanningBoardCompletion piece overlays', () => {
+  it('restarts the first chain read after a piece completion', async () => {
+    const h = setup();
+    h.invalidate.mockRestore();
+    const answers: ((value: ReturnType<typeof board>) => void)[] = [];
+    const chain = new QueryObserver(h.client, { queryKey: [...planningBoardChainCompletedKey, 'S1'],
+      queryFn: () => new Promise<ReturnType<typeof board>>(resolve => { answers.push(resolve); }) });
+    const stop = chain.subscribe(() => undefined);
+    try {
+      expect(answers).toHaveLength(1);
+      await act(async () => { await h.result.current.toggleCompletion(piece('a'), 'complete'); });
+      await waitFor(() => expect(answers).toHaveLength(2));
+      const done = savedPieces()[0]!;
+      answers[1]!(board([done]));
+      await waitFor(() => expect(chain.getCurrentResult().data?.items).toEqual([done]));
+      answers[0]!(board([]));
+      await Promise.resolve();
+      expect(chain.getCurrentResult().data?.items).toEqual([done]);
+    } finally { stop(); }
+  });
+
   it('keeps the completion callback stable and captures the latest response snapshot', async () => {
     const rows = [item('ordinary')];
     const h = setup(rows);
@@ -89,6 +110,79 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     expect(h.result.current.displayItems).toMatchObject([{ itemId: entry.itemId, isCompleted: true }]);
     await act(async () => { await h.result.current.toggleCompletion(entry, 'incomplete'); });
     expect(mocks.rowCompletion).toHaveBeenLastCalledWith({ rowId: entry.sourceRowId, intent: 'incomplete', laneCategory: 'cutting' });
+  });
+
+  it('updates the shelf and invalidates both completed lists only after local completion and undo replies', async () => {
+    const a = piece('a'), done = savedPieces()[0]!;
+    const localBase = { board: board([a]), devicePartition: 'd', siteKey: 'site-1',
+      category: 'cutting', plant: 'sendai', scheduleSource: 'both', dueSource: 'excel' } as const;
+    const { result } = renderHook(offline.usePlanningBoardOffline);
+    let saved!: (row: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete') => void;
+    const enqueue = vi.fn().mockResolvedValue('own');
+    const outbox = { enqueue, savedCompletion: () => done, subscribeCompletion: (listener: typeof saved) => {
+      saved = listener;
+    } } as unknown as typeof result.current.outbox;
+    const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true, outbox });
+    try {
+      const h = setup([a]);
+      h.rerender({ ...h.options, localBase });
+      const key = [...planningBoardShelfCompletedKey, 'scope'];
+      h.client.setQueryData(key, { ...board([]), category: 'cutting' });
+      const grinding = { ...board([]), category: 'grinding' };
+      h.client.setQueryData([...planningBoardShelfCompletedKey, 'grinding'], grinding);
+      const rows = () => h.client.getQueryData<ReturnType<typeof board>>(key)?.items;
+      const keys = () => h.invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+      const both = [planningBoardShelfCompletedKey, planningBoardChainCompletedKey];
+      await act(async () => { await h.result.current.toggleCompletion(a, 'complete'); });
+      expect(enqueue).toHaveBeenCalledOnce();
+      expect(rows()).toEqual([]);
+      expect(keys()).toEqual([]);
+      act(() => saved(done, 'complete'));
+      h.rerender({ ...h.options, localBase });
+      expect(rows()).toEqual([done]);
+      expect(h.client.getQueryData([...planningBoardShelfCompletedKey, 'grinding'])).toBe(grinding);
+      expect(keys()).toEqual(both);
+      expect(h.invalidate.mock.calls.map(([filters]) => filters?.refetchType)).toEqual(['none', undefined]);
+      await act(async () => { await h.result.current.toggleCompletion(done, 'incomplete'); });
+      expect(rows()).toEqual([done]);
+      expect(keys()).toEqual(both);
+      act(() => saved(a, 'incomplete'));
+      expect(rows()).toEqual([]);
+      expect(keys()).toEqual([...both, ...both]);
+      // A read that started before the save must not bring the old list back.
+      void h.client.fetchQuery({ queryKey: key, queryFn: () => new Promise(() => undefined) });
+      act(() => saved(done, 'complete'));
+      expect(h.invalidate.mock.calls.at(-2)![0]).toEqual({ queryKey: planningBoardShelfCompletedKey });
+      // The first read of a new list has no data to add the row to.
+      const answers: ((value: ReturnType<typeof board>) => void)[] = [];
+      const first = new QueryObserver(h.client, { queryKey: [...planningBoardShelfCompletedKey, 'first'],
+        queryFn: () => new Promise<ReturnType<typeof board>>(resolve => { answers.push(resolve); }) });
+      const stop = first.subscribe(() => undefined);
+      act(() => saved(done, 'complete'));
+      await waitFor(() => expect(answers).toHaveLength(2));
+      answers[0]!(board([]));
+      answers[1]!(board([done]));
+      await waitFor(() => expect(first.getCurrentResult().data?.items).toEqual([done]));
+      stop();
+    } finally { mock.mockRestore(); }
+  });
+
+  it('advances a stale piece outside the undo record using savedCompletion without an operation ID', async () => {
+    const stale = savedPieces()[0]!;
+    const localBase = { board: board([stale]), devicePartition: 'd', siteKey: 'site-1',
+      category: 'cutting', plant: 'sendai', scheduleSource: 'both', dueSource: 'excel' } as const;
+    const { result } = renderHook(offline.usePlanningBoardOffline);
+    const enqueue = vi.fn().mockResolvedValue('undo');
+    const savedCompletion = vi.fn(() => ({ ...stale, itemRevision: 'advanced', pieceSetVersion: 3 }));
+    const outbox = { enqueue, savedCompletion } as unknown as typeof result.current.outbox;
+    const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true, outbox });
+    try {
+      const h = setup([stale]);
+      h.rerender({ ...h.options, localBase });
+      await act(async () => { await h.result.current.toggleCompletion(stale, 'incomplete'); });
+      expect(savedCompletion).toHaveBeenCalledExactlyOnceWith(stale);
+      expect(enqueue.mock.lastCall![0].payload).toMatchObject({ intent: 'incomplete', itemRevision: 'advanced', expectedPieceSetVersion: 3 });
+    } finally { mock.mockRestore(); }
   });
 
   it('marks local row, piece and operation completions for omitted lane revisions', async () => {
