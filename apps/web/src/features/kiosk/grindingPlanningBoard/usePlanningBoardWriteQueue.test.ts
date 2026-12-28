@@ -286,6 +286,29 @@ describe('planning board background writes', () => {
     h.unmount();
   });
 
+  it('drops the later drag of a bar together with the one an external change dropped', async () => {
+    const h = setup();
+    const external = { ...items[1]!, version: 2, itemRevision: 'external', alternateRank: 8 };
+    h.refresh.mockResolvedValue(refetched({ items: [items[0]!, external] }));
+    const move = (row: (typeof items)[number], resourceCd: string) => h.result.current.enqueue({ label: 'move', itemIds: ['b'], seibans: ['b'], order: true,
+      localRequest: { operationType: 'placements', payload: { placements: [{ resourceCd, after: null, before: null,
+        items: [{ itemId: 'b', itemRevision: row.itemRevision, overrideVersion: row.version, expectedMountedResourceCd: null }] }] } },
+      apply: d => ({ ...d, items: d.items.map(i => i.itemId === 'b' ? { ...i, effectiveResourceCd: resourceCd } : i) }), save: h.save, onFailed: h.failed });
+    act(() => {
+      h.result.current.enqueue({ label: 'split', itemIds: ['b'], seibans: ['b'], exclusive: true, refreshLanes: true, apply: d => d, save: h.save });
+      expect(move(items[1]!, '307')).toBe(true);
+    });
+    // The other terminal's change is on screen before the bar is dragged again.
+    h.rerender({ data: [items[0]!, external], scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-1' });
+    act(() => { expect(move(external, '308')).toBe(true); });
+    await act(async () => h.requests[0]!.resolve({}));
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.onError).toHaveBeenCalledOnce();
+    expect(h.failed).toHaveBeenCalledTimes(2);
+    expect(h.result.current.items[1]).toEqual(external);
+    h.unmount();
+  });
+
   it.each(['rank', 'machine', 'completed', 'deleted', 'entered', 'special due'])('rolls back an external change of %s without sending', async change => {
     const h = setup();
     const row = items[1]!;

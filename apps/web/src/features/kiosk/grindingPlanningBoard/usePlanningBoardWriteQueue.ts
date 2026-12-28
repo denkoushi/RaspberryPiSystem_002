@@ -7,7 +7,7 @@ import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRe
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedBoardRows, savedFields } from './planningBoardWriteProjection';
-import { advanceWaiting, cancelDependents, cancelWrites, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, overlap, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
+import { advanceWaiting, cancelDependents, cancelWrites, continuesMove, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, overlap, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { Confirmed } from './offline/planningBoardOutbox';
@@ -408,7 +408,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             const placed = rows && currentPlacementRows(next, rows);
             if (rows && !placed && current.refreshed) {
               const error = staleWrite();
-              failed = true; cancel(w => w === next, error); latest.current.onError(error); changed(); continue;
+              failed = true; cancel(w => w === next || !!continuesMove(w, next), error); latest.current.onError(error); changed(); continue;
             }
             if (rows && !placed) throw staleWrite();
             const laneRevisions = viewedLaneGuard(next.laneBaseline, sentLanes);

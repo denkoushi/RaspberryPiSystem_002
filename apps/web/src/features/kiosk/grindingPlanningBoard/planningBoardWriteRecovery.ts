@@ -94,12 +94,15 @@ export function sameBoardView(a: BoardView, b: BoardView) {
   return a.items === b.items && a.sourceRevision === b.sourceRevision && a.laneRevisions === b.laneRevisions && a.snapshotId === b.snapshotId;
 }
 
+/** The bars a write reaches: its own, the pieces of its parent and every bar of its part. */
+const reaches = (ids: { has(id: string): boolean }, part: string | null | undefined, row: GrindingPlanningBoardItem) =>
+  ids.has(row.itemId) || ids.has(row.parentItemId ?? '') || Boolean(part && row.fhincd?.trim() === part);
+
 export function refreshDependency(next: PlanningBoardWrite, result: PlanningBoardWriteResult, requestItems: GrindingPlanningBoardItem[],
   unproven: Set<string>, confirmed: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
   const affected = new Set([...next.itemIds, ...(result.pieceSet?.affectedItemIds ?? [])]);
   const part = next.refreshPart ? next.itemWrite?.part : undefined;
-  const changedRows = [...requestItems, ...(result.pieceSet?.pieces ?? [])].filter((item) =>
-    affected.has(item.itemId) || affected.has(item.parentItemId ?? '') || Boolean(part && item.fhincd?.trim() === part));
+  const changedRows = [...requestItems, ...(result.pieceSet?.pieces ?? [])].filter(item => reaches(affected, part, item));
   const itemRefresh = next.refreshLanes || next.refreshPart;
   const lanes = itemRefresh
     ? new Set([...(next.laneResources ?? []), ...changedRows.map(planningBoardItemResource)].map(laneKey)) : unproven;
@@ -137,8 +140,10 @@ export function refuseWrite(write: PlanningBoardWrite, reason: OrderRefusal) {
 
 export type WaitingBar = GrindingPlanningBoardItem & { dueReset?: boolean; missing?: boolean };
 
+const placedIds = (op: PlacementOperation) => op.payload.placements.flatMap(group => group.items.map(i => i.itemId));
+
 export function waitingBars(op: PlacementOperation, rows: GrindingPlanningBoardItem[]): WaitingBar[] {
-  const ids = new Set(op.payload.placements.flatMap(group => group.items.map(i => i.itemId)));
+  const ids = new Set(placedIds(op));
   return rows.filter(row => ids.has(row.itemId));
 }
 
@@ -180,13 +185,13 @@ export function advanceWaiting(writes: PlanningBoardWrite[], item: GrindingPlann
 }
 
 export function dependsOnFailure(pending: PlanningBoardWrite, failed: PlanningBoardWrite) {
-  return pending.waiting?.some(row => failed.itemIds.includes(row.itemId) || failed.itemIds.includes(row.parentItemId ?? '') ||
-    (failed.itemWrite?.part && failed.itemWrite.part === row.fhincd?.trim()) || (failed.wholeSeiban && failed.seibans.includes(row.fseiban)));
+  const ids = new Set(failed.itemIds);
+  return pending.waiting?.some(row => reaches(ids, failed.itemWrite?.part, row) || (failed.wholeSeiban && failed.seibans.includes(row.fseiban)));
 }
 
 /** A drag after a failed one started where the bar never was, so its undo would return the bar to the wrong place. */
-function continuesMove(pending: PlanningBoardWrite, { localRequest: failed }: PlanningBoardWrite) {
-  const moved = failed?.operationType === 'placements' ? failed.payload.placements.flatMap(group => group.items.map(i => i.itemId))
+export function continuesMove(pending: PlanningBoardWrite, { localRequest: failed }: PlanningBoardWrite) {
+  const moved = failed?.operationType === 'placements' ? placedIds(failed)
     : failed?.operationType === 'overrides' ? failed.payload.items.filter(i => 'resourceCd' in i).map(i => i.itemId) : [];
   return pending.waiting?.some(row => moved.includes(row.itemId));
 }
