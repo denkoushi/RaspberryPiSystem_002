@@ -49,6 +49,8 @@ type Options = {
   onIncomplete: () => void;
 };
 
+const savedVersion = (item: GrindingPlanningBoardItem) => item.pieceSetVersion ?? item.version;
+
 export function usePlanningBoardCompletion({ data, boardQuery, category, plant, scheduleSource = 'both', queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending,
   localBase, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef, completePiece, completePieceOp, saveMount, notify, onCompleted, onIncomplete }: Options) {
   const { gate, localOperationEnabled, outbox, snapshot, enabled } = usePlanningBoardOffline();
@@ -66,6 +68,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   bulkReadyRef.current = bulkReady;
   const completionPendingRef = useRef(new Set<string>());
   const pendingPieceParentsRef = useRef(new Map<string, number>());
+  // The undo button still holds the row from before the save, and the filtered list drops completed rows.
+  const undoItemRef = useRef<GrindingPlanningBoardItem | undefined>(undefined);
   const savedPiecesRef = useRef(new Map<string, SessakuPiecesMutationResponse['pieces']>());
   const [completionPendingParentIds, setCompletionPendingParentIds] = useState<ReadonlySet<string>>(new Set());
   const [completionPendingItemIds, setCompletionPendingItemIds] = useState<ReadonlySet<string>>(new Set());
@@ -196,7 +200,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     if (!gate.attemptLocal()) return;
     const data = latestDataRef.current;
     const generation = gate.generation();
-    const currentItem = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
+    const undoItem = undoItemRef.current?.itemId === item.itemId && savedVersion(undoItemRef.current) > savedVersion(item) ? undoItemRef.current : undefined;
+    const currentItem = currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? undoItem ?? item;
     if (opNo != null && (currentItem.kind !== 'piece' || !completePieceOp || !currentItem.ops?.some((op) => op.opNo === opNo))) return;
     const parentId = currentItem.kind === 'piece' ? currentItem.parentItemId : undefined;
     if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || hasPendingItem(currentItem) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
@@ -237,6 +242,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
             dueSource: localBase.dueSource as 'excel' | 'scaw' };
         await outbox.enqueue(opNo == null ? { ...base, operationType: 'piece/completion', payload }
           : { ...base, operationType: 'piece/op-completion', payload: { ...payload, opNo } });
+        undoItemRef.current = intent === 'complete' ? currentItem : undefined;
         if (intent === 'complete') onCompleted(currentItem, opNo);
         else onIncomplete();
         return;
@@ -248,6 +254,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
           overrideVersion: currentItem.version, expectedCompleted: currentItem.isCompleted, intent,
           dueSource: localBase.dueSource as 'excel' | 'scaw'
         } });
+        undoItemRef.current = intent === 'complete' ? currentItem : undefined;
         if (intent === 'complete') onCompleted({ ...currentItem, isCompleted: true, mountedResourceCd: null });
         else onIncomplete();
         return;
@@ -415,6 +422,10 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     });
     return result;
   });
+  useLayoutEffect(() => {
+    const id = undoItemRef.current?.itemId;
+    if (id) undoItemRef.current = hiddenCompletedItems.find(item => item.itemId === id) ?? undoItemRef.current;
+  }, [hiddenCompletedItems]);
   const { disabledCompletionItemIds, completionBlockedItemIds } = useMemo(() => {
     if (!pieces && !mountPendingIds.size && !exclusiveItemIds.size) return { disabledCompletionItemIds: completionPendingItemIds, completionBlockedItemIds: completionPendingItemIds };
     const disabledIds = new Set([...completionPendingItemIds, ...mountPendingIds, ...exclusiveItemIds]);

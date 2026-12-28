@@ -115,6 +115,29 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     } finally { mock.mockRestore(); }
   });
 
+  it.each(['row', 'piece'] as const)('undoes a locally saved %s completion with the version the server returned', async (kind) => {
+    const entry = kind === 'row' ? item('ordinary') : piece('a');
+    const saved = { ...entry, isCompleted: true, completionSource: 'manual' as const, itemRevision: 'saved', version: entry.version + 1,
+      ...(kind === 'piece' ? { pieceSetVersion: entry.pieceSetVersion! + 1 } : {}) };
+    const localBase = { board: board([entry]), devicePartition: 'd', siteKey: 'site-1',
+      category: 'cutting', plant: 'sendai', scheduleSource: 'both', dueSource: 'excel' } as const;
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(offline.usePlanningBoardOffline);
+    const outbox = { enqueue } as unknown as typeof result.current.outbox;
+    const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true, outbox });
+    try {
+      const h = setup([entry]);
+      const show = (rows: typeof entry[]) => h.rerender({ ...h.options, localBase, queuedItems: rows, currentItemsRef: { current: rows.filter(row => !row.isCompleted) } });
+      show([entry]);
+      await act(async () => { await h.result.current.toggleCompletion(entry, 'complete'); });
+      show([saved]);
+      show([]); // The next read leaves completed rows out.
+      await act(async () => { await h.result.current.toggleCompletion(entry, 'incomplete'); });
+      expect(enqueue.mock.lastCall![0]).toMatchObject({ payload: { intent: 'incomplete', itemRevision: 'saved',
+        ...(kind === 'row' ? { overrideVersion: saved.version, expectedCompleted: true } : { expectedPieceSetVersion: saved.pieceSetVersion }) } });
+    } finally { mock.mockRestore(); }
+  });
+
   it('keeps instant undo when a row belongs to both schedule sources', async () => {
     const entry = item('both-sources');
     const h = setup([entry]);
