@@ -184,11 +184,19 @@ export function dependsOnFailure(pending: PlanningBoardWrite, failed: PlanningBo
     (failed.itemWrite?.part && failed.itemWrite.part === row.fhincd?.trim()) || (failed.wholeSeiban && failed.seibans.includes(row.fseiban)));
 }
 
+/** A drag after a failed one started where the bar never was, so its undo would return the bar to the wrong place. */
+function continuesMove(pending: PlanningBoardWrite, { localRequest: failed }: PlanningBoardWrite) {
+  const moved = failed?.operationType === 'placements' ? failed.payload.placements.flatMap(group => group.items.map(i => i.itemId))
+    : failed?.operationType === 'overrides' ? failed.payload.items.filter(i => 'resourceCd' in i).map(i => i.itemId) : [];
+  return pending.waiting?.some(row => moved.includes(row.itemId));
+}
+
 export function cancelDependents<T extends PlanningBoardWrite>(current: { writes: T[] }, next: T, conflict: boolean, error: unknown) {
   const cancelled = [next];
   cancelWrites(current, candidate => {
     if (candidate === next) return true;
-    if (candidate.waiting || !cancelled.some(prior => overlap(prior, candidate, conflict) || (conflict && sharesLane(prior, candidate)))) return false;
+    if (!cancelled.some(prior => candidate.waiting ? continuesMove(candidate, prior)
+      : overlap(prior, candidate, conflict) || (conflict && sharesLane(prior, candidate)))) return false;
     cancelled.push(candidate);
     return true;
   }, error);

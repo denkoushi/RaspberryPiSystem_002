@@ -666,6 +666,32 @@ describe('waiting placements', () => {
     });
 });
 
+it('drops the next drag of a bar whose first move failed, and still saves another bar', async () => {
+  const fixture = productionFixture(6, 2), notify = vi.fn();
+  fixture.items = fixture.items.map((item, i) => ({ ...item, specialDue: null, alternateRank: 10 * (i + 1), originalResourceCd: i < 3 ? '300' : '301' }));
+  const [a, b, c, d, e] = fixture.items;
+  let fail!: (error: Error) => void;
+  const put = vi.spyOn(api, 'put').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockResolvedValue({ data: { items: [{ ...b!, itemRevision: 'saved', version: 2, alternateRank: 35 }] } });
+  vi.mocked(supportsBoardPlacements).mockReturnValue(true);
+  const h = setup(fixture, { data: boardData(fixture), notify });
+  h.refresh.mockResolvedValue({ isError: false, data: { sourceRevision: 'read', items: fixture.items } });
+  const order = (resource: string) => planningBoardLaneBars(resource, h.result.current.queue.items, [], fixture.seibans).map(i => i.itemId);
+  try {
+    await act(async () => { h.result.current.page.moveResourceInGantt(a!, '301', d!, 'after'); });
+    await act(async () => { h.result.current.page.gantt.testBarControls.reorder!(h.result.current.queue.items.find(i => i.itemId === a!.itemId)!, e!, 'after'); });
+    await act(async () => { h.result.current.page.gantt.testBarControls.reorder!(b!, c!, 'after'); });
+    expect(put).toHaveBeenCalledOnce();
+    await act(async () => fail(new Error('failed')));
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put.mock.calls[1]![1]).toMatchObject({ placements: [{ resourceCd: '300', after: c!.itemId, items: [{ itemId: b!.itemId }] }] });
+    expect(order('300')).toEqual([a!.itemId, c!.itemId, b!.itemId]);
+    expect(h.result.current.history).toHaveLength(1);
+  } finally {
+    h.unmount(); put.mockRestore(); vi.mocked(supportsBoardPlacements).mockReturnValue(false);
+  }
+});
+
 it('says why a move across special-due bands cannot wait for the seiban change', () => {
   const fixture = productionFixture(4, 2), notify = vi.fn();
   fixture.items = fixture.items.map((item, i) => ({ ...item, originalResourceCd: i < 2 ? '300' : '301', specialDue: i === 0 ? 'today' : null }));
