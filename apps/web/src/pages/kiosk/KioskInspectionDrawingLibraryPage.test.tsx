@@ -139,6 +139,64 @@ describe('KioskInspectionDrawingLibraryPage', () => {
     expect(history.getByRole('button', { name: '表示' })).toBeVisible();
   });
 
+  it.each([null, 'group'])('shows history across sibling changes without unrelated resources (%s)', async (siblingGroupId) => {
+    const current = { ...template, siblingGroupId, version: 3 };
+    const previous = { ...template, siblingGroupId: siblingGroupId ? null : 'group', id: 'old', version: 2, isActive: false };
+    const unrelated = { ...previous, id: 'other', siblingGroupId: 'another-group', resourceCd: 'R002', version: 1 };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [current, previous, unrelated] : [current])
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '履歴' }));
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByText('v2 履歴')).toBeVisible();
+    expect(history.getAllByRole('button', { name: '表示' })).toHaveLength(1);
+  });
+
+  it('shows the versions of every resource of a grouped drawing, including those before grouping', async () => {
+    const current = { ...template, siblingGroupId: 'group', version: 3 };
+    const mate = { ...current, id: 'mate', resourceCd: 'R002', version: 2 };
+    const mateBefore = { ...mate, id: 'mate-before', siblingGroupId: null, version: 1, isActive: false };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [current, mate, mateBefore] : [current, mate])
+    );
+    renderPage();
+    fireEvent.click((await screen.findAllByRole('button', { name: '履歴' }))[0]!);
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByText('v1 履歴 R002')).toBeVisible();
+    expect(history.getByText('v2 有効 R002')).toBeVisible();
+  });
+
+  it('keeps the later versions of a detached resource out of the history of the group it left', async () => {
+    const current = { ...template, siblingGroupId: 'group', version: 3 };
+    const detachedBefore = { ...current, id: 'left-before', resourceCd: 'R002', version: 4, isActive: false };
+    const detachedNow = { ...detachedBefore, id: 'left-now', siblingGroupId: null, version: 5, isActive: true };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [current, detachedBefore, detachedNow] : [current, detachedNow])
+    );
+    renderPage();
+    const buttons = await screen.findAllByRole('button', { name: '履歴' });
+    fireEvent.click(buttons.find((button) => button.closest('tr')?.textContent?.includes('R001'))!);
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByText('v4 履歴 R002')).toBeVisible();
+    expect(history.queryByText('v5 有効 R002')).toBeNull();
+  });
+
+  it('shows only its own versions for a group whose every resource has left', async () => {
+    const before = { ...template, id: 'left-before', siblingGroupId: 'group', version: 4, isActive: false };
+    const now = { ...template, id: 'left-now', siblingGroupId: null, version: 5 };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [now, before] : [now])
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '無効ON' }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '履歴' })).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole('button', { name: '履歴' })[1]!);
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByText('v4 履歴')).toBeVisible();
+    expect(history.queryByText('v5 有効')).toBeNull();
+  });
+
   it('shows every version of the lineage in the history dialog even when the list loads only active ones', async () => {
     const oldVersion = { ...template, id: 'old-1', version: 0, isActive: false };
     apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>

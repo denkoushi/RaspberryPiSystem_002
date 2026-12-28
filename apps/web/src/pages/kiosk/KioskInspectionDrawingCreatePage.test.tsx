@@ -530,7 +530,7 @@ describe('KioskInspectionDrawingCreatePage', () => {
     expect(apiMocks.reviseTemplate).toHaveBeenCalledExactlyOnceWith('template-1', expect.objectContaining({
       visualTemplateId: 'visual-1',
       items: [{ ...expectedItem, nominalValue: 12, lowerLimit: 11.9, upperLimit: 12.1 }]
-    }), 'test-client-key');
+    }), 'test-client-key', expect.any(AbortSignal));
   });
 
   it('confirms clearing all points and blocks saving the empty list', async () => {
@@ -565,7 +565,7 @@ describe('KioskInspectionDrawingCreatePage', () => {
     await save();
 
     expect(apiMocks.createTemplate).toHaveBeenCalledExactlyOnceWith({
-      templateScope: 'three_key',
+      saveId: expect.any(String), templateScope: 'three_key',
       fhincd: 'PART-NEW',
       resourceCd: 'R001',
       processGroup: 'cutting',
@@ -576,7 +576,7 @@ describe('KioskInspectionDrawingCreatePage', () => {
       selfInspectionFixedCount: null,
       failIfActiveExists: true,
       items: [expectedItem]
-    }, 'test-client-key');
+    }, 'test-client-key', expect.any(AbortSignal));
     expect(apiMocks.reviseTemplate).not.toHaveBeenCalled();
     expect(apiMocks.createGroup).not.toHaveBeenCalled();
     expect(screen.getByText('PART-NEW')).toBeVisible();
@@ -604,8 +604,9 @@ describe('KioskInspectionDrawingCreatePage', () => {
       selfInspectionMode: 'fixed_count',
       selfInspectionFixedCount: 2,
       detachFromSiblingGroup: false,
+      saveId: expect.any(String),
       items: [{ ...expectedItem, nominalValue: 12, lowerLimit: 11.9, upperLimit: 12.1 }]
-    }, 'test-client-key');
+    }, 'test-client-key', expect.any(AbortSignal));
     expect(apiMocks.createTemplate).not.toHaveBeenCalled();
     expect(apiMocks.reviseGroup).not.toHaveBeenCalled();
     expect(screen.getByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();

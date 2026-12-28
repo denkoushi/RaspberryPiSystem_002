@@ -145,6 +145,7 @@ export function selfInspectionFieldsFromBody(body: {
 
 export const createTemplateBodySchema = z
   .object({
+    saveId: z.string().guid().optional(),
     templateScope: templateScopeSchema.optional().default('three_key'),
     fhincd: z.string().max(120),
     processGroup: processGroupSchema,
@@ -192,6 +193,7 @@ export const inspectionDrawingTemplateResourceCdsSchema = z
 
 export const createInspectionDrawingTemplateGroupBodySchema = z
   .object({
+    saveId: z.string().guid().optional(),
     fhincd: z.string().min(1).max(120),
     processGroup: processGroupSchema,
     resourceCds: inspectionDrawingTemplateResourceCdsSchema,
@@ -227,6 +229,7 @@ export const createInspectionDrawingEvaluationTemplateBodySchema = z.object({
 /** 有効テンプレの系譜固定での改版。FHINMEI_ONLY のときのみ candidateFhinmei を変更可 */
 export const reviseTemplateBodySchema = z
   .object({
+    saveId: z.string().guid().optional(),
     name: z.string().min(1).max(200),
     placementFeedback: placementFeedbackSchema.optional(),
     items: z.array(templateItemSchema).min(1).max(200),
