@@ -274,6 +274,31 @@ describe('useKioskGrindingPlanningBoardProgressive', () => {
     expect(mocks.getBoard).toHaveBeenCalledTimes(1);
   });
 
+  it('版つきの再取得が失敗したら次はGETで全件を読み、また変更製番だけに戻る', async () => {
+    const tail = deferred<GrindingPlanningBoardResponse>();
+    mocks.getBoard.mockResolvedValueOnce(versioned(resourceBoard(['1', '2'])))
+      .mockResolvedValueOnce(versioned(resourceBoard(['3'], { nextCursor: '1' }))).mockReturnValueOnce(tail.promise);
+    mocks.changes.mockRejectedValueOnce(new Error('404')).mockImplementation(reply(resourceBoard(['5'])));
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    const previous = hook.result.current.data;
+    await hook.result.current.refetch();
+    let reading!: ReturnType<typeof hook.result.current.refetch>;
+    act(() => { reading = hook.result.current.refetch(); });
+    await waitFor(() => expect(mocks.getBoard).toHaveBeenCalledTimes(3));
+    expect(hook.result.current.data).toBe(previous);
+    await act(async () => { tail.resolve(versioned(resourceBoard(['4']))); });
+    await reading;
+    expect(hook.result.current.data?.items.map(row => row.itemId)).toEqual(['3', '4']);
+    expect(hook.result.current.isError).toBe(false);
+    expect(mocks.getBoard.mock.calls.map(([params]) => params.boardVersions)).toEqual([1, 1, 1]);
+    expect(mocks.changes).toHaveBeenCalledTimes(1);
+    await hook.result.current.refetch();
+    expect(mocks.getBoard).toHaveBeenCalledTimes(3);
+    expect(mocks.changes).toHaveBeenLastCalledWith(resource, expect.objectContaining({ chunkVersions: ['7'] }));
+    await waitFor(() => expect(hook.result.current.data?.items.map(row => row.itemId)).toEqual(['5']));
+  });
+
   it('版つきの先行refetchを追い越しても最新の版だけを残す', async () => {
     const slow = deferred<ReturnType<typeof changesFixture>>();
     const latest = resourceBoard(['3']);

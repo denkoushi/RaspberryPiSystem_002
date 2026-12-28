@@ -104,7 +104,12 @@ export function useKioskGrindingPlanningBoard(
           progressiveChangesItems.add(board.items);
           return board;
         } catch (error) {
-          if (!(error instanceof StaleBoardRead) || signal.aborted) throw error;
+          if (signal.aborted) throw error;
+          if (!(error instanceof StaleBoardRead)) {
+            // A server without this route, or a slow one, must not leave the board old. The next read starts again from GET.
+            changesByQuery.delete(cached);
+            throw error;
+          }
           // Only a device change can invalidate a still-active read. Restart once inside this fetch.
           if (retry) throw new Error('一覧の取得が中断されました。');
         }
