@@ -28,7 +28,7 @@ fail3() { echo "[kenshoba] $*" >&2; exit 3; }
 # 同じ命令が重ならないようにする(macOS に flock が無いので mkdir)。残った印は、持ち主のプロセスが居なければ外す
 ON_EXIT=''
 once() {
-  ONCE_DIR=$HOME/.cache/verification-site/$1.lock
+  ONCE_DIR=${VERIFICATION_LOCK_DIR:-$HOME/.cache/verification-site}/$1.lock # launchd からは外付けの ~/.cache に書けないので、置き場所を替えられる
   mkdir -p "$(dirname "$ONCE_DIR")"
   if ! mkdir "$ONCE_DIR" 2>/dev/null; then
     [[ -s $ONCE_DIR/pid ]] || sleep 1

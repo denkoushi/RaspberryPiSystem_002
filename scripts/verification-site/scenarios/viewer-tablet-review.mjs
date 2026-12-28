@@ -885,5 +885,39 @@ await S('V14', '自主検査: 保存を押すまでの間隔と、保存が DB �
     await p.waitForTimeout(500);
   }
 });
+
+// ================= V15 =================
+// 期待: 通信が切れている間に入れて元へ戻した値は、つながっても届かない。切れている間に入れて別の入力件へ移っても、つながると、押さずに前の件の下書きが届く。
+await S('V15', '自主検査: 切れている間に入れた下書き(値を戻す・件を移る)', async (id) => {
+  const { dev, p, sid, items } = await begin(id, { items: [2, 4], minSlots: 2 });
+  const drafts = () => sql(`select e."entryIndex" as i, e."persistenceStatus" as st, (select v.value::float8 from "SelfInspectionMeasurementValue" v join "PartMeasurementTemplateItem" t on t.id = v."templateItemId" where v."entryId" = e.id order by t."sortOrder" limit 1) as v from "SelfInspectionLotEntry" e where e."sessionId" = $1 order by 1`, [sid]);
+  const autosaves = async () => (await sql(`select count(*)::int as n from "SelfInspectionMeasurementOperation" where "sessionId" = $1 and "operationKind" = 'DRAFT_AUTOSAVED'`, [sid]))[0].n;
+  const [a, b, c] = [0.5, 0.25, 0.75].map((f) => okValue(items[0], f));
+  await commitPoint(p, 0, a);
+  await until('つながっている間の下書き', drafts, (r) => r.length === 1 && r[0].v === a, 15_000);
+  const before = await autosaves();
+  await dev.setLink('refuse');
+  await commitPoint(p, 0, b);
+  await p.waitForTimeout(1500); // 送っている間に、元の値へ戻す
+  await commitPoint(p, 0, a);
+  await p.waitForTimeout(9_000);
+  await dev.setLink('ok');
+  await p.waitForTimeout(20_000);
+  note(id, `値を戻した後: 下書き ${(await drafts())[0].v === a ? '元の値' : '戻す前の値'}、自動保存の回数 ${before} → ${await autosaves()}`);
+  expect((await drafts())[0].v === a && (await autosaves()) === before, '元に戻す前の値が届いた');
+  await dev.setLink('refuse');
+  await commitPoint(p, 0, c);
+  await p.waitForTimeout(1500);
+  await slotButtons(p).nth(1).click();
+  await p.waitForTimeout(15_000);
+  await shot(dev, id, 'second');
+  expect((await drafts())[0].v === a, '切れているのに届いた');
+  await dev.setLink('ok');
+  const t0 = Date.now();
+  await until('離れた件の下書きが届く', drafts, (r) => r[0].v === c, 40_000);
+  timeObs(id, 'つなぎ直して、押さずに、離れた件の下書きが DB に出るまで', t0);
+  const last = await drafts();
+  expect(last.length === 1 && last[0].st === 'DRAFT', '保存を押していないのに確定になったか、別の件に入った');
+});
 await closeAll();
 finish('viewer-tablet-review');
