@@ -100,6 +100,18 @@ describe('updateSeibanShelf', () => {
     expect(order(updateSeibanShelf({ ...input([b, c, d]), blinking: new Set(['other']) }, reread))).toEqual(['1', '2', '3']);
   });
 
+  it('follows a changed due date on the entered-only shelf', () => {
+    const [a, b] = [item(1, 0), item(3, 0)] as const;
+    const input = (items: GrindingPlanningBoardItem[]): Input => ({
+      items, layout: layout([row(items.map(bar))]), visibleSeibans: new Set(['0']), resources: ['305'],
+      seibanOrder: ['0'], category: 'cutting', includeAllSeibans: false, enteredOnly: true, completedAll: []
+    });
+    const order = (shelf: ReturnType<typeof updateSeibanShelf>) => shelf.columns[0]!.parts.map(part => part.code);
+    const first = updateSeibanShelf(input([a, b]));
+    expect(order(first)).toEqual(['1', '3']);
+    expect(order(updateSeibanShelf(input([a, { ...b, originalDueDate: '2026-11-01' }]), first))).toEqual(['3', '1']);
+  });
+
   it('promotes a single completed part and keeps the other column through blink dismissal', () => {
     const items = [item(1, 1), item(2, 2)];
     const done = { ...item(3, 1), isCompleted: true };

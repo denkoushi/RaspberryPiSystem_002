@@ -60,6 +60,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   useLayoutEffect(() => { if (enabled && snapshot.recoveredUntil !== null) { setCompletionOverlay(new Map()); setCompletionPendingParentIds(new Set()); setCompletionPendingItemIds(new Set()); } }, [enabled, snapshot.recoveredUntil]);
   const queryClient = useQueryClient();
   const refreshCompleted = useLatestCallback((item: GrindingPlanningBoardItem, action: 'add' | 'remove' | 'refresh', refetchShelf = true) => {
+    // An answer already on its way was built before this save and would replace the row, so read again then.
+    const refetch = refetchShelf || queryClient.isFetching({ queryKey: planningBoardShelfCompletedKey }) > 0;
     if (action !== 'refresh') {
       queryClient.setQueriesData<GrindingPlanningBoardResponse>({ queryKey: planningBoardShelfCompletedKey }, old => {
         const itemCategory = planningBoardItemCategory(old?.resourceCategories, item);
@@ -69,7 +71,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         return { ...old, items };
       });
     }
-    void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey, ...(!refetchShelf && { refetchType: 'none' as const }) });
+    void queryClient.invalidateQueries({ queryKey: planningBoardShelfCompletedKey, ...(!refetch && { refetchType: 'none' as const }) });
     void queryClient.invalidateQueries({ queryKey: planningBoardChainCompletedKey });
   });
   const subscribeCompletion = outbox?.subscribeCompletion;

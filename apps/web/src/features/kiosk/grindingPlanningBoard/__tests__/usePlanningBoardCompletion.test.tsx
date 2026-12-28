@@ -129,6 +129,10 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       act(() => saved(a, 'incomplete'));
       expect(rows()).toEqual([]);
       expect(keys()).toEqual([...both, ...both]);
+      // A read that started before the save must not bring the old list back.
+      void h.client.fetchQuery({ queryKey: key, queryFn: () => new Promise(() => undefined) });
+      act(() => saved(done, 'complete'));
+      expect(h.invalidate.mock.calls.at(-2)![0]).toEqual({ queryKey: planningBoardShelfCompletedKey });
     } finally { mock.mockRestore(); }
   });
 
