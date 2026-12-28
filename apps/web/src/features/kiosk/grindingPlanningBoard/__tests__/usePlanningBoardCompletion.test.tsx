@@ -115,38 +115,50 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     } finally { mock.mockRestore(); }
   });
 
-  it.each(['row', 'piece', 'sibling'] as const)('undoes a locally saved completion with the version its own save returned: %s', async (kind) => {
-    const entry = kind === 'row' ? item('ordinary') : piece('a');
-    const done = { ...entry, isCompleted: true, completionSource: 'manual' as const };
-    // Completing a row changes its revision but not its override version.
-    const version = (step: number) => ({ ...done, itemRevision: 'saved-' + step, ...(kind === 'row' ? {} : { pieceSetVersion: entry.pieceSetVersion! + step }) });
-    const localBase = { board: board([entry]), devicePartition: 'd', siteKey: 'site-1',
-      category: 'cutting', plant: 'sendai', scheduleSource: 'both', dueSource: 'excel' } as const;
-    const enqueue = vi.fn().mockResolvedValue(undefined);
-    const { result } = renderHook(offline.usePlanningBoardOffline);
-    const queue = (operations: object[]) => ({ ...result.current, localOperationEnabled: true,
-      outbox: { enqueue, operations } as unknown as typeof result.current.outbox });
-    const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue(queue([]));
-    try {
-      const h = setup([entry]);
-      const show = (rows: typeof entry[], operations: object[]) => {
-        mock.mockReturnValue(queue(operations));
-        h.rerender({ ...h.options, localBase, queuedItems: rows, currentItemsRef: { current: rows.filter(row => !row.isCompleted) } });
-      };
-      const own = { operationType: kind === 'row' ? 'completion' : 'piece/completion', targetIds: [entry.itemId] };
-      show([entry], []);
-      await act(async () => { await h.result.current.toggleCompletion(entry, 'complete'); });
-      show([done], [own]);
-      const last = kind === 'sibling' ? 2 : 1;
-      if (kind === 'sibling') show([version(1)], [own]); // A sibling saved first moves the shared version.
-      show([version(last)], []);
-      show([version(9)], []); // Another kiosk's later completion must be refused, not undone.
-      show([], []); // The next read leaves completed rows out.
-      await act(async () => { await h.result.current.toggleCompletion(entry, 'incomplete'); });
-      expect(enqueue.mock.lastCall![0]).toMatchObject({ payload: { intent: 'incomplete', itemRevision: 'saved-' + last,
-        ...(kind === 'row' ? { overrideVersion: entry.version, expectedCompleted: true } : { expectedPieceSetVersion: entry.pieceSetVersion! + last }) } });
-    } finally { mock.mockRestore(); }
-  });
+  it.each(['row', 'piece', 'siblings', 'pending piece', 'pending row', 'rejected', 'newer chip'] as const)(
+    'uses the matching local completion version for undo: %s', async kind => {
+      const a = piece('a'), b = piece('b');
+      const siblings = kind === 'siblings' || kind === 'pending piece';
+      const entry = siblings ? b : kind === 'piece' ? a : item('ordinary');
+      const rows = siblings ? [a, b] : [entry];
+      const localBase = { board: board(rows), devicePartition: 'd', siteKey: 'site-1',
+        category: 'cutting', plant: 'sendai', scheduleSource: 'both', dueSource: 'excel' } as const;
+      const enqueue = vi.fn().mockResolvedValueOnce(siblings ? 'first' : 'own').mockResolvedValue('own');
+      const saved = new Map<string, GrindingPlanningBoardItem>();
+      const operations: object[] = [];
+      const { result } = renderHook(offline.usePlanningBoardOffline);
+      const outbox = { enqueue, operations, savedCompletion: (id: string) => saved.get(id) } as unknown as typeof result.current.outbox;
+      const mock = vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, localOperationEnabled: true, outbox });
+      try {
+        const h = setup(rows);
+        h.rerender({ ...h.options, localBase });
+        const toggle = h.result.current.toggleCompletion;
+        if (siblings) await act(async () => { await toggle(a, 'complete'); });
+        await act(async () => { await toggle(entry, 'complete'); });
+        if (siblings) saved.set('first', savedPieces()[0]!);
+        const done = { ...entry, isCompleted: true, completionSource: 'manual' as const };
+        const newer = { ...done, itemRevision: 'other', version: 9 };
+        const own = enqueue.mock.lastCall![0];
+        if (kind === 'pending piece' || kind === 'pending row' || kind === 'rejected') {
+          operations.push({ ...own, operationId: 'retry', originalOperationId: 'own', state: kind === 'rejected' ? 'conflict' : 'sending',
+            payload: { ...own.payload, itemRevision: 'advanced', overrideVersion: 2, expectedPieceSetVersion: 2 } });
+        } else {
+          saved.set('own', { ...done, itemRevision: 'saved', ...(entry.kind === 'piece' ? { pieceSetVersion: siblings ? 3 : 2 } : {}) });
+        }
+        h.rerender({ ...h.options, localBase, queuedItems: [newer], currentItemsRef: { current: [newer] } });
+        await act(async () => { await toggle(kind === 'newer chip' ? newer : done, 'incomplete'); });
+        const pending = kind.startsWith('pending');
+        const itemRevision = pending ? 'advanced' : kind === 'rejected' ? entry.itemRevision : kind === 'newer chip' ? 'other' : 'saved';
+        expect(enqueue.mock.lastCall![0].payload).toMatchObject({ intent: 'incomplete', itemRevision,
+          ...(entry.kind === 'piece' ? { expectedPieceSetVersion: kind === 'siblings' ? 3 : 2 }
+            : { expectedCompleted: true, overrideVersion: pending ? 2 : kind === 'newer chip' ? 9 : entry.version }) });
+        if (kind === 'siblings') {
+          await act(async () => { await toggle(a, 'incomplete'); });
+          expect(enqueue.mock.lastCall![0].payload).toMatchObject({ itemId: a.itemId, intent: 'incomplete',
+            itemRevision: 'saved-a', expectedPieceSetVersion: 2 });
+        }
+      } finally { mock.mockRestore(); }
+    });
 
   it('keeps instant undo when a row belongs to both schedule sources', async () => {
     const entry = item('both-sources');
