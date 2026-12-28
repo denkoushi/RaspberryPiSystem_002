@@ -8,13 +8,13 @@ import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 // View switches copy the response but keep the array that identifies its seiban groups.
 export const progressiveChangesItems = new WeakSet<GrindingPlanningBoardResponse['items']>();
 
-function selectContent({ snapshotId: _snapshotId, nextCursor: _nextCursor, items: _items, ...content }: GrindingPlanningBoardResponse) {
+function selectContent({ boardVersions: _versions, snapshotId: _snapshotId, nextCursor: _nextCursor, items: _items, ...content }: GrindingPlanningBoardResponse) {
   return content;
 }
 
 /** Response metadata stays live while unchanged board contents retain their identity. */
 export function usePlanningBoardPageData(response: GrindingPlanningBoardResponse | undefined, scope: string) {
-  type Content = Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor' | 'items'>;
+  type Content = Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor' | 'items' | 'boardVersions'>;
   const previous = useRef<{ scope: string; source: GrindingPlanningBoardResponse['items']; content: Content; items: GrindingPlanningBoardResponse['items'] } | undefined>(undefined);
   const stable = useMemo(() => {
     if (!response) return undefined;

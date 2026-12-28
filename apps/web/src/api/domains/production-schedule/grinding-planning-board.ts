@@ -153,6 +153,7 @@ export type KioskGrindingPlanningBoardQuery = {
   category: GrindingPlanningBoardCategory;
   view: GrindingPlanningBoardView;
   fseibans?: readonly string[];
+  boardVersions?: 1;
   cursor?: number;
   pageSize?: number;
   snapshotId?: string;
@@ -185,6 +186,7 @@ export async function getKioskGrindingPlanningBoard(params: KioskGrindingPlannin
   const { data } = await api.get<GrindingPlanningBoardResponse>('/kiosk/production-schedule/grinding-planning-board', {
     params: {
       ...boardFilters(params),
+      ...(params.boardVersions && { boardVersions: params.boardVersions }),
       ...(params.cursor == null ? {} : { cursor: params.cursor }),
       // Board-wide fields are read from the first page only.
       ...(params.cursor ? { boardFields: 'first' } : {}),

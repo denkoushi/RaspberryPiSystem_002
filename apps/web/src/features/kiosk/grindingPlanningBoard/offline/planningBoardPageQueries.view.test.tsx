@@ -61,8 +61,6 @@ it.each([false, true])('shares the complete paged board across view switches, pr
     : get.mock.calls.filter(([path]) => path.endsWith('/grinding-planning-board')).map(([, config]) => config);
   const requests = enabled ? 1 : 2;
   expect(boardCalls()).toHaveLength(requests);
-  // Online, the first read is paged and one background read collects the versions.
-  await waitFor(() => expect(changesCalls()).toHaveLength(1));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   const sharedItems = hook.result.current.boardQuery.data!.items;
   for (const view of ['seiban', 'resource', 'seiban'] as const) {
@@ -75,9 +73,10 @@ it.each([false, true])('shares the complete paged board across view switches, pr
     expect(boardCalls()).toHaveLength(requests);
   }
   await hook.result.current.boardQuery.refetch();
-  await waitFor(() => expect(changesCalls()).toHaveLength(2));
+  // These pages carry no versions, so an online refresh reads both pages again.
+  await waitFor(() => expect(boardCalls()).toHaveLength(requests * 2));
+  expect(changesCalls()).toHaveLength(enabled ? 2 : 0);
   const before = boardCalls().length;
-  expect(before).toBe(2);
   hook.rerender({ view: 'seiban', plant: 'sendai' });
   expect(hook.result.current.boardQuery.data).toBeUndefined();
   await waitFor(() => expect(hook.result.current.boardQuery.isComplete).toBe(true));
