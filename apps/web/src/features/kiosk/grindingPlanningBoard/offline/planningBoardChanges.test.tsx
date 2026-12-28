@@ -30,7 +30,7 @@ async function start() {
   const { result } = renderHook(() => useOfflineBoard({ ...params, pageSize: 160, cursor: 0, snapshotId: 'old' }, { refetchIntervalMs: false }));
   await waitFor(() => expect(result.current.isComplete).toBe(true));
   expect(mocks.post).toHaveBeenCalledWith('/kiosk/production-schedule/grinding-planning-board/changes', { maxItems: 3840 },
-    expect.objectContaining({ params: { ...params, includeLoad: false }, timeout: 15000 }));
+    expect.objectContaining({ params: { ...params, includeLoad: false }, timeout: 60000 }));
   expect(mocks.post.mock.calls[0]![2].headers).not.toHaveProperty('X-Planning-Board-Conditional');
   mocks.post.mockClear();
   mocks.reportRead.mockClear();
