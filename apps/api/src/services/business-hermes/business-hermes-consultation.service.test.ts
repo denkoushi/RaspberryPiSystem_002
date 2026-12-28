@@ -2138,7 +2138,7 @@ describe('BusinessHermesConsultationService', () => {
     const shown = await service.chat({ caller: testCaller, consultationId, message: 'その写真を見せてください' });
 
     expect(hidden.evidenceVisible).toBe(false);
-    expect(shown.evidence).toEqual([expect.objectContaining({ id: 'wi-1', imageAssetId: 'asset-1', imageUrl: '/api/work-instructions/assets/asset-1' })]);
+    expect(shown.evidence).toEqual([expect.objectContaining({ id: 'wi-1', imageAssetId: 'asset-1', imageUrl: '/api/work-instructions/assets/asset-1', imageMimeType: 'image/jpeg' })]);
     expect(shown.evidenceVisibleIds).toEqual(['work_instruction:wi-1']);
     expect(shown.consultation.messages.at(-1)).toMatchObject({ evidenceVisible: true, evidenceVisibleIds: ['work_instruction:wi-1'] });
   });
@@ -2242,7 +2242,7 @@ describe('BusinessHermesConsultationService', () => {
     expect(result.status).toBe('ready');
     expect(result.evidenceVisible).toBe(true);
     expect(result.evidence).toHaveLength(1);
-    expect(result.evidence[0]).toMatchObject({ id: 'step-1', imageAssetId: 'asset-1', text: '公開手順。'.repeat(250) });
+    expect(result.evidence[0]).toMatchObject({ id: 'step-1', imageAssetId: 'asset-1', text: '公開手順。'.repeat(250), imageMimeType: 'image/jpeg' });
     expect(fixture.messages.at(-1)?.evidence).toEqual({ items: result.evidence, visible: true, visibleIds: ['work_instruction:step-1'], recordIds: [] });
     expect(result.consultation.messages.at(-1)?.searchDiagnostics).toEqual([{
       arguments: { query: '漏れ' }, total: null, truncated: false, resultIds: ['row-1']
