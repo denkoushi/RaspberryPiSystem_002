@@ -117,7 +117,8 @@ describe('usePlanningBoardCompletion piece overlays', () => {
 
   it.each(['row', 'piece'] as const)('undoes a locally saved %s completion with the version the server returned', async (kind) => {
     const entry = kind === 'row' ? item('ordinary') : piece('a');
-    const saved = { ...entry, isCompleted: true, completionSource: 'manual' as const, itemRevision: 'saved', version: entry.version + 1,
+    // Completing a row changes its revision but not its override version.
+    const saved = { ...entry, isCompleted: true, completionSource: 'manual' as const, itemRevision: 'saved',
       ...(kind === 'piece' ? { pieceSetVersion: entry.pieceSetVersion! + 1 } : {}) };
     const localBase = { board: board([entry]), devicePartition: 'd', siteKey: 'site-1',
       category: 'cutting', plant: 'sendai', scheduleSource: 'both', dueSource: 'excel' } as const;
@@ -130,7 +131,10 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       const show = (rows: typeof entry[]) => h.rerender({ ...h.options, localBase, queuedItems: rows, currentItemsRef: { current: rows.filter(row => !row.isCompleted) } });
       show([entry]);
       await act(async () => { await h.result.current.toggleCompletion(entry, 'complete'); });
+      show([{ ...entry, isCompleted: true }]);
       show([saved]);
+      // Another kiosk's later completion must be refused, not undone.
+      show([{ ...saved, itemRevision: 'other', ...(kind === 'piece' ? { pieceSetVersion: saved.pieceSetVersion! + 2 } : {}) }]);
       show([]); // The next read leaves completed rows out.
       await act(async () => { await h.result.current.toggleCompletion(entry, 'incomplete'); });
       expect(enqueue.mock.lastCall![0]).toMatchObject({ payload: { intent: 'incomplete', itemRevision: 'saved',
