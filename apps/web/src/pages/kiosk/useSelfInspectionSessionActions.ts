@@ -140,6 +140,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     });
 
   const [isAwaitingAutosave, setIsAwaitingAutosave] = useState(false);
+  const [isPersistingEntry, setIsPersistingEntry] = useState(false);
   const isSavingEntry =
     isAwaitingAutosave ||
     createEntryMutation.isPending ||
@@ -406,7 +407,8 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
   /** onSaved を渡すと、保存に成功したとき次の件へ自動で進まず、それを呼ぶ。 */
   const persistCurrentEntry = async (onSaved?: () => void) => {
     if (!saveActionState.enabled || !activeDraft) return;
-    const savedEntry = await persistEntry(activeDraft.entryIndex);
+    setIsPersistingEntry(true);
+    const savedEntry = await persistEntry(activeDraft.entryIndex).finally(() => setIsPersistingEntry(false));
     if (!savedEntry) return;
     if (onSaved) {
       onSaved();
@@ -627,7 +629,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
-    persistCurrentEntry, completeActionState, completeActionHint, completeSession,
+    persistCurrentEntry, isPersistingEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
   };
 }
