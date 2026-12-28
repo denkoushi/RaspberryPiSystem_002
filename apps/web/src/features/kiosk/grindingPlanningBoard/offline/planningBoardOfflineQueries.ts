@@ -1,5 +1,5 @@
 import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { isUnchanged, readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
@@ -12,7 +12,7 @@ import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
 import { PlanningBoardChanges, StaleBoardRead } from './planningBoardChanges';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
-import { PlanningBoardDeployConfirmed, useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
+import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
 import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
@@ -108,13 +108,8 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
   const read = useCallback(async (signal: AbortSignal) => {
-    // The full refresh shares a cancellation signal. Keep response dates local to a participant.
-    const participant = new AbortController();
-    const abort = () => participant.abort();
-    if (signal.aborted) abort();
-    signal.addEventListener('abort', abort, { once: true });
-    const data = await latest.current.fetcher(participant.signal).finally(() => signal.removeEventListener('abort', abort));
-    const metadata = responses.get(participant.signal);
+    const data = await latest.current.fetcher(signal);
+    const metadata = responses.get(signal);
     if (metadata && data && typeof data === 'object') adopted.set(data, metadata);
     return data;
   }, [latest]);
@@ -161,8 +156,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     }
   }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope]);
   const previousScope = useRef(scopeKey);
-  const deployConfirmed = useContext(PlanningBoardDeployConfirmed);
-  const canRead = chips ? chipsOnline : offline.snapshot?.phase === 'online' && deployConfirmed;
+  const canRead = chips ? chipsOnline : offline.onlineConfirmed;
   // The full refresh reads whichever scope was chosen when it ran, so compare with the scope that was committed.
   const needsRead = !chips && (result.scopeKey !== scopeKey || (!result.data && !(isolateScope && result.isError)));
   useEffect(() => {

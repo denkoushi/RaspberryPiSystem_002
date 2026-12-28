@@ -149,6 +149,7 @@ function createPersistence(onSiteChange: (site: string) => void, expectedSite: s
 }
 
 const disabled = {
+  onlineConfirmed: true,
   outbox: null as ReturnType<typeof usePlanningBoardOutbox> | null,
   persistence: null as ReturnType<typeof createPersistence> | null,
   restored: undefined as BoardSnapshot | undefined,
@@ -254,6 +255,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const activeReads = useRef(new Set<AbortController>());
   const refreshReads = useRef(new Map<string, number>());
   const reads = useRef(new Map<string, BoardReadParticipant>());
+  const readChanged = useRef<(key: string) => void>(noop);
   const freezeListeners = useRef(new Set<() => void>());
   const identity = useRef(getResolvedClientKey());
   const retryBootstrap = useRef<() => void>(noop);
@@ -306,8 +308,13 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const frozenNow = useRef<number | null>(null);
   const serverNow = () => clock.current ? clock.current.server + performance.now() - clock.current.mono : null;
   const registerRead = useCallback((key: string, participant: BoardReadParticipant) => {
+    if (reads.current.get(key) !== participant) readChanged.current(key);
     reads.current.set(key, participant);
-    return () => { if (reads.current.get(key) === participant) reads.current.delete(key); };
+    return () => {
+      if (reads.current.get(key) !== participant) return;
+      reads.current.delete(key);
+      readChanged.current(key);
+    };
   }, []);
   const reportRead = useCallback((generation: number, date: string | undefined) => {
     if (!controller || generation !== controller.getSnapshot().generation || identity.current !== getResolvedClientKey()) return;
@@ -366,16 +373,17 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
     return true;
   }, [controller, persistence, selectSnapshot, expectedSite]);
   const local = !!controller && config.localOperationEnabled === true;
+  const onlineConfirmed = snapshot.phase === 'online' && deployStatusConfirmed;
   const outbox = usePlanningBoardOutbox(local && !restored?.hasUnconfirmedWrites, gate,
-    snapshot.phase === 'online' && deployStatusConfirmed, config.probeIntervalMs);
+    onlineConfirmed, config.probeIntervalMs);
   const value = useMemo(() => controller ? ({
     outbox: local ? outbox : null, enabled: true, localOperationEnabled: config.localOperationEnabled === true, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification,
     now: () => {
       if (controller.getSnapshot().phase === 'online') return serverNow() ?? initialRenderTime.current;
       return frozenNow.current ?? clock.current?.server ?? initialRenderTime.current;
     },
-    chipBoard, setChipBoard, registerRead, reportRead, publishRead, refreshRead, subscribeFreeze
-  }) : disabled, [chipBoard, local, outbox, config.localOperationEnabled, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification, controller, registerRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
+    onlineConfirmed, chipBoard, setChipBoard, registerRead, reportRead, publishRead, refreshRead, subscribeFreeze
+  }) : disabled, [onlineConfirmed, chipBoard, local, outbox, config.localOperationEnabled, persistence, switchScope, restored, frozen, snapshot, gate, displayedAt, notification, controller, registerRead, reportRead, publishRead, refreshRead, subscribeFreeze]);
   useEffect(() => {
     if (!runtime) {
       setRestored(undefined);
@@ -435,31 +443,62 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
         reported = true;
         controller.reportFullRefresh(snapshot.generation, success);
       };
-      timeout = setTimeout(() => { abort.abort(); report(false); }, config.refreshTimeoutMs);
+      const expire = () => { abort.abort(); report(false); };
+      timeout = setTimeout(expire, config.refreshTimeoutMs);
       void (async () => {
         try {
           await gate.waitForIdle(abort.signal);
-          const entries = [...reads.current].filter(([key]) => key !== 'chips').sort(([a], [b]) => Number(b === 'board') - Number(a === 'board'));
-          const [board, ...others] = entries;
-          if (board?.[0] !== 'board') throw new Error('Missing board');
+          const keys = [...reads.current.keys()].filter(key => key !== 'chips').sort((a, b) => Number(b === 'board') - Number(a === 'board'));
           const assertCurrent = () => {
             if (abort.signal.aborted || controller.getSnapshot().generation !== snapshot.generation || identity.current !== getResolvedClientKey()) {
               throw new Error('Stale full refresh');
             }
           };
-          const read = async ([, participant]: (typeof entries)[number]) => {
-            assertCurrent();
-            const result = await participant.read(abort.signal);
-            assertCurrent();
-            return result;
-          };
-          const staged = await Promise.all([read(board), ...others.map(read)]);
           assertCurrent();
+          const staged = new Map<string, { participant: BoardReadParticipant; child: AbortController; result: Promise<unknown> }>();
+          // Wake even when a replaced reader ignores cancellation.
+          let changed = false;
+          let wake: () => void = noop;
+          readChanged.current = key => {
+            if (!keys.includes(key)) return;
+            changed = true;
+            staged.get(key)?.child.abort();
+            wake();
+          };
+          abort.signal.addEventListener('abort', () => {
+            readChanged.current = noop;
+            staged.forEach(({ child }) => child.abort());
+            wake();
+          }, { once: true });
+          let results: unknown[];
+          do {
+            const restarting = changed;
+            changed = false;
+            if (!reads.current.has('board')) throw new Error('Missing board');
+            const replacement = new Promise<void>(resolve => { wake = resolve; });
+            for (const key of keys) {
+              const participant = reads.current.get(key);
+              if (!participant) { staged.delete(key); continue; }
+              const previous = staged.get(key);
+              if (previous?.participant === participant && !previous.child.signal.aborted) continue;
+              if (restarting) {
+                clearTimeout(timeout);
+                timeout = setTimeout(expire, controller.restartFullRefresh(snapshot.generation));
+                assertCurrent();
+              }
+              const child = new AbortController();
+              const result = participant.read(child.signal).catch(error => { if (!child.signal.aborted) throw error; });
+              staged.set(key, { participant, child, result });
+            }
+            results = await Promise.race([Promise.all([...staged.values()].map(item => item.result)), replacement]) ?? [];
+            assertCurrent();
+          } while (changed);
+          readChanged.current = noop;
           complete = true;
           flushSync(() => {
             persistence?.reset(restored);
             setRestored(undefined);
-            entries.forEach(([, participant], index) => participant.commit(staged[index]));
+            [...staged.values()].forEach(({ participant }, index) => participant.commit(results[index]));
             setDisplayedAt(persistence ? persistence.displayDate(lastReadDate.current) : lastReadDate.current);
             frozenNow.current = null;
             report(true);
