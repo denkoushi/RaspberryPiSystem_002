@@ -10,9 +10,9 @@ import { chromium } from 'playwright';
 export const BOARD = '/kiosk/production-schedule/planning-board';
 /** 検証用の端末の鍵(sanitize.sql が付ける) */
 export const keyOf = (name) => `client-key-kenshoba-${name}`;
-const LINKS = ['ok', 'refuse', 'hang'];
+const LINKS = ['ok', 'refuse', 'hang', 'drop'];
 
-// ok=通す / refuse=今の接続も新しい接続も切る / hang=受け付けるが何も返さない
+// ok=通す / refuse=今の接続も新しい接続も切る / hang=受け付けるが、サーバーへ渡さず何も返さない / drop=サーバーへは渡すが、返事を返さない
 function startRelay(port, upstreamPort = 80) {
   let mode = 'ok';
   const open = new Set();
@@ -30,7 +30,8 @@ function startRelay(port, upstreamPort = 80) {
     upstream.on('close', () => client.destroy());
     client.on('close', () => upstream.destroy());
     client.pipe(upstream);
-    upstream.pipe(client);
+    if (mode === 'drop') upstream.resume();
+    else upstream.pipe(client);
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);

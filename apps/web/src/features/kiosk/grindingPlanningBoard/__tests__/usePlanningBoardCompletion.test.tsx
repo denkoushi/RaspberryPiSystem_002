@@ -271,8 +271,8 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     }));
     let first!: Promise<void>, second!: Promise<void>;
     act(() => { first = h.result.current.toggleCompletion(piece('a'), 'complete'); });
-    expect(h.result.current.shelfPendingItemIds.has('piece:a')).toBe(true);
-    expect(h.result.current.shelfPendingItemIds.has('piece:b')).toBe(false);
+    expect(h.result.current.completionBlockedItemIds.has('piece:a')).toBe(true);
+    expect(h.result.current.completionBlockedItemIds.has('piece:b')).toBe(false);
     expect(h.result.current.completionPendingItemIds.has('piece:b')).toBe(true);
     h.options.currentItemsRef.current = [piece('b')];
     act(() => { second = h.result.current.toggleCompletion(piece('b'), 'complete'); });

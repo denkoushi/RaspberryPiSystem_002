@@ -4,7 +4,7 @@
 // 台本が作る図面・テンプレートは、名前や品番の頭に TEST_PREFIX / KS を付けて、本番の物と見分ける。
 import zlib from 'node:zlib';
 import { closeAll, finish, openDevice, pointButton, sql, until } from './lib.mjs';
-import { OUT, S, TEST_PREFIX, bodyText, expect, note, obs, shot, softExpect, timed } from './review-lib.mjs';
+import { S, TEST_PREFIX, bodyText, expect, note, obs, shot, softExpect, timed, timeObs } from './review-lib.mjs';
 
 const LIB = '/kiosk/part-measurement/inspection';
 const PG_LABEL = { CUTTING: '切削', GRINDING: '研削' };
@@ -12,7 +12,6 @@ const count = async (p) => Number((await p.getByText(/^\d+件$/).first().innerTe
 const notice = async (p) => (await p.locator('p.text-amber-200, [role=status], [role=alert]').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).filter((t) => t && !/つながりました|圏外/.test(t));
 const save = (p) => p.getByRole('button', { name: '保存', exact: true });
 const blur = (p) => p.evaluate(() => document.activeElement?.blur());
-const timeObs = (id, label, t0) => obs(id, { kind: 'time', label, seconds: (Date.now() - t0) / 1000, slow: Date.now() - t0 > 2000 });
 
 // ---- 編集に使う図面と DB ----
 /** 条件: 有効なテンプレ(3つの鍵・兄弟グループなし・図面あり)で、同じ品番・工程の有効版が1つだけ、点が 6〜40 個の数値だけ、1つ目の点が寸法(径・長・幅・厚・高) */
@@ -328,17 +327,26 @@ await S('D10', '編集中の通信断と復帰', async (id) => {
   await until('新しい版', () => versionCount(T), (n) => n > total0, 30_000);
   await p.waitForTimeout(1500);
   expect((await versionCount(T)) - total0 === 1, `つなぎ直して保存したら版が ${(await versionCount(T)) - total0} つ増えた`);
-  // 返事が来ない(受け付けるが返さない)間は、失敗の知らせが出ないかを記録する
+  // サーバーには届くが、返事だけが失われる。版は1つ増えていて、画面は知らない
+  const total1 = await versionCount(T);
   await bumpUpper(p, 0.1);
-  await save(p).click();
-  await dev.setLink('hang');
+  await dev.setLink('drop');
   const th = Date.now();
+  await save(p).click();
+  await until('返事の無い保存', () => versionCount(T), (n) => n === total1 + 1, 20_000);
   await until('失敗の知らせ', () => notice(p), (m) => m.some((x) => x.includes('失敗')), 40_000)
     .then(() => note(id, `返事が来ない状態から失敗の知らせまで ${(Date.now() - th) / 1000} 秒`))
     .catch(() => note(id, '返事が来ない状態が40秒続いても、画面に保存の失敗の知らせは出ない(保存ボタンは押せないまま。15秒ほどで画面上部に「圏外」の帯が出る。合否にしない)'));
   await dev.setLink('ok');
-  await p.waitForTimeout(2500);
-  note(id, `つなぎ直した後: 増えた版 ${(await versionCount(T)) - total0 - 1}(期待 0〜1)、知らせ ${JSON.stringify(await notice(p))}`);
+  await until('保存が押せる', async () => !(await save(p).isDisabled()), Boolean, 60_000);
+  await shot(dev, id, 'after-lost-reply');
+  note(id, `つなぎ直した後の知らせ ${JSON.stringify(await notice(p))}`);
+  const again = p.waitForResponse((r) => r.request().method() === 'POST' && /revise/.test(r.url()), { timeout: 30_000 });
+  await save(p).click();
+  note(id, `保存し直した返事 ${(await again).status()}`);
+  await p.waitForTimeout(1500);
+  note(id, `保存し直した後の知らせ ${JSON.stringify(await notice(p))}`);
+  expect((await versionCount(T)) === total1 + 1, `返事が失われた後に保存し直したら、版が ${(await versionCount(T)) - total1} つ増えた(1つのはず)`);
 });
 
 // ================= D11 =================

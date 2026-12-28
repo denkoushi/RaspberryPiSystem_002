@@ -2,14 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { getResolvedClientKey, listKioskInspectionDrawingTemplates } from '../../../api/client';
+import { getResolvedClientKey } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
 import { Dialog } from '../../../components/ui/Dialog';
 import { invLabel, invSeg } from '../../kiosk/inventory/inventoryUi';
 
 import { InspectionDrawingFhincdSuggestInput } from './InspectionDrawingFhincdSuggestInput';
-import { inspectionDrawingLineageGroupKey } from './inspectionDrawingLineageGroupKey';
 import { InspectionDrawingResourceCdMultiSelect } from './InspectionDrawingResourceCdMultiSelect';
+import { listInspectionDrawingLineageVersions } from './listInspectionDrawingLineageVersions';
 import { tabletEditorPaths } from './tabletInspectionDrawingRoutes';
 import { tabletAction, tabletField, tabletVersion } from './tabletInspectionDrawingUi';
 
@@ -40,14 +40,7 @@ export function TabletInspectionDrawingMetadata({ editor, open, landscape, confl
   const history = useQuery({
     queryKey: ['tablet-inspection-drawing-history', template?.id, clientKey],
     enabled: open && panel === 'history' && Boolean(template),
-    queryFn: async () => {
-      const current = template!;
-      const rows = await listKioskInspectionDrawingTemplates({
-        fhincd: current.fhincd, fkojun: current.fkojun, includeInactive: true
-      }, clientKey);
-      return rows.filter((row) => inspectionDrawingLineageGroupKey(row) === inspectionDrawingLineageGroupKey(current))
-        .sort((left, right) => right.version - left.version);
-    }
+    queryFn: () => listInspectionDrawingLineageVersions(template!, clientKey)
   });
   const close = () => {
     if (panel !== 'metadata') {

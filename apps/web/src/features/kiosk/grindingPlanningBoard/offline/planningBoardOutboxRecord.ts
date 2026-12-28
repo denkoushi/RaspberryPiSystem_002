@@ -1,13 +1,15 @@
+import { replaceEqualDeep } from '@tanstack/react-query';
 import { openDB } from 'idb';
 
 import { reportKioskException } from '../../errorTelemetry';
 import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
 import { difference, restore } from './planningBoardDifference';
+import OutboxCheckWorker from './planningBoardOutboxCheck.worker?worker&inline';
 import { setStoredPlanningBoardOutboxRecords } from './planningBoardOutboxPresence';
 import { pruneTestBars } from './planningBoardOutboxTestBars';
 import { operationTime } from './planningBoardResolution';
-import { boardPrefix, isLost, readOrStartOver, readStored, retryLost } from './planningBoardStoredRead';
+import { boardPrefix, isLost, OUTBOX_DB, readOrStartOver, readStored, retryLost, storedBoard } from './planningBoardStoredRead';
 
 import type { Delta } from './planningBoardDifference';
 import type { OutboxData, PairParts } from './planningBoardOutbox';
@@ -29,6 +31,7 @@ type Store = IDBPTransaction<OutboxDB, ['devices'], 'readwrite'>['store'];
 type Source = { key: string; board?: Board };
 type Sources = Map<string, Source>;
 const sources = new WeakMap<OutboxData, Sources>();
+const records = new WeakMap<OutboxData, Split>();
 
 function forUpdate({ bases, originals, ...rest }: OutboxData): OutboxData {
   // Boards are replaced on edit. Operations and settings are mutated in place.
@@ -39,7 +42,8 @@ function invalidRecord(value: unknown): value is string | unknown[] {
   return typeof value === 'string' || Array.isArray(value);
 }
 
-async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>, latest?: OutboxData): Promise<OutboxData> {
+async function unpack(value: StoredRecord | string | undefined, get: (key: string) => ReturnType<Store['get']>,
+  has: (key: string) => Promise<boolean>, latest?: OutboxData): Promise<OutboxData> {
   if (invalidRecord(value)) throw new Error('Invalid outbox');
   if (!value) return empty();
   if ('board' in value) throw new Error('Invalid outbox');
@@ -52,19 +56,21 @@ async function unpack(value: StoredRecord | string | undefined, get: (key: strin
   }
   const { format, bases, originals, ...rest } = value;
   if (format !== 2) throw new Error('Unknown outbox format');
-  const data: OutboxData = { ...rest, bases: {}, ...(originals && { originals: {} }) };
-  const loaded: Sources = new Map();
-  const refs: Sources = new Map();
-  // A key always names the same board. Every read decodes a new copy of all its rows, and whatever still refers to
-  // an earlier copy keeps that one too, so go on using the copy this page already has.
   const known = new Map(Array.from((latest && sources.get(latest))?.values() ?? [], ref => [ref.key, ref.board]));
+  // A key always names the same board, so one this page already has only needs to be still stored.
+  // Decoding it again would stop the screen, and whatever refers to the earlier copy would keep that one too.
+  const loaded: Sources = new Map();
+  for (const [key, board] of known) if (board && await has(key)) loaded.set(key, { key, board });
+  const record = latest && records.get(latest);
+  if (record && loaded.size === known.size && replaceEqualDeep(record, value) === record) return latest;
+  const data: OutboxData = { ...rest, bases: {}, ...(originals && { originals: {} }) };
+  const refs: Sources = new Map();
   for (const [name, entries] of Object.entries({ bases, originals })) {
     for (const [id, delta] of Object.entries<Delta>(entries ?? {})) {
       if (!loaded.has(delta.key)) {
         const record = await get(delta.key);
-        const board = record && typeof record === 'object' && 'board' in record ? record.board : undefined;
-        const valid = board && typeof board.siteKey === 'string' && Array.isArray(board.items) && board.items.every(row => typeof row?.itemId === 'string');
-        loaded.set(delta.key, { key: delta.key, board: valid ? known.get(delta.key) ?? internPlanningBoard(board) : undefined });
+        const board = storedBoard(record);
+        loaded.set(delta.key, { key: delta.key, board: board && (known.get(delta.key) ?? internPlanningBoard(board)) });
       }
       const ref = loaded.get(delta.key)!;
       refs.set(name + id, ref);
@@ -75,6 +81,7 @@ async function unpack(value: StoredRecord | string | undefined, get: (key: strin
     }
   }
   sources.set(data, refs);
+  records.set(data, value);
   return data;
 }
 
@@ -122,6 +129,7 @@ async function writeRecord(store: Store, device: string, data: OutboxData, previ
       }
     }
     sources.set(data, refs);
+    records.set(data, record);
     await store.put(record, device);
   } else await store.put(data, device);
   for (const key of unused) if (key.startsWith(boardPrefix(device))) await store.delete(key);
@@ -129,7 +137,7 @@ async function writeRecord(store: Store, device: string, data: OutboxData, previ
 
 export function openOutbox(devicePartition: string, changed: (data: OutboxData) => void,
   validProcess: (op: OutboxData['operations'][number]) => boolean, writeSplitRecord?: boolean) {
-  const db = openDB<OutboxDB>('kiosk-planning-board-outbox', 1, {
+  const db = openDB<OutboxDB>(OUTBOX_DB, 1, {
     upgrade(database) { if (!database.objectStoreNames.contains('devices')) database.createObjectStore('devices'); }
   });
   const versionKey = 'outbox-version:' + devicePartition;
@@ -138,6 +146,28 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
   const needsFullRead = ({ readAt }: { readAt: number }) => Math.abs(Date.now() - readAt) >= FULL_READ_INTERVAL_MS;
   // Board keys are immutable. Only a read that exhausted all retries can authorize skipping one.
   const confirmedLost = new Set<string>();
+  // Boards a background check found damaged. The next full read reads them again instead of trusting the key.
+  const damaged = new Set<string>();
+  let checker: Worker | undefined;
+  function checkBoards(data: OutboxData) {
+    const keys = new Set<string>();
+    sources.get(data)?.forEach(ref => { if (ref.board) keys.add(ref.key); });
+    if (!keys.size || typeof Worker === 'undefined') return;
+    checker?.terminate();
+    checker = undefined;
+    try {
+      const worker = checker = new OutboxCheckWorker();
+      const finish = () => { worker.terminate(); if (checker === worker) checker = undefined; };
+      worker.onerror = worker.onmessageerror = finish;
+      worker.onmessage = ({ data: lost }: MessageEvent<string[]>) => {
+        finish();
+        if (!Array.isArray(lost) || !lost.length) return;
+        lost.forEach(key => damaged.add(key));
+        cached = undefined;
+      };
+      worker.postMessage([...keys]);
+    } catch { checker = undefined; /* Not available. The next full read checks again. */ }
+  }
   async function retryBoard(key: string) {
     const database = await db;
     const retry = () => readStored(database.transaction('devices'), key);
@@ -146,10 +176,11 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
     return result.value;
   }
   async function read(poll = true) {
-    if (cached && needsFullRead(cached)) cached = undefined;
+    const expired = !!cached && needsFullRead(cached);
+    if (expired) cached = undefined;
     const database = await db;
     let invalid = false;
-    async function expand(value: StoredRecord | string | undefined, store?: { get(key: string): ReturnType<Store['get']> }) {
+    async function expand(value: StoredRecord | string | undefined, store?: Pick<Store, 'get'> & { getKey(key: string): Promise<unknown> }) {
       if (invalidRecord(value)) {
         invalid = true;
         return empty();
@@ -166,6 +197,14 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
           if (!first.lost) return first.value;
         }
         return retryBoard(key);
+      }, async key => {
+        if (damaged.delete(key)) return false;
+        try { return await store?.getKey(key) !== undefined; }
+        catch (error) {
+          if (!isLost(error)) throw error;
+          store = undefined;
+          return false;
+        }
       }, latest);
     }
     const { value, version, reused, versionLost } = await readOrStartOver<StoredRecord>(
@@ -173,6 +212,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
       () => reportKioskException('window_error', new Error('Planning board outbox lost')), versionKey, { expand, cached: poll || cached?.version ? cached : undefined });
     if (reused) return value as OutboxData;
     const data = await expand(value);
+    if (expired) checkBoards(data);
     setStoredPlanningBoardOutboxRecords(data.operations.length > 0);
     for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
     // Older seiban edits have no explicit process. Discard them before projection or replay.
@@ -192,6 +232,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
   }
   async function save(update?: (data: OutboxData) => void, checked = new Map<string, StoredRecord | string | undefined>()): Promise<OutboxData> {
     let unreadable: string | undefined;
+    const expired = !!cached && needsFullRead(cached);
     const tx = (await db).transaction('devices', 'readwrite', { durability: 'strict' });
     try {
       const marker = update && cached?.version ? await tx.store.get(versionKey) : undefined;
@@ -200,8 +241,13 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
         if (checked.has(key)) return checked.get(key);
         try { return await tx.store.get(key); }
         catch (error) { if (isLost(error)) unreadable = key; throw error; }
+      }, async key => {
+        if (checked.has(key)) return checked.get(key) !== undefined;
+        if (damaged.delete(key)) return false;
+        try { return await tx.store.getKey(key) !== undefined; }
+        catch (error) { if (isLost(error)) unreadable = key; throw error; }
       }, latest);
-      const data = previous ? forUpdate(source) : source;
+      const data = forUpdate(source);
       for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
       data.operations = data.operations.filter(validProcess);
       for (const item of data.operations) item.operatedAt ??= operationTime(item.stamp);
@@ -213,6 +259,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
       await tx.done;
       cached = { version, data, readAt: previous?.readAt ?? Date.now() };
       latest = data;
+      if (expired) checkBoards(data);
       setStoredPlanningBoardOutboxRecords(data.operations.length > 0); changed(data);
       return data;
     } catch (error) {

@@ -10,6 +10,7 @@ import {
   kioskInspectionDrawingTemplatePrintPath,
   KIOSK_INSPECTION_DRAWING_CREATE_PATH,
   KIOSK_INSPECTION_DRAWING_LIBRARY_PATH,
+  kioskInspectionDrawingPrintReturnLabel,
   normalizeKioskInspectionDrawingPrintReturnTo,
   parseKioskInspectionDrawingPrintReturnToFromSearch,
   parseInspectionDrawingPrintPlannedQuantityFromSearch,
@@ -85,6 +86,21 @@ describe('kioskInspectionDrawingRoutes', () => {
         '?returnTo=%2Fkiosk%2Fproduction-schedule%2Fleader-order-board%3Fq%3Dabc%23slot-1'
       )
     ).toBe('/kiosk/production-schedule/leader-order-board?q=abc#slot-1');
+  });
+
+  it('accepts the self-inspection list as a print returnTo and labels the button per destination', () => {
+    const listWithFilter = '/kiosk/part-measurement/self-inspection?q=abc';
+    expect(normalizeKioskInspectionDrawingPrintReturnTo(listWithFilter)).toBe(listWithFilter);
+    expect(kioskInspectionDrawingPaperReportPrintPath('report-1', { returnTo: listWithFilter })).toBe(
+      '/kiosk/part-measurement/inspection/paper-reports/report-1/print?returnTo=%2Fkiosk%2Fpart-measurement%2Fself-inspection%3Fq%3Dabc'
+    );
+    expect(
+      parseKioskInspectionDrawingPrintReturnToFromSearch('?returnTo=%2Fkiosk%2Fpart-measurement%2Fself-inspection%3Fq%3Dabc')
+    ).toBe(listWithFilter);
+    expect(kioskInspectionDrawingPrintReturnLabel(listWithFilter)).toBe('自主検査へ');
+    expect(kioskInspectionDrawingPrintReturnLabel('/kiosk/production-schedule/leader-order-board')).toBe('順位ボードに戻る');
+    expect(kioskInspectionDrawingPrintReturnLabel(null)).toBe('順位ボードに戻る');
+    expect(normalizeKioskInspectionDrawingPrintReturnTo('/kiosk/part-measurement/self-inspection/start')).toBeNull();
   });
 
   it('rejects unsafe kiosk print returnTo values', () => {

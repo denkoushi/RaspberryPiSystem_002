@@ -298,6 +298,22 @@ it.each([[[{ fseiban: '' }]], [[]]])('refreshes the blank load bucket on a new d
   expect(build).toHaveBeenCalledExactlyOnceWith({ source: source(1), seibans: new Set(['']) });
 });
 
+it.each([
+  ['2026-12-27', '2', true],
+  ['2026-12-27', '3', false],
+  ['2026-12-26', '2', false],
+  ['2026-12-27', '2x', false]
+] as const)('checks load reads on %s with unlogged revision %s', async (day, revision, scoped) => {
+  const readRows = (presence: string, rowsRevision: string, build: (change?: LoadReplacement) => Promise<LoadSource>) =>
+    readWithLoadSource((_, access) => access.get({ ...keyFor(presence, 'same'), rows: { rowsRevision } }, 'site', false, build, summarize));
+  await readRows('2026-12-26', '1', async () => source(1));
+  tx.delta.mockReturnValueOnce([]);
+  if (day !== '2026-12-26') tx.delta.mockReturnValueOnce([{ fseiban: '1' }]);
+  const build = vi.fn(async () => source(2));
+  await readRows(day, revision, build);
+  expect(build).toHaveBeenCalledExactlyOnceWith(scoped ? { source: source(1), seibans: new Set(['1', '']) } : undefined);
+});
+
 it.each([400, 401])('counts %i load seibans across logged and dropped rows', async count => {
   await rowRead('2026-12-26', '1', async () => source(1));
   const logged = Array.from({ length: count - 1 }, (_, i) => change('CsvDashboardRow', String(i)));

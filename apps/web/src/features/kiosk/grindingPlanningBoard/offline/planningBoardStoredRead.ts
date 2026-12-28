@@ -1,3 +1,6 @@
+import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
+
+export const OUTBOX_DB = 'kiosk-planning-board-outbox';
 // Chromium keeps large values in separate files, and a power cut can damage one of them.
 // NotReadableError: the file is missing. UnknownError: it is cut short. DataError: it no longer decodes.
 const LOST = new Set(['NotReadableError', 'UnknownError', 'DataError']);
@@ -90,4 +93,10 @@ export async function readOrStartOver<T>(
     onLost();
     return { value: initial, version };
   }
+}
+
+/** The board of a stored board record, or undefined when the record cannot serve as one. */
+export function storedBoard(value: unknown): Board | undefined {
+  const board = value && typeof value === 'object' && 'board' in value ? (value as { board?: Board }).board : undefined;
+  return board && typeof board.siteKey === 'string' && Array.isArray(board.items) && board.items.every(row => typeof row?.itemId === 'string') ? board : undefined;
 }

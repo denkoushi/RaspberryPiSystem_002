@@ -170,7 +170,7 @@ const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
       style={{ left: Math.max(0, (bar.end! - start) * dayWidth), transform: `translateX(max(-100%, ${-Math.max(0, (bar.end! - start) * dayWidth)}px))` }}>
       {showPieceQuantity && <PlanningBoardPiecePopover item={bar.item} variant="gantt" selected={selected} disabled={pieceDisabled || disabled || completionPendingItemIds?.has(bar.item.itemId)} />}
       <PlanningBoardCompletionButton item={bar.item} onToggle={onCompleteToggle}
-        disabled={disabled || completionPendingItemIds?.has(bar.item.itemId)} />
+        disabled={disabled} />
     </div>}
     </>
   );
