@@ -70,8 +70,19 @@ export function resolveSeibanCandidateDateRange(today: string, monthsAhead = 1):
 /** The planning board offers seibans up to three months ahead, since later ones are sometimes started early. */
 export const PLANNING_BOARD_SEIBAN_CANDIDATE_MONTHS_AHEAD = 3;
 
-const dueExpression = Prisma.sql`COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate")`;
 const fseibanExpression = Prisma.sql`BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')`;
+/** Where a row's due comes from, first match wins. The candidates' window lookup reads the same list, so a new source reaches both. */
+const rowDueSources = [
+  { alias: Prisma.sql`"seibanDue"`, due: Prisma.sql`"seibanDue"."dueDate"`,
+    seibans: Prisma.sql`SELECT "seibanDue"."fseiban" FROM "ProductionScheduleSeibanDueDate" AS "seibanDue"` },
+  { alias: Prisma.sql`"n"`, due: Prisma.sql`"n"."dueDate"`,
+    seibans: Prisma.sql`SELECT ${fseibanExpression} FROM "ProductionScheduleRowNote" AS "n"
+      JOIN "CsvDashboardRow" ON "CsvDashboardRow"."id" = "n"."csvDashboardRowId"` },
+  { alias: Prisma.sql`"supplement"`, due: Prisma.sql`"supplement"."plannedEndDate"`,
+    seibans: Prisma.sql`SELECT ${fseibanExpression} FROM "ProductionScheduleOrderSupplement" AS "supplement"
+      JOIN "CsvDashboardRow" ON "CsvDashboardRow"."id" = "supplement"."csvDashboardRowId"` }
+];
+const earliestDue = Prisma.sql`MIN(COALESCE(${Prisma.join(rowDueSources.map(({ due }) => due), ', ')}))`;
 const scheduleDueJoins = Prisma.sql`
     LEFT JOIN "ProductionScheduleRowNote" AS "n"
       ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
@@ -87,7 +98,7 @@ const scheduleDueJoins = Prisma.sql`
 /** The seiban due when registered: the earliest due over every row of the seiban, whatever its process or plant. */
 const seibanScheduleDueCte = (baseWhere: Prisma.Sql, fseibanCondition: Prisma.Sql) => Prisma.sql`
     "scheduleDue" AS (
-      SELECT ${fseibanExpression} AS "fseiban", MIN(${dueExpression}) AS "dueDate"
+      SELECT ${fseibanExpression} AS "fseiban", ${earliestDue} AS "dueDate"
       FROM "CsvDashboardRow"
       ${scheduleDueJoins}
       WHERE ${baseWhere} AND ${fseibanExpression} ${fseibanCondition}
@@ -154,20 +165,8 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
         SELECT "fseiban" FROM "ProductionScheduleDScheduleMinutes"
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
           AND "partsCompleteDate" >= ${from} AND "partsCompleteDate" <= ${to}
-        UNION
-        SELECT "fseiban" FROM "ProductionScheduleSeibanDueDate"
-        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-          AND "dueDate" >= ${from} AND "dueDate" <= ${to}
-        UNION
-        SELECT ${fseibanExpression} FROM "ProductionScheduleRowNote" AS "n"
-        JOIN "CsvDashboardRow" ON "CsvDashboardRow"."id" = "n"."csvDashboardRowId"
-        WHERE "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-          AND "n"."dueDate" >= ${from} AND "n"."dueDate" <= ${to}
-        UNION
-        SELECT ${fseibanExpression} FROM "ProductionScheduleOrderSupplement" AS "supplement"
-        JOIN "CsvDashboardRow" ON "CsvDashboardRow"."id" = "supplement"."csvDashboardRowId"
-        WHERE "supplement"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-          AND "supplement"."plannedEndDate" >= ${from} AND "supplement"."plannedEndDate" <= ${to}
+        ${Prisma.join(rowDueSources.map(({ alias, due, seibans }) => Prisma.sql`UNION ${seibans}
+        WHERE ${alias}."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND ${due} >= ${from} AND ${due} <= ${to}`), '\n        ')}
       ) AS "dated"
       WHERE NULLIF("fseiban", '') IS NOT NULL
     `));
@@ -188,8 +187,8 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
       WITH "seibans" AS (
         SELECT
           ${fseibanExpression} AS "fseiban",
-          MIN(${dueExpression}) AS "scheduleDue",
-          MIN(${dueExpression}) FILTER (WHERE ${categoryRows}) AS "categoryDue",
+          ${earliestDue} AS "scheduleDue",
+          ${earliestDue} FILTER (WHERE ${categoryRows}) AS "categoryDue",
           COUNT(*) FILTER (WHERE ${categoryRows} AND ${buildProductionScheduleEffectiveCompletedSql()})::bigint AS "completedProcessCount",
           COUNT(*) FILTER (WHERE ${categoryRows})::bigint AS "totalProcessCount"
         FROM "CsvDashboardRow"

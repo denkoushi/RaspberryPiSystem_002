@@ -1549,16 +1549,42 @@ describeIntegration('grinding planning board service real Postgres integration',
       .toEqual(['2026-07-01', '2026-09-12', '2026-09-20', '2026-09-25']);
   });
 
+  it('finds seiban candidates whose only date inside the window is the row note, the planned end or the seiban due', async () => {
+    const fixture = await createFixture();
+    const [note, planned, seibanDue] = ['NOTE', 'PLAN', 'SEIBAN'].map((label) => `${fixture.prefix.slice(-8)}-${label}`) as [string, string, string];
+    const [noteRow, plannedRow] = await addRows(fixture, [
+      { fseiban: note, fhincd: 'PART-N', dueDate: '2026-09-20' },
+      { fseiban: planned, fhincd: 'PART-P', dueDate: '2026-09-21' },
+      { fseiban: seibanDue, fhincd: 'PART-S', dueDate: '2027-06-01' }
+    ]);
+    await db().productionScheduleOrderSupplement.updateMany({
+      where: { csvDashboardRowId: noteRow! }, data: { plannedEndDate: new Date('2027-06-01T00:00:00.000Z') }
+    });
+    await db().productionScheduleRowNote.updateMany({ where: { csvDashboardRowId: plannedRow! }, data: { dueDate: null } });
+    await db().productionScheduleSeibanDueDate.create({ data: {
+      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, fseiban: seibanDue, dueDate: new Date('2026-09-22T00:00:00.000Z')
+    } });
+
+    const result = await candidates().getGrindingPlanningBoardSeibanCandidates({
+      siteKey: fixture.siteKey, category: 'grinding', completionFilter: 'all', now: new Date('2026-09-10T15:00:00.000Z')
+    });
+    expect(result.candidates.filter(({ fseiban }) => [note, planned, seibanDue].includes(fseiban))
+      .map(({ fseiban, dueDate }) => [fseiban, dueDate]))
+      .toEqual([[note, '2026-09-20'], [planned, '2026-09-21'], [seibanDue, '2026-09-22']]);
+  });
+
   it('counts an overlapping order row once in seiban candidates and ignores superseded rows', async () => {
     const fixture = await createFixture();
     const overlapping = await createFixture(); // the supplement source key allows one such row per fixture
     const fseiban = `${fixture.prefix.slice(-8)}-DUP`;
-    const row: RowSpec = { fseiban, fhincd: 'PART-DUP', processOrder: '1', productNo: '1', dueDate: '2026-09-20' };
-    const [, superseded] = await addRows(fixture, [
-      row,
+    const row: RowSpec = { fseiban, fhincd: 'PART-DUP', processOrder: '1', productNo: '1', dueDate: '2026-09-25' };
+    // The older of the overlapping rows is not the listed one: neither its due nor its completion may count.
+    const [older, superseded] = await addRows(fixture, [
+      { ...row, dueDate: '2026-09-14', completed: true },
       { fseiban, fhincd: 'PART-OLD', processOrder: '2', productNo: '2', dueDate: '2026-09-12' }
     ]);
     await addRows(overlapping, [row]);
+    await db().csvDashboardRow.update({ where: { id: older! }, data: { createdAt: new Date('2026-09-01T00:00:00.000Z') } });
     await db().csvDashboardRow.update({ where: { id: superseded! }, data: { supersededAt: new Date() } });
 
     const result = await candidates().getGrindingPlanningBoardSeibanCandidates({
@@ -1568,7 +1594,7 @@ describeIntegration('grinding planning board service real Postgres integration',
       now: new Date('2026-09-10T15:00:00.000Z')
     });
     expect(result.candidates.filter((candidate) => candidate.fseiban === fseiban)).toEqual([
-      expect.objectContaining({ dueDate: '2026-09-20', totalProcessCount: 1 })
+      expect.objectContaining({ dueDate: '2026-09-25', completedProcessCount: 0, totalProcessCount: 1 })
     ]);
   });
   describe('テスト加工の棒', () => {
