@@ -27,7 +27,7 @@ async function ledgerNew(site, before, want = 1, label = '台帳') {
 }
 
 /** サーバーのメモリの状態(端末の口から見える health)。重くなっていく様子を残す */
-const apiHeap = async (dev) => { try { const j = await (await fetch(`http://127.0.0.1:${dev.name === 'sendai01' ? 4511 : 4512}/api/system/health`)).json(); return j.checks?.memory?.message?.replace(/Allocated heap usage /, '') ?? j.status; } catch (e) { return `health ${e.message}`; } };
+const apiHeap = async (dev) => { try { const j = await (await fetch(`${dev.terminal.origin}/api/system/health`)).json(); return j.checks?.memory?.message?.replace(/Allocated heap usage /, '') ?? j.status; } catch (e) { return `health ${e.message}`; } };
 
 // ---- 盤面 ----
 const barCount = (page) => page.locator(LANE_BARS).count();
@@ -218,6 +218,7 @@ await only('B2', '表示の切り替え(製番・資源CD、未完・両方・�
   const cut = new Set(sets.切削), grind = grind0;
   softExpect(sets.切削.length > 0 && ![...cut].some((c) => grind.has(c)), `「切削」の加工機に研削の加工機が混ざっている(${[...cut].filter((c) => grind.has(c))})`);
   softExpect([...cut, ...grind].every((c) => sets.両方.includes(c)), '「両方」に、研削と切削の加工機が全部は出ていない');
+  softExpect(J(sets.研削) === J(lanes0), '「研削」に戻しても、加工機の列が最初の並びに戻らない');
 });
 
 // ================= B5 =================
@@ -272,9 +273,8 @@ await only('B5', 'ガント: 幅、左右の移動、今日から・納期から
   note(id, `「遅れ」ボタンの件数 ${lateN}、色分けを外した画面の遅れの棒 ${reds} 本(画面に出ている分だけ)、納期からの遅れの棒 ${lateB} 本`);
   softExpect(reds <= lateN && (lateN === 0 || reds > 0), `遅れの件数(${lateN})と、画面の遅れの棒(${reds}本)が合わない`);
   await p.locator('button[aria-label="製番ごとに色分け"]').click(); await sleep(500);
-  const xl = await firstBarWidth(p);
   await timed(id, '「遅れ」を押して画面が動くまで', async () => { await btn(p, /^遅れ/).click(); await sleep(600); }, 1);
-  softExpect(barsFwd > 0 && xl > 0, '遅れを押した後、ガントが空になった');
+  softExpect(barsFwd > 0 && (await barCount(p)) > 0 && (await firstBarWidth(p)) > 0, '遅れを押した後、ガントが空になった');
 });
 
 // ================= B12 =================
@@ -421,7 +421,7 @@ await both('B8', '完了と、完了の取り消し(長押し、戻す、✓)', 
   await until('DB の完了(2つ目)', () => completedDb(key2), (d) => d.length === 1 && d[0] === true, 15_000);
   await reopenBoard(id, dev);
   p = dev.page;
-  await until('開き直した画面でも灰色', () => isGrey(p, tile2.id).catch(() => false), Boolean, 20_000).catch(async () => { note(id, `開き直した後、チップが${(await p.getByTestId(tile2.id).count()) ? '灰色でない' : '棚に無い'}`); });
+  softExpect(await until('開き直した画面でも灰色', () => isGrey(p, tile2.id).catch(() => false), Boolean, 20_000).catch(() => false), '完了したチップが、開き直すと灰色でない(または棚に無い)');
   expect((await completedDb(key2))[0] === true, '開き直した後、DB が完了でない');
   note(id, '開き直しても完了のまま(DB も完了)');
   m = await mark(dev);
@@ -649,7 +649,8 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
   // 4) 元に戻す(資源と日付)
   await apply('元に戻す(資源と日付)', async (d) => { for (const lg of ['資源CD', '日付']) await d.locator('fieldset', { has: p.locator(`legend:text-is("${lg}")`) }).getByRole('button', { name: '元に戻す', exact: true }).click(); }, async () => (await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === lane0) && (await dueOf(keys[0])) === due0);
   const end = await dbNow();
-  softExpect(end.every((r, i) => (r.res ?? null) === (base[i].res ?? null) && (r.due ?? null) === (base[i].due ?? null)), `元に戻す: DB が最初と違う: ${J(end.map((r) => [r.res, r.due]))}`);
+  const was = (k) => base.find((r) => r.k === k); // 変更を持たない品目は、初めは行が無い
+  softExpect(end.every((r) => (r.res ?? null) === (was(r.k)?.res ?? null) && (r.due ?? null) === (was(r.k)?.due ?? null)), `元に戻す: DB が最初と違う: ${J(end.map((r) => [r.res, r.due]))}`);
   await reopenBoard(id, dev); p = dev.page; await showList(p);
   softExpect((await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === lane0), '元に戻した後に開き直したら、行が元の列に無い');
 });
@@ -816,7 +817,7 @@ const testBars = (p) => p.locator('[data-gantt-bar-item^="test:"]');
 await both('B11', 'テスト加工の棒(差し込む、5分長く・短く、消す)', async (id, name) => {
   const dev = await openBoard(id, name);
   let p = dev.page;
-  const n0 = (await testRows(dev)).length, bars0 = await testBars(p).count();
+  const ids0 = new Set((await testRows(dev)).map((r) => r.id)), n0 = ids0.size, bars0 = await testBars(p).count();
   await p.locator('button[aria-label="棒を差し込む"]').click();
   const marks = p.getByRole('button', { name: 'ここに差し込む' });
   await marks.first().waitFor({ timeout: 10_000 });
@@ -829,12 +830,13 @@ await both('B11', 'テスト加工の棒(差し込む、5分長く・短く、�
   await settledAny(id, dev, m);
   const rows = await testRows(dev);
   softExpect(rows.length === n0 + 1, `差し込み: DB のテスト加工の棒が ${n0} → ${rows.length} 件(期待 ${n0 + 1})`);
-  const row = rows.at(-1);
+  const row = rows.find((r) => !ids0.has(r.id));
+  expect(row, '差し込んだテスト加工の棒が DB に無い');
   note(id, `差し込んだ棒: ${label ?? '名前不明'} 加工機 ${row?.res} ${row?.minutes}分`);
   await reopenBoard(id, dev); p = dev.page;
   softExpect((await testBars(p).count()) === bars0 + 1, '差し込んだ後に開き直したら、テスト加工の棒が無い');
   // 帯: 5分長く → 5分短く → 消す
-  await testBars(p).last().click();
+  await p.locator(`[data-gantt-bar-item="test:${row.id}"]`).first().click();
   const strip = p.getByRole('region', { name: 'テスト加工' });
   await strip.waitFor({ timeout: 10_000 });
   const minutes = async () => (await sql(`select minutes from "ProductionScheduleGrindingPlanningBoardTestBar" where id = $1`, [row.id]))[0]?.minutes;
@@ -842,7 +844,7 @@ await both('B11', 'テスト加工の棒(差し込む、5分長く・短く、�
     m = await mark(dev);
     await timed(id, `${btnName}: 押してから書き込みが出るまで`, () => strip.getByRole('button', { name: btnName }).click().then(() => until('書き込み', async () => dev.writes.length, (n) => n > m.writes, 10_000)), 1);
     await settledAny(id, dev, m);
-    await until(`${btnName}の DB`, minutes, (v) => v === row.minutes + (delta > 0 ? delta : 0), 10_000).catch(() => softExpect(false, `${btnName}: DB の分が ${row.minutes + (delta > 0 ? delta : 0)} になっていない(${'実際'})`));
+    await until(`${btnName}の DB`, minutes, (v) => v === row.minutes + (delta > 0 ? delta : 0), 10_000).catch(async () => softExpect(false, `${btnName}: DB の分が ${row.minutes + (delta > 0 ? delta : 0)} になっていない(実際 ${await minutes()})`));
   }
   m = await mark(dev);
   await timed(id, '「消す」を押してから棒が消えるまで', async () => { await strip.getByRole('button', { name: '消す', exact: true }).click(); await until('棒', () => testBars(p).count(), (n) => n === bars0, 15_000); }, 1);
@@ -910,7 +912,8 @@ await both('B1', '製番の登録・解除・並べ替え・表示のチェッ�
   await settledAny(id, dev, m);
   const s1 = await seibanState(dev);
   note(id, `全て解除の後: 登録 ${s1.ord.length} 件、未チェック ${s1.unchecked.length} 件(登録の件数は減らない。説明書の「ごみ箱で解除」は画面に無い)`);
-  softExpect(s1.unchecked.length >= s1.ord.length - 12, '全て解除: DB の未チェックが登録の全部になっていない');
+  const listed = await regRows(p).count();
+  softExpect(s1.unchecked.length >= listed, `全て解除: DB の未チェック(${s1.unchecked.length})が、欄に出ている登録(${listed})より少ない`);
   await p.getByRole('button', { name: '製番登録ペインを閉じる' }).click(); await sleep(1500);
   softExpect((await barCount(p)) === 0, `全て解除の後も盤面に棒が ${await barCount(p)} 本ある`);
   await shot(dev, id, 'cleared');
