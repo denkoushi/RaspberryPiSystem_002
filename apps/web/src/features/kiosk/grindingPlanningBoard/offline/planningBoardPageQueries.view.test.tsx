@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/client';
 import { productionFixture } from '../__perf__/fixture';
@@ -10,6 +10,7 @@ import { changesFixture } from './planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { PlanningBoardOfflineContextProvider, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { usePlanningBoardPageQueries } from './planningBoardOfflineQueries';
+import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 import type { GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
@@ -21,7 +22,8 @@ vi.mock('../../../../api/hooks', async original => ({
   useKioskGrindingPlanningBoardSeibanCandidates: () => ({}),
   useKioskGrindingPlanningBoardDueDetail: () => ({})
 }));
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => setPlanningBoardRefreshPhaseForTest(0));
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.restoreAllMocks(); });
 
 it.each([false, true])('shares the complete paged board across view switches, preserving local sorting and refresh (offline=%s)', async enabled => {
   const fixture = productionFixture(2, 1);
@@ -60,7 +62,8 @@ it.each([false, true])('shares the complete paged board across view switches, pr
   const requests = enabled ? 1 : 2;
   expect(boardCalls()).toHaveLength(requests);
   // Online, the first read is paged and one background read collects the versions.
-  expect(changesCalls()).toHaveLength(1);
+  await waitFor(() => expect(changesCalls()).toHaveLength(1));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   const sharedItems = hook.result.current.boardQuery.data!.items;
   for (const view of ['seiban', 'resource', 'seiban'] as const) {
     hook.rerender({ view });

@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import { boardVersions, PlanningBoardChanges, StaleBoardRead, supportsBoardChanges } from '../../../features/kiosk/grindingPlanningBoard/offline/planningBoardChanges';
+import { planningBoardVersionReadDelay } from '../../../features/kiosk/grindingPlanningBoard/offline/planningBoardRefreshPhase';
 import { progressiveChangesItems } from '../../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageData';
 import { internPlanningBoard, internPlanningBoardItem, sharePlanningBoard } from '../../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { normalizeLeaderboardContinueFailure } from '../../../features/kiosk/leaderOrderBoard/leaderboardContinueErrorPolicy';
@@ -60,8 +61,9 @@ export function useKioskGrindingPlanningBoardProcessChips(parts: GrindingPlannin
   return result.isError && data ? { ...result, data, isError: false as const } : result;
 }
 
-// Presence means this query has already displayed every GET page, even if priming failed.
+// Presence means the versions are known. Until then a refresh stays on GET, because a read without versions takes the server longer.
 const changesByQuery = new WeakMap<Query, PlanningBoardChanges>();
+const openedAt = new WeakMap<Query, number>();
 
 async function readChanges(changes: PlanningBoardChanges, query: Query, params: KioskGrindingPlanningBoardQuery, signal: AbortSignal) {
   const board = await changes.read(query.queryHash, body => getKioskGrindingPlanningBoardChanges(params, body, signal),
@@ -410,12 +412,19 @@ export function useKioskGrindingPlanningBoardProgressive(
     const key = productionScheduleQueryKeys.grindingPlanningBoard(stableParams);
     const cached = queryClient.getQueryCache().get(hashKey(key));
     if (!cached || cached.state.data !== firstData || changesByQuery.has(cached)) return;
-    const changes = new PlanningBoardChanges();
-    changesByQuery.set(cached, changes);
+    if (!openedAt.has(cached)) openedAt.set(cached, performance.now());
     const controller = new AbortController();
-    // Prime versions only. A refresh supersedes this read even before the next render.
-    void readChanges(changes, cached, stableParams, controller.signal).catch(() => {});
-    return () => controller.abort();
+    // Prime versions only. A refresh replaces the board, which stops this read and schedules it again.
+    const timer = setTimeout(() => {
+      if (cached.state.fetchStatus !== 'idle') return;
+      const changes = new PlanningBoardChanges();
+      void readChanges(changes, cached, stableParams, controller.signal)
+        .then(() => { changesByQuery.set(cached, changes); }, () => {});
+    }, planningBoardVersionReadDelay(openedAt.get(cached)!));
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [enabled, isComplete, mergedData, paramsKey, stableParams, queryClient, firstData, firstSignature]);
 
   const displayData = mergedData ?? firstData;

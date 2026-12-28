@@ -6,6 +6,13 @@ export function setPlanningBoardRefreshPhaseForTest(phaseMs?: number) {
   testPhaseMs = phaseMs;
 }
 
+/** After a deploy every terminal opens at once, so each waits its own 10 to 60 seconds before reading the whole board again for its versions. */
+export function planningBoardVersionReadDelay(openedAt: number) {
+  const phase = testPhaseMs ?? 10_000 + pagePhase * 50_000;
+  // A refresh after that time gets a short pause, so consecutive edits do not start the read in between.
+  return Math.max(Math.min(phase, 5_000), openedAt + phase - performance.now());
+}
+
 export function planningBoardRefreshSlot(key: string) {
   switch (key) {
     case 'board': return 0;
