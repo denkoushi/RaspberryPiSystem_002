@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import * as telemetry from '../../features/kiosk/errorTelemetry';
 import * as ganttLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
+import { changesFixture } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineConfig';
 import { usePlanningBoardOffline } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from '../../features/kiosk/grindingPlanningBoard/offline/PlanningBoardOfflineProvider';
@@ -15,6 +16,7 @@ import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindi
 import { clearPlanningBoardLocalSnapshots, createPlanningBoardSnapshotStore } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotStore';
 import { mockSnapshotDb } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardSnapshotTestDb';
 import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardNow';
+import * as offlineConfig from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { CATEGORY_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCategory';
 
@@ -53,6 +55,10 @@ describe('planning board offline page', () => {
   let reachable: boolean;
   let current: ReturnType<typeof board>;
   let get: ReturnType<typeof vi.spyOn>;
+  const boardReply = (body: object) => {
+    if (!reachable) throw new Error('Offline');
+    return response(changesFixture(current, body));
+  };
   const probeCalls = () => get.mock.calls.filter(([url, config]) => config?.kioskTelemetry === 'background' && !String(url).endsWith('/arrival-revision'));
   beforeEach(() => {
     // Pin the page phase: a random refresh inside a clock test re-samples the second-rounded server Date.
@@ -82,7 +88,7 @@ describe('planning board offline page', () => {
       if (url.endsWith('/grinding-planning-board')) return response({ ...current, view: config?.params.view });
       throw new Error(`Unexpected GET: ${url}`);
     });
-    vi.spyOn(api, 'post').mockResolvedValue(response({ chipsByPartKey: {} }));
+    vi.spyOn(api, 'post').mockImplementation(async (url, body) => url.endsWith('/changes') ? boardReply(body) : response({ chipsByPartKey: {} }));
   });
   afterEach(async () => { cleanup(); setPlanningBoardRefreshPhaseForTest(); await clearPlanningBoardLocalSnapshots(); vi.unstubAllGlobals(); document.getElementById('planning-board-connectivity-slot')?.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
   const mount = async (waitForSecondProbe = true, clock = false, localOperationEnabled = true) => {
@@ -94,7 +100,7 @@ describe('planning board offline page', () => {
     localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
     current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhincd: 'PART-B', fhinmei: '部品B' });
     const chipsByPartKey = { '26-1041\0P-A\0PART-A': [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] };
-    vi.mocked(api.post).mockImplementation(async url => response(url.endsWith('/target-times')
+    vi.mocked(api.post).mockImplementation(async (url, body) => url.endsWith('/changes') ? boardReply(body) : response(url.endsWith('/target-times')
       ? { siteKey: current.siteKey, serverTime: Date.now(), times: {} } : { chipsByPartKey }));
     let abortPut!: () => void;
     const put = vi.spyOn(api, 'put').mockImplementation(() => new Promise((_resolve, reject) => { abortPut = () => reject(new Error('Offline')); }));
@@ -192,7 +198,9 @@ describe('planning board offline page', () => {
     const report = vi.spyOn(telemetry, 'reportKioskException').mockImplementation(() => undefined);
     const original = get.getMockImplementation()!;
     get.mockImplementation(async (url, config) => ({ ...await original(url, config), headers: {} }));
-    vi.mocked(api.post).mockResolvedValue({ ...response({ chipsByPartKey: {} }), headers: {} });
+    vi.mocked(api.post).mockImplementation(async (url, body) => ({
+      ...url.endsWith('/changes') ? boardReply(body) : response({ chipsByPartKey: {} }), headers: {}
+    }));
     await mount();
     expect(db.current().fetchedAt).toBeNull();
     expect(db.current().display.displayedAt).toBeNull();
@@ -206,14 +214,13 @@ describe('planning board offline page', () => {
     expect(screen.getByText('--:-- の表示')).toBeVisible();
   });
   it.each([false, true])('switches only to saved offline categories (restart %s)', async restart => {
-    const db = mockSnapshotDb();
     await mount();
-    const saved = structuredClone(db.current());
+    const store = control.persistence!.store;
+    const saved = structuredClone(store.latest()!);
     saved.scope.category = saved.board.category = 'cutting';
     saved.board.items[0]!.fhinmei = '切削部品';
     saved.display.ganttEnabled = false;
-    const currentKey = [...db.lastDisplayed.values()][0]!.current;
-    db.snapshots.set(currentKey.replace('"grinding"', '"cutting"'), saved);
+    await store.save(saved);
     reachable = false;
     await advance(15000);
     if (restart) {
@@ -246,11 +253,33 @@ describe('planning board offline page', () => {
     expect(control.gate.canWrite()).toBe(false);
     expect(control.restored).toBeUndefined();
   });
+  it.each([true, false])('reads while capabilities are pending and restarts on a site change (same=%s)', async same => {
+    localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
+    await mount();
+    const saved = control.persistence!.store.latest()!;
+    cleanup();
+    vi.mocked(api.post).mockClear();
+    const { fieldVersions } = changesFixture(current);
+    if (!same) current.siteKey = 'other';
+    const original = get.getMockImplementation()!;
+    get.mockImplementation((url, config) => url === '/mobile-placement/client-capabilities'
+      ? new Promise(() => {}) : original(url, config));
+    renderHook(() => offlineConfig.usePlanningBoardOfflineConfig());
+    expect(get).toHaveBeenCalledWith('/mobile-placement/client-capabilities');
+    await mount();
+    const requests = vi.mocked(api.post).mock.calls.filter(([url]) => url.endsWith('/changes'));
+    expect(requests.map(([, body]) => body)).toEqual([
+      { maxItems: 3840, chunkVersions: [JSON.stringify(saved.board.items)], fieldVersions },
+      ...(same ? [] : [{ maxItems: 3840 }])
+    ]);
+    expect(control.restored).toBeUndefined();
+    expect(control.persistence!.store.latest()!.board.siteKey).toBe(current.siteKey);
+  });
   it('isolates site changes and does not show the previous client on offline boot', async () => {
     const db = mockSnapshotDb();
     localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-a'));
     await mount();
-    expect(db.current().board.siteKey).toBe('site-1');
+    expect(db.current().siteKey).toBe('site-1');
     reachable = false;
     await advance(15000);
     current = board();
@@ -258,8 +287,8 @@ describe('planning board offline page', () => {
     current.items[0]!.fhinmei = '新所属';
     reachable = true;
     await advance(10000); await advance(500);
-    expect(db.current().board.siteKey).toBe('site-2');
-    expect([...db.lastDisplayed.values()][0]?.previous).toBeUndefined();
+    expect(db.current().siteKey).toBe('site-2');
+    expect([...db.snapshots.values()].every(head => head.siteKey === 'site-2')).toBe(true);
     cleanup();
     reachable = false;
     localStorage.setItem('kiosk-client-key', JSON.stringify('client-key-board-b'));
@@ -300,7 +329,7 @@ describe('planning board offline page', () => {
     expect(sampledClock()).toBe(initial + 30000);
   });
   it('lays the bars out once for a move, not again while it is stored and sent', async () => {
-    vi.mocked(api.post).mockImplementation(async url => response(url.endsWith('/target-times')
+    vi.mocked(api.post).mockImplementation(async (url, body) => url.endsWith('/changes') ? boardReply(body) : response(url.endsWith('/target-times')
       ? { siteKey: current.siteKey, serverTime: Date.now(), times: {} } : { chipsByPartKey: {} }));
     advanceServerClock();
     vi.spyOn(api, 'put').mockImplementation(() => new Promise(() => undefined));
@@ -415,14 +444,14 @@ describe('planning board offline page', () => {
   it('saves completion and undo while the offline-enabled board read is stalled', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue(response({ rowData: {} }));
     await mount(true, false, false);
-    const originalGet = get.getMockImplementation()!;
-    get.mockImplementation((url, config) => url.endsWith('/grinding-planning-board') && !config?.kioskTelemetry
-      ? new Promise(() => undefined) : originalGet(url, config));
+    const post = vi.mocked(api.post), originalPost = post.getMockImplementation()!;
+    post.mockImplementation((url, body, config) => url.endsWith('/changes')
+      ? new Promise(() => undefined) : originalPost(url, body, config));
     fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
-    get.mockClear();
+    post.mockClear();
     fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' }));
     await advance();
-    expect(get.mock.calls.filter(([url]) => String(url).endsWith('/grinding-planning-board'))).toHaveLength(1);
+    expect(post.mock.calls.filter(([url]) => url.endsWith('/changes'))).toHaveLength(1);
     expect(screen.queryByTestId('planning-board-item-a')).not.toBeInTheDocument();
     const undo = screen.getByRole('button', { name: '↶ 戻す' });
     expect(undo).toBeEnabled();
@@ -434,7 +463,7 @@ describe('planning board offline page', () => {
   it.each(['complete', 'incomplete'] as const)('requires a new rank selection after rereading the unproven lane changed by %s', async (intent) => {
     current.items.push({ ...current.items[0]!, itemId: 'b', itemRevision: 'item-b', fhincd: 'PART-B', fhinmei: '部品B' });
     const chipsByPartKey = { '26-1041\0P-A\0PART-A': [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] };
-    vi.mocked(api.post).mockResolvedValue(response({ chipsByPartKey }));
+    vi.mocked(api.post).mockImplementation(async (url, body) => url.endsWith('/changes') ? boardReply(body) : response({ chipsByPartKey }));
     const put = vi.spyOn(api, 'put').mockImplementation(async (url) => response(url.endsWith('/rank')
       ? { sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-3' }, itemId: 'b', itemRevision: 'ranked-b', overrideVersion: 2, alternateRank: 1 }
       : { rowData: {} }));
@@ -442,11 +471,11 @@ describe('planning board offline page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
     const complete = () => fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: '完了にする' }));
     if (intent === 'incomplete') { complete(); await advance(); }
-    const originalGet = get.getMockImplementation()!;
+    const post = vi.mocked(api.post), originalPost = post.getMockImplementation()!;
     let finish!: (value: AxiosResponse) => void;
-    get.mockImplementation((url, config) => url.endsWith('/grinding-planning-board') &&
+    post.mockImplementation((url, body, config) => url.endsWith('/changes') &&
       config?.params?.completionFilter === 'incomplete' && !config.kioskTelemetry && !finish
-      ? new Promise((resolve) => { finish = resolve; }) : originalGet(url, config));
+      ? new Promise((resolve) => { finish = resolve; }) : originalPost(url, body, config));
     if (intent === 'complete') complete();
     else fireEvent.click(screen.getByRole('button', { name: '↶ 戻す' }));
     await advance();
@@ -461,7 +490,7 @@ describe('planning board offline page', () => {
     expect(screen.getByText('ほかの変更と重なったため保存しませんでした')).toBeVisible();
     expect(ranks()).toHaveLength(0);
     current = { ...current, sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-2' } };
-    finish(response(current));
+    finish(response(changesFixture(current)));
     await advance();
     expect(ranks()).toHaveLength(0);
     selectRank();
@@ -531,12 +560,12 @@ describe('planning board offline page', () => {
     current = { ...current, category, resourceCategories: { '305': category }, uncheckedFseibans: ['26-1041'] };
     vi.spyOn(api, 'put').mockResolvedValue(response({ sourceRevision: 'revision-2', uncheckedFseibans: [] }));
     await mount(true, false, false);
-    const originalGet = get.getMockImplementation()!;
+    const post = vi.mocked(api.post), originalPost = post.getMockImplementation()!;
     const reads = vi.fn();
-    get.mockImplementation((url, config) => {
-      if (!url.endsWith('/grinding-planning-board') || config?.kioskTelemetry) return originalGet(url, config);
+    post.mockImplementation((url, body, config) => {
+      if (!url.endsWith('/changes') || config?.kioskTelemetry) return originalPost(url, body, config);
       reads(config?.signal);
-      return reads.mock.calls.length === 1 ? new Promise(() => undefined) : originalGet(url, config);
+      return reads.mock.calls.length === 1 ? new Promise(() => undefined) : originalPost(url, body, config);
     });
     fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]!);
     fireEvent.click(within(screen.getByRole('dialog', { name: '製番登録' })).getByRole('button', { name: /^26-1041 / }));
@@ -576,13 +605,13 @@ describe('planning board offline page', () => {
   it('ignores an old generation read after the displayed model has frozen', async () => {
     await mount();
     let resolve!: (value: AxiosResponse) => void;
-    get.mockImplementationOnce(() => new Promise<AxiosResponse>((done) => { resolve = done; }));
+    vi.mocked(api.post).mockImplementationOnce(() => new Promise<AxiosResponse>((done) => { resolve = done; }));
     let pending!: Promise<void>;
     act(() => { pending = control.refreshRead('board'); });
     reachable = false; await advance(15000);
     expect(screen.getByText('圏外')).toBeVisible();
     const late = { ...current, items: current.items.map((item) => ({ ...item, fhinmei: '旧応答の部品' })) };
-    await act(async () => { resolve(response(late)); await pending.catch(() => undefined); });
+    await act(async () => { resolve(response(changesFixture(late))); await pending.catch(() => undefined); });
     fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
     expect(screen.getByText('部品A')).toBeVisible();
     expect(screen.queryByText('旧応答の部品')).not.toBeInTheDocument();

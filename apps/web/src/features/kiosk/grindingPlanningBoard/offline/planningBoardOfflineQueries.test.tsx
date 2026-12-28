@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { beginForwardDropCache, endForwardDropCache } from '../gantt/planningBoardForwardDrop';
 
+import { changesFixture } from './planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
@@ -11,9 +12,12 @@ import { useOfflineBoard, usePlanningBoardPageQueries } from './planningBoardOff
 import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
-const boardCalls = () => mocks.get.mock.calls.filter(([path]) => path.endsWith('/grinding-planning-board')).length;
+const boardCalls = () => mocks.get.mock.calls.filter(([path]) => path.endsWith('/changes')).length;
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-vi.mock('../../../../api/client', () => ({ api: { get: mocks.get }, getResolvedClientKey: () => 'test-device' }));
+vi.mock('../../../../api/client', () => ({ api: { get: mocks.get, post: async (path: string, body: object, config: unknown) => {
+  const reply = await mocks.get(path, config);
+  return { ...reply, data: changesFixture(reply.data, body) };
+} }, getResolvedClientKey: () => 'test-device' }));
 vi.mock('../../../../api/hooks', () => ({
   useKioskGrindingPlanningBoardProgressive: () => ({}),
   useKioskGrindingPlanningBoardLoad: () => ({}),
@@ -96,7 +100,7 @@ it('refreshes the board only on an arrival revision change and waits for the ref
     if (path.endsWith('/arrival-revision')) return { status: 200, headers: {}, data: { revision } };
     if (path.endsWith('/load')) return { status: 200, headers: {}, data: { load: [] } };
     if (path.endsWith('/resources')) return { status: 200, headers: {}, data: { resources: [] } };
-    if (path.endsWith('/grinding-planning-board') && holdBoard) await new Promise<void>((resolve) => { releaseBoard = resolve; });
+    if (path.endsWith('/changes') && holdBoard) await new Promise<void>((resolve) => { releaseBoard = resolve; });
     return board;
   });
   const revisionCalls = () => mocks.get.mock.calls.filter(([path]) => path.endsWith('/arrival-revision')).length;
