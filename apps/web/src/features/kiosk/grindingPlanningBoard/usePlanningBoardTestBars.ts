@@ -91,12 +91,13 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       revision: result.sourceRevision ?? '', bars, read: latest.current.read,
       next: result.nextTestBarSequence ?? latest.current.activeOverlay?.next ?? nextSequence }));
   };
+  const savedItemId = (itemId: string) => outbox?.testBarIds?.[itemId.slice(5)]?.serverItemId ?? itemId;
   const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBar) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName' | 'mountedPalletNo'> = {}) => {
     if (disabled || isPendingPlanningTestBar(item)) return false;
     if (localOperationEnabled) {
       if (!data) return false;
       const id = item.itemId.slice(5);
-      const mapped = outbox?.testBarIds?.[id]?.serverItemId ?? item.itemId;
+      const mapped = savedItemId(item.itemId);
       const current = data.testBars?.find(b => b.itemId === mapped) ?? item;
       const intent = action === 'mount' || action === 'unmount' || action === 'complete' || action === 'incomplete' ? action : undefined;
       const operationType = action === 'rename' ? 'test-bar/name' : action === 'complete' || action === 'incomplete' ? 'test-bar/completion'
@@ -167,7 +168,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       onSaved: () => { setSelectedId(itemId); remember(bar, 'delete'); } });
     return accepted ? bar : undefined;
   };
-  const selected = selectedId && outbox?.testBarIds?.[selectedId.slice(5)]?.serverItemId || selectedId;
+  const selected = selectedId && savedItemId(selectedId);
   const previewRanks: NonNullable<PlanningBoardTestBarControls['previewRanks']> = ranks => {
     const id = ++pendingId.current;
     setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
@@ -267,7 +268,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     undo: (entry, done) => {
       if (!entry.testBarUndo) return false;
       const { item, action, restoreAfterItemId } = entry.testBarUndo;
-      const currentId = outbox?.testBarIds?.[item.itemId.slice(5)]?.serverItemId ?? item.itemId;
+      const currentId = savedItemId(item.itemId);
       // Another terminal may have put the bar back and mounted it since. Sending again would clear that mount.
       if ((action === 'complete' || action === 'incomplete') && bars.find(bar => bar.itemId === currentId)?.isCompleted === (action === 'complete')) {
         done();
