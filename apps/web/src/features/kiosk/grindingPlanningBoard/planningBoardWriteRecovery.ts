@@ -1,7 +1,8 @@
 import { grindingPlanningBoardLaneKey } from '@raspi-system/shared-types';
 
+import type { PlacementOperation } from './planningBoardPlacements';
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
-import type { AlternateRows, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
 export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
 
@@ -60,6 +61,12 @@ export const guardsLane = (write: LaneWrite, key: string) =>
 
 export const sharesLane = (a: PlanningBoardWrite, b: PlanningBoardWrite) =>
   a.laneResources?.some((resource) => b.laneResources?.some((other) => laneKey(resource) === laneKey(other))) ?? false;
+
+/** A placement names its own bars and is not checked against the whole lane, so after a completion only bars it changed without a known revision need the read. */
+export function placesUnreadBars({ payload }: PlacementOperation, affected: ReadonlySet<string>, answered: readonly GrindingPlanningBoardItem[] = []) {
+  const revisions = new Map(answered.map((piece) => [piece.itemId, piece.itemRevision]));
+  return payload.placements.some((group) => group.items.some((bar) => affected.has(bar.itemId) && revisions.get(bar.itemId) !== bar.itemRevision));
+}
 
 /** A machine lane holds thousands of bars, so look the IDs up in a set. */
 export function sharesId(a: readonly string[], b: readonly string[]) {
