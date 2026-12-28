@@ -63,7 +63,9 @@ jobs:
         id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # pull_request.base.sha can stay at the main the PR was opened against,
+          # so a PR that later took main in was charged with main's own changes.
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
