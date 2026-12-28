@@ -565,7 +565,7 @@ describe('KioskInspectionDrawingCreatePage', () => {
     await save();
 
     expect(apiMocks.createTemplate).toHaveBeenCalledExactlyOnceWith({
-      templateScope: 'three_key',
+      saveId: expect.any(String), templateScope: 'three_key',
       fhincd: 'PART-NEW',
       resourceCd: 'R001',
       processGroup: 'cutting',

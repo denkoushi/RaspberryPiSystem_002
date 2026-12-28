@@ -75,6 +75,22 @@ describe('part measurement template revise concurrency', () => {
     expect(await prisma.partMeasurementTemplate.count({ where: { fhincd: FHINCD } })).toBe(2 + saved.length);
   });
 
+  it.each(['single', 'group'])('配置記録なしの新規保存は同じ保存だけを再送できる (%s)', async (mode) => {
+    const service = new PartMeasurementTemplateService();
+    const visual = await prisma.partMeasurementVisualTemplate.create({ data: { name: FHINCD, drawingImageRelativePath: '/x.png', searchDigits: '' } });
+    const create = async (saveId: string) => {
+      const body = { saveId, fhincd: FHINCD, processGroup: 'CUTTING' as const, name: 'v1', items: items('v1'), visualTemplateId: visual.id };
+      if (mode === 'single') return [(await service.createTemplateVersion({ ...body, resourceCd: '1', failIfActiveExists: true })).id];
+      const result = await service.createInspectionDrawingTemplateSiblingGroup({ ...body, resourceCds: ['1', '2'] });
+      return result.templates.map(({ id }) => id);
+    };
+    const saveId = randomUUID();
+    const saved = await create(saveId);
+    expect(await create(saveId)).toEqual(saved);
+    await expect(create(randomUUID())).rejects.toMatchObject({ statusCode: 409 });
+    expect(await prisma.partMeasurementTemplate.count({ where: { fhincd: FHINCD } })).toBe(saved.length);
+  });
+
   it('まとめて保存がロックを待つ間に兄弟が個別に改版されたら、上書きせず 409 になる', async () => {
     const service = new PartMeasurementTemplateService();
     const visual = await prisma.partMeasurementVisualTemplate.create({ data: { name: FHINCD, drawingImageRelativePath: '/x.png', searchDigits: '' } });

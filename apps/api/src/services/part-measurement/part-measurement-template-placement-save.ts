@@ -48,7 +48,7 @@ export async function preparePlacementSave(
   tx: Prisma.TransactionClient,
   operation: string,
   body: { saveId?: string; placementFeedback?: PlacementFeedback; items: TemplateItemInput[] },
-  siblingGroupId?: string
+  siblings?: { groupId: string } | { resourceCds: string[] }
 ) {
   const { placementFeedback } = body;
   if (!placementFeedback && body.items.some((item) => item.placementOrigin)) {
@@ -64,18 +64,18 @@ export async function preparePlacementSave(
     include: drawingTemplateInclude
   });
   if (!placementFeedback) {
-    // 配置の runId がない改版は保存ID・元版・内容から版の UUIDv8 を決め、版自体を再送記録にする。
+    // 配置の runId がない保存は保存ID・元版・内容から版の UUIDv8 を決め、版自体を再送記録にする。
     const revisionId = (resourceCd = '') => {
       const hex = createHash('sha256').update(requestHash).update(resourceCd).digest('hex');
       return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
     };
     // 後から個別改版された資源も含め、今回の保存で作った版だけを引く。
-    const ids = siblingGroupId
-      ? (await tx.partMeasurementTemplate.findMany({
-        where: { siblingGroupId }, distinct: ['resourceCd'], select: { resourceCd: true }
-      })).map(({ resourceCd }) => revisionId(resourceCd))
-      : [revisionId()];
-    const replay = await findVersions(ids);
+    const resourceCds = siblings && ('resourceCds' in siblings
+      ? siblings.resourceCds
+      : (await tx.partMeasurementTemplate.findMany({
+        where: { siblingGroupId: siblings.groupId }, distinct: ['resourceCd'], select: { resourceCd: true }
+      })).map(({ resourceCd }) => resourceCd));
+    const replay = await findVersions(resourceCds?.map(revisionId) ?? [revisionId()]);
     return replay.length ? { replay } : { revisionId };
   }
   const versions = await tx.partMeasurementDrawingPlacementFeedback.findMany({

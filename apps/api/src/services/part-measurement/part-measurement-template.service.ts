@@ -587,6 +587,7 @@ export class PartMeasurementTemplateService {
     fkojun?: string;
     name: string;
     items: TemplateItemInput[];
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     visualTemplateId?: string | null;
     /** 既定 THREE_KEY（clone / 正本登録）。候補登録では FHINCD_RESOURCE / FHINMEI_ONLY */
@@ -648,7 +649,7 @@ export class PartMeasurementTemplateService {
     const visualId = params.visualTemplateId?.trim() || null;
 
     return prisma.$transaction(async (tx) => {
-      const { save, replay } = await preparePlacementSave(tx, 'create', params);
+      const { save, replay, revisionId } = await preparePlacementSave(tx, 'create', params);
       if (replay) return replay[0]!;
       let lineageLockHeld = false;
       if (isProductionThreeKeyLineage(templateScope, processGroup)) {
@@ -671,7 +672,7 @@ export class PartMeasurementTemplateService {
         {
           name: params.name,
           items: params.items,
-          save,
+          save, revisionId: revisionId?.(),
           visualTemplateId: visualId,
           selfInspectionMode: validated.mode,
           selfInspectionFixedCount: validated.fixedCount
@@ -689,6 +690,7 @@ export class PartMeasurementTemplateService {
     name: string;
     displayName?: string | null;
     items: TemplateItemInput[];
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     visualTemplateId?: string | null;
     selfInspectionMode?: SelfInspectionMode;
@@ -724,7 +726,7 @@ export class PartMeasurementTemplateService {
     const displayName = (params.displayName?.trim() || name).slice(0, 200);
 
     const result = await prisma.$transaction(async (tx) => {
-      const { save, replay } = await preparePlacementSave(tx, 'group-create', params);
+      const { save, replay, revisionId } = await preparePlacementSave(tx, 'group-create', params, { resourceCds });
       if (replay) return { group: replay[0]!.siblingGroup!, templates: replay };
       for (const resourceCd of resourceCds) {
         await acquireThreeKeyLineageTransactionLock(tx, fhincd, params.processGroup, resourceCd);
@@ -763,6 +765,7 @@ export class PartMeasurementTemplateService {
             name,
             items: params.items,
             save,
+            revisionId: revisionId?.(resourceCd),
             visualTemplateId,
             selfInspectionMode: validated.mode,
             selfInspectionFixedCount: validated.fixedCount,
@@ -805,7 +808,7 @@ export class PartMeasurementTemplateService {
       throw new ApiError(400, 'テンプレート項目が空です');
     }
     const result = await prisma.$transaction(async (tx) => {
-      const { save, replay, revisionId } = await preparePlacementSave(tx, `group-revise:${siblingGroupId}`, body, siblingGroupId);
+      const { save, replay, revisionId } = await preparePlacementSave(tx, `group-revise:${siblingGroupId}`, body, { groupId: siblingGroupId });
       if (replay) return { group: replay[0]!.siblingGroup!, templates: replay };
       const group = await tx.partMeasurementTemplateSiblingGroup.findUnique({
         where: { id: siblingGroupId }

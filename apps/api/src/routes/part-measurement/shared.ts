@@ -145,6 +145,7 @@ export function selfInspectionFieldsFromBody(body: {
 
 export const createTemplateBodySchema = z
   .object({
+    saveId: z.string().guid().optional(),
     templateScope: templateScopeSchema.optional().default('three_key'),
     fhincd: z.string().max(120),
     processGroup: processGroupSchema,
@@ -192,6 +193,7 @@ export const inspectionDrawingTemplateResourceCdsSchema = z
 
 export const createInspectionDrawingTemplateGroupBodySchema = z
   .object({
+    saveId: z.string().guid().optional(),
     fhincd: z.string().min(1).max(120),
     processGroup: processGroupSchema,
     resourceCds: inspectionDrawingTemplateResourceCdsSchema,

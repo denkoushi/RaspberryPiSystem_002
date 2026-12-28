@@ -1055,6 +1055,7 @@ export async function reviseKioskInspectionDrawingTemplate(
 
 export async function createKioskInspectionDrawingTemplateGroup(
   body: {
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     fhincd: string;
     processGroup: PartMeasurementProcessGroup;
@@ -1356,6 +1357,7 @@ export async function previewPartMeasurementDrawing(
 
 export async function createPartMeasurementTemplate(
   body: {
+    saveId?: string;
     placementFeedback?: PlacementFeedback;
     templateScope?: PartMeasurementTemplateScope;
     fhincd: string;

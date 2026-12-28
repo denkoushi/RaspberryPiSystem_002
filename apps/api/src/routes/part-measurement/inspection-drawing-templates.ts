@@ -71,6 +71,7 @@ export function registerInspectionDrawingTemplateRoutes(app: FastifyInstance, de
           fkojun: body.fkojun,
           name: body.name,
           displayName: body.displayName,
+          saveId: body.saveId,
           items: body.items,
           placementFeedback: body.placementFeedback,
           visualTemplateId: body.visualTemplateId,

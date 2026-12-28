@@ -297,15 +297,15 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
           message: '保存しました。一覧から続けて編集できます。'
         };
     }
-    if (ctx.submit) {
-      await ctx.submit(request, sentPoints);
-      return;
-    }
     const feedback = request.body.placementFeedback;
     const content = JSON.stringify(request, (key, value) => key === 'saveId' ? undefined : value);
     const saveId = previous?.content === content ? previous.saveId : feedback?.saveId ?? createHaizenClientRecordId();
     if (feedback) feedback.saveId = saveId;
-    else if (request.kind === 'revise' || request.kind === 'reviseGroup') request.body.saveId = saveId;
+    else request.body.saveId = saveId;
+    if (ctx.submit) {
+      await ctx.submit(request, sentPoints);
+      return;
+    }
     ctx.pendingSave.current = { content, saveId, upload };
     // 図面のファイルを送る時間は、回線によって長くなるので含めない
     timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT_MS);

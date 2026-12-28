@@ -160,18 +160,17 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
   const drawings = useInspectionDrawingVisualLibrary({ clientKey, tablet: true });
   const { filters, loading, error, setVisualName, setFhincd, setResourceCd, setProcessFilter } = library.templateLibrary;
   const { reload: reloadTemplates } = library.templateLibrary;
-  const { error: visualError, reload: reloadVisuals } = drawings;
+  const { reload: reloadVisuals } = drawings;
   useEffect(() => {
-    if (!error && !visualError) return;
     let offline = isLocalLinkOffline() || !canUseMobileNetwork();
     return subscribeCanSync(() => {
       const wasOffline = offline;
       offline = isLocalLinkOffline() || !canUseMobileNetwork();
       if (!wasOffline || offline) return;
-      if (error) reloadTemplates();
-      if (visualError) void reloadVisuals();
+      reloadTemplates();
+      void reloadVisuals();
     });
-  }, [error, reloadTemplates, reloadVisuals, visualError]);
+  }, [reloadTemplates, reloadVisuals]);
   // 行の描き直しは入力や切り替えに順番を譲る。
   const deferredTemplates = useDeferredValue(library.visibleTemplateRows);
   const deferredVisuals = useDeferredValue(drawings.visuals);

@@ -167,6 +167,21 @@ describe('KioskInspectionDrawingLibraryPage', () => {
     expect(history.getByText('v2 有効 R002')).toBeVisible();
   });
 
+  it('keeps the later versions of a detached resource out of the history of the group it left', async () => {
+    const current = { ...template, siblingGroupId: 'group', version: 3 };
+    const detachedBefore = { ...current, id: 'left-before', resourceCd: 'R002', version: 4, isActive: false };
+    const detachedNow = { ...detachedBefore, id: 'left-now', siblingGroupId: null, version: 5, isActive: true };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [current, detachedBefore, detachedNow] : [current, detachedNow])
+    );
+    renderPage();
+    const buttons = await screen.findAllByRole('button', { name: '履歴' });
+    fireEvent.click(buttons.find((button) => button.closest('tr')?.textContent?.includes('R001'))!);
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByText('v4 履歴 R002')).toBeVisible();
+    expect(history.queryByText('v5 有効 R002')).toBeNull();
+  });
+
   it('shows every version of the lineage in the history dialog even when the list loads only active ones', async () => {
     const oldVersion = { ...template, id: 'old-1', version: 0, isActive: false };
     apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
