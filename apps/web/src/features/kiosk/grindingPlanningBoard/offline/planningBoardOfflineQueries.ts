@@ -4,14 +4,16 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { isUnchanged, readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
+import { isStalePlanningBoardSnapshotError } from '../../../../api/hooks/production-schedule/stalePlanningBoardSnapshotError';
 import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
 import { useLatestCallback } from '../gantt/useLatestCallback';
 import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
+import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
+import { PlanningBoardChanges, StaleBoardRead } from './planningBoardChanges';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
-import { BoardPageMismatch, PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
 import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
 import { isChipKey } from './planningBoardSnapshotValidation';
@@ -20,7 +22,7 @@ import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { MachineSignalResourceUptime } from '../../../../api/domains/machine-signal';
 import type { DScheduleMinutesData } from '../../../../api/hooks/production-schedule/d-schedule-minutes';
 import type {
-  GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse,
+  GrindingPlanningBoardChangesResponse, GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse,
   GrindingPlanningBoardSeibanCandidatesResponse, GrindingPlanningBoardDueScopeSnapshot,
   GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceCapacityResponse,
   GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardProcessChipsRequest
@@ -57,7 +59,7 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
 }
 
 const INITIAL_BOARD_PAGE_SIZE = 160;
-const PARTIAL_SAVE_PAGE_STRIDE = 4;
+class BoardPageMismatch extends Error {}
 
 // Each participant has its own signal, including all pages/batches of that read.
 const responses = new WeakMap<AbortSignal, { fetchedAt: number | null }>();
@@ -83,13 +85,13 @@ function savedAuxiliary(auxiliary: BoardAuxiliary, key: string, scopeKey: string
 }
 
 /** This page's reads own their cancellation, generation and success reporting; no shared interceptors. */
-function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabledParam = true, refetchIntervalMs: number | false = 300_000, isolateScope = false) {
+function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabledParam = true, refetchIntervalMs: number | false = 300_000, isolateScope = false, changes?: PlanningBoardChanges) {
   const offline = usePlanningBoardOffline();
   const { gate, registerRead, publishRead, subscribeFreeze, persistence, restored } = offline;
   const chips = key === 'chips';
   const enabled = enabledParam && offline.enabled;
   const chipBoard = chips ? offline.chipBoard : undefined;
-  const latest = useRef({ fetcher, publishRead }); latest.current = { fetcher, publishRead };
+  const latest = useLatestBoard({ fetcher, publishRead });
   const [fetching, setFetching] = useState(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
   const scopeKey = useMemo(() => JSON.stringify(scope), [scope]);
@@ -100,7 +102,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     data: chips && restored ? savedAuxiliary(restored.auxiliary, key, scopeKey) as T : undefined,
     ...(chips ? { scopeKey, plant, source } : {}), isError: false, error: null
   }));
-  const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
+  const activeScope = useLatestBoard(scopeKey);
   const cancel = useLatestCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); });
   useLayoutEffect(() => cancel, [scopeKey, gate, enabled, chipBoard, cancel]);
   const mounted = useRef(true);
@@ -115,16 +117,16 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     const metadata = responses.get(participant.signal);
     if (metadata && data && typeof data === 'object') adopted.set(data, metadata);
     return data;
-  }, []);
+  }, [latest]);
   const persist = useCallback((data: unknown) => {
+    changes?.commit(data as GrindingPlanningBoardResponse);
     const metadata = data && typeof data === 'object' ? adopted.get(data) : undefined;
     if (metadata) persistence?.adopt(key, scopeKey, data, metadata.fetchedAt);
-  }, [key, persistence, scopeKey]);
+  }, [key, persistence, scopeKey, changes]);
   const commits = useRef(0);
   const commit = useCallback((data: unknown) => {
-    commits.current += 1;
-    if (mounted.current) { persist(data); setResult({ data: data as T, isError: false, error: null, scopeKey, plant, source }); latest.current.publishRead(gate.generation()); }
-  }, [scopeKey, gate, plant, source, persist]);
+    if (mounted.current) { persist(data); commits.current += 1; setResult({ data: data as T, isError: false, error: null, scopeKey, plant, source }); latest.current.publishRead(gate.generation()); }
+  }, [scopeKey, gate, plant, source, persist, latest]);
   useLayoutEffect(() => {
     if (!enabled) return;
     return registerRead(key, { read, commit });
@@ -141,8 +143,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     try {
       const data = await read(abort.signal);
       if (abort.signal.aborted || generation !== gate.generation() || scopeKey !== activeScope.current || commits.current !== commitsAtStart) return { data: undefined, isError: true, error: new Error('Stale read') };
-      commits.current += 1;
-      const next = { data, isError: false, error: null, scopeKey, plant, source }; if (mounted.current) { persist(data); setResult(next); latest.current.publishRead(generation); } return next;
+      const next = { data, isError: false, error: null, scopeKey, plant, source }; if (mounted.current) { persist(data); commits.current += 1; setResult(next); latest.current.publishRead(generation); } return next;
     } catch (error) {
       const next = { data: undefined, isError: true, error, scopeKey, plant, source };
       if (mounted.current && !abort.signal.aborted && !(error instanceof StaleBoardRead) && generation === gate.generation() && scopeKey === activeScope.current) {
@@ -158,7 +159,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     } finally {
       if (inFlight.current === abort) { inFlight.current = undefined; if (mounted.current) setFetching(false); }
     }
-  }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline]);
+  }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope]);
   const previousScope = useRef(scopeKey);
   const needsInitialRead = !chips && !result.data && !(isolateScope && result.isError && result.scopeKey === scopeKey);
   useEffect(() => {
@@ -191,8 +192,6 @@ function useRequest() {
       headers?: Record<string, string>;
       isCurrent?: () => boolean;
       staleError?: () => Error;
-      onNotModified?: (headers: Record<string, unknown>) => T;
-      onResponse?: (headers: Record<string, unknown>, data: T, status: number) => void;
     }): Promise<T> => {
     const generation = gate.generation(); const identity = getResolvedClientKey();
     const current = () => !signal.aborted && identity === getResolvedClientKey() && generation === gate.generation() && (options?.isCurrent?.() ?? true);
@@ -200,18 +199,13 @@ function useRequest() {
     const config = {
       signal, timeout: 15_000, params,
       headers: { ...PLANNING_BOARD_NO_CACHE_HEADERS, ...options?.headers },
-      ...(options?.onNotModified ? { validateStatus: (status: number) => (status >= 200 && status < 300) || status === 304 } : {}),
       ...(options?.background ? { kioskTelemetry: 'background' as const } : {})
     };
     const response = body === undefined ? await api.get<T>(path, config) : await api.post<T>(path, body, config);
     if (!current()) throw options?.staleError ? options.staleError() : new Error('Invalid board response');
     if (!isPlanningBoardFinalPath(response, path)) throw new Error('Redirected board response');
-    let data: T;
-    if (response.status === 304 && options?.onNotModified) {
-      data = options.onNotModified(response.headers);
-    } else if (response.status >= 200 && response.status < 300 && response.data && typeof response.data === 'object' && valid(response.data)) {
-      data = response.data;
-    } else {
+    const data = response.data;
+    if (!(response.status >= 200 && response.status < 300 && data && typeof data === 'object' && valid(data))) {
       throw new Error('Invalid board response');
     }
     if (!options?.background) {
@@ -219,41 +213,51 @@ function useRequest() {
       responses.set(signal, { fetchedAt: Number.isFinite(date) ? date : null });
     }
     if (!options?.background && (path.startsWith(base) || path === '/kiosk/production-schedule/resources' || path === '/kiosk/production-schedule/d-schedule-minutes')) reportRead(generation, response.headers.date);
-    options?.onResponse?.(response.headers, data, response.status);
     return data;
   };
 }
 
 export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options?: { refetchIntervalMs?: number | false }) {
-  const { persistence, localOperationEnabled, setChipBoard } = usePlanningBoardOffline();
+  const { persistence, gate, setChipBoard } = usePlanningBoardOffline();
   const request = useRequest();
-  const cacheRef = useRef<PlanningBoardPageCache | null>(null);
+  const [changes] = useState(() => new PlanningBoardChanges());
   const query = useOfflineRead('board', params, async (signal) => {
-    const cache = (cacheRef.current ??= new PlanningBoardPageCache());
-    return cache.read(params, (pageParams, pageOptions) => request<GrindingPlanningBoardResponse>(
-      base, signal, pageOptions.valid, pageParams, undefined, pageOptions
-    ), async (readPage) => {
-      const first = await readPage(0, INITIAL_BOARD_PAGE_SIZE);
-      persistence?.confirmSite(first.siteKey);
-      const items = [...first.items]; const seen = new Set(items.map((item) => item.itemId));
-      if (seen.size !== items.length) throw new BoardPageMismatch('Duplicate item');
-      let cursor = first.nextCursor; let previous = 0; let pageIndex = 0;
-      while (cursor != null) {
-        const next = Number(cursor);
-        if (!Number.isInteger(next) || next <= previous) throw new BoardPageMismatch('Invalid cursor');
-        const fetchedAt = responses.get(signal)?.fetchedAt;
-        if (fetchedAt !== undefined && pageIndex % PARTIAL_SAVE_PAGE_STRIDE === 0) {
-          void persistence?.store.save({ complete: false, board: { ...first, items: [...items], nextCursor: cursor },
-            scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
+    const { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces, includeMountedSeibans, fseibans } = params;
+    const filters = { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces, includeLoad: false };
+    if (completionFilter !== 'complete' && !includeMountedSeibans && !fseibans?.length) {
+      const generation = gate.generation();
+      return changes.read(JSON.stringify(filters), (body, isCurrent) => request<GrindingPlanningBoardChangesResponse>(
+        `${base}/changes`, signal, data => Array.isArray(data.chunks) && typeof data.siteKey === 'string' &&
+          typeof data.complete === 'boolean' && Number.isInteger(data.chunkCount) && data.chunkCount > 0 && !!data.fieldVersions && !!data.fields,
+        filters, body, { isCurrent, staleError: () => new StaleBoardRead() }
+      ), site => persistence?.confirmSite(site), () => !signal.aborted && generation === gate.generation());
+    }
+    for (let retry = false; ; retry = true) {
+      try {
+        const readPage = async (cursor: number, snapshotId?: string) => internPlanningBoard(await request<GrindingPlanningBoardResponse>(
+          base, signal, data => Array.isArray(data.items) && (cursor > 0 || (typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string')),
+          { ...params, includeLoad: false, cursor, pageSize: cursor ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE,
+            snapshotId, ...(cursor ? { boardFields: 'first' } : {}) }, undefined, { staleError: () => new StaleBoardRead() }
+        ), category);
+        const first = await readPage(0);
+        persistence?.confirmSite(first.siteKey);
+        const items = [...first.items]; const seen = new Set(items.map(item => item.itemId));
+        if (seen.size !== items.length) throw new BoardPageMismatch('Duplicate item');
+        let cursor = first.nextCursor; let previous = 0;
+        while (cursor != null) {
+          const next = Number(cursor);
+          if (!Number.isInteger(next) || next <= previous) throw new BoardPageMismatch('Invalid cursor');
+          const page = await readPage(next, first.snapshotId);
+          if (page.snapshotId !== first.snapshotId) throw new BoardPageMismatch('Changed snapshot');
+          for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
+          previous = next; cursor = page.nextCursor;
         }
-        const page = await readPage(next, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, first.snapshotId);
-        if (page.snapshotId !== first.snapshotId) throw new BoardPageMismatch('Changed snapshot');
-        for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
-        previous = next; cursor = page.nextCursor; pageIndex += 1;
+        return { ...first, items, nextCursor: null };
+      } catch (error) {
+        if (retry || !(error instanceof BoardPageMismatch || isStalePlanningBoardSnapshotError(error))) throw error;
       }
-      return { ...first, items, nextCursor: null };
-    }, { conditional: localOperationEnabled === true });
-  }, true, options?.refetchIntervalMs);
+    }
+  }, true, options?.refetchIntervalMs, false, changes);
   // A category switch can keep exactly the same part keys. Cancel chips while the new board loads.
   const chipBoard = query.data && !query.isPlaceholderData ? JSON.stringify([query.data.siteKey, params.category, params.plant, params.scheduleSource]) : undefined;
   useLayoutEffect(() => { setChipBoard?.(chipBoard); }, [chipBoard, setChipBoard]);

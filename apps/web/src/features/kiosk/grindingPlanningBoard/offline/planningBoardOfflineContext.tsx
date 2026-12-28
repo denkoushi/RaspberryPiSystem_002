@@ -5,10 +5,10 @@ import { api, getResolvedClientKey } from '../../../../api/client';
 import { isStalePlanningBoardSnapshotError } from '../../../../api/hooks/production-schedule/stalePlanningBoardSnapshotError';
 import { reportKioskException } from '../../errorTelemetry';
 
+import { StaleBoardRead } from './planningBoardChanges';
 import { createPlanningBoardConnectivity } from './planningBoardConnectivity';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
-import { StaleBoardRead } from './planningBoardPageCache';
 import { createPlanningBoardSnapshotStore, normalizeScope } from './planningBoardSnapshotStore';
 import { isChipKey } from './planningBoardSnapshotValidation';
 import { createPlanningBoardWriteGate, passThroughPlanningBoardWriteGate } from './planningBoardWriteGate';

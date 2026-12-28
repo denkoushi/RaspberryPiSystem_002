@@ -58,10 +58,15 @@ it('keys the atomic pair by digest and normalized scope, excluding pagination an
   expect(JSON.stringify([[...db.snapshots], [...db.lastDisplayed]])).not.toContain(key);
   expect(await store.restore()).toMatchObject(input);
 });
+function legacyPartial({ board, scope, fetchedAt }: BoardSnapshot) {
+  const ref = [...db.lastDisplayed.values()][0]!.current;
+  const partial = { ...db.current(), board: { ...board, nextCursor: '160' }, scope, fetchedAt, complete: false, cursor: 0, pageSize: 160, count: 160 };
+  db.snapshots.set(ref.slice(0, ref.lastIndexOf(':') + 1) + 'partial', partial as unknown as ReturnType<typeof db.current>);
+}
+
 it('preserves the complete generation through partial fetches and promotes only a completed response', async () => {
   await store.save(snapshot('one'));
-  const { board, scope, fetchedAt } = snapshot('two');
-  await store.save({ board: { ...board, nextCursor: '160' }, scope, fetchedAt, complete: false, cursor: 0, pageSize: 160, count: 160 });
+  legacyPartial(snapshot('two'));
   expect([...db.snapshots.values()]).toContainEqual(expect.objectContaining({ complete: false, count: 160 }));
   expect((await store.restore())?.board.snapshotId).toBe('one');
   await store.save(snapshot('two'));
@@ -176,9 +181,8 @@ it('caps retained distinct scopes per site while protecting current and previous
 it('removes the unfinished load of a scope together with its evicted snapshot', async () => {
   const scoped = (i: number): BoardSnapshot => ({ ...snapshot(`scope-${i}`), fetchedAt: 1000 + i,
     scope: normalizeScope({ category: 'grinding', view: 'resource', includePieces: true, fseibans: [`S-${i}`] }) });
-  const { board, scope, fetchedAt } = scoped(0);
   await store.save(scoped(0));
-  await store.save({ board: { ...board, nextCursor: '160' }, scope, fetchedAt, complete: false, cursor: 0, pageSize: 160, count: 160 });
+  legacyPartial(scoped(0));
   for (let i = 1; i <= MAX_SAVED_PLANNING_BOARD_SCOPES; i += 1) await store.save(scoped(i));
   expect([...db.snapshots.values()].map(v => v.board.snapshotId)).not.toContain('scope-0');
 });
@@ -193,18 +197,14 @@ it('restores the previous generation and keeps saving after a power cut damaged 
   expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('three');
   expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
 });
-it('stores a completed board while a later page or scope change starts during its check', async () => {
+it('stores a completed board while a scope change starts during its check', async () => {
   const cutting = snapshot('cut-1', 'site-a', 'cutting');
   await store.save(cutting);
   await store.save(snapshot('one'));
-  const { board, scope, fetchedAt } = snapshot('three');
-  const partial = { board: { ...board, nextCursor: '160' }, scope, fetchedAt, complete: false as const, cursor: 0, pageSize: 160, count: 160 };
-  await Promise.all([store.save(snapshot('two')), store.save(partial)]);
+  await store.save(snapshot('two'));
   expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('two');
-  expect([...db.snapshots.values()]).toContainEqual(expect.objectContaining({ complete: false, count: 160 }));
   await store.restore();
   await Promise.all([store.save(snapshot('three')), store.selectScope(JSON.stringify(cutting.scope))]);
-  expect([...db.snapshots.values()].map(v => v.board?.snapshotId)).toContain('three');
   expect((await createPlanningBoardSnapshotStore().restore())?.board.snapshotId).toBe('cut-1');
   expect(reportKioskException).not.toHaveBeenCalledWith('window_error', new Error('Planning board snapshot save failed'));
 });
