@@ -11,6 +11,7 @@ related_code:
   - scripts/ci/validate_deploy_impact.py
   - scripts/deploy/terminal_profile_registry.py
   - .github/workflows/ci.yml
+  - .github/workflows/deploy-impact.yml
 related_docs:
   - ../plans/risk-based-four-stage-quality-gates-execplan.md
   - ../guides/ci-branch-protection.md
@@ -100,3 +101,15 @@ reopen, branch update), it fails with a dedicated message; comment
 `@dependabot rebase` or re-run a Dependabot-triggered run. Docker image and workflow bumps still need a
 human-written table. Merging remains a human decision; major updates are still
 split out by hand.
+
+## Addendum 2026-12-28: declaration check moved out of `ci.yml`
+
+`ci.yml` listened to `edited`, so each description edit cancelled or repeated
+the whole suite for an unchanged commit: 30 runs on 17 of 47 merged PRs between
+2026-12-26 and 2026-12-28, about 99 minutes of waiting. The declaration check
+now runs in `.github/workflows/deploy-impact.yml` as the fixed check
+`deploy-impact`, which alone listens to `edited`. The rules, the classifier, and
+the Dependabot handling are unchanged; the generated declaration appears in the
+`deploy-impact` job summary. The ruleset must require `deploy-impact`, because
+`ci-required` no longer covers the declaration. A wrong declaration still blocks
+the merge but no longer stops the tests from running.
