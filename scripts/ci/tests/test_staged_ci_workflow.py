@@ -107,6 +107,11 @@ class StagedCiWorkflowTests(unittest.TestCase):
         # The ruleset requires this fixed name, so the job must always report.
         self.assertIn("    name: deploy-impact\n", job)
         self.assertNotRegex(job, r"(?m)^    if:")
+        # A mistyped step condition would skip the check and still report success.
+        self.assertEqual(
+            re.findall(r"(?m)^        if: (.+)$", job),
+            ["${{ github.event_name == 'pull_request' }}"] * 3,
+        )
         self.assertIn("scripts/ci/classify_event_changes.py", job)
         self.assertIn('--format json > "$RUNNER_TEMP/ci-classification.json"', job)
         self.assertIn("scripts/ci/validate_deploy_impact.py", job)
