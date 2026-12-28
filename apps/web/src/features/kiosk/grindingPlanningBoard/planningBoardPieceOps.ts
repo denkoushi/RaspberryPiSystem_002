@@ -6,16 +6,17 @@ export class PieceOperationBlockedError extends Error {
   constructor(message: string, readonly failure = false) { super(message); }
 }
 
-// Show the returned pieces in place of the parent's old bars.
+// Show the returned pieces in place of the parent's old bars. Every pass over the board compares rows by position,
+// so a returned piece keeps its row and only new pieces join, right after the parent's last one.
 export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[], result: SessakuPiecesMutationResponse) {
   const { parentItemId, pieceSetVersion } = result;
   const pieces = result.pieces.length || !result.parentItem ? result.pieces : [result.parentItem];
   if (!pieces.length) return items;
   const previous = new Map(items.filter((item) => item.itemId === parentItemId || item.parentItemId === parentItemId).map((item) => [item.itemId, item]));
-  return [...items.filter((item) => !previous.has(item.itemId)), ...pieces.map((piece) => {
+  const saved = new Map(pieces.map((piece) => {
     const sameItem = previous.get(piece.itemId);
     const readFields = sameItem ?? previous.get(parentItemId) ?? (piece.itemId === parentItemId ? previous.values().next().value : undefined);
-    return { ...piece, pieceSetVersion,
+    const row = { ...piece, pieceSetVersion,
       arrived: piece.arrived ?? readFields?.arrived,
       waitingForPair: piece.waitingForPair ?? readFields?.waitingForPair,
       isFirstProcess: piece.isFirstProcess ?? readFields?.isFirstProcess,
@@ -36,7 +37,21 @@ export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[
         countingStartedAt: piece.countingStartedAt ?? sameItem.countingStartedAt
       } : {})
     };
-  })];
+    // The board response leaves out what it does not know. An undefined field here would make the same row look changed.
+    for (const key of Object.keys(row) as (keyof typeof row)[]) if (row[key] === undefined) delete row[key];
+    return [piece.itemId, row as T] as const;
+  }));
+  const rows: T[] = [];
+  let end: number | undefined;
+  for (const item of items) {
+    if (!previous.has(item.itemId)) { rows.push(item); continue; }
+    const row = saved.get(item.itemId);
+    if (row) rows.push(row);
+    saved.delete(item.itemId);
+    end = rows.length;
+  }
+  rows.splice(end ?? rows.length, 0, ...saved.values());
+  return rows;
 }
 
 export async function runPieceOpMutation(params: {
