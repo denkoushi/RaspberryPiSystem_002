@@ -87,17 +87,21 @@ export async function findMaterialArrivalStatusByPart(
   const rowsByKey = new Map<string, PurchaseArrivalRow[]>();
   if (pairs.size > 0) {
     const all = [...pairs.values()];
-    // 組が2万件近くになる呼び出しがある。1組ずつの引数にせず、配列2つで1回に問い合わせる
+    // 組が2万件近くになる呼び出しがある。配列2つで1回に問い合わせる。
+    // OFFSET 0 で組ごとに索引を引かせる(ふつうの JOIN は購買の表を全部読んで並べ替える計画になり、3倍以上かかる)
     const rows = await prisma.$queryRaw<
       Array<{ seiban: string; matchKey: string; raw: string; purchaseStatus: string | null }>
     >`
-      SELECT p."seiban", p."purchasePartCodeMatchKey" AS "matchKey",
-             p."purchasePartCodeRaw" AS "raw", p."purchaseStatus"
-      FROM "PurchaseOrderLookupRow" p
-      JOIN unnest(${all.map(({ seiban }) => seiban)}::text[], ${all.map(({ matchKey }) => matchKey)}::text[]) AS pair("seiban", "matchKey")
-        ON p."seiban" = pair."seiban" AND p."purchasePartCodeMatchKey" = pair."matchKey"
-      WHERE p."sourceCsvDashboardId" = ${PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID}
-        AND p."purchaseStatus" IS NOT NULL
+      SELECT p.*
+      FROM unnest(${all.map(({ seiban }) => seiban)}::text[], ${all.map(({ matchKey }) => matchKey)}::text[]) AS pair("seiban", "matchKey")
+      CROSS JOIN LATERAL (
+        SELECT l."seiban", l."purchasePartCodeMatchKey" AS "matchKey", l."purchasePartCodeRaw" AS "raw", l."purchaseStatus"
+        FROM "PurchaseOrderLookupRow" l
+        WHERE l."seiban" = pair."seiban" AND l."purchasePartCodeMatchKey" = pair."matchKey"
+          AND l."sourceCsvDashboardId" = ${PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID}
+          AND l."purchaseStatus" IS NOT NULL
+        OFFSET 0
+      ) p
     `;
     for (const row of rows) {
       const key = `${row.seiban.trim()}\t${row.matchKey.trim()}`;

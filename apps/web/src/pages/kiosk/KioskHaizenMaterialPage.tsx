@@ -40,7 +40,10 @@ export function KioskHaizenMaterialPage() {
   const updatedAt = overview.dataUpdatedAt || Infinity;
   const now = Date.now();
   const openShelf = (shelf: string) => navigate('/kiosk/inventory/haizen', { state: { shelf } });
-  const unavailable = !overview.data?.unplaced || !view.data;
+  // 控えはほかの表示と共通なので、材料だけまだ受け取っていないことがある。印の無い表を入荷済みと読ませない
+  const materialMissing = !material && !overview.data?.materialError;
+  const materialFailed = overview.data?.materialError || (materialMissing && overview.isError);
+  const unavailable = !overview.data?.unplaced || !view.data || (materialMissing && !overview.isError);
   const failed = overview.isError || master.isError || view.isError;
   const loading = overview.isPending || view.isPending || master.isPending;
   const toggleSeiban = (fseiban: string | null) => setOpenSeibans(previous => {
@@ -61,7 +64,7 @@ export function KioskHaizenMaterialPage() {
       <span className="w-[76px] shrink-0 text-right text-[13px] tabular-nums text-inv-faint">{loading ? '読込中…' : Number.isFinite(updatedAt) ? `${formatHaizenClock(updatedAt)} 更新` : '—'}</span>
     </div>
     {failed && <div role="alert" className="flex items-center gap-3 text-inv-red">配膳情報を更新できません。<button type="button" className={invButton} onClick={() => { void overview.refetch(); void master.refetch(); void view.refetch(); }}>再読込</button></div>}
-    {overview.data?.materialError && <div role="alert" className="flex items-center gap-3 text-inv-red">材料の入荷状況を取得できません。<button type="button" className={invButton} onClick={() => void overview.refetch()}>再読込</button></div>}
+    {overview.data && materialFailed && <div role="alert" className="flex items-center gap-3 text-inv-red">材料の入荷状況を取得できません。<button type="button" className={invButton} onClick={() => void overview.refetch()}>再読込</button></div>}
     <div className="min-h-0 flex-1 overflow-y-auto pb-1">
       {unavailable ? <p className="py-12 text-center text-inv-muted">{loading ? '配膳情報を読み込んでいます…' : '配膳情報を取得できません'}</p> : groups.length === 0 ? <p className="py-12 text-center text-inv-muted">表示する部品がありません</p> : <div className={`${invPanel} divide-y divide-inv-line`}>
         {groups.map(({ fseiban, machineName, dueDate, rows, verified, placed }) => {

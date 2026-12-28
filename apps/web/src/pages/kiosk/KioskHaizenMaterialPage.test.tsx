@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { applyBucketDiff } from '../../api/bucketDiff';
 import { getHaizenMaterialView, getMobilePlacementRegisteredShelves, syncHaizenOverview } from '../../api/domains/mobile-placement';
 import { SCHEDULE_SOURCE_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardScheduleSource';
 
@@ -26,8 +27,9 @@ const part = { fseiban: 'BA1', productNo: '100', fhincd: 'UP1', fhinmei: '未配
 const arrival: HaizenMaterialArrivalItem = { fseiban: 'BA1', fhincd: 'K1', status: 'ordered', basis: 'material' };
 const lists = { placed: { ...snapshot(rows), truncated: false }, unplaced: snapshot([part]) };
 let client: QueryClient;
-const mount = () => {
+const mount = (seed?: () => void) => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  seed?.();
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/materials']}><Routes>
     <Route path="/materials" element={<KioskHaizenMaterialPage />} />
     <Route path="/kiosk/inventory/haizen" element={<p>配膳の場所の画面</p>} />
@@ -151,5 +153,17 @@ describe('KioskHaizenMaterialPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /BA1/ }));
     expect(screen.getByText('先の部品')).toBeInTheDocument();
     expect(screen.queryByText('材料未入荷')).not.toBeInTheDocument();
+  });
+  it('does not pass off a due-order snapshot as arrived material', async () => {
+    let fail!: () => void;
+    vi.mocked(syncHaizenOverview).mockReturnValue(new Promise((_resolve, reject) => { fail = () => reject(new Error('offline')); }));
+    mount(() => client.setQueryData(['mobile-placement', 'haizen-overview', 'snapshot'], {
+      placed: applyBucketDiff(undefined, lists.placed), unplaced: applyBucketDiff(undefined, lists.unplaced), truncated: false, materialError: false
+    }));
+    await waitFor(() => expect(syncHaizenOverview).toHaveBeenCalled());
+    expect(screen.getByText('配膳情報を読み込んでいます…')).toBeInTheDocument();
+    fail();
+    await screen.findByText('材料の入荷状況を取得できません。');
+    expect(await screen.findByRole('button', { name: /BA1/ })).toBeInTheDocument();
   });
 });
