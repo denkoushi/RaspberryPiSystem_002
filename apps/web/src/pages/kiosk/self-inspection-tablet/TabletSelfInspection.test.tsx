@@ -526,6 +526,33 @@ it('ブラウザーが「つながっていない」と判断していても、�
   }
 });
 
+async function inputWhileOffline() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  api.autosave.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  await act(() => vi.advanceTimersByTimeAsync(8000));
+  expect(api.autosave).toHaveBeenCalledTimes(4);
+  expect(await screen.findByText('下書き 未同期')).toBeInTheDocument();
+}
+
+it('通信が切れて届かなかった自動保存は、入力を変えなくても、つながると15秒以内に届く', async () => {
+  await inputWhileOffline();
+  api.autosave.mockResolvedValue(draft);
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  expect(await screen.findByText(/^下書き 自動保存済/)).toBeInTheDocument();
+});
+
+it('自動保存が届かない間も、「入力を保存」は15秒を待たずに確定の要求を出す', async () => {
+  await inputWhileOffline();
+  api.create.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
+  press('入力を保存');
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+});
+
 it('サーバーが断った自動保存は送り直さない', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   api.autosave.mockRejectedValue(refused(409));

@@ -209,7 +209,7 @@ function DetailTable({
                       outOfTolerance ? 'text-red-100' : missing ? 'text-amber-100' : 'text-white'
                     )}
                   >
-                    <span className="whitespace-nowrap text-[1.75rem] font-bold leading-none max-[1399px]:text-xl">{operatorDisplay}</span>
+                    <span className="whitespace-nowrap text-[1.75rem] font-bold leading-none max-[1399px]:text-2xl max-[1023px]:text-xl">{operatorDisplay}</span>
                     {!isJudgement && value.value && value.unit ? (
                       <span className="ml-1 text-xs text-current/75">{value.unit}</span>
                     ) : null}
@@ -222,7 +222,7 @@ function DetailTable({
                         : 'text-sky-100'
                     )}
                   >
-                    <span className="whitespace-nowrap text-[1.75rem] font-bold leading-none max-[1399px]:text-xl">{inspectorDisplay}</span>
+                    <span className="whitespace-nowrap text-[1.75rem] font-bold leading-none max-[1399px]:text-2xl max-[1023px]:text-xl">{inspectorDisplay}</span>
                     {!isJudgement && value.inspectorValue && value.unit ? (
                       <span className="ml-1 text-xs text-current/75">{value.unit}</span>
                     ) : null}

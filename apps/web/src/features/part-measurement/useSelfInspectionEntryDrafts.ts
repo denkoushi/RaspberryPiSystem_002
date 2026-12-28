@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useUpsertSelfInspectionDraftEntry } from '../../api/hooks';
+import { isRetryableHttpError } from '../../lib/retryable-http-error';
 
 import { isSelfInspectionEntryDraftDirty } from './selfInspectionEntryDraft';
 import { buildSelfInspectionOutOfToleranceAcknowledgements } from './selfInspectionOutOfToleranceUiState';
@@ -17,6 +18,9 @@ import { resolveSelfInspectionTemplateItemInputStatus } from './selfInspectionTe
 import { shouldAutosaveSelfInspectionDraftEntry } from './shouldAutosaveSelfInspectionDraftEntry';
 
 import type { SelfInspectionLotEntryDto, SelfInspectionSessionDetailDto } from './types';
+
+/** 通信のせいで下書きの自動保存が3回の送り直しまで失敗したとき、つながったかを見るために送り直す間隔。 */
+const AUTOSAVE_RESEND_INTERVAL_MS = 15_000;
 
 export function buildMeasurementValuePayload(
   session: SelfInspectionSessionDetailDto,
@@ -138,10 +142,15 @@ export function useSelfInspectionEntryDrafts({
   const measurementActorAuthenticationId = activeMeasurementActorAuthentication?.id;
 
   const flushAutosave = useCallback(() => pendingAutosave.current?.(), []);
+  const screenAlive = useRef(true);
+  useEffect(() => {
+    screenAlive.current = true;
+    return () => { screenAlive.current = false; };
+  }, []);
   /**
    * 送信中の自動保存が終わるまで待つ。保存ボタンが古い版で送って 409 になるのを防ぐ。
    * 呼ぶ側は待つ前に persistInFlightRef を立て、新しい自動保存が始まらないようにする。
-   * 通信が切れている間も待つ。先に確定を並べると、つながったとき自動保存と同時に出て 409 になる。
+   * 送り直しの間は待たない。通信が切れた失敗の後の15秒の待ちは送信中に数えず、確定の保存が先に進める。
    */
   const waitForAutosaveIdle = useCallback(async () => {
     while (autosaveInFlight.current) await autosaveInFlight.current;
@@ -153,8 +162,10 @@ export function useSelfInspectionEntryDrafts({
     setDraftAutosaveStatus('idle');
     setDraftAutosaveAtLabel(null);
     window.addEventListener('pagehide', flushAutosave);
+    window.addEventListener('online', flushAutosave);
     return () => {
       window.removeEventListener('pagehide', flushAutosave);
+      window.removeEventListener('online', flushAutosave);
       flushAutosave();
     };
   }, [flushAutosave, sessionKey]);
@@ -196,7 +207,12 @@ export function useSelfInspectionEntryDrafts({
     }
 
     const send = () => {
-      if (pendingAutosave.current !== send || persistInFlightRef.current) return;
+      if (pendingAutosave.current !== send) return;
+      if (persistInFlightRef.current) {
+        // 確定の保存が失敗しても、後でまた送られるように待ち直す
+        if (screenAlive.current) window.setTimeout(send, AUTOSAVE_RESEND_INTERVAL_MS);
+        return;
+      }
       if (autosaveInFlight.current) {
         void autosaveInFlight.current.then(send);
         return;
@@ -230,8 +246,13 @@ export function useSelfInspectionEntryDrafts({
           setDraftAutosaveAtLabel(new Date().toTimeString().slice(0, 8));
           setDraftAutosaveStatus('saved');
         }
-      }).catch(() => {
-        if (latestSessionRef.current?.id === session.id && selectedIndexRef.current === selectedEntryIndex && !pendingAutosave.current) setDraftAutosaveStatus('unsynced');
+      }).catch((error: unknown) => {
+        if (latestSessionRef.current?.id !== session.id || selectedIndexRef.current !== selectedEntryIndex || pendingAutosave.current) return;
+        setDraftAutosaveStatus('unsynced');
+        // 通信のせいなら、つながるまで同じ内容を送り直す。サーバーが断った失敗は送り直さない。
+        if (!isRetryableHttpError(error) || !screenAlive.current) return;
+        pendingAutosave.current = send;
+        window.setTimeout(send, AUTOSAVE_RESEND_INTERVAL_MS);
       }).finally(() => {
         autosaveInFlight.current = null;
       });
