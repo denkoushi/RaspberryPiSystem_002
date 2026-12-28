@@ -298,14 +298,25 @@ export async function waitLocalReady(dev) {
   const p = dev.page;
   await p.waitForFunction((key) => localStorage.getItem('kiosk.local-operation.enabled:' + key) === 'true' && Boolean(navigator.serviceWorker.controller), dev.key, { timeout: 90_000 });
   await until('端末の中の写し', () => p.evaluate(async () => {
-    if (!(await indexedDB.databases()).some((db) => db.name === 'kiosk-planning-board-offline')) return false;
-    const db = await new Promise((ok, ng) => { const o = indexedDB.open('kiosk-planning-board-offline'); o.onsuccess = () => ok(o.result); o.onerror = () => ng(o.error); });
+    // 今の版は -chunks(見出しと部品に分かれた形)、前の版は1つの塊で持つ。今の版は古い場所を読まないので、-chunks があればそちらだけを見る
+    const OLD = 'kiosk-planning-board-offline', NEW = OLD + '-chunks';
+    const names = (await indexedDB.databases()).map((db) => db.name), name = names.includes(NEW) ? NEW : OLD;
+    if (!names.includes(name)) return false;
+    const db = await new Promise((ok, ng) => { const o = indexedDB.open(name); o.onsuccess = () => ok(o.result); o.onerror = () => ng(o.error); });
     try {
-      return await new Promise((ok, ng) => {
-        const r = db.transaction('snapshots').objectStore('snapshots').getAll();
-        r.onsuccess = () => ok(r.result.some((x) => x.complete && x.board.items.length > 0));
-        r.onerror = () => ng(r.error);
-      });
+      const tx = db.transaction([...db.objectStoreNames]);
+      const read = (store, method, key) => new Promise((ok, ng) => { const r = tx.objectStore(store)[method](key); r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); });
+      const heads = (await read('snapshots', 'getAll')).filter((x) => x.complete);
+      // 古い場所は、前の版の残りで通らないように、この画面を開いた後に取った物だけ
+      if (name === OLD) return heads.some((x) => x.board.items.length > 0 && x.fetchedAt >= performance.timeOrigin);
+      for (const h of heads) { // 見出しが指す部品が全部あり、行の数も見出しと同じ
+        const rows = await Promise.all(h.chunks.map((c) => read('parts', 'get', c.key)));
+        if (!h.chunks.length || h.chunks.length !== h.chunkCount || !h.chunks.some((c) => c.count > 0)) continue;
+        if (!rows.every((part, i) => part?.version === h.chunks[i].version && part.items.length === h.chunks[i].count)) continue;
+        const rest = [...Object.values(h.fields), ...Object.values(h.auxiliary).map((a) => a.key), ...(h.frozen ? [h.frozen] : [])];
+        if ((await Promise.all(rest.map((key) => read('parts', 'get', key)))).every(Boolean)) return true;
+      }
+      return false;
     } finally { db.close(); }
   }), Boolean, 60_000);
 }

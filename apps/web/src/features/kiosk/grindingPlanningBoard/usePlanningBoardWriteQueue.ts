@@ -7,7 +7,7 @@ import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRe
 import { PieceOperationBlockedError, withPieceOpResult } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedFields } from './planningBoardWriteProjection';
-import { guardsLane, laneKey, overlap, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, viewedLaneGuard, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
+import { guardsLane, laneKey, overlap, placesUnreadBars, readRefreshedBoard, requireViewedLanes, sameBoardView, sharesLane, viewedLaneGuard, waitForPlanningBoardRead } from './planningBoardWriteRecovery';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { Confirmed } from './offline/planningBoardOutbox';
@@ -446,7 +446,8 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 ? new Set([...(next.laneResources ?? []), ...changedRows.map(planningBoardItemResource)].map(laneKey)) : unproven;
               const error = staleWrite();
               // A regular row's completion and undo only send its stable source row ID.
-              const dependsOnRead = (pending: PlanningBoardWrite) => Boolean(itemRefresh &&
+              const dependsOnRead = (pending: PlanningBoardWrite) => (next.itemWrite?.rowCompletion || next.itemWrite?.pieceParent) && pending.localRequest?.operationType === 'placements'
+                ? placesUnreadBars(pending.localRequest, affected, result.pieceSet?.pieces) : Boolean(itemRefresh &&
                 !(next.itemWrite?.rowCompletion && pending.itemWrite?.rowCompletion) &&
                 !(next.itemWrite?.pieceParent && next.itemWrite.pieceParent === pending.itemWrite?.pieceParent) && (overlap(next, pending, true) ||
                 pending.itemIds.some((id) => affected.has(id)) || (part && pending.itemWrite?.part === part))) ||
