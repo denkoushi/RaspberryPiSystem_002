@@ -362,7 +362,7 @@ prepare_storage() { # /app/storage の元(overlay の下側)。API は箱の中�
 start_boxes() {
   local sha=$1
   podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-api --read-only --cap-drop ALL --security-opt no-new-privileges --init \
-    --restart always --memory 3g --memory-swap 3g --cpus 2 --env-file "$K/api.env" \
+    --restart always --memory 3g --memory-swap 3g --cpus 4 --env-file "$K/api.env" \
     --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g \
     --tmpfs /app/alerts:rw,nosuid,nodev,mode=1777,size=64m --tmpfs /app/power-actions:rw,nosuid,nodev,mode=1777,size=64m \
     --tmpfs /app/config:rw,nosuid,nodev,mode=1777,size=64m --tmpfs /opt/backups:rw,nosuid,nodev,mode=1777,size=256m \
