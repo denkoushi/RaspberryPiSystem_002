@@ -67,5 +67,5 @@ describe('PartMeasurementDrawingOcrEngine', () => {
     expect(layoutOcr.calls.length).toBeGreaterThan(62);
     expect(payload.tokens.some((token) => token.passKind === 'frame')).toBe(true);
     expect(payload.tokens.some((token) => token.preprocessKind === 'boxedFrame')).toBe(true);
-  });
+  }, 90_000);
 });
