@@ -47,18 +47,37 @@ export const drawingTemplateInclude = {
 export async function preparePlacementSave(
   tx: Prisma.TransactionClient,
   operation: string,
-  body: { placementFeedback?: PlacementFeedback; items: TemplateItemInput[] }
+  body: { saveId?: string; placementFeedback?: PlacementFeedback; items: TemplateItemInput[] },
+  siblingGroupId?: string
 ) {
   const { placementFeedback } = body;
-  if (!placementFeedback) {
-    if (body.items.some((item) => item.placementOrigin)) {
-      throw new ApiError(400, '点の出所には保存情報が必要です');
-    }
-    return {};
+  if (!placementFeedback && body.items.some((item) => item.placementOrigin)) {
+    throw new ApiError(400, '点の出所には保存情報が必要です');
   }
-  const { saveId } = placementFeedback;
+  const saveId = placementFeedback?.saveId ?? body.saveId;
+  if (!saveId) return {};
   const requestHash = createHash('sha256').update(JSON.stringify([operation, body])).digest('hex');
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${saveId}::text, 0))`;
+  const findVersions = (ids: string[]) => tx.partMeasurementTemplate.findMany({
+    where: { id: { in: ids } },
+    orderBy: { resourceCd: 'asc' },
+    include: drawingTemplateInclude
+  });
+  if (!placementFeedback) {
+    // 配置の runId がない改版は保存ID・元版・内容から版の UUIDv8 を決め、版自体を再送記録にする。
+    const revisionId = (resourceCd = '') => {
+      const hex = createHash('sha256').update(requestHash).update(resourceCd).digest('hex');
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+    };
+    // 後から個別改版された資源も含め、今回の保存で作った版だけを引く。
+    const ids = siblingGroupId
+      ? (await tx.partMeasurementTemplate.findMany({
+        where: { siblingGroupId }, distinct: ['resourceCd'], select: { resourceCd: true }
+      })).map(({ resourceCd }) => revisionId(resourceCd))
+      : [revisionId()];
+    const replay = await findVersions(ids);
+    return replay.length ? { replay } : { revisionId };
+  }
   const versions = await tx.partMeasurementDrawingPlacementFeedback.findMany({
     where: { saveId, action: 'VERSION_SAVED' },
     select: { eventKey: true, templateId: true }
@@ -67,11 +86,7 @@ export async function preparePlacementSave(
   if (versions.some(({ eventKey }) => !eventKey.endsWith(':' + requestHash))) {
     throw new ApiError(409, '保存IDが別の保存に使用されています');
   }
-  const replay = await tx.partMeasurementTemplate.findMany({
-    where: { id: { in: versions.map(({ templateId }) => templateId!) } },
-    orderBy: { resourceCd: 'asc' },
-    include: drawingTemplateInclude
-  });
+  const replay = await findVersions(versions.map(({ templateId }) => templateId!));
   return { replay };
 }
 

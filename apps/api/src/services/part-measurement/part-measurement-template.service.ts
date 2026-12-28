@@ -226,6 +226,7 @@ async function insertNextTemplateVersionInTransaction(
   content: {
     name: string;
     items: TemplateItemInput[];
+    revisionId?: string;
     save?: PlacementSave;
     sourceTemplateId?: string;
     sourceTemplateIds?: string[];
@@ -275,6 +276,7 @@ async function insertNextTemplateVersionInTransaction(
   const points: Parameters<typeof recordPlacementSave>[1]['points'] = [];
   const template = await tx.partMeasurementTemplate.create({
     data: {
+      id: content.revisionId,
       templateScope,
       fhincd: persistedFhincd,
       processGroup,
@@ -513,21 +515,9 @@ export class PartMeasurementTemplateService {
   /** キオスク検査図面テンプレの改版（有効版かつ図面対象のみ） */
   async reviseKioskInspectionDrawingTemplate(
     sourceTemplateId: string,
-    body: {
-      name: string;
-      items: TemplateItemInput[];
-      placementFeedback?: PlacementFeedback;
-      visualTemplateId?: string | null;
-      selfInspectionMode?: SelfInspectionMode;
-      selfInspectionFixedCount?: number | null;
-      selfInspectionSampleSize?: number | null;
-      detachFromSiblingGroup?: boolean;
-    }
+    body: Omit<Parameters<PartMeasurementTemplateService['reviseActiveTemplate']>[1], 'candidateFhinmei'>
   ) {
-    const source = await this.getKioskInspectionDrawingTemplateById(sourceTemplateId);
-    if (!source.isActive && !body.placementFeedback) {
-      throw new ApiError(409, '無効なテンプレートは編集できません。有効版を選び直してください。');
-    }
+    await this.getKioskInspectionDrawingTemplateById(sourceTemplateId);
     return this.reviseActiveTemplate(sourceTemplateId, body);
   }
 
@@ -802,6 +792,7 @@ export class PartMeasurementTemplateService {
       sourceTemplateId?: string;
       name: string;
       items: TemplateItemInput[];
+      saveId?: string;
       placementFeedback?: PlacementFeedback;
       visualTemplateId?: string | null;
       selfInspectionMode?: SelfInspectionMode;
@@ -814,7 +805,7 @@ export class PartMeasurementTemplateService {
       throw new ApiError(400, 'テンプレート項目が空です');
     }
     const result = await prisma.$transaction(async (tx) => {
-      const { save, replay } = await preparePlacementSave(tx, `group-revise:${siblingGroupId}`, body);
+      const { save, replay, revisionId } = await preparePlacementSave(tx, `group-revise:${siblingGroupId}`, body, siblingGroupId);
       if (replay) return { group: replay[0]!.siblingGroup!, templates: replay };
       const group = await tx.partMeasurementTemplateSiblingGroup.findUnique({
         where: { id: siblingGroupId }
@@ -872,6 +863,7 @@ export class PartMeasurementTemplateService {
             name,
             items: body.items,
             save,
+            revisionId: revisionId?.(member.resourceCd),
             sourceTemplateId: member.id,
             sourceTemplateIds: members.map(({ id }) => id),
             visualTemplateId,
@@ -1169,6 +1161,7 @@ export class PartMeasurementTemplateService {
     body: {
       name: string;
       items: TemplateItemInput[];
+      saveId?: string;
       placementFeedback?: PlacementFeedback;
       visualTemplateId?: string | null;
       /** FHINMEI_ONLY の改版でのみ指定可 */
@@ -1192,7 +1185,7 @@ export class PartMeasurementTemplateService {
       throw new ApiError(404, 'テンプレートが見つかりません');
     }
     assertOperableProductionPartMeasurementTemplate(source);
-    if (!source.isActive && !body.placementFeedback) {
+    if (!source.isActive && !body.placementFeedback && !body.saveId) {
       throw new ApiError(409, '無効なテンプレートは編集できません。有効版を選び直してください。');
     }
 
@@ -1223,8 +1216,11 @@ export class PartMeasurementTemplateService {
     const validated = resolveReviseSelfInspectionFields(body, source);
 
     return prisma.$transaction(async (tx) => {
-      const { save, replay } = await preparePlacementSave(tx, `revise:${sourceTemplateId}`, body);
+      const { save, replay, revisionId } = await preparePlacementSave(tx, `revise:${sourceTemplateId}`, body);
       if (replay) return replay[0]!;
+      if (!source.isActive) {
+        throw new ApiError(409, '無効なテンプレートは編集できません。有効版を選び直してください。');
+      }
       let lineageLockHeld = false;
       if (isProductionThreeKeyLineage(lineage.templateScope, lineage.processGroup)) {
         await acquireThreeKeyLineageTransactionLock(
@@ -1245,6 +1241,7 @@ export class PartMeasurementTemplateService {
           name: body.name,
           items: body.items,
           save,
+          revisionId: revisionId?.(),
           sourceTemplateId,
           visualTemplateId: normalizedVisual,
           selfInspectionMode: validated.mode,

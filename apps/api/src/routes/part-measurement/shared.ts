@@ -227,6 +227,7 @@ export const createInspectionDrawingEvaluationTemplateBodySchema = z.object({
 /** 有効テンプレの系譜固定での改版。FHINMEI_ONLY のときのみ candidateFhinmei を変更可 */
 export const reviseTemplateBodySchema = z
   .object({
+    saveId: z.string().guid().optional(),
     name: z.string().min(1).max(200),
     placementFeedback: placementFeedbackSchema.optional(),
     items: z.array(templateItemSchema).min(1).max(200),

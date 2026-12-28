@@ -510,6 +510,18 @@ describe('TabletInspectionDrawingCreatePage', () => {
     expect(screen.queryByRole('button', { name: '最新に載せ替え' })).toBeNull();
   });
 
+  it('reloads the uncached template list once when connectivity returns', async () => {
+    setOnline(false);
+    mocks.listTemplates.mockResolvedValue([{ ...template, itemCount: 1, updatedAt: '2026-12-09' }]);
+    renderPage(TABLET_INSPECTION_DRAWING_LIBRARY_PATH, true);
+    expect(await screen.findByText('検査図面テンプレートの取得に失敗しました。')).toBeVisible();
+    expect(mocks.listTemplates).not.toHaveBeenCalled();
+    setOnline(true);
+    expect(await screen.findByRole('link', { name: '編集' })).toBeVisible();
+    setOnline(true);
+    expect(mocks.listTemplates).toHaveBeenCalledOnce();
+  });
+
   it('lists local drafts and queue states, refreshes on sync, and opens the same new draft', async () => {
     await editNominal();
     await waitFor(() => expect(storedDraftCount()).toBe(1));

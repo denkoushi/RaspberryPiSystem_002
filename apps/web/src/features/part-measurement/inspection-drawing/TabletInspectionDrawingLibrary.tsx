@@ -7,6 +7,8 @@ import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { invButton, invButtonDanger, invButtonPrimary, invField, invSeg, invTag } from '../../kiosk/inventory/inventoryUi';
 import { formatResourceCdWithJapaneseNames } from '../../kiosk/leaderOrderBoard/formatResourceCdWithJapaneseNames';
 import { ViewerStartPageButton } from '../../kiosk/viewer/ViewerStartPageButton';
+import { canUseMobileNetwork, isLocalLinkOffline } from '../../mobile-placement/connectivity';
+import { subscribeCanSync } from '../../mobile-placement/sync/networkGate';
 import { selfInspectionModeDisplayLabel } from '../selfInspectionModeDisplayLabel';
 
 import { inspectionDrawingLineageGroupKey } from './inspectionDrawingLineageGroupKey';
@@ -157,6 +159,19 @@ function TabletLibrary({ onBack, navigate }: LibraryProps & { navigate?: Navigat
   const library = useInspectionDrawingLibrary({ tablet: true });
   const drawings = useInspectionDrawingVisualLibrary({ clientKey, tablet: true });
   const { filters, loading, error, setVisualName, setFhincd, setResourceCd, setProcessFilter } = library.templateLibrary;
+  const { reload: reloadTemplates } = library.templateLibrary;
+  const { error: visualError, reload: reloadVisuals } = drawings;
+  useEffect(() => {
+    if (!error && !visualError) return;
+    let offline = isLocalLinkOffline() || !canUseMobileNetwork();
+    return subscribeCanSync(() => {
+      const wasOffline = offline;
+      offline = isLocalLinkOffline() || !canUseMobileNetwork();
+      if (!wasOffline || offline) return;
+      if (error) reloadTemplates();
+      if (visualError) void reloadVisuals();
+    });
+  }, [error, reloadTemplates, reloadVisuals, visualError]);
   // 行の描き直しは入力や切り替えに順番を譲る。
   const deferredTemplates = useDeferredValue(library.visibleTemplateRows);
   const deferredVisuals = useDeferredValue(drawings.visuals);

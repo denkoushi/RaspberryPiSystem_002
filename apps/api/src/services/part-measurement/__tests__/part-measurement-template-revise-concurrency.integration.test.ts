@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '../../../lib/prisma.js';
@@ -48,6 +50,29 @@ describe('part measurement template revise concurrency', () => {
     expect(stored).toHaveLength(2);
     expect(stored.filter((t) => t.isActive).map((t) => t.id)).toEqual([fulfilled[0]!.value.id]);
     expect(stored.find((t) => t.isActive)!.name).toBe(fulfilled[0]!.value.name);
+  });
+
+  it.each(['single', 'group'])('配置記録なしの改版は同じ保存だけを再送できる (%s)', async (mode) => {
+    const service = new PartMeasurementTemplateService();
+    const visual = await prisma.partMeasurementVisualTemplate.create({ data: { name: FHINCD, drawingImageRelativePath: '/x.png', searchDigits: '' } });
+    const { group, templates } = await service.createInspectionDrawingTemplateSiblingGroup({
+      fhincd: FHINCD, processGroup: 'CUTTING', resourceCds: ['1', '2'], name: 'v1', items: items('v1'), visualTemplateId: visual.id
+    });
+    const sourceTemplateId = templates[0]!.id;
+    const revise = async (saveId: string, name = 'v2') => {
+      const body = { saveId, name, items: items('v2') };
+      if (mode === 'single') {
+        return [(await service.reviseKioskInspectionDrawingTemplate(sourceTemplateId, { ...body, detachFromSiblingGroup: true })).id];
+      }
+      const result = await service.reviseInspectionDrawingTemplateSiblingGroup(group.id, { ...body, sourceTemplateId });
+      return result.templates.map(({ id }) => id);
+    };
+    const saveId = randomUUID();
+    const saved = await revise(saveId);
+    expect(await revise(saveId)).toEqual(saved);
+    await expect(revise(randomUUID())).rejects.toMatchObject({ statusCode: 409 });
+    await expect(revise(saveId, 'changed')).rejects.toMatchObject({ statusCode: 409 });
+    expect(await prisma.partMeasurementTemplate.count({ where: { fhincd: FHINCD } })).toBe(2 + saved.length);
   });
 
   it('まとめて保存がロックを待つ間に兄弟が個別に改版されたら、上書きせず 409 になる', async () => {

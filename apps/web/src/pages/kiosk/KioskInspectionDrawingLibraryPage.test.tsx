@@ -139,6 +139,34 @@ describe('KioskInspectionDrawingLibraryPage', () => {
     expect(history.getByRole('button', { name: '表示' })).toBeVisible();
   });
 
+  it.each([null, 'group'])('shows history across sibling changes without unrelated resources (%s)', async (siblingGroupId) => {
+    const current = { ...template, siblingGroupId, version: 3 };
+    const previous = { ...template, siblingGroupId: siblingGroupId ? null : 'group', id: 'old', version: 2, isActive: false };
+    const unrelated = { ...previous, id: 'other', siblingGroupId: 'another-group', resourceCd: 'R002', version: 1 };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [current, previous, unrelated] : [current])
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '履歴' }));
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByText('v2 履歴')).toBeVisible();
+    expect(history.getAllByRole('button', { name: '表示' })).toHaveLength(1);
+  });
+
+  it('shows the versions of every resource of a grouped drawing, including those before grouping', async () => {
+    const current = { ...template, siblingGroupId: 'group', version: 3 };
+    const mate = { ...current, id: 'mate', resourceCd: 'R002', version: 2 };
+    const mateBefore = { ...mate, id: 'mate-before', siblingGroupId: null, version: 1, isActive: false };
+    apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
+      Promise.resolve(includeInactive ? [current, mate, mateBefore] : [current, mate])
+    );
+    renderPage();
+    fireEvent.click((await screen.findAllByRole('button', { name: '履歴' }))[0]!);
+    const history = within(screen.getByRole('dialog'));
+    expect(await history.findByText('v1 履歴 R002')).toBeVisible();
+    expect(history.getByText('v2 有効 R002')).toBeVisible();
+  });
+
   it('shows every version of the lineage in the history dialog even when the list loads only active ones', async () => {
     const oldVersion = { ...template, id: 'old-1', version: 0, isActive: false };
     apiMocks.listTemplates.mockImplementation(({ includeInactive }: { includeInactive?: boolean }) =>
