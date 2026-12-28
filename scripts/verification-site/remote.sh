@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 検証場の PC 側(site.sh が ssh で呼ぶ)。使い方:
 #   remote.sh up <sha> <表示名> [--keep-data] [--follow] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2>
-#   | import start|once [--every 分] [--changed 行] [--kinds 種類,…] | import stop | data [dump のパス] | run <台本.mjs> [引数…]
+#   | import start|once [--every 分] [--changed 行] [--kinds 種類,…] | import stop | data [dump のパス] | run [--pace=名前] <台本.mjs> [引数…]
 #   | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv
 # 守っていること: 箱は pod kenshoba(--network none)の中だけ。触るのは ~/kenshoba と、名前が kenshoba で始まる箱・volume・イメージだけ。
 # 重い仕事は junban(順番待ち)を通す。up/down/data/run は lock を取り、取れなければ待たずに終わる(run 同士も端末役の口と DB がぶつかる)。
@@ -627,7 +627,10 @@ cmd_import() {
 }
 
 cmd_run() {
-  local script=${1:-} base stamp out rc=0
+  local script pace='' base stamp out rc=0
+  [[ ${1:-} != --pace=* ]] || { pace=${1#--pace=}; shift; } # 端末役に掛ける速さの名前(中身は pace.json。台本の側で読む)
+  [[ $pace =~ ^[a-z0-9_-]*$ ]] || die "--pace の名前が正しくありません"
+  script=${1:-}
   [[ -n $script && -f $K/bin/$script ]] || die "台本が見つかりません: $script"
   shift
   take_lock
@@ -638,7 +641,7 @@ cmd_run() {
   mkdir -p "$out"
   junban karui -n "検証場:$base" -t 20 \
     podman run --rm --pod $POD --name "kenshoba-run-$base-$stamp" --init --memory 5g --memory-swap 5g \
-    -v "$K/bin:/pw/k:ro" -v "$out:/out" -e OUT_DIR=/out -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
+    -v "$K/bin:/pw/k:ro" -v "$out:/out" -e OUT_DIR=/out ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
   [[ ! -f $K/state.json ]] || state_merge lastRunAt "$(date -Iseconds)"
   echo "[kenshoba] 記録: $out (終了 $rc)"
   exit "$rc"

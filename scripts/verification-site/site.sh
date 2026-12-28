@@ -1,6 +1,6 @@
 #!/bin/bash
 # 検証場の入口(Mac から呼ぶ)。使い方:
-#   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view | run <台本> [引数…]
+#   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view | run [--pace=<home|factory>] <台本> [引数…]
 #   | import start|once [--every 分] [--changed 行] [--kinds …] | import stop(写しの行から作った CSV を本番と同じ取り込み口へ流す)
 #   | follow(本番の版・設定に追いつく) | release(手で載せた版の使い終わり) | refresh-data(本番の新しい写しへ替える)
 # follow と refresh-data だけは本番の Pi5 を読む(名前は環境変数 VERIFICATION_PROD_HOST か ~/.config/verification-site-prod-host)。
@@ -115,9 +115,22 @@ cmd_up() {
 }
 
 cmd_run() {
-  local script=${1:-} rel
-  [[ -n $script ]] || die "使い方: site.sh run <台本> [引数…]"
+  local script pace='' rel arg rest=()
+  for arg in "$@"; do # --pace=名前 は台本へ渡さず、端末役の設定にする(名前は pace.json の profiles)
+    if [[ $arg == --pace=* ]]; then pace=${arg#--pace=}; else rest+=("$arg"); fi
+  done
+  set -- ${rest[@]+"${rest[@]}"}
+  script=${1:-}
+  [[ -n $script ]] || die "使い方: site.sh run [--pace=<home|factory>] <台本> [引数…]"
   shift
+  if [[ -n $pace ]]; then
+    python3 - "$HERE/pace.json" "$pace" <<'PY' || exit 1
+import json, sys
+names = list(json.load(open(sys.argv[1]))["profiles"])
+if sys.argv[2] not in names:
+    sys.exit("[kenshoba] --pace=%s は知らない名前です(使えるのは %s)" % (sys.argv[2], " / ".join(names)))
+PY
+  fi
   [[ -f $script ]] || script="$HERE/scenarios/${script%.mjs}.mjs"
   [[ -f $script ]] || die "台本が見つかりません"
   script=$(cd "$(dirname "$script")" && pwd)/$(basename "$script")
@@ -129,7 +142,7 @@ cmd_run() {
     ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p ~/kenshoba/bin/scenarios'
     rsync -a -e "ssh ${SSH_OPTS[*]}" "$script" "$HOST:kenshoba/bin/$rel"
   fi
-  remote run "$rel" "$@"
+  remote run ${pace:+"--pace=$pace"} "$rel" "$@"
 }
 
 cmd_view() {

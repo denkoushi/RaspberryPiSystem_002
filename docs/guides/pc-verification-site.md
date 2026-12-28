@@ -29,6 +29,7 @@ scripts/verification-site/site.sh run two-terminals
 scripts/verification-site/site.sh run self-inspection-review      # 自主検査の点検(後ろに S5 S9 のように番号を付けて選べる)
 scripts/verification-site/site.sh run inspection-drawing-review   # 検査図面の点検(同じく D1 D4 など)
 scripts/verification-site/site.sh run planning-board-review B6 B8s  # 製番ボードの点検(番号を分けて流す。後ろの s は stonebase01 の方式)
+scripts/verification-site/site.sh run --pace=home pace   # 速さを実機に合わせた設定で、4つの画面を開く秒を測る(次の節)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)
 scripts/verification-site/site.sh memory-compare <始まり1> <終わり1> <始まり2> <終わり2>   # 2つの時間帯のメモリを端末ごとに並べる(次の節)
 scripts/verification-site/site.sh import once        # 本番と同じ取り込みを1回流す(次の節)
@@ -61,6 +62,17 @@ scripts/verification-site/site.sh down               # 止める
 3. `site.sh up` で立て直す。メモリの記録は消えず、立て直しの印が入る。
 4. `site.sh import start --every 10` を流し、2時間置く。終わったら `site.sh import stop`。
 5. `site.sh memory-compare <2の始め> <2の終わり> <4の始め> <4の終わり>` を流す。時刻は PC の時刻(JST)で `2026-12-28T10:30` の形。端末ごとに、始めと終わりのメモリ、増えた量、1時間あたりの増え方、DOM の数が2つの時間帯で並ぶ。始まりから10分以内の値は、開いた直後なので使わない。`site.sh memory` の右端の2列は、その5分に取り込みがあったか、足された行がいくつだったか。
+
+## 速さを実機に合わせる
+
+検証場は実機(ラズパイ4)よりずっと速いので、端末役のブラウザを絞って実機に近づける。設定は `scripts/verification-site/pace.json` にある。
+
+- `profiles`: `home`(自宅の実機。CPU 6 倍遅く、通信の遅れ 200 ミリ秒、8 Mbps)と `factory`(工場の中。CPU 6 倍、遅れ 6 ミリ秒)。それぞれに根拠を `basis` に書いてある。`real` は実機で測った秒。
+- 使い方: `site.sh run --pace=home <台本>` のように付けると、その台本が開く全部の端末役(開き直しや新しい窓も)に掛かる。付けなければ今までと同じ。知らない名前は断られる。掛ける所は `terminals.mjs` の `openTerminal` の1か所だけで、台本の中では絞らない。
+- `site.sh run --pace=home pace` は、4つの画面を開く秒を3回測り、中央の値を `real` と並べて出す(操作、実機の秒、検証場の秒、比)。比(検証場 ÷ 実機)が 0.8〜1.25 から外れた行には「ずれ」と付く。使った名前が `real.profile` と違うときは、比べずに秒だけを出す。合否は測れたかだけで、ずれでは落ちない。秒は `pace-result.json` に `pace.json` の形で残る。
+- ずれの直し方: 画面を開く秒だけがずれるなら通信の遅れ(`latencyMs`)を、操作の秒もずれるなら `cpu` を変える。変えたら `pace` を流し直す。
+- 実機で測り直す(`real` を更新する)とき: 先に担当者へ連絡する。実機のブラウザのデバッグ口につなぎ、`CDP=http://127.0.0.1:9222 node pace.mjs` を流す。読むだけで、別の窓を開いて閉じるので、本番の画面は動かさない。書き込みの要求は止める。終わりに出る1行の JSON を `real` に貼る(`DEVICE_NAME`、`PROFILE`、`VERSION` を付けると、その値が入る)。
+- 限界: 倍率は1つなので、操作ごとに最大4割ほどずれる。描画だけの重さ、メモリ、熱は合わせていない。サーバーの速さも合わせておらず、CPU の数だけが本番と同じ。
 
 ## 端末の役
 
