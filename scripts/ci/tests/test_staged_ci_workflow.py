@@ -10,6 +10,7 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 
+from scripts.ci import deploy_contract_python_tests
 from scripts.deploy import release_artifact_contract as release_contract
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -916,13 +917,24 @@ class StagedCiWorkflowTests(unittest.TestCase):
     def test_deploy_contract_uses_the_same_registry_driven_local_runner(self) -> None:
         deploy = job_block(CI, "deploy-contract")
         self.assertIn(
-            "bash scripts/ci/run-deploy-contracts-local.sh --install-collections",
+            "bash scripts/ci/run-deploy-contracts-local.sh --install-collections --part ${{ matrix.part }}",
             deploy,
         )
         self.assertNotIn("python3 -m unittest discover -s scripts/deploy/tests", deploy)
         self.assertNotIn(
             "ansible-playbook --syntax-check playbooks/deploy-staged.yml",
             DEPLOY_CONTRACT_RUNNER,
+        )
+
+    def test_deploy_contract_parts_agree_and_cover_every_python_test_once(self) -> None:
+        matrix = re.search(r"^        part: \[(.+)\]$", job_block(CI, "deploy-contract"), re.MULTILINE)
+        accepted = re.search(r'^PARTS="(.+)"$', DEPLOY_CONTRACT_RUNNER, re.MULTILINE)
+        parts = deploy_contract_python_tests.PARTS
+        self.assertEqual(matrix.group(1).split(", "), ["contracts", *parts])
+        self.assertEqual(accepted.group(1).split(), ["contracts", *parts])
+        self.assertEqual(
+            sorted(m for part in parts for m in deploy_contract_python_tests.modules_for(part)),
+            sorted(path.stem for path in (ROOT / "scripts/deploy/tests").glob("test_*.py")),
         )
 
     def test_kiosk_sop_failure_diagnostics_capture_the_actual_candidate(self) -> None:

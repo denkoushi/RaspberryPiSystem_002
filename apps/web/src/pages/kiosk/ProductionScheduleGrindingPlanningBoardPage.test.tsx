@@ -13,6 +13,7 @@ import * as dialog from '../../components/ui/Dialog';
 import * as errorTelemetry from '../../features/kiosk/errorTelemetry';
 import * as chipStrips from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardChipStrips';
 import * as ganttLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
+import { changesFixture } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardChangesFixture';
 import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardRefreshPhase';
 import * as pageView from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
 import * as piecePopover from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPiecePopover';
@@ -27,7 +28,7 @@ import * as writeQueueHook from '../../features/kiosk/grindingPlanningBoard/useP
 
 import { ProductionScheduleGrindingPlanningBoardPage } from './ProductionScheduleGrindingPlanningBoardPage';
 
-import type { GrindingPlanningBoardItem, GrindingPlanningBoardRankResponse } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardChangesRequest, GrindingPlanningBoardItem, GrindingPlanningBoardRankResponse } from '@raspi-system/shared-types';
 import type { ComponentProps, ReactNode } from 'react';
 
 function selectToolbarOption(label: '工程' | '区分', option: string) {
@@ -2481,13 +2482,13 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
       if (url === '/mobile-placement/client-capabilities') return capabilities;
       if (url.endsWith('/arrival-revision')) return { status: 200, data: { revision: 'arrival-1' } };
-      if (url.endsWith('/grinding-planning-board')) return { status: 200, data: fixture() };
       return { status: 200, data: {
         dailyHoursByResource: {}, runsThroughBreaksResources: [], load: [], resources: [],
         rows: [], values: [], ownSourceResourceCds: [], candidates: []
       } };
     });
-    const post = vi.spyOn(api, 'post').mockResolvedValue({ status: 200, data: { chipsByPartKey: {} } });
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url, body) => ({ status: 200, headers: {}, data: url.endsWith('/changes')
+      ? changesFixture(fixture(), body as GrindingPlanningBoardChangesRequest) : { chipsByPartKey: {} } }));
     try {
       renderSeibanBoard();
       const row = screen.getByTestId('planning-board-item-a');
@@ -2498,7 +2499,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
 
       await act(async () => { enableOffline(); });
       await waitFor(() => expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ enabled: false })));
-      await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringMatching(/grinding-planning-board$/), expect.anything()));
+      await waitFor(() => expect(post).toHaveBeenCalledWith(expect.stringMatching(/grinding-planning-board\/changes$/), expect.anything(), expect.anything()));
       expect(screen.getByRole('dialog')).toBe(dialog);
       expect(within(screen.getByTestId('planning-board-item-a')).getByRole('checkbox', { hidden: true })).toBeChecked();
     } finally {

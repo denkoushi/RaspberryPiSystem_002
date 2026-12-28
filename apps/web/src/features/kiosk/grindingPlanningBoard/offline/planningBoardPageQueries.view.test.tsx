@@ -6,6 +6,7 @@ import { api } from '../../../../api/client';
 import { productionFixture } from '../__perf__/fixture';
 import { usePlanningBoardPageItems } from '../usePlanningBoardPageItems';
 
+import { changesFixture } from './planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { PlanningBoardOfflineContextProvider, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { usePlanningBoardPageQueries } from './planningBoardOfflineQueries';
@@ -36,6 +37,9 @@ it.each([false, true])('shares the complete paged board across view switches, pr
     data: path.endsWith('/grinding-planning-board') ? page(config?.params?.cursor)
       : path.endsWith('/load') ? { load: [] } : { resources: [], candidates: [], dailyHoursByResource: {}, runsThroughBreaksResources: [] }
   }));
+  const post = vi.spyOn(api, 'post').mockImplementation(async (_path, body) => ({
+    status: 200, headers: {}, data: changesFixture({ ...page(), items }, body)
+  }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const offlineConfig = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled };
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
@@ -50,8 +54,10 @@ it.each([false, true])('shares the complete paged board across view switches, pr
   }, { wrapper, initialProps: { view: 'resource' as GrindingPlanningBoardView } });
   await waitFor(() => expect(hook.result.current.boardQuery.isComplete).toBe(true));
   await waitFor(() => expect(hook.result.current.phase).toBe('online'));
-  const boardCalls = () => get.mock.calls.filter(([path]) => path.endsWith('/grinding-planning-board'));
-  expect(boardCalls()).toHaveLength(2);
+  const boardCalls = () => enabled ? post.mock.calls.filter(([path]) => path.endsWith('/changes')).map(([, , config]) => config)
+    : get.mock.calls.filter(([path]) => path.endsWith('/grinding-planning-board')).map(([, config]) => config);
+  const requests = enabled ? 1 : 2;
+  expect(boardCalls()).toHaveLength(requests);
   const sharedItems = hook.result.current.boardQuery.data!.items;
   for (const view of ['seiban', 'resource', 'seiban'] as const) {
     hook.rerender({ view });
@@ -60,13 +66,13 @@ it.each([false, true])('shares the complete paged board across view switches, pr
     expect(hook.result.current.boardQuery.scopeReady).toBe(true);
     expect(hook.result.current.boardQuery.hasStableData).toBe(true);
     expect(hook.result.current.sorted.sortedItemsBySeiban.get('S1')?.map(item => item.processOrder)).toEqual(['10', '20']);
-    expect(boardCalls()).toHaveLength(2);
+    expect(boardCalls()).toHaveLength(requests);
   }
   await hook.result.current.boardQuery.refetch();
-  await waitFor(() => expect(boardCalls()).toHaveLength(4));
+  await waitFor(() => expect(boardCalls()).toHaveLength(2 * requests));
   hook.rerender({ view: 'seiban', plant: 'sendai' });
   expect(hook.result.current.boardQuery.data).toBeUndefined();
   await waitFor(() => expect(hook.result.current.boardQuery.isComplete).toBe(true));
-  expect(boardCalls().slice(4).map(([, config]) => config?.params?.plant)).toEqual(['sendai', 'sendai']);
+  expect(boardCalls().slice(2 * requests).map(config => config?.params?.plant)).toEqual(Array(requests).fill('sendai'));
   hook.unmount(); client.clear();
 });

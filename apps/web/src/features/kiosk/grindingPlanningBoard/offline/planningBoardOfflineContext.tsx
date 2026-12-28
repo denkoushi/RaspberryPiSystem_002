@@ -5,10 +5,10 @@ import { api, getResolvedClientKey } from '../../../../api/client';
 import { isStalePlanningBoardSnapshotError } from '../../../../api/hooks/production-schedule/stalePlanningBoardSnapshotError';
 import { reportKioskException } from '../../errorTelemetry';
 
+import { StaleBoardRead } from './planningBoardChanges';
 import { createPlanningBoardConnectivity } from './planningBoardConnectivity';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
-import { StaleBoardRead } from './planningBoardPageCache';
 import { createPlanningBoardSnapshotStore, normalizeScope } from './planningBoardSnapshotStore';
 import { isChipKey } from './planningBoardSnapshotValidation';
 import { createPlanningBoardWriteGate, passThroughPlanningBoardWriteGate } from './planningBoardWriteGate';
@@ -31,7 +31,7 @@ const getDisabledSnapshot = () => disabledSnapshot;
 const DATA_CHANGED_RETRY_MS = 1_000;
 type Presentation = { preferences: BoardPreferences; projection: BoardProjection; pending: boolean };
 
-function createPersistence(onSiteChange: (site: string) => void) {
+function createPersistence(onSiteChange: (site: string) => void, expectedSite: string) {
   const store = createPlanningBoardSnapshotStore();
   let boardData: Pick<BoardSnapshot, 'board' | 'scope' | 'fetchedAt'> | undefined;
   let auxiliary: BoardAuxiliary = {};
@@ -58,7 +58,7 @@ function createPersistence(onSiteChange: (site: string) => void) {
     full = false;
     saving = true;
     const nextSave = store.save({ ...boardData, complete: true, auxiliary, display,
-      frozenDisplay: frozen ? presentation.projection : undefined, hasUnconfirmedWrites: frozen && presentation.pending })
+      frozenDisplay: frozen && presentation.pending ? presentation.projection : undefined, hasUnconfirmedWrites: frozen && presentation.pending })
       .finally(() => { if (pendingSave === nextSave) saving = false; });
     pendingSave = nextSave;
   };
@@ -73,6 +73,16 @@ function createPersistence(onSiteChange: (site: string) => void) {
     store,
     hasBoard: () => !!boardData,
     displayDate: (date: number | null) => boardData?.fetchedAt === null ? null : date,
+    async seed(scope: string) {
+      await store.prepare(scope);
+      const expected = site || expectedSite;
+      const saved = store.scopes.get(scope);
+      if (expected && saved && saved.board.siteKey !== expected) {
+        await store.confirmSite(expected);
+        return;
+      }
+      return saved?.board;
+    },
     async restore() {
       await pendingSave;
       const saved = await store.restore();
@@ -93,7 +103,7 @@ function createPersistence(onSiteChange: (site: string) => void) {
     },
     reset(saved?: BoardSnapshot) {
       auxiliary = Object.fromEntries(Object.entries(saved?.auxiliary ?? auxiliary).filter(([id]) => isChipKey(id)));
-      boardData = undefined; presentation = undefined; frozen = false; store.scopes.clear();
+      boardData = undefined; presentation = undefined; frozen = false;
     },
     adopt(key: string, scopeKey: string, data: unknown, fetchedAt: number | null) {
       if (key === 'board') {
@@ -249,7 +259,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
   const retryBootstrap = useRef<() => void>(noop);
   const runtime = useMemo(() => {
     if (!config.enabled) return null;
-    const persistence = config.localOperationEnabled === true ? createPersistence(changeSite) : null;
+    const persistence = config.localOperationEnabled === true ? createPersistence(changeSite, expectedSite) : null;
     const controller = createPlanningBoardConnectivity({ config, onBootstrapProbeSuccess: () => retryBootstrap.current(), probe: async (signal) => {
       if (identity.current !== getResolvedClientKey()) return false;
       const response = await api.get('/kiosk/production-schedule/grinding-planning-board/resource-capacity', {
@@ -287,7 +297,7 @@ function BoardSession({ children, config, expectedSite, changeSite }: {
       previous = next;
     });
     return { controller, gate, persistence, lifecycle: 0 };
-  }, [config, changeSite]);
+  }, [config, changeSite, expectedSite]);
   const controller = runtime?.controller;
   const persistence = runtime?.persistence ?? null;
   const gate = runtime?.gate ?? disabled.gate;

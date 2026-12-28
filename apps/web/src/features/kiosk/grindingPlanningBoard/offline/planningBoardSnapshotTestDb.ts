@@ -3,12 +3,12 @@ import { vi } from 'vitest';
 
 import { resetPlanningBoardSnapshotDbForTests } from './planningBoardSnapshotStore';
 
-import type { BoardSnapshot } from './planningBoardSnapshotStore';
+import type { Header, SnapshotDB } from './planningBoardSnapshotStore';
 
 export function mockSnapshotDb() {
   void resetPlanningBoardSnapshotDbForTests();
-  const snapshots = new Map<string, BoardSnapshot & { devicePartition: string; origin: string; siteKey: string }>();
-  const lastDisplayed = new Map<string, { current: string; previous?: string; siteKey: string }>();
+  const snapshots = new Map<string, Header>();
+  const parts = new Map<string, SnapshotDB['parts']['value']>();
   let serial = 0;
   const randomUUID = () => String(++serial);
   const devices = new Map<string, number>();
@@ -19,8 +19,9 @@ export function mockSnapshotDb() {
   });
   vi.stubGlobal('crypto', { ...crypto, randomUUID, subtle: { digest } });
   const beforePut = vi.fn();
+  const beforeGet = vi.fn();
   const transaction = vi.fn((_stores, mode) => {
-    const staged = { snapshots: new Map(snapshots), lastDisplayed: new Map(lastDisplayed) };
+    const staged = { snapshots: new Map(snapshots), parts: new Map(parts) };
     let aborted = false;
     return {
       get store() { return this.objectStore(_stores); },
@@ -28,21 +29,22 @@ export function mockSnapshotDb() {
         const map: Map<string, unknown> = staged[name];
         return {
           get: async (id: string) => {
+            beforeGet(name, id);
             if (lost.has(id)) { aborted = true; throw new DOMException('Failed to read large IndexedDB value', 'UnknownError'); }
             return structuredClone(map.get(id));
           },
           getAllKeys: async () => Array.from(map.keys()),
           getKey: async (id: string) => map.has(id) ? id : undefined,
-          put: async (value: unknown, id: string) => { beforePut(name); map.set(id, structuredClone(value)); },
+          put: async (value: unknown, id: string) => { beforePut(name, id); map.set(id, structuredClone(value)); },
           delete: async (id: string) => map.delete(id)
         };
       },
       abort() { aborted = true; },
       get done() {
         if (!aborted && mode === 'readwrite') {
-          snapshots.clear(); lastDisplayed.clear();
+          snapshots.clear(); parts.clear();
           staged.snapshots.forEach((v, k) => snapshots.set(k, v));
-          staged.lastDisplayed.forEach((v, k) => lastDisplayed.set(k, v));
+          staged.parts.forEach((v, k) => parts.set(k, v));
         }
         return Promise.resolve();
       }
@@ -72,14 +74,15 @@ export function mockSnapshotDb() {
   };
   // Chromium fails the whole transaction which reads a damaged value.
   const lost = new Set<string>();
-  const stores: Record<string, Map<string, unknown>> = { snapshots, lastDisplayed };
+  const stores: Record<string, Map<string, unknown>> = { snapshots, parts };
   const snapshotDb = {
     transaction, close: vi.fn(),
-    get: async (name: string, id: string) => structuredClone(stores[name].get(id)),
+    get: async (name: string, id: string) => { beforeGet(name, id); return structuredClone(stores[name].get(id)); },
     getAllKeys: async (name: string) => Array.from(stores[name].keys())
   };
   vi.mocked(openDB).mockImplementation(async (name) =>
     (name === 'kiosk-planning-board-outbox' ? outboxDb : snapshotDb) as unknown as Awaited<ReturnType<typeof openDB>>);
-  const current = () => snapshots.get([...lastDisplayed.values()][0]!.current)!;
-  return { snapshots, lastDisplayed, lost, transaction, beforePut, current, digest };
+  const currentKey = () => [...snapshots.keys()].sort().at(-1)!;
+  const current = () => snapshots.get(currentKey())!;
+  return { snapshots, parts, lost, transaction, beforeGet, beforePut, currentKey, current, digest };
 }

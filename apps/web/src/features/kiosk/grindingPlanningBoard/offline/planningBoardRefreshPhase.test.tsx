@@ -3,13 +3,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { beginForwardDropCache, endForwardDropCache } from '../gantt/planningBoardForwardDrop';
 
+import { changesFixture } from './planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { PlanningBoardOfflineProvider } from './PlanningBoardOfflineProvider';
 import { dragDeferredInterval, useOfflineBoard, useOfflineLoad } from './planningBoardOfflineQueries';
 import { planningBoardRefreshSlot, schedulePlanningBoardRefresh, setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock('../../../../api/client', () => ({ api: { get }, getResolvedClientKey: () => 'test-device' }));
+vi.mock('../../../../api/client', () => ({ api: { get: get, post: async (path: string, body: object, config: unknown) => {
+  const reply = await get(path, config);
+  return { ...reply, data: changesFixture(reply.data, body) };
+} }, getResolvedClientKey: () => 'test-device' }));
 vi.mock('../../../../api/hooks', () => ({}));
 
 const interval = 300_000;
@@ -19,6 +23,8 @@ const record = (key: string, times: number[]) => dragDeferredInterval(
 );
 
 beforeEach(() => {
+  // The first read looks at the saved copy; a real digest would finish on another thread, whenever that gets its turn.
+  vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new ArrayBuffer(32));
   get.mockReset();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   setPlanningBoardRefreshPhaseForTest(10_000);
@@ -149,7 +155,7 @@ it('waits for the whole bootstrap before polling a load that finished first', as
   setPlanningBoardRefreshPhaseForTest(151_000);
   let finishBoard!: () => void;
   const board = new Promise<typeof response>(resolve => { finishBoard = () => resolve(response); });
-  get.mockImplementation(path => path.endsWith('/grinding-planning-board') ? board : Promise.resolve(response));
+  get.mockImplementation(path => path.endsWith('/changes') ? board : Promise.resolve(response));
   const view = renderReads();
   await advance(0);
   expect(loads()).toHaveLength(1);
@@ -182,7 +188,7 @@ it.each([false, true])('keeps board and load half a period apart with localOpera
   const board: number[] = [];
   const load: number[] = [];
   get.mockImplementation(async path => {
-    if (path.endsWith('/grinding-planning-board')) board.push(performance.now());
+    if (path.endsWith('/changes')) board.push(performance.now());
     if (path.endsWith('/load')) load.push(performance.now());
     return response;
   });
