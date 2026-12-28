@@ -8,12 +8,13 @@ import { useOfflineBoard } from './planningBoardOfflineQueries';
 const mocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), register: vi.fn(), reportRead: vi.fn(), local: true, identity: 'a', generation: 1 }));
 vi.mock('../../../../api/client', () => ({ api: { post: mocks.post, get: mocks.get }, getResolvedClientKey: () => mocks.identity }));
 vi.mock('../../../../api/hooks', () => ({}));
-vi.mock('./planningBoardOfflineContext', () => {
+vi.mock('./planningBoardOfflineContext', async () => {
+  const { createContext } = await vi.importActual<typeof import('react')>('react');
   const offline = {
-    enabled: true, get localOperationEnabled() { return mocks.local; }, frozen: false, gate: { generation: () => mocks.generation, canWrite: () => true },
+    enabled: true, get localOperationEnabled() { return mocks.local; }, frozen: false, snapshot: { phase: 'online' }, gate: { generation: () => mocks.generation, canWrite: () => true },
     reportRead: mocks.reportRead, publishRead: vi.fn(), registerRead: mocks.register, subscribeFreeze: vi.fn()
   };
-  return { usePlanningBoardOffline: () => offline, useFrozenValue: (value: unknown) => value };
+  return { PlanningBoardDeployConfirmed: createContext(true), usePlanningBoardOffline: () => offline, useFrozenValue: (value: unknown) => value };
 });
 
 const date = 'Wed, 02 Dec 2026 00:00:00 GMT';
