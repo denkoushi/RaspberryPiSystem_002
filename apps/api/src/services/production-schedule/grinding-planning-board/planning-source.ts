@@ -4,7 +4,7 @@ import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { Prisma } from '@prisma/client';
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
-import { fetchLeaderboardPlanningProgressRows, fetchLeaderboardScheduleHydratedRowsOrderedByIds } from '../leaderboard/leaderboard-shell-hydrate.service.js';
+import { fetchLeaderboardScheduleHydratedRowsOrderedByIds } from '../leaderboard/leaderboard-shell-hydrate.service.js';
 import type { LeaderboardPlanningProgressRowSql, LeaderboardScheduleRowSql } from '../leaderboard/leaderboard-schedule-row.types.js';
 import { readGrindingPlanningBoardSnapshotGenerationToken } from '../leaderboard/leaderboard-shell-snapshot-generation.js';
 import { buildResourceCategoryCondition } from '../production-schedule-query/filters.js';
@@ -123,23 +123,17 @@ export async function readPlanningSource(params: {
     return resourceCd === undefined || isCategoryResource(normalizeGrindingPlanningBoardResourceCd(resourceCd), 'all', policy);
   };
   const orderedRowIds = scopedRows.filter((row) => row.inCategory && canBeBar(row.id)).map((row) => row.id);
-  // Keep the selector order for both populations. Progress SQL has no ORDER BY.
-  const [plannedRows, progressRows] = await Promise.all([
-    orderedRowIds.length ? fetchLeaderboardScheduleHydratedRowsOrderedByIds({
-      client,
-      orderedRowIds,
-      locationKey: params.siteKey,
-      siteScopedGlobalRankLocation: params.siteKey,
-      leaderboardMaterializedBaseWhere: dashboardWhere,
-      leaderboardShellListWhere: dashboardWhere,
-      includePlanningDetails: true,
-      includeRank: false,
-      maxRows: orderedRowIds.length
-    }) : [],
-    scopedRows.length ? fetchLeaderboardPlanningProgressRows(scopedRows.map(row => row.id), dashboardWhere, client) : []
-  ]);
-  const byId = new Map(progressRows.map(row => [row.id, row]));
-  const orderedProgress = scopedRows.flatMap(row => byId.get(row.id) ?? []);
+  const plannedRows = orderedRowIds.length ? await fetchLeaderboardScheduleHydratedRowsOrderedByIds({
+    client,
+    orderedRowIds,
+    locationKey: params.siteKey,
+    siteScopedGlobalRankLocation: params.siteKey,
+    leaderboardMaterializedBaseWhere: dashboardWhere,
+    leaderboardShellListWhere: dashboardWhere,
+    includePlanningDetails: true,
+    includeRank: false,
+    maxRows: orderedRowIds.length
+  }) : [];
   const pieceSets = params.deferPieces ? undefined : await readSessakuPieceSets(client, plannedRows);
   const incompleteLanes = new Set<string>();
   if (params.deferPieces) seibanResources.forEach(({ fseiban, resourceCd }) => {
@@ -158,7 +152,7 @@ export async function readPlanningSource(params: {
     rows: plannedRows.map((row) => ({ id: row.id, rowData: row.rowData, updatedAt: row.updatedAt })),
     details,
     pieceSets,
-    progressRows: buildPlanningProgressRows(orderedProgress, policy.cuttingExcludedResourceCds, plantScope)
+    progressRows: buildPlanningProgressRows(scopedRows, policy.cuttingExcludedResourceCds, plantScope)
   };
 }
 
