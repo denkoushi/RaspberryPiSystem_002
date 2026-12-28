@@ -46,9 +46,9 @@ function renderShelf(shown: GrindingPlanningBoardItem[]) {
   const pending = new Set<string>();
   const toggle = vi.fn();
   const none: GrindingPlanningBoardItem[] = [];
-  return renderHook(({ display, hidden = none, category = 'cutting' }: {
-    display: GrindingPlanningBoardItem[]; hidden?: GrindingPlanningBoardItem[]; category?: 'cutting' | 'grinding'
-  }) => usePlanningBoardShelfCompletion({ ...params, category }, display, hidden, toggle, pending, false, true),
+  return renderHook(({ display, hidden = none, category = 'cutting', ready = true }: {
+    display: GrindingPlanningBoardItem[]; hidden?: GrindingPlanningBoardItem[]; category?: 'cutting' | 'grinding'; ready?: boolean
+  }) => usePlanningBoardShelfCompletion({ ...params, category }, display, hidden, toggle, pending, false, ready),
   { wrapper, initialProps: { display: shown } });
 }
 
@@ -84,6 +84,30 @@ it('drops a held chip on scope change before the first shelf reply', () => {
   expect(result.current.items).toHaveLength(1);
   rerender({ display, category: 'grinding' });
   expect(result.current.items).toEqual([]);
+});
+
+it('does not hold the old rows still shown while the next scope loads', () => {
+  request.mockImplementation(() => new Promise(() => undefined));
+  const { result, rerender } = renderShelf([finished('a', false), mount('b')]);
+  rerender({ display: [finished('a', false), mount('b')], category: 'grinding', ready: false });
+  rerender({ display: [mount('c')], category: 'grinding' });
+  expect(result.current.items).toEqual([]);
+});
+
+it('keeps a chip of a seiban added after the last shelf reply until its own reply', async () => {
+  const a = finished('a', false);
+  const added = { ...finished('added', false), fseiban: 'B' };
+  request.mockResolvedValueOnce(response([a]));
+  const { result, rerender } = renderShelf([mount('b')]);
+  await waitFor(() => expect(result.current.items).toEqual([a]));
+  let resolve!: (value: ReturnType<typeof response>) => void;
+  request.mockImplementation(() => new Promise(done => { resolve = done; }));
+  const open = { ...mount('open'), fseiban: 'B' };
+  rerender({ display: [mount('b'), open], hidden: [added] });
+  rerender({ display: [mount('b'), open] });
+  expect(result.current.items.map(item => item.itemId).sort()).toEqual(['a', 'added']);
+  resolve(response([a]));
+  await waitFor(() => expect(result.current.items).toEqual([a]));
 });
 
 it('defers shelf polling during a drag and catches up once after release', async () => {

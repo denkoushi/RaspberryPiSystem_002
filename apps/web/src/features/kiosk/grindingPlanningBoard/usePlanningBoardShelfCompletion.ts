@@ -106,8 +106,10 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const canRead = enabled && readySeibans !== undefined && (cutting || seibans.length > 0) && (!cutting || !frozen);
   const { query, refresh } = useShelfQuery(params, scope, seibans, canRead);
   const queried = query.data?.items;
+  // The placeholder answered for the seibans shown before, so it can miss a new one.
+  const unanswered = enabled && (queried === undefined || query.isPlaceholderData);
   const last = useRef<{ scope: string; items: readonly GrindingPlanningBoardItem[] } | undefined>(undefined);
-  const items = useItemPass<GrindingPlanningBoardItem[]>(displayItems, [hiddenCompletedItems, queried, enabled, scope], previous => {
+  const items = useItemPass<GrindingPlanningBoardItem[]>(displayItems, [hiddenCompletedItems, queried, enabled, unanswered, scope], previous => {
     if (previous?.changes.every(({ before, item }) => !before.isCompleted && !item.isCompleted)) return previous.value;
     const merged = new Map<string, GrindingPlanningBoardItem>();
     for (const source of [displayItems, hiddenCompletedItems, enabled ? queried ?? NO_ITEMS : NO_ITEMS]) {
@@ -129,13 +131,14 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
         }
       }
     }
-    // A board refresh can drop a completed row before the first shelf read arrives.
-    if (enabled && queried === undefined && last.current?.scope === scope) {
+    // A board refresh can drop a completed row before the shelf read for these seibans arrives.
+    if (unanswered && last.current?.scope === scope) {
       for (const item of last.current.items) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
     }
     return [...merged.values()].filter(item => item.isCompleted);
   });
-  useLayoutEffect(() => { last.current = { scope, items }; }, [scope, items]);
+  // After a scope change the board still shows the old rows until it is ready.
+  useLayoutEffect(() => { if (displayReady) last.current = { scope, items }; }, [scope, items, displayReady]);
   const blinking = useMemo(() => cutting ? items.filter(item => item.completionBlinking) : NO_ITEMS, [items, cutting]);
   const previousBlinks = useRef<ReadonlySet<string>>(NO_IDS);
   useEffect(() => {
