@@ -142,7 +142,7 @@ describe('planning board mixed test-bar order', () => {
     const notify = vi.fn();
     const h = setup(fixture, { data, notify, hasPendingSeiban: () => pending });
     act(() => { h.result.current.page.gantt.testBarControls.reorder!(fixture.items[pending ? 2 : 0]!, test, 'before'); });
-    expect(notify).toHaveBeenCalledExactlyOnceWith(pending ? 'この製番の変更を保存しています。終わってから並べ替えてください。' : '投入済みや特急の期限が違う棒とは並べ替えできません。', 'error');
+    expect(notify).toHaveBeenCalledExactlyOnceWith(pending ? 'この製番の変更を反映しています。終わってから並べ替えてください。' : '投入済みや特急の期限が違う棒とは並べ替えできません。', 'error');
     expect(h.requests).toHaveLength(0);
     h.unmount();
   });

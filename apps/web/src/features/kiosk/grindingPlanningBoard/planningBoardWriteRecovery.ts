@@ -62,7 +62,7 @@ export const guardsLane = (write: LaneWrite, key: string) =>
 export const sharesLane = (a: PlanningBoardWrite, b: PlanningBoardWrite) =>
   a.laneResources?.some((resource) => b.laneResources?.some((other) => laneKey(resource) === laneKey(other))) ?? false;
 
-/** A placement names its own bars and is not checked against the whole lane, so only bars changed by the save without a known revision need the read. */
+/** A placement names its own bars and is not checked against the whole lane, so after a completion only bars it changed without a known revision need the read. */
 export function placesUnreadBars({ payload }: PlacementOperation, affected: ReadonlySet<string>, answered: readonly GrindingPlanningBoardItem[] = []) {
   const revisions = new Map(answered.map((piece) => [piece.itemId, piece.itemRevision]));
   return payload.placements.some((group) => group.items.some((bar) => affected.has(bar.itemId) && revisions.get(bar.itemId) !== bar.itemRevision));

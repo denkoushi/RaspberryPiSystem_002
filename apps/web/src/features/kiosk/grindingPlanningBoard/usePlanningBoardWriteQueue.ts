@@ -446,7 +446,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 ? new Set([...(next.laneResources ?? []), ...changedRows.map(planningBoardItemResource)].map(laneKey)) : unproven;
               const error = staleWrite();
               // A regular row's completion and undo only send its stable source row ID.
-              const dependsOnRead = (pending: PlanningBoardWrite) => next.refreshLanes && !next.refreshPart && pending.localRequest?.operationType === 'placements'
+              const dependsOnRead = (pending: PlanningBoardWrite) => (next.itemWrite?.rowCompletion || next.itemWrite?.pieceParent) && pending.localRequest?.operationType === 'placements'
                 ? placesUnreadBars(pending.localRequest, affected, result.pieceSet?.pieces) : Boolean(itemRefresh &&
                 !(next.itemWrite?.rowCompletion && pending.itemWrite?.rowCompletion) &&
                 !(next.itemWrite?.pieceParent && next.itemWrite.pieceParent === pending.itemWrite?.pieceParent) && (overlap(next, pending, true) ||

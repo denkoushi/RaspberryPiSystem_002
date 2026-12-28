@@ -140,7 +140,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     if (tests.disabled || (alternating && !bulkReady) || isPendingPlanningTestBar(item) || isPendingPlanningTestBar(target) || item.isCompleted || target.isCompleted) return true;
     const refuse = (text: string) => { notify(text, 'error'); return true; };
     const entered = target.kind !== 'test' || laneHasEnteredPiece(lane);
-    if (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)) return refuse('この製番の変更を保存しています。終わってから並べ替えてください。');
+    if (item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)) return refuse('この製番の変更を反映しています。終わってから並べ替えてください。');
     if (item.kind !== 'test' && planningBoardRankBand(item, entered) !== planningBoardRankBand(target, entered)) return refuse('投入済みや特急の期限が違う棒とは並べ替えできません。');
     const proposed = lane.filter(member => member.itemId !== item.itemId);
     const at = proposed.findIndex(member => member.itemId === target.itemId);
@@ -155,7 +155,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const remember = () => rememberResourceOrder(id, before, fromShelf ? item.itemId : undefined);
     const legacy = () => enqueueResourceOrder(order, '順番', remember);
     const placed = item.kind !== 'test' ? placements.drop(item, order, before, remember, legacy) : undefined;
-    if (!(placed ?? legacy())) return refuse(writeQueue.pending || writeQueue.blocked ? '前の変更を保存しています。終わってから並べ替えてください。'
+    if (!(placed ?? legacy())) return refuse(writeQueue.pending ? '前の変更を反映しています。終わってから並べ替えてください。'
+      : writeQueue.blocked ? '最新の表示を読み込めていません。画面を開き直してから並べ替えてください。'
+      : placed === undefined && order.itemIds.length > limit(resource) ? `並べ替える対象は資源ごとに${limit(resource)}件までです。`
       : '対象の工程が変わったため並べ替えできません。表示を確認してください。');
     return true;
   };
