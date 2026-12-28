@@ -3,13 +3,15 @@
 // 使う製造order・図面・社員は、すべて条件で DB と一覧から選ぶ。選べない番号は「流せず」(理由つきで落とす)。
 // 端末は aiwa(800x1280・指)。実機の Android は接続の種類を wifi と答えるので、同じ答えを返す(でないと端末の送信待ちが動かない)。
 import fs from 'node:fs';
-import { INSPECTIONS, closeAll, dbValue, finish, notices, openDevice, sql, until } from './lib.mjs';
+import { deviceOf } from '../terminals.mjs';
+import { INSPECTIONS, activeOf, closeAll, confirmCount, confirmed, dbValue, finish, itemsOf, ngValue, notices, okValue, openDevice, pickEditable, pointButton, sql, until, versionCount } from './lib.mjs';
 import { S, bodyText, expect, note, obs, shot, softExpect, timed, timeObs } from './review-lib.mjs';
 
 const TAB = '/kiosk/viewer/self-inspection';
 const DRAW = '/kiosk/viewer/inspection-drawing';
-const PORTRAIT = { width: 800, height: 1280 };
-const LANDSCAPE = { width: 1280, height: 800 };
+const { width: W, height: H } = deviceOf('aiwa'); // devices.json の大きさ(縦向き)。縦横の切り替えに使う
+const PORTRAIT = { width: W, height: H };
+const LANDSCAPE = { width: H, height: W };
 
 // ---- 端末 ----
 async function openTablet(path, id) {
@@ -49,10 +51,6 @@ const overflowX = (p) => p.evaluate(() => ({ doc: document.documentElement.scrol
 
 // ---- 値と DB ----
 const worker = async () => (await sql(`select count(*)::int as n from "SelfInspectionMeasurementActorAuthentication"`))[0].n;
-const itemsOf = (sid) => sql(`select i."lowerLimit"::float8 as lo, i."upperLimit"::float8 as hi from "PartMeasurementTemplateItem" i join "SelfInspectionSession" s on s."templateId" = i."templateId" where s.id = $1 order by i."sortOrder"`, [sid]);
-const okValue = (it, f = 0.5) => Number((it.lo + (it.hi - it.lo) * f).toFixed(3));
-const ngValue = (it) => Number((it.hi + Math.max(it.hi - it.lo, 0.01)).toFixed(3));
-const confirmed = async (sid) => (await sql(`select count(*)::int as n from "SelfInspectionLotEntry" where "sessionId" = $1 and "persistenceStatus" = 'CONFIRMED'`, [sid]))[0].n;
 const sessionsFor = (order, rc) => sql(`select id from "SelfInspectionSession" where "productNo" = $1 and "resourceCd" = $2`, [order, rc]);
 
 // ---- 自主検査の画面の部品 ----
@@ -259,9 +257,8 @@ async function begin(id, spec = { items: [2, 4] }) {
   note(id, `新しく始めた検査: 点 ${items.length}、入力件 ${n}、作業者 ${w.name.length} 文字`);
   return { dev, p, sid: c.sid, c, items, n };
 }
-const opCount = async (sid, idx) => (await sql(`select count(*)::int as n from "SelfInspectionMeasurementOperation" where "sessionId" = $1 and "entryIndex" = $2 and "operationKind" = 'ENTRY_CONFIRMED'`, [sid, idx]))[0].n;
 const saidOf = async (p) => ({
-  alerts: (await p.locator('[role=alert], [role=status]').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean),
+  alerts: await notices(p),
   badge: await p.getByTestId('self-inspection-autosave-badge').innerText({ timeout: 400 }).catch(() => '(札なし)')
 });
 
@@ -309,24 +306,25 @@ await S('V4', '自主検査: 通信断と復帰(切れる・返事が来ない)'
   await dev.setLink('refuse');
   const t0 = Date.now();
   await saveBtn(p).click();
-  await p.waitForTimeout(3500);
+  await p.waitForTimeout(500); // 押した直後の、まだボタンが押せる一瞬を数えない
+  const stuck = await until('切れたままの間に知らせが出る・押せるようになる', async () => (await saidOf(p)).alerts.length > 0 && !(await saveBtn(p).isDisabled()), Boolean, 30_000).then(() => true, () => false);
   const off = await saidOf(p);
-  const stuck = await until('切れたままの間に知らせが出る・押せるようになる', async () => ((await saidOf(p)).alerts.length > 0 || !(await saveBtn(p).isDisabled())), Boolean, 30_000).then(() => true, () => false);
-  note(id, `切れたまま 30 秒待つ: 知らせまたは操作の復帰 ${stuck ? 'あり' : 'なし(30秒たっても全部押せないまま、知らせも無い)'}`);
-  note(id, `切れている間に保存を押した: ${JSON.stringify(off)}、DB の確定 ${await opCount(sid, 0)}、ボタン ${(await saveBtn(p).isDisabled()) ? '押せない' : '押せる'}`);
+  note(id, `切れたまま 30 秒待つ: 知らせと操作の復帰 ${stuck ? 'あり' : 'なし(30秒たっても全部押せないまま、知らせも無い)'}`);
+  note(id, `切れている間に保存を押した: ${JSON.stringify(off)}、DB の確定 ${await confirmCount(sid, 0)}、ボタン ${(await saveBtn(p).isDisabled()) ? '押せない' : '押せる'}`);
   await shot(dev, id, 'refused-save');
-  expect((await opCount(sid, 0)) === 0, '切れているのに確定が DB に入った');
-  softExpect(off.alerts.length > 0 || !/保存済/.test(off.badge), `通信が切れている間に保存を押しても、画面に知らせが出ない(${JSON.stringify(off)})`);
+  expect((await confirmCount(sid, 0)) === 0, '切れているのに確定が DB に入った');
+  softExpect(off.alerts.length > 0 || (off.badge !== '(札なし)' && !/保存済/.test(off.badge)), `通信が切れている間に保存を押しても、画面に知らせが出ない(${JSON.stringify(off)})`);
+  softExpect(stuck, '切れたまま30秒待っても、知らせが出て保存ボタンが押せる状態にならない');
   expect((await pointButtons(p).nth(0).innerText()).length > 0, '切れている間に入力した値が画面から消えた');
   await dev.setLink('ok');
   await p.waitForTimeout(2500);
   note(id, `つながり直して2.5秒後: ${JSON.stringify(await saidOf(p))}、ボタン ${(await saveBtn(p).isDisabled()) ? '押せない' : '押せる'}`);
   const t1 = Date.now();
   if (!(await saveBtn(p).isDisabled())) await saveBtn(p).click();
-  await until('つなぎ直した後の保存', () => opCount(sid, 0), (k) => k >= 1, 30_000);
+  await until('つなぎ直した後の保存', () => confirmCount(sid, 0), (k) => k >= 1, 30_000);
   timeObs(id, 'つなぎ直して保存を押して DB に出るまで', t1);
   await p.waitForTimeout(1500);
-  expect((await opCount(sid, 0)) === 1, `つなぎ直して保存したら確定が ${await opCount(sid, 0)} 回入った(1回のはず)`);
+  expect((await confirmCount(sid, 0)) === 1, `つなぎ直して保存したら確定が ${await confirmCount(sid, 0)} 回入った(1回のはず)`);
   // 返事だけが失われる
   await slotButtons(p).nth(1).click();
   await fillEntry(p, items);
@@ -334,18 +332,19 @@ await S('V4', '自主検査: 通信断と復帰(切れる・返事が来ない)'
   await dev.setLink('drop');
   const th = Date.now();
   await saveBtn(p).click();
-  await until('返事の無い保存が届く', () => opCount(sid, 1), (k) => k >= 1, 20_000);
-  const freed = await until('返事が来ないまま、知らせが出る・押せるようになる', async () => ((await saidOf(p)).alerts.length > 0 || !(await saveBtn(p).isDisabled())), Boolean, 45_000).then(() => true, () => false);
-  note(id, `返事が来ないまま 45 秒まで待つ: 知らせまたは操作の復帰 ${freed ? 'あり' : 'なし'}(${Math.round((Date.now() - th) / 100) / 10} 秒時点)`);
+  await until('返事の無い保存が届く', () => confirmCount(sid, 1), (k) => k >= 1, 20_000);
+  const freed = await until('返事が来ないまま、知らせが出る・押せるようになる', async () => (await saidOf(p)).alerts.length > 0 && !(await saveBtn(p).isDisabled()), Boolean, 60_000).then(() => true, () => false);
+  note(id, `返事が来ないまま 60 秒まで待つ: 知らせと操作の復帰 ${freed ? 'あり' : 'なし'}(${Math.round((Date.now() - th) / 100) / 10} 秒時点)`);
+  softExpect(freed, '返事が来ないまま60秒待っても、知らせが出て保存ボタンが押せる状態にならない');
   const lost = await saidOf(p);
-  note(id, `返事が来ないまま ${Math.round((Date.now() - th) / 100) / 10} 秒: ${JSON.stringify(lost)}、ボタン ${(await saveBtn(p).isDisabled()) ? '押せない' : '押せる'}、DB の確定 ${await opCount(sid, 1)}`);
+  note(id, `返事が来ないまま ${Math.round((Date.now() - th) / 100) / 10} 秒: ${JSON.stringify(lost)}、ボタン ${(await saveBtn(p).isDisabled()) ? '押せない' : '押せる'}、DB の確定 ${await confirmCount(sid, 1)}`);
   await shot(dev, id, 'dropped-reply');
   await dev.setLink('ok');
   await p.waitForTimeout(3000);
   note(id, `つながり直して3秒後: ${JSON.stringify(await saidOf(p))}`);
   if (!(await saveBtn(p).isDisabled())) { await saveBtn(p).click(); await p.waitForTimeout(3000); }
-  note(id, `保存し直した後: ${JSON.stringify(await saidOf(p))}、DB の確定 ${await opCount(sid, 1)}`);
-  expect((await opCount(sid, 1)) === 1, `返事が失われた後に保存し直したら確定が ${await opCount(sid, 1)} 回(1回のはず)`);
+  note(id, `保存し直した後: ${JSON.stringify(await saidOf(p))}、DB の確定 ${await confirmCount(sid, 1)}`);
+  expect((await confirmCount(sid, 1)) === 1, `返事が失われた後に保存し直したら確定が ${await confirmCount(sid, 1)} 回(1回のはず)`);
   // 切れたまま一覧へ戻って、端末の中の写しで開けるか
   await dev.goto(TAB);
   await p.locator('.tsi-row').first().waitFor({ timeout: 30_000 });
@@ -372,7 +371,7 @@ await S('V5', '自主検査: キオスクと同時に同じ入力件を保存', 
   const kioskFill = async (idx, first) => {
     await k.locator('[data-self-inspection-entry-slots] button').nth(idx).click();
     for (let i = 0; i < items.length; i++) {
-      await k.getByRole('button', { name: new RegExp(`^測定点 No\\.${i + 1} .* を選択$`) }).click();
+      await pointButton(k, i + 1).click();
       await k.getByLabel('測定値（直接入力）').fill(String(i === 0 ? first : okValue(items[i])));
     }
   };
@@ -384,13 +383,13 @@ await S('V5', '自主検査: キオスクと同時に同じ入力件を保存', 
   await saveBtn(p).click();
   await p.waitForTimeout(3000);
   const late = await saidOf(p);
-  note(id, `キオスクが先に入力、あとからタブレットが保存: 確定 ${await opCount(sid, 0)} 回、タブレット ${JSON.stringify(late)}、ボタン ${(await saveBtn(p).isDisabled()) ? '押せない' : '押せる'}`);
+  note(id, `キオスクが先に入力、あとからタブレットが保存: 確定 ${await confirmCount(sid, 0)} 回、タブレット ${JSON.stringify(late)}、ボタン ${(await saveBtn(p).isDisabled()) ? '押せない' : '押せる'}`);
   await shot(dev, id, 'tablet-late');
-  softExpect((await opCount(sid, 0)) === 0 && late.alerts.length + (/未同期|競合/.test(late.badge) ? 1 : 0) > 0, `あとからのタブレットの保存が断られて理由が出る形になっていない(確定 ${await opCount(sid, 0)} 回、${JSON.stringify(late)})`);
+  softExpect((await confirmCount(sid, 0)) === 0 && late.alerts.length + (/未同期|競合/.test(late.badge) ? 1 : 0) > 0, `あとからのタブレットの保存が断られて理由が出る形になっていない(確定 ${await confirmCount(sid, 0)} 回、${JSON.stringify(late)})`);
   const bodyNow = await bodyText(p);
   note(id, `タブレットの画面に「競合」の文字: ${bodyNow.includes('競合')}`);
   await kioskSave().click();
-  await until('キオスクの保存', () => opCount(sid, 0), (x) => x >= 1, 15_000);
+  await until('キオスクの保存', () => confirmCount(sid, 0), (x) => x >= 1, 15_000);
   // 2) 2件目を同時に保存
   await p.reload();
   await pickWorker(dev, id);
@@ -402,31 +401,16 @@ await S('V5', '自主検査: キオスクと同時に同じ入力件を保存', 
   await p.waitForTimeout(3500);
   const [a, b] = [await saidOf(p), await notices(k)];
   const stored = await dbValue(sid, 1, { saved: true });
-  note(id, `同時に保存(2件目): 確定 ${await opCount(sid, 1)} 回、タブレット ${JSON.stringify(a)}、キオスク ${JSON.stringify(b)}`);
+  note(id, `同時に保存(2件目): 確定 ${await confirmCount(sid, 1)} 回、タブレット ${JSON.stringify(a)}、キオスク ${JSON.stringify(b)}`);
   await shot(dev, id, 'simul-tablet');
   await shot(kiosk, id, 'simul-kiosk');
-  expect((await opCount(sid, 1)) === 1, `同時に保存したら確定が ${await opCount(sid, 1)} 回(1回のはず)`);
+  expect((await confirmCount(sid, 1)) === 1, `同時に保存したら確定が ${await confirmCount(sid, 1)} 回(1回のはず)`);
   softExpect(a.alerts.length > 0 || b.length > 0, '同時に保存したのに、どちらにも断られた理由が出ない');
 });
 
 // ================= 検査図面 =================
-/** 条件: 有効なテンプレ(3つの鍵・兄弟グループなし・図面あり)で、同じ品番・工程の有効版が1つだけ、点が 6〜40 個の数値だけ、1つ目の点が寸法(径・長・幅・厚・高) */
-async function pickEditable() {
-  const [t] = await sql(`select t.id, t.fhincd, t."processGroup" as pg, t."resourceCd" as rc, v.name as vname from "PartMeasurementTemplate" t join "PartMeasurementVisualTemplate" v on v.id = t."visualTemplateId"
-    where t."isActive" and t."templateScope" = 'THREE_KEY' and t."siblingGroupId" is null
-    and not exists (select 1 from "PartMeasurementTemplate" x where x."isActive" and x.id <> t.id and x.fhincd like '%' || t.fhincd || '%')
-    and (select count(*) from "PartMeasurementTemplateItem" i where i."templateId" = t.id) between 6 and 40
-    and not exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id and i."valueKind" <> 'NUMERIC')
-    and exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id and i."sortOrder" = 0 and i."measurementLabel" ~ '径|長|幅|厚|高')
-    order by t.id limit 1`);
-  if (!t) throw new Error('流せず: 条件(有効版が1つだけ・点 6〜40 個の数値だけ・1つ目が寸法の図面)に合うテンプレが DB に無い');
-  return t;
-}
-const activeOf = async (T) => (await sql(`select id, version from "PartMeasurementTemplate" where fhincd = $1 and "processGroup" = $2 and "isActive" order by version desc limit 1`, [T.fhincd, T.pg]))[0];
-const versionCount = async (T) => (await sql(`select count(*)::int as n from "PartMeasurementTemplate" where fhincd = $1 and "processGroup" = $2`, [T.fhincd, T.pg]))[0].n;
 const strip = (p) => p.getByRole('group', { name: '測定点一覧' }).getByRole('button');
 const saveD = (p) => p.getByRole('button', { name: /^保存/ }).filter({ hasNotText: '保存して' }).first();
-const statusOf = async (p) => (await p.locator('[role=status], [role=alert]').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
 const tplSection = (p) => p.locator('section[aria-label="テンプレート"]');
 const tplRows = (p) => tplSection(p).locator('a', { hasText: '編集' });
 async function openEditor(id, tid) {
@@ -512,7 +496,7 @@ await S('V7', '検査図面: 編集→保存→履歴', async (id) => {
   await until('新しい版', () => versionCount(T), (n) => n > total0, 20_000);
   timeObs(id, '保存を押して新しい版が DB に出るまで', t0);
   await p.waitForTimeout(1500);
-  note(id, `保存後の知らせ ${JSON.stringify(await statusOf(p))}`);
+  note(id, `保存後の知らせ ${JSON.stringify(await notices(p))}`);
   expect((await versionCount(T)) === total0 + 1, `版が ${(await versionCount(T)) - total0} つ増えた(1つのはず)`);
   const [old] = await sql(`select "isActive" as a from "PartMeasurementTemplate" where id = $1`, [t.id]);
   expect(old.a === false, '旧版が有効のまま');
@@ -552,7 +536,7 @@ await S('V8', '検査図面: 通信が切れている間の保存と、戻った
     const t0 = Date.now();
     await saveD(p).click();
     await p.waitForTimeout(mode === 'drop' ? 8000 : 3000);
-    const during = await statusOf(p);
+    const during = await notices(p);
     note(id, `${mode}: 保存を押して ${Math.round((Date.now() - t0) / 100) / 10} 秒後の知らせ ${JSON.stringify(during)}、保存ボタン ${(await saveD(p).isDisabled()) ? '押せない' : '押せる'}、DB の版 +${(await versionCount(T)) - total0}`);
     await shot(dev, id, `${mode}-during`);
     await dev.setLink('ok');
@@ -561,7 +545,7 @@ await S('V8', '検査図面: 通信が切れている間の保存と、戻った
       .catch(() => { throw new Error(`期待外: ${mode}: つなぎ直して90秒待っても版が増えない(知らせ ${JSON.stringify(during)})`); });
     timeObs(id, `${mode}: つなぎ直してから版が DB に出るまで`, t1);
     await p.waitForTimeout(15_000);
-    note(id, `${mode}: つなぎ直して15秒後の知らせ ${JSON.stringify(await statusOf(p))}、DB の版 +${(await versionCount(T)) - total0}`);
+    note(id, `${mode}: つなぎ直して15秒後の知らせ ${JSON.stringify(await notices(p))}、DB の版 +${(await versionCount(T)) - total0}`);
     await shot(dev, id, `${mode}-after`);
     expect((await versionCount(T)) === total0 + 1, `${mode}: 版が ${(await versionCount(T)) - total0} つ増えた(1つのはず)`);
     await dev.goto(DRAW);
@@ -583,7 +567,7 @@ await S('V9', '検査図面: 届かない間に一覧を開き、戻ったら自
   await p.getByRole('link', { name: '一覧へ戻る' }).click();
   await p.waitForURL((u) => u.pathname === DRAW, { timeout: 15_000 });
   await p.waitForTimeout(6000);
-  note(id, `届かない間の一覧: 行 ${await tplRows(p).count()}、知らせ ${JSON.stringify(await statusOf(p))}`);
+  note(id, `届かない間の一覧: 行 ${await tplRows(p).count()}、知らせ ${JSON.stringify(await notices(p))}`);
   await shot(dev, id, 'library-unreachable');
   await p.unroute('**/api/**');
   const t0 = Date.now();
@@ -629,7 +613,7 @@ await S('V10b', '記録確認・承認: 承認の実行(閲覧タブレット)',
   await p.waitForTimeout(600);
   await shot(dev, id, 'approvals-landscape');
   await p.setViewportSize(PORTRAIT);
-  if (!c) { note(id, '流せず(承認の実行): 承認できる古い流れの検査が DB に無い(新しい検査はすべて検査員の最終判定の流れ)'); return; }
+  if (!c) throw new Error('流せず: 承認できる古い流れの検査が DB に無い(新しい検査はすべて検査員の最終判定の流れ)');
   await until('詳細', () => bodyText(p), (t) => t.includes('承認を開始'), 20_000).catch(() => { throw new Error(`期待外: 古い流れの検査を開いても「承認を開始」が出ない(${p.url()})`); });
   note(id, `承認を開始: ${(await p.getByRole('button', { name: '承認を開始' }).isDisabled()) ? '押せない' : '押せる'}`);
   await p.getByRole('button', { name: '承認を開始' }).click();
@@ -716,19 +700,19 @@ await S('V11', '減らせる検査: 承認者の登録と承認の実行(閲覧�
     const other = names.map((x) => x.trim()).reverse().find((x) => x && x !== approverName && !/判定設定|変化点|やめる|クリア|戻る|閉じる/.test(x));
     await p.getByRole('button', { name: other, exact: true }).first().click();
     await p.waitForTimeout(2000);
-    note(id, `登録していない人で承認: 画面の文字に「承認できる人」「承認できません」 ${/承認できる人|承認できません|登録/.test(await bodyText(p))}、知らせ ${JSON.stringify(await statusOf(p))}`);
+    note(id, `登録していない人で承認: 画面の文字に「承認できる人」「承認できません」 ${/承認できる人|承認できません|登録/.test(await bodyText(p))}、知らせ ${JSON.stringify(await notices(p))}`);
     await shot(dev, id, 'reduction-not-approver');
     await act.click().catch(() => {});
     await p.getByRole('button', { name: approverName, exact: true }).first().click();
     await p.waitForTimeout(2500);
-    const said = await statusOf(p);
+    const said = await notices(p);
     note(id, `登録した人で承認: 知らせ ${JSON.stringify(said)}`);
     await shot(dev, id, 'reduction-approved');
     softExpect(said.some((x) => x.includes('承認を記録しました')), `登録した人で承認しても「承認を記録しました」が出ない(${JSON.stringify(said)})`);
     decided = true;
   }
   note(id, `品番 ${seen} 件を順に開いて、1段減らす/増やすの出る品番を探した`);
-  if (!decided) note(id, '流せず(承認の実行): 「1段減らす/増やす」が出る品番が見つからない');
+  if (!decided) throw new Error('流せず: 「1段減らす/増やす」が出る品番が見つからない');
 });
 
 // ================= V12 =================
@@ -783,7 +767,7 @@ await S('V12', '丸数字の案の承認・見送り(閲覧タブレット)', as
   const c1 = await cnt();
   note(id, `承認と却下を1つずつ押した後(まだ保存していない): 案の状態 ${JSON.stringify(c0.st)} → ${JSON.stringify(c1.st)}、記録 ${JSON.stringify(c0.fb)} → ${JSON.stringify(c1.fb)}、測定点の数 ${pts0} → ${await strip(p).count()}`);
   const sv = saveD(p);
-  note(id, `保存ボタン ${(await sv.isDisabled()) ? '押せない' : '押せる'}、理由 ${await sv.getAttribute('title')}、${JSON.stringify(await statusOf(p))}`);
+  note(id, `保存ボタン ${(await sv.isDisabled()) ? '押せない' : '押せる'}、理由 ${await sv.getAttribute('title')}、${JSON.stringify(await notices(p))}`);
   await shot(dev, id, 'ai-before-save');
   // 品番と資源を入れて保存する(案の承認が保存で DB に残るか)
   await p.getByRole('button', { name: '品番・工程・図面・資源を開く' }).click();
@@ -805,7 +789,7 @@ await S('V12', '丸数字の案の承認・見送り(閲覧タブレット)', as
     timeObs(id, '保存を押して案の状態が DB に出るまで', ts);
     await p.waitForTimeout(1500);
     const c2 = await cnt();
-    note(id, `保存後の案の状態 ${JSON.stringify(c2.st)}、記録 ${JSON.stringify(c2.fb)}、知らせ ${JSON.stringify(await statusOf(p))}`);
+    note(id, `保存後の案の状態 ${JSON.stringify(c2.st)}、記録 ${JSON.stringify(c2.fb)}、知らせ ${JSON.stringify(await notices(p))}`);
     await shot(dev, id, 'ai-saved');
   }
 });
@@ -832,7 +816,7 @@ await S('V13', '自主検査: onLine が true のまま、保存の要求だけ�
       saving: await p.locator('section.tsi-session[data-saving]').count() > 0,
       alerts: (await p.locator('[role=alert]').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean),
       badge: await p.getByTestId('self-inspection-autosave-badge').innerText({ timeout: 400 }).catch(() => '(札なし)'),
-      db: await opCount(sid, 0),
+      db: await confirmCount(sid, 0),
       conf: await confirmed(sid),
       ops: (await sql(`select "operationKind" as k, count(*)::int as n from "SelfInspectionMeasurementOperation" where "sessionId" = $1 group by 1 order by 1`, [sid])).map((r) => `${r.k}:${r.n}`).join(','),
       slotsDisabled: await slotButtons(p).first().isDisabled(),
@@ -843,11 +827,16 @@ await S('V13', '自主検査: onLine が true のまま、保存の要求だけ�
     const timeline = [];
     let last = '';
     let shots = 0;
+    let busy = false;
+    let recoveredAt = null; // 知らせが出て、操作が戻った秒(stall は保存ボタン・入力件・数字キーの全部が戻ること)
     while ((Date.now() - t0) / 1000 < seconds) {
       const sn = await snap();
       const key = JSON.stringify(sn);
       const at = Math.round((Date.now() - t0) / 100) / 10;
       if (key !== last) { timeline.push({ at, ...sn }); last = key; }
+      busy ||= sn.saveDisabled;
+      const back = !sn.saveDisabled && !sn.slotsDisabled && !sn.keysDisabled;
+      if (recoveredAt === null && (mode === 'stall' ? sn.alerts.length > 0 && back : sn.alerts.length > 0 || (busy && back))) recoveredAt = at;
       if (shots === 0 && at >= 5) { await shot(dev, id, `${mode}-5s`); shots = 1; }
       if (shots === 1 && at >= 30) { await shot(dev, id, `${mode}-30s`); shots = 2; }
       await p.waitForTimeout(500);
@@ -855,18 +844,20 @@ await S('V13', '自主検査: onLine が true のまま、保存の要求だけ�
     await shot(dev, id, `${mode}-end`);
     note(id, `${mode}(${seconds}秒): 画面の変化 ${JSON.stringify(timeline)}`);
     obs(id, { kind: 'timeline', mode, timeline });
+    if (mode === 'stall') softExpect(recoveredAt !== null && recoveredAt <= 60, `stall: 保存を押してから60秒以内に、知らせが出て保存ボタン・入力件・数字キーが押せる状態に戻らない(${recoveredAt === null ? '戻らず' : `${recoveredAt}秒`})`);
+    if (mode === 'abort') softExpect(recoveredAt !== null, 'abort: 失敗し続けても、知らせが出ず保存ボタンも押せる状態に戻らない');
     if (mode !== 'plain') await p.unroute('**/api/part-measurement/self-inspection/sessions/**');
     for (const r of held) await r.abort().catch(() => {});
     note(id, `${mode}: 保存を押してからの通信(秒) ${JSON.stringify(dev.net.filter((n) => n.ms + dev.netT0 >= t0 - 3000).map((n) => [Math.round((n.ms + dev.netT0 - t0) / 100) / 10, n.method, n.status, n.path.replace(/[0-9a-f-]{36}/g, ':id').slice(-40)]))}`);
     note(id, `${mode}: 通った要求 ${JSON.stringify([...new Set(hits)])}`);
-    note(id, `${mode}: つなぐ前の DB の確定 ${await opCount(sid, 0)} 回`);
+    note(id, `${mode}: つなぐ前の DB の確定 ${await confirmCount(sid, 0)} 回`);
     await p.waitForTimeout(4000);
     const after = await snap();
-    note(id, `${mode}: つないで4秒後 ${JSON.stringify(after)}、DB の確定 ${await opCount(sid, 0)} 回`);
-    if (!(await saveBtn(p).isDisabled()) && (await opCount(sid, 0)) === 0) { await saveBtn(p).click(); await p.waitForTimeout(3000); }
+    note(id, `${mode}: つないで4秒後 ${JSON.stringify(after)}、DB の確定 ${await confirmCount(sid, 0)} 回`);
+    if (!(await saveBtn(p).isDisabled()) && (await confirmCount(sid, 0)) === 0) { await saveBtn(p).click(); await p.waitForTimeout(3000); }
     await shot(dev, id, `${mode}-reconnected`);
-    note(id, `${mode}: 最後の DB の確定 ${await opCount(sid, 0)} 回、${JSON.stringify(await snap())}`);
-    softExpect((await opCount(sid, 0)) === 1, `${mode}: つないだ後の確定が ${await opCount(sid, 0)} 回(1回のはず)`);
+    note(id, `${mode}: 最後の DB の確定 ${await confirmCount(sid, 0)} 回、${JSON.stringify(await snap())}`);
+    softExpect((await confirmCount(sid, 0)) === 1, `${mode}: つないだ後の確定が ${await confirmCount(sid, 0)} 回(1回のはず)`);
     await dev.close();
   }
 });

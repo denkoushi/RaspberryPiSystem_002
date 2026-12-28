@@ -45,6 +45,7 @@ chrome.on('error', (e) => { console.error(`Chrome を開けません: ${e.messag
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => shutdown(0));
 
 async function connect() {
+  if (typeof WebSocket === 'undefined') throw new Error('この Node には WebSocket がありません(Node 22 以上が要ります)');
   for (let i = 0; i < 100; i++) {
     try {
       const [port, wsPath] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').trim().split('\n');
@@ -56,7 +57,7 @@ async function connect() {
   throw new Error('Chrome のデバッグ口につながりません');
 }
 
-const ws = await connect();
+const ws = await connect().catch((e) => { console.error(e.message); return shutdown(1); }); // つながらなければ窓と一時フォルダを片づけて終わる
 let seq = 0;
 const waiting = new Map();
 const listeners = [];

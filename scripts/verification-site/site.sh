@@ -158,7 +158,7 @@ PY
 
 # 引数なし: Mac のブラウザで見る口を作る。<端末名>: 加えて、その端末の大きさと指の操作をまねた Chrome の窓を開く(--yoko は横向き)
 cmd_view() {
-  local name='' yoko='' arg path='' sock ssh_pid
+  local name='' yoko='' arg path='' sock
   for arg in "$@"; do
     case $arg in
       --yoko) yoko=--yoko ;;
@@ -179,11 +179,11 @@ cmd_view() {
   fi
   ! nc -z 127.0.0.1 4480 2>/dev/null || die "4480 番はすでに使われています(別の view が動いていませんか)"
   ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST" &
-  ssh_pid=$!
-  trap 'kill "$ssh_pid" 2>/dev/null || true' EXIT # 窓を閉じても Ctrl-C でも、ssh の口を残さない
+  VIEW_SSH_PID=$! # local にすると、関数を抜けた後の trap から見えず、口が残る
+  trap 'kill "$VIEW_SSH_PID" 2>/dev/null || true' EXIT # 窓を閉じても Ctrl-C でも、ssh の口を残さない
   trap 'exit 130' INT TERM HUP
   until nc -z 127.0.0.1 4480 2>/dev/null; do
-    kill -0 "$ssh_pid" 2>/dev/null || die "ssh の口を作れませんでした"
+    kill -0 "$VIEW_SSH_PID" 2>/dev/null || die "ssh の口を作れませんでした"
     sleep 0.3
   done
   node "$HERE/view-device.mjs" --name "$name" --url "http://127.0.0.1:4480$path?clientKey=client-key-kenshoba-$name" ${yoko:+"$yoko"}

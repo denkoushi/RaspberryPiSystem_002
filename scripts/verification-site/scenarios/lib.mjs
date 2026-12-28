@@ -125,8 +125,8 @@ export async function closeAll() {
 }
 
 /** 1件目の入力件が「入力を保存」で確定された回数(サーバーの記録) */
-export const confirmCount = async (sessionId) =>
-  (await sql(`select count(*)::int as n from "SelfInspectionMeasurementOperation" where "sessionId" = $1 and "entryIndex" = 0 and "operationKind" = 'ENTRY_CONFIRMED'`, [sessionId]))[0].n;
+export const confirmCount = async (sessionId, entryIndex = 0) =>
+  (await sql(`select count(*)::int as n from "SelfInspectionMeasurementOperation" where "sessionId" = $1 and "entryIndex" = $2 and "operationKind" = 'ENTRY_CONFIRMED'`, [sessionId, entryIndex]))[0].n;
 
 // ---- 製番ボード ----
 const RANK = 'button[aria-label$="の個別指定"]';
@@ -265,6 +265,30 @@ export async function saveEntry(page, sessionId, firstValue, { beforeSave } = {}
   await beforeSave?.();
   await page.getByRole('button', { name: '入力を保存' }).click();
 }
+
+// ---- 値と DB(総点検の台本が共有) ----
+/** 検査の測定点ごとの許容範囲(下限 lo・上限 hi) */
+export const itemsOf = (sid) => sql(`select i."lowerLimit"::float8 as lo, i."upperLimit"::float8 as hi from "PartMeasurementTemplateItem" i join "SelfInspectionSession" s on s."templateId" = i."templateId" where s.id = $1 order by i."sortOrder"`, [sid]);
+export const okValue = (it, f = 0.5) => Number((it.lo + (it.hi - it.lo) * f).toFixed(3));
+export const ngValue = (it) => Number((it.hi + Math.max(it.hi - it.lo, 0.01)).toFixed(3));
+/** 確定済みの入力件の数 */
+export const confirmed = async (sid) => (await sql(`select count(*)::int as n from "SelfInspectionLotEntry" where "sessionId" = $1 and "persistenceStatus" = 'CONFIRMED'`, [sid]))[0].n;
+
+// ---- 検査図面(テンプレート) ----
+/** 条件: 有効なテンプレ(3つの鍵・兄弟グループなし・図面あり)で、同じ品番・工程の有効版が1つだけ、点が 6〜40 個の数値だけ、1つ目の点が寸法(径・長・幅・厚・高) */
+export async function pickEditable() {
+  const [t] = await sql(`select t.id, t.fhincd, t."processGroup" as pg, t."resourceCd" as rc, v.name as vname from "PartMeasurementTemplate" t join "PartMeasurementVisualTemplate" v on v.id = t."visualTemplateId"
+    where t."isActive" and t."templateScope" = 'THREE_KEY' and t."siblingGroupId" is null
+    and not exists (select 1 from "PartMeasurementTemplate" x where x."isActive" and x.id <> t.id and x.fhincd like '%' || t.fhincd || '%')
+    and (select count(*) from "PartMeasurementTemplateItem" i where i."templateId" = t.id) between 6 and 40
+    and not exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id and i."valueKind" <> 'NUMERIC')
+    and exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id and i."sortOrder" = 0 and i."measurementLabel" ~ '径|長|幅|厚|高')
+    order by t.id limit 1`);
+  if (!t) throw new Error('流せず: 条件(有効版が1つだけ・点 6〜40 個の数値だけ・1つ目が寸法の図面)に合うテンプレが DB に無い');
+  return t;
+}
+export const activeOf = async (T) => (await sql(`select id, version from "PartMeasurementTemplate" where fhincd = $1 and "processGroup" = $2 and "isActive" order by version desc limit 1`, [T.fhincd, T.pg]))[0];
+export const versionCount = async (T) => (await sql(`select count(*)::int as n from "PartMeasurementTemplate" where fhincd = $1 and "processGroup" = $2`, [T.fhincd, T.pg]))[0].n;
 
 /** 画面に出ている通知・警告の文字(断られたときに何と出たかの記録用) */
 export const notices = (page) => page.locator('[role=alert], [role=status]').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean));
