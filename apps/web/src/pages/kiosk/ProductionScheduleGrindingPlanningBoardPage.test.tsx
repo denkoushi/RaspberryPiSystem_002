@@ -278,6 +278,40 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     beforeEach(() => {
       vi.spyOn(machineSignalApi, 'getMachineSignalResourceUptime').mockResolvedValue({ endDate: null, days: 30, resources: [] });
     });
+    it('keeps chip parts and skips a request until the last piece leaves, then tracks new and replaced parts', async () => {
+      const { useKioskGrindingPlanningBoardProcessChips } = await import('../../api/hooks/production-schedule/grinding-planning-board');
+      mocks.processChips.mockImplementation(useKioskGrindingPlanningBoardProcessChips);
+      const post = vi.spyOn(api, 'post').mockResolvedValue({ status: 200, data: { chipsByPartKey: {} } });
+      const requests = () => post.mock.calls.filter(([url]) => url.endsWith('/process-chips'));
+      const parts = () => mocks.processChips.mock.calls.at(-1)![0];
+      const split = splitBoard();
+      const first = split.items[0]!, second = split.items[1]!, other = fixture().items[1]!;
+      const a = { fseiban: '26-1041', productNo: 'PRODUCT-a', fhincd: 'PART-a' };
+      const b = { fseiban: '26-1041', productNo: 'PRODUCT-b', fhincd: 'PART-b' };
+      let board = { ...split, items: [other, first, second] };
+      mocks.snapshot.mockImplementation(() => ({ data: board, isLoading: false, isError: false, refetch: mocks.refetch }));
+      const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+      const update = async (items: GrindingPlanningBoardItem[]) => {
+        board = { ...board, items };
+        await act(async () => { page.rerender(<ProductionScheduleGrindingPlanningBoardPage />); });
+      };
+      await waitFor(() => expect(requests()).toHaveLength(1));
+      const initial = parts();
+      expect(initial).toEqual([a, b]);
+      await update([second, first, other]);
+      expect(parts()).toBe(initial);
+      await update([{ ...second, fseiban: ' 26-1041', productNo: ' PRODUCT-a', fhincd: ' PART-a' }, other]);
+      expect(parts()).toBe(initial);
+      expect(requests()).toHaveLength(1);
+      await update([other]);
+      expect(parts()).toEqual([b]);
+      await waitFor(() => expect(requests()).toHaveLength(2));
+      await update([other, first]);
+      expect(parts()).toEqual([a, b]);
+      await update([{ ...other, fhincd: 'PART-new' }, first]);
+      expect(parts()).toEqual([a, { ...b, fhincd: 'PART-new' }]);
+    });
+
     it.each(['success', 'failure', 'conflict'] as const)('keeps configure target scoped and closes on save with the existing conflict notice (%s)', async (outcome) => {
       let data = splitBoard();
       const head = { ...data.items[0]!, itemId: 'piece:id-0', plannedQuantity: 1, quantity: 1,
@@ -1934,8 +1968,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     layouts.mockClear(); chips.mockClear();
     board = { ...board, items: [...board.items].reverse() };
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
-    // The bars keep their own order, so only the parts list follows the response.
-    expect(layouts).not.toHaveBeenCalled(); expect(chips).toHaveBeenCalled();
+    // The bars keep their own order, and the chips only depend on which parts are shown.
+    expect(layouts).not.toHaveBeenCalled(); expect(chips).not.toHaveBeenCalled();
   });
 
   it('provides loaded part chips and hides them after a chip fetch error without breaking the board', () => {

@@ -17,17 +17,36 @@ const collected = new FinalizationRegistry<string>(id => {
   if (!rows.length) versions.delete(id);
 });
 
+// Match replaceEqualDeep's identity check and depth limit without copying equal rows.
+function sameJson(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true;
+  if (depth > 500 || !a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameJson(a[i], b[i], depth + 1)) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  const keys = Object.keys(right);
+  if (Object.keys(left).length !== keys.length) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(left, key) || !sameJson(left[key], right[key], depth + 1)) return false;
+  }
+  return true;
+}
+
 export function internPlanningBoardItem(item: Row, category: string): Row {
   if (typeof item?.itemId !== 'string') return item;
   if (representatives.has(item)) return item;
   const rows: Versions = versions.get(item.itemId) ?? [];
   const preferred = rows.preferred?.get(category);
   const candidate = preferred?.deref();
-  if (candidate && candidate.itemRevision === item.itemRevision && replaceEqualDeep(candidate, item) === candidate) return candidate;
+  if (candidate && candidate.itemRevision === item.itemRevision && sameJson(candidate, item)) return candidate;
   for (const ref of rows) {
     if (ref === preferred) continue;
     const row = ref.deref();
-    if (row && row.itemRevision === item.itemRevision && replaceEqualDeep(row, item) === row) {
+    if (row && row.itemRevision === item.itemRevision && sameJson(row, item)) {
       rows.preferred?.set(category, ref);
       return row;
     }
@@ -62,8 +81,8 @@ function match(row: object) {
 // replaceEqualDeep copies into an empty object one key at a time. Past about 16 keys V8 turns that copy into a
 // hash table (about 800 bytes per row, slower to read), so spread the incoming row and reuse only the nested values it shared.
 function shareRow<T extends object>(before: T, item: T): T {
+  if (sameJson(before, item)) return before;
   const shared = replaceEqualDeep(before, item);
-  if (shared === before) return before;
   const row = { ...item };
   for (const key of Object.keys(item) as (keyof T)[]) if (shared[key] !== item[key]) row[key] = shared[key];
   return row;

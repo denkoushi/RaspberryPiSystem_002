@@ -6,16 +6,21 @@ export class PieceOperationBlockedError extends Error {
   constructor(message: string, readonly failure = false) { super(message); }
 }
 
-// Show the returned pieces in place of the parent's old bars.
+// Show the returned pieces in place of the parent's old bars. Every pass over the board compares rows by position,
+// so a returned piece keeps its row, and a new one joins right after the piece before it in the reply.
 export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[], result: SessakuPiecesMutationResponse) {
   const { parentItemId, pieceSetVersion } = result;
   const pieces = result.pieces.length || !result.parentItem ? result.pieces : [result.parentItem];
   if (!pieces.length) return items;
   const previous = new Map(items.filter((item) => item.itemId === parentItemId || item.parentItemId === parentItemId).map((item) => [item.itemId, item]));
-  return [...items.filter((item) => !previous.has(item.itemId)), ...pieces.map((piece) => {
+  // Rows by the piece on the board they follow. Those before the first one take the place of the parent's first bar.
+  const saved = new Map<string | undefined, T[]>([[undefined, []]]);
+  let place = saved.get(undefined)!;
+  for (const piece of pieces) {
     const sameItem = previous.get(piece.itemId);
     const readFields = sameItem ?? previous.get(parentItemId) ?? (piece.itemId === parentItemId ? previous.values().next().value : undefined);
-    return { ...piece, pieceSetVersion,
+    const known: Partial<GrindingPlanningBoardItem> = {
+      machineName: piece.machineName || readFields?.machineName,
       arrived: piece.arrived ?? readFields?.arrived,
       waitingForPair: piece.waitingForPair ?? readFields?.waitingForPair,
       isFirstProcess: piece.isFirstProcess ?? readFields?.isFirstProcess,
@@ -36,7 +41,23 @@ export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[
         countingStartedAt: piece.countingStartedAt ?? sameItem.countingStartedAt
       } : {})
     };
-  })];
+    const row = { ...piece, pieceSetVersion } as T;
+    // The board response leaves out what it does not know. An undefined field would make the same row look changed.
+    for (const key of Object.keys(known) as (keyof typeof known)[]) if (known[key] !== undefined) Object.assign(row, { [key]: known[key] });
+    if (sameItem) saved.set(piece.itemId, place = []);
+    place.push(row);
+  }
+  const rows: T[] = [];
+  let first = true;
+  const placeRows = (itemId?: string) => { for (const row of saved.get(itemId) ?? []) rows.push(row); };
+  for (const item of items) {
+    if (!previous.has(item.itemId)) { rows.push(item); continue; }
+    if (first) placeRows();
+    first = false;
+    placeRows(item.itemId);
+  }
+  if (first) placeRows();
+  return rows;
 }
 
 export async function runPieceOpMutation(params: {

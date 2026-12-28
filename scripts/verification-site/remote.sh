@@ -13,7 +13,7 @@ POD=kenshoba
 STORAGE=$K/moto/storage
 DEFAULT_DUMP=$HOME/keisoku/dump/bench_sdc_page_m.dump
 DUMP_DIR=$K/dump
-PROD_SETTINGS=$K/prod-settings.env # 本番の設定のうち、3機能に関わる true|false|数の物だけ。秘密は置かない
+PROD_SETTINGS=$K/prod-settings.env # 本番の設定のうち、3機能に関わる true|false|数|* の物だけ。秘密は置かない
 # shellcheck source=setting-names.sh
 . "$(dirname "${BASH_SOURCE[0]}")/setting-names.sh" # 設定名の接頭辞、除く語、値の形(site.sh と共通)
 FOLLOW=0 # 1 のとき(本番に追いつく動き)は、使われていれば何もせず終わる
@@ -121,7 +121,7 @@ data_pending() { # latest.dump が、まだ genpon に戻されていない(断�
   [[ $sig != "$(cat "$DUMP_DIR/loaded" 2>/dev/null)" && $sig != "$(cat "$DUMP_DIR/rejected" 2>/dev/null)" ]]
 }
 default_dump() { [[ -r $DUMP_DIR/latest.dump ]] && echo "$DUMP_DIR/latest.dump" || echo "$DEFAULT_DUMP"; }
-data_date() { pg -d genpon -Atc 'select coalesce(to_char(max("createdAt"), '"'YYYY-MM-DD'"'), '"'なし'"') from "CsvDashboardRow"' 2>/dev/null || echo 不明; }
+data_date() { pg -d genpon -Atc 'select coalesce(to_char(max("createdAt") at time zone '"'UTC'"' at time zone '"'Asia/Tokyo'"', '"'YYYY-MM-DD'"'), '"'なし'"') from "CsvDashboardRow"' 2>/dev/null || echo 不明; }
 pg() { podman exec -i kenshoba-pg psql -X -q -v ON_ERROR_STOP=1 -U postgres "$@"; }
 # API の箱は pod の中(127.0.0.1)にいるので、中の node で pod の中へ問い合わせる
 pod_fetch() {
@@ -647,9 +647,10 @@ cmd_run() {
   stamp=$(date +%Y%m%d-%H%M%S)
   out=$K/log/run-$base-$stamp
   mkdir -p "$out"
+  cp -r "$K/bin" "$out/bin" # 流している間に別の命令(10分おきの follow など)が bin を入れ替えても、変わらないように
   junban karui -n "検証場:$base" -t 20 \
     podman run --rm --pod $POD --name "kenshoba-run-$base-$stamp" --init --memory 5g --memory-swap 5g \
-    -v "$K/bin:/pw/k:ro" -v "$out:/out" -e OUT_DIR=/out ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
+    -v "$out/bin:/pw/k:ro" -v "$out:/out" -e OUT_DIR=/out ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
   [[ ! -f $K/state.json ]] || state_merge lastRunAt "$(date -Iseconds)"
   echo "[kenshoba] 記録: $out (終了 $rc)"
   exit "$rc"
@@ -732,7 +733,7 @@ cmd_storage_recv() {
 cmd_storage_commit() {
   draw_guard
   [[ -d $DRAW_TMP ]] || die "届いた画像がありません"
-  podman unshare sh -c 'mkdir -p "$2" && cp -aln "$1"/. "$2"/ && rm -rf "$1"' _ "$DRAW_TMP" "$STORAGE" || { cmd_storage_abort; return 1; }
+  podman unshare sh -c 'mkdir -p "$2" && cp -al --update=none "$1"/. "$2"/ && rm -rf "$1"' _ "$DRAW_TMP" "$STORAGE" || { cmd_storage_abort; return 1; }
 }
 
 main() {
