@@ -1,7 +1,11 @@
 import { grindingPlanningBoardLaneKey } from '@raspi-system/shared-types';
 
+import { planningBoardItemResource } from './planningBoardItemResource';
+import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
+
 import type { PlacementOperation } from './planningBoardPlacements';
-import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
+import type { ConfirmedPlanningBoardItem } from './planningBoardWriteProjection';
+import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
 import type { AlternateRows, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
 export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
@@ -63,9 +67,14 @@ export const sharesLane = (a: PlanningBoardWrite, b: PlanningBoardWrite) =>
   a.laneResources?.some((resource) => b.laneResources?.some((other) => laneKey(resource) === laneKey(other))) ?? false;
 
 /** A placement names its own bars and is not checked against the whole lane, so after a completion only bars it changed without a known revision need the read. */
-export function placesUnreadBars({ payload }: PlacementOperation, affected: ReadonlySet<string>, answered: readonly GrindingPlanningBoardItem[] = []) {
+export function placesUnreadBars({ payload }: PlacementOperation, affected: ReadonlySet<string>, answered: readonly GrindingPlanningBoardItem[] = [],
+  confirmed?: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
   const revisions = new Map(answered.map((piece) => [piece.itemId, piece.itemRevision]));
-  return payload.placements.some((group) => group.items.some((bar) => affected.has(bar.itemId) && revisions.get(bar.itemId) !== bar.itemRevision));
+  return payload.placements.some(group => group.items.some(bar => {
+    const saved = confirmed?.get(bar.itemId);
+    return affected.has(bar.itemId) && !saved?.proven.has(bar.itemRevision) &&
+      (saved?.item.itemRevision ?? revisions.get(bar.itemId)) !== bar.itemRevision;
+  }));
 }
 
 /** A machine lane holds thousands of bars, so look the IDs up in a set. */
@@ -83,4 +92,119 @@ export function overlap(a: PlanningBoardWrite, b: PlanningBoardWrite, scopedOrde
 type BoardView = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision' | 'laneRevisions'> & { snapshotId?: string };
 export function sameBoardView(a: BoardView, b: BoardView) {
   return a.items === b.items && a.sourceRevision === b.sourceRevision && a.laneRevisions === b.laneRevisions && a.snapshotId === b.snapshotId;
+}
+
+export function refreshDependency(next: PlanningBoardWrite, result: PlanningBoardWriteResult, requestItems: GrindingPlanningBoardItem[],
+  unproven: Set<string>, confirmed: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
+  const affected = new Set([...next.itemIds, ...(result.pieceSet?.affectedItemIds ?? [])]);
+  const part = next.refreshPart ? next.itemWrite?.part : undefined;
+  const changedRows = [...requestItems, ...(result.pieceSet?.pieces ?? [])].filter((item) =>
+    affected.has(item.itemId) || affected.has(item.parentItemId ?? '') || Boolean(part && item.fhincd?.trim() === part));
+  const itemRefresh = next.refreshLanes || next.refreshPart;
+  const lanes = itemRefresh
+    ? new Set([...(next.laneResources ?? []), ...changedRows.map(planningBoardItemResource)].map(laneKey)) : unproven;
+  const dependsOnRead = (pending: PlanningBoardWrite) => {
+    const previous = next.itemWrite;
+    if ((previous?.rowCompletion || previous?.pieceParent) && pending.localRequest?.operationType === 'placements') {
+      return placesUnreadBars(pending.localRequest, affected, result.pieceSet?.pieces, confirmed);
+    }
+    const independent = (previous?.rowCompletion && pending.itemWrite?.rowCompletion) ||
+      (previous?.pieceParent && previous.pieceParent === pending.itemWrite?.pieceParent);
+    const samePart = part && (pending.itemWrite?.part === part || pending.waiting?.some(row => row.fhincd?.trim() === part));
+    if (itemRefresh && !independent && (samePart || overlap(next, pending, true) || pending.itemIds.some(id => affected.has(id)))) return true;
+    return [...lanes].some(lane => guardsLane(pending, lane) && (itemRefresh || pending.laneBaseline?.[lane] !== result.laneRevisions?.[lane]));
+  };
+  return { lanes, dependsOnRead };
+}
+
+export function cancelWrites<T extends PlanningBoardWrite>(current: { writes: T[] }, matches: (pending: T) => boolean, error: unknown) {
+  const cancelled: T[] = [];
+  current.writes = current.writes.filter((candidate) => {
+    if (!matches(candidate)) return true;
+    cancelled.push(candidate);
+    return false;
+  });
+  for (const candidate of cancelled.reverse()) candidate.onFailed?.(error);
+  return cancelled.length > 0;
+}
+
+export type OrderRefusal = 'blocked' | 'busy' | 'seiban' | 'changed' | 'reported' | { limit: number };
+
+export function refuseWrite(write: PlanningBoardWrite, reason: OrderRefusal) {
+  write.onRefused?.(reason);
+  return false;
+}
+
+export type WaitingBar = GrindingPlanningBoardItem & { dueReset?: boolean; missing?: boolean };
+
+export function waitingBars(op: PlacementOperation, rows: GrindingPlanningBoardItem[]): WaitingBar[] {
+  const ids = new Set(op.payload.placements.flatMap(group => group.items.map(i => i.itemId)));
+  return rows.filter(row => ids.has(row.itemId));
+}
+
+// A scope save rereads the whole seiban. Only a changed due can clear an unentered bar's rank.
+export function expectDueReset(waiting: WaitingBar[], due: PlanningBoardWrite, returned?: Map<string, GrindingPlanningBoardItem>) {
+  const projected = due.apply({ items: waiting, order: [], uncheckedFseibans: [] }).items;
+  waiting.forEach((row, i) => {
+    if (!due.seibans.includes(row.fseiban)) return;
+    const read = returned?.get(row.itemId);
+    waiting[i] = { ...row, missing: !!returned && (!read || read.isCompleted),
+      dueReset: !row.entered && projected[i] !== row };
+  });
+}
+
+function unchanged(before: WaitingBar, row: GrindingPlanningBoardItem) {
+  return !before.missing && !row.isCompleted && planningBoardItemResource(row) === planningBoardItemResource(before) &&
+    samePlanningBoardReorderBand(row, before) && (row.alternateRank === before.alternateRank ||
+      (before.dueReset && row.alternateRank == null && row.effectiveDueDate !== before.effectiveDueDate));
+}
+
+export function currentPlacementRows({ waiting, localRequest: op }: PlanningBoardWrite, rows: GrindingPlanningBoardItem[]) {
+  if (!waiting || op?.operationType !== 'placements' || waiting.length !== op.payload.placements.reduce((n, group) => n + group.items.length, 0)) return;
+  const current = new Map(rows.map(row => [row.itemId, row]));
+  for (const before of waiting) {
+    const row = current.get(before.itemId);
+    if (!row || !unchanged(before, row)) return;
+  }
+  return current;
+}
+
+// The first drag may itself have advanced to a read revision before it was sent.
+export function advanceWaiting(writes: PlanningBoardWrite[], item: GrindingPlanningBoardItem, proven: Set<string>, sent?: GrindingPlanningBoardItem) {
+  for (const { waiting } of writes) {
+    if (!waiting) continue;
+    const index = waiting.findIndex(row => row.itemId === item.itemId);
+    const row = waiting[index];
+    if (row && (proven.has(row.itemRevision) || (sent && proven.has(sent.itemRevision) && unchanged(row, sent)))) waiting[index] = item;
+  }
+}
+
+export function dependsOnFailure(pending: PlanningBoardWrite, failed: PlanningBoardWrite) {
+  return pending.waiting?.some(row => failed.itemIds.includes(row.itemId) || failed.itemIds.includes(row.parentItemId ?? '') ||
+    (failed.itemWrite?.part && failed.itemWrite.part === row.fhincd?.trim()) || (failed.wholeSeiban && failed.seibans.includes(row.fseiban)));
+}
+
+export function cancelDependents<T extends PlanningBoardWrite>(current: { writes: T[] }, next: T, conflict: boolean, error: unknown) {
+  const cancelled = [next];
+  cancelWrites(current, candidate => {
+    if (candidate === next) return true;
+    if (candidate.waiting || !cancelled.some(prior => overlap(prior, candidate, conflict) || (conflict && sharesLane(prior, candidate)))) return false;
+    cancelled.push(candidate);
+    return true;
+  }, error);
+}
+
+export type AwaitingItems = { due: PlanningBoardWrite; items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> };
+
+export function savedDueScope(current: { confirmed: ReadonlyMap<string, ConfirmedPlanningBoardItem>;
+  writes: PlanningBoardWrite[]; awaitingItems: Map<string, AwaitingItems> }, next: PlanningBoardWrite, result: PlanningBoardWriteResult,
+  requestItems: GrindingPlanningBoardItem[], readRevision: string) {
+  if (result.awaitItemRefresh) {
+    const stale = new Map([...current.confirmed].map(([id, saved]) => [id, new Set([...saved.stale, saved.item.itemRevision])]));
+    for (const seiban of next.seibans) current.awaitingItems.set(seiban, { due: next, items: requestItems, sourceRevision: readRevision, stale });
+  }
+  if (next.wholeSeiban) {
+    const returned = result.items && new Map(result.items.map(row => [row.itemId, row]));
+    for (const pending of current.writes) if (pending.waiting) expectDueReset(pending.waiting, next, returned);
+  }
 }

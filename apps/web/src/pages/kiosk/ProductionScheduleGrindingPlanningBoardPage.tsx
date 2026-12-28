@@ -554,7 +554,7 @@ export function PlanningBoardPage() {
     if (!gate.attemptLocal()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
       !resource || resource !== resolveGrindingPlanningBoardResource(targetItem, allocation) ||
       !samePlanningBoardReorderBand(item, targetItem) ||
-      hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true) || reorderAlternate?.(item, targetItem, placement, fromShelf)) return;
+      (offline.localOperationEnabled && (hasPendingSeiban(item.fseiban, true) || hasPendingSeiban(targetItem.fseiban, true))) || reorderAlternate?.(item, targetItem, placement, fromShelf)) return;
     const affected = currentItemsRef.current.filter((candidate) => resolveGrindingPlanningBoardResource(candidate, allocation) === resource);
     const before = snapshotResourceOrder(resource);
     const proposed = before.itemIds.filter((id) => id !== item.itemId);
