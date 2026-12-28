@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
+import { BackupConfigSchema } from '../backup-config';
 import { BackupConfigLoader } from '../backup-config.loader';
 import { getRecommendedBackupTargetCatalog } from '../backup-recommended-targets.catalog';
 
@@ -272,5 +273,75 @@ describe('BackupConfigLoader fallback marker', () => {
       targets: [{ kind: 'file', source: '/tmp/source.txt', enabled: true }],
     };
     await expect(loadFrom(JSON.stringify(valid))).resolves.toBe(false);
+  });
+});
+
+describe('BackupConfigLoader.save の保存条件', () => {
+  const save = BackupConfigLoader.save;
+  const config = (count: number, gmail = false) => BackupConfigSchema.parse({
+    storage: { provider: 'local', options: gmail ? { gmail: { clientId: 'test-id' } } : {} },
+    targets: Array.from({ length: count }, (_, i) => ({
+      kind: 'file', source: `/tmp/file-${i}`, schedule: '0 4 * * *', enabled: true
+    }))
+  });
+  let current: string;
+
+  beforeEach(() => {
+    vi.stubEnv('BACKUP_CONFIG_PATH', '/app/config/test-backup.json');
+    let pending: string;
+    vi.spyOn(fs, 'readFile').mockImplementation(async () => current);
+    vi.spyOn(fs, 'mkdir').mockResolvedValue(undefined);
+    vi.spyOn(fs, 'writeFile').mockImplementation(async (_, data) => {
+      pending = String(data);
+    });
+    vi.spyOn(fs, 'chmod').mockResolvedValue(undefined);
+    vi.spyOn(fs, 'rename').mockImplementation(async () => {
+      current = pending;
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    BackupConfigLoader.setConfigPath(process.env.BACKUP_CONFIG_PATH || '/app/config/backup.json');
+  });
+
+  it('対象が11件から3件に減る保存を拒否し、ファイルを変えない', async () => {
+    const original = JSON.stringify(config(11));
+    current = original;
+    await expect(save(config(3))).rejects.toMatchObject({
+      name: 'ApiError', statusCode: 409, message: expect.stringContaining('バックアップ対象')
+    });
+    await expect(save(config(3), { allowGmailRemoval: true })).rejects.toMatchObject({ statusCode: 409 });
+    expect(fs.writeFile).not.toHaveBeenCalled();
+    expect(current).toBe(original);
+  });
+
+  it('GmailのclientIdが消える保存を拒否する', async () => {
+    current = JSON.stringify(config(3, true));
+    await expect(save(config(3))).rejects.toMatchObject({
+      name: 'ApiError', statusCode: 409, message: expect.stringContaining('Gmail')
+    });
+    expect(fs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('allowGmailRemovalでGmail設定を削除できる', async () => {
+    current = JSON.stringify(config(3, true));
+    await save(config(3), { allowGmailRemoval: true });
+    expect(JSON.parse(current).storage.options.gmail).toBeUndefined();
+  });
+
+  it('壊れたファイルに正しい設定を保存できる', async () => {
+    current = '{';
+    await save(config(3));
+    expect(JSON.parse(current).targets).toHaveLength(3);
+  });
+
+  it('/app/config/以外では対象の減少とGmail設定の削除を許可する', async () => {
+    vi.stubEnv('BACKUP_CONFIG_PATH', '/tmp/backup.json');
+    current = JSON.stringify(config(11, true));
+    await save(config(3));
+    expect(JSON.parse(current).targets).toHaveLength(3);
+    expect(JSON.parse(current).storage.options.gmail).toBeUndefined();
   });
 });

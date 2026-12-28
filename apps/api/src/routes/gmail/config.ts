@@ -138,7 +138,7 @@ export function registerGmailConfigRoutes(app: FastifyInstance): void {
     legacyOpts.gmailAccessToken = undefined;
     legacyOpts.gmailRefreshToken = undefined;
 
-    await BackupConfigLoader.save(config);
+    await BackupConfigLoader.save(config, { allowGmailRemoval: true });
 
     logger?.info('[GmailConfigRoute] Gmail configuration removed, fallback to local storage');
 
