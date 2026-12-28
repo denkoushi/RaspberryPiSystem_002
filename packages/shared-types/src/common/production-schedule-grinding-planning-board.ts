@@ -297,6 +297,11 @@ export interface GrindingPlanningBoardResponse {
   machineNames?: Record<string, string | null>;
   snapshotId: string;
   nextCursor: string | null;
+  boardVersions?: {
+    chunkCount: number;
+    parts: { index: number; sum: number; fseibans: string[] }[];
+    fieldVersions?: Record<string, string>;
+  };
 }
 
 /** 製番登録ペインに表示する、期間内の製番候補。 */
@@ -426,7 +431,7 @@ export interface GrindingPlanningBoardChangesRequest {
   maxItems?: number;
 }
 
-export type GrindingPlanningBoardFields = Omit<GrindingPlanningBoardResponse, 'items' | 'snapshotId' | 'nextCursor'>;
+export type GrindingPlanningBoardFields = Omit<GrindingPlanningBoardResponse, 'items' | 'snapshotId' | 'nextCursor' | 'boardVersions'>;
 
 export interface GrindingPlanningBoardChangesResponse {
   siteKey: string;

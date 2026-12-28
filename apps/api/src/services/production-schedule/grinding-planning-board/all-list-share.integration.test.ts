@@ -5,6 +5,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../constants
 import { createInMemoryLeaderboardShellSnapshotStore } from '../leaderboard/leaderboard-shell-snapshot.store.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
+import { getBoardChanges } from './board-changes.js';
 import { clearPlanningSourcesForTests, readLaneWinners } from './planning-source-cache.js';
 import { readPlanningSource } from './planning-source.js';
 import { ProjectionCache } from './projection-cache.js';
@@ -19,7 +20,13 @@ const dedicated = await vi.hoisted(async () => {
   return true;
 });
 
-it.skipIf(!dedicated)('matches every all-board field after process reads, move, completion and split', async () => {
+it.skipIf(!dedicated).each([
+  { name: 'matches every all-board field after process reads, move, completion and split', scenario: 'all' },
+  { name: '研削の全ページの版で changes が空になる', scenario: 'grinding' },
+  { name: '切削の全ページの版で changes が空になる', scenario: 'cutting' },
+  { name: '先頭ページ取得後に更新された行のかたまりを返す', scenario: 'edit' },
+  { name: '版を指定しない GET の返事は従来と同じ', scenario: 'plain' }
+] as const)('$name', async ({ scenario }) => {
   const siteKey = randomUUID();
   const key = { csvDashboardId, siteKey };
   const a = 'A' + siteKey.slice(0, 8);
@@ -28,7 +35,7 @@ it.skipIf(!dedicated)('matches every all-board field after process reads, move, 
   const now = new Date();
   // The last row is on a machine of neither category.
   const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
-  const resources = ['305', '021', '305', 'MSZ'];
+  const resources = [scenario === 'cutting' ? '021' : '305', '021', '305', 'MSZ'];
   const store = () => createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60000 });
   async function compare() {
     clearPlanningSourcesForTests();
@@ -65,6 +72,43 @@ it.skipIf(!dedicated)('matches every all-board field after process reads, move, 
       csvDashboardRowId, csvDashboardId, sourceCsvDashboardId: siteKey, productNo: String(i + 1),
       resourceCd: resources[i]!, processOrder: '1', plannedQuantity: 2, plannedEndDate: now
     })) });
+    if (scenario !== 'all') {
+      const params = { siteKey, category: scenario === 'cutting' ? 'cutting' as const : 'grinding' as const,
+        view: 'resource' as const, completionFilter: 'all' as const, includeLoad: false, snapshotStore: store(), pageSize: 1 };
+      const first = await getGrindingPlanningBoard({ ...params, boardVersions: true });
+      const { snapshotId, boardVersions } = first;
+      expect(first.nextCursor).toBe('1');
+      if (scenario === 'plain') {
+        const plain = await getGrindingPlanningBoard({ ...params, snapshotId, cursor: 0 });
+        expect(plain).not.toHaveProperty('boardVersions');
+        expect(JSON.stringify(plain)).toBe(JSON.stringify({ ...first, boardVersions: undefined }));
+        return;
+      }
+      const row = first.items[0]!;
+      if (scenario === 'edit') {
+        await db.productionScheduleProgress.create({ data: { csvDashboardId, csvDashboardRowId: row.sourceRowId, isCompleted: true } });
+        clearPlanningSourcesForTests();
+      }
+      const chunkVersions: string[] = Array(boardVersions!.chunkCount).fill('');
+      let page = first;
+      for (;;) {
+        for (const { index, sum } of page.boardVersions!.parts) {
+          chunkVersions[index] = String((Number(chunkVersions[index]) + sum) % 2 ** 48);
+        }
+        if (!page.nextCursor) break;
+        page = await getGrindingPlanningBoard({ ...params, boardVersions: true, snapshotId, cursor: Number(page.nextCursor) });
+      }
+      const delta = await getBoardChanges({ ...params, snapshotStore: store() }, { chunkVersions, fieldVersions: boardVersions!.fieldVersions });
+      if (scenario === 'edit') {
+        expect(delta.chunks.find(chunk => chunk.index === boardVersions!.parts[0]!.index)?.items)
+          .toContainEqual(expect.objectContaining({ itemId: row.itemId, isCompleted: true }));
+      } else {
+        expect(delta.complete).toBe(true);
+        expect(delta.chunks).toEqual([]);
+        expect(delta.fields).toEqual({});
+      }
+      return;
+    }
     const initial = await compare();
     expect(initial).toHaveLength(3);
     const source = await readPlanningSource({ siteKey, category: 'all', fseibans: [a, b], registeredFseibans: [a, b] });

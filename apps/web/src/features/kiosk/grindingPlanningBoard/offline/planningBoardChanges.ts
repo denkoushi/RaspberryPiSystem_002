@@ -169,6 +169,39 @@ export class PlanningBoardChanges {
     if (this.scopes.size > MAX_SAVED_PLANNING_BOARD_SCOPES) this.scopes.delete(this.scopes.keys().next().value!);
   }
 
+  private fromPages(board: Board, pages: Board['boardVersions'][]) {
+    const first = pages[0];
+    if (!first?.fieldVersions || !Number.isInteger(first.chunkCount) || first.chunkCount <= 0) return false;
+    const chunks = Array.from({ length: first.chunkCount }, (_, index) => ({
+      index, version: '', items: [] as Item[], groups: new Map<string, Item[]>()
+    }));
+    const byKey = new Map<string, typeof chunks[number]>();
+    for (const page of pages) {
+      if (page?.chunkCount !== chunks.length) return false;
+      for (const { index, sum, fseibans } of page.parts) {
+        const chunk = chunks[index];
+        if (!chunk || !Number.isSafeInteger(sum) || sum < 0 || sum >= 2 ** 48) return false;
+        chunk.version = String((Number(chunk.version) + sum) % 2 ** 48);
+        for (const key of fseibans) {
+          if (byKey.has(key) && byKey.get(key) !== chunk) return false;
+          byKey.set(key, chunk);
+        }
+      }
+    }
+    const ids = new Set<string>();
+    for (const item of board.items) {
+      const key = item.fseiban || item.itemId;
+      const chunk = byKey.get(key);
+      if (!chunk || ids.has(item.itemId)) return false;
+      ids.add(item.itemId);
+      chunk.items.push(item);
+      if (!chunk.groups.has(key)) chunk.groups.set(key, []);
+      chunk.groups.get(key)!.push(item);
+    }
+    if (chunks.reduce((count, chunk) => count + chunk.groups.size, 0) !== byKey.size) return false;
+    return { board, chunks, fieldVersions: first.fieldVersions, ids, compare: resourceOrder(board) };
+  }
+
   // A full refresh may still fail in another participant.
   commit(board: Board) {
     this.pending.get(board)?.();
@@ -176,7 +209,8 @@ export class PlanningBoardChanges {
   }
 
   async read(scope: string, request: (body: Request, current: () => boolean) => Promise<Changes>,
-    confirmSite: (site: string) => void, active: () => boolean, seed?: () => Promise<Board | undefined>) {
+    confirmSite: (site: string) => void, active: () => boolean, seed?: () => Promise<Board | undefined>,
+    readPages?: (current: () => boolean) => Promise<{ board: Board; pages: Board['boardVersions'][] }>) {
     const identity = this.device(), sequence = ++this.sequence;
     const current = () => this.device() === identity && this.sequence === sequence && active();
     if (seed && !this.scopes.has(scope)) {
@@ -187,6 +221,26 @@ export class PlanningBoardChanges {
         ids: new Set(board.items.map(row => row.itemId)) });
     }
     const saved = this.scopes.get(scope);
+    // Without versions, every changes request makes the server read the whole board again. The pages share one read.
+    if (!saved && readPages) {
+      if (!current()) throw new StaleBoardRead();
+      const { board: page, pages } = await readPages(current).catch(error => {
+        if (!current()) throw new StaleBoardRead();
+        throw error;
+      });
+      if (!current()) throw new StaleBoardRead();
+      confirmSite(page.siteKey);
+      const board = { ...page, nextCursor: null, snapshotId: crypto.randomUUID() };
+      delete board.boardVersions;
+      const next = this.fromPages(board, pages);
+      if (next) {
+        this.pending.set(board, () => {
+          remember(board, next.chunks, next.fieldVersions);
+          if (current()) this.retain(scope, next);
+        });
+        return board;
+      }
+    }
     let previous = saved;
     let chunks = saved?.chunks.slice();
     let versions = saved?.fieldVersions;

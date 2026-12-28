@@ -42,8 +42,95 @@ beforeEach(() => {
   mocks.local = true;
   mocks.identity = 'a';
   mocks.generation = 1;
-  mocks.get.mockReset();
+  mocks.get.mockReset().mockResolvedValue({ status: 200, headers: { date }, data: {
+    siteKey: 'site', sourceRevision: 'legacy', items: [], nextCursor: null, snapshotId: 'legacy'
+  } });
   mocks.post.mockReset();
+});
+
+function versionedPages() {
+  const fields = { siteKey: 'site', category: 'grinding', sourceRevision: 'initial', registeredFseibans: ['A', 'B'], load: [] };
+  const { fieldVersions } = changesFixture({ ...fields, items: [] });
+  const firstPage = { status: 200, headers: { date }, data: {
+    ...fields, snapshotId: 's', nextCursor: '1', items: [{ ...row('a'), fseiban: 'A' }],
+    boardVersions: { chunkCount: 3, fieldVersions, parts: [{ index: 0, sum: 2 ** 48 - 1, fseibans: ['A'] }] }
+  } };
+  const lastPage = { status: 200, headers: { date }, data: {
+    snapshotId: 's', nextCursor: null, items: [{ ...row('a2'), fseiban: 'A' }, { ...row('b'), fseiban: 'B' }],
+    boardVersions: { chunkCount: 3, parts: [{ index: 0, sum: 4, fseibans: ['A'] }, { index: 1, sum: 7, fseibans: ['B'] }] }
+  } };
+  return { firstPage, lastPage, fieldVersions };
+}
+
+it('reads versioned GET pages once and refreshes only the changed seiban', async () => {
+  const { firstPage, lastPage, fieldVersions } = versionedPages();
+  mocks.get.mockResolvedValueOnce(firstPage).mockResolvedValueOnce(lastPage);
+  const { result } = renderHook(() => useOfflineBoard({ ...params, pageSize: 9, cursor: 5, snapshotId: 'old' }));
+  await waitFor(() => expect(result.current.isComplete).toBe(true));
+  const old = result.current.data!;
+  expect(old.items.map(item => item.itemId)).toEqual(['a', 'a2', 'b']);
+  expect(old.nextCursor).toBeNull();
+  expect(old.snapshotId).not.toBe('s');
+  expect(old).not.toHaveProperty('boardVersions');
+  const filters = { ...params, includeLoad: false, boardVersions: 1 };
+  expect(mocks.get.mock.calls.map(([path, config]) => [path, config.params])).toEqual([
+    ['/kiosk/production-schedule/grinding-planning-board', { ...filters, cursor: 0, pageSize: 160 }],
+    ['/kiosk/production-schedule/grinding-planning-board', { ...filters, cursor: 1, pageSize: 3840, snapshotId: 's', boardFields: 'first' }]
+  ]);
+  expect(mocks.get.mock.calls.map(([, config]) => config.timeout)).toEqual([60_000, 60_000]);
+  expect(mocks.post).not.toHaveBeenCalled();
+  mocks.get.mockClear();
+  const changed = { ...row('b'), fseiban: 'B', productNo: 'new' };
+  mocks.post.mockResolvedValueOnce({ status: 200, headers: { date }, data: {
+    siteKey: 'site', category: 'grinding', complete: true, fieldVersions, fields: {}, chunkCount: 3,
+    chunks: [{ index: 1, version: '8', items: [changed] }]
+  } });
+  await act(async () => { await result.current.refetch(); });
+  expect(mocks.get).not.toHaveBeenCalled();
+  expect(mocks.post).toHaveBeenCalledTimes(1);
+  expect(mocks.post).toHaveBeenCalledWith(expect.stringMatching(/\/changes$/),
+    { maxItems: 3840, chunkVersions: ['3', '7', ''], fieldVersions }, expect.anything());
+  expect(result.current.data?.items[0]).toBe(old.items[0]);
+  expect(result.current.data?.items[1]).toBe(old.items[1]);
+  expect(result.current.data?.items[2]).toEqual(changed);
+});
+
+it('reads changes from scratch until complete when a GET page lacks versions', async () => {
+  const { firstPage, lastPage } = versionedPages();
+  mocks.get.mockResolvedValueOnce(firstPage).mockResolvedValueOnce({ ...lastPage, data: { ...lastPage.data, boardVersions: undefined } });
+  const partial = reply('partial', false);
+  mocks.post.mockResolvedValueOnce(partial).mockResolvedValueOnce(reply('final'));
+  const { result } = renderHook(() => useOfflineBoard(params));
+  await waitFor(() => expect(result.current.isComplete).toBe(true));
+  expect(mocks.get).toHaveBeenCalledTimes(2);
+  expect(mocks.post.mock.calls[0]![1]).toEqual({ maxItems: 3840 });
+  expect(versions()).toEqual([undefined, partial.data.chunks[0]!.version]);
+  expect(result.current.data?.items).toEqual([row('final')]);
+});
+
+it.each(['abort', 'generation'])('keeps the previous board and forgets unfinished GET pages after %s', async reason => {
+  const { result, participant, refresh } = await start();
+  const old = result.current.data;
+  mocks.identity = 'b';
+  mocks.get.mockClear();
+  const { firstPage, lastPage } = versionedPages();
+  let finish!: () => void;
+  mocks.get.mockResolvedValueOnce(firstPage).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve(lastPage);
+  }));
+  const controller = new AbortController();
+  const pending = participant.read(controller.signal);
+  await waitFor(() => expect(finish).toBeDefined());
+  if (reason === 'abort') controller.abort();
+  else mocks.generation++;
+  finish();
+  await expect(pending).rejects.toBeInstanceOf(StaleBoardRead);
+  expect(result.current.data).toBe(old);
+  mocks.get.mockResolvedValueOnce(firstPage).mockResolvedValueOnce(lastPage);
+  await refresh();
+  expect(mocks.get.mock.calls.map(([, config]) => config.params.cursor)).toEqual([0, 1, 0, 1]);
+  expect(mocks.post).not.toHaveBeenCalled();
+  expect(result.current.data?.items.map(item => item.itemId)).toEqual(['a', 'a2', 'b']);
 });
 
 it.each([true, false])('reports the server date and reads only changes (local=%s)', async local => {
