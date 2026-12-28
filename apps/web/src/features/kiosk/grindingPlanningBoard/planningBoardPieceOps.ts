@@ -20,6 +20,7 @@ export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[
     const sameItem = previous.get(piece.itemId);
     const readFields = sameItem ?? previous.get(parentItemId) ?? (piece.itemId === parentItemId ? previous.values().next().value : undefined);
     const known: Partial<GrindingPlanningBoardItem> = {
+      machineName: piece.machineName || readFields?.machineName,
       arrived: piece.arrived ?? readFields?.arrived,
       waitingForPair: piece.waitingForPair ?? readFields?.waitingForPair,
       isFirstProcess: piece.isFirstProcess ?? readFields?.isFirstProcess,
