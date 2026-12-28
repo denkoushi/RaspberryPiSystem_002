@@ -71,6 +71,33 @@ describe('planning board automatic reread', () => {
     expect(h.reread).toHaveBeenCalledTimes(3);
   });
 
+  it('keeps trying when a reread fails at once', async () => {
+    const h = setup();
+    h.reread.mockResolvedValue(failed);
+    await h.block();
+    // React batches a start and an end that fall in the same task, so no render sees the read.
+    vi.advanceTimersByTime(2000);
+    await h.wait(0);
+    expect(h.reread).toHaveBeenCalledTimes(1);
+    await h.wait(4000);
+    expect(h.reread).toHaveBeenCalledTimes(2);
+    h.reread.mockResolvedValue(board());
+    await h.wait(8000);
+    expect(h.result.current.blocked).toBe(false);
+  });
+
+  it('reads again as soon as a read stuck on the dead line ends', async () => {
+    const h = setup();
+    await h.block();
+    await h.wait(2000);
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(h.reread).toHaveBeenCalledTimes(1);
+    await h.answer(0, failed);
+    expect(h.reread).toHaveBeenCalledTimes(2);
+    await h.answer(1, board());
+    expect(h.result.current.blocked).toBe(false);
+  });
+
   it('rereads at once when the line comes back', async () => {
     const h = setup();
     await h.block();

@@ -39,7 +39,7 @@ import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../featur
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
-import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
+import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
 import { usePlanningBoardPageChainItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChainItems';
@@ -220,7 +220,7 @@ export function PlanningBoardPage() {
   const writeQueue = usePlanningBoardWriteQueue({
     localBase, dueSource, invalidateBoard, refreshLoad, scope: writeScope,
     reread: useLatestCallback(() => boardQuery.refetch({ cancelRefetch: false })),
-    onReread: useLatestCallback(() => { if (feedback === '最新状態を取得できませんでした。再試行してください。') clearFeedback(); }),
+    onReread: useLatestCallback(() => { if (feedback === planningBoardReadFailedMessage) clearFeedback(); }),
     items: data?.items ?? EMPTY_ITEMS, order: data?.registeredFseibans ?? EMPTY_ORDER,
     alternatePartKeys: data?.alternatePartKeys, alternateRows: data?.alternateRows, uncheckedFseibans: data?.uncheckedFseibans ?? data?.excelNonMachineFseibans ?? EMPTY_ORDER,
     sourceRevision, snapshotId: response?.snapshotId, laneRevisions: data?.laneRevisions,
@@ -668,7 +668,7 @@ export function PlanningBoardPage() {
     enabled: data?.pieceCapabilities?.includePieces === true,
     resourceCategories: data?.resourceCategories, selectedItems: selectedVisibleItems, changePieces, changePieceOps: useLatestCallback((item: GrindingPlanningBoardItem, fromOpNo?: number) => changePieces([item], undefined, { fromOpNo })), completionPendingParentIds, onRemoved: onPieceRemoved, onOpCompletion: toggleCompletion,
     ready: bulkReady && !writeQueue.blocked && !orderPreview, blocked: writeBlocked, pendingItemIds: exclusiveItemIds,
-    blockedMessage: refreshRequired ? '最新状態を取得できませんでした。再試行してください。' : '保存中…', blockedIsError: refreshRequired
+    blockedMessage: refreshRequired ? planningBoardReadFailedMessage : '保存中…', blockedIsError: refreshRequired
   });
   useLayoutEffect(() => {
     if (offline.snapshot.recoveredUntil === null) return;
@@ -724,7 +724,7 @@ export function PlanningBoardPage() {
               : feedbackKind === 'processing' ? 'bg-sky-950 text-sky-100'
                 : 'bg-emerald-950 text-emerald-100'
           }`} role="status">
-            <span className="min-w-0 flex-1 truncate">{refreshRequired ? '最新状態を取得できませんでした。再試行してください。' : feedback}</span>
+            <span className="min-w-0 flex-1 truncate">{refreshRequired ? planningBoardReadFailedMessage : feedback}</span>
             {refreshRequired ? (
               <button type="button" className="h-11 w-11 shrink-0 rounded text-lg text-emerald-100" onClick={() => void refreshAfterOrderConflict()} aria-label="最新状態を取得">↻</button>
             ) : null}

@@ -606,9 +606,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
   }, [recover, state, latest]);
   const rereadSilently = useCallback(() => {
     const current = state.current;
-    if (latest.current.reread && current.blocked && !current.running) void recover(current, undefined, latest.current.reread, false, true);
+    if (latest.current.reread && current.blocked && !current.running) return recover(current, undefined, latest.current.reread, false, true);
   }, [recover, state, latest]);
-  usePlanningBoardAutoReread(Boolean(options.reread) && state.current.blocked && !state.current.recovery && !state.current.running, state.current.blocked, rereadSilently);
+  usePlanningBoardAutoReread(Boolean(options.reread) && state.current.blocked, rereadSilently);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), [state]);
   return { ...display, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds,

@@ -6,7 +6,7 @@ import { reportSessakuPieceError } from '../errorTelemetry';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardOutboxPreconditionError, type Confirmed } from './offline/planningBoardOutbox';
 import { PieceOperationBlockedError, runPieceOpMutation } from './planningBoardPieceOps';
-import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { usePlanningBoardPieceFocus } from './PlanningBoardPiecePopover';
 import type { usePlanningBoardNotices } from './usePlanningBoardNotices';
@@ -34,7 +34,7 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
   return useCallback(async (items: GrindingPlanningBoardItem[], quantities?: number[], opMutation?: { fromOpNo?: number }) => {
     if (!gate.attemptLocal()) return;
     if (!bulkReady || interactionLocked || writeBlocked) throw new PieceOperationBlockedError(refreshRequired
-      ? '最新状態を取得できませんでした。再試行してください。' : '保存中…', refreshRequired);
+      ? planningBoardReadFailedMessage : '保存中…', refreshRequired);
     if (localOperationEnabled) items = items.map(selected => {
       const current = currentItemsRef.current.find(row => row.itemId === selected.itemId);
       if (!current || (current.kind === 'piece' && (!current.pieceId || current.pieceSetVersion == null))) throw new PieceOperationBlockedError('保存中…');
