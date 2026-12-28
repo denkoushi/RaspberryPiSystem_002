@@ -1,3 +1,5 @@
+import axios from 'axios';
+
 import {
   createKioskInspectionDrawingTemplateGroup,
   createPartMeasurementTemplate,
@@ -7,6 +9,7 @@ import {
   reviseKioskInspectionDrawingTemplateGroup
 } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
+import { isRetryableHttpError } from '../../../lib/retryable-http-error';
 import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
 import { buildSelfInspectionTemplateApiBody } from '../selfInspectionTemplateForm';
 
@@ -33,18 +36,17 @@ import type { useInspectionDrawingPlacementProposals } from './useInspectionDraw
 import type { InspectionDrawingMeasurementLabelSetting } from '@raspi-system/shared-types';
 import type { Dispatch, SetStateAction } from 'react';
 
-// The last save without a confirmed response. Pressing save again with the same content must replay it, not count as a new save.
-let unconfirmedSave: { content: string; saveId: string } | null = null;
+/** 返事が来ないときに保存をあきらめる時間。圏外の判定(15秒)の2倍 */
+const SAVE_TIMEOUT_MS = 30_000;
 
-function reuseUnconfirmedSaveId(request: InspectionDrawingSaveRequest) {
-  const feedback = request.body.placementFeedback;
-  if (!feedback) return;
-  const content = JSON.stringify({ ...request, body: { ...request.body, placementFeedback: undefined } });
-  if (unconfirmedSave?.content === content) feedback.saveId = unconfirmedSave.saveId;
-  unconfirmedSave = { content, saveId: feedback.saveId };
-}
+export type PendingDrawingSave = {
+  content: string;
+  saveId: string;
+  upload?: { file: File; name: string; id: string; cleanupToken: string };
+};
 
 export type InspectionDrawingCreateSaveContext = {
+  pendingSave: { current: PendingDrawingSave | null };
   contentReadOnly: boolean;
   setMessage: Dispatch<SetStateAction<string | null>>;
   keyCollision: ReturnType<typeof resolveInspectionDrawingCreateKeyCollisionForResources>;
@@ -84,16 +86,17 @@ export type InspectionDrawingSaveRequest = { message: string } & (
   | { kind: 'createGroup'; body: Parameters<typeof createKioskInspectionDrawingTemplateGroup>[0] }
 );
 
-export async function sendInspectionDrawingSave(request: InspectionDrawingSaveRequest, clientKey?: string) {
+export async function sendInspectionDrawingSave(request: InspectionDrawingSaveRequest, clientKey?: string, signal?: AbortSignal) {
+  const abort: [AbortSignal?] = signal ? [signal] : [];
   switch (request.kind) {
     case 'revise':
-      return reviseKioskInspectionDrawingTemplate(request.id, request.body, clientKey);
+      return reviseKioskInspectionDrawingTemplate(request.id, request.body, clientKey, ...abort);
     case 'reviseGroup': {
-      const { templates } = await reviseKioskInspectionDrawingTemplateGroup(request.id, request.body, clientKey);
+      const { templates } = await reviseKioskInspectionDrawingTemplateGroup(request.id, request.body, clientKey, ...abort);
       return templates.find((template) => template.resourceCd === request.resourceCd) ?? templates[0];
     }
-    case 'create': return createPartMeasurementTemplate(request.body, clientKey);
-    case 'createGroup': return (await createKioskInspectionDrawingTemplateGroup(request.body, clientKey)).templates[0];
+    case 'create': return createPartMeasurementTemplate(request.body, clientKey, ...abort);
+    case 'createGroup': return (await createKioskInspectionDrawingTemplateGroup(request.body, clientKey, ...abort)).templates[0];
   }
 }
 
@@ -227,7 +230,10 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
 
   setBusy(true);
   setMessage(null);
-  let uploadedVisualCleanup: { id: string; cleanupToken: string } | null = null;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const previous = ctx.pendingSave.current;
+  let upload: PendingDrawingSave['upload'];
   try {
     let visualTemplateId =
       visualSource === 'pickExisting'
@@ -237,12 +243,13 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
           : null;
 
     if (visualSource === 'upload' && saveFile) {
-      const createdVisual = await createPartMeasurementVisualTemplate(name, saveFile, clientKey);
-      visualTemplateId = createdVisual.visualTemplate.id;
-      uploadedVisualCleanup = {
-        id: createdVisual.visualTemplate.id,
-        cleanupToken: createdVisual.cleanupToken
-      };
+      if (previous?.upload?.file === saveFile && previous.upload.name === name) {
+        upload = previous.upload;
+      } else {
+        const created = await createPartMeasurementVisualTemplate(name, saveFile, clientKey);
+        upload = { file: saveFile, name, id: created.visualTemplate.id, cleanupToken: created.cleanupToken };
+      }
+      visualTemplateId = upload.id;
     }
 
     if (!visualTemplateId?.trim()) {
@@ -291,13 +298,20 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
           message: '保存しました。一覧から続けて編集できます。'
         };
     }
+    const feedback = request.body.placementFeedback;
+    const content = JSON.stringify(request, (key, value) => key === 'saveId' ? undefined : value);
+    const saveId = previous?.content === content ? previous.saveId : feedback?.saveId ?? createHaizenClientRecordId();
+    if (feedback) feedback.saveId = saveId;
+    else request.body.saveId = saveId;
     if (ctx.submit) {
       await ctx.submit(request, sentPoints);
       return;
     }
-    reuseUnconfirmedSaveId(request);
-    const saved = await sendInspectionDrawingSave(request, clientKey);
-    unconfirmedSave = null;
+    ctx.pendingSave.current = { content, saveId, upload };
+    // 図面のファイルを送る時間は、回線によって長くなるので含めない
+    timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT_MS);
+    const saved = await sendInspectionDrawingSave(request, clientKey, controller.signal);
+    ctx.pendingSave.current = null;
     if (!saved) {
       setMessage('保存結果の取得に失敗しました。一覧を確認してください。');
       return;
@@ -307,15 +321,14 @@ export async function runInspectionDrawingCreateSave(ctx: InspectionDrawingCreat
     setMessage(request.message);
     onTemplateVersionChange(saved.id);
   } catch (e: unknown) {
-    if (uploadedVisualCleanup) {
-      await deleteUnusedPartMeasurementVisualTemplate(
-        uploadedVisualCleanup.id,
-        uploadedVisualCleanup.cleanupToken,
-        clientKey
-      ).catch(() => undefined);
+    // 応答不明なら再送に同じ図面IDが必要。明示的な拒否時だけ未使用図面を回収する。
+    if (upload && axios.isAxiosError(e) && !isRetryableHttpError(e)) {
+      ctx.pendingSave.current = null;
+      void deleteUnusedPartMeasurementVisualTemplate(upload.id, upload.cleanupToken, clientKey).catch(() => undefined);
     }
     setMessage(getApiErrorMessage(e, '保存に失敗しました。', { responseMessageOnly: true }));
   } finally {
+    clearTimeout(timer);
     setBusy(false);
   }
 }

@@ -335,17 +335,19 @@ await S('D10', '編集中の通信断と復帰', async (id) => {
   await save(p).click();
   await until('返事の無い保存', () => versionCount(T), (n) => n === total1 + 1, 20_000);
   await until('失敗の知らせ', () => notice(p), (m) => m.some((x) => x.includes('失敗')), 40_000)
-    .then(() => note(id, `返事が来ない状態から失敗の知らせまで ${(Date.now() - th) / 1000} 秒`))
-    .catch(() => note(id, '返事が来ない状態が40秒続いても、画面に保存の失敗の知らせは出ない(保存ボタンは押せないまま。15秒ほどで画面上部に「圏外」の帯が出る。合否にしない)'));
+    .catch(() => { throw new Error('期待外: 返事が来ない保存が40秒たっても失敗と出ない'); });
+  note(id, `返事が来ない状態から失敗の知らせまで ${(Date.now() - th) / 1000} 秒`);
   await dev.setLink('ok');
   await until('保存が押せる', async () => !(await save(p).isDisabled()), Boolean, 60_000);
   await shot(dev, id, 'after-lost-reply');
   note(id, `つなぎ直した後の知らせ ${JSON.stringify(await notice(p))}`);
   const again = p.waitForResponse((r) => r.request().method() === 'POST' && /revise/.test(r.url()), { timeout: 30_000 });
   await save(p).click();
-  note(id, `保存し直した返事 ${(await again).status()}`);
+  const status = (await again).status();
+  note(id, `保存し直した返事 ${status}`);
   await p.waitForTimeout(1500);
   note(id, `保存し直した後の知らせ ${JSON.stringify(await notice(p))}`);
+  expect(status === 200 && (await notice(p)).some((x) => x.includes('保存しました')), '返事が失われた後に保存し直しても、保存できたと出ない');
   expect((await versionCount(T)) === total1 + 1, `返事が失われた後に保存し直したら、版が ${(await versionCount(T)) - total1} つ増えた(1つのはず)`);
 });
 

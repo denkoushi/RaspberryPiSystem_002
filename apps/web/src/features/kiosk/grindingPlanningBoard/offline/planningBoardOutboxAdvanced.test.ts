@@ -373,6 +373,55 @@ function sendConfirmedPiece(op: PlanningBoardOperation) {
 const changed = { ...base.board.items[0], parentItemId: 'parent', itemRevision: 'v2', version: 2 };
 const reply = { sourceRevision: 's0', items: [changed] };
 
+it('reports each saved piece by original ID and advances queued undo after its sibling saves', async () => {
+  const replied = vi.fn();
+  const box = createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), saved: replied,
+    canSend: async op => op.sequence === 1, current: () => true });
+  await enqueue({ operationType: 'piece/completion', payload: done }, ['i']);
+  await enqueue({ operationType: 'piece/completion', payload: { ...done, itemId: 'j', pieceId: 'q' } }, ['j']);
+  const firstId = stored!.operations[0].operationId;
+  stored!.operations[1].originalOperationId = 'original-j';
+  const a = { ...changed, pieceSetVersion: 2, isCompleted: true };
+  const b = { ...a, itemId: 'j', itemRevision: 'j2', isCompleted: false };
+  const saved = { ...b, itemRevision: 'j3', pieceSetVersion: 3, isCompleted: true };
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 2,
+    previousItemRevisions: { i: 'v1', j: 'v1' }, pieces: [a, b] } });
+  send.mockImplementationOnce(sendConfirmedPiece);
+  await box.replay();
+  expect(replied).toHaveBeenCalledTimes(1);
+  expect(replied.mock.lastCall).toMatchObject([{ operationId: firstId }, { items: expect.arrayContaining([a]) }]);
+  const pending = (await open().read()).operations[0];
+  if (pending.operationType !== 'piece/completion') throw new Error();
+  expect(pending.payload).toMatchObject({ itemRevision: 'j2', expectedPieceSetVersion: 2 });
+  await enqueue({ operationType: 'piece/completion', payload: { ...pending.payload, intent: 'incomplete' } }, ['j']);
+  vi.mocked(api.put).mockResolvedValueOnce({ data: { parentItemId: 'parent', pieceSetVersion: 3,
+    previousItemRevisions: { i: 'v2', j: 'j2' }, pieces: [{ ...a, pieceSetVersion: 3 }, saved] } });
+  send.mockImplementationOnce(sendConfirmedPiece).mockRejectedValueOnce(new Error('offline'));
+  await createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), saved: replied,
+    canSend: async () => true, current: () => true }).replay();
+  expect(replied).toHaveBeenCalledTimes(2);
+  expect(replied.mock.lastCall).toMatchObject([{ originalOperationId: 'original-j' }, { items: expect.arrayContaining([saved]) }]);
+  expect(send.mock.calls[2][0].payload).toMatchObject({ intent: 'incomplete', itemRevision: 'j3', expectedPieceSetVersion: 3 });
+});
+
+it('advances queued row undo through an override and a revision-only completion', async () => {
+  const row = { itemId: 'i', rowId: 'r', itemRevision: 'v1', overrideVersion: 1, omitLaneRevisions: true };
+  await enqueue(override, ['i']);
+  await enqueue({ operationType: 'completion', payload: { ...row, intent: 'complete', expectedCompleted: false } }, ['i']);
+  await enqueue({ operationType: 'completion', payload: { ...row, intent: 'incomplete', expectedCompleted: true } }, ['i']);
+  const saved = { ...changed, itemRevision: 'v3', isCompleted: true };
+  const replied = vi.fn();
+  send.mockResolvedValueOnce(reply).mockResolvedValueOnce({ ...reply, items: [saved] })
+    .mockResolvedValueOnce({ ...reply, items: [{ ...saved, itemRevision: 'v4', isCompleted: false }] });
+  await createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), saved: replied,
+    canSend: async () => true, current: () => true }).replay();
+  expect(send.mock.calls[1][0].payload).toMatchObject({ itemRevision: 'v2', overrideVersion: 2 });
+  expect(replied.mock.calls[1]).toMatchObject([{ operationId: send.mock.calls[1][0].operationId }, { items: [saved] }]);
+  expect(send.mock.calls[2][0].payload).toMatchObject({ intent: 'incomplete', expectedCompleted: true,
+    itemRevision: 'v3', overrideVersion: 2 });
+  expect((await open().read()).operations).toHaveLength(0);
+});
+
 it('advances a pending piece after an override with matching revision', async () => {
   await enqueue(override, ['i']);
   await enqueue({ operationType: 'piece/completion', payload: done }, ['i']);

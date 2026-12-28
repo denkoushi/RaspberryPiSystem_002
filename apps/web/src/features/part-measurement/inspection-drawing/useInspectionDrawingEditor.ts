@@ -28,7 +28,7 @@ import {
   type InspectionDrawingSourceTemplateDraft,
   type InspectionDrawingVisualSource
 } from './inspectionDrawingCreateDraft';
-import { runInspectionDrawingCreateSave } from './inspectionDrawingCreateSave';
+import { runInspectionDrawingCreateSave, type PendingDrawingSave } from './inspectionDrawingCreateSave';
 import {
   inspectionDrawingBlobFetchPath,
   inspectionDrawingCanvasImageUrl,
@@ -476,7 +476,9 @@ export function useInspectionDrawingEditor({
     }
   });
 
+  const pendingSave = useRef<PendingDrawingSave | null>(null);
   const handleSave = () => runInspectionDrawingCreateSave({
+    pendingSave,
     contentReadOnly, setMessage, keyCollision, keyCollisionMessage, saveBlockedByPreview, hasUnsavedChanges,
     fhincd, selectedResourceCds, effectiveTemplateName, points, measurementLabelSettings, selfInspectionMode,
     selfInspectionFixedCount, isEditing, visualSource, saveFile, selectedVisualTemplateId, previewError,
