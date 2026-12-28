@@ -233,7 +233,9 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useLayoutEffect(() => { previousSelection.current = selectedBySeiban; }, [selectedBySeiban]);
   const highlightedBar = highlightedItemId ? bars.get(highlightedItemId) : undefined;
   const highlightedSeiban = highlightedBar && highlightedBar.item.kind !== 'test' ? highlightedBar.item.fseiban : null;
-  const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue, enteredOnly), [columns, remaining, searchMode, searchValue, enteredOnly]);
+  // Moving a pressed chip drops its pointer capture, so the order waits for the press to end.
+  const [heldColumns, setHeldColumns] = useState<typeof columns | null>(null), shown = heldColumns ?? columns;
+  const visibleColumns = useMemo(() => filterShelfColumns(shown, remaining, searchMode, searchValue, enteredOnly), [shown, remaining, searchMode, searchValue, enteredOnly]);
   const { viewport: shelfViewport, range: shelfWindow, reveal: revealSeiban, scrollPage } = usePlanningBoardShelfWindow(visibleColumns, open, focusedSeiban, highlightedSeiban ?? null, highlightedItemId);
   // Filtering can shorten the strip before the window measures the new content.
   const windowStart = Math.min(shelfWindow.start, visibleColumns.length);
@@ -371,11 +373,12 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       ((category === 'grinding' && bar.item.arrived === false) || !atDestination(bar, { ids: [], resource: selectionDrop!.resource,
         targetId: selectionDrop!.bar?.item.itemId ?? null, placement: selectionDrop!.placement }));
   }));
-  const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement; longPress?: ReturnType<typeof setTimeout> } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement; pressedAt: number; longPress?: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
   const clearDrag = useCallback(() => {
     const previous = drag.current;
     drag.current = null;
+    setHeldColumns(null);
     clearTimeout(previous?.longPress);
     if (previous?.active) onDragPreview?.(null);
     if (previous?.element.hasPointerCapture?.(previous.pointerId)) previous.element.releasePointerCapture(previous.pointerId);
@@ -414,9 +417,10 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     const source = bars.get(id);
     if (!source || source.item.isCompleted) return;
     const ids = !single && activeSelected.has(id) ? [...bars.keys()].filter(id => activeSelected.has(id)) : [id];
-    drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, source, ids,
+    setHeldColumns(shown);
+    drag.current = { pressedAt: event.timeStamp, pointerId: event.pointerId, x: event.clientX, y: event.clientY, source, ids,
       allowed: allowedFor(ids), moving: new Set(ids), active: false, element: event.currentTarget,
-      longPress: single || event.isPrimary === false ? undefined : setTimeout(() => latestHandlers.current.completePressed(), LONG_PRESS_MS) };
+      longPress: single || event.isPrimary === false ? undefined : setTimeout(() => latestHandlers.current.completePressed(), Math.min(LONG_PRESS_MS, Math.max(0, LONG_PRESS_MS - (performance.now() - event.timeStamp)))) };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const completable = (item: GanttBar['item']): item is GrindingPlanningBoardItem => item.kind !== 'test' && !item.standardHoursMissing && !completion.pendingIds.has(item.itemId);
@@ -447,6 +451,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const endDrag = (event: PointerEvent<HTMLButtonElement>) => {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
+    if (!current.active && current.longPress !== undefined && event.timeStamp - current.pressedAt >= LONG_PRESS_MS) completePressed();
     if (current.active) invalidateForwardDropCache();
     const drop = current.active ? getDrop?.(event.clientX, event.clientY, current.source, current.allowed, current.moving, entryMode) : null;
     clearDrag();

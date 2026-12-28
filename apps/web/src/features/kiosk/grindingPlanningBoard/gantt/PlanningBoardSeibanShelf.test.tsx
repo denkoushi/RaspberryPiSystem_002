@@ -808,6 +808,59 @@ describe('holding a chip', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal('PointerEvent', TestPointerEvent); });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+  it('keeps the part order until the hold completes the chip, then shows the latest order', () => {
+    const members = [items[0]!, { ...items[2]!, fhincd: 'P2' }];
+    const initial = buildPlanningBoardSeibanShelf(members, [], ['021', '503'], colors);
+    const reversed = initial.map(column => ({ ...column, parts: [...column.parts].reverse() }));
+    const onComplete = vi.fn(), onDragPreview = vi.fn();
+    const value = { items: [], onToggle: vi.fn(), onComplete, pendingIds: new Set<string>(), disabled: false, refresh: vi.fn() };
+    const shelf = (columns: typeof initial) => <PlanningBoardShelfCompletionContext.Provider value={value}>
+      <PlanningBoardSeibanShelf {...props} columns={columns} resources={['021', '503']}
+        actions={{ canMove: () => true, move: vi.fn(), reorder: vi.fn() }} getDrop={() => null} onDragPreview={onDragPreview} />
+    </PlanningBoardShelfCompletionContext.Provider>;
+    const view = render(shelf(initial));
+    const order = () => screen.getAllByTestId(/^planning-shelf-tile-[ac]$/).map(chip => chip.dataset.testid);
+    const before = order();
+    expect(before).toHaveLength(2);
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    columnRenders.length = 0;
+    fireEvent.pointerDown(chip, press);
+    expect(columnRenders).toEqual([]);
+    view.rerender(shelf(reversed));
+    expect(order()).toEqual(before);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(onComplete).toHaveBeenCalledOnce();
+    expect(order()).toEqual([...before].reverse());
+    fireEvent.pointerUp(chip, press);
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+
+  it.each([499, 500, 600])('uses a %dms hold when pointerdown is processed 600ms late', duration => {
+    const { onComplete } = renderHoldable();
+    const chip = screen.getByTestId('planning-shelf-tile-a');
+    act(() => { vi.advanceTimersByTime(700); });
+    const start = performance.now() - 600;
+    const send = (type: string, timeStamp: number) => fireEvent(chip, Object.defineProperty(
+      new TestPointerEvent(type, { ...press, bubbles: true }), 'timeStamp', { value: timeStamp }));
+    send('pointerdown', start);
+    send('pointerup', start + duration);
+    fireEvent.click(chip);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(onComplete).toHaveBeenCalledTimes(duration >= 500 ? 1 : 0);
+    expect(chip).toHaveAttribute('aria-pressed', String(duration < 500));
+  });
+
+  it('counts the delay before pointerdown toward the hold timer', () => {
+    const { onComplete } = renderHoldable();
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent(screen.getByTestId('planning-shelf-tile-a'), Object.defineProperty(
+      new TestPointerEvent('pointerdown', { ...press, bubbles: true }), 'timeStamp', { value: performance.now() - 200 }));
+    act(() => { vi.advanceTimersByTime(299); });
+    expect(onComplete).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+
   it('completes that chip once at 500ms, and the release does not select it', () => {
     const { onComplete } = renderHoldable();
     const chip = screen.getByTestId('planning-shelf-tile-a');
