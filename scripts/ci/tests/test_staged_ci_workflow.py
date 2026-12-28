@@ -230,7 +230,7 @@ class StagedCiWorkflowTests(unittest.TestCase):
     def test_api_shards_every_event_and_enforces_thresholds_on_merged_coverage(self) -> None:
         api = job_block(CI, "api")
         self.assertNotIn('shard: "all"', api)
-        for shard in ("1/3", "2/3", "3/3"):
+        for shard in ("1/5", "2/5", "3/5", "4/5", "5/5"):
             self.assertIn(f'shard: "{shard}"', api)
         self.assertIn("Run API tests (coverage shard)", api)
         self.assertIn("pnpm test:coverage --shard=${{ matrix.shard }}", api)
@@ -243,7 +243,7 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name != 'push'", coverage)
         self.assertIn("needs.change-classification.outputs.api == 'true'", coverage)
         self.assertIn("pattern: api-blob-*", coverage)
-        self.assertIn("-eq 3", coverage)
+        self.assertIn("-eq 5", coverage)
         self.assertIn("--merge-reports=vitest-blob --coverage", coverage)
         self.assertIn("COVERAGE_ENFORCE_THRESHOLDS: 'true'", coverage)
 
