@@ -10,7 +10,7 @@
 
 1. `scripts/ci/classify_changes.py`が変更pathを分類し、必要なjobだけを実行する
 2. 常に存在する`ci-required`が、選択jobの成功と非選択jobのskipを検証する
-3. rulesetは固定名`ci-required`、`codeql`、`gitleaks`だけをrequiredにする
+3. rulesetは固定名`ci-required`、`codeql`、`gitleaks`、`torque-release-required`、`deploy-impact`だけをrequiredにする
 
 ## 段階型CI
 
@@ -22,9 +22,9 @@ PRでは、`repo-policy`、`workspace-quality`、`api`、`web`、`db-infra`、`d
 
 PRには`.github/pull_request_template.md`のmarker内に、Risk、Target machines、Changed surfaces、Required files/artifacts、Database、Secrets/config delivery、Success evidence、Rollback/cleanup、Production verificationの9行を記入します。これは意図と証拠を残す軽量な契約で、CI jobの選択権限は既存の`classify_event_changes.py`（schemaVersion 6）だけが持ちます。
 
-Riskは`docs`、`ui-logic`、`api-agent-config`、`db-auth-systemd-deploy`、`unknown`の閉じた順序です。`docs/`、README/Markdown、`.cursor/`、`.agent/`、PR templateなど明示的な文書pathだけをsurface `docs`とします。ただし現行classifierが`.cursor/`、`.agent/`、PR templateへ`unknown path`を付ける場合、riskは`unknown`です。package metadata、lockfile、未分類path、または文書以外のfull-suite根拠も`unknown`へfail-closedします。DB、認証、systemd、Ansible、Docker、Deployの既知pathは該当surfaceへ導出します。対象機は既存registryのprofileからPi5/Pi4/Pi3へ導出し、対象機やsurfaceを多く申告することは許可しますが、少なく申告することはできません。`N/A`、`none`、`no`には理由を添え、秘密値は書きません。DB変更を`no`とする申告、placeholder、行不足、表の重複は`change-classification`で失敗します。
+Riskは`docs`、`ui-logic`、`api-agent-config`、`db-auth-systemd-deploy`、`unknown`の閉じた順序です。`docs/`、README/Markdown、`.cursor/`、`.agent/`、PR templateなど明示的な文書pathだけをsurface `docs`とします。ただし現行classifierが`.cursor/`、`.agent/`、PR templateへ`unknown path`を付ける場合、riskは`unknown`です。package metadata、lockfile、未分類path、または文書以外のfull-suite根拠も`unknown`へfail-closedします。DB、認証、systemd、Ansible、Docker、Deployの既知pathは該当surfaceへ導出します。対象機は既存registryのprofileからPi5/Pi4/Pi3へ導出し、対象機やsurfaceを多く申告することは許可しますが、少なく申告することはできません。`N/A`、`none`、`no`には理由を添え、秘密値は書きません。DB変更を`no`とする申告、placeholder、行不足、表の重複は`deploy-impact`で失敗します。
 
-PR本文だけを直した場合も`pull_request.edited`で再検証されます。push、merge group、schedule、manual runでは本文契約を再検証せず、既存のfail-closed自動分類を使います。詳細な責務分離と、退役済みDeploy CLIを復活させない判断は[ADR-20260810](../decisions/ADR-20260810-risk-based-deploy-impact-contract.md)、実施記録は[ExecPlan](../plans/risk-based-four-stage-quality-gates-execplan.md)を正本とします。
+PR本文だけを直した場合は、`.github/workflows/deploy-impact.yml`の`deploy-impact`だけが再検証します。`ci.yml`は`edited`では起動しないので、同じcommitのtestはやり直しません。push、merge group、schedule、manual runでは本文契約を再検証せず、既存のfail-closed自動分類を使います。詳細な責務分離と、退役済みDeploy CLIを復活させない判断は[ADR-20260810](../decisions/ADR-20260810-risk-based-deploy-impact-contract.md)、実施記録は[ExecPlan](../plans/risk-based-four-stage-quality-gates-execplan.md)を正本とします。
 
 ### `main`のARM64 release成果物
 
@@ -34,9 +34,9 @@ release setはCI成功の代替ではなく、成功済み成果物のproduction
 
 ## `main` ruleset
 
-representative PRで`ci-required`、`codeql`、`gitleaks`が成功した後に、default branchだけを対象とするactive rulesetを設定します。PRを必須にし、必要承認数は`0`、required checkはこの3件だけです。force-pushとbranch deletionは禁止し、branch must be up to dateは無効にします。
+representative PRで`ci-required`、`codeql`、`gitleaks`、`torque-release-required`、`deploy-impact`が成功した後に、default branchだけを対象とするactive rulesetを設定します。PRを必須にし、必要承認数は`0`、required checkはこの5件だけです。force-pushとbranch deletionは禁止し、branch must be up to dateは無効にします。
 
-条件付きjob名をrequiredへ追加してはいけません。GitHubはrequired status checkをworkflowやeventごとに区別しないため、skipされるjobをrequiredにするとmergeが停止します。`merge_group`でも3つの固定checkが生成されるよう、対応workflowはすべて`merge_group` eventを持ちます。
+条件付きjob名をrequiredへ追加してはいけません。GitHubはrequired status checkをworkflowやeventごとに区別しないため、skipされるjobをrequiredにするとmergeが停止します。`merge_group`でも固定checkが生成されるよう、対応workflowはすべて`merge_group` eventを持ちます。
 
 設定値と確認方法の短い一覧は[`.github/BRANCH_PROTECTION_SETUP.md`](../../.github/BRANCH_PROTECTION_SETUP.md)を参照してください。このrepositoryには`develop` branchがないため、対象は`main`だけです。
 
@@ -61,8 +61,8 @@ testは状態を共有せず、必要なdataを自身で用意し、終了時に
 **確認事項**:
 1. rulesetのenforcementがactiveか
 2. 対象がdefault branchか
-3. required checkが`ci-required`、`codeql`、`gitleaks`の3件だけか
-4. 最新PR headで3件が成功しているか
+3. required checkが`ci-required`、`codeql`、`gitleaks`、`torque-release-required`、`deploy-impact`の5件だけか
+4. 最新PR headで5件が成功しているか
 
 ### 問題: path分類漏れで`main`だけ失敗した
 
@@ -80,6 +80,7 @@ testは状態を共有せず、必要なdataを自身で用意し、終了時に
 
 ## 更新履歴
 
+- 2026-12-28: PR本文の検査を`deploy-impact`へ分け、本文の編集で`ci.yml`がやり直しになるのを止めた
 - 2026-09-29: API testを全eventで3 shard＋`api-coverage`合算判定に、E2Eを2 shardに変更。flaky E2Eの可視化とCodeQLのPython解析を追加
 - 2026-08-13: PRをsource validation、mainを正確な配布成果物のbuild/scan/sign/publishへ分離し、無条件retryを廃止
 - 2026-07-28: exact main SHAのnative ARM64 API/Web pair、digest scan、attested release setを追加
