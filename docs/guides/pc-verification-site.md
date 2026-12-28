@@ -25,6 +25,7 @@ scripts/verification-site/site.sh run offline-recovery
 scripts/verification-site/site.sh run two-terminals
 scripts/verification-site/site.sh run self-inspection-review      # 自主検査の点検(後ろに S5 S9 のように番号を付けて選べる)
 scripts/verification-site/site.sh run inspection-drawing-review   # 検査図面の点検(同じく D1 D4 など)
+scripts/verification-site/site.sh run planning-board-review B6 B8s  # 製番ボードの点検(番号を分けて流す。後ろの s は stonebase01 の方式)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)
 scripts/verification-site/site.sh view               # Mac のブラウザで見る(表示された URL を開く)
 scripts/verification-site/site.sh down               # 止める
