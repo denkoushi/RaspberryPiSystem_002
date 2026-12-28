@@ -162,7 +162,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope]);
   const previousScope = useRef(scopeKey);
   const deployConfirmed = useContext(PlanningBoardDeployConfirmed);
-  const canRead = offline.snapshot?.phase === 'online' && (chips || deployConfirmed);
+  const canRead = chips ? chipsOnline : offline.snapshot?.phase === 'online' && deployConfirmed;
   // The full refresh reads whichever scope was chosen when it ran, so compare with the scope that was committed.
   const needsRead = !chips && (result.scopeKey !== scopeKey || (!result.data && !(isolateScope && result.isError)));
   useEffect(() => {
