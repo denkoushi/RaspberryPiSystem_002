@@ -48,13 +48,24 @@ function SelfInspectionIdentity({ row }: { row: SelfInspectionTableRow }) {
       >
         {identityValue(row.machineName)}
       </span>
-      <span
-        data-testid="self-inspection-item-identity-fhinmei"
-        className="block min-w-0 truncate whitespace-nowrap text-[21px] leading-[25px] text-white"
-        title={identityValue(row.fhinmei)}
-        aria-label={`品名 ${identityValue(row.fhinmei)}`}
-      >
-        {identityValue(row.fhinmei)}
+      <span className="flex min-w-0 items-center gap-x-[1ch]">
+        <span
+          data-testid="self-inspection-item-identity-fhinmei"
+          className="block min-w-0 truncate whitespace-nowrap text-[21px] leading-[25px] text-white"
+          title={identityValue(row.fhinmei)}
+          aria-label={`品名 ${identityValue(row.fhinmei)}`}
+        >
+          {identityValue(row.fhinmei)}
+        </span>
+        {row.fkojun ? (
+          <span
+            data-testid="self-inspection-item-identity-fkojun"
+            className="shrink-0 whitespace-nowrap text-[21px] leading-[25px] text-white"
+            aria-label={`工順 ${row.fkojun}`}
+          >
+            {row.fkojun}
+          </span>
+        ) : null}
       </span>
       <span
         data-testid="self-inspection-item-state"

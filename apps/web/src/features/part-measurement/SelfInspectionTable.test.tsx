@@ -94,6 +94,25 @@ describe('SelfInspectionTable', () => {
     expect(screen.getByTestId('self-inspection-item-identity-fhinmei')).toHaveClass('text-[21px]');
   });
 
+  it('品名の右に工順の数字だけを出し、工順の無い行には出さない', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    render(
+      <MemoryRouter>
+        <SelfInspectionTable
+          rows={[{ ...rows[0]!, fkojun: '210' }, { ...rows[1]!, fkojun: null }]}
+          onCandidateSelect={() => undefined}
+          onInvalidate={() => undefined}
+        />
+      </MemoryRouter>
+    );
+
+    const fkojun = screen.getAllByTestId('self-inspection-item-identity-fkojun');
+    expect(fkojun).toHaveLength(1);
+    expect(fkojun[0]).toHaveTextContent(/^210$/);
+    expect(fkojun[0]).toHaveAttribute('aria-label', '工順 210');
+    expect(fkojun[0]).toHaveClass('text-[21px]');
+  });
+
   it('clips long labels within their cells while exposing the full values through titles', () => {
     const longRow: SelfInspectionTableRow = {
       ...rows[0]!,

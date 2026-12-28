@@ -427,6 +427,8 @@ export type SelfInspectionSessionSummaryDto = {
   processGroup: PartMeasurementProcessGroup;
   resourceCd: string;
   scheduleRowId: string | null;
+  /** 生産日程の工順。一覧の返事だけに入る */
+  fkojun?: string | null;
   machineName: string | null;
   plannedQuantity: number;
   expectedEntryCount: number;

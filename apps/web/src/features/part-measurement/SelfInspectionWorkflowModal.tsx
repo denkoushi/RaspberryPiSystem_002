@@ -15,6 +15,7 @@ export type SelfInspectionWorkflowTarget = {
   fseiban: string;
   fhincd: string;
   fhinmei: string;
+  fkojun?: string | null;
   machineName: string | null;
   selfInspectionTemplateId: string | null;
   selfInspectionTemplateCandidates?: Array<{ id: string; name: string; resourceCd: string }>;

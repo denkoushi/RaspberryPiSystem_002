@@ -41,6 +41,7 @@ import {
   serializeSelfInspectionMode
 } from '../../self-inspection-config.js';
 import { activeSelfInspectionSessionWhere, assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
+import { readProductionScheduleRowKeyFields } from '../../../production-schedule/production-schedule-snapshot-fields.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../../../production-schedule/seiban-machine-display-names.service.js';
 import { isMissingSeibanMachineName } from '../../../production-schedule/seiban-machine-name-state.js';
 import { LIST_SESSIONS_MAX } from './constants.js';
@@ -92,6 +93,20 @@ export async function listSelfInspectionSessions(query: {
     .map((row) => normalizeText(row.fseiban))
     .filter((fseiban) => fseiban.length > 0);
   const { machineNames } = await resolveSeibanMachineDisplayNamesBatched(missingMachineNameFseibans);
+  const scheduleRowIds = [
+    ...new Set(boundedRows.map((row) => row.scheduleRowId).filter((id): id is string => Boolean(id)))
+  ];
+  const fkojunByScheduleRowId = new Map<string, string>();
+  if (scheduleRowIds.length > 0) {
+    const scheduleRows = await prisma.csvDashboardRow.findMany({
+      where: { id: { in: scheduleRowIds } },
+      select: { id: true, rowData: true }
+    });
+    for (const { id, rowData } of scheduleRows) {
+      const fkojun = normalizeText(String(readProductionScheduleRowKeyFields(rowData).processOrder ?? ''));
+      if (fkojun) fkojunByScheduleRowId.set(id, fkojun);
+    }
+  }
   const summaries = boundedRows.map((row) => {
     const participantSummary = participantSummariesBySessionId.get(row.id);
     const fseiban = normalizeText(row.fseiban);
@@ -100,12 +115,15 @@ export async function listSelfInspectionSessions(query: {
       : fseiban.length > 0
         ? machineNames[fseiban] ?? null
         : null;
-    return serializeSessionSummary(
-      { ...row, machineName },
-      participantSummary?.participantEmployeeNames ?? [],
-      pendingReviewCounts.get(row.id) ?? 0,
-      participantSummary?.participantEmployees ?? []
-    );
+    return {
+      ...serializeSessionSummary(
+        { ...row, machineName },
+        participantSummary?.participantEmployeeNames ?? [],
+        pendingReviewCounts.get(row.id) ?? 0,
+        participantSummary?.participantEmployees ?? []
+      ),
+      fkojun: (row.scheduleRowId && fkojunByScheduleRowId.get(row.scheduleRowId)) || null
+    };
   });
   const sessions =
     query.status === 'in_progress'
