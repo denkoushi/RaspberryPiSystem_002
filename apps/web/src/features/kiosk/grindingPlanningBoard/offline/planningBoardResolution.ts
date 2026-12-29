@@ -150,12 +150,13 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   const result: LatestSettings & { board: Board; retry: boolean; conflicted: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, conflicted: false, reason: op.error ?? 'version' };
   const comparisons: NonNullable<Operation['comparisons']> = [];
   op.comparisons = comparisons;
+  let lost = false, already = false;
   const compare = (key: string, matches: boolean, needed = true) => {
     const serverTime = times[key] ?? null, operatedAt = op.operatedAt ?? null;
     // Edits leave this device in the order they were made, so its own change is always the earlier one.
     const accepted = needed && (serverTime == null ? matches : own.has(key) || (Number.isFinite(serverTime) && operatedAt != null && operatedAt > serverTime));
-    // Read only when the edit is given up: it lost to another change.
-    if (needed && !accepted) result.conflicted = true;
+    if (!needed) already = true;
+    else if (!accepted) lost = true;
     if (comparisons.length < 50) comparisons.push({ key, accepted, operatedAt, serverTime });
     return accepted;
   };
@@ -177,9 +178,8 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     if (stopped) return result;
     return { ...result, conflicted: true, reason: 'rebuild limit' };
   }
-  // So did one whose row left the board or was completed meanwhile, unless that is what it wanted.
-  if (op.operationType !== 'test-bar/delete' && !('intent' in p && p.intent === 'complete')) result.conflicted = [...op.expected.items.map(i => i.itemId), ...Object.keys(op.expected.expectedItemRevisions ?? {})]
-    .some(id => !now.get(id) || (now.get(id)!.isCompleted && !old.get(id)?.isCompleted));
+  // Read only when the edit is given up.
+  result.conflicted = true;
   result.reason = 'unchanged or unavailable';
   if ('sourceRevision' in p) p.sourceRevision = board.sourceRevision;
   if ('laneRevisions' in p) {
@@ -214,6 +214,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
         const moves = p.movedIds && p.movedIds.length > 1 ? p.movedIds : movedBoardIds(before, p.fseibans, p.movedIds);
         const moved = moves.filter(id => allowed(id) && (registered.includes(id) || !before.includes(id)));
         if (p.movedIds) p.movedIds = moved;
+        if (p.addByDueDate && moves.every(id => registered.includes(id))) { already = true; lost = false; }
         if (p.addByDueDate) p.fseibans = moved.filter(id => !registered.includes(id));
         else p.fseibans = reinsert(registered.filter(id => !before.includes(id) || p.fseibans.includes(id) || !allowed(id)), p.fseibans, moved, p.movedIds?.length ? before : undefined);
         return p.addByDueDate ? !!p.fseibans.length : !equal(p.fseibans, registered);
@@ -502,7 +503,17 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     p.expectedFirstProcessState = b.firstProcessState ?? null;
     return keep(boardTarget('first-process-arrival', id), before, p.expectedFirstProcessState, p.state);
   };
+  // The board already shows what the operator wanted. A completed row may have left it.
+  const reached = () => {
+    if (op.operationType === 'test-bar/delete' || op.operationType === 'test-bar/restore') return now.has('test:' + op.payload.id) === (op.operationType === 'test-bar/restore');
+    if (op.operationType === 'completion') return op.payload.intent === 'complete' && !now.has(op.payload.itemId);
+    if (op.operationType === 'piece/completion' || op.operationType === 'piece/op-completion') return op.payload.intent === 'complete' && !now.has(op.payload.itemId ?? 'piece:' + op.payload.pieceId);
+    return false;
+  };
   result.retry = decide();
+  // An unsent edit loses its anchor only to this terminal's own edits.
+  const silent = already || expired || isSettings(op) || (op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR');
+  result.conflicted = !reached() && (lost || !silent);
   if (!result.retry) for (const c of comparisons) c.accepted = false;
   if (result.retry) result.reason = comparisons.some(c => !c.accepted) ? 'partial reapply' : 'reapply';
   else if (comparisons.length && result.reason === 'unchanged or unavailable') result.reason = 'no applicable changes';
