@@ -6,6 +6,7 @@ import { updateKioskGrindingPlanningBoardMountTiming } from '../../../api/domain
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
 import { planningBoardLaneResources } from './gantt/planningBoardGanttLayout';
 import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
+import { PlanningBoardWaiting } from './gantt/PlanningBoardWaiting';
 import { useLatestCallback } from './gantt/useLatestCallback';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardFocusView } from './PlanningBoardFocusView';
@@ -26,6 +27,8 @@ type Props = {
   chainItems?: readonly GrindingPlanningBoardItem[];
   onChainPartChange?: (fseiban: string | null) => void;
   ganttEnabled: boolean;
+  refreshRequired: boolean;
+  readError: boolean;
   focusedSeiban: string | null;
   setFocusedSeiban: (fseiban: string | null) => void;
   colorBySeiban: boolean;
@@ -55,7 +58,7 @@ type Props = {
   ganttMoves: Pick<PlanningBoardGanttResourceMove, 'onResourceMove' | 'onShelfReturn'>;
   canMoveResource: (item: GrindingPlanningBoardItem, resource: string) => boolean;
   interactionLocked: boolean;
-  writeQueue: Pick<ReturnType<typeof usePlanningBoardWriteQueue>, 'pending' | 'enqueue'>;
+  writeQueue: Pick<ReturnType<typeof usePlanningBoardWriteQueue>, 'pending' | 'enqueue' | 'pendingDue'>;
   allocation: PlanningBoardAllocation;
   writeBlocked: boolean;
   rankMutationReady: boolean;
@@ -83,7 +86,7 @@ type Props = {
 };
 
 export function PlanningBoardPageView({
-  data, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, drawerCount, onOpenDrawer, gantt, ganttLayout,
+  data, refreshRequired, readError, chainItems, onChainPartChange, ganttEnabled, focusedSeiban, setFocusedSeiban, colorBySeiban, registeredFseibans, drawerCount, onOpenDrawer, gantt, ganttLayout,
   view, orderPreview, category, resourcesQuery, pinMode, togglePin, selectedItemIds, clearSelection, toggleItem,
   toggleCompletion, mountActions, completionPendingItemIds, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError, moveDueByDrag, reorderResourceByDrag, ganttMoves,
   canMoveResource, interactionLocked, writeQueue, allocation, writeBlocked, rankMutationReady,
@@ -143,6 +146,8 @@ export function PlanningBoardPageView({
   const content = (
     <>
       {data && ganttEnabled ? (
+        <PlanningBoardWaiting refreshRequired={refreshRequired} pendingDue={writeQueue.pendingDue}
+          switching={data.category !== category} readError={readError} nowMs={nowMs}>
         <PlanningBoardGanttDisplay plant={gantt.plant} enteredOrder={gantt.enteredOrder} category={category} resourceCategories={data.resourceCategories} fillHeightEligible={category === 'grinding'} chainItems={chainItems ?? data.items} onChainPartChange={onChainPartChange} chainAllocation={allocation} testBarControls={gantt.testBarControls ? { ...gantt.testBarControls, disabled: gantt.testBarControls.disabled || writeBlocked } : undefined} testBarResources={testBarResources} testBarInsertion={gantt.testBarInsertion} testBarCreationEnabled={allocation === 'alternate'} capacityLoaded={gantt.capacityLoaded} machineSelectionLocked={Boolean(orderPreview)} resourceLanes={gantt.singleResourceLanes} unitSplitEnabledByResource={gantt.unitSplitEnabledByResource} minutes={{ resourceMinutesItems: gantt.resourceMinutesItems, resourceMinutes: gantt.resourceMinutes, minutesPending: gantt.minutesPending, minutesError: gantt.minutesError, onMinutesSourceChange: gantt.changeMinutesSource }}
           onUnitSplitChange={gantt.changeUnitSplit} unitSplitAvailable={unitSplitAvailable}
           valueSheetResource={gantt.valueSheetResource} valueSheetOpen={gantt.valueSheetOpen} onToggleValueSheet={gantt.toggleValueSheet} focusedSeiban={focusedSeiban} onFocusedSeibanChange={setFocusedSeiban} colorBySeiban={colorBySeiban} seibanOrder={registeredFseibans} ref={gantt.viewRef} layout={ganttLayout} scale={gantt.scale} homeKey={gantt.homeKey}
@@ -164,6 +169,7 @@ export function PlanningBoardPageView({
           resourceOrderPending={writeQueue.pending || outbox?.saving}
           pieceDisabled={allocation === 'original' || writeBlocked || Boolean(specialDueMode)}
           disabled={interactionLocked || (pinMode && writeQueue.pending)} dragDisabled={allocation !== 'alternate' || writeBlocked || interactionLocked || !rankMutationReady} />
+        </PlanningBoardWaiting>
       ) : data && view === 'seiban' && focusedFseiban && focusItems.length > 0 ? (
         <div className="mt-2">
           <PlanningBoardFocusView

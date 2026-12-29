@@ -27,6 +27,7 @@ import { ganttBarBackground, operationSplitColor } from './planningBoardSeibanCo
 import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
+import { DueWaitingMark } from './PlanningBoardWaiting';
 import { GANTT_FONT_DEFAULT } from './usePersistedPlanningBoardGanttFontStep';
 import { isSecondaryPress } from './usePlanningBoardHeadShift';
 import { MovedBarContext, snapshotMovedBar } from './usePlanningBoardMovedBar';
@@ -499,6 +500,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
                   </span>)}
                 </span>;
               })()}
+              {normal && <DueWaitingMark fseiban={normal.fseiban} />}
             </button></ForwardBarLayer>{split && <span aria-hidden="true" data-gantt-unit-underline data-seiban-unfocused={focusedSeiban === null ? 'underline' : undefined} className={clsx('pointer-events-none absolute h-[3px] rounded', focusedSeiban !== null && focusedSeiban !== normal?.fseiban ? 'opacity-20' : focusedPartKey !== null && !inChain ? 'opacity-30' : undefined)}
               style={{ top: (foldedWindow ? 95 : NORMAL_BAR_TOP + 73) * verticalScale, left: (segment.start - start) * dayWidth, width: segmentWidth, background: operationSplitColor(color, 0) }} />}</div>;
           })}

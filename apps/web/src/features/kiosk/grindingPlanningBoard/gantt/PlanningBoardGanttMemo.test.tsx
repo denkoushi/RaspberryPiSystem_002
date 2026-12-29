@@ -6,6 +6,7 @@ import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from 
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout, planningBoardPartKey } from './planningBoardGanttLayout';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
+import { PlanningBoardWaiting } from './PlanningBoardWaiting';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -40,6 +41,16 @@ vi.mock('./planningBoardSeibanShelfData', async importOriginal => {
   return { ...actual, buildPlanningBoardSeibanShelf: (...args: Parameters<typeof actual.buildPlanningBoardSeibanShelf>) => {
     shelfBuilds(args[2]);
     return actual.buildPlanningBoardSeibanShelf(...args);
+  } };
+});
+
+// The parent renders this child for each bar. Context updates only render the mark inside it.
+const barRenders = vi.hoisted(() => [] as string[]);
+vi.mock('./PlanningBoardWaiting', async importOriginal => {
+  const actual = await importOriginal<typeof import('./PlanningBoardWaiting')>();
+  return { ...actual, DueWaitingMark(props: ComponentProps<typeof actual.DueWaitingMark>) {
+    barRenders.push(props.fseiban);
+    return <actual.DueWaitingMark {...props} />;
   } };
 });
 
@@ -459,6 +470,37 @@ it('builds one shelf projection per machine mode, without building unused pane s
   shelfBuilds.mockClear();
   rerender(<PlanningBoardGanttDisplay {...props} singleResourceCd="305+306" />);
   expect(shelfBuilds).not.toHaveBeenCalled();
+});
+
+it.each(['forward', 'backward'] as const)('updates only due marks without rendering %s rows or bars', mode => {
+  const items = [item('a', '305'), { ...item('b', '306'), fseiban: '26-1002' }];
+  const layout = buildPlanningBoardGanttLayout({ items, resources: ['305', '306'], allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode });
+  const props = { layout, scale: 2, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() },
+    resourceNameMap: {}, selectedItemIds: new Set<string>(), onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false,
+    dragDisabled: false, resourceView: true, focusedSeiban: null, onFocusedSeibanChange: vi.fn() };
+  const draw = (pendingDue: Set<string>, refreshRequired = false) => <PlanningBoardWaiting pendingDue={pendingDue} refreshRequired={refreshRequired} switching={false} readError={false} nowMs={0}>
+    <PlanningBoardGanttView {...props} />
+  </PlanningBoardWaiting>;
+  const { rerender } = render(draw(new Set()));
+  const rows = mode === 'forward' ? renders : backwardRenders;
+  rows.length = barRenders.length = 0;
+  const bar = screen.getByTestId('planning-gantt-bar-a');
+  const other = screen.getByTestId('planning-gantt-bar-b');
+  rerender(draw(new Set(['26-1001'])));
+  expect(bar.querySelector('.animate-spin')).toHaveAttribute('aria-hidden', 'true');
+  expect(other.querySelector('.animate-spin')).toBeNull();
+  expect(bar).toBeEnabled();
+  expect(bar).not.toHaveAttribute('data-drag-disabled', 'true');
+  rerender(draw(new Set()));
+  expect(bar.querySelector('.animate-spin')).toBeNull();
+  expect(rows).toEqual([]);
+  expect(barRenders).toEqual([]);
+  rerender(draw(new Set(), true));
+  for (const resource of ['305', '306']) {
+    const machine = screen.getByRole('button', { name: `資源CD ${resource}の行を並べ替え` });
+    expect(machine.querySelectorAll('.animate-spin')).toHaveLength(1);
+  }
 });
 
 it('fixes backward row render counts for unrelated props and selection in another row', () => {

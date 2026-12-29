@@ -142,7 +142,7 @@ vi.mock('../../api/hooks', () => ({
       ...result,
       data: result.data && (params?.category == null || params.category === result.data.category) && (params?.view == null || params.view === result.data.view)
         ? result.data
-        : result.data ? { ...result.data, category: params?.category ?? result.data.category, view: params?.view ?? result.data.view } : result.data,
+        : result.data ? { ...result.data, category: result.isPlaceholderData ? result.data.category : params?.category ?? result.data.category, view: params?.view ?? result.data.view } : result.data,
       hasStableData: result.hasStableData ?? true,
       scopeReady: result.scopeReady ?? true,
       isComplete: result.isComplete ?? true,
@@ -2562,6 +2562,35 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.snapshot).toHaveBeenLastCalledWith(expect.objectContaining({ scheduleSource: 'dCompany' }), expect.anything());
   });
 
+  it.each(['success', 'error'])('hides the previous Gantt while changing category until %s', (outcome) => {
+    const data = fixture();
+    const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(screen.getByTestId('planning-gantt-bar-a')).toBeVisible();
+    const pending = { data, isLoading: false, isPlaceholderData: true, scopeReady: false, refetch: mocks.refetch };
+    mocks.snapshot.mockReturnValue({ ...pending, isError: false });
+    selectToolbarOption('工程', '切削');
+    const hidden = screen.getByTestId('planning-gantt-bar-a').closest('[inert]');
+    expect(hidden).toHaveAttribute('aria-hidden', 'true');
+    expect(hidden).toHaveStyle({ visibility: 'hidden', pointerEvents: 'none' });
+    expect(screen.queryByRole('button', { name: /部品a 工順/ })).toBeNull();
+    expect(screen.getByTestId('planning-empty-lanes').querySelectorAll('.animate-spin')).toHaveLength(2);
+    expect(screen.getByTestId('planning-gantt-bar-a')).not.toBeVisible();
+
+    const next = { ...data, category: 'cutting', items: [{ ...data.items[0]!, itemId: 'new' }],
+      resourceCategories: { '305': 'cutting', '584': 'cutting' } };
+    mocks.snapshot.mockReturnValue(outcome === 'error' ? { ...pending, isError: true }
+      : { data: next, isLoading: false, isError: false, refetch: mocks.refetch });
+    page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(screen.queryByTestId('planning-empty-lanes')).toBeNull();
+    if (outcome === 'error') {
+      expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
+      expect(screen.queryByRole('button', { name: /部品a 工順/ })).toBeNull();
+    } else {
+      expect(screen.getByTestId('planning-gantt-bar-new')).toBeVisible();
+      expect(screen.queryByTestId('planning-gantt-bar-a')).toBeNull();
+    }
+  });
+
   it('restores the selected category when the page is remounted', () => {
     const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(screen.getByRole('button', { name: '工程', exact: true })).toHaveTextContent('研削');
@@ -2629,7 +2658,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.overrides).not.toHaveBeenCalled();
   });
 
-  it('keeps explicit refresh available after dismissing failed recovery feedback', async () => {
+  it('keeps explicit refresh available in the table after dismissing failed recovery feedback', async () => {
     const data = fixture();
     data.sourceRevision = JSON.stringify({ boardVersion: 1, orderHash: 'a'.repeat(64) });
     data.items[0]!.originalDueDate = '2026-10-20';
@@ -2642,41 +2671,54 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     render(<ProductionScheduleGrindingPlanningBoardPage />);
     fireEvent.click(screen.getByRole('button', { name: '納期順に並べる' }));
     await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument());
+    expect(await screen.findByText('ほかの変更と重なったため保存しませんでした')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '最新状態を取得' })).toBeNull();
+    expect(screen.getByRole('button', { name: '納期順に並べる' })).toBeDisabled();
+    openListView();
+    expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '通知を閉じる' }));
     expect(screen.getByText('最新状態を取得できませんでした。再試行してください。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '通知を閉じる' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '納期順に並べる' })).toBeDisabled();
     expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1);
 
     mocks.refetch.mockResolvedValueOnce({ isError: true });
     fireEvent.click(screen.getByRole('button', { name: '最新状態を取得' }));
     await waitFor(() => expect(screen.getByText('最新状態を取得できませんでした。再試行してください。')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ガント' }));
+    expect(screen.queryByText('最新状態を取得できませんでした。再試行してください。')).toBeNull();
     expect(screen.getByRole('button', { name: '納期順に並べる' })).toBeDisabled();
+    openListView();
 
     mocks.refetch.mockResolvedValueOnce({ data, isError: false });
     fireEvent.click(screen.getByRole('button', { name: '最新状態を取得' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '最新状態を取得' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'ガント' }));
     await waitFor(() => expect(screen.getByRole('button', { name: '納期順に並べる' })).toBeEnabled());
     expect(mocks.refetch).toHaveBeenCalledTimes(3);
     expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
     expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1);
   });
 
-  it('rereads a blocked board by itself and clears the failed refresh notice', async () => {
+  it('rereads a blocked board by itself and clears the machine waiting mark', async () => {
     const data = fixture();
     data.sourceRevision = JSON.stringify({ boardVersion: 1, orderHash: 'a'.repeat(64) });
-    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    const board = (isError: boolean) => mocks.snapshot.mockReturnValue({ data, isLoading: false, isError, refetch: mocks.refetch });
+    board(false);
     mocks.resourceOrderBulk.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } });
-    mocks.refetch.mockResolvedValueOnce({ isError: true }).mockResolvedValueOnce({ isError: true });
+    mocks.refetch.mockImplementationOnce(async () => { board(true); return { isError: true }; }).mockResolvedValueOnce({ isError: true });
     render(<ProductionScheduleGrindingPlanningBoardPage />);
     fireEvent.click(screen.getByRole('button', { name: '納期順に並べる' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: '最新状態を取得' }));
+    const mark = () => document.querySelector('[data-gantt-lane-label] .animate-spin, [data-testid="planning-single-resource-head"] .animate-spin, [aria-label="305の機械を選ぶ"] .animate-spin');
+    await waitFor(() => expect(mark()).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: '最新状態を取得' })).toBeNull();
+    expect(screen.queryByText('最新状態を取得できませんでした。再試行してください。')).toBeNull();
+    expect(screen.queryByText('一覧を読み込めませんでした。')).toBeNull();
+    fireEvent(window, new Event('online'));
     await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(2));
-    mocks.refetch.mockResolvedValueOnce({ data, isError: false });
-    await waitFor(() => expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument(), { timeout: 5000 });
+    mocks.refetch.mockImplementationOnce(async () => { board(false); return { data, isError: false }; });
+    await waitFor(() => expect(mark()).toBeNull(), { timeout: 5000 });
     expect(mocks.refetch).toHaveBeenLastCalledWith({ cancelRefetch: false });
     expect(screen.queryByText('最新状態を取得できませんでした。再試行してください。')).not.toBeInTheDocument();
   }, 10_000);
@@ -4650,7 +4692,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
-  it('納期の保存中に詳細を閉じたら、詳細は読み直さず、盤面の読み直しだけで後続を保存する', async () => {
+  it.each(['表', 'ガント'])('%sで納期の保存中に詳細を閉じたら、詳細は読み直さず、盤面の読み直しだけで後続を保存する', async (view) => {
     const detail = { fseiban: '26-1041', machineName: null, dueDate: '2026-09-15', processingTypeDueDates: [], parts: [] };
     const dueRefetch = vi.fn(() => new Promise(() => {}));
     mocks.dueDetail.mockReturnValue({ data: { original: detail, alternate: detail,
@@ -4661,7 +4703,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     let queue!: ReturnType<typeof writeQueueHook.usePlanningBoardWriteQueue>;
     const originalQueue = writeQueueHook.usePlanningBoardWriteQueue;
     vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation((options) => { queue = originalQueue(options); return queue; });
-    renderSeibanBoard();
+    if (view === '表') renderSeibanBoard(); else render(<ProductionScheduleGrindingPlanningBoardPage />);
     fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
@@ -4669,6 +4711,13 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(within(screen.getByRole('dialog', { name: '納期日' })).getByRole('button', { name: '今日' }));
     await waitFor(() => expect(mocks.dueScope).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
+    if (view === 'ガント') {
+      const bar = screen.getByTestId('planning-gantt-bar-a');
+      expect(bar.querySelector('.animate-spin')).toBeInTheDocument();
+      expect(bar).toBeEnabled();
+      expect(bar).not.toHaveAttribute('data-drag-disabled', 'true');
+      expect(screen.getByTestId('planning-gantt-bar-c').querySelector('.animate-spin')).toBeNull();
+    }
     mocks.refetch.mockClear();
     const save = vi.fn().mockResolvedValue({});
     act(() => { queue.enqueue({ label: '製番順', itemIds: [], seibans: [], order: true, apply: (display) => display, save }); });
@@ -4676,6 +4725,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(mocks.refetch).toHaveBeenCalled();
     expect(dueRefetch).not.toHaveBeenCalled();
+    if (view === 'ガント') await waitFor(() => expect(screen.getByTestId('planning-gantt-bar-a').querySelector('.animate-spin')).toBeNull());
   });
 
   it('納期保存が 400 で断られたらサーバーの理由を出す', async () => {

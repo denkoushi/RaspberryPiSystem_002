@@ -9,6 +9,7 @@ import { PlanningBoardPiecesContext } from '../PlanningBoardPiecePopover';
 
 import { laneAtPoint } from './planningBoardLaneAtPoint';
 import { PlanningBoardSendOutButton } from './PlanningBoardSendOutPopup';
+import { MachineWaitingMark } from './PlanningBoardWaiting';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttCapacity } from './planningBoardGanttViewTypes';
@@ -56,12 +57,12 @@ export function usePlanningBoardResourceLabel({ disabled, ownSourceResourceCds, 
   const { frozen, gate } = usePlanningBoardOffline();
   return useMemo(() => {
     const laneHandle = (resource: string, text: string, className: string) => <button type="button" title={text}
-      className={clsx('touch-none select-none truncate text-left focus-visible:outline focus-visible:outline-emerald-300', className)}
+      className={clsx('relative touch-none select-none truncate text-left focus-visible:outline focus-visible:outline-emerald-300', className)}
       disabled={disabled} aria-label={`資源CD ${resource}の行を並べ替え`}
       aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" onContextMenu={(event) => event.preventDefault()}
       onPointerDown={(event) => onPointerDown(event, resource)} onPointerMove={onPointerMove}
       onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel}
-      onKeyDown={(event) => onKeyDown(event, resource)}>{text}</button>;
+      onKeyDown={(event) => onKeyDown(event, resource)}>{text}<MachineWaitingMark className="inset-y-0 right-0 my-auto bg-slate-900" /></button>;
     const breaksButton = (resource: string) => <button type="button"
       className={clsx('h-7 w-9 shrink-0 whitespace-nowrap rounded border px-0 text-[13px] font-bold leading-none disabled:opacity-40',
         !runsThroughBreaks?.has(resource) ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 bg-slate-900 text-slate-200')}

@@ -19,6 +19,7 @@ import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planning
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
 import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { PlanningBoardTwoMachineChainLinks, TwoMachineChainContext, type ChainPane } from './PlanningBoardTwoMachineChainLinks';
+import { MachineWaitingMark } from './PlanningBoardWaiting';
 import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePlanningBoardChainPartChange } from './usePlanningBoardChainPartChange';
@@ -263,7 +264,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
       <PlanningBoardShelfReturnContext.Provider value={shelfReturn}><PlanningBoardEnteredDragContext.Provider value={entry.drag}>
       {resources.map((resource, index) => <section key={resource} aria-label={resource}
         className={`flex min-h-0 overflow-hidden bg-slate-900 ${index ? 'border-t-4 border-slate-500' : ''}`}>
-        <button type="button" aria-label={`${resource}の機械を選ぶ`} aria-expanded={picker?.index === index} disabled={props.machineSelectionLocked} onClick={(event) => { const anchor = event.currentTarget; if (!props.machineSelectionLocked) setPicker(current => current?.index === index ? null : { anchor, index }); }} className="flex w-9 shrink-0 items-center gap-1.5 justify-center border-r border-slate-700 bg-[#0a1122] font-mono text-[22px] font-black tracking-[.1em] text-sky-300 [writing-mode:vertical-rl]">{resource}<span className="text-xs text-slate-400">▼</span></button>
+        <button type="button" aria-label={`${resource}の機械を選ぶ`} aria-expanded={picker?.index === index} disabled={props.machineSelectionLocked} onClick={(event) => { const anchor = event.currentTarget; if (!props.machineSelectionLocked) setPicker(current => current?.index === index ? null : { anchor, index }); }} className="flex w-9 shrink-0 items-center gap-1.5 justify-center border-r border-slate-700 bg-[#0a1122] font-mono text-[22px] font-black tracking-[.1em] text-sky-300 [writing-mode:vertical-rl]">{resource}<span className="relative text-xs text-slate-400">▼<MachineWaitingMark className="left-0 top-full mt-2.5" /></span></button>
         <div className="min-h-0 min-w-0 flex-1">
           <PlanningBoardGanttView {...props} onChainPartChange={undefined} onRemovedChipHeightChange={seibanColors ? onRemovedChipHeightChange : undefined}
             colorBySeiban={enteredOnly || props.colorBySeiban}

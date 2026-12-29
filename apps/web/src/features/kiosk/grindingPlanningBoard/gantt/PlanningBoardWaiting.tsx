@@ -1,0 +1,53 @@
+import { createContext, useContext } from 'react';
+
+import type { ReactNode } from 'react';
+
+const RefreshContext = createContext(false);
+const noPendingDue = new Set<string>();
+const PendingDueContext = createContext<ReadonlySet<string>>(noPendingDue);
+
+function WaitingMark({ className = '', dark = false }: { className?: string; dark?: boolean }) {
+  return <span aria-hidden="true" className={`pointer-events-none block h-4 w-4 animate-spin rounded-full border-2 motion-reduce:animate-none ${dark ? 'border-[#020617]' : 'border-sky-300'} border-t-transparent ${className}`} />;
+}
+
+export function MachineWaitingMark({ className }: { className: string }) {
+  return useContext(RefreshContext) ? <WaitingMark className={`absolute ${className}`} /> : null;
+}
+
+export function DueWaitingMark({ fseiban }: { fseiban: string }) {
+  return useContext(PendingDueContext).has(fseiban) ? (
+    <span className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+      <WaitingMark dark className="absolute right-1.5 top-1.5" />
+    </span>
+  ) : null;
+}
+
+function EmptyLanes({ nowMs }: { nowMs: number }) {
+  const hour = new Date(nowMs + 9 * 3600000).getUTCHours();
+  return <div data-testid="planning-empty-lanes" aria-hidden="true" className="absolute inset-0 grid max-h-dvh grid-rows-2 overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
+    {[0, 1].map(row => <div key={row} className="grid min-h-0 grid-cols-[38px_1fr] border-t border-slate-700 first:border-t-0">
+      <div className="grid place-items-center border-r border-slate-700"><WaitingMark /></div>
+      <div className="relative overflow-hidden bg-[#111a2c]">
+        {[0, 1, 2].map(offset => <span key={offset} className="absolute top-1 text-xs font-bold text-slate-400"
+          style={{ left: 60 + offset * 200 }}>{(hour + offset) % 24}時</span>)}
+      </div>
+    </div>)}
+  </div>;
+}
+
+export function PlanningBoardWaiting({ refreshRequired, pendingDue = noPendingDue, switching, readError, nowMs, children }: {
+  refreshRequired: boolean; pendingDue: ReadonlySet<string>; switching: boolean; readError: boolean; nowMs: number; children: ReactNode;
+}) {
+  return <RefreshContext.Provider value={refreshRequired}>
+    <PendingDueContext.Provider value={pendingDue}>
+      <div className="relative">
+        <div inert={switching} aria-hidden={switching || undefined}
+          style={switching ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}
+          className={refreshRequired ? '[&_[data-gantt-bar-item]]:cursor-not-allowed [&_[data-gantt-bar-item]]:opacity-70' : undefined}>
+          {children}
+        </div>
+        {switching && !readError && <EmptyLanes nowMs={nowMs} />}
+      </div>
+    </PendingDueContext.Provider>
+  </RefreshContext.Provider>;
+}
