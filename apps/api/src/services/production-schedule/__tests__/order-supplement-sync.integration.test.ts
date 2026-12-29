@@ -745,8 +745,7 @@ describe('order-supplement-sync.service (integration)', () => {
     const full = await prisma.partMeasurementTemplate.create({ data: mode('FULL') });
     const single = await prisma.partMeasurementTemplate.create({ data: mode('SINGLE') });
     const make = async (productNo: string, template: typeof full, source: string, extra = {}) => {
-      const pair = await createPair(productNo);
-      await service.syncFromSupplementDashboard();
+      const pair = pairs.get(productNo)!;
       await setSource(pair, source);
       const session = await prisma.selfInspectionSession.create({
         data: {
@@ -757,13 +756,29 @@ describe('order-supplement-sync.service (integration)', () => {
       });
       return session;
     };
+    const pairs = new Map<string, Awaited<ReturnType<typeof createPair>>>();
+    for (const productNo of ['9000000050', '9000000051', '9000000052', '9000000053', '9000000054']) pairs.set(productNo, await createPair(productNo));
+    await service.syncFromSupplementDashboard();
     const active = await make('9000000050', full, '8');
     const done = await make('9000000051', full, '8', { completedAt: new Date() });
     const notFull = await make('9000000052', single, '8');
     const shrunk = await make('9000000053', full, '3');
+    const midSync = await make('9000000054', full, '8');
     await prisma.selfInspectionLotEntry.createMany({
-      data: [0, 1, 2, 3, 4].map((entryIndex) => ({ sessionId: active.id, entryIndex })),
+      data: [active, midSync].flatMap(({ id }) => [0, 1, 2, 3, 4].map((entryIndex) => ({ sessionId: id, entryIndex }))),
     });
+
+    // 補助表だけが増え、検査の数がまだ合っていない間に完了を押した場合
+    await prisma.productionScheduleOrderSupplement.updateMany({
+      where: { csvDashboardRowId: midSync.scheduleRowId! }, data: { plannedQuantity: 8 },
+    });
+    await expect(completeSelfInspectionSession(midSync.id)).rejects.toMatchObject({
+      message: '必要件数に達していないため完了できません',
+    });
+    expect(await prisma.selfInspectionSession.findUniqueOrThrow({ where: { id: midSync.id } }))
+      .toMatchObject({ plannedQuantity: 8, expectedEntryCount: 8, completedAt: null });
+    expect(await prisma.selfInspectionSession.findUniqueOrThrow({ where: { id: active.id } }))
+      .toMatchObject({ plannedQuantity: 5, expectedEntryCount: 5 });
 
     await service.syncFromSupplementDashboard();
 

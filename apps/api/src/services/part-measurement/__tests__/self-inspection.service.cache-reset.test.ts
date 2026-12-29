@@ -8,6 +8,7 @@ vi.mock('../self-inspection-machine-board-cache-invalidation.js', () => ({
 
 vi.mock('../../../lib/prisma.js', () => ({
   prisma: {
+    $executeRaw: vi.fn().mockResolvedValue(0),
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
     selfInspectionSession: {
