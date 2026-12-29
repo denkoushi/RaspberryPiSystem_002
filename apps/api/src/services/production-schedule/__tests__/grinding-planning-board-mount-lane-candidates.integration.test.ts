@@ -117,6 +117,17 @@ describeDatabase('mount auto-completion lane candidates (PostgreSQL)', () => {
           expect((await mounts.findUniqueOrThrow({ where })).countingStartedAt).toEqual(starts ? expect.any(Date) : null);
         };
         await checkStart(false); // entered row
+        // Another terminal swaps the entered mark after the candidates were read: the old head still holds the mount back.
+        const swapped = new Proxy(tx, { get: (target, name) => name === 'productionScheduleSessakuPieceSet' ? new Proxy(target[name], {
+          get: (table, method) => method !== 'findMany' ? Reflect.get(table, method) : async (...args: Parameters<typeof table.findMany>) => {
+            await overrides.updateMany({ where: { ...board, itemKey: enteredKey }, data: { entered: false } });
+            await overrides.updateMany({ where: { ...board, itemKey: rowId(ordinary!, resourceCd) }, data: { entered: true } });
+            return table.findMany(...args);
+          } }) : Reflect.get(target, name) });
+        await mounts.update({ where, data: { countingStartedAt: null } });
+        expect(await alignPlanningBoardMountTiming(siteKey, swapped)).toBe(false);
+        await overrides.updateMany({ where: { ...board, itemKey: enteredKey }, data: { entered: true } });
+        await overrides.updateMany({ where: { ...board, itemKey: rowId(ordinary!, resourceCd) }, data: { entered: false } });
         await overrides.updateMany({ where: { ...board, itemKey: enteredKey }, data: { alternateRank: 5 } });
         await checkStart(true);
         await tx.productionScheduleGrindingPlanningBoardTestBar.update({ where: { id: test.id }, data: { alternateRank: 3 } });

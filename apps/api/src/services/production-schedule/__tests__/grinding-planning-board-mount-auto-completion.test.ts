@@ -20,7 +20,7 @@ vi.mock('../../../lib/prisma.js', () => {
 });
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../grinding-planning-board/source.js', () => ({
-  readLaneCandidateKeys: mocks.laneKeys,
+  readLaneCandidateKeys: mocks.laneKeys, readOverrides: async () => new Map(),
   // A row gone from the production schedule since a day is dropped only by a presence cutoff at or after that day.
   readWinnerRowsByFseibans: async (...args: unknown[]) => { mocks.winners(...args); return readWinners(...args as Parameters<typeof readWinners>); }
 }));
@@ -29,7 +29,7 @@ const readWinners = (_client: unknown, _order: unknown, scope: { inboundKeys: st
     .filter((id) => {
       const goneSince = mocks.gone.get(id);
       return !(goneSince && scope.presenceCutoff && scope.presenceCutoff >= goneSince);
-    }).map((id) => ({ id }));
+    }).map((id) => ({ id, rowData: {} }));
 vi.mock('../schedule-row-presence.service.js', async (original) => ({
   ...await original<typeof import('../schedule-row-presence.service.js')>(), readScheduleRowPresence: mocks.presence
 }));
@@ -52,6 +52,9 @@ vi.mock('../policies/resource-category-policy.service.js', async (original) => (
 vi.mock('../production-schedule-command.service.js', () => ({ setProductionScheduleRowCompletionIntent: mocks.row }));
 vi.mock('../sessaku-pieces/sessaku-pieces.service.js', () => ({
   setSessakuPieceCompletion: mocks.piece, setSessakuPieceOpCompletion: mocks.op
+}));
+vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
+  ...await original<typeof import('../sessaku-pieces/piece-key.js')>(), readSessakuPieceSets: async () => new Map()
 }));
 vi.mock('../sessaku-pieces/piece-audit.js', () => ({
   runSessakuPieceOperation: (audit: unknown, run: (audit: unknown) => unknown) => run(audit)
@@ -115,7 +118,7 @@ beforeEach(() => {
   mocks.testBars.mockImplementation(async () => ({ testBars: [...tests, ...mountedTests.map(projectPlanningTestBar)] }));
   mocks.gone.clear();
   mocks.overrides.findMany.mockImplementation(async () =>
-    items.filter((item) => item.entered).map(({ itemId }) => ({ itemKey: itemId })));
+    items.filter((item) => item.entered).map(({ itemId, effectiveResourceCd }) => ({ itemKey: itemId, overrideResourceCd: effectiveResourceCd })));
   mocks.laneKeys.mockImplementation(async (_client, _site, _resources, ids: string[]) => [...new Set(ids)]);
   mocks.presence.mockResolvedValue({ key: '1970-01-01', cutoff: date(0) });
   mocks.project.mockImplementation(async ({ preloaded }: { preloaded: { rows: Array<{ id: string }> } }) => ({
@@ -238,19 +241,18 @@ it('rereads the presence cutoff under the completion locks', async () => {
 it('reads lane candidates for every mounted machine in one call and passes them to the winner read', async () => {
   const [first, second] = items = [
     bar('first', 1, { entered: false }), bar('second', 2, { effectiveResourceCd: '2', originalResourceCd: '2', entered: false }),
-    bar('entered', 3), bar('ordinary', 4, { entered: false })
+    bar('entered', 3), bar('ordinary', 4, { entered: false }), bar('elsewhere', 5, { effectiveResourceCd: '3' })
   ];
   mounts = [mount(first!), mount(second!, { resourceCd: '2' })];
   await tick(date(1));
   expect(mocks.overrides.findMany).toHaveBeenCalledExactlyOnceWith({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site', entered: true }, select: { itemKey: true }
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site', entered: true }
   });
   const ids = ['first', 'second', 'entered'];
-  expect(mocks.laneKeys).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'site', [], ids);
+  expect(mocks.laneKeys).toHaveBeenLastCalledWith(expect.anything(), 'site', [], ids);
   expect(mocks.winners).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['S'], {
     resourceCds: [], inboundKeys: ids, presenceCutoff: date(0)
   });
-  expect(mocks.project).toHaveBeenCalledWith(expect.objectContaining({ includePieceOverrides: true }));
 });
 
 it('does not wait behind unentered unmarked work for an unentered mount', async () => {

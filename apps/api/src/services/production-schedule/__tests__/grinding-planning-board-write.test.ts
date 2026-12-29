@@ -416,7 +416,7 @@ describe('atomic resource move with real item projection', () => {
       await updateGrindingPlanningBoardResourceMove({ ...request, laneCategory: 'cutting' });
       mounts.findMany.mockResolvedValueOnce([mount]).mockResolvedValueOnce([mount]);
       mocks.tx.productionScheduleGrindingPlanningBoardOverride.findMany.mockResolvedValueOnce([]);
-      mocks.source.readLaneCandidateKeys.mockImplementationOnce(async (_tx, _site, _resources, ids) => ids);
+      mocks.source.readLaneCandidateKeys.mockResolvedValueOnce([]).mockImplementationOnce(async (_tx, _site, _resources, ids) => ids);
       expect(await alignPlanningBoardMountTiming('site')).toBe(true);
       expect(mounts.updateMany).toHaveBeenCalledWith(expect.objectContaining({
         where: expect.objectContaining({ itemKey: leftKey }), data: expect.objectContaining({ countingStartedAt: expect.any(Date) })

@@ -11,13 +11,15 @@ import { logger } from '../../../lib/logger.js';
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { getGrindingPlanningBoardResourceCapacity } from '../grinding-planning-board-resource-capacity.service.js';
+import { normalizeGrindingPlanningBoardResourceCd } from '../grinding-planning-board-projection.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { setProductionScheduleRowCompletionIntent } from '../production-schedule-command.service.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { runSessakuPieceOperation } from '../sessaku-pieces/piece-audit.js';
+import { encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
 import { setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { isCategoryResource, type MountCompletionGuard, type PlanningState } from './shared.js';
-import { readLaneCandidateKeys, readWinnerRowsByFseibans } from './source.js';
+import { readLaneCandidateKeys, readOverrides, readWinnerRowsByFseibans } from './source.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { checkedSeibanOrder, lockState, readState, planningState } from './state.js';
 import { clearedTestBarMount, mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
@@ -50,21 +52,36 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   });
   const mountedKeys = new Set(mounts.map(({ itemKey, resourceCd }) => `${resourceCd}\0${itemKey}`));
   const entered = await tx.productionScheduleGrindingPlanningBoardOverride.findMany({
-    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, entered: true }, select: { itemKey: true }
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, entered: true }
   });
-  const inboundKeys = await readLaneCandidateKeys(tx, siteKey, [], [...mounts, ...entered].map(({ itemKey }) => itemKey));
   // Hidden seibans are not on the gantt, so they never hold a mounted bar back.
   const cutting = planningState(state, state.processStates, 'cutting');
   const order = checkedSeibanOrder(cutting);
+  const readKeys = (bars: readonly { itemKey: string }[]) => readLaneCandidateKeys(tx, siteKey, [], bars.map(({ itemKey }) => itemKey));
+  const onLane = (resourceCd: string | null) => resourceCds.includes(normalizeGrindingPlanningBoardResourceCd(resourceCd) ?? '');
+  const moved = entered.filter(({ overrideResourceCd }) => onLane(overrideResourceCd));
+  // Entered marks outlive completion, so drop the bars of other machines and finished seibans before reading rows.
+  const visible = new Set(order);
+  const unmoved = (await readKeys(entered.filter(({ overrideResourceCd }) => !normalizeGrindingPlanningBoardResourceCd(overrideResourceCd))))
+    .filter(({ fseiban, fsigencd }) => visible.has(fseiban) && onLane(fsigencd));
+  const inboundKeys = [...await readKeys([...mounts, ...moved]), ...unmoved];
   const [rows, { testBars }, policy, resourceCapacity] = await Promise.all([
     inboundKeys.length ? readWinnerRowsByFseibans(tx, order, { resourceCds: [], inboundKeys, presenceCutoff }) : [],
     readPlanningTestBars(tx, siteKey),
     getResourceCategoryPolicy({ siteKey }, tx),
     getGrindingPlanningBoardResourceCapacity({ siteKey }, tx)
   ]);
+  const pieceSets = await readSessakuPieceSets(tx, rows);
+  const barKeys = rows.flatMap(({ rowData }) => {
+    const key = sessakuPieceKeyFromRow(rowData);
+    return [sessakuPieceParentItemId(key), ...(pieceSets.get(encodeSessakuPieceKey(key))?.pieces ?? []).flatMap(sessakuPieceItemIds)];
+  });
+  const overrides = await readOverrides(tx, siteKey, barKeys);
+  // Without the board lock another save may commit between the two reads. The marks and ranks that chose the candidates stay together.
+  for (const row of entered) overrides.set(row.itemKey, row);
   const { byItemId, resourceMinutes } = await resolveCurrentProjectionInTransaction({
     client: tx, siteKey, sourceRowIds: [], itemIds: [], policy, resourceCapacity,
-    includePieceOverrides: true, preloaded: { rows, state: cutting }
+    preloaded: { rows, state: cutting, overrides, pieceSets }
   });
   const items = [...byItemId.values()].filter((item) => isCategoryResource(item.originalResourceCd, 'cutting', policy));
   const setup = unitSetupMinutesByResource(resourceMinutes);
