@@ -3,7 +3,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../services/production-schedule/constants.js';
-import { createAuthHeader, createTestClientDevice, createTestEmployee, createTestUser } from './helpers.js';
+import {
+  createAuthHeader,
+  createTestClientDevice,
+  createTestEmployee,
+  createTestMeasuringInstrumentWithTag,
+  createTestUser
+} from './helpers.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
@@ -41,6 +47,7 @@ async function cleanTables() {
   await prisma.selfInspectionMeasurementValue.deleteMany({});
   await prisma.selfInspectionLotEntry.deleteMany({});
   await prisma.selfInspectionSession.deleteMany({});
+  await prisma.selfInspectionRegistrationPolicyConfig.deleteMany({});
   await prisma.partMeasurementTemplate.deleteMany({});
   await prisma.partMeasurementVisualTemplate.deleteMany({});
 }
@@ -243,6 +250,47 @@ describe('self-inspection confirm guard + draft WIP', () => {
       where: { sessionId, entryIndex: 0 }
     });
     expect(row?.persistenceStatus).toBe('CONFIRMED');
+  });
+
+  it('rejects confirming a draft with the same values until the pre-use inspection is done when it is required', async () => {
+    await prisma.selfInspectionRegistrationPolicyConfig.create({
+      data: { key: 'shared', requireMeasuringInstrumentTag: true }
+    });
+    const { sessionId, templateItemId } = await createFirstLastSession();
+    const measurementActorAuthenticationId = await authenticateActor(sessionId);
+    const base = `/api/part-measurement/self-inspection/sessions/${sessionId}`;
+    const headers = { 'x-client-key': kioskClient.apiKey };
+    const payload = {
+      entryIndex: 0,
+      measurementActorAuthenticationId,
+      values: [{ templateItemId, value: '10.00' }]
+    };
+    const draftRes = await app.inject({ method: 'POST', url: `${base}/entries/draft`, headers, payload });
+    expect(draftRes.statusCode).toBe(200);
+
+    const rejected = await app.inject({ method: 'POST', url: `${base}/entries`, headers, payload });
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json().message).toContain('計測機器の使用前点検が必要です');
+    const draftRow = await prisma.selfInspectionLotEntry.findFirst({ where: { sessionId, entryIndex: 0 } });
+    expect(draftRow?.persistenceStatus).toBe('DRAFT');
+    expect(
+      await prisma.selfInspectionMeasurementOperation.count({
+        where: { sessionId, operationKind: 'ENTRY_CONFIRMED' }
+      })
+    ).toBe(0);
+
+    const instrument = await createTestMeasuringInstrumentWithTag();
+    const preUse = await app.inject({
+      method: 'POST',
+      url: `${base}/entries/0/instrument-usages/pre-use-inspection`,
+      headers,
+      payload: { instrumentTagUid: instrument.rfidTagUid, measurementActorAuthenticationId }
+    });
+    expect(preUse.statusCode).toBe(200);
+
+    const confirmed = await app.inject({ method: 'POST', url: `${base}/entries`, headers, payload });
+    expect(confirmed.statusCode).toBe(200);
+    expect(confirmed.json().entry.persistenceStatus).toBe('confirmed');
   });
 
   it('lists draft-only sessions as in_progress with completedEntryCount 0', async () => {

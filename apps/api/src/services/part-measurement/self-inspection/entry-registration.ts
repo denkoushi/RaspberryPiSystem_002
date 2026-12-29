@@ -78,8 +78,10 @@ export function entryRegistrationFromRow(entry: {
   measuringInstrumentManagementNumberSnapshot: string | null;
   measuringInstrumentNameSnapshot: string | null;
   measuringInstrumentTagUidSnapshot: string | null;
+  instrumentUsages?: readonly unknown[];
 }) {
   return {
+    instrumentUsages: entry.instrumentUsages,
     createdByEmployeeId: entry.createdByEmployeeId,
     createdByEmployeeNameSnapshot: entry.createdByEmployeeNameSnapshot,
     measuringInstrumentId: entry.measuringInstrumentId,
@@ -97,6 +99,7 @@ export async function resolveRegistrationForCreateEntry(
     measuringInstrumentManagementNumberSnapshot: string | null;
     measuringInstrumentNameSnapshot: string | null;
     measuringInstrumentTagUidSnapshot: string | null;
+    instrumentUsages?: readonly unknown[];
   } | null,
   input: {
     employeeTagUid?: string | null;
@@ -135,7 +138,10 @@ export async function resolveRegistrationForCreateEntry(
     }
   }
 
-  if (isNew && registrationPolicy.requireMeasuringInstrumentTag) {
+  if (
+    registrationPolicy.requireMeasuringInstrumentTag &&
+    !(existingEntry && hasSelfInspectionEntryMeasuringInstrument(existingEntry))
+  ) {
     throw new ApiError(400, '計測機器の使用前点検が必要です');
   }
 
