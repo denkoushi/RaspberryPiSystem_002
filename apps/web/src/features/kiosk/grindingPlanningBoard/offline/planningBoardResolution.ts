@@ -512,10 +512,11 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     p.expectedFirstProcessState = b.firstProcessState ?? null;
     return keep(boardTarget('first-process-arrival', id), before, p.expectedFirstProcessState, p.state);
   };
-  // A completed row may have left the board. One that was split or merged left other rows of its parent behind.
-  const completedAway = (id: string, parent: string) => !now.has(id) && !board.items.some(i => {
-    const before = base.items.find(b => b.itemId === i.itemId);
-    return (i.parentItemId ?? i.itemId) === parent && (!before || before.quantity !== i.quantity);
+  // A completed row may have left the board, and the server knows when. One that was split or merged left other rows of its parent behind.
+  const completedAway = (id: string, parent: string) => !now.has(id) && times[boardTarget('completion', id)] != null && !board.items.some(i => {
+    if ((i.parentItemId ?? i.itemId) !== parent) return false;
+    const before = old.get(i.itemId);
+    return before?.kind === 'test' || before?.quantity !== i.quantity || !before;
   });
   // The board already shows what the operator wanted.
   const reached = () => {
