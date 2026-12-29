@@ -2132,6 +2132,19 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const cancellationAudit = await prisma.productionScheduleSessakuPieceAuditLog.findFirst({ where: { fseiban: seiban, action: 'uncomplete', siteKey: site }, orderBy: { createdAt: 'desc' } });
     expect(cancellationAudit).toMatchObject({ outcome: 'success', beforeJson: { completedPieceIds: result.pieces.map((piece) => piece.pieceId) }, afterJson: { completedPieceIds: [], operations: [] } });
   });
+  it('parent row completion keeps the completion time of pieces finished earlier', async () => {
+    const [first, second] = (await split()).pieces.map((piece) => piece.pieceId!);
+    const finishedAt = new Date('2026-01-05T01:00:00.000Z');
+    await prisma.productionScheduleSessakuPiece.update({ where: { id: first }, data: { isCompleted: true, completedAt: finishedAt } });
+    await setProductionScheduleRowCompletionIntent({ rowId, locationKey: site, intent: 'complete' });
+    const pieceOf = (id: string) => prisma.productionScheduleSessakuPiece.findUniqueOrThrow({ where: { id } });
+    expect(await pieceOf(first)).toMatchObject({ isCompleted: true, completedAt: finishedAt });
+    const later = await pieceOf(second);
+    expect(later.isCompleted).toBe(true);
+    expect(later.completedAt!.getTime()).toBeGreaterThan(finishedAt.getTime());
+    await setProductionScheduleRowCompletionIntent({ rowId, locationKey: site, intent: 'incomplete' });
+    for (const id of [first, second]) expect(await pieceOf(id)).toMatchObject({ isCompleted: false, completedAt: null });
+  });
   it.each(['target', 'later', 'winnerless-later'])('quantity correction preserves partial operation evidence on %s', async (scope) => {
     const result = await split();
     const later = (await board()).items.filter((item) => item.sourceRowId === nextRowId && item.kind === 'piece');
