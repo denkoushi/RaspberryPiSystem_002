@@ -560,19 +560,20 @@ describe('状態メールの分割読み', () => {
     expect(result).toMatchObject({ scanned: 2, normalized: 2, matched: 1, unmatched: 1 });
   });
 
-  it('照合をやり直すときは日程の winner の行を読み直し、新しい行の id を使う', async () => {
+  it('照合をやり直すときは日程の winner の行を読み直し、増えた製造番号と新しい行の id で保存する', async () => {
     const { tx, client } = database();
-    const winner = (id: string) => [{ id, ProductNo: 'A', FKOJUN: '10', FSIGENCD: '01' }];
+    const winner = (id: string, ProductNo = 'A') => ({ id, ProductNo, FKOJUN: '10', FSIGENCD: '01' });
     const both = [{ product: 'A' }, { product: 'B' }];
-    tx.$queryRaw.mockResolvedValueOnce([{ product: 'A' }]).mockResolvedValueOnce(winner('old'))
+    tx.$queryRaw.mockResolvedValueOnce([{ product: 'A' }]).mockResolvedValueOnce([winner('old')])
       .mockResolvedValueOnce(both).mockResolvedValueOnce([mail('added', 'B', '01', 'C')]).mockResolvedValueOnce([])
-      .mockResolvedValueOnce(winner('new')).mockResolvedValueOnce(both);
+      .mockResolvedValueOnce([winner('new'), winner('added-row', 'B')]).mockResolvedValueOnce(both);
+    tx.productionScheduleFkojunstMailStatus.createMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 2 });
     const row = toFkojunstMailNormalizedRow('src', mail('src', 'A', '01', 'C')).row!;
     await runFkojunstMailReplacementTransaction(client, { scanned: 1, dedupedRows: [row], scheduleProducts: new Set(['A']),
       skippedInvalidStatus: 0, skippedUnparseableDate: 0 });
     expect(scheduleReads(tx)).toBe(2);
     expect(tx.productionScheduleFkojunstMailStatus.createMany).toHaveBeenLastCalledWith({
-      data: [expect.objectContaining({ csvDashboardRowId: 'new' })]
+      data: [expect.objectContaining({ csvDashboardRowId: 'new', fsezono: 'A' }), expect.objectContaining({ csvDashboardRowId: 'added-row', fsezono: 'B' })]
     });
   });
 
