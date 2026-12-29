@@ -77,7 +77,7 @@ type Options = {
   enqueueOverrides: (
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
     label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>,
-    orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
+    orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; awaitable?: boolean; onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
     onSaved?: () => void, onDiscarded?: () => void
   ) => boolean;
   setResourceOrderHistory: Dispatch<SetStateAction<ResourceOrderHistory[]>>;
@@ -323,7 +323,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       reported = true;
       notify('資源CDは変更済み、順番は未保存', 'error');
     };
-    const legacy = () => enqueueOverrides([item], [request], '資源CD', undefined, undefined, { moveKey, onSaved: (saved, sentLanes) => {
+    const legacy = () => enqueueOverrides([item], [request], '資源CD', undefined, undefined, { moveKey, awaitable: !order && pending, onSaved: (saved, sentLanes) => {
       if (!order || fromShelf) rememberMove(saved);
       if (!order) return;
       order.arrivedIds = [item.itemId];
@@ -344,7 +344,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     } }, undefined, order ? reportPartial : undefined);
     const placed = order ? placements.drop(seen, order, before[0]!, rememberMove, legacy, moveKey) : undefined;
     if (placed !== undefined) return reportOrder(placed, 'move');
-    if (pending) return reportOrder('seiban', 'move');
+    if (order && pending) return reportOrder('seiban', 'move');
     legacy();
   };
   const sortResourceOrdersByDue = () => {
