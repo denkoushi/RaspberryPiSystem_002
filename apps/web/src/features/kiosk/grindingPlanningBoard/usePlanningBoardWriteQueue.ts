@@ -7,7 +7,7 @@ import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRe
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedBoardRows, savedFields } from './planningBoardWriteProjection';
-import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, cancelDependents, cancelWrites, checkedItem, checkTargets, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, needsRead, overlap, pieceSavedRevision, prepareItemReads, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
+import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, canAwaitRead, cancelDependents, cancelWrites, checkedItem, checkTargets, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, needsRead, overlap, pieceSavedRevision, prepareItemReads, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
 import { usePlanningBoardAutoReread } from './usePlanningBoardAutoReread';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
@@ -307,7 +307,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     const current = state.current;
     if (current.scope !== latest.current.scope || current.blocked || current.recovery?.blocking) return refuseWrite(write, 'blocked');
     const drag = !local && write.localRequest?.operationType === 'placements' && !write.localRequest.payload.restore && write.order ? write.localRequest : undefined;
-    if (!drag && !write.itemWrite && (local || !write.targets && write.localRequest?.operationType !== 'due-scope') && (current.writes.some(pending => (write.exclusive || pending.exclusive) && overlap(pending, write)) ||
+    if (!drag && !write.itemWrite && (local || !canAwaitRead(write)) && (current.writes.some(pending => (write.exclusive || pending.exclusive) && overlap(pending, write)) ||
       write.seibans.some(id => current.awaitingItems.has(id)))) return refuseWrite(write, 'busy');
     const fresh = viewedRefresh(current, latest.current);
     const laneBaseline = write.laneBaseline ?? viewedLaneRevisions();
@@ -319,7 +319,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       viewedOrder: fresh?.registeredFseibans ?? latest.current.order, laneBaseline };
     if (!drag && needsRead(current, queued)) {
       if (!local && write.itemWrite) write.itemWrite.read = true;
-      else if (local || !write.targets && write.localRequest?.operationType !== 'due-scope') {
+      else if (local || !canAwaitRead(write)) {
         const error = staleWrite();
         (write.reportFailure ?? latest.current.onError)(error); write.onFailed?.(error);
         return refuseWrite(write, 'reported');
@@ -336,7 +336,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     }
     current.writes.push(queued);
     // A guarded successor can use the placement read already in flight.
-    if (current.recovery && !current.writes.some(w => w.itemWrite?.read === true || (w.waiting || w.targets || w.localRequest?.operationType === 'due-scope') && needsRead(current, w)) &&
+    if (current.recovery && !current.writes.some(w => w.itemWrite?.read === true || (w.waiting || canAwaitRead(w)) && needsRead(current, w)) &&
         (!current.placements.length || write.localRequest?.operationType === 'placements' || ![...current.requiredLanes].some(key => guardsLane(queued, key)))) current.recovery.abort.abort();
     changed();
     if (current.running) return true;
@@ -368,7 +368,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             (pending.waiting || !pending.seibans.some((id) => current.awaitingItems.has(id))) &&
             !current.writes.slice(0, index).some((prior) => overlap(prior, pending, true)));
           const head = current.writes[index];
-          const waitForRows = head?.itemWrite?.read === true || (head?.waiting || head?.targets || head?.localRequest?.operationType === 'due-scope') && needsRead(current, head);
+          const waitForRows = head?.itemWrite?.read === true || head && (head.waiting || canAwaitRead(head)) && needsRead(current, head);
           if (!head || waitForRows || (head.localRequest?.operationType !== 'placements' && [...current.requiredLanes].some(key => guardsLane(head, key)))) {
             const success = !current.blocked && await recover(current, affectsLoad, undefined, !waitForRows);
             if (!isCurrent()) return;
@@ -431,9 +431,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
             if (next.refreshLanes || next.refreshPart || unproven.size) {
               const { lanes, dependsOnRead } = refreshDependency(next, result, requestItems, unproven, current.confirmed);
               const error = staleWrite();
-              const cancelled = cancel(pending => !pending.waiting && !pending.itemWrite && !pending.targets && pending.localRequest?.operationType !== 'due-scope' && dependsOnRead(pending), error);
+              const cancelled = cancel(pending => !pending.waiting && !pending.itemWrite && !canAwaitRead(pending) && dependsOnRead(pending), error);
               requireLanes(lanes);
-              if (current.requiredLanes.size || next.refreshPart || cancelled || current.writes.some(w => (w.waiting || w.targets) && dependsOnRead(w))) current.refreshDependencies.push(dependsOnRead);
+              if (current.requiredLanes.size || next.refreshPart || cancelled || current.writes.some(w => (w.waiting || canAwaitRead(w)) && dependsOnRead(w))) current.refreshDependencies.push(dependsOnRead);
               if (cancelled) { failed = true; latest.current.onError(error); }
             }
             if (result.mountTiming) {

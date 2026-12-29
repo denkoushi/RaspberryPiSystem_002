@@ -8,7 +8,7 @@ import { planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import type { PlacementOperation } from './planningBoardPlacements';
 import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision, SavedPlacement } from './planningBoardWriteProjection';
 import type { PlanningBoardWrite, PlanningBoardWriteResult, QueuedWrite } from './usePlanningBoardWriteQueue';
-import type { AlternateRows, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
 /** A silent reread has no one waiting, so a slow line may take longer before it is given up. */
@@ -123,6 +123,9 @@ export function refreshDependency(next: PlanningBoardWrite, result: PlanningBoar
   };
   return { lanes, dependsOnRead };
 }
+
+/** Writes other than bar writes and drags that may stay queued until the board is read. */
+export const canAwaitRead = (write: PlanningBoardWrite) => Boolean(write.targets) || write.localRequest?.operationType === 'due-scope';
 
 export function needsRead(current: ReturnType<typeof createState>, pending: PlanningBoardWrite) {
   return current.refreshDependencies.some(depends => depends(pending)) ||
@@ -258,16 +261,25 @@ const followed = (write: NonNullable<PlanningBoardWrite['itemWrite']>, item: Gri
   return { item, proven: new Set([...(last && proven.has(last.item.itemRevision) ? last.proven : []), ...proven]) };
 };
 
+const testBarState = (bar: GrindingPlanningBoardTestBar) => JSON.stringify([bar.resourceCd, bar.minutes, bar.name, bar.partName, bar.isCompleted,
+  bar.deletedAt, bar.mountedResourceCd, bar.mountedPalletNo].map(value => value ?? null));
+
 /** After a save, a waiting bar write either follows the revision that save returned or needs a read first. */
 export function prepareItemReads(current: ReturnType<typeof createState>, next: QueuedWrite, result: PlanningBoardWriteResult,
   proofs: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
-  const bar = result.testBar;
-  if (bar && next.targets?.some(t => t.itemId === bar.itemId)) {
-    const seen = next.checked?.get(bar.itemId) ?? next.targets.find(t => t.itemId === bar.itemId);
-    for (const pending of current.writes) if (pending.targets) {
-      pending.targets = pending.targets.map(t => t.itemId === bar.itemId && t.itemRevision === seen?.itemRevision ? bar : t);
-      if (pending.checked?.get(bar.itemId)?.itemRevision === seen?.itemRevision) pending.checked?.set(bar.itemId, bar);
-    }
+  const saved = result.testBar;
+  const seen = saved && (next.checked?.get(saved.itemId) ?? next.targets?.find(t => t.itemId === saved.itemId));
+  const bars = new Map(result.testBars?.map(bar => [bar.itemId, bar]));
+  // The answer lists every test bar: follow the one this save changed, and others it only renumbered.
+  const follow = <T extends GrindingPlanningBoardBar>(viewed: T) => {
+    if (viewed.kind !== 'test') return viewed;
+    if (saved && saved.itemId === viewed.itemId && viewed.itemRevision === seen?.itemRevision) return saved;
+    const bar = bars.get(viewed.itemId);
+    return bar && bar.version > viewed.version && testBarState(bar) === testBarState(viewed) ? bar : viewed;
+  };
+  for (const pending of current.writes) if (pending.targets) {
+    pending.targets = pending.targets.map(follow);
+    pending.checked?.forEach((bar, id) => pending.checked!.set(id, follow(bar)));
   }
   for (const { itemWrite: write, ...pending } of current.writes) {
     if (!write) continue;

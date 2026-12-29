@@ -806,6 +806,28 @@ describe('テスト加工の楽観表示', () => {
     }
   });
 
+  it.each([false, true])('follows a bar renumbered by an insertion before it (changed elsewhere=%s)', async changed => {
+    const { data } = optimisticBoard(), onError = vi.fn(), inserted = testBar({ itemId: 'test:new' });
+    data.laneRevisions = { '300': 'old' };
+    const target = { ...data.items[0]!, effectiveResourceCd: '300' };
+    let finish!: (value: unknown) => void;
+    const refresh = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue({});
+    const { result } = renderHook(() => useTestBoard(data, onError, refresh));
+    const set = { quantityWarning: null, parentItemId: target.itemId, parentIsCompleted: false, sourceRowId: target.sourceRowId,
+      pieces: [], previousItemRevisions: { [target.itemId]: target.itemRevision }, pieceSetVersion: 2 };
+    await act(async () => { await result.current.queue.runItemWrite(target, async () => set, { refreshLanes: true, pieceSet: value => value }); });
+    const moved = testBar({ version: 2, itemRevision: 'renumbered', alternateRank: 2, ...(changed ? { minutes: 90 } : {}) });
+    api.create.mockResolvedValue({ testBar: inserted, testBars: [inserted, moved], items: [], sourceRevision: 'r3',
+      nextTestBarSequence: 6, laneRevisions: { '300': 'inserted' } });
+    api.mutate.mockResolvedValue({ testBar: moved, testBars: [inserted, moved], items: [], sourceRevision: 'r4', nextTestBarSequence: 6 });
+    act(() => { void result.current.controls.create('300', 30); });
+    act(() => result.current.controls.changeMinutes(testBar(), 45));
+    await act(async () => finish({ isError: false, data: { ...data, sourceRevision: 'r2', laneRevisions: { '300': 'new' } } }));
+    expect(api.mutate).toHaveBeenCalledExactlyOnceWith(testBar().itemId, 'minutes',
+      expect.objectContaining({ expectedVersion: changed ? 1 : 2, laneRevisions: { '300': 'inserted' } }));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('sends test minutes once with the lane read by the due scope save (changed elsewhere=%s)', async changed => {
     const { data } = optimisticBoard(), onError = vi.fn();
     data.laneRevisions = { '300': 'old' };
