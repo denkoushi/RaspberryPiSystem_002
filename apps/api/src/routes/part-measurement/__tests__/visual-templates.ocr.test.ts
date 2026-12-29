@@ -52,6 +52,17 @@ describe('visual template OCR candidates', () => {
     expect(drawingOcrService.getCandidates).not.toHaveBeenCalled();
   });
 
+  it('returns the map image and dimensions with the status', async () => {
+    const map = { image: { width: 1600, height: 1000 }, dimensions: [{ text: '30', nominal: 30 }] };
+    vi.spyOn(drawingDimensionMapService, 'getCompletedPayload').mockResolvedValue(map as never);
+    vi.spyOn(prisma.partMeasurementDrawingDimensionMap, 'findFirst')
+      .mockResolvedValue({ dimensionCount: 1, finishedAt: new Date() } as never);
+
+    const status = await app.inject({ method: 'GET', url });
+
+    expect(status.json()).toMatchObject({ dimensionMap: { status: 'completed', dimensionCount: 1, ...map } });
+  });
+
   it('uses OCR when a completed map contains zero dimensions', async () => {
     vi.spyOn(drawingDimensionMapService, 'getCompletedPayload')
       .mockResolvedValue({ image: { width: 1600, height: 1000 }, dimensions: [] } as never);
@@ -61,6 +72,8 @@ describe('visual template OCR candidates', () => {
     const status = await app.inject({ method: 'GET', url });
     expect(status.statusCode).toBe(200);
     expect(status.json()).toMatchObject({ dimensionMap: { status: 'none', dimensionCount: 0 } });
+    expect(status.json().dimensionMap).not.toHaveProperty('image');
+    expect(status.json().dimensionMap).not.toHaveProperty('dimensions');
     const response = await app.inject({
       method: 'POST', url: `${url}/candidates`, payload: { xRatio: 0.5, yRatio: 0.5 }
     });

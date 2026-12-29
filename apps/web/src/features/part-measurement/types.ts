@@ -1,3 +1,5 @@
+import type { PartMeasurementDrawingDimension } from '@raspi-system/shared-types';
+
 export type PartMeasurementProcessGroup = 'cutting' | 'grinding';
 
 /** POST /part-measurement/templates の templateScope（API と同期） */
@@ -96,6 +98,9 @@ export type PartMeasurementDrawingDimensionMapSummaryDto = {
   status: 'completed' | 'none';
   dimensionCount: number;
   finishedAt: string | null;
+  /** 寸法があるときだけ返る。画面側の候補計算に使う */
+  image?: { width: number; height: number };
+  dimensions?: PartMeasurementDrawingDimension[];
 };
 
 export type PartMeasurementDrawingCandidateSource = 'dimensionMap' | 'ocr';
