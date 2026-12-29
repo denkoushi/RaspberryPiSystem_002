@@ -4,6 +4,7 @@ import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from './self-inspection-machine-board-cache-invalidation.js';
+import { resolveMarkerNo } from './self-inspection-paper-report-planner.js';
 import { resolveSelfInspectionNfcTagUid } from './self-inspection-nfc-tag-resolve.js';
 import {
   validateSelfInspectionPaperConfirmedValues,
@@ -86,6 +87,15 @@ export class SelfInspectionPaperImportService {
       if (input.values.some(({ entryIndex }) => entryIndex < entryIndexFrom || entryIndex > entryIndexTo)) {
         throw new ApiError(400, '入力件番号が紙帳票ページの範囲外です');
       }
+      if (review.pageId) {
+        const confirmedOnPage = await tx.selfInspectionPaperOcrReview.findFirst({
+          where: { pageId: review.pageId, status: 'CONFIRMED', id: { not: review.id } },
+          select: { id: true }
+        });
+        if (confirmedOnPage) {
+          throw new ApiError(409, 'このページは既にOCR確認済みです');
+        }
+      }
 
       const session = await tx.selfInspectionSession.findUnique({
         where: { id: review.report.sessionId },
@@ -105,6 +115,19 @@ export class SelfInspectionPaperImportService {
       const values = validateSelfInspectionPaperConfirmedValues(session.template.items, input.values);
       for (const value of values) {
         assertEntryIndexAllowed(templateConfig, session.plannedQuantity, value.entryIndex);
+      }
+      const { markerNoFrom, markerNoTo } = review.page ?? {};
+      if (markerNoFrom != null && markerNoTo != null) {
+        const itemById = new Map(session.template.items.map((item) => [item.id, item]));
+        const outOfPage = values.some((value) => {
+          const item = itemById.get(value.templateItemId);
+          if (!item) return true;
+          const markerNo = resolveMarkerNo(item.displayMarker, item.sortOrder);
+          return markerNo < markerNoFrom || markerNo > markerNoTo;
+        });
+        if (outOfPage) {
+          throw new ApiError(400, '測定点が紙帳票ページの範囲外です');
+        }
       }
       const registrationPatch = await this.resolveRegistrationPatch(input);
       const valuesByEntry = groupBy(values, (value) => value.entryIndex);

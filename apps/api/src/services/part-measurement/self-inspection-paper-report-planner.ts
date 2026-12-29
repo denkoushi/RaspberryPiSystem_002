@@ -106,7 +106,7 @@ function templateConfigFromTemplate(template: TemplateForPaperReport): SelfInspe
   };
 }
 
-function resolveMarkerNo(displayMarker: string | null, sortOrder: number): number {
+export function resolveMarkerNo(displayMarker: string | null, sortOrder: number): number {
   const marker = (displayMarker ?? '').trim();
   if (/^\d+$/.test(marker)) {
     const parsed = Number(marker);

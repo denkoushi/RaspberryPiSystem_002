@@ -24,7 +24,7 @@ const { tx, prisma } = vi.hoisted(() => {
     selfInspectionMeasurementActorAuthentication: { findUnique: vi.fn() },
     selfInspectionRegistrationPolicyConfig: { findUnique: vi.fn() },
     selfInspectionMeasurementOperation: { create: vi.fn() },
-    selfInspectionPaperOcrReview: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+    selfInspectionPaperOcrReview: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     selfInspectionPaperReport: { update: vi.fn(), updateMany: vi.fn(), create: vi.fn(), findUniqueOrThrow: vi.fn() },
     selfInspectionPaperReportPage: { count: vi.fn(), createMany: vi.fn() }
   };
@@ -398,8 +398,10 @@ describe('SelfInspectionPaperImportService', () => {
       reportId: 'report-1',
       status: 'OCR_REVIEW',
       report: { status: 'OCR_REVIEW', sessionId: session.id },
-      page: { entryIndexFrom: 0, entryIndexTo: 4 }
+      pageId: 'page-1',
+      page: { entryIndexFrom: 0, entryIndexTo: 4, markerNoFrom: 1, markerNoTo: 1 }
     });
+    tx.selfInspectionPaperOcrReview.findFirst.mockResolvedValue(null);
     tx.selfInspectionPaperReportPage.count.mockResolvedValue(2);
     tx.selfInspectionPaperOcrReview.findMany.mockResolvedValue([{ pageId: 'page-1' }]);
   });
@@ -522,6 +524,30 @@ describe('SelfInspectionPaperImportService', () => {
   it('rejects a valid session entry index from another page before writing', async () => {
     await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
       values: [confirmedValue(0), confirmedValue(5)]
+    })).rejects.toMatchObject({ statusCode: 400 });
+
+    expectNoImportWrites();
+  });
+
+  it('rejects a second confirmation of the same page before writing', async () => {
+    tx.selfInspectionPaperOcrReview.findFirst.mockResolvedValue({ id: 'review-0' });
+
+    await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
+      values: [confirmedValue(0)]
+    })).rejects.toMatchObject({ statusCode: 409 });
+
+    expectNoImportWrites();
+  });
+
+  it('rejects a measurement point outside the page marker range before writing', async () => {
+    tx.selfInspectionPaperOcrReview.findUnique.mockResolvedValue({
+      id: 'review-1', reportId: 'report-1', status: 'OCR_REVIEW', pageId: 'page-2',
+      report: { status: 'OCR_REVIEW', sessionId: session.id },
+      page: { entryIndexFrom: 0, entryIndexTo: 4, markerNoFrom: 2, markerNoTo: 14 }
+    });
+
+    await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
+      values: [confirmedValue(0)]
     })).rejects.toMatchObject({ statusCode: 400 });
 
     expectNoImportWrites();
