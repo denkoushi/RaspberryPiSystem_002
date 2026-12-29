@@ -19,6 +19,7 @@ import { usePlanningBoardNow } from '../../features/kiosk/grindingPlanningBoard/
 import * as offlineConfig from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOfflineConfig';
 import * as chipData from '../../features/kiosk/grindingPlanningBoard/planningBoardProcessChipData';
 import { CATEGORY_STORAGE_KEY } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCategory';
+import * as writeQueueHook from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
 
 import { PlanningBoardPage, ProductionScheduleGrindingPlanningBoardPage } from './ProductionScheduleGrindingPlanningBoardPage';
 
@@ -441,6 +442,25 @@ describe('planning board offline page', () => {
     await advance(15000);
     expect(screen.getByText('圏外')).toBeVisible();
   });
+  it('ローカル運用で同じ製番の別工程の保存中も特別納期を送信待ちに入れる', async () => {
+    current.items.push({ ...current.items[0]!, itemId: 'b', sourceRowId: 'row-b', itemRevision: 'item-b', fhincd: 'PART-B', fhinmei: '部品B' });
+    vi.spyOn(api, 'put').mockImplementation(() => new Promise(() => undefined));
+    const original = writeQueueHook.usePlanningBoardWriteQueue;
+    let queue!: ReturnType<typeof original>;
+    vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation(options => { queue = original(options); return queue; });
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
+    await advance();
+    let finish!: () => void;
+    act(() => { void queue.runItemWrite(queue.items[0]!, () => new Promise<void>(resolve => { finish = resolve; })); });
+    expect(queue.hasPendingSeiban('26-1041')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '今日中', exact: true }));
+    fireEvent.click(screen.getByTestId('planning-board-item-b'));
+    await advance();
+    expect(control.outbox!.operations).toMatchObject([{ operationType: 'overrides', payload: { items: [{ itemId: 'b', specialDue: 'today' }] } }]);
+    await act(async () => finish());
+  });
+
   it('saves completion and undo while the offline-enabled board read is stalled', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue(response({ rowData: {} }));
     await mount(true, false, false);

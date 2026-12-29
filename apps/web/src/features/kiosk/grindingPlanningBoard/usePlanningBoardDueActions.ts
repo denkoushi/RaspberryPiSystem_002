@@ -148,7 +148,7 @@ export function usePlanningBoardDueActions({
           setDueConflict(Boolean(detailFailed || boardFailed));
           setDueError(detailFailed || boardFailed ? planningBoardReadFailedMessage : null);
         }
-        return { awaitItemRefresh: Boolean(boardFailed),
+        return { dueItems: result.items, awaitItemRefresh: Boolean(boardFailed),
           ...(board.status === 'fulfilled' && !board.value?.isError && board.value?.data
             ? refreshedDueScopeItems(board.value.data, current.fseiban) : {}) };
       },

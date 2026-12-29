@@ -1,4 +1,5 @@
 import { grindingPlanningBoardLaneKey, testBarFields } from '@raspi-system/shared-types';
+import { useLayoutEffect } from 'react';
 
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
@@ -132,27 +133,59 @@ export function needsRead(current: ReturnType<typeof createState>, pending: Plan
     Boolean(pending.waiting && pending.seibans.some(id => current.awaitingItems.has(id)));
 }
 
+type WatchedWrite = PlanningBoardWrite & Pick<QueuedWrite, 'checked' | 'invalidTarget'>;
+
+export function useEditorTargets(editor: ReturnType<typeof createState>['editor'], snapshot: {
+  items: GrindingPlanningBoardItem[]; resources: string[]; laneRevisions?: GrindingPlanningBoardLaneRevisions; retry?: boolean
+} | null) {
+  useLayoutEffect(() => {
+    if (!snapshot || snapshot.retry) return;
+    const { items, resources, laneRevisions } = snapshot;
+    // Only revision checks see the draft. It never enters the send queue.
+    editor.current = { targets: items, itemIds: items.map(item => item.itemId), seibans: items.map(item => item.fseiban),
+      laneResources: [...resources, ...items.map(planningBoardItemResource)], laneBaseline: laneRevisions,
+      label: '', apply: display => display, save: async () => { throw new Error('Unsubmitted editor'); } };
+    return () => { editor.current = undefined; };
+  }, [editor, snapshot]);
+  return () => {
+    if (!editor.current) return {};
+    const { targets, checked, invalidTarget, laneBaseline } = editor.current;
+    return { targets, checked, invalidTarget, laneBaseline };
+  };
+}
+
+export const watchedWrites = ({ writes, editor }: ReturnType<typeof createState>): WatchedWrite[] =>
+  editor.current ? [...writes, editor.current] : writes;
+
 // Follow only revisions linked to the viewed bar by our own save. A lane can change for unrelated reasons.
 export function checkTargets(current: ReturnType<typeof createState>, board: RefreshedPlanningBoard, due = false) {
-  if (!current.writes.some(w => w.targets)) return;
+  const writes = watchedWrites(current);
+  if (!writes.some(w => w.targets)) return;
   const rows = new Map<string, GrindingPlanningBoardBar>([...board.items, ...board.testBars ?? []].map(row => [row.itemId, row]));
-  for (const write of current.writes) {
+  for (const write of writes) {
     // A test bar's own change, such as its minutes, does not move the lane revision.
-    if (!write.targets || !(needsRead(current, write) || write.seibans.some(id => current.awaitingItems.has(id)) || due && (write.targets.some(target => target.kind === 'test') || write.laneResources?.some(cd =>
+    if (!write.targets || !(write === current.editor.current || needsRead(current, write) || write.seibans.some(id => current.awaitingItems.has(id)) || due && (write.targets.some(target => target.kind === 'test') || write.laneResources?.some(cd =>
       guardsLane(write, laneKey(cd)) && write.laneBaseline?.[laneKey(cd)] !== board.laneRevisions?.[laneKey(cd)])))) continue;
     if (write.targets.length !== write.itemIds.length) write.invalidTarget = true;
     const checked = new Map<string, GrindingPlanningBoardBar>();
     for (const target of write.targets) {
       const row = rows.get(target.itemId);
+      const viewed = write.checked?.get(target.itemId) ?? target;
+      const scope = viewed.kind !== 'test' ? current.awaitingItems.get(viewed.fseiban) : undefined;
+      const answer = scope?.answers?.get(viewed.itemId);
       if (!row && target.kind === 'test' && target.deletedAt) { checked.set(target.itemId, target); continue; } // Restore still sends the deleted version.
       const saved = current.confirmed.get(target.itemId);
-      let before = saved?.proven.has(target.itemRevision) ? saved.item : target;
+      let before = saved?.proven.has(viewed.itemRevision) ? saved.item : viewed;
+      if (answer && answer.itemRevision !== before.itemRevision) {
+        if (answer.previousItemRevision !== before.itemRevision || answer.previousOverrideVersion !== before.version) write.invalidTarget = true;
+        else before = answer;
+      }
       const set = target.kind !== 'test' && current.pieceSets.get(target.parentItemId ?? target.itemId);
       if (set && set.previousItemRevisions?.[target.itemId] === before.itemRevision)
         before = set.pieces.find(piece => piece.itemId === target.itemId) ?? set.parentItem ?? before;
       // Completing an ordinary row changes its revision without returning it, so compare what the operator saw of a process.
       if (!row || row.version !== before.version || (row.itemRevision !== before.itemRevision &&
-        (row.kind === 'test' || before.kind === 'test' || !sameTarget(row, before, current.awaitingItems.has(row.fseiban))))) write.invalidTarget = true;
+        (answer || row.kind === 'test' || before.kind === 'test' || !sameTarget(row, before, !!scope && !scope.answers)))) write.invalidTarget = true;
       else checked.set(row.itemId, row);
     }
     if (write.laneResources?.some(cd => guardsLane(write, laneKey(cd)) && !board.laneRevisions?.[laneKey(cd)])) write.invalidTarget = true;
@@ -272,12 +305,16 @@ export function prepareItemReads(current: ReturnType<typeof createState>, next: 
   // Follow the test bar this save changed, and other bars it only renumbered.
   const follow = (viewed: GrindingPlanningBoardBar) => {
     if (saved && saved.itemId === viewed.itemId && viewed.itemRevision === seen?.itemRevision) return saved;
+    const proof = proofs.get(viewed.itemId);
+    if (proof?.proven.has(viewed.itemRevision)) return proof.item;
+    // The board read after a due save may already include another terminal's changes.
+    if (result.dueBoard || result.awaitItemRefresh) return viewed;
     const bar = bars.get(viewed.itemId);
     const same = bar && bar.version > viewed.version && (bar.kind === 'test' ? viewed.kind === 'test' && testBarState(bar) === testBarState(viewed)
       : viewed.kind !== 'test' && sameTarget(bar, viewed, false));
     return same ? bar : viewed;
   };
-  for (const pending of current.writes) if (pending.targets) {
+  for (const pending of watchedWrites(current)) if (pending.targets) {
     pending.targets = pending.targets.map(follow);
     pending.checked?.forEach((bar, id) => pending.checked!.set(id, follow(bar)));
   }
@@ -323,14 +360,15 @@ const barState = (row: GrindingPlanningBoardItem) => JSON.stringify([planningBoa
   row.parentItemId, row.pieceId, row.pieceSetVersion, row.quantity, row.plannedQuantity, row.parentPlannedQuantity, row.opRange?.fromOpNo, row.opRange?.toOpNo,
   row.ops?.map(op => op.opNo), [...row.completedOpNos ?? []].sort((x, y) => x - y), row.mountedResourceCd, row.mountedPalletNo].map(value => value ?? null));
 
-export type AwaitingItems = { due: PlanningBoardWrite; items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> };
+type DueAnswer = NonNullable<PlanningBoardWriteResult['dueItems']>[number];
+export type AwaitingItems = { answers?: Map<string, DueAnswer>; due: PlanningBoardWrite; items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> };
 
-export function savedDueScope(current: { confirmed: ReadonlyMap<string, ConfirmedPlanningBoardItem>;
-  writes: PlanningBoardWrite[]; awaitingItems: Map<string, AwaitingItems> }, next: PlanningBoardWrite, result: PlanningBoardWriteResult,
+export function savedDueScope(current: ReturnType<typeof createState>, next: PlanningBoardWrite, result: PlanningBoardWriteResult,
   requestItems: GrindingPlanningBoardItem[], readRevision: string) {
-  if (result.awaitItemRefresh) {
+  if (result.awaitItemRefresh || (result.dueBoard && watchedWrites(current).some(w => w.targets))) {
+    const answers = result.dueItems && new Map(result.dueItems.map(row => [row.itemId, row]));
     const stale = new Map([...current.confirmed].map(([id, saved]) => [id, new Set([...saved.stale, saved.item.itemRevision])]));
-    for (const seiban of next.seibans) current.awaitingItems.set(seiban, { due: next, items: requestItems, sourceRevision: readRevision, stale });
+    for (const seiban of next.seibans) current.awaitingItems.set(seiban, { answers, due: next, items: requestItems, sourceRevision: readRevision, stale });
   }
   if (next.wholeSeiban) {
     const returned = result.items && new Map(result.items.map(row => [row.itemId, row]));
@@ -338,7 +376,7 @@ export function savedDueScope(current: { confirmed: ReadonlyMap<string, Confirme
   }
 }
 
-export const createState = (options: { scope: string; sourceRevision: string }) => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, ConfirmedPlanningBoardItem>(),
+export const createState = (options: { scope: string; sourceRevision: string }) => ({ scope: options.scope, editor: { current: undefined as WatchedWrite | undefined }, writes: [] as QueuedWrite[], confirmed: new Map<string, ConfirmedPlanningBoardItem>(),
   pieceSets: new Map<string, SessakuPiecesMutationResponse>(), placements: [] as SavedPlacement[],
   mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedLaneRevision>(),
   requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean; silent?: boolean } | undefined,
