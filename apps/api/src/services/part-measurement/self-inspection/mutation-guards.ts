@@ -10,6 +10,7 @@ import {
   isSelfInspectionLotEntryRegistrationCompleteForPolicy,
   type SelfInspectionRegistrationRequirementPolicy
 } from '../self-inspection-registration-policy.service.js';
+import { groupMeasurementConfirmations, measurementConfirmationQuery, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
 import { confirmedWhere } from './entry-persistence-status.js';
 import {
   assertDecimalPlacesWithinLimit,
@@ -218,6 +219,23 @@ export async function assertAllEntriesReviewReady(
   }
 }
 
+async function loadEntryRegistrationPolicy(
+  db: Prisma.TransactionClient,
+  sessionId: string,
+  mode: 'OPERATOR' | 'INSPECTOR',
+  policy: SelfInspectionRegistrationRequirementPolicy
+) {
+  const confirmations = policy.requireMeasuringInstrumentTag
+    ? await db.selfInspectionMeasurementOperation.findMany({
+        ...measurementConfirmationQuery,
+        where: { ...measurementConfirmationQuery.where, sessionId, mode }
+      })
+    : [];
+  const historyOf = groupMeasurementConfirmations(confirmations);
+  return (entryIndex: number, employeeId: string | null, judged = false) =>
+    registrationPolicyForLastMeasurement(policy, mode, historyOf(mode, entryIndex), employeeId, judged);
+}
+
 export async function assertAllEntriesHaveRegistration(
   db: Prisma.TransactionClient,
   sessionId: string,
@@ -232,11 +250,12 @@ export async function assertAllEntriesHaveRegistration(
       _count: { select: { instrumentUsages: true } }
     }
   });
+  const policyForEntry = await loadEntryRegistrationPolicy(db, sessionId, 'OPERATOR', registrationPolicy);
   for (const entry of entries) {
     if (
       !isSelfInspectionLotEntryRegistrationCompleteForPolicy(
         { ...entry, measuringInstrumentUsageCount: entry._count.instrumentUsages },
-        registrationPolicy
+        policyForEntry(entry.entryIndex, entry.createdByEmployeeId)
       )
     ) {
       const missing = entry.createdByEmployeeId
@@ -264,9 +283,10 @@ export async function assertAllInspectorEntriesHaveRegistration(
       entryIndex: true,
       inspectorEmployeeId: true,
       measuringInstrumentId: true,
-      _count: { select: { instrumentUsages: true } }
+      _count: { select: { instrumentUsages: true, values: { where: { finalJudgementStatus: { not: null } } } } }
     }
   });
+  const policyForEntry = await loadEntryRegistrationPolicy(db, sessionId, 'INSPECTOR', registrationPolicy);
   for (const entry of entries) {
     if (
       !isSelfInspectionLotEntryRegistrationCompleteForPolicy(
@@ -275,7 +295,7 @@ export async function assertAllInspectorEntriesHaveRegistration(
           measuringInstrumentId: entry.measuringInstrumentId,
           measuringInstrumentUsageCount: entry._count.instrumentUsages
         },
-        registrationPolicy
+        policyForEntry(entry.entryIndex, entry.inspectorEmployeeId, entry._count.values > 0)
       )
     ) {
       const missing = entry.inspectorEmployeeId

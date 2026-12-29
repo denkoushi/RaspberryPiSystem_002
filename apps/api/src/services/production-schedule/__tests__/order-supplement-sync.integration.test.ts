@@ -9,6 +9,8 @@ import { loadExistingSupplementsByKey, runOrderSupplementReplacementTransaction 
 import { splitSupplementUpdates } from '../order-supplement-sync.updates.js';
 import { ProductionScheduleOrderSupplementSyncService } from '../order-supplement-sync.service.js';
 import { lockSessakuPieceParts } from '../sessaku-pieces/piece-key.js';
+import { approveSelfInspectionOutOfToleranceReview } from '../../part-measurement/self-inspection/use-cases/out-of-tolerance-review.js';
+import { approveSelfInspectionRecordApproval } from '../../part-measurement/self-inspection/use-cases/record-approval.js';
 import { completeSelfInspectionSession } from '../../part-measurement/self-inspection/use-cases/session-completion.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
@@ -734,6 +736,74 @@ describe('order-supplement-sync.service (integration)', () => {
       select: { id: true },
     });
     expect(retainedRows.map((row) => row.id)).toEqual([sourceRows[0]?.id]);
+  });
+
+  async function prepareFullInspection(productNo: string, fseiban: string) {
+    const pair = await createPair(productNo, '503', GROW_FHINCD);
+    await prisma.csvDashboardRow.update({
+      where: { id: pair.main.id }, data: { rowData: { ...pair.key, FSEIBAN: fseiban, FHINCD: GROW_FHINCD } },
+    });
+    await service.syncFromSupplementDashboard();
+    const template = await prisma.partMeasurementTemplate.create({
+      data: {
+        fhincd: GROW_FHINCD, processGroup: 'CUTTING', resourceCd: 'T021', name: '全数増加テスト',
+        selfInspectionMode: 'FULL',
+        items: { create: {
+          sortOrder: 0, datumSurface: 'A', measurementPoint: 'P1', measurementLabel: '寸法',
+          nominalValue: '10', lowerLimit: '9', upperLimit: '11',
+        } },
+      },
+      include: { items: true },
+    });
+    const create = (number: string, recordApprovalRequiredAt: Date | null = null) =>
+      prisma.selfInspectionSession.create({
+        data: {
+          sessionBusinessKey: `sync-grow-${number}`, templateId: template.id, productNo: number,
+          processGroup: 'CUTTING', resourceCd: 'T021', scheduleRowId: pair.main.id, fseiban,
+          fhincd: GROW_FHINCD, fhinmei: 'テスト', plannedQuantity: 5, expectedEntryCount: 5,
+          startedAt: new Date(), recordApprovalRequiredAt,
+        },
+      });
+    return { pair, create, templateItemId: template.items[0]!.id };
+  }
+
+  it('製番未割当では同じ日程行でも productNo が一致する検査だけ必要件数が増える', async () => {
+    const { pair, create } = await prepareFullInspection('9000000055', '********');
+    const match = await create('9000000055');
+    const other = await create('9000000056');
+    await setSource(pair, '8');
+    await service.syncFromSupplementDashboard();
+    expect(await prisma.selfInspectionSession.findUniqueOrThrow({ where: { id: match.id } }))
+      .toMatchObject({ plannedQuantity: 8, expectedEntryCount: 8 });
+    expect(await prisma.selfInspectionSession.findUniqueOrThrow({ where: { id: other.id } }))
+      .toMatchObject({ plannedQuantity: 5, expectedEntryCount: 5 });
+  });
+
+  it('補助表だけが増えた間は検査記録の承認と公差外の承認を断り、完了しない', async () => {
+    const { pair, create, templateItemId } = await prepareFullInspection('9000000057', 'SYNC-CHANGE');
+    const record = await create('9000000057', new Date());
+    const review = await create('9000000058');
+    for (const session of [record, review]) {
+      for (let entryIndex = 0; entryIndex < 5; entryIndex++) {
+        await prisma.selfInspectionLotEntry.create({
+          data: {
+            sessionId: session.id, entryIndex,
+            values: { create: { templateItemId, value: '12', reviewStatus: 'PENDING' } },
+          },
+        });
+      }
+    }
+    await prisma.productionScheduleOrderSupplement.update({
+      where: { csvDashboardRowId: pair.main.id }, data: { plannedQuantity: 8 },
+    });
+    await expect(approveSelfInspectionRecordApproval(record.id, { approverEmployeeTagUid: 'TEST' }))
+      .rejects.toMatchObject({ message: '測定値が未登録のため承認できません' });
+    await expect(approveSelfInspectionOutOfToleranceReview(review.id, { actorUserId: 'test', actorUsername: 'test' }))
+      .rejects.toMatchObject({ message: '必要件数に達していないため承認完了できません' });
+    for (const { id } of [record, review]) {
+      expect(await prisma.selfInspectionSession.findUniqueOrThrow({ where: { id } }))
+        .toMatchObject({ plannedQuantity: 8, expectedEntryCount: 8, completedAt: null });
+    }
   });
 
   it('全数の未完了の検査だけ、指示数の増加で必要件数が増え、増えた分を検査するまで完了できない', async () => {
