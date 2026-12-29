@@ -74,6 +74,7 @@ describe('visual template OCR candidates', () => {
     expect(status.json()).toMatchObject({ dimensionMap: { status: 'none', dimensionCount: 0 } });
     expect(status.json().dimensionMap).not.toHaveProperty('image');
     expect(status.json().dimensionMap).not.toHaveProperty('dimensions');
+    expect(drawingDimensionMapService.getCompletedPayload).not.toHaveBeenCalled();
     const response = await app.inject({
       method: 'POST', url: `${url}/candidates`, payload: { xRatio: 0.5, yRatio: 0.5 }
     });
