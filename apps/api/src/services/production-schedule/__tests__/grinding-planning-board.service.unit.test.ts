@@ -1957,7 +1957,8 @@ describe('grinding planning board service orchestration', () => {
       const snapshotStore = createStore();
       const params = { ...request, snapshotStore, includeLoad: false };
       for (const category of categories) await getGrindingPlanningBoard({ ...params, category });
-      for (const entry of reusablePlanningPayloads.get(snapshotStore)!.values()) entry.lastUsedAtMs = Date.now() - categories.indexOf(entry.request.category);
+      const now = Date.now();
+      for (const entry of reusablePlanningPayloads.get(snapshotStore)!.values()) entry.lastUsedAtMs = now - categories.indexOf(entry.request.category);
       changeGeneration();
       mocks.projectGrindingPlanningBoard.mockClear();
       return params;
@@ -1997,7 +1998,8 @@ describe('grinding planning board service orchestration', () => {
       const lists = [{ category: 'grinding' as const, plant: 'mishima' as const }, { category: 'cutting' as const, plant: 'sendai' as const }, { category: 'cutting' as const, plant: 'mishima' as const }];
       const entries = () => [...reusablePlanningPayloads.get(snapshotStore)!.values()].map(entry => ({ entry, list: `${entry.request.plant} ${entry.request.category}` }));
       for (const list of lists) await getGrindingPlanningBoard({ ...params, ...list });
-      for (const { entry, list } of entries()) entry.lastUsedAtMs = Date.now() - lists.findIndex(({ category, plant }) => `${plant} ${category}` === list);
+      const now = Date.now();
+      for (const { entry, list } of entries()) entry.lastUsedAtMs = now - lists.findIndex(({ category, plant }) => `${plant} ${category}` === list);
       changeGeneration();
       useRewarmTimers();
       try {
