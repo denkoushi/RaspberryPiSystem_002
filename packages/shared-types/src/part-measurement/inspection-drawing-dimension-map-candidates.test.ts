@@ -4,9 +4,9 @@ import {
   rankPartMeasurementDrawingDimensionMapCandidates,
   resolveWantedDimensionKind,
   suggestExplicitTolerances,
-  suggestTolerances
-} from './part-measurement-drawing-dimension-map-candidates.js';
-import type { PartMeasurementDrawingDimension } from './part-measurement-drawing-dimension-map-payload.js';
+  suggestTolerances,
+  type PartMeasurementDrawingDimension
+} from './inspection-drawing-dimension-map-candidates.js';
 
 function dim(partial: Partial<PartMeasurementDrawingDimension> & Pick<PartMeasurementDrawingDimension, 'text' | 'nominal' | 'xRatio' | 'yRatio'>): PartMeasurementDrawingDimension {
   return {

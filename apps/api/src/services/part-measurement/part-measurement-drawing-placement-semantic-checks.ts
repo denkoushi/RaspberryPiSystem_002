@@ -1,6 +1,5 @@
-import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
+import { isInspectionDrawingGaugeJudgement, matchesWantedKind, resolveWantedDimensionKind } from '@raspi-system/shared-types';
 
-import { matchesWantedKind, resolveWantedDimensionKind } from './part-measurement-drawing-dimension-map-candidates.js';
 import type { PartMeasurementDrawingDimension } from './part-measurement-drawing-dimension-map-payload.js';
 
 const GEOMETRIC_SYMBOLS: [RegExp, RegExp][] = [

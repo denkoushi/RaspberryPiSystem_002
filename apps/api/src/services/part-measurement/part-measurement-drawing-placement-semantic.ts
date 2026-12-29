@@ -1,11 +1,15 @@
-import { isInspectionDrawingGaugeJudgement } from '@raspi-system/shared-types';
+import {
+  candidateValue,
+  isInspectionDrawingGaugeJudgement,
+  resolveWantedDimensionKind,
+  suggestTolerances
+} from '@raspi-system/shared-types';
 import sharp from 'sharp';
 import { z } from 'zod';
 
 import { PartMeasurementDrawingStorage } from '../../lib/part-measurement-drawing-storage.js';
 import { InferenceUnavailableError } from '../inference/ports/multi-image-vision-completion.port.js';
 import { getInferenceRuntime } from '../inference/inference-runtime.js';
-import { candidateValue, resolveWantedDimensionKind, suggestTolerances } from './part-measurement-drawing-dimension-map-candidates.js';
 import { semanticPlacementRejections } from './part-measurement-drawing-placement-semantic-checks.js';
 import {
   placementItemAlreadyExists,

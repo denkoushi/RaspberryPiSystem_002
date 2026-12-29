@@ -1,21 +1,44 @@
+import { isInspectionDrawingGaugeLabel } from './inspection-drawing-gauge-label.js';
 import {
   extractInspectionDrawingFit,
-  isInspectionDrawingGaugeLabel,
   resolveInspectionDrawingGeneralToleranceForNominal,
   resolveInspectionDrawingToleranceKindForLabel,
   type InspectionDrawingMeasurementLabelSetting
-} from '@raspi-system/shared-types';
-
-import type {
-  PartMeasurementDrawingDimension,
-  PartMeasurementDrawingDimensionMapPayload
-} from './part-measurement-drawing-dimension-map-payload.js';
+} from './inspection-drawing-tolerance-kind.js';
 
 /**
  * 丸数字を置いた位置と項目名から、寸法マップの寸法を候補として並べる。
  * 画像 AI は呼ばない。並べ方は Milestone 2 の実験（30 図面 330 項目）で決めた:
  * 項目名に合う種類で絞り、丸数字（指差し先端があればその近い方）からの距離順、同じ値は 1 件にまとめる。
  */
+
+export const PART_MEASUREMENT_DRAWING_DIMENSION_KINDS = [
+  'len',
+  'ref',
+  'basic',
+  'angle',
+  'radius',
+  'hole',
+  'thread',
+  'gdt',
+  'other'
+] as const;
+
+export type PartMeasurementDrawingDimensionKind = (typeof PART_MEASUREMENT_DRAWING_DIMENSION_KINDS)[number];
+
+export type PartMeasurementDrawingDimension = {
+  /** 図面のとおりの表記（例 "φ10.1+0.1/0深15"） */
+  text: string;
+  nominal: number;
+  upperTolerance: number | null;
+  lowerTolerance: number | null;
+  kind: PartMeasurementDrawingDimensionKind;
+  depth: number | null;
+  /** 図面画像全体に対する文字中心の位置（0〜1） */
+  xRatio: number;
+  yRatio: number;
+  tileId: string;
+};
 
 export type PartMeasurementDrawingDimensionMapCandidate = {
   /** 候補として入力欄に入れる値（深さ項目では深さ、それ以外は基準値） */
@@ -146,7 +169,7 @@ export function suggestTolerances(
 }
 
 export function rankPartMeasurementDrawingDimensionMapCandidates(
-  payload: Pick<PartMeasurementDrawingDimensionMapPayload, 'image' | 'dimensions'>,
+  payload: { image: { width: number; height: number }; dimensions: PartMeasurementDrawingDimension[] },
   input: PartMeasurementDrawingDimensionMapCandidateInput
 ): PartMeasurementDrawingDimensionMapCandidate[] {
   const limit = Math.min(Math.max(input.limit ?? 5, 1), 20);
@@ -193,4 +216,27 @@ export function rankPartMeasurementDrawingDimensionMapCandidates(
     if (candidates.length >= limit) break;
   }
   return candidates;
+}
+
+/** 寸法マップの候補を OCR 候補と同じ形で返す（画面は 1 つの候補行で扱う）。 */
+export function serializeDrawingDimensionMapCandidate(candidate: PartMeasurementDrawingDimensionMapCandidate) {
+  return {
+    valueText: candidate.valueText,
+    rawText: candidate.dimensionText,
+    confidence: null,
+    score: candidate.distanceRatio,
+    distanceRatio: candidate.distanceRatio,
+    xRatio: candidate.xRatio,
+    yRatio: candidate.yRatio,
+    widthRatio: 0,
+    heightRatio: 0,
+    passKind: 'full' as const,
+    preprocessKind: 'raw' as const,
+    rotation: 0,
+    source: 'dimensionMap' as const,
+    dimensionText: candidate.dimensionText,
+    dimensionKind: candidate.kind,
+    suggestedUpperTolerance: candidate.suggestedUpperTolerance,
+    suggestedLowerTolerance: candidate.suggestedLowerTolerance
+  };
 }
