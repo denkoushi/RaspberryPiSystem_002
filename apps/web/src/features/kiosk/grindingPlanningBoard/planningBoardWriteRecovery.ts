@@ -1,7 +1,9 @@
 import { grindingPlanningBoardLaneKey } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from './planningBoardItemResource';
+import { PieceOperationBlockedError } from './planningBoardPieceOps';
 import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
+import { planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { PlacementOperation } from './planningBoardPlacements';
 import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision, SavedPlacement } from './planningBoardWriteProjection';
@@ -122,14 +124,16 @@ export function refreshDependency(next: PlanningBoardWrite, result: PlanningBoar
   return { lanes, dependsOnRead };
 }
 
-export function cancelWrites<T extends PlanningBoardWrite>(current: { writes: T[] }, matches: (pending: T) => boolean, error: unknown) {
+export function cancelWrites<T extends PlanningBoardWrite>(current: { writes: T[] }, matches: (pending: T) => boolean, error: unknown, failed?: T) {
   const cancelled: T[] = [];
   current.writes = current.writes.filter((candidate) => {
     if (!matches(candidate)) return true;
     cancelled.push(candidate);
     return false;
   });
-  for (const candidate of cancelled.reverse()) candidate.onFailed?.(error);
+  // The failed write reports itself; a bar write waiting behind it is only put back, with its reason but no second notice.
+  const putBack = () => new PieceOperationBlockedError(planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。'));
+  for (const candidate of cancelled.reverse()) candidate.onFailed?.(failed && candidate !== failed && candidate.itemWrite ? putBack() : error);
   return cancelled.length > 0;
 }
 
@@ -206,8 +210,61 @@ export function cancelDependents<T extends PlanningBoardWrite>(current: { writes
       : overlap(prior, candidate, conflict) || (conflict && sharesLane(prior, candidate)))) return false;
     cancelled.push(candidate);
     return true;
-  }, error);
+  }, error, next);
 }
+
+const ownItem = (write: PlanningBoardWrite['itemWrite'], original: GrindingPlanningBoardItem) => {
+  const own = write?.own?.get(original.itemId);
+  return own?.proven.has(original.itemRevision) ? own.item : original;
+};
+
+/** The revisions a waiting write has seen carry over when this save started from the last one it followed. */
+const followed = (write: NonNullable<PlanningBoardWrite['itemWrite']>, item: GrindingPlanningBoardItem, proven: ReadonlySet<string>) => {
+  const last = write.own?.get(item.itemId);
+  return { item, proven: new Set([...(last && proven.has(last.item.itemRevision) ? last.proven : []), ...proven]) };
+};
+
+/** After a save, a waiting bar write either follows the revision that save returned or needs a read first. */
+export function prepareItemReads(current: ReturnType<typeof createState>, next: PlanningBoardWrite, result: PlanningBoardWriteResult,
+  proofs: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
+  for (const { itemWrite: write, ...pending } of current.writes) {
+    if (!write) continue;
+    const depends = current.refreshDependencies.some(needs => needs({ ...pending, itemWrite: write }));
+    if (!overlap(next, pending, true)) { if (depends) write.read = true; continue; }
+    const { target, own: earlier } = write, before = result.pieceSet?.previousItemRevisions, own = new Map(result.pieceSet ? [] : earlier);
+    // The API checks the completed piece only, so another piece is followed from the revision it had before this save.
+    if (result.pieceSet) for (const item of result.pieceSet.pieces) {
+      const previous = before?.[item.itemId];
+      if (previous) own.set(item.itemId, followed(write, item, new Set([previous])));
+    } else for (const { itemId, itemRevision } of result.items ?? []) {
+      const proof = proofs.get(itemId);
+      if (proof?.item.itemRevision === itemRevision) own.set(itemId, followed(write, proof.item, proof.proven));
+      else own.delete(itemId);
+    }
+    write.own = own;
+    if (result.pieceSet) { write.read = own.get(target.itemId)?.proven.has(target.itemRevision) ? undefined : true; continue; }
+    const answered = result.items?.some(item => item.itemId === target.itemId), saved = answered ? own.get(target.itemId) : undefined;
+    // An order save that names only a sibling leaves this bar, and what it waits for, as it was.
+    if (!answered && !next.wholeSeiban && !next.itemIds.includes(target.itemId)) { if (depends) write.read = true; continue; }
+    write.read = !depends && saved?.proven.has(target.itemRevision) &&
+      saved.item.pieceSetVersion === ownItem({ ...write, own: earlier }, target).pieceSetVersion ? undefined : true;
+  }
+}
+
+export function checkedItem(write: PlanningBoardWrite['itemWrite'], original: GrindingPlanningBoardItem,
+  proofs: ReadonlyMap<string, ConfirmedPlanningBoardItem>, stale: () => Error) {
+  const viewed = ownItem(write, original), saved = proofs.get(original.itemId);
+  const before = saved?.proven.has(viewed.itemRevision) ? saved.item : viewed;
+  if (!Array.isArray(write?.read)) return before;
+  const row = write.read.find(item => item.itemId === original.itemId);
+  if (!row || row.version < before.version || !sameBar(row, before)) throw stale();
+  return row;
+}
+
+const sameBar = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => barState(a) === barState(b);
+const barState = (row: GrindingPlanningBoardItem) => JSON.stringify([planningBoardItemResource(row), row.isCompleted, row.completionSource,
+  row.parentItemId, row.pieceId, row.pieceSetVersion, row.quantity, row.plannedQuantity, row.parentPlannedQuantity, row.opRange?.fromOpNo, row.opRange?.toOpNo,
+  row.ops?.map(op => op.opNo), [...row.completedOpNos ?? []].sort((x, y) => x - y), row.mountedResourceCd, row.mountedPalletNo].map(value => value ?? null));
 
 export type AwaitingItems = { due: PlanningBoardWrite; items: GrindingPlanningBoardItem[]; sourceRevision: string; stale: Map<string, Set<string>> };
 

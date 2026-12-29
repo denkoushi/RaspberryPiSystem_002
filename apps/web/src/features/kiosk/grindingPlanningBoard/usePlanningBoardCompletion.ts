@@ -98,7 +98,6 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   const completionPendingRef = useRef(new Set<string>());
   const pendingPieceParentsRef = useRef(new Map<string, number>());
   const undoRef = useRef<{ before: GrindingPlanningBoardItem; operationId: string }[]>([]);
-  const savedPiecesRef = useRef(new Map<string, SessakuPiecesMutationResponse['pieces']>());
   const [completionPendingParentIds, setCompletionPendingParentIds] = useState<ReadonlySet<string>>(new Set());
   const [completionPendingItemIds, setCompletionPendingItemIds] = useState<ReadonlySet<string>>(new Set());
   const mountPending = useRef(new Set<string>());
@@ -143,10 +142,12 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         } });
         return;
       }
+      const pending = { resourceCd: mountedResourceCd, palletNo: palletNo ?? null, siteKey: data.siteKey, itemRevision: current.itemRevision };
+      setMountOverlay((previous) => new Map(previous).set(item.itemId, pending));
       const optimistic = await runItemWrite(current, async ({ sourceRevision, item: latestItem }) => {
         const target = latestItem(current);
         if (target.isCompleted || target.effectiveResourceCd !== resourceCd) throw new Error('Mount target changed');
-        const overlay = { resourceCd: mountedResourceCd, palletNo: palletNo ?? null, siteKey: data.siteKey, itemRevision: target.itemRevision };
+        const overlay = { ...pending, itemRevision: target.itemRevision };
         setMountOverlay((previous) => new Map(previous).set(item.itemId, overlay));
         await saveMount({ sourceRevision, items: [{ itemId: target.itemId, itemRevision: target.itemRevision, overrideVersion: target.version, mountedResourceCd,
           expectedMountedResourceCd: current.mountedResourceCd ?? null,
@@ -232,7 +233,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     const currentItem = localUndo ? item : currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
     if (opNo != null && (currentItem.kind !== 'piece' || !completePieceOp || !currentItem.ops?.some((op) => op.opNo === opNo))) return;
     const parentId = currentItem.kind === 'piece' ? currentItem.parentItemId : undefined;
-    if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || hasPendingItem(currentItem) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
+    if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || (localOperationEnabled && hasPendingItem(currentItem)) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
       !currentItem.pieceId || currentItem.pieceSetVersion == null || !parentId)) || !data || currentItem.completionSource === 'import' ||
       completionPendingRef.current.has(item.itemId) || mountPending.current.has(item.itemId) || (localOperationEnabled && parentId && pendingPieceParentsRef.current.has(parentId))) return;
     const previousOverlay = completionOverlayRef.current.get(item.itemId);
@@ -305,9 +306,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       if (currentItem.kind === 'piece' && currentItem.pieceId && currentItem.pieceSetVersion != null) {
         const response = await runItemWrite(currentItem, ({ item: latestItem }) => {
           sent = true;
-          const latest = latestItem(currentItem);
-          const saved = savedPiecesRef.current.get(parentId!)?.find((piece) => piece.itemId === item.itemId);
-          const target = saved && (saved.pieceSetVersion ?? 0) > (latest.pieceSetVersion ?? 0) ? saved : latest;
+          const target = latestItem(currentItem);
           if (opNo != null && !target.ops?.some((op) => op.opNo === opNo)) throw new Error('Completion target changed');
           showPending(target);
           const payload = { pieceId: target.pieceId!, intent, laneCategory: category,
@@ -316,11 +315,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
           return opNo != null && completePieceOp ? completePieceOp({ ...payload, opNo }) : completePiece(payload);
         }, {
           pieceCompletion: true, refreshLanes: true, wait: true,
-          pieceSet: (saved) => {
-            // The queue starts the next save before runItemWrite resumes here.
-            savedPiecesRef.current.set(parentId!, saved.pieces);
-            return { ...saved, parentItemId: parentId! };
-          },
+          pieceSet: (saved) => ({ ...saved, parentItemId: parentId! }),
           refreshOnFailure: (error) => isAxiosError(error) && error.response?.status === 403
         });
         if (generation !== gate.generation()) return;
@@ -367,7 +362,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         else next.delete(item.itemId);
         return next;
       });
-      if (!(error instanceof PieceOperationBlockedError)) {
+      if (!(error instanceof PieceOperationBlockedError) || error.failure) {
         notify(planningBoardWriteErrorMessage(error, '完了状態を保存できませんでした。時間をおいて再試行してください。'), 'error');
       }
     } finally {
@@ -378,7 +373,6 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         if (remaining) pendingPieceParentsRef.current.set(parentId, remaining);
         else {
           pendingPieceParentsRef.current.delete(parentId);
-          savedPiecesRef.current.delete(parentId);
           if (active) setCompletionPendingParentIds(new Set(pendingPieceParentsRef.current.keys()));
         }
       }

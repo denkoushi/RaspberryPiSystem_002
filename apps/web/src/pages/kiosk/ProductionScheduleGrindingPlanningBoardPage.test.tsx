@@ -1024,7 +1024,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       const pieces = data.items.map((item, index) => ({ ...item, pieceSetVersion: 5, itemRevision: `saved-${index}`,
         isCompleted: index === 0, completionSource: index === 0 ? 'manual' as const : null }));
       mocks.pieceCompletion.mockResolvedValue({ pieces: pieces.map((item) => ({ ...item, pieceSetVersion: 6, isCompleted: true, completionSource: 'manual' })) });
-      await act(async () => finish({ pieces }));
+      const previousItemRevisions = Object.fromEntries(data.items.map(item => [item.itemId, item.itemRevision]));
+      await act(async () => finish({ pieces, previousItemRevisions }));
       await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(mocks.pieceCompletion).toHaveBeenLastCalledWith({ laneCategory: 'grinding', pieceId: 'id-1', intent: 'complete', expectedPieceSetVersion: 5, itemRevision: 'saved-1' }));
     });

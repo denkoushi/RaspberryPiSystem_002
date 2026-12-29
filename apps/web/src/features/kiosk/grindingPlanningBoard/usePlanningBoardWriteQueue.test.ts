@@ -42,6 +42,78 @@ function setup(laneRevisions?: Record<string, string>) {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('queues scissors without wait behind an order and sends the acknowledged revision once', async () => {
+    const h = setup(), target = items[0]!;
+    const cut = vi.fn(async (context: PlanningBoardWriteContext) => context.item(target).itemRevision);
+    let queued!: Promise<string>;
+    act(() => {
+      h.result.current.enqueue({ label: '順位', order: true, itemIds: ['a'], seibans: ['a'], apply: display => display,
+        save: context => { context.item(target); return h.save(context); } });
+      queued = h.result.current.runItemWrite(target, cut);
+    });
+    expect(cut).not.toHaveBeenCalled();
+    await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); await queued; });
+    expect(cut).toHaveBeenCalledOnce();
+    expect(await queued).toBe('a-1');
+  });
+
+  it.each(['p-1', 'remote'])('follows a completion reply for queued scissors only from the revision on screen (%s)', async previous => {
+    const piece = (version: number) => ({ ...items[0]!, itemId: 'p', kind: 'piece', parentItemId: 'a', pieceId: 'p', itemRevision: `p-${version}`,
+      pieceSetVersion: version, completedOpNos: version > 1 ? [10] : [] }) as unknown as GrindingPlanningBoardItem;
+    const h = setup(), target = piece(1);
+    let finish!: (value: object) => void;
+    const cut = vi.fn(async (context: PlanningBoardWriteContext) => context.item(target).pieceSetVersion);
+    let queued!: Promise<unknown>;
+    act(() => {
+      void h.result.current.runItemWrite(target, () => new Promise<object>(resolve => { finish = resolve; }), { wait: true, pieceCompletion: true, refreshLanes: true,
+        pieceSet: () => ({ parentItemId: 'a', pieceSetVersion: 2, pieces: [piece(2)], previousItemRevisions: { p: previous } }) as never });
+      queued = h.result.current.runItemWrite(target, cut).catch(error => error);
+    });
+    h.refresh.mockResolvedValue(refetched({ items: [piece(2), items[1]!] }));
+    await act(async () => { finish({}); await queued; });
+    if (previous === 'p-1') expect(await queued).toBe(2);
+    else expect(await queued).toMatchObject({ failure: true });
+    expect(cut).toHaveBeenCalledTimes(previous === 'p-1' ? 1 : 0);
+  });
+
+  it.each(['c-1', 'remote'])('follows a piece through an order save and a sibling completion (%s)', async previous => {
+    const piece = (id: string, version: number, set: number) => ({ ...items[0]!, itemId: id, kind: 'piece', parentItemId: 'a', pieceId: id,
+      itemRevision: `${id}-${version}`, version, pieceSetVersion: set }) as unknown as GrindingPlanningBoardItem;
+    const h = setup(), target = piece('c', 0, 1), sibling = piece('b', 0, 1);
+    h.rerender({ data: [target, sibling], scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' });
+    let finish!: (value: object) => void;
+    const complete = vi.fn(async (context: PlanningBoardWriteContext) => context.item(target).itemRevision);
+    let queued!: Promise<unknown>;
+    act(() => {
+      h.result.current.enqueue({ label: '順位', order: true, itemIds: ['c'], seibans: ['a'], apply: display => display,
+        save: context => { context.item(target); return h.save(context); } });
+      void h.result.current.runItemWrite(sibling, () => new Promise<object>(resolve => { finish = resolve; }), { wait: true, pieceCompletion: true, refreshLanes: true,
+        pieceSet: () => ({ parentItemId: 'a', pieceSetVersion: 2, pieces: [piece('b', 0, 2), piece('c', 2, 2)], previousItemRevisions: { b: 'b-0', c: previous } }) as never });
+      queued = h.result.current.runItemWrite(target, complete, { wait: true, pieceCompletion: true }).catch(error => error);
+    });
+    h.refresh.mockResolvedValue(refetched({ items: [piece('b', 0, 2), piece('c', 2, 2)] }));
+    await act(async () => { h.requests[0]!.resolve({ sourceRevision: 'board-0', items: [piece('c', 1, 1)] }); });
+    await act(async () => { finish({}); await queued; });
+    if (previous === 'c-1') expect(await queued).toBe('c-2');
+    else expect(await queued).toMatchObject({ failure: true });
+    expect(complete).toHaveBeenCalledTimes(previous === 'c-1' ? 1 : 0);
+  });
+
+  it('rereads a missing order row and refuses a changed item before sending', async () => {
+    const h = setup(), target = items[0]!;
+    const cut = vi.fn(async () => 'cut');
+    h.refresh.mockResolvedValue(refetched({ items: [{ ...target, itemRevision: 'other', quantity: 3 }] }));
+    let queued!: Promise<unknown>;
+    act(() => {
+      h.result.current.enqueue({ label: '順位', order: true, itemIds: ['a'], seibans: ['a'], apply: display => display, save: h.save });
+      queued = h.result.current.runItemWrite(target, cut).catch(error => error);
+    });
+    await act(async () => { h.requests[0]!.resolve({}); await queued; });
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(cut).not.toHaveBeenCalled();
+    expect(await queued).toMatchObject({ failure: true, message: 'ほかの変更と重なったため保存しませんでした' });
+  });
+
   it('reads both placed lanes before the queued guarded write even with a destination-only reply', async () => {
     const h = setup({ '305': 'old', '306': 'old2' });
     const moved = { ...h.saved('a', 1, 1).items![0]!, effectiveResourceCd: '306' };
@@ -191,7 +263,7 @@ describe('planning board background writes', () => {
       completion = h.result.current.runItemWrite(parent, dependentPiece, { wait: true }).catch((error) => error);
       independent = h.result.current.runItemWrite(items[1]!, independentItem, { wait: true });
     });
-    const updatedRow = { ...parent, itemRevision: 'external-and-local', version: 2 };
+    const updatedRow = { ...parent, effectiveResourceCd: '584', itemRevision: 'external-and-local', version: 2 };
     h.refresh.mockResolvedValue(refetched({ items: [updatedRow, items[1]!], laneRevisions: { '305': 'external-and-local', '584': 'other' } }));
     await act(async () => {
       finish(operation === 'complete' ? undefined : {
