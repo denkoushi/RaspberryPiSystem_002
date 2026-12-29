@@ -78,7 +78,7 @@ export function entryRegistrationFromRow(entry: {
   measuringInstrumentManagementNumberSnapshot: string | null;
   measuringInstrumentNameSnapshot: string | null;
   measuringInstrumentTagUidSnapshot: string | null;
-  instrumentUsages?: readonly unknown[];
+  instrumentUsages: readonly unknown[];
 }) {
   return {
     instrumentUsages: entry.instrumentUsages,
@@ -99,7 +99,7 @@ export async function resolveRegistrationForCreateEntry(
     measuringInstrumentManagementNumberSnapshot: string | null;
     measuringInstrumentNameSnapshot: string | null;
     measuringInstrumentTagUidSnapshot: string | null;
-    instrumentUsages?: readonly unknown[];
+    instrumentUsages: readonly unknown[];
   } | null,
   input: {
     employeeTagUid?: string | null;
