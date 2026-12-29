@@ -1,4 +1,21 @@
 import type { PartMeasurementDrawingOcrCandidateDto, PartMeasurementDrawingOcrStatus } from '../types';
+import type { InspectionDrawingPoint } from './types';
+
+/** 候補に効く点の値。サーバーへの問い合わせと端末内の計算で同じ入力にする。 */
+export function drawingCandidateInput(point: Pick<
+  InspectionDrawingPoint,
+  'xRatio' | 'yRatio' | 'name' | 'depthMode' | 'calloutTipXRatio' | 'calloutTipYRatio'
+>) {
+  return {
+    xRatio: point.xRatio,
+    yRatio: point.yRatio,
+    limit: 5,
+    measurementLabel: point.name.trim() || null,
+    depthMode: point.depthMode ?? 'measured',
+    calloutTipXRatio: point.calloutTipXRatio ?? null,
+    calloutTipYRatio: point.calloutTipYRatio ?? null
+  };
+}
 
 export type DrawingOcrCandidateState = {
   requestId: number;

@@ -123,10 +123,14 @@ export function registerVisualTemplateRoutes(app: FastifyInstance, deps: PartMea
         if (status.status === 'PENDING') {
           getPartMeasurementDrawingOcrScheduler().wake();
         }
-        const dimensionMap = await drawingDimensionMapService.getCompletedSummary(
-          params.id,
-          status.drawingImageFingerprint
-        );
+        const summary = await drawingDimensionMapService.getCompletedSummary(params.id, status.drawingImageFingerprint);
+        const payload = summary.status === 'completed'
+          ? await drawingDimensionMapService.getCompletedPayload(params.id, status.drawingImageFingerprint)
+          : null;
+        // 寸法の中身も返し、画面が丸数字を置くたびの往復なしで候補を出せるようにする。
+        const dimensionMap = payload && payload.dimensions.length > 0
+          ? { ...summary, image: payload.image, dimensions: payload.dimensions }
+          : summary;
         return { ocr: serializeDrawingOcrStatus(status), dimensionMap };
       }
     );

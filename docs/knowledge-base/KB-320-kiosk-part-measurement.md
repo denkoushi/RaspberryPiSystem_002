@@ -242,6 +242,13 @@ Runbook: [§流用導線](../runbooks/kiosk-part-measurement.md#検査図面-流
 | 既存図面 | migrationではOCRしない。deploy後に `pnpm --filter @raspi-system/api backfill:part-measurement-drawing-ocr -- --dry-run` で対象確認し、必要件数だけ実行する。 |
 | 失敗時 | retry最大3回。失敗理由はcache行に保存し、手動retry APIまたはbackfill再実行で復帰させる。 |
 
+#### 候補の寸法を端末の中で出す（2026-12-29） {#検査図面-候補の端末内計算-2026-12-29}
+
+- 夜間に作る寸法マップがある図面では、`GET /api/part-measurement/visual-templates/:id/ocr` の `dimensionMap` に `image` と `dimensions` を載せ、画面が丸数字と同じ描画で候補を計算する。丸数字を置く・動かす・名称を変えるたびの `POST .../ocr/candidates` は出ない。
+- 計算は `packages/shared-types/src/part-measurement/inspection-drawing-dimension-map-candidates.ts` の1か所で、APIと画面が同じ物を使う。並べ方を変えるときはここだけを変える。
+- 寸法マップの無い図面（登録した当日など）は、今までどおり `POST` で局所OCRを使う。
+- 実測（検証場、Pi4相当のCPU、15点の図面、丸数字を押してから候補が描かれるまでの中央値、各8回）: 工場の回線の条件 0.118秒 → 0.039秒、自宅の回線の条件 0.285秒 → 0.044秒。全67図面×6通りの402件で、候補はAPIの答えと一致した。
+
 #### 局所再OCR・深さROI（2026-07-09） {#検査図面-ocr局所候補-2026-07-09}
 
 正本: [Plan](../plans/inspection-drawing-ocr-local-candidates.md) · [ADR-20260709](../decisions/ADR-20260709-inspection-drawing-ocr-local-candidates.md)。フル図面キャッシュ契約 `pm-drawing-ocr-v3` は維持し、候補取得時だけマーカー局所クロップOCRをマージする。

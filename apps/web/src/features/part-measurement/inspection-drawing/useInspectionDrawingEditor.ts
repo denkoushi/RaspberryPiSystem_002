@@ -1,6 +1,8 @@
 import {
   buildDefaultInspectionDrawingMeasurementLabelSettings,
-  type InspectionDrawingMeasurementLabelSetting
+  type InspectionDrawingMeasurementLabelSetting,
+  rankPartMeasurementDrawingDimensionMapCandidates,
+  serializeDrawingDimensionMapCandidate
 } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -19,6 +21,7 @@ import { usePartMeasurementDrawingBlobUrl } from '../usePartMeasurementDrawingBl
 import { usePartMeasurementDrawingLocalPreview } from '../usePartMeasurementDrawingLocalPreview';
 
 import { confirmInspectionDrawingChange } from './confirmInspectionDrawingChange';
+import { drawingCandidateInput } from './drawingOcrCandidateState';
 import {
   inspectionDrawingCreateKeyCollisionMessage,
   isConfirmedInspectionDrawing,
@@ -53,6 +56,7 @@ import type {
   PartMeasurementVisualTemplateDto,
   SelfInspectionMode
 } from '../types';
+import type { DrawingOcrCandidateState } from './drawingOcrCandidateState';
 import type { InspectionDrawingToolbarMode } from './InspectionDrawingCreateToolbar';
 import type { InspectionDrawingPoint, InspectionDrawingUndoAction } from './types';
 import type { MarkerSwapUndo } from './useInspectionDrawingPointEditor';
@@ -239,7 +243,19 @@ export function useInspectionDrawingEditor({
 
   const ocr = useInspectionDrawingEditorOcr(clientKey, visualTemplateIdForOcr);
   const { ocrCandidatesByPointId, setOcrCandidatesByPointId, visualOcrNotice } = ocr;
-  const selectedPointOcrState = selectedPoint ? ocrCandidatesByPointId[selectedPoint.id] : undefined;
+  const { localImage, localDimensions } = ocr;
+  const { xRatio, yRatio, name, depthMode, calloutTipXRatio, calloutTipYRatio } = selectedPoint ?? {};
+  const localOcrState = useMemo((): DrawingOcrCandidateState | undefined => {
+    if (!localImage || !localDimensions || xRatio === undefined || yRatio === undefined || name === undefined) return undefined;
+    const input = drawingCandidateInput({ xRatio, yRatio, name, depthMode, calloutTipXRatio, calloutTipYRatio });
+    const candidates = rankPartMeasurementDrawingDimensionMapCandidates(
+      { image: localImage, dimensions: localDimensions },
+      { ...input, measurementLabelSettings: input.measurementLabel ? measurementLabelSettings : undefined }
+    ).map(serializeDrawingDimensionMapCandidate);
+    return { requestId: 0, loading: false, status: 'completed', candidates, error: null };
+  }, [localImage, localDimensions, xRatio, yRatio, name, depthMode, calloutTipXRatio, calloutTipYRatio, measurementLabelSettings]);
+  const selectedPointOcrState =
+    localOcrState ?? (selectedPoint ? ocrCandidatesByPointId[selectedPoint.id] : undefined);
 
   const guidedTrial = useInspectionDrawingGuidedTrial({
     enabled: mode === 'guidedTrial',
