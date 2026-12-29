@@ -55,14 +55,19 @@ export async function registrationPolicyForDevice(
   return (await isNameAuthDevice(db, clientDeviceId)) ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
 }
 
-export const measurementConfirmationSelect = {
-  mode: true,
-  entryIndex: true,
-  occurredAt: true,
-  authentication: { select: { employeeId: true, employeeNfcTagUidSnapshot: true } }
+/** 測定の確定履歴の読み方。registrationPolicyForLastMeasurement は新しい順を前提にする。 */
+export const measurementConfirmationQuery = {
+  where: { operationKind: 'ENTRY_CONFIRMED', entryIndex: { not: null } },
+  orderBy: { occurredAt: 'desc' },
+  select: {
+    mode: true,
+    entryIndex: true,
+    occurredAt: true,
+    authentication: { select: { employeeId: true, employeeNfcTagUidSnapshot: true } }
+  }
 } as const;
 
-type MeasurementConfirmation = Prisma.SelfInspectionMeasurementOperationGetPayload<{ select: typeof measurementConfirmationSelect }>;
+type MeasurementConfirmation = Prisma.SelfInspectionMeasurementOperationGetPayload<{ select: typeof measurementConfirmationQuery.select }>;
 
 /** 確定履歴を役割と件ごとに分ける。並びは受け取った順のまま。 */
 export function groupMeasurementConfirmations(confirmations: MeasurementConfirmation[]) {

@@ -12,7 +12,7 @@ import {
   isSelfInspectionLotEntryRegistrationCompleteForPolicy,
   type SelfInspectionRegistrationRequirementPolicy
 } from '../self-inspection-registration-policy.service.js';
-import { groupMeasurementConfirmations, measurementConfirmationSelect, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
+import { groupMeasurementConfirmations, measurementConfirmationQuery, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
 import { partMeasurementTemplateFullInclude } from '../part-measurement-template-include.js';
 import {
   entrySlotLabelFromKind,
@@ -73,11 +73,7 @@ export const listSessionsSummaryInclude = {
 } as const;
 
 export const recordApprovalSessionInclude = {
-  measurementOperations: {
-    where: { operationKind: 'ENTRY_CONFIRMED', entryIndex: { not: null } },
-    orderBy: { occurredAt: 'desc' },
-    select: measurementConfirmationSelect
-  },
+  measurementOperations: measurementConfirmationQuery,
   template: { include: partMeasurementTemplateFullInclude },
   entries: {
     orderBy: { entryIndex: 'asc' },

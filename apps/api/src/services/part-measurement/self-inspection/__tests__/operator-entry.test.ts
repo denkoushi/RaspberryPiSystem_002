@@ -32,7 +32,7 @@ vi.mock('../measurement-actor-authentication.js', () => ({
     id: 'actor-1', employeeId: 'employee-1', employeeNameSnapshot: '作業者'
   }),
   appendMeasurementOperation: vi.fn(),
-  measurementConfirmationSelect: {},
+  measurementConfirmationQuery: {},
   registrationPolicyForDevice: vi.fn(async (_db: unknown, policy: unknown) => policy)
 }));
 

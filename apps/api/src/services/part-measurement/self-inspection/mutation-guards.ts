@@ -10,7 +10,7 @@ import {
   isSelfInspectionLotEntryRegistrationCompleteForPolicy,
   type SelfInspectionRegistrationRequirementPolicy
 } from '../self-inspection-registration-policy.service.js';
-import { groupMeasurementConfirmations, measurementConfirmationSelect, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
+import { groupMeasurementConfirmations, measurementConfirmationQuery, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
 import { confirmedWhere } from './entry-persistence-status.js';
 import {
   assertDecimalPlacesWithinLimit,
@@ -227,9 +227,8 @@ async function loadEntryRegistrationPolicy(
 ) {
   const confirmations = policy.requireMeasuringInstrumentTag
     ? await db.selfInspectionMeasurementOperation.findMany({
-        where: { sessionId, mode, operationKind: 'ENTRY_CONFIRMED', entryIndex: { not: null } },
-        orderBy: { occurredAt: 'desc' },
-        select: measurementConfirmationSelect
+        ...measurementConfirmationQuery,
+        where: { ...measurementConfirmationQuery.where, sessionId, mode }
       })
     : [];
   const historyOf = groupMeasurementConfirmations(confirmations);
