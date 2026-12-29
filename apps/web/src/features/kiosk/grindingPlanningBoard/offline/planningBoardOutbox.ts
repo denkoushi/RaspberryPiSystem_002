@@ -548,7 +548,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                 const proved = provedItems.get(i.itemId);
                 return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||
                   proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
-              })),
+              }), target.resourceCategories),
               laneRevisions: full && !checkedLanes ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
               testBars: full && result.testBar?.deletedAt
                 ? [...(result.testBars ?? target.testBars ?? []).filter(b => b.itemId !== result.testBar!.itemId &&

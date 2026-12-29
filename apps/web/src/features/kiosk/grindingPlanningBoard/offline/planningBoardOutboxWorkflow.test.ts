@@ -288,6 +288,15 @@ it('recomputes the pair wait after an offline arrival and its cancel, and after 
   expect(sent.map(i => i.waitingForPair)).toEqual([false, false, true]);
 });
 
+it('does not count a cutting row of the counterpart part as arrived', async () => {
+  const pair = withItems([row('a', { fhincd: 'A', pairPartCode: 'B', waitingForPair: false }),
+    row('b', { fhincd: 'B', pairPartCode: 'A', waitingForPair: false, originalResourceCd: '305', manualArrivalDate: '2026-12-29', arrivedWithoutManual: false }),
+    row('cut', { fhincd: 'B', originalResourceCd: '021' })]);
+  pair.board.resourceCategories = { '305': 'grinding', '021': 'cutting' };
+  await create().enqueue({ ...pair, ...arrivalOp('b', false), targetIds: ['b'] });
+  expect(project(pair, (await create().read()).operations).items[0].waitingForPair).toBe(true);
+});
+
 it('does not wait for a counterpart without standard hours', async () => {
   const pair = withItems([row('a', { fhincd: 'A', pairPartCode: 'B', waitingForPair: false, arrived: false }),
     row('b', { fhincd: 'B', standardHoursMissing: true, arrived: false })]);

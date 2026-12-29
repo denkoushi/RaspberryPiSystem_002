@@ -94,7 +94,7 @@ function applyEdits(base: Board, edits: Edit[]): Board {
       const { itemId, recorded } = op.payload;
       const date = jstArrivalDate(op.createdAt);
       board = { ...board, items: refreshPairWaiting(board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
-        manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) })), itemId) };
+        manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) })), itemId, board.resourceCategories) };
     } else if (op.operationType === 'first-process-arrival') {
       const { itemId, state } = op.payload;
       board = { ...board, items: refreshPairWaiting(board.items.map(i => {
@@ -103,12 +103,12 @@ function applyEdits(base: Board, edits: Edit[]): Board {
         const unmarked = i.arrivedWithoutManual ?? (i.firstProcessState ? Boolean(i.placement) : i.arrived !== false);
         return patchItem(i, { firstProcessState: state, arrived: state ? state === 'arrived' : unmarked,
           ...(state ? { arrivedWithoutManual: unmarked } : {}) });
-      }), itemId) };
+      }), itemId, board.resourceCategories) };
     } else if (op.operationType === 'completion') {
       const { itemId, intent } = op.payload;
       const isCompleted = intent === 'complete';
       board = { ...board, items: refreshPairWaiting(board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
-        isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null })), itemId) };
+        isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null })), itemId, board.resourceCategories) };
     } else if (op.operationType === 'placements') {
       board = { ...board, ...projectPlacements(board.items, board.registeredFseibans, op.payload, op.restoreRuns, board, board.testBars) };
     } else if (op.operationType === 'overrides') {
