@@ -89,6 +89,15 @@ it('does not overwrite values another terminal saved first when saving as a new 
 
   // 返事だけが失われた後の、同じ値の送り直しは通す
   await saveInspectorEntry(sessionId, { ...input, values: [{ templateItemId, value: '10.00' }] });
+  expect(tx.selfInspectionInspectorMeasurementValue.deleteMany).not.toHaveBeenCalled();
+});
+
+it('rejects the same values when another inspector saved them first', async () => {
+  mockSavedEntry().inspectorEmployeeId = 'other-inspector';
+
+  await expect(saveInspectorEntry(sessionId, {
+    entryIndex: 0, values: [{ templateItemId, value: '10.00' }], measurementActorAuthenticationId: 'auth'
+  })).rejects.toMatchObject({ statusCode: 409 });
 });
 
 it('saves the first values into the empty entry left by a pre-use inspection', async () => {

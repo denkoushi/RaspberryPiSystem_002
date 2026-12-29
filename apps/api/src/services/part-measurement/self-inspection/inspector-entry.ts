@@ -140,6 +140,12 @@ export async function saveInspectorEntry(
       input.values,
       []
     );
+    const registration = await resolveInspectorRegistrationForSave(
+      existingEntry,
+      actor,
+      input,
+      registrationPolicy
+    );
     // 使用前点検を先にすると、値の無い枠だけが先にできる。値があるときだけ、別の端末の初回保存と比べる
     if (!options?.entryId && existingEntry?.values.length) {
       assertLotEntryValuesMatchPayload(
@@ -152,13 +158,9 @@ export async function saveInspectorEntry(
         },
         values
       );
+      // 返事だけが失われた後の送り直し。書き直すと、最終判定が見ている測定値の番号が変わる
+      return serializeInspectorEntry(await loadInspectorEntryForSerialization(tx, existingEntry.id));
     }
-    const registration = await resolveInspectorRegistrationForSave(
-      existingEntry,
-      actor,
-      input,
-      registrationPolicy
-    );
     const clientDevice = input.clientDeviceId
       ? await tx.clientDevice.findUnique({
           where: { id: input.clientDeviceId },
