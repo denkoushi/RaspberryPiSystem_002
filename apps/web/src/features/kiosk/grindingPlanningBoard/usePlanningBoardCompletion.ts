@@ -143,10 +143,12 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         } });
         return;
       }
+      const pending = { resourceCd: mountedResourceCd, palletNo: palletNo ?? null, siteKey: data.siteKey, itemRevision: current.itemRevision };
+      setMountOverlay((previous) => new Map(previous).set(item.itemId, pending));
       const optimistic = await runItemWrite(current, async ({ sourceRevision, item: latestItem }) => {
         const target = latestItem(current);
         if (target.isCompleted || target.effectiveResourceCd !== resourceCd) throw new Error('Mount target changed');
-        const overlay = { resourceCd: mountedResourceCd, palletNo: palletNo ?? null, siteKey: data.siteKey, itemRevision: target.itemRevision };
+        const overlay = { ...pending, itemRevision: target.itemRevision };
         setMountOverlay((previous) => new Map(previous).set(item.itemId, overlay));
         await saveMount({ sourceRevision, items: [{ itemId: target.itemId, itemRevision: target.itemRevision, overrideVersion: target.version, mountedResourceCd,
           expectedMountedResourceCd: current.mountedResourceCd ?? null,
@@ -232,7 +234,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     const currentItem = localUndo ? item : currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
     if (opNo != null && (currentItem.kind !== 'piece' || !completePieceOp || !currentItem.ops?.some((op) => op.opNo === opNo))) return;
     const parentId = currentItem.kind === 'piece' ? currentItem.parentItemId : undefined;
-    if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || hasPendingItem(currentItem) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
+    if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || (localOperationEnabled && hasPendingItem(currentItem)) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
       !currentItem.pieceId || currentItem.pieceSetVersion == null || !parentId)) || !data || currentItem.completionSource === 'import' ||
       completionPendingRef.current.has(item.itemId) || mountPending.current.has(item.itemId) || (localOperationEnabled && parentId && pendingPieceParentsRef.current.has(parentId))) return;
     const previousOverlay = completionOverlayRef.current.get(item.itemId);
@@ -367,7 +369,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         else next.delete(item.itemId);
         return next;
       });
-      if (!(error instanceof PieceOperationBlockedError)) {
+      if (!(error instanceof PieceOperationBlockedError) || error.failure) {
         notify(planningBoardWriteErrorMessage(error, '完了状態を保存できませんでした。時間をおいて再試行してください。'), 'error');
       }
     } finally {

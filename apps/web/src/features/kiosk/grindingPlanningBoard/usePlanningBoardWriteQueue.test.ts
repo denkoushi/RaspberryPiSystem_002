@@ -42,6 +42,53 @@ function setup(laneRevisions?: Record<string, string>) {
   return { ...hook, save, requests, refresh, onError, failed, change, saved };
 }
 describe('planning board background writes', () => {
+  it('queues scissors without wait behind an order and sends the acknowledged revision once', async () => {
+    const h = setup(), target = items[0]!;
+    const cut = vi.fn(async (context: PlanningBoardWriteContext) => context.item(target).itemRevision);
+    let queued!: Promise<string>;
+    act(() => {
+      h.result.current.enqueue({ label: '順位', order: true, itemIds: ['a'], seibans: ['a'], apply: display => display,
+        save: context => { context.item(target); return h.save(context); } });
+      queued = h.result.current.runItemWrite(target, cut);
+    });
+    expect(cut).not.toHaveBeenCalled();
+    await act(async () => { h.requests[0]!.resolve(h.saved('a', 2, 1)); await queued; });
+    expect(cut).toHaveBeenCalledOnce();
+    expect(await queued).toBe('a-1');
+  });
+
+  it('sends scissors pressed during a completion with the piece set that completion returned', async () => {
+    const piece = (version: number) => ({ ...items[0]!, itemId: 'p', kind: 'piece', parentItemId: 'a', pieceId: 'p', itemRevision: `p-${version}`,
+      pieceSetVersion: version, completedOpNos: version > 1 ? [10] : [] }) as unknown as GrindingPlanningBoardItem;
+    const h = setup(), target = piece(1);
+    let finish!: (value: object) => void;
+    const cut = vi.fn(async (context: PlanningBoardWriteContext) => context.item(target).pieceSetVersion);
+    let queued!: Promise<unknown>;
+    act(() => {
+      void h.result.current.runItemWrite(target, () => new Promise<object>(resolve => { finish = resolve; }), { wait: true, pieceCompletion: true, refreshLanes: true,
+        pieceSet: () => ({ parentItemId: 'a', pieceSetVersion: 2, pieces: [piece(2)] }) as never });
+      queued = h.result.current.runItemWrite(target, cut).catch(error => error);
+    });
+    await act(async () => { finish({}); await queued; });
+    expect(await queued).toBe(2);
+    expect(cut).toHaveBeenCalledOnce();
+  });
+
+  it('rereads a missing order row and refuses a changed item before sending', async () => {
+    const h = setup(), target = items[0]!;
+    const cut = vi.fn(async () => 'cut');
+    h.refresh.mockResolvedValue(refetched({ items: [{ ...target, itemRevision: 'other', quantity: 3 }] }));
+    let queued!: Promise<unknown>;
+    act(() => {
+      h.result.current.enqueue({ label: '順位', order: true, itemIds: ['a'], seibans: ['a'], apply: display => display, save: h.save });
+      queued = h.result.current.runItemWrite(target, cut).catch(error => error);
+    });
+    await act(async () => { h.requests[0]!.resolve({}); await queued; });
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(cut).not.toHaveBeenCalled();
+    expect(await queued).toMatchObject({ failure: true, message: 'ほかの変更と重なったため保存しませんでした' });
+  });
+
   it('reads both placed lanes before the queued guarded write even with a destination-only reply', async () => {
     const h = setup({ '305': 'old', '306': 'old2' });
     const moved = { ...h.saved('a', 1, 1).items![0]!, effectiveResourceCd: '306' };
@@ -191,7 +238,7 @@ describe('planning board background writes', () => {
       completion = h.result.current.runItemWrite(parent, dependentPiece, { wait: true }).catch((error) => error);
       independent = h.result.current.runItemWrite(items[1]!, independentItem, { wait: true });
     });
-    const updatedRow = { ...parent, itemRevision: 'external-and-local', version: 2 };
+    const updatedRow = { ...parent, effectiveResourceCd: '584', itemRevision: 'external-and-local', version: 2 };
     h.refresh.mockResolvedValue(refetched({ items: [updatedRow, items[1]!], laneRevisions: { '305': 'external-and-local', '584': 'other' } }));
     await act(async () => {
       finish(operation === 'complete' ? undefined : {
