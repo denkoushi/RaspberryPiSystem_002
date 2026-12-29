@@ -88,10 +88,6 @@ export function removeTestAnchors(data: OutboxData, removed: Operation, id: stri
 
 const pieceTarget = (p: { itemId?: string; pieceId?: string }) => p.itemId ?? 'piece:' + p.pieceId;
 
-/** The split and merge time of a completed row's pieces. */
-const pieceSetTarget = (op: Operation) => op.operationType === 'completion' ? [boardTarget('piece', op.payload.itemId)]
-  : op.operationType === 'piece/completion' || op.operationType === 'piece/op-completion' ? [boardTarget('piece', op.payload.parentItemId)] : [];
-
 function targets(op: Operation, latest: LatestSettings) {
   if (isSettings(op)) return settingsTargets(op, latest);
   const p = op.payload as BoardPayload;
@@ -125,7 +121,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   const board = await readRecoveryBoard(op, base, query);
   const p = op.payload as BoardPayload;
   const latest = await readSettings(op);
-  const keys = targets(op, latest).concat(pieceSetTarget(op)), times: Record<string, number> = {}, own = new Set<string>();
+  const keys = targets(op, latest), times: Record<string, number> = {}, own = new Set<string>();
   const due = 'scopeRevision' in p ? await getKioskGrindingPlanningBoardDueDetail(p.fseiban, p.dueSource) : undefined;
   const dates = new Map<string, string | null>([['seiban', due?.alternate?.dueDate ?? null]]);
   for (const d of due?.alternate?.processingTypeDueDates ?? []) dates.set('processing:' + d.processingType, d.dueDate);
@@ -516,18 +512,12 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     p.expectedFirstProcessState = b.firstProcessState ?? null;
     return keep(boardTarget('first-process-arrival', id), before, p.expectedFirstProcessState, p.state);
   };
-  // A completed row may have left the board. The server's times tell that from a row split or merged away since.
-  const completedAway = (id: string, parent: string) => !now.has(id) && times[boardTarget('completion', id)] > (times[boardTarget('piece', parent)] ?? 0);
-  // The board already shows what the operator wanted.
-  const reached = () => {
-    if (op.operationType === 'test-bar/delete' || op.operationType === 'test-bar/restore') return now.has('test:' + op.payload.id) === (op.operationType === 'test-bar/restore');
-    if (op.operationType === 'completion') return op.payload.intent === 'complete' && completedAway(op.payload.itemId, op.payload.itemId);
-    if (op.operationType === 'piece/completion' || op.operationType === 'piece/op-completion') return op.payload.intent === 'complete' && completedAway(pieceTarget(op.payload), op.payload.parentItemId);
-    return false;
-  };
+  // The board already shows what the operator wanted. A missing row is no proof of a completion: a split or merge removes it too.
+  const reached = op.operationType === 'test-bar/delete' ? !now.has('test:' + op.payload.id)
+    : op.operationType === 'test-bar/restore' && now.has('test:' + op.payload.id);
   result.retry = decide();
   const silent = (already && !dropped) || expired || isSettings(op) || ownAnchorLost;
-  result.conflicted = !reached() && (lost || !silent);
+  result.conflicted = !reached && (lost || !silent);
   if (!result.retry) for (const c of comparisons) c.accepted = false;
   if (result.retry) result.reason = comparisons.some(c => !c.accepted) ? 'partial reapply' : 'reapply';
   else if (comparisons.length && result.reason === 'unchanged or unavailable') result.reason = 'no applicable changes';

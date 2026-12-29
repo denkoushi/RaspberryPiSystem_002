@@ -764,7 +764,6 @@ const three = ['i', 'j', 'k'].map(itemId => ({ ...bar, itemId }));
 const pins = { operationType: 'pins', payload: { ...guard, pinned: true, items: [{ itemId: 'i', itemRevision: 'v1', overrideVersion: 1 }, { itemId: 'j', itemRevision: 'v1', overrideVersion: 1 }] } };
 const reorder = { operationType: 'resource-order', payload: { ...guard, resourceCd: 'A', movedIds: ['k'],
   items: ['k', 'i', 'j'].map(itemId => ({ itemId, itemRevision: 'v1', overrideVersion: 1, orderPinned: false })) } };
-const completed = { [boardTarget('completion', 'i')]: Number.MAX_SAFE_INTEGER };
 const split: PlanningBoardOperationRequest = { operationType: 'piece/split', payload: { ...unsplit, quantities: [1, 1] } };
 it.each([
   ['the row is gone', split, [], {}, stale, 1, 1],
@@ -773,11 +772,8 @@ it.each([
   ['the board already has the wanted value', { operationType: 'piece/completion', payload: done }, [{ ...base.board.items[0], isCompleted: true }], {}, stale, 0, 1],
   ['the test bar is already deleted', { operationType: 'test-bar/delete', payload: { id: 'x', ...guard, expectedVersion: 1 } }, [], {}, { response: { status: 409, data: { errorCode: 'STALE_TEST_BAR' } } }, 0, 1],
   ['the test bar is already restored', { operationType: 'test-bar/restore', payload: { id: 'x', ...guard, expectedVersion: 1 } }, [{ ...base.board.items[0], itemId: 'test:x', kind: 'test' }], {}, stale, 0, 1],
-  ['the completed piece already left the board', { operationType: 'piece/completion', payload: done }, [], completed, stale, 0, 1],
-  ['the piece left the board without a completion', { operationType: 'piece/completion', payload: done }, [], {}, stale, 1, 1],
-  ['the piece was merged before its completion', { operationType: 'piece/completion', payload: done }, [{ ...base.board.items[0], itemId: 'piece:merged', parentItemId: done.parentItemId, quantity: 2 }], { [boardTarget('completion', 'i')]: 1, [boardTarget('piece', 'parent')]: 2 }, stale, 1, 1],
-  ['the piece was completed after a split', { operationType: 'piece/completion', payload: done }, [], { ...completed, [boardTarget('piece', 'parent')]: 2 }, stale, 0, 1],
-  ['the row was split before its completion', { operationType: 'completion', payload: { rowId: 'r', itemId: 'i', itemRevision: 'v1', overrideVersion: 1, intent: 'complete', expectedCompleted: false } }, [{ ...base.board.items[0], itemId: 'piece:a', parentItemId: 'i', quantity: 1 }], { [boardTarget('completion', 'i')]: 1, [boardTarget('piece', 'i')]: 2 }, stale, 1, 1],
+  ['the piece left the board before its completion', { operationType: 'piece/completion', payload: done }, [], {}, stale, 1, 1],
+  ['the row was split before its completion', { operationType: 'completion', payload: { rowId: 'r', itemId: 'i', itemRevision: 'v1', overrideVersion: 1, intent: 'complete', expectedCompleted: false } }, [{ ...base.board.items[0], itemId: 'piece:a', parentItemId: 'i', quantity: 1 }], { [boardTarget('completion', 'i')]: 1 }, stale, 1, 1],
   ['only a neighbour in the lane was completed', reorder, [2, 3, 1].map((alternateRank, i) => ({ ...three[i], alternateRank, isCompleted: i === 1 })), { [boardTarget('order', 'k')]: 1 }, stale, 0, 1],
   ['the seiban is already added', { operationType: 'seiban-order', payload: { process: 'cutting', ...guard, fseibans: ['S'], expectedSeibanOrder: [], addByDueDate: true, movedIds: ['S'] } }, base.board.items, {}, stale, 0, 1],
   ['the checked part left the board', { operationType: 'seiban-checks', payload: { process: 'cutting', ...guard, uncheckedFseibans: [], alternateMove: { key: '["S","gone"]', host: 'S', keys: ['["S","gone"]'] } } }, base.board.items, {}, stale, 1, 1],
