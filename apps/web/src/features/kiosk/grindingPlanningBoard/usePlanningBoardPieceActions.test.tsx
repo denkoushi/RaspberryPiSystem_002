@@ -31,8 +31,8 @@ describe.each([['通常の端末', false], ['ローカル運用の端末', true]
     expect(mocks.split).not.toHaveBeenCalled();
   });
 
-  it('ちょうど50になる分割は、別の指示の片を数えずに送る', async () => {
-    const items = [...pieces(49), { ...pieces(1)[0]!, itemId: 'piece:other', parentItemId: 'row:b' }];
+  it('ちょうど50になる分割は、別の指示の片と、工程で分けた同じ片の2行目を数えずに送る', async () => {
+    const items = [...pieces(49), { ...pieces(1)[0]!, itemId: 'piece:other', pieceId: 'other', parentItemId: 'row:b' }, { ...pieces(2)[1]!, itemId: 'pieceops:1:2' }];
     const { result } = render(items, local);
     await act(async () => { await result.current([items[0]!], [1, 1]); });
     expect(local ? mocks.enqueue : mocks.split).toHaveBeenCalledTimes(1);

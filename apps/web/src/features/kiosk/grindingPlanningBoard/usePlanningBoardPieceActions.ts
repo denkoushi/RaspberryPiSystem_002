@@ -45,7 +45,8 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
     const parentItemId = item.parentItemId ?? item.itemId;
     if (quantities) {
       // The local queue drops a refused split without a reason, so say it before saving.
-      const others = new Set(currentItemsRef.current.flatMap(row => row.kind === 'piece' && row.parentItemId === parentItemId && row.itemId !== item.itemId ? [row.itemId] : []));
+      // Rows of one piece split by operation share its pieceId. Completed pieces may not be loaded here; the server counts those.
+      const others = new Set(currentItemsRef.current.flatMap(row => row.kind === 'piece' && row.parentItemId === parentItemId && row.pieceId !== item.pieceId ? [row.pieceId] : []));
       if (others.size + quantities.length > SESSAKU_PIECE_LIMIT) throw new Error(sessakuPieceLimitMessage);
     }
     const generation = gate.generation();
