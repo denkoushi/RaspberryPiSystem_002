@@ -274,3 +274,7 @@ export const createState = (options: { scope: string; sourceRevision: string }) 
   sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
   awaitingItems: new Map<string, AwaitingItems>(),
   blockedAt: null as null | { items: GrindingPlanningBoardItem[]; sourceRevision: string }, running: false, blocked: false });
+
+/** A piece save moves the board version too; follow it only when nothing else moved it in between. */
+export const pieceSavedRevision = (saved: { previousSourceRevision?: string; sourceRevision?: string } | undefined, own: string) =>
+  saved?.sourceRevision && saved.previousSourceRevision === own ? saved.sourceRevision : undefined;

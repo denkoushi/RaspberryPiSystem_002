@@ -29,7 +29,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { buildGrindingPlanningBoardRowItemId } from '../grinding-planning-board-projection.js';
 import { disableJit, readRanks, readRowDetails, readWinnerRowsByLogicalKeyFseibans } from '../grinding-planning-board/source.js';
 import { type MountCompletionGuard } from '../grinding-planning-board/shared.js';
-import { ensurePlanningBoardState, stateOrder } from '../grinding-planning-board/state.js';
+import { boardRevision, ensurePlanningBoardState, readState, stateOrder } from '../grinding-planning-board/state.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../policies/resource-category-policy.service.js';
 import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { sessakuPieceItemIds, acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, decodeSessakuPieceParentItemId, findSessakuPieceWinner, piecesReferencing, readSessakuPieceSet, readSessakuPieceSets, sessakuPieceKeyFromRow, encodeSessakuPieceKey, resolveSessakuPieceItemKeys, sessakuPieceConflict, sessakuPieceParentItemId, sessakuPieceSetWhere, type SessakuPieceLogicalKey } from './piece-key.js';
@@ -333,6 +333,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
       const writeStarted = performance.now();
       const beforeProjectionMs = params.audit?.timing?.beforeProjectionMs ?? 0;
       const batchProjectionMs = batch?.audit?.timing?.beforeProjectionMs ?? 0;
+      const previousSourceRevision = params.autoUnitSplit ? undefined : boardRevision(await readState(tx, params.siteKey));
       const { saved, result, resourceMinutes } = await (async () => {
         try {
           const context: Parameters<typeof action>[1] = { key, winner, set, current, currentSettingsVersion, definitionKeys, external: detail?.productionScheduleExternalCompletion?.isExternallyCompleted === true, plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null, sites, later };
@@ -360,6 +361,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
         }
       }
       const pieces = after.pieces.filter(item => item.parentItemId === params.parentItemId);
+      const sourceRevision = params.autoUnitSplit ? undefined : boardRevision(await readState(tx, params.siteKey));
       if ((saved?.version ?? 0) !== (set?.version ?? 0)) {
         const action = params.audit?.action ?? 'piece';
         const keys = action.endsWith('complete') ? pieces.filter(item => {
@@ -371,7 +373,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
       return { affectedItemIds: [params.parentItemId, ...(set?.pieces ?? []).flatMap(sessakuPieceItemIds), ...relatedItemIds], parentItemId: params.parentItemId, pieceSetVersion: saved?.version ?? 0,
         quantityWarning: saved?.quantityWarning as SessakuPiecesMutationResponse['quantityWarning'], ...(afterLanes && { previousLaneRevisions, laneRevisions: await afterLanes(after) }), ...(resourceMinutes && { resourceMinutes }),
         pieces, previousItemRevisions, parentItem: pieces.length ? undefined : after.parents.find(p => p.itemId === params.parentItemId),
-        sourceRowId: winner.id, parentIsCompleted: result?.parentIsCompleted ?? false };
+        sourceRowId: winner.id, parentIsCompleted: result?.parentIsCompleted ?? false, ...(sourceRevision && { previousSourceRevision, sourceRevision }) };
     }, { timeout: remainingMs, maxWait: params.deadline === undefined ? 15000 : Math.min(250, remainingMs) }).finally(() => { active = false; });
   };
   for (let attempt = 0; attempt < 3; attempt++) {

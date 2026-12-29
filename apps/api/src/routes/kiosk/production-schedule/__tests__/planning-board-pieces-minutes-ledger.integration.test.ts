@@ -366,6 +366,26 @@ describeDatabase('pieces and minutes ledger (real Postgres)', () => {
     expect(itemFor(await board('excel', true)).itemId).toBe(saved.parentItemId);
   });
 
+  it('returns the board versions around a split and a merge so the next order write is accepted', async () => {
+    const beforeSplit = (await board('excel', true)).sourceRevision;
+    const { saved } = await split();
+    expect(saved.previousSourceRevision).toBe(beforeSplit);
+    expect(saved.sourceRevision).toBe((await board('excel', true)).sourceRevision);
+    expect(saved.sourceRevision).not.toBe(beforeSplit);
+    const checked = await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision: saved.sourceRevision, uncheckedFseibans: [seiban] });
+    expect(checked.statusCode, checked.body).toBe(200);
+    const stale = await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision: saved.sourceRevision, expectedUncheckedFseibans: [seiban], uncheckedFseibans: [] });
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(stale.json()).toMatchObject({ errorCode: 'STALE_PLANNING_BOARD_ORDER' });
+    const beforeMerge = (await board('excel', true)).sourceRevision;
+    const merged = await once('/pieces/merge', { parentItemId: saved.parentItemId, pieceIds: saved.pieces.map(p => p.pieceId),
+      itemRevisions: Object.fromEntries(saved.pieces.map(p => [p.itemId, p.itemRevision])), expectedPieceSetVersion: saved.pieceSetVersion });
+    expect(merged.previousSourceRevision).toBe(beforeMerge);
+    expect(merged.sourceRevision).toBe((await board('excel', true)).sourceRevision);
+    const after = await request('PUT', '/seiban-checks', { process: 'cutting', sourceRevision: merged.sourceRevision, expectedUncheckedFseibans: [seiban], uncheckedFseibans: [] });
+    expect(after.statusCode, after.body).toBe(200);
+  });
+
   it('splits, completes and merges without reading the lanes when their revisions are omitted', async () => {
     const cache = await import('../../../../services/production-schedule/grinding-planning-board/planning-source-cache.js');
     const parent = itemFor(await board());

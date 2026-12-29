@@ -870,4 +870,25 @@ describe('planning board background writes', () => {
     await write(async () => { throw new Error('conflict'); });
     expect(onError).toHaveBeenCalledOnce();
   });
+
+  describe('board version after a piece save', () => {
+    const rev = (boardVersion: number) => JSON.stringify({ boardVersion, orderHash: 'hash' });
+    const pieceSet = (previousSourceRevision: string, sourceRevision: string) => ({ parentItemId: 'a', pieceSetVersion: 2, sourceRowId: 'source', parentIsCompleted: false,
+      pieces: [], previousSourceRevision, sourceRevision }) as unknown as NonNullable<PlanningBoardWriteResult['pieceSet']>;
+    const splitThenCheck = async (previous: string) => {
+      const h = setup();
+      h.refresh.mockResolvedValue(refetched({ sourceRevision: rev(1) }));
+      h.rerender({ data: items, scope: 'site:grinding', order: ['a', 'b'], sourceRevision: rev(1) });
+      await act(async () => { await h.result.current.runItemWrite(items[0]!, async () => pieceSet(previous, rev(2)), { pieceSet: (saved) => saved, wait: true }); });
+      act(() => { h.result.current.enqueue({ label: '製番チェック', itemIds: [], seibans: [], order: true, guardOrder: true,
+        apply: (display) => display, save: h.save }); });
+      return h.save.mock.calls[0]![0].sourceRevision;
+    };
+    it('sends the version after a split to the next guarded order write', async () => {
+      expect(JSON.parse(await splitThenCheck(rev(1))).boardVersion).toBe(2);
+    });
+    it('keeps its own version when another terminal saved in between', async () => {
+      expect(JSON.parse(await splitThenCheck(rev(5))).boardVersion).toBe(1);
+    });
+  });
 });
