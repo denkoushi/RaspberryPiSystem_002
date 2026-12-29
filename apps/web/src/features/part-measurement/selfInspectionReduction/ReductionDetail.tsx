@@ -145,7 +145,7 @@ export function ReductionDetail({
   const canDecide = wouldDecide && Boolean(part.templateId);
 
   return (
-    <section aria-label="判定の中身" className="flex min-h-0 flex-col gap-3.5 overflow-hidden rounded-xl border border-[#243347] bg-[#141e2b] px-5 py-[18px]">
+    <section aria-label="判定の中身" className="flex min-h-0 flex-col gap-3.5 overflow-y-auto rounded-xl border border-[#243347] bg-[#141e2b] px-5 py-[18px]">
       <div className="flex items-start gap-3.5">
         <div className="grid min-w-0 gap-1">
           <b className="truncate font-mono text-[26px] font-semibold leading-tight">{part.key.fhincd}</b>

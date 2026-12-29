@@ -253,4 +253,40 @@ test.describe('減らせる検査のキオスクレイアウト', () => {
       await page.screenshot({ path: `${screenshotDir}/self-inspection-reduction-settings.png` });
     }
   });
+
+  test('図面が無い品番は承認ボタンの代わりに理由を出し、低い画面でも条件が欠けない', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 752 });
+    await installApiMocks(page);
+    await page.route(`**${BASE}/insights**`, async (route) => {
+      const [part, ...others] = SPECS.map(makePart);
+      const latestDecision = {
+        id: 'd1',
+        direction: 'reduce',
+        fromLevel: { mode: 'full', fixedCount: null },
+        toLevel: { mode: 'first_last', fixedCount: null },
+        approverName: '社員A',
+        decidedAt: '2026-09-29T00:00:00.000Z',
+        awaitingRevision: true
+      };
+      await route.fulfill({
+        json: {
+          periodDays: 90,
+          generatedAt: '2026-09-30T00:00:00.000Z',
+          secondsPerPiece: 15,
+          parts: [{ ...part, templateId: null, templateVersion: null, latestDecision }, ...others]
+        }
+      });
+    });
+    await page.addInitScript((clientKey) => {
+      window.localStorage.setItem('kiosk-client-key', JSON.stringify(clientKey));
+    }, CLIENT_KEY);
+    await page.goto('/kiosk/part-measurement/self-inspection/reduction', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('option', { name: /MD00412163/ }).click();
+    const detail = page.getByRole('region', { name: '判定の中身' });
+    await expect(detail.getByText('有効な検査テンプレートがないため承認できません')).toBeVisible();
+    await expect(detail.getByRole('button', { name: '1段減らす' })).toHaveCount(0);
+    await detail.hover();
+    await page.mouse.wheel(0, 1000);
+    await expect(detail.getByText('規格外・後工程', { exact: true })).toBeInViewport({ ratio: 1 });
+  });
 });
