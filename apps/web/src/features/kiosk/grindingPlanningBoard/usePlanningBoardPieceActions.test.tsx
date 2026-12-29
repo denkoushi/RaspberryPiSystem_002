@@ -5,17 +5,17 @@ import { usePieceChanges } from './usePlanningBoardPieceActions';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
-const mocks = vi.hoisted(() => ({ offline: vi.fn(), enqueue: vi.fn(), split: vi.fn() }));
+const mocks = vi.hoisted(() => ({ offline: vi.fn(), enqueue: vi.fn(), split: vi.fn(), notify: vi.fn(), subscribeRefusal: vi.fn() }));
 vi.mock('./offline/planningBoardOfflineContext', () => ({ usePlanningBoardOffline: mocks.offline }));
 
 const pieces = (count: number) => Array.from({ length: count }, (_, index) => ({ itemId: `piece:${index}`, kind: 'piece', pieceId: `${index}`,
   parentItemId: 'row:a', pieceSetVersion: 1, itemRevision: 'r', fhincd: 'P', plannedQuantity: index ? 1 : 2 }) as GrindingPlanningBoardItem);
 
 const render = (items: GrindingPlanningBoardItem[], localOperationEnabled: boolean, hiddenCompletedItems: GrindingPlanningBoardItem[] = []) => {
-  mocks.offline.mockReturnValue({ gate: { attemptLocal: () => true, generation: () => 0 }, outbox: { enqueue: mocks.enqueue }, localOperationEnabled });
+  mocks.offline.mockReturnValue({ gate: { attemptLocal: () => true, generation: () => 0 }, outbox: { enqueue: mocks.enqueue, subscribeRefusal: mocks.subscribeRefusal }, localOperationEnabled });
   return renderHook(() => usePieceChanges({ interactionLocked: false, writeBlocked: false, bulkReady: true, refreshRequired: false, category: 'cutting',
     currentItemsRef: { current: items }, hiddenCompletedItems, localBase: { dueSource: 'excel' }, pieceMutations: { split: { mutateAsync: mocks.split }, merge: {}, opSplit: {}, opMerge: {} },
-    runItemWrite: async (item: unknown, write: (context: unknown) => unknown) => write({ item: () => item }), notify: vi.fn(), clearPieceCompletion: vi.fn(),
+    runItemWrite: async (item: unknown, write: (context: unknown) => unknown) => write({ item: () => item }), notify: mocks.notify, clearPieceCompletion: vi.fn(),
     setCompletionNotice: vi.fn(), pieceFocusItemIdRef: { current: null }, setSelectedItemIdsByCategory: vi.fn(), setPieceFocusRevision: vi.fn()
   } as unknown as Parameters<typeof usePieceChanges>[0]));
 };
@@ -44,5 +44,17 @@ describe.each([['通常の端末', false], ['ローカル運用の端末', true]
     const { result } = render(items, local);
     await act(async () => { await result.current([items[0]!], [1, 1]); });
     expect(local ? mocks.enqueue : mocks.split).toHaveBeenCalledTimes(1);
+  });
+
+  it('送った後に断られた分割は、送り待ちからの知らせで理由を出す', () => {
+    const unsubscribe = vi.fn();
+    mocks.subscribeRefusal.mockReturnValue(unsubscribe);
+    const view = render(pieces(2), local);
+    view.rerender();
+    expect(mocks.subscribeRefusal).toHaveBeenCalledTimes(local ? 1 : 0);
+    mocks.subscribeRefusal.mock.calls[0]?.[0]();
+    expect(mocks.notify.mock.calls).toEqual(local ? [['片は50までです', 'error']] : []);
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(local ? 1 : 0);
   });
 });

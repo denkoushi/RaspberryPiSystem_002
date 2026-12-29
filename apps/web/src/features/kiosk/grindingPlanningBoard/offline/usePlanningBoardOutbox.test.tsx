@@ -69,6 +69,23 @@ it('requires online maintenance clearance, matching device, site and explicit se
   await act(async () => { expect(await canSend(op)).toBe(false); });
 });
 
+it('passes a refusal on to its subscribers until they leave', async () => {
+  const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, enqueue: vi.fn(), replay: vi.fn()
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 60_000));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  const { refused } = vi.mocked(createPlanningBoardOutbox).mock.calls[0][1];
+  const told = vi.fn(), unsubscribe = view.result.current.subscribeRefusal(told);
+  refused!({} as PlanningBoardOperation);
+  expect(told).toHaveBeenCalledTimes(1);
+  unsubscribe();
+  refused!({} as PlanningBoardOperation);
+  expect(told).toHaveBeenCalledTimes(1);
+});
+
 it('returns the enqueue ID and keeps recent completion replies only for the active store', async () => {
   const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
   vi.mocked(createPlanningBoardOutbox).mockReturnValue({

@@ -753,6 +753,7 @@ it.each([['PIECE_LIMIT_EXCEEDED', 1], ['PIECE_QUANTITY_CONFLICT', 0]])('tells on
   await store().replay();
   await store().replay();
   expect(refused).toHaveBeenCalledTimes(told);
+  expect(send).toHaveBeenCalledTimes(1);
   expect(stored?.operations).toEqual([]);
 });
 });
