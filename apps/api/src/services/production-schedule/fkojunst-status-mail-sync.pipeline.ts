@@ -16,7 +16,12 @@ import {
 import { readFkojunstMailBatches } from './fkojunst-status-mail-source-rows.reader.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-status-mail-critical-lock.js';
 import { parseFkojunstStatusMailFupdteDt } from '../csv-dashboard/csv-dashboard-datetime-parse.js';
-import { buildFkojunstWinnerProcessKey, findFkojunstMailWinnerIdsByMailTriples } from './fkojunst-mail-winner-by-triple.reader.js';
+import {
+  buildFkojunstWinnerProcessKey,
+  findFkojunstMailWinnerIdsByMailTriples,
+  readScheduleWinnerRows,
+  type ScheduleWinnerRow,
+} from './fkojunst-mail-winner-by-triple.reader.js';
 import { buildFkojunstMailStatusKey } from './fkojunst-mail-status-key.js';
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
 import { fetchFkojunstStatusMailGenerationSignals } from './fkojunst-status-mail-generation-signals.js';
@@ -347,17 +352,16 @@ export async function loadFkojunstMailNormalizedRowsFromCsvFile(params: {
   };
 }
 
-async function resolveFkojunstMailWinnerIdByKey(
+async function resolveFkojunstMailWinners(
   client: Pick<Prisma.TransactionClient, '$queryRaw'>,
   dedupedRows: readonly FkojunstMailNormalizedRow[],
-  winnerProcessKeys?: Set<string>
-): Promise<Map<string, string>> {
-  if (dedupedRows.length === 0) {
-    return new Map();
-  }
-  return findFkojunstMailWinnerIdsByMailTriples({
+  scheduleRows?: readonly ScheduleWinnerRow[]
+) {
+  const winnerProcessKeys = new Set<string>();
+  const winnerIdByKey = dedupedRows.length === 0 ? new Map<string, string>() : await findFkojunstMailWinnerIdsByMailTriples({
     client,
     winnerProcessKeys,
+    scheduleRows,
     productionScheduleDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
     triples: dedupedRows.map((row) => ({
       fkojun: row.fkojun,
@@ -365,6 +369,7 @@ async function resolveFkojunstMailWinnerIdByKey(
       fsezono: row.fsezono,
     })),
   });
+  return { winnerIdByKey, winnerProcessKeys };
 }
 
 export function buildFkojunstMailReplacementCreateInputs(
@@ -420,10 +425,10 @@ export function buildFkojunstMailReplacementCreateInputs(
 export async function replaceFkojunstMailProjections(
   tx: Prisma.TransactionClient,
   dedupedRows: readonly FkojunstMailNormalizedRow[],
-  onlyChanged = false
+  onlyChanged = false,
+  winners?: Awaited<ReturnType<typeof resolveFkojunstMailWinners>>
 ) {
-  const winnerProcessKeys = new Set<string>();
-  const winnerIdByKey = await resolveFkojunstMailWinnerIdByKey(tx, dedupedRows, winnerProcessKeys);
+  const { winnerIdByKey, winnerProcessKeys } = winners ?? await resolveFkojunstMailWinners(tx, dedupedRows);
   const { matched, createInputs, resourceSwapEvidenceInputs } =
     buildFkojunstMailReplacementCreateInputs(dedupedRows, winnerIdByKey, winnerProcessKeys);
   const unmatched = dedupedRows.length - matched;
@@ -576,8 +581,12 @@ export async function runFkojunstMailReplacementTransaction(
       let pruned = 0;
       // 変わった行だけを書く(入れ直すと全製番が「変わった」と記録される)。
       const write = async (rows: readonly FkojunstMailNormalizedRow[]) => {
-        await replaceMissingStandardHoursProcesses(tx, rows);
-        const result = await replaceFkojunstMailProjections(tx, rows, true);
+        // 製造番号が増えると write はやり直されるので、外ではなくここで毎回読む。
+        let scheduleRows = rows.length > 0 ? await readScheduleWinnerRows(tx, PRODUCTION_SCHEDULE_DASHBOARD_ID) : undefined;
+        await replaceMissingStandardHoursProcesses(tx, rows, scheduleRows);
+        const winners = await resolveFkojunstMailWinners(tx, rows, scheduleRows);
+        scheduleRows = undefined; // 約21万行を、次の大きな読みの前に手放す。
+        const result = await replaceFkojunstMailProjections(tx, rows, true, winners);
         matched = result.matched;
         upserted += result.upserted;
         pruned += result.pruned;
