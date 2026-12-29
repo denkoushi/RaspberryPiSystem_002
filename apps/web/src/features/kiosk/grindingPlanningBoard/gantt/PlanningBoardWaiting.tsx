@@ -48,7 +48,8 @@ export function PlanningBoardWaiting({ refreshRequired, pendingDue = noPendingDu
           className={refreshRequired ? '[&_[data-gantt-bar-item]]:cursor-not-allowed [&_[data-gantt-bar-item]]:opacity-70' : undefined}>
           {children}
         </div>
-        {switching && !readError && <EmptyLanes nowMs={nowMs} />}
+        {switching && <EmptyLanes nowMs={nowMs} />}
+        {switching && readError && <p className="absolute left-[59px] top-[45px] text-sm text-rose-200">一覧を読み込めませんでした。</p>}
       </div>
     </PendingDueContext.Provider>
   </RefreshContext.Provider>;

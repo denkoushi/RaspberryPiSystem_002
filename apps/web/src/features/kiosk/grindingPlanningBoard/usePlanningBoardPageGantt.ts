@@ -77,7 +77,7 @@ type Options = {
   enqueueOverrides: (
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
     label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>,
-    orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; onRefused?: (reason: OrderRefusal) => void; onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
+    orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; awaitable?: boolean; onRefused?: (reason: OrderRefusal) => void; onSaved: (result?: PlanningBoardWriteResult, sentLanes?: ReadonlyMap<string, string>) => void | false },
     onSaved?: () => void, onDiscarded?: () => void
   ) => boolean;
   setResourceOrderHistory: Dispatch<SetStateAction<ResourceOrderHistory[]>>;
@@ -323,7 +323,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       reported = true;
       notify('資源CDは変更済み、順番は未保存', 'error');
     };
-    const legacy = () => enqueueOverrides([item], [request], '資源CD', undefined, undefined, { moveKey, onSaved: (saved, sentLanes) => {
+    const legacy = () => enqueueOverrides([item], [request], '資源CD', undefined, undefined, { moveKey, awaitable: !order && pending, onSaved: (saved, sentLanes) => {
       if (!order || fromShelf) rememberMove(saved);
       if (!order) return;
       order.arrivedIds = [item.itemId];
@@ -344,7 +344,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     } }, undefined, order ? reportPartial : undefined);
     const placed = order ? placements.drop(seen, order, before[0]!, rememberMove, legacy, moveKey) : undefined;
     if (placed !== undefined) return reportOrder(placed, 'move');
-    if (pending) return reportOrder('seiban', 'move');
+    if (order && pending) return reportOrder('seiban', 'move');
     legacy();
   };
   const sortResourceOrdersByDue = () => {
@@ -439,10 +439,10 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       if (!gate.attemptLocal()) return;
       const changes = preview.resourceChanges;
       const originals = changes.map(change => currentItemsRef.current.find(item => item.itemId === change.itemId));
-      if (originals.some((item, index) => !item || item.isCompleted || item.orderPinned || item.entered || item.specialDue ||
-        !canMoveResource(item, changes[index]!.resourceCd) || hasPendingSeiban(item.fseiban, true))) {
-        setOrderPreview(null);
-        return reportOrder(originals.some(item => item && hasPendingSeiban(item.fseiban, true)) ? 'seiban' : 'changed', 'sort');
+      const targetsChanged = originals.some((item, index) => !item || item.isCompleted || item.orderPinned || item.entered || item.specialDue ||
+        !canMoveResource(item, changes[index]!.resourceCd));
+      if (targetsChanged || originals.some(item => hasPendingSeiban(item!.fseiban, true))) {
+        setOrderPreview(null); return reportOrder(targetsChanged ? 'changed' : 'seiban', 'sort');
       }
       const resources = [...new Set(changes.flatMap(change => [change.previousResourceCd ?? '未設定', change.resourceCd]))];
       const before = resources.map(snapshotResourceOrder);
@@ -552,10 +552,10 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     };
     if (restores.size) {
       const items = restoredItems.filter(item => restores.has(item.itemId));
-      if (items.length !== restores.size || items.some(item => item.isCompleted || hasPendingSeiban(item.fseiban, true))) {
-        if (items.some(item => hasPendingSeiban(item.fseiban, true))) return void reportOrder('seiban', 'undo');
+      if (items.length !== restores.size || items.some(item => item.isCompleted)) {
         notify('対象の工程が変わったため移動を戻せません。表示を確認してください。', 'error'); return;
       }
+      if (items.some(item => hasPendingSeiban(item.fseiban, true))) return void reportOrder('seiban', 'undo');
       const requests = items.map(item => resourceRestoreRequest(restores.get(item.itemId)!, item));
       const byId = new Map(requests.map(request => [request.itemId, request]));
       restoredItems = restoredItems.map(item => byId.has(item.itemId) ? applyOptimisticOverride(item, byId.get(item.itemId)!) : item);

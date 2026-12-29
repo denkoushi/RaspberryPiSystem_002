@@ -476,6 +476,21 @@ describe('planning board offline page', () => {
     expect(control.outbox!.operations).toHaveLength(0);
   });
 
+  it('ローカル運用では同じ製番の全体の保存中、順位は今までどおり受け付けない', async () => {
+    const original = writeQueueHook.usePlanningBoardWriteQueue;
+    let queue!: ReturnType<typeof original>;
+    vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation(options => { queue = original(options); return queue; });
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
+    await advance();
+    act(() => { queue.enqueue({ label: '納期', wholeSeiban: true, seibans: ['26-1041'], itemIds: [], apply: display => display, save: () => new Promise(() => undefined) }); });
+    expect(queue.hasPendingSeiban('26-1041', true)).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '部品Aの個別指定' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '順位を選択' })).getByRole('button', { name: '2', exact: true }));
+    await advance();
+    expect(control.outbox?.operations ?? []).toEqual([]);
+  });
+
   it('saves completion and undo while the offline-enabled board read is stalled', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue(response({ rowData: {} }));
     await mount(true, false, false);

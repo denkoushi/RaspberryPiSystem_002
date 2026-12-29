@@ -416,6 +416,31 @@ describe('part-measurement templates API', () => {
     }
   });
 
+  it('returns the session resource on the paper report of a shared Mishima drawing', async () => {
+    const suffix = randomUUID().slice(0, 8).toUpperCase();
+    const row = { productNo: `S${suffix}`, fseiban: suffix, fhincd: `FH-${suffix}`, resourceCd: `A-${suffix}` };
+    const scheduleRowId = await seedProductionScheduleRow(row);
+    const master = await prisma.productionScheduleResourceMaster.create({
+      data: { resourceCd: row.resourceCd, resourceName: '仙台', resourceClassCd: 'M', resourceGroupCd: 'S-01' }
+    });
+    try {
+      const template = await createMishimaDrawing(row.fhincd, `B-${suffix}`);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/part-measurement/self-inspection/paper-reports/issue',
+        headers: createAuthHeader(adminToken),
+        payload: { ...row, scheduleRowId, templateId: template.id, fhinmei: '自主検査品' }
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().report.resourceCd).toBe(row.resourceCd);
+      expect(response.json().template.resourceCd).toBe(template.resourceCd);
+    } finally {
+      await prisma.selfInspectionSession.deleteMany({ where: { scheduleRowId } });
+      await prisma.csvDashboardRow.delete({ where: { id: scheduleRowId } });
+      await prisma.productionScheduleResourceMaster.delete({ where: { id: master.id } });
+    }
+  });
+
   it.each(['current', 'new version', 'other resource only', 'conflicting start'])(
     'handles a Sendai session with a Mishima drawing: %s', async (scenario) => {
       const suffix = randomUUID().slice(0, 8).toUpperCase();

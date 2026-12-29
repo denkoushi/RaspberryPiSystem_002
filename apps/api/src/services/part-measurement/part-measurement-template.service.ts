@@ -1449,12 +1449,12 @@ export class PartMeasurementTemplateService {
     const conflictMessage = '変更先の工程に同じ品番・資源のテンプレートが既に存在します';
     try {
       await prisma.$transaction(async (tx) => {
-        // 停止後も最新版にグループIDが残る。個別改版で外れた資源は最新版で判定する。
+        // 資源ごとの所属は有効な版で判定し、有効な版が無ければ最大の版で判定する（停止後もグループIDが残る）。
         const latestVersions = source.siblingGroupId
           ? await tx.partMeasurementTemplate.findMany({
               where: { ...scope, processGroup: currentProcessGroup },
               select: { resourceCd: true, siblingGroupId: true },
-              orderBy: { version: 'desc' },
+              orderBy: [{ isActive: 'desc' }, { version: 'desc' }],
               distinct: ['resourceCd']
             })
           : [];

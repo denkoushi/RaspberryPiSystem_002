@@ -7,7 +7,10 @@ import { isUnassignedProductionSeiban } from '../../../production-schedule/row-r
 import { resolveProductionSchedulePlannedQuantity } from '../../../production-schedule/self-inspection-schedule-eligibility.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../../../production-schedule/seiban-machine-display-names.service.js';
 import { normalizeSeibanMachineNameForPersistence } from '../../../production-schedule/seiban-machine-name-state.js';
-import { verifyProductionScheduleRowOrThrow } from '../../../production-schedule/verify-production-schedule-row.js';
+import {
+  assertScheduleRowNotSupersededOrThrow,
+  verifyProductionScheduleRowOrThrow
+} from '../../../production-schedule/verify-production-schedule-row.js';
 import { partMeasurementTemplateFullInclude } from '../../part-measurement-template-include.js';
 import { lockSelfInspectionItemBusinessKey } from '../../self-inspection-item-lock.repository.js';
 import { selfInspectionInvalidationConflict } from '../../self-inspection-invalidation-errors.js';
@@ -130,6 +133,8 @@ export async function resolveOrCreateSelfInspectionSession(
     supplement?.plannedQuantity ?? null
   );
   if (plannedQuantity == null) {
+    // 振り直しで指示数も消えた行では、検索し直す案内を先に出す
+    await assertScheduleRowNotSupersededOrThrow(prisma, scheduleRowId);
     throw new ApiError(400, '指示数が補助データにないため自主検査を開始できません');
   }
   const expectedEntryCount = resolveExpectedEntryCount(
@@ -157,6 +162,13 @@ export async function resolveOrCreateSelfInspectionSession(
     });
     if (invalidation) {
       throw selfInspectionInvalidationConflict('削除済みの自主検査アイテムは再開始できません');
+    }
+    const existingSession = await tx.selfInspectionSession.findUnique({
+      where: { sessionBusinessKey },
+      select: { id: true }
+    });
+    if (!existingSession) {
+      await assertScheduleRowNotSupersededOrThrow(tx, scheduleRowId);
     }
     const startedSession = await tx.selfInspectionSession.upsert({
       where: { sessionBusinessKey },

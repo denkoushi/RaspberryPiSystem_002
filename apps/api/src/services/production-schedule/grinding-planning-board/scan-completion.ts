@@ -11,9 +11,8 @@ import { setProductionScheduleRowCompletionIntent } from '../production-schedule
 import { setSessakuPieceCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { alignPlanningBoardMountTiming } from './mount-auto-completion.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
-import { readWinnerRowsByIds } from './source.js';
 import { laterChanges } from './target-changes.js';
-import { discoverGrindingScanArrivalSource, grindingScanItems, readGrindingScanArrivalState, readRecordedArrivals } from './write-scan-arrival.js';
+import { assertGrindingScanSource, discoverGrindingScanArrivalSource, grindingScanItems, readGrindingScanArrivalState, readRecordedArrivals } from './write-scan-arrival.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
 
 // The candidate list and the completion write read the board the same way, piece overrides included.
@@ -81,9 +80,7 @@ export async function setGrindingScanCompletion(params: {
 
   // Both writers hold the same parent row lock as arrival writes and undos until commit.
   const verify = async (tx: Prisma.TransactionClient, sourceRowId: string) => {
-    if (!source || (await readWinnerRowsByIds(tx, source.sourceRowIds)).length !== source.sourceRowIds.length) {
-      throw new ApiError(409, '日程データが更新されました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
-    }
+    await assertGrindingScanSource(tx, source);
     const items = await firstGrindingItems(orderNumber, siteKey, source, tx);
     const current = find(items);
     if (!current || current.sourceRowId !== sourceRowId) {
