@@ -12,6 +12,7 @@ import {
   isSelfInspectionLotEntryRegistrationCompleteForPolicy,
   type SelfInspectionRegistrationRequirementPolicy
 } from '../self-inspection-registration-policy.service.js';
+import { measurementConfirmationSelect, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
 import { partMeasurementTemplateFullInclude } from '../part-measurement-template-include.js';
 import {
   entrySlotLabelFromKind,
@@ -73,8 +74,9 @@ export const listSessionsSummaryInclude = {
 
 export const recordApprovalSessionInclude = {
   measurementOperations: {
-    where: { authentication: { employeeNfcTagUidSnapshot: null } },
-    select: { mode: true, entryIndex: true }
+    where: { operationKind: 'ENTRY_CONFIRMED', entryIndex: { not: null } },
+    orderBy: { occurredAt: 'desc' },
+    select: { mode: true, ...measurementConfirmationSelect }
   },
   template: { include: partMeasurementTemplateFullInclude },
   entries: {
@@ -484,16 +486,19 @@ function isSelfInspectionInspectorEntryRegistrationCompleteForPolicy(
   );
 }
 
-// 名前確認で入力した件・モードだけ、入力時と同じく計測機器を任意とする。
 function approvalEntryPolicy(
   session: RecordApprovalSessionSource,
   policy: SelfInspectionRegistrationRequirementPolicy,
-  entryIndex: number,
-  mode: 'OPERATOR' | 'INSPECTOR'
+  entry: RecordApprovalSessionSource['entries'][number] | RecordApprovalSessionSource['inspectorEntries'][number]
 ) {
-  return policy.requireMeasuringInstrumentTag &&
-    session.measurementOperations?.some(op => op.mode === mode && op.entryIndex === entryIndex)
-    ? { requireMeasuringInstrumentTag: false } : policy;
+  if (!policy.requireMeasuringInstrumentTag) return policy;
+  const inspector = 'inspectorEmployeeId' in entry;
+  const mode = inspector ? 'INSPECTOR' : 'OPERATOR';
+  const history = session.measurementOperations?.filter(op => op.mode === mode && op.entryIndex === entry.entryIndex) ?? [];
+  return registrationPolicyForLastMeasurement(
+    policy, mode, history, inspector ? entry.inspectorEmployeeId : entry.createdByEmployeeId,
+    inspector && entry.values.some(value => value.finalJudgementStatus != null)
+  );
 }
 
 export function buildRecordApprovalReadiness(
@@ -546,7 +551,7 @@ export function buildRecordApprovalReadiness(
     if (
       !isSelfInspectionLotEntryRegistrationCompleteForPolicy(
         { ...entry, measuringInstrumentUsageCount: entry.instrumentUsages.length },
-        approvalEntryPolicy(session, registrationPolicy, slot.entryIndex, 'OPERATOR')
+        approvalEntryPolicy(session, registrationPolicy, entry)
       )
     ) {
       incompleteRegistrationEntryCount += 1;
@@ -584,7 +589,7 @@ export function buildRecordApprovalReadiness(
       if (
         !isSelfInspectionInspectorEntryRegistrationCompleteForPolicy(
           inspectorEntry,
-          approvalEntryPolicy(session, registrationPolicy, slot.entryIndex, 'INSPECTOR')
+          approvalEntryPolicy(session, registrationPolicy, inspectorEntry)
         )
       ) {
         inspectorIncompleteRegistrationEntryCount += 1;
@@ -712,7 +717,7 @@ export function serializeRecordApprovalEntryDetail(
   const registrationComplete = entry
     ? isSelfInspectionLotEntryRegistrationCompleteForPolicy(
         { ...entry, measuringInstrumentUsageCount: entry.instrumentUsages.length },
-        approvalEntryPolicy(session, registrationPolicy, slot.entryIndex, 'OPERATOR')
+        approvalEntryPolicy(session, registrationPolicy, entry)
       )
     : false;
   const state = !entry || !isConfirmed(entry.persistenceStatus) || hasMissingValue

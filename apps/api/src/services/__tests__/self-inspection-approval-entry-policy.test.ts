@@ -8,7 +8,6 @@ import {
 function readinessWithoutInstrument(
   measurementOperations: RecordApprovalSessionSource['measurementOperations']
 ) {
-  // recordApprovalSessionInclude は名前確認の操作だけを取得する。
   const session = {
     plannedQuantity: 1,
     template: {
@@ -27,17 +26,22 @@ function readinessWithoutInstrument(
   return buildRecordApprovalReadiness(session, { requireMeasuringInstrumentTag: true });
 }
 
+const nameConfirmation = {
+  occurredAt: new Date(),
+  authentication: { employeeId: 'employee-1', employeeNfcTagUidSnapshot: null }
+};
+
 describe('approvalEntryPolicy', () => {
   it('名前確認で入力した件は計測機器が任意になる', () => {
-    const readiness = readinessWithoutInstrument([{ mode: 'OPERATOR', entryIndex: 0 }]);
+    const readiness = readinessWithoutInstrument([{ ...nameConfirmation, mode: 'OPERATOR', entryIndex: 0 }]);
     expect(readiness.incompleteRegistrationEntryCount).toBe(0);
     expect(readiness.state).toBe('approvable');
   });
 
   it('NFCで入力した件は別の件やモードに名前確認があっても計測機器が必須のまま', () => {
     const readiness = readinessWithoutInstrument([
-      { mode: 'OPERATOR', entryIndex: 1 },
-      { mode: 'INSPECTOR', entryIndex: 0 }
+      { ...nameConfirmation, mode: 'OPERATOR', entryIndex: 1 },
+      { ...nameConfirmation, mode: 'INSPECTOR', entryIndex: 0 }
     ]);
     expect(readiness.incompleteRegistrationEntryCount).toBe(1);
     expect(readiness.state).toBe('registration_incomplete');

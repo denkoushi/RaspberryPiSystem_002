@@ -55,6 +55,32 @@ export async function registrationPolicyForDevice(
   return (await isNameAuthDevice(db, clientDeviceId)) ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
 }
 
+export const measurementConfirmationSelect = {
+  entryIndex: true,
+  occurredAt: true,
+  authentication: { select: { employeeId: true, employeeNfcTagUidSnapshot: true } }
+} as const;
+
+/** 同じ件・役割の確定履歴を新しい順に受け取る。 */
+export function registrationPolicyForLastMeasurement(
+  policy: SelfInspectionRegistrationRequirementPolicy,
+  mode: SelfInspectionMeasurementActorMode,
+  history: Prisma.SelfInspectionMeasurementOperationGetPayload<{ select: typeof measurementConfirmationSelect }>[],
+  employeeId: string | null,
+  judged = false
+) {
+  if (!policy.requireMeasuringInstrumentTag) return policy;
+  // 最終判定は一度だけで、判定後は再測定できない。判定分を除いて測定者と照合する。
+  const index = judged ? 1 : 0;
+  const measurement = history[index];
+  if (!employeeId || !measurement || measurement.authentication.employeeNfcTagUidSnapshot !== null) return policy;
+  if (mode === 'INSPECTOR' && measurement.authentication.employeeId !== employeeId) return policy;
+  // 確定の順序が分からないときは免除しない。
+  if (history[index + 1]?.occurredAt.getTime() === measurement.occurredAt.getTime() ||
+      (judged && history[0]?.occurredAt.getTime() === measurement.occurredAt.getTime())) return policy;
+  return { requireMeasuringInstrumentTag: false };
+}
+
 /** 確認時点の社員・端末・モードを不変に記録する。 */
 export async function createMeasurementActorAuthentication(
   db: Prisma.TransactionClient,

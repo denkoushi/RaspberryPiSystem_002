@@ -10,6 +10,7 @@ import {
   isSelfInspectionLotEntryRegistrationCompleteForPolicy,
   type SelfInspectionRegistrationRequirementPolicy
 } from '../self-inspection-registration-policy.service.js';
+import { measurementConfirmationSelect, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
 import { confirmedWhere } from './entry-persistence-status.js';
 import {
   assertDecimalPlacesWithinLimit,
@@ -228,11 +229,7 @@ async function loadEntryRegistrationPolicy(
     ? await db.selfInspectionMeasurementOperation.findMany({
         where: { sessionId, mode, operationKind: 'ENTRY_CONFIRMED', entryIndex: { not: null } },
         orderBy: { occurredAt: 'desc' },
-        select: {
-          entryIndex: true,
-          occurredAt: true,
-          authentication: { select: { employeeId: true, employeeNfcTagUidSnapshot: true } }
-        }
+        select: measurementConfirmationSelect
       })
     : [];
   const byIndex = new Map<number, typeof confirmations>();
@@ -242,18 +239,8 @@ async function loadEntryRegistrationPolicy(
     history.push(operation);
     byIndex.set(operation.entryIndex, history);
   }
-  return (entryIndex: number, employeeId: string | null, judged = false) => {
-    const history = byIndex.get(entryIndex);
-    // 最終判定は一度だけで、判定後は再測定できない。判定分を除いて測定者と照合する。
-    const index = judged ? 1 : 0;
-    const measurement = history?.[index];
-    if (!employeeId || !measurement || measurement.authentication.employeeNfcTagUidSnapshot !== null) return policy;
-    if (mode === 'INSPECTOR' && measurement.authentication.employeeId !== employeeId) return policy;
-    // 確定の順序が分からないときは免除しない。
-    if (history?.[index + 1]?.occurredAt.getTime() === measurement.occurredAt.getTime() ||
-        (judged && history?.[0]?.occurredAt.getTime() === measurement.occurredAt.getTime())) return policy;
-    return { requireMeasuringInstrumentTag: false };
-  };
+  return (entryIndex: number, employeeId: string | null, judged = false) =>
+    registrationPolicyForLastMeasurement(policy, mode, byIndex.get(entryIndex) ?? [], employeeId, judged);
 }
 
 export async function assertAllEntriesHaveRegistration(

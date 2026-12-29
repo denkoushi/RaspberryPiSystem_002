@@ -5,6 +5,7 @@ import { prisma } from '../../lib/prisma.js';
 import { updateSelfInspectionRegistrationPolicy } from '../../services/part-measurement/self-inspection-registration-policy.service.js';
 import { saveInspectorEntry, saveInspectorJudgements } from '../../services/part-measurement/self-inspection/inspector-entry.js';
 import { createMeasurementActorAuthentication } from '../../services/part-measurement/self-inspection/measurement-actor-authentication.js';
+import { buildRecordApprovalReadiness, recordApprovalSessionInclude } from '../../services/part-measurement/self-inspection/serialization.js';
 import { createSelfInspectionEntry } from '../../services/part-measurement/self-inspection/use-cases/operator-entry.js';
 import { completeSelfInspectionSession } from '../../services/part-measurement/self-inspection/use-cases/session-completion.js';
 import { createTestClientDevice, createTestEmployee } from './helpers.js';
@@ -212,7 +213,13 @@ describe('self-inspection name authentication for tablets', () => {
       await updateSelfInspectionRegistrationPolicy({ requireMeasuringInstrumentTag: true });
       return completeSelfInspectionSession(session.id);
     }
-    return { measure, inspect, complete };
+    async function readiness() {
+      const record = await prisma.selfInspectionSession.findUniqueOrThrow({
+        where: { id: session.id }, include: recordApprovalSessionInclude
+      });
+      return buildRecordApprovalReadiness(record, { requireMeasuringInstrumentTag: true });
+    }
+    return { measure, inspect, complete, readiness };
   }
 
   it('作業者が社員証なら検査員が名前でも作業者の点検を求める', async () => {
@@ -239,11 +246,12 @@ describe('self-inspection name authentication for tablets', () => {
   });
 
   it('名前で確定後に社員証で確定し直した件は点検を求める', async () => {
-    const { measure, complete } = await prepareMeasurements();
+    const { measure, complete, readiness } = await prepareMeasurements();
     await measure(0, true);
     await updateSelfInspectionRegistrationPolicy({ requireMeasuringInstrumentTag: false });
     await measure(0, false);
     await expect(complete()).rejects.toThrow('入力件 1 の計測機器の使用前点検が未登録のため完了できません');
+    expect((await readiness()).incompleteRegistrationEntryCount).toBe(1);
   });
 
   it.each([false, true])('名前で測定後に社員証で最終判定しても免除する（同一人物=%s）', async (samePerson) => {
@@ -254,11 +262,12 @@ describe('self-inspection name authentication for tablets', () => {
   });
 
   it.each([false, true])('社員証で測定後に名前で最終判定しても点検を求める（同一人物=%s）', async (samePerson) => {
-    const { measure, inspect, complete } = await prepareMeasurements();
+    const { measure, inspect, complete, readiness } = await prepareMeasurements();
     await measure(0, true, true);
     await updateSelfInspectionRegistrationPolicy({ requireMeasuringInstrumentTag: false });
     await inspect(false, true, samePerson);
     await expect(complete()).rejects.toThrow('検査員入力件 1 の計測機器の使用前点検が未登録のため完了できません');
+    expect((await readiness()).inspectorIncompleteRegistrationEntryCount).toBe(1);
   });
 
   it('rejects name authentication from kiosks, disabled devices and unknown keys', async () => {
