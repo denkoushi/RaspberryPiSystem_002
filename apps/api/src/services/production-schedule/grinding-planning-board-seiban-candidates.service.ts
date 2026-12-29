@@ -73,8 +73,6 @@ export const PLANNING_BOARD_SEIBAN_CANDIDATE_MONTHS_AHEAD = 3;
 const fseibanExpression = Prisma.sql`BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')`;
 const rowDue = Prisma.sql`COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate")`;
 const earliestDue = Prisma.sql`MIN(${rowDue})`;
-const countedRows = Prisma.sql`"CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-          AND ${Prisma.raw(buildMaxProductNoCountedRowCondition('CsvDashboardRow'))}`;
 const scheduleDueJoins = Prisma.sql`
     LEFT JOIN "ProductionScheduleRowNote" AS "n"
       ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
@@ -140,6 +138,8 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     : Prisma.empty;
   const from = dateFromYmd(rangeStart);
   const to = dateFromYmd(rangeEnd);
+  const countedRows = Prisma.sql`"CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          AND ${Prisma.raw(buildMaxProductNoCountedRowCondition('CsvDashboardRow'))}`;
 
   // The order and shown date use the registered seiban due (readSeibanRegistrationDates): the Excel parts-complete
   // date first, else the earliest due over every row of the seiban. A seiban is offered when that date falls in
