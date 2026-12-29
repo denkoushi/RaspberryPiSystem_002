@@ -449,12 +449,7 @@ async function readArrivalFields(page: readonly GrindingPlanningBoardItem[], sit
     const manuallyArrived = isFirstProcess ? firstProcessState === 'arrived' : manualArrivalDate !== null;
     const arrivedWithoutManual = isFirstProcess ? unmarkedFirstArrived
       : outsourced === 'pending' ? Boolean(placement) : (arrivalById.get(item.itemId)?.arrived ?? true);
-    let arrived = isFirstProcess ? firstProcessArrived : manuallyArrived || arrivedWithoutManual;
-    if (outsourced === 'pending') {
-      arrived = manuallyArrived || Boolean(placement) || (isFirstProcess && verifiedAt != null);
-    } else if (outsourced === 'done' && isFirstProcess) {
-      arrived = firstProcessState !== 'excluded';
-    }
+    const arrived = isFirstProcess ? firstProcessArrived : manuallyArrived || arrivedWithoutManual;
     return {
       isFirstProcess,
       firstProcessState,

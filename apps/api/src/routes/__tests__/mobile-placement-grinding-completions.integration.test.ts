@@ -161,8 +161,9 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
     const item = await boardItem();
     expect(item.placement?.shelves[0]?.placedAt).toBe(saved.updatedAt.toISOString());
     expect(item).toMatchObject({ firstProcessState: offset > 0 ? null : 'excluded', arrived: offset > 0 });
+    // Clearing the exclusion is not a recorded arrival: the scanner still asks for one first.
     const { readRecordedArrivals } = await import('../../services/production-schedule/grinding-planning-board/write-scan-arrival.js');
-    expect((await readRecordedArrivals(siteKey, [item], prisma))(item)).toBe(offset > 0);
+    expect((await readRecordedArrivals(siteKey, [item], prisma))(item)).toBe(false);
     expect(await saveFirstProcess('arrived', time + 2000, offset > 0 ? null : 'excluded')).toMatchObject({ firstProcessState: 'arrived' });
   });
 
@@ -212,7 +213,7 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
       await scanArrival();
     });
 
-    it('counts an exclusion cleared by a later match as a recorded arrival', async () => {
+    it('a later match uncovers only an arrival recorded under the exclusion', async () => {
       const { readRecordedArrivals } = await import('../../services/production-schedule/grinding-planning-board/write-scan-arrival.js');
       const item = await currentItem();
       const time = Date.now() - 5000;
@@ -222,7 +223,8 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
       await saveFirstProcess('excluded', time, 'arrived');
       expect((await readRecordedArrivals(siteKey, [item], prisma))(item)).toBe(false);
       await verifyAt(time + 1000);
-      expect((await readRecordedArrivals(siteKey, [item], prisma))(item)).toBe(true);
+      // The piece still has its parent's arrival; the row's own arrival was replaced by the exclusion.
+      expect((await readRecordedArrivals(siteKey, [item], prisma))(item)).toBe(kind === 'piece');
     });
 
     it('completes using the scanned parent arrival alone', async () => {

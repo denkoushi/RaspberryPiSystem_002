@@ -661,6 +661,19 @@ describe('grinding planning board service orchestration', () => {
       expect(response.items[0]?.arrivedWithoutManual).toBe(first ? response.items[0]?.firstProcessState ? unmarkedFirst : undefined : outsourced === 'pending' ? placed : processArrived);
     });
 
+  it('keeps an excluded first process absent when its order is still outsourced and was placed before', async () => {
+    mocks.findOutsourcedRoutingArrivalByItemId.mockResolvedValue(new Map([['row:item-a', 'pending']]));
+    vi.mocked(enrichRowsWithProcessArrival).mockImplementationOnce(async (rows) => rows.map((row) => ({ ...row, arrived: true, isFirstProcess: true })));
+    mocks.prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany.mockResolvedValue([
+      { itemKey: 'row:item-a', state: 'excluded', recordedAt: new Date('2026-11-03T00:00:00Z') }
+    ]);
+    mocks.prisma.orderPlacementBranchState.findMany.mockResolvedValue([
+      { manufacturingOrderBarcodeRaw: '1', shelfCodeRaw: 'A', updatedAt: new Date('2026-11-02T00:00:00Z') }
+    ]);
+    const response = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'resource' });
+    expect(response.items[0]).toMatchObject({ firstProcessState: 'excluded', arrived: false });
+  });
+
   it('refreshes outsourced routing on snapshot and warm reads without changing cached items or revisions', async () => {
     const snapshotStore = createStore();
     const params = { siteKey: 'site-a', category: 'grinding' as const, view: 'resource' as const, snapshotStore, pageSize: 1 };

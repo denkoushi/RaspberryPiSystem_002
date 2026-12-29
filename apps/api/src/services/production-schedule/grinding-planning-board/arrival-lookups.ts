@@ -131,16 +131,18 @@ export async function firstProcessArrivalResolver(
   const manualFor = (item: GrindingPlanningBoardItem) => {
     const own = byKey.get(item.itemId);
     const parent = item.parentItemId ? byKey.get(item.parentItemId) : undefined;
-    return parent && (!own || parent.recordedAt > own.recordedAt) ? parent : own;
+    return { latest: parent && (!own || parent.recordedAt > own.recordedAt) ? parent : own,
+      hasArrived: own?.state === 'arrived' || parent?.state === 'arrived' };
   };
-  const products = [...new Set(items.filter(item => manualFor(item)?.state === 'excluded')
+  const products = [...new Set(items.filter(item => manualFor(item).latest?.state === 'excluded')
     .map(item => item.productNo.trim()).filter(Boolean))];
   const placed = await findLatestPlacementByProductNo(products, client);
   const verified = verifyMatches ?? await findLatestVerifyMatchByProductNo(products, client);
   return (item: GrindingPlanningBoardItem) => {
-    const manual = manualFor(item);
+    const { latest, hasArrived } = manualFor(item);
     const product = item.productNo.trim();
-    const state = resolveFirstProcessState(manual, placed.get(product), verified.get(product));
-    return { state, recorded: state === 'arrived' || (manual?.state === 'excluded' && state === null) };
+    const state = resolveFirstProcessState(latest, placed.get(product), verified.get(product));
+    // A placement or a match that clears an exclusion only uncovers an arrival recorded under it; it is not one itself.
+    return { state, recorded: hasArrived && state !== 'excluded' };
   };
 }
