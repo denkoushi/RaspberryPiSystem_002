@@ -1615,6 +1615,9 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it('keeps no board between the first and the preceding one after three rounds of five different page refreshes', async () => {
+    // React's development build keeps the closures that created each element (_debugStack). When the
+    // clock reads about 16:00-16:15 JST, that record of one button holds an old board. The production build has no such record.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T02:00:00Z') });
     v8.setFlagsFromString('--expose_gc');
     const collect = vm.runInNewContext('gc') as () => void;
     vi.spyOn(machineSignalApi, 'getMachineSignalResourceUptime').mockResolvedValue({ endDate: null, days: 30, resources: [] });
