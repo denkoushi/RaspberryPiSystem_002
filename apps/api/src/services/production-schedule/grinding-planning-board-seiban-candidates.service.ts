@@ -71,18 +71,8 @@ export function resolveSeibanCandidateDateRange(today: string, monthsAhead = 1):
 export const PLANNING_BOARD_SEIBAN_CANDIDATE_MONTHS_AHEAD = 3;
 
 const fseibanExpression = Prisma.sql`BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')`;
-/** Where a row's due comes from, first match wins. The candidates' window lookup reads the same list, so a new source reaches both. */
-const rowDueSources = [
-  { alias: Prisma.sql`"seibanDue"`, due: Prisma.sql`"seibanDue"."dueDate"`,
-    seibans: Prisma.sql`SELECT "seibanDue"."fseiban" FROM "ProductionScheduleSeibanDueDate" AS "seibanDue"` },
-  { alias: Prisma.sql`"n"`, due: Prisma.sql`"n"."dueDate"`,
-    seibans: Prisma.sql`SELECT ${fseibanExpression} FROM "ProductionScheduleRowNote" AS "n"
-      JOIN "CsvDashboardRow" ON "CsvDashboardRow"."id" = "n"."csvDashboardRowId"` },
-  { alias: Prisma.sql`"supplement"`, due: Prisma.sql`"supplement"."plannedEndDate"`,
-    seibans: Prisma.sql`SELECT ${fseibanExpression} FROM "ProductionScheduleOrderSupplement" AS "supplement"
-      JOIN "CsvDashboardRow" ON "CsvDashboardRow"."id" = "supplement"."csvDashboardRowId"` }
-];
-const earliestDue = Prisma.sql`MIN(COALESCE(${Prisma.join(rowDueSources.map(({ due }) => due), ', ')}))`;
+const rowDue = Prisma.sql`COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate")`;
+const earliestDue = Prisma.sql`MIN(${rowDue})`;
 const scheduleDueJoins = Prisma.sql`
     LEFT JOIN "ProductionScheduleRowNote" AS "n"
       ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
@@ -148,6 +138,8 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
     : Prisma.empty;
   const from = dateFromYmd(rangeStart);
   const to = dateFromYmd(rangeEnd);
+  const countedRows = Prisma.sql`"CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          AND ${Prisma.raw(buildMaxProductNoCountedRowCondition('CsvDashboardRow'))}`;
 
   // The order and shown date use the registered seiban due (readSeibanRegistrationDates): the Excel parts-complete
   // date first, else the earliest due over every row of the seiban. A seiban is offered when that date falls in
@@ -158,21 +150,27 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
   // The planner's estimate for these reads is high enough that JIT setup alone costs 0.2-0.3s.
   const rows = await prisma.$transaction(async (tx) => {
     await disableJit(tx);
-    // Misses no candidate: a row's due is one of these dates, so a minimum inside the window means some row of
-    // the seiban has a date inside it. With an Excel date, that date alone decides.
+    // Misses no candidate: a minimum inside the window means some row of the seiban has its due inside it. With an
+    // Excel date, that date alone decides.
+    // Start from the schedule rows, not from the dates: the board's own reads keep every schedule row in memory, but
+    // not the primary key, and looking up 32,000 rows by id read 18,000 of its pages from disk (8s on the Pi5) each
+    // time nobody had opened this list for a while.
     const windowSeibans = await perf.measure('windowSeibans', () => tx.$queryRaw<Array<{ fseiban: string }>>(Prisma.sql`
       SELECT "fseiban" FROM (
         SELECT "fseiban" FROM "ProductionScheduleDScheduleMinutes"
         WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
           AND "partsCompleteDate" >= ${from} AND "partsCompleteDate" <= ${to}
-        ${Prisma.join(rowDueSources.map(({ alias, due, seibans }) => Prisma.sql`UNION ${seibans}
-        WHERE ${alias}."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND ${due} >= ${from} AND ${due} <= ${to}`), '\n        ')}
+        UNION
+        SELECT ${fseibanExpression} FROM "CsvDashboardRow"
+        ${scheduleDueJoins}
+        WHERE ${countedRows}
+        GROUP BY ${fseibanExpression}
+        HAVING BOOL_OR(${rowDue} >= ${from} AND ${rowDue} <= ${to})
       ) AS "dated"
       WHERE NULLIF("fseiban", '') IS NOT NULL
     `));
     if (windowSeibans.length === 0) return [];
-    const windowRows = Prisma.sql`"CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-          AND ${Prisma.raw(buildMaxProductNoCountedRowCondition('CsvDashboardRow'))}
+    const windowRows = Prisma.sql`${countedRows}
           AND ${fseibanExpression} = ANY(${windowSeibans.map((row) => row.fseiban)}::text[])`;
     // Rows sharing one order key are rare (an import before its cleanup), and looking for a preferred row per row
     // is over half of the whole read. Find the seibans that have such rows first and pick winners only there.
