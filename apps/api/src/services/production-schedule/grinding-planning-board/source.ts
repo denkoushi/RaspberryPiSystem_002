@@ -1,18 +1,21 @@
 import { uniqueNonEmpty } from '@raspi-system/shared-types';
 import { resolveSessakuPieceItemKeys, sessakuPieceIdFromItemId, type SessakuPieceLogicalKey } from '../sessaku-pieces/piece-key.js';
 import { BOARD_DUE_JOINS_SQL, BOARD_MANUAL_UPDATED_AT_SQL } from '../d-schedule-minutes/board-due.sql.js';
+import { buildProductionScheduleEffectiveCompletedSql, productionScheduleCompletionJoinSql } from '../production-schedule-effective-completion.sql.js';
+import { buildResourceCategoryCondition } from '../production-schedule-query/filters.js';
+import { SESSAKU_PIECE_LOAD_JOINS_SQL } from '../sessaku-pieces/piece-load.sql.js';
 import { buildScheduleRowPresenceCondition } from '../schedule-row-presence.service.js';
 import { Prisma, type PrismaClient, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { chunkLeaderboardRowIdsForHydrate } from '../leaderboard/leaderboard-display-row-scope.js';
-import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
+import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd, type ResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { readResourcePlantCodes } from '../resource-master.service.js';
 import { RETIRED_PLANNING_BOARD_RESOURCE_CDS } from './retired-resources.js';
 import { buildPartKey, isGrindingPlanningBoardRowCompleted } from '../grinding-planning-board-projection.js';
 import type { GrindingPlanningBoardProjectionRanks } from '../grinding-planning-board-projection-input.types.js';
 import { buildMaxProductNoLogicalKeyPartitionExprs, buildMaxProductNoRankedRowsSql, buildMaxProductNoWinnerCondition } from '../row-resolver/index.js';
-import { planningPlantScope, type PlanningBoardPlant, STRING_TRIM_CHARACTERS, decodeRowItemId, isCategoryResource, type DbClient, type RankRow, type RowDetail, type WinnerRow } from './shared.js';
+import { planningPlantScope, type PlanningBoardPlant, MACHINE_PART_PATTERN, STRING_TRIM_CHARACTERS, decodeRowItemId, isCategoryResource, type DbClient, type RankRow, type RowDetail, type WinnerRow } from './shared.js';
 
 export async function readWinnerRowsByIds(client: DbClient, rowIds: readonly string[]): Promise<WinnerRow[]> {
   const ids = [...new Set(rowIds)];
@@ -41,6 +44,34 @@ async function readWinnerRowsByFseibanFilter(client: DbClient, fseibanFilter: Pr
     FROM "ranked" AS "CsvDashboardRow"
     WHERE "rn" = 1 AND ${buildScheduleRowPresenceCondition(presenceCutoff ?? null)}
   `);
+}
+
+/**
+ * Seibans that `readMachiningCompletionBySeiban` is certain to judge 'unfinished': at least one winner row in a machining
+ * category, not a machine row, with neither completion and no pieces. Pieces decide their own completion, and a seiban
+ * without such a row can still be unfinished, so every seiban not returned here needs the full judgment.
+ * The shared category SQL trims spaces only: a code padded with a tab can at worst keep its seiban registered.
+ */
+export async function readFseibansWithOpenRow(client: PrismaClient, fseibans: readonly string[], policy: ResourceCategoryPolicy): Promise<Set<string>> {
+  const values = uniqueNonEmpty(fseibans);
+  if (values.length === 0) return new Set();
+  const text = (column: Prisma.Sql) => Prisma.sql`UPPER(BTRIM(COALESCE("CsvDashboardRow"."rowData"->>${column}, ''), ${STRING_TRIM_CHARACTERS}))`;
+  const rows = await client.$transaction(async (tx) => {
+    await disableJit(tx);
+    return tx.$queryRaw<Array<{ fseiban: string }>>(Prisma.sql`
+      WITH ranked AS (${buildMaxProductNoRankedRowsSql({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, withRowData: true,
+        filter: Prisma.sql`"r"."rowData"->>'FSEIBAN' = ANY(${values}::text[])` })})
+      SELECT DISTINCT "CsvDashboardRow"."rowData"->>'FSEIBAN' AS fseiban
+      FROM (SELECT "id", "rowData", ${PRODUCTION_SCHEDULE_DASHBOARD_ID}::text AS "csvDashboardId" FROM ranked WHERE "rn" = 1) AS "CsvDashboardRow"
+      ${productionScheduleCompletionJoinSql}
+      ${SESSAKU_PIECE_LOAD_JOINS_SQL}
+      WHERE NOT ${buildProductionScheduleEffectiveCompletedSql()} AND pc."id" IS NULL
+        AND ${text(Prisma.sql`'FSIGENCD'`)} <> ''
+        AND ((TRUE ${buildResourceCategoryCondition('grinding', policy)}) OR (TRUE ${buildResourceCategoryCondition('cutting', policy)}))
+        AND ${text(Prisma.sql`'FHINCD'`)} !~ ${MACHINE_PART_PATTERN}
+    `);
+  }, { timeout: 60_000 });
+  return new Set(rows.map((row) => row.fseiban));
 }
 
 export type SessakuLaneSourceScope = {
