@@ -41,7 +41,8 @@ describe('FKOBAINO age prune', () => {
     expect(mocks.dashboard).toHaveBeenCalledExactlyOnceWith({ where: { id: dashboardId }, select: { ingestMode: true } });
     expect(sqlAt().sql).toMatch(/"csvDashboardId" = \? AND "occurredAt" < \?/);
     expect(sqlAt().sql).toContain('"sourceIngestRunId" IS DISTINCT FROM ?::text');
-    expect(sqlAt().sql).not.toContain('ORDER BY');
+    // The order makes the planner use the (csvDashboardId, occurredAt) index instead of scanning the whole table.
+    expect(sqlAt().sql).toMatch(/ORDER BY "occurredAt" LIMIT \?\s*$/);
     expect(sqlAt().values).toEqual([dashboardId, cutoff, 'current-run', 20000]);
   });
 
