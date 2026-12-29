@@ -44,6 +44,11 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     completionListeners.current.add(listener);
     return () => { completionListeners.current.delete(listener); };
   }, []);
+  const refusalListeners = useRef(new Set<() => void>());
+  const subscribeRefusal = useCallback((listener: () => void) => {
+    refusalListeners.current.add(listener);
+    return () => { refusalListeners.current.delete(listener); };
+  }, []);
   const completions = useRef<{ operationId: string; parentItemId?: string; before?: number; items: Item[] }[]>([]);
   /** The row as this terminal's own completions left it, from the given operation's reply or else from the given row. */
   const savedCompletion = useCallback((item: Item, operationId?: string) => {
@@ -103,6 +108,9 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
           if (replies.length > RECENT_COMPLETIONS) replies.shift();
           const target = items.find(item => item.itemId === op.payload.itemId);
           if (target) for (const listener of completionListeners.current) listener(target, op.payload.intent);
+        },
+        refused() {
+          if (!disposed) for (const listener of refusalListeners.current) listener();
         },
         changed(data) {
           const source = store;
@@ -208,7 +216,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     if (!operations.length) setBlocked(false);
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
-  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, savedCompletion, subscribeCompletion, replay, failed, saving: saving > 0, movesSaved,
+  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, savedCompletion, subscribeCompletion, subscribeRefusal, replay, failed, saving: saving > 0, movesSaved,
     resourceCapacity: state?.data.resourceCapacity, saveCapacity: state?.store.saveCapacity,
     sameModelResourceGroups: state?.data.sameModelResourceGroups, saveGroups: state?.store.saveGroups,
     resourceMinutes: state?.data.resourceMinutes, saveMinutes: state?.store.saveMinutes,
@@ -216,7 +224,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
     pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
     restoreBase: state?.store.restoreBase, devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
-  [site, blocked, operations, previews, issues, supportedOperations, enqueue, savedCompletion, subscribeCompletion, replay, failed, saving, movesSaved, state]);
+  [site, blocked, operations, previews, issues, supportedOperations, enqueue, savedCompletion, subscribeCompletion, subscribeRefusal, replay, failed, saving, movesSaved, state]);
 }
 
 
