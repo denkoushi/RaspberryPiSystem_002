@@ -1,3 +1,4 @@
+import { SESSAKU_PIECE_LIMIT, sessakuPieceLimitMessage, type GrindingPlanningBoardCategory, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { isAxiosError } from 'axios';
 import { createContext, useCallback, type Dispatch, type RefObject, type SetStateAction } from 'react';
 
@@ -12,7 +13,6 @@ import type { usePlanningBoardPieceFocus } from './PlanningBoardPiecePopover';
 import type { usePlanningBoardNotices } from './usePlanningBoardNotices';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { useKioskSessakuPieceMutations } from '../../../api/hooks';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 export const LocalPieceBase = createContext<Confirmed | undefined>(undefined);
 
@@ -43,6 +43,11 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
     const item = items[0];
     if (!item) throw new Error('Missing piece item');
     const parentItemId = item.parentItemId ?? item.itemId;
+    if (quantities) {
+      // The local queue drops a refused split without a reason, so say it before saving.
+      const others = new Set(currentItemsRef.current.flatMap(row => row.kind === 'piece' && row.parentItemId === parentItemId && row.itemId !== item.itemId ? [row.itemId] : []));
+      if (others.size + quantities.length > SESSAKU_PIECE_LIMIT) throw new Error(sessakuPieceLimitMessage);
+    }
     const generation = gate.generation();
     try {
       if (localOperationEnabled) {

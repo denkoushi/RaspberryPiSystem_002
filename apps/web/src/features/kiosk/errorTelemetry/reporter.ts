@@ -101,7 +101,7 @@ export class KioskErrorReporter {
       if (existing) {
         Object.assign(existing.log.context, context, { count: Number(existing.log.context.count) + Number(context.count) });
       } else if (queueSize < (isPiece ? 5 : 50) && (restored || attempts.filter((time) => time > this.env.now() - ATTEMPT_WINDOW_MS).length < limit)) {
-        this.queue.push({ fingerprint, log: { level: kind === 'api_4xx' || kind === 'slow_request' || (isPiece && (context.status === 409 || context.errorCode === 'PIECE_QUANTITY_CONFLICT')) ? 'WARN' : 'ERROR', message, context } });
+        this.queue.push({ fingerprint, log: { level: kind === 'api_4xx' || kind === 'slow_request' || (isPiece && (context.status === 409 || context.errorCode === 'PIECE_QUANTITY_CONFLICT' || context.errorCode === 'PIECE_LIMIT_EXCEEDED')) ? 'WARN' : 'ERROR', message, context } });
       } else { this.dropped += Number(context.count); }
       if (!restored) this.persist();
       if (kind === 'render_crash' && !restored) void this.flush();

@@ -350,6 +350,10 @@ export interface GrindingPlanningBoardArrivalResponse {
   itemId: string;
   manualArrivalDate: string | null;
 }
+/** 1つの指示を分けられる片の数の上限。 */
+export const SESSAKU_PIECE_LIMIT = 50;
+export const sessakuPieceLimitMessage = `片は${SESSAKU_PIECE_LIMIT}までです`;
+
 export interface SessakuPiecesSplitRequest {
   laneCategory?: GrindingPlanningBoardCategory;
   /** Skips reading the lanes; the reply then has no lane revisions. */
