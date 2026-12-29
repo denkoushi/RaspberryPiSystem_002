@@ -3844,10 +3844,14 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.getByLabelText('今日中のアイテム件数')).toHaveTextContent('0件');
   });
 
-  it('特別納期の保存中は同じ製番の連打を無視し、他の製番と保存後の切替を許可する', async () => {
+  it('特別納期の保存中も同じ製番の別行・同じ行と他の製番を押した順に保存する', async () => {
     const item = fixture().items[0]!;
     let resolveFirst: ((value: unknown) => void) | undefined;
     mocks.overrides.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
+    mocks.overrides.mockResolvedValueOnce({ sourceRevision: 'board-3' }).mockResolvedValueOnce({
+      sourceRevision: 'board-4', items: [{ ...item, itemRevision: 'saved-special-2', version: 8,
+        specialDue: { kind: 'overnight', expiresAt: '2099-09-13T23:00:00.000Z' } }]
+    });
     renderSeibanBoard();
     fireEvent.click(screen.getByRole('button', { name: '資源CD' }));
     fireEvent.click(screen.getByRole('button', { name: '今日中', exact: true }));
@@ -3857,21 +3861,86 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(row).toHaveClass('outline-amber-300');
     expect(screen.getByLabelText('今日中のアイテム件数')).toHaveTextContent('1件');
     fireEvent.click(screen.getByRole('button', { name: '朝まで', exact: true }));
+    fireEvent.click(screen.getByTestId('planning-board-item-b'));
     fireEvent.click(row);
-    expect(within(row).getByText('今日中')).toBeInTheDocument();
-    expect(within(row).queryByText('朝まで')).not.toBeInTheDocument();
+    expect(within(row).getByText('朝まで')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('planning-board-item-c'));
     expect(within(screen.getByTestId('planning-board-item-c')).getByText('朝まで')).toBeInTheDocument();
     expect(mocks.overrides).toHaveBeenCalledTimes(1);
     await act(async () => resolveFirst?.({ sourceRevision: 'board-2', items: [{ ...item,
       itemRevision: 'saved-special-1', version: 7,
       specialDue: { kind: 'today', expiresAt: '2099-09-12T00:00:00.000Z' } }] }));
-    expect(mocks.overrides).toHaveBeenCalledTimes(2);
-    expect(mocks.overrides.mock.calls[1]?.[0]).toMatchObject({ items: [{ itemId: 'c', specialDue: 'overnight' }] });
+    expect(mocks.overrides.mock.calls.map(([request]) => request.items[0])).toMatchObject([
+      { itemId: 'a', specialDue: 'today' },
+      { itemId: 'b', specialDue: 'overnight' },
+      { itemId: 'a', itemRevision: 'saved-special-1', overrideVersion: 7, specialDue: 'overnight' },
+      { itemId: 'c', specialDue: 'overnight' }
+    ]);
+    expect(within(row).getByText('朝まで')).toBeInTheDocument();
     fireEvent.click(row);
-    await waitFor(() => expect(mocks.overrides).toHaveBeenCalledTimes(3));
-    expect(mocks.overrides.mock.calls[2]?.[0]).toMatchObject({
-      items: [{ itemId: item.itemId, itemRevision: 'saved-special-1', overrideVersion: 7, specialDue: 'overnight' }] });
+    await waitFor(() => expect(mocks.overrides).toHaveBeenCalledTimes(5));
+    expect(mocks.overrides.mock.calls[4]?.[0].items[0]).toMatchObject({ itemId: 'a', itemRevision: 'saved-special-2', overrideVersion: 8, specialDue: null });
+  });
+
+  it.each([
+    ['特別納期', false, false], ['特別納期', false, true], ['特別納期', true, false], ['一括変更', false, false], ['一括変更', true, false]
+  ] as const)('納期範囲の保存中に%sを受け付け、自分の保存だけを追う（他端末の変更 %s、再読遅延 %s）', async (action, conflict, delayed) => {
+    const data = { ...fixture(), laneRevisions: { '305': 'old', '584': 'other' } };
+    const before = data.items[1]!;
+    before.alternateRank = 2;
+    const saved = { ...before, previousItemRevision: before.itemRevision, previousOverrideVersion: before.version,
+      itemRevision: 'due-b', version: 3, overrideVersion: 3, effectiveDueDate: '2026-09-11', alternateRank: null };
+    const fresh = { ...data, sourceRevision: 'board-2', laneRevisions: { ...data.laneRevisions, '305': 'new' },
+      items: data.items.map(row => row !== before ? row : conflict ? { ...saved, itemRevision: 'external', version: 4 } : saved) };
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    mocks.refetch.mockResolvedValue({ data: fresh, isError: false });
+    const detail = { fseiban: '26-1041', machineName: null, dueDate: '2026-09-15', processingTypeDueDates: [], parts: [] };
+    mocks.dueDetail.mockReturnValue({ data: { original: detail, alternate: detail,
+      sourceGenerationToken: 'source-due-1', scopeRevision: 'scope-due-1' }, refetch: vi.fn() });
+    let finish!: (value: unknown) => void;
+    mocks.dueScope.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const onError = vi.fn(), originalQueue = writeQueueHook.usePlanningBoardWriteQueue;
+    vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation(options => originalQueue({
+      ...options, onError: error => { onError(error); options.onError(error); }
+    }));
+    renderSeibanBoard();
+    fireEvent.click(screen.getByRole('button', { name: '資源CD' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = screen.getByRole('dialog', { name: '製番登録' });
+    fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
+    fireEvent.click(screen.getByRole('button', { name: /納期日:/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '納期日' })).getByRole('button', { name: '今日' }));
+    await waitFor(() => expect(mocks.dueScope).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: '製番登録ペインを閉じる' }));
+    const row = () => screen.getByTestId('planning-board-item-b');
+    if (action === '一括変更') {
+      fireEvent.click(within(row()).getByRole('button', { name: '資源CD 305を変更' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: action })).getByRole('button', { name: '資源CD 584へ変更' }));
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: '今日中', exact: true }));
+      fireEvent.click(row());
+      expect(within(row()).getByText('今日中')).toBeVisible();
+    }
+    expect(mocks.overrides).not.toHaveBeenCalled();
+    if (delayed) mocks.refetch.mockResolvedValueOnce({ isError: true });
+    await act(async () => finish({ scopeRevision: 'scope-due-2', items: [saved] }));
+    if (action === '一括変更') {
+      expect(mocks.overrides).not.toHaveBeenCalled();
+      fireEvent.click(within(screen.getByRole('dialog', { name: action })).getByRole('button', { name: '適用' }));
+    }
+    if (conflict) {
+      expect(await screen.findAllByText('ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
+      expect(onError).toHaveBeenCalledOnce();
+      expect(mocks.overrides).not.toHaveBeenCalled();
+      expect(within(row()).queryByText('今日中')).not.toBeInTheDocument();
+    } else {
+      await waitFor(() => expect(mocks.overrides).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        laneRevisions: expect.objectContaining({ '305': 'new' }),
+        items: [expect.objectContaining({ itemId: 'b', itemRevision: 'due-b', overrideVersion: 3,
+          ...(action === '一括変更' ? { resourceCd: '584' } : { specialDue: 'today' }) })]
+      })));
+    }
   });
 
   it('成功通知は2.5秒で消え、後発通知を古いtimerが消さず、エラーは残る', async () => {

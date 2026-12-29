@@ -7,13 +7,13 @@ import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRe
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedBoardRows, savedFields } from './planningBoardWriteProjection';
-import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, canAwaitRead, cancelDependents, cancelWrites, checkedItem, checkTargets, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, needsRead, overlap, pieceSavedRevision, prepareItemReads, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
+import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, canAwaitRead, cancelDependents, cancelWrites, checkedItem, checkTargets, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, needsRead, overlap, pieceSavedRevision, prepareItemReads, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars, watchedWrites } from './planningBoardWriteRecovery';
 import { usePlanningBoardAutoReread } from './usePlanningBoardAutoReread';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { Confirmed } from './offline/planningBoardOutbox';
 import type { OrderRefusal, RefreshedPlanningBoard, WaitingBar } from './planningBoardWriteRecovery';
-import type { GrindingPlanningBoardOverridesResponse, PlanningBoardOperationRequest, GrindingPlanningBoardBar, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse, AlternateRows } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardDueScopeResponse, GrindingPlanningBoardOverridesResponse, PlanningBoardOperationRequest, GrindingPlanningBoardBar, GrindingPlanningBoardTestBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardCategory, SessakuPiecesMutationResponse, AlternateRows } from '@raspi-system/shared-types';
 
 /** `displayRank` only places a returned bar while its save waits; it is never remembered or sent as a rank. */
 export type PlanningBoardDisplayItem = GrindingPlanningBoardItem & { pendingSpecialDue?: 'today' | 'overnight' | null; displayRank?: number };
@@ -21,7 +21,7 @@ export type PlanningBoardWriteDisplay = { testRanks?: Map<string, number>; testB
 type MountTiming = { itemId: string; expectedCountingStartedAt: string; countingStartedAt: string };
 export type PlanningBoardWriteResult = Partial<GrindingPlanningBoardOverridesResponse> & {
   completeLaneItems?: true; mountTiming?: MountTiming; nextTestBarSequence?: number;
-  pieceSet?: SessakuPiecesMutationResponse; awaitItemRefresh?: boolean; dueBoard?: RefreshedPlanningBoard; testBar?: GrindingPlanningBoardTestBar;
+  pieceSet?: SessakuPiecesMutationResponse; dueItems?: GrindingPlanningBoardDueScopeResponse['items']; awaitItemRefresh?: boolean; dueBoard?: RefreshedPlanningBoard; testBar?: GrindingPlanningBoardTestBar;
   order?: string[]; uncheckedFseibans?: string[];
   alternatePartKeys?: string[]; alternateRows?: AlternateRows;
 };
@@ -307,7 +307,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     const current = state.current;
     if (current.scope !== latest.current.scope || current.blocked || current.recovery?.blocking) return refuseWrite(write, 'blocked');
     const drag = !local && write.localRequest?.operationType === 'placements' && !write.localRequest.payload.restore && write.order ? write.localRequest : undefined;
-    if (!drag && !write.itemWrite && (local || !canAwaitRead(write)) && (current.writes.some(pending => (write.exclusive || pending.exclusive) && overlap(pending, write)) ||
+    if (!drag && !write.itemWrite && (local || !canAwaitRead(write)) && (current.writes.some(pending => (write.exclusive || pending.exclusive || (local && write.targets && pending.wholeSeiban)) && overlap(pending, write)) ||
       write.seibans.some(id => current.awaitingItems.has(id)))) return refuseWrite(write, 'busy');
     const fresh = viewedRefresh(current, latest.current);
     const laneBaseline = write.laneBaseline ?? viewedLaneRevisions();
@@ -427,7 +427,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
               if (current.requiredLanes.size) current.placements.push({ op: next.localRequest, order: next.viewedOrder, write: next, result,
                 items: current.placements.length || !current.confirmed.size ? requestItems : requestItems.map(i => current.confirmed.get(i.itemId)?.item ?? i) });
             }
-            const unproven = acceptSavedLaneRevisions(current.laneRevisions, current.writes, result, sentLanes);
+            const unproven = acceptSavedLaneRevisions(current.laneRevisions, watchedWrites(current), result, sentLanes);
             if (next.refreshLanes || next.refreshPart || unproven.size) {
               const { lanes, dependsOnRead } = refreshDependency(next, result, requestItems, unproven, current.confirmed);
               const error = staleWrite();
@@ -487,9 +487,9 @@ export function usePlanningBoardWriteQueue(options: Options) {
               }
             }
             prepareItemReads(current, next, result, rowProofs);
-            if (result.dueBoard && current.writes.some(w => w.targets) && !isOlderPlanningBoardRevision(result.dueBoard.sourceRevision, current.sourceRevision))
+            if (result.dueBoard && watchedWrites(current).some(w => w.targets) && !isOlderPlanningBoardRevision(result.dueBoard.sourceRevision, current.sourceRevision))
               acceptBoard(current, result.dueBoard, true);
-            else if ((result.awaitItemRefresh || result.dueBoard) && current.writes.some(w => w.targets)) current.refreshDependencies.push(w => !!w.targets);
+            else if ((result.awaitItemRefresh || result.dueBoard) && watchedWrites(current).some(w => w.targets)) current.refreshDependencies.push(w => !!w.targets);
             if (result.order || result.uncheckedFseibans) {
               const stale = new Set([...current.staleRevisions, ...(current.confirmedOrder?.stale ?? [])]);
               stale.add(requestRevision);
@@ -610,7 +610,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
   usePlanningBoardAutoReread(Boolean(options.reread) && state.current.blocked, rereadSilently);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), [state]);
-  return { ...display, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds,
+  return { ...display, editor: state.current.editor, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds,
     pending: state.current.running || Boolean(state.current.recovery && !state.current.recovery.silent),
     blocked: state.current.blocked || Boolean(state.current.recovery?.blocking), hasPendingSeiban, acceptRefreshedState, recoverConflict };
 }

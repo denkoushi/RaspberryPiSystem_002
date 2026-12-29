@@ -40,6 +40,7 @@ import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindi
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
 import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
+import { useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
 import { usePlanningBoardPageChainItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChainItems';
@@ -238,7 +239,7 @@ export function PlanningBoardPage() {
     onSuccess: useLatestCallback((label: string) => notify(label === '納期順' ? '納期の早い順に並べ直しました' : label === '順番を戻す' ? '1つ前の順番に戻しました' : `${label}を保存しました。`, 'success')),
     onError: handleError
   });
-  const { viewedLaneRevisions, hasPendingSeiban, runItemWrite, hasPendingItem, exclusiveItemIds, acceptRefreshedState, recoverConflict } = writeQueue;
+  const { editor, viewedLaneRevisions, hasPendingSeiban, runItemWrite, hasPendingItem, exclusiveItemIds, acceptRefreshedState, recoverConflict } = writeQueue;
   const movedBar = usePlanningBoardMovedBar(writeQueue.enqueue, resourceOrderHistoryId);
   const { enqueueWrite } = movedBar;
   const applyPlant = useLatestCallback((previous: typeof plant, value: typeof plant, change: typeof changePlant) => {
@@ -390,13 +391,13 @@ export function PlanningBoardPage() {
     });
   });
 
+  const editorTargets = useEditorTargets(editor, editorOpen && !offline.localOperationEnabled ? editorSnapshot : null);
   const enqueueOverrides = useLatestCallback((
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
     label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
   ) => {
-    if (!gate.attemptLocal()) return false;
     // While an order preview is open, only applying that same preview may write.
-    if (writeQueue.blocked || (orderPreview && snapshot !== orderPreview) || originals.some((item) => item.standardHoursMissing || hasPendingSeiban(item.fseiban, true))) return false;
+    if (!gate.attemptLocal() || writeQueue.blocked || (orderPreview && snapshot !== orderPreview) || originals.some(item => item.standardHoursMissing || (orderAction && hasPendingSeiban(item.fseiban, true)))) return false;
     if (requests.some((request) => {
       if (request.resourceCd === undefined) return false;
       const item = originals.find((candidate) => candidate.itemId === request.itemId);
@@ -426,30 +427,29 @@ export function PlanningBoardPage() {
           const item = context.item(original);
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
         }) }),
-      onFailed
+      ...(snapshot && snapshot === editorSnapshot ? editorTargets() : {}), onFailed,
+      onRefused: reason => { if (reason === 'busy' && !orderAction) notify(planningBoardStaleWriteMessage, 'error'); }
     });
   });
 
   const updateSpecialDue = useLatestCallback((original: GrindingPlanningBoardItem) => {
     if (!gate.attemptLocal()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId) ?? original;
-    const mode = specialDueModeRef.current;
-    if (!scopeReady || !rankMutationReady || allocation === 'original' || !mode || item.isCompleted || hasPendingSeiban(item.fseiban)) return;
-    const preview = item as PlanningBoardDisplayItem;
-    const kind = preview.pendingSpecialDue !== undefined ? preview.pendingSpecialDue : item.specialDue?.kind;
+    const mode = specialDueModeRef.current, { pendingSpecialDue } = item as PlanningBoardDisplayItem;
+    if (!scopeReady || !rankMutationReady || allocation === 'original' || !mode || item.isCompleted) return;
+    const kind = pendingSpecialDue !== undefined ? pendingSpecialDue : item.specialDue?.kind;
     const next = kind === mode ? null : mode;
     enqueueOverrides([item], [{ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, specialDue: next }],
       next === null ? '特別納期の解除' : next === 'today' ? '今日中' : '朝まで');
   });
 
   const openEditor = useLatestCallback((items: readonly GrindingPlanningBoardItem[]) => {
-    if (!gate.attemptLocal()) return; if (!scopeReady || writeBlocked || items.some((item) => hasPendingSeiban(item.fseiban, true))) return;
+    if (!gate.attemptLocal()) return; if (!scopeReady || writeBlocked || !data) return;
+    if (offline.localOperationEnabled && items.some(item => hasPendingSeiban(item.fseiban, true))) return notify(planningBoardStaleWriteMessage, 'error');
     const target = items.filter((item) => !item.standardHoursMissing && !item.isCompleted);
     if (target.length === 0) return;
-    if (!data) return;
     editorGenerationRef.current += 1;
     setEditorSnapshot({
-      items: [...target],
-      sourceRevision: data.sourceRevision, laneRevisions: viewedLaneRevisions(),
+      items: target, sourceRevision: data.sourceRevision, laneRevisions: viewedLaneRevisions(),
       resources: data.resources.filter((resource) => target.every((item) => canMoveResource(item, resource)))
     });
     setResourceChoice('unchanged');
@@ -497,7 +497,7 @@ export function PlanningBoardPage() {
       const accepted = enqueueOverrides(editorItems, items, `${items.length}件の変更`, (error) => {
         resolve(false);
         if (editorGenerationRef.current !== editorGeneration) return;
-        if (isPlanningBoardWriteConflict(error)) { setEditorSnapshot((current) => current && { ...current, retry: true }); return; }
+        if (isPlanningBoardWriteConflict(error) || planningBoardWriteErrorMessage(error, '') === planningBoardStaleWriteMessage) { setEditorSnapshot((current) => current && { ...current, retry: true }); return; }
         setEditorError(planningBoardWriteErrorMessage(error, '保存できませんでした。入力内容と通信状態を確認してください。'));
         setEditorOpen(true);
       }, editorSnapshot.retry ? undefined : editorSnapshot, undefined, () => resolve(true), () => resolve(false));
