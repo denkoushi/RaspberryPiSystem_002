@@ -4,7 +4,8 @@ import { prisma } from '../../../lib/prisma.js';
 import { logger } from '../../../lib/logger.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { alignPlanningBoardMountTimingForActiveSites } from '../grinding-planning-board/mount-auto-completion.js';
-import { isSourceUnchanged, readSourceSnapshot, sources } from '../grinding-planning-board/planning-source-delta.js';
+import { readSourceDelta, readSourceSnapshot, sources } from '../grinding-planning-board/planning-source-delta.js';
+import { stateOrder } from '../grinding-planning-board/state.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { AUTO_UNIT_SPLIT_BUDGET_MS, autoSplitSessakuUnits, hasPendingAutoSplitInputs } from './auto-unit-split.service.js';
 import { restoreGrindingLaterPieceSets } from './piece-grinding-restore.js';
@@ -51,30 +52,51 @@ export async function splitSessakuUnitsForSeibans(
   return { splitCount: 0, hasMore: true };
 }
 
-// The deferred flush only updates existing lanes. New resources can have no lane yet,
-// and A3 explicitly ignores autoUnitSplitHeldAt. Keep shared probes uncorrelated so
-// PostgreSQL can compute them once per sweep, even when several sites are active.
-// The overrides are the largest table here, so one pass also yields the site list.
+export async function readAutoSplitChanges(snapshot: string, key: string, registered: Set<string>) {
+  const delta = await readSourceDelta(prisma, snapshot, key, {
+    registered,
+    tables: [...sources.rowsRevision!, ...sources.orderSupplement!, ...sources.progress!, ...sources.externalCompletion!,
+      'ProductionScheduleGrindingPlanningBoardOverride', 'ProductionScheduleSessakuPieceSet',
+      'ProductionScheduleSessakuPiece', 'ProductionScheduleSessakuPieceOpCompletion', 'ProductionScheduleSessakuPieceOpSplit']
+  });
+  if (!delta?.changed.size) return delta?.changed;
+  // A downstream completion can block its parent even across seibans.
+  const parents = await prisma.$queryRaw<{ fseiban: string }[]>(Prisma.sql`
+    WITH downstream AS (
+      SELECT id, "sourcePieceSetId" FROM "ProductionScheduleSessakuPieceSet"
+      WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND fseiban = ANY(${[...delta.changed]}::text[])
+    )
+    SELECT DISTINCT s.fseiban FROM (
+      SELECT "sourcePieceSetId" AS id FROM downstream
+      UNION ALL
+      SELECT sp."pieceSetId" FROM downstream d
+        JOIN "ProductionScheduleSessakuPiece" dp ON dp."pieceSetId" = d.id
+        JOIN "ProductionScheduleSessakuPiece" sp ON sp.id = dp."sourcePieceId"
+    ) linked JOIN "ProductionScheduleSessakuPieceSet" s ON s.id = linked.id
+  `);
+  for (const { fseiban } of parents) delta.changed.add(fseiban);
+  return delta.changed;
+}
+
 export async function readAutoSplitSites() {
   const dashboard = PRODUCTION_SCHEDULE_DASHBOARD_ID;
   const digest = Prisma.sql`jsonb_build_array(count(*), sum(hash_record_extended(t, 0)))`;
   const local = Prisma.sql`t."csvDashboardId" = ${dashboard} AND t."siteKey" = s."siteKey"`;
-  return prisma.$queryRaw<Array<{ siteKey: string; fingerprint: string }>>(Prisma.sql`
-    WITH overrides AS (
-      SELECT "siteKey", ${digest} AS digest FROM "ProductionScheduleGrindingPlanningBoardOverride" t
-      WHERE "csvDashboardId" = ${dashboard} GROUP BY "siteKey"
+  return prisma.$queryRaw<Array<{ siteKey: string; fingerprint: string; seibanOrder: Prisma.JsonValue }>>(Prisma.sql`
+    WITH RECURSIVE overrides AS (
+      (SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
+        WHERE "csvDashboardId" = ${dashboard} ORDER BY "siteKey" LIMIT 1)
+      UNION ALL
+      SELECT n."siteKey" FROM overrides o CROSS JOIN LATERAL (
+        SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardOverride"
+        WHERE "csvDashboardId" = ${dashboard} AND "siteKey" > o."siteKey" ORDER BY "siteKey" LIMIT 1
+      ) n
     ), sites AS (
-      SELECT "siteKey" FROM "ProductionScheduleGrindingPlanningBoardProcessState"
+      SELECT "siteKey", "seibanOrder" FROM "ProductionScheduleGrindingPlanningBoardProcessState"
       WHERE "process" = 'cutting' AND "csvDashboardId" = ${dashboard}
-      UNION SELECT "siteKey" FROM overrides
     )
-    SELECT s."siteKey", jsonb_build_array(
-      (SELECT ${digest} FROM "ProductionScheduleSessakuPieceSet" t WHERE "csvDashboardId" = ${dashboard}),
-      (SELECT ${digest} FROM "ProductionScheduleSessakuPiece" t),
-      (SELECT ${digest} FROM "ProductionScheduleSessakuPieceOpCompletion" t),
-      (SELECT ${digest} FROM "ProductionScheduleSessakuPieceOpSplit" t),
-      (SELECT "seibanOrder" FROM "ProductionScheduleGrindingPlanningBoardProcessState" t WHERE ${local} AND process = 'cutting'),
-      (SELECT digest FROM overrides o WHERE o."siteKey" = s."siteKey"),
+    SELECT s."siteKey", s."seibanOrder", jsonb_build_array(
+      s."seibanOrder",
       (SELECT ${digest} FROM "ProductionScheduleGrindingPlanningBoardResourceCapacity" t WHERE ${local}),
       (SELECT ${digest} FROM "ProductionScheduleSameModelResourceGroup" t WHERE t."siteKey" = s."siteKey"),
       (SELECT ${digest} FROM "ProductionScheduleSameModelResourceMember" t WHERE t."siteKey" = s."siteKey"),
@@ -85,7 +107,7 @@ export async function readAutoSplitSites() {
         JOIN "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" t ON t.id = op."partMinutesId" WHERE ${local}),
       (SELECT ${digest} FROM "ProductionScheduleResourceCategoryConfig" t
         WHERE "csvDashboardId" = ${dashboard} AND location IN (btrim(s."siteKey"), 'shared'))
-    )::text AS fingerprint FROM sites s ORDER BY s."siteKey"
+    )::text AS fingerprint FROM (SELECT * FROM sites FULL JOIN overrides USING ("siteKey")) s ORDER BY s."siteKey"
   `);
 }
 
@@ -121,7 +143,10 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
   let backoffMs = 0;
   let holding = false;
   let splitEnabled = false;
-  const emptySites = new Map<string, { fingerprint: string; checkedAt: number; snapshot: string; key: string }>();
+  type Hourly = { changed: Set<string> | undefined; missed: Set<string> };
+  const emptySites = new Map<string, {
+    fingerprint: string; checkedAt: number; snapshot: string; key: string; hourly?: Hourly
+  }>();
   const refreshEnabled = () => {
     const enabled = process.env.SESSAKU_PIECES_CREATE_ENABLED === 'true';
     if (enabled === splitEnabled) return;
@@ -234,10 +259,11 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
         key: (await readScheduleRowPresence()).key,
         snapshot: await readSourceSnapshot(prisma)
       };
-      const checks = new Map<string, boolean>();
-      const sites: Array<{ siteKey: string; fingerprint?: string; fseibans?: string[]; audit?: SplitAudit }> = priorityRound
+      const checks = new Map<string, Set<string> | undefined>();
+      const sites: Array<{ siteKey: string; fingerprint?: string; seibanOrder?: Prisma.JsonValue; fseibans?: string[]; audit?: SplitAudit }> = priorityRound
         ? [...priority].map(([siteKey, entry]) => ({ siteKey, ...entry }))
         : await readAutoSplitSites();
+      const registered = new Set(sites.flatMap(({ seibanOrder = null }) => stateOrder({ seibanOrder })));
       for (const { siteKey, fseibans, audit, fingerprint } of sites) {
         if (stopped) return;
         if (!siteKey.trim()) continue;
@@ -245,23 +271,53 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
         try {
           const previous = emptySites.get(siteKey);
           const checkedAt = roundStarted;
-          let unchanged = false;
-          if (source && previous && previous.key === source.key && previous.fingerprint === fingerprint && !delayed
-            && jstDate(new Date(checkedAt)) === jstDate(new Date(previous.checkedAt)) && checkedAt - previous.checkedAt < 3600000
-            && !hasPendingAutoSplitInputs(siteKey)) {
-            unchanged = checks.get(previous.snapshot) ?? await isSourceUnchanged(prisma, previous.snapshot, source.key, {
-              tables: [sources.rowsRevision!, sources.orderSupplement!, sources.progress!, sources.externalCompletion!].flat()
-            });
-            checks.set(previous.snapshot, unchanged);
-            if (unchanged) previous.snapshot = source.snapshot;
-            if (stopped) return;
+          let fullReason: string | undefined;
+          let changedFseibans: Set<string> | undefined;
+          let hourly: Hourly | undefined;
+          if (source) {
+            if (!previous) fullReason = 'first';
+            else if (previous.key !== source.key || previous.fingerprint !== fingerprint) fullReason = 'settings';
+            else if (jstDate(new Date(checkedAt)) !== jstDate(new Date(previous.checkedAt))) fullReason = 'day';
+            else if (delayed || (!previous.hourly && hasPendingAutoSplitInputs(siteKey))) fullReason = 'pending';
+            else {
+              const { snapshot } = previous;
+              const hourlyDue = !!previous.hourly || checkedAt - previous.checkedAt >= 3600000;
+              // Read again right before each hourly site, or a change made during this round would count as missed.
+              if (hourlyDue || !checks.has(snapshot)) checks.set(snapshot, await readAutoSplitChanges(snapshot, source.key, registered));
+              if (stopped) return;
+              const changes = checks.get(snapshot);
+              if (hourlyDue) {
+                fullReason = 'hourly';
+                hourly = previous.hourly ??= { changed: new Set<string>(), missed: new Set<string>() };
+                if (!changes) hourly.changed = undefined;
+                else for (const f of changes) hourly.changed?.add(f);
+              } else if (!changes) fullReason = 'unknown';
+              else changedFseibans = changes;
+            }
           }
-          if (!unchanged) emptySites.delete(siteKey);
+          const unchanged = changedFseibans?.size === 0;
+          const sweep = priorityRound ? 'priority' : fullReason ? 'full' : unchanged ? 'unchanged' : 'changed';
+          if (fullReason && !hourly) emptySites.delete(siteKey);
+          const missed: string[] = [];
           const result = unchanged ? { splitCount: 0, skippedCount: 0, hasMore: false }
             : await autoSplitSessakuUnits({ siteKey, ...(fseibans && { fseibans }), ...(audit && { audit }),
+              ...(changedFseibans && { changedFseibans }),
+              onSplit: f => {
+                if (hourly?.changed && (!hourly.changed.has(f) || hourly.missed.has(f))) {
+                  hourly.missed.add(f);
+                  missed.push(f);
+                }
+              },
               onYield: reason => { yieldReason = reason; } }, BACKGROUND_LIMITS);
-          if (!unchanged && source && fingerprint && result.splitCount === 0 && !result.hasMore && yieldReason === null
-            && !hasPendingAutoSplitInputs(siteKey)) emptySites.set(siteKey, { fingerprint, checkedAt, ...source });
+          if (source && fingerprint && result.splitCount === 0 && yieldReason === null) {
+            if (!result.hasMore && !hasPendingAutoSplitInputs(siteKey)) {
+              // Only a complete traversal resets the hourly clock.
+              if (previous && changedFseibans) previous.snapshot = source.snapshot;
+              else emptySites.set(siteKey, { fingerprint, checkedAt, ...source });
+            } else if (changedFseibans && result.hasMore) emptySites.delete(siteKey);
+          }
+          if (missed.length) logger.warn({ event: 'sessaku_piece.auto_unit_split_missed', siteKey,
+            missedSplitCount: missed.length, fseibans: missed }, 'Hourly sweep found missed lots');
           if (fseibans) {
             if (!result.hasMore && !yieldReason && priority.get(siteKey)?.fseibans === fseibans) {
               dropPriority(siteKey);
@@ -273,7 +329,10 @@ export function createSessakuAutoUnitSplitScheduler(importRunning: () => boolean
           const runnerBusy = yieldReason === 'runner_busy';
           delayed ||= yieldReason !== null && !(priorityRound && runnerBusy)
             && !['human_write', 'AUTO_UNIT_SPLIT_BUDGET', 'disabled'].includes(yieldReason);
-          logger.info({ event: 'sessaku_piece.auto_unit_split_background', siteKey, ...result, yieldReason, skippedUnchanged: unchanged },
+          logger.info({ event: 'sessaku_piece.auto_unit_split_background', siteKey, ...result, yieldReason, skippedUnchanged: unchanged,
+            sweep, ...(fullReason && { fullReason }),
+            ...(sweep === 'changed' && { changedCount: changedFseibans?.size }),
+            ...(hourly && { missedSplitCount: hourly.changed ? missed.length : null }) },
             'Automatic unit split background round');
           // Another process owns the global runner lock, so do not probe more sites now.
           if (runnerBusy) break;

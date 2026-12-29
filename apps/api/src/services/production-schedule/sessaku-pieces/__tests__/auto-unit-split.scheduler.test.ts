@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), delta: vi.fn(), presence: vi.fn(), pending: vi.fn(), query: vi.fn(), split: vi.fn(), restore: vi.fn(), align: vi.fn(), info: vi.fn(), warn: vi.fn() }));
+const mocks = vi.hoisted(() => ({ parents: vi.fn(), snapshot: vi.fn(), delta: vi.fn(), presence: vi.fn(), pending: vi.fn(), query: vi.fn(), split: vi.fn(), restore: vi.fn(), align: vi.fn(), info: vi.fn(), warn: vi.fn() }));
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: { csvDashboardIngestRun: { findMany: mocks.presence },
   $queryRaw: (sql: TemplateStringsArray | { sql: string }, ...values: unknown[]) => {
-    if ('sql' in sql) return mocks.query(sql);
+    if ('sql' in sql) return sql.sql.includes('WITH downstream') ? mocks.parents(sql) : mocks.query(sql);
     return sql[0].includes('pg_current_snapshot') ? mocks.snapshot() : mocks.delta(...values);
   } } }));
 vi.mock('../../../../lib/logger.js', () => ({ logger: { info: mocks.info, warn: mocks.warn } }));
@@ -19,6 +19,7 @@ describe('sessaku background splitting', () => {
     mocks.presence.mockResolvedValue([]);
     mocks.snapshot.mockResolvedValue([{ snapshot: 's1' }]);
     mocks.delta.mockResolvedValue([]);
+    mocks.parents.mockResolvedValue([]);
     mocks.query.mockResolvedValue([{ siteKey: '' }, { siteKey: 'site-a' }, { siteKey: 'site-b' }]);
     mocks.split.mockResolvedValue({ splitCount: 0, skippedCount: 0, hasMore: false });
     mocks.restore.mockResolvedValue({ restoredCount: 0, retainedCount: 0, failedCount: 0 });
@@ -64,17 +65,89 @@ describe('sessaku background splitting', () => {
   describe('empty site cache', () => {
     beforeEach(() => {
       vi.setSystemTime(new Date('2026-12-25T00:00:00Z'));
-      mocks.query.mockResolvedValue([{ siteKey: 'site-a', fingerprint: 'a' }, { siteKey: 'site-b', fingerprint: 'b' }]);
+      mocks.query.mockResolvedValue([{ siteKey: 'site-a', fingerprint: 'a', seibanOrder: [' T '] },
+        { siteKey: 'site-b', fingerprint: 'b', seibanOrder: ['U'] }]);
       scheduler.start();
     });
+    const change = (fseiban: string) => ({ source: 'CsvDashboardRow', fseiban, previousSeenAt: null });
+    const background = () => mocks.info.mock.calls.map(([entry]) => entry)
+      .filter(entry => entry.event === 'sessaku_piece.auto_unit_split_background');
     it.each(['CsvDashboardRow', 'ProductionScheduleRowSeen', 'ProductionScheduleOrderSupplement',
-      'ProductionScheduleProgress', 'ProductionScheduleExternalCompletion', ''])(
-      'rescans both sites for a change or unknown history (source "%s")', async source => {
-        mocks.delta.mockResolvedValueOnce([{ source, fseiban: source ? 'T' : '', previousSeenAt: null }]);
-        await vi.advanceTimersByTimeAsync(90000);
-        expect(mocks.delta).toHaveBeenCalledTimes(1);
-        expect(mocks.split).toHaveBeenCalledTimes(4);
+      'ProductionScheduleProgress', 'ProductionScheduleExternalCompletion', 'ProductionScheduleGrindingPlanningBoardOverride',
+      'ProductionScheduleSessakuPieceSet', 'ProductionScheduleSessakuPiece', 'ProductionScheduleSessakuPieceOpCompletion',
+      'ProductionScheduleSessakuPieceOpSplit'])('shares changed seibans across both sites for %s', async source => {
+      mocks.delta.mockResolvedValueOnce([{ ...change('T'), source }, change('U'),
+        ...Array.from({ length: 401 }, (_, i) => change(String(i)))]);
+      await vi.advanceTimersByTimeAsync(90000);
+      expect(mocks.delta).toHaveBeenCalledOnce();
+      expect(mocks.parents).toHaveBeenCalledOnce();
+      expect(mocks.split.mock.calls.slice(2).map(([p]) => p.changedFseibans)).toEqual([new Set(['T', 'U']), new Set(['T', 'U'])]);
+      for (const entry of background().slice(2)) expect(entry).toMatchObject({ sweep: 'changed', changedCount: 2 });
+    });
+    it.each(['unknown', 'overflow'])('falls back to full discovery for %s history', async reason => {
+      const order = Array.from({ length: 401 }, (_, i) => String(i));
+      mocks.query.mockResolvedValue([{ siteKey: 'site-a', fingerprint: 'a', seibanOrder: order },
+        { siteKey: 'site-b', fingerprint: 'b', seibanOrder: [] }]);
+      mocks.delta.mockResolvedValueOnce(reason === 'unknown' ? [{ ...change(''), source: '' }] : order.map(change));
+      await vi.advanceTimersByTimeAsync(90000);
+      expect(mocks.delta).toHaveBeenCalledOnce();
+      expect(mocks.parents).not.toHaveBeenCalled();
+      expect(mocks.split).toHaveBeenCalledTimes(4);
+      for (const entry of background().slice(2)) expect(entry).toMatchObject({ sweep: 'full', fullReason: 'unknown' });
+    });
+    it.each(['empty', 'split', 'yield', 'incomplete'])('uses the pre-scan snapshot after a changed scan (%s)', async outcome => {
+      mocks.query.mockResolvedValue([{ siteKey: 'site-a', fingerprint: 'a', seibanOrder: ['T'] }]);
+      await vi.advanceTimersByTimeAsync(30000);
+      mocks.delta.mockResolvedValue([change('T')]);
+      mocks.snapshot.mockResolvedValue([{ snapshot: 's2' }]);
+      mocks.split.mockImplementationOnce(async ({ onYield }) => {
+        mocks.snapshot.mockResolvedValue([{ snapshot: 's3' }]);
+        if (outcome === 'yield') onYield('human_write');
+        return { splitCount: Number(outcome === 'split'), hasMore: outcome !== 'empty' };
       });
+      await vi.advanceTimersByTimeAsync(outcome === 'empty' ? 120000 : 62000);
+      expect(background()[1].sweep).toBe('changed');
+      if (outcome === 'incomplete') expect(background()[2].sweep).toBe('full');
+      else expect(mocks.delta.mock.calls.map(([snapshot]) => snapshot)).toEqual(['s1', outcome === 'empty' ? 's2' : 's1']);
+    });
+    it('keeps the hourly deadline through changed scans and counts misses until empty', async () => {
+      mocks.query.mockResolvedValue([{ siteKey: 'site-a', fingerprint: 'a', seibanOrder: ['T', 'U', 'V', 'W'] }]);
+      mocks.delta.mockResolvedValue([change('T')]);
+      await vi.advanceTimersByTimeAsync(3629999);
+      expect(background().at(-1).sweep).toBe('changed');
+      mocks.parents.mockResolvedValueOnce([{ fseiban: 'V' }]);
+      for (const f of ['U', 'U', 'V', 'W']) mocks.split.mockImplementationOnce(async ({ onSplit }) => {
+        onSplit(f);
+        mocks.delta.mockResolvedValue([change('U'), change('W')]);
+        return { splitCount: 1, hasMore: true };
+      });
+      await vi.advanceTimersByTimeAsync(4001);
+      expect(background().filter(e => e.fullReason === 'hourly').map(e => e.missedSplitCount)).toEqual([1, 1, 0, 0, 0]);
+      expect(mocks.warn).toHaveBeenCalledTimes(2);
+      expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({ event: 'sessaku_piece.auto_unit_split_missed',
+        siteKey: 'site-a', missedSplitCount: 1, fseibans: ['U'] }), expect.any(String));
+    });
+    it('does not count a change made while the hourly round checked another site', async () => {
+      await vi.advanceTimersByTimeAsync(3629999);
+      mocks.split.mockImplementationOnce(async () => {
+        mocks.delta.mockResolvedValue([change('U')]);
+        return { splitCount: 0, hasMore: false };
+      }).mockImplementationOnce(async ({ onSplit }) => { onSplit('U'); return { splitCount: 1, hasMore: false }; });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(background().at(-1)).toMatchObject({ siteKey: 'site-b', fullReason: 'hourly', splitCount: 1, missedSplitCount: 0 });
+      expect(mocks.warn).not.toHaveBeenCalled();
+    });
+    it('reports unknown hourly history and stops counting on settings changes', async () => {
+      await vi.advanceTimersByTimeAsync(3629999);
+      mocks.delta.mockResolvedValueOnce([{ ...change(''), source: '' }]);
+      mocks.split.mockResolvedValueOnce({ splitCount: 1, hasMore: true });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(background().at(-2)).toMatchObject({ fullReason: 'hourly', missedSplitCount: null });
+      mocks.query.mockResolvedValue([{ siteKey: 'site-a', fingerprint: 'new' }]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(background().at(-1)).toMatchObject({ fullReason: 'settings' });
+      expect(background().at(-1)).not.toHaveProperty('missedSplitCount');
+    });
     it('rescans when the presence day changes within the same JST day', async () => {
       await vi.advanceTimersByTimeAsync(30000);
       mocks.presence.mockResolvedValue([{ sourceReceivedAt: new Date(), startedAt: new Date() }]);
@@ -115,8 +188,10 @@ describe('sessaku background splitting', () => {
       }), expect.any(String));
     });
     it('keeps scanning only the site with pending retries', async () => {
+      await vi.advanceTimersByTimeAsync(30000);
       mocks.pending.mockImplementation(site => site === 'site-b');
-      await vi.advanceTimersByTimeAsync(150000);
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(background()[3].fullReason).toBe('pending');
       expect(mocks.split.mock.calls.map(([p]) => p.siteKey)).toEqual(['site-a', 'site-b', 'site-b', 'site-b']);
     });
     it('checks again at JST midnight', async () => {
@@ -129,6 +204,8 @@ describe('sessaku background splitting', () => {
       expect(mocks.split).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(mocks.split).toHaveBeenCalledTimes(4);
+      expect(mocks.parents).not.toHaveBeenCalled();
+      expect(background().at(-1)).toMatchObject({ sweep: 'full', fullReason: 'hourly', missedSplitCount: 0 });
     });
     it('bypasses the cache for priority and invalidates after failure and enable changes', async () => {
       await vi.advanceTimersByTimeAsync(30000);
@@ -160,7 +237,6 @@ describe('sessaku background splitting', () => {
     scheduler.start(); scheduler.start();
     await vi.advanceTimersByTimeAsync(29999); expect(mocks.split).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1); expect(mocks.split).toHaveBeenCalledTimes(2);
-    expect(mocks.query.mock.calls[0][0].sql).toContain('UNION');
     expect(mocks.split.mock.calls.map(([p]) => p.siteKey)).toEqual(['site-a', 'site-b']);
     expect(mocks.split.mock.calls.map(([, limits]) => limits)).toEqual(Array(2).fill({ maxLots: 1, budgetMs: 20000 }));
     await vi.advanceTimersByTimeAsync(1000); expect(mocks.split).toHaveBeenCalledTimes(4);
