@@ -175,10 +175,12 @@ export interface GrindingPlanningBoardItem {
   sendOutDestinationName?: string;
   arrived?: boolean;
   waitingForPair?: boolean;
+  /** The paired part code, set when the kiosk can recompute waitingForPair from its own list. */
+  pairPartCode?: string;
   isFirstProcess?: boolean;
   firstProcessState?: GrindingPlanningBoardFirstProcessState;
   manualArrivalDate?: string | null;
-  /** 手押しの着を取り消したときの着（最初の工程以外）。 */
+  /** 手押しの着を取り消したときの着。 */
   arrivedWithoutManual?: boolean;
   completionSource?: 'manual' | 'import' | null;
   completedAt?: string | null;

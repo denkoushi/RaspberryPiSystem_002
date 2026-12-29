@@ -8,7 +8,7 @@ import { openOutbox } from './planningBoardOutboxRecord';
 import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { checkPlacedLanes, markOmittedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
-import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
+import { jstArrivalDate, project, refreshPairWaitingAfter, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
 import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
@@ -527,14 +527,14 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               ...(full && result.alternateRows ? { alternateRows: result.alternateRows } : {}),
               nextTestBarSequence: full ? result.nextTestBarSequence ?? target.nextTestBarSequence : target.nextTestBarSequence,
               sourceRevision: full && (result.testBar || (result.seibanOrder && result.uncheckedFseibans)) ? result.sourceRevision : target.sourceRevision,
-              items: target.items.map(i => {
+              items: refreshPairWaitingAfter(op, target.items.map(i => {
                 const updated = rows.get(i.itemId);
                 if (!updated || result.pieceResult) return i;
                 if (op.operationType === 'arrival' && (i.manualArrivalDate ?? null) === op.expected.expectedManualArrivalDate) {
                   return { ...i, manualArrivalDate: updated.manualArrivalDate, arrived: Boolean(updated.manualArrivalDate || i.arrivedWithoutManual) };
                 }
                 if (op.operationType === 'first-process-arrival' && (i.firstProcessState ?? null) === op.expected.expectedFirstProcessState) {
-                  return { ...i, firstProcessState: updated.firstProcessState, arrived: updated.arrived };
+                  return { ...i, firstProcessState: updated.firstProcessState, arrived: updated.arrived, ...(updated.arrivedWithoutManual === undefined ? {} : { arrivedWithoutManual: updated.arrivedWithoutManual }) };
                 }
                 if (op.operationType === 'arrival' || op.operationType === 'first-process-arrival') return i;
                 if (op.operationType === 'due-scope') return { ...i, itemRevision: updated.itemRevision, version: updated.version,
@@ -548,7 +548,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                 const proved = provedItems.get(i.itemId);
                 return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||
                   proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
-              }),
+              }), target.resourceCategories),
               laneRevisions: full && !checkedLanes ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
               testBars: full && result.testBar?.deletedAt
                 ? [...(result.testBars ?? target.testBars ?? []).filter(b => b.itemId !== result.testBar!.itemId &&
