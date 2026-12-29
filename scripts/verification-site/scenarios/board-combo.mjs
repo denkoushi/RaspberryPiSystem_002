@@ -1240,7 +1240,7 @@ function report() {
   console.log(`\n== ×・▲の組の文言(${xs.length}件)==`);
   for (const [k, v] of xs) console.log(`${v.id} ${k.replace('|', '→')} ${v.mark} ${v.why ?? ''} ${v.text ?? ''} ${v.second === 'wait-forever' ? '(30秒待っても押せるようにならなかった)' : ''}`);
   const ws = Object.entries(R.C).filter(([, v]) => v.mark === '△');
-  console.log(`\n== △(待たせた)${ws.length}件: ${ws.map(([k, v]) => `${v.id} ${k.replace('|', '→')} ${v.wait} → ${v.waitSeconds}秒`).join(' / ')}`);
+  console.log(`\n== △(待たせた)${ws.length}件: ${ws.map(([k, v]) => `${v.id} ${k.replace('|', '→')} 押せなかった部品「${v.lockedPart ?? ''}」 → ${v.waitSeconds}秒`).join(' / ')}`);
   if (Object.keys(R.C).length) cSummary();
   console.log(`\n検証場の DB へ書いた所(戻す用): ${R.dbWrites.length ? R.dbWrites.join(' / ') : 'なし'}`);
   console.log(`済み ${R.done.length} 組。${R.stopped ? `15分で区切り。残り ${R.remaining.length} 組(続きは FROM=${R.remaining[0]})` : '最後まで流した'}`);

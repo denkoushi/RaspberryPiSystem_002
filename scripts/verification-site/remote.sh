@@ -402,7 +402,9 @@ start_boxes() {
   local sha=$1 over=O
   # サーバーは、置き場所の使用率が90%以上だと立ち上がらない。~/kenshoba/ram(tmpfs)がある機械では、書き込み先をそこに置く
   if [[ -d $K/ram ]]; then
-    rm -rf "${K:?}/ram/$P" && mkdir -p "$K/ram/$P/upper" "$K/ram/$P/work"
+    # 前の書き込みは箱の中の利用者の物なので、root でなければ名前空間の中で消す
+    if [[ $(id -u) == 0 ]]; then rm -rf "${K:?}/ram/$P"; else podman unshare rm -rf "${K:?}/ram/$P"; fi
+    mkdir -p "$K/ram/$P/upper" "$K/ram/$P/work"
     [[ $(id -u) != 0 ]] || chown 1000:1000 "$K/ram/$P/upper"
     over="O,upperdir=$K/ram/$P/upper,workdir=$K/ram/$P/work"
   fi
@@ -711,13 +713,15 @@ for key, box in zip(('api', 'web', 'db'), boxes):
         continue
     prev, n, k = old[key]
     changed = bool(path and prev and path != prev)
-    out[key] = dict(restarts=1 + (restarts or 0) if changed else None if None in (n, restarts) else max(0, restarts-n),
+    out[key] = dict(running=pod('inspect', '-f', '{{.State.Running}}', box) == 'true',
+                    restarts=1 + (restarts or 0) if changed else None if None in (n, restarts) else max(0, restarts-n),
                     oom_kill=kills if changed else None if None in (k, kills) else max(0, kills-k))
 if before:
     names = pod('ps', '-a', '--format', '{{.Names}}')
     out['remaining'] = None if names is None else sum(s.startswith(prefix + '-run-') for s in names.splitlines())
 print(json.dumps(out))
-if before and (out['remaining'] or any(any(out[key].values()) for key in ('api', 'web', 'db'))):
+# 止まっている、始め直した、メモリで落とされた、台本の箱が残った、のどれか。値が読めない(None)ときも合格にしない
+if before and (out['remaining'] != 0 or any(not b['running'] or b['restarts'] != 0 or b['oom_kill'] != 0 for b in (out[k] for k in ('api', 'web', 'db')))):
     sys.exit(1)
 PY
 }

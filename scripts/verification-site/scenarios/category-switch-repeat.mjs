@@ -68,6 +68,7 @@ await step(`${DEV} 工程の切り替えの繰り返し(${N}回開く、同時�
   console.log(`     /changes と一覧の要求 ${every.length} 件、打ち切り ${failed.length} 件(秒: ${failed.map((q) => ((q.end - q.at) / 1000).toFixed(1)).sort((a, b) => a - b).join(' ') || 'なし'})。/changes が同時に2本以上: ${twice} 回`);
   const long = aborted.filter((c) => c.sec >= 13); console.log(`     打ち切られた一覧の要求 ${aborted.length} 件、うち制限時間(15秒)によるもの ${long.length} 件: ${Object.entries(long.reduce((o, c) => ({ ...o, [c.what]: (o[c.what] ?? 0) + 1 }), {})).map(([k, v]) => `${k} ${v}`).join(' / ') || 'なし'}`);
   if (stuck) throw new Error(`工程の切り替えが ${stuck}/${all.length} 回止まった`);
+  if (bad) throw new Error(`流せず: ${bad} 回`);
   if (!all.length) throw new Error('流せず: 1回も切り替えていない');
 });
 (await import('node:fs')).writeFileSync(`${OUT}/switch.json`, JSON.stringify(rows));

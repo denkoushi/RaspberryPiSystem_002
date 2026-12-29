@@ -256,7 +256,10 @@ async function measure(name, run, setup = () => {}) {
     const top = field => [...queries].sort((a,b)=>b[field]-a[field]).slice(0,3);
     const row = { name, x, n, median: median(times), max: times.at(-1), bytes: median(samples.map(r=>r.bytes).sort((a,b)=>a-b)),
       dbSec: queries.reduce((s,r)=>s+r.sec,0), byTime: top('sec'), byRows: top('rows') };
-    if (!valid) Object.assign(row, { valid: false, failed: '増えていない', median: null, max: null });
+    if (!valid) {
+      Object.assign(row, { valid: false, failed: '増えていない', median: null, max: null });
+      process.exitCode = 1;
+    }
     log(row);
     await q("update scale_growth set results=results||$1::jsonb",[JSON.stringify([row])]);
     results.push(row);

@@ -11,7 +11,7 @@
 //   D7 = 待っている間に別の端末が同じ棒を動かす / D8 = 待っている間に通信が切れて、戻る
 // 記録(番号ごと): 出た文言の全文、棒が元に戻ったか、PUT placements の HTTP の番号、断られたときは2秒おきにやり直して通るまでの秒(最大60秒)、通ったら DB の並びが画面と同じか。
 // 合否: 断られたら softExpect で落とす(直った版で合格になる)。DB は読むだけ。製番・品番の値は出さない(id は比べるだけで出さない)。
-import { BOARD, closeAll, finish, openDevice, siteOf, sql, until, waitLocalReady } from './lib.mjs';
+import { notices, BOARD, closeAll, finish, openDevice, siteOf, sql, until, waitLocalReady } from './lib.mjs';
 import { keyOf, openTerminal } from '../terminals.mjs';
 import { S, expect, note, obs, shot, softExpect } from './review-lib.mjs';
 
@@ -314,7 +314,7 @@ async function dbOrder(ctx) {
 }
 const nextOf = async (p, key, skip) => { const ks = (await laneBars(p)).sort((x, y) => x.x - y.x).map((x) => x.key).filter((k, i, all) => k !== skip && all.indexOf(k) === i); return ks[ks.indexOf(key) + 1] ?? null; };
 const rankOf = async (site, key) => (await sql('select "alternateRank"::float8 as r from "ProductionScheduleGrindingPlanningBoardOverride" where "csvDashboardId" = $1 and "siteKey" = $2 and "itemKey" = $3', [DASH, site, key]))[0]?.r ?? null;
-const alerts = (p) => p.locator('[role=alert],[role=status]').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' / ') || 'なし');
+const alerts = async (p) => (await notices(p)).join(' / ') || 'なし';
 const statuses = (net, from) => net.writes.filter((w) => w.method === 'PUT' && /placements/.test(w.path)).slice(from).map((w) => w.status ?? '返事なし').join(', ') || '送っていない';
 /** sec 秒のあいだ、知らせの文と棒の位置が変わるたびに控える(すぐ消える知らせも拾う) */
 async function timeline(p, key, sec, stop) {
