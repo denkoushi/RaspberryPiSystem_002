@@ -4559,6 +4559,34 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it('納期の保存中に詳細を閉じたら、詳細は読み直さず、盤面の読み直しだけで後続を保存する', async () => {
+    const detail = { fseiban: '26-1041', machineName: null, dueDate: '2026-09-15', processingTypeDueDates: [], parts: [] };
+    const dueRefetch = vi.fn(() => new Promise(() => {}));
+    mocks.dueDetail.mockReturnValue({ data: { original: detail, alternate: detail,
+      sourceGenerationToken: 'source-due-1', scopeRevision: 'scope-due-1' },
+      isLoading: false, isError: false, refetch: dueRefetch });
+    let resolveDue!: (value: { scopeRevision: string }) => void;
+    mocks.dueScope.mockImplementationOnce(() => new Promise((resolve) => { resolveDue = resolve; }));
+    let queue!: ReturnType<typeof writeQueueHook.usePlanningBoardWriteQueue>;
+    const originalQueue = writeQueueHook.usePlanningBoardWriteQueue;
+    vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation((options) => { queue = originalQueue(options); return queue; });
+    renderSeibanBoard();
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = screen.getByRole('dialog', { name: '製番登録' });
+    fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
+    fireEvent.click(screen.getByRole('button', { name: /納期日:/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '納期日' })).getByRole('button', { name: '今日' }));
+    await waitFor(() => expect(mocks.dueScope).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
+    mocks.refetch.mockClear();
+    const save = vi.fn().mockResolvedValue({});
+    act(() => { queue.enqueue({ label: '製番順', itemIds: [], seibans: [], order: true, apply: (display) => display, save }); });
+    await act(async () => { resolveDue({ scopeRevision: 'scope-due-2' }); });
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(mocks.refetch).toHaveBeenCalled();
+    expect(dueRefetch).not.toHaveBeenCalled();
+  });
+
   it('納期保存が 400 で断られたらサーバーの理由を出す', async () => {
     const detail = { fseiban: '26-1041', machineName: null, dueDate: '2026-09-15', processingTypeDueDates: [], parts: [] };
     mocks.dueDetail.mockReturnValue({ data: { original: detail, alternate: detail,

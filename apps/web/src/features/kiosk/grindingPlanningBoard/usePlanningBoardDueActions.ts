@@ -136,8 +136,9 @@ export function usePlanningBoardDueActions({
         if (!mounted.current || generation !== gate.generation()) return {};
         setPendingDueScope((pending) => pending?.fseiban === current.fseiban
           ? { ...pending, responseScopeRevision: result.scopeRevision } : pending);
-        // Refresh both views before this seiban becomes editable again.
-        const [detail, board] = await Promise.allSettled([dueDetailQuery.refetch(), refetchBoard()]);
+        // Refresh both views before this seiban becomes editable again. A closed detail is read again when it opens.
+        const detailOpen = dueDetailIdentityRef.current === current.fseiban;
+        const [detail, board] = await Promise.allSettled([detailOpen ? dueDetailQuery.refetch() : undefined, refetchBoard()]);
         if (!mounted.current || generation !== gate.generation()) return {};
         const detailFailed = detail.status === 'rejected' || detail.value?.isError;
         const boardFailed = board.status === 'rejected' || board.value?.isError;
