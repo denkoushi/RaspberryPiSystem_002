@@ -270,17 +270,69 @@ describe('planning board background writes', () => {
     expect(h.onError).not.toHaveBeenCalled();
   });
 
-  it.each([['named in the reply', 'b-1', true], ['read before the completion', 'b-0', false]] as const)('takes a reorder of a sibling piece only from the revision %s', async (_, itemRevision, expected) => {
+  it.each([['named in the reply', 'b-1', true], ['read before the completion', 'b-0', false]] as const)('accepts a sibling reorder and waits only for an unread revision (%s)', async (_, itemRevision, immediate) => {
     const h = setup({ '305': 'old' });
     h.refresh.mockImplementation(() => new Promise(() => {}));
     const sibling = { ...items[1]!, parentItemId: 'a', itemRevision: 'b-1' };
+    h.rerender({ data: [items[0]!, { ...sibling, itemRevision: 'b-0' }], scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-0' });
     await act(async () => { await h.result.current.runItemWrite(items[0]!, async () => {}, { refreshLanes: true, wait: true, pieceCompletion: true,
       pieceSet: () => ({ parentItemId: 'a', sourceRowId: 'source', parentIsCompleted: false, pieces: [sibling], pieceSetVersion: 2, affectedItemIds: ['b'] }) }); });
     await act(async () => { expect(h.result.current.enqueue({ label: '順番', order: true, itemIds: ['b'], seibans: ['b'], laneResources: ['305'],
       localRequest: { operationType: 'placements', payload: { placements: [{ resourceCd: '305', after: null, before: null,
         items: [{ itemId: 'b', itemRevision, overrideVersion: 0, expectedMountedResourceCd: null }] }] } },
-      apply: (display) => display, save: h.save })).toBe(expected); });
-    expect(h.save).toHaveBeenCalledTimes(Number(expected));
+      apply: (display) => display, save: h.save })).toBe(true); });
+    expect(h.save).toHaveBeenCalledTimes(Number(immediate));
+    expect(h.onError).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  it('drops the later drag of a bar together with the one an external change dropped', async () => {
+    const h = setup();
+    const external = { ...items[1]!, version: 2, itemRevision: 'external', alternateRank: 8 };
+    h.refresh.mockResolvedValue(refetched({ items: [items[0]!, external] }));
+    const move = (row: (typeof items)[number], resourceCd: string) => h.result.current.enqueue({ label: 'move', itemIds: ['b'], seibans: ['b'], order: true,
+      localRequest: { operationType: 'placements', payload: { placements: [{ resourceCd, after: null, before: null,
+        items: [{ itemId: 'b', itemRevision: row.itemRevision, overrideVersion: row.version, expectedMountedResourceCd: null }] }] } },
+      apply: d => ({ ...d, items: d.items.map(i => i.itemId === 'b' ? { ...i, effectiveResourceCd: resourceCd } : i) }), save: h.save, onFailed: h.failed });
+    act(() => {
+      h.result.current.enqueue({ label: 'split', itemIds: ['b'], seibans: ['b'], exclusive: true, refreshLanes: true, apply: d => d, save: h.save });
+      expect(move(items[1]!, '307')).toBe(true);
+    });
+    // The other terminal's change is on screen before the bar is dragged again.
+    h.rerender({ data: [items[0]!, external], scope: 'site:grinding', order: ['a', 'b'], sourceRevision: 'board-1' });
+    act(() => { expect(move(external, '308')).toBe(true); });
+    await act(async () => h.requests[0]!.resolve({}));
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.onError).toHaveBeenCalledOnce();
+    expect(h.failed).toHaveBeenCalledTimes(2);
+    expect(h.result.current.items[1]).toEqual(external);
+    h.unmount();
+  });
+
+  it.each(['rank', 'machine', 'completed', 'deleted', 'entered', 'special due'])('rolls back an external change of %s without sending', async change => {
+    const h = setup();
+    const row = items[1]!;
+    const external = { ...row, version: 2, itemRevision: 'external',
+      alternateRank: change === 'rank' ? 8 : null, isCompleted: change === 'completed', entered: change === 'entered',
+      effectiveResourceCd: change === 'machine' ? '306' : '305',
+      specialDue: change === 'special due' ? { kind: 'today' as const, expiresAt: '2026-12-28T08:00:00Z' } : null };
+    const rows = change === 'deleted' ? [items[0]!] : [items[0]!, external];
+    h.refresh.mockResolvedValue(refetched({ items: rows }));
+    act(() => {
+      h.result.current.enqueue({ label: 'split', itemIds: ['b'], seibans: ['b'], exclusive: true,
+        refreshLanes: true, apply: d => d, save: h.save });
+      expect(h.result.current.enqueue({ label: 'move', itemIds: ['b'], seibans: ['b'], order: true,
+        localRequest: { operationType: 'placements', payload: { placements: [{ resourceCd: '307', after: null, before: null,
+          items: [{ itemId: 'b', itemRevision: row.itemRevision, overrideVersion: row.version, expectedMountedResourceCd: null }] }] } },
+        apply: d => ({ ...d, items: [items[0]!, { ...row, effectiveResourceCd: '307' }] }), save: h.save, onFailed: h.failed })).toBe(true);
+    });
+    expect(h.result.current.items[1]?.effectiveResourceCd).toBe('307');
+    await act(async () => h.requests[0]!.resolve({}));
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'ほかの変更と重なったため保存しませんでした' }));
+    expect(h.failed).toHaveBeenCalledOnce();
+    expect(h.result.current.items).toEqual(rows);
+    h.unmount();
   });
 
   it('ends a queued write for another lot when configuring their shared part cannot prove its old revision', async () => {
