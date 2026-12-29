@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
-import { createAuthHeader, createTestClientDevice, createTestEmployee, createTestItem, createTestUser } from './helpers.js';
+import { MeasuringInstrumentLoanEventService } from '../../services/measuring-instruments/measuring-instrument-loan-event.service.js';
+import {
+  createAuthHeader,
+  createTestClientDevice,
+  createTestEmployee,
+  createTestItem,
+  createTestMeasuringInstrumentWithTag,
+  createTestUser
+} from './helpers.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
@@ -93,6 +101,33 @@ describe('POST /api/tools/loans/borrow', () => {
     expect(returned.returnedAt!.toISOString()).toBe(readAt);
     expect(returned.returnReceivedAt!.getTime()).toBeGreaterThan(Date.parse(readAt));
     expect(await prisma.transaction.count({ where: { loanId, action: 'RETURN' } })).toBe(1);
+  });
+
+  it('計測機器を持出一覧から返却すると、サイネージの持出中から外れる', async () => {
+    const { instrument, rfidTagUid } = await createTestMeasuringInstrumentWithTag();
+    const headers = { 'x-client-key': clientApiKey };
+    const shownOnSignage = async () =>
+      (await new MeasuringInstrumentLoanEventService().getTodayBorrowedRowsJst()).some(
+        (row) => row.managementNumber === instrument.managementNumber
+      );
+    const borrowed = await app.inject({
+      method: 'POST',
+      url: '/api/measuring-instruments/borrow',
+      headers,
+      payload: { instrumentTagUid: rfidTagUid, employeeTagUid }
+    });
+    expect(borrowed.statusCode).toBe(200);
+    expect(await shownOnSignage()).toBe(true);
+
+    const loanId = borrowed.json().loan.id as string;
+    const returned = await app.inject({ method: 'POST', url: '/api/tools/loans/return', headers, payload: { loanId } });
+    expect(returned.statusCode).toBe(200);
+    expect(await shownOnSignage()).toBe(false);
+    const event = await prisma.measuringInstrumentLoanEvent.findFirstOrThrow({
+      where: { managementNumber: instrument.managementNumber, action: '返却' }
+    });
+    expect(event.eventAt.toISOString()).toBe(returned.json().loan.returnedAt);
+    expect(event.raw).toMatchObject({ loanId, clientId, name: instrument.name });
   });
 
   it('should return 404 for non-existent item', async () => {

@@ -8,6 +8,7 @@ import { logger } from '../../lib/logger.js';
 import { MeasuringInstrumentService } from './measuring-instrument.service.js';
 import { EmployeeService } from '../tools/employee.service.js';
 import { MeasuringInstrumentLoanEventService } from './measuring-instrument-loan-event.service.js';
+import { mirrorInstrumentReturnEvent } from './mirror-instrument-return-event.js';
 import {
   executeAssetBorrowTransaction,
   executeAssetReturnTransaction,
@@ -227,20 +228,7 @@ export class MeasuringInstrumentLoanService {
     });
 
     logger.info({ loanId: updatedLoan.id }, 'Instrument return completed');
-    try {
-      await this.loanEventService.recordNfcEvent({
-        managementNumber: updatedLoan.measuringInstrument?.managementNumber ?? '',
-        action: '返却',
-        eventAt: updatedLoan.returnedAt ?? new Date(),
-        borrowerName: updatedLoan.employee?.displayName ?? null,
-        employeeCode: updatedLoan.employee?.employeeCode ?? null,
-        instrumentName: updatedLoan.measuringInstrument?.name ?? null,
-        loanId: updatedLoan.id,
-        clientId: input.clientId ?? updatedLoan.clientId ?? null,
-      });
-    } catch (error) {
-      logger.warn({ err: error, loanId: updatedLoan.id }, 'Failed to mirror NFC return event for analytics');
-    }
+    await mirrorInstrumentReturnEvent(this.loanEventService, updatedLoan, input.clientId);
     return updatedLoan as LoanWithRelations;
   }
 }
