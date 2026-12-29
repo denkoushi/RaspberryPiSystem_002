@@ -1,4 +1,9 @@
+import type { GrindingPlanningBoardView } from '@raspi-system/shared-types';
+
 export const PLANNING_BOARD_TWO_MACHINE = '021+022';
+
+/** The Gantt lists machines by name. The seiban view has none unless one machine is chosen. */
+export const ganttShowsMachines = (view: GrindingPlanningBoardView, singleResourceCd?: string | null) => Boolean(singleResourceCd) || view === 'resource';
 
 export function planningBoardPair(selection?: string | null, resources?: readonly string[]): [string, string] | null {
   if (selection && resources?.includes(selection)) return null;

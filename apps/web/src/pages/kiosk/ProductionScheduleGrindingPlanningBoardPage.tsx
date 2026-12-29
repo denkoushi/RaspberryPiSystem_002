@@ -38,11 +38,12 @@ import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from 
 import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
-import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
+import { ganttShowsMachines, planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
 import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
+import { usePlanningBoardGanttWaiting } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardAutoReread';
 import { usePlanningBoardPageChainItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChainItems';
 import { usePlanningBoardChecks } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChecks';
 import { usePlanningBoardCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCompletion';
@@ -675,9 +676,10 @@ export function PlanningBoardPage() {
     setEditorOpen(false); setEditorSnapshot(null); setOrderPreview(null); setResourceOrderHistory([]); setSelectedItemIdsByCategory({}); setPendingDueScope(null); setDuePickerState(null);
     editorGenerationRef.current += 1; acceptRefreshedState();
   }, [offline.snapshot.recoveredUntil, acceptRefreshedState]);
-  const toolbarSelectedItems = focusedFseiban
-    ? selectedVisibleItems.filter((item) => item.fseiban === focusedFseiban)
-    : selectedVisibleItems;
+  const toolbarSelectedItems = focusedFseiban ? selectedVisibleItems.filter((item) => item.fseiban === focusedFseiban) : selectedVisibleItems;
+  const machineGantt = ganttEnabled && ganttShowsMachines(view, gantt.singleResourceCd);
+  const { showWaiting, showReadError } = usePlanningBoardGanttWaiting(machineGantt && data?.category === category, boardQuery, offline, writeQueue.blocked, refreshRequired);
+  const showRetry = refreshRequired && !machineGantt, notice = machineGantt && refreshRequired && feedback === planningBoardReadFailedMessage ? null : feedback;
   return (
     <LocalPieceBase.Provider value={localBase}><PlanningBoardOfflineMinutesProvider dueSource={dueSource}><PlanningBoardNonconformitiesProvider><PlanningBoardProcessChipsContext.Provider value={chipsByPart}>
     <PlanningBoardPlacementContext.Provider value={placementByPart}>
@@ -687,8 +689,7 @@ export function PlanningBoardPage() {
         largeScreen={largeScreen} onToggleLargeScreen={() => changeLargeScreen(!largeScreen)}
         colorBySeiban={colorBySeiban} onToggleColorBySeiban={() => setColorBySeiban((enabled) => !enabled)}
         onOrderScan={handleOrderScan} focusedSeiban={focusedSeiban} onClearSeibanFocus={() => setFocusedSeiban(null)}
-        ganttEnabled={ganttEnabled}
-        singleResourceCd={gantt.singleResourceCd} singleResourceLanes={gantt.singleResourceLanes} onTestBarAdd={category !== 'all' && gantt.testBarControls ? gantt.openTestBarDialog : undefined} testBarDisabled={!gantt.testBarControls || gantt.testBarControls.disabled || writeBlocked}
+        ganttEnabled={ganttEnabled} singleResourceCd={gantt.singleResourceCd} singleResourceLanes={gantt.singleResourceLanes} onTestBarAdd={category !== 'all' && gantt.testBarControls ? gantt.openTestBarDialog : undefined} testBarDisabled={!gantt.testBarControls || gantt.testBarControls.disabled || writeBlocked}
         singleResourceNameMap={resourcesQuery.data?.resourceNameMap ?? {}}
         singleResourcePickerAnchor={gantt.singleResourcePickerAnchor} onOpenSingleResourcePicker={gantt.openSingleResourcePicker}
         onCloseSingleResourcePicker={gantt.closeSingleResourcePicker}
@@ -718,24 +719,24 @@ export function PlanningBoardPage() {
         specialDueMode={view === 'resource' ? specialDueMode : null}
         onSpecialDueModeChange={view === 'resource' ? (mode) => { if (gate.attemptLocal()) setSpecialDueMode(mode); } : undefined}
         specialDueDisabled={allocation === 'original' || interactionLocked || resourceDragDisabled}
-        notice={offline.notification ? <div role="status" className="flex h-full items-center rounded-md bg-amber-950 px-2 text-xs text-amber-200">{offline.notification}</div> : feedback || refreshRequired ? (
+        notice={offline.notification ? <div role="status" className="flex h-full items-center rounded-md bg-amber-950 px-2 text-xs text-amber-200">{offline.notification}</div> : notice || showRetry ? (
           <div className={`flex h-full min-w-0 items-center gap-1 rounded-md px-2 text-xs ${
-            !feedback || feedbackKind === 'error' ? 'bg-rose-950 text-rose-100'
+            !notice || feedbackKind === 'error' ? 'bg-rose-950 text-rose-100'
               : feedbackKind === 'processing' ? 'bg-sky-950 text-sky-100'
                 : 'bg-emerald-950 text-emerald-100'
           }`} role="status">
-            <span className="min-w-0 flex-1 truncate">{refreshRequired ? planningBoardReadFailedMessage : feedback}</span>
-            {refreshRequired ? (
+            <span className="min-w-0 flex-1 truncate">{showRetry ? planningBoardReadFailedMessage : notice}</span>
+            {showRetry ? (
               <button type="button" className="h-11 w-11 shrink-0 rounded text-lg text-emerald-100" onClick={() => void refreshAfterOrderConflict()} aria-label="最新状態を取得">↻</button>
             ) : null}
-            {feedback ? <button type="button" className="h-11 w-11 shrink-0 text-slate-300" onClick={clearFeedback} aria-label="通知を閉じる">✕</button> : null}
+            {notice ? <button type="button" className="h-11 w-11 shrink-0 text-slate-300" onClick={clearFeedback} aria-label="通知を閉じる">✕</button> : null}
           </div>
         ) : boardQuery.appendError ? (
           <div className="flex h-full items-center rounded-md bg-rose-950 px-2 text-xs text-rose-200" role="alert"><span className="truncate">一覧の追加取得に失敗しました。再読み込みしてください。</span></div>
-        ) : null} feedback={!offline.notification && !feedback && !refreshRequired && !boardQuery.appendError && (boardQuery.isLoading || !scopeReady || boardQuery.isAppending) ? (
+        ) : null} feedback={!offline.notification && !notice && !showRetry && !boardQuery.appendError && (boardQuery.isLoading || !scopeReady || boardQuery.isAppending) ? (
           <div className="flex h-full items-center px-2 text-xs text-slate-400" role="status"><span className="truncate">{boardQuery.isLoading || !scopeReady ? '一覧を読み込み中…' : '一覧を追加取得中…'}</span></div>
         ) : null}
-        noticeRoutine={!offline.notification && Boolean(feedback) && feedbackKind !== 'error' && !refreshRequired} specialDueCounts={specialDueCounts}
+        noticeRoutine={!offline.notification && Boolean(notice) && feedbackKind !== 'error' && !showRetry} specialDueCounts={specialDueCounts}
       />
       {completionNotice && <div role="status" className="fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-3 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">
         <span>完了にしました</span>
@@ -743,9 +744,9 @@ export function PlanningBoardPage() {
           onClick={() => { if (!gate.attemptLocal()) return; void toggleCompletion(completionNotice.item, 'incomplete', completionNotice.opNo); setCompletionNotice(null); }}>↶ 戻す</button>
       </div>}
       {scanNotice && <p role="status" className="pointer-events-none fixed left-1/2 top-16 z-[90] -translate-x-1/2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">{scanNotice.text}</p>}
-      {boardQuery.isError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
+      {showReadError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
       <PlanningBoardCompletionBlockedContext.Provider value={completionBlockedItemIds}><PlanningBoardDisplayRanksContext.Provider value={displayRanks}><MovedBarContext.Provider value={movedBar.place}><PlanningBoardPageView
-        onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
+        onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} refreshRequired={showWaiting} readError={boardQuery.isError} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
         colorBySeiban={colorBySeiban} registeredFseibans={registeredFseibans} gantt={gantt} ganttLayout={ganttLayout}
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
         pinMode={pinMode} togglePin={togglePin} selectedItemIds={selectedItemIds} clearSelection={clearSelection} toggleItem={toggleItem}

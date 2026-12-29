@@ -610,7 +610,13 @@ export function usePlanningBoardWriteQueue(options: Options) {
   usePlanningBoardAutoReread(Boolean(options.reread) && state.current.blocked, rereadSilently);
   const hasPendingSeiban = useCallback((fseiban: string, wholeOnly = false) => state.current.awaitingItems.has(fseiban) || state.current.writes.some((write) =>
     (!wholeOnly || write.wholeSeiban) && write.seibans.includes(fseiban)), [state]);
-  return { ...display, editor: state.current.editor, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds,
+  const pendingDueKey = useMemo(() => {
+    const ids = new Set([...state.current.awaitingItems.keys(), ...state.current.writes.flatMap(write => write.seibans)]);
+    return JSON.stringify([...ids].filter(id => hasPendingSeiban(id, true)).sort());
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision, state, hasPendingSeiban]);
+  const pendingDue = useMemo(() => new Set<string>(JSON.parse(pendingDueKey)), [pendingDueKey]);
+  return { ...display, pendingDue, editor: state.current.editor, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds,
     pending: state.current.running || Boolean(state.current.recovery && !state.current.recovery.silent),
     blocked: state.current.blocked || Boolean(state.current.recovery?.blocking), hasPendingSeiban, acceptRefreshedState, recoverConflict };
 }

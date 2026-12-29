@@ -18,6 +18,7 @@ import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksConte
 import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceNotch';
 import { operationSplitColor } from './planningBoardSeibanColor';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
+import { DueWaitingMark } from './PlanningBoardWaiting';
 
 import type { NormalGanttBar as GanttBar, GanttRow } from './planningBoardGanttLayout';
 import type { GanttWindow } from './usePlanningBoardGanttWindow';
@@ -160,6 +161,7 @@ const PlanningBoardGanttBar = memo(function PlanningBoardGanttBar({
         {bar.opSegments && <PlanningBoardUnitBarSections bar={bar} start={bar.start!} end={bar.end!} />}
         {split ? opIndex === 0 && width >= 48 ? <span className="relative">{bar.item.fhinmei || bar.item.fhincd}</span> : null : bar.opSegments ? <span className="relative">{bar.item.processOrder} {bar.resource}</span>
           : bar.unknown ? `${bar.item.processOrder} ${bar.item.standardHoursMissing ? '標準工数入力忘れ' : '所要不明'}` : `${bar.item.processOrder} ${bar.resource}`}
+        <DueWaitingMark fseiban={bar.item.fseiban} />
         {bar.flagged && bar.overlaps.length === 0 && <i className="absolute inset-y-0 right-0 w-1" style={{ background: GANTT_HATCH }} />}
       </span>
       {split && <span aria-hidden="true" data-gantt-unit-underline className="pointer-events-none absolute right-0 top-[39px] h-[3px] rounded" style={{ width, background: operationSplitColor(color, 0) }} />}

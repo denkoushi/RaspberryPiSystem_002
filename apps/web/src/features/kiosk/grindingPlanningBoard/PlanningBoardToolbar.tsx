@@ -14,7 +14,7 @@ import { PlanningBoardDropdown } from './PlanningBoardDropdown';
 import { PlanningBoardOrderScan } from './PlanningBoardOrderScan';
 import { PlanningBoardPairsDialog } from './PlanningBoardPairsDialog';
 import { PlanningBoardSingleResourcePicker } from './PlanningBoardSingleResourcePicker';
-import { planningBoardPair } from './planningBoardTwoMachine';
+import { ganttShowsMachines, planningBoardPair } from './planningBoardTwoMachine';
 import { usePersistedPlanningBoardDayGoal } from './usePersistedPlanningBoardDayGoal';
 import { usePersistedPlanningBoardFillHeight } from './usePersistedPlanningBoardFillHeight';
 import { usePersistedPlanningBoardPieceLinks } from './usePersistedPlanningBoardPieceLinks';
@@ -224,7 +224,7 @@ export function PlanningBoardToolbar({ localBase,
   const { pieceLinks, changePieceLinks } = usePersistedPlanningBoardPieceLinks();
   const [dayGoal, changeDayGoal] = usePersistedPlanningBoardDayGoal();
   const fill = usePersistedPlanningBoardFillHeight(category === 'grinding');
-  const showFillHeight = fill.available && ganttEnabled && ganttMode === 'forward' && (view === 'resource' || Boolean(singleResourceCd));
+  const showFillHeight = fill.available && ganttEnabled && ganttMode === 'forward' && ganttShowsMachines(view, singleResourceCd);
   const [scaleOpen, setScaleOpen] = useState(false);
   const [scalePosition, setScalePosition] = useState({ left: 8, top: 8 });
   const scaleButton = useRef<HTMLButtonElement>(null);
