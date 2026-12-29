@@ -13,9 +13,14 @@ export function withBoardActor<T>(request: { headers: Record<string, unknown> },
   return actor.run({ device, operationType, operatedAt }, run);
 }
 
+export function boardOperatedAt() {
+  return actor.getStore()?.operatedAt ?? new Date();
+}
+
 export async function recordChanges(tx: Prisma.TransactionClient, site: string, kind: string, keys: string[]) {
   if (!keys.length) return;
-  const { device, operationType, operatedAt } = actor.getStore() ?? { operationType: kind, operatedAt: new Date() };
+  const { device, operationType = kind } = actor.getStore() ?? {};
+  const operatedAt = boardOperatedAt();
   await tx.$executeRaw`
     INSERT INTO "PlanningBoardTargetChange" ("siteKey","targetKey","operatedAt","clientDeviceId","operationType")
     SELECT ${site}, k, ${operatedAt}, ${device ?? null}, ${operationType}

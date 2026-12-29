@@ -2738,7 +2738,8 @@ describe('bulk grinding resource order service', () => {
     const { parent, target, payload, scope } = splitItems();
     const state = { state: 'excluded', recordedAt: new Date('2026-11-06') };
     const arrivals = mocks.prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival;
-    arrivals.findFirst.mockResolvedValueOnce(state);
+    arrivals.findMany.mockResolvedValueOnce([{ itemKey: parent.itemId, ...state }]);
+    mocks.prisma.orderPlacementBranchState.findMany.mockResolvedValueOnce([]);
     arrivals.findUnique.mockResolvedValueOnce(state);
     vi.mocked(enrichRowsWithProcessArrival).mockImplementationOnce(async (rows) => rows.map((row) => ({ ...row, arrived: false, isFirstProcess: true })));
     expect(await updateGrindingPlanningBoardFirstProcessArrival({ ...payload, state: null }))

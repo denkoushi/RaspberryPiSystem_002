@@ -20,6 +20,7 @@ import {
   normalizePurchaseFhinCdForMatching,
   normalizePurchaseFhinCdForScheduleLookup,
 } from '../../purchase-order-lookup/purchase-fhincd-normalize.js';
+import { firstProcessArrivalResolver } from './arrival-lookups.js';
 import { lockArrivalSources } from './arrival-locks.js';
 import { asRowData, planningBoardArrivalDate } from './shared.js';
 import { readWinnerRowsByIds } from './source.js';
@@ -91,6 +92,13 @@ export async function discoverGrindingScanArrivalSource(productNo: string, siteK
   return { policy, matchesProductNo, sourceRowIds };
 }
 
+export async function assertGrindingScanSource(client: Prisma.TransactionClient, source: GrindingScanArrivalSource | null) {
+  // A CSV import between discovery and the locks can replace a winner row.
+  if (!source || (await readWinnerRowsByIds(client, source.sourceRowIds)).length !== source.sourceRowIds.length) {
+    throw new ApiError(409, '日程データが更新されました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
+  }
+}
+
 async function resolveGrindingScanArrivalItem(
   client: Parameters<typeof resolveCurrentProjectionInTransaction>[0]['client'],
   siteKey: string,
@@ -127,13 +135,13 @@ export async function readRecordedArrivals(siteKey: string, items: readonly Grin
   const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set(itemKeys)] } };
   const [manual, firstProcess] = await Promise.all([
     client.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } }),
-    client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where, orderBy: { recordedAt: 'desc' }, select: { itemKey: true, state: true } })
+    client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where, select: { itemKey: true, state: true, recordedAt: true } })
   ]);
+  const resolveArrival = await firstProcessArrivalResolver(items, firstProcess, client);
   const recorded = new Set(manual.map((entry) => entry.itemKey));
   return (item: GrindingPlanningBoardItem) => {
     const parent = arrivalItemKey(item);
-    return recorded.has(item.itemId) || recorded.has(parent) ||
-      firstProcess.find(({ itemKey }) => itemKey === item.itemId || itemKey === parent)?.state === 'arrived';
+    return recorded.has(item.itemId) || recorded.has(parent) || resolveArrival(item).recorded;
   };
 }
 
@@ -188,10 +196,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
     async function apply(client: Prisma.TransactionClient): Promise<SavedScanArrival> {
       // discoverGrindingScanSourceRowIds returns sorted, unique ids, so this keeps the board's lock order.
       await lockArrivalSources(client, siteKey, pieceKeys, sourceRowIds);
-      // A CSV import between discovery and the locks can replace a winner row; skipping it would mark a later process.
-      if ((await readWinnerRowsByIds(client, sourceRowIds)).length !== sourceRowIds.length) {
-        throw new ApiError(409, '日程データが更新されました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
-      }
+      await assertGrindingScanSource(client, source);
       // The board projection owns completion (local progress OR external completion).
       const item = await resolveGrindingScanArrivalItem(client, siteKey, source);
       if (!item) return unresolved();

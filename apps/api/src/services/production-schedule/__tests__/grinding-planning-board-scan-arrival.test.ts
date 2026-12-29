@@ -418,7 +418,7 @@ describe('touch-free scan decision', () => {
     expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
     await scan();
     expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'r', resourceCd: 'G1', processOrder: '20' }] });
-    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { recordedAt: 'desc' } }));
+    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ select: { itemKey: true, state: true, recordedAt: true } }));
   });
 
   it('asks for the arrival of the next process once the first is complete', async () => {

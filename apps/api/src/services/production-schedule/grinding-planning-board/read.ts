@@ -1,6 +1,6 @@
 import { ProjectionCache } from './projection-cache.js';
 import { isSourceUnchanged, readSourceSnapshot } from './planning-source-delta.js';
-import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
+import { firstProcessArrivalResolver, surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
 import { boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows } from '../missing-standard-hours-process.js';
@@ -28,7 +28,7 @@ import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../lea
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
-import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningState, type ReusablePlanningPayload, uniqueFseibans, valueAsString } from './shared.js';
+import { planningPlantScope, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningState, type ReusablePlanningPayload, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readPlanningResourceCandidates } from './source.js';
 import { preparePlanningSource, readMovedSource } from './planning-source-cache.js';
@@ -426,7 +426,7 @@ async function readArrivalFields(page: readonly GrindingPlanningBoardItem[], sit
       return { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations };
     })()
   ]);
-  const firstProcessByKey = new Map(firstProcessArrivals.map((arrival) => [arrival.itemKey, arrival]));
+  const resolveArrival = await firstProcessArrivalResolver(page, firstProcessArrivals, prisma, verifyMatchByProductNo);
   const manualArrivalDates = new Map<string, string>();
   for (const arrival of manualArrivals) {
     const date = arrival.arrivalDate.toISOString().slice(0, 10);
@@ -437,12 +437,8 @@ async function readArrivalFields(page: readonly GrindingPlanningBoardItem[], sit
     const arrival = materialArrivalByPart.get(materialArrivalLookupKey(item.fseiban, item.fhincd));
     const placement = placementByProductNo.get(item.productNo.trim());
     const isFirstProcess = arrivalById.get(item.itemId)?.isFirstProcess ?? false;
-    const ownManual = isFirstProcess ? firstProcessByKey.get(item.itemId) : undefined;
-    const parentManual = isFirstProcess && item.parentItemId ? firstProcessByKey.get(item.parentItemId) : undefined;
-    const manual = ownManual && parentManual && parentManual.recordedAt > ownManual.recordedAt ? parentManual : ownManual ?? parentManual;
     const verifiedAt = verifyMatchByProductNo.get(item.productNo.trim());
-    const latestPlacedAt = placement?.shelves.reduce<Date | null>((latest, s) => { const d = new Date(s.placedAt); return !latest || d > latest ? d : latest; }, null);
-    const firstProcessState = resolveFirstProcessState(manual, latestPlacedAt, verifiedAt);
+    const firstProcessState = isFirstProcess ? resolveArrival(item).state : null;
     const outsourced = outsourcedByItemId.get(item.itemId) ?? 'none';
     const unmarkedFirstArrived = outsourced === 'pending' ? Boolean(placement) || verifiedAt != null : outsourced === 'done' ||
       Boolean(placement) || verifiedAt != null || (arrival?.status !== 'unordered' && arrival?.status !== 'ordered');

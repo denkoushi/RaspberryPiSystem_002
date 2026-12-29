@@ -59,20 +59,47 @@ async function excludeParent() {
   });
 }
 
-async function excludeTarget() {
-  const { updateGrindingPlanningBoardFirstProcessArrival } = await import('../../services/production-schedule/grinding-planning-board/write-arrival.js');
+async function currentItem() {
   const { resolveCurrentProjectionInTransaction } = await import('../../services/production-schedule/grinding-planning-board/write.js');
   const { getResourceCategoryPolicy } = await import('../../services/production-schedule/policies/resource-category-policy.service.js');
   const itemId = pieceId ? `piece:${pieceId}` : parentKey;
   const { byItemId } = await resolveCurrentProjectionInTransaction({
     client: prisma, siteKey, sourceRowIds: [rowId], itemIds: [itemId], policy: await getResourceCategoryPolicy({ siteKey })
   });
-  await updateGrindingPlanningBoardFirstProcessArrival({
-    siteKey, itemId, itemRevision: byItemId.get(itemId)!.itemRevision, state: 'excluded'
-  });
+  return byItemId.get(itemId)!;
+}
+
+async function excludeTarget() {
+  const { itemId, itemRevision } = await currentItem();
+  const { updateGrindingPlanningBoardFirstProcessArrival } = await import('../../services/production-schedule/grinding-planning-board/write-arrival.js');
+  await updateGrindingPlanningBoardFirstProcessArrival({ siteKey, itemId, itemRevision, state: 'excluded' });
   if (pieceId) expect(await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
     where: { siteKey }, orderBy: { recordedAt: 'asc' }, select: { itemKey: true, state: true }
   })).toEqual([{ itemKey: parentKey, state: 'arrived' }, { itemKey: itemId, state: 'excluded' }]);
+}
+
+async function boardItem() {
+  const { readPlanningItemsWithArrival } = await import('../../services/production-schedule/grinding-planning-board/read.js');
+  const { createGrindingPlanningBoardPerformance } = await import('../../services/production-schedule/grinding-planning-board-performance.js');
+  const [item] = await readPlanningItemsWithArrival([await currentItem()], siteKey, createGrindingPlanningBoardPerformance('grinding-planning-board'));
+  return item!;
+}
+
+async function saveFirstProcess(state: 'excluded' | 'arrived', time?: number, expectedFirstProcessState: 'excluded' | 'arrived' | null = null) {
+  const { withBoardActor } = await import('../../services/production-schedule/grinding-planning-board/target-changes.js');
+  const { updateGrindingPlanningBoardFirstProcessArrival } = await import('../../services/production-schedule/grinding-planning-board/write-arrival.js');
+  const { itemId, itemRevision } = await currentItem();
+  const headers = time === undefined ? {} : { [BOARD_OPERATED_AT]: String(time) };
+  return withBoardActor({ headers }, siteKey, 'first-process-arrival', () =>
+    updateGrindingPlanningBoardFirstProcessArrival({ siteKey, itemId, itemRevision, state, expectedFirstProcessState }));
+}
+
+async function verifyAt(time: number) {
+  await prisma.clientDevice.create({ data: { id: siteKey, name: siteKey, apiKey: siteKey } });
+  await prisma.mobileSlipVerifyRecord.create({ data: {
+    clientDeviceId: siteKey, clientVerifyId: randomUUID(), verifiedAt: new Date(time), outcome: 'match',
+    transferOrderBarcodeRaw: orderNumber, actualOrderBarcodeRaw: orderNumber, actualFseibanRaw: fseiban
+  } });
 }
 
 describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => {
@@ -103,6 +130,10 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
 
   afterEach(async () => {
     await app.close();
+    await prisma.orderPlacementBranchState.deleteMany({ where: { manufacturingOrderBarcodeRaw: orderNumber, shelfCodeRaw: siteKey } });
+    await prisma.orderPlacementEvent.deleteMany({ where: { clientDeviceId: siteKey } });
+    await prisma.mobileSlipVerifyRecord.deleteMany({ where: { clientDeviceId: siteKey } });
+    await prisma.clientDevice.deleteMany({ where: { id: siteKey } });
     await prisma.planningBoardTargetChange.deleteMany({ where: { siteKey } });
     await prisma.productionScheduleGrindingPlanningBoardOperationLedger.deleteMany({ where: { siteKey } });
     await prisma.productionScheduleSessakuPieceAuditLog.deleteMany({ where: { siteKey } });
@@ -118,6 +149,55 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
     else process.env.DATABASE_URL = originalDatabaseUrl;
   });
 
+  it.each([-1000, 1000])('G4 compares placement time (%i ms from exclusion) and keeps shelf time', async offset => {
+    const time = Date.now() - 5000;
+    await saveFirstProcess('excluded', time);
+    await prisma.clientDevice.create({ data: { id: siteKey, name: siteKey, apiKey: siteKey } });
+    const branch = { manufacturingOrderBarcodeRaw: orderNumber, shelfCodeRaw: siteKey, branchNo: 1 };
+    const event = await prisma.orderPlacementEvent.create({ data: {
+      ...branch, clientDeviceId: siteKey, placedAt: new Date(time + offset)
+    } });
+    const saved = await prisma.orderPlacementBranchState.create({ data: { ...branch, lastEventId: event.id } });
+    const item = await boardItem();
+    expect(item.placement?.shelves[0]?.placedAt).toBe(saved.updatedAt.toISOString());
+    expect(item).toMatchObject({ firstProcessState: offset > 0 ? null : 'excluded', arrived: offset > 0 });
+    const { readRecordedArrivals } = await import('../../services/production-schedule/grinding-planning-board/write-scan-arrival.js');
+    expect((await readRecordedArrivals(siteKey, [item], prisma))(item)).toBe(offset > 0);
+    expect(await saveFirstProcess('arrived', time + 2000, offset > 0 ? null : 'excluded')).toMatchObject({ firstProcessState: 'arrived' });
+  });
+
+  it.each([null, 'missing'])('uses updatedAt when the placement event is %s', async lastEventId => {
+    const time = Date.now() - 5000;
+    await saveFirstProcess('excluded', time);
+    const branch = await prisma.orderPlacementBranchState.create({ data: {
+      manufacturingOrderBarcodeRaw: orderNumber, shelfCodeRaw: siteKey, branchNo: 1,
+      lastEventId: lastEventId ? randomUUID() : null, updatedAt: new Date(time - 1000)
+    } });
+    expect((await boardItem()).firstProcessState).toBe('excluded');
+    await prisma.orderPlacementBranchState.update({ where: { id: branch.id }, data: { updatedAt: new Date(time + 1000) } });
+    expect((await boardItem()).firstProcessState).toBeNull();
+  });
+
+  it.each([-1000, 1000])('G7 compares board operation time (%i ms from match) and echoes the submitted state', async offset => {
+    const time = Date.now() - 5000;
+    await verifyAt(time);
+    expect(await saveFirstProcess('excluded', time + offset)).toMatchObject({ firstProcessState: 'excluded' });
+    expect(await boardItem()).toMatchObject({ firstProcessState: offset < 0 ? null : 'excluded', arrived: offset < 0 });
+    if (offset < 0) {
+      await saveFirstProcess('arrived', time + 2000);
+      expect(await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirstOrThrow({ where: { siteKey } }))
+        .toMatchObject({ state: 'arrived', recordedAt: new Date(time + 2000) });
+    }
+  });
+
+  it('records receipt time without the board operation header', async () => {
+    const before = Date.now();
+    await saveFirstProcess('excluded');
+    const { recordedAt } = await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirstOrThrow({ where: { siteKey } });
+    expect(recordedAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(recordedAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
   describe.each(['row', 'piece'])('%s', kind => {
     beforeEach(async () => {
       if (kind === 'piece') {
@@ -130,6 +210,19 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
         } });
       }
       await scanArrival();
+    });
+
+    it('counts an exclusion cleared by a later match as a recorded arrival', async () => {
+      const { readRecordedArrivals } = await import('../../services/production-schedule/grinding-planning-board/write-scan-arrival.js');
+      const item = await currentItem();
+      const time = Date.now() - 5000;
+      await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.updateMany({
+        where: { siteKey }, data: { recordedAt: new Date(time - 1000) }
+      });
+      await saveFirstProcess('excluded', time, 'arrived');
+      expect((await readRecordedArrivals(siteKey, [item], prisma))(item)).toBe(false);
+      await verifyAt(time + 1000);
+      expect((await readRecordedArrivals(siteKey, [item], prisma))(item)).toBe(true);
     });
 
     it('completes using the scanned parent arrival alone', async () => {
