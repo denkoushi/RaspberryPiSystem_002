@@ -5,6 +5,10 @@ import type { FastifyInstance } from 'fastify';
 import { apiProcessGroupToPrisma } from '../../services/part-measurement/part-measurement-process-group.adapter.js';
 import type { MultipartFile } from '@fastify/multipart';
 import { z } from 'zod';
+import {
+  rankPartMeasurementDrawingDimensionMapCandidates,
+  serializeDrawingDimensionMapCandidate
+} from '@raspi-system/shared-types';
 import { ApiError, DomainHttpError } from '../../lib/errors.js';
 import {
   deleteImportedDrawing,
@@ -14,7 +18,6 @@ import {
 import { convertDrawingUploadToPreviewBuffer } from '../../lib/part-measurement-drawing-preview.js';
 
 import { getPartMeasurementDrawingOcrScheduler } from '../../services/part-measurement/part-measurement-drawing-ocr.scheduler.js';
-import { rankPartMeasurementDrawingDimensionMapCandidates } from '../../services/part-measurement/part-measurement-drawing-dimension-map-candidates.js';
 import {
   assertVisualCleanupToken,
   signVisualCleanupToken
@@ -35,7 +38,6 @@ import {
   serializeVisualTemplate,
   serializeDrawingOcrStatus,
   serializeDrawingOcrCandidate,
-  serializeDrawingDimensionMapCandidate,
   readMultipartFile,
   type PartMeasurementRouteDeps
 } from './shared.js';
