@@ -10,6 +10,18 @@ import { normalizeText } from './shared.js';
 import { hasSelfInspectionEntryMeasuringInstrument } from '../self-inspection-registration-policy.service.js';
 import type { SelfInspectionRegistrationRequirementPolicy } from '../self-inspection-registration-policy.service.js';
 
+function assertMeasuringInstrumentInspected(
+  registrationPolicy: SelfInspectionRegistrationRequirementPolicy,
+  existingEntry: Parameters<typeof hasSelfInspectionEntryMeasuringInstrument>[0] | null | undefined
+): void {
+  if (
+    registrationPolicy.requireMeasuringInstrumentTag &&
+    !(existingEntry && hasSelfInspectionEntryMeasuringInstrument(existingEntry))
+  ) {
+    throw new ApiError(400, '計測機器の使用前点検が必要です');
+  }
+}
+
 export async function resolveEntryActor(employeeTagUid?: string | null): Promise<{
   createdByEmployeeId: string | null;
   createdByEmployeeNameSnapshot: string | null;
@@ -138,12 +150,7 @@ export async function resolveRegistrationForCreateEntry(
     }
   }
 
-  if (
-    registrationPolicy.requireMeasuringInstrumentTag &&
-    !(existingEntry && hasSelfInspectionEntryMeasuringInstrument(existingEntry))
-  ) {
-    throw new ApiError(400, '計測機器の使用前点検が必要です');
-  }
+  assertMeasuringInstrumentInspected(registrationPolicy, existingEntry);
 
   return {
     createdByEmployeeId,
@@ -212,9 +219,7 @@ export async function resolveRegistrationPatchForUpdate(
     }
   }
 
-  if (registrationPolicy.requireMeasuringInstrumentTag && !hasSelfInspectionEntryMeasuringInstrument(existingEntry)) {
-    throw new ApiError(400, '計測機器の使用前点検が必要です');
-  }
+  assertMeasuringInstrumentInspected(registrationPolicy, existingEntry);
 
   return patch;
 }
@@ -298,12 +303,7 @@ export async function resolveInspectorRegistrationForSave(
     throw new ApiError(409, message);
   }
 
-  if (
-    registrationPolicy.requireMeasuringInstrumentTag &&
-    !(existingEntry && hasSelfInspectionEntryMeasuringInstrument(existingEntry))
-  ) {
-    throw new ApiError(400, '計測機器の使用前点検が必要です');
-  }
+  assertMeasuringInstrumentInspected(registrationPolicy, existingEntry);
 
   return {
     inspectorEmployeeId,
