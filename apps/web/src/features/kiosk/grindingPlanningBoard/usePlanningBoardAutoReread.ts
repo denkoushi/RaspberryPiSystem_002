@@ -28,3 +28,15 @@ export function usePlanningBoardAutoReread(blocked: boolean, reread: () => Promi
     return () => { stopped = true; clearTimeout(timer); window.removeEventListener('online', online); };
   }, [blocked]);
 }
+
+export function usePlanningBoardGanttWaiting(
+  currentGantt: boolean, boardQuery: { isError: boolean; refetch: (options: { cancelRefetch: false }) => Promise<unknown> },
+  offline: { enabled: boolean; frozen: boolean }, blocked: boolean, refreshRequired: boolean
+) {
+  const readFailed = currentGantt && boardQuery.isError && !offline.frozen;
+  usePlanningBoardAutoReread(readFailed && !offline.enabled && !blocked, () => boardQuery.refetch({ cancelRefetch: false }));
+  return {
+    showWaiting: !offline.frozen && (refreshRequired || readFailed),
+    showReadError: boardQuery.isError && !readFailed && !(refreshRequired && currentGantt)
+  };
+}

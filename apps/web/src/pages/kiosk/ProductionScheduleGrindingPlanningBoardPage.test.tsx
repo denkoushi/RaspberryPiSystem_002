@@ -2701,6 +2701,45 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1);
   });
 
+  it('retries a failed Gantt read after two seconds and on reconnect without a save', async () => {
+    const data = fixture();
+    const board = (isError: boolean) => mocks.snapshot.mockReturnValue({ data, isLoading: false, isError, refetch: mocks.refetch });
+    board(false);
+    const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const mark = () => document.querySelector('[data-gantt-lane-label] .animate-spin, [data-testid="planning-single-resource-head"] .animate-spin, [aria-label="305の機械を選ぶ"] .animate-spin');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      board(true);
+      mocks.refetch.mockResolvedValueOnce({ isError: true }).mockImplementationOnce(async () => {
+        board(false);
+        return { data, isError: false };
+      });
+      page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+      expect(mark()).toBeVisible();
+      expect(screen.queryByText('一覧を読み込めませんでした。')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1999); });
+      expect(mocks.refetch).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(mocks.refetch).toHaveBeenCalledExactlyOnceWith({ cancelRefetch: false });
+      expect(mark()).toBeVisible();
+      await act(async () => { fireEvent(window, new Event('online')); });
+      page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+      expect(mark()).toBeNull();
+      fireEvent(window, new Event('online'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(mocks.refetch).toHaveBeenCalledTimes(2);
+      expect(mocks.refetch).toHaveBeenLastCalledWith({ cancelRefetch: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the list error when Gantt has no board data', () => {
+    mocks.snapshot.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
+  });
+
   it('rereads a blocked board by itself and clears the machine waiting mark', async () => {
     const data = fixture();
     data.sourceRevision = JSON.stringify({ boardVersion: 1, orderHash: 'a'.repeat(64) });

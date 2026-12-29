@@ -43,6 +43,7 @@ import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningB
 import { useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
+import { usePlanningBoardGanttWaiting } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardAutoReread';
 import { usePlanningBoardPageChainItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChainItems';
 import { usePlanningBoardChecks } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChecks';
 import { usePlanningBoardCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardCompletion';
@@ -676,6 +677,7 @@ export function PlanningBoardPage() {
     editorGenerationRef.current += 1; acceptRefreshedState();
   }, [offline.snapshot.recoveredUntil, acceptRefreshedState]);
   const toolbarSelectedItems = focusedFseiban ? selectedVisibleItems.filter((item) => item.fseiban === focusedFseiban) : selectedVisibleItems;
+  const { showWaiting, showReadError } = usePlanningBoardGanttWaiting(ganttEnabled && data?.category === category, boardQuery, offline, writeQueue.blocked, refreshRequired);
   const showRetry = refreshRequired && !ganttEnabled;
   const notice = ganttEnabled && refreshRequired && feedback === planningBoardReadFailedMessage ? null : feedback;
   return (
@@ -687,8 +689,7 @@ export function PlanningBoardPage() {
         largeScreen={largeScreen} onToggleLargeScreen={() => changeLargeScreen(!largeScreen)}
         colorBySeiban={colorBySeiban} onToggleColorBySeiban={() => setColorBySeiban((enabled) => !enabled)}
         onOrderScan={handleOrderScan} focusedSeiban={focusedSeiban} onClearSeibanFocus={() => setFocusedSeiban(null)}
-        ganttEnabled={ganttEnabled}
-        singleResourceCd={gantt.singleResourceCd} singleResourceLanes={gantt.singleResourceLanes} onTestBarAdd={category !== 'all' && gantt.testBarControls ? gantt.openTestBarDialog : undefined} testBarDisabled={!gantt.testBarControls || gantt.testBarControls.disabled || writeBlocked}
+        ganttEnabled={ganttEnabled} singleResourceCd={gantt.singleResourceCd} singleResourceLanes={gantt.singleResourceLanes} onTestBarAdd={category !== 'all' && gantt.testBarControls ? gantt.openTestBarDialog : undefined} testBarDisabled={!gantt.testBarControls || gantt.testBarControls.disabled || writeBlocked}
         singleResourceNameMap={resourcesQuery.data?.resourceNameMap ?? {}}
         singleResourcePickerAnchor={gantt.singleResourcePickerAnchor} onOpenSingleResourcePicker={gantt.openSingleResourcePicker}
         onCloseSingleResourcePicker={gantt.closeSingleResourcePicker}
@@ -743,9 +744,9 @@ export function PlanningBoardPage() {
           onClick={() => { if (!gate.attemptLocal()) return; void toggleCompletion(completionNotice.item, 'incomplete', completionNotice.opNo); setCompletionNotice(null); }}>↶ 戻す</button>
       </div>}
       {scanNotice && <p role="status" className="pointer-events-none fixed left-1/2 top-16 z-[90] -translate-x-1/2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">{scanNotice.text}</p>}
-      {boardQuery.isError && !(refreshRequired && ganttEnabled && data?.category === category) ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
+      {showReadError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
       <PlanningBoardCompletionBlockedContext.Provider value={completionBlockedItemIds}><PlanningBoardDisplayRanksContext.Provider value={displayRanks}><MovedBarContext.Provider value={movedBar.place}><PlanningBoardPageView
-        onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} refreshRequired={refreshRequired} readError={boardQuery.isError} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
+        onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} refreshRequired={showWaiting} readError={boardQuery.isError} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
         colorBySeiban={colorBySeiban} registeredFseibans={registeredFseibans} gantt={gantt} ganttLayout={ganttLayout}
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
         pinMode={pinMode} togglePin={togglePin} selectedItemIds={selectedItemIds} clearSelection={clearSelection} toggleItem={toggleItem}

@@ -622,6 +622,16 @@ describe('planning board offline page', () => {
     expect(probes[0][1]).toMatchObject({ timeout: 3000, headers: { 'Cache-Control': 'no-cache, no-store' } });
     await advance(3000); expect(screen.queryByText('復帰')).not.toBeInTheDocument();
   });
+  it('keeps machine waiting marks off while the local board is frozen', async () => {
+    await mount();
+    reachable = false;
+    await advance(15000);
+    expect(control.frozen).toBe(true);
+    expect(screen.getByTestId('planning-gantt-bar-a')).toBeVisible();
+    const mark = () => document.querySelector('[data-gantt-lane-label] .animate-spin, [data-testid="planning-single-resource-head"] .animate-spin, [aria-label="305の機械を選ぶ"] .animate-spin');
+    expect(mark()).toBeNull();
+  });
+
   it('ignores an old generation read after the displayed model has frozen', async () => {
     await mount();
     let resolve!: (value: AxiosResponse) => void;
