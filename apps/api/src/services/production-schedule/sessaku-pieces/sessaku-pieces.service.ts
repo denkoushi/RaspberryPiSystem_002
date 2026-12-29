@@ -501,8 +501,8 @@ export async function mergeSessakuPieces(params: SessakuPiecesMergeRequest & { s
   });
 }
 type PieceCompletionTarget = SessakuPieceCompletionRequest & { siteKey: string; pieceId: string; audit?: PieceAuditContext; verifyMount?: MountCompletionGuard; };
-export async function setSessakuPieceCompletion(params: PieceCompletionTarget): Promise<SessakuPiecesMutationResponse> {
-  if (!params.audit) return runSessakuPieceOperation({ action: params.intent === 'complete' ? 'complete' : 'uncomplete', siteKey: params.siteKey, expectedVersion: params.expectedPieceSetVersion,
+export async function setSessakuPieceCompletion(params: PieceCompletionTarget & { boardOperation?: PieceAuditContext['boardOperation'] }): Promise<SessakuPiecesMutationResponse> {
+  if (!params.audit) return runSessakuPieceOperation({ boardOperation: params.boardOperation, action: params.intent === 'complete' ? 'complete' : 'uncomplete', siteKey: params.siteKey, expectedVersion: params.expectedPieceSetVersion,
     pieceIds: [params.pieceId], itemRevision: params.itemRevision }, (audit) => setSessakuPieceCompletion({ ...params, audit }));
   const keys = await resolveSessakuPieceItemKeys(prisma, [`piece:${params.pieceId}`]);
   const key = keys.get(`piece:${params.pieceId}`)!;

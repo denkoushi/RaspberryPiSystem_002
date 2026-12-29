@@ -81,9 +81,9 @@ type GrindingScanArrivalSource = {
 };
 
 // Shared by the read-only next-step check and the arrival write, so both always pick the same process.
-async function discoverGrindingScanArrivalSource(productNo: string, siteKey: string): Promise<GrindingScanArrivalSource | null> {
+export async function discoverGrindingScanArrivalSource(productNo: string, siteKey: string, productOnly = false): Promise<GrindingScanArrivalSource | null> {
   const policy = await getResourceCategoryPolicy({ siteKey });
-  const scan = await listScanCandidates(productNo);
+  const scan = productOnly ? { rows: await listScheduleRowsByProductNo(productNo), productNos: null } : await listScanCandidates(productNo);
   const matchesProductNo = (value: string) => (scan.productNos ? scan.productNos.has(value.trim()) : value.trim() === productNo);
   const sourceRowIds = await discoverGrindingScanSourceRowIds(scan.rows, policy);
   if (!sourceRowIds.length) return null;
@@ -109,12 +109,11 @@ export const arrivalItemKey = (item: GrindingPlanningBoardItem) => item.parentIt
  * arrival (an earlier scan or a manual board press). The board's own `arrived` is not used: it
  * defaults to true for most later processes.
  */
-export async function readGrindingScanArrivalState(scanned: string, siteKey: string) {
-  const source = await discoverGrindingScanArrivalSource(normalizeSlipToken(scanned), siteKey);
+export async function readGrindingScanArrivalState(source: GrindingScanArrivalSource | null, siteKey: string, client: Prisma.TransactionClient) {
   if (!source) return null;
-  const item = await resolveGrindingScanArrivalItem(prisma, siteKey, source);
+  const item = await resolveGrindingScanArrivalItem(client, siteKey, source);
   if (!item) return null;
-  const hasArrival = await readRecordedArrivals(siteKey, [item]);
+  const hasArrival = await readRecordedArrivals(siteKey, [item], client);
   return { itemId: item.itemId, sourceRowId: item.sourceRowId, processOrder: item.processOrder, arrived: hasArrival(item) };
 }
 
@@ -122,16 +121,16 @@ export async function readGrindingScanArrivalState(scanned: string, siteKey: str
  * Whether each of `items` has a recorded arrival (a scan or board press, or an arrived first process), under
  * its own key or the key an arrival is written to (a piece's parent).
  */
-export async function readRecordedArrivals(siteKey: string, items: readonly GrindingPlanningBoardItem[]) {
-  const recorded = items.length ? await readRecordedArrivalKeys(siteKey, items.flatMap((item) => [item.itemId, arrivalItemKey(item)])) : new Set<string>();
+export async function readRecordedArrivals(siteKey: string, items: readonly GrindingPlanningBoardItem[], client: Prisma.TransactionClient) {
+  const recorded = items.length ? await readRecordedArrivalKeys(client, siteKey, items.flatMap((item) => [item.itemId, arrivalItemKey(item)])) : new Set<string>();
   return (item: GrindingPlanningBoardItem) => recorded.has(item.itemId) || recorded.has(arrivalItemKey(item));
 }
 
-async function readRecordedArrivalKeys(siteKey: string, itemKeys: readonly string[]) {
+async function readRecordedArrivalKeys(client: Prisma.TransactionClient, siteKey: string, itemKeys: readonly string[]) {
   const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set(itemKeys)] } };
   const [manual, firstProcess] = await Promise.all([
-    prisma.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } }),
-    prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where: { ...where, state: 'arrived' }, select: { itemKey: true } })
+    client.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } }),
+    client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where: { ...where, state: 'arrived' }, select: { itemKey: true } })
   ]);
   return new Set([...manual, ...firstProcess].map((entry) => entry.itemKey));
 }
