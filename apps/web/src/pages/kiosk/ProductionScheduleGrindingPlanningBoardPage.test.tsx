@@ -598,6 +598,18 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
       expect(mocks.refetch).toHaveBeenCalledTimes(1);
     });
+    it('shows the server reason and keeps the dialog when the split exceeds the piece limit', async () => {
+      const data = { ...fixture(), pieceCapabilities: { createEnabled: true, includePieces: true } };
+      data.resourceCategories['305'] = 'cutting';
+      mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+      mocks.pieceSplit.mockRejectedValue({ isAxiosError: true, response: { status: 400, data: { errorCode: 'PIECE_LIMIT_EXCEEDED', message: '片は50までです' } } });
+      renderSeibanBoard();
+      fireEvent.click(within(screen.getByTestId('planning-board-item-a')).getByRole('button', { name: /の数量/ }));
+      const action = screen.getByRole('button', { name: '2つに分ける' });
+      await waitFor(() => expect(action).toBeEnabled()); fireEvent.click(action);
+      expect(await within(screen.getByRole('dialog', { name: '数量' })).findByText('片は50までです')).toBeInTheDocument();
+      expect(screen.queryByText('ほかの変更と重なったため保存しませんでした')).not.toBeInTheDocument();
+    });
     it.each(['split', 'merge', 'merge all'])('projects the saved %s while the refresh is stalled', async (operation) => {
       const data = operation === 'split' ? { ...fixture(), pieceCapabilities: { createEnabled: true, includePieces: true } } : splitBoard();
       data.resourceCategories['305'] = 'cutting';

@@ -125,14 +125,14 @@ describe('kiosk error reporter', () => {
     expect(s.send.mock.calls[1][0][0].context).toMatchObject({ kind: 'api_network', droppedCount: 2 });
     expect(JSON.parse(s.storage.get(QUEUE_KEY)!).dropped).toBe(0);
   });
-  it('warns for PIECE_QUANTITY_CONFLICT with status 400, including after reload', async () => {
+  it.each(['PIECE_QUANTITY_CONFLICT', 'PIECE_LIMIT_EXCEEDED'])('warns for %s with status 400, including after reload', async (errorCode) => {
     const s = setup();
-    s.reporter.record('sessaku_piece', { status: 400, errorCode: 'PIECE_QUANTITY_CONFLICT' });
+    s.reporter.record('sessaku_piece', { status: 400, errorCode });
     const restored = setup(s.storage.get(QUEUE_KEY));
     await s.reporter.flush();
     await restored.reporter.flush();
     for (const current of [s, restored]) expect(current.send.mock.calls[0][0][0]).toMatchObject({
-      level: 'WARN', context: { status: 400, errorCode: 'PIECE_QUANTITY_CONFLICT' }
+      level: 'WARN', context: { status: 400, errorCode }
     });
   });
   it.each([[409, 'WARN'], [400, 'ERROR'], [500, 'ERROR'], [undefined, 'ERROR']])('uses %s piece status level %s, including after reload', async (status, level) => {

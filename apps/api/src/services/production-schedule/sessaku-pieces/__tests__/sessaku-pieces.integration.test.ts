@@ -2150,7 +2150,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     await prisma.productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: rowId }, data: { plannedQuantity: 52 } });
     const p = await parent();
     await expect(splitSessakuPieces({ siteKey: site, parentItemId: p.itemId, itemRevision: p.itemRevision, expectedPieceSetVersion: 0,
-      quantities: Array.from({ length: 52 }, () => 1) })).rejects.toMatchObject({ statusCode: 400, code: 'PIECE_QUANTITY_CONFLICT', message: '片は50までです' });
+      quantities: Array.from({ length: 52 }, () => 1) })).rejects.toMatchObject({ statusCode: 400, code: 'PIECE_LIMIT_EXCEEDED', message: '片は50までです' });
     expect(await readSessakuPieceSet(prisma, key())).toBeNull();
     expect(await prisma.productionScheduleSessakuPieceHistory.count({ where: { csvDashboardId: dashboardId, fseiban: seiban } })).toBe(0);
     const result = await splitSessakuPieces({ siteKey: site, parentItemId: p.itemId, itemRevision: p.itemRevision, expectedPieceSetVersion: 0,
@@ -2160,7 +2160,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const tailId = (await readSessakuPieceSet(prisma, key()))!.pieces.find((piece) => piece.quantity === 3)!.id;
     const tail = result.pieces.find((piece) => piece.pieceId === tailId)!;
     await expect(splitSessakuPieces({ siteKey: site, parentItemId: p.itemId, targetPieceId: tail.pieceId!, itemRevision: tail.itemRevision,
-      expectedPieceSetVersion: tail.pieceSetVersion!, quantities: [1, 2] })).rejects.toMatchObject({ statusCode: 400, code: 'PIECE_QUANTITY_CONFLICT', message: '片は50までです' });
+      expectedPieceSetVersion: tail.pieceSetVersion!, quantities: [1, 2] })).rejects.toMatchObject({ statusCode: 400, code: 'PIECE_LIMIT_EXCEEDED', message: '片は50までです' });
     const after = await readSessakuPieceSet(prisma, key());
     expect(after?.pieces).toHaveLength(50);
     expect(after?.version).toBe(tail.pieceSetVersion);

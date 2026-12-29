@@ -22,7 +22,7 @@ import { prelockOrderAssignmentReleaseSlots } from '../order-assignment/order-as
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import { isPlanningBoardUnitSplitEnabled, type SessakuPieceCompletionRequest, type SessakuPiecesMergeRequest, type SessakuPiecesMutationResponse, type SessakuPiecesSplitRequest, type SessakuPieceOpSplitRequest, type SessakuPieceOpMergeRequest, type SessakuPieceOpsConfigureRequest, type SessakuPieceOpsClearRequest } from '@raspi-system/shared-types';
+import { isPlanningBoardUnitSplitEnabled, SESSAKU_PIECE_LIMIT, sessakuPieceLimitMessage, type SessakuPieceCompletionRequest, type SessakuPiecesMergeRequest, type SessakuPiecesMutationResponse, type SessakuPiecesSplitRequest, type SessakuPieceOpSplitRequest, type SessakuPieceOpMergeRequest, type SessakuPieceOpsConfigureRequest, type SessakuPieceOpsClearRequest } from '@raspi-system/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
@@ -428,8 +428,8 @@ export async function splitSessakuPieces(params: SessakuPiecesSplitRequest & { s
       throw new ApiError(400, '分割数量の合計が指示数と一致しません', undefined, 'PIECE_QUANTITY_CONFLICT');
     }
     // Same 50-piece cap as quantity sync; reject before touching later processes or history.
-    if ((c.set?.pieces.length ?? 0) - (target ? 1 : 0) + quantities.length > 50) {
-      throw new ApiError(400, '片は50までです', undefined, 'PIECE_QUANTITY_CONFLICT');
+    if ((c.set?.pieces.length ?? 0) - (target ? 1 : 0) + quantities.length > SESSAKU_PIECE_LIMIT) {
+      throw new ApiError(400, sessakuPieceLimitMessage, undefined, 'PIECE_LIMIT_EXCEEDED');
     }
     await assertNoOperationCompletions(tx, [...(target ? [target.id] : []), ...c.later.flatMap(({ set }) => set?.pieces.filter((piece) => piece.sourcePieceId === target?.id).map((piece) => piece.id) ?? [])]);
     assertLaterProcessesEditable(c.later);
