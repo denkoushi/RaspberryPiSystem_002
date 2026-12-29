@@ -19,6 +19,7 @@ set "apiKey" = 'client-key-kenshoba-' || case name
       when 'raspi4-sendai-01' then 'sendai01'
       when 'raspi4-kensaku-stonebase01' then 'stonebase01'
       when 'raspi4-sessaku-01' then 'sessaku01'
+      when 'Mac' then 'mac'
       when 'raspi4_kensakuMain' then 'kensakumain'
       when 'aiwa タブレット' then 'aiwa'
       when 'aiwa タブレット(閲覧)' then 'aiwa'

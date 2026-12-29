@@ -107,6 +107,13 @@ export async function openTerminal({ name, clientKey, port, profileDir, path, cl
   });
   // 囲いの中は外への口が無く、Chromium はいつも「つながっていない」と答える。実機は通信断の間も true のままなので、それに合わせる
   await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => true }));
+  // 操作の番号(data-op)を埋めた版だけで働く: 人が触れた番号を /out/ops.tsv に残す(まだ試していない操作を数えるため)
+  await context.exposeBinding('__op', (_source, id, type) => { try { fs.appendFileSync(`${process.env.OUT_DIR ?? '/out'}/ops.tsv`, `${id}\t${type}\t${name}\n`); } catch { /* 記録だけなので止めない */ } });
+  await context.addInitScript(() => {
+    for (const type of ['click', 'change', 'input', 'pointerdown', 'dblclick', 'keydown', 'dragstart', 'drop', 'contextmenu', 'submit']) {
+      addEventListener(type, (e) => { for (let el = e.target?.closest?.('[data-op]'); el; el = el.parentElement?.closest('[data-op]')) window.__op?.(el.dataset.op, type); }, true);
+    }
+  });
   // 速さ: ページごとに CPU と通信を絞る(接続は開いたまま。ページの開き直しや新しい窓にも掛ける)
   const shaped = new WeakMap();
   const shape = (page) => {

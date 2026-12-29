@@ -1,5 +1,8 @@
 #!/bin/bash
 # 検証場の入口(Mac から呼ぶ)。使い方:
+# 全部の命令の前に --site N(1〜20。無ければ 1)を付けると、N 番の検証場を使う(例: site.sh --site 3 up <コミット>)。
+#   N が 2 以上のときの名前は kenshobaN、PC の置き場所は ~/kenshoba/sites/N/。follow・refresh-data・import・view は 1 番だけ。
+#   site.sh sites で、立っている番号・版・始めた時刻・流している台本を1行ずつ出す。
 #   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view [<端末名> [--yoko]] | run [--pace=<home|factory>] <台本> [引数…]
 #   | import start|once [--every 分] [--changed 行] [--kinds …] | import stop(写しの行から作った CSV を本番と同じ取り込み口へ流す)
 #   | follow(本番の版・設定に追いつく) | release(手で載せた版の使い終わり) | refresh-data(本番の新しい写しへ替える)
@@ -15,9 +18,13 @@ PROD_HOST=${VERIFICATION_PROD_HOST:-$(cat "$HOME/.config/verification-site-prod-
 SSH_OPTS=(-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 export GIT_SSH_COMMAND="ssh ${SSH_OPTS[*]}"
 
+SITE=1 # --site N で替わる。N=1 のときは remote.sh へ何も足さない(今までと同じ呼び方)
 die() { echo "[kenshoba] $*" >&2; exit 1; }
+# 台本の置き場所は番号ごとに分ける(同じ所だと、別の番号の命令が流している途中の台本を入れ替える)
+bin_dir() { [[ $SITE == 1 ]] && echo kenshoba/bin || echo "kenshoba/sites/$SITE/bin"; }
 remote() { # PC の remote.sh を、引数を守ったまま呼ぶ
-  local cmd='bash ~/kenshoba/bin/remote.sh' arg
+  local cmd="bash ~/$(bin_dir)/remote.sh" arg
+  [[ $SITE == 1 ]] || cmd="$cmd --site $SITE"
   for arg in "$@"; do cmd="$cmd $(printf '%q' "$arg")"; done
   ssh "${SSH_OPTS[@]}" "$HOST" "$cmd"
 }
@@ -43,7 +50,10 @@ once() {
   trap 'trap - EXIT; [[ -z $ON_EXIT ]] || $ON_EXIT; rm -rf "$ONCE_DIR"' EXIT
   trap 'exit 130' INT TERM HUP
 }
-sync_bin() { rsync -a --delete --exclude .DS_Store -e "ssh ${SSH_OPTS[*]}" "$HERE/" "$HOST:kenshoba/bin/"; }
+sync_bin() {
+  [[ $SITE == 1 ]] || ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p ~/$(bin_dir)"
+  rsync -a --delete --exclude .DS_Store -e "ssh ${SSH_OPTS[*]}" "$HERE/" "$HOST:$(bin_dir)/"
+}
 
 # 今の中身を一時の commit にして PC の repo.git へ送り、sha を返す(HEAD と同じ中身なら HEAD)
 snapshot() {
@@ -139,8 +149,8 @@ PY
     rel=${script#"$HERE"/}
   else # 本フォルダの外の台本は scenarios/ へ1本だけ送る
     rel=scenarios/$(basename "$script")
-    ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p ~/kenshoba/bin/scenarios'
-    rsync -a -e "ssh ${SSH_OPTS[*]}" "$script" "$HOST:kenshoba/bin/$rel"
+    ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p ~/$(bin_dir)/scenarios"
+    rsync -a -e "ssh ${SSH_OPTS[*]}" "$script" "$HOST:$(bin_dir)/$rel"
   fi
   remote run ${pace:+"--pace=$pace"} "$rel" "$@"
 }
@@ -158,6 +168,7 @@ PY
 
 # 引数なし: Mac のブラウザで見る口を作る。<端末名>: 加えて、その端末の大きさと指の操作をまねた Chrome の窓を開く(--yoko は横向き)
 cmd_view() {
+  [[ $SITE == 1 ]] || die "view は 1 番の検証場だけです"
   local name='' yoko='' arg path='' sock
   for arg in "$@"; do
     case $arg in
@@ -359,17 +370,25 @@ cmd_refresh() {
 
 main() {
   [[ -n $HOST ]] || die "PC の接続先を $HOST_FILE に1行で書いてください(利用者@住所)"
+  if [[ ${1:-} == --site ]]; then
+    SITE=${2:-}
+    [[ $SITE =~ ^([1-9]|1[0-9]|20)$ ]] || die "--site は 1〜20 です"
+    shift 2
+  fi
   local sub=${1:-}
   [[ $# -gt 0 ]] && shift
+  case $sub in
+    follow | refresh-data | import) [[ $SITE == 1 ]] || die "$sub は --site 1 だけです(本番を追う検証場は 1 番)" ;;
+  esac
   case $sub in
     up) cmd_up "$@" ;;
     run) cmd_run "$@" ;;
     view) cmd_view "$@" ;;
-    down | status | memory | memory-compare | import | data) sync_bin; remote "$sub" "$@" ;;
+    down | status | memory | memory-compare | import | data | sites) sync_bin; remote "$sub" "$@" ;;
     follow) cmd_follow ;;
     release) cmd_release ;;
     refresh-data) cmd_refresh ;;
-    *) die "使い方: site.sh up|down|status|memory|memory-compare|import|data|view|run|follow|release|refresh-data" ;;
+    *) die "使い方: site.sh [--site N] up|down|status|sites|memory|memory-compare|import|data|view|run|follow|release|refresh-data" ;;
   esac
 }
 main "$@"

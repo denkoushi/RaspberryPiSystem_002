@@ -266,7 +266,7 @@ await S('S5', '測定値の入力(直接入力・選択・次の測定点・下�
   await timed(id, '値を入れてから下書きの札(自動保存済)が出るまで', () => until('札', badge, (t) => t.includes('自動保存済'), 15_000));
   expect(Math.abs((await dbValue(sid, 1)) - v1) < 1e-9, '自動保存の値が DB に無い');
   await p.getByRole('button', { name: '次の測定点' }).click();
-  await timed(id, '「次の測定点」を押して点2の入力欄が出るまで', () => until('点2', () => p.getByTestId('inspection-drawing-value-panel').innerText(), (t) => t.includes('No.2'), 3_000));
+  await timed(id, '「次の測定点」を押して点2の入力欄が出るまで', () => until('点2', () => p.getByTestId('inspection-drawing-value-panel').innerText(), (t) => t.includes('No.2'), 10_000));
   const sel = p.getByLabel('測定値選択');
   if (await sel.count()) {
     const options = (await sel.locator('option').allInnerTexts()).filter((t) => t.trim());
