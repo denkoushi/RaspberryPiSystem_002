@@ -45,6 +45,8 @@ export type Decision = Pick<Operation, 'operationId' | 'operationType' | 'operat
   originalOperationId: string; comparisons: NonNullable<Operation['comparisons']>;
   reason: string; action: 'reapply' | 'cancel' | 'unconfirmed';
 };
+/** Why the queue gave an edit up, as the operator is told. */
+export type Refusal = 'limit' | 'conflict';
 export function reportDecision(context: Decision) {
   void postClientLogs({ clientId: 'kiosk-web', logs: [{ level: 'INFO', message: 'planning_board_resolution', context }] }).catch(() => undefined);
 }
@@ -145,13 +147,15 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   }
   op.operatedAt ??= operationTime(op.stamp);
   const old = rows(base), now = rows(board);
-  const result: LatestSettings & { board: Board; retry: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, reason: op.error ?? 'version' };
+  const result: LatestSettings & { board: Board; retry: boolean; conflicted: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, conflicted: false, reason: op.error ?? 'version' };
   const comparisons: NonNullable<Operation['comparisons']> = [];
   op.comparisons = comparisons;
   const compare = (key: string, matches: boolean, needed = true) => {
     const serverTime = times[key] ?? null, operatedAt = op.operatedAt ?? null;
     // Edits leave this device in the order they were made, so its own change is always the earlier one.
     const accepted = needed && (serverTime == null ? matches : own.has(key) || (Number.isFinite(serverTime) && operatedAt != null && operatedAt > serverTime));
+    // Read only when the edit is given up: it lost to another change.
+    if (needed && !accepted) result.conflicted = true;
     if (comparisons.length < 50) comparisons.push({ key, accepted, operatedAt, serverTime });
     return accepted;
   };
@@ -171,8 +175,11 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   if (stopped || (op.rebuildCount ?? 0) >= MAX_REBUILDS) {
     for (const key of keys.slice(0, 50)) compare(key, false, false);
     if (stopped) return result;
-    return { ...result, reason: 'rebuild limit' };
+    return { ...result, conflicted: true, reason: 'rebuild limit' };
   }
+  // So did one whose row left the board or was completed meanwhile, unless that is what it wanted.
+  if (op.operationType !== 'test-bar/delete' && !('intent' in p && p.intent === 'complete')) result.conflicted = [...op.expected.items.map(i => i.itemId), ...Object.keys(op.expected.expectedItemRevisions ?? {})]
+    .some(id => !now.get(id) || (now.get(id)!.isCompleted && !old.get(id)?.isCompleted));
   result.reason = 'unchanged or unavailable';
   if ('sourceRevision' in p) p.sourceRevision = board.sourceRevision;
   if ('laneRevisions' in p) {

@@ -79,10 +79,10 @@ it('passes a refusal on to its subscribers until they leave', async () => {
   await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
   const { refused } = vi.mocked(createPlanningBoardOutbox).mock.calls[0][1];
   const told = vi.fn(), unsubscribe = view.result.current.subscribeRefusal(told);
-  refused!({} as PlanningBoardOperation);
-  expect(told).toHaveBeenCalledTimes(1);
+  refused!({} as PlanningBoardOperation, 'conflict');
+  expect(told.mock.calls).toEqual([['conflict']]);
   unsubscribe();
-  refused!({} as PlanningBoardOperation);
+  refused!({} as PlanningBoardOperation, 'limit');
   expect(told).toHaveBeenCalledTimes(1);
 });
 

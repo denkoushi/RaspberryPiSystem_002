@@ -9,7 +9,7 @@ import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sa
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { checkPlacedLanes, markOmittedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
 import { jstArrivalDate, project, refreshPairWaitingAfter, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
-import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
+import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, operationTime, readTimes, reportDecision, type Decision, type Refusal, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
@@ -219,7 +219,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   canSend(op: Operation, publish?: (apply: () => void) => void): Promise<boolean>;
   current(op: Operation): boolean;
   send(op: Operation, base: Board): Promise<Result>;
-  saved?(op: Operation, result: Result): void; refused?(op: Operation): void;
+  saved?(op: Operation, result: Result): void; refused?(op: Operation, reason: Refusal): void;
   changed(data: OutboxData): void;
 }) {
   type Check = { started: number; generation?: number; answer: Promise<boolean>; apply?: () => void };
@@ -418,7 +418,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             }
             rewriteRestorePositions(d);
           });
-          if (!retry) { reportDecision(log); continue; }
+          if (!retry) { reportDecision(log); if (resolved.conflicted) options.refused?.(op, 'conflict'); continue; }
           op = data.operations.find(o => o.sequence === sequence)!;
         }
         if (!options.current(op)) return;
@@ -487,7 +487,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               current.retryAt = retryAt(current.attempts);
             }
           });
-          if (response?.data?.errorCode === 'PIECE_LIMIT_EXCEEDED') options.refused?.(op);
+          if (response?.data?.errorCode === 'PIECE_LIMIT_EXCEEDED') options.refused?.(op, 'limit');
           if (!(error instanceof PlanningBoardOutboxInvalidResponseError) && (!response || response.status >= 500)) return;
           continue;
         }
