@@ -104,8 +104,9 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await installLibraryApiMocks(page);
     const manualLoaded = page.waitForResponse((response) =>
-      /\/manual(-[^/]+)?\.html$/.test(new URL(response.url()).pathname) && response.ok()
-    );
+      /\/manual(-[^/]+)?\.html$/.test(new URL(response.url()).pathname) && response.ok(),
+    // 取説は画面が出てから読まれる。既定の15秒だと、下の表示待ち(20秒)より先に切れる。
+    { timeout: 0 });
     await page.goto('/kiosk/part-measurement/inspection', { waitUntil: 'domcontentloaded' });
     // CI の vite dev は初回表示で約1300モジュールを読み、5秒を超えることがある。
     await expect(page.getByText('図面71-A61').first()).toBeVisible({ timeout: 20_000 });
