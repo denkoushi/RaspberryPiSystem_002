@@ -170,4 +170,26 @@ describe('cleanupBackupsAfterManualExecution', () => {
     expect(deleteBackupMock).toHaveBeenCalledWith(matchingPath);
     expect(deleteBackupMock).not.toHaveBeenCalledWith(unrelatedPath);
   });
+
+  it('matches csv backups with .csv suffix', async () => {
+    listBackupsMock.mockResolvedValue([
+      { path: '/backups/csv/2026-01-01/employees.csv', modifiedAt: new Date('2026-01-01T00:00:00Z') },
+      { path: '/backups/csv/2026-01-02/employees.csv', modifiedAt: new Date('2026-01-02T00:00:00Z') },
+    ]);
+
+    await cleanupBackupsAfterManualExecution({
+      config: { storage: { provider: 'dropbox', options: {} }, targets: [] } as any,
+      targetConfig: { kind: 'csv', source: 'employees', retention: { maxBackups: 1 } } as any,
+      targetKind: 'csv',
+      targetSource: 'employees',
+      protocol: 'https:',
+      host: 'example.local',
+      resolvedProviders: ['dropbox'],
+      results: [{ provider: 'dropbox', success: true, path: '/backups/csv/2026-01-02/employees.csv' }],
+      onTokenUpdate: vi.fn(),
+    });
+
+    expect(deleteBackupMock).toHaveBeenCalledTimes(1);
+    expect(deleteBackupMock).toHaveBeenCalledWith('/backups/csv/2026-01-01/employees.csv');
+  });
 });

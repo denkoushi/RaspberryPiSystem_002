@@ -1,6 +1,7 @@
 import type { BackupTarget } from './backup-target.interface.js';
 import type { BackupResult, BackupOptions } from './backup-types.js';
 import { logger } from '../../lib/logger.js';
+import { matchesBackupSource } from './backup-source-match.js';
 import { BackupHistoryService } from './backup-history.service.js';
 import { BackupService } from './backup.service.js';
 
@@ -34,19 +35,8 @@ export async function recoverAndRetryBackupOnInsufficientSpace(params: {
   const prefix = targetKind;
 
   const backups = await backupService.listBackups({ prefix });
-  const matchesSource = (p: string | null | undefined): boolean => {
-    if (!sourceForFilter) return true;
-    if (!p) return false;
-    if (targetKind === 'database') {
-      return p.endsWith(`/${sourceForFilter}.sql.gz`) || p.endsWith(`/${sourceForFilter}.sql`);
-    }
-    if (targetKind === 'csv') {
-      return p.endsWith(`/${sourceForFilter}.csv`);
-    }
-    return p.endsWith(`/${sourceForFilter}`);
-  };
   const targetBackups = backups
-    .filter((entry) => !!entry.path && matchesSource(entry.path))
+    .filter((entry) => !!entry.path && matchesBackupSource(entry.path, sourceForFilter, targetKind))
     .sort((a, b) => {
       const aTs = (a.modifiedAt ?? a.timestamp).getTime();
       const bTs = (b.modifiedAt ?? b.timestamp).getTime();
