@@ -163,6 +163,19 @@ describe('grinding board pair arrivals', () => {
     expect((await read()).items[0]).toMatchObject({ waitingForPair: false });
   });
 
+  it('sends the counterpart part code for paired rows only', async () => {
+    expect((await readFirst([other])).items[0]).toMatchObject({ pairPartCode: secondPartCode });
+    mocks.pairs.mockResolvedValue([]);
+    expect((await readFirst([other])).items[0]).not.toHaveProperty('pairPartCode');
+  });
+
+  it('omits the counterpart part code when a completed counterpart has arrived', async () => {
+    mocks.unarrived.delete(other.itemId);
+    expect((await readFirst([{ ...other, isCompleted: true }])).items[0]).not.toHaveProperty('pairPartCode');
+    mocks.unarrived.add(other.itemId);
+    expect((await readFirst([{ ...other, isCompleted: true }])).items[0]).toMatchObject({ pairPartCode: secondPartCode });
+  });
+
   it('keeps waiting for an outsourced counterpart', async () => {
     mocks.unarrived.delete(other.itemId);
     mocks.outsourced.set(other.itemId, 'pending');

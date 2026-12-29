@@ -173,7 +173,7 @@ export async function getPlanningPairSuggestions(partCode: string, plant: Planni
 }
 
 type PairArrivalItem = Pick<GrindingPlanningBoardItem, 'itemId' | 'fseiban' | 'processOrder' | 'fhincd' | 'isCompleted' | 'arrived'>;
-const pairArrivalKey = (item: PairArrivalItem, partCode: string) =>
+export const pairArrivalKey = (item: PairArrivalItem, partCode: string) =>
   JSON.stringify([item.fseiban.trim(), item.processOrder.trim(), partCode]);
 
 export function planningPairPartners(pairs: readonly Pick<PlanningPair, 'firstPartCode' | 'secondPartCode'>[]) {

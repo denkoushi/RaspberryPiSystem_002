@@ -6,7 +6,7 @@ import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows } from '../missing-standard-hours-process.js';
 import { readPlanningTestBars } from './test-bars.js';
 import { findDepartmentMasterEntries } from '../../department-master/department-master-lookup.js';
-import { findWaitingPlanningPairItemIds, planningPairPartners, readPlanningPairs } from './pairs.js';
+import { findWaitingPlanningPairItemIds, pairArrivalKey, planningPairPartners, readPlanningPairs } from './pairs.js';
 import { readScheduleSourceExcludedFseibans, withScheduleSourceWhere } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { Prisma } from '@prisma/client';
@@ -443,14 +443,16 @@ async function readArrivalFields(page: readonly GrindingPlanningBoardItem[], sit
     const verifiedAt = verifyMatchByProductNo.get(item.productNo.trim());
     const latestPlacedAt = placement?.shelves.reduce<Date | null>((latest, s) => { const d = new Date(s.placedAt); return !latest || d > latest ? d : latest; }, null);
     const firstProcessState = resolveFirstProcessState(manual, latestPlacedAt, verifiedAt);
-    const firstProcessArrived = firstProcessState === 'arrived' ? true : firstProcessState === 'excluded' ? false
-      : Boolean(placement) || verifiedAt != null || (arrival?.status !== 'unordered' && arrival?.status !== 'ordered');
     const outsourced = outsourcedByItemId.get(item.itemId) ?? 'none';
+    const unmarkedFirstArrived = outsourced === 'pending' ? Boolean(placement) || verifiedAt != null : outsourced === 'done' ||
+      Boolean(placement) || verifiedAt != null || (arrival?.status !== 'unordered' && arrival?.status !== 'ordered');
+    const firstProcessArrived = firstProcessState === 'arrived' ? true : firstProcessState === 'excluded' ? false : unmarkedFirstArrived;
     const ownArrivalDate = manualArrivalDates.get(item.itemId) ?? '';
     const parentArrivalDate = (item.parentItemId && manualArrivalDates.get(item.parentItemId)) || '';
     const manualArrivalDate = (ownArrivalDate > parentArrivalDate ? ownArrivalDate : parentArrivalDate) || null;
     const manuallyArrived = isFirstProcess ? firstProcessState === 'arrived' : manualArrivalDate !== null;
-    const arrivedWithoutManual = outsourced === 'pending' ? Boolean(placement) : (arrivalById.get(item.itemId)?.arrived ?? true);
+    const arrivedWithoutManual = isFirstProcess ? unmarkedFirstArrived
+      : outsourced === 'pending' ? Boolean(placement) : (arrivalById.get(item.itemId)?.arrived ?? true);
     let arrived = isFirstProcess ? firstProcessArrived : manuallyArrived || arrivedWithoutManual;
     if (outsourced === 'pending') {
       arrived = manuallyArrived || Boolean(placement) || (isFirstProcess && verifiedAt != null);
@@ -462,7 +464,7 @@ async function readArrivalFields(page: readonly GrindingPlanningBoardItem[], sit
       firstProcessState,
       lslhSurface: lslhSurface.productNos.has(item.productNo.trim()) || lslhSurface.fhincds.has(item.fhincd),
       ...surfaceFields(item.processOrder, lslhSurface.stepsByProductNo.get(item.productNo.trim()), destinations),
-      arrived, manualArrivalDate, ...(isFirstProcess ? {} : { arrivedWithoutManual }), // lets the kiosk show a cancel before the next read
+      arrived, manualArrivalDate, ...(isFirstProcess && firstProcessState === null ? {} : { arrivedWithoutManual }), // lets the kiosk show a cancel before the next read
       ...(arrival ? { materialArrivalStatus: arrival.status,
         ...(arrival.basis === 'part' ? { materialArrivalBasis: arrival.basis } : {}) } : {}),
       ...(placement ? { placement } : {})
@@ -498,10 +500,17 @@ async function preparePageFields(siteKey: string, items: GrindingPlanningBoardIt
   }
   const withArrival = (item: GrindingPlanningBoardItem) => ({ ...item, ...enriched.get(item.itemId)! });
   const waiting = findWaitingPlanningPairItemIds(pairItems.map(withArrival), counterpartItems.map(withArrival), partners);
+  // The kiosk cannot see a completed counterpart that has arrived, so it must not recompute waiting for that pair.
+  const hiddenArrived = new Set(counterpartItems.map(withArrival).filter(item => item.isCompleted && item.arrived !== false)
+    .map(item => pairArrivalKey(item, item.fhincd.trim())));
   return async (page: GrindingPlanningBoardItem[]) => {
     const remaining = await readArrivalFields(page.filter(item => !enriched.has(item.itemId)), siteKey, perf);
     let i = 0;
-    return page.map(item => ({ ...(enriched.get(item.itemId) ?? remaining[i++]!), waitingForPair: waiting.has(item.itemId) }));
+    return page.map(item => {
+      const pairPartCode = partners.size && isPairMember(item) ? partners.get(item.fhincd.trim()) : undefined;
+      return { ...(enriched.get(item.itemId) ?? remaining[i++]!), waitingForPair: waiting.has(item.itemId),
+        ...(pairPartCode && !hiddenArrived.has(pairArrivalKey(item, pairPartCode)) ? { pairPartCode } : {}) };
+    });
   };
 }
 
