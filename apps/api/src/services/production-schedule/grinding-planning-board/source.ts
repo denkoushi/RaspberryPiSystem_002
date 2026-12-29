@@ -5,7 +5,7 @@ import { buildScheduleRowPresenceCondition } from '../schedule-row-presence.serv
 import { Prisma, type PrismaClient, type ProductionScheduleGrindingPlanningBoardOverride } from '@prisma/client';
 import type { GrindingPlanningBoardCategory } from '@raspi-system/shared-types';
 import { chunkLeaderboardRowIdsForHydrate } from '../leaderboard/leaderboard-display-row-scope.js';
-import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd } from '../policies/resource-category-policy.service.js';
+import { getResourceCategoryPolicy, normalizeProductionScheduleResourceCd, type ResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { readResourcePlantCodes } from '../resource-master.service.js';
 import { RETIRED_PLANNING_BOARD_RESOURCE_CDS } from './retired-resources.js';
@@ -41,6 +41,38 @@ async function readWinnerRowsByFseibanFilter(client: DbClient, fseibanFilter: Pr
     FROM "ranked" AS "CsvDashboardRow"
     WHERE "rn" = 1 AND ${buildScheduleRowPresenceCondition(presenceCutoff ?? null)}
   `);
+}
+
+/**
+ * Seibans that `readMachiningCompletionBySeiban` is certain to judge 'unfinished': at least one winner row in a machining
+ * category, not a machine row, with neither completion and no pieces. Pieces decide their own completion, and a seiban
+ * without such a row can still be unfinished, so every seiban not returned here needs the full judgment.
+ */
+export async function readFseibansWithOpenRow(client: PrismaClient, fseibans: readonly string[], policy: ResourceCategoryPolicy): Promise<Set<string>> {
+  const values = uniqueNonEmpty(fseibans);
+  if (values.length === 0) return new Set();
+  // Match valueAsString().trim().toUpperCase() of the full judgment.
+  const text = (column: Prisma.Sql) => Prisma.sql`UPPER(BTRIM(COALESCE(r."rowData"->>${column}, ''), ${STRING_TRIM_CHARACTERS}))`;
+  const resource = text(Prisma.sql`'FSIGENCD'`);
+  const rows = await client.$transaction(async (tx) => {
+    await disableJit(tx);
+    return tx.$queryRaw<Array<{ fseiban: string }>>(Prisma.sql`
+      WITH ranked AS (${buildMaxProductNoRankedRowsSql({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, withRowData: true,
+        filter: Prisma.sql`"r"."rowData"->>'FSEIBAN' = ANY(${values}::text[])` })})
+      SELECT DISTINCT r."rowData"->>'FSEIBAN' AS fseiban FROM ranked r
+      WHERE r."rn" = 1 AND ${resource} <> ''
+        AND (${resource} = ANY(${policy.grindingResourceCds}::text[]) OR ${resource} <> ALL(${policy.cuttingExcludedResourceCds}::text[]))
+        AND ${text(Prisma.sql`'FHINCD'`)} !~ '^(MH|SH)'
+        AND NOT EXISTS (SELECT 1 FROM "ProductionScheduleProgress" p WHERE p."csvDashboardRowId" = r."id" AND p."isCompleted")
+        AND NOT EXISTS (SELECT 1 FROM "ProductionScheduleExternalCompletion" x WHERE x."csvDashboardRowId" = r."id" AND x."isExternallyCompleted")
+        AND NOT EXISTS (SELECT 1 FROM "ProductionScheduleSessakuPieceSet" s JOIN "ProductionScheduleSessakuPiece" pc ON pc."pieceSetId" = s."id"
+          WHERE s."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+            AND s."fseiban" = COALESCE(r."rowData"->>'FSEIBAN', '') AND s."fhincd" = COALESCE(r."rowData"->>'FHINCD', '')
+            AND s."fsigencd" = COALESCE(r."rowData"->>'FSIGENCD', '') AND s."fkojun" = COALESCE(r."rowData"->>'FKOJUN', '')
+            AND s."productNo" = COALESCE(r."rowData"->>'ProductNo', ''))
+    `);
+  }, { timeout: 60_000 });
+  return new Set(rows.map((row) => row.fseiban));
 }
 
 export type SessakuLaneSourceScope = {

@@ -10,7 +10,7 @@ import { projectGrindingPlanningBoard } from '../grinding-planning-board-project
 import { getResourceCategoryPolicy, type ResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
 import { asRowData, isCategoryResource, valueAsString } from './shared.js';
-import { readRowDetails, readWinnerRowsByFseibans } from './source.js';
+import { readFseibansWithOpenRow, readRowDetails, readWinnerRowsByFseibans } from './source.js';
 import { lockState, stateOrder } from './state.js';
 import { saveSeibanOrderInTransaction } from './write.js';
 
@@ -35,7 +35,11 @@ export async function pruneCompletedGrindingPlanningBoardSeibans(): Promise<void
       const known = judged.get(key) ?? new Map<string, MachiningCompletion>();
       judged.set(key, known);
       const unread = [...order].filter((fseiban) => !known.has(fseiban));
-      for (const [fseiban, status] of await readMachiningCompletionBySeiban(siteKey, unread, policy)) known.set(fseiban, status);
+      // Nearly every registered seiban has an open row. Projecting all of their rows here blocked the API for seconds.
+      const open = await readFseibansWithOpenRow(prisma, unread, policy);
+      for (const fseiban of open) known.set(fseiban, 'unfinished');
+      const undecided = unread.filter((fseiban) => !open.has(fseiban));
+      for (const [fseiban, status] of await readMachiningCompletionBySeiban(siteKey, undecided, policy)) known.set(fseiban, status);
       // Seibans added after this site's snapshot stay, even when another site had them registered.
       await pruneBoard(siteKey, new Set([...order].filter((fseiban) => known.get(fseiban) === 'completed')));
     } catch (error) {
