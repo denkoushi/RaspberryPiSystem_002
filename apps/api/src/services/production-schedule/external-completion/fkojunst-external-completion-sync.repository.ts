@@ -164,7 +164,12 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
     SELECT p.*, COALESCE(r."rowData"->>'FSEIBAN', '') AS fseiban, COALESCE(r."rowData"->>'FHINCD', '') AS fhincd,
       COALESCE(r."rowData"->>'FSIGENCD', '') AS fsigencd, COALESCE(r."rowData"->>'FKOJUN', '') AS fkojun,
       COALESCE(r."rowData"->>'ProductNo', '') AS "productNo"
-    FROM "pending" p JOIN "CsvDashboardRow" r ON r."id" = p."id" ORDER BY p."id"`;
+    FROM "pending" p
+    -- OFFSET 0 で変わった行ごとに主キーを引かせる。ふつうの JOIN は、変わる行を約18万件と見込んで行の表を全部読む。
+    CROSS JOIN LATERAL (
+      SELECT "rowData" FROM "CsvDashboardRow" WHERE "id" = p."id" OFFSET 0
+    ) r
+    ORDER BY p."id"`;
   const proposed = new Map(pending.map(row => [row.id, row.isExternallyCompleted]));
   const sets = await executor.productionScheduleSessakuPieceSet.findMany({
     where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, ...LIVE_PIECE_SET }
