@@ -411,7 +411,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
               order: current.confirmedOrder?.order ?? next.viewedOrder,
               expectedUncheckedFseibans: advance ? current.confirmedOrder?.uncheckedFseibans ?? next.viewedChecks : undefined,
               item: (original) => {
-                const checked = next.checked?.get(original.itemId);
+                const checked = next.checked?.get(original.itemId) ?? next.targets?.find(target => target.itemId === original.itemId);
                 const item = placed?.get(original.itemId) ?? checkedItem(next.itemWrite, checked && checked.kind !== 'test' ? checked : original, rowProofs, staleWrite);
                 if (writtenIds.has(item.itemId)) sentItems.set(item.itemId, item);
                 return item;

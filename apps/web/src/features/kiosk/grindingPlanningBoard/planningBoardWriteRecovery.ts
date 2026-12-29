@@ -1,4 +1,4 @@
-import { grindingPlanningBoardLaneKey } from '@raspi-system/shared-types';
+import { grindingPlanningBoardLaneKey, testBarFields } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
@@ -261,21 +261,21 @@ const followed = (write: NonNullable<PlanningBoardWrite['itemWrite']>, item: Gri
   return { item, proven: new Set([...(last && proven.has(last.item.itemRevision) ? last.proven : []), ...proven]) };
 };
 
-const testBarState = (bar: GrindingPlanningBoardTestBar) => JSON.stringify([bar.resourceCd, bar.minutes, bar.name, bar.partName, bar.isCompleted,
-  bar.deletedAt, bar.mountedResourceCd, bar.mountedPalletNo].map(value => value ?? null));
+const testBarState = (bar: GrindingPlanningBoardTestBar) => JSON.stringify([bar.resourceCd, testBarFields(bar)]);
 
 /** After a save, a waiting bar write either follows the revision that save returned or needs a read first. */
 export function prepareItemReads(current: ReturnType<typeof createState>, next: QueuedWrite, result: PlanningBoardWriteResult,
   proofs: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
   const saved = result.testBar;
   const seen = saved && (next.checked?.get(saved.itemId) ?? next.targets?.find(t => t.itemId === saved.itemId));
-  const bars = new Map(result.testBars?.map(bar => [bar.itemId, bar]));
-  // The answer lists every test bar: follow the one this save changed, and others it only renumbered.
-  const follow = <T extends GrindingPlanningBoardBar>(viewed: T) => {
-    if (viewed.kind !== 'test') return viewed;
+  const bars = new Map([...result.items ?? [], ...result.testBars ?? []].map((bar): [string, GrindingPlanningBoardBar] => [bar.itemId, bar]));
+  // Follow the test bar this save changed, and other bars it only renumbered.
+  const follow = (viewed: GrindingPlanningBoardBar) => {
     if (saved && saved.itemId === viewed.itemId && viewed.itemRevision === seen?.itemRevision) return saved;
     const bar = bars.get(viewed.itemId);
-    return bar && bar.version > viewed.version && testBarState(bar) === testBarState(viewed) ? bar : viewed;
+    const same = bar && bar.version > viewed.version && (bar.kind === 'test' ? viewed.kind === 'test' && testBarState(bar) === testBarState(viewed)
+      : viewed.kind !== 'test' && sameTarget(bar, viewed, false));
+    return same ? bar : viewed;
   };
   for (const pending of current.writes) if (pending.targets) {
     pending.targets = pending.targets.map(follow);

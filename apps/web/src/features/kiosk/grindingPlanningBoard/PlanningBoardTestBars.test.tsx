@@ -828,6 +828,24 @@ describe('テスト加工の楽観表示', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  it('inserts after a process bar renumbered by the insertion before it', async () => {
+    const { data } = optimisticBoard([]), onError = vi.fn(), inserted = testBar({ itemId: 'test:new' });
+    data.laneRevisions = { '300': 'old' };
+    const target = data.items[0]!;
+    const { result } = renderHook(() => useTestBoard(data, onError));
+    api.create.mockResolvedValue({ testBar: inserted, testBars: [inserted], items: [{ ...target, version: target.version + 1, itemRevision: 'renumbered',
+      alternateRank: 2 }], sourceRevision: 'r3', nextTestBarSequence: 6, laneRevisions: { '300': 'inserted' } });
+    await act(async () => {
+      const first = result.current.controls.create('300', 30);
+      const second = result.current.controls.create('300', 30, target);
+      await Promise.all([first, second]);
+    });
+    expect(api.create).toHaveBeenCalledTimes(2);
+    expect(api.create).toHaveBeenLastCalledWith(expect.objectContaining({ laneRevisions: { '300': 'inserted' },
+      afterItem: { itemId: target.itemId, itemRevision: 'renumbered', overrideVersion: target.version + 1 } }));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('sends test minutes once with the lane read by the due scope save (changed elsewhere=%s)', async changed => {
     const { data } = optimisticBoard(), onError = vi.fn();
     data.laneRevisions = { '300': 'old' };
