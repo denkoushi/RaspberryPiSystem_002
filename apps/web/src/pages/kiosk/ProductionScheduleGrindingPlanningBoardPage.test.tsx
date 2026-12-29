@@ -4147,14 +4147,15 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(sent()).toHaveLength(0);
     await finish(reply);
     await waitFor(() => expect(sent()).toHaveLength(1));
-    expect(sent()[0]).toMatchObject({ laneRevisions: { '305': fresh.laneRevisions['305'] } });
+    expect(sent()[0]).toMatchObject({ alternateRank: rank, laneRevisions: { '305': fresh.laneRevisions['305'] } });
     expect(JSON.stringify(sent()[0])).toContain('"itemRevision":"due-b","overrideVersion":3');
   });
 
-  it('納期範囲の保存中に並びの変わる番号を選ぶと、保存の後に新しい版で1回だけ送る', async () => {
+  it.each([['1回だけ送る', false], ['別の端末が固定を変えていたら送らない', true]] as const)('納期範囲の保存中に並びの変わる番号を選ぶと、保存の後に新しい版で%s', async (_name, pinned) => {
     const data = { ...fixture(), laneRevisions: { '305': 'old', '584': 'other' } };
     data.items.forEach((row, i) => { row.alternateRank = i + 1; });
-    const { reply } = dueBoards(data, '26-1041');
+    const { fresh, reply } = dueBoards(data, '26-1041');
+    if (pinned) fresh.items = fresh.items.map(row => row.itemId === 'b' ? { ...row, itemRevision: 'external', version: 4, orderPinned: true } : row);
     mocks.placements.mockReturnValue(true);
     const put = vi.spyOn(api, 'put').mockImplementation(() => new Promise(() => {}));
     try {
@@ -4164,6 +4165,11 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       chooseResourceRank('部品b', 1);
       expect(put).not.toHaveBeenCalled();
       await finish(reply);
+      if (pinned) {
+        expect(await screen.findAllByText('ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
+        expect(put).not.toHaveBeenCalled();
+        return;
+      }
       await waitFor(() => expect(put).toHaveBeenCalledOnce());
       expect(put.mock.calls[0]![1]).toMatchObject({ placements: [{ items: [{ itemId: 'b', itemRevision: 'due-b', overrideVersion: 3 }] }] });
       expect(screen.queryByText('ほかの変更と重なったため保存しませんでした')).not.toBeInTheDocument();

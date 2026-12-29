@@ -600,7 +600,7 @@ export function PlanningBoardPage() {
   });
 
   const changeRank = useLatestCallback((item: GrindingPlanningBoardItem, rank: number | null) => {
-    if (!gate.attemptLocal()) return; if (!data || !rankMutationReady || allocation === 'original' || item.isCompleted || writeBlocked || (offline.localOperationEnabled && hasPendingSeiban(item.fseiban, true))) return;
+    if (!gate.attemptLocal()) return; if (!data || allocation === 'original' || item.isCompleted || rankDisabled(item)) return;
     const tests = data.testBars ?? [];
     const move = rank == null ? undefined : rankMove(item, rank, currentItemsRef.current, tests, registeredFseibans, data);
     if (move) {

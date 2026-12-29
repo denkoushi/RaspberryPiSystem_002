@@ -236,7 +236,7 @@ export function expectDueReset(waiting: WaitingBar[], due: PlanningBoardWrite, r
 
 function unchanged(before: WaitingBar, row: GrindingPlanningBoardItem) {
   return !before.missing && !row.isCompleted && planningBoardItemResource(row) === planningBoardItemResource(before) &&
-    samePlanningBoardReorderBand(row, before) && (row.alternateRank === before.alternateRank ||
+    samePlanningBoardReorderBand(row, before) && row.orderPinned === before.orderPinned && (row.alternateRank === before.alternateRank ||
       (before.dueReset && row.alternateRank == null && row.effectiveDueDate !== before.effectiveDueDate));
 }
 
