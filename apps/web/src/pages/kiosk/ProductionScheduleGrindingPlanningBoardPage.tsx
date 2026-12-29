@@ -377,7 +377,7 @@ export function PlanningBoardPage() {
   const unitOpMutation = usePlanningBoardUnitOpMutation({
     notify, runItemWrite, blocked: !bulkReady || interactionLocked || writeBlocked, refreshRequired
   });
-  const changePieces = usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase });
+  const changePieces = usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, hiddenCompletedItems, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase });
   const toggleAll = useLatestCallback((items: readonly GrindingPlanningBoardItem[], selected: boolean) => {
     if (!gate.attemptLocal()) return; if (!bulkReady) return;
     setSelectedItemIdsByCategory((current) => {

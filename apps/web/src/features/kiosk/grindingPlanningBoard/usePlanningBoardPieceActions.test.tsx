@@ -11,10 +11,10 @@ vi.mock('./offline/planningBoardOfflineContext', () => ({ usePlanningBoardOfflin
 const pieces = (count: number) => Array.from({ length: count }, (_, index) => ({ itemId: `piece:${index}`, kind: 'piece', pieceId: `${index}`,
   parentItemId: 'row:a', pieceSetVersion: 1, itemRevision: 'r', fhincd: 'P', plannedQuantity: index ? 1 : 2 }) as GrindingPlanningBoardItem);
 
-const render = (items: GrindingPlanningBoardItem[], localOperationEnabled: boolean) => {
+const render = (items: GrindingPlanningBoardItem[], localOperationEnabled: boolean, hiddenCompletedItems: GrindingPlanningBoardItem[] = []) => {
   mocks.offline.mockReturnValue({ gate: { attemptLocal: () => true, generation: () => 0 }, outbox: { enqueue: mocks.enqueue }, localOperationEnabled });
   return renderHook(() => usePieceChanges({ interactionLocked: false, writeBlocked: false, bulkReady: true, refreshRequired: false, category: 'cutting',
-    currentItemsRef: { current: items }, localBase: { dueSource: 'excel' }, pieceMutations: { split: { mutateAsync: mocks.split }, merge: {}, opSplit: {}, opMerge: {} },
+    currentItemsRef: { current: items }, hiddenCompletedItems, localBase: { dueSource: 'excel' }, pieceMutations: { split: { mutateAsync: mocks.split }, merge: {}, opSplit: {}, opMerge: {} },
     runItemWrite: async (item: unknown, write: (context: unknown) => unknown) => write({ item: () => item }), notify: vi.fn(), clearPieceCompletion: vi.fn(),
     setCompletionNotice: vi.fn(), pieceFocusItemIdRef: { current: null }, setSelectedItemIdsByCategory: vi.fn(), setPieceFocusRevision: vi.fn()
   } as unknown as Parameters<typeof usePieceChanges>[0]));
@@ -26,6 +26,14 @@ describe.each([['通常の端末', false], ['ローカル運用の端末', true]
   it('50を超える分割は、送る前に理由を出して断る', async () => {
     const items = [...pieces(50), { ...pieces(1)[0]!, itemId: 'piece:other', parentItemId: 'row:b' }];
     const { result } = render(items, local);
+    await expect(result.current([items[0]!], [1, 1])).rejects.toThrow('片は50までです');
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(mocks.split).not.toHaveBeenCalled();
+  });
+
+  it('表示から外れた完了済みの片も数えて、50を超える分割を断る', async () => {
+    const items = pieces(49);
+    const { result } = render(items, local, [{ ...pieces(1)[0]!, itemId: 'piece:done', pieceId: 'done' }]);
     await expect(result.current([items[0]!], [1, 1])).rejects.toThrow('片は50までです');
     expect(mocks.enqueue).not.toHaveBeenCalled();
     expect(mocks.split).not.toHaveBeenCalled();

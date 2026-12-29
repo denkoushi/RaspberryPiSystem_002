@@ -1,6 +1,6 @@
 import type { PieceSyncWinner } from './piece-sync-filter.js';
 import { deletePieceBoardRecords } from './piece-board-records.js';
-import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
+import { isPlanningBoardUnitSplitEnabled, SESSAKU_PIECE_LIMIT } from '@raspi-system/shared-types';
 import { stateOrder } from '../grinding-planning-board/state.js';
 import { sessakuPieceIdFromItemId, sessakuPieceParentItemId } from './piece-key.js';
 import { randomUUID } from 'node:crypto';
@@ -25,8 +25,8 @@ export function planSessakuPieceQuantities(pieces: readonly QuantityPiece[], nex
   if (delta > 0) {
     if (unitSplitEnabled && sorted.every((piece) => piece.quantity === 1)) {
       // Reserve the final available slot for overflow so the set never exceeds 50 pieces.
-      while (delta > 0 && sorted.length < 50) {
-        const quantity = sorted.length === 49 ? delta : 1;
+      while (delta > 0 && sorted.length < SESSAKU_PIECE_LIMIT) {
+        const quantity = sorted.length === SESSAKU_PIECE_LIMIT - 1 ? delta : 1;
         const piece = { id: createId(), position: nextPosition++, quantity, isCompleted: false };
         sorted.push(piece);
         unfinished.unshift(piece);
@@ -35,7 +35,7 @@ export function planSessakuPieceQuantities(pieces: readonly QuantityPiece[], nex
     }
     if (delta > 0) {
       if (unfinished[0]) unfinished[0].quantity += delta;
-      else if (sorted.length >= 50) {
+      else if (sorted.length >= SESSAKU_PIECE_LIMIT) {
         return { pieces: sorted, quantityWarning: 'INVALID_PLANNED_QUANTITY', nextPosition };
       } else sorted.push({ id: createId(), position: nextPosition++, quantity: delta, isCompleted: false });
     }
@@ -102,7 +102,7 @@ export function planLaterProcessPieceQuantities(pieces: readonly LinkedQuantityP
   });
   // Completed later evidence can keep tails apart; never grow a later set past the 50-piece cap.
   const current = pieces.filter((piece) => piece.quantity > 0);
-  if (linked.length > 50 && linked.length > current.length) {
+  if (linked.length > SESSAKU_PIECE_LIMIT && linked.length > current.length) {
     return { pieces: current.map((piece) => ({ ...piece })), quantityWarning: 'INVALID_PLANNED_QUANTITY' as const, nextPosition };
   }
   return { ...plan, pieces: linked };

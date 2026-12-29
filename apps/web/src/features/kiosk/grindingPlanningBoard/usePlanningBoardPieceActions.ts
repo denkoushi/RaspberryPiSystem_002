@@ -16,7 +16,7 @@ import type { useKioskSessakuPieceMutations } from '../../../api/hooks';
 
 export const LocalPieceBase = createContext<Confirmed | undefined>(undefined);
 
-export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase }: {
+export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, hiddenCompletedItems, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase }: {
   interactionLocked: boolean; writeBlocked: boolean; bulkReady: boolean; refreshRequired: boolean; category: GrindingPlanningBoardCategory;
   runItemWrite: ReturnType<typeof usePlanningBoardWriteQueue>['runItemWrite'];
   notify: (message: string, kind: 'error') => void;
@@ -25,6 +25,7 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
   clearPieceCompletion: (id: string) => void;
   setCompletionNotice: ReturnType<typeof usePlanningBoardNotices>['setCompletionNotice'];
   currentItemsRef: RefObject<GrindingPlanningBoardItem[]>;
+  hiddenCompletedItems: readonly GrindingPlanningBoardItem[];
   setSelectedItemIdsByCategory: Dispatch<SetStateAction<Record<string, ReadonlySet<string>>>>;
   setPieceFocusRevision: Dispatch<SetStateAction<number>>;
   localBase?: Confirmed;
@@ -45,8 +46,8 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
     const parentItemId = item.parentItemId ?? item.itemId;
     if (quantities) {
       // The local queue drops a refused split without a reason, so say it before saving.
-      // Rows of one piece split by operation share its pieceId. Completed pieces may not be loaded here; the server counts those.
-      const others = new Set(currentItemsRef.current.flatMap(row => row.kind === 'piece' && row.parentItemId === parentItemId && row.pieceId !== item.pieceId ? [row.pieceId] : []));
+      // Rows of one piece split by operation share its pieceId. Completed pieces of an earlier load are not here; the server counts those.
+      const others = new Set([...currentItemsRef.current, ...hiddenCompletedItems].flatMap(row => row.kind === 'piece' && row.parentItemId === parentItemId && row.pieceId !== item.pieceId ? [row.pieceId] : []));
       if (others.size + quantities.length > SESSAKU_PIECE_LIMIT) throw new Error(sessakuPieceLimitMessage);
     }
     const generation = gate.generation();
@@ -104,5 +105,5 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
       notify(message, 'error');
       if (!quantityConflict && !isPlanningBoardWriteConflict(error)) throw new Error(message);
     }
-  }, [interactionLocked, writeBlocked, runItemWrite, notify, splitPieces, mergePieces, pieceMutations.opSplit, pieceMutations.opMerge, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, gate, localOperationEnabled, outbox, localBase, currentItemsRef, setPieceFocusRevision, setSelectedItemIdsByCategory]);
+  }, [interactionLocked, writeBlocked, runItemWrite, notify, splitPieces, mergePieces, pieceMutations.opSplit, pieceMutations.opMerge, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, gate, localOperationEnabled, outbox, localBase, currentItemsRef, hiddenCompletedItems, setPieceFocusRevision, setSelectedItemIdsByCategory]);
 }
