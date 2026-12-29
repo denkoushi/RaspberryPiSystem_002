@@ -1,10 +1,11 @@
 import { placedTestBar } from './offline/planningBoardOutboxTestBars';
+import { withPieceOpResult } from './planningBoardPieceOps';
 import { projectPlacements, type PlacementOperation } from './planningBoardPlacements';
 import { guardsLane, type RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
-import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
-import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
+import type { PlanningBoardDisplayItem, PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
+import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 // A refresh still showing a superseded timing is older than the save.
 export type KeptMountTiming = { countingStartedAt: string; superseded: ReadonlySet<string> };
@@ -99,4 +100,18 @@ export function acceptSavedLaneRevisions(saved: Map<string, SavedLaneRevision>, 
   return new Set([...sent].filter(([key, revision]) =>
     result.laneRevisions?.[key] !== revision &&
     (!result.laneRevisions?.[key] || before(key) !== revision)).map(([key]) => key));
+}
+
+export function savedBoardRows(rows: GrindingPlanningBoardItem[], current: {
+  pieceSets: Map<string, SessakuPiecesMutationResponse>; confirmed: Map<string, ConfirmedPlanningBoardItem>; mountTimings: Map<string, KeptMountTiming>
+}) {
+  for (const saved of current.pieceSets.values()) rows = withPieceOpResult(rows, saved);
+  let items: PlanningBoardDisplayItem[] | undefined;
+  if (current.confirmed.size || current.mountTimings.size) rows.forEach((item, index) => {
+    const saved = current.confirmed.get(item.itemId), timing = current.mountTimings.get(item.itemId);
+    if (!saved && !timing) return;
+    const base = !saved ? item : saved.fullFor ? saved.item : savedFields(item, saved.item);
+    (items ??= rows.slice())[index] = applySavedMountTiming(base, timing);
+  });
+  return items ?? rows;
 }

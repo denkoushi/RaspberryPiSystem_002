@@ -4,6 +4,7 @@ import { getApiErrorMessage } from '../../../api/errors';
 
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 
+export const planningBoardReadFailedMessage = '最新状態を取得できませんでした。再試行してください。';
 export const planningBoardStaleWriteMessage = 'ほかの変更と重なったため保存しませんでした';
 
 export function isPlanningBoardWriteConflict(error: unknown): error is AxiosError<{ errorCode?: string; message?: string }> {

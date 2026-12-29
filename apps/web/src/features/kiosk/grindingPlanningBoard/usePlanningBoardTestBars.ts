@@ -49,7 +49,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
   items?: GrindingPlanningBoardItem[];
   enqueue: ReturnType<typeof usePlanningBoardWriteQueue>['enqueue'];
   testBarTiming?: ReturnType<typeof usePlanningBoardWriteQueue>['testBarTiming'];
-  remember: (item: GrindingPlanningBoardTestBar, action: 'delete' | 'restore', restoreAfterItemId?: string | null) => void;
+  remember: (item: GrindingPlanningBoardTestBar, action: NonNullable<ResourceOrderHistory['testBarUndo']>['action'], restoreAfterItemId?: string | null) => void;
   disabled: boolean;
 }): PlanningBoardTestBarControls {
   const { enabled: offlineEnabled, refreshRead, localOperationEnabled, outbox } = usePlanningBoardOffline();
@@ -91,12 +91,13 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       revision: result.sourceRevision ?? '', bars, read: latest.current.read,
       next: result.nextTestBarSequence ?? latest.current.activeOverlay?.next ?? nextSequence }));
   };
+  const savedItemId = (itemId: string) => outbox?.testBarIds?.[itemId.slice(5)]?.serverItemId ?? itemId;
   const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBar) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName' | 'mountedPalletNo'> = {}) => {
     if (disabled || isPendingPlanningTestBar(item)) return false;
     if (localOperationEnabled) {
       if (!data) return false;
       const id = item.itemId.slice(5);
-      const mapped = outbox?.testBarIds?.[id]?.serverItemId ?? item.itemId;
+      const mapped = savedItemId(item.itemId);
       const current = data.testBars?.find(b => b.itemId === mapped) ?? item;
       const intent = action === 'mount' || action === 'unmount' || action === 'complete' || action === 'incomplete' ? action : undefined;
       const operationType = action === 'rename' ? 'test-bar/name' : action === 'complete' || action === 'incomplete' ? 'test-bar/completion'
@@ -167,7 +168,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       onSaved: () => { setSelectedId(itemId); remember(bar, 'delete'); } });
     return accepted ? bar : undefined;
   };
-  const selected = selectedId && outbox?.testBarIds?.[selectedId.slice(5)]?.serverItemId || selectedId;
+  const selected = selectedId && savedItemId(selectedId);
   const previewRanks: NonNullable<PlanningBoardTestBarControls['previewRanks']> = ranks => {
     const id = ++pendingId.current;
     setPending(writes => [...writes, { id, siteKey: data?.siteKey ?? '', apply: bars =>
@@ -259,14 +260,25 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       const restoreAfterItemId = at < 0 ? undefined : unbanded[at - 1]?.itemId ?? null;
       mutate(item, 'delete', (result) => { remember(result, 'restore', restoreAfterItemId); setSelectedId(null); });
     },
-    complete: (item, intent) => { mutate(item, intent); },
+    complete: (item, intent) => { mutate(item, intent, saved => remember(saved, intent === 'complete' ? 'incomplete' : 'complete')); },
     setMount: (item, mounted, mountedPalletNo) => !item.isCompleted &&
       mutate(item, mounted ? 'mount' : 'unmount', undefined, { mountedPalletNo }),
     changeMinutes: (item, minutes) => { mutate(item, 'minutes', undefined, { minutes }); },
     rename: (item, partName) => mutate(item, 'rename', refreshCandidates, { partName }),
     undo: (entry, done) => {
       if (!entry.testBarUndo) return false;
-      return mutate(entry.testBarUndo.item, entry.testBarUndo.action, () => { setSelectedId(entry.testBarUndo!.action === 'restore' ? entry.testBarUndo!.item.itemId : null); done(); }, { restoreAfterItemId: entry.testBarUndo.restoreAfterItemId });
+      const { item, action, restoreAfterItemId } = entry.testBarUndo;
+      const currentId = savedItemId(item.itemId);
+      // Another terminal may have put the bar back and mounted it since. Sending again would clear that mount.
+      if ((action === 'complete' || action === 'incomplete') && bars.find(bar => bar.itemId === currentId)?.isCompleted === (action === 'complete')) {
+        done();
+        return true;
+      }
+      return mutate(item, action, () => {
+        if (action === 'restore') setSelectedId(item.itemId);
+        else if (action === 'delete') setSelectedId(null);
+        done();
+      }, { restoreAfterItemId });
     }
   };
 }

@@ -418,6 +418,9 @@ export interface SessakuPiecesMutationResponse {
   pieces: GrindingPlanningBoardItem[];
   parentIsCompleted: boolean;
   sourceRowId: string;
+  /** 保存の直前と直後の盤面の版(GET の sourceRevision と同じ形) */
+  previousSourceRevision?: string;
+  sourceRevision?: string;
 }
 export interface KioskSameModelResourceGroupsRequest {
   expectedSettingsVersion?: number;

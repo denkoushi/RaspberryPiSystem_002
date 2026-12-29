@@ -68,7 +68,8 @@ export function autoUnitSplitCandidates(items: readonly GrindingPlanningBoardIte
     && isFirstAutoUnitSplitProcess(item, items));
 }
 
-type AutoUnitSplitParams = { siteKey: string; fseibans?: readonly string[]; audit?: PieceAuditContext; onYield?: (reason: string) => void };
+type AutoUnitSplitParams = { siteKey: string; fseibans?: readonly string[]; changedFseibans?: ReadonlySet<string>;
+  onSplit?: (fseiban: string) => void; audit?: PieceAuditContext; onYield?: (reason: string) => void };
 
 export async function autoSplitSessakuUnits(params: AutoUnitSplitParams,
   // Server-side overrides let the opt-in DB benchmark exercise every N through the same complete call.
@@ -76,6 +77,7 @@ export async function autoSplitSessakuUnits(params: AutoUnitSplitParams,
   const started = performance.now();
   const metrics: AutoUnitSplitMetrics = { writtenRowCount: 0, lockHeldMs: 0, yieldReason: null, completedParentItemIds: [] };
   let committed = false;
+  const splitFseibans: string[] = [];
   let previousCursor: { value: AutoUnitSplitCursor | undefined } | undefined;
   let previousStale: typeof staleInputs | undefined;
   let previousRejected: typeof rejectedInputs | undefined;
@@ -101,10 +103,10 @@ export async function autoSplitSessakuUnits(params: AutoUnitSplitParams,
       // KB-452: JIT compilation ignores statement_timeout. Production row counts can push plan costs
       // past jit_above_cost, so keep this transaction (and only this one) out of JIT.
       await raw.$executeRaw`SET LOCAL jit = off`;
-      if (params.fseibans === undefined) previousCursor = { value: candidateCursors.get(params.siteKey) };
+      if (params.fseibans === undefined && !params.changedFseibans) previousCursor = { value: candidateCursors.get(params.siteKey) };
       previousStale = new Map(staleInputs);
       previousRejected = new Map(rejectedInputs);
-      result = await autoSplitLocked(runner, params, Math.min(deadline, runnerDeadline), runnerDeadline, result, limits, started, raw);
+      result = await autoSplitLocked(runner, params, Math.min(deadline, runnerDeadline), runnerDeadline, result, limits, started, raw, splitFseibans);
       await check(true);
       return result;
     }, { timeout: runnerTimeoutMs, maxWait }));
@@ -139,6 +141,7 @@ export async function autoSplitSessakuUnits(params: AutoUnitSplitParams,
       || error instanceof ApiError && error.code === 'AUTO_UNIT_SPLIT_BUDGET') return { splitCount: 0, skippedCount: result.skippedCount, hasMore: true };
     throw error;
   } finally {
+    if (committed) for (const fseiban of splitFseibans) params.onSplit?.(fseiban);
     if (metrics.yieldReason) params.onYield?.(metrics.yieldReason);
     metrics.lockHeldMs = metrics.lockStarted === undefined ? 0 : performance.now() - metrics.lockStarted;
     // Emit only after commit/rollback; rolled-back lots have no operation/audit log.
@@ -177,10 +180,11 @@ async function readBoardOrder(runner: Prisma.TransactionClient, siteKey: string,
 }
 
 async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUnitSplitParams, deadline: number, runnerDeadline: number,
-  result: SessakuPiecesAutoUnitSplitResponse, limits: { maxLots: number; budgetMs: number }, started: number, raw: Prisma.TransactionClient): Promise<SessakuPiecesAutoUnitSplitResponse> {
+  result: SessakuPiecesAutoUnitSplitResponse, limits: { maxLots: number; budgetMs: number }, started: number, raw: Prisma.TransactionClient,
+  splitFseibans: string[]): Promise<SessakuPiecesAutoUnitSplitResponse> {
   assertRunnerDeadline(runnerDeadline);
   await ensurePlanningBoardState(params.siteKey);
-  const targets = params.fseibans === undefined ? undefined : new Set(params.fseibans);
+  const targets = params.fseibans === undefined ? params.changedFseibans : new Set(params.fseibans);
   const candidateOrder = (order: string[]) => targets ? order.filter((fseiban) => targets.has(fseiban)) : order;
   const order = candidateOrder(await readBoardOrder(runner, params.siteKey, runnerDeadline));
   if (!order.length) return { splitCount: 0, skippedCount: 0, hasMore: false };
@@ -237,8 +241,8 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
         rows.push(...await runner.$queryRaw<AutoUnitSplitCursor[]>(Prisma.sql`SELECT "id", "fseiban", "parentId" FROM (${autoUnitSplitCandidateSql(params.siteKey, scanWindow, policy, [...excludedParentIds], cachedRejections, { cutoff, includeInputVersion: false, after: windowAfter })}) AS lock_candidates LIMIT ${AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 - rows.length}`));
         scanned += scanWindow.length;
         windowAfter = undefined;
-        // Targeted runs keep no cursor, so only the background traversal may stop part-way.
-        if (!targets && performance.now() >= scanDeadline) break;
+        // Only priority runs must finish discovery in one pass.
+        if (!params.fseibans && performance.now() >= scanDeadline) break;
         if (scanned < scanOrder.length) await setPreprocessingStatementTimeout(runner, runnerDeadline);
       }
       hasUnlockedCandidates = rows.length > AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS;
@@ -426,6 +430,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
             });
             staleInputs.delete(rejectionKey);
             metrics?.completedParentItemIds?.push(parentItemId);
+            splitFseibans.push(pieces[0].fseiban);
             result.splitCount += 1;
           } catch (error) {
             const code = (error as { code?: string })?.code;
@@ -436,7 +441,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
             let reloadable = isSerializationFailure(error) || code?.startsWith('STALE_')
               || ['SOURCE_ITEM_MISSING', 'PIECE_REFERENCED', 'AUTO_UNIT_SPLIT_BUDGET'].includes(code ?? '');
             if (code === 'AUTO_UNIT_SPLIT_BUDGET') {
-              if (!targets) deferLot(params.siteKey, parentItemId, code);
+              if (!params.fseibans) deferLot(params.siteKey, parentItemId, code);
               staleInputs.delete(rejectionKey);
             } else if (code?.startsWith('STALE_')) {
               if (inputVersion) {
@@ -448,7 +453,7 @@ async function autoSplitLocked(runner: Prisma.TransactionClient, params: AutoUni
               } else staleInputs.delete(rejectionKey);
             } else staleInputs.delete(rejectionKey);
             // A slow transient conflict must not reclaim the head on every round either.
-            if (!targets && reloadable && code !== 'AUTO_UNIT_SPLIT_BUDGET' && performance.now() >= deadline) {
+            if (!params.fseibans && reloadable && code !== 'AUTO_UNIT_SPLIT_BUDGET' && performance.now() >= deadline) {
               deferLot(params.siteKey, parentItemId, code ?? 'error');
             }
             if (!reloadable) rememberRejection(parentItemId);

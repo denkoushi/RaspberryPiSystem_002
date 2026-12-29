@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { FKOJUNST_MAIL_LIST_VISIBLE_STATUS_CODES } from './completion/fkojunst-mail-status-completion.policy.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from './constants.js';
 import { toSupplementNormalizedRow } from './order-supplement-sync.pipeline.js';
-import { buildMaxProductNoWinnerCondition } from './row-resolver/max-product-no-sql.js';
+import { readScheduleWinnerRows, type ScheduleWinnerRow } from './fkojunst-mail-winner-by-triple.reader.js';
 import type { FkojunstMailNormalizedRow } from './fkojunst-mail-row.types.js';
 import { compareProcessOrder } from './process-order.js';
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
@@ -18,14 +18,13 @@ export function assertWritablePlanningItemIds(ids: readonly (string | null | und
 export function missingStandardHoursItemId(row: { fsezono: string; fkojun: string; fkoteicd: string }): string {
   return MISSING_STANDARD_HOURS_PREFIX + Buffer.from(JSON.stringify([row.fsezono, row.fkojun, row.fkoteicd])).toString('base64url');
 }
-export type MissingStandardHoursScheduleRow = { id: string; ProductNo: string | null; FKOJUN: string | null; FSIGENCD: string | null };
 const token = (value: unknown) => String(value ?? '').trim();
 
 /** Input mail rows are the existing latest-per-triple winners (including hidden/invalid statuses). */
 export function buildMissingStandardHoursProcesses(
-  mail: readonly FkojunstMailNormalizedRow[], schedule: readonly MissingStandardHoursScheduleRow[]
+  mail: readonly FkojunstMailNormalizedRow[], schedule: readonly ScheduleWinnerRow[]
 ): Prisma.ProductionScheduleMissingStandardHoursProcessCreateManyInput[] {
-  const donors = new Map<string, MissingStandardHoursScheduleRow>();
+  const donors = new Map<string, ScheduleWinnerRow>();
   const scheduledProcesses = new Set<string>();
   const resources = new Set<string>();
   const latestByProcess = new Map<string, number>();
@@ -59,14 +58,10 @@ export function buildMissingStandardHoursProcesses(
 }
 
 /** Caller holds the status-mail critical lock. Schedule resource membership is materialized here (condition 5). */
-export async function replaceMissingStandardHoursProcesses(tx: Prisma.TransactionClient, mail: readonly FkojunstMailNormalizedRow[]): Promise<void> {
-  const schedule = mail.length ? await tx.$queryRaw<MissingStandardHoursScheduleRow[]>(Prisma.sql`
-    SELECT "id", "rowData"->>'ProductNo' AS "ProductNo", "rowData"->>'FKOJUN' AS "FKOJUN",
-      "rowData"->>'FSIGENCD' AS "FSIGENCD"
-    FROM "CsvDashboardRow"
-    WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-      AND ${buildMaxProductNoWinnerCondition('CsvDashboardRow')}
-  `) : [];
+export async function replaceMissingStandardHoursProcesses(
+  tx: Prisma.TransactionClient, mail: readonly FkojunstMailNormalizedRow[], scheduleRows?: readonly ScheduleWinnerRow[]
+): Promise<void> {
+  const schedule = scheduleRows ?? (mail.length ? await readScheduleWinnerRows(tx, PRODUCTION_SCHEDULE_DASHBOARD_ID) : []);
   const inputs = buildMissingStandardHoursProcesses(mail, schedule);
   const model = tx.productionScheduleMissingStandardHoursProcess;
   const current = await model.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID } });

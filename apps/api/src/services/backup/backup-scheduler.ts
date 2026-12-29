@@ -1,9 +1,7 @@
 import cron from 'node-cron';
-import { BackupService } from './backup.service.js';
 import { BackupConfigLoader } from './backup-config.loader.js';
 import type { BackupConfig } from './backup-config.js';
 import { BackupTargetFactory } from './backup-target-factory.js';
-import { BackupHistoryService } from './backup-history.service.js';
 import { logger } from '../../lib/logger.js';
 import { executeBackupAcrossProviders, resolveBackupProviders, type BackupExecutionResult } from './backup-execution.service.js';
 import { cleanupBackupsAfterManualExecution } from './post-backup-cleanup.service.js';
@@ -209,115 +207,6 @@ export class BackupScheduler {
       onTokenUpdate,
     });
     return results;
-  }
-
-  /**
-   * 古いバックアップを削除（Phase 3: 対象ごとのretention設定に対応）
-   */
-  private async cleanupOldBackups(
-    backupService: BackupService,
-    retention: { days?: number; maxBackups?: number } | undefined,
-    prefix?: string, // 対象ごとのバックアップをフィルタするためのプレフィックス
-    sourceForPrefix?: string, // パス末尾で対象を特定するためのソース名（例: borrow_return）
-    targetKind?: string, // ターゲットの種類
-    targetSource?: string // ターゲットのソース
-  ): Promise<void> {
-    if (!retention || (!retention.days && !retention.maxBackups)) {
-      return;
-    }
-
-    // 対象ごとのバックアップのみを取得（prefixが指定されている場合）
-    const backups = await backupService.listBackups({ prefix });
-    // ターゲットのソース名に一致するバックアップのみ対象とする
-    const matchesSource = (path: string | null | undefined): boolean => {
-      if (!sourceForPrefix) return true;
-      if (!path) return false;
-      if (targetKind === 'database') {
-        return path.endsWith(`/${sourceForPrefix}.sql.gz`) || path.endsWith(`/${sourceForPrefix}.sql`);
-      }
-      if (targetKind === 'csv') {
-        return path.endsWith(`/${sourceForPrefix}.csv`);
-      }
-      return path.endsWith(`/${sourceForPrefix}`);
-    };
-    const targetBackups = backups.filter((b) => matchesSource(b.path));
-    const retentionDate = retention.days
-      ? new Date(Date.now() - retention.days * 24 * 60 * 60 * 1000)
-      : null;
-
-    const historyService = new BackupHistoryService();
-
-    // 最大バックアップ数を超える場合は古いものから削除（保持期間に関係なく）
-    if (retention.maxBackups && targetBackups.length > retention.maxBackups) {
-      // 全バックアップを日付順にソート（古い順）
-      const allSortedBackups = targetBackups.sort((a, b) => {
-        if (!a.modifiedAt || !b.modifiedAt) return 0;
-        return a.modifiedAt.getTime() - b.modifiedAt.getTime();
-      });
-      const toDelete = allSortedBackups.slice(0, targetBackups.length - retention.maxBackups);
-      for (const backup of toDelete) {
-        if (!backup.path) continue;
-        try {
-          await backupService.deleteBackup(backup.path);
-          // ファイル削除後、対応する履歴レコードのfileStatusをDELETEDに更新
-          try {
-            const updatedCount = await historyService.markHistoryAsDeletedByPath(backup.path);
-            if (updatedCount > 0) {
-              logger?.info({ path: backup.path, updatedCount }, '[BackupScheduler] Backup history fileStatus updated to DELETED');
-            }
-          } catch (error) {
-            logger?.error({ err: error, path: backup.path }, '[BackupScheduler] Failed to update backup history fileStatus');
-          }
-          logger?.info({ path: backup.path, prefix }, '[BackupScheduler] Old backup deleted');
-        } catch (error) {
-          logger?.error({ err: error, path: backup.path, prefix }, '[BackupScheduler] Failed to delete old backup');
-        }
-      }
-    }
-
-    // 保持期間を超えたバックアップを削除（maxBackupsチェック後も実行）
-    if (retentionDate) {
-      const sortedBackups = targetBackups
-        .filter(b => b.modifiedAt && b.modifiedAt < retentionDate)
-        .sort((a, b) => {
-          if (!a.modifiedAt || !b.modifiedAt) return 0;
-          return a.modifiedAt.getTime() - b.modifiedAt.getTime();
-        });
-      for (const backup of sortedBackups) {
-        if (!backup.path) continue;
-        try {
-          await backupService.deleteBackup(backup.path);
-          // ファイル削除後、対応する履歴レコードのfileStatusをDELETEDに更新
-          try {
-            const updatedCount = await historyService.markHistoryAsDeletedByPath(backup.path);
-            if (updatedCount > 0) {
-              logger?.info({ path: backup.path, updatedCount }, '[BackupScheduler] Backup history fileStatus updated to DELETED');
-            }
-          } catch (error) {
-            logger?.error({ err: error, path: backup.path }, '[BackupScheduler] Failed to update backup history fileStatus');
-          }
-          logger?.info({ path: backup.path, prefix }, '[BackupScheduler] Old backup deleted');
-        } catch (error) {
-          logger?.error({ err: error, path: backup.path, prefix }, '[BackupScheduler] Failed to delete old backup');
-        }
-      }
-    }
-
-    // バックアップ履歴も最大件数を超えた分のファイルステータスをDELETEDに更新
-    if (retention.maxBackups && targetKind && targetSource) {
-      try {
-        const markedCount = await historyService.markExcessHistoryAsDeleted({
-          targetKind,
-          targetSource,
-          maxCount: retention.maxBackups
-        });
-        if (markedCount > 0) {
-          logger?.info({ markedCount, targetKind, targetSource }, '[BackupScheduler] Old backup history marked as DELETED');
-        }
-      } catch (error) {
-        logger?.error({ err: error }, '[BackupScheduler] Failed to mark old backup history as DELETED');
-      }
-    }
   }
 }
 

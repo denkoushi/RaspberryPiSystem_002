@@ -51,6 +51,16 @@ Parent completion updated pieces without passing through the piece audit writer.
   - A lot that yields to a human save is deferred for 30 s, doubling up to 5 min.
   - A lot that exceeds the budget or fails is deferred for 3 min.
   - The lots behind a deferred lot keep progressing.
+- Scoped sweeps (2026-12-29): one changed seiban used to re-check every registered seiban at every site
+  (21 s on Pi5 at 06:15, while the board list waited 11 s). After a full sweep that found nothing, the next sweeps check only
+  the seibans recorded in `ProductionSchedulePlanningSourceChange` since the snapshot taken before that sweep.
+  - Still a full sweep: after start-up, on a registration, setting or day change, while deferred or rejected lots remain,
+    when the change records cannot tell (including more than 400 seibans), and once an hour.
+  - `auto_unit_split_background` logs `sweep` and `fullReason`. Hourly sweeps also log `missedSplitCount`: lots the scoped
+    sweeps should have found (0 is expected, null is unknown). `sessaku_piece.auto_unit_split_missed` names their seibans.
+    A change saved while the hourly sweep checks that site can also be counted, so compare the time with the audit log.
+  - Later-process sets link only within one seiban today. If another seiban is ever linked, two changes wait for the hourly
+    sweep: removing the link, and any change while that other seiban is not registered at any site.
 - `mergeSessakuPieces` sets `ProductionScheduleSessakuPieceSet.autoUnitSplitHeldAt`
   for both partial and full merges. Candidate SQL, the TS predicate and the
   automatic path of `splitSessakuPieces` skip held sets, so human merges are never

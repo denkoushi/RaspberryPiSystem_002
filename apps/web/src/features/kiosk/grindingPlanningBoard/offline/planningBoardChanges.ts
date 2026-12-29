@@ -1,9 +1,10 @@
-import { compareNullableIsoDate, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, planningBoardRankBand } from '@raspi-system/shared-types';
+import { addPlanningBoardVersion, compareNullableIsoDate, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, PLANNING_BOARD_VERSION_LIMIT, planningBoardChunkKey, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import { getResolvedClientKey } from '../../../../api/client';
 import { comparePlanningBoardItemPosition, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate } from '../sortGrindingPlanningBoardItems';
 import { internPlanningBoardItem } from '../usePlanningBoardQueryData';
 
+import type { KioskGrindingPlanningBoardQuery as Query } from '../../../../api/client';
 import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Changes,
   GrindingPlanningBoardFields as Fields, GrindingPlanningBoardItem as Item, GrindingPlanningBoardResponse as Board
@@ -11,6 +12,8 @@ import type {
 
 export const MAX_SAVED_PLANNING_BOARD_SCOPES = 8;
 export class StaleBoardRead extends Error {}
+export const supportsBoardChanges = ({ completionFilter, includeMountedSeibans, fseibans }: Pick<Query, 'completionFilter' | 'includeMountedSeibans' | 'fseibans'>) =>
+  completionFilter !== 'complete' && !includeMountedSeibans && !fseibans?.length;
 export type SeibanGroups = ReadonlyMap<string, readonly Item[]>;
 type Chunk = Changes['chunks'][number] & { groups: SeibanGroups };
 type Saved = {
@@ -48,7 +51,7 @@ export function planningBoardSeibanGroups(board: Board) {
 function group(items: Item[], previous?: SeibanGroups): SeibanGroups {
   const groups = new Map<string, Item[]>();
   for (const item of items) {
-    const key = item.fseiban || item.itemId;
+    const key = planningBoardChunkKey(item);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(item);
   }
@@ -169,6 +172,51 @@ export class PlanningBoardChanges {
     if (this.scopes.size > MAX_SAVED_PLANNING_BOARD_SCOPES) this.scopes.delete(this.scopes.keys().next().value!);
   }
 
+  hasScope(scope: string) {
+    this.device();
+    return this.scopes.has(scope);
+  }
+
+  seedPages(scope: string, board: Board, pages: Board['boardVersions'][]) {
+    this.device();
+    const next = this.fromPages(board, pages);
+    if (!next) return false;
+    remember(board, next.chunks, next.fieldVersions);
+    this.retain(scope, next);
+    return true;
+  }
+
+  private fromPages(board: Board, pages: Board['boardVersions'][]) {
+    const first = pages[0];
+    if (!first?.fieldVersions || !Number.isInteger(first.chunkCount) || first.chunkCount <= 0) return false;
+    const chunks = Array.from({ length: first.chunkCount }, (_, index) => ({
+      index, version: '', items: [] as Item[], groups: group([])
+    }));
+    const byKey = new Map<string, typeof chunks[number]>();
+    for (const page of pages) {
+      if (page?.chunkCount !== chunks.length) return false;
+      for (const { index, sum, fseibans } of page.parts) {
+        const chunk = chunks[index];
+        if (!chunk || !Number.isSafeInteger(sum) || sum < 0 || sum >= PLANNING_BOARD_VERSION_LIMIT) return false;
+        chunk.version = String(addPlanningBoardVersion(Number(chunk.version), sum));
+        for (const key of fseibans) {
+          if (byKey.has(key) && byKey.get(key) !== chunk) return false;
+          byKey.set(key, chunk);
+        }
+      }
+    }
+    const ids = new Set<string>();
+    for (const item of board.items) {
+      const chunk = byKey.get(planningBoardChunkKey(item));
+      if (!chunk || ids.has(item.itemId)) return false;
+      ids.add(item.itemId);
+      chunk.items.push(item);
+    }
+    for (const chunk of chunks) chunk.groups = group(chunk.items);
+    if (chunks.reduce((count, chunk) => count + chunk.groups.size, 0) !== byKey.size) return false;
+    return { board, chunks, fieldVersions: first.fieldVersions, ids, compare: resourceOrder(board) };
+  }
+
   // A full refresh may still fail in another participant.
   commit(board: Board) {
     this.pending.get(board)?.();
@@ -176,7 +224,8 @@ export class PlanningBoardChanges {
   }
 
   async read(scope: string, request: (body: Request, current: () => boolean) => Promise<Changes>,
-    confirmSite: (site: string) => void, active: () => boolean, seed?: () => Promise<Board | undefined>) {
+    confirmSite: (site: string) => void, active: () => boolean, seed?: () => Promise<Board | undefined>,
+    readPages?: (current: () => boolean) => Promise<{ board: Board; pages: Board['boardVersions'][] } | undefined>) {
     const identity = this.device(), sequence = ++this.sequence;
     const current = () => this.device() === identity && this.sequence === sequence && active();
     if (seed && !this.scopes.has(scope)) {
@@ -187,6 +236,26 @@ export class PlanningBoardChanges {
         ids: new Set(board.items.map(row => row.itemId)) });
     }
     const saved = this.scopes.get(scope);
+    // Without versions, every changes request makes the server read the whole board again. The pages share one read.
+    if (!saved && readPages) {
+      if (!current()) throw new StaleBoardRead();
+      const read = await readPages(current).catch(error => {
+        if (!current()) throw new StaleBoardRead();
+        throw error;
+      });
+      if (!current()) throw new StaleBoardRead();
+      const board = read && { ...read.board, nextCursor: null, snapshotId: crypto.randomUUID() };
+      delete board?.boardVersions;
+      const next = board && this.fromPages(board, read.pages);
+      if (next) {
+        confirmSite(board.siteKey);
+        this.pending.set(board, () => {
+          remember(board, next.chunks, next.fieldVersions);
+          if (current()) this.retain(scope, next);
+        });
+        return board;
+      }
+    }
     let previous = saved;
     let chunks = saved?.chunks.slice();
     let versions = saved?.fieldVersions;

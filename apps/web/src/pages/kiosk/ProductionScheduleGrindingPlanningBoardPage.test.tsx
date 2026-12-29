@@ -2484,8 +2484,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       if (url.endsWith('/arrival-revision')) return { status: 200, data: { revision: 'arrival-1' } };
       return { status: 200, data: {
         dailyHoursByResource: {}, runsThroughBreaksResources: [], load: [], resources: [],
-        rows: [], values: [], ownSourceResourceCds: [], candidates: []
-      } };
+        rows: [], values: [], ownSourceResourceCds: [], candidates: [], ...(url.endsWith('/grinding-planning-board') && fixture())
+      }, headers: {} };
     });
     const post = vi.spyOn(api, 'post').mockImplementation(async (url, body) => ({ status: 200, headers: {}, data: url.endsWith('/changes')
       ? changesFixture(fixture(), body as GrindingPlanningBoardChangesRequest) : { chipsByPartKey: {} } }));
@@ -2659,6 +2659,23 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
     expect(mocks.resourceOrderBulk).toHaveBeenCalledTimes(1);
   });
+
+  it('rereads a blocked board by itself and clears the failed refresh notice', async () => {
+    const data = fixture();
+    data.sourceRevision = JSON.stringify({ boardVersion: 1, orderHash: 'a'.repeat(64) });
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    mocks.resourceOrderBulk.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } });
+    mocks.refetch.mockResolvedValueOnce({ isError: true }).mockResolvedValueOnce({ isError: true });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getByRole('button', { name: '納期順に並べる' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: '最新状態を取得' }));
+    await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(2));
+    mocks.refetch.mockResolvedValueOnce({ data, isError: false });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument(), { timeout: 5000 });
+    expect(mocks.refetch).toHaveBeenLastCalledWith({ cancelRefetch: false });
+    expect(screen.queryByText('最新状態を取得できませんでした。再試行してください。')).not.toBeInTheDocument();
+  }, 10_000);
 
   it.each(['納期順に並べる', '並べ替え'])('%s saves through the queue and undoes with acknowledged revisions', async (action) => {
     const data = fixture();
@@ -4540,6 +4557,34 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       selectToolbarOption('工程', '両方');
       await waitFor(() => expect(queue.hasPendingSeiban('26-1041', true)).toBe(false));
     }
+  });
+
+  it('納期の保存中に詳細を閉じたら、詳細は読み直さず、盤面の読み直しだけで後続を保存する', async () => {
+    const detail = { fseiban: '26-1041', machineName: null, dueDate: '2026-09-15', processingTypeDueDates: [], parts: [] };
+    const dueRefetch = vi.fn(() => new Promise(() => {}));
+    mocks.dueDetail.mockReturnValue({ data: { original: detail, alternate: detail,
+      sourceGenerationToken: 'source-due-1', scopeRevision: 'scope-due-1' },
+      isLoading: false, isError: false, refetch: dueRefetch });
+    let resolveDue!: (value: { scopeRevision: string }) => void;
+    mocks.dueScope.mockImplementationOnce(() => new Promise((resolve) => { resolveDue = resolve; }));
+    let queue!: ReturnType<typeof writeQueueHook.usePlanningBoardWriteQueue>;
+    const originalQueue = writeQueueHook.usePlanningBoardWriteQueue;
+    vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation((options) => { queue = originalQueue(options); return queue; });
+    renderSeibanBoard();
+    fireEvent.click(screen.getAllByRole('button', { name: '製番登録ペインを開く' })[0]);
+    const drawer = screen.getByRole('dialog', { name: '製番登録' });
+    fireEvent.click(within(drawer).getByRole('button', { name: '製番26-1041の納期詳細を開く' }));
+    fireEvent.click(screen.getByRole('button', { name: /納期日:/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '納期日' })).getByRole('button', { name: '今日' }));
+    await waitFor(() => expect(mocks.dueScope).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
+    mocks.refetch.mockClear();
+    const save = vi.fn().mockResolvedValue({});
+    act(() => { queue.enqueue({ label: '製番順', itemIds: [], seibans: [], order: true, apply: (display) => display, save }); });
+    await act(async () => { resolveDue({ scopeRevision: 'scope-due-2' }); });
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(mocks.refetch).toHaveBeenCalled();
+    expect(dueRefetch).not.toHaveBeenCalled();
   });
 
   it('納期保存が 400 で断られたらサーバーの理由を出す', async () => {

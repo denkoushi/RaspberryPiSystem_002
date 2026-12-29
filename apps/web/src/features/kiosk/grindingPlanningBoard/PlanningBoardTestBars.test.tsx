@@ -555,6 +555,15 @@ describe('テスト加工の順番と選択', () => {
     await act(async () => result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: { ...made, version: 2 }, action: 'restore' } }, done));
     await waitFor(() => expect(done).toHaveBeenCalled()); expect(api.mutate).toHaveBeenLastCalledWith(made.itemId, 'restore', expect.objectContaining({ expectedVersion: 2 }));
   });
+  it('drops a completion undo without sending it when another terminal already put the bar back', () => {
+    const mounted = testBar({ mountedResourceCd: '300' });
+    const { data } = optimisticBoard([mounted]);
+    const enqueue = vi.fn(), done = vi.fn();
+    const { result } = renderHook(() => usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false }));
+    act(() => { result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: { ...mounted, isCompleted: true }, action: 'incomplete' } }, done); });
+    expect(done).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
   it.each(['normal', 'head', 'test', 'band'] as const)('keeps the %s predecessor through queued delete and undo', async (scenario) => {
     const made = testBar({ alternateRank: scenario === 'head' || scenario === 'band' ? 1 : 2 });
     const { data } = optimisticBoard([made]);

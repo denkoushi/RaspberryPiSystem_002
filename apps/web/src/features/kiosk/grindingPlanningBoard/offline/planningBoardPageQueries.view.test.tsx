@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/client';
 import { productionFixture } from '../__perf__/fixture';
@@ -10,6 +10,7 @@ import { changesFixture } from './planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import { PlanningBoardOfflineContextProvider, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { usePlanningBoardPageQueries } from './planningBoardOfflineQueries';
+import { setPlanningBoardRefreshPhaseForTest } from './planningBoardRefreshPhase';
 
 import type { GrindingPlanningBoardView } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
@@ -21,7 +22,8 @@ vi.mock('../../../../api/hooks', async original => ({
   useKioskGrindingPlanningBoardSeibanCandidates: () => ({}),
   useKioskGrindingPlanningBoardDueDetail: () => ({})
 }));
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => setPlanningBoardRefreshPhaseForTest(0));
+afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.restoreAllMocks(); });
 
 it.each([false, true])('shares the complete paged board across view switches, preserving local sorting and refresh (offline=%s)', async enabled => {
   const fixture = productionFixture(2, 1);
@@ -54,10 +56,12 @@ it.each([false, true])('shares the complete paged board across view switches, pr
   }, { wrapper, initialProps: { view: 'resource' as GrindingPlanningBoardView } });
   await waitFor(() => expect(hook.result.current.boardQuery.isComplete).toBe(true));
   await waitFor(() => expect(hook.result.current.phase).toBe('online'));
-  const boardCalls = () => enabled ? post.mock.calls.filter(([path]) => path.endsWith('/changes')).map(([, , config]) => config)
+  const changesCalls = () => post.mock.calls.filter(([path]) => path.endsWith('/changes')).map(([, , config]) => config);
+  const boardCalls = () => enabled ? changesCalls()
     : get.mock.calls.filter(([path]) => path.endsWith('/grinding-planning-board')).map(([, config]) => config);
   const requests = enabled ? 1 : 2;
   expect(boardCalls()).toHaveLength(requests);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   const sharedItems = hook.result.current.boardQuery.data!.items;
   for (const view of ['seiban', 'resource', 'seiban'] as const) {
     hook.rerender({ view });
@@ -69,10 +73,13 @@ it.each([false, true])('shares the complete paged board across view switches, pr
     expect(boardCalls()).toHaveLength(requests);
   }
   await hook.result.current.boardQuery.refetch();
-  await waitFor(() => expect(boardCalls()).toHaveLength(2 * requests));
+  // These pages carry no versions, so an online refresh reads both pages again.
+  await waitFor(() => expect(boardCalls()).toHaveLength(requests * 2));
+  expect(changesCalls()).toHaveLength(enabled ? 2 : 0);
+  const before = boardCalls().length;
   hook.rerender({ view: 'seiban', plant: 'sendai' });
   expect(hook.result.current.boardQuery.data).toBeUndefined();
   await waitFor(() => expect(hook.result.current.boardQuery.isComplete).toBe(true));
-  expect(boardCalls().slice(2 * requests).map(config => config?.params?.plant)).toEqual(Array(requests).fill('sendai'));
+  expect(boardCalls().slice(before).map(config => config?.params?.plant)).toEqual(Array(requests).fill('sendai'));
   hook.unmount(); client.clear();
 });

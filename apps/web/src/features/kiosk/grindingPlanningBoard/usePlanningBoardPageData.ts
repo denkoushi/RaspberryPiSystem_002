@@ -5,13 +5,16 @@ import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
-function selectContent({ snapshotId: _snapshotId, nextCursor: _nextCursor, items: _items, ...content }: GrindingPlanningBoardResponse) {
+// View switches copy the response but keep the array that identifies its seiban groups.
+export const progressiveChangesItems = new WeakSet<GrindingPlanningBoardResponse['items']>();
+
+function selectContent({ boardVersions: _versions, snapshotId: _snapshotId, nextCursor: _nextCursor, items: _items, ...content }: GrindingPlanningBoardResponse) {
   return content;
 }
 
 /** Response metadata stays live while unchanged board contents retain their identity. */
 export function usePlanningBoardPageData(response: GrindingPlanningBoardResponse | undefined, scope: string) {
-  type Content = Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor' | 'items'>;
+  type Content = Omit<GrindingPlanningBoardResponse, 'snapshotId' | 'nextCursor' | 'items' | 'boardVersions'>;
   const previous = useRef<{ scope: string; source: GrindingPlanningBoardResponse['items']; content: Content; items: GrindingPlanningBoardResponse['items'] } | undefined>(undefined);
   const stable = useMemo(() => {
     if (!response) return undefined;
@@ -20,7 +23,7 @@ export function usePlanningBoardPageData(response: GrindingPlanningBoardResponse
     const before = previous.current;
     if (before?.scope !== scope || before.content.siteKey !== content.siteKey) return { scope, source: items, content, items };
     return { scope, source: items, content: replaceEqualDeep(before.content, content),
-      items: before.source === items ? before.items : sharePlanningBoardItems(before.items, items) };
+      items: progressiveChangesItems.has(items) ? items : before.source === items ? before.items : sharePlanningBoardItems(before.items, items) };
   }, [response, scope]);
   useLayoutEffect(() => { previous.current = stable; }, [stable]);
   const content = stable?.content;

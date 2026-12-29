@@ -423,7 +423,7 @@ describe('fkojunst-status-mail-sync.pipeline', () => {
     const tx = {
       productionScheduleMissingStandardHoursProcess: { findMany: vi.fn().mockResolvedValue([]), createMany: vi.fn() }, $executeRaw: vi.fn(), productionScheduleSessakuPieceSet: { findFirst: vi.fn().mockResolvedValue(hasPieces ? { id: 'set' } : null) },
       // 同じ工程の winner は別資源(041)にある。
-      $queryRaw: vi.fn().mockResolvedValue([{ id: 'winner', fkojun: '01', fkoteicd: '041', fsezono: '123' }]),
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'winner', ProductNo: '123', FKOJUN: '01', FSIGENCD: '041' }]),
       productionScheduleFkojunstResourceSwapEvidence: {
         findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn(),
       },
@@ -469,6 +469,9 @@ describe('状態メールの分割読み', () => {
     ({ id, FSEZONO, FKOJUN: '10', FKOTEICD, FKOJUNST, FUPDTEDT });
   const evidence = (rows: FkojunstMailNormalizedRow[]) =>
     buildProcessChangeResidualEvidenceCreateInputs(buildProcessChangeResidualStrongEvidenceFromDedupedRows(rows));
+
+  const scheduleReads = (tx: { $queryRaw: ReturnType<typeof vi.fn> }) =>
+    tx.$queryRaw.mock.calls.filter(([query]) => query?.sql?.includes('FSIGENCD')).length;
 
   function database() {
     const tx = {
@@ -523,11 +526,11 @@ describe('状態メールの分割読み', () => {
     tx.$queryRaw.mockResolvedValueOnce([{ revision: 42n }]);
     tx.$queryRaw.mockResolvedValueOnce(schedule)
       .mockResolvedValueOnce([{ id: 'a', ProductNo: 'A', FKOJUN: '10', FSIGENCD: '01' }])
-      .mockResolvedValueOnce([{ id: 'a', fsezono: 'A', fkojun: '10', fkoteicd: '01' }])
       .mockResolvedValueOnce(schedule);
     const result = await runFkojunstMailReplacementTransaction(client, { ...snapshot, sourceRowsRevision: snapshot.rowsRevision });
     expect(result).toMatchObject({ scanned: original.length, normalized: expected.length, matched: 1,
       unmatched: expected.length - 1, skippedInvalidStatus: 1, skippedUnparseableDate: 1 });
+    expect(scheduleReads(tx)).toBe(1);
     const written = tx.productionScheduleProcessChangeResidualEvidence.createMany.mock.calls.flatMap(([arg]) => arg.data);
     expect(written).toHaveLength(extra + 2);
     expect(written).toEqual(evidence(expected));
@@ -546,15 +549,32 @@ describe('状態メールの分割読み', () => {
     tx.$queryRaw.mockResolvedValueOnce([{ revision: 7n }]).mockResolvedValueOnce([{ product: '\tA' }])
       .mockResolvedValueOnce([added]).mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: 'new', ProductNo: 'A', FKOJUN: '10', FSIGENCD: '01' }])
-      .mockResolvedValueOnce([{ id: 'new', fsezono: 'A', fkojun: '10', fkoteicd: '01' }])
       .mockResolvedValueOnce([{ product: '\tA' }]);
     const result = await runFkojunstMailReplacementTransaction(client, { ...snapshot, sourceRowsRevision: snapshot.rowsRevision });
+    expect(scheduleReads(tx)).toBe(1);
     expect(tx.$executeRaw.mock.calls[2][0].join('')).toContain('pg_advisory_xact_lock');
     expect(tx.$executeRaw.mock.calls[3][1].values).toContainEqual(['A']);
     expect(tx.productionScheduleFkojunstMailStatus.createMany).toHaveBeenCalledWith({
       data: [expect.objectContaining({ csvDashboardRowId: 'new', statusCode: 'C' })]
     });
     expect(result).toMatchObject({ scanned: 2, normalized: 2, matched: 1, unmatched: 1 });
+  });
+
+  it('照合をやり直すときは日程の winner の行を読み直し、増えた製造番号と新しい行の id で保存する', async () => {
+    const { tx, client } = database();
+    const winner = (id: string, ProductNo = 'A') => ({ id, ProductNo, FKOJUN: '10', FSIGENCD: '01' });
+    const both = [{ product: 'A' }, { product: 'B' }];
+    tx.$queryRaw.mockResolvedValueOnce([{ product: 'A' }]).mockResolvedValueOnce([winner('old')])
+      .mockResolvedValueOnce(both).mockResolvedValueOnce([mail('added', 'B', '01', 'C')]).mockResolvedValueOnce([])
+      .mockResolvedValueOnce([winner('new'), winner('added-row', 'B')]).mockResolvedValueOnce(both);
+    tx.productionScheduleFkojunstMailStatus.createMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 2 });
+    const row = toFkojunstMailNormalizedRow('src', mail('src', 'A', '01', 'C')).row!;
+    await runFkojunstMailReplacementTransaction(client, { scanned: 1, dedupedRows: [row], scheduleProducts: new Set(['A']),
+      skippedInvalidStatus: 0, skippedUnparseableDate: 0 });
+    expect(scheduleReads(tx)).toBe(2);
+    expect(tx.productionScheduleFkojunstMailStatus.createMany).toHaveBeenLastCalledWith({
+      data: [expect.objectContaining({ csvDashboardRowId: 'new', fsezono: 'A' }), expect.objectContaining({ csvDashboardRowId: 'added-row', fsezono: 'B' })]
+    });
   });
 
   it('照合の途中で増えた製造番号は、読み足して照合をやり直す', async () => {

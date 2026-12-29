@@ -5,7 +5,7 @@ import { normalizeDueDateInput } from '../productionSchedule/dueManagement';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { projectedDate, protectedProcessingTypes } from './offline/planningBoardOutboxTestBars';
 import { planningBoardItemResource } from './planningBoardItemResource';
-import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { DuePickerState, FeedbackKind, PendingDueScopeUpdate } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
@@ -103,8 +103,8 @@ export function usePlanningBoardDueActions({
       setDueError(null);
       notify('最新状態を取得しました。対象を選び直して再適用してください。', 'success');
     } catch {
-      setDueError('最新状態を取得できませんでした。再試行してください。');
-      notify('最新状態を取得できませんでした。再試行してください。', 'error');
+      setDueError(planningBoardReadFailedMessage);
+      notify(planningBoardReadFailedMessage, 'error');
     }
   // Preserve the original dependencies; the page supplies stable React setters and refs.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -136,14 +136,15 @@ export function usePlanningBoardDueActions({
         if (!mounted.current || generation !== gate.generation()) return {};
         setPendingDueScope((pending) => pending?.fseiban === current.fseiban
           ? { ...pending, responseScopeRevision: result.scopeRevision } : pending);
-        // Refresh both views before this seiban becomes editable again.
-        const [detail, board] = await Promise.allSettled([dueDetailQuery.refetch(), refetchBoard()]);
+        // Refresh both views before this seiban becomes editable again. A closed detail is read again when it opens.
+        const detailOpen = dueDetailIdentityRef.current === current.fseiban;
+        const [detail, board] = await Promise.allSettled([detailOpen ? dueDetailQuery.refetch() : undefined, refetchBoard()]);
         if (!mounted.current || generation !== gate.generation()) return {};
         const detailFailed = detail.status === 'rejected' || detail.value?.isError;
         const boardFailed = board.status === 'rejected' || board.value?.isError;
         if (mounted.current && dueDetailIdentityRef.current === current.fseiban) {
           setDueConflict(Boolean(detailFailed || boardFailed));
-          setDueError(detailFailed || boardFailed ? '最新状態を取得できませんでした。再試行してください。' : null);
+          setDueError(detailFailed || boardFailed ? planningBoardReadFailedMessage : null);
         }
         return { awaitItemRefresh: Boolean(boardFailed),
           ...(board.status === 'fulfilled' && !board.value?.isError && board.value?.data

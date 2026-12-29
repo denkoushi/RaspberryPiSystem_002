@@ -22,7 +22,7 @@ import type {
 type Store = ReturnType<typeof createPlanningBoardOutbox>;
 type Item = GrindingPlanningBoardResponse['items'][number];
 type PendingMove = { op: PlanningBoardOperation; followUp: boolean; save: Promise<void> };
-const UNDO_MOVES: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
+const UNDO_MOVES: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk', 'test-bar/completion'];
 const undoMove = (move: PendingMove) => UNDO_MOVES.includes(move.op.operationType);
 export const RECENT_COMPLETIONS = 10;
 let followingUp = false;

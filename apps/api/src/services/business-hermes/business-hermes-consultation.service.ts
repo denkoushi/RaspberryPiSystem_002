@@ -1237,18 +1237,13 @@ export class BusinessHermesConsultationService {
         return this.db.workInstructionAsset.findMany({ where: { id: { in: [...new Set(assetIds)] }, status: 'ACTIVE' }, select: { id: true, mimeType: true } });
       }))(ids);
       const activeIds = new Set(assets.map((asset) => asset.id));
-      const currentEvidence = projectTrustedEvidence(rawEvidence, activeIds).map((entry) => {
+      const withImageMimeType = (entries: ReturnType<typeof projectTrustedEvidence>) => entries.map((entry) => {
         const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
         return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
       });
-      const selectedStoredEvidence = projectTrustedEvidence(storedEvidenceCandidates as JsonRecord[], activeIds, true).map((entry) => {
-        const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
-        return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
-      });
-      const selectedRecordStoredEvidence = projectTrustedEvidence(storedRecordCandidates as JsonRecord[], activeIds, true).map((entry) => {
-        const asset = assets.find((candidate) => candidate.id === entry.imageAssetId);
-        return asset ? { ...entry, imageMimeType: asset.mimeType } : entry;
-      });
+      const currentEvidence = withImageMimeType(projectTrustedEvidence(rawEvidence, activeIds));
+      const selectedStoredEvidence = withImageMimeType(projectTrustedEvidence(storedEvidenceCandidates as JsonRecord[], activeIds, true));
+      const selectedRecordStoredEvidence = withImageMimeType(projectTrustedEvidence(storedRecordCandidates as JsonRecord[], activeIds, true));
       const trustedEvidence = mergeEvidence(currentEvidence, selectedStoredEvidence, selectedRecordStoredEvidence);
       const evidenceVisible = state.showEvidence === true;
       const evidenceByKey = new Map(trustedEvidence.map((entry) => [evidenceKey(entry), entry]));
@@ -1293,7 +1288,6 @@ export class BusinessHermesConsultationService {
       const questions = state.needsClarification === false
         ? []
         : state.openQuestions ?? (needsClarification ? [displayAnswer] : consultation.openQuestions);
-      const persistedEvidence = mergeEvidence(currentEvidence, selectedStoredEvidence, selectedRecordStoredEvidence);
       // Cancellation can arrive after the stream ends, while source assets are
       // being checked. Do not save that late answer as a successful turn.
       controller.signal.throwIfAborted();
@@ -1304,7 +1298,7 @@ export class BusinessHermesConsultationService {
         consultationId, role: 'assistant', content: displayAnswer,
         // Keep trusted evidence for later user-requested inspection, while
         // persisting the model's explicit display decision for consultation history.
-        evidence: asJson({ items: persistedEvidence, visible: evidenceVisible, visibleIds: evidenceVisibleIds, recordIds, ...(recordView ? { recordView } : {}) }),
+        evidence: asJson({ items: trustedEvidence, visible: evidenceVisible, visibleIds: evidenceVisibleIds, recordIds, ...(recordView ? { recordView } : {}) }),
         ...(confirmation ? { confirmation: asJson(confirmation) } : {}),
         searchDiagnostics: asJson([...parsedSearches, ...(experience ? [experience] : []),
           ...(state.routeDecision !== undefined ? [{ kind: 'business-hermes-route-v1', route: state.routeDecision, guideMiss: state.guideMiss ?? false }] : [])])
@@ -1750,7 +1744,10 @@ export class BusinessHermesConsultationService {
             ...(evidence.recordView ? { recordView: evidence.recordView } : {})
           };
         })(),
-        ...(asConfirmation(message.confirmation) ? { confirmation: asConfirmation(message.confirmation) } : {}),
+        ...(() => {
+          const confirmation = asConfirmation(message.confirmation);
+          return confirmation ? { confirmation } : {};
+        })(),
         ...(storedSelection(message.confirmation) ? { selection: storedSelection(message.confirmation) } : {}),
         ...(storedScan(message.confirmation) ? { scan: storedScan(message.confirmation) } : {}),
         ...(() => {

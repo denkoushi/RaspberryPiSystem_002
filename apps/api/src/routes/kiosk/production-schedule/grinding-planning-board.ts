@@ -134,7 +134,7 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const { clientDevice } = await deps.requireClientDevice(request.headers['x-client-key']);
     const { siteKey } = deps.resolveLocationScopeContext(clientDevice);
     const query = querySchema.refine(q => q.cursor === undefined && q.pageSize === undefined &&
-      q.snapshotId === undefined && q.boardFields === undefined).parse(request.query);
+      q.snapshotId === undefined && q.boardFields === undefined && q.boardVersions === undefined).parse(request.query);
     const known = z.object({
       chunkVersions: z.array(z.string().max(32)).max(4096).optional(),
       fieldVersions: z.record(z.string().max(64), z.string().max(32)).refine(v => Object.keys(v).length <= 100).optional(),
@@ -176,13 +176,15 @@ export async function registerProductionScheduleGrindingPlanningBoardRoute(
     const wantsConditional = request.headers['x-planning-board-conditional'] === '1';
     const board = await getGrindingPlanningBoard({
       ...boardConditions(query, scope.siteKey),
+      boardVersions: query.boardVersions === '1',
       cursor: query.cursor,
       snapshotId: query.snapshotId,
       pageSize: query.pageSize
     });
     // A client that asks for boardFields=first keeps the board-wide fields of the first page.
     const result = query.boardFields === 'first' && (query.cursor ?? 0) > 0
-      ? { snapshotId: board.snapshotId, items: board.items, nextCursor: board.nextCursor }
+      ? { snapshotId: board.snapshotId, items: board.items, nextCursor: board.nextCursor,
+          ...(board.boardVersions && { boardVersions: board.boardVersions }) }
       : board;
     if (!wantsConditional) return result;
     reply.header('Cache-Control', 'no-cache, no-store');

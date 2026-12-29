@@ -93,7 +93,8 @@ describe('automatic unit split', () => {
         if (sql[0].includes('pg_current_snapshot')) return [{ snapshot: 's1' }];
         return changed ? [{ source: 'CsvDashboardRow', fseiban: 'S', previousSeenAt: null }] : [];
       }
-      return sql.sql.includes('WITH overrides AS') ? [{ siteKey: 'empty-site', fingerprint: 'same' }] : discovery(sql);
+      if (sql.sql.includes('WITH downstream')) return [];
+      return sql.sql.includes('WITH RECURSIVE overrides AS') ? [{ siteKey: 'empty-site', fingerprint: 'same', seibanOrder: ['S'] }] : discovery(sql);
     });
     const scheduler = createSessakuAutoUnitSplitScheduler();
     try {
@@ -476,8 +477,10 @@ describe('automatic unit split', () => {
         .slice(0, Number(sql.values.at(-1)));
     });
   }
-  it('scopes both candidate queries in board order, keeps the full projection order and leaves the cursor alone', async () => {
-    const siteKey = 'targeted-cursor';
+  it.each(['priority', 'changed'])('scopes both %s queries in board order and leaves the cursor alone', async mode => {
+    const siteKey = 'targeted-cursor-' + mode;
+    const scope = (fseibans: string[]) => mode === 'priority' ? { fseibans } : { changedFseibans: new Set(fseibans) };
+    const onSplit = vi.fn();
     const seibanOrder = ['S', 'T', 'U', 'V'];
     mocks.state.mockResolvedValue({ seibanOrder });
     const heads = Array.from({ length: AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS + 1 }, (_, index) => item({
@@ -489,7 +492,8 @@ describe('automatic unit split', () => {
     expect(await autoSplitSessakuUnits({ siteKey })).toMatchObject({ splitCount: 0, hasMore: true });
     mocks.query.mockClear();
     mocks.split.mockResolvedValue({ pieceSetVersion: 1 });
-    expect(await autoSplitSessakuUnits({ siteKey, fseibans: ['U', 'missing', 'T'] })).toMatchObject({ splitCount: 2, hasMore: false });
+    expect(await autoSplitSessakuUnits({ siteKey, onSplit, ...scope(['U', 'missing', 'T']) })).toMatchObject({ splitCount: 2, hasMore: false });
+    expect(onSplit.mock.calls).toEqual([['T'], ['U']]);
     expect(mocks.split.mock.calls.map(([params]) => params.parentItemId)).toEqual(['row:T', 'row:U']);
     expect(mocks.projection).toHaveBeenLastCalledWith(expect.objectContaining({ seibanOrder }));
     expect(mocks.query).toHaveBeenCalledTimes(2);
@@ -499,7 +503,7 @@ describe('automatic unit split', () => {
       expect(sql.values).not.toContain(heads[AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS - 1].itemId);
     }
     mocks.query.mockClear();
-    expect(await autoSplitSessakuUnits({ siteKey, fseibans: ['missing'] })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: false });
+    expect(await autoSplitSessakuUnits({ siteKey, ...scope(['missing']) })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: false });
     expect(mocks.query).not.toHaveBeenCalled();
     await autoSplitSessakuUnits({ siteKey });
     expect(mocks.query.mock.calls[0][0].values).toContain(heads[AUTO_UNIT_SPLIT_MAX_LOCK_PARENTS - 1].itemId);
@@ -603,6 +607,10 @@ describe('automatic unit split', () => {
     boundedDiscovery([]);
     const siteKey = 'windows-timeout';
     const lockQueries = () => mocks.query.mock.calls.map(([sql]) => sql).filter((sql) => sql.sql.includes('AS lock_candidates'));
+    expect(await autoSplitSessakuUnits({ siteKey, changedFseibans: new Set(seibanOrder) },
+      { maxLots: 3, budgetMs: 0 })).toMatchObject({ hasMore: true });
+    expect(lockQueries()).toHaveLength(1);
+    mocks.query.mockClear();
     // No scan budget: every call reads one window, keeps the cursor and asks to be called again.
     const limits = { maxLots: 3, budgetMs: 0 };
     expect(await autoSplitSessakuUnits({ siteKey }, limits)).toMatchObject({ splitCount: 0, hasMore: true });
@@ -642,14 +650,17 @@ describe('automatic unit split', () => {
       await expect(autoSplitSessakuUnits({ siteKey: 'server-error' })).rejects.toBe(error);
       expect(mocks.split).toHaveBeenCalledTimes(1);
     });
-  it('defers a P2028 lot failure without using the expired runner', async () => {
+  it.each(['full', 'changed'])('defers a P2028 lot failure during %s discovery', async mode => {
+    const siteKey = 'expired-lot-runner-' + mode;
+    const onSplit = vi.fn();
     mocks.items = [item(), item({ itemId: 'row:two', fhincd: 'TWO' })];
     mocks.query.mockResolvedValue([{ id: 'source', fseiban: 'S', parentId: 'row:one', inputVersion: 'runner-v1' }]);
     mocks.split.mockRejectedValueOnce(Object.assign(new Error('expired transaction'), { code: 'P2028' }));
-    expect(await autoSplitSessakuUnits({ siteKey: 'expired-lot-runner' })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: true });
+    expect(await autoSplitSessakuUnits({ siteKey, onSplit, changedFseibans: mode === 'changed' ? new Set(['S']) : undefined })).toEqual({ splitCount: 0, skippedCount: 0, hasMore: true });
     expect(mocks.split).toHaveBeenCalledTimes(1);
     expect(mocks.warn).toHaveBeenCalledWith(expect.objectContaining({ event: 'sessaku_piece.auto_unit_split_deferred', retryAfterMs: 180000 }), expect.any(String));
-    await autoSplitSessakuUnits({ siteKey: 'expired-lot-runner' });
+    expect(onSplit).not.toHaveBeenCalled();
+    await autoSplitSessakuUnits({ siteKey });
     expect(sqlExcludedParents(mocks.query.mock.calls[1][0])).toContain('row:one');
   });
   it('skips and remembers an unexpected P2025 while continuing to the next lot', async () => {

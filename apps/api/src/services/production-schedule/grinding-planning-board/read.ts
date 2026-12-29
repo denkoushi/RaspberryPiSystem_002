@@ -38,6 +38,7 @@ import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, fallb
 import { readAsOf } from './read-as-of.js';
 import { includesCutting, projectCurrentBoard, type SavedLaneProjection } from './project-board.js';
 import { boardFields } from './board-fields.js';
+import { pageVersions } from './board-versions.js';
 
 export { getGrindingPlanningBoardLoad } from './read-load.js';
 
@@ -592,7 +593,7 @@ export const readBoardForChanges = (params: PlanningPayloadRequest, perf: Planni
   return { ...rows, fields: await boardFields(params, payload, context, undefined) };
 });
 
-type BoardPageRequest = PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string };
+type BoardPageRequest = PlanningPayloadRequest & { boardVersions?: boolean; cursor?: number; pageSize?: number; snapshotId?: string };
 
 export const getGrindingPlanningBoard = (params: BoardPageRequest) => asTerminalRead(() => readBoardPage(params));
 
@@ -611,6 +612,7 @@ async function readBoardPage(params: BoardPageRequest): Promise<GrindingPlanning
   perf.flush({ snapshotReused: Boolean(params.snapshotId), itemCount: orderedItems.length, fseibanCount: selected.length });
   return {
     ...fields,
+    ...(params.boardVersions && { boardVersions: pageVersions(page, additions, cursor === 0 ? fields : undefined) }),
     snapshotId,
     nextCursor: cursor + page.length < orderedItems.length ? String(cursor + page.length) : null
   };

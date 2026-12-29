@@ -26,9 +26,9 @@ describe('findFkojunstMailWinnerIdsByMailTriples', () => {
     const queryRaw = vi.fn().mockResolvedValue([
       {
         id: 'w1',
-        fkojun: '1',
-        fkoteicd: 'R1',
-        fsezono: 'P1',
+        FKOJUN: '1',
+        FSIGENCD: 'R1',
+        ProductNo: 'P1',
       },
     ]);
 
@@ -47,8 +47,8 @@ describe('findFkojunstMailWinnerIdsByMailTriples', () => {
 
   it('filters out winner rows that are not requested', async () => {
     const queryRaw = vi.fn().mockResolvedValue([
-      { id: 'a', fkojun: '1', fkoteicd: 'R1', fsezono: 'P1' },
-      { id: 'b', fkojun: '2', fkoteicd: 'R2', fsezono: 'P2' },
+      { id: 'a', FKOJUN: '1', FSIGENCD: 'R1', ProductNo: 'P1' },
+      { id: 'b', FKOJUN: '2', FSIGENCD: 'R2', ProductNo: 'P2' },
     ]);
 
     const map = await findFkojunstMailWinnerIdsByMailTriples({
@@ -62,5 +62,19 @@ describe('findFkojunstMailWinnerIdsByMailTriples', () => {
     expect(queryRaw).toHaveBeenCalledTimes(1);
     expect(map.get(buildFkojunstMailStatusKey({ fkojun: '1', fkoteicd: 'R1', fsezono: 'P1' }))).toBe('a');
     expect(map.has(buildFkojunstMailStatusKey({ fkojun: '2', fkoteicd: 'R2', fsezono: 'P2' }))).toBe(false);
+  });
+
+  it('matches untrimmed lowercase values from passed rows without querying', async () => {
+    const queryRaw = vi.fn();
+
+    const map = await findFkojunstMailWinnerIdsByMailTriples({
+      client: { $queryRaw: queryRaw },
+      productionScheduleDashboardId: 'dash',
+      triples: [{ fkojun: '1', fkoteicd: 'R1', fsezono: 'P1' }],
+      scheduleRows: [{ id: 'w1', FKOJUN: ' 1 ', FSIGENCD: ' r1 ', ProductNo: ' P1 ' }],
+    });
+
+    expect(queryRaw).not.toHaveBeenCalled();
+    expect(map.get(buildFkojunstMailStatusKey({ fkojun: '1', fkoteicd: 'R1', fsezono: 'P1' }))).toBe('w1');
   });
 });
