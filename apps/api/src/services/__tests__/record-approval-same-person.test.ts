@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   db: {
+    $executeRaw: vi.fn().mockResolvedValue(0),
     $transaction: vi.fn(),
     employee: { findFirst: vi.fn() },
     assemblyWorkSessionApproval: { create: vi.fn() },
