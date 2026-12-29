@@ -1,26 +1,43 @@
 #!/usr/bin/env bash
 # 検証場の PC 側(site.sh が ssh で呼ぶ)。使い方:
-#   remote.sh up <sha> <表示名> [--keep-data] [--follow] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2>
+#   remote.sh [--site N] up <sha> <表示名> [--keep-data] [--follow] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2>
 #   | import start|once [--every 分] [--changed 行] [--kinds 種類,…] | import stop | data [dump のパス] | run [--pace=名前] <台本.mjs> [引数…]
-#   | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv | _storage-commit | _storage-abort
+#   | sites | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv | _storage-commit | _storage-abort
 # 守っていること: 箱は pod kenshoba(--network none)の中だけ。触るのは ~/kenshoba と、名前が kenshoba で始まる箱・volume・イメージだけ。
+# --site N(1〜20。無ければ 1)で同じ検証場を並べて立てる。1 は今までと同じ名前と置き場所。2 以上は pod・箱・volume が kenshobaN で始まり、
+# 状態・記録・sock・lock・api.env などは ~/kenshoba/sites/N/ に置く。イメージ・組み立ての箱・repo.git・bin・写し・図面の元・設定・秘密は全番号で共有する。
+# follow-check・refresh-apply・import・写しと図面の受け取りは 1 だけ。
 # 重い仕事は junban(順番待ち)を通す。up/down/data/run は lock を取り、取れなければ待たずに終わる(run 同士も端末役の口と DB がぶつかる)。
 set -euo pipefail
 
+SITE=1
+if [[ ${1:-} == --site ]]; then
+  SITE=${2:-}
+  shift 2 || true
+fi
+[[ $SITE =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "[kenshoba] --site は 1〜20 です" >&2; exit 1; }
 K=$HOME/kenshoba
-SELF=$K/bin/remote.sh
-POD=kenshoba
+if [[ $SITE == 1 ]]; then # 1 は今までの名前と置き場所のまま。2 以上は名前の頭が kenshobaN(次の文字は - か終わり)で、置き場所は sites/N
+  P=kenshoba SK=$K LOADED=$K/dump/loaded
+else
+  P=kenshoba$SITE SK=$K/sites/$SITE LOADED=$K/sites/$SITE/dump-loaded
+fi
+BIN=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) # 台本の置き場所。番号ごとに分かれる(1 は ~/kenshoba/bin)
+SELF=$BIN/remote.sh
+POD=$P
+PG_BOX=$P-pg API_BOX=$P-api WEB_BOX=$P-web TERM_BOX=$P-terminals MIG_BOX=$P-migrate
 STORAGE=$K/moto/storage
 DEFAULT_DUMP=$HOME/keisoku/dump/bench_sdc_page_m.dump
 DUMP_DIR=$K/dump
 PROD_SETTINGS=$K/prod-settings.env # 本番の設定のうち、3機能に関わる true|false|数|* の物だけ。秘密は置かない
 # shellcheck source=setting-names.sh
-. "$(dirname "${BASH_SOURCE[0]}")/setting-names.sh" # 設定名の接頭辞、除く語、値の形(site.sh と共通)
+. "$BIN/setting-names.sh" # 設定名の接頭辞、除く語、値の形(site.sh と共通)
 FOLLOW=0 # 1 のとき(本番に追いつく動き)は、使われていれば何もせず終わる
 BROWSER_IMAGE=localhost/kenshoba-browser:2
-IMPORTER=kenshoba-importer # 取り込み役の箱。あるあいだは up と follow が立て直さない
-SPEC=4   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
+IMPORTER=$P-importer # 取り込み役の箱。あるあいだは up と follow が立て直さない
+SPEC=5   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
 LOG_OPTS=(--log-driver k8s-file --log-opt max-size=20m) # 記録は ~ の中に置く
+[[ $SITE == 1 ]] || LOG_OPTS+=(--cpu-shares 128) # 2 以上は、混んだら 1 とほかの仕事に CPU を譲る
 STORAGE_DIRS=(photos voice-eval knowledge-assets procedure-materials procedure-videos assembly-check-sheet-sources
   knowledge-git thumbnails pdfs pdf-pages signage-rendered part-measurement-drawings part-measurement-drawings-derivatives
   work-instruction-thumbnails assembly-procedure-images assembly-procedure-assets work-instruction-assets
@@ -28,17 +45,17 @@ STORAGE_DIRS=(photos voice-eval knowledge-assets procedure-materials procedure-v
   hermes-search security-review procedure-meeting-spool .integrity)
 
 # 常駐する箱へ lock の fd(9)が引き継がれると、箱が生きている間 lock が解けない。子には渡さない
-podman() { command podman "$@" 9>&-; }
-junban() { command junban "$@" 9>&-; }
+podman() { command podman "$@" 9>&- 7>&-; }
+junban() { command junban "$@" 9>&- 7>&-; }
 
 die() { echo "[kenshoba] $*" >&2; exit 1; }
 LAST=$SECONDS
 # 立て直しの始まりと終わり。PC で測定をしている人が、重なった時刻を後から見分けるための記録
-follow_log() { echo "$(date '+%F %T') $*" >>"$K/log/tatenaoshi.log"; }
+follow_log() { echo "$(date '+%F %T') $*" >>"$SK/log/tatenaoshi.log"; }
 lap() { echo "[kenshoba] $1 $((SECONDS - LAST))秒"; LAST=$SECONDS; }
 take_lock() {
-  mkdir -p "$K/log" "$K/sock"
-  exec 9>"$K/lock"
+  mkdir -p "$SK/log" "$SK/sock"
+  exec 9>"$SK/lock"
   if ! flock -n 9; then
     [[ $FOLLOW == 1 ]] && { echo "[kenshoba] 待ちます: 別の操作が動いています。次の回に任せます"; exit 0; }
     die "別の操作(試しの実行や立ち上げ)が動いています。終わってからやり直してください"
@@ -47,7 +64,7 @@ take_lock() {
 
 # ---- 本番に追いつく ----
 state_vars() { # state.json をシェルの変数にする(無ければ空)
-  python3 - "$K/state.json" <<'PY'
+  python3 - "$SK/state.json" <<'PY'
 import datetime, json, shlex, sys
 try:
     s = json.load(open(sys.argv[1]))
@@ -65,7 +82,7 @@ for k, v in (("S_SHA", s.get("sha", "")), ("S_NAME", s.get("name", "")), ("S_MOD
 PY
 }
 state_merge() { # state.json に1つ書き足す(true は真偽値)
-  python3 - "$K/state.json" "$1" "$2" <<'PY'
+  python3 - "$SK/state.json" "$1" "$2" <<'PY'
 import json, sys, os
 p, k, v = sys.argv[1:]
 s = json.load(open(p))
@@ -93,13 +110,15 @@ busy_reason() {
   # 秒数を比べる測定は、重なった間の値が乱れるので3時間まで待つ。メモリを長く測る仕事(lab-l…)は待たない
   others=$(squeue -h -o '%j' 2>/dev/null | grep -cvE '検証場|^kensa-|^lab-l' || true)
   if [[ ${others:-0} -gt 0 ]]; then
-    [[ -f $K/wait-since ]] || date +%s >"$K/wait-since"
-    if (($(date +%s) - $(cat "$K/wait-since") < 10800)); then
+    # 待つ間は10分おきに触る。30分以上触られていなければ、前の待ちの残り
+    [[ -n $(find "$SK/wait-since" -mmin -30 2>/dev/null) ]] || date +%s >"$SK/wait-since"
+    touch "$SK/wait-since"
+    if (($(date +%s) - $(cat "$SK/wait-since") < 10800)); then
       echo "PC で秒数を比べる測定が動いている・待っています(${others}件。3時間まで待つ)"
       return 0
     fi
   else
-    rm -f "$K/wait-since"
+    rm -f "$SK/wait-since"
   fi
   return 1
 }
@@ -118,14 +137,14 @@ data_pending() { # latest.dump が、まだ genpon に戻されていない(断�
   local sig
   [[ -f $DUMP_DIR/latest.dump ]] || return 1
   sig=$(dump_sig "$DUMP_DIR/latest.dump")
-  [[ $sig != "$(cat "$DUMP_DIR/loaded" 2>/dev/null)" && $sig != "$(cat "$DUMP_DIR/rejected" 2>/dev/null)" ]]
+  [[ $sig != "$(cat "$LOADED" 2>/dev/null)" && $sig != "$(cat "$DUMP_DIR/rejected" 2>/dev/null)" ]]
 }
 default_dump() { [[ -r $DUMP_DIR/latest.dump ]] && echo "$DUMP_DIR/latest.dump" || echo "$DEFAULT_DUMP"; }
 data_date() { pg -d genpon -Atc 'select coalesce(to_char(max("createdAt") at time zone '"'UTC'"' at time zone '"'Asia/Tokyo'"', '"'YYYY-MM-DD'"'), '"'なし'"') from "CsvDashboardRow"' 2>/dev/null || echo 不明; }
-pg() { podman exec -i kenshoba-pg psql -X -q -v ON_ERROR_STOP=1 -U postgres "$@"; }
+pg() { podman exec -i $PG_BOX psql -X -q -v ON_ERROR_STOP=1 -U postgres "$@"; }
 # API の箱は pod の中(127.0.0.1)にいるので、中の node で pod の中へ問い合わせる
 pod_fetch() {
-  podman exec kenshoba-api node -e \
+  podman exec $API_BOX node -e \
     "fetch('http://127.0.0.1'+process.argv[1],{signal:AbortSignal.timeout(5000)}).then(async r=>{process.stdout.write(await r.text());process.exit(r.ok?0:1)}).catch(()=>process.exit(1))" "$1"
 }
 
@@ -167,9 +186,19 @@ build_images() { # junban の中で動く。tsukuru.sh と同じ作り方(本番
   rm -rf "${K:?}/src/$sha"
 }
 
+images_ready() { podman image exists "localhost/kenshoba-api:$1" && podman image exists "localhost/kenshoba-web:$1"; }
+
 ensure_images() {
   local sha=$1 rc=0 try
-  if ! podman image exists "localhost/kenshoba-api:$sha" || ! podman image exists "localhost/kenshoba-web:$sha"; then
+  images_ready "$sha" && podman image exists "$BROWSER_IMAGE" && return
+  # 組み立ては番号が違っても同時に1つだけ(共有の lock)。取れたら、待っている間に作られていないか見直す。follow は待たずに次の回に任せる
+  exec 7>"$K/build.lock"
+  if [[ $FOLLOW == 1 ]]; then
+    flock -n 7 || { echo "[kenshoba] 待ちます: 別の番号がイメージを作っています。次の回に任せます"; exit 0; }
+  else
+    flock -w 3600 7 || die "別の番号のイメージ作りが1時間たっても終わりません"
+  fi
+  if ! images_ready "$sha"; then
     # 手で動かした作り直しが BuildKit の箱を使っている間は待つ(止めると相手の作り直しが壊れる)
     for _ in $(seq 1 180); do
       [[ $(podman inspect -f '{{.State.Running}}' kenshoba-buildkit 2>/dev/null || echo false) == true ]] || break
@@ -178,23 +207,26 @@ ensure_images() {
     for try in 1 2 3; do
       rc=0
       junban karui -n "検証場:イメージ作り" -t 20 bash "$SELF" _build "$sha" || rc=$?
-      podman image exists "localhost/kenshoba-api:$sha" && podman image exists "localhost/kenshoba-web:$sha" && break
+      images_ready "$sha" && break
       # 20分で時間切れなら、同じ命令を流し直せば続きから進む
       [[ $rc == 124 || $rc == 137 || $rc == 143 ]] || die "イメージを作れませんでした(終了 $rc)"
       [[ $try == 3 ]] && die "イメージ作りが3回とも時間切れでした"
     done
   fi
   if ! podman image exists "$BROWSER_IMAGE"; then
-    podman build -q -t "$BROWSER_IMAGE" -f "$K/bin/browser.Dockerfile" "$K/bin" >/dev/null
+    podman build -q -t "$BROWSER_IMAGE" -f "$BIN/browser.Dockerfile" "$BIN" >/dev/null
   fi
+  exec 7>&-
 }
 
-prune_images() { # 新しい3世代だけ残す(kenshoba-api と kenshoba-web だけが対象)
-  local sha=$1 repo tag
+prune_images() { # 新しい3世代だけ残す(kenshoba-api と kenshoba-web だけが対象)。どの番号の検証場が使っている版(state.json の sha と、箱の元のイメージ)も、立てている途中の版(want.json)も消さない
+  local sha=$1 repo tag used
+  used=$(cat "$K/state.json" "$K"/sites/*/state.json "$K/want.json" "$K"/sites/*/want.json 2>/dev/null | grep -o '"sha": "[0-9a-f]*"' | grep -o '[0-9a-f]\{40\}' || true)
+  used="$sha $used $(podman ps -a --format '{{.Image}}' 2>/dev/null | grep -o '^localhost/kenshoba-[a-z]*:[0-9a-f]\{40\}$' | cut -d: -f2 || true)"
   for repo in api web; do
     podman images --format '{{.CreatedAt}} {{.Tag}}' "localhost/kenshoba-$repo" | sort -r | awk 'NR>3{print $NF}' |
       while read -r tag; do
-        [[ $tag == "$sha" ]] || podman rmi "localhost/kenshoba-$repo:$tag" >/dev/null 2>&1 || true
+        [[ " ${used//$'\n'/ } " == *" $tag "* ]] || podman rmi "localhost/kenshoba-$repo:$tag" >/dev/null 2>&1 || true
       done
   done
 }
@@ -208,21 +240,22 @@ ensure_pod() {
     --sysctl net.ipv4.ip_unprivileged_port_start=80 --shm-size 1536m >/dev/null
 }
 
+# 本番の DB にはメモリの上限が無い。2GB だと、起動直後の重い問い合わせで DB の処理が落とされ、サーバーも止まった(12/29)
 ensure_pg() {
-  podman volume exists kenshoba-pg || podman volume create kenshoba-pg >/dev/null
-  if podman container exists kenshoba-pg && [[ $(podman inspect -f '{{index .Config.Labels "kenshoba.spec"}}' kenshoba-pg) != "$SPEC" ]]; then
-    podman rm -f -t 30 kenshoba-pg >/dev/null
+  podman volume exists $PG_BOX || podman volume create $PG_BOX >/dev/null
+  if podman container exists $PG_BOX && [[ $(podman inspect -f '{{index .Config.Labels "kenshoba.spec"}}' $PG_BOX) != "$SPEC" ]]; then
+    podman rm -f -t 30 $PG_BOX >/dev/null
   fi
-  if ! podman container exists kenshoba-pg; then
-    podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-pg --label "kenshoba.spec=$SPEC" --security-opt no-new-privileges \
-      --cpus 4 --memory 2g --memory-swap 2g \
-      -e POSTGRES_PASSWORD=kenshoba -e POSTGRES_DB=borrow_return -v kenshoba-pg:/var/lib/postgresql \
+  if ! podman container exists $PG_BOX; then
+    podman run -d --pod $POD "${LOG_OPTS[@]}" --name $PG_BOX --label "kenshoba.spec=$SPEC" --security-opt no-new-privileges \
+      --cpus 4 --memory 4g --memory-swap 4g \
+      -e POSTGRES_PASSWORD=kenshoba -e POSTGRES_DB=borrow_return -v $PG_BOX:/var/lib/postgresql \
       docker.io/pgvector/pgvector:pg18 -c shared_buffers=1GB -c work_mem=16MB -c max_wal_size=4GB \
       -c shared_preload_libraries=pg_stat_statements >/dev/null
   fi
-  podman start kenshoba-pg >/dev/null 2>&1 || true
+  podman start $PG_BOX >/dev/null 2>&1 || true
   for _ in $(seq 1 120); do
-    podman exec kenshoba-pg pg_isready -q -h 127.0.0.1 -U postgres && return
+    podman exec $PG_BOX pg_isready -q -h 127.0.0.1 -U postgres && return
     sleep 1
   done
   die "DB が起動しません"
@@ -231,7 +264,7 @@ ensure_pg() {
 # 囲いが外とつながっていないこと(lo しか無い)を、サーバーを始める前に毎回見る。つながっていたら全部止める
 assert_isolated() {
   local nics
-  nics=$(podman exec kenshoba-pg sh -c 'tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d " "')
+  nics=$(podman exec $PG_BOX sh -c 'tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d " "')
   [[ $nics == lo ]] && return
   podman pod rm -f $POD >/dev/null 2>&1 || true
   die "囲いの中に外とつながる口があります($nics)。検証場を止めました"
@@ -254,19 +287,19 @@ restore_data() { # restore_data [dump] [check]: check のとき、入れ替え�
   ensure_pod
   ensure_pg
   pg -d postgres -c 'drop database if exists genpon_new with (force)' -c 'create database genpon_new'
-  podman cp "$dump" kenshoba-pg:/tmp/genpon.dump
+  podman cp "$dump" $PG_BOX:/tmp/genpon.dump
   junban karui -n "検証場:写しを戻す" -t 20 \
-    podman exec kenshoba-pg pg_restore -U postgres -d genpon_new -j 3 --no-owner --no-privileges /tmp/genpon.dump || {
+    podman exec $PG_BOX pg_restore -U postgres -d genpon_new -j 3 --no-owner --no-privileges /tmp/genpon.dump || {
     pg -d postgres -c 'drop database if exists genpon_new with (force)'
     die "写しを戻せませんでした(前の写しのまま)"
   }
-  podman exec kenshoba-pg rm -f /tmp/genpon.dump
+  podman exec $PG_BOX rm -f /tmp/genpon.dump
   ensure_secrets
   # shellcheck disable=SC1091
   . "$K/himitsu.env"
   {
     printf "\\\\set admin_password '%s'\n\\\\set due_password '%s'\n" "$ADMIN_PASSWORD" "$DUE_PASSWORD"
-    cat "$K/bin/sanitize.sql"
+    cat "$BIN/sanitize.sql"
   } | pg -d genpon_new -f - || {
     pg -d postgres -c 'drop database genpon_new with (force)'
     die "秘密の値を替えられなかったので、この写しは消しました"
@@ -277,7 +310,7 @@ restore_data() { # restore_data [dump] [check]: check のとき、入れ替え�
   fi
   pg -d genpon_new -c analyze
   pg -d postgres -c 'drop database if exists genpon with (force)' -c 'alter database genpon_new rename to genpon'
-  [[ $dump != "$DUMP_DIR/latest.dump" ]] || dump_sig "$dump" >"$DUMP_DIR/loaded"
+  [[ $dump != "$DUMP_DIR/latest.dump" ]] || dump_sig "$dump" >"$LOADED"
 }
 
 cmd_data() {
@@ -295,8 +328,8 @@ write_env_files() {
   app_url="postgresql://raspi_app:${APP_PASSWORD}@127.0.0.1:5432/borrow_return"
   (
     umask 077
-    echo "DATABASE_URL=$migration_url" >"$K/migrate.env"
-    cat >"$K/api.env" <<EOF
+    echo "DATABASE_URL=$migration_url" >"$SK/migrate.env"
+    cat >"$SK/api.env" <<EOF
 NODE_ENV=production
 DATABASE_URL=$app_url
 JWT_ACCESS_SECRET=$JWT_ACCESS_SECRET
@@ -327,11 +360,11 @@ ALERTS_DISPATCHER_ENABLED=false
 NODE_OPTIONS=--max-old-space-size=2048
 EOF
     if [[ -s $PROD_SETTINGS ]] && valid_settings; then # 本番の値で上書き(同じ名前は本番が勝つ)
-      awk -F= 'NR==FNR{skip[$1]=1;next} !($1 in skip)' "$PROD_SETTINGS" "$K/api.env" >"$K/api.env.new"
-      cat "$PROD_SETTINGS" >>"$K/api.env.new"
-      mv "$K/api.env.new" "$K/api.env"
+      awk -F= 'NR==FNR{skip[$1]=1;next} !($1 in skip)' "$PROD_SETTINGS" "$SK/api.env" >"$SK/api.env.new"
+      cat "$PROD_SETTINGS" >>"$SK/api.env.new"
+      mv "$SK/api.env.new" "$SK/api.env"
     fi
-    settings_hash >"$K/api-settings.hash" # api.env を作った時点の値。state.json にはこれを書く(follow-check が途中で設定を書き換えても、ずれない)
+    settings_hash >"$SK/api-settings.hash" # api.env を作った時点の値。state.json にはこれを書く(follow-check が途中で設定を書き換えても、ずれない)
   )
 }
 
@@ -350,28 +383,38 @@ prepare_database() { # borrow_return を写し(genpon)から作り直し、役�
     printf "\\\\set migration_password '%s'\n\\\\set app_password '%s'\n" "$MIGRATION_PASSWORD" "$APP_PASSWORD"
     git -C "$K/repo.git" show "$sha:scripts/deploy/postgres-role-bootstrap.sql"
   } | pg -d borrow_return -f - >/dev/null
-  podman run --rm --pod $POD --name kenshoba-migrate --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
-    --memory 1g --env-file "$K/migrate.env" --entrypoint sh "localhost/kenshoba-api:$sha" \
-    -lc 'exec ./node_modules/.bin/prisma migrate deploy' >"$K/log/migrate.log" 2>&1 || { tail -30 "$K/log/migrate.log"; die "migration に失敗しました"; }
+  podman run --rm --pod $POD --name $MIG_BOX --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
+    --memory 1g --env-file "$SK/migrate.env" --entrypoint sh "localhost/kenshoba-api:$sha" \
+    -lc 'exec ./node_modules/.bin/prisma migrate deploy' >"$SK/log/migrate.log" 2>&1 || { tail -30 "$SK/log/migrate.log"; die "migration に失敗しました"; }
   # 変更の記録は本番の取引番号を持つ。写しの番号はずっと小さいので、残すと API が「何が変わったか分からない」と見て、製番ボードの控えを一度も使わない。
   # API は止めてあるので、どの作り方(作り直し・--keep-data・新しい写し)でもここで空にしてよい
   pg -d borrow_return -c 'truncate "ProductionSchedulePlanningSourceChange", "ProductionSchedulePlanningSourceCleanup"' >/dev/null
 }
 
 prepare_storage() { # /app/storage の元(overlay の下側)。API は箱の中の uid 1000 で書く
-  podman unshare sh -c 'cd "$1" && shift && mkdir -p "$@" && chown -R 1000:1000 .' _ "$STORAGE" "${STORAGE_DIRS[@]}"
+  local own=(podman unshare)
+  [[ $(id -u) != 0 ]] || own=() # root で動く機械(DGX の箱の中など)では、名前空間を替えずにそのまま持ち主を直す
+  ${own[@]+"${own[@]}"} sh -c 'cd "$1" && shift && mkdir -p "$@" && chown -R 1000:1000 .' _ "$STORAGE" "${STORAGE_DIRS[@]}"
 }
 
 # API のメモリの使える量(NODE_OPTIONS)は本番の Pi5(8GB、上限 2240MB)に合わせる。落ちたら本番と同じく始め直す
 start_boxes() {
-  local sha=$1
-  podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-api --read-only --cap-drop ALL --security-opt no-new-privileges --init \
-    --restart always --memory 3g --memory-swap 3g --cpus 4 --env-file "$K/api.env" \
+  local sha=$1 over=O
+  # サーバーは、置き場所の使用率が90%以上だと立ち上がらない。~/kenshoba/ram(tmpfs)がある機械では、書き込み先をそこに置く
+  if [[ -d $K/ram ]]; then
+    # 前の書き込みは箱の中の利用者の物なので、root でなければ名前空間の中で消す
+    if [[ $(id -u) == 0 ]]; then rm -rf "${K:?}/ram/$P"; else podman unshare rm -rf "${K:?}/ram/$P"; fi
+    mkdir -p "$K/ram/$P/upper" "$K/ram/$P/work"
+    [[ $(id -u) != 0 ]] || chown 1000:1000 "$K/ram/$P/upper"
+    over="O,upperdir=$K/ram/$P/upper,workdir=$K/ram/$P/work"
+  fi
+  podman run -d --pod $POD "${LOG_OPTS[@]}" --name $API_BOX --read-only --cap-drop ALL --security-opt no-new-privileges --init \
+    --restart always --memory 3g --memory-swap 3g --cpus 4 --env-file "$SK/api.env" \
     --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1g \
     --tmpfs /app/alerts:rw,nosuid,nodev,mode=1777,size=64m --tmpfs /app/power-actions:rw,nosuid,nodev,mode=1777,size=64m \
     --tmpfs /app/config:rw,nosuid,nodev,mode=1777,size=64m --tmpfs /opt/backups:rw,nosuid,nodev,mode=1777,size=256m \
-    -v "$STORAGE:/app/storage:O" "localhost/kenshoba-api:$sha" >/dev/null
-  podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-web --read-only --cap-drop ALL --security-opt no-new-privileges \
+    -v "$STORAGE:/app/storage:$over" "localhost/kenshoba-api:$sha" >/dev/null
+  podman run -d --pod $POD "${LOG_OPTS[@]}" --name $WEB_BOX --read-only --cap-drop ALL --security-opt no-new-privileges \
     --memory 256m --memory-swap 256m -e SLOT_API_UPSTREAM=127.0.0.1:8080 \
     --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m \
     --tmpfs /config:rw,nosuid,nodev,mode=1777,size=16m \
@@ -385,15 +428,22 @@ wait_health() {
     pod_fetch /api/system/health >/dev/null 2>&1 && return
     sleep 2
   done
-  podman logs --tail 30 kenshoba-api >&2 || true
+  podman logs --tail 30 $API_BOX >&2 || true
   exit 1
 }
 
 start_terminals() {
-  rm -f "$K/sock/web.sock" # メモリの記録(memory-*.jsonl)は残す。端末役が始まりの印を書き足すので、立て直しをまたいで比べられる
-  podman run -d --pod $POD "${LOG_OPTS[@]}" --name kenshoba-terminals --init --memory 2g --memory-swap 2g --cpus 2 \
-    --oom-score-adj 500 -v "$K/bin:/pw/k:ro" -v "$K/log:/out" -v "$K/sock:/sock" \
+  [[ $SITE == 1 ]] || return 0 # 開きっぱなしの端末役(メモリの記録と view の中継)は 1 だけ
+  rm -f "$SK/sock/web.sock" # メモリの記録(memory-*.jsonl)は残す。端末役が始まりの印を書き足すので、立て直しをまたいで比べられる
+  podman run -d --pod $POD "${LOG_OPTS[@]}" --name $TERM_BOX --init --memory 2g --memory-swap 2g --cpus 2 \
+    --oom-score-adj 500 -v "$BIN:/pw/k:ro" -v "$SK/log:/out" -v "$SK/sock:/sock" \
     -e OUT_DIR=/out -w /pw/k "$BROWSER_IMAGE" node terminals.mjs >/dev/null
+}
+
+# 箱を消すとサーバーの記録も消えるので、後から調べられるように10回分残す
+keep_api_log() {
+  if podman container exists $API_BOX; then podman logs $API_BOX >"$SK/log/api-$(date +%Y%m%d-%H%M%S).log" 2>&1 || true; fi
+  find "$SK/log" -maxdepth 1 -name 'api-*.log' | sort -r | tail -n +11 | xargs -r rm -f
 }
 
 cmd_up() {
@@ -415,13 +465,12 @@ cmd_up() {
   follow_log "始まり $mode ${sha:0:8}"
   trap 'follow_log "終わり $? '"${sha:0:8}"'"' EXIT
   ensure_secrets
+  echo "{\"sha\": \"$sha\"}" >"$SK/want.json" # ほかの番号の片付けに、これから使うイメージを消されないように
   ensure_images "$sha"
   lap "イメージ"
   ensure_pod
-  # 入れ替えると記録も消えるので、後から調べられるように前のサーバーの記録を10回分残す
-  if podman container exists kenshoba-api; then podman logs kenshoba-api >"$K/log/api-$(date +%Y%m%d-%H%M%S).log" 2>&1 || true; fi
-  find "$K/log" -maxdepth 1 -name 'api-*.log' | sort -r | tail -n +11 | xargs -r rm -f
-  podman rm -f --ignore -t 10 kenshoba-api kenshoba-web kenshoba-terminals kenshoba-migrate >/dev/null 2>&1 || true
+  keep_api_log
+  podman rm -f --ignore -t 10 $API_BOX $WEB_BOX $TERM_BOX $MIG_BOX >/dev/null 2>&1 || true
   ensure_pg
   assert_isolated
   write_env_files
@@ -441,13 +490,13 @@ cmd_up() {
   wait_health
   start_terminals
   lap "API・画面・端末役の起動"
-  python3 - "$sha" "$name" "$mode" "$(cat "$K/api-settings.hash")" "$(data_date)" >"$K/state.json" <<'PY'
+  python3 - "$sha" "$name" "$mode" "$(cat "$SK/api-settings.hash")" "$(data_date)" >"$SK/state.json" <<'PY'
 import datetime, json, sys
 sha, name, mode, shash, ddate = sys.argv[1:]
 print(json.dumps({"sha": sha, "name": name, "mode": mode, "settingsHash": shash, "dataDate": ddate,
                   "startedAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}, ensure_ascii=False))
 PY
-  rm -f "$K/wait-since"
+  rm -f "$SK/wait-since"
   prune_images "$sha"
   echo "[kenshoba] 立ち上がりました: $name ($sha)"
   [[ $mode == follow ]] || echo "[kenshoba] 手で載せた版です。2時間は本番への追いつきが待ちます。使い終わったら site.sh release"
@@ -457,18 +506,19 @@ PY
 cmd_down() {
   take_lock
   local c
-  for c in $(podman ps -aq --filter name='^kenshoba-run-'); do podman rm -f "$c" >/dev/null 2>&1 || true; done
+  for c in $(podman ps -aq --filter "name=^$P-run-"); do podman rm -f "$c" >/dev/null 2>&1 || true; done
+  keep_api_log
   podman pod rm -f $POD >/dev/null 2>&1 || true
-  rm -f "$K/state.json"
+  rm -f "$SK/state.json"
   echo "[kenshoba] 箱と pod を消しました(volume・イメージ・写しは残してあります)"
 }
 
 # ---- 見る ----
 cmd_status() {
   local bad=0 res
-  [[ $(podman inspect -f '{{.State.Running}}' kenshoba-api 2>/dev/null || echo false) == true ]] || die "API の箱が動いていません"
-  [[ -f $K/state.json ]] && echo "$(<"$K/state.json")" || echo "state.json なし(立っていません)"
-  python3 - "$K/state.json" "$K/prod-read.json" "$(data_date)" <<'PY'
+  [[ $(podman inspect -f '{{.State.Running}}' $API_BOX 2>/dev/null || echo false) == true ]] || die "API の箱が動いていません"
+  [[ -f $SK/state.json ]] && echo "$(<"$SK/state.json")" || echo "state.json なし(立っていません)"
+  python3 - "$SK/state.json" "$K/prod-read.json" "$(data_date)" <<'PY'
 import json, sys
 def load(p):
     try:
@@ -483,14 +533,14 @@ else:
     print("本番の版: まだ読んでいません(site.sh follow)")
 print("写しのデータの日付: " + sys.argv[3])
 PY
-  [[ $(dump_sig "$DUMP_DIR/latest.dump") != "$(cat "$DUMP_DIR/rejected" 2>/dev/null || echo -)" ]] || echo "!!!! 最新の写しは使えませんでした。前の写しで動いています"
-  podman ps -a --filter name='^kenshoba' --format '{{.Names}}  {{.Status}}'
-  echo "サーバーが落ちて始め直した回数: $(podman inspect -f '{{.RestartCount}}' kenshoba-api)"
-  podman stats --no-stream --format '{{.Name}}  {{.MemUsage}}' kenshoba-pg kenshoba-api kenshoba-web kenshoba-terminals 2>/dev/null || true
+  [[ $SITE != 1 || $(dump_sig "$DUMP_DIR/latest.dump") != "$(cat "$DUMP_DIR/rejected" 2>/dev/null || echo -)" ]] || echo "!!!! 最新の写しは使えませんでした。前の写しで動いています"
+  podman ps -a --filter "name=^$P(-|\$)" --format '{{.Names}}  {{.Status}}'
+  echo "サーバーが落ちて始め直した回数: $(podman inspect -f '{{.RestartCount}}' $API_BOX)"
+  podman stats --no-stream --format '{{.Name}}  {{.MemUsage}}' $PG_BOX $API_BOX $WEB_BOX $TERM_BOX 2>/dev/null || true
   echo "health: $(pod_fetch /api/system/health 2>&1 | head -c 200 || echo 'NG')"
-  podman exec kenshoba-terminals curl -s http://127.0.0.1:4500/status || echo '端末役に問い合わせできません'
+  [[ $SITE != 1 ]] || podman exec $TERM_BOX curl -s http://127.0.0.1:4500/status || echo '端末役に問い合わせできません'
   echo
-  res=$(podman exec kenshoba-api node -e '
+  res=$(podman exec $API_BOX node -e '
 const net = require("net");
 const web = (u) => fetch(u, { signal: AbortSignal.timeout(4000) }).then(() => true, () => false);
 const tcp = (h, p) => new Promise((ok) => {
@@ -515,7 +565,7 @@ const tcp = (h, p) => new Promise((ok) => {
 cmd_view_info() {
   # shellcheck disable=SC1091
   . "$K/himitsu.env"
-  podman exec kenshoba-terminals curl -s http://127.0.0.1:4500/status | python3 -c '
+  podman exec $TERM_BOX curl -s http://127.0.0.1:4500/status | python3 -c '
 import json, sys
 for host, t in zip(("127.0.0.1", "localhost"), json.load(sys.stdin)):
     print("  %s: http://%s:4480/%s" % (t["name"], host, t["url"].split("/", 3)[3]))'
@@ -556,7 +606,7 @@ def load(log):
 '
 cmd_memory() {
   python3 -c "$MEMORY_PY
-out, _ = load('$K/log')
+out, _ = load('$SK/log')
 for name, rows in out.items():
     rows = [r for r in rows if r['gen'] == rows[-1]['gen']]  # 最後の立て直しから
     if len(rows) > 40:
@@ -574,7 +624,7 @@ cmd_memory_compare() {
   [[ $# == 4 ]] || die "使い方: memory-compare <始まり1> <終わり1> <始まり2> <終わり2>(例 2026-12-28T10:30)"
   python3 -c "$MEMORY_PY
 import sys
-out, cycles = load('$K/log')
+out, cycles = load('$SK/log')
 wins = [(when(sys.argv[1]), when(sys.argv[2])), (when(sys.argv[3]), when(sys.argv[4]))]
 if not out:
     print('メモリの記録がありません')
@@ -605,7 +655,7 @@ cmd_import() {
       podman container exists $IMPORTER || { echo "[kenshoba] 取り込みは動いていません"; return; }
       podman stop -t 30 $IMPORTER >/dev/null 2>&1 || true
       podman rm -f $IMPORTER >/dev/null
-      echo "[kenshoba] 取り込みを止めました(記録は $K/log/import.jsonl)"
+      echo "[kenshoba] 取り込みを止めました(記録は $SK/log/import.jsonl)"
       return
       ;;
     start | once) ;;
@@ -613,16 +663,16 @@ cmd_import() {
   esac
   for arg in "$@"; do [[ $arg == --* || $arg =~ ^[0-9a-z,]+$ ]] || die "引数が読めません: $arg"; done
   take_lock
-  podman pod exists $POD && [[ -f $K/state.json ]] || die "検証場が立っていません(site.sh up)"
+  podman pod exists $POD && [[ -f $SK/state.json ]] || die "検証場が立っていません(site.sh up)"
   ! podman container exists $IMPORTER || die "取り込みがすでに動いています(止めるのは site.sh import stop)"
   ensure_secrets
   # shellcheck disable=SC1091
   . "$K/himitsu.env"
-  (umask 077; echo "ADMIN_PASSWORD=$ADMIN_PASSWORD" >"$K/import.env")
-  mkdir -p "$K/import"
-  site=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["startedAt"])' "$K/state.json")
-  local run=(podman run --pod "$POD" "${LOG_OPTS[@]}" --name "$IMPORTER" --init --memory 1g --memory-swap 1g --cpus 1 --env-file "$K/import.env"
-    -e "SITE_ID=$site" -e OUT_DIR=/out -e NODE_OPTIONS=--max-old-space-size=700 -v "$K/bin:/pw/k:ro" -v "$K/log:/out" -v "$K/import:/state" -w /pw/k "$BROWSER_IMAGE")
+  (umask 077; echo "ADMIN_PASSWORD=$ADMIN_PASSWORD" >"$SK/import.env")
+  mkdir -p "$SK/import"
+  site=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["startedAt"])' "$SK/state.json")
+  local run=(podman run --pod "$POD" "${LOG_OPTS[@]}" --name "$IMPORTER" --init --memory 1g --memory-swap 1g --cpus 1 --env-file "$SK/import.env"
+    -e "SITE_ID=$site" -e OUT_DIR=/out -e NODE_OPTIONS=--max-old-space-size=700 -v "$BIN:/pw/k:ro" -v "$SK/log:/out" -v "$SK/import:/state" -w /pw/k "$BROWSER_IMAGE")
   if [[ $act == once ]]; then
     "${run[@]:0:2}" --rm "${run[@]:2}" node importer.mjs once "$@"
   else
@@ -633,36 +683,102 @@ cmd_import() {
       podman rm -f $IMPORTER >/dev/null 2>&1 || true
       die "取り込みが起動直後に止まりました(記録の終わりを上に出しました)"
     fi
-    echo "[kenshoba] 取り込みを始めました。止めるのは site.sh import stop。記録: $K/log/import.jsonl"
+    echo "[kenshoba] 取り込みを始めました。止めるのは site.sh import stop。記録: $SK/log/import.jsonl"
   fi
 }
 
+run_health() {
+  python3 - "$P" "$1" "$API_BOX" "$WEB_BOX" "$PG_BOX" <<'PY'
+import json, subprocess, sys
+prefix, before, *boxes = sys.argv[1:]
+def pod(*args):
+    p = subprocess.run(['podman', *args], capture_output=True, text=True)
+    return p.stdout.strip() if not p.returncode else None
+
+old = json.loads(before) if before else {}
+out = {}
+for key, box in zip(('api', 'web', 'db'), boxes):
+    count = pod('inspect', '-f', '{{.RestartCount}}', box)
+    path = pod('inspect', '-f', '{{.State.CgroupPath}}', box)
+    restarts = int(count) if count and count.isdigit() else None
+    kills = None
+    if path and path.startswith('/'):
+        try:
+            with open('/sys/fs/cgroup' + path + '/memory.events') as f:
+                kills = int(dict(line.split() for line in f)['oom_kill'])
+        except (OSError, KeyError, ValueError):
+            pass
+    if not before:
+        out[key] = [path, restarts, kills]
+        continue
+    prev, n, k = old[key]
+    changed = bool(path and prev and path != prev)
+    out[key] = dict(running=pod('inspect', '-f', '{{.State.Running}}', box) == 'true',
+                    restarts=1 + (restarts or 0) if changed else None if None in (n, restarts) else max(0, restarts-n),
+                    oom_kill=kills if changed else None if None in (k, kills) else max(0, kills-k))
+if before:
+    names = pod('ps', '-a', '--format', '{{.Names}}')
+    out['remaining'] = None if names is None else sum(s.startswith(prefix + '-run-') for s in names.splitlines())
+print(json.dumps(out))
+# 止まっている、始め直した、メモリで落とされた、台本の箱が残った、のどれか。値が読めない(None)ときも合格にしない
+if before and (out['remaining'] != 0 or any(not b['running'] or b['restarts'] != 0 or b['oom_kill'] != 0 for b in (out[k] for k in ('api', 'web', 'db')))):
+    sys.exit(1)
+PY
+}
+
 cmd_run() {
-  local script pace='' base stamp out rc=0
+  local script pace='' base stamp out before since rc=0
   [[ ${1:-} != --pace=* ]] || { pace=${1#--pace=}; shift; } # 端末役に掛ける速さの名前(中身は pace.json。台本の側で読む)
   [[ $pace =~ ^[a-z0-9_-]*$ ]] || die "--pace の名前が正しくありません"
   script=${1:-}
-  [[ -n $script && -f $K/bin/$script ]] || die "台本が見つかりません: $script"
+  [[ -n $script && -f $BIN/$script ]] || die "台本が見つかりません: $script"
   shift
   take_lock
-  podman pod exists $POD && [[ -f $K/state.json ]] || die "検証場が立っていません(site.sh up)"
+  podman pod exists $POD && [[ -f $SK/state.json ]] || die "検証場が立っていません(site.sh up)"
   base=$(basename "$script" .mjs)
   stamp=$(date +%Y%m%d-%H%M%S)
-  out=$K/log/run-$base-$stamp
-  mkdir -p "$out" "$K/profiles" # profiles: 端末役のブラウザのフォルダの置き場所(up をまたいで残す。控えが次の版でも読めるかを見る台本が使う)
-  cp -r "$K/bin" "$out/bin" # 流している間に別の命令(10分おきの follow など)が bin を入れ替えても、変わらないように
+  out=$SK/log/run-$base-$stamp
+  mkdir -p "$out" "$SK/profiles" # profiles: 端末役のブラウザのフォルダの置き場所(up をまたいで残す。控えが次の版でも読めるかを見る台本が使う)
+  cp -r "$BIN" "$out/bin" # 流している間に別の命令(10分おきの follow など)が bin を入れ替えても、変わらないように
+  before=$(run_health '')
+  since=$(date -Iseconds)
   junban karui -n "検証場:$base" -t 20 \
-    podman run --rm --pod $POD --name "kenshoba-run-$base-$stamp" --init --memory 5g --memory-swap 5g \
-    -v "$out/bin:/pw/k:ro" -v "$out:/out" -v "$K/profiles:/profiles" -e OUT_DIR=/out ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
-  [[ ! -f $K/state.json ]] || state_merge lastRunAt "$(date -Iseconds)"
+    podman run --rm --pod $POD --name "$P-run-$base-$stamp" "${LOG_OPTS[@]}" --init --memory 10g --memory-swap 10g \
+    -v "$out/bin:/pw/k:ro" -v "$out:/out" -v "$SK/profiles:/profiles" -e OUT_DIR=/out ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
+  podman rm -f --ignore "$P-run-$base-$stamp" >/dev/null 2>&1 || true # 20分で打ち切っても箱は動き続け、次の台本と端末役の口がぶつかる
+  [[ $rc != 124 && $rc != 137 ]] || echo "[kenshoba] 20分の上限で打ち切りました(終了 $rc)。番号を分けて流してください"
+  # 落ちても自動で始め直すので、台本だけでは気づけない。台本が合格でも不合格にする
+  if ! run_health "$before" >"$out/health.json"; then
+    echo "[kenshoba] !!!! 異常: $(cat "$out/health.json")"
+    ((rc)) || rc=1
+  fi
+  # 断られた理由や落ちた所を後から調べられるように、流していた間のサーバーの記録を残す(この PC の中だけ)
+  podman logs --since "$since" "$API_BOX" 2>&1 | gzip >"$out/api.log.gz" || true
+  [[ ! -f $SK/state.json ]] || state_merge lastRunAt "$(date -Iseconds)"
   echo "[kenshoba] 記録: $out (終了 $rc)"
   exit "$rc"
+}
+
+# 立っている番号(pod があり state.json がある物)を1行ずつ: 番号・版・表示名・始めた時刻・流している台本
+cmd_sites() {
+  local n p sk runs
+  for n in $(seq 1 20); do
+    if ((n == 1)); then p=kenshoba sk=$K; else p=kenshoba$n sk=$K/sites/$n; fi
+    [[ -f $sk/state.json ]] && podman pod exists "$p" || continue
+    runs=$(podman ps --format '{{.Names}}' --filter "name=^$p-run-" | sed -E "s/^$p-run-//; s/-[0-9]{8}-[0-9]{6}\$//" | paste -sd, -)
+    python3 - "$n" "$sk/state.json" "${runs:--}" <<'PY'
+import json, sys
+n, path, runs = sys.argv[1:]
+s = json.load(open(path))
+print("%s  %s  %s  始め %s  台本 %s" % (n, s.get("sha", "")[:7], s.get("name", ""), s.get("startedAt", ""), runs))
+PY
+  done
 }
 
 # ---- 本番に追いつく(Mac の site.sh follow / refresh-data が呼ぶ) ----
 cmd_release() { # 使い終わった印。次の follow がすぐ追いつく
   take_lock
-  [[ -f $K/state.json ]] || die "検証場は立っていません"
+  [[ -f $SK/state.json ]] || die "検証場は立っていません"
   state_merge released true
   echo "[kenshoba] 使い終わりの印を付けました。次の follow が本番の版に立て直します"
 }
@@ -692,7 +808,7 @@ PY
   elif [[ $S_HASH != "$want" ]]; then kind=settings
   fi
   [[ -n $kind ]] || { echo SAME; return; }
-  if ! (flock -n 8) 8>"$K/lock"; then echo "WAIT 別の操作(試しの実行や立ち上げ)が動いています"; return; fi
+  if ! (flock -n 8) 8>"$SK/lock"; then echo "WAIT 別の操作(試しの実行や立ち上げ)が動いています"; return; fi
   if reason=$(busy_reason); then echo "WAIT $reason"; return; fi
   echo "GO $kind"
 }
@@ -713,9 +829,9 @@ cmd_dump_commit() {
   local part=$DUMP_DIR/new.dump.part
   dump_lock
   [[ -s $part ]] || die "受け取った写しが空です"
-  podman exec kenshoba-pg true 2>/dev/null || { ensure_pod; ensure_pg; }
+  podman exec $PG_BOX true 2>/dev/null || { ensure_pod; ensure_pg; }
   # 目次だけでなく全部を読む(切れた写しは目次だけなら通ってしまう)
-  if ! junban karui -n "検証場:写しの確かめ" -t 20 sh -c 'podman exec -i kenshoba-pg pg_restore -f /dev/null <"$1"' _ "$part"; then
+  if ! junban karui -n "検証場:写しの確かめ" -t 20 sh -c 'podman exec -i "$2" pg_restore -f /dev/null <"$1"' _ "$part" "$PG_BOX"; then
     rm -f "$part"
     die "受け取った写しを最後まで読めませんでした(途中で切れた可能性)。捨てました"
   fi
@@ -742,8 +858,12 @@ cmd_storage_commit() {
 main() {
   local sub=${1:-}
   [[ $# -gt 0 ]] && shift
-  mkdir -p "$K/log" "$K/sock"
+  mkdir -p "$SK/log" "$SK/sock"
+  case $sub in # 本番を追う・取り込み・写しと図面の受け取りは、番号 1 の検証場だけ
+    import | follow-check | refresh-apply | _view | _dump-* | _storage-*) [[ $SITE == 1 ]] || die "$sub は --site 1 だけです" ;;
+  esac
   case $sub in
+    sites) cmd_sites ;;
     up) cmd_up "$@" ;;
     down) cmd_down ;;
     status) cmd_status ;;
@@ -764,7 +884,7 @@ main() {
     _storage-abort) cmd_storage_abort ;;
     _view) cmd_view_info ;;
     _build) build_images "$@" ;;
-    *) die "使い方: remote.sh up|down|status|memory|memory-compare|import|data|run" ;;
+    *) die "使い方: remote.sh up|down|status|memory|memory-compare|import|data|run|sites" ;;
   esac
 }
 main "$@"

@@ -21,7 +21,8 @@ await step('製番ボード: 2台が同じ品目の番号をほぼ同時に違�
 });
 await step('製番ボード: 最後に両方の画面と DB が同じ番号', async () => {
   const read = async () => [await rankText(ctx.a.page, ctx.target.id), await rankText(ctx.b.page, ctx.target.id)];
-  await until('2台の番号', read, ([p, q]) => p === q, 420_000);
+  // 後から操作した端末の番号が残る。先に通った端末が相手の番号に変わるのは、遅いと5分ごとの読み直しのとき
+  await until('2台の番号', read, ([p, q]) => p === q, 330_000);
   const [shown] = await read();
   await ctx.b.reopen(BOARD); // サーバー(DB)から読み直した番号
   await showBoardList(ctx.b.page);

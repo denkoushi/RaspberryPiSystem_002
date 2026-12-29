@@ -612,6 +612,7 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
   }
   expect(keys.length === 2, '流せず: 同じ資源の列に、一括変更できる行が2つ見つからない');
   const base = await overrides(dev.site, keys);
+  let dueOf = async (k) => (await rowText(p, k)).match(/\b(\d{2}\/\d{2})\b/g)?.pop();
   const select = async () => { for (const k of keys) { const c = rowOf(p, k).locator('input[type=checkbox]'); if (!(await c.isChecked())) await c.check(); } };
   const dlg = () => p.getByRole('dialog');
   const apply = async (label, setup, expectScreen) => {
@@ -620,11 +621,17 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
     await dlg().getByText('対象 2件').waitFor({ timeout: 10_000 });
     await setup(dlg());
     const m = await mark(dev);
-    await timed(id, `${label}: 「適用」を押してから画面が変わるまで`, async () => { await dlg().getByRole('button', { name: '適用', exact: true }).click(); await dlg().waitFor({ state: 'detached', timeout: 15_000 }); await until('画面', expectScreen, Boolean, 15_000); }, 1);
+    await timed(id, `${label}: 「適用」を押してから画面が変わるまで`, async () => { await dlg().getByRole('button', { name: '適用', exact: true }).click(); await dlg().waitFor({ state: 'detached', timeout: 15_000 }); await until('画面', expectScreen, Boolean, 15_000); }, 1).catch(async (e) => { // 画面だけが古いのか、保存もされていないのかを残し、いつ直るかも見る
+      const say = async () => `画面 ${J(await Promise.all(keys.map(async (k) => [await rowLane(p, k), await dueOf(k)])))} DB ${J((await dbNow()).map((r) => [r.res, r.due]))}`;
+      note(id, `${label}: 15秒たっても期待の画面にならない。${await say()}。送った書き込み ${J(dev.writes.slice(m.writes).map((w) => w.text ?? w))}`);
+      const t0 = Date.now(), later = await until('その後', expectScreen, Boolean, 60_000).then(() => true, () => false);
+      note(id, `${label}: ${later ? `さらに ${((Date.now() - t0) / 1000).toFixed(1)} 秒で期待の画面になった` : `さらに60秒たっても変わらない。${await say()}`}`); await shot(dev, id, 'late'); throw e;
+    });
     await settledAny(id, dev, m);
     await sleep(500);
   };
   const dbNow = () => overrides(dev.site, keys);
+  note(id, `始めの行: ${J(await Promise.all(keys.map(async (k) => [await rowLane(p, k), await dueOf(k)])))}`);
   // 1) 資源
   const targets = await p.evaluate(() => [...document.querySelectorAll('button[aria-label$="へ変更"]')].map((b) => b.getAttribute('aria-label').match(/資源CD (\S+)へ変更/)?.[1]).filter(Boolean));
   await select(); await btn(p, '一括変更').click(); const cand = await dlg().locator('button[aria-label$="へ変更"]').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label').match(/資源CD (\S+)へ変更/)?.[1])); await p.keyboard.press('Escape'); await sleep(500);
@@ -635,7 +642,7 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
   await reopenBoard(id, dev); p = dev.page; await showList(p);
   softExpect((await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === target), '資源: 開き直したら、行が移動先の列に無い');
   // 2) +暦日(3日)
-  const dueOf = async (k) => (await rowText(p, k)).match(/\b(\d{2}\/\d{2})\b/g)?.pop();
+  dueOf = async (k) => (await rowText(p, k)).match(/\b(\d{2}\/\d{2})\b/g)?.pop();
   const due0 = await dueOf(keys[0]);
   let preview;
   await apply('+暦日 3日', async (d) => { await d.getByRole('button', { name: '+暦日', exact: true }).click(); await d.getByLabel('加算日数').fill('3'); preview = (await d.innerText()).match(/→ (\d{2}\/\d{2})/)?.[1]; }, async () => (await dueOf(keys[0])) !== due0);

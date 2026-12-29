@@ -27,7 +27,9 @@ const SCHEDULE_ID = KINDS.schedule.id;
 const [mode = 'once', ...rest] = process.argv.slice(2);
 const opt = (name, fallback) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : fallback);
 const every = Number(opt('--every', 1440)); // 分。本番は1日1回
-const changedOverride = opt('--changed') === undefined ? null : Number(opt('--changed'));
+const changedOverride = !rest.includes('--changed') ? null : Number(opt('--changed'));
+if (!(every > 0 && Number.isFinite(every))) throw new Error('--every は0より大きい数(分)にしてください');
+if (changedOverride !== null && !(Number.isInteger(changedOverride) && changedOverride >= 0)) throw new Error('--changed は0以上の整数にしてください');
 const kinds = opt('--kinds', 'schedule,status,supplement').split(',').filter(Boolean);
 for (const k of kinds) if (!KINDS[k]) throw new Error(`知らない種類: ${k}`);
 

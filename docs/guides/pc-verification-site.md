@@ -40,10 +40,13 @@ scripts/verification-site/site.sh view aiwa          # 閲覧タブレットの�
 scripts/verification-site/site.sh down               # 止める
 ```
 
-- 検証場は1つだけで、`up` は前の版と入れ替わる。使う前に `status` で、だれの版が動いているかを見る。手で `up` した版は、`up` か最後の `run` から2時間は本番への追いつきが待つ。使い終わったら `release` を流す。試しの実行中は `up`、`down` と、ほかの台本が断られる。
+- 同じ検証場を最大20組並べられる。命令の前に `--site N`(1〜20。無ければ 1)を付ける(例: `site.sh --site 3 up <コミット>`、`site.sh --site 3 run <台本>`)。`site.sh sites` で、立っている番号・版・始めた時刻・流している台本を1行ずつ見る。2 以上は pod・箱・volume が `kenshobaN` で始まり、状態と記録は PC の `~/kenshoba/sites/N/` に置く。`view`・`follow`・`refresh-data`・`import` は 1 番だけ。イメージ・写し・図面の画像は共有で、イメージ作りは番号が違っても同時に1つだけ。2 以上の最初の `up` は、写し(`latest.dump`)から DB を作る。
+- 1 番では、`up` は前の版と入れ替わる。使う前に `status` で、だれの版が動いているかを見る。手で `up` した版は、`up` か最後の `run` から2時間は本番への追いつきが待つ。使い終わったら `release` を流す。試しの実行中は `up`、`down` と、ほかの台本が断られる。
 - `up` は DB を元の写しから作り直す。試しで変えたデータは残らない。
 - `up` は、製番ボードの変更の記録(`ProductionSchedulePlanningSourceChange` と `ProductionSchedulePlanningSourceCleanup`)を毎回空にする。写しに残る本番の取引番号は写しの DB の番号より大きく、残すと API が控えを使わず毎回全部読み直すため。2026-12-29 より前に測った製番ボードの秒は、この状態の値なので使わない。
-- 試しの記録(手順ごとの合否と秒、落ちた時点の画面、通信の失敗)は PC の `~/kenshoba/log/run-<台本>-<時刻>/` に残る。
+- 試しの記録(手順ごとの合否と秒、落ちた時点の画面、通信の失敗、流していた間のサーバーの記録 `api.log.gz`)は PC の `~/kenshoba/log/run-<台本>-<時刻>/` に残る。
+- 台本の間にサーバー・画面・DB の箱が始め直した、メモリの上限で落とされた、止まったまま、台本の箱が残った、数を読めない、のどれかがあれば、台本が合格でも不合格にし、数を `health.json` に残す。
+- 1本の台本は20分で打ち切る。長い台本は番号を分けて流す。使い方は各台本の先頭に書いてある。
 
 `three-screens`、`offline-recovery`、`two-terminals` は基本の3本で、Pi5 への反映の直前にも、反映の担当が流す([決まり](deployment.md#反映の直前の検証場))。3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。
 
@@ -85,6 +88,7 @@ scripts/verification-site/site.sh down               # 止める
 | stonebase01(開きっぱなし) | 圏外表示だけ | `client-key-kenshoba-stonebase01` |
 | sessaku01、kensakumain | 圏外表示だけ | `client-key-kenshoba-<名前>` |
 | aiwa(閲覧タブレット) | どちらも無し | `client-key-kenshoba-aiwa` |
+| mac(Mac のブラウザ。製番ボードを通常の方式で試すとき) | どちらも無し | `client-key-kenshoba-mac` |
 
 端末の大きさと指の有無は `scripts/verification-site/devices.json` に1か所で持つ(書いていない名前は 1920x1080 のマウス)。台本からは `openDevice('aiwa')` で開ける。足すときは、ここに1行と、`scenarios/lib.mjs` の `PORTS` に口を1つ足す。
 
@@ -99,7 +103,7 @@ scripts/verification-site/site.sh down               # 止める
 - 全部の箱は、外とつながらない1つの囲い(podman の pod、`--network none`)の中にある。メール、Dropbox、DGX、Slack、本番のサーバーへは、設定の誤りがあっても届かない。`up` は、囲いに外への口が無いことを見てからサーバーを始め、口があれば止める。`status` は、外へつながらないことを実際に試す。
 - 本番の `.env`、鍵、トークンは写さない。写しの DB にあった端末の鍵とパスワードは、戻した直後に検証用の値へ替える(`scripts/verification-site/sanitize.sql`)。鍵らしい文字が残っている表は空にし、端末と利用者の表に残っていたら写しごと取り消して止まる。空にした表の名前は、戻すときの画面に出る。ほかの表から参照されていて空にできないときも、写しごと取り消して止まる。社員の名前と NFC タグの番号は、自主検査で使うので残る。
 - 写しの DB と図面の画像は PC の外へ出さない。画面を撮った画像にも業務のデータが写るので、PR に貼らない。
-- 立てたままの箱の上限は、DB 2GB、サーバー 3GB、画面 0.25GB、端末役 2GB、取り込み役 1GB。サーバーが使えるメモリの量は本番の Pi5 と同じにしてあり、落ちたら本番と同じく始め直す(回数は `status` に出る)。イメージ作りと試しの実行は、ほかの検査と同じ順番待ちに並ぶ。
+- 立てたままの箱の上限は、DB 4GB、サーバー 3GB、画面 0.25GB、端末役 2GB、取り込み役 1GB。サーバーが使えるメモリの量は本番の Pi5 と同じにしてあり、落ちたら本番と同じく始め直す(回数は `status` に出る)。イメージ作りと試しの実行は、ほかの検査と同じ順番待ちに並ぶ。
 
 ## 本番に追いつく仕組み
 

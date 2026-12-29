@@ -80,7 +80,11 @@ async function fillAndSave(id, dev) {
   await res.getByRole('button', { name: '追加' }).click();
   await res.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
   const box = await p.locator('img').first().boundingBox({ timeout: 30_000 });
-  await p.getByRole('button', { name: '丸数字' }).first().click();
+  // AI の丸数字の案がある図面では、案を片付けるまで「丸数字」が出ない。使う人と同じに、案を1つずつ却下してから足す
+  const reject = p.getByRole('button', { name: /^AI案 .+ を却下$/ }), hand = p.getByRole('button', { name: '丸数字' }).first();
+  await until('案か「丸数字」', async () => (await reject.count()) + (await hand.count()), Boolean, 15_000);
+  for (let i = 0; i < 100 && (await reject.count()); i++) { await reject.first().click(); await p.waitForTimeout(150); }
+  await hand.click();
   await p.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.3);
   await p.getByLabel('名称', { exact: true }).selectOption('全長');
   for (const [label, value] of [['基準値', '100'], ['上限公差', '0.1'], ['下限公差', '-0.1']]) { await p.getByLabel(label).fill(value); await p.keyboard.press('Tab'); await p.waitForTimeout(200); } // 間を置かないと「上限公差の形式が不正です」が残ることがある

@@ -9,7 +9,7 @@ import { BOARD, deviceOf, keyOf, openTerminal } from '../terminals.mjs';
 export const OUT = process.env.OUT_DIR ?? '/out';
 export { BOARD };
 export const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
-const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514, aiwa: 4515 };
+const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514, aiwa: 4515, mac: 4516 };
 
 // ---- 手順の記録 ----
 const steps = [];
@@ -41,6 +41,7 @@ export function finish(script) {
   fs.writeFileSync(`${OUT}/result.json`, JSON.stringify({ script, started, finished: new Date().toISOString(), ok, steps }, null, 2));
   console.log(`${ok ? '合格' : '不合格'}: ${steps.filter((s) => s.ok).length}/${steps.length}`);
   process.exitCode = ok ? 0 : 1;
+  setTimeout(() => process.exit(), 10_000).unref(); // 開きかけで落ちた端末役が残っても、箱を終わらせる
 }
 
 // ---- 端末 ----
@@ -74,6 +75,7 @@ function installFakeNfc(context) {
 export async function openDevice(name, path = deviceOf(name)?.path ?? BOARD, { clock = false } = {}) {
   const key = keyOf(name);
   const port = PORTS[name];
+  if (!port) throw new Error(`端末役 ${name} がありません(道具と台本の版が合っていない)`);
   const profileDir = `/tmp/profile-${name}-${Date.now()}`;
   const terminal = await openTerminal({ name, clientKey: key, port, profileDir, path, clock });
   watch(name, terminal.page);
@@ -130,7 +132,7 @@ export const confirmCount = async (sessionId, entryIndex = 0) =>
 
 // ---- 製番ボード ----
 const RANK = 'button[aria-label$="の個別指定"]';
-const rankButton = (page, id) => page.locator(`[data-planning-board-item-id="${id}"] ${RANK}`);
+export const rankButton = (page, id) => page.locator(`[data-planning-board-item-id="${id}"] ${RANK}`);
 
 /** ガントを閉じて、機械ごとの列の表示にする(開き直した直後は表示が揺れるので、列が出るまで繰り返す) */
 export async function showBoardList(page) {
