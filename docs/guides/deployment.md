@@ -241,7 +241,7 @@ scripts/verification-site/site.sh status   # 版が <SHA> のままか
 
 - 例外: 急ぎの復旧や、PC が使えないときは、理由を、反映する PR のコメントに残して進める。反映の道具に、自動で止める仕組みは入れていない。
 - 検証場の合格は、仙台01 か stonebase01 での確かめを省く理由にならない。速さと読み取り機は実機で見る。
-- 検証場は1つなので、使う前に `site.sh status` でだれの版かを見る。使い方は[検証場の使い方](pc-verification-site.md)にある。
+- 上の命令が使う1番の検証場は、`up` すると前の版と入れ替わる。使う前に `site.sh status` でだれの版かを見る。使い方は[検証場の使い方](pc-verification-site.md)にある。
 
 ## 標準実行
 

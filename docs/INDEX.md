@@ -1956,6 +1956,7 @@ APIの概要と詳細。
 || [setup-clients-status-agent.md](./archive/guides/setup-clients-status-agent.md) | **クライアント端末のstatus-agent設定手順（実機テスト用）** |
 | [status-agent.md](./guides/status-agent.md) | Raspberry Pi クライアント状態送信エージェント |
 | [quick-start-deployment.md](./guides/quick-start-deployment.md) | **クライアント一括更新と監視のクイックスタート** |
+| [pc-verification-site.md](./guides/pc-verification-site.md) | **検証場(自宅の Ubuntu PC)の使い方** |
 | [local-alerts.md](./guides/local-alerts.md) | **ローカル環境対応の通知機能ガイド** |
 | [local-alerts-verification.md](./archive/guides/local-alerts-verification.md) | **ローカル環境対応の通知機能 実機検証手順** |
 | [ssd-migration.md](./guides/ssd-migration.md) | **SDカードからSSDへの移行手順** |
