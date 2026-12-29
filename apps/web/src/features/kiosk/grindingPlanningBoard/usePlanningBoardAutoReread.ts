@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const FIRST_WAIT_MS = 2_000;
 const LONGEST_WAIT_MS = 30_000;
@@ -31,13 +31,21 @@ export function usePlanningBoardAutoReread(blocked: boolean, reread: () => Promi
 
 /** Only a Gantt with machine names has a place for the mark. Other views keep the message. */
 export function usePlanningBoardGanttWaiting(
-  currentGantt: boolean, boardQuery: { isError: boolean; refetch: (options: { cancelRefetch: false }) => Promise<unknown> },
-  offline: { enabled: boolean; frozen: boolean }, blocked: boolean, refreshRequired: boolean
+  currentGantt: boolean, boardQuery: { isError: boolean; scopeReadFailed?: boolean; refetch: (options: { cancelRefetch: false }) => Promise<unknown> },
+  offline: { enabled: boolean; frozen: boolean }, blocked: boolean, refreshRequired: boolean,
+  shown: { category: string | undefined; chosen: string; gantt: boolean }
 ) {
   const readFailed = currentGantt && boardQuery.isError && !offline.frozen;
-  usePlanningBoardAutoReread(boardQuery.isError && !offline.enabled && !blocked, () => boardQuery.refetch({ cancelRefetch: false }));
+  // A failed category switch stays failed through later rereads, until the list arrives or another category is chosen.
+  const switching = shown.category !== undefined && shown.category !== shown.chosen;
+  const [failed, setFailed] = useState<string>();
+  const nextFailed = switching && (failed === shown.chosen || boardQuery.isError || boardQuery.scopeReadFailed) ? shown.chosen : undefined;
+  if (nextFailed !== failed) setFailed(nextFailed);
+  const switchFailed = nextFailed !== undefined;
+  usePlanningBoardAutoReread((boardQuery.isError || switchFailed) && !offline.enabled && !blocked, () => boardQuery.refetch({ cancelRefetch: false }));
   return {
+    switchFailed,
     showWaiting: !offline.frozen && (refreshRequired || readFailed),
-    showReadError: boardQuery.isError && !readFailed && !(refreshRequired && currentGantt)
+    showReadError: switching ? !shown.gantt && switchFailed : boardQuery.isError && !readFailed && !(refreshRequired && currentGantt)
   };
 }

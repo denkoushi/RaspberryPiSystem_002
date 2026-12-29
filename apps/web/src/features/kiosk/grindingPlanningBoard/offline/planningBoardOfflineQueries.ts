@@ -30,7 +30,7 @@ import type {
 
 const base = '/kiosk/production-schedule/grinding-planning-board';
 type Resources = { resources: string[]; resourceItems: { resourceCd: string; excluded: boolean }[]; resourceNameMap: Record<string, string[]> };
-type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant; source?: GrindingPlanningBoardScheduleSource };
+type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant; source?: GrindingPlanningBoardScheduleSource; failedScopeKey?: string };
 
 export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false, options?: { phaseSlot?: number }) {
   let deferred = false;
@@ -110,6 +110,8 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const needsRead = !chips && (result.scopeKey !== scopeKey || (!result.data && !(isolateScope && result.isError)));
   const stillNeedsRead = useLatestBoard(needsRead);
   const cancel = useLatestCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); });
+  // Choosing another scope forgets the failure, so coming back does not show it before a new read fails.
+  useLayoutEffect(() => setResult(previous => previous.failedScopeKey && previous.failedScopeKey !== scopeKey ? { ...previous, failedScopeKey: undefined } : previous), [scopeKey]);
   useLayoutEffect(() => cancel, [scopeKey, gate, enabled, chipBoard, cancel]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
@@ -161,7 +163,9 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
           else void refetch({ attempt: attempt + 1 });
         };
         if (delay !== undefined) retry.current = setTimeout(again, delay);
-        if (!replaced) setResult((previous) => previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
+        // Keeping another scope's list: remember which scope failed. A failure of the shown scope changes nothing.
+        if (!replaced) setResult((previous) => !(previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey)) ? next
+          : previous.scopeKey === scopeKey || previous.failedScopeKey === scopeKey ? previous : { ...previous, failedScopeKey: scopeKey });
       }
       return next;
     } finally {
@@ -188,7 +192,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const visible = frozenResult.plant !== plant || frozenResult.source !== source || (isolateScope && frozenResult.scopeKey !== scopeKey)
     ? { data: undefined, error: null, isError: false } : frozenResult;
   const isError = visible.isError || (offline.frozen && key === 'board' && !visible.data);
-  return { ...visible, isError, refetch, isFetching: visibleFetching, isLoading: !visible.data && !isError,
+  return { ...visible, isError, scopeReadFailed: visible.failedScopeKey === scopeKey, refetch, isFetching: visibleFetching, isLoading: !visible.data && !isError,
     isPending: !visible.data, isPlaceholderData: !!visible.data && frozenResult.scopeKey !== scopeKey };
 }
 

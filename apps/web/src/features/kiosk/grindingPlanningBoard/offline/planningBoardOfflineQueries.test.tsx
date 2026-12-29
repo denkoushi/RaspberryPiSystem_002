@@ -53,6 +53,26 @@ it('retains published data, error state and the open gate during a failed read s
 });
 
 
+it('marks the chosen scope as failed while the previous list is kept, until it is read', async () => {
+  function ScopeHarness({ category }: { category: 'grinding' | 'cutting' }) {
+    query = useOfflineBoard({ category, view: 'resource' });
+    return null;
+  }
+  const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
+  const tree = (category: 'grinding' | 'cutting') => <PlanningBoardOfflineProvider config={config}><ScopeHarness category={category} /></PlanningBoardOfflineProvider>;
+  const view = render(tree('grinding'));
+  await advance(5_000);
+  const reply = await mocks.get.getMockImplementation()!();
+  expect(query.scopeReadFailed).toBe(false);
+  mocks.get.mockRejectedValue(new Error('lost'));
+  view.rerender(tree('cutting'));
+  await advance(0);
+  expect([query.scopeReadFailed, query.isError, query.isPlaceholderData]).toEqual([true, false, true]);
+  mocks.get.mockResolvedValue(reply);
+  await advance(5_000);
+  expect([query.scopeReadFailed, query.isError, query.isPlaceholderData]).toEqual([false, false, false]);
+});
+
 it('pauses board polling while refetchIntervalMs is false and resumes when cleared', async () => {
   const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
   const view = render(<PlanningBoardOfflineProvider config={config}><Harness /></PlanningBoardOfflineProvider>);
