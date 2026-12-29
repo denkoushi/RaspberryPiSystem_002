@@ -130,7 +130,7 @@ describe('self-inspection confirm guard + draft WIP', () => {
     await prisma.$disconnect();
   });
 
-  async function createFirstLastSession() {
+  async function createFirstLastSession(plannedQuantity = 5) {
     const { body, contentType } = buildMultipartPng('guard-drawing', MIN_PNG);
     const visualRes = await app.inject({
       method: 'POST',
@@ -190,7 +190,7 @@ describe('self-inspection confirm guard + draft WIP', () => {
         productNo,
         processGroup: 'cutting',
         resourceCd: '021',
-        plannedQuantity: 5,
+        plannedQuantity,
         scheduleRowId,
         fseiban,
         fhincd,
@@ -291,6 +291,29 @@ describe('self-inspection confirm guard + draft WIP', () => {
     const confirmed = await app.inject({ method: 'POST', url: `${base}/entries`, headers, payload });
     expect(confirmed.statusCode).toBe(200);
     expect(confirmed.json().entry.persistenceStatus).toBe('confirmed');
+  });
+
+  it('accepts the pre-use inspection of the last piece beyond 2,000 pieces in first_last mode', async () => {
+    const { sessionId } = await createFirstLastSession(2001);
+    const measurementActorAuthenticationId = await authenticateActor(sessionId);
+    const instrument = await createTestMeasuringInstrumentWithTag();
+    const preUse = (entryIndex: number) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/part-measurement/self-inspection/sessions/${sessionId}/entries/${entryIndex}/instrument-usages/pre-use-inspection`,
+        headers: { 'x-client-key': kioskClient.apiKey },
+        payload: { instrumentTagUid: instrument.rfidTagUid, measurementActorAuthenticationId }
+      });
+
+    for (const notRequired of [1999, 2001]) {
+      const rejected = await preUse(notRequired);
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().message).toBe('入力件番号が範囲外です');
+    }
+    expect((await preUse(2000)).statusCode).toBe(200);
+    expect(await prisma.selfInspectionLotEntry.findMany({ where: { sessionId }, select: { entryIndex: true } })).toEqual([
+      { entryIndex: 2000 }
+    ]);
   });
 
   it('lists draft-only sessions as in_progress with completedEntryCount 0', async () => {
