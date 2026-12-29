@@ -506,7 +506,7 @@ const tbClear = async (id) => {
 };
 /** 前の組が消した棒がまだ残っていれば、消えるまで待つ。消えなければこの組は始めない(消す要求が途中で届くと、操作が古い版で断られる) */
 const tbLeftGone = async () => {
-  for (const id of [...C.tbLeft]) { C.tbLeft.delete(id); await until('前の組のテスト加工の棒の片付け', async () => (await tbRow(id)).gone, Boolean, 60_000); }
+  for (const id of [...C.tbLeft]) { await until('前の組のテスト加工の棒の片付け', async () => (await tbRow(id)).gone, Boolean, 60_000); C.tbLeft.delete(id); }
 };
 /** 棒をダブルタップする。保存中で押せない棒は「待たせた」と数え、押せるようになってから押し直す */
 const tbDoubleTap = async (id) => {
