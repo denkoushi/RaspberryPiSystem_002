@@ -9,6 +9,7 @@ import { loadExistingSupplementsByKey, runOrderSupplementReplacementTransaction 
 import { splitSupplementUpdates } from '../order-supplement-sync.updates.js';
 import { ProductionScheduleOrderSupplementSyncService } from '../order-supplement-sync.service.js';
 import { lockSessakuPieceParts } from '../sessaku-pieces/piece-key.js';
+import { completeSelfInspectionSession } from '../../part-measurement/self-inspection/use-cases/session-completion.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 
@@ -16,7 +17,16 @@ const MAIN_DASHBOARD_ID = PRODUCTION_SCHEDULE_DASHBOARD_ID;
 const SUPPLEMENT_DASHBOARD_ID = PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID;
 const DATA_HASH_PREFIX = 'order-supplement-split-sync';
 
+const GROW_FHINCD = 'SYNC-GROW-FULL';
+const GROW_SINGLE_FHINCD = 'SYNC-GROW-SINGLE';
+
+async function cleanupGrowSessions(): Promise<void> {
+  await prisma.selfInspectionSession.deleteMany({ where: { fhincd: { in: [GROW_FHINCD, GROW_SINGLE_FHINCD] } } });
+  await prisma.partMeasurementTemplate.deleteMany({ where: { fhincd: { in: [GROW_FHINCD, GROW_SINGLE_FHINCD] } } });
+}
+
 async function cleanupFixtures(): Promise<void> {
+  await cleanupGrowSessions();
   const rows = await prisma.csvDashboardRow.findMany({
     where: {
       dataHash: { startsWith: DATA_HASH_PREFIX },
@@ -724,5 +734,47 @@ describe('order-supplement-sync.service (integration)', () => {
       select: { id: true },
     });
     expect(retainedRows.map((row) => row.id)).toEqual([sourceRows[0]?.id]);
+  });
+
+  it('全数の未完了の検査だけ、指示数の増加で必要件数が増え、増えた分を検査するまで完了できない', async () => {
+    const mode = (selfInspectionMode: 'FULL' | 'SINGLE') => ({
+      fhincd: selfInspectionMode === 'FULL' ? GROW_FHINCD : GROW_SINGLE_FHINCD,
+      processGroup: 'CUTTING' as const, resourceCd: 'T021', name: '全数増加テスト', version: 1, isActive: true,
+      selfInspectionMode,
+    });
+    const full = await prisma.partMeasurementTemplate.create({ data: mode('FULL') });
+    const single = await prisma.partMeasurementTemplate.create({ data: mode('SINGLE') });
+    const make = async (productNo: string, template: typeof full, source: string, extra = {}) => {
+      const pair = await createPair(productNo);
+      await service.syncFromSupplementDashboard();
+      await setSource(pair, source);
+      const session = await prisma.selfInspectionSession.create({
+        data: {
+          sessionBusinessKey: `sync-grow-${productNo}`, templateId: template.id, productNo, processGroup: 'CUTTING',
+          resourceCd: 'T021', scheduleRowId: pair.main.id, fseiban: 'SYNC-CHANGE', fhincd: template.fhincd,
+          fhinmei: 'テスト', plannedQuantity: 5, expectedEntryCount: 5, startedAt: new Date(), ...extra,
+        },
+      });
+      return session;
+    };
+    const active = await make('9000000050', full, '8');
+    const done = await make('9000000051', full, '8', { completedAt: new Date() });
+    const notFull = await make('9000000052', single, '8');
+    const shrunk = await make('9000000053', full, '3');
+    await prisma.selfInspectionLotEntry.createMany({
+      data: [0, 1, 2, 3, 4].map((entryIndex) => ({ sessionId: active.id, entryIndex })),
+    });
+
+    await service.syncFromSupplementDashboard();
+
+    const read = (id: string) => prisma.selfInspectionSession.findUniqueOrThrow({ where: { id } });
+    expect(await read(active.id)).toMatchObject({ plannedQuantity: 8, expectedEntryCount: 8, updatedAt: active.updatedAt });
+    expect(await prisma.selfInspectionLotEntry.count({ where: { sessionId: active.id } })).toBe(5);
+    for (const unchanged of [done, notFull, shrunk]) {
+      expect(await read(unchanged.id)).toMatchObject({ plannedQuantity: 5, expectedEntryCount: 5 });
+    }
+    await expect(completeSelfInspectionSession(active.id)).rejects.toMatchObject({
+      message: '必要件数に達していないため完了できません',
+    });
   });
 });
