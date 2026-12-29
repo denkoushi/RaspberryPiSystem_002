@@ -1,6 +1,6 @@
 import { SESSAKU_PIECE_LIMIT, sessakuPieceLimitMessage, type GrindingPlanningBoardCategory, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { isAxiosError } from 'axios';
-import { createContext, useCallback, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { createContext, useCallback, useLayoutEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
 
 import { reportSessakuPieceError } from '../errorTelemetry';
 
@@ -31,6 +31,11 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
   localBase?: Confirmed;
 }) {
   const { gate, outbox, localOperationEnabled } = usePlanningBoardOffline();
+  const subscribeRefusal = outbox?.subscribeRefusal;
+  // A queued split the server refuses is dropped later, so this is where the operator hears why.
+  useLayoutEffect(() => {
+    if (localOperationEnabled) return subscribeRefusal?.(() => notify(sessakuPieceLimitMessage, 'error'));
+  }, [localOperationEnabled, subscribeRefusal, notify]);
   const splitPieces = pieceMutations.split.mutateAsync; const mergePieces = pieceMutations.merge.mutateAsync;
   return useCallback(async (items: GrindingPlanningBoardItem[], quantities?: number[], opMutation?: { fromOpNo?: number }) => {
     if (!gate.attemptLocal()) return;
@@ -45,8 +50,8 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
     if (!item) throw new Error('Missing piece item');
     const parentItemId = item.parentItemId ?? item.itemId;
     if (quantities) {
-      // The local queue drops a refused split without a reason, so say it before saving.
-      // Rows of one piece split by operation share its pieceId. Completed pieces of an earlier load are not here; the server counts those.
+      // Count what is loaded before saving. Completed pieces dropped by a later read are missed; the server refuses those, and a local terminal hears it from its queue.
+      // Rows of one piece split by operation share its pieceId.
       const others = new Set([...currentItemsRef.current, ...hiddenCompletedItems].flatMap(row => row.kind === 'piece' && row.parentItemId === parentItemId && row.pieceId !== item.pieceId ? [row.pieceId] : []));
       if (others.size + quantities.length > SESSAKU_PIECE_LIMIT) throw new Error(sessakuPieceLimitMessage);
     }

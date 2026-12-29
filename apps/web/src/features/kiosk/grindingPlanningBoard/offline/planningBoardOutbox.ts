@@ -219,7 +219,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   canSend(op: Operation, publish?: (apply: () => void) => void): Promise<boolean>;
   current(op: Operation): boolean;
   send(op: Operation, base: Board): Promise<Result>;
-  saved?(op: Operation, result: Result): void;
+  saved?(op: Operation, result: Result): void; refused?(op: Operation): void;
   changed(data: OutboxData): void;
 }) {
   type Check = { started: number; generation?: number; answer: Promise<boolean>; apply?: () => void };
@@ -418,7 +418,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             }
             rewriteRestorePositions(d);
           });
-          if (!retry) { reportDecision(log); continue; }
+          if (!retry) { reportDecision(log); if (op.error === 'PIECE_LIMIT_EXCEEDED') options.refused?.(op); continue; }
           op = data.operations.find(o => o.sequence === sequence)!;
         }
         if (!options.current(op)) return;
