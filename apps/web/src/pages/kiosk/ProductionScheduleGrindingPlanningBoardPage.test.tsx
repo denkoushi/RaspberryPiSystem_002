@@ -4052,16 +4052,17 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(mocks.overrides).not.toHaveBeenCalled();
       fireEvent.click(editor().getByRole('button', { name: '適用' }));
     }
-    if (conflict === 'unread') {
-      await waitFor(() => expect(onError).toHaveBeenCalledOnce());
-      expect(within(row()).queryByText('今日中')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
-    }
     if (conflict) {
       expect(await screen.findAllByText(conflict === 'unread' ? '最新状態を取得できなかったため保存しませんでした' : 'ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
       expect(onError).toHaveBeenCalledOnce();
       expect(mocks.overrides).not.toHaveBeenCalled();
-      if (conflict !== 'unread') expect(within(row()).queryByText('今日中')).not.toBeInTheDocument();
+      expect(within(row()).queryByText('今日中')).not.toBeInTheDocument();
+      if (conflict === 'unread') {
+        expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeVisible();
+        if (action === '一括変更') expect(editor().getByRole('button', { name: '資源CD 584へ変更' })).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
+        expect(screen.getByText('最新状態を取得できなかったため保存しませんでした')).toBeVisible();
+      }
     } else {
       await waitFor(() => expect(mocks.overrides).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         laneRevisions: expect.objectContaining({ '305': 'new' }),

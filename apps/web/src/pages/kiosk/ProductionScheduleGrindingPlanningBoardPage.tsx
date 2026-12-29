@@ -725,7 +725,7 @@ export function PlanningBoardPage() {
               : feedbackKind === 'processing' ? 'bg-sky-950 text-sky-100'
                 : 'bg-emerald-950 text-emerald-100'
           }`} role="status">
-            <span className="min-w-0 flex-1 truncate">{showRetry ? planningBoardReadFailedMessage : notice}</span>
+            <span className="min-w-0 flex-1 truncate">{showRetry && !(notice && isPlanningBoardHeldBackMessage(notice)) ? planningBoardReadFailedMessage : notice}</span>
             {showRetry ? (
               <button type="button" className="h-11 w-11 shrink-0 rounded text-lg text-emerald-100" onClick={() => void refreshAfterOrderConflict()} aria-label="最新状態を取得">↻</button>
             ) : null}
