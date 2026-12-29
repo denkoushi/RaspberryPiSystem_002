@@ -1,9 +1,10 @@
-import { addPlanningBoardVersion, compareNullableIsoDate, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, planningBoardChunkKey, planningBoardRankBand } from '@raspi-system/shared-types';
+import { addPlanningBoardVersion, compareNullableIsoDate, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, PLANNING_BOARD_VERSION_LIMIT, planningBoardChunkKey, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import { getResolvedClientKey } from '../../../../api/client';
 import { comparePlanningBoardItemPosition, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate } from '../sortGrindingPlanningBoardItems';
 import { internPlanningBoardItem } from '../usePlanningBoardQueryData';
 
+import type { KioskGrindingPlanningBoardQuery as Query } from '../../../../api/client';
 import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Changes,
   GrindingPlanningBoardFields as Fields, GrindingPlanningBoardItem as Item, GrindingPlanningBoardResponse as Board
@@ -11,6 +12,8 @@ import type {
 
 export const MAX_SAVED_PLANNING_BOARD_SCOPES = 8;
 export class StaleBoardRead extends Error {}
+export const supportsBoardChanges = ({ completionFilter, includeMountedSeibans, fseibans }: Pick<Query, 'completionFilter' | 'includeMountedSeibans' | 'fseibans'>) =>
+  completionFilter !== 'complete' && !includeMountedSeibans && !fseibans?.length;
 export type SeibanGroups = ReadonlyMap<string, readonly Item[]>;
 type Chunk = Changes['chunks'][number] & { groups: SeibanGroups };
 type Saved = {
@@ -169,6 +172,20 @@ export class PlanningBoardChanges {
     if (this.scopes.size > MAX_SAVED_PLANNING_BOARD_SCOPES) this.scopes.delete(this.scopes.keys().next().value!);
   }
 
+  hasScope(scope: string) {
+    this.device();
+    return this.scopes.has(scope);
+  }
+
+  seedPages(scope: string, board: Board, pages: Board['boardVersions'][]) {
+    this.device();
+    const next = this.fromPages(board, pages);
+    if (!next) return false;
+    remember(board, next.chunks, next.fieldVersions);
+    this.retain(scope, next);
+    return true;
+  }
+
   private fromPages(board: Board, pages: Board['boardVersions'][]) {
     const first = pages[0];
     if (!first?.fieldVersions || !Number.isInteger(first.chunkCount) || first.chunkCount <= 0) return false;
@@ -180,7 +197,7 @@ export class PlanningBoardChanges {
       if (page?.chunkCount !== chunks.length) return false;
       for (const { index, sum, fseibans } of page.parts) {
         const chunk = chunks[index];
-        if (!chunk || !Number.isSafeInteger(sum) || sum < 0 || sum >= 2 ** 48) return false;
+        if (!chunk || !Number.isSafeInteger(sum) || sum < 0 || sum >= PLANNING_BOARD_VERSION_LIMIT) return false;
         chunk.version = String(addPlanningBoardVersion(Number(chunk.version), sum));
         for (const key of fseibans) {
           if (byKey.has(key) && byKey.get(key) !== chunk) return false;

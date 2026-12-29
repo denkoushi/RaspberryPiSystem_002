@@ -8,8 +8,9 @@ export const GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE = 3840;
 
 /** 一覧を分けるかたまりの鍵。製番の無い行は、行の番号。 */
 export const planningBoardChunkKey = (item: { fseiban: string; itemId: string }) => item.fseiban || item.itemId;
+export const PLANNING_BOARD_VERSION_LIMIT = 2 ** 48;
 /** かたまりの版は、行の版(48ビット)の合計。足す順によらないので、ページごとの合計を足しても同じになる。 */
-export const addPlanningBoardVersion = (sum: number, version: number) => (sum + version) % 2 ** 48;
+export const addPlanningBoardVersion = (sum: number, version: number) => (sum + version) % PLANNING_BOARD_VERSION_LIMIT;
 export const GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ID_LIMIT = 20_000;
 /** Items one overrides request may change, such as bars that an automatic reorder moves to another resource. */
 export const GRINDING_PLANNING_BOARD_OVERRIDE_ITEM_LIMIT = 2000;

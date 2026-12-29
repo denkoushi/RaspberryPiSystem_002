@@ -1,8 +1,18 @@
+import {
+  GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE,
+  type GrindingPlanningBoardChangesRequest, type GrindingPlanningBoardItem, type GrindingPlanningBoardResponse
+} from '@raspi-system/shared-types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { planningBoardSeibanGroups } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardChanges';
+import { changesFixture } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardChangesFixture';
+import { usePlanningBoardPageData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageData';
 import { usePlanningBoardWriteQueue } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
+import { usePalletShelfColumns } from '../../features/pallet-tracking/usePalletShelfColumns';
+import { getKioskGrindingPlanningBoardChanges } from '../domains/production-schedule/grinding-planning-board';
+import { api } from '../http';
 import { productionScheduleQueryKeys } from '../queryKeys/productionSchedule';
 
 import {
@@ -13,16 +23,23 @@ import {
   useUpdateKioskGrindingPlanningBoardSeibanOrder
 } from './production-schedule';
 
-import type { GrindingPlanningBoardItem, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
 
-const mocks = vi.hoisted(() => ({ getBoard: vi.fn(), getLoad: vi.fn(), updateOrder: vi.fn(), updateArrival: vi.fn(), updateFirstArrival: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  changes: vi.fn(), signals: [] as AbortSignal[], identity: vi.fn(), getBoard: vi.fn(), getLoad: vi.fn(), updateOrder: vi.fn(), updateArrival: vi.fn(), updateFirstArrival: vi.fn() }));
 
 vi.mock('../../api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/client')>();
   return {
     ...original,
+    getResolvedClientKey: mocks.identity,
     getKioskGrindingPlanningBoard: mocks.getBoard,
+    getKioskGrindingPlanningBoardChanges: (params: unknown, body: unknown, signal: AbortSignal) => {
+      mocks.signals.push(signal);
+      return mocks.changes(params, body);
+    },
+    getKioskGrindingPlanningBoardResourceCapacity: async () => ({ dailyHoursByResource: {} }),
+    getKioskGrindingPlanningBoardResourceMinutes: async () => ({ ownSourceResourceCds: [], values: [] }),
     getKioskGrindingPlanningBoardLoad: mocks.getLoad,
     updateKioskGrindingPlanningBoardArrival: mocks.updateArrival,
     updateKioskGrindingPlanningBoardFirstProcessArrival: mocks.updateFirstArrival,
@@ -91,11 +108,400 @@ function wrapper(client = new QueryClient({ defaultOptions: { queries: { retry: 
   return QueryClientWrapper;
 }
 
+const resource = { category: 'grinding', view: 'resource', completionFilter: 'incomplete' } as const;
+const resourceBoard = (ids: string[], overrides: Partial<GrindingPlanningBoardResponse> = {}) =>
+  response(ids.map(item), null, { view: 'resource', ...overrides });
+const reply = (board: GrindingPlanningBoardResponse) =>
+  async (_params: unknown, body: GrindingPlanningBoardChangesRequest) => changesFixture(board, body);
+const maxItems = GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE;
+function versioned(board: GrindingPlanningBoardResponse) {
+  return { ...board, boardVersions: { chunkCount: 1, fieldVersions: changesFixture(board).fieldVersions,
+    parts: [{ index: 0, sum: Number(board.items[0]!.itemId), fseibans: board.items.map(row => row.fseiban) }] } };
+}
+
 describe('useKioskGrindingPlanningBoardProgressive', () => {
   beforeEach(() => {
     mocks.getBoard.mockReset();
+    mocks.changes.mockReset();
+    mocks.signals.length = 0;
+    mocks.identity.mockReset().mockReturnValue('device-a');
     mocks.getLoad.mockReset();
     mocks.updateOrder.mockReset();
+  });
+
+
+  it('changesにはGETと同じ絞り込みだけを送る', async () => {
+    const filters = { ...resource, plant: 'sendai', scheduleSource: 'both', dueSource: 'scaw', includePieces: true } as const;
+    const { signal } = new AbortController();
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: changesFixture(resourceBoard([])) });
+    try {
+      await getKioskGrindingPlanningBoardChanges({ ...filters, boardVersions: 1, cursor: 160, pageSize: 160, snapshotId: 'old' }, { maxItems }, signal);
+      expect(post).toHaveBeenCalledWith('/kiosk/production-schedule/grinding-planning-board/changes',
+        { maxItems }, { params: { ...filters, includeLoad: false }, signal });
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  it('GET全件表示後は裏読みせず、次の再取得で変更製番だけを替える', async () => {
+    const tail = deferred<GrindingPlanningBoardResponse>();
+    const first = versioned(resourceBoard(['1'], { nextCursor: '1' }));
+    const second = { ...item('2'), fseiban: '26-1042' };
+    const updated = resourceBoard(['1'], { items: [item('1'), { ...second, arrived: true }] });
+    mocks.getBoard.mockResolvedValueOnce(first).mockReturnValueOnce(tail.promise);
+    mocks.changes.mockImplementation(reply(updated));
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource, { refetchIntervalMs: false }),
+      { wrapper: wrapper(), reactStrictMode: true });
+    await waitFor(() => expect(hook.result.current.isAppending).toBe(true));
+    expect(hook.result.current.data?.items).toEqual([item('1')]);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { tail.resolve(versioned(resourceBoard([], { items: [second] }))); });
+      expect(hook.result.current.isComplete).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(61000); });
+    } finally {
+      vi.useRealTimers();
+    }
+    const before = hook.result.current.data!;
+    expect(before.items).toEqual([item('1'), second]);
+    const group = planningBoardSeibanGroups(before)?.get('26-1041');
+    expect(group).toEqual([item('1')]);
+    expect(mocks.changes).not.toHaveBeenCalled();
+    expect(mocks.getBoard.mock.calls.map(([params]) => params.boardVersions)).toEqual([1, 1]);
+    mocks.getBoard.mockClear();
+    await hook.result.current.refetch();
+    expect(mocks.changes).toHaveBeenCalledTimes(1);
+    expect(mocks.changes).toHaveBeenCalledWith(resource, {
+      maxItems, chunkVersions: ['3'], fieldVersions: first.boardVersions.fieldVersions
+    });
+    expect(mocks.getBoard).not.toHaveBeenCalled();
+    const after = hook.result.current.data!;
+    expect(after.items[0]).toBe(before.items[0]);
+    expect(planningBoardSeibanGroups(after)?.get('26-1041')).toBe(group);
+    expect(after.items[1]).toMatchObject({ fseiban: second.fseiban, arrived: true });
+  });
+
+  it.each(['first', 'tail'])('版がないページがあれば再取得はGETのまま %s', async missing => {
+    const first = resourceBoard(['1'], { nextCursor: '1' });
+    mocks.getBoard.mockResolvedValueOnce(missing === 'first' ? first : versioned(first))
+      .mockResolvedValueOnce(resourceBoard(['2'])).mockResolvedValueOnce(resourceBoard(['3'], { snapshotId: 'fresh' }));
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    await hook.result.current.refetch();
+    expect(hook.result.current.data?.items).toEqual([item('3')]);
+    expect(mocks.getBoard).toHaveBeenCalledTimes(3);
+    expect(mocks.changes).not.toHaveBeenCalled();
+  });
+
+  it.each(['refetch', 'invalidate', 'interval'])('%sは版つきで読み、行と製番の組を画面へ渡す', async trigger => {
+    const initial = resourceBoard(['1', '2']);
+    const updated = resourceBoard(['1', '3']);
+    mocks.getBoard.mockResolvedValue(versioned(initial));
+    mocks.changes.mockImplementation(reply(updated));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryKey = productionScheduleQueryKeys.grindingPlanningBoard(resource);
+    const hook = renderHook(({ interval }: { interval: number | false }) => {
+      const board = useKioskGrindingPlanningBoardProgressive(resource, { refetchIntervalMs: interval });
+      const page = usePlanningBoardPageData(board.data && { ...board.data }, 'resource');
+      return { board, page };
+    }, { initialProps: { interval: false }, wrapper: wrapper(client) });
+    await waitFor(() => expect(hook.result.current.board.isComplete).toBe(true));
+    const before = hook.result.current.board.data!;
+    if (trigger === 'interval') {
+      vi.useFakeTimers();
+      try {
+        hook.rerender({ interval: 30000 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(30001); });
+      } finally {
+        vi.useRealTimers();
+      }
+    } else if (trigger === 'invalidate') {
+      await client.invalidateQueries({ queryKey });
+    } else {
+      await hook.result.current.board.refetch();
+    }
+    await waitFor(() => expect(hook.result.current.board.data?.items[1]?.itemId).toBe('3'));
+    const next = hook.result.current.board.data!;
+    expect(next.items[0]).toBe(before.items[0]);
+    expect(next.snapshotId).not.toBe(before.snapshotId);
+    expect(next.nextCursor).toBeNull();
+    expect(client.getQueryData(queryKey)).toBe(next);
+    expect(hook.result.current.page.data?.items).toBe(next.items);
+    expect(planningBoardSeibanGroups(next)?.get('26-1041')).toEqual(next.items);
+    const { fieldVersions } = changesFixture(initial);
+    expect(mocks.changes).toHaveBeenCalledWith(resource, { maxItems, chunkVersions: ['1'], fieldVersions });
+    expect(mocks.getBoard).toHaveBeenCalledTimes(1);
+    expect(mocks.changes).toHaveBeenCalledTimes(1);
+    hook.unmount();
+  });
+
+  it('completeまで表示とrefetchの完了を待つ', async () => {
+    const initial = resourceBoard(['1']);
+    const partial = changesFixture(resourceBoard(['2']));
+    const last = deferred<ReturnType<typeof changesFixture>>();
+    mocks.getBoard.mockResolvedValue(versioned(initial));
+    mocks.changes
+      .mockResolvedValueOnce({ ...partial, complete: false }).mockReturnValueOnce(last.promise);
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    const previous = hook.result.current.data;
+    const finished = vi.fn();
+    const refresh = hook.result.current.refetch().then(finished);
+    await waitFor(() => expect(mocks.changes).toHaveBeenCalledTimes(2));
+    expect(mocks.changes).toHaveBeenLastCalledWith(resource, {
+      maxItems, chunkVersions: [partial.chunks[0]!.version], fieldVersions: partial.fieldVersions
+    });
+    expect(hook.result.current.data).toBe(previous);
+    expect(finished).not.toHaveBeenCalled();
+    await act(async () => { last.resolve(changesFixture(resourceBoard(['3']))); });
+    await refresh;
+    expect(finished).toHaveBeenCalledWith(expect.objectContaining({ isError: false, data: hook.result.current.data }));
+    expect(hook.result.current.data?.items).toEqual([item('3')]);
+  });
+
+  it('版つきの再取得が失敗したら前の盤面を残す', async () => {
+    const failure = new Error('refresh');
+    mocks.getBoard.mockResolvedValue(versioned(resourceBoard(['2'])));
+    mocks.changes.mockRejectedValueOnce(failure);
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    const previous = hook.result.current.data;
+    expect(await hook.result.current.refetch()).toMatchObject({ isError: true, error: failure });
+    expect(mocks.changes).toHaveBeenCalledWith(resource, expect.objectContaining({ chunkVersions: ['2'] }));
+    await waitFor(() => expect(hook.result.current.isError).toBe(true));
+    expect(hook.result.current.data).toBe(previous);
+    expect(hook.result.current.appendError).toBeNull();
+    expect(mocks.getBoard).toHaveBeenCalledTimes(1);
+  });
+
+  it('版つきの再取得が失敗したら次はGETで全件を読み、また変更製番だけに戻る', async () => {
+    const tail = deferred<GrindingPlanningBoardResponse>();
+    mocks.getBoard.mockResolvedValueOnce(versioned(resourceBoard(['1', '2'])))
+      .mockResolvedValueOnce(versioned(resourceBoard(['3'], { nextCursor: '1' }))).mockReturnValueOnce(tail.promise);
+    mocks.changes.mockRejectedValueOnce(new Error('404')).mockImplementation(reply(resourceBoard(['5'])));
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    const previous = hook.result.current.data;
+    await hook.result.current.refetch();
+    let reading!: ReturnType<typeof hook.result.current.refetch>;
+    act(() => { reading = hook.result.current.refetch(); });
+    await waitFor(() => expect(mocks.getBoard).toHaveBeenCalledTimes(3));
+    expect(hook.result.current.data).toBe(previous);
+    await act(async () => { tail.resolve(versioned(resourceBoard(['4']))); });
+    await reading;
+    expect(hook.result.current.data?.items.map(row => row.itemId)).toEqual(['3', '4']);
+    expect(hook.result.current.isError).toBe(false);
+    expect(mocks.getBoard.mock.calls.map(([params]) => params.boardVersions)).toEqual([1, 1, 1]);
+    expect(mocks.changes).toHaveBeenCalledTimes(1);
+    await hook.result.current.refetch();
+    expect(mocks.getBoard).toHaveBeenCalledTimes(3);
+    expect(mocks.changes).toHaveBeenLastCalledWith(resource, expect.objectContaining({ chunkVersions: ['7'] }));
+    await waitFor(() => expect(hook.result.current.data?.items.map(row => row.itemId)).toEqual(['5']));
+  });
+
+  it('版つきの先行refetchを追い越しても最新の版だけを残す', async () => {
+    const slow = deferred<ReturnType<typeof changesFixture>>();
+    const latest = resourceBoard(['3']);
+    mocks.getBoard.mockResolvedValue(versioned(resourceBoard(['1'])));
+    mocks.changes.mockReturnValueOnce(slow.promise).mockImplementation(reply(latest));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 3, retryDelay: 0 } } });
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper(client) });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    const first = hook.result.current.refetch();
+    await waitFor(() => expect(mocks.changes).toHaveBeenCalledTimes(1));
+    await hook.result.current.refetch();
+    await act(async () => {
+      slow.resolve(changesFixture(resourceBoard(['2'])));
+    });
+    await first;
+    const shown = hook.result.current.data!;
+    expect(shown.items).toEqual(latest.items);
+    await hook.result.current.refetch();
+    expect(mocks.changes).toHaveBeenCalledTimes(3);
+    expect(mocks.changes).toHaveBeenLastCalledWith(resource, expect.objectContaining({
+      chunkVersions: [changesFixture(latest).chunks[0]!.version]
+    }));
+    expect(hook.result.current.data?.items).toBe(shown.items);
+    expect(hook.result.current.data?.snapshotId).not.toBe(shown.snapshotId);
+    expect(hook.result.current.isError).toBe(false);
+  });
+
+  it('A→B→Aで条件ごとに版を分ける', async () => {
+    const a = resourceBoard(['1']);
+    const a2 = resourceBoard(['3']);
+    const b = resourceBoard(['2'], { category: 'cutting' });
+    mocks.getBoard.mockResolvedValueOnce(versioned(a)).mockResolvedValueOnce(versioned(b));
+    mocks.changes.mockImplementationOnce(reply(a2)).mockImplementationOnce(reply(a2)).mockImplementationOnce(reply(b));
+    const hook = renderHook(({ category }: { category: 'grinding' | 'cutting' }) =>
+      useKioskGrindingPlanningBoardProgressive({ ...resource, category }),
+    { wrapper: wrapper(), initialProps: { category: 'grinding' } });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    hook.rerender({ category: 'cutting' });
+    await waitFor(() => expect(hook.result.current.data?.items).toEqual(b.items));
+    hook.rerender({ category: 'grinding' });
+    await waitFor(() => expect(hook.result.current.data?.items).toEqual(a.items));
+    await hook.result.current.refetch();
+    expect(mocks.changes).toHaveBeenCalledWith(resource, expect.objectContaining({ chunkVersions: ['1'] }));
+    expect(hook.result.current.data?.items).toEqual([item('3')]);
+    await hook.result.current.refetch();
+    expect(mocks.changes).toHaveBeenNthCalledWith(2, resource,
+      expect.objectContaining({ chunkVersions: [changesFixture(a2).chunks[0]!.version] }));
+    hook.rerender({ category: 'cutting' });
+    await waitFor(() => expect(hook.result.current.data?.items).toEqual(b.items));
+    await hook.result.current.refetch();
+    expect(mocks.changes).toHaveBeenLastCalledWith({ ...resource, category: 'cutting' },
+      expect.objectContaining({ chunkVersions: ['2'] }));
+    expect(mocks.changes).toHaveBeenCalledTimes(3);
+    expect(mocks.getBoard).toHaveBeenCalledTimes(2);
+  });
+
+  it('別条件の同時再取得が互いを再試行させない', async () => {
+    const cutting = { ...resource, category: 'cutting' } as const;
+    const a = resourceBoard(['1']);
+    const b = resourceBoard(['2'], { category: 'cutting' });
+    mocks.getBoard.mockResolvedValueOnce(versioned(a)).mockResolvedValueOnce(versioned(b));
+    const hook = renderHook(() => ({
+      a: useKioskGrindingPlanningBoardProgressive(resource),
+      b: useKioskGrindingPlanningBoardProgressive(cutting)
+    }), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.a.isComplete && hook.result.current.b.isComplete).toBe(true));
+    const slow = deferred<ReturnType<typeof changesFixture>>();
+    mocks.changes.mockReturnValueOnce(slow.promise)
+      .mockImplementationOnce(reply(resourceBoard(['4'], { category: 'cutting' })));
+    const first = hook.result.current.a.refetch();
+    await hook.result.current.b.refetch();
+    await act(async () => { slow.resolve(changesFixture(resourceBoard(['3']))); });
+    await first;
+    expect(hook.result.current.a.data?.items).toEqual([item('3')]);
+    expect(hook.result.current.b.data?.items).toEqual([item('4')]);
+    expect(mocks.changes).toHaveBeenCalledTimes(2);
+  });
+
+  it('版つきの再取得中の端末識別変更をエラーにせず版なしで取り直す', async () => {
+    const slow = deferred<ReturnType<typeof changesFixture>>();
+    mocks.getBoard.mockResolvedValue(versioned(resourceBoard(['1'])));
+    mocks.changes.mockReturnValueOnce(slow.promise)
+      .mockImplementation(reply(resourceBoard(['3'])));
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    const refresh = hook.result.current.refetch();
+    await waitFor(() => expect(mocks.changes).toHaveBeenCalledTimes(1));
+    mocks.identity.mockReturnValue('device-b');
+    await act(async () => { slow.resolve(changesFixture(resourceBoard(['2']))); });
+    expect(await refresh).toMatchObject({ isError: false, data: { items: [item('3')] } });
+    expect(hook.result.current.isError).toBe(false);
+    expect(mocks.changes.mock.calls.map(([, body]) => body)).toEqual([
+      expect.objectContaining({ chunkVersions: expect.any(Array) }), { maxItems }]);
+  });
+
+  it('再取得中に端末識別が続けて変わったら前の盤面を成功として返さない', async () => {
+    mocks.getBoard.mockResolvedValue(versioned(resourceBoard(['1'])));
+    mocks.changes.mockImplementation(reply(resourceBoard(['1'])));
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    const first = deferred<ReturnType<typeof changesFixture>>();
+    const second = deferred<ReturnType<typeof changesFixture>>();
+    mocks.changes.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const refresh = hook.result.current.refetch();
+    await waitFor(() => expect(mocks.changes).toHaveBeenCalledTimes(1));
+    mocks.identity.mockReturnValue('device-b');
+    await act(async () => { first.resolve(changesFixture(resourceBoard(['2']))); });
+    await waitFor(() => expect(mocks.changes).toHaveBeenCalledTimes(2));
+    mocks.identity.mockReturnValue('device-c');
+    await act(async () => { second.resolve(changesFixture(resourceBoard(['3']))); });
+    expect(await refresh).toMatchObject({ isError: true });
+    expect(hook.result.current.data?.items).toEqual([item('1')]);
+  });
+
+  it('条件の切り替えと新しい再取得は前の読みの通信を止める', async () => {
+    mocks.getBoard.mockResolvedValue(versioned(resourceBoard(['1'])));
+    mocks.changes.mockReturnValue(new Promise(() => {}));
+    const hook = renderHook(({ params }) => useKioskGrindingPlanningBoardProgressive(params),
+      { wrapper: wrapper(), initialProps: { params: resource } });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    void hook.result.current.refetch();
+    await waitFor(() => expect(mocks.changes).toHaveBeenCalledTimes(1));
+    void hook.result.current.refetch();
+    await waitFor(() => expect(mocks.changes).toHaveBeenCalledTimes(2));
+    expect([mocks.signals[0]!.aborted, mocks.signals[1]!.aborted]).toEqual([true, false]);
+    hook.rerender({ params: { ...resource, dueSource: 'scaw' } });
+    expect(mocks.signals[1]!.aborted).toBe(true);
+  });
+
+  it('追補失敗とSTALEの後はGETの先頭から読む', async () => {
+    const first = resourceBoard(['1'], { nextCursor: '160' });
+    const stale = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_SNAPSHOT' } } };
+    mocks.getBoard.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('append'))
+      .mockResolvedValueOnce({ ...first, snapshotId: 'second' }).mockRejectedValueOnce(stale)
+      .mockResolvedValueOnce(resourceBoard(['3'], { snapshotId: 'third' }));
+    mocks.changes.mockImplementation(reply(resourceBoard(['3'])));
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(resource), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.appendError).toBeTruthy());
+    expect(mocks.changes).not.toHaveBeenCalled();
+    await hook.result.current.refetch();
+    expect(mocks.getBoard.mock.calls.map(([params]) => params.cursor)).toEqual([undefined, 160, undefined, 160, undefined]);
+    expect(hook.result.current.data?.items).toEqual([item('3')]);
+    expect(mocks.changes).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...resource, completionFilter: 'complete' }, { ...resource, includeMountedSeibans: true },
+    { ...resource, fseibans: ['26-1041'] }, { ...resource, view: 'seiban' }
+  ] as const)('対象外の条件はGETだけで読む %j', async params => {
+    mocks.getBoard.mockResolvedValueOnce(resourceBoard(['1']))
+      .mockResolvedValueOnce(resourceBoard(['2'], { snapshotId: 'second' }));
+    const hook = renderHook(() => useKioskGrindingPlanningBoardProgressive(params), { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    await hook.result.current.refetch();
+    expect(hook.result.current.data?.items).toEqual([item('2')]);
+    expect(mocks.getBoard).toHaveBeenCalledTimes(2);
+    expect(mocks.changes).not.toHaveBeenCalled();
+  });
+
+  it('changesのrevision変更時だけ保存側の指定を尊重して負荷を取り直す', async () => {
+    const initial = resourceBoard(['1']);
+    mocks.getBoard.mockResolvedValue(versioned(initial));
+    mocks.getLoad.mockResolvedValue({ load: [], unknownRequiredMinutesCount: 0 });
+    mocks.changes.mockImplementation(reply(initial));
+    const hook = renderHook(() => {
+      const board = useKioskGrindingPlanningBoardProgressive(resource);
+      useKioskGrindingPlanningBoardLoad('grinding');
+      return board;
+    }, { wrapper: wrapper() });
+    await waitFor(() => expect(hook.result.current.isComplete).toBe(true));
+    await hook.result.current.refetch();
+    expect(mocks.getLoad).toHaveBeenCalledTimes(1);
+    mocks.changes.mockImplementation(reply(resourceBoard(['2'], { sourceRevision: 'r2' })));
+    await hook.result.current.refetch({ loadAlreadyInvalidated: true });
+    mocks.changes.mockImplementation(reply(resourceBoard(['3'], { sourceRevision: 'r3' })));
+    await hook.result.current.refetch({ loadUnaffectedRevision: 'r3' });
+    expect(mocks.getLoad).toHaveBeenCalledTimes(1);
+    mocks.changes.mockImplementation(reply(resourceBoard(['4'], { sourceRevision: 'r4' })));
+    await hook.result.current.refetch({ loadUnaffectedRevision: 'r3' });
+    expect(mocks.getLoad).toHaveBeenCalledTimes(2);
+    expect(mocks.getBoard).toHaveBeenCalledTimes(1);
+  });
+
+  it('パレット棚の列を維持し、読み直し失敗を伝える', async () => {
+    const initial = resourceBoard(['1']);
+    const updated = resourceBoard(['2']);
+    mocks.getBoard.mockResolvedValue(versioned(initial));
+    mocks.changes.mockImplementationOnce(reply(updated))
+      .mockRejectedValueOnce(new Error('refresh'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hook = renderHook(() => usePalletShelfColumns('grinding'), { wrapper: wrapper(client) });
+    const columns = () => hook.result.current.columns.map(column => [column.seiban, column.parts[0]?.code]);
+    await waitFor(() => expect(columns()).toEqual([['26-1041', 'PART-1']]));
+    const refresh = () => client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardAll });
+    await refresh();
+    await waitFor(() => expect(columns()).toEqual([['26-1041', 'PART-2']]));
+    expect(hook.result.current.failed).toBe(false);
+    expect(mocks.changes).toHaveBeenLastCalledWith(expect.objectContaining({ ...resource, includePieces: true }),
+      expect.objectContaining({ chunkVersions: ['1'] }));
+    await refresh();
+    await waitFor(() => expect(hook.result.current.failed).toBe(true));
+    expect(columns()).toEqual([['26-1041', 'PART-2']]);
+    expect(mocks.getBoard).toHaveBeenCalledTimes(1);
   });
 
   it('負荷未着でも一覧を表示し、revision変更と書き込み後だけ負荷を取り直す', async () => {

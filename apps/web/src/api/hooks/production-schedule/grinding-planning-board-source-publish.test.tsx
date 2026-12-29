@@ -14,7 +14,8 @@ import type { ReactNode } from 'react';
 const mocks = vi.hoisted(() => ({ board: vi.fn(), load: vi.fn(), configure: vi.fn() }));
 vi.mock('../../client', async (original) => ({ ...await original<typeof import('../../client')>(), getKioskGrindingPlanningBoard: mocks.board, getKioskGrindingPlanningBoardLoad: mocks.load }));
 vi.mock('../../domains/production-schedule/grinding-planning-board', () => ({ configureKioskSessakuPieceOps: mocks.configure }));
-const params = { category: 'cutting', view: 'resource', scheduleSource: 'dCompany' } as const;
+// The completed list still refreshes by GET pages.
+const params = { category: 'cutting', view: 'resource', scheduleSource: 'dCompany', completionFilter: 'complete' } as const;
 function item(id: string, minutes: number): GrindingPlanningBoardItem {
   return {
     itemId: id, kind: 'row', itemRevision: 'same-row-revision', version: 1, sourceRowId: id,

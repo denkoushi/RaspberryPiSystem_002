@@ -11,7 +11,15 @@ export const chunkCount = 256;
 const itemVersions = new WeakMap<Item, { own: string; extra: string; version: number }>();
 export const digest = (value: string) => createHash('sha256').update(value).digest('base64url').slice(0, 8);
 
-export const chunkIndex = (key: string) => parseInt(sha256Hex(key).slice(0, 8), 16) % chunkCount;
+/** The chunk of each row. One seiban is hashed once per read. */
+export function chunkIndexes() {
+  const indices = new Map<string, number>();
+  return (key: string) => {
+    let index = indices.get(key);
+    if (index === undefined) indices.set(key, index = parseInt(sha256Hex(key).slice(0, 8), 16) % chunkCount);
+    return index;
+  };
+}
 
 export function addItem(sum: number, item: Item, fields: Partial<Item>) {
   const extra = JSON.stringify(fields);
@@ -38,17 +46,16 @@ export function boardFieldChanges(board: GrindingPlanningBoardFields, known: Req
 }
 
 export function pageVersions(page: Item[], additions: Partial<Item>[], board?: GrindingPlanningBoardFields) {
-  const parts = new Map<number, { index: number; sum: number; fseibans: string[] }>();
-  const indices = new Map<string, number>();
+  const parts = new Map<number, { index: number; sum: number; fseibans: Set<string> }>();
+  const chunkIndex = chunkIndexes();
   page.forEach((item, i) => {
     const key = planningBoardChunkKey(item);
-    const index = indices.get(key) ?? chunkIndex(key);
-    const part = parts.get(index) ?? { index, sum: 0, fseibans: [] as string[] };
-    if (!indices.has(key)) part.fseibans.push(key);
-    indices.set(key, index);
+    const index = chunkIndex(key);
+    const part = parts.get(index) ?? { index, sum: 0, fseibans: new Set<string>() };
+    part.fseibans.add(key);
     part.sum = addItem(part.sum, item, additions[i]!);
     parts.set(index, part);
   });
-  return { chunkCount, parts: [...parts.values()],
+  return { chunkCount, parts: [...parts.values()].map(part => ({ ...part, fseibans: [...part.fseibans] })),
     ...(board && { fieldVersions: boardFieldChanges(board, {}).fieldVersions }) };
 }

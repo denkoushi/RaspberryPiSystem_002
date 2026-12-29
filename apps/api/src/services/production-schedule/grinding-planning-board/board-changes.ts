@@ -5,20 +5,15 @@ import type {
 } from '@raspi-system/shared-types';
 import { planningBoardChunkKey } from '@raspi-system/shared-types';
 import { createGrindingPlanningBoardPerformance } from '../grinding-planning-board-performance.js';
-import { addItem, boardFieldChanges, chunkCount, chunkIndex, digest } from './board-versions.js';
+import { addItem, boardFieldChanges, chunkCount, chunkIndexes, digest } from './board-versions.js';
 import { readBoardForChanges, type PlanningPayloadRequest } from './read.js';
 import { MAX_PAGE_SIZE } from './shared.js';
 
 export async function boardChanges(orderedItems: Item[], board: GrindingPlanningBoardFields,
   readFields: (page: Item[]) => Promise<Partial<Item>[]>, known: Request): Promise<Response> {
   const groups = Array.from({ length: chunkCount }, (_, index) => ({ index, items: [] as Item[] }));
-  const indices = new Map<string, number>();
-  for (const item of orderedItems) {
-    const key = planningBoardChunkKey(item);
-    const index = indices.get(key) ?? chunkIndex(key);
-    indices.set(key, index);
-    groups[index]!.items.push(item);
-  }
+  const chunkIndex = chunkIndexes();
+  for (const item of orderedItems) groups[chunkIndex(planningBoardChunkKey(item))]!.items.push(item);
 
   const versions: string[] = [];
   const chunks: Response['chunks'] = [];
