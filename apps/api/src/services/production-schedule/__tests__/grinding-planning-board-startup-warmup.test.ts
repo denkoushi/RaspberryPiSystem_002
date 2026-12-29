@@ -72,7 +72,7 @@ describe('grinding planning board startup warmup', () => {
     expect(mocks.query).toHaveBeenCalledTimes(2);
   });
 
-  it('reads only sites with devices before the switch and the rest as the leader', async () => {
+  it('reads only sites with devices, before the switch and as the leader', async () => {
     mocks.query.mockResolvedValue([
       { siteKey: 'used-site', devices: 19 }, { siteKey: 'unused-site', devices: 0 }
     ]);
@@ -89,10 +89,10 @@ describe('grinding planning board startup warmup', () => {
     await vi.advanceTimersByTimeAsync(45_000);
     await warmup.stopRemaining();
     expect(reads()).toEqual([
-      'used-site:mishima:all', 'unused-site:mishima:grinding', 'unused-site:mishima:cutting', 'unused-site:mishima:all',
-      ...['used-site', 'unused-site'].flatMap(site => ['grinding', 'cutting', 'all'].map(category => `${site}:sendai:${category}`))
+      'used-site:mishima:all', ...['grinding', 'cutting', 'all'].map(category => `used-site:sendai:${category}`)
     ]);
-    expect(mocks.notify.mock.calls).toEqual([['used-site'], ['unused-site']]);
+    expect(mocks.load).toHaveBeenCalledTimes(6);
+    expect(mocks.notify.mock.calls).toEqual([['used-site']]);
     await warmup.stop();
   });
 
