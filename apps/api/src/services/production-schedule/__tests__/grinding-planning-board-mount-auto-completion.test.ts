@@ -7,26 +7,28 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { projectPlanningTestBar } from '../grinding-planning-board/test-bars.js';
 
 const mocks = vi.hoisted(() => ({
-  findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), updateMany: vi.fn(), project: vi.fn(), testBars: vi.fn(),
+  overrides: { findMany: vi.fn() }, findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), updateMany: vi.fn(), project: vi.fn(), testBars: vi.fn(),
   lockState: vi.fn(async () => ({ id: 'board', processStates: { cutting: { seibanOrder: ['S'], uncheckedFseibans: [] } } })), lockSourceRows: vi.fn(async () => undefined),
   testTable: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, boardTable: { update: vi.fn() },
   row: vi.fn(), piece: vi.fn(), op: vi.fn(), warn: vi.fn(), presence: vi.fn(), gone: new Map<string, Date>(), laneKeys: vi.fn(), winners: vi.fn()
 }));
 vi.mock('../../../lib/prisma.js', () => {
   const tables = { $executeRaw: vi.fn(), productionScheduleGrindingPlanningBoardMount: mocks,
+    productionScheduleGrindingPlanningBoardOverride: mocks.overrides,
     productionScheduleGrindingPlanningBoardTestBar: mocks.testTable, productionScheduleGrindingPlanningBoardState: mocks.boardTable };
   return { prisma: { ...tables, $transaction: (work: (tx: unknown) => unknown) => work(tables) } };
 });
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../grinding-planning-board/source.js', () => ({
-  readOverrides: async () => new Map(), readLaneCandidateKeys: mocks.laneKeys,
+  readLaneCandidateKeys: mocks.laneKeys,
   // A row gone from the production schedule since a day is dropped only by a presence cutoff at or after that day.
-  readWinnerRowsByFseibans: async (...args: unknown[]) => { mocks.winners(...args); return readWinners(...args as [unknown, unknown, { presenceCutoff?: Date | null }?]); }
+  readWinnerRowsByFseibans: async (...args: unknown[]) => { mocks.winners(...args); return readWinners(...args as Parameters<typeof readWinners>); }
 }));
-const readWinners = (_client: unknown, _order: unknown, scope?: { presenceCutoff?: Date | null }) =>
-    [...new Set(items.map(({ sourceRowId }) => sourceRowId))].filter((id) => {
+const readWinners = (_client: unknown, _order: unknown, scope: { inboundKeys: string[]; presenceCutoff?: Date | null }) =>
+  [...new Set(items.filter(({ itemId }) => scope.inboundKeys.includes(itemId)).map(({ sourceRowId }) => sourceRowId))]
+    .filter((id) => {
       const goneSince = mocks.gone.get(id);
-      return !(goneSince && scope?.presenceCutoff && scope.presenceCutoff >= goneSince);
+      return !(goneSince && scope.presenceCutoff && scope.presenceCutoff >= goneSince);
     }).map((id) => ({ id }));
 vi.mock('../schedule-row-presence.service.js', async (original) => ({
   ...await original<typeof import('../schedule-row-presence.service.js')>(), readScheduleRowPresence: mocks.presence
@@ -74,7 +76,7 @@ function finish(item: GrindingPlanningBoardItem) {
   mounts = mounts.filter((mark) => mark.itemKey !== item.itemId);
 }
 const verify = (params: { verifyMount: MountCompletionGuard }, item: GrindingPlanningBoardItem) =>
-  params.verifyMount({ productionScheduleGrindingPlanningBoardMount: mocks } as unknown as Prisma.TransactionClient, item.sourceRowId);
+  params.verifyMount({ productionScheduleGrindingPlanningBoardMount: mocks, productionScheduleGrindingPlanningBoardOverride: mocks.overrides } as unknown as Prisma.TransactionClient, item.sourceRowId);
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -112,8 +114,9 @@ beforeEach(() => {
   });
   mocks.testBars.mockImplementation(async () => ({ testBars: [...tests, ...mountedTests.map(projectPlanningTestBar)] }));
   mocks.gone.clear();
-  mocks.laneKeys.mockImplementation(async (_client: unknown, _site: string, resources: readonly string[]) =>
-    resources.map((resourceCd) => ({ fseiban: `inbound-${resourceCd}` })));
+  mocks.overrides.findMany.mockImplementation(async () =>
+    items.filter((item) => item.entered).map(({ itemId, effectiveResourceCd }) => ({ itemKey: itemId, overrideResourceCd: effectiveResourceCd })));
+  mocks.laneKeys.mockImplementation(async (_client, _site, _resources, ids: string[]) => [...new Set(ids)]);
   mocks.presence.mockResolvedValue({ key: '1970-01-01', cutoff: date(0) });
   mocks.project.mockImplementation(async ({ preloaded }: { preloaded: { rows: Array<{ id: string }> } }) => ({
     byItemId: new Map(items.filter(({ sourceRowId }) => preloaded.rows.some(({ id }) => id === sourceRowId))
@@ -233,12 +236,21 @@ it('rereads the presence cutoff under the completion locks', async () => {
 });
 
 it('reads lane candidates for every mounted machine in one call and passes them to the winner read', async () => {
-  const [first, second] = items = [bar('first', 1), bar('second', 2, { effectiveResourceCd: '2', originalResourceCd: '2' })];
+  const [first, second] = items = [
+    bar('first', 1, { entered: false }), bar('second', 2, { effectiveResourceCd: '2', originalResourceCd: '2', entered: false }),
+    bar('entered', 3), bar('ordinary', 4, { entered: false }), bar('elsewhere', 5, { effectiveResourceCd: '3' })
+  ];
   mounts = [mount(first!), mount(second!, { resourceCd: '2' })];
   await tick(date(1));
-  expect(mocks.laneKeys).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'site', ['1', '2'], []);
-  const perMachine = (await Promise.all(['1', '2'].map((resource) => mocks.laneKeys(undefined, 'site', [resource], [])))).flat();
-  expect(new Set(mocks.winners.mock.calls[0]![2].inboundKeys)).toEqual(new Set(perMachine));
+  expect(mocks.overrides.findMany).toHaveBeenCalledExactlyOnceWith({
+    where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: 'site', entered: true }
+  });
+  const ids = ['first', 'second', 'entered'];
+  expect(mocks.laneKeys).toHaveBeenLastCalledWith(expect.anything(), 'site', [], ids);
+  expect(mocks.project).toHaveBeenCalledWith(expect.objectContaining({ includePieceOverrides: true }));
+  expect(mocks.winners).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['S'], {
+    resourceCds: [], inboundKeys: ids, presenceCutoff: date(0)
+  });
 });
 
 it('does not wait behind unentered unmarked work for an unentered mount', async () => {
