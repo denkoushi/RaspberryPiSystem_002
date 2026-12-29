@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { prisma } from '../../../lib/prisma.js';
+import { listHaizenMaterialArrival } from '../../mobile-placement/haizen-material-arrival.service.js';
 import { PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID } from '../../production-schedule/constants.js';
 import { findMaterialArrivalStatusByPart, materialArrivalLookupKey } from '../material-arrival-status.service.js';
 
@@ -77,6 +78,14 @@ describe('findMaterialArrivalStatusByPart', () => {
     for (const fhincd of ['MD900000008', 'MD900000009', 'MD900000010']) {
       expect(result.has(materialArrivalLookupKey(SEIBAN, fhincd))).toBe(false);
     }
+  });
+
+  it('returns haizen arrival beyond 6000 distinct pairs', async () => {
+    const parts = Array.from({ length: 6000 }, (_, i) => ({ fseiban: SEIBAN, fhincd: `MD${800000000 + i}` }));
+    const target = { fseiban: SEIBAN, fhincd: 'MD900000001' };
+    expect((await listHaizenMaterialArrival([...parts, target])).items).toContainEqual({
+      ...target, status: 'received', basis: 'material'
+    });
   });
 
   it('does not match the same part under another seiban', async () => {

@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client';
 import type { MaterialArrivalBasis, MaterialArrivalStatus } from '@raspi-system/shared-types';
 
 import { prisma } from '../../lib/prisma.js';
@@ -70,8 +69,6 @@ export function materialArrivalLookupKey(fseiban: string, fhincd: string): strin
   return `${fseiban.trim()}\t${normalizePurchaseFhinCdForMatching(fhincd)}`;
 }
 
-const PAIR_CHUNK = 500;
-
 /**
  * 生産日程の (FSEIBAN, FHINCD) ごとに材料の入荷状況を返す。
  * 戻り値のキーは {@link materialArrivalLookupKey}。材料行から判定できず X がある場合だけ部品購買で代用する。
@@ -88,21 +85,23 @@ export async function findMaterialArrivalStatusByPart(
   }
 
   const rowsByKey = new Map<string, PurchaseArrivalRow[]>();
-  const all = [...pairs.values()];
-  for (let i = 0; i < all.length; i += PAIR_CHUNK) {
-    const chunk = all.slice(i, i + PAIR_CHUNK);
+  if (pairs.size > 0) {
+    const all = [...pairs.values()];
+    // 組が2万件近くになる呼び出しがある。配列2つで1回に問い合わせる。
+    // OFFSET 0 で組ごとに索引を引かせる(ふつうの JOIN は購買の表を全部読んで並べ替える計画になり、3倍以上かかる)
     const rows = await prisma.$queryRaw<
       Array<{ seiban: string; matchKey: string; raw: string; purchaseStatus: string | null }>
     >`
-      SELECT p."seiban", p."purchasePartCodeMatchKey" AS "matchKey",
-             p."purchasePartCodeRaw" AS "raw", p."purchaseStatus"
-      FROM "PurchaseOrderLookupRow" p
-      WHERE p."sourceCsvDashboardId" = ${PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID}
-        AND p."purchaseStatus" IS NOT NULL
-        AND (p."seiban", p."purchasePartCodeMatchKey") IN (${Prisma.join(
-          chunk.map(({ seiban, matchKey }) => Prisma.sql`(${seiban}, ${matchKey})`),
-          ','
-        )})
+      SELECT p.*
+      FROM unnest(${all.map(({ seiban }) => seiban)}::text[], ${all.map(({ matchKey }) => matchKey)}::text[]) AS pair("seiban", "matchKey")
+      CROSS JOIN LATERAL (
+        SELECT l."seiban", l."purchasePartCodeMatchKey" AS "matchKey", l."purchasePartCodeRaw" AS "raw", l."purchaseStatus"
+        FROM "PurchaseOrderLookupRow" l
+        WHERE l."seiban" = pair."seiban" AND l."purchasePartCodeMatchKey" = pair."matchKey"
+          AND l."sourceCsvDashboardId" = ${PRODUCTION_SCHEDULE_FKOBAINO_DASHBOARD_ID}
+          AND l."purchaseStatus" IS NOT NULL
+        OFFSET 0
+      ) p
     `;
     for (const row of rows) {
       const key = `${row.seiban.trim()}\t${row.matchKey.trim()}`;
