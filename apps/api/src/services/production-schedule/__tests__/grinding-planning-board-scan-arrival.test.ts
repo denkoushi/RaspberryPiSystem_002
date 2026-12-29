@@ -348,7 +348,8 @@ describe('grinding completion scans', () => {
   it.each(['complete', 'incomplete'] as const)('sends %s to the same command even when already in that state', async (intent) => {
     project(operationItem('r', '20', intent === 'complete'));
     expect(await setGrindingScanCompletion({ ...operation, rowId: 'r', intent })).toEqual({ success: true });
-    expect(mocks.complete).toHaveBeenCalledExactlyOnceWith({ rowId: 'r', locationKey: 'factory - scanner', intent, expectedUnsplit: true });
+    expect(mocks.complete).toHaveBeenCalledExactlyOnceWith({ rowId: 'r', locationKey: 'factory - scanner', intent,
+      expectedUnsplit: true, boardWrite: expect.objectContaining({ tx: mocks.tx, verify: expect.any(Function) }) });
     expect(mocks.align).toHaveBeenCalledExactlyOnceWith('factory');
   });
 
@@ -356,10 +357,28 @@ describe('grinding completion scans', () => {
     project(piece('second', 2), piece('first', 1, intent === 'complete'));
     expect(await setGrindingScanCompletion({ ...operation, rowId: 'piece:first', intent })).toEqual({ success: true });
     expect(mocks.completePiece).toHaveBeenCalledExactlyOnceWith({
-      pieceId: 'first', siteKey: 'factory', expectedPieceSetVersion: 4, itemRevision: 'latest', intent
+      pieceId: 'first', siteKey: 'factory', expectedPieceSetVersion: 4, itemRevision: 'latest', intent,
+      boardOperation: undefined, omitLaneRevisions: true, verifyMount: expect.any(Function)
     });
     expect(mocks.complete).not.toHaveBeenCalled();
     expect(mocks.align).toHaveBeenCalledExactlyOnceWith('factory');
+  });
+
+  it('rejects a later arrived process when an earlier process is still open under lock', async () => {
+    project(operationItem('r', '20'), operationItem('earlier', '10'));
+    arrival.findMany.mockResolvedValue([{ itemKey: 'earlier' }, { itemKey: 'r' }]);
+    mocks.complete.mockImplementationOnce(({ boardWrite }) => boardWrite.verify(boardWrite.tx, 'r'));
+    await expect(setGrindingScanCompletion({ ...operation, rowId: 'r', intent: 'complete' }))
+      .rejects.toMatchObject({ statusCode: 422, code: 'GRINDING_COMPLETION_NOT_ELIGIBLE' });
+    expect(mocks.align).not.toHaveBeenCalled();
+  });
+
+  it('rejects a winner row replaced before the completion lock', async () => {
+    project(operationItem('r', '20'));
+    mocks.rows.mockResolvedValueOnce([row('r', '020')]).mockResolvedValueOnce([]);
+    mocks.complete.mockImplementationOnce(({ boardWrite }) => boardWrite.verify(boardWrite.tx, 'r'));
+    await expect(setGrindingScanCompletion({ ...operation, rowId: 'r', intent: 'complete' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'HAIZEN_SCAN_STALE_SOURCE' });
   });
 
   it('rejects a row from another order before calling a writer', async () => {
@@ -399,7 +418,7 @@ describe('touch-free scan decision', () => {
     expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
     await scan();
     expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'r', resourceCd: 'G1', processOrder: '20' }] });
-    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ state: 'arrived' }) }));
+    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { recordedAt: 'desc' } }));
   });
 
   it('asks for the arrival of the next process once the first is complete', async () => {

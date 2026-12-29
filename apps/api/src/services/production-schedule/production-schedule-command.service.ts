@@ -126,7 +126,7 @@ export async function driveProductionScheduleRowCompletion(params: {
   debugSessionId?: string;
   verifyMount?: MountCompletionGuard;
   expectedUnsplit?: true;
-  boardWrite?: { tx: Prisma.TransactionClient; siteKey: string; verify: MountCompletionGuard; afterCommit: (() => Promise<void>)[] };
+  boardWrite?: { tx: Prisma.TransactionClient; siteKey: string; verify: (...args: Parameters<MountCompletionGuard>) => Promise<void | 'external'>; afterCommit: (() => Promise<void>)[] };
 }): Promise<ProductionScheduleCompletionResult> {
   const { rowId, locationKey, drive, debugSessionId } = params;
   const debugEnabled = debugSessionId === '30be23';
@@ -186,7 +186,10 @@ export async function driveProductionScheduleRowCompletion(params: {
       `;
       if (lockedRow?.supersededAt) throw new ApiError(409, '元行が更新されています', undefined, 'SOURCE_ITEM_MISSING');
       await params.verifyMount?.(tx, row.id);
-      await params.boardWrite?.verify(tx, row.id);
+      if (await params.boardWrite?.verify(tx, row.id) === 'external') {
+        unchanged = isCompleted = true;
+        return;
+      }
       const tFindAssignmentStart = performance.now();
       currentAssignment = await tx.productionScheduleOrderAssignment.findUnique({
         where: {
@@ -351,7 +354,7 @@ export async function setProductionScheduleRowCompletionIntent(params: {
   debugSessionId?: string;
   verifyMount?: MountCompletionGuard;
   expectedUnsplit?: true;
-  boardWrite?: { tx: Prisma.TransactionClient; siteKey: string; verify: MountCompletionGuard; afterCommit: (() => Promise<void>)[] };
+  boardWrite?: { tx: Prisma.TransactionClient; siteKey: string; verify: (...args: Parameters<MountCompletionGuard>) => Promise<void | 'external'>; afterCommit: (() => Promise<void>)[] };
 }): Promise<ProductionScheduleCompletionResult> {
   const { intent, ...completion } = params;
   return driveProductionScheduleRowCompletion({
