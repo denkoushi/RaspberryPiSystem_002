@@ -11,7 +11,7 @@
 作業別の必須ルールは次のとおり。
 
 - コードを書く作業（機能の追加・変更、修正）、テスト、CI: `.cursor/rules/10-quality-ci-and-tests.mdc`
-- 動かして確かめる場所（手元、Ubuntu PC の検証場、DGX の夜の自動点検）の選び方: `.cursor/rules/10-quality-ci-and-tests.mdc` の「確かめる場所」。レビューでは動かさない
+- 動かして確かめる場所（手元、Ubuntu PC の検証場、DGX の夜の自動点検）の選び方: `.cursor/rules/10-quality-ci-and-tests.mdc` の「確かめる場所」
 - 不具合調査: `.cursor/rules/11-debugging-playbook.mdc`
 - 変更を伴う作業、commit、push、PR（本文、CIの待ち方と再実行を含む）、merge: `.cursor/rules/20-git-workflow.mdc`（ユーザーが依頼した段階だけ）
 - ドキュメント: `.cursor/rules/01-core-docs-and-knowledge.mdc` と `.cursor/rules/30-docs-maintenance.mdc`
