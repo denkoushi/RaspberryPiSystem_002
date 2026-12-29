@@ -49,7 +49,7 @@ def config(tmp_path):
 
 
 def run(config, body=FEED, code=200, at=NOW, headers=None):
-    return f.fetch(config, lambda request, **kw: Response(body, code, headers) if request.full_url == config['feed_url'] else Response(b'<h3><a name="3">Chrome</a></h3><p>advisory evidence</p>'), lambda: at, measured_probe)
+    return f.fetch(config, lambda request, **kw: Response(body, code, headers) if request.full_url == config['feed_url'] else Response(b'<h3><a name="6">Chrome</a></h3><p>advisory evidence</p>'), lambda: at, measured_probe)
 
 
 def state(config):
@@ -259,7 +259,8 @@ def test_fragment_and_html_cleanup(config):
     html = b'<header>header</header><script>bad</script><nav>nav</nav><h3><a name="1">first</a></h3><p>one</p><h3 id="2">second</h3><p>two &amp; more</p><h4>detail</h4><h3 id="3">third</h3><footer>footer</footer>'
     opener = lambda *args, **kwargs: Response(html)
     assert f.page_text('https://www.jpcert.or.jp/wr/a#2', config, opener)['page_text'] == 'second two & more detail'
-    whole = f.page_text('https://www.jpcert.or.jp/wr/a#9', config, opener)['page_text']
+    assert f.page_text('https://www.jpcert.or.jp/wr/a#9', config, opener)['page_text'] == ''
+    whole = f.page_text('https://www.jpcert.or.jp/wr/a', config, opener)['page_text']
     assert 'first' in whole and 'third' in whole and 'bad' not in whole and 'footer' not in whole
     assert len(f.page_text('https://www.jpcert.or.jp/a', config, lambda *a, **k: Response(b'a'*13000))['page_text']) == 12000
     assert 'page_error' in f.page_text('https://www.jpcert.or.jp/a', config, lambda *a, **k: Response(b'a'*(2*1024*1024+1)))
@@ -371,7 +372,8 @@ def test_probe_kinds_and_dependency_specs(config):
 
 
 def collector_fixture_job(config, case):
-    page = b'<p>Chromium and Node.js affected.</p>'
+    # The empty heading matches the item's URL fragment without adding page text.
+    page = b'<h3 id="6"></h3><p>Chromium and Node.js affected.</p>'
     runner = lambda argv: unknown_package(argv[-1]) if argv[-1] == 'chromium-browser' else measured_probe(argv)
     if case == 'absent':
         # No production rule currently proves absence for a Pi5-only product.
@@ -379,7 +381,7 @@ def collector_fixture_job(config, case):
         rules_path = Path(config['state_path']).with_name('rules.json')
         rules_path.write_text(json.dumps([dict(chromium, scope='pi5', absence_by_dpkg=True)]))
         config['rules_path'] = str(rules_path)
-        page = b'<p>Chromium affected.</p>'
+        page = b'<h3 id="6"></h3><p>Chromium affected.</p>'
         runner = lambda argv: unknown_package(argv[-1])
 
     def opener(request, **kwargs):
@@ -436,3 +438,44 @@ def test_completed_job_not_recreated_after_state_loss(config):
     Path(config['state_path']).unlink()
     run(config)
     assert not jobs(config)
+
+
+def test_invalid_items_skipped_individually(config):
+    ns = ' '.join(f'xmlns{":" + k if k != "rss" else ""}="{v}"' for k, v in f.NS.items())
+    good = '<item rdf:about="https://a.test/1"><title>Chrome</title><dc:date>2026-10-30T00:00Z</dc:date></item>'
+    bad = ('<item rdf:about="https://a.test/2"><title>Chrome</title><dc:date>soon</dc:date></item>'
+           '<item><title>Chrome</title><dc:date>2026-10-30T00:00Z</dc:date></item>')
+    body = f'<rdf:RDF {ns}>{good}{bad}</rdf:RDF>'.encode()
+    assert run(config, body=body) == 0
+    assert list(state(config)['seen']) == ['https://a.test/1|2026-10-30T00:00Z']
+    assert 'Skipped invalid items: 2' in log(config)
+    with pytest.raises(ValueError):
+        f.parse_feed(f'<rdf:RDF {ns}>{bad}</rdf:RDF>'.encode())
+
+
+def test_valueless_attributes():
+    parser = f.PageText()
+    parser.feed('<div class>a</div><a id></a><a name></a><h3><a id name="4">b</a></h3>')
+    assert parser.text('4') == 'b'
+
+
+def test_unreadable_state_alerts_once_a_day(config, monkeypatch):
+    run(config)
+    before = Path(config['state_path']).read_bytes()
+    original = jobs(config)
+
+    def denied(*args):
+        raise PermissionError('denied')
+
+    monkeypatch.setattr(f, 'load_state', denied)
+    for hours in (1, 2):
+        assert run(config, at=NOW + timedelta(hours=hours)) == 1
+    assert Path(config['state_path']).read_bytes() == before and jobs(config) == original
+    alert, = alerts(config)
+    assert json.loads(alert.read_text())['message'] == 'JPCERT/CC: 状態ファイルを読めません'
+    assert 'state file unreadable' in log(config)
+
+
+def test_seen_keeps_page_products(config):
+    collector_fixture_job(config, 'installed')
+    assert ['Chromium', 'Node.js'] in [e.get('products') for e in state(config)['seen'].values()]
