@@ -1,11 +1,11 @@
-import { isInspectionDrawingGaugeLabel } from '@raspi-system/shared-types';
-
 import {
   candidateValue,
+  isInspectionDrawingGaugeLabel,
   matchesWantedKind,
   resolveWantedDimensionKind,
   suggestExplicitTolerances
-} from './part-measurement-drawing-dimension-map-candidates.js';
+} from '@raspi-system/shared-types';
+
 import type {
   PartMeasurementDrawingDimension,
   PartMeasurementDrawingDimensionMapPayload

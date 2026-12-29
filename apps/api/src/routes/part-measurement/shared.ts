@@ -36,7 +36,6 @@ import type {
   PartMeasurementDrawingOcrQueuePriority
 } from '../../services/part-measurement/part-measurement-drawing-ocr.service.js';
 import type { PartMeasurementDrawingDimensionMapService } from '../../services/part-measurement/part-measurement-drawing-dimension-map.service.js';
-import type { PartMeasurementDrawingDimensionMapCandidate } from '../../services/part-measurement/part-measurement-drawing-dimension-map-candidates.js';
 
 export { templateItemSchema };
 export const processGroupSchema = apiProcessGroupSchema;
@@ -714,29 +713,6 @@ export function serializeDrawingOcrCandidate(candidate: {
   rotation: number;
 }) {
   return candidate;
-}
-
-/** 寸法マップの候補を OCR 候補と同じ形で返す（画面は 1 つの候補行で扱う）。 */
-export function serializeDrawingDimensionMapCandidate(candidate: PartMeasurementDrawingDimensionMapCandidate) {
-  return {
-    valueText: candidate.valueText,
-    rawText: candidate.dimensionText,
-    confidence: null,
-    score: candidate.distanceRatio,
-    distanceRatio: candidate.distanceRatio,
-    xRatio: candidate.xRatio,
-    yRatio: candidate.yRatio,
-    widthRatio: 0,
-    heightRatio: 0,
-    passKind: 'full' as const,
-    preprocessKind: 'raw' as const,
-    rotation: 0,
-    source: 'dimensionMap' as const,
-    dimensionText: candidate.dimensionText,
-    dimensionKind: candidate.kind,
-    suggestedUpperTolerance: candidate.suggestedUpperTolerance,
-    suggestedLowerTolerance: candidate.suggestedLowerTolerance
-  };
 }
 
 export function serializeTemplateScope(scope: string): 'three_key' | 'fhincd_resource' | 'fhinmei_only' {
