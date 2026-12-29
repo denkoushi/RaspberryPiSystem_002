@@ -23,7 +23,7 @@ const db = vi.hoisted(() => ({
   selfInspectionMeasurementActorAuthentication: { create: vi.fn(), findUnique: vi.fn() }
 }));
 vi.mock('../../lib/prisma.js', () => ({
-  prisma: { ...db, $transaction: (run: (tx: typeof db) => unknown) => run(db) }
+  prisma: { ...db, $executeRaw: vi.fn().mockResolvedValue(0), $transaction: (run: (tx: typeof db) => unknown) => run(db) }
 }));
 
 vi.mock('../../services/part-measurement/self-inspection/serialization.js', async importOriginal => ({
