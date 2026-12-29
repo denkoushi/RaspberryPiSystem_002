@@ -4,11 +4,13 @@ import { planningBoardItemResource } from './planningBoardItemResource';
 import { samePlanningBoardReorderBand } from './planningBoardReorderBand';
 
 import type { PlacementOperation } from './planningBoardPlacements';
-import type { ConfirmedPlanningBoardItem } from './planningBoardWriteProjection';
-import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
-import type { AlternateRows, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
+import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision, SavedPlacement } from './planningBoardWriteProjection';
+import type { PlanningBoardWrite, PlanningBoardWriteResult, QueuedWrite } from './usePlanningBoardWriteQueue';
+import type { AlternateRows, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
+/** A silent reread has no one waiting, so a slow line may take longer before it is given up. */
+export const PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS = 60_000;
 
 export type RefreshedPlanningBoard = Pick<GrindingPlanningBoardResponse, 'items' | 'sourceRevision'> & { alternatePartKeys?: string[]; alternateRows?: AlternateRows } &
   Partial<Pick<GrindingPlanningBoardResponse, 'laneRevisions' | 'testBars' | 'nextTestBarSequence' |
@@ -27,14 +29,14 @@ export function readRefreshedBoard(result: unknown, requiredLanes: ReadonlySet<s
   return board as RefreshedPlanningBoard;
 }
 
-export async function waitForPlanningBoardRead(read: () => Promise<unknown>, signal: AbortSignal) {
+export async function waitForPlanningBoardRead(read: () => Promise<unknown>, signal: AbortSignal, timeoutMs = PLANNING_BOARD_REFRESH_TIMEOUT_MS) {
   signal.throwIfAborted();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;
   const interrupted = new Promise<never>((_, reject) => {
     abort = () => reject(new Error('Planning board refresh interrupted'));
     signal.addEventListener('abort', abort, { once: true });
-    timeout = setTimeout(() => reject(new Error('Planning board refresh timed out')), PLANNING_BOARD_REFRESH_TIMEOUT_MS);
+    timeout = setTimeout(() => reject(new Error('Planning board refresh timed out')), timeoutMs);
   });
   try {
     return await Promise.race([interrupted, Promise.resolve().then(() => { signal.throwIfAborted(); return read(); })]);
@@ -221,3 +223,15 @@ export function savedDueScope(current: { confirmed: ReadonlyMap<string, Confirme
     for (const pending of current.writes) if (pending.waiting) expectDueReset(pending.waiting, next, returned);
   }
 }
+
+export const createState = (options: { scope: string; sourceRevision: string }) => ({ scope: options.scope, writes: [] as QueuedWrite[], confirmed: new Map<string, ConfirmedPlanningBoardItem>(),
+  pieceSets: new Map<string, SessakuPiecesMutationResponse>(), placements: [] as SavedPlacement[],
+  mountTimings: new Map<string, KeptMountTiming>(), laneRevisions: new Map<string, SavedLaneRevision>(),
+  requiredLanes: new Set<string>(), recovery: undefined as { abort: AbortController; done: Promise<boolean>; blocking: boolean; silent?: boolean } | undefined,
+  refreshDependencies: [] as Array<(write: PlanningBoardWrite) => boolean>,
+  refreshed: undefined as { board: RefreshedPlanningBoard; viewed: BoardView } | undefined,
+  saving: false, unreadSaves: new Set<string>(),
+  confirmedOrder: null as null | { order: string[]; alternatePartKeys?: string[]; alternateRows?: AlternateRows; uncheckedFseibans: string[]; sourceRevision: string; stale: Set<string> },
+  sourceRevision: options.sourceRevision, savedRevision: undefined as string | undefined, staleRevisions: new Set<string>(),
+  awaitingItems: new Map<string, AwaitingItems>(),
+  blockedAt: null as null | { items: GrindingPlanningBoardItem[]; sourceRevision: string }, running: false, blocked: false });

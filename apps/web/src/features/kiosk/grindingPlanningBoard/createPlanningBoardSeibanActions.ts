@@ -1,7 +1,7 @@
 import { movedBoardIds, uniqueNonEmpty } from '@raspi-system/shared-types';
 
 import { reinsert } from './offline/planningBoardSeibanEdits';
-import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { PlanningBoardWriteGate } from './offline/planningBoardWriteGate';
 import type { FeedbackKind } from './planningBoardPageModel';
@@ -94,7 +94,7 @@ export function createPlanningBoardSeibanActions({
 
   const refreshAfterOrderConflict = async () => {
     notify('最新状態を取得しています…', 'processing');
-    if (!await acceptRefreshedState(() => boardQuery.refetch())) { notify('最新状態を取得できませんでした。再試行してください。', 'error'); return; }
+    if (!await acceptRefreshedState(() => boardQuery.refetch())) { notify(planningBoardReadFailedMessage, 'error'); return; }
     setOrderRegistrationError(null);
     notify('最新状態を取得しました。', 'success');
   };
