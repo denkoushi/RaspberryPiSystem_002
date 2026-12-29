@@ -355,7 +355,8 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
         // An override already placed arrivals in this lane. Count them as insertions, even at the visible end.
         const arriving = new Set(arrivals);
         const existing = arriving.size ? before.filter(id => !arriving.has(id)) : before;
-        const moved = (move ? [move.itemId] : movedBoardIds(existing, wanted, 'resourceCd' in p ? p.movedIds : undefined)).filter(id =>
+        const requested = move ? [move.itemId] : movedBoardIds(existing, wanted, 'resourceCd' in p ? p.movedIds : undefined);
+        const moved = requested.filter(id =>
           canMove(id, before, current) && (move || current.includes(id)));
         if (move) {
           const a = old.get(move.itemId), b = now.get(move.itemId);
@@ -368,6 +369,8 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
         if ('resourceCd' in p && p.movedIds) p.movedIds = moved;
         if ('resourceCd' in p && arrivals) p.arrivedIds = moved.filter(id => arriving.has(id));
         p.items = order.map(id => ({ ...ref(now.get(id)!), orderPinned: pins.get(id) }));
+        // An unchanged pin says nothing about the move.
+        if (requested.length) already = moved.length === requested.length;
         return order.length > 0 && (pins.size > 0 || ('resourceCd' in p && !!p.arrivedIds?.length) || !equal(order, current));
       }
       // Settle the machines first. A rank means nothing once the item stays on another machine.
@@ -510,9 +513,11 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     if (op.operationType === 'piece/completion' || op.operationType === 'piece/op-completion') return op.payload.intent === 'complete' && !now.has(op.payload.itemId ?? 'piece:' + op.payload.pieceId);
     return false;
   };
+  // One item already as wanted does not speak for another that was dropped.
+  const dropped = 'placements' in p || ('items' in p && op.expected.items.some(({ itemId }) => !now.has(itemId) || (now.get(itemId)!.isCompleted && !old.get(itemId)?.isCompleted)));
   result.retry = decide();
   // An unsent edit loses its anchor only to this terminal's own edits.
-  const silent = already || expired || isSettings(op) || (op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR');
+  const silent = (already && !dropped) || expired || isSettings(op) || (op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR');
   result.conflicted = !reached() && (lost || !silent);
   if (!result.retry) for (const c of comparisons) c.accepted = false;
   if (result.retry) result.reason = comparisons.some(c => !c.accepted) ? 'partial reapply' : 'reapply';

@@ -759,6 +759,11 @@ it.each([['PIECE_LIMIT_EXCEEDED', 1], ['PIECE_QUANTITY_CONFLICT', 0]])('tells on
 
 const stale = { response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } };
 const unsplit = { ...piece, parentItemId: 'i' };
+const bar = { ...base.board.items[0], originalResourceCd: 'A', orderPinned: false, isCompleted: false };
+const three = ['i', 'j', 'k'].map(itemId => ({ ...bar, itemId }));
+const pins = { operationType: 'pins', payload: { ...guard, pinned: true, items: [{ itemId: 'i', itemRevision: 'v1', overrideVersion: 1 }, { itemId: 'j', itemRevision: 'v1', overrideVersion: 1 }] } };
+const reorder = { operationType: 'resource-order', payload: { ...guard, resourceCd: 'A', movedIds: ['k'],
+  items: ['k', 'i', 'j'].map(itemId => ({ itemId, itemRevision: 'v1', overrideVersion: 1, orderPinned: false })) } };
 const split: PlanningBoardOperationRequest = { operationType: 'piece/split', payload: { ...unsplit, quantities: [1, 1] } };
 it.each([
   ['the row is gone', split, [], {}, stale, 1, 1],
@@ -770,13 +775,17 @@ it.each([
   ['the completed piece already left the board', { operationType: 'piece/completion', payload: done }, [], {}, stale, 0, 1],
   ['the seiban is already added', { operationType: 'seiban-order', payload: { process: 'cutting', ...guard, fseibans: ['S'], expectedSeibanOrder: [], addByDueDate: true, movedIds: ['S'] } }, base.board.items, {}, stale, 0, 1],
   ['the checked part left the board', { operationType: 'seiban-checks', payload: { process: 'cutting', ...guard, uncheckedFseibans: [], alternateMove: { key: '["S","gone"]', host: 'S', keys: ['["S","gone"]'] } } }, base.board.items, {}, stale, 1, 1],
+  ['every item is already pinned', pins, three.map(item => ({ ...item, orderPinned: true })), {}, stale, 0, 1],
+  ['one item is already pinned and the other is gone', pins, [{ ...three[0], orderPinned: true }], {}, stale, 1, 1],
+  ['the moved item went to another machine', reorder, three.map(item => item.itemId === 'k' ? { ...item, effectiveResourceCd: 'B' } : item), { [boardTarget('order', 'k')]: 1 }, stale, 1, 1],
   ['the resend saves it', split, base.board.items, {}, stale, 0, 2],
   ['a business error', split, base.board.items, {}, { response: { status: 400, data: { errorCode: 'PIECE_QUANTITY_CONFLICT' } } }, 0, 1],
   ['the reply is unconfirmed', split, [], {}, undefined, 0, 0]
 ] as const)('tells a conflict only when the edit lost to another change: %s', async (_name, request, items, times, error, told, sent) => {
   const refused = vi.fn();
   const store = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
-  await store().enqueue({ ...base, ...request as PlanningBoardOperationRequest, targetIds: ['i'] });
+  const own = 'items' in request.payload ? { ...base, board: { ...base.board, items: three } } as unknown as Confirmed : base;
+  await store().enqueue({ ...own, ...request as PlanningBoardOperationRequest, targetIds: ['i'] });
   vi.mocked(api.get).mockResolvedValue({ data: { ...base.board, category: 'cutting', items } });
   vi.mocked(api.post).mockResolvedValue({ data: { siteKey: 's', serverTime: Date.now(), times } });
   send.mockRejectedValueOnce(error).mockResolvedValue({ ...guard, items: [] });
