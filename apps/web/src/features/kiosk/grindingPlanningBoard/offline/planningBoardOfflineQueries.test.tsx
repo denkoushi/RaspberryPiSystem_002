@@ -229,6 +229,44 @@ it('takes the startup baseline again after a StrictMode remount', async () => {
   expect(boardCalls()).toBe(1);
 });
 
+it.each(['board', 'panel'])('publishes only the chosen scope when the first %s read hangs', async held => {
+  let first!: AbortSignal;
+  let releasePanel!: () => void;
+  const seen = new Set<string>();
+  mocks.get.mockImplementation(async (path: string, options: { signal: AbortSignal; params?: { category?: string } }) => {
+    const category = options.params?.category;
+    if (path.endsWith('/resource-minutes')) {
+      await new Promise<void>(resolve => { releasePanel = resolve; });
+      return { status: 200, headers: {}, data: { values: [], ownSourceResourceCds: [] } };
+    }
+    if (category === 'grinding') {
+      first = options.signal;
+      if (held === 'board') return new Promise(() => {});
+    }
+    return emptyScopeReply(category);
+  });
+  function Scope({ category }: { category: 'grinding' | 'cutting' }) {
+    const { data } = useOfflineBoard({ category, view: 'resource' });
+    useOfflineResourceMinutes(held === 'panel');
+    if (data) seen.add(data.sourceRevision);
+    return null;
+  }
+  const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
+  const tree = (category: 'grinding' | 'cutting') => <PlanningBoardOfflineProvider config={config}><Scope category={category} /></PlanningBoardOfflineProvider>;
+  const view = render(tree('grinding'));
+  await advance(0);
+  expect(first.aborted).toBe(false);
+  view.rerender(tree('cutting'));
+  await advance(0);
+  if (held === 'board') expect(first.aborted).toBe(true);
+  else {
+    expect(seen.size).toBe(0);
+    await act(async () => { releasePanel(); });
+    expect(mocks.get.mock.calls.filter(([path]) => path.endsWith('/resource-minutes'))).toHaveLength(1);
+  }
+  expect([...seen]).toEqual(['cutting']);
+});
+
 function emptyScopeReply(category?: string) {
   const board = { category, items: [], sourceRevision: category, siteKey: 'test', registeredFseibans: [], load: [],
     nextCursor: null, dailyHoursByResource: {}, runsThroughBreaksResources: [] };
@@ -263,7 +301,7 @@ it.each(['the first read', 'the deploy confirmation'])('reads the scope and the 
   await settle();
   view.rerender(tree(holdsFirstRead, 'cutting', true));
   await settle();
-  expect(reads('/grinding-planning-board', 'cutting')).toBe(0);
+  expect(reads('/grinding-planning-board', 'cutting')).toBe(holdsFirstRead ? 1 : 0);
   if (holdsFirstRead) await act(async () => { releaseFirst!(); });
   else view.rerender(tree(true, 'cutting', true));
   await settle();
@@ -378,4 +416,34 @@ it.each(['the scope goes back', 'the page closes'])('does not read the chosen sc
   else { view.rerender(switchTree('grinding')); await settleReads(); }
   await advance(60_000);
   expect(changesCalls('cutting')).toHaveLength(1);
+});
+
+it('still retries a switched scope whose read fails after startup dropped the read of the first scope', async () => {
+  let cuttingFailures = 0;
+  mocks.get.mockImplementation(async (path: string, config?: { params?: { category?: Category }; signal?: AbortSignal }) => {
+    const category = config?.params?.category;
+    if (path.endsWith('/changes') && category === 'grinding' && changesCalls('grinding').length === 1) {
+      await new Promise((_, reject) => { config?.signal?.addEventListener('abort', () => reject(new Error('canceled'))); });
+    }
+    if (path.endsWith('/changes') && category === 'cutting' && cuttingFailures > 0) { cuttingFailures -= 1; throw new Error('timed out'); }
+    return boardReply(category);
+  });
+  const view = render(switchTree('grinding'));
+  await settleReads();
+  view.rerender(switchTree('cutting'));
+  await settleReads();
+  await advance(10_000);
+  expect(offlineApi.snapshot.phase).toBe('online');
+  expect(query.data?.sourceRevision).toBe('cutting');
+  expect([changesCalls('grinding').length, changesCalls('cutting').length]).toEqual([1, 1]);
+  view.rerender(switchTree('grinding'));
+  await settleReads();
+  cuttingFailures = 1;
+  view.rerender(switchTree('cutting'));
+  await settleReads();
+  expect(changesCalls('cutting')).toHaveLength(2);
+  await advance(5_000);
+  await settleReads();
+  expect(changesCalls('cutting')).toHaveLength(3);
+  expect(query.data?.sourceRevision).toBe('cutting');
 });

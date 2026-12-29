@@ -1,5 +1,5 @@
 import { planningBoardChunkKey, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { isUnchanged, readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
@@ -12,7 +12,7 @@ import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
 import { PlanningBoardChanges, StaleBoardRead } from './planningBoardChanges';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
-import { PlanningBoardDeployConfirmed, useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
+import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
 import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
@@ -115,14 +115,9 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
   const reading = useRef(0);
   const read = useCallback(async (signal: AbortSignal) => {
-    // The full refresh shares a cancellation signal. Keep response dates local to a participant.
-    const participant = new AbortController();
-    const abort = () => participant.abort();
-    if (signal.aborted) abort();
-    signal.addEventListener('abort', abort, { once: true });
     reading.current += 1;
-    const data = await latest.current.fetcher(participant.signal).finally(() => { reading.current -= 1; signal.removeEventListener('abort', abort); });
-    const metadata = responses.get(participant.signal);
+    const data = await latest.current.fetcher(signal).finally(() => { reading.current -= 1; });
+    const metadata = responses.get(signal);
     if (metadata && data && typeof data === 'object') adopted.set(data, metadata);
     return data;
   }, [latest]);
@@ -174,8 +169,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     }
   }, [gate, read, key, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope, stillNeedsRead]);
   const previousScope = useRef(scopeKey);
-  const deployConfirmed = useContext(PlanningBoardDeployConfirmed);
-  const canRead = chips ? chipsOnline : offline.snapshot?.phase === 'online' && deployConfirmed;
+  const canRead = chips ? chipsOnline : offline.onlineConfirmed;
   useEffect(() => {
     if (!enabled) return;
     if (canRead && (chips || previousScope.current !== scopeKey || needsRead)) void refetch();

@@ -181,6 +181,9 @@ export function createPlanningBoardConnectivity({ config, probe, onBootstrapProb
      * counting it as a failure, up to four read deadlines from the start of the phase.
      */
     reportFullRefreshDataChanged(generation: number) {
+      this.restartFullRefresh(generation, true);
+    },
+    restartFullRefresh(generation: number, dataChanged = false) {
       if (!started || stopped) return;
       checkElapsed();
       if (generation !== snapshot.generation) return;
@@ -188,7 +191,9 @@ export function createPlanningBoardConnectivity({ config, probe, onBootstrapProb
       const restarted = Math.min(now(), phaseStarted + config.refreshTimeoutMs * (MAX_DATA_CHANGED_REFRESH_WINDOWS - 1));
       if (snapshot.phase === 'refreshing') refreshingStarted = Math.max(refreshingStarted, restarted);
       else bootstrapStarted = Math.max(bootstrapStarted, restarted);
-      recordSuccess();
+      if (dataChanged) recordSuccess();
+      else scheduleLoss();
+      return restarted + config.refreshTimeoutMs - now();
     },
     stop() {
       if (stopped) return;
