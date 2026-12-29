@@ -32,14 +32,14 @@ vi.mock('../../features/part-measurement/inspection-drawing/InspectionDrawingPri
   }: {
     showToolbar?: boolean;
     viewModel: {
-      metadata: { resourceCd: string; resourceName: string };
+      metadata: { resourceName: string };
       recordPages: Array<{ entrySlots: Array<{ entryLabel: string }> }>;
     };
     returnAction?: { label: string; onClick: () => void };
   }) => (
     <div
       data-testid="print-preview"
-      data-resource={`${viewModel.metadata.resourceCd} ${viewModel.metadata.resourceName}`}
+      data-resource={viewModel.metadata.resourceName}
       data-entry-labels={viewModel.recordPages[0]?.entrySlots.map((slot) => slot.entryLabel).join(',')}
     >
       {showToolbar ? 'toolbar-on' : 'toolbar-off'}
@@ -309,7 +309,7 @@ describe('KioskInspectionDrawingPrintPage', () => {
     renderPaperReportPage();
 
     const preview = await screen.findByTestId('print-preview');
-    expect(preview.getAttribute('data-resource')).toContain('R900 ');
+    expect(preview.getAttribute('data-resource')).toContain('R900');
     expect(preview.getAttribute('data-resource')).toContain('仙台機');
     expect(preview.getAttribute('data-resource')).not.toContain('FJV50/80');
   });

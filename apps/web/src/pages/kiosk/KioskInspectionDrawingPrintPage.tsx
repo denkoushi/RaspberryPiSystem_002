@@ -202,7 +202,6 @@ export function KioskInspectionDrawingPrintPage({ tabletReturnTo }: { tabletRetu
           paperReport: paperReport
             ? {
                 reportId: paperReport.id,
-                resourceCd: paperReport.resourceCd,
                 pages: paperReport.pages.map((page) => ({
                   pageNumber: page.pageNumber,
                   qrPayload: page.qrPayload

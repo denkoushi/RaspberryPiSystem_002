@@ -587,6 +587,11 @@ describe('self-inspection item invalidation API', () => {
       const allowed = await post(started, path);
       expect(allowed.statusCode, allowed.body).toBe(200);
     }
+    await prisma.productionScheduleOrderSupplement.deleteMany({
+      where: { csvDashboardRowId: untouched.scheduleRow.id }
+    });
+    const withoutQuantity = await post(untouched, 'sessions/resolve-or-create');
+    expect(withoutQuantity.statusCode, withoutQuantity.body).toBe(409);
     expect(
       await prisma.selfInspectionSession.count({ where: { scheduleRowId: untouched.scheduleRow.id } })
     ).toBe(0);

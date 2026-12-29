@@ -64,8 +64,6 @@ export type BuildInspectionDrawingPrintViewModelInput = {
   /** 順位ボード行の予定数。全数検査の記録欄数に使う。 */
   plannedQuantity?: number | null;
   paperReport?: {
-    /** 検査記録の資源。無ければ図面の資源 */
-    resourceCd?: string;
     reportId: string;
     pages: Array<{
       pageNumber: number;
@@ -246,7 +244,7 @@ export function buildInspectionDrawingPrintViewModel(
     paperReportId: input.paperReport?.reportId ?? null,
     issuedAtDisplay: formatInspectionDrawingPrintIssuedAtDisplay(issuedAt),
     fhincd: template.fhincd,
-    resourceCd: input.paperReport?.resourceCd || template.resourceCd,
+    resourceCd: template.resourceCd,
     resourceName,
     templateName: template.name,
     processLabel: processGroupLabel(template.processGroup),

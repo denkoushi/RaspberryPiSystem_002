@@ -133,6 +133,8 @@ export async function resolveOrCreateSelfInspectionSession(
     supplement?.plannedQuantity ?? null
   );
   if (plannedQuantity == null) {
+    // 振り直しで指示数も消えた行では、検索し直す案内を先に出す
+    await assertScheduleRowNotSupersededOrThrow(prisma, scheduleRowId);
     throw new ApiError(400, '指示数が補助データにないため自主検査を開始できません');
   }
   const expectedEntryCount = resolveExpectedEntryCount(
