@@ -105,9 +105,9 @@ function useBoardFocus() {
 
 function useBoardPermissions(rankMutationReady: boolean, tableWriteBlocked: boolean, exclusiveItemIds: ReadonlySet<string>,
   hasPendingSeiban: ReturnType<typeof usePlanningBoardWriteQueue>['hasPendingSeiban'], category: GrindingPlanningBoardResponse['category'],
-  resourceCategories: GrindingPlanningBoardResponse['resourceCategories']) {
-  const rankDisabled = useCallback((item: GrindingPlanningBoardItem) => !rankMutationReady || tableWriteBlocked || exclusiveItemIds.has(item.itemId) || hasPendingSeiban(item.fseiban, true),
-  [rankMutationReady, tableWriteBlocked, exclusiveItemIds, hasPendingSeiban]);
+  resourceCategories: GrindingPlanningBoardResponse['resourceCategories'], local: boolean) {
+  const rankDisabled = useCallback((item: GrindingPlanningBoardItem) => !rankMutationReady || tableWriteBlocked || exclusiveItemIds.has(item.itemId) || (local && hasPendingSeiban(item.fseiban, true)),
+  [rankMutationReady, tableWriteBlocked, exclusiveItemIds, hasPendingSeiban, local]);
   const canMoveResource = useCallback((item: GrindingPlanningBoardItem, target: string) => {
     const originalCategory = planningBoardItemCategory(resourceCategories, item);
     const targetCategory = resourceCategories?.[target];
@@ -297,7 +297,7 @@ export function PlanningBoardPage() {
 
   const refreshRequired = writeQueue.blocked && !writeQueue.pending;
   const tableWriteBlocked = writeQueue.blocked || Boolean(orderPreview); const writeBlocked = tableWriteBlocked;
-  const { rankDisabled, canMoveResource } = useBoardPermissions(rankMutationReady, tableWriteBlocked, exclusiveItemIds, hasPendingSeiban, category, data?.resourceCategories);
+  const { rankDisabled, canMoveResource } = useBoardPermissions(rankMutationReady, tableWriteBlocked, exclusiveItemIds, hasPendingSeiban, category, data?.resourceCategories, offline.localOperationEnabled);
   useUnsavedChangesGuard(writeQueue.pending || Boolean(orderPreview));
 
   const baseDueDetail = allocation === 'original'
@@ -395,10 +395,10 @@ export function PlanningBoardPage() {
   const editorTargets = useEditorTargets(editor, editorOpen && !offline.localOperationEnabled ? editorSnapshot : null);
   const enqueueOverrides = useLatestCallback((
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
-    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
+    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; awaitable?: boolean; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
   ) => {
     // While an order preview is open, only applying that same preview may write.
-    if (!gate.attemptLocal() || writeQueue.blocked || (orderPreview && snapshot !== orderPreview) || originals.some(item => item.standardHoursMissing || (orderAction && hasPendingSeiban(item.fseiban, true)))) return false;
+    if (!gate.attemptLocal() || writeQueue.blocked || (orderPreview && snapshot !== orderPreview) || originals.some(item => item.standardHoursMissing || (orderAction && !orderAction.awaitable && hasPendingSeiban(item.fseiban, true)))) return false;
     if (requests.some((request) => {
       if (request.resourceCd === undefined) return false;
       const item = originals.find((candidate) => candidate.itemId === request.itemId);
@@ -412,7 +412,7 @@ export function PlanningBoardPage() {
       localRequest: { operationType: 'overrides', moveKey: orderAction?.moveKey, restoresMove: orderAction?.restoresMove, restoreRuns: orderAction?.restoreRuns,
         payload: { reorderSource, sourceRevision: snapshot?.sourceRevision ?? sourceRevision, items: seenRequests } },
       label, itemIds: originals.map((item) => item.itemId), seibans: [...new Set(originals.map((item) => item.fseiban))],
-      targets: orderAction ? undefined : originals, laneResources: moveResources, laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onDiscarded, onSaved: onSaved ?? orderAction?.onSaved,
+      targets: orderAction && !orderAction.awaitable ? undefined : originals, laneResources: moveResources, laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onDiscarded, onSaved: onSaved ?? orderAction?.onSaved,
       apply: (display) => {
         const ranks = restoreDisplayRanks(display.items, orderAction?.restoreRuns);
         return { ...display, items: display.items.map((item) => {
@@ -429,7 +429,7 @@ export function PlanningBoardPage() {
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
         }) }),
       ...(snapshot && snapshot === editorSnapshot ? editorTargets() : {}), onFailed,
-      onRefused: reason => { if (reason === 'busy' && !orderAction) notify(planningBoardStaleWriteMessage, 'error'); }
+      onRefused: reason => { if (reason === 'busy' && (!orderAction || orderAction.awaitable)) notify(planningBoardStaleWriteMessage, 'error'); }
     });
   });
 
@@ -600,7 +600,7 @@ export function PlanningBoardPage() {
   });
 
   const changeRank = useLatestCallback((item: GrindingPlanningBoardItem, rank: number | null) => {
-    if (!gate.attemptLocal()) return; if (!data || !rankMutationReady || allocation === 'original' || item.isCompleted || writeBlocked || hasPendingSeiban(item.fseiban, true)) return;
+    if (!gate.attemptLocal()) return; if (!data || allocation === 'original' || item.isCompleted || rankDisabled(item)) return;
     const tests = data.testBars ?? [];
     const move = rank == null ? undefined : rankMove(item, rank, currentItemsRef.current, tests, registeredFseibans, data);
     if (move) {
@@ -616,7 +616,7 @@ export function PlanningBoardPage() {
     }
     place({ localRequest: { operationType: 'rank', payload: { sourceRevision: data.sourceRevision,
       itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, alternateRank: rank } },
-      affectsLoad: false, label: '個別順位', laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate')], itemIds: [item.itemId], seibans: [item.fseiban],
+      affectsLoad: false, label: '個別順位', targets: hasPendingSeiban(item.fseiban, true) ? [item] : undefined, laneResources: [resolveGrindingPlanningBoardResource(item, 'alternate')], itemIds: [item.itemId], seibans: [item.fseiban],
       apply: (display) => ({ ...display, items: display.items.map((candidate) => candidate.itemId === item.itemId ? { ...candidate, alternateRank: rank } : candidate) }),
       save: async (context) => {
         const current = context.item(item);

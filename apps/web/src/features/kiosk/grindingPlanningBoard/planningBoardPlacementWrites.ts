@@ -109,7 +109,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
   }
 
   function place(write: PlanningBoardWrite, origin?: ResourceOrderSnapshot): true | OrderRefusal {
-    const legacy = () => !local && write.seibans.some(id => pending?.(id)) ? 'seiban' as const : enqueueOrder(enqueue, write);
+    const legacy = () => !local && !write.targets && write.seibans.some(id => pending?.(id)) ? 'seiban' as const : enqueueOrder(enqueue, write);
     if (!write.localRequest || !enabled() || origin?.resourceCd === '未設定') return legacy();
     const built = buildPlacement(write.localRequest, items.current, order, tests, board);
     if (built === null) return true;

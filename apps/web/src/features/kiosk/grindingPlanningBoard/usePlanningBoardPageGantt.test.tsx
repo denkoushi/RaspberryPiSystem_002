@@ -692,16 +692,28 @@ it('drops the next drag of a bar whose first move failed, and still saves anothe
   }
 });
 
-it('says why a move across special-due bands cannot wait for the seiban change', () => {
-  const fixture = productionFixture(4, 2), notify = vi.fn();
-  fixture.items = fixture.items.map((item, i) => ({ ...item, originalResourceCd: i < 2 ? '300' : '301', specialDue: i === 0 ? 'today' : null }));
-  const h = setup(fixture, { data: boardData(fixture), notify });
+it.each([
+  ['accepts a move across special-due bands', 'cross', false],
+  ['still says why an ordered move cannot wait without the placements API', 'ordered', false],
+  ['keeps ignoring a local move', 'cross', true]
+] as const)('during the seiban change %s', (_name, move, local) => {
+  const fixture = productionFixture(4, 2), notify = vi.fn(), enqueueOverrides = vi.fn(() => true);
+  fixture.items = fixture.items.map((item, i) => ({ ...item, originalResourceCd: i < 2 ? '300' : '301', specialDue: move === 'cross' && i === 0 ? { kind: 'today' as const, expiresAt: '2099-10-14T15:00:00Z' } : null }));
+  const bar: GrindingPlanningBoardTestBar = { kind: 'test', itemId: 'test:22a2ef84-772f-4822-b4e3-bc1c930a9c83', itemRevision: 'test:r1', version: 1,
+    sequence: 1, name: 'T', resourceCd: '301', minutes: 30, alternateRank: 9, isCompleted: false, completedAt: null, deletedAt: null };
+  const context = offline.usePlanningBoardOffline;
+  const { result: board } = renderHook(() => context());
+  const spy = local ? vi.spyOn(offline, 'usePlanningBoardOffline').mockReturnValue({ ...board.current, localOperationEnabled: true }) : undefined;
+  const h = setup(fixture, { data: boardData(fixture, move === 'ordered' ? [bar] : []), notify, enqueueOverrides });
   try {
     act(() => { h.result.current.queue.enqueue({ label: '納期', wholeSeiban: true, seibans: [fixture.items[0]!.fseiban], itemIds: [],
       apply: display => display, save: () => new Promise(() => {}) }); });
     act(() => { h.result.current.page.moveResourceInGantt(fixture.items[0]!, '301', fixture.items[2]!, 'after'); });
-    expect(notify).toHaveBeenCalledWith('この製番の変更を反映しています。終わってから移動してください。', 'error');
-  } finally { h.unmount(); }
+    if (move === 'ordered') expect(notify).toHaveBeenCalledWith('この製番の変更を反映しています。終わってから移動してください。', 'error');
+    else expect(notify).not.toHaveBeenCalled();
+    expect(enqueueOverrides).toHaveBeenCalledTimes(move === 'cross' && !local ? 1 : 0);
+    if (move === 'cross' && !local) expect((enqueueOverrides.mock.calls[0] as unknown[])[5]).toMatchObject({ awaitable: true });
+  } finally { h.unmount(); spy?.mockRestore(); }
 });
 
 it('uses each saved sibling revision for three drops before the completion read finishes', async () => {
