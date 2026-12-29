@@ -8,7 +8,7 @@ import { planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import type { PlacementOperation } from './planningBoardPlacements';
 import type { ConfirmedPlanningBoardItem, KeptMountTiming, SavedLaneRevision, SavedPlacement } from './planningBoardWriteProjection';
 import type { PlanningBoardWrite, PlanningBoardWriteResult, QueuedWrite } from './usePlanningBoardWriteQueue';
-import type { AlternateRows, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
+import type { AlternateRows, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 export const PLANNING_BOARD_REFRESH_TIMEOUT_MS = 30_000;
 /** A silent reread has no one waiting, so a slow line may take longer before it is given up. */
@@ -124,6 +124,39 @@ export function refreshDependency(next: PlanningBoardWrite, result: PlanningBoar
   return { lanes, dependsOnRead };
 }
 
+export function needsRead(current: ReturnType<typeof createState>, pending: PlanningBoardWrite) {
+  return current.refreshDependencies.some(depends => depends(pending)) ||
+    Boolean(pending.waiting && pending.seibans.some(id => current.awaitingItems.has(id)));
+}
+
+// Follow only revisions linked to the viewed bar by our own save. A lane can change for unrelated reasons.
+export function checkTargets(current: ReturnType<typeof createState>, board: RefreshedPlanningBoard, due = false) {
+  if (!current.writes.some(w => w.targets)) return;
+  const rows = new Map<string, GrindingPlanningBoardBar>([...board.items, ...board.testBars ?? []].map(row => [row.itemId, row]));
+  for (const write of current.writes) {
+    if (!write.targets || !(needsRead(current, write) || due && write.laneResources?.some(cd =>
+      guardsLane(write, laneKey(cd)) && write.laneBaseline?.[laneKey(cd)] !== board.laneRevisions?.[laneKey(cd)]))) continue;
+    if (write.targets.length !== write.itemIds.length) write.invalidTarget = true;
+    const checked = new Map<string, GrindingPlanningBoardBar>();
+    for (const target of write.targets) {
+      const row = rows.get(target.itemId);
+      if (!row && target.kind === 'test' && target.deletedAt) { checked.set(target.itemId, target); continue; } // Restore still sends the deleted version.
+      const saved = current.confirmed.get(target.itemId);
+      let before = saved?.proven.has(target.itemRevision) ? saved.item : target;
+      const set = target.kind !== 'test' && current.pieceSets.get(target.parentItemId ?? target.itemId);
+      if (set && set.previousItemRevisions?.[target.itemId] === before.itemRevision)
+        before = set.pieces.find(piece => piece.itemId === target.itemId) ?? set.parentItem ?? before;
+      // Completing an ordinary row changes its revision without returning it, so compare what the operator saw of a process.
+      if (!row || row.version !== before.version || (row.itemRevision !== before.itemRevision &&
+        (row.kind === 'test' || before.kind === 'test' || !sameTarget(row, before)))) write.invalidTarget = true;
+      else checked.set(row.itemId, row);
+    }
+    if (write.laneResources?.some(cd => guardsLane(write, laneKey(cd)) && !board.laneRevisions?.[laneKey(cd)])) write.invalidTarget = true;
+    write.checked = checked;
+    write.laneBaseline = board.laneRevisions;
+  }
+}
+
 export function cancelWrites<T extends PlanningBoardWrite>(current: { writes: T[] }, matches: (pending: T) => boolean, error: unknown, failed?: T) {
   const cancelled: T[] = [];
   current.writes = current.writes.filter((candidate) => {
@@ -133,7 +166,7 @@ export function cancelWrites<T extends PlanningBoardWrite>(current: { writes: T[
   });
   // The failed write reports itself; a bar write waiting behind it is only put back, with its reason but no second notice.
   const putBack = () => new PieceOperationBlockedError(planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。'));
-  for (const candidate of cancelled.reverse()) candidate.onFailed?.(failed && candidate !== failed && candidate.itemWrite ? putBack() : error);
+  for (const candidate of cancelled.reverse()) candidate.onFailed?.(candidate !== failed && candidate.itemWrite ? putBack() : error);
   return cancelled.length > 0;
 }
 
@@ -225,8 +258,16 @@ const followed = (write: NonNullable<PlanningBoardWrite['itemWrite']>, item: Gri
 };
 
 /** After a save, a waiting bar write either follows the revision that save returned or needs a read first. */
-export function prepareItemReads(current: ReturnType<typeof createState>, next: PlanningBoardWrite, result: PlanningBoardWriteResult,
+export function prepareItemReads(current: ReturnType<typeof createState>, next: QueuedWrite, result: PlanningBoardWriteResult,
   proofs: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
+  const bar = result.testBar;
+  if (bar && next.targets?.some(t => t.itemId === bar.itemId)) {
+    const seen = next.checked?.get(bar.itemId) ?? next.targets.find(t => t.itemId === bar.itemId);
+    for (const pending of current.writes) if (pending.targets) {
+      pending.targets = pending.targets.map(t => t.itemId === bar.itemId && t.itemRevision === seen?.itemRevision ? bar : t);
+      if (pending.checked?.get(bar.itemId)?.itemRevision === seen?.itemRevision) pending.checked?.set(bar.itemId, bar);
+    }
+  }
   for (const { itemWrite: write, ...pending } of current.writes) {
     if (!write) continue;
     const depends = current.refreshDependencies.some(needs => needs({ ...pending, itemWrite: write }));
@@ -261,6 +302,8 @@ export function checkedItem(write: PlanningBoardWrite['itemWrite'], original: Gr
   return row;
 }
 
+const sameTarget = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => sameBar(a, b) && samePlanningBoardReorderBand(a, b) &&
+  a.effectiveDueDate === b.effectiveDueDate && a.orderPinned === b.orderPinned;
 const sameBar = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => barState(a) === barState(b);
 const barState = (row: GrindingPlanningBoardItem) => JSON.stringify([planningBoardItemResource(row), row.isCompleted, row.completionSource,
   row.parentItemId, row.pieceId, row.pieceSetVersion, row.quantity, row.plannedQuantity, row.parentPlannedQuantity, row.opRange?.fromOpNo, row.opRange?.toOpNo,

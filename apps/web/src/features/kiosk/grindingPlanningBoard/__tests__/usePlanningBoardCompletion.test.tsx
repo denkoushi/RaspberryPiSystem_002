@@ -320,6 +320,15 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     expect(h.result.current.hiddenCompletedItems.map(row => row.itemId)).toEqual(['done']);
   });
 
+  it('reports a blocked ordinary completion only when tapped', async () => {
+    const row = item('ordinary'), h = setup([row]);
+    h.rerender({ ...h.options, writePending: true });
+    expect(h.options.notify).not.toHaveBeenCalled();
+    await act(async () => { await h.result.current.toggleCompletion(row, 'complete'); });
+    expect(h.options.notify).toHaveBeenCalledOnce();
+    expect(mocks.rowCompletion).not.toHaveBeenCalled();
+  });
+
   it('blocks piece completion from any surface until bulkReady while keeping ordinary completion available', async () => {
     const rows = [...initialPieces(), item('ordinary')];
     const h = setup(rows);
@@ -478,7 +487,8 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       await act(async () => { await second; });
       expect(save).toHaveBeenCalledTimes(1);
       expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:b']);
-      expect(h.options.notify).toHaveBeenCalledExactlyOnceWith('ほかの変更と重なったため保存しませんでした', 'error');
+      expect(h.onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'ほかの変更と重なったため保存しませんでした' }));
+      expect(h.options.notify).not.toHaveBeenCalled();
     } else {
       expect(h.result.current.completionPendingParentIds.has('parent')).toBe(true);
       expect(h.result.current.hiddenCompletedItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);

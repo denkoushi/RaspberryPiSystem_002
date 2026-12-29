@@ -645,7 +645,7 @@ function useTestBoard(data: GrindingPlanningBoardResponse, onError = vi.fn(), re
   const queue = usePlanningBoardWriteQueue({ scope: data.siteKey, items: data.items, order: data.seibanOrder, sourceRevision: data.sourceRevision, laneRevisions: data.laneRevisions,
     refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError });
   const controls = usePlanningBoardTestBars({ data, items: queue.items, enqueue: queue.enqueue,
-    testBarTiming: queue.testBarTiming, remember: vi.fn(), disabled: queue.pending });
+    testBarTiming: queue.testBarTiming, remember: vi.fn(), disabled: queue.blocked });
   return { controls, queue };
 }
 
@@ -774,6 +774,56 @@ describe('テスト加工の楽観表示', () => {
     await act(async () => reject(new Error('save failed')));
     expect(result.current.controls.bars).toEqual([original]);
     expect(result.current.controls.nextSequence).toBe(5); expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it.each(['unchanged', 'external', 'failed'])('checks a test deletion during the scissors reread (%s)', async mode => {
+    const original = testBar(), { data } = optimisticBoard([original]), onError = vi.fn();
+    data.laneRevisions = { '300': 'old' };
+    const target = { ...data.items[0]!, effectiveResourceCd: '300' };
+    let finish!: (value: unknown) => void;
+    const refresh = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue({});
+    const { result } = renderHook(() => useTestBoard(data, onError, refresh));
+    const set = { quantityWarning: null, parentItemId: target.itemId, parentIsCompleted: false, sourceRowId: target.sourceRowId,
+      pieces: [], previousItemRevisions: { [target.itemId]: target.itemRevision }, pieceSetVersion: 2 };
+    await act(async () => { await result.current.queue.runItemWrite(target, async () => set, { refreshLanes: true, pieceSet: value => value }); });
+    api.mutate.mockResolvedValue({ testBar: { ...original, deletedAt: '2026-12-29' }, testBars: [], items: [],
+      sourceRevision: 'r3', nextTestBarSequence: 5, laneRevisions: { '300': 'saved' } });
+    act(() => result.current.controls.remove(original));
+    expect(result.current.controls.bars).toEqual([]);
+    expect(api.mutate).not.toHaveBeenCalled();
+    const row = mode === 'external' ? testBar({ version: 2, itemRevision: 'remote' }) : original;
+    await act(async () => finish(mode === 'failed' ? { isError: true } : { isError: false,
+      data: { ...data, sourceRevision: 'r2', testBars: [row], laneRevisions: { '300': 'new' } } }));
+    if (mode === 'unchanged') {
+      expect(api.mutate).toHaveBeenCalledExactlyOnceWith(original.itemId, 'delete',
+        expect.objectContaining({ expectedVersion: 1, laneRevisions: { '300': 'new' } }));
+      expect(onError).not.toHaveBeenCalled();
+    } else {
+      expect(api.mutate).not.toHaveBeenCalled();
+      expect(result.current.controls.bars).toEqual([row]);
+      expect(onError).toHaveBeenCalledOnce();
+      expect(refresh).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('sends test minutes once with the lane read by the due scope save', async () => {
+    const { data } = optimisticBoard(), onError = vi.fn();
+    data.laneRevisions = { '300': 'old' };
+    const { result } = renderHook(() => useTestBoard(data, onError));
+    const board = { ...data, sourceRevision: 'r2', laneRevisions: { '300': 'new' } };
+    let finish!: () => void;
+    api.mutate.mockResolvedValue({ testBar: testBar({ minutes: 45 }), testBars: [testBar({ minutes: 45 })],
+      items: [], sourceRevision: 'r3', nextTestBarSequence: 5, laneRevisions: { '300': 'saved' } });
+    act(() => {
+      result.current.queue.enqueue({ label: '納期', itemIds: [], seibans: ['S0'], wholeSeiban: true, apply: d => d,
+        save: () => new Promise(resolve => { finish = () => resolve({ items: board.items, laneRevisions: board.laneRevisions, dueBoard: board }); }) });
+      result.current.controls.changeMinutes(testBar(), 45);
+    });
+    expect(api.mutate).not.toHaveBeenCalled();
+    await act(async () => finish());
+    expect(api.mutate).toHaveBeenCalledExactlyOnceWith(testBar().itemId, 'minutes',
+      expect.objectContaining({ minutes: 45, expectedVersion: 1, laneRevisions: { '300': 'new' } }));
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it('差し込みを3回続け、変更前の版が応答になくても直前の保存後の版を送る', async () => {
