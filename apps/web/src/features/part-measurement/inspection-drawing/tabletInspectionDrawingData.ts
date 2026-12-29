@@ -84,11 +84,13 @@ export async function readTabletStoredFirst<T>(
 
 const LIBRARY_VISUALS_KEY = `visual-list:${INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT}`;
 
-/** 端末にある図面の一覧を id で重ねずに合わせる。 */
+/** 端末にある図面の一覧を、同じ id は更新の新しい方だけにして、更新順に合わせる。 */
 async function readStoredVisuals(key: string) {
   const lists = await Promise.all([key, `${key}:all`, `${LIBRARY_VISUALS_KEY}:all`]
     .map((name) => readStored<PartMeasurementVisualTemplateDto[]>(name)));
-  return [...new Map(lists.flatMap((list) => list ?? []).map((visual) => [visual.id, visual])).values()];
+  const oldestFirst = lists.flatMap((list) => list ?? []).sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
+  return [...new Map(oldestFirst.map((visual) => [visual.id, visual])).values()]
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }
 
 /** サーバーの部分一致(前後の空白を除き、大文字小文字を区別しない)に合わせる。 */

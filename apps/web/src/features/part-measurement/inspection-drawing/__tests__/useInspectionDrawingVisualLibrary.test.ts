@@ -129,10 +129,12 @@ describe('useInspectionDrawingVisualLibrary (tablet)', () => {
 
   it('does not show stored search results first', async () => {
     await seedThenSearch();
-    holdResponse();
+    const respond = holdResponse();
     const { result } = render();
 
     await waitFor(() => expect(result.current.visuals).toEqual([visual(1)]));
+    // 返事を待ったまま終えると、3秒後の時間切れが後の試験を圏外にする。
+    await respond([visual(1)]);
   });
 
   it('falls back to the stored full list when the request fails', async () => {
@@ -165,6 +167,20 @@ describe('useInspectionDrawingVisualLibrary (tablet)', () => {
 
     await waitFor(() => expect(result.current.visuals).toEqual([visual(1)]));
     expect(result.current.error).toBeNull();
+  });
+
+  it('uses the newer entry when the same drawing is stored twice', async () => {
+    const { result } = await seed();
+    const renamed = { ...visual(1), name: '新しい名前', updatedAt: '2026-07-11T00:00:00.000Z' };
+    listVisualsMock.mockResolvedValueOnce([renamed]);
+    act(() => result.current.setSearchQuery('新しい名前'));
+    await waitFor(() => expect(result.current.visuals).toEqual([renamed]));
+    listVisualsMock.mockRejectedValueOnce(new Error('failed'));
+    act(() => result.current.setSearchQuery('新しい'));
+
+    await waitFor(() => expect(listVisualsMock).toHaveBeenLastCalledWith(expect.objectContaining({ q: '新しい' }), undefined));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.visuals).toEqual([renamed]);
   });
 
   it('shows stored drawings that match the search', async () => {
