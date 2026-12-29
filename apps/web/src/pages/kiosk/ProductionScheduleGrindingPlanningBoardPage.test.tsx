@@ -2616,14 +2616,15 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     arrived();
   });
 
-  it('drops the failed switch message when another category is chosen', () => {
+  it.each(['category', 'progress'])('drops the failed switch message when another %s is chosen', (choice) => {
     const data = fixture();
     render(<ProductionScheduleGrindingPlanningBoardPage />);
     const pending = { data, isLoading: false, isPlaceholderData: true, scopeReady: false, refetch: mocks.refetch };
-    mocks.snapshot.mockImplementation((params: { category: string }) => ({ ...pending, isError: params.category === 'cutting' }));
+    mocks.snapshot.mockImplementation((params: { category: string; completionFilter: string }) => ({ ...pending, isError: params.category === 'cutting' && params.completionFilter === 'incomplete' }));
     selectToolbarOption('工程', '切削');
     expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
-    selectToolbarOption('工程', '両方');
+    if (choice === 'category') selectToolbarOption('工程', '両方');
+    else fireEvent.click(within(screen.getByRole('group', { name: '進捗' })).getByRole('button', { name: '両方', exact: true }));
     expect(screen.queryByText('一覧を読み込めませんでした。')).toBeNull();
     expect(screen.getByTestId('planning-empty-lanes')).toBeInTheDocument();
   });

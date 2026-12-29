@@ -33,13 +33,13 @@ export function usePlanningBoardAutoReread(blocked: boolean, reread: () => Promi
 export function usePlanningBoardGanttWaiting(
   currentGantt: boolean, boardQuery: { isError: boolean; scopeReadFailed?: boolean; refetch: (options: { cancelRefetch: false }) => Promise<unknown> },
   offline: { enabled: boolean; frozen: boolean }, blocked: boolean, refreshRequired: boolean,
-  shown: { category: string | undefined; chosen: string; gantt: boolean }
+  shown: { category: string | undefined; chosen: string; scope: string; gantt: boolean }
 ) {
   const readFailed = currentGantt && boardQuery.isError && !offline.frozen;
-  // A failed category switch stays failed through later rereads, until the list arrives or another category is chosen.
+  // A failed category switch stays failed through later rereads, until the list arrives or the choice changes.
   const switching = shown.category !== undefined && shown.category !== shown.chosen;
   const [failed, setFailed] = useState<string>();
-  const nextFailed = switching && (failed === shown.chosen || boardQuery.isError || boardQuery.scopeReadFailed) ? shown.chosen : undefined;
+  const nextFailed = switching && (failed === shown.scope || boardQuery.isError || boardQuery.scopeReadFailed) ? shown.scope : undefined;
   if (nextFailed !== failed) setFailed(nextFailed);
   const switchFailed = nextFailed !== undefined;
   usePlanningBoardAutoReread((boardQuery.isError || switchFailed) && !offline.enabled && !blocked, () => boardQuery.refetch({ cancelRefetch: false }));
