@@ -10,7 +10,7 @@ import {
   isSelfInspectionLotEntryRegistrationCompleteForPolicy,
   type SelfInspectionRegistrationRequirementPolicy
 } from '../self-inspection-registration-policy.service.js';
-import { measurementConfirmationSelect, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
+import { groupMeasurementConfirmations, measurementConfirmationSelect, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
 import { confirmedWhere } from './entry-persistence-status.js';
 import {
   assertDecimalPlacesWithinLimit,
@@ -232,15 +232,9 @@ async function loadEntryRegistrationPolicy(
         select: measurementConfirmationSelect
       })
     : [];
-  const byIndex = new Map<number, typeof confirmations>();
-  for (const operation of confirmations) {
-    if (operation.entryIndex === null) continue;
-    const history = byIndex.get(operation.entryIndex) ?? [];
-    history.push(operation);
-    byIndex.set(operation.entryIndex, history);
-  }
+  const historyOf = groupMeasurementConfirmations(confirmations);
   return (entryIndex: number, employeeId: string | null, judged = false) =>
-    registrationPolicyForLastMeasurement(policy, mode, byIndex.get(entryIndex) ?? [], employeeId, judged);
+    registrationPolicyForLastMeasurement(policy, mode, historyOf(mode, entryIndex), employeeId, judged);
 }
 
 export async function assertAllEntriesHaveRegistration(

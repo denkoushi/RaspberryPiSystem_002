@@ -12,7 +12,7 @@ import {
   isSelfInspectionLotEntryRegistrationCompleteForPolicy,
   type SelfInspectionRegistrationRequirementPolicy
 } from '../self-inspection-registration-policy.service.js';
-import { measurementConfirmationSelect, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
+import { groupMeasurementConfirmations, measurementConfirmationSelect, registrationPolicyForLastMeasurement } from './measurement-actor-authentication.js';
 import { partMeasurementTemplateFullInclude } from '../part-measurement-template-include.js';
 import {
   entrySlotLabelFromKind,
@@ -76,7 +76,7 @@ export const recordApprovalSessionInclude = {
   measurementOperations: {
     where: { operationKind: 'ENTRY_CONFIRMED', entryIndex: { not: null } },
     orderBy: { occurredAt: 'desc' },
-    select: { mode: true, ...measurementConfirmationSelect }
+    select: measurementConfirmationSelect
   },
   template: { include: partMeasurementTemplateFullInclude },
   entries: {
@@ -486,6 +486,9 @@ function isSelfInspectionInspectorEntryRegistrationCompleteForPolicy(
   );
 }
 
+// 件ごとに履歴の全部を探し直さないよう、検査ごとに1回だけ分ける。
+const confirmationHistories = new WeakMap<RecordApprovalSessionSource, ReturnType<typeof groupMeasurementConfirmations>>();
+
 function approvalEntryPolicy(
   session: RecordApprovalSessionSource,
   policy: SelfInspectionRegistrationRequirementPolicy,
@@ -494,9 +497,13 @@ function approvalEntryPolicy(
   if (!policy.requireMeasuringInstrumentTag) return policy;
   const inspector = 'inspectorEmployeeId' in entry;
   const mode = inspector ? 'INSPECTOR' : 'OPERATOR';
-  const history = session.measurementOperations?.filter(op => op.mode === mode && op.entryIndex === entry.entryIndex) ?? [];
+  let historyOf = confirmationHistories.get(session);
+  if (!historyOf) {
+    historyOf = groupMeasurementConfirmations(session.measurementOperations ?? []);
+    confirmationHistories.set(session, historyOf);
+  }
   return registrationPolicyForLastMeasurement(
-    policy, mode, history, inspector ? entry.inspectorEmployeeId : entry.createdByEmployeeId,
+    policy, mode, historyOf(mode, entry.entryIndex), inspector ? entry.inspectorEmployeeId : entry.createdByEmployeeId,
     inspector && entry.values.some(value => value.finalJudgementStatus != null)
   );
 }

@@ -40,6 +40,10 @@ describe('approvalEntryPolicy', () => {
 
   it('NFCで入力した件は別の件やモードに名前確認があっても計測機器が必須のまま', () => {
     const readiness = readinessWithoutInstrument([
+      {
+        ...nameConfirmation, mode: 'OPERATOR', entryIndex: 0,
+        authentication: { employeeId: 'employee-1', employeeNfcTagUidSnapshot: 'TAG-1' }
+      },
       { ...nameConfirmation, mode: 'OPERATOR', entryIndex: 1 },
       { ...nameConfirmation, mode: 'INSPECTOR', entryIndex: 0 }
     ]);

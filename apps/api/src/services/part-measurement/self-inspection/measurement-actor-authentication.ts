@@ -56,16 +56,34 @@ export async function registrationPolicyForDevice(
 }
 
 export const measurementConfirmationSelect = {
+  mode: true,
   entryIndex: true,
   occurredAt: true,
   authentication: { select: { employeeId: true, employeeNfcTagUidSnapshot: true } }
 } as const;
 
-/** 同じ件・役割の確定履歴を新しい順に受け取る。 */
+type MeasurementConfirmation = Prisma.SelfInspectionMeasurementOperationGetPayload<{ select: typeof measurementConfirmationSelect }>;
+
+/** 確定履歴を役割と件ごとに分ける。並びは受け取った順のまま。 */
+export function groupMeasurementConfirmations(confirmations: MeasurementConfirmation[]) {
+  const groups = new Map<string, MeasurementConfirmation[]>();
+  for (const confirmation of confirmations) {
+    const key = `${confirmation.mode}:${confirmation.entryIndex}`;
+    const history = groups.get(key);
+    if (history) history.push(confirmation);
+    else groups.set(key, [confirmation]);
+  }
+  return (mode: SelfInspectionMeasurementActorMode, entryIndex: number) => groups.get(`${mode}:${entryIndex}`) ?? [];
+}
+
+/**
+ * 最後に測定を確定した人が名前確認なら「計測機器の使用前点検」を求めない。同じ件・役割の確定履歴を新しい順に受け取る。
+ * 作業者は最後に確定した人で決める(件に残る測定者は最初の人のままなので照合しない)。
+ */
 export function registrationPolicyForLastMeasurement(
   policy: SelfInspectionRegistrationRequirementPolicy,
   mode: SelfInspectionMeasurementActorMode,
-  history: Prisma.SelfInspectionMeasurementOperationGetPayload<{ select: typeof measurementConfirmationSelect }>[],
+  history: MeasurementConfirmation[],
   employeeId: string | null,
   judged = false
 ) {
