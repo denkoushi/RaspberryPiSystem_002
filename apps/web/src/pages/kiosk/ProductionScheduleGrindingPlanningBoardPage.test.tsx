@@ -2593,13 +2593,66 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     mocks.snapshot.mockReturnValue(outcome === 'error' ? { ...pending, isError: true }
       : { data: next, isLoading: false, isError: false, refetch: mocks.refetch });
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
-    expect(screen.queryByTestId('planning-empty-lanes')).toBeNull();
-    if (outcome === 'error') {
-      expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
-      expect(screen.queryByRole('button', { name: /部品a 工順/ })).toBeNull();
-    } else {
+    const arrived = () => {
+      expect(screen.queryByTestId('planning-empty-lanes')).toBeNull();
+      expect(screen.queryByText('一覧を読み込めませんでした。')).toBeNull();
       expect(screen.getByTestId('planning-gantt-bar-new')).toBeVisible();
       expect(screen.queryByTestId('planning-gantt-bar-a')).toBeNull();
+    };
+    if (outcome === 'success') return arrived();
+    const failed = () => {
+      expect(screen.getByTestId('planning-empty-lanes').querySelectorAll('.animate-spin')).toHaveLength(2);
+      expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
+      expect(screen.getByText('一覧を読み込めませんでした。').closest('[aria-hidden="true"]')).toBeNull();
+      expect(screen.getByTestId('planning-gantt-bar-a')).not.toBeVisible();
+    };
+    failed();
+    // A reread clears isError for a while; the mark and the message stay.
+    mocks.snapshot.mockReturnValue({ ...pending, isError: false });
+    page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    failed();
+    mocks.snapshot.mockReturnValue({ data: next, isLoading: false, isError: false, refetch: mocks.refetch });
+    page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    arrived();
+  });
+
+  it.each(['category', 'progress'])('drops the failed switch message when another %s is chosen', (choice) => {
+    const data = fixture();
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const pending = { data, isLoading: false, isPlaceholderData: true, scopeReady: false, refetch: mocks.refetch };
+    mocks.snapshot.mockImplementation((params: { category: string; completionFilter: string }) => ({ ...pending, isError: params.category === 'cutting' && params.completionFilter === 'incomplete' }));
+    selectToolbarOption('工程', '切削');
+    expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
+    if (choice === 'category') selectToolbarOption('工程', '両方');
+    else fireEvent.click(within(screen.getByRole('group', { name: '進捗' })).getByRole('button', { name: '両方', exact: true }));
+    expect(screen.queryByText('一覧を読み込めませんでした。')).toBeNull();
+    expect(screen.getByTestId('planning-empty-lanes')).toBeInTheDocument();
+  });
+
+  it('lengthens the reread wait while a category switch keeps failing', async () => {
+    const data = fixture();
+    const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const pending = { data, isLoading: false, isPlaceholderData: true, scopeReady: false, refetch: mocks.refetch };
+    const board = (isError: boolean) => {
+      mocks.snapshot.mockReturnValue({ ...pending, isError });
+      page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    };
+    mocks.snapshot.mockReturnValue({ ...pending, isError: false });
+    selectToolbarOption('工程', '切削');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      mocks.refetch.mockResolvedValue({ isError: true });
+      board(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(mocks.refetch).toHaveBeenCalledTimes(1);
+      board(false);
+      board(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3999); });
+      expect(mocks.refetch).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(mocks.refetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
