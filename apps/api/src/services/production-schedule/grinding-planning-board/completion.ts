@@ -9,7 +9,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { projectGrindingPlanningBoard } from '../grinding-planning-board-projection.js';
 import { getResourceCategoryPolicy, type ResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { readSessakuPieceSets } from '../sessaku-pieces/piece-key.js';
-import { asRowData, isCategoryResource, valueAsString } from './shared.js';
+import { asRowData, isCategoryResource, MACHINE_PART_PATTERN, valueAsString } from './shared.js';
 import { readFseibansWithOpenRow, readRowDetails, readWinnerRowsByFseibans } from './source.js';
 import { lockState, stateOrder } from './state.js';
 import { saveSeibanOrderInTransaction } from './write.js';
@@ -61,7 +61,8 @@ export async function readMachiningCompletionBySeiban(siteKey: string, order: re
   const details = await readRowDetails(prisma, rows.map((row) => row.id));
   const pieceSets = await readSessakuPieceSets(prisma, rows);
   // Match the board's process-part population; machine rows cannot prove completion.
-  const isMachineRow = (rowData: unknown) => /^(MH|SH)/.test(valueAsString(asRowData(rowData), 'FHINCD').trim().toUpperCase());
+  const machinePart = new RegExp(MACHINE_PART_PATTERN);
+  const isMachineRow = (rowData: unknown) => machinePart.test(valueAsString(asRowData(rowData), 'FHINCD').trim().toUpperCase());
   const parts = rows.filter((row) => !isMachineRow(row.rowData));
   const { allItems } = projectGrindingPlanningBoard({
     missingStandardHoursRows: (await readMissingStandardHoursBoardRows(prisma)).filter((row) =>
