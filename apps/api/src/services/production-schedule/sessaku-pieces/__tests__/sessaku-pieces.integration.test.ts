@@ -52,6 +52,7 @@ import { CsvDashboardIngestor } from '../../../csv-dashboard/csv-dashboard-inges
 import { calculateProductionScheduleDataHash, PRODUCTION_SCHEDULE_LOGICAL_KEY_COLUMNS } from '../../row-resolver/index.js';
 import { readGrindingPlanningBoardLoadSummary } from '../../grinding-planning-board-load-summary.js';
 import { enrichRowsWithProcessArrival } from '../../process-arrival.service.js';
+import { boardTarget } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardItem, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 import { correctnessSplitLimits, describeDatabase, reader, state, store, key, board, parent, split, complete, quantity, external, setCuttingOrder, registerSessakuPieceHooks, productionLot } from './sessaku-pieces.fixture.js';
 
@@ -307,6 +308,36 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           orderPinned: true, alternateRank: index + 1 }))) });
       return { pieceId: set.pieces[0].id, ids };
     }
+    it.each(['merge', 'clear'] as const)('does not carry a removed operation mount into the next split: %s', async (kind) => {
+      const result = await units();
+      const head = result.pieces[0].itemId;
+      const later = `pieceops:${result.pieces[0].pieceId}:2`;
+      await configure(head, [10, 20]);
+      const bar = async (itemId: string) => (await board()).items.find((item) => item.itemId === itemId)!;
+      for (const [itemKey, palletNo] of [[head, 3], [later, 7]] as const) {
+        await prisma.productionScheduleGrindingPlanningBoardMount.create({ data: {
+          sourceRowId: (await bar(itemKey)).sourceRowId, itemKey, resourceCd: '1', palletNo, siteKey: site
+        } });
+      }
+      const item = await bar(later);
+      const request = { siteKey: site, itemId: later, itemRevision: item.itemRevision, expectedPieceSetVersion: item.pieceSetVersion! };
+      if (kind === 'merge') {
+        await pieceOperations.mergeSessakuPieceOps(request);
+        const merged = await bar(head);
+        await pieceOperations.splitSessakuPieceOps({ siteKey: site, itemId: head, itemRevision: merged.itemRevision,
+          expectedPieceSetVersion: merged.pieceSetVersion!, fromOpNo: 2 });
+      } else {
+        await pieceOperations.clearSessakuPieceOps({ ...request, scope: 'piece' });
+        await configure(head, [10, 20]);
+      }
+      expect(await bar(later)).toBeDefined();
+      expect(await prisma.productionScheduleGrindingPlanningBoardMount.findMany({
+        where: { itemKey: { in: [head, later] } }, select: { itemKey: true, palletNo: true }
+      })).toEqual([{ itemKey: head, palletNo: 3 }]);
+      expect(await prisma.$queryRaw`
+        SELECT "targetKey" FROM "PlanningBoardTargetChange"
+        WHERE "siteKey" = ${site} AND "targetKey" = ${boardTarget('mountedResourceCd', later)}`).toHaveLength(1);
+    });
     it.each(['order', 'arrival'] as const)('accepts a later bar alone while its leading bar has an override: %s', async (kind) => {
       const result = await units();
       await configure(result.pieces[0].itemId, [10, 20]);
