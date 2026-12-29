@@ -353,6 +353,9 @@ prepare_database() { # borrow_return を写し(genpon)から作り直し、役�
   podman run --rm --pod $POD --name kenshoba-migrate --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
     --memory 1g --env-file "$K/migrate.env" --entrypoint sh "localhost/kenshoba-api:$sha" \
     -lc 'exec ./node_modules/.bin/prisma migrate deploy' >"$K/log/migrate.log" 2>&1 || { tail -30 "$K/log/migrate.log"; die "migration に失敗しました"; }
+  # 変更の記録は本番の取引番号を持つ。写しの番号はずっと小さいので、残すと API が「何が変わったか分からない」と見て、製番ボードの控えを一度も使わない。
+  # API は止めてあるので、どの作り方(作り直し・--keep-data・新しい写し)でもここで空にしてよい
+  pg -d borrow_return -c 'truncate "ProductionSchedulePlanningSourceChange", "ProductionSchedulePlanningSourceCleanup"' >/dev/null
 }
 
 prepare_storage() { # /app/storage の元(overlay の下側)。API は箱の中の uid 1000 で書く

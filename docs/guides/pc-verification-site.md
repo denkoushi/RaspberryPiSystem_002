@@ -42,6 +42,7 @@ scripts/verification-site/site.sh down               # 止める
 
 - 検証場は1つだけで、`up` は前の版と入れ替わる。使う前に `status` で、だれの版が動いているかを見る。手で `up` した版は、`up` か最後の `run` から2時間は本番への追いつきが待つ。使い終わったら `release` を流す。試しの実行中は `up`、`down` と、ほかの台本が断られる。
 - `up` は DB を元の写しから作り直す。試しで変えたデータは残らない。
+- `up` は、製番ボードの変更の記録(`ProductionSchedulePlanningSourceChange` と `ProductionSchedulePlanningSourceCleanup`)を毎回空にする。写しに残る本番の取引番号は写しの DB の番号より大きく、残すと API が控えを使わず毎回全部読み直すため。2026-12-29 より前に測った製番ボードの秒は、この状態の値なので使わない。
 - 試しの記録(手順ごとの合否と秒、落ちた時点の画面、通信の失敗)は PC の `~/kenshoba/log/run-<台本>-<時刻>/` に残る。
 
 `three-screens`、`offline-recovery`、`two-terminals` は基本の3本で、Pi5 への反映の直前にも、反映の担当が流す([決まり](deployment.md#反映の直前の検証場))。3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。
