@@ -96,15 +96,13 @@ function track(p) {
   p.on('request', (r) => { if (!api(r)) return; n.open.set(r, Date.now()); n.seen++; n.last = Date.now(); if (r.method() !== 'GET') { n.lastWrite = Date.now(); n.writes.push({ r, at: n.open.get(r), method: r.method(), status: null }); } });
   p.on('response', (r) => { if (C.rec && r.url().includes('/api/') && (r.status() >= 500 || (api(r.request()) && r.status() >= 400 && r.request().method() !== 'GET'))) C.rec.http = r.status(); });
   p.on('response', (r) => { const w = n.writes.find((x) => x.r === r.request()); if (w) { w.status = r.status(); n.lastWrite = Date.now(); if (VERBOSE && w.status >= 400) r.text().then((t) => console.log(`     [断られた ${w.status}] ${new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ':id').slice(-60)} ${t.replace(/[A-Za-z0-9+/=_-]{16,}/g, '…').slice(0, 420)}`)).catch(() => {}); } if (VERBOSE && r.request().method() !== 'GET' && r.url().includes('/api/') && !/process-chips|telemetry|clients\/logs/.test(r.url())) console.log(`     [${new Date().toISOString().slice(14, 23)}] ${r.request().method()} ${new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ':id').replace(/row:[^/]+/, 'row:…')} → ${r.status()} 送った中身 ${String(r.request().postData() ?? '').replace(/row:[A-Za-z0-9_-]+/g, 'row:…').replace(/piece:[0-9a-f-]{36}/g, 'piece:…').replace(/[0-9a-f-]{36}/g, '<id>').replace(/"(sourceRevision|itemRevision|overrideVersion|operationId)":"?[^,}"]*"?,?/g, '').slice(0, 260)}`); });
-  for (const e of ['requestfinished', 'requestfailed']) p.on(e, (r) => { n.open.delete(r); n.last = Date.now(); });
+  for (const e of ['requestfinished', 'requestfailed']) p.on(e, (r) => { n.open.delete(r); n.last = Date.now(); if (e === 'requestfailed') { const w = n.writes.find((x) => x.r === r); if (w) w.failed = true; } });
   return n;
 }
-/** 返事待ちの要求が無く、2秒新しい要求が出なくなるまで(ローカル運用は送信待ちが空になるまで)。待ちきれなくても続ける */
+/** 書き込みが全部終わったか(返事が来たか、通信が切れた)。ローカル運用は送信待ちも空 */
+const writesDone = async () => C.net.writes.every((w) => w.status !== null || w.failed) && (MODE !== 'local' || (await outboxIds(P(), C.dev.key)).length === 0);
 /** 書き込みの返事が全部返り、0.7秒新しい書き込みが無くなるまで(盤面の読み直しは待たない。既定は全部の要求を待つ。SETTLE=fast でこの書き込みだけ待つ形)。ローカル運用は送信待ちが空まで */
-const settle = (ms = 60_000) => ((ARG.SETTLE ?? (SEL.some((x) => x.startsWith('C')) ? 'fast' : 'all')) !== 'fast' ? settleAll(ms) : until('書き込みが落ち着く', async () => {
-  const n = C.net;
-  return n.writes.every((w) => w.status !== null) && Date.now() - n.lastWrite >= 700 && (MODE !== 'local' || (await outboxIds(P(), C.dev.key)).length === 0);
-}, Boolean, ms).catch(() => {}));
+const settle = (ms = 60_000) => ((ARG.SETTLE ?? (SEL.some((x) => x.startsWith('C')) ? 'fast' : 'all')) !== 'fast' ? settleAll(ms) : until('書き込みが落ち着く', async () => Date.now() - C.net.lastWrite >= 700 && writesDone(), Boolean, ms).catch(() => {}));
 /** 盤面の読み込みや開き直しの後: 返事待ちの要求が全部無くなるまで */
 const settleAll = (ms = 60_000) => until('落ち着く', async () => {
   const n = C.net, young = [...n.open.values()].some((t) => Date.now() - t < 20_000);
@@ -504,9 +502,14 @@ const tbClear = async (id) => {
   C.tbLeft.add(id);
   await until('後片付け', async () => (await tbRow(id)).gone, Boolean, 30_000).then(() => C.tbLeft.delete(id), () => console.log('     後片付けのテスト加工の棒が30秒たっても消えない(次の組の前に確かめる)'));
 };
-/** 前の組が消した棒がまだ残っていれば、消えるまで待つ。消えなければこの組は始めない(消す要求が途中で届くと、操作が古い版で断られる) */
+/** 前の組が消した棒がまだ残っていれば、消えるまで待つ(消す要求が途中で届くと、操作が古い版で断られる)。消えなければ棒を R.tbLeft に残し、開き直して送りかけの要求を断ってから次へ進む */
 const tbLeftGone = async () => {
-  for (const id of [...C.tbLeft]) { await until('前の組のテスト加工の棒の片付け', async () => (await tbRow(id)).gone, Boolean, 60_000); C.tbLeft.delete(id); }
+  let left = false;
+  for (const id of [...C.tbLeft]) {
+    if (!(await until('前の組のテスト加工の棒の片付け', async () => (await tbRow(id)).gone, Boolean, 60_000).catch(() => false))) { left = true; (R.tbLeft ??= []).push(id); console.log('     前の組のテスト加工の棒が消えない(棒が残る)。開き直して続ける'); }
+    C.tbLeft.delete(id);
+  }
+  if (left) await reopen();
 };
 /** 棒をダブルタップする。保存中で押せない棒は「待たせた」と数え、押せるようになってから押し直す */
 const tbDoubleTap = async (id) => {
@@ -1059,6 +1062,7 @@ function classify(rec) {
   const one = (r) => {
     const mark = r.mark.slice(-1), saved = r.db2 || r.d2;
     if (r.http || /盤面を読めない\(5\d\d\)/.test(r.text) || r.second === 'refused' || r.refused || r.why === '準備の操作が断られた') return ['不具合候補', r.http ? 'HTTP ' + r.http : '操作を断られた'];
+    if (r.stuck) return ['不具合候補', '前の保存が終わらない'];
     if (r.miss || r.script || /Timeout|秒たっても|待ち切れ/.test(r.text)) return ['台本不備', r.miss ? '別の物に覆われた' : '台本のエラーか待ち不足'];
     if (mark === '▲' && r.second === 'silent' && r.db2 && r.b !== '納期順' && r.b !== '案の適用') return ['台本不備', '観測内に送信なし。画面の反応は未判定'];
     if (mark === '▲' || (saved && r.waitSeconds != null && !r.lockIndicator)) return ['不具合候補', '待つ印が無い'];
@@ -1136,7 +1140,7 @@ async function runPairOnce(i, j) {
     else if (rb.kind === 'silent') {
       rec.waitSeconds = d2 ? toSec(Date.now() - tb) : null; rec.lockedPart = rb.ind ? `(観測内に送信なし。印: ${rb.ind})` : '(観測内に送信なし)'; rec.lockIndicator = rb.ind ?? null;
       if (!d2) { // 最初の確認では保存を確認できなかった。前の保存が続いている間は順番を待っているので、全部終わるまで待って見直す(途中で押し直すと、入れる・外すが裏返る)
-        await until('前の保存の終わり', async () => C.net.writes.every((x) => x.status !== null) && Date.now() - C.net.last >= 2000 && (MODE !== 'local' || (await outboxIds(P(), C.dev.key)).length === 0), Boolean, 120_000).catch(() => { stuck = true; });
+        await until('前の保存の終わり', async () => Date.now() - C.net.last >= 2000 && writesDone(), Boolean, 120_000).catch(() => { stuck = true; });
         if (!d1 && !t2.added) rec.db1 = d1 = await confirmed(A, t1); // 待つ間に1つ目も保存されていることがある
         if (await confirmed(B, t2)) { rec.waitSeconds = toSec(Date.now() - tb); rec.d2 = true; }
         // それでも保存されていなければ、使う人と同じく2秒おきに押し直して、受け付けられるまでの秒を測る(最大30秒)
@@ -1147,8 +1151,8 @@ async function runPairOnce(i, j) {
           if (x.kind === 'refused' || x.kind === 'gone') { rec.second = x.kind; rec.text = x.text; break; }
         }
       }
-      rec.mark = (d2 || rec.d2) && d1 ? (rb.ind ? '△' : '▲') : stuck ? '―' : '×';
-      if (rec.mark === '―') rec.text = '判定できない: 前の保存が120秒たっても終わらない';
+      rec.mark = (d2 || rec.d2) && d1 ? (rb.ind ? '△' : '▲') : '×';
+      if (rec.mark === '×' && stuck) { rec.stuck = true; rec.text = '前の保存が120秒たっても終わらない'; }
     }
     else if (rb.kind === 'gone' && /すでに最善/.test(rb.text ?? '')) { rec.mark = '―'; rec.text = `流せず: 並べ替えの案が出ない(前の操作で、もう最善の並びになっている)`; }
     else if (rb.kind === 'gone') { rec.mark = '×'; rec.text = rb.text; if (!(await soloOk(B))) { rec.mark = '―'; rec.text = `流せず: ${B.name}は単独でも押せない(${rb.text})`; } }
@@ -1181,9 +1185,9 @@ async function runPairOnce(i, j) {
 async function runPairFull(i, j) {
   const t0 = Date.now(), r1 = await runPairOnce(i, j); r1.total = toSec(Date.now() - t0);
   if (r1.mark !== '×') return r1;
-  await reopen().catch(() => {}); C.cat = C.view = null;
+  await tbLeftGone().catch(() => {}); await reopen().catch(() => {}); C.cat = C.view = null;
   const t1 = Date.now(), r2 = await runPairOnce(i, j); r2.total = toSec(Date.now() - t1);
-  if (r2.mark === '×') { await reopen().catch(() => {}); C.cat = C.view = null; } // 断られた後は盤面が書き込みを止めた状態(再読み込みが要る)になりうるので、次の組の前にも開き直す
+  if (r2.mark === '×') { await tbLeftGone().catch(() => {}); await reopen().catch(() => {}); C.cat = C.view = null; } // 断られた後は盤面が書き込みを止めた状態(再読み込みが要る)になりうるので、次の組の前にも開き直す
   return { ...r2, mark: `×${r2.mark}`, first: r1, total: toSec(Date.now() - t0) };
 }
 async function attempt1(op, t) { try { await op.run(t); return null; } catch (e) { if (e instanceof Gone || e instanceof Locked) return e.message; throw e; } }
