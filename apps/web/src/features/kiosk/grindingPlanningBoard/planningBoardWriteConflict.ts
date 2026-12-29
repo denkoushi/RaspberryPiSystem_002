@@ -6,6 +6,11 @@ import { PieceOperationBlockedError } from './planningBoardPieceOps';
 
 export const planningBoardReadFailedMessage = '最新状態を取得できませんでした。再試行してください。';
 export const planningBoardStaleWriteMessage = 'ほかの変更と重なったため保存しませんでした';
+export const planningBoardUnreadWriteMessage = '最新状態を取得できなかったため保存しませんでした';
+
+/** The save was held back before it was sent. The board notice says so once, and the input stays as it was. */
+export const isPlanningBoardHeldBackMessage = (message: string) =>
+  message === planningBoardStaleWriteMessage || message === planningBoardUnreadWriteMessage;
 
 export function isPlanningBoardWriteConflict(error: unknown): error is AxiosError<{ errorCode?: string; message?: string }> {
   return isAxiosError(error) && error.response?.status === 409;

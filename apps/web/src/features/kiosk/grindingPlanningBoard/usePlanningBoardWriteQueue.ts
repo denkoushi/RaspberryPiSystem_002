@@ -5,7 +5,7 @@ import { enqueueLocalPlanningBoardWrite } from './offline/usePlanningBoardOutbox
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
-import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage, planningBoardUnreadWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedBoardRows, savedFields } from './planningBoardWriteProjection';
 import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, canAwaitRead, cancelDependents, cancelWrites, checkedItem, checkTargets, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, needsRead, overlap, pieceSavedRevision, prepareItemReads, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars, watchedWrites } from './planningBoardWriteRecovery';
 import { usePlanningBoardAutoReread } from './usePlanningBoardAutoReread';
@@ -375,7 +375,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             needsRefresh = needsLoadRefresh = false;
             if (!success) {
               failed = true;
-              const error = staleWrite();
+              const error = new PieceOperationBlockedError(planningBoardUnreadWriteMessage, true);
               cancel(() => true, error);
               latest.current.onError(error);
             }

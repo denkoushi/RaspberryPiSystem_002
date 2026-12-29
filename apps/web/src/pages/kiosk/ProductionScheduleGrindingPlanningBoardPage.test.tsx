@@ -3997,8 +3997,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it.each([
-    ['特別納期', false, false], ['特別納期', false, true], ['特別納期', true, false],
-    ['一括変更', false, false], ['一括変更', false, true], ['一括変更', true, false]
+    ['特別納期', false, false], ['特別納期', false, true], ['特別納期', true, false], ['特別納期', 'unread', false],
+    ['一括変更', false, false], ['一括変更', false, true], ['一括変更', true, false], ['一括変更', 'unread', true]
   ] as const)('納期範囲の保存中に%sを受け付け、自分の保存だけを追う（他端末の変更 %s、再読遅延 %s）', async (action, conflict, delayed) => {
     const data = { ...fixture(), laneRevisions: { '305': 'old', '584': 'other' } };
     const before = data.items[1]!;
@@ -4038,7 +4038,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(within(row()).getByText('今日中')).toBeVisible();
     }
     expect(mocks.overrides).not.toHaveBeenCalled();
-    if (delayed) mocks.refetch.mockResolvedValueOnce({ isError: true });
+    if (conflict === 'unread') mocks.refetch.mockResolvedValue({ isError: true });
+    else if (delayed) mocks.refetch.mockResolvedValueOnce({ isError: true });
     const applyFirst = action === '一括変更' && delayed;
     const editor = () => within(screen.getByRole('dialog', { name: action }));
     if (applyFirst) {
@@ -4051,11 +4052,16 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(mocks.overrides).not.toHaveBeenCalled();
       fireEvent.click(editor().getByRole('button', { name: '適用' }));
     }
+    if (conflict === 'unread') {
+      await waitFor(() => expect(onError).toHaveBeenCalledOnce());
+      expect(within(row()).queryByText('今日中')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
+    }
     if (conflict) {
-      expect(await screen.findAllByText('ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
+      expect(await screen.findAllByText(conflict === 'unread' ? '最新状態を取得できなかったため保存しませんでした' : 'ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
       expect(onError).toHaveBeenCalledOnce();
       expect(mocks.overrides).not.toHaveBeenCalled();
-      expect(within(row()).queryByText('今日中')).not.toBeInTheDocument();
+      if (conflict !== 'unread') expect(within(row()).queryByText('今日中')).not.toBeInTheDocument();
     } else {
       await waitFor(() => expect(mocks.overrides).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         laneRevisions: expect.objectContaining({ '305': 'new' }),

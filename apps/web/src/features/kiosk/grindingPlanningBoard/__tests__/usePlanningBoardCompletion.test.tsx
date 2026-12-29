@@ -459,6 +459,8 @@ describe('usePlanningBoardCompletion piece overlays', () => {
 
   it.each(['success', 'first conflict', 'second conflict', 'moved elsewhere'])('shows sibling completions immediately and saves in order: %s', async outcome => {
     const h = setup(initialPieces(), true);
+    if (outcome === 'moved elsewhere') h.refetch.mockResolvedValue({ isError: false, data: { ...board([savedPieces()[0]!,
+      { ...savedPieces()[1]!, itemRevision: 'moved', effectiveResourceCd: '584' }]), laneRevisions: { '305': 'new', '584': 'new' } } });
     const save = vi.mocked(h.options.completePiece);
     const conflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } };
     let finishFirst!: () => void, finishSecond!: () => void;
@@ -487,8 +489,8 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       await act(async () => { await second; });
       expect(save).toHaveBeenCalledTimes(1);
       expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:b']);
-      expect(h.onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'ほかの変更と重なったため保存しませんでした' }));
-      expect(h.options.notify).not.toHaveBeenCalled();
+      expect(h.options.notify).toHaveBeenCalledExactlyOnceWith('ほかの変更と重なったため保存しませんでした', 'error');
+      expect(h.onError).not.toHaveBeenCalled();
     } else {
       expect(h.result.current.completionPendingParentIds.has('parent')).toBe(true);
       expect(h.result.current.hiddenCompletedItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
