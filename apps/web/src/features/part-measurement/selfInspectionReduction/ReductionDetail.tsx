@@ -143,7 +143,6 @@ export function ReductionDetail({
   const alreadyApproved = isSelfInspectionReductionAlreadyApproved(decision, judgement.verdict, metrics.level, target);
   const wouldDecide = !alreadyApproved && target != null && (judgement.verdict === 'reduce' || judgement.verdict === 'restore');
   const canDecide = wouldDecide && Boolean(part.templateId);
-  const approvalNotice = approval.message || (wouldDecide && !part.templateId ? '有効な検査テンプレートがないため承認できません' : null);
 
   return (
     <section aria-label="判定の中身" className="flex min-h-0 flex-col gap-3.5 overflow-hidden rounded-xl border border-[#243347] bg-[#141e2b] px-5 py-[18px]">
@@ -193,13 +192,18 @@ export function ReductionDetail({
           承認者の社員タグをタッチ
         </NfcPrompt>
       ) : null}
-      {approvalNotice ? (
+      {approval.message ? (
         <p role="status" className="rounded-lg border border-[#2f4159] bg-[#101925] px-4 py-2 text-[15px] font-bold">
-          {approvalNotice}
+          {approval.message}
         </p>
       ) : decision?.awaitingRevision ? (
         <p className="rounded-lg border border-emerald-400/40 bg-[#0f2a26] px-4 py-2 text-[15px] font-bold text-emerald-200">
           承認済み → {selfInspectionReductionLevelLabel(decision.toLevel)}（{decision.approverName}）・管理画面で改版待ち
+        </p>
+      ) : null}
+      {wouldDecide && !canDecide ? (
+        <p role="status" className="rounded-lg border border-[#2f4159] bg-[#101925] px-4 py-2 text-[15px] font-bold">
+          有効な検査テンプレートがないため承認できません
         </p>
       ) : null}
 
