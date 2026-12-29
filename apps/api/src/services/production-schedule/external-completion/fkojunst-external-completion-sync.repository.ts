@@ -148,7 +148,8 @@ export async function replaceAllWinnerExternalCompletionStatesFromMailSync(
         "mailStatusComplete" OR "resourceSwapComplete" AS "isExternallyCompleted"
       FROM "completionSources"
     ),
-    "pending" AS (
+    -- MATERIALIZED で変わった行を先に決める。無いと、最後の並び順に合わせた並べ替えが途中に増えて遅くなる。
+    "pending" AS MATERIALIZED (
       SELECT "c".*
       FROM "computed" "c"
       LEFT JOIN "ProductionScheduleExternalCompletion" AS "existing"

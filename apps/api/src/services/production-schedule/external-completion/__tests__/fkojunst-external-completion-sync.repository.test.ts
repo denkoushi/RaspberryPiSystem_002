@@ -46,6 +46,7 @@ describe('mail completion lock scope', () => {
   it('looks up the names of changed rows one by one instead of joining the whole row table', async () => {
     const { tx, statements } = client(false);
     await replaceAllWinnerExternalCompletionStatesFromMailSync(tx as never, true);
+    expect(statements[0]).toContain('"pending" AS MATERIALIZED (');
     const lookup = statements[0].slice(statements[0].indexOf('FROM "pending" p'));
     expect(lookup).toMatch(/CROSS JOIN LATERAL \(\s*SELECT "rowData" FROM "CsvDashboardRow" WHERE "id" = p\."id" OFFSET 0\s*\)/);
   });
