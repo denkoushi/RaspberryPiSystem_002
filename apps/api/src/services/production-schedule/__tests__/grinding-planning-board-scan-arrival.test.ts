@@ -373,6 +373,14 @@ describe('grinding completion scans', () => {
     expect(mocks.align).not.toHaveBeenCalled();
   });
 
+  it('rejects a winner row replaced before the completion lock', async () => {
+    project(operationItem('r', '20'));
+    mocks.rows.mockResolvedValueOnce([row('r', '020')]).mockResolvedValueOnce([]);
+    mocks.complete.mockImplementationOnce(({ boardWrite }) => boardWrite.verify(boardWrite.tx, 'r'));
+    await expect(setGrindingScanCompletion({ ...operation, rowId: 'r', intent: 'complete' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'HAIZEN_SCAN_STALE_SOURCE' });
+  });
+
   it('rejects a row from another order before calling a writer', async () => {
     project({ ...operationItem('other', '20'), productNo: '0000099999' });
     await expect(setGrindingScanCompletion({ ...operation, rowId: 'other', intent: 'complete' }))
@@ -410,7 +418,7 @@ describe('touch-free scan decision', () => {
     expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
     await scan();
     expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'r', resourceCd: 'G1', processOrder: '20' }] });
-    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ state: 'arrived' }) }));
+    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { recordedAt: 'desc' } }));
   });
 
   it('asks for the arrival of the next process once the first is complete', async () => {

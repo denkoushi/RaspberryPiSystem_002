@@ -122,17 +122,19 @@ export async function readGrindingScanArrivalState(source: GrindingScanArrivalSo
  * its own key or the key an arrival is written to (a piece's parent).
  */
 export async function readRecordedArrivals(siteKey: string, items: readonly GrindingPlanningBoardItem[], client: Prisma.TransactionClient) {
-  const recorded = items.length ? await readRecordedArrivalKeys(client, siteKey, items.flatMap((item) => [item.itemId, arrivalItemKey(item)])) : new Set<string>();
-  return (item: GrindingPlanningBoardItem) => recorded.has(item.itemId) || recorded.has(arrivalItemKey(item));
-}
-
-async function readRecordedArrivalKeys(client: Prisma.TransactionClient, siteKey: string, itemKeys: readonly string[]) {
+  if (!items.length) return () => false;
+  const itemKeys = items.flatMap((item) => [item.itemId, arrivalItemKey(item)]);
   const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set(itemKeys)] } };
   const [manual, firstProcess] = await Promise.all([
     client.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } }),
-    client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where: { ...where, state: 'arrived' }, select: { itemKey: true } })
+    client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where, orderBy: { recordedAt: 'desc' }, select: { itemKey: true, state: true } })
   ]);
-  return new Set([...manual, ...firstProcess].map((entry) => entry.itemKey));
+  const recorded = new Set(manual.map((entry) => entry.itemKey));
+  return (item: GrindingPlanningBoardItem) => {
+    const parent = arrivalItemKey(item);
+    return recorded.has(item.itemId) || recorded.has(parent) ||
+      firstProcess.find(({ itemKey }) => itemKey === item.itemId || itemKey === parent)?.state === 'arrived';
+  };
 }
 
 type GrindingArrivalResult =

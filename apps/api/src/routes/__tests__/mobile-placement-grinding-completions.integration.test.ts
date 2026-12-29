@@ -16,6 +16,7 @@ let siteKey: string;
 let fseiban: string;
 let orderNumber: string;
 let rowId: string;
+let parentKey: string;
 let pieceId: string | undefined;
 
 vi.mock('../kiosk/shared.js', () => ({
@@ -35,6 +36,7 @@ async function send(intent: 'complete' | 'incomplete', id: string | null, device
   });
   expect(response.statusCode, response.body).toBe(status);
   if (status === 200) expect(response.json()).toEqual({ success: true });
+  return response.json();
 }
 
 async function completed() {
@@ -42,10 +44,35 @@ async function completed() {
   return (await prisma.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: rowId } }))?.isCompleted ?? false;
 }
 
-async function exclude() {
-  await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.updateMany({
-    where: { siteKey }, data: { state: 'excluded', recordedAt: new Date() }
+async function scanArrival() {
+  const { applyGrindingPlanningBoardScanArrival } = await import('../../services/production-schedule/grinding-planning-board/write-scan-arrival.js');
+  const result = await applyGrindingPlanningBoardScanArrival({
+    clientDevice: { id: 'A', name: 'A', location: `${siteKey} - A`, siteKey }, manufacturingOrderBarcodeRaw: orderNumber
   });
+  expect(result.arrival).toMatchObject({ itemKey: parentKey, isFirstProcess: true });
+}
+
+async function excludeParent() {
+  await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.update({
+    where: { csvDashboardId_siteKey_itemKey: { csvDashboardId, siteKey, itemKey: parentKey } },
+    data: { state: 'excluded', recordedAt: new Date() }
+  });
+}
+
+async function excludeTarget() {
+  const { updateGrindingPlanningBoardFirstProcessArrival } = await import('../../services/production-schedule/grinding-planning-board/write-arrival.js');
+  const { resolveCurrentProjectionInTransaction } = await import('../../services/production-schedule/grinding-planning-board/write.js');
+  const { getResourceCategoryPolicy } = await import('../../services/production-schedule/policies/resource-category-policy.service.js');
+  const itemId = pieceId ? `piece:${pieceId}` : parentKey;
+  const { byItemId } = await resolveCurrentProjectionInTransaction({
+    client: prisma, siteKey, sourceRowIds: [rowId], itemIds: [itemId], policy: await getResourceCategoryPolicy({ siteKey })
+  });
+  await updateGrindingPlanningBoardFirstProcessArrival({
+    siteKey, itemId, itemRevision: byItemId.get(itemId)!.itemRevision, state: 'excluded'
+  });
+  if (pieceId) expect(await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
+    where: { siteKey }, orderBy: { recordedAt: 'asc' }, select: { itemKey: true, state: true }
+  })).toEqual([{ itemKey: parentKey, state: 'arrived' }, { itemKey: itemId, state: 'excluded' }]);
 }
 
 describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => {
@@ -71,9 +98,7 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
       resourceCd: '581', processOrder: '1', plannedQuantity: 2, plannedEndDate: new Date()
     } });
     await prisma.productionScheduleGrindingPlanningBoardState.create({ data: { csvDashboardId, siteKey, seibanOrder: [fseiban] } });
-    await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.create({ data: {
-      csvDashboardId, siteKey, itemKey: buildGrindingPlanningBoardRowItemId(rowData), state: 'arrived', recordedAt: new Date()
-    } });
+    parentKey = buildGrindingPlanningBoardRowItemId(rowData);
   });
 
   afterEach(async () => {
@@ -104,6 +129,22 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
           ] }
         } });
       }
+      await scanArrival();
+    });
+
+    it('completes using the scanned parent arrival alone', async () => {
+      await send('complete', 'inherited');
+      expect(await completed()).toBe(true);
+    });
+
+    it('rejects a delayed first undo after another terminal completed again', async () => {
+      const time = Date.now() - 5000;
+      await send('complete', 'first', 'B', time);
+      await send('incomplete', 'cancel', 'B', time + 2000);
+      await send('incomplete', 'already-open', 'A', time + 1000);
+      await send('complete', 'again', 'B', time + 3000);
+      expect(await send('incomplete', 'offline', 'A', time + 1000, 422)).toMatchObject({ errorCode: 'GRINDING_COMPLETION_CHANGED' });
+      expect(await completed()).toBe(true);
     });
 
     it('replays completion and undo without reversing later edits and accepts a fresh scan', async () => {
@@ -120,10 +161,11 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
     });
 
     it.each(['pending', null])('rejects a withdrawn arrival after offering the candidate (id %s)', async id => {
-      const next = await app.inject({ method: 'GET', headers: { 'x-client-key': 'A' },
+      const next = () => app.inject({ method: 'GET', headers: { 'x-client-key': 'A' },
         url: `/mobile-placement/grinding-scan-next?orderNumber=${orderNumber}` });
-      expect(next.json()).toMatchObject({ next: 'complete', candidates: [{ rowId: pieceId ? `piece:${pieceId}` : rowId }] });
-      await exclude();
+      expect((await next()).json()).toMatchObject({ next: 'complete', candidates: [{ rowId: pieceId ? `piece:${pieceId}` : rowId }] });
+      await excludeTarget();
+      expect((await next()).json()).toMatchObject({ candidates: [] });
       await send('complete', id, 'A', Date.now(), 422);
       expect(await completed()).toBe(false);
       expect(await prisma.productionScheduleGrindingPlanningBoardOperationLedger.count({ where: { siteKey } })).toBe(0);
@@ -131,7 +173,7 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
 
     it('accepts an already completed target without arrival', async () => {
       await send('complete', 'first');
-      await exclude();
+      await excludeParent();
       await send('complete', 'again');
       expect(await completed()).toBe(true);
     });
@@ -146,7 +188,8 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
   });
 
   it('preserves external completion without setting manual progress', async () => {
-    await exclude();
+    await scanArrival();
+    await excludeParent();
     await prisma.productionScheduleExternalCompletion.create({ data: { csvDashboardId, csvDashboardRowId: rowId, isExternallyCompleted: true } });
     await send('complete', 'external');
     await send('incomplete', 'cancel', 'A', Date.now(), 409);

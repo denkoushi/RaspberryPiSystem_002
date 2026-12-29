@@ -11,6 +11,7 @@ import { setProductionScheduleRowCompletionIntent } from '../production-schedule
 import { setSessakuPieceCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { alignPlanningBoardMountTiming } from './mount-auto-completion.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
+import { readWinnerRowsByIds } from './source.js';
 import { laterChanges } from './target-changes.js';
 import { discoverGrindingScanArrivalSource, grindingScanItems, readGrindingScanArrivalState, readRecordedArrivals } from './write-scan-arrival.js';
 import { resolveCurrentProjectionInTransaction } from './write.js';
@@ -61,13 +62,11 @@ async function scanNext(productNo: string, siteKey: string, source: Source, clie
   const state = await readGrindingScanArrivalState(source, siteKey, client);
   if (!state) return { productNo, next: 'none' as const, candidates: [] };
   if (!state.arrived) return { productNo, next: 'arrival' as const, candidates: [] };
-  // Only arrived rows of the arrived process may be completed without a touch: later processes, and another
-  // machine's row of the same process, still need their own arrival. The scanned row is matched by its source
-  // row (the arrival read may see a piece's parent); other rows by their own recorded arrival.
+  // A piece inherits its parent's arrival unless it has a newer record of its own.
   const open = (items ?? await firstGrindingItems(productNo, siteKey, source, client))
     .filter((item) => !isCompleted(item) && compareProcessOrder(item.processOrder, state.processOrder) === 0);
-  const hasArrival = await readRecordedArrivals(siteKey, open.filter((item) => item.sourceRowId !== state.sourceRowId), client);
-  const candidates = open.filter((item) => item.sourceRowId === state.sourceRowId || hasArrival(item)).map(toCandidate);
+  const hasArrival = await readRecordedArrivals(siteKey, open, client);
+  const candidates = open.filter(hasArrival).map(toCandidate);
   return { productNo, next: candidates.length ? 'complete' as const : 'none' as const, candidates };
 }
 
@@ -82,6 +81,9 @@ export async function setGrindingScanCompletion(params: {
 
   // Both writers hold the same parent row lock as arrival writes and undos until commit.
   const verify = async (tx: Prisma.TransactionClient, sourceRowId: string) => {
+    if (!source || (await readWinnerRowsByIds(tx, source.sourceRowIds)).length !== source.sourceRowIds.length) {
+      throw new ApiError(409, '日程データが更新されました。もう一度スキャンしてください', undefined, 'HAIZEN_SCAN_STALE_SOURCE');
+    }
     const items = await firstGrindingItems(orderNumber, siteKey, source, tx);
     const current = find(items);
     if (!current || current.sourceRowId !== sourceRowId) {
@@ -91,10 +93,12 @@ export async function setGrindingScanCompletion(params: {
       if (intent === 'incomplete') throw new ApiError(409, '外部完了は取消できません', undefined, 'EXTERNALLY_COMPLETED_ITEM');
       return 'external' as const;
     }
-    if (intent === 'incomplete' || isCompleted(current)) return;
-    const next = await scanNext(orderNumber, siteKey, source, tx, items);
-    if (!next.candidates.some(candidate => candidate.rowId === rowId)) {
-      throw new ApiError(422, '完了候補から外れました。もう一度スキャンしてください', undefined, 'GRINDING_COMPLETION_NOT_ELIGIBLE');
+    if (isCompleted(current) === (intent === 'complete')) return;
+    if (intent === 'complete') {
+      const next = await scanNext(orderNumber, siteKey, source, tx, items);
+      if (!next.candidates.some(candidate => candidate.rowId === rowId)) {
+        throw new ApiError(422, '完了候補から外れました。もう一度スキャンしてください', undefined, 'GRINDING_COMPLETION_NOT_ELIGIBLE');
+      }
     }
     if (op && (await laterChanges(tx, siteKey, [boardTarget('completion', current.itemId)])).length) {
       throw new ApiError(422, '別の端末で完了状態が変更されています', undefined, 'GRINDING_COMPLETION_CHANGED');
