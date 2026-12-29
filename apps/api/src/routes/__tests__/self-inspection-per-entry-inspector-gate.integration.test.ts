@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
-import { createTestClientDevice, createTestEmployee } from './helpers.js';
+import { createTestClientDevice, createTestEmployee, createTestMeasuringInstrumentWithTag } from './helpers.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
@@ -315,15 +315,7 @@ describe('self-inspection per-entry inspector gate', () => {
       const { session, templateItem } = await createFixture();
       const sessionUrl = `/api/part-measurement/self-inspection/sessions/${session.id}`;
       const headers = { 'x-client-key': kiosk.apiKey };
-      const suffix = `${mode}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const genre = await prisma.measuringInstrumentGenre.create({ data: { name: `再点検ジャンル-${suffix}` } });
-      const instrument = await prisma.measuringInstrument.create({
-        data: { managementNumber: `RESCAN-MI-${suffix}`, name: '再点検計測器', genreId: genre.id, status: 'AVAILABLE' }
-      });
-      const instrumentTagUid = `RESCAN-TAG-${suffix}`;
-      await prisma.measuringInstrumentTag.create({
-        data: { measuringInstrumentId: instrument.id, rfidTagUid: instrumentTagUid }
-      });
+      const { instrument, rfidTagUid: instrumentTagUid } = await createTestMeasuringInstrumentWithTag();
       const measurementActorAuthenticationId = await authenticate({
         sessionId: session.id,
         employeeTagUid: employee.nfcTagUid,
@@ -360,7 +352,9 @@ describe('self-inspection per-entry inspector gate', () => {
       const findEvents = () => prisma.measuringInstrumentLoanEvent.findMany({ where });
 
       expect((await preUse()).statusCode).toBe(200);
-      const loan = await prisma.loan.findFirstOrThrow({ where: { measuringInstrumentId: instrument.id } });
+      const dueAt = new Date('2027-01-31T08:00:00.000Z');
+      const { id: loanId } = await prisma.loan.findFirstOrThrow({ where: { measuringInstrumentId: instrument.id } });
+      const loan = await prisma.loan.update({ where: { id: loanId }, data: { dueAt } });
       await prisma.measuringInstrumentLoanEvent.deleteMany({ where });
 
       expect((await preUse()).statusCode).toBe(200);
@@ -368,7 +362,7 @@ describe('self-inspection per-entry inspector gate', () => {
       const events = await findEvents();
       expect(events).toHaveLength(1);
       expect(events[0]!.eventAt.getTime()).toBe(loan.borrowedAt.getTime());
-      expect(events[0]!.raw).toMatchObject({ loanId: loan.id });
+      expect(events[0]!.raw).toMatchObject({ loanId: loan.id, expectedReturnAt: dueAt.toISOString() });
 
       await prisma.measuringInstrument.update({
         where: { id: instrument.id },

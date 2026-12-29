@@ -126,6 +126,15 @@ export class MeasuringInstrumentLoanEventService {
     });
   }
 
+  /** この貸出の持出記録があるか。貸出中に管理番号が変わっても見つかるよう、貸出IDで見る */
+  async hasNfcBorrowEvent(db: Prisma.TransactionClient, loan: { id: string; borrowedAt: Date }): Promise<boolean> {
+    const event = await db.measuringInstrumentLoanEvent.findFirst({
+      where: { eventAt: loan.borrowedAt, action: '持ち出し', raw: { path: ['loanId'], equals: loan.id } },
+      select: { id: true },
+    });
+    return event !== null;
+  }
+
   async getTodayBorrowedRowsJst(): Promise<Array<Record<string, unknown>>> {
     const nowUtc = new Date();
     const jstOffset = 9 * 60 * 60 * 1000;
