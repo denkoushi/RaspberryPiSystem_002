@@ -1396,6 +1396,7 @@ const dependencies: Record<string, { handler: string; unversioned?: string } | {
   MobilePlacementShelf: { excluded: 'Placement display attached after projection.' },
   MobileSlipVerifyRecord: { excluded: 'Slip verification display attached after projection.' },
   OrderPlacementBranchState: { excluded: 'Placement display; explicit planning arrivals use board arrival tables.' },
+  OrderPlacementEvent: { excluded: 'Immutable placement time, read only through the branch state above and written with it.' },
   ProductionScheduleAccessPasswordAttempt: { excluded: 'Access policy for a separate settings route.' },
   ProductionScheduleAccessPasswordConfig: { excluded: 'Access policy for a separate settings route.' },
   ProductionScheduleActualHoursFeature: { excluded: 'Actual-hours evidence for due management.' },
