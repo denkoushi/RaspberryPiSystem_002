@@ -307,7 +307,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     const current = state.current;
     if (current.scope !== latest.current.scope || current.blocked || current.recovery?.blocking) return refuseWrite(write, 'blocked');
     const drag = !local && write.localRequest?.operationType === 'placements' && !write.localRequest.payload.restore && write.order ? write.localRequest : undefined;
-    if (!drag && !write.itemWrite && (local || !canAwaitRead(write)) && (current.writes.some(pending => (write.exclusive || pending.exclusive || (local && write.targets && pending.wholeSeiban)) && overlap(pending, write)) ||
+    if (!drag && !write.itemWrite && (local || !canAwaitRead(write)) && (current.writes.some(pending => (write.exclusive || pending.exclusive) && overlap(pending, write)) ||
       write.seibans.some(id => current.awaitingItems.has(id)))) return refuseWrite(write, 'busy');
     const fresh = viewedRefresh(current, latest.current);
     const laneBaseline = write.laneBaseline ?? viewedLaneRevisions();

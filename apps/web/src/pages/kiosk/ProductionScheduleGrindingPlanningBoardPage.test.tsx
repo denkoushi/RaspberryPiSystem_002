@@ -3886,7 +3886,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it.each([
-    ['特別納期', false, false], ['特別納期', false, true], ['特別納期', true, false], ['一括変更', false, false], ['一括変更', true, false]
+    ['特別納期', false, false], ['特別納期', false, true], ['特別納期', true, false],
+    ['一括変更', false, false], ['一括変更', false, true], ['一括変更', true, false]
   ] as const)('納期範囲の保存中に%sを受け付け、自分の保存だけを追う（他端末の変更 %s、再読遅延 %s）', async (action, conflict, delayed) => {
     const data = { ...fixture(), laneRevisions: { '305': 'old', '584': 'other' } };
     const before = data.items[1]!;
@@ -3927,10 +3928,17 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
     expect(mocks.overrides).not.toHaveBeenCalled();
     if (delayed) mocks.refetch.mockResolvedValueOnce({ isError: true });
-    await act(async () => finish({ scopeRevision: 'scope-due-2', items: [saved] }));
-    if (action === '一括変更') {
+    const applyFirst = action === '一括変更' && delayed;
+    const editor = () => within(screen.getByRole('dialog', { name: action }));
+    if (applyFirst) {
+      fireEvent.click(editor().getByRole('button', { name: '適用' }));
+      expect(editor().getByRole('button', { name: '資源CD 584へ変更' })).toBeDisabled();
       expect(mocks.overrides).not.toHaveBeenCalled();
-      fireEvent.click(within(screen.getByRole('dialog', { name: action })).getByRole('button', { name: '適用' }));
+    }
+    await act(async () => finish({ scopeRevision: 'scope-due-2', items: [saved] }));
+    if (action === '一括変更' && !applyFirst) {
+      expect(mocks.overrides).not.toHaveBeenCalled();
+      fireEvent.click(editor().getByRole('button', { name: '適用' }));
     }
     if (conflict) {
       expect(await screen.findAllByText('ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
@@ -3944,6 +3952,16 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
           ...(action === '一括変更' ? { resourceCd: '584' } : { specialDue: 'today' }) })]
       })));
     }
+  });
+
+  it('一覧の読み込みに失敗している間に特別納期を押すと、保存せずに知らせる', () => {
+    mocks.snapshot.mockReturnValue({ data: fixture(), isLoading: false, isError: true, refetch: mocks.refetch });
+    renderSeibanBoard();
+    fireEvent.click(screen.getByRole('button', { name: '資源CD' }));
+    fireEvent.click(screen.getByRole('button', { name: '今日中', exact: true }));
+    fireEvent.click(screen.getByTestId('planning-board-item-a'));
+    expect(screen.getByRole('status')).toHaveTextContent('最新状態を取得できませんでした');
+    expect(mocks.overrides).not.toHaveBeenCalled();
   });
 
   it('成功通知は2.5秒で消え、後発通知を古いtimerが消さず、エラーは残る', async () => {

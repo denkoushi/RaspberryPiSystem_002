@@ -435,7 +435,8 @@ export function PlanningBoardPage() {
   const updateSpecialDue = useLatestCallback((original: GrindingPlanningBoardItem) => {
     if (!gate.attemptLocal()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId) ?? original;
     const mode = specialDueModeRef.current, { pendingSpecialDue } = item as PlanningBoardDisplayItem;
-    if (!scopeReady || !rankMutationReady || allocation === 'original' || !mode || item.isCompleted) return;
+    if (allocation === 'original' || !mode || item.isCompleted) return;
+    if (!scopeReady || !rankMutationReady) return boardQuery.isError ? notify(planningBoardReadFailedMessage, 'error') : undefined;
     const kind = pendingSpecialDue !== undefined ? pendingSpecialDue : item.specialDue?.kind;
     const next = kind === mode ? null : mode;
     enqueueOverrides([item], [{ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, specialDue: next }],
@@ -444,7 +445,6 @@ export function PlanningBoardPage() {
 
   const openEditor = useLatestCallback((items: readonly GrindingPlanningBoardItem[]) => {
     if (!gate.attemptLocal()) return; if (!scopeReady || writeBlocked || !data) return;
-    if (offline.localOperationEnabled && items.some(item => hasPendingSeiban(item.fseiban, true))) return notify(planningBoardStaleWriteMessage, 'error');
     const target = items.filter((item) => !item.standardHoursMissing && !item.isCompleted);
     if (target.length === 0) return;
     editorGenerationRef.current += 1;
