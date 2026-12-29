@@ -39,7 +39,7 @@ import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../featur
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { ganttShowsMachines, planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
-import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
+import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardReflectingWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
@@ -429,7 +429,7 @@ export function PlanningBoardPage() {
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
         }) }),
       ...(snapshot && snapshot === editorSnapshot ? editorTargets() : {}), onFailed,
-      onRefused: reason => { if (reason === 'busy' && !orderAction) notify(planningBoardStaleWriteMessage, 'error'); }
+      onRefused: reason => { if (reason === 'busy' && !orderAction) notify(planningBoardReflectingWriteMessage, 'error'); }
     });
   });
 

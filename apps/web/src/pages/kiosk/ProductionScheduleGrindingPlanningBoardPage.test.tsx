@@ -2603,6 +2603,21 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it('読み直し中に表示が切り替わって捨てた操作は、切り替えのためと知らせて残す', async () => {
+    const original = writeQueueHook.usePlanningBoardWriteQueue;
+    let queue!: ReturnType<typeof original>, suffix = '';
+    const spy = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue')
+      .mockImplementation(options => { queue = original({ ...options, scope: options.scope + suffix }); return queue; });
+    mocks.refetch.mockImplementation(() => new Promise(() => undefined));
+    const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const write = { label: '順位', itemIds: ['a'], seibans: ['26-1041'], apply: <T,>(display: T) => display, save: () => new Promise<never>(() => undefined) };
+    await act(async () => { queue.enqueue(write); queue.enqueue({ ...write, itemIds: ['b'] }); void queue.recoverConflict(); });
+    suffix = ':switched';
+    await act(async () => page.rerender(<ProductionScheduleGrindingPlanningBoardPage />));
+    expect(screen.getByRole('status')).toHaveTextContent('表示を切り替えたため保存しませんでした');
+    spy.mockRestore();
+  });
+
   it('restores the selected category when the page is remounted', () => {
     const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(screen.getByRole('button', { name: '工程', exact: true })).toHaveTextContent('研削');

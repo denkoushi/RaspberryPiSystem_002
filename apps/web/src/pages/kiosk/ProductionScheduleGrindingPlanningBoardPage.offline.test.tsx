@@ -458,7 +458,22 @@ describe('planning board offline page', () => {
     fireEvent.click(screen.getByTestId('planning-board-item-b'));
     await advance();
     expect(control.outbox!.operations).toMatchObject([{ operationType: 'overrides', payload: { items: [{ itemId: 'b', specialDue: 'today' }] } }]);
+    fireEvent.click(screen.getByTestId('planning-board-item-a'));
+    await advance();
+    expect(screen.getByText('前の変更を反映中のため保存しませんでした')).toBeVisible();
+    expect(control.outbox!.operations).toHaveLength(1);
     await act(async () => finish());
+  });
+
+  it('ローカル運用で工程の版が無く断るときは、読めなかったことを知らせる', async () => {
+    current.items.push({ ...current.items[0]!, itemId: 'b', sourceRowId: 'row-b', itemRevision: 'item-b', fhincd: 'PART-B', alternateRank: 1 as never, originalDueDate: '2026-11-20' });
+    current.laneRevisions = { '584': 'lane-1' } as never;
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: '納期順に並べる' }));
+    await advance();
+    expect(screen.getByText('最新状態を取得できなかったため保存しませんでした')).toBeVisible();
+    expect(screen.queryByText(/対象の工程が変わったため/)).not.toBeInTheDocument();
+    expect(control.outbox!.operations).toHaveLength(0);
   });
 
   it('saves completion and undo while the offline-enabled board read is stalled', async () => {
@@ -507,7 +522,7 @@ describe('planning board offline page', () => {
     selectRank();
     await advance();
     const ranks = () => put.mock.calls.filter(([url]) => String(url).endsWith('/rank'));
-    expect(screen.getByText('ほかの変更と重なったため保存しませんでした')).toBeVisible();
+    expect(screen.getByText('前の変更を反映中のため保存しませんでした')).toBeVisible();
     expect(ranks()).toHaveLength(0);
     current = { ...current, sourceRevision: 'revision-2', laneRevisions: { '305': 'lane-2' } };
     finish(response(changesFixture(current)));

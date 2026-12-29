@@ -5,7 +5,7 @@ import { enqueueLocalPlanningBoardWrite } from './offline/usePlanningBoardOutbox
 import { planningBoardItemResource } from './planningBoardItemResource';
 import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRevision } from './planningBoardPageModel';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
-import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage, planningBoardUnreadWriteMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardWriteConflict, planningBoardReflectingWriteMessage, planningBoardStaleWriteMessage, planningBoardSwitchedWriteMessage, planningBoardUnreadWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedBoardRows, savedFields } from './planningBoardWriteProjection';
 import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, canAwaitRead, cancelDependents, cancelWrites, checkedItem, checkTargets, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, needsRead, overlap, pieceSavedRevision, prepareItemReads, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars, watchedWrites } from './planningBoardWriteRecovery';
 import { usePlanningBoardAutoReread } from './usePlanningBoardAutoReread';
@@ -104,7 +104,7 @@ function useQueueState(options: Options) {
     const current = state.current;
     if (current.scope === latest.current.scope) return;
     state.current = createState(latest.current);
-    const error = staleWrite();
+    const error = new PieceOperationBlockedError(planningBoardSwitchedWriteMessage, true);
     if (current.recovery && current.writes.length) latest.current.onError(error);
     discard(current, current.recovery ? new PieceOperationBlockedError(error.message) : error);
     changed();
@@ -320,7 +320,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     if (!drag && needsRead(current, queued)) {
       if (!local && write.itemWrite) write.itemWrite.read = true;
       else if (local || !canAwaitRead(write)) {
-        const error = staleWrite();
+        const error = new PieceOperationBlockedError(planningBoardReflectingWriteMessage, true);
         (write.reportFailure ?? latest.current.onError)(error); write.onFailed?.(error);
         return refuseWrite(write, 'reported');
       }
@@ -328,7 +328,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
     if (local) {
       return enqueueLocalPlanningBoardWrite({
         outbox: localWriter.current, base: latest.current.localBase, local, dueSource: latest.current.dueSource,
-        laneResources: write.laneResources, laneBaseline, laneKey, itemIds: local.operationType === 'due-scope' ? [...write.itemIds, ...latest.current.items.filter(i => write.seibans.includes(i.fseiban)).map(i => i.itemId)] : write.itemIds, staleError: staleWrite,
+        laneResources: write.laneResources, laneBaseline, laneKey, itemIds: local.operationType === 'due-scope' ? [...write.itemIds, ...latest.current.items.filter(i => write.seibans.includes(i.fseiban)).map(i => i.itemId)] : write.itemIds, staleError: () => new PieceOperationBlockedError(planningBoardUnreadWriteMessage, true), refuse: reason => refuseWrite(write, reason),
         isCurrent: () => mounted.current && current === state.current,
         onSaved: () => write.onSaved?.({}, new Map()), onFailed: write.onFailed,
         onError: write.reportFailure ?? latest.current.onError
@@ -430,7 +430,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             const unproven = acceptSavedLaneRevisions(current.laneRevisions, watchedWrites(current), result, sentLanes);
             if (next.refreshLanes || next.refreshPart || unproven.size) {
               const { lanes, dependsOnRead } = refreshDependency(next, result, requestItems, unproven, current.confirmed);
-              const error = staleWrite();
+              const error = new PieceOperationBlockedError(planningBoardReflectingWriteMessage, true);
               const cancelled = cancel(pending => !pending.waiting && !pending.itemWrite && !canAwaitRead(pending) && dependsOnRead(pending), error);
               requireLanes(lanes);
               if (current.requiredLanes.size || next.refreshPart || cancelled || current.writes.some(w => (w.waiting || canAwaitRead(w)) && dependsOnRead(w))) current.refreshDependencies.push(dependsOnRead);
