@@ -7,6 +7,8 @@ import type { BackupTarget } from '../backup-target.interface.js';
 import type { BackupTargetInfo, RestoreOptions, RestoreResult } from '../backup-types.js';
 import { logger } from '../../../lib/logger.js';
 import { getString } from '../../../lib/type-guards.js';
+import { getFileStorageRoot } from '../../file-storage/file-storage-config.js';
+import { getFileStorageRuntime } from '../../file-storage/file-storage-runtime.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -21,9 +23,7 @@ export class ImageBackupTarget implements BackupTarget {
   private readonly thumbnailsDir: string;
 
   constructor(metadata?: Record<string, unknown>) {
-    // 環境変数から取得、なければデフォルト値を使用
-    const baseDir = process.env.PHOTO_STORAGE_DIR ||
-      (process.env.NODE_ENV === 'test' ? '/tmp/test-photo-storage' : '/opt/RaspberryPiSystem_002/storage');
+    const baseDir = getFileStorageRoot();
     this.photosDir = path.join(baseDir, 'photos');
     this.thumbnailsDir = path.join(baseDir, 'thumbnails');
     
@@ -45,26 +45,9 @@ export class ImageBackupTarget implements BackupTarget {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'image-backup-'));
     
     try {
-      // 写真ディレクトリとサムネイルディレクトリを一時ディレクトリにコピー
-      const backupPhotosDir = path.join(tmpDir, 'photos');
-      const backupThumbnailsDir = path.join(tmpDir, 'thumbnails');
-      
-      // ディレクトリが存在する場合のみコピー
-      try {
-        await fs.access(this.photosDir);
-        await fs.cp(this.photosDir, backupPhotosDir, { recursive: true });
-      } catch {
-        // ディレクトリが存在しない場合は空ディレクトリを作成
-        await fs.mkdir(backupPhotosDir, { recursive: true });
-      }
-      
-      try {
-        await fs.access(this.thumbnailsDir);
-        await fs.cp(this.thumbnailsDir, backupThumbnailsDir, { recursive: true });
-      } catch {
-        // ディレクトリが存在しない場合は空ディレクトリを作成
-        await fs.mkdir(backupThumbnailsDir, { recursive: true });
-      }
+      // 起動時に必ず作られるフォルダなので、無い場合も含めてコピーの失敗はそのまま投げる
+      await fs.cp(this.photosDir, path.join(tmpDir, 'photos'), { recursive: true });
+      await fs.cp(this.thumbnailsDir, path.join(tmpDir, 'thumbnails'), { recursive: true });
 
       // tarアーカイブを作成
       const archivePath = path.join(tmpDir, 'images.tar.gz');
@@ -84,78 +67,48 @@ export class ImageBackupTarget implements BackupTarget {
     }
   }
 
+  /**
+   * バックアップの写真を1枚ずつ戻す。バックアップの後に増えた写真はそのまま残す。
+   * 通常の保存と同じ部品で書くので、整合性カタログも合い、途中で失敗してもやり直せる。
+   */
   async restore(backupData: Buffer, options?: RestoreOptions): Promise<RestoreResult> {
     void options;
-    // 一時ディレクトリを作成してtar.gzを展開
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'image-restore-'));
-    const archivePath = path.join(tmpDir, 'images.tar.gz');
 
     try {
-      // tar.gzファイルを一時ディレクトリに保存
+      const archivePath = path.join(tmpDir, 'images.tar.gz');
       await fs.writeFile(archivePath, backupData, { mode: 0o600 });
-
-      logger?.info({ tmpDir, photosDir: this.photosDir, thumbnailsDir: this.thumbnailsDir }, '[ImageBackupTarget] Restoring image backup from tar.gz');
-
-      // tar.gzを展開
       await execFileAsync('tar', ['-xzf', archivePath, '-C', tmpDir]);
 
-      // 展開されたディレクトリを確認
-      const extractedPhotosDir = path.join(tmpDir, 'photos');
-      const extractedThumbnailsDir = path.join(tmpDir, 'thumbnails');
+      const keys: string[] = [];
+      for (const namespace of ['photos', 'thumbnails']) {
+        const entries = await fs.readdir(path.join(tmpDir, namespace), { recursive: true, withFileTypes: true });
+        for (const entry of entries) {
+          // 点で始まるファイルは、保存の途中の一時ファイル
+          if (entry.isDirectory() || entry.name.startsWith('.')) continue;
+          if (!entry.isFile()) throw new Error(`Unexpected entry in image backup: ${entry.name}`);
+          keys.push(path.relative(tmpDir, path.join(entry.parentPath, entry.name)));
+        }
+      }
+      if (keys.length === 0) throw new Error('Image backup contains no photos');
 
-      // 既存のディレクトリをバックアップ（オプション）または削除
-      // 安全のため、既存ディレクトリをリネームしてバックアップ
-      const backupSuffix = `-backup-${Date.now()}`;
-      try {
-        await fs.access(this.photosDir);
-        await fs.rename(this.photosDir, `${this.photosDir}${backupSuffix}`);
-        logger?.info({ backupDir: `${this.photosDir}${backupSuffix}` }, '[ImageBackupTarget] Backed up existing photos directory');
-      } catch {
-        // ディレクトリが存在しない場合は何もしない
+      const { store } = getFileStorageRuntime();
+      let restoredCount = 0;
+      for (const key of keys) {
+        const data = await fs.readFile(path.join(tmpDir, key));
+        const current = await store.read(key, { verifyIntegrity: true }).catch(() => null);
+        if (current?.equals(data)) continue;
+        await store.write({ key, data, mode: 'replace', integrity: true });
+        restoredCount += 1;
       }
 
-      try {
-        await fs.access(this.thumbnailsDir);
-        await fs.rename(this.thumbnailsDir, `${this.thumbnailsDir}${backupSuffix}`);
-        logger?.info({ backupDir: `${this.thumbnailsDir}${backupSuffix}` }, '[ImageBackupTarget] Backed up existing thumbnails directory');
-      } catch {
-        // ディレクトリが存在しない場合は何もしない
-      }
-
-      // 展開されたディレクトリを目的の場所に移動
-      try {
-        await fs.access(extractedPhotosDir);
-        await fs.mkdir(path.dirname(this.photosDir), { recursive: true });
-        await fs.rename(extractedPhotosDir, this.photosDir);
-        logger?.info({ photosDir: this.photosDir }, '[ImageBackupTarget] Restored photos directory');
-      } catch (error) {
-        logger?.warn({ err: error, extractedPhotosDir }, '[ImageBackupTarget] Photos directory not found in backup, skipping');
-      }
-
-      try {
-        await fs.access(extractedThumbnailsDir);
-        await fs.mkdir(path.dirname(this.thumbnailsDir), { recursive: true });
-        await fs.rename(extractedThumbnailsDir, this.thumbnailsDir);
-        logger?.info({ thumbnailsDir: this.thumbnailsDir }, '[ImageBackupTarget] Restored thumbnails directory');
-      } catch (error) {
-        logger?.warn({ err: error, extractedThumbnailsDir }, '[ImageBackupTarget] Thumbnails directory not found in backup, skipping');
-      }
-
-      // 一時ファイルを削除
-      await fs.rm(tmpDir, { recursive: true, force: true });
-
-      logger?.info({ photosDir: this.photosDir, thumbnailsDir: this.thumbnailsDir }, '[ImageBackupTarget] Image restore completed');
-
-      return {
-        backupId: 'photo-storage',
-        success: true,
-        timestamp: new Date()
-      };
+      logger?.info({ fileCount: keys.length, restoredCount }, '[ImageBackupTarget] Image restore completed');
+      return { backupId: 'photo-storage', success: true, timestamp: new Date() };
     } catch (error) {
-      // エラー時も一時ファイルを削除
-      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
       logger?.error({ err: error }, '[ImageBackupTarget] Image restore failed');
       throw error;
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
   }
 }

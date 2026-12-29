@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { BackupConfigSchema, type BackupConfig, defaultBackupConfig, type CsvImportTarget } from './backup-config.js';
 import { findMissingRecommendedBackupTargets } from './backup-recommended-targets.catalog.js';
+import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 /**
  * バックアップ設定の読み込み
@@ -270,11 +271,11 @@ export class BackupConfigLoader {
   /**
    * 設定ファイルを保存する
    */
-  static async save(config: BackupConfig): Promise<void> {
-    const configPath = process.env.BACKUP_CONFIG_PATH || this.configPath || '/app/config/backup.json';
-    this.configPath = configPath;
+  static async save(config: BackupConfig, options?: { allowGmailRemoval?: boolean }): Promise<void> {
+    const configPath = process.env.BACKUP_CONFIG_PATH || BackupConfigLoader.configPath || '/app/config/backup.json';
+    BackupConfigLoader.configPath = configPath;
     try {
-      const incomingSummary = this.summarizeConfig(config);
+      const incomingSummary = BackupConfigLoader.summarizeConfig(config);
       const caller = (() => {
         try {
           const stack = new Error().stack;
@@ -295,7 +296,7 @@ export class BackupConfigLoader {
           const currentJson = JSON.parse(currentRaw);
           const currentParsed = BackupConfigSchema.safeParse(currentJson);
           if (currentParsed.success) {
-            const currentSummary = this.summarizeConfig(currentParsed.data);
+            const currentSummary = BackupConfigLoader.summarizeConfig(currentParsed.data);
 
             const currentTargets = currentSummary.targetsLen ?? 0;
             const nextTargets = incomingSummary.targetsLen ?? 0;
@@ -304,7 +305,7 @@ export class BackupConfigLoader {
 
             const looksLikeDestructiveShrink =
               currentTargets >= 10 && nextTargets <= 5 && nextTargets < currentTargets;
-            const looksLikeGmailWipe = currentHasGmail && !nextHasGmail;
+            const looksLikeGmailWipe = currentHasGmail && !nextHasGmail && !options?.allowGmailRemoval;
 
             if (looksLikeDestructiveShrink || looksLikeGmailWipe) {
               logger?.error(
@@ -316,10 +317,13 @@ export class BackupConfigLoader {
                 },
                 '[BackupConfigLoader] Refusing suspicious config save (would likely wipe settings)'
               );
-              throw new Error('Refusing suspicious backup config save (would likely wipe settings)');
+              throw new ApiError(409, looksLikeDestructiveShrink
+                ? 'バックアップ対象が大幅に減るため保存できません'
+                : 'Gmailの設定が消えるため保存できません');
             }
           }
         } catch (e) {
+          if (e instanceof ApiError) throw e;
           // 現在ファイルが読めない/壊れている場合は「上書きで復旧」を狙う可能性もあるが、
           // ここで無条件に許すと“フォールバック保存”で全消しになり得るため、
           // マーカー検知で防ぐ（下で判定）。ここではログのみ。
@@ -333,7 +337,7 @@ export class BackupConfigLoader {
       // load()がフォールバック（=危険なデフォルト返却）だった場合、そのまま保存すると設定が消える。
       // ここで保存を拒否して「消失」を防ぐ（復旧は別手順で行う）。
       if (isProductionConfigPath) {
-        const marker = (config as unknown as Record<string | symbol, unknown>)[this.FALLBACK_MARKER];
+        const marker = (config as unknown as Record<string | symbol, unknown>)[BackupConfigLoader.FALLBACK_MARKER];
         if (marker) {
           logger?.error(
             { configPath, marker, incomingSummary, caller },
@@ -350,7 +354,7 @@ export class BackupConfigLoader {
       // 設定を検証
       const validatedConfig = BackupConfigSchema.parse(config);
       // 旧キーの正規化も同じ条件で行い、移行先の名前空間でも参照を保持する。
-      const existing = await this.loadRaw();
+      const existing = await BackupConfigLoader.loadRaw();
       const preserveReferences = (incoming: unknown, previous: unknown): unknown => {
         if (typeof previous === 'string' && previous.startsWith('${') && previous.endsWith('}')) {
           const envValue = process.env[previous.slice(2, -1)];
@@ -366,7 +370,7 @@ export class BackupConfigLoader {
         return incoming;
       };
       const preservedConfig = BackupConfigSchema.parse(preserveReferences(validatedConfig, existing));
-      const prunedConfig = this.pruneLegacyKeysOnSave(preservedConfig);
+      const prunedConfig = BackupConfigLoader.pruneLegacyKeysOnSave(preservedConfig);
       
       // JSONファイルとして保存（atomic write）
       // NOTE: 直接writeFileすると、同時readでJSONが壊れた状態を読んでしまい、load()がフォールバック→保存で上書き、が起き得る。
