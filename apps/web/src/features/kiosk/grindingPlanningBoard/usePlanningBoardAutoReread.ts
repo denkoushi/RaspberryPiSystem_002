@@ -29,12 +29,13 @@ export function usePlanningBoardAutoReread(blocked: boolean, reread: () => Promi
   }, [blocked]);
 }
 
+/** Only a Gantt with machine names has a place for the mark. Other views keep the message. */
 export function usePlanningBoardGanttWaiting(
   currentGantt: boolean, boardQuery: { isError: boolean; refetch: (options: { cancelRefetch: false }) => Promise<unknown> },
   offline: { enabled: boolean; frozen: boolean }, blocked: boolean, refreshRequired: boolean
 ) {
   const readFailed = currentGantt && boardQuery.isError && !offline.frozen;
-  usePlanningBoardAutoReread(readFailed && !offline.enabled && !blocked, () => boardQuery.refetch({ cancelRefetch: false }));
+  usePlanningBoardAutoReread(boardQuery.isError && !offline.enabled && !blocked, () => boardQuery.refetch({ cancelRefetch: false }));
   return {
     showWaiting: !offline.frozen && (refreshRequired || readFailed),
     showReadError: boardQuery.isError && !readFailed && !(refreshRequired && currentGantt)

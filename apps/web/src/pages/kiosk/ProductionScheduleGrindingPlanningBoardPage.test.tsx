@@ -2746,6 +2746,24 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it('keeps the messages in the seiban Gantt, which has no machine name to mark', async () => {
+    const data = fixture();
+    data.sourceRevision = JSON.stringify({ boardVersion: 1, orderHash: 'a'.repeat(64) });
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    mocks.resourceOrderBulk.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_ORDER' } } });
+    mocks.refetch.mockImplementation(async () => {
+      mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: true, refetch: mocks.refetch });
+      return { isError: true };
+    });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getByRole('button', { name: '納期順に並べる' }));
+    await waitFor(() => expect(document.querySelector('main .animate-spin')).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('button', { name: '製番', exact: true })[0]!);
+    expect(document.querySelector('main .animate-spin')).toBeNull();
+    expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeVisible();
+    expect(screen.getByText('一覧を読み込めませんでした。')).toBeVisible();
+  });
+
   it('shows the list error when Gantt has no board data', () => {
     mocks.snapshot.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: mocks.refetch });
     render(<ProductionScheduleGrindingPlanningBoardPage />);

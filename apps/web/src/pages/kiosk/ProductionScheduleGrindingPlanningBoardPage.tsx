@@ -677,9 +677,9 @@ export function PlanningBoardPage() {
     editorGenerationRef.current += 1; acceptRefreshedState();
   }, [offline.snapshot.recoveredUntil, acceptRefreshedState]);
   const toolbarSelectedItems = focusedFseiban ? selectedVisibleItems.filter((item) => item.fseiban === focusedFseiban) : selectedVisibleItems;
-  const { showWaiting, showReadError } = usePlanningBoardGanttWaiting(ganttEnabled && data?.category === category, boardQuery, offline, writeQueue.blocked, refreshRequired);
-  const showRetry = refreshRequired && !ganttEnabled;
-  const notice = ganttEnabled && refreshRequired && feedback === planningBoardReadFailedMessage ? null : feedback;
+  const machineGantt = ganttEnabled && (Boolean(gantt.singleResourceCd) || view === 'resource');
+  const { showWaiting, showReadError } = usePlanningBoardGanttWaiting(machineGantt && data?.category === category, boardQuery, offline, writeQueue.blocked, refreshRequired);
+  const showRetry = refreshRequired && !machineGantt, notice = machineGantt && refreshRequired && feedback === planningBoardReadFailedMessage ? null : feedback;
   return (
     <LocalPieceBase.Provider value={localBase}><PlanningBoardOfflineMinutesProvider dueSource={dueSource}><PlanningBoardNonconformitiesProvider><PlanningBoardProcessChipsContext.Provider value={chipsByPart}>
     <PlanningBoardPlacementContext.Provider value={placementByPart}>

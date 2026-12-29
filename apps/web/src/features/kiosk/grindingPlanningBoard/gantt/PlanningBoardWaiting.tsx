@@ -1,5 +1,7 @@
 import { createContext, useContext } from 'react';
 
+import { JST_OFFSET_MS } from '../../../../lib/time-constants';
+
 import type { ReactNode } from 'react';
 
 const RefreshContext = createContext(false);
@@ -23,7 +25,7 @@ export function DueWaitingMark({ fseiban }: { fseiban: string }) {
 }
 
 function EmptyLanes({ nowMs }: { nowMs: number }) {
-  const hour = new Date(nowMs + 9 * 3600000).getUTCHours();
+  const hour = new Date(nowMs + JST_OFFSET_MS).getUTCHours();
   return <div data-testid="planning-empty-lanes" aria-hidden="true" className="absolute inset-0 grid max-h-dvh grid-rows-2 overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
     {[0, 1].map(row => <div key={row} className="grid min-h-0 grid-cols-[38px_1fr] border-t border-slate-700 first:border-t-0">
       <div className="grid place-items-center border-r border-slate-700"><WaitingMark /></div>
