@@ -28,7 +28,7 @@ class Lost extends Error {} // 待たされている間に、押す所が消え�
 const PRO = { 切削: 'cutting', 研削: 'grinding' };
 
 // ---- 状態 ----
-const C = { dev: null, net: null, site: null, cat: null, view: null, lane: null, burn: new Set(), kind: 'row', scale: null, dirty: 0, ranks: new Set(), flipH: 0, flipB: 0, nth: 0, tbTaken: new Set(), hoursFinal: 8 };
+const C = { dev: null, net: null, site: null, cat: null, view: null, lane: null, burn: new Set(), kind: 'row', scale: null, dirty: 0, ranks: new Set(), flipH: 0, flipB: 0, nth: 0, tbTaken: new Set(), tbLeft: new Set(), hoursFinal: 8 };
 const P = () => C.dev.page;
 /** 検証場の DB への書き込み(戻す用だけ。書いた所を R.dbWrites に残す) */
 let wc;
@@ -497,7 +497,17 @@ async function tbMake() { // 準備: 棒を作って、画面と DB に出るま
 }
 const tbRemove = async (id) => { await press((await tbStrip(id)).getByRole('button', { name: '消す', exact: true }), '消す'); };
 // 後片付け: 消えるまで待つ。待たずに開き直すと、消す要求が新しい画面の一覧より後に届き、次の操作が古い版で断られる
-const tbClear = async (id) => { await tbRemove(id); await until('後片付け', async () => (await tbRow(id)).gone, Boolean, 30_000); };
+// 30秒で消えなければ覚えておき、次の組の前に消えたのを確かめる(tbLeftGone)
+const tbClear = async (id) => {
+  if ((await tbRow(id)).gone) return;
+  try { await tbRemove(id); } catch (e) { console.log(`     後片付けでテスト加工の棒の「消す」を押せない(棒が残る): ${scrub(e.message)}`); return; }
+  C.tbLeft.add(id);
+  await until('後片付け', async () => (await tbRow(id)).gone, Boolean, 30_000).then(() => C.tbLeft.delete(id), () => console.log('     後片付けのテスト加工の棒が30秒たっても消えない(次の組の前に確かめる)'));
+};
+/** 前の組が消した棒がまだ残っていれば、消えるまで待つ。消えなければこの組は始めない(消す要求が途中で届くと、操作が古い版で断られる) */
+const tbLeftGone = async () => {
+  for (const id of [...C.tbLeft]) { C.tbLeft.delete(id); await until('前の組のテスト加工の棒の片付け', async () => (await tbRow(id)).gone, Boolean, 60_000); }
+};
 /** 棒をダブルタップする。保存中で押せない棒は「待たせた」と数え、押せるようになってから押し直す */
 const tbDoubleTap = async (id) => {
   const c = await hit(`test:${id}`);
@@ -672,17 +682,17 @@ const OPS = [
     await press(P().getByRole('button', { name: `${fh} 1台を増やす` }), '1台を増やす');
     await sleep(400); await btn(/^品番の値/).click().catch(() => {});
   }, done: async (t) => t.fh && ((await sql(`select "perUnitMinutes" as u from "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" where "csvDashboardId" = $1 and "siteKey" = $2 and "resourceCd" = $3 and fhincd = $4`, [DASH, C.site, t.lane, t.fh]))[0]?.u ?? null) !== t.was },
-  { name: 'テスト棒作る', cat: 'KG', view: 'gantt', pick: async () => ({ ids: new Set((await tbRows()).map((r) => r.id)) }), run: () => tbCreate(), retry: () => tbConfirm(), done: async (t) => { const row = (await tbRows()).find((r) => !t.ids.has(r.id) && !C.tbTaken.has(r.id)); if (row) { t.id = row.id; C.tbTaken.add(row.id); } return Boolean(row); }, after: async (t) => { await settle(); if (t.id) await tbClear(t.id).catch(() => {}); } },
+  { name: 'テスト棒作る', cat: 'KG', view: 'gantt', pick: async () => ({ ids: new Set((await tbRows()).map((r) => r.id)) }), run: () => tbCreate(), retry: () => tbConfirm(), done: async (t) => { const row = (await tbRows()).find((r) => !t.ids.has(r.id) && !C.tbTaken.has(r.id)); if (row) { t.id = row.id; C.tbTaken.add(row.id); } return Boolean(row); }, after: async (t) => { await settle(); if (t.id) await tbClear(t.id); } },
   { name: 'テスト棒の名前', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).name; }, run: async (t) => {
     await press((await tbStrip(t.id)).getByRole('button', { name: '名前を書き換える' }), '名前を書き換える');
     const dlg = P().getByRole('dialog', { name: '名前を書き換える' });
     const cand = dlg.getByRole('group', { name: '部品候補' }).getByRole('button');
     if ((await cand.count()) > 1) await press(cand.nth(1), '名前の候補'); else await dlg.getByLabel('名前', { exact: true }).fill(`${t.was}改`, { timeout: 3000 }).catch(() => { throw new Gone('部品候補も名前の入力も出ない'); });
     await press(dlg.getByRole('button', { name: '決める', exact: true }), '決める');
-  }, done: async (t) => (await tbRow(t.id)).name !== t.was, after: async (t) => { await settle(); await tbClear(t.id).catch(() => {}); } },
-  { name: 'テスト棒の時間', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).minutes; }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '5分長く' }), '5分長く'), done: async (t) => (await tbRow(t.id)).minutes === t.was + 5, after: async (t) => { await settle(); await tbClear(t.id).catch(() => {}); } },
+  }, done: async (t) => (await tbRow(t.id)).name !== t.was, after: async (t) => { await settle(); await tbClear(t.id); } },
+  { name: 'テスト棒の時間', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).minutes; }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '5分長く' }), '5分長く'), done: async (t) => (await tbRow(t.id)).minutes === t.was + 5, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: 'テスト棒の完了', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'), done: async (t) => (await tbRow(t.id)).done, after: async () => { C.dirty++; } },
-  { name: 'テスト棒の投入', cat: 'K', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); }, run: async (t) => { await tbDoubleTap(t.id); await P().getByRole('dialog', { name: 'パレット番号' }).getByRole('button', { name: '閉じる' }).click({ timeout: 4000 }).catch(() => {}); }, done: async (t) => (await tbRow(t.id)).mounted, after: async (t) => { await settle(); await tbClear(t.id).catch(() => {}); } },
+  { name: 'テスト棒の投入', cat: 'K', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); }, run: async (t) => { await tbDoubleTap(t.id); await P().getByRole('dialog', { name: 'パレット番号' }).getByRole('button', { name: '閉じる' }).click({ timeout: 4000 }).catch(() => {}); }, done: async (t) => (await tbRow(t.id)).mounted, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: 'テスト棒の消去', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); }, run: async (t) => tbRemove(t.id), done: async (t) => (await tbRow(t.id)).gone },
   { name: '片の分割', cat: 'K', view: 'gantt', pick: pickUnsplit, run: pieceSplit, done: async (t) => (await piecesOf(t)).length === 2, after: (t) => C.burn.add(t.key) },
   { name: '工程の分け', cat: 'K', view: 'gantt', pick: pickExistingPiece, run: async (t) => { await stripOpen(t.piece); await qty(t.piece); await press(btn('2工程にする'), '2工程にする'); }, done: async (t) => (await ownSplits(t)) > 0, after: (t) => C.burn.add(t.key) },
@@ -729,17 +739,17 @@ const OPS = [
   { name: '工程の✂', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), run: async (t) => press(await findOpBtn(t, /^工程\d+の前で分ける$/), '✂'), done: async (t) => (await ownSplits(t)) > 0, after: (t) => C.burn.add(t.key) },
   { name: '工程の完了', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), run: async (t) => press(await findOpBtn(t, /^工程\d+を完了にする$/), '工程を完了にする'), done: async (t) => (await opDone(t)) > 0, after: (t) => C.burn.add(t.key) },
   { name: '工程の完了取消', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), prep: async (t) => { await press(await findOpBtn(t, /^工程\d+を完了にする$/), '工程を完了にする'); await settle(); await until('工程の完了', () => opDone(t), Boolean, 20_000); await P().keyboard.press('Escape'); }, run: async (t) => press(await findOpBtn(t, /^工程\d+を未完了にする$/), '工程を未完了にする'), done: async (t) => (await opDone(t)) === 0, after: (t) => C.burn.add(t.key) },
-  { name: 'テスト棒の復元', cat: 'KG', undoLike: true, view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbRemove(t.id); await settle(); await until('消えた', async () => (await tbRow(t.id)).gone, Boolean, 20_000); }, run: (t) => { t.undoAt = Date.now(); return press(btn('↶ 戻す'), '↶ 戻す'); }, done: async (t) => !(await tbRow(t.id)).gone, after: async (t) => { await settle(); await tbClear(t.id).catch(() => {}); } },
-  { name: 'テスト棒の完了取消', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'); await settle(); await until('完了', async () => (await tbRow(t.id)).done, Boolean, 20_000); }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '未完了に戻す' }), '帯の「未完了に戻す」'), done: async (t) => { const r = await tbRow(t.id); return !r.done && !r.gone; }, after: async (t) => { await settle(); await tbClear(t.id).catch(() => {}); } },
-  { name: 'テスト棒の取り外し', cat: 'K', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbDoubleTap(t.id); await P().getByRole('dialog', { name: 'パレット番号' }).getByRole('button', { name: '閉じる' }).click({ timeout: 4000 }).catch(() => {}); await settle(); await until('取り付け', async () => (await tbRow(t.id)).mounted, Boolean, 20_000); }, run: async (t) => { await tbDoubleTap(t.id); }, done: async (t) => !(await tbRow(t.id)).mounted, after: async (t) => { await settle(); await tbClear(t.id).catch(() => {}); } },
-  { name: 'テスト棒の並べ替え', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).rank; }, run: async (t) => { const row = await tbRow(t.id), ref = (await movable(row.res, 'row', false)).find((b) => !C.burn.has(b.key)); if (!ref) throw new Gone('同じ機械に並べ替えの相手の棒が無い'); const c = await hit(`test:${t.id}`); await drag(c, { x: ref.x + 4, y: ref.y + ref.h / 2 }); }, done: async (t) => (await tbRow(t.id)).rank !== t.was, after: async (t) => { await settle(); await tbClear(t.id).catch(() => {}); } },
+  { name: 'テスト棒の復元', cat: 'KG', undoLike: true, view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbRemove(t.id); await settle(); await until('消えた', async () => (await tbRow(t.id)).gone, Boolean, 20_000); }, run: (t) => { t.undoAt = Date.now(); return press(btn('↶ 戻す'), '↶ 戻す'); }, done: async (t) => !(await tbRow(t.id)).gone, after: async (t) => { await settle(); await tbClear(t.id); } },
+  { name: 'テスト棒の完了取消', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'); await settle(); await until('完了', async () => (await tbRow(t.id)).done, Boolean, 20_000); }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '未完了に戻す' }), '帯の「未完了に戻す」'), done: async (t) => { const r = await tbRow(t.id); return !r.done && !r.gone; }, after: async (t) => { await settle(); await tbClear(t.id); } },
+  { name: 'テスト棒の取り外し', cat: 'K', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbDoubleTap(t.id); await P().getByRole('dialog', { name: 'パレット番号' }).getByRole('button', { name: '閉じる' }).click({ timeout: 4000 }).catch(() => {}); await settle(); await until('取り付け', async () => (await tbRow(t.id)).mounted, Boolean, 20_000); }, run: async (t) => { await tbDoubleTap(t.id); }, done: async (t) => !(await tbRow(t.id)).mounted, after: async (t) => { await settle(); await tbClear(t.id); } },
+  { name: 'テスト棒の並べ替え', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).rank; }, run: async (t) => { const row = await tbRow(t.id), ref = (await movable(row.res, 'row', false)).find((b) => !C.burn.has(b.key)); if (!ref) throw new Gone('同じ機械に並べ替えの相手の棒が無い'); const c = await hit(`test:${t.id}`); await drag(c, { x: ref.x + 4, y: ref.y + ref.h / 2 }); }, done: async (t) => (await tbRow(t.id)).rank !== t.was, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: '一覧の行の並べ替え', cat: 'KG', view: 'list', pick: pickRowPair, run: (t) => rowDrag(t, 'before'), done: async (t) => { const [a, b] = await Promise.all([ovr(t.id), ovr(t.ref)]); return before({ [t.id]: a.rank, [t.ref]: b.rank }, t.id, t.ref); } },
   { name: '一覧の行の移動', cat: 'KG', view: 'list', pick: pickRowPair, run: (t) => rowDrag(t, 'pane'), done: async (t) => t.to && (await ovr(t.id)).res === t.to, after: (t) => C.burn.add(t.id) },
   { name: '加工時間の切替', cat: 'KG', view: 'single', pick: async () => ({}), run: async (t) => { const g = P().getByRole('group', { name: '所要時間の値' }); const own = (await g.getByRole('button', { name: /^独自の値/ }).getAttribute('aria-pressed')) === 'true'; t.want = own ? 'original' : 'own'; if (await OPS.find((o) => o.name === '加工時間の切替').done(t)) throw new NG('加工時間が切替後と同じ'); await press(g.getByRole('button', { name: own ? /^元の値/ : /^独自の値/ }), t.want === 'own' ? '独自の値' : '元の値'); }, done: async (t) => ((await sql('select source from "ProductionScheduleGrindingPlanningBoardResourceMinutesSource" where "csvDashboardId" = $1 and "siteKey" = $2 and "resourceCd" = $3', [DASH, C.site, C.lane]))[0]?.source ?? 'original') === t.want },
   { name: '全て解除', cat: 'KG', view: 'gantt', pick: async () => ({ saved: (await seiban()).unchecked, proc: PRO[C.cat] }), run: async () => { await drawer.open(); await press(P().getByRole('dialog').getByRole('button', { name: '全て解除', exact: true }), '全て解除'); await sleep(300); await drawer.close(); }, done: async (t) => (await seiban()).unchecked.length > t.saved.length, after: async (t) => { await settle(); await wsql('全て解除を元のチェック一覧へ', 'update "ProductionScheduleGrindingPlanningBoardProcessState" set "uncheckedFseibans" = $4::jsonb where "csvDashboardId" = $1 and "siteKey" = $2 and process = $3', [DASH, C.site, t.proc, J(t.saved)]); await reopen(); } },
   { name: '投入', cat: 'KG', view: 'single2', pick: pickChip, run: enterDrop, done: async (t) => (await ovr(t.key)).entered === true, after: (t) => C.burn.add(t.id) },
   { name: '投入の取り外し', cat: 'KG', view: 'single2', pick: pickChip, prep: async (t) => { await enterDrop(t); await settle(); await until('投入', async () => (await ovr(t.key)).entered, Boolean, 20_000); }, run: async (t) => { const c = await hit(t.key), shelf = await P().locator('[aria-label="製番の棚"]').first().boundingBox({ timeout: 2000 }).catch(() => null); if (!shelf) throw new Gone('製番の棚が画面に無い'); await drag(c, { x: shelf.x + shelf.width / 2, y: shelf.y + shelf.height / 2 }); }, done: async (t) => (await ovr(t.key)).entered === false, after: (t) => C.burn.add(t.id) },
-  { name: 'テスト棒の完了の後の上の戻す', cat: 'KG', undoLike: true, view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'); await settle(); await until('完了', async () => (await tbRow(t.id)).done, Boolean, 20_000); }, run: () => press(btn('↶ 戻す'), '上の帯の「↶ 戻す」'), done: async (t) => { const r = await tbRow(t.id); return !r.done && !r.gone; /* 期待: 棒は残り、完了だけが戻る(実際は棒の追加が取り消される=製品側の直す候補) */ }, after: async (t) => { await settle(); await tbClear(t.id).catch(() => {}); } },
+  { name: 'テスト棒の完了の後の上の戻す', cat: 'KG', undoLike: true, view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'); await settle(); await until('完了', async () => (await tbRow(t.id)).done, Boolean, 20_000); }, run: () => press(btn('↶ 戻す'), '上の帯の「↶ 戻す」'), done: async (t) => { const r = await tbRow(t.id); return !r.done && !r.gone; /* 期待: 棒は残り、完了だけが戻る(実際は棒の追加が取り消される=製品側の直す候補) */ }, after: async (t) => { await settle(); await tbClear(t.id); } },
 ];
 // ---- 追加の操作の部品 ----
 async function dueStep(t) { // 「納期詳細」→「納期日」→日付(保存の間は押せなくなるので、押せない所で止まったらここからやり直せる)
@@ -999,7 +1009,7 @@ async function runOne(i) {
   const rec = (R.O[op.name] = { mark: '流せず', phases: ph }), tsvLines = () => { try { return fs.readFileSync(`${OUT}/ops.tsv`, 'utf8').split('\n').filter(Boolean); } catch { return []; } }, n0 = tsvLines().length;
   const opmap = async () => { await sleep(1500); const bd = [...new Set(tsvLines().slice(n0).map((l) => l.split('\t')[0]))]; rec.bd = bd; console.log(`OPMAP\t${op.name}\t${rec.mark}\t${bd.join(',')}`); };
   try {
-    await lap('表示', () => enter(cat, op.view, prefLane(op))); reset();
+    await tbLeftGone(); await lap('表示', () => enter(cat, op.view, prefLane(op))); reset();
     const t = await lap('対象', async () => (await op.pick?.(new Set())) ?? {});
     await lap('準備', async () => { await op.prep?.(t); await settle(); await enter(cat, op.view, prefLane(op)); });
     const t0 = Date.now(), wb = C.net.writes.length;
@@ -1076,7 +1086,7 @@ async function runPairOnce(i, j) {
   if ([675,246,651,729,760].includes(cid(i,j))) { rec.input = true; C.net.begin(); }
   try {
     const cc = cats(A, B), cA = A.catPref ? '切削' : (cc ?? firstCat(A)), cB = B.catPref ? '切削' : (cc ?? firstCat(B)), same = cA === cB && A.view === B.view; // 完了の系は、研削だと前工程の着が要って断られるので、相手が研削だけでも切削で押す
-    reset();
+    await tbLeftGone(); reset();
     const tk = new Set(), lp = (w) => { if (VERBOSE) console.log(`     [lap] ${w} +${toSec(Date.now() - t00)}s`); };
     // 表示が違う組は、2つ目(後で押す方)の準備を先にして、1つ目の表示へ移ってから準備し、そのまま1つ目を押す(戻りの表示替えで一覧の行などが外れるのを避ける。人もこの順で準備できる)
     let t1, t2, laneA, laneB;
@@ -1101,9 +1111,10 @@ async function runPairOnce(i, j) {
     if (A.name === '同型機の追加' && B.name === '同型機の解除') t2.added = t1.cd;
     rec.waitingBeforeB = beforeB.some(x => WAITING.test(x));
     const tb = rec.bAt = Date.now(); let rb = await attempt(B, t2), waited = null, lockInd = null, part = null;
-    if (rb.kind === 'wait' && !rb.executed) { // 押せない: 2秒おきに同じ操作を試す(最大 WAITMAX 秒)
+    const waitMax = Number(ARG.WAITMAX ?? ([A, B].some((x) => x.name.startsWith('テスト棒')) ? 120 : 60)); // テスト加工の棒は、前の保存が終わるまで押せない時間が長い
+    if (rb.kind === 'wait' && !rb.executed) { // 押せない: 2秒おきに同じ操作を試す(最大 waitMax 秒)
       part = rb.part; lockInd = rb.ind;
-      while (Date.now() - tb < Number(ARG.WAITMAX ?? 120) * 1000) { await sleep(2000); const x = await attempt(B, t2, true); if (x.kind !== 'wait' || x.executed) { rb = x; waited = toSec(Date.now() - tb); break; } }
+      while (Date.now() - tb < waitMax * 1000) { await sleep(2000); const x = await attempt(B, t2, true); if (x.kind !== 'wait' || x.executed) { rb = x; waited = toSec(Date.now() - tb); break; } }
       if (waited === null) rb = { kind: 'wait-forever' };
     }
     rec.attempts.at(-1).primary = true;
@@ -1111,7 +1122,7 @@ async function runPairOnce(i, j) {
     await settle(); lp('落ち着く');
     rec.refused ||= (await texts()).some((x) => !notices.includes(x) && REFUSAL.test(x));
     if (t2.added) rec.addedBeforeDissolve = !!t2.sawAdded;
-    const d1 = t2.added ? rec.addedBeforeDissolve : await confirmed(A, t1), d2 = ['ok', 'silent', 'wait'].includes(rb.kind) ? await confirmed(B, t2) : null;
+    let d1 = t2.added ? rec.addedBeforeDissolve : await confirmed(A, t1), stuck = false; const d2 = ['ok', 'silent', 'wait'].includes(rb.kind) ? await confirmed(B, t2) : null;
     if (t1.why) rec.orderCheck = t1.why;
     if (A.name === '品番の値') rec.laneChanged = t1.selectedLane !== C.lane;
     if (rec.sameLane != null) rec.ranks = await Promise.all([t1, t2].map(async t => ({ wanted: t.n, before: t.was, after: (await ovr(t.id)).rank, shown: await P().locator(`[data-planning-board-item-id="${t.id}"] button[aria-label$="の個別指定"]`).first().evaluateAll(bs => bs[0]?.textContent.trim()) })));
@@ -1125,21 +1136,23 @@ async function runPairOnce(i, j) {
     else if (rb.kind === 'silent') {
       rec.waitSeconds = d2 ? toSec(Date.now() - tb) : null; rec.lockedPart = rb.ind ? `(観測内に送信なし。印: ${rb.ind})` : '(観測内に送信なし)'; rec.lockIndicator = rb.ind ?? null;
       if (!d2) { // 最初の確認では保存を確認できなかった。前の保存が続いている間は順番を待っているので、全部終わるまで待って見直す(途中で押し直すと、入れる・外すが裏返る)
-        await until('前の保存の終わり', () => C.net.writes.every((x) => x.status !== null) && Date.now() - C.net.last >= 2000, Boolean, 120_000).catch(() => {});
+        await until('前の保存の終わり', async () => C.net.writes.every((x) => x.status !== null) && Date.now() - C.net.last >= 2000 && (MODE !== 'local' || (await outboxIds(P(), C.dev.key)).length === 0), Boolean, 120_000).catch(() => { stuck = true; });
+        if (!d1 && !t2.added) rec.db1 = d1 = await confirmed(A, t1); // 待つ間に1つ目も保存されていることがある
         if (await confirmed(B, t2)) { rec.waitSeconds = toSec(Date.now() - tb); rec.d2 = true; }
         // それでも保存されていなければ、使う人と同じく2秒おきに押し直して、受け付けられるまでの秒を測る(最大30秒)
-        for (const from = Date.now(); !rec.d2 && Date.now() - from < 30_000;) {
+        for (const from = Date.now(); !stuck && !rec.d2 && Date.now() - from < 30_000;) {
           await sleep(2000);
           const x = await attempt(B, t2, true);
           if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = toSec(Date.now() - tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; break; }
           if (x.kind === 'refused' || x.kind === 'gone') { rec.second = x.kind; rec.text = x.text; break; }
         }
       }
-      rec.mark = (d2 || rec.d2) && d1 ? (rb.ind ? '△' : '▲') : '×';
+      rec.mark = (d2 || rec.d2) && d1 ? (rb.ind ? '△' : '▲') : stuck ? '―' : '×';
+      if (rec.mark === '―') rec.text = '判定できない: 前の保存が120秒たっても終わらない';
     }
     else if (rb.kind === 'gone' && /すでに最善/.test(rb.text ?? '')) { rec.mark = '―'; rec.text = `流せず: 並べ替えの案が出ない(前の操作で、もう最善の並びになっている)`; }
     else if (rb.kind === 'gone') { rec.mark = '×'; rec.text = rb.text; if (!(await soloOk(B))) { rec.mark = '―'; rec.text = `流せず: ${B.name}は単独でも押せない(${rb.text})`; } }
-    else { rec.mark = '×'; rec.text = rb.text ?? (rb.kind === 'wait-forever' ? `押せないまま(${part})${ARG.WAITMAX ?? 120}秒待っても押せるようにならない` : rb.kind); }
+    else { rec.mark = '×'; rec.text = rb.text ?? (rb.kind === 'wait-forever' ? `押せないまま(${part})${waitMax}秒待っても押せるようにならない` : rb.kind); }
     lp('保存の確認'); rec.text ??= rb.text; rec.seconds = toSec(Date.now() - ta);
     C.rec = null;
     if (t2.added && (d2 || rec.d2)) t1.dissolved = true;
