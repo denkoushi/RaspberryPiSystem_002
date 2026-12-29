@@ -233,6 +233,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     const currentItem = localUndo ? item : currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
     if (opNo != null && (currentItem.kind !== 'piece' || !completePieceOp || !currentItem.ops?.some((op) => op.opNo === opNo))) return;
     const parentId = currentItem.kind === 'piece' ? currentItem.parentItemId : undefined;
+    if (currentItem.kind !== 'piece' && writePendingRef.current && !completionPendingRef.current.has(item.itemId) && !mountPending.current.has(item.itemId))
+      return notify('完了状態を保存できませんでした。時間をおいて再試行してください。', 'error');
     if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || (localOperationEnabled && hasPendingItem(currentItem)) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
       !currentItem.pieceId || currentItem.pieceSetVersion == null || !parentId)) || !data || currentItem.completionSource === 'import' ||
       completionPendingRef.current.has(item.itemId) || mountPending.current.has(item.itemId) || (localOperationEnabled && parentId && pendingPieceParentsRef.current.has(parentId))) return;

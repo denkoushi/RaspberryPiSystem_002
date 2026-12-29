@@ -1,14 +1,19 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { productionFixture } from './__perf__/fixture';
+import { useDueSortHarness } from './__perf__/harness';
 import { usePlanningBoardUnitOpMutation } from './gantt/usePlanningBoardUnitOpMutation';
 import { passThroughPlanningBoardWriteGate } from './offline/planningBoardWriteGate';
 import { planningBoardCheckWrite } from './planningBoardCheckWrite';
 import { PLANNING_BOARD_REFRESH_TIMEOUT_MS } from './planningBoardWriteRecovery';
+import { usePlanningBoardDueActions } from './usePlanningBoardDueActions';
 import { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 
 import type { PlanningBoardWriteContext, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+vi.mock('./gantt/usePlanningBoardGantt', () => ({ usePlanningBoardGantt: () => ({ mode: 'forward', capacityPending: true }) }));
 
 const items = ['a', 'b'].map((itemId) => ({ itemId, itemRevision: `${itemId}-0`, version: 0,
   fseiban: itemId, effectiveResourceCd: '305', alternateRank: null, specialDue: null,
@@ -285,6 +290,170 @@ describe('planning board background writes', () => {
     expect(h.result.current.blocked).toBe(false);
     h.change('a', 3);
     expect(h.save.mock.calls[0]![0].laneRevisions?.(['305'])).toEqual({ '305': 'external-and-local' });
+  });
+
+  it('reports a blocked due commit only on submit', () => {
+    const notify = vi.fn(), enqueueWrite = vi.fn();
+    const { result } = renderHook(() => usePlanningBoardDueActions({
+      duePickerState: { fseiban: 'a' }, dueDetailIdentityRef: { current: 'a' }, dueDetailQuery: { data: { alternate: { fseiban: 'a' } } },
+      allocation: 'alternate', writeBlocked: true, notify, enqueueWrite
+    } as unknown as Parameters<typeof usePlanningBoardDueActions>[0]));
+    expect(notify).not.toHaveBeenCalled();
+    act(() => result.current.commitDueDate('2027-01-06'));
+    expect(notify).toHaveBeenCalledOnce();
+    expect(enqueueWrite).not.toHaveBeenCalled();
+  });
+
+  it.each(['pin', 'method', 'move'])('reports an unavailable gantt action only on input (%s)', action => {
+    const f = productionFixture(2, 2), notify = vi.fn();
+    const preview = { layout: {}, options: undefined, proposal: undefined };
+    const { result } = renderHook(() => useDueSortHarness(f, vi.fn(), vi.fn(), undefined, {
+      notify, pinMode: action === 'pin', orderPreview: action === 'method' ? preview as never : null,
+      data: { resources: ['306'], items: f.items } as never
+    }));
+    expect(notify).not.toHaveBeenCalled();
+    act(() => {
+      if (action === 'pin') result.current.page.togglePin(f.items[0]!);
+      else if (action === 'method') result.current.page.changeOrderMethod('group');
+      else result.current.page.moveResourceInGantt(f.items[0]!, '306', { ...f.items[1]!, itemId: 'removed' }, 'after');
+    });
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it('sends scissors once with the revision read after completion', async () => {
+    const h = setup({ '305': 'old' }), target = items[0]!;
+    let finish!: (value: unknown) => void;
+    h.refresh.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => { await h.result.current.runItemWrite(target, async () => {}, { refreshLanes: true, rowCompletion: true }); });
+    const cut = vi.fn(async (context: PlanningBoardWriteContext) => context.item(target).itemRevision);
+    let saved!: Promise<unknown>;
+    act(() => { saved = h.result.current.runItemWrite(target, cut).catch(error => error); });
+    expect(cut).not.toHaveBeenCalled();
+    await act(async () => {
+      finish(refetched({ items: [{ ...target, itemRevision: 'fresh', version: 1 }], laneRevisions: { '305': 'new' } }));
+      await saved;
+    });
+    expect(await saved).toBe('fresh');
+    expect(cut).toHaveBeenCalledOnce();
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
+  it.each(['own', 'external', 'failed'])('checks a date override waiting for a piece reread (%s)', async mode => {
+    const h = setup({ '305': 'old' });
+    const target = { ...items[0]!, kind: 'piece' as const, parentItemId: 'parent', pieceId: 'a', pieceSetVersion: 1 };
+    const piece = { ...target, itemRevision: 'saved', version: 1, pieceSetVersion: 2 };
+    const set = { quantityWarning: null, parentItemId: 'parent', sourceRowId: 'source', parentIsCompleted: false, pieces: [piece],
+      pieceSetVersion: 2, previousItemRevisions: { a: target.itemRevision } };
+    let finish!: (value: unknown) => void;
+    h.refresh.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => { await h.result.current.runItemWrite(target, async () => set, {
+      refreshLanes: true, pieceCompletion: true, pieceSet: value => value
+    }); });
+    const sent = vi.fn(), date = '2027-01-06';
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: ['a'], seibans: ['a'], laneResources: ['305'], targets: [target],
+        localRequest: { operationType: 'overrides', payload: { sourceRevision: 'board-0', items: [
+          { itemId: 'a', itemRevision: target.itemRevision, overrideVersion: 0, due: { kind: 'date', date } }
+        ] } },
+        apply: d => ({ ...d, items: [{ ...target, effectiveDueDate: date }] }), onFailed: h.failed,
+        save: async context => { sent(context.item(target), context.laneRevisions?.(['305'])); return {}; } });
+    });
+    expect(h.result.current.items[0]?.effectiveDueDate).toBe(date);
+    expect(sent).not.toHaveBeenCalled();
+    const row = mode === 'external' ? { ...piece, itemRevision: 'remote', version: 2 } : piece;
+    await act(async () => finish(mode === 'failed' ? { isError: true } : refetched({ items: [row], laneRevisions: { '305': 'new' } })));
+    if (mode === 'own') {
+      expect(sent).toHaveBeenCalledExactlyOnceWith(piece, { '305': 'new' });
+      expect(h.onError).not.toHaveBeenCalled();
+    } else {
+      expect(sent).not.toHaveBeenCalled();
+      expect(h.failed).toHaveBeenCalledOnce();
+      expect(h.onError).toHaveBeenCalledOnce();
+      expect(h.result.current.items[0]?.effectiveDueDate).not.toBe(date);
+    }
+  });
+
+  it.each([false, true])('checks a date override after undoing an ordinary completion (changed elsewhere=%s)', async changed => {
+    const h = setup({ '305': 'old' }), target = items[0]!;
+    let finish!: (value: unknown) => void;
+    h.refresh.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => { await h.result.current.runItemWrite(target, async () => {}, { refreshLanes: true, rowCompletion: true }); });
+    const sent = vi.fn();
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: ['a'], seibans: ['a'], laneResources: ['305'], targets: [target], apply: d => d,
+        onFailed: h.failed, save: async context => { sent(context.item(target).itemRevision, context.laneRevisions?.(['305'])); return {}; } });
+    });
+    await act(async () => finish(refetched({ items: [{ ...target, itemRevision: 'completion-undone',
+      ...(changed ? { effectiveDueDate: '2027-02-01' } : {}) }], laneRevisions: { '305': 'new' } })));
+    if (changed) {
+      expect(sent).not.toHaveBeenCalled();
+      expect(h.failed).toHaveBeenCalledOnce();
+      expect(h.onError).toHaveBeenCalledOnce();
+    } else {
+      expect(sent).toHaveBeenCalledExactlyOnceWith('completion-undone', { '305': 'new' });
+      expect(h.onError).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rereads for a waiting guarded write when the due scope save could not read the board', async () => {
+    const h = setup({ '305': 'old' }), target = items[0]!, sent = vi.fn();
+    h.refresh.mockResolvedValue(refetched({ items, laneRevisions: { '305': 'new' } }));
+    let finish!: () => void;
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: [], seibans: ['b'], wholeSeiban: true, apply: d => d,
+        save: () => new Promise(resolve => { finish = () => resolve({ awaitItemRefresh: true }); }) });
+      h.result.current.enqueue({ label: '納期', itemIds: ['a'], seibans: ['a'], laneResources: ['305'], targets: [target], apply: d => d,
+        save: async context => { sent(context.laneRevisions?.(['305'])); return {}; } });
+    });
+    await act(async () => finish());
+    expect(sent).toHaveBeenCalledExactlyOnceWith({ '305': 'new' });
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
+  it('sends a date override with the revision reread after its own due scope save could not read the board', async () => {
+    const h = setup({ '305': 'old' }), target = items[0]!, sent = vi.fn();
+    let finish!: (value: unknown) => void;
+    h.refresh.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => { h.result.current.enqueue({ label: '納期', itemIds: [], seibans: ['a'], wholeSeiban: true, apply: d => d,
+      save: async () => ({ awaitItemRefresh: true }) }); });
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: ['a'], seibans: ['a'], laneResources: ['305'], targets: [target], apply: d => d,
+        save: async context => { sent(context.item(target).itemRevision, context.laneRevisions?.(['305'])); return {}; } });
+    });
+    const read = refetched({ items: [{ ...target, itemRevision: 'due', effectiveDueDate: '2027-02-01' }], laneRevisions: { '305': 'new' } });
+    h.refresh.mockResolvedValue(read);
+    await act(async () => finish(read));
+    expect(sent).toHaveBeenCalledExactlyOnceWith('due', { '305': 'new' });
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
+  it('tells a waiting bar write why it was dropped when another save and the reread both fail', async () => {
+    const h = setup({ '305': 'old' });
+    h.refresh.mockResolvedValue({ isError: true });
+    let fail!: () => void, dropped!: Promise<unknown>;
+    const error = new Error('network');
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: ['b'], seibans: ['b'], apply: d => d,
+        save: () => new Promise((_, reject) => { fail = () => reject(error); }) });
+      dropped = h.result.current.runItemWrite(items[0]!, async () => {}).catch(reason => reason);
+    });
+    await act(async () => fail());
+    expect(await dropped).toBe(error);
+  });
+
+  it('keeps an unrelated guarded write when the due scope save fails', async () => {
+    const h = setup({ '305': 'old' }), target = items[0]!, sent = vi.fn();
+    h.refresh.mockResolvedValue(refetched({ items, laneRevisions: { '305': 'old' } }));
+    let fail!: () => void;
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: [], seibans: ['b'], wholeSeiban: true, apply: d => d,
+        save: () => new Promise((_, reject) => { fail = () => reject(new Error('due failed')); }) });
+      h.result.current.enqueue({ label: '納期', itemIds: ['a'], seibans: ['a'], laneResources: ['305'], targets: [target], apply: d => d,
+        save: async () => { sent(); return {}; } });
+    });
+    await act(async () => fail());
+    expect(sent).toHaveBeenCalledOnce();
+    expect(h.onError).toHaveBeenCalledOnce();
   });
 
   it('continues independent writes while rereading after completion', async () => {

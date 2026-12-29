@@ -268,7 +268,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const lane = [...readLane(targetResource).lane];
     const before: ResourceOrderSnapshot[] = [snapshotResourceOrder(previousResource ?? '未設定'), { resourceCd: targetResource, itemIds: lane.map(bar => bar.itemId) }];
     const target = targetItem && currentItemsRef.current.find((candidate) => candidate.itemId === targetItem.itemId);
-    if (targetItem && (!target || target.isCompleted || !before[1]!.itemIds.includes(target.itemId))) return;
+    if (targetItem && (!target || target.isCompleted || !before[1]!.itemIds.includes(target.itemId))) return reportOrder('changed', 'move');
     const affectedIds = new Set(before.flatMap((snapshot) => snapshot.itemIds));
     const pending = currentItemsRef.current.some(candidate => affectedIds.has(candidate.itemId) && hasPendingSeiban(candidate.fseiban, true));
     if (localOperationEnabled && pending) return;
@@ -291,7 +291,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       const proposed = order.itemIds;
       const members = proposed.map((itemId) => byId.get(itemId));
       if (members.some((member) => !member || member.standardHoursMissing || member.isCompleted ||
-        (member.itemId !== item.itemId && (resolveGrindingPlanningBoardResource(member, 'alternate') ?? '未設定') !== targetResource))) return;
+        (member.itemId !== item.itemId && (resolveGrindingPlanningBoardResource(member, 'alternate') ?? '未設定') !== targetResource))) return reportOrder('changed', 'move');
       const ranks = new Map(proposed.map((itemId, index) => [itemId, index + 1]));
       reportOrder(placements.place({ skipBoardRefresh: bulkReady && !localOperationEnabled &&
         !tests.bars.some(bar => !bar.deletedAt && (bar.resourceCd === previousResource || bar.resourceCd === targetResource)),
@@ -379,8 +379,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   };
   const proposeResourceOrder = (method: UnitOrderMethod = 'group', previous?: OrderPreview | null) => {
     if (!gate.attemptLocal()) return;
+    if (previous && orderUnavailable) return reportOrder('blocked', 'sort');
     // An open preview sets writeBlocked itself, but switching its method only rebuilds the preview.
-    if (gantt.mode !== 'forward' || view !== 'resource' || allocation !== 'alternate' || (previous ? orderUnavailable || writeQueue.pending : orderActionsDisabled)) return;
+    if (gantt.mode !== 'forward' || view !== 'resource' || allocation !== 'alternate' || (previous ? writeQueue.pending : orderActionsDisabled)) return;
     const options: GanttLayoutOptions = { items: ganttItems.filter((item) => !item.standardHoursMissing), testBars: tests.bars, view, ...selection,
       resources: data?.resources ?? EMPTY_ORDER, resourceMinutes: gantt.resourceMinutes, dailyHoursByResource: gantt.dailyHoursByResource, runsThroughBreaks: gantt.runsThroughBreaks,
       today, scale: gantt.scale, now: ganttNow };
@@ -510,14 +511,15 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   };
   const togglePin = (original: GrindingPlanningBoardItem) => {
     if (!gate.attemptLocal()) return;
-    if (!pinMode || orderActionsDisabled || original.isCompleted) return;
+    if (!pinMode || original.isCompleted) return;
+    if (orderActionsBlocked) return reportOrder('blocked');
     const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId);
     if (item) enqueuePin(item, !item.orderPinned);
   };
   const enqueuePin = (item: GrindingPlanningBoardItem, pinned: boolean, onSaved?: () => void) => {
     enqueueWrite({ localRequest: { operationType: 'pins', payload: { sourceRevision, pinned,
       items: [{ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version }] } },
-      affectsLoad: false, label: pinned ? '固定' : '固定の解除', itemIds: [item.itemId], seibans: [item.fseiban],
+      targets: [item], laneResources: localOperationEnabled ? undefined : [resolveGrindingPlanningBoardResource(item, 'alternate')], affectsLoad: false, label: pinned ? '固定' : '固定の解除', itemIds: [item.itemId], seibans: [item.fseiban],
       apply: (display) => ({ ...display, items: display.items.map((entry) => entry.itemId === item.itemId ? { ...entry, orderPinned: pinned } : entry) }),
       save: (context) => { const current = context.item(item); return gate.run(() => updatePinsAsync({ sourceRevision: context.sourceRevision, pinned,
         items: [{ itemId: current.itemId, itemRevision: current.itemRevision, overrideVersion: current.version }] })); },

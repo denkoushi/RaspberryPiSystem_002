@@ -410,7 +410,7 @@ export function PlanningBoardPage() {
       localRequest: { operationType: 'overrides', moveKey: orderAction?.moveKey, restoresMove: orderAction?.restoresMove, restoreRuns: orderAction?.restoreRuns,
         payload: { reorderSource, sourceRevision: snapshot?.sourceRevision ?? sourceRevision, items: seenRequests } },
       label, itemIds: originals.map((item) => item.itemId), seibans: [...new Set(originals.map((item) => item.fseiban))],
-      laneResources: moveResources, laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onDiscarded, onSaved: onSaved ?? orderAction?.onSaved,
+      targets: orderAction ? undefined : originals, laneResources: moveResources, laneBaseline: snapshot?.laneRevisions, order: Boolean(orderAction), onDiscarded, onSaved: onSaved ?? orderAction?.onSaved,
       apply: (display) => {
         const ranks = restoreDisplayRanks(display.items, orderAction?.restoreRuns);
         return { ...display, items: display.items.map((item) => {

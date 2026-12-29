@@ -17,7 +17,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 function refreshedDueScopeItems(data: NonNullable<ReturnType<typeof useKioskGrindingPlanningBoardProgressive>['data']>, fseiban: string) {
   const items = data.items.filter((item) => item.fseiban === fseiban);
   const lanes = new Set(items.map((item) => planningBoardItemResource(item) ?? '未設定'));
-  return { items, laneRevisions: data.laneRevisions && Object.fromEntries(Object.entries(data.laneRevisions).filter(([cd]) => lanes.has(cd))) };
+  return { dueBoard: data, items, laneRevisions: data.laneRevisions && Object.fromEntries(Object.entries(data.laneRevisions).filter(([cd]) => lanes.has(cd))) };
 }
 
 type Options = {
@@ -113,7 +113,9 @@ export function usePlanningBoardDueActions({
   const commitDueDate = useCallback((nextDueDate: string) => {
     if (!(localOperationEnabled ? gate.attemptLocal() : gate.attempt())) return;
     const current = duePickerState;
-    if (!current || current.fseiban !== dueDetailIdentityRef.current || dueDetailQuery.data?.alternate.fseiban !== current.fseiban || allocation === 'original' || writeBlocked || hasPendingSeiban(current.fseiban)) return;
+    if (!current || current.fseiban !== dueDetailIdentityRef.current || dueDetailQuery.data?.alternate.fseiban !== current.fseiban || allocation === 'original') return;
+    if (writeBlocked) return notify(planningBoardReadFailedMessage, 'error');
+    if (localOperationEnabled && hasPendingSeiban(current.fseiban)) return;
     const pendingUpdate: PendingDueScopeUpdate = { fseiban: current.fseiban, scope: current.scope, dueDate: nextDueDate,
       baseScopeRevision: current.snapshot.scopeRevision, responseScopeRevision: null };
     const detail = dueDetailQuery.data.alternate;
@@ -165,7 +167,7 @@ export function usePlanningBoardDueActions({
     if (accepted) { setPendingDueScope(pendingUpdate); setDuePickerState(null); }
   // Preserve the original dependencies; the page supplies stable React setters and refs.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gate, localOperationEnabled, allocation, refetchBoard, dueDetailQuery, duePickerState, enqueueWrite, updateDueScope, writeBlocked, hasPendingSeiban]);
+  }, [gate, localOperationEnabled, allocation, refetchBoard, dueDetailQuery, duePickerState, enqueueWrite, updateDueScope, writeBlocked, hasPendingSeiban, notify]);
 
   return { openDueDetail, closeDueDetail, openDuePicker, refreshDueDetail, commitDueDate };
 }
