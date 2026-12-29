@@ -57,6 +57,7 @@ async function seedScheduleRow(input: {
   fseiban: string;
   fhincd: string;
   resourceCd: string;
+  plannedQuantity: number;
 }): Promise<string> {
   await prisma.csvDashboard.upsert({
     where: { id: PRODUCTION_SCHEDULE_DASHBOARD_ID },
@@ -84,7 +85,7 @@ async function seedScheduleRow(input: {
         FHINCD: input.fhincd,
         FHINMEI: '品',
         FSIGENCD: input.resourceCd,
-        Quantity: 5
+        Quantity: input.plannedQuantity
       }
     }
   });
@@ -92,7 +93,7 @@ async function seedScheduleRow(input: {
   const supplementResourceCd = input.resourceCd.slice(0, 20);
   await prisma.productionScheduleOrderSupplement.upsert({
     where: { csvDashboardRowId: row.id },
-    update: { plannedQuantity: 5 },
+    update: { plannedQuantity: input.plannedQuantity },
     create: {
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
       csvDashboardRowId: row.id,
@@ -100,7 +101,7 @@ async function seedScheduleRow(input: {
       productNo: supplementProductNo,
       resourceCd: supplementResourceCd,
       processOrder: '10',
-      plannedQuantity: 5
+      plannedQuantity: input.plannedQuantity
     }
   });
   return row.id;
@@ -179,7 +180,8 @@ describe('self-inspection confirm guard + draft WIP', () => {
       productNo,
       fseiban,
       fhincd,
-      resourceCd: '021'
+      resourceCd: '021',
+      plannedQuantity
     });
     const resolveRes = await app.inject({
       method: 'POST',
@@ -310,7 +312,8 @@ describe('self-inspection confirm guard + draft WIP', () => {
       expect(rejected.statusCode).toBe(400);
       expect(rejected.json().message).toBe('入力件番号が範囲外です');
     }
-    expect((await preUse(2000)).statusCode).toBe(200);
+    const accepted = await preUse(2000);
+    expect(accepted.statusCode, accepted.body).toBe(200);
     expect(await prisma.selfInspectionLotEntry.findMany({ where: { sessionId }, select: { entryIndex: true } })).toEqual([
       { entryIndex: 2000 }
     ]);
