@@ -1,3 +1,5 @@
+import { planningBoardItemCategory } from '../planningBoardPageModel';
+
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardResponse as Board, PlanningBoardOperation } from '@raspi-system/shared-types';
 
 const groupKey = (i: Item) => JSON.stringify([i.fseiban.trim(), i.processOrder.trim()]);
@@ -10,7 +12,7 @@ export function refreshPairWaiting<T extends Item>(items: T[], changedItemId: st
   const changedKey = groupKey(changed);
   const changedCode = changed.fhincd.trim();
   // Like the server, leave out cutting rows and status-mail rows without standard hours.
-  const group = items.filter(i => groupKey(i) === changedKey && !i.standardHoursMissing && categories?.[i.originalResourceCd ?? ''] !== 'cutting');
+  const group = items.filter(i => groupKey(i) === changedKey && !i.standardHoursMissing && planningBoardItemCategory(categories, i) !== 'cutting');
   const review = new Set(group.filter(i => i.pairPartCode !== undefined && (i === changed || i.pairPartCode === changedCode)));
   if (!review.size) return items;
   let touched = false;
