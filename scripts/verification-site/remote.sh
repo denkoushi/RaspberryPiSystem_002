@@ -742,9 +742,24 @@ cmd_run() {
   cp -r "$BIN" "$out/bin" # 流している間に別の命令(10分おきの follow など)が bin を入れ替えても、変わらないように
   before=$(run_health '')
   since=$(date -Iseconds)
+  ensure_secrets
+  # shellcheck disable=SC1091
+  . "$K/himitsu.env"
+  (umask 077; echo "ADMIN_PASSWORD=$ADMIN_PASSWORD" >"$SK/run.env") # 管理画面へ入る台本のため(検証場だけの値)
+  # 台本と同じ名前の .api.mjs があれば、先に API の箱の中で流す(メールで届く写真や、メールに付く PDF など、画面からは作れない物の準備)。
+  # /tmp/prepare/ に書いた物が、台本からは /out/prepare/ に見える。落ちたら台本は流さない
+  if [[ -f $out/bin/${script%.mjs}.api.mjs ]]; then
+    mkdir "$out/prepare"
+    podman exec $API_BOX sh -c 'rm -rf /tmp/prepare && mkdir /tmp/prepare'
+    timeout 300 podman exec -i $API_BOX node --input-type=module - "$@" <"$out/bin/${script%.mjs}.api.mjs" >"$out/prepare.log" 2>&1 || {
+      tail -20 "$out/prepare.log" >&2
+      die "台本の準備に失敗しました(記録: $out/prepare.log)"
+    }
+    podman exec $API_BOX tar -C /tmp/prepare -cf - . | tar -C "$out/prepare" -xf -
+  fi
   junban karui -n "検証場:$base" -t 20 \
     podman run --rm --pod $POD --name "$P-run-$base-$stamp" "${LOG_OPTS[@]}" --init --memory 10g --memory-swap 10g \
-    -v "$out/bin:/pw/k:ro" -v "$out:/out" -v "$SK/profiles:/profiles" -e OUT_DIR=/out ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
+    -v "$out/bin:/pw/k:ro" -v "$out:/out" -v "$SK/profiles:/profiles" -e OUT_DIR=/out --env-file "$SK/run.env" ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
   podman rm -f --ignore "$P-run-$base-$stamp" >/dev/null 2>&1 || true # 20分で打ち切っても箱は動き続け、次の台本と端末役の口がぶつかる
   [[ $rc != 124 && $rc != 137 ]] || echo "[kenshoba] 20分の上限で打ち切りました(終了 $rc)。番号を分けて流してください"
   # 落ちても自動で始め直すので、台本だけでは気づけない。台本が合格でも不合格にする

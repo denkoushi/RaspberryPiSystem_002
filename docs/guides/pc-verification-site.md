@@ -29,6 +29,8 @@ scripts/verification-site/site.sh run two-terminals
 scripts/verification-site/site.sh run self-inspection-review      # 自主検査の点検(後ろに S5 S9 のように番号を付けて選べる)
 scripts/verification-site/site.sh run inspection-drawing-review   # 検査図面の点検(同じく D1 D4 など)
 scripts/verification-site/site.sh run planning-board-review B6 B8s  # 製番ボードの点検(番号を分けて流す。後ろの s は stonebase01 の方式)
+scripts/verification-site/site.sh run assembly-editor-review E1 E3   # 要領書の編集の点検(写真2回置き・感想・台紙の縦横・下書き・工程バッジ)
+scripts/verification-site/site.sh run admin-review A1 A4          # 管理画面の点検(夜の取り込み・件名・端末の型番・週次サマリーの PDF)
 scripts/verification-site/site.sh run viewer-tablet-review V1 V4    # 閲覧タブレットの自主検査・検査図面の点検(V11 は PW=<操作時パスワード> も付ける)
 scripts/verification-site/site.sh run --pace=home pace   # 速さを実機に合わせた設定で、4つの画面を開く秒を測る(次の節)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)
@@ -46,6 +48,9 @@ scripts/verification-site/site.sh down               # 止める
 - `up` は、製番ボードの変更の記録(`ProductionSchedulePlanningSourceChange` と `ProductionSchedulePlanningSourceCleanup`)を毎回空にする。写しに残る本番の取引番号は写しの DB の番号より大きく、残すと API が控えを使わず毎回全部読み直すため。2026-12-29 より前に測った製番ボードの秒は、この状態の値なので使わない。
 - 試しの記録(手順ごとの合否と秒、落ちた時点の画面、通信の失敗、流していた間のサーバーの記録 `api.log.gz`)は PC の `~/kenshoba/log/run-<台本>-<時刻>/` に残る。
 - 台本の間にサーバー・画面・DB の箱が始め直した、メモリの上限で落とされた、止まったまま、台本の箱が残った、数を読めない、のどれかがあれば、台本が合格でも不合格にし、数を `health.json` に残す。
+- 画面から作れない物(メールで届く写真、メールに付く PDF など)が要る台本は、同じ名前の `<台本>.api.mjs` を隣に置く。先に API の箱の中で流れ、`/tmp/prepare/` に書いた物が台本から `/out/prepare/` に見える。準備が落ちたら台本は流れず、理由は記録の `prepare.log` に残る。
+- 管理画面へ入る台本は、環境変数 `ADMIN_PASSWORD`(検証場だけの値)を使う。画面や記録に出さない。
+- 台本を足したら、期待と違う値で落ちることを1回は見る。`assembly-editor-review`、`admin-review`、検査図面の D12・D13、製番ボードの B13 は、番号の後ろに `EXPECT_FAIL=<番号>` を付けると期待値を1つ変えて流れる。
 - 1本の台本は20分で打ち切る。長い台本は番号を分けて流す。使い方は各台本の先頭に書いてある。
 
 `three-screens`、`offline-recovery`、`two-terminals` は基本の3本で、Pi5 への反映の直前にも、反映の担当が流す([決まり](deployment.md#反映の直前の検証場))。3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。

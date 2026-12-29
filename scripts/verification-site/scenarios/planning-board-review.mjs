@@ -1,4 +1,4 @@
-// 製番ボードの総点検(B1〜B12)。見つけて証拠を残すだけで、アプリは直さない。
+// 製番ボードの総点検(B1〜B13)。見つけて証拠を残すだけで、アプリは直さない。
 // 使い方: site.sh run planning-board-review [B6 B8s …](番号を付けるとその番号だけ。末尾 s は stonebase01 で流す。どの番号も単独で流せる)。
 // 守っていること: DB は読むだけ。書き込みは必ず画面から。使う棒・製番・部品は DB と画面から条件で選び、値はこのファイルに書かない。
 // 注意: B1 と B1s は全部のチェックを外す(登録は残る)ので最後に流し、流した後は site.sh up で DB を戻す。1回の run は20分で切れるので、番号を分けて流す。
@@ -859,6 +859,76 @@ await both('B11', 'テスト加工の棒(差し込む、5分長く・短く、�
   softExpect((await testRows(dev)).length === n0, '消す: DB のテスト加工の棒が元の件数に戻っていない');
   await reopenBoard(id, dev); p = dev.page;
   softExpect((await testBars(p).count()) === bars0, '消した後に開き直したら、テスト加工の棒が残っている');
+});
+
+// ================= B13(#4001) =================
+// 期待: 2台表示の「並べ替え」で案を出したまま「まとめる」「順に回す」「2台に均す」を切り替えると、押した物が選ばれ、案の並びが変わる(切り替えの間は書き込み無し)。
+//   「適用」で最後に選んだ案の並びになり、DB も同じ。「戻す」で元に戻る。
+await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用', async (id, name) => {
+  const dev = await openBoard(id, name);
+  const p = dev.page;
+  const cmp = p.locator('[role=status][aria-label="並べ替えの比較"]');
+  const picker = p.getByRole('group', { name: '1台の資源CD' });
+  const method = (label) => p.getByRole('group', { name: '並べ方' }).getByRole('button', { name: label, exact: true });
+  const METHODS = ['まとめる', '順に回す', '2台に均す'];
+  await btn(p, '1台').click();
+  const resources = (await picker.locator('button b').allInnerTexts()).map((t) => t.trim()).filter((t) => t && !t.includes('+'))
+    .sort((a, b) => Number(!['021', '022'].includes(a)) - Number(!['021', '022'].includes(b)));
+  await p.keyboard.press('Escape');
+  // 棒の動きが止まった(続けて2回同じ)並び
+  const still = () => { let last; return until('並びが落ち着く', () => boardSig(p), (s) => { const same = s === last; last = s; return same; }, 15_000); };
+  let tried = 0, found = null, switchWrites = 0;
+  for (const cd of resources.slice(0, 10)) {
+    if (tried >= 4) break;
+    const leave = p.getByRole('button', { name: /表示をやめる$/ });
+    if (await leave.count()) await leave.click();
+    if (!(await picker.isVisible())) await btn(p, '1台').click();
+    await picker.locator('button').filter({ has: p.locator('b', { hasText: new RegExp(`^${cd}$`) }) }).first().click();
+    const two = p.getByRole('group', { name: '表示台数' }).getByRole('button', { name: '2台' });
+    if (!(await until('2台', () => two.isEnabled().catch(() => false), Boolean, 5_000).catch(() => false))) continue;
+    tried++;
+    await two.click();
+    if (!(await until('2台の列', () => laneCodes(p), (l) => l.length >= 2, 15_000).catch(() => null))) continue;
+    const sig0 = await stableSig(id, `${cd} の2台表示`, p);
+    await btn(p, '並べ替え').click();
+    if (!(await cmp.waitFor({ timeout: 15_000 }).then(() => true, () => false))) continue;
+    const sigs = {};
+    const writes0 = dev.writes.length;
+    if (await method('まとめる').count()) {
+      for (const label of METHODS) {
+        await until(`「${label}」が押せる`, () => method(label).isEnabled(), Boolean, 15_000);
+        await method(label).click();
+        await until(`「${label}」が選ばれる`, () => method(label).getAttribute('aria-pressed'), (v) => v === 'true', 15_000);
+        for (const other of METHODS.filter((x) => x !== label)) softExpect((await method(other).getAttribute('aria-pressed')) === 'false', `「${label}」を押したのに「${other}」も選ばれている`);
+        sigs[label] = await still();
+      }
+    }
+    switchWrites += dev.writes.length - writes0;
+    if (new Set(Object.values(sigs)).size >= 2) { found = { cd, sig0, sigs }; break; }
+    note(id, `${cd}: 並べ方で案の並びが変わらないので別の資源を試す`);
+    await p.getByRole('button', { name: 'やめる', exact: true }).click();
+  }
+  if (!found) throw new Error(`流せず: 2台表示で並べ方による違いが出る資源が無い(2台にできた資源 ${tried} 件)`);
+  const { cd, sig0, sigs } = found;
+  softExpect(switchWrites === 0, `並べ方の切り替えの間に書き込みが ${switchWrites} 件送られた`);
+  if (dev.local) softExpect((await outboxIds(dev.page, dev.key)).length === 0, '並べ方の切り替えの間に送信待ちができた');
+  let last = '2台に均す';
+  if (sigs[last] === sig0) { last = METHODS.find((x) => sigs[x] !== sig0); await method(last).click(); await until(`「${last}」の並び`, () => boardSig(p), (s) => s === sigs[last], 15_000); }
+  note(id, `${cd} の2台表示で「${last}」を適用`);
+  await shot(dev, id, 'preview');
+  const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? sig0 : sigs[last];
+  let m = await mark(dev);
+  await p.getByRole('button', { name: '適用', exact: true }).click();
+  await cmp.waitFor({ state: 'detached', timeout: 30_000 });
+  await settledAny(id, dev, m);
+  softExpect((await stableSig(id, '適用', p)) === want, '「適用」の後の並びが、最後に選んだ比較の並びと違う');
+  { const ng = await dbOrderNg(dev, p); softExpect(!ng.length, `適用の後、DB の並びが画面と違う加工機がある(${ng.join(',')})`); }
+  m = await mark(dev);
+  await undoBtn(p).click();
+  await until('戻った画面', () => boardSig(p), (s) => s === sig0, 60_000).catch(() => softExpect(false, '「戻す」で元の並びに戻らない'));
+  await settledAny(id, dev, m);
+  await stableSig(id, '戻す', p);
+  { const ng = await dbOrderNg(dev, p); softExpect(!ng.length, `戻すの後、DB の並びが画面と違う加工機がある(${ng.join(',')})`); }
 });
 
 // ================= B1 =================
