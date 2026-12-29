@@ -294,4 +294,38 @@ describe('useInspectionDrawingTemplateLibrary (tablet)', () => {
     expect(store).toEqual(before);
     expect(result.current.templates).toEqual([templateB]);
   }, 10_000);
+
+  it.each(['failure', 'offline'])('narrows the stored full list to the current search (%s)', async (mode) => {
+    await seed([templateA, templateB]);
+    listTemplatesMock.mockResolvedValueOnce([templateA, templateB]).mockResolvedValueOnce([templateA]);
+    const { result } = render();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setFhincd('abc'));
+    await waitFor(() => expect(result.current.templates).toEqual([templateA]));
+
+    if (mode === 'offline') vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    else listTemplatesMock.mockRejectedValueOnce(new Error('failed'));
+    act(() => result.current.setFhincd('xyz'));
+
+    await waitFor(() => expect(result.current.templates).toEqual([templateB]));
+    expect(result.current.error).toBeNull();
+  });
+
+  it('narrows the stored full list by process when only the full list is stored', async () => {
+    const grinding = { ...templateB, processGroup: 'grinding' as const };
+    await seed([templateA, grinding]);
+    listTemplatesMock.mockRejectedValueOnce(new Error('failed'));
+    const { result } = render('grinding');
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.templates).toEqual([grinding]);
+  });
+
+  it('shows the error and an empty list when nothing is stored', async () => {
+    listTemplatesMock.mockRejectedValueOnce(new Error('failed'));
+    const { result } = render();
+
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    expect(result.current.templates).toEqual([]);
+  });
 });

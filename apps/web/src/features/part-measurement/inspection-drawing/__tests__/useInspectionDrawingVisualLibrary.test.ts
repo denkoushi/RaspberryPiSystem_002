@@ -144,4 +144,41 @@ describe('useInspectionDrawingVisualLibrary (tablet)', () => {
     expect(result.current.visuals).toEqual([visual(1)]);
     expect(result.current.error).toBeNull();
   });
+
+  const failSearch = async (query: string) => {
+    const view = render();
+    await waitFor(() => expect(view.result.current.visuals).not.toHaveLength(0));
+    listVisualsMock.mockRejectedValueOnce(new Error('failed'));
+    act(() => view.result.current.setSearchQuery(query));
+    await waitFor(() => expect(listVisualsMock).toHaveBeenLastCalledWith(expect.objectContaining({ q: query }), undefined));
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    return view.result;
+  };
+
+  it('does not show the previous search result, only stored drawings that match', async () => {
+    const { result } = await seed();
+    listVisualsMock.mockResolvedValueOnce([visual(2)]);
+    act(() => result.current.setSearchQuery('図面-2'));
+    await waitFor(() => expect(result.current.visuals).toEqual([visual(2)]));
+    listVisualsMock.mockRejectedValueOnce(new Error('failed'));
+    act(() => result.current.setSearchQuery('図面-1'));
+
+    await waitFor(() => expect(result.current.visuals).toEqual([visual(1)]));
+    expect(result.current.error).toBeNull();
+  });
+
+  it('shows stored drawings that match the search', async () => {
+    listVisualsMock.mockResolvedValueOnce([visual(1), visual(2)]);
+    const result = await failSearch('図面-2');
+
+    expect(result.current.visuals).toEqual([visual(2)]);
+  });
+
+  it('shows the error when nothing matches and the stored list is cut off', async () => {
+    listVisualsMock.mockResolvedValueOnce(Array.from({ length: 41 }, (_, index) => visual(index)));
+    const result = await failSearch('無い図面');
+
+    expect(result.current.visuals).toEqual([]);
+    expect(result.current.error).not.toBeNull();
+  });
 });

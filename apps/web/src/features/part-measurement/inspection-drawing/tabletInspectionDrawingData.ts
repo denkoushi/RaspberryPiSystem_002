@@ -6,6 +6,7 @@ import { canUseMobileNetwork, isLocalLinkOffline, mobileRequest } from '../../mo
 import { mobileLocalDataStore } from '../../mobile-placement/local-data/mobileLocalDataStore';
 import { subscribeCanSync } from '../../mobile-placement/sync/networkGate';
 
+import { matchesDigitQuery } from './inspectionDrawingDigitQuery';
 import { INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT, INSPECTION_DRAWING_VISUAL_PICKER_LIMIT } from './inspectionDrawingVisualLibraryConstants';
 import { resolveVisualTemplateById } from './inspectionDrawingVisualLibraryHelpers';
 
@@ -32,34 +33,39 @@ export async function loadCurrentTabletDrawingTemplate(template: PartMeasurement
   return latest ? get(latest.id) : current;
 }
 
-export async function readTabletInspectionDrawingData<T>(key: string, fetch: () => Promise<T>, cacheFirst = false) {
-  const storageKey = tabletDrawingStorageKey(key);
-  const cached = () => mobileLocalDataStore.readFeatureData<T>(storageKey).catch(() => undefined);
-  if (cacheFirst || isLocalLinkOffline()) {
-    const value = await cached();
-    if (value !== undefined) return value;
-    if (isLocalLinkOffline()) throw new Error('Mobile network unavailable offline');
-  }
+function readStored<T>(key: string) {
+  return mobileLocalDataStore.readFeatureData<T>(tabletDrawingStorageKey(key)).catch(() => undefined);
+}
+
+/** 通信し、圏外・失敗・時間切れのときは stored を返す。何も返せなければ元のエラーを投げる。 */
+async function fetchOrStored<T>(fetch: () => Promise<T>, stored: () => Promise<T | undefined>, saveKey?: string) {
   try {
+    if (isLocalLinkOffline()) throw new Error('Mobile network unavailable offline');
     const value = await mobileRequest(fetch);
     // 端末への保存は表示を待たせない。後の読み取りは、先に始めた書き込みの後に行われる。
-    void mobileLocalDataStore.writeFeatureData(storageKey, value).catch(() => undefined);
+    if (saveKey) void mobileLocalDataStore.writeFeatureData(tabletDrawingStorageKey(saveKey), value).catch(() => undefined);
     return value;
   } catch (error) {
-    const value = await cached();
+    const value = await stored();
     if (value !== undefined) return value;
     throw error;
   }
 }
 
-/** 同じキーの保存を先に onStored へ渡してから通信する。sharedKey は失敗時の控え。 */
+export async function readTabletInspectionDrawingData<T>(key: string, fetch: () => Promise<T>, cacheFirst = false) {
+  if (cacheFirst) {
+    const value = await readStored<T>(key);
+    if (value !== undefined) return value;
+  }
+  return fetchOrStored(fetch, () => readStored<T>(key), key);
+}
+
+/** 同じキーの保存を先に onStored へ渡してから通信する。copyKey には返事の写しを置く。 */
 export async function readTabletStoredFirst<T>(
-  key: string, load: () => Promise<T>, onStored?: (value: T) => void, sharedKey?: string
+  key: string, load: () => Promise<T>, onStored?: (value: T) => void, copyKey?: string
 ) {
-  const read = (name: string) => mobileLocalDataStore.readFeatureData<T>(tabletDrawingStorageKey(name));
-  const sharedStorageKey = sharedKey ? tabletDrawingStorageKey(sharedKey) : undefined;
   let settled = false;
-  void read(key).then((value) => {
+  void readStored<T>(key).then((value) => {
     if (!settled && value !== undefined) onStored?.(value);
   }).catch(() => undefined);
   try {
@@ -69,21 +75,26 @@ export async function readTabletStoredFirst<T>(
       return reply;
     });
     // 時間切れの後に届いた返事は、新しい控えを上書きするので書かない。
-    if (reply && sharedStorageKey) void mobileLocalDataStore.writeFeatureData(sharedStorageKey, reply).catch(() => undefined);
+    if (reply && copyKey) void mobileLocalDataStore.writeFeatureData(tabletDrawingStorageKey(copyKey), reply).catch(() => undefined);
     return value;
-  } catch (error) {
-    const last = sharedKey ? await read(sharedKey).catch(() => undefined) : undefined;
-    if (last !== undefined) return last;
-    throw error;
   } finally {
     settled = true;
   }
 }
 
-function readTabletVisualLibrary() {
-  return mobileLocalDataStore.readFeatureData<PartMeasurementVisualTemplateDto[]>(tabletDrawingStorageKey(
-    `visual-list:${INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT}`
-  ));
+const LIBRARY_VISUALS_KEY = `visual-list:${INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT}`;
+
+/** 端末にある図面の一覧を id で重ねずに合わせる。 */
+async function readStoredVisuals(key: string) {
+  const lists = await Promise.all([key, `${key}:all`, `${LIBRARY_VISUALS_KEY}:all`]
+    .map((name) => readStored<PartMeasurementVisualTemplateDto[]>(name)));
+  return [...new Map(lists.flatMap((list) => list ?? []).map((visual) => [visual.id, visual])).values()];
+}
+
+/** サーバーの部分一致(前後の空白を除き、大文字小文字を区別しない)に合わせる。 */
+function includesText(text: string | undefined, part: string | undefined) {
+  const query = part?.trim().toLowerCase();
+  return !query || !!text?.toLowerCase().includes(query);
 }
 
 export async function loadTabletDrawingVisuals(
@@ -92,15 +103,21 @@ export async function loadTabletDrawingVisuals(
 ) {
   const key = `visual-list:${params.limit}`;
   const fetchList = () => listPartMeasurementVisualTemplates(params, clientKey);
+  if (params.q || params.digitQuery) {
+    return fetchOrStored(fetchList, async () => {
+      const matched = (await readStoredVisuals(key)).filter((visual) =>
+        includesText(visual.name, params.q) && matchesDigitQuery(visual.name, params.digitQuery ?? ''));
+      // 保存は件数で切られている。全部を持っていないときの0件は「無い」と言えない。
+      const all = await readStored<PartMeasurementVisualTemplateDto[]>(`${LIBRARY_VISUALS_KEY}:all`);
+      const complete = !!all && all.length < INSPECTION_DRAWING_VISUAL_LIBRARY_FETCH_LIMIT;
+      return matched.length > 0 || complete ? matched.slice(0, params.limit) : undefined;
+    }, key);
+  }
   try {
-    // 今のキーには検索結果も入るので、先に出すのは全体の一覧専用の保存にする。
-    if (onStored && !params.q && !params.digitQuery) {
-      return await readTabletStoredFirst(`${key}:all`, fetchList, onStored, key);
-    }
-    return await readTabletInspectionDrawingData(key, fetchList);
+    return await readTabletStoredFirst(`${key}:all`, fetchList, onStored, key);
   } catch (error) {
     if (params.limit !== INSPECTION_DRAWING_VISUAL_PICKER_LIMIT) throw error;
-    const list = await readTabletVisualLibrary();
+    const list = await readStored<PartMeasurementVisualTemplateDto[]>(`${LIBRARY_VISUALS_KEY}:all`);
     if (list) return list.slice(0, INSPECTION_DRAWING_VISUAL_PICKER_LIMIT);
     throw error;
   }
@@ -112,12 +129,32 @@ export async function loadTabletDrawingTemplates(
   params: Parameters<typeof listKioskInspectionDrawingTemplates>[0], onStored?: (list: TabletTemplateList) => void
 ) {
   const fetchList = () => listKioskInspectionDrawingTemplates(params);
-  if (params?.fhincd || params?.visualName || params?.digitQuery) {
-    return readTabletInspectionDrawingData('template-list', fetchList);
+  const includeInactive = !!params?.includeInactive;
+  const keyOf = (inactive: boolean, processGroup: string | null = null, resourceCd: string | null = null) =>
+    `template-list:${JSON.stringify([inactive, processGroup, resourceCd])}`;
+  const key = keyOf(includeInactive, params?.processGroup, params?.resourceCd || null);
+  // 同じ工程・資源の保存が無ければ、全件の保存を今の条件で絞る。
+  const stored = async () => {
+    for (const name of [key, keyOf(includeInactive), ...(includeInactive ? [] : [keyOf(true)])]) {
+      const list = await readStored<TabletTemplateList>(name);
+      if (list) return list.filter((row) =>
+        (includeInactive || row.isActive) &&
+        (!params?.processGroup || row.processGroup === params.processGroup) &&
+        (!params?.resourceCd || row.resourceCd === params.resourceCd) &&
+        includesText(row.fhincd, params?.fhincd) &&
+        includesText(row.visualTemplate?.name, params?.visualName) &&
+        matchesDigitQuery(row.visualTemplate?.name, params?.digitQuery ?? ''));
+    }
+  };
+  // 検索結果は保存しない(検索文字ごとの保存は増え続ける)。
+  if (params?.fhincd || params?.visualName || params?.digitQuery) return fetchOrStored(fetchList, stored);
+  try {
+    return await readTabletStoredFirst(key, fetchList, onStored);
+  } catch (error) {
+    const list = await stored();
+    if (list) return list;
+    throw error;
   }
-  const key = `template-list:${JSON.stringify([!!params?.includeInactive, params?.processGroup ?? null, params?.resourceCd ?? null])}`;
-  // 共通の控えは、絞り込み中や、同じ組の保存が無いときに使う。
-  return readTabletStoredFirst(key, fetchList, onStored, 'template-list');
 }
 
 export async function loadTabletDrawingVisual(id: string, clientKey?: string) {
@@ -125,8 +162,8 @@ export async function loadTabletDrawingVisual(id: string, clientKey?: string) {
     return await readTabletInspectionDrawingData(`visual:${id}`, () => resolveVisualTemplateById(id, clientKey));
   } catch (error) {
     // A drawing chosen from the offline list might never have been opened before.
-    const list = await readTabletVisualLibrary();
-    const visual = list?.find((entry) => entry.id === id);
+    const list = await readStoredVisuals(LIBRARY_VISUALS_KEY);
+    const visual = list.find((entry) => entry.id === id);
     if (visual) return visual;
     throw error;
   }
