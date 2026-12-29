@@ -743,13 +743,13 @@ it('checks a later minutes edit even after the original values return', async ()
   expect(stored!.decisions![0].comparisons).toMatchObject([{ serverTime: 30, accepted: false }]);
 });
 
-it.each([['PIECE_LIMIT_EXCEEDED', 1], ['PIECE_QUANTITY_CONFLICT', 0]])('tells once that a dropped split was refused with %s: %i', async (errorCode, told) => {
+it.each([['PIECE_LIMIT_EXCEEDED', 1], ['PIECE_QUANTITY_CONFLICT', 0]])('tells once, before dropping it, that a split was refused with %s: %i', async (errorCode, told) => {
   const refused = vi.fn();
   const store = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
   await store().enqueue({ ...base, operationType: 'piece/split', payload: { ...piece, quantities: [1, 1] }, targetIds: ['i'] });
   send.mockRejectedValueOnce({ response: { status: 400, data: { errorCode } } });
   await store().replay();
-  expect(refused).not.toHaveBeenCalled();
+  expect(refused).toHaveBeenCalledTimes(told);
   await store().replay();
   await store().replay();
   expect(refused).toHaveBeenCalledTimes(told);

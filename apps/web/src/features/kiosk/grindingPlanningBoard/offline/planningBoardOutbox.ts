@@ -418,7 +418,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             }
             rewriteRestorePositions(d);
           });
-          if (!retry) { reportDecision(log); if (op.error === 'PIECE_LIMIT_EXCEEDED') options.refused?.(op); continue; }
+          if (!retry) { reportDecision(log); continue; }
           op = data.operations.find(o => o.sequence === sequence)!;
         }
         if (!options.current(op)) return;
@@ -457,9 +457,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           if (!result?.sourceRevision || typeof result.sourceRevision !== 'string' || !Array.isArray(result.items) ||
               result.items.some(row => !row?.itemId || !row.itemRevision)) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
         } catch (error) {
-          const response = (error as { response?: { status: number; data?: {
-            errorCode?: string; details?: { conflict?: PlanningBoardConflictDetails }
-          } } })?.response;
+          const response = (error as { response?: { status: number; data?: { errorCode?: string; details?: { conflict?: PlanningBoardConflictDetails } } } })?.response;
           await commit(d => {
             const current = d.operations.find(o => o.operationId === operationId)!;
             current.updatedAt = Date.now();
@@ -489,6 +487,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               current.retryAt = retryAt(current.attempts);
             }
           });
+          if (response?.data?.errorCode === 'PIECE_LIMIT_EXCEEDED') options.refused?.(op);
           if (!(error instanceof PlanningBoardOutboxInvalidResponseError) && (!response || response.status >= 500)) return;
           continue;
         }

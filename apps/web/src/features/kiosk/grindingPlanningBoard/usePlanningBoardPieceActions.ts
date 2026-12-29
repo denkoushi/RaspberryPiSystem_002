@@ -32,7 +32,7 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
 }) {
   const { gate, outbox, localOperationEnabled } = usePlanningBoardOffline();
   const subscribeRefusal = outbox?.subscribeRefusal;
-  // A queued split the server refuses is dropped later, so this is where the operator hears why.
+  // The queue sends a split after its popover closed, so a refusal is told here: at once, before the operator moves on to another part.
   useLayoutEffect(() => {
     if (localOperationEnabled) return subscribeRefusal?.(() => notify(sessakuPieceLimitMessage, 'error'));
   }, [localOperationEnabled, subscribeRefusal, notify]);
