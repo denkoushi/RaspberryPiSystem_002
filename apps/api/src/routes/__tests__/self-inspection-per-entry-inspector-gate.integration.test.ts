@@ -370,6 +370,19 @@ describe('self-inspection per-entry inspector gate', () => {
       expect(events[0]!.eventAt.getTime()).toBe(loan.borrowedAt.getTime());
       expect(events[0]!.raw).toMatchObject({ loanId: loan.id });
 
+      await prisma.measuringInstrument.update({
+        where: { id: instrument.id },
+        data: { managementNumber: `${instrument.managementNumber}-NEW` }
+      });
+      expect((await preUse()).statusCode).toBe(200);
+      expect(
+        await prisma.measuringInstrumentLoanEvent.count({ where: { raw: { path: ['loanId'], equals: loan.id } } })
+      ).toBe(1);
+      await prisma.measuringInstrument.update({
+        where: { id: instrument.id },
+        data: { managementNumber: instrument.managementNumber }
+      });
+
       await prisma.loan.update({ where: { id: loan.id }, data: { returnedAt: new Date() } });
       await prisma.measuringInstrumentLoanEvent.deleteMany({ where });
       expect((await preUse()).statusCode).toBe(200);

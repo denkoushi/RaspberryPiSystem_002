@@ -80,6 +80,16 @@ function buildBorrowLoanEvent(
   };
 }
 
+/** この貸出の持出記録が無ければ、その中身。貸出中に管理番号が変わっても二重にしないよう、貸出IDで見る */
+async function buildMissingBorrowLoanEvent(tx: Prisma.TransactionClient, ...args: Parameters<typeof buildBorrowLoanEvent>) {
+  const event = buildBorrowLoanEvent(...args);
+  const recorded = await tx.measuringInstrumentLoanEvent.findFirst({
+    where: { eventAt: event.eventAt, action: '持ち出し', raw: { path: ['loanId'], equals: event.loanId } },
+    select: { id: true }
+  });
+  return recorded ? null : event;
+}
+
 export async function recordInspectorInstrumentPreUseInspection(
   loanEventService: MeasuringInstrumentLoanEventService,
   sessionId: string,
@@ -233,7 +243,7 @@ export async function recordInspectorInstrumentPreUseInspection(
         entry: serializeInspectorEntry(serializedEntry),
         usage: serializeInstrumentUsage(existingUsage),
         loan: null,
-        loanEvent: ownLoan ? buildBorrowLoanEvent(ownLoan, instrument, employee) : null,
+        loanEvent: ownLoan ? await buildMissingBorrowLoanEvent(tx, ownLoan, instrument, employee) : null,
         reusedExistingUsage: true
       };
     }
@@ -491,7 +501,7 @@ export async function recordInstrumentPreUseInspection(
         entry: serializeLotEntry(serializedEntry),
         usage: serializeInstrumentUsage(existingUsage),
         loan: null,
-        loanEvent: ownLoan ? buildBorrowLoanEvent(ownLoan, instrument, employee) : null,
+        loanEvent: ownLoan ? await buildMissingBorrowLoanEvent(tx, ownLoan, instrument, employee) : null,
         reusedExistingUsage: true
       };
     }
