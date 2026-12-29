@@ -99,8 +99,8 @@ function applyEdits(base: Board, edits: Edit[]): Board {
       const { itemId, state } = op.payload;
       board = { ...board, items: refreshPairWaiting(board.items.map(i => {
         if (i.itemId !== itemId) return i;
-        // The unmarked value is only sent while a manual record exists, so keep it for later cancels.
-        const unmarked = i.arrivedWithoutManual ?? (i.firstProcessState ? false : i.arrived !== false);
+        // The unmarked value is only sent while a manual record exists, so keep it for later cancels. Older snapshots only know the placement.
+        const unmarked = i.arrivedWithoutManual ?? (i.firstProcessState ? Boolean(i.placement) : i.arrived !== false);
         return patchItem(i, { firstProcessState: state, arrived: state ? state === 'arrived' : unmarked,
           ...(state ? { arrivedWithoutManual: unmarked } : {}) });
       }), itemId) };

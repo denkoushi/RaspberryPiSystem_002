@@ -288,6 +288,13 @@ it('recomputes the pair wait after an offline arrival and its cancel, and after 
   expect(sent.map(i => i.waitingForPair)).toEqual([false, false, true]);
 });
 
+it('does not wait for a counterpart without standard hours', async () => {
+  const pair = withItems([row('a', { fhincd: 'A', pairPartCode: 'B', waitingForPair: false, arrived: false }),
+    row('b', { fhincd: 'B', standardHoursMissing: true, arrived: false })]);
+  await create().enqueue({ ...pair, ...arrivalOp('a', true), targetIds: ['a'] });
+  expect(project(pair, (await create().read()).operations).items[0]).toMatchObject({ arrived: true, waitingForPair: false });
+});
+
 it('keeps a first process arrived after cancelling its manual arrival', async () => {
   const first = (extra: object) => withItems([row('i', { isFirstProcess: true, ...extra })]);
   const cancel = async (confirmed: Confirmed) => {
@@ -297,6 +304,9 @@ it('keeps a first process arrived after cancelling its manual arrival', async ()
   expect(await cancel(first({ firstProcessState: 'arrived', arrivedWithoutManual: true }))).toBe(true);
   stored = undefined;
   expect(await cancel(first({ firstProcessState: 'arrived' }))).toBe(false);
+  // An older snapshot has no unmarked value, but it knows the placement.
+  stored = undefined;
+  expect(await cancel(first({ firstProcessState: 'arrived', placement: { shelves: [] } }))).toBe(true);
 });
 
 it('keeps an unmarked arrived first process arrived when marked and then cleared offline', async () => {

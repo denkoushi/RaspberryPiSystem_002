@@ -499,9 +499,10 @@ async function preparePageFields(siteKey: string, items: GrindingPlanningBoardIt
     batch.forEach((item, i) => enriched.set(item.itemId, fields[i]!));
   }
   const withArrival = (item: GrindingPlanningBoardItem) => ({ ...item, ...enriched.get(item.itemId)! });
-  const waiting = findWaitingPlanningPairItemIds(pairItems.map(withArrival), counterpartItems.map(withArrival), partners);
+  const counterparts = counterpartItems.map(withArrival);
+  const waiting = findWaitingPlanningPairItemIds(pairItems.map(withArrival), counterparts, partners);
   // The kiosk cannot see a completed counterpart that has arrived, so it must not recompute waiting for that pair.
-  const hiddenArrived = new Set(counterpartItems.map(withArrival).filter(item => item.isCompleted && item.arrived !== false)
+  const hiddenArrived = new Set(counterparts.filter(item => item.isCompleted && item.arrived !== false)
     .map(item => pairArrivalKey(item, item.fhincd.trim())));
   return async (page: GrindingPlanningBoardItem[]) => {
     const remaining = await readArrivalFields(page.filter(item => !enriched.has(item.itemId)), siteKey, perf);

@@ -9,13 +9,14 @@ export function refreshPairWaiting<T extends Item>(items: T[], changedItemId: st
   if (!changed) return items;
   const changedKey = groupKey(changed);
   const changedCode = changed.fhincd.trim();
-  const review = (i: T) => i.pairPartCode !== undefined && (i === changed ||
-    (groupKey(i) === changedKey && i.pairPartCode === changedCode));
-  if (!items.some(review)) return items;
+  // Status-mail rows without standard hours are not pair members on the server either.
+  const group = items.filter(i => groupKey(i) === changedKey && !i.standardHoursMissing);
+  const review = new Set(group.filter(i => i.pairPartCode !== undefined && (i === changed || i.pairPartCode === changedCode)));
+  if (!review.size) return items;
   let touched = false;
   const next = items.map(i => {
-    if (!review(i)) return i;
-    const others = items.filter(o => groupKey(o) === groupKey(i) && o.fhincd.trim() === i.pairPartCode);
+    if (!review.has(i)) return i;
+    const others = group.filter(o => o.fhincd.trim() === i.pairPartCode);
     if (!others.length) return i;
     const waitingForPair = i.arrived !== false && !others.every(o => o.isCompleted) && !others.some(o => o.arrived !== false);
     if (i.waitingForPair === waitingForPair) return i;
