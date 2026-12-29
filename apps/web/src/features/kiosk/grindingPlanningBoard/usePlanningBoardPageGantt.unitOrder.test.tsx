@@ -563,6 +563,31 @@ describe('unit order preview and writes', () => {
     h.unmount();
   });
 
+  it('undoes test completion before insertion so the bar stays on the board', async () => {
+    const input = bandFixture();
+    const made = input.testBars[0]!;
+    input.testBars = [];
+    api.create.mockResolvedValue({ sourceRevision: 'created', testBar: made, testBars: [made], items: [] });
+    api.mutate.mockImplementation(async (_id, action, request) => {
+      const item = { ...made, version: request.expectedVersion + 1, isCompleted: action === 'complete' };
+      return { sourceRevision: `test-${action}-${item.version}`, testBar: item, testBars: [item], items: [] };
+    });
+    const h = setup(input);
+    const controls = () => h.result.current.page.gantt.testBarControls;
+    await act(async () => { expect(await controls().create('021', 30)).toBe(true); });
+    await act(async () => controls().complete(controls().bars[0]!, 'complete'));
+    await act(async () => controls().complete(controls().bars[0]!, 'incomplete'));
+    expect(h.result.current.history.map(entry => entry.testBarUndo?.action)).toEqual(['delete', 'incomplete', 'complete']);
+    for (const [action, isCompleted] of [['complete', true], ['incomplete', false]] as const) {
+      await act(async () => h.result.current.page.undoResourceOrder());
+      expect(api.mutate).toHaveBeenLastCalledWith(made.itemId, action, expect.anything());
+      expect(controls().bars).toEqual([expect.objectContaining({ itemId: made.itemId, isCompleted })]);
+      expect(controls().selectedId).toBe(made.itemId);
+    }
+    expect(h.result.current.history.map(entry => entry.testBarUndo?.action)).toEqual(['delete']);
+    h.unmount();
+  });
+
   it('starts grouped, keeps before when switching, and submits one lane bulk for ten interleaved parts', async () => {
     const h = setup();
     act(() => h.result.current.page.proposeResourceOrder());
