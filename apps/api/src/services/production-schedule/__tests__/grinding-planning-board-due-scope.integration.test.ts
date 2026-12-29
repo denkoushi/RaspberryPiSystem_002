@@ -53,11 +53,14 @@ type DueSnapshot = GrindingPlanningBoardDueScopeSnapshot & { scope?: GrindingPla
 type ApiErrorBody = { error?: { code?: string } | string };
 
 let dbClient: PrismaClient | undefined;
+let buildServer: typeof import('../../../app.js').buildServer;
 let app: FastifyInstance | undefined;
 
 if (hasDedicatedDatabase) {
   process.env.DATABASE_URL = testDatabaseUrl;
   ({ prisma: dbClient } = await import('../../../lib/prisma.js'));
+  // Load the app here, not in beforeAll: on a cold parallel run the import alone can use up the hook timeout.
+  ({ buildServer } = await import('../../../app.js'));
 }
 
 const describeIntegration = hasDedicatedDatabase ? describe : describe.skip;
@@ -508,7 +511,6 @@ async function captureSource(fixture: Fixture) {
 describeIntegration('grinding planning board due scope API and writeback integration', () => {
   beforeAll(async () => {
     await ensureDashboard();
-    const { buildServer } = await import('../../../app.js');
     app = await buildServer();
   });
 

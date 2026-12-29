@@ -1,3 +1,4 @@
+import { SESSAKU_PIECE_LIMIT, sessakuPieceLimitMessage, type GrindingPlanningBoardCategory, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import { isAxiosError } from 'axios';
 import { createContext, useCallback, type Dispatch, type RefObject, type SetStateAction } from 'react';
 
@@ -12,11 +13,10 @@ import type { usePlanningBoardPieceFocus } from './PlanningBoardPiecePopover';
 import type { usePlanningBoardNotices } from './usePlanningBoardNotices';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { useKioskSessakuPieceMutations } from '../../../api/hooks';
-import type { GrindingPlanningBoardCategory, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 export const LocalPieceBase = createContext<Confirmed | undefined>(undefined);
 
-export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase }: {
+export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, hiddenCompletedItems, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase }: {
   interactionLocked: boolean; writeBlocked: boolean; bulkReady: boolean; refreshRequired: boolean; category: GrindingPlanningBoardCategory;
   runItemWrite: ReturnType<typeof usePlanningBoardWriteQueue>['runItemWrite'];
   notify: (message: string, kind: 'error') => void;
@@ -25,6 +25,7 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
   clearPieceCompletion: (id: string) => void;
   setCompletionNotice: ReturnType<typeof usePlanningBoardNotices>['setCompletionNotice'];
   currentItemsRef: RefObject<GrindingPlanningBoardItem[]>;
+  hiddenCompletedItems: readonly GrindingPlanningBoardItem[];
   setSelectedItemIdsByCategory: Dispatch<SetStateAction<Record<string, ReadonlySet<string>>>>;
   setPieceFocusRevision: Dispatch<SetStateAction<number>>;
   localBase?: Confirmed;
@@ -43,6 +44,12 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
     const item = items[0];
     if (!item) throw new Error('Missing piece item');
     const parentItemId = item.parentItemId ?? item.itemId;
+    if (quantities) {
+      // The local queue drops a refused split without a reason, so say it before saving.
+      // Rows of one piece split by operation share its pieceId. Completed pieces of an earlier load are not here; the server counts those.
+      const others = new Set([...currentItemsRef.current, ...hiddenCompletedItems].flatMap(row => row.kind === 'piece' && row.parentItemId === parentItemId && row.pieceId !== item.pieceId ? [row.pieceId] : []));
+      if (others.size + quantities.length > SESSAKU_PIECE_LIMIT) throw new Error(sessakuPieceLimitMessage);
+    }
     const generation = gate.generation();
     try {
       if (localOperationEnabled) {
@@ -98,5 +105,5 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
       notify(message, 'error');
       if (!quantityConflict && !isPlanningBoardWriteConflict(error)) throw new Error(message);
     }
-  }, [interactionLocked, writeBlocked, runItemWrite, notify, splitPieces, mergePieces, pieceMutations.opSplit, pieceMutations.opMerge, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, gate, localOperationEnabled, outbox, localBase, currentItemsRef, setPieceFocusRevision, setSelectedItemIdsByCategory]);
+  }, [interactionLocked, writeBlocked, runItemWrite, notify, splitPieces, mergePieces, pieceMutations.opSplit, pieceMutations.opMerge, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, gate, localOperationEnabled, outbox, localBase, currentItemsRef, hiddenCompletedItems, setPieceFocusRevision, setSelectedItemIdsByCategory]);
 }
