@@ -70,14 +70,7 @@ export function buildSelfInspectionPaperReportPagePlans(
     throw new ApiError(409, '自主検査の必要件数を解決できません');
   }
 
-  const points = template.items
-    .map((item) => ({
-      id: item.id,
-      markerNo: resolveMarkerNo(item.displayMarker, item.sortOrder)
-    }))
-    .sort((a, b) => a.markerNo - b.markerNo || a.id.localeCompare(b.id));
-
-  const pointPages = chunk(points, SELF_INSPECTION_PAPER_RECORD_POINTS_PER_PAGE);
+  const pointPages = splitIntoPointPages(template.items);
   const entryPages = chunk(entrySlots, SELF_INSPECTION_PAPER_RECORD_ENTRIES_PER_PAGE);
   const pages: SelfInspectionPaperReportPagePlan[] = [];
 
@@ -98,6 +91,25 @@ export function buildSelfInspectionPaperReportPagePlans(
   return pages;
 }
 
+export function listSelfInspectionPaperPageItemIds(
+  items: TemplateForPaperReport['items'],
+  pageNumber: number
+): Set<string> {
+  const pointPages = splitIntoPointPages(items);
+  const pointPage = pointPages[(pageNumber - 2) % pointPages.length];
+  return new Set((pointPage ?? []).map((point) => point.id));
+}
+
+function splitIntoPointPages(items: TemplateForPaperReport['items']) {
+  const points = items
+    .map((item) => ({
+      id: item.id,
+      markerNo: resolveMarkerNo(item.displayMarker, item.sortOrder)
+    }))
+    .sort((a, b) => a.markerNo - b.markerNo || a.id.localeCompare(b.id));
+  return chunk(points, SELF_INSPECTION_PAPER_RECORD_POINTS_PER_PAGE);
+}
+
 function templateConfigFromTemplate(template: TemplateForPaperReport): SelfInspectionTemplateConfig {
   return {
     selfInspectionMode: template.selfInspectionMode,
@@ -106,7 +118,7 @@ function templateConfigFromTemplate(template: TemplateForPaperReport): SelfInspe
   };
 }
 
-export function resolveMarkerNo(displayMarker: string | null, sortOrder: number): number {
+function resolveMarkerNo(displayMarker: string | null, sortOrder: number): number {
   const marker = (displayMarker ?? '').trim();
   if (/^\d+$/.test(marker)) {
     const parsed = Number(marker);

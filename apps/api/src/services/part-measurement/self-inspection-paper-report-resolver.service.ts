@@ -87,16 +87,7 @@ export class SelfInspectionPaperReportResolver {
   }
 
   async assertPageNotConfirmed(pageId: string): Promise<void> {
-    const existing = await prisma.selfInspectionPaperOcrReview.findFirst({
-      where: {
-        pageId,
-        status: 'CONFIRMED'
-      },
-      select: { id: true }
-    });
-    if (existing) {
-      throw new ApiError(409, 'このページは既にOCR確認済みです');
-    }
+    await assertPaperPageNotConfirmed(prisma, pageId);
   }
 
   async loadPageByCode(pageCode: string) {
@@ -104,5 +95,18 @@ export class SelfInspectionPaperReportResolver {
       where: { pageCode, report: { session: { supersededAt: null } } },
       include: paperReportResolveInclude
     });
+  }
+}
+
+export async function assertPaperPageNotConfirmed(
+  db: Pick<typeof prisma, 'selfInspectionPaperOcrReview'>,
+  pageId: string
+): Promise<void> {
+  const existing = await db.selfInspectionPaperOcrReview.findFirst({
+    where: { pageId, status: 'CONFIRMED' },
+    select: { id: true }
+  });
+  if (existing) {
+    throw new ApiError(409, 'このページは既にOCR確認済みです');
   }
 }

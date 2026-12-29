@@ -399,7 +399,7 @@ describe('SelfInspectionPaperImportService', () => {
       status: 'OCR_REVIEW',
       report: { status: 'OCR_REVIEW', sessionId: session.id },
       pageId: 'page-1',
-      page: { entryIndexFrom: 0, entryIndexTo: 4, markerNoFrom: 1, markerNoTo: 1 }
+      page: { id: 'page-1', pageNumber: 2, entryIndexFrom: 0, entryIndexTo: 4 }
     });
     tx.selfInspectionPaperOcrReview.findFirst.mockResolvedValue(null);
     tx.selfInspectionPaperReportPage.count.mockResolvedValue(2);
@@ -539,15 +539,15 @@ describe('SelfInspectionPaperImportService', () => {
     expectNoImportWrites();
   });
 
-  it('rejects a measurement point outside the page marker range before writing', async () => {
-    tx.selfInspectionPaperOcrReview.findUnique.mockResolvedValue({
-      id: 'review-1', reportId: 'report-1', status: 'OCR_REVIEW', pageId: 'page-2',
-      report: { status: 'OCR_REVIEW', sessionId: session.id },
-      page: { entryIndexFrom: 0, entryIndexTo: 4, markerNoFrom: 2, markerNoTo: 14 }
-    });
+  it('rejects a point on another page even when marker numbers repeat across the page boundary', async () => {
+    const points = Array.from({ length: 15 }, (_, index) => ({
+      ...template.items[0], id: `p-${String(index).padStart(2, '0')}`,
+      displayMarker: String(Math.min(index + 1, 14)), sortOrder: index
+    }));
+    tx.selfInspectionSession.findUnique.mockResolvedValue({ ...session, template: { ...template, items: points } });
 
     await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
-      values: [confirmedValue(0)]
+      values: [{ ...confirmedValue(0), templateItemId: 'p-14' }]
     })).rejects.toMatchObject({ statusCode: 400 });
 
     expectNoImportWrites();
