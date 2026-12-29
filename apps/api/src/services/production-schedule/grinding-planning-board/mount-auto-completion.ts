@@ -16,10 +16,9 @@ import { getResourceCategoryPolicy } from '../policies/resource-category-policy.
 import { setProductionScheduleRowCompletionIntent } from '../production-schedule-command.service.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { runSessakuPieceOperation } from '../sessaku-pieces/piece-audit.js';
-import { encodeSessakuPieceKey, readSessakuPieceSets, sessakuPieceItemIds, sessakuPieceKeyFromRow, sessakuPieceParentItemId } from '../sessaku-pieces/piece-key.js';
 import { setSessakuPieceCompletion, setSessakuPieceOpCompletion } from '../sessaku-pieces/sessaku-pieces.service.js';
 import { isCategoryResource, type MountCompletionGuard, type PlanningState } from './shared.js';
-import { readLaneCandidateKeys, readOverrides, readWinnerRowsByFseibans } from './source.js';
+import { readLaneCandidateKeys, readWinnerRowsByFseibans } from './source.js';
 import { lockPlanningSourceRows } from './source-row-lock.js';
 import { checkedSeibanOrder, lockState, readState, planningState } from './state.js';
 import { clearedTestBarMount, mixedPlanningLane, readPlanningTestBars } from './test-bars.js';
@@ -60,6 +59,7 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
   const readKeys = (bars: readonly { itemKey: string }[]) => readLaneCandidateKeys(tx, siteKey, [], bars.map(({ itemKey }) => itemKey));
   const onLane = (resourceCd: string | null) => resourceCds.includes(normalizeGrindingPlanningBoardResourceCd(resourceCd) ?? '');
   const moved = entered.filter(({ overrideResourceCd }) => onLane(overrideResourceCd));
+  // This must stay the machine rule of planningLaneResource, which needs one key per bar.
   // Entered marks outlive completion, so drop the bars of other machines and finished seibans before reading rows.
   const visible = new Set(order);
   const unmoved = (await readKeys(entered.filter(({ overrideResourceCd }) => !normalizeGrindingPlanningBoardResourceCd(overrideResourceCd))))
@@ -71,17 +71,10 @@ async function readHeads(tx: Prisma.TransactionClient, siteKey: string, state: P
     getResourceCategoryPolicy({ siteKey }, tx),
     getGrindingPlanningBoardResourceCapacity({ siteKey }, tx)
   ]);
-  const pieceSets = await readSessakuPieceSets(tx, rows);
-  const barKeys = rows.flatMap(({ rowData }) => {
-    const key = sessakuPieceKeyFromRow(rowData);
-    return [sessakuPieceParentItemId(key), ...(pieceSets.get(encodeSessakuPieceKey(key))?.pieces ?? []).flatMap(sessakuPieceItemIds)];
-  });
-  const overrides = await readOverrides(tx, siteKey, barKeys);
-  // Without the board lock another save may commit between the two reads. The marks and ranks that chose the candidates stay together.
-  for (const row of entered) overrides.set(row.itemKey, row);
   const { byItemId, resourceMinutes } = await resolveCurrentProjectionInTransaction({
     client: tx, siteKey, sourceRowIds: [], itemIds: [], policy, resourceCapacity,
-    preloaded: { rows, state: cutting, overrides, pieceSets }
+    // Without the board lock another save may commit between the two reads. Keep the marks and ranks that chose the candidates.
+    includePieceOverrides: true, seenOverrides: entered, preloaded: { rows, state: cutting }
   });
   const items = [...byItemId.values()].filter((item) => isCategoryResource(item.originalResourceCd, 'cutting', policy));
   const setup = unitSetupMinutesByResource(resourceMinutes);

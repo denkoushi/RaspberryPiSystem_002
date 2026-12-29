@@ -218,6 +218,7 @@ export const isEnteredPlanningBoardBar = (item: GrindingPlanningBoardBar): boole
   item.kind === 'test' || item.entered === true;
 
 /** 並びのうち最初の「数える対象の棒」(投入済み・任意のガント、またはこの機械に段取マークがある棒)。未投入で段取マークも無い棒は飛ばす。 */
+// 数える対象を変えるときは、候補だけを読む API の readHeads(mount-auto-completion.ts)も直す。
 export const firstCountingPlanningBoardBar = <T extends GrindingPlanningBoardBar>(lane: readonly T[], isMounted: (item: T) => boolean): T | undefined =>
   lane.find((item) => isEnteredPlanningBoardBar(item) || isMounted(item));
 

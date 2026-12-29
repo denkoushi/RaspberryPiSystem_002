@@ -20,7 +20,7 @@ vi.mock('../../../lib/prisma.js', () => {
 });
 vi.mock('../../../lib/logger.js', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('../grinding-planning-board/source.js', () => ({
-  readLaneCandidateKeys: mocks.laneKeys, readOverrides: async () => new Map(),
+  readLaneCandidateKeys: mocks.laneKeys,
   // A row gone from the production schedule since a day is dropped only by a presence cutoff at or after that day.
   readWinnerRowsByFseibans: async (...args: unknown[]) => { mocks.winners(...args); return readWinners(...args as Parameters<typeof readWinners>); }
 }));
@@ -29,7 +29,7 @@ const readWinners = (_client: unknown, _order: unknown, scope: { inboundKeys: st
     .filter((id) => {
       const goneSince = mocks.gone.get(id);
       return !(goneSince && scope.presenceCutoff && scope.presenceCutoff >= goneSince);
-    }).map((id) => ({ id, rowData: {} }));
+    }).map((id) => ({ id }));
 vi.mock('../schedule-row-presence.service.js', async (original) => ({
   ...await original<typeof import('../schedule-row-presence.service.js')>(), readScheduleRowPresence: mocks.presence
 }));
@@ -52,9 +52,6 @@ vi.mock('../policies/resource-category-policy.service.js', async (original) => (
 vi.mock('../production-schedule-command.service.js', () => ({ setProductionScheduleRowCompletionIntent: mocks.row }));
 vi.mock('../sessaku-pieces/sessaku-pieces.service.js', () => ({
   setSessakuPieceCompletion: mocks.piece, setSessakuPieceOpCompletion: mocks.op
-}));
-vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
-  ...await original<typeof import('../sessaku-pieces/piece-key.js')>(), readSessakuPieceSets: async () => new Map()
 }));
 vi.mock('../sessaku-pieces/piece-audit.js', () => ({
   runSessakuPieceOperation: (audit: unknown, run: (audit: unknown) => unknown) => run(audit)
@@ -250,6 +247,7 @@ it('reads lane candidates for every mounted machine in one call and passes them 
   });
   const ids = ['first', 'second', 'entered'];
   expect(mocks.laneKeys).toHaveBeenLastCalledWith(expect.anything(), 'site', [], ids);
+  expect(mocks.project).toHaveBeenCalledWith(expect.objectContaining({ includePieceOverrides: true }));
   expect(mocks.winners).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['S'], {
     resourceCds: [], inboundKeys: ids, presenceCutoff: date(0)
   });
