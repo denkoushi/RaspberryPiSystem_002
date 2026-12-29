@@ -1,6 +1,7 @@
 import { splitSupplementUpdates } from './order-supplement-sync.updates.js';
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
+import { growActiveFullSelfInspectionSessions } from '../part-measurement/self-inspection/full-count-growth.js';
 import {
   dedupeSupplementRows,
   loadSupplementSourceRows,
@@ -50,6 +51,8 @@ export class ProductionScheduleOrderSupplementSyncService {
       updateInputs,
       lastSeenOnly,
     });
+    // 指示数が増えた全数の検査へ、補助表の更新直後に数を反映する。
+    const fullInspectionsGrown = await growActiveFullSelfInspectionSessions(prisma);
 
     let sourceRowsPruned = 0;
     try {
@@ -65,7 +68,7 @@ export class ProductionScheduleOrderSupplementSyncService {
     }
 
     logger.info(
-      { ...result, sourceRowsPruned, fullUpdates: updateInputs.length, lastSeenOnly: lastSeenOnly.count },
+      { ...result, sourceRowsPruned, fullInspectionsGrown, fullUpdates: updateInputs.length, lastSeenOnly: lastSeenOnly.count },
       '[ProductionScheduleOrderSupplementSyncService] Order supplement sync completed'
     );
     return result;

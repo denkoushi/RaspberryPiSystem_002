@@ -9,6 +9,7 @@ import { loadParticipantSummariesBySessionIds } from '../../self-inspection-part
 import { getSelfInspectionRegistrationPolicy } from '../../self-inspection-registration-policy.service.js';
 import { listRequiredEntrySlots } from '../../self-inspection-config.js';
 import { confirmedEntriesCountSelect, confirmedWhere } from '../entry-persistence-status.js';
+import { growActiveFullSelfInspectionSessions } from '../full-count-growth.js';
 import { assertAllEntriesReviewReady, assertSessionEntryCountWritable, lockSessionRow } from '../mutation-guards.js';
 import { inspectionResourceFilter, templateConfigFromTemplate } from '../shared.js';
 import {
@@ -130,6 +131,8 @@ export async function approveSelfInspectionRecordApproval(
   }
 ) {
   const comment = input.comment?.trim() || null;
+  // 指示数の取り込みの途中でも、増えた分を検査せずに完了させない(session-completion.ts と同じ)
+  await growActiveFullSelfInspectionSessions(prisma, sessionId);
   const session = await prisma.$transaction(async (tx) => {
     const byName = 'employeeId' in input;
     if (byName) await requireNameAuthDevice(tx, input.clientDeviceId);

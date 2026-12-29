@@ -23,6 +23,7 @@ export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[
       machineName: piece.machineName || readFields?.machineName,
       arrived: piece.arrived ?? readFields?.arrived,
       waitingForPair: piece.waitingForPair ?? readFields?.waitingForPair,
+      pairPartCode: piece.pairPartCode ?? readFields?.pairPartCode,
       isFirstProcess: piece.isFirstProcess ?? readFields?.isFirstProcess,
       firstProcessState: piece.firstProcessState ?? readFields?.firstProcessState,
       manualArrivalDate: piece.manualArrivalDate ?? readFields?.manualArrivalDate,

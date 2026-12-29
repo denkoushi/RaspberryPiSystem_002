@@ -657,7 +657,8 @@ describe('grinding planning board service orchestration', () => {
       const response = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'resource' });
       expect(response.items[0]?.arrived).toBe(expected);
       // What the kiosk shows the moment a manual arrival is cancelled.
-      expect(response.items[0]?.arrivedWithoutManual).toBe(first ? undefined : outsourced === 'pending' ? placed : processArrived);
+      const unmarkedFirst = outsourced === 'pending' ? placed || verified : outsourced === 'done' || placed || verified;
+      expect(response.items[0]?.arrivedWithoutManual).toBe(first ? response.items[0]?.firstProcessState ? unmarkedFirst : undefined : outsourced === 'pending' ? placed : processArrived);
     });
 
   it('refreshes outsourced routing on snapshot and warm reads without changing cached items or revisions', async () => {

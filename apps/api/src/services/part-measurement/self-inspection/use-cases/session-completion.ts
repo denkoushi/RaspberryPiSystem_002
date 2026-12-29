@@ -8,6 +8,7 @@ import { registrationPolicyForSession } from '../measurement-actor-authenticatio
 import { isSessionCompletionReady } from '../../self-inspection-config.js';
 import { partMeasurementTemplateFullInclude } from '../../part-measurement-template-include.js';
 import { confirmedEntriesCountSelect, confirmedWhere } from '../entry-persistence-status.js';
+import { growActiveFullSelfInspectionSessions } from '../full-count-growth.js';
 import {
   assertAllEntriesHaveRegistration,
   assertAllEntriesReviewReady,
@@ -47,6 +48,8 @@ export async function completeSelfInspectionSession(sessionId: string) {
     _count: { select: confirmedEntriesCountSelect }
   } as const;
 
+  // 指示数の取り込みの途中でも、増えた分を検査せずに完了させない。断っても増えた数は残すので、取引の外で合わせる
+  await growActiveFullSelfInspectionSessions(prisma, sessionId);
   const session = await prisma.$transaction(async (tx) => {
     await lockSessionRow(tx, sessionId);
     const existing = await tx.selfInspectionSession.findUnique({

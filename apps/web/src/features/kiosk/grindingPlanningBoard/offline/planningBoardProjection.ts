@@ -9,6 +9,7 @@ import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { projectPiece } from './planningBoardOutboxPieces';
 import { projectAdvanced } from './planningBoardOutboxTestBars';
+import { refreshPairWaiting, refreshPairWaitingAfter } from './planningBoardPairArrival';
 import { applyAlternateEdit, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
 import type {
@@ -16,6 +17,7 @@ import type {
   PlanningBoardOperation as Operation, PlanningBoardOperationScope as Scope
 } from '@raspi-system/shared-types';
 
+export { refreshPairWaitingAfter };
 export type BaseQuery = { view: string; completionFilter: string; dueSource: string };
 export type Confirmed = Scope & { board: Board } & Partial<Pick<BaseQuery, 'completionFilter' | 'dueSource'>>;
 export const scopeKey = (s: Scope) => JSON.stringify([s.devicePartition, s.siteKey, s.plant, s.scheduleSource, s.category]);
@@ -91,17 +93,22 @@ function applyEdits(base: Board, edits: Edit[]): Board {
     } else if (op.operationType === 'arrival') {
       const { itemId, recorded } = op.payload;
       const date = jstArrivalDate(op.createdAt);
-      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
-        manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) })) };
+      board = { ...board, items: refreshPairWaiting(board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
+        manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) })), itemId, board.resourceCategories) };
     } else if (op.operationType === 'first-process-arrival') {
       const { itemId, state } = op.payload;
-      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
-        firstProcessState: state, arrived: state ? state === 'arrived' : Boolean(i.arrivedWithoutManual) })) };
+      board = { ...board, items: refreshPairWaiting(board.items.map(i => {
+        if (i.itemId !== itemId) return i;
+        // The unmarked value is only sent while a manual record exists, so keep it for later cancels. Older snapshots only know the placement.
+        const unmarked = i.arrivedWithoutManual ?? (i.firstProcessState ? Boolean(i.placement) : i.arrived !== false);
+        return patchItem(i, { firstProcessState: state, arrived: state ? state === 'arrived' : unmarked,
+          ...(state ? { arrivedWithoutManual: unmarked } : {}) });
+      }), itemId, board.resourceCategories) };
     } else if (op.operationType === 'completion') {
       const { itemId, intent } = op.payload;
       const isCompleted = intent === 'complete';
-      board = { ...board, items: board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
-        isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null })) };
+      board = { ...board, items: refreshPairWaiting(board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
+        isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null })), itemId, board.resourceCategories) };
     } else if (op.operationType === 'placements') {
       board = { ...board, ...projectPlacements(board.items, board.registeredFseibans, op.payload, op.restoreRuns, board, board.testBars) };
     } else if (op.operationType === 'overrides') {

@@ -786,6 +786,7 @@ HAVING COUNT(*) > 1;
 ### 完了条件
 
 - `全数`: `expectedEntryCount = plannedQuantity`
+  - 開始後に日程の指示数が増えたら、日程の取り込み直後に未完了の検査の `plannedQuantity` / `expectedEntryCount` も増やす。今までの結果は残し、増えた分を検査するまで完了できない（減ったときは変えない）。
 - `指定数`: `expectedEntryCount = selfInspectionFixedCount`（旧 `sample` は DB 上 `FIXED_COUNT`）
 - `最初と最後`: 指示数 >= 2 のみ。入力 index は `0` と `指示数-1`（ラベル「最初」「最終」）
 - `completedAt` は必要件数到達後に **明示的な完了 API** で確定する。
