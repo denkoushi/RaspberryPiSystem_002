@@ -232,7 +232,7 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
           processGroup: 'CUTTING', AND: [{ fkojun: '10' }]
         },
         select: { resourceCd: true, siblingGroupId: true },
-        orderBy: { version: 'desc' },
+        orderBy: [{ isActive: 'desc' }, { version: 'desc' }],
         distinct: ['resourceCd']
       });
       expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledWith(expect.objectContaining({

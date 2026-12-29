@@ -250,4 +250,58 @@ describe('inspection drawing template change-process-group API', () => {
     });
     expect(group.processGroup).toBe('GRINDING');
   });
+
+  it.each([
+    { name: 'includes a sibling whose grouped old version was reactivated', action: 'reactivate', g2: 'GRINDING' },
+    { name: 'leaves a sibling whose active version is outside the group', action: 'none', g2: 'CUTTING' },
+    { name: 'includes a retired sibling', action: 'retire', g2: 'GRINDING' }
+  ])('$name', async ({ action, g2 }) => {
+    const visualTemplateId = await createVisualTemplateId();
+    const fhincd = `CPG-ACT-${Date.now()}`;
+    const post = async (url: string, payload?: object) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/part-measurement/${url}`,
+        headers: createAuthHeader(adminToken),
+        payload
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json();
+    };
+    const content = { name: `group ${fhincd}`, visualTemplateId, items: validInspectionDrawingItems() };
+    const created = await post('inspection-drawing/template-groups', {
+      ...content,
+      fhincd,
+      processGroup: 'cutting',
+      resourceCds: ['RES-G1', 'RES-G2']
+    });
+    const members = created.templates as Array<{ id: string; resourceCd: string }>;
+    const g1Id = members.find((row) => row.resourceCd === 'RES-G1')!.id;
+    const g2Id = members.find((row) => row.resourceCd === 'RES-G2')!.id;
+
+    if (action === 'retire') {
+      await post(`templates/${g2Id}/retire`);
+    } else {
+      await post(`templates/${g2Id}/revise`, { ...content, detachFromSiblingGroup: true });
+    }
+    if (action === 'reactivate') {
+      await post(`templates/${g2Id}/activate`);
+      const before = await prisma.partMeasurementTemplate.findMany({
+        where: { fhincd, resourceCd: 'RES-G2' },
+        orderBy: { version: 'asc' }
+      });
+      expect(before.map((row) => [row.version, row.isActive, row.siblingGroupId])).toEqual([
+        [1, true, created.group.id],
+        [2, false, null]
+      ]);
+    }
+
+    await post(`inspection-drawing/templates/${g1Id}/change-process-group`, { processGroup: 'grinding' });
+
+    const rows = await prisma.partMeasurementTemplate.findMany({ where: { fhincd } });
+    const groupsOf = (resourceCd: string) =>
+      [...new Set(rows.filter((row) => row.resourceCd === resourceCd).map((row) => row.processGroup))];
+    expect(groupsOf('RES-G1')).toEqual(['GRINDING']);
+    expect(groupsOf('RES-G2')).toEqual([g2]);
+  });
 });
