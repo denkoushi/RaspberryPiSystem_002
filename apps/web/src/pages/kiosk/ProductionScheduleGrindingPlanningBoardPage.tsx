@@ -38,7 +38,7 @@ import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from 
 import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../features/kiosk/grindingPlanningBoard/planningBoardReorderBand';
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
-import { planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
+import { ganttShowsMachines, planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
 import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
@@ -677,7 +677,7 @@ export function PlanningBoardPage() {
     editorGenerationRef.current += 1; acceptRefreshedState();
   }, [offline.snapshot.recoveredUntil, acceptRefreshedState]);
   const toolbarSelectedItems = focusedFseiban ? selectedVisibleItems.filter((item) => item.fseiban === focusedFseiban) : selectedVisibleItems;
-  const machineGantt = ganttEnabled && (Boolean(gantt.singleResourceCd) || view === 'resource');
+  const machineGantt = ganttEnabled && ganttShowsMachines(view, gantt.singleResourceCd);
   const { showWaiting, showReadError } = usePlanningBoardGanttWaiting(machineGantt && data?.category === category, boardQuery, offline, writeQueue.blocked, refreshRequired);
   const showRetry = refreshRequired && !machineGantt, notice = machineGantt && refreshRequired && feedback === planningBoardReadFailedMessage ? null : feedback;
   return (

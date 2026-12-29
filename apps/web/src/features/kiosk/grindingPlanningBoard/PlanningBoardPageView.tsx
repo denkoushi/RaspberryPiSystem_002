@@ -13,6 +13,7 @@ import { PlanningBoardFocusView } from './PlanningBoardFocusView';
 import { reordersWithTestBars } from './planningBoardReorderBand';
 import { PlanningBoardResourceView } from './PlanningBoardResourceView';
 import { PlanningBoardSeibanPane } from './PlanningBoardSeibanPane';
+import { ganttShowsMachines } from './planningBoardTwoMachine';
 
 import type { PlanningBoardGanttCapacity , PlanningBoardEnteredOrder, PlanningBoardGanttResourceMove, PlanningBoardMountActions } from './gantt/planningBoardGanttViewTypes';
 import type { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
@@ -98,6 +99,7 @@ export function PlanningBoardPageView({
   const unitSplitAvailable = (resourceCd: string) => category === 'cutting' && resourceCd !== '未設定'
     && !isProductionScheduleGrindingResourceCd(resourceCd) && data?.resourceCategories?.[resourceCd] !== 'grinding'
     && !(resourcesQuery.data?.resourceItems ?? []).some((item) => item.resourceCd === resourceCd && item.excluded);
+  const resourceView = ganttShowsMachines(view, gantt.singleResourceCd);
   const { enqueue } = writeQueue;
   const { outbox } = usePlanningBoardOffline();
   // The server may clamp a move; a move queued behind it then starts from the saved time and keeps its own step.
@@ -152,11 +154,11 @@ export function PlanningBoardPageView({
           onUnitSplitChange={gantt.changeUnitSplit} unitSplitAvailable={unitSplitAvailable}
           valueSheetResource={gantt.valueSheetResource} valueSheetOpen={gantt.valueSheetOpen} onToggleValueSheet={gantt.toggleValueSheet} focusedSeiban={focusedSeiban} onFocusedSeibanChange={setFocusedSeiban} colorBySeiban={colorBySeiban} seibanOrder={registeredFseibans} ref={gantt.viewRef} layout={ganttLayout} scale={gantt.scale} homeKey={gantt.homeKey}
           singleResourceCd={gantt.singleResourceCd} onSingleResourceChange={gantt.changeSingleResource} onOpenSingleResourcePicker={gantt.openSingleResourcePicker} singleResourcePickerOpen={Boolean(gantt.singleResourcePickerAnchor)}
-          resourceView={Boolean(gantt.singleResourceCd) || view === 'resource'} preferenceScope={`${data.siteKey}:${category}`}
+          resourceView={resourceView} preferenceScope={`${data.siteKey}:${category}`}
           resourceNameMap={resourcesQuery.data?.resourceNameMap ?? {}}
           capacity={capacity}
           onArrivalChange={onArrivalChange} onFirstProcessArrivalChange={onFirstProcessArrivalChange} arrivalPending={arrivalPending} arrivalError={arrivalError}
-          pinMode={gantt.mode === 'forward' && (Boolean(gantt.singleResourceCd) || view === 'resource') && pinMode} onTogglePin={togglePin}
+          pinMode={gantt.mode === 'forward' && resourceView && pinMode} onTogglePin={togglePin}
           selectedItemIds={gantt.testBarControls?.selectedId ? new Set([...selectedItemIds, gantt.testBarControls.selectedId]) : selectedItemIds}
           onClearSelection={clearSelection}
           onToggleItem={(item, selected) => { gantt.testBarControls?.select(item, selected); if (item.kind !== 'test') toggleItem(item, selected); }}
