@@ -88,6 +88,10 @@ export function removeTestAnchors(data: OutboxData, removed: Operation, id: stri
 
 const pieceTarget = (p: { itemId?: string; pieceId?: string }) => p.itemId ?? 'piece:' + p.pieceId;
 
+/** The split and merge time of a completed row's pieces. */
+const pieceSetTarget = (op: Operation) => op.operationType === 'completion' ? [boardTarget('piece', op.payload.itemId)]
+  : op.operationType === 'piece/completion' || op.operationType === 'piece/op-completion' ? [boardTarget('piece', op.payload.parentItemId)] : [];
+
 function targets(op: Operation, latest: LatestSettings) {
   if (isSettings(op)) return settingsTargets(op, latest);
   const p = op.payload as BoardPayload;
@@ -121,7 +125,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   const board = await readRecoveryBoard(op, base, query);
   const p = op.payload as BoardPayload;
   const latest = await readSettings(op);
-  const keys = targets(op, latest), times: Record<string, number> = {}, own = new Set<string>();
+  const keys = targets(op, latest).concat(pieceSetTarget(op)), times: Record<string, number> = {}, own = new Set<string>();
   const due = 'scopeRevision' in p ? await getKioskGrindingPlanningBoardDueDetail(p.fseiban, p.dueSource) : undefined;
   const dates = new Map<string, string | null>([['seiban', due?.alternate?.dueDate ?? null]]);
   for (const d of due?.alternate?.processingTypeDueDates ?? []) dates.set('processing:' + d.processingType, d.dueDate);
@@ -512,12 +516,8 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     p.expectedFirstProcessState = b.firstProcessState ?? null;
     return keep(boardTarget('first-process-arrival', id), before, p.expectedFirstProcessState, p.state);
   };
-  // A completed row may have left the board, and the server knows when. One that was split or merged left other rows of its parent behind.
-  const completedAway = (id: string, parent: string) => !now.has(id) && times[boardTarget('completion', id)] != null && !board.items.some(i => {
-    if ((i.parentItemId ?? i.itemId) !== parent) return false;
-    const before = old.get(i.itemId);
-    return before?.kind === 'test' || before?.quantity !== i.quantity || !before;
-  });
+  // A completed row may have left the board. The server's times tell that from a row split or merged away since.
+  const completedAway = (id: string, parent: string) => !now.has(id) && times[boardTarget('completion', id)] > (times[boardTarget('piece', parent)] ?? 0);
   // The board already shows what the operator wanted.
   const reached = () => {
     if (op.operationType === 'test-bar/delete' || op.operationType === 'test-bar/restore') return now.has('test:' + op.payload.id) === (op.operationType === 'test-bar/restore');
