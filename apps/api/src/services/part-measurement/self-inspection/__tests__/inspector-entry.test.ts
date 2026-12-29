@@ -11,7 +11,7 @@ const tx = vi.hoisted(() => ({
   selfInspectionRecordApproval: { findUnique: vi.fn() },
   selfInspectionRegistrationPolicyConfig: { findUnique: vi.fn() },
   selfInspectionLotEntry: { findUnique: vi.fn() },
-  selfInspectionInspectorEntry: { findUnique: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
+  selfInspectionInspectorEntry: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
   selfInspectionInspectorMeasurementValue: { deleteMany: vi.fn(), createMany: vi.fn() },
   selfInspectionMeasurementValueRevision: { createMany: vi.fn() }
 }));
@@ -20,10 +20,11 @@ vi.mock('../../../../lib/prisma.js', () => ({
   prisma: { $transaction: async (callback: (db: typeof tx) => unknown) => callback(tx) }
 }));
 
-it.each(['10.00', '10.05'])('records only a changed inspector measurement on saving %s', async (value) => {
-  const now = new Date();
-  const sessionId = 'session-1';
-  const templateItemId = 'item-1';
+const now = new Date();
+const sessionId = 'session-1';
+const templateItemId = 'item-1';
+
+function mockSavedEntry() {
   tx.$queryRaw.mockResolvedValue([{ id: sessionId }]);
   tx.selfInspectionSession.findUnique.mockResolvedValue({
     id: sessionId, plannedQuantity: 1, expectedEntryCount: 1, entries: [],
@@ -48,14 +49,20 @@ it.each(['10.00', '10.05'])('records only a changed inspector measurement on sav
     values: [{ templateItemId, inspectorValue: new Prisma.Decimal(10), inspectorJudgementResult: null, updatedAt: now }]
   };
   tx.selfInspectionInspectorEntry.findUnique.mockResolvedValue(entry);
+  tx.selfInspectionInspectorEntry.findFirst.mockResolvedValue(entry);
   tx.selfInspectionInspectorEntry.update.mockResolvedValue(entry);
   tx.selfInspectionInspectorEntry.findUniqueOrThrow.mockResolvedValue(entry);
-  const insert = tx.selfInspectionMeasurementValueRevision.createMany.mockClear();
   tx.selfInspectionInspectorMeasurementValue.deleteMany.mockClear();
+  return entry;
+}
+
+it.each(['10.00', '10.05'])('records only a changed inspector measurement on saving %s', async (value) => {
+  mockSavedEntry();
+  const insert = tx.selfInspectionMeasurementValueRevision.createMany.mockClear();
 
   await saveInspectorEntry(sessionId, {
     entryIndex: 0, values: [{ templateItemId, value }], measurementActorAuthenticationId: 'auth'
-  });
+  }, { entryId: 'inspector-entry', ifUnmodifiedSince: now.toISOString() });
 
   if (value === '10.00') {
     expect(insert).not.toHaveBeenCalled();
@@ -69,5 +76,28 @@ it.each(['10.00', '10.05'])('records only a changed inspector measurement on sav
       previousApprovalComment: null, previousOutOfToleranceAcknowledgedAt: null,
       previousValue: new Prisma.Decimal(10), newValue: new Prisma.Decimal('10.05')
     })]
+  });
+});
+
+it('does not overwrite values another terminal saved first when saving as a new entry', async () => {
+  mockSavedEntry();
+  const input = { entryIndex: 0, measurementActorAuthenticationId: 'auth' };
+
+  await expect(saveInspectorEntry(sessionId, { ...input, values: [{ templateItemId, value: '10.05' }] }))
+    .rejects.toMatchObject({ statusCode: 409 });
+  expect(tx.selfInspectionInspectorMeasurementValue.deleteMany).not.toHaveBeenCalled();
+
+  // 返事だけが失われた後の、同じ値の送り直しは通す
+  await saveInspectorEntry(sessionId, { ...input, values: [{ templateItemId, value: '10.00' }] });
+});
+
+it('saves the first values into the empty entry left by a pre-use inspection', async () => {
+  mockSavedEntry().values = [];
+
+  await saveInspectorEntry(sessionId, {
+    entryIndex: 0, values: [{ templateItemId, value: '10.05' }], measurementActorAuthenticationId: 'auth'
+  });
+  expect(tx.selfInspectionInspectorMeasurementValue.createMany).toHaveBeenLastCalledWith({
+    data: [expect.objectContaining({ templateItemId, inspectorValue: new Prisma.Decimal('10.05') })]
   });
 });

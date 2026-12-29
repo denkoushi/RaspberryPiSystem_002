@@ -12,6 +12,7 @@ import {
   type SelfInspectionMeasurementPayloadValue
 } from './shared.js';
 import {
+  assertLotEntryValuesMatchPayload,
   assertSessionEntryCountWritable,
   loadSessionForMutation,
   lockSessionRow,
@@ -139,6 +140,19 @@ export async function saveInspectorEntry(
       input.values,
       []
     );
+    // 使用前点検を先にすると、値の無い枠だけが先にできる。値があるときだけ、別の端末の初回保存と比べる
+    if (!options?.entryId && existingEntry?.values.length) {
+      assertLotEntryValuesMatchPayload(
+        {
+          values: existingEntry.values.map((value) => ({
+            templateItemId: value.templateItemId,
+            value: value.inspectorValue,
+            judgementResult: value.inspectorJudgementResult
+          }))
+        },
+        values
+      );
+    }
     const registration = await resolveInspectorRegistrationForSave(
       existingEntry,
       actor,

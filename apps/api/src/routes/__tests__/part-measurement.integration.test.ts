@@ -3788,15 +3788,23 @@ describe('part-measurement templates API', () => {
       }
     });
     expect(firstInspectorSave.statusCode).toBe(200);
-    const inspectorEntry0Res = await app.inject({
+    const inspectorEntry0Payload = {
+      entryIndex: 0,
+      measurementActorAuthenticationId: inspectorAuthenticationId,
+      values: [{ templateItemId, value: '10.02' }]
+    };
+    const conflictingFirstSave = await app.inject({
       method: 'POST',
       url: `/api/part-measurement/self-inspection/sessions/${sessionId}/inspector-entries`,
       headers: { 'x-client-key': kioskClient.apiKey },
-      payload: {
-        entryIndex: 0,
-        measurementActorAuthenticationId: inspectorAuthenticationId,
-        values: [{ templateItemId, value: '10.02' }]
-      }
+      payload: inspectorEntry0Payload
+    });
+    expect(conflictingFirstSave.statusCode).toBe(409);
+    const inspectorEntry0Res = await app.inject({
+      method: 'PATCH',
+      url: `/api/part-measurement/self-inspection/sessions/${sessionId}/inspector-entries/${firstInspectorSave.json().entry.id as string}`,
+      headers: { 'x-client-key': kioskClient.apiKey },
+      payload: { ...inspectorEntry0Payload, ifUnmodifiedSince: firstInspectorSave.json().entry.updatedAt as string }
     });
     expect(inspectorEntry0Res.statusCode).toBe(200);
     expect(inspectorEntry0Res.json().entry.createdByEmployeeId).toBe(inspectorEmployee.id);

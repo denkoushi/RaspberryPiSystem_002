@@ -291,8 +291,12 @@ export async function assertAllInspectorEntriesHaveRegistration(
   }
 }
 
+type SavedMeasurementValues = {
+  values: Pick<Prisma.SelfInspectionMeasurementValueGetPayload<object>, 'templateItemId' | 'value' | 'judgementResult'>[];
+};
+
 function describeLotEntryValuesMismatch(
-  existing: Prisma.SelfInspectionLotEntryGetPayload<{ include: { values: true } }>,
+  existing: SavedMeasurementValues,
   normalized: NormalizedMeasurementValue[]
 ): string | null {
   if (existing.values.length !== normalized.length) {
@@ -319,7 +323,7 @@ function describeLotEntryValuesMismatch(
 }
 
 export function assertLotEntryValuesMatchPayload(
-  existing: Prisma.SelfInspectionLotEntryGetPayload<{ include: { values: true } }>,
+  existing: SavedMeasurementValues,
   normalized: NormalizedMeasurementValue[]
 ) {
   const mismatch = describeLotEntryValuesMismatch(existing, normalized);
