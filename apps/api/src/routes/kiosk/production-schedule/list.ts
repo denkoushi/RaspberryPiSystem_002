@@ -69,7 +69,6 @@ export async function readKioskProductionSchedule(locationScopeContext: Location
     dueSource: query.dueSource,
     locationKey: assignmentLocationKey,
     siteKey: locationScopeContext.siteKey,
-    // 自主検査候補一覧は `listSelfInspectionEligibleProductionScheduleRows` が OFFSET 付きダッシュボード SQL で走査する。
     // leaderboard プロファイル（page/offset 非対応）は使わない。
     responseProfile: query.selfInspectionEligibleOnly === true ? 'full' : query.responseProfile,
     ...(query.selfInspectionEligibleOnly ? { plant: query.plant } : {}),

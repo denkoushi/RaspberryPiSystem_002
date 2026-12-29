@@ -17,28 +17,20 @@ import {
   hasSelfInspectionCandidateListFilters
 } from '../self-inspection-schedule-eligibility.js';
 import { prepareProductionScheduleDashboardFilters } from './filters.js';
-import { fetchProductionScheduleDashboardRowsRawPage } from './raw-page.js';
+import { fetchProductionScheduleDashboardRowsRawPage, fetchSelfInspectionCandidates, type InspectionCandidate } from './raw-page.js';
 import {
-  SELF_INSPECTION_SCHEDULE_MAX_SCAN_PAGES,
-  SELF_INSPECTION_SCHEDULE_SCAN_CHUNK_SIZE,
   type ProductionScheduleListParams,
   type ProductionScheduleListResult,
-  type ProductionScheduleRow,
 } from './types.js';
 
-export async function enrichProductionScheduleRowsForSelfInspectionCandidate(
-  rows: ProductionScheduleRow[],
-  locationKey: string,
+export async function enrichProductionScheduleRowsForSelfInspectionCandidate<
+  T extends InspectionCandidate & { resolvedMachineName?: string | null }
+>(
+  rows: T[],
   siteKey: string | undefined,
   decorationCache: SelfInspectionDecorationCache,
-  options: {
-    machineNameResolution?: 'all' | 'eligible-only';
-  } = {}
-): Promise<ProductionScheduleRow[]> {
-  if (rows.length === 0) {
-    return rows;
-  }
-
+  resolveMachineName = true
+) {
   const rowsWithProcessGroup = rows.map((row) => {
     const rowData = (row.rowData ?? {}) as Record<string, unknown>;
     const resourceCd = typeof rowData.FSIGENCD === 'string' ? rowData.FSIGENCD.trim() : '';
@@ -53,7 +45,7 @@ export async function enrichProductionScheduleRowsForSelfInspectionCandidate(
   });
 
   const selfInspectionService = new SelfInspectionService();
-  const decorateRows = async (rowsToDecorate: ProductionScheduleRow[]): Promise<ProductionScheduleRow[]> => {
+  const decorateRows = async (rowsToDecorate: typeof rowsWithProcessGroup) => {
     const selfInspectionDecorations = await selfInspectionService.buildLeaderboardDecorations(
       rowsToDecorate.map((row) => ({
         id: row.id,
@@ -82,34 +74,13 @@ export async function enrichProductionScheduleRowsForSelfInspectionCandidate(
     });
   };
 
-  if (options.machineNameResolution !== 'eligible-only') {
-    const rowsWithResolvedMachineName = await enrichProductionScheduleRowsWithResolvedMachineName(
-      rowsWithProcessGroup
-    );
-    return decorateRows(rowsWithResolvedMachineName);
-  }
-
-  // A wide candidate scan commonly has only a few eligible rows. Decorate first so that
-  // machine-name resolution is limited to rows that can actually be returned.
-  const preliminarilyDecoratedRows = await decorateRows(rowsWithProcessGroup);
-  const eligibleRows = filterSelfInspectionEligibleProductionScheduleRows(
-    preliminarilyDecoratedRows
-  );
-  if (eligibleRows.length === 0) {
-    return preliminarilyDecoratedRows;
-  }
-
-  const resolvedEligibleRows = await enrichProductionScheduleRowsWithResolvedMachineName(eligibleRows);
-  const resolvedDecoratedRows = await decorateRows(resolvedEligibleRows);
-  const resolvedById = new Map(resolvedDecoratedRows.map((row) => [row.id, row]));
-  return preliminarilyDecoratedRows.map((row) => resolvedById.get(row.id) ?? row);
+  return decorateRows(resolveMachineName
+    ? await enrichProductionScheduleRowsWithResolvedMachineName(rowsWithProcessGroup)
+    : rowsWithProcessGroup);
 }
 
-/**
- * 自主検査開始可能行のみ返す。生産日程を `fetchProductionScheduleDashboardRowsRawPage` で
- * LIMIT/OFFSET チャンク走査し、各行に自主検査装飾を付与してから eligibility で絞る。
- * `responseProfile=leaderboard` は page/offset を持たないため、ここでは使用しない。
- */
+const DECORATION_BATCH_SIZE = 200;
+
 export async function listSelfInspectionEligibleProductionScheduleRows(
   params: Omit<ProductionScheduleListParams, 'responseProfile' | 'selfInspectionEligibleOnly'>
 ): Promise<ProductionScheduleListResult> {
@@ -154,68 +125,37 @@ export async function listSelfInspectionEligibleProductionScheduleRows(
     resourceCds: params.plant === 'sendai' ? [] : params.resourceCds,
     sendaiResourceCds: params.plant === 'sendai' ? sendai : undefined
   });
-  const eligibleCollected: ProductionScheduleRow[] = [];
-  const seenRowIds = new Set<string>();
-  let scheduleOffset = 0;
-  let scheduleExhausted = false;
-  let hitScanCap = false;
-  let scanIterations = 0;
-
-  while (eligibleCollected.length <= needThrough && scanIterations < SELF_INSPECTION_SCHEDULE_MAX_SCAN_PAGES) {
-    scanIterations += 1;
-    const rawRows = await fetchProductionScheduleDashboardRowsRawPage({
-      baseWhere,
-      queryWhere: Prisma.sql`${queryWhere} ${plantWhere}`,
-      locationKey: params.locationKey,
-      siteScopedGlobalRankLocation,
-      offset: scheduleOffset,
-      limit: SELF_INSPECTION_SCHEDULE_SCAN_CHUNK_SIZE
-    });
-    if (rawRows.length === 0) {
-      scheduleExhausted = true;
-      break;
-    }
-
-    await ensureSelfInspectionTemplatesForRows(decorationCache, rawRows);
-    await ensureSelfInspectionSessionsInCache(
-      decorationCache,
-      rawRows.map((row) => row.id)
-    );
-    const enrichedRows = await enrichProductionScheduleRowsForSelfInspectionCandidate(
-      rawRows,
-      params.locationKey,
-      params.siteKey,
-      decorationCache,
-      { machineNameResolution: 'eligible-only' }
-    );
-    for (const row of filterSelfInspectionEligibleProductionScheduleRows(enrichedRows)) {
-      if (seenRowIds.has(row.id)) {
-        continue;
-      }
-      seenRowIds.add(row.id);
-      eligibleCollected.push(row);
-    }
-
-    scheduleOffset += rawRows.length;
-    if (rawRows.length < SELF_INSPECTION_SCHEDULE_SCAN_CHUNK_SIZE) {
-      scheduleExhausted = true;
-      break;
-    }
-    if (scanIterations >= SELF_INSPECTION_SCHEDULE_MAX_SCAN_PAGES) {
-      hitScanCap = true;
-      break;
+  const scopedWhere = Prisma.sql`${queryWhere} ${plantWhere}`;
+  const candidates = await fetchSelfInspectionCandidates(baseWhere, scopedWhere);
+  const eligibleIds = new Set<string>();
+  for (let i = 0; i < candidates.length && eligibleIds.size <= needThrough; i += DECORATION_BATCH_SIZE) {
+    const batch = candidates.slice(i, i + DECORATION_BATCH_SIZE);
+    await ensureSelfInspectionTemplatesForRows(decorationCache, batch);
+    await ensureSelfInspectionSessionsInCache(decorationCache, batch.map((row) => row.id));
+    const decorated = await enrichProductionScheduleRowsForSelfInspectionCandidate(batch, params.siteKey, decorationCache, false);
+    for (const row of filterSelfInspectionEligibleProductionScheduleRows(decorated)) {
+      eligibleIds.add(row.id);
     }
   }
 
-  const pageRows = eligibleCollected.slice(skip, skip + pageSize);
-  const hasMore = eligibleCollected.length > needThrough || !scheduleExhausted || hitScanCap;
+  const ids = [...eligibleIds].slice(skip, needThrough);
+  if (!ids.length) return { page, pageSize, rows: [], hasMore: false };
 
-  return {
-    page,
-    pageSize,
-    rows: pageRows,
-    hasMore
-  };
+  const details = await fetchProductionScheduleDashboardRowsRawPage({
+    baseWhere,
+    queryWhere: Prisma.sql`${scopedWhere} AND "CsvDashboardRow"."id" IN (${Prisma.join(ids)})`,
+    locationKey: params.locationKey,
+    siteScopedGlobalRankLocation,
+    offset: 0,
+    limit: ids.length
+  });
+  const byId = new Map(details.map((row) => [row.id, row]));
+  const ordered = ids.flatMap((id) => byId.get(id) ?? []);
+  // 候補を選んだ後に日程が変わった行は、詳細の値でもう一度確かめて外す。
+  const rows = filterSelfInspectionEligibleProductionScheduleRows(
+    await enrichProductionScheduleRowsForSelfInspectionCandidate(ordered, params.siteKey, decorationCache)
+  );
+  return { page, pageSize, rows, hasMore: eligibleIds.size > needThrough };
 }
 
 export function toSelfInspectionEligibleListParams(

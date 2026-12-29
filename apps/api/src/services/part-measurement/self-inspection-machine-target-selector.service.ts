@@ -115,7 +115,6 @@ function toSignageScheduleRowInput(row: SignageAutoTargetSelectorScheduleRow) {
 async function accumulateMachineTargetsFromPageRows(
   machineMap: Map<string, MachineAccumulator>,
   pageRows: SignageAutoTargetSelectorScheduleRow[],
-  locationKey: string,
   siteKey: string | undefined,
   decorationCache: SelfInspectionDecorationCache
 ): Promise<void> {
@@ -130,7 +129,6 @@ async function accumulateMachineTargetsFromPageRows(
   const targetRows = pageRows.filter((row) => incompleteIds.has(row.id));
   const rowDecorations = await decorateRowsForSelfInspectionMachineTargetSelector({
     rows: targetRows,
-    locationKey,
     siteKey,
     decorationCache,
   });
@@ -193,7 +191,6 @@ export async function selectSelfInspectionMachineTargets(options: {
       await accumulateMachineTargetsFromPageRows(
         machineMap,
         pageRows,
-        locationKey,
         siteKey,
         decorationCache
       );
