@@ -448,13 +448,14 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     }
   );
 
-  it.each(['success', 'first conflict', 'second conflict'])('shows sibling completions immediately and saves in order: %s', async outcome => {
+  it.each(['success', 'first conflict', 'second conflict', 'moved elsewhere'])('shows sibling completions immediately and saves in order: %s', async outcome => {
     const h = setup(initialPieces(), true);
     const save = vi.mocked(h.options.completePiece);
     const conflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } };
     let finishFirst!: () => void, finishSecond!: () => void;
     save.mockImplementationOnce(() => new Promise((resolve, reject) => {
-      finishFirst = () => outcome === 'first conflict' ? reject(conflict) : resolve({ ...response(), pieceSetVersion: 2 });
+      finishFirst = () => outcome === 'first conflict' ? reject(conflict) : resolve({ ...response(), pieceSetVersion: 2,
+        previousItemRevisions: { 'piece:a': 'piece:a-revision', 'piece:b': outcome === 'moved elsewhere' ? 'remote' : 'piece:b-revision' } });
     })).mockImplementationOnce(() => new Promise((resolve, reject) => {
       const both = savedPieces().map(entry => ({ ...entry, pieceSetVersion: 3, isCompleted: true, completionSource: 'manual' as const }));
       finishSecond = () => outcome === 'second conflict' ? reject(conflict) : resolve({ ...response(both), pieceSetVersion: 3 });
@@ -473,6 +474,11 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       await act(async () => { await second; });
       expect(save).toHaveBeenCalledTimes(1);
       expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
+    } else if (outcome === 'moved elsewhere') {
+      await act(async () => { await second; });
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:b']);
+      expect(h.options.notify).toHaveBeenCalledExactlyOnceWith('ほかの変更と重なったため保存しませんでした', 'error');
     } else {
       expect(h.result.current.completionPendingParentIds.has('parent')).toBe(true);
       expect(h.result.current.hiddenCompletedItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);

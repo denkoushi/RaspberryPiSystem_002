@@ -57,7 +57,7 @@ describe('planning board background writes', () => {
     expect(await queued).toBe('a-1');
   });
 
-  it('sends scissors pressed during a completion with the piece set that completion returned', async () => {
+  it.each(['p-1', 'remote'])('follows a completion reply for queued scissors only from the revision on screen (%s)', async previous => {
     const piece = (version: number) => ({ ...items[0]!, itemId: 'p', kind: 'piece', parentItemId: 'a', pieceId: 'p', itemRevision: `p-${version}`,
       pieceSetVersion: version, completedOpNos: version > 1 ? [10] : [] }) as unknown as GrindingPlanningBoardItem;
     const h = setup(), target = piece(1);
@@ -66,12 +66,14 @@ describe('planning board background writes', () => {
     let queued!: Promise<unknown>;
     act(() => {
       void h.result.current.runItemWrite(target, () => new Promise<object>(resolve => { finish = resolve; }), { wait: true, pieceCompletion: true, refreshLanes: true,
-        pieceSet: () => ({ parentItemId: 'a', pieceSetVersion: 2, pieces: [piece(2)] }) as never });
+        pieceSet: () => ({ parentItemId: 'a', pieceSetVersion: 2, pieces: [piece(2)], previousItemRevisions: { p: previous } }) as never });
       queued = h.result.current.runItemWrite(target, cut).catch(error => error);
     });
+    h.refresh.mockResolvedValue(refetched({ items: [piece(2), items[1]!] }));
     await act(async () => { finish({}); await queued; });
-    expect(await queued).toBe(2);
-    expect(cut).toHaveBeenCalledOnce();
+    if (previous === 'p-1') expect(await queued).toBe(2);
+    else expect(await queued).toMatchObject({ failure: true });
+    expect(cut).toHaveBeenCalledTimes(previous === 'p-1' ? 1 : 0);
   });
 
   it('rereads a missing order row and refuses a changed item before sending', async () => {

@@ -52,7 +52,7 @@ export type PlanningBoardWrite = {
   laneResources?: readonly (string | null)[];
   /** The test bars and process orders the operator saw, for comparing lanes after a placement. */
   viewedProcesses?: import('./sortGrindingPlanningBoardItems').ProcessOrders & { testBars?: GrindingPlanningBoardTestBar[] };
-  itemWrite?: { target: GrindingPlanningBoardItem; own?: ReadonlyMap<string, GrindingPlanningBoardItem>; read?: true | GrindingPlanningBoardItem[]; id: string; part: string; wait: boolean; rowCompletion?: boolean; pieceParent?: string };
+  itemWrite?: { target: GrindingPlanningBoardItem; own?: ReadonlyMap<string, Pick<import('./planningBoardWriteProjection').ConfirmedPlanningBoardItem, 'item' | 'proven'>>; read?: true | GrindingPlanningBoardItem[]; id: string; part: string; wait: boolean; rowCompletion?: boolean; pieceParent?: string };
   refreshLanes?: boolean; refreshPart?: boolean;
   apply: (display: PlanningBoardWriteDisplay) => PlanningBoardWriteDisplay;
   save: (context: PlanningBoardWriteContext) => Promise<PlanningBoardWriteResult>;

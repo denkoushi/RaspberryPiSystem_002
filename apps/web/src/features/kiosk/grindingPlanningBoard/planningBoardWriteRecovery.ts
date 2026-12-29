@@ -213,6 +213,11 @@ export function cancelDependents<T extends PlanningBoardWrite>(current: { writes
   }, error, next);
 }
 
+const ownItem = (write: PlanningBoardWrite['itemWrite'], original: GrindingPlanningBoardItem) => {
+  const own = write?.own?.get(original.itemId);
+  return own?.proven.has(original.itemRevision) ? own.item : original;
+};
+
 /** After a save, a waiting bar write either follows the revision that save returned or needs a read first. */
 export function prepareItemReads(current: ReturnType<typeof createState>, next: PlanningBoardWrite, result: PlanningBoardWriteResult,
   proofs: ReadonlyMap<string, ConfirmedPlanningBoardItem>) {
@@ -221,13 +226,17 @@ export function prepareItemReads(current: ReturnType<typeof createState>, next: 
     const depends = current.refreshDependencies.some(needs => needs({ ...pending, itemWrite: write }));
     if (!overlap(next, pending, true)) { if (depends) write.read = true; continue; }
     if (result.pieceSet) {
-      // The API accepted the piece set this board had, so its answer is that set with only this save's change.
-      write.own = new Map(result.pieceSet.pieces.map(piece => [piece.itemId, piece]));
-      write.read = write.own.has(write.target.itemId) ? undefined : true;
+      // The API checks the completed piece only, so another piece is followed from the revision it had before this save.
+      const { pieces, previousItemRevisions: before } = result.pieceSet, earlier = write.own;
+      write.own = new Map(pieces.flatMap(item => {
+        const previous = before?.[item.itemId], own = earlier?.get(item.itemId);
+        return previous ? [[item.itemId, { item, proven: new Set([...(own?.item.itemRevision === previous ? own.proven : []), previous]) }] as const] : [];
+      }));
+      write.read = write.own.get(write.target.itemId)?.proven.has(write.target.itemRevision) ? undefined : true;
       continue;
     }
     const row = result.items?.find(item => item.itemId === write.target.itemId);
-    const viewed = write.own?.get(write.target.itemId) ?? write.target, proof = proofs.get(viewed.itemId);
+    const viewed = ownItem(write, write.target), proof = proofs.get(viewed.itemId);
     const proven = row && row.pieceSetVersion === viewed.pieceSetVersion && proof?.item.itemRevision === row.itemRevision && proof.proven.has(viewed.itemRevision);
     write.read = proven && !depends ? undefined : true;
   }
@@ -235,7 +244,7 @@ export function prepareItemReads(current: ReturnType<typeof createState>, next: 
 
 export function checkedItem(write: PlanningBoardWrite['itemWrite'], original: GrindingPlanningBoardItem,
   proofs: ReadonlyMap<string, ConfirmedPlanningBoardItem>, stale: () => Error) {
-  const viewed = write?.own?.get(original.itemId) ?? original, saved = proofs.get(original.itemId);
+  const viewed = ownItem(write, original), saved = proofs.get(original.itemId);
   const before = saved?.proven.has(viewed.itemRevision) ? saved.item : viewed;
   if (!Array.isArray(write?.read)) return before;
   const row = write.read.find(item => item.itemId === original.itemId);

@@ -98,7 +98,6 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   const completionPendingRef = useRef(new Set<string>());
   const pendingPieceParentsRef = useRef(new Map<string, number>());
   const undoRef = useRef<{ before: GrindingPlanningBoardItem; operationId: string }[]>([]);
-  const savedPiecesRef = useRef(new Map<string, SessakuPiecesMutationResponse['pieces']>());
   const [completionPendingParentIds, setCompletionPendingParentIds] = useState<ReadonlySet<string>>(new Set());
   const [completionPendingItemIds, setCompletionPendingItemIds] = useState<ReadonlySet<string>>(new Set());
   const mountPending = useRef(new Set<string>());
@@ -307,9 +306,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       if (currentItem.kind === 'piece' && currentItem.pieceId && currentItem.pieceSetVersion != null) {
         const response = await runItemWrite(currentItem, ({ item: latestItem }) => {
           sent = true;
-          const latest = latestItem(currentItem);
-          const saved = savedPiecesRef.current.get(parentId!)?.find((piece) => piece.itemId === item.itemId);
-          const target = saved && (saved.pieceSetVersion ?? 0) > (latest.pieceSetVersion ?? 0) ? saved : latest;
+          const target = latestItem(currentItem);
           if (opNo != null && !target.ops?.some((op) => op.opNo === opNo)) throw new Error('Completion target changed');
           showPending(target);
           const payload = { pieceId: target.pieceId!, intent, laneCategory: category,
@@ -318,11 +315,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
           return opNo != null && completePieceOp ? completePieceOp({ ...payload, opNo }) : completePiece(payload);
         }, {
           pieceCompletion: true, refreshLanes: true, wait: true,
-          pieceSet: (saved) => {
-            // The queue starts the next save before runItemWrite resumes here.
-            savedPiecesRef.current.set(parentId!, saved.pieces);
-            return { ...saved, parentItemId: parentId! };
-          },
+          pieceSet: (saved) => ({ ...saved, parentItemId: parentId! }),
           refreshOnFailure: (error) => isAxiosError(error) && error.response?.status === 403
         });
         if (generation !== gate.generation()) return;
@@ -380,7 +373,6 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         if (remaining) pendingPieceParentsRef.current.set(parentId, remaining);
         else {
           pendingPieceParentsRef.current.delete(parentId);
-          savedPiecesRef.current.delete(parentId);
           if (active) setCompletionPendingParentIds(new Set(pendingPieceParentsRef.current.keys()));
         }
       }
