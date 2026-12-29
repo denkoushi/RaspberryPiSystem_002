@@ -773,6 +773,8 @@ it.each([
   ['the test bar is already deleted', { operationType: 'test-bar/delete', payload: { id: 'x', ...guard, expectedVersion: 1 } }, [], {}, { response: { status: 409, data: { errorCode: 'STALE_TEST_BAR' } } }, 0, 1],
   ['the test bar is already restored', { operationType: 'test-bar/restore', payload: { id: 'x', ...guard, expectedVersion: 1 } }, [{ ...base.board.items[0], itemId: 'test:x', kind: 'test' }], {}, stale, 0, 1],
   ['the completed piece already left the board', { operationType: 'piece/completion', payload: done }, [], {}, stale, 0, 1],
+  ['the piece was merged before its completion', { operationType: 'piece/completion', payload: done }, [{ ...base.board.items[0], itemId: 'piece:merged', parentItemId: done.parentItemId, quantity: 2 }], {}, stale, 1, 1],
+  ['the row was split before its completion', { operationType: 'completion', payload: { rowId: 'r', itemId: 'i', itemRevision: 'v1', overrideVersion: 1, intent: 'complete', expectedCompleted: false } }, [{ ...base.board.items[0], itemId: 'piece:a', parentItemId: 'i', quantity: 1 }], {}, stale, 1, 1],
   ['the seiban is already added', { operationType: 'seiban-order', payload: { process: 'cutting', ...guard, fseibans: ['S'], expectedSeibanOrder: [], addByDueDate: true, movedIds: ['S'] } }, base.board.items, {}, stale, 0, 1],
   ['the checked part left the board', { operationType: 'seiban-checks', payload: { process: 'cutting', ...guard, uncheckedFseibans: [], alternateMove: { key: '["S","gone"]', host: 'S', keys: ['["S","gone"]'] } } }, base.board.items, {}, stale, 1, 1],
   ['every item is already pinned', pins, three.map(item => ({ ...item, orderPinned: true })), {}, stale, 0, 1],
