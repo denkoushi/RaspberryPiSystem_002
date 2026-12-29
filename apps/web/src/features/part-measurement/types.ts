@@ -387,7 +387,8 @@ export type SelfInspectionPaperReportDto = {
 };
 
 export type SelfInspectionPaperReportPrintDto = {
-  report: SelfInspectionPaperReportDto;
+  /** resourceCd は検査記録の資源。反映の途中の古い API は返さない */
+  report: SelfInspectionPaperReportDto & { resourceCd?: string };
   template: PartMeasurementTemplateDto;
 };
 

@@ -25,7 +25,7 @@ import { usePartMeasurementDrawingBlobUrl } from '../../features/part-measuremen
 
 import type {
   PartMeasurementTemplateDto,
-  SelfInspectionPaperReportDto
+  SelfInspectionPaperReportPrintDto
 } from '../../features/part-measurement/types';
 
 type TemplateLoadState =
@@ -37,7 +37,7 @@ type TemplateLoadState =
   | {
       kind: 'loaded';
       template: PartMeasurementTemplateDto;
-      paperReport: SelfInspectionPaperReportDto | null;
+      paperReport: SelfInspectionPaperReportPrintDto['report'] | null;
     };
 
 type TemplateLoadErrorState = Exclude<TemplateLoadState, { kind: 'loading' } | { kind: 'loaded' }>;
@@ -193,12 +193,16 @@ export function KioskInspectionDrawingPrintPage({ tabletReturnTo }: { tabletRetu
       return {
         viewModel: buildInspectionDrawingPrintViewModel({
           template,
-          resourceName: formatResourceCdWithJapaneseNames(template.resourceCd, resourceNameMap),
+          resourceName: formatResourceCdWithJapaneseNames(
+            paperReport?.resourceCd || template.resourceCd,
+            resourceNameMap
+          ),
           issuedAt: issuedAtForViewModel,
           plannedQuantity,
           paperReport: paperReport
             ? {
                 reportId: paperReport.id,
+                resourceCd: paperReport.resourceCd,
                 pages: paperReport.pages.map((page) => ({
                   pageNumber: page.pageNumber,
                   qrPayload: page.qrPayload

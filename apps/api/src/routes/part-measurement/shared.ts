@@ -912,10 +912,12 @@ export function serializeSelfInspectionPaperReportForPrint(report: {
   updatedAt: Date;
   template: Parameters<typeof serializeTemplate>[0];
   pages: Array<Parameters<typeof serializeSelfInspectionPaperReportPage>[0]>;
+  session: { resourceCd: string };
 }) {
   return {
     report: {
       ...serializeSelfInspectionPaperReport(report),
+      resourceCd: report.session.resourceCd,
       pages: report.pages.map(serializeSelfInspectionPaperReportPage)
     },
     template: serializeTemplate({

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
   const transaction = {
     selfInspectionItemInvalidation: { findUnique: vi.fn() },
-    selfInspectionSession: { upsert: vi.fn() }
+    selfInspectionSession: { findUnique: vi.fn(), upsert: vi.fn() }
   };
   return {
     transaction,
@@ -31,7 +31,8 @@ vi.mock('../../production-schedule/seiban-machine-display-names.service.js', () 
   resolveSeibanMachineDisplayNamesBatched: mocks.resolveMachineNames
 }));
 vi.mock('../../production-schedule/verify-production-schedule-row.js', () => ({
-  verifyProductionScheduleRowOrThrow: mocks.verifyScheduleRow
+  verifyProductionScheduleRowOrThrow: mocks.verifyScheduleRow,
+  assertScheduleRowNotSupersededOrThrow: vi.fn()
 }));
 vi.mock('../self-inspection-item-lock.repository.js', () => ({
   lockSelfInspectionItemBusinessKey: mocks.lockBusinessKey

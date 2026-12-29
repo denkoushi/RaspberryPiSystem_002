@@ -15,6 +15,7 @@ const { tx, prisma } = vi.hoisted(() => {
   const tx = {
     $queryRaw: vi.fn(),
     selfInspectionItemInvalidation: { findUnique: vi.fn() },
+    csvDashboardRow: { findUnique: vi.fn() },
     selfInspectionSession: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     productionScheduleOrderSupplement: { findFirst: vi.fn() },
     selfInspectionLotEntry: {

@@ -557,6 +557,41 @@ describe('self-inspection item invalidation API', () => {
     ).toBe(1);
   });
 
+  it('blocks new inspections on a superseded schedule row but keeps started ones usable', async () => {
+    const admin = await createTestUser('ADMIN');
+    userIds.push(admin.user.id);
+    const headers = createAuthHeader(admin.token);
+    const untouched = await createFixture();
+    const started = await createFixture();
+    fixtures.push(untouched, started);
+    const post = (fixture: Fixture, path: 'sessions/resolve-or-create' | 'paper-reports/issue') => {
+      const { kind: _kind, ...payload } = scheduleTarget(fixture);
+      return app.inject({
+        method: 'POST',
+        url: `/api/part-measurement/self-inspection/${path}`,
+        headers,
+        payload
+      });
+    };
+    const first = await post(started, 'sessions/resolve-or-create');
+    expect(first.statusCode, first.body).toBe(200);
+    await prisma.csvDashboardRow.updateMany({
+      where: { id: { in: [untouched.scheduleRow.id, started.scheduleRow.id] } },
+      data: { supersededAt: new Date() }
+    });
+
+    for (const path of ['sessions/resolve-or-create', 'paper-reports/issue'] as const) {
+      const rejected = await post(untouched, path);
+      expect(rejected.statusCode, rejected.body).toBe(409);
+      expect(rejected.json().message).toBe('この日程は振り直されています。検索し直してください');
+      const allowed = await post(started, path);
+      expect(allowed.statusCode, allowed.body).toBe(200);
+    }
+    expect(
+      await prisma.selfInspectionSession.count({ where: { scheduleRowId: untouched.scheduleRow.id } })
+    ).toBe(0);
+  });
+
   it('rejects every session mutation family after invalidation with the shared conflict code', async () => {
     const fixture = await createFixture({ withSession: true });
     fixtures.push(fixture);

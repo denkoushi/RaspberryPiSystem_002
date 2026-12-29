@@ -31,11 +31,15 @@ vi.mock('../../features/part-measurement/inspection-drawing/InspectionDrawingPri
     returnAction
   }: {
     showToolbar?: boolean;
-    viewModel: { recordPages: Array<{ entrySlots: Array<{ entryLabel: string }> }> };
+    viewModel: {
+      metadata: { resourceCd: string; resourceName: string };
+      recordPages: Array<{ entrySlots: Array<{ entryLabel: string }> }>;
+    };
     returnAction?: { label: string; onClick: () => void };
   }) => (
     <div
       data-testid="print-preview"
+      data-resource={`${viewModel.metadata.resourceCd} ${viewModel.metadata.resourceName}`}
       data-entry-labels={viewModel.recordPages[0]?.entrySlots.map((slot) => slot.entryLabel).join(',')}
     >
       {showToolbar ? 'toolbar-on' : 'toolbar-off'}
@@ -293,6 +297,21 @@ describe('KioskInspectionDrawingPrintPage', () => {
 
     expect(screen.getByText('順位ボード画面')).toBeInTheDocument();
     expect(mockGetPaperPrint).toHaveBeenCalledWith('paper-report-1', 'test-client-key');
+  });
+
+  it('prints the session resource instead of the drawing resource on a paper report', async () => {
+    mockUseResources.mockReturnValue({
+      data: { resourceNameMap: { R001: ['FJV50/80'], R900: ['仙台機'] } }
+    });
+    const dto = buildPaperPrintDto();
+    mockGetPaperPrint.mockResolvedValue({ ...dto, report: { ...dto.report, resourceCd: 'R900' } });
+
+    renderPaperReportPage();
+
+    const preview = await screen.findByTestId('print-preview');
+    expect(preview.getAttribute('data-resource')).toContain('R900 ');
+    expect(preview.getAttribute('data-resource')).toContain('仙台機');
+    expect(preview.getAttribute('data-resource')).not.toContain('FJV50/80');
   });
 
   it('uses the leader board fallback return link when paper report returnTo is unsafe', async () => {
