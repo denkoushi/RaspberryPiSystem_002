@@ -410,6 +410,37 @@ describe('planning board background writes', () => {
     expect(h.onError).not.toHaveBeenCalled();
   });
 
+  it('sends a date override with the revision reread after its own due scope save could not read the board', async () => {
+    const h = setup({ '305': 'old' }), target = items[0]!, sent = vi.fn();
+    let finish!: (value: unknown) => void;
+    h.refresh.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => { h.result.current.enqueue({ label: '納期', itemIds: [], seibans: ['a'], wholeSeiban: true, apply: d => d,
+      save: async () => ({ awaitItemRefresh: true }) }); });
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: ['a'], seibans: ['a'], laneResources: ['305'], targets: [target], apply: d => d,
+        save: async context => { sent(context.item(target).itemRevision, context.laneRevisions?.(['305'])); return {}; } });
+    });
+    const read = refetched({ items: [{ ...target, itemRevision: 'due', effectiveDueDate: '2027-02-01' }], laneRevisions: { '305': 'new' } });
+    h.refresh.mockResolvedValue(read);
+    await act(async () => finish(read));
+    expect(sent).toHaveBeenCalledExactlyOnceWith('due', { '305': 'new' });
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
+  it('tells a waiting bar write why it was dropped when another save and the reread both fail', async () => {
+    const h = setup({ '305': 'old' });
+    h.refresh.mockResolvedValue({ isError: true });
+    let fail!: () => void, dropped!: Promise<unknown>;
+    const error = new Error('network');
+    act(() => {
+      h.result.current.enqueue({ label: '納期', itemIds: ['b'], seibans: ['b'], apply: d => d,
+        save: () => new Promise((_, reject) => { fail = () => reject(error); }) });
+      dropped = h.result.current.runItemWrite(items[0]!, async () => {}).catch(reason => reason);
+    });
+    await act(async () => fail());
+    expect(await dropped).toBe(error);
+  });
+
   it('keeps an unrelated guarded write when the due scope save fails', async () => {
     const h = setup({ '305': 'old' }), target = items[0]!, sent = vi.fn();
     h.refresh.mockResolvedValue(refetched({ items, laneRevisions: { '305': 'old' } }));

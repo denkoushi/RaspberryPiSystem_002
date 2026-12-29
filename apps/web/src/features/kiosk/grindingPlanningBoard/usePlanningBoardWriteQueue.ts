@@ -350,7 +350,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
       const isCurrent = () => mounted.current && current === state.current && current.scope === latest.current.scope && generation === gate.generation();
       const requireLanes = (keys: Iterable<string>) =>
         requireViewedLanes(current.requiredLanes, keys, (viewedRefresh(current, latest.current) ?? latest.current).laneRevisions);
-      const cancel = (matches: (pending: QueuedWrite) => boolean, error: unknown) => cancelWrites(current, matches, error);
+      const cancel = (matches: (pending: QueuedWrite) => boolean, error: unknown, reported?: boolean) => cancelWrites(current, matches, error, undefined, reported);
       try {
         while (isCurrent()) {
           if (current.recovery) {
@@ -526,7 +526,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
             if (!await recover(current, affectsLoad)) {
               if (!isCurrent()) return;
               // Only lane-guarded, unrelated operations can still be checked safely.
-              cancel((pending) => pending.waiting ? !!dependsOnFailure(pending, next) : !conflict || !pending.laneResources?.length || !pending.laneBaseline, error);
+              cancel((pending) => pending.waiting ? !!dependsOnFailure(pending, next) : !conflict || !pending.laneResources?.length || !pending.laneBaseline, error, false);
             }
           }
         }

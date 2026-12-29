@@ -134,8 +134,9 @@ export function checkTargets(current: ReturnType<typeof createState>, board: Ref
   if (!current.writes.some(w => w.targets)) return;
   const rows = new Map<string, GrindingPlanningBoardBar>([...board.items, ...board.testBars ?? []].map(row => [row.itemId, row]));
   for (const write of current.writes) {
-    if (!write.targets || !(needsRead(current, write) || due && write.laneResources?.some(cd =>
-      guardsLane(write, laneKey(cd)) && write.laneBaseline?.[laneKey(cd)] !== board.laneRevisions?.[laneKey(cd)]))) continue;
+    // A test bar's own change, such as its minutes, does not move the lane revision.
+    if (!write.targets || !(needsRead(current, write) || write.seibans.some(id => current.awaitingItems.has(id)) || due && (write.targets.some(target => target.kind === 'test') || write.laneResources?.some(cd =>
+      guardsLane(write, laneKey(cd)) && write.laneBaseline?.[laneKey(cd)] !== board.laneRevisions?.[laneKey(cd)])))) continue;
     if (write.targets.length !== write.itemIds.length) write.invalidTarget = true;
     const checked = new Map<string, GrindingPlanningBoardBar>();
     for (const target of write.targets) {
@@ -148,7 +149,7 @@ export function checkTargets(current: ReturnType<typeof createState>, board: Ref
         before = set.pieces.find(piece => piece.itemId === target.itemId) ?? set.parentItem ?? before;
       // Completing an ordinary row changes its revision without returning it, so compare what the operator saw of a process.
       if (!row || row.version !== before.version || (row.itemRevision !== before.itemRevision &&
-        (row.kind === 'test' || before.kind === 'test' || !sameTarget(row, before)))) write.invalidTarget = true;
+        (row.kind === 'test' || before.kind === 'test' || !sameTarget(row, before, current.awaitingItems.has(row.fseiban))))) write.invalidTarget = true;
       else checked.set(row.itemId, row);
     }
     if (write.laneResources?.some(cd => guardsLane(write, laneKey(cd)) && !board.laneRevisions?.[laneKey(cd)])) write.invalidTarget = true;
@@ -157,7 +158,7 @@ export function checkTargets(current: ReturnType<typeof createState>, board: Ref
   }
 }
 
-export function cancelWrites<T extends PlanningBoardWrite>(current: { writes: T[] }, matches: (pending: T) => boolean, error: unknown, failed?: T) {
+export function cancelWrites<T extends PlanningBoardWrite>(current: { writes: T[] }, matches: (pending: T) => boolean, error: unknown, failed?: T, reported = true) {
   const cancelled: T[] = [];
   current.writes = current.writes.filter((candidate) => {
     if (!matches(candidate)) return true;
@@ -166,7 +167,7 @@ export function cancelWrites<T extends PlanningBoardWrite>(current: { writes: T[
   });
   // The failed write reports itself; a bar write waiting behind it is only put back, with its reason but no second notice.
   const putBack = () => new PieceOperationBlockedError(planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。'));
-  for (const candidate of cancelled.reverse()) candidate.onFailed?.(candidate !== failed && candidate.itemWrite ? putBack() : error);
+  for (const candidate of cancelled.reverse()) candidate.onFailed?.(reported && candidate !== failed && candidate.itemWrite ? putBack() : error);
   return cancelled.length > 0;
 }
 
@@ -302,8 +303,9 @@ export function checkedItem(write: PlanningBoardWrite['itemWrite'], original: Gr
   return row;
 }
 
-const sameTarget = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => sameBar(a, b) && samePlanningBoardReorderBand(a, b) &&
-  a.effectiveDueDate === b.effectiveDueDate && a.orderPinned === b.orderPinned;
+/** `ownDue`: our own due scope save changed this seiban and its board read failed, so the date is expected to differ. */
+const sameTarget = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem, ownDue: boolean) => sameBar(a, b) && samePlanningBoardReorderBand(a, b) &&
+  (ownDue || a.effectiveDueDate === b.effectiveDueDate) && a.orderPinned === b.orderPinned;
 const sameBar = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => barState(a) === barState(b);
 const barState = (row: GrindingPlanningBoardItem) => JSON.stringify([planningBoardItemResource(row), row.isCompleted, row.completionSource,
   row.parentItemId, row.pieceId, row.pieceSetVersion, row.quantity, row.plannedQuantity, row.parentPlannedQuantity, row.opRange?.fromOpNo, row.opRange?.toOpNo,

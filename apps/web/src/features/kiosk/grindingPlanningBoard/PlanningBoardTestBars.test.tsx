@@ -806,11 +806,12 @@ describe('テスト加工の楽観表示', () => {
     }
   });
 
-  it('sends test minutes once with the lane read by the due scope save', async () => {
+  it.each([false, true])('sends test minutes once with the lane read by the due scope save (changed elsewhere=%s)', async changed => {
     const { data } = optimisticBoard(), onError = vi.fn();
     data.laneRevisions = { '300': 'old' };
     const { result } = renderHook(() => useTestBoard(data, onError));
-    const board = { ...data, sourceRevision: 'r2', laneRevisions: { '300': 'new' } };
+    const board = { ...data, sourceRevision: 'r2', laneRevisions: { '300': changed ? 'old' : 'new' },
+      ...(changed ? { testBars: [testBar({ version: 2, itemRevision: 'remote', minutes: 60 })] } : {}) };
     let finish!: () => void;
     api.mutate.mockResolvedValue({ testBar: testBar({ minutes: 45 }), testBars: [testBar({ minutes: 45 })],
       items: [], sourceRevision: 'r3', nextTestBarSequence: 5, laneRevisions: { '300': 'saved' } });
@@ -821,6 +822,12 @@ describe('テスト加工の楽観表示', () => {
     });
     expect(api.mutate).not.toHaveBeenCalled();
     await act(async () => finish());
+    if (changed) {
+      expect(api.mutate).not.toHaveBeenCalled();
+      expect(result.current.controls.bars[0]?.minutes).toBe(60);
+      expect(onError).toHaveBeenCalledOnce();
+      return;
+    }
     expect(api.mutate).toHaveBeenCalledExactlyOnceWith(testBar().itemId, 'minutes',
       expect.objectContaining({ minutes: 45, expectedVersion: 1, laneRevisions: { '300': 'new' } }));
     expect(onError).not.toHaveBeenCalled();
