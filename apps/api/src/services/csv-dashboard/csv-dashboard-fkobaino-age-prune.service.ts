@@ -51,8 +51,10 @@ export class CsvDashboardFkobainoAgePruneService {
     try {
       const { where, skippedReason } = await this.candidates(ingestRunId);
       if (skippedReason) return { deletedCount, hasRemaining: false, skippedReason };
+      // Oldest first, so the ("csvDashboardId", "occurredAt") index is used. Without an order the planner
+      // expects LIMIT to fill early and scans the whole table, which holds few or no such rows.
       const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-        SELECT "id" FROM "CsvDashboardRow" WHERE ${where} LIMIT ${MAX_DELETE}
+        SELECT "id" FROM "CsvDashboardRow" WHERE ${where} ORDER BY "occurredAt" LIMIT ${MAX_DELETE}
       `);
       for (let offset = 0; offset < rows.length; offset += BATCH_SIZE) {
         const batch = rows.slice(offset, offset + BATCH_SIZE);
