@@ -7,7 +7,7 @@ import { type RestoreDisplay, isOlderPlanningBoardRevision, parsePlanningBoardRe
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
 import { isPlanningBoardWriteConflict, planningBoardStaleWriteMessage } from './planningBoardWriteConflict';
 import { acceptSavedLaneRevisions, advancePlacedLanes, applyPendingTestRank, applySavedMountTiming, keepNewerSavedItems, savedBoardRows, savedFields } from './planningBoardWriteProjection';
-import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, cancelDependents, cancelWrites, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, overlap, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
+import { PLANNING_BOARD_SILENT_REFRESH_TIMEOUT_MS, advanceWaiting, cancelDependents, cancelWrites, continuesMove, createState, currentPlacementRows, dependsOnFailure, expectDueReset, guardsLane, laneKey, overlap, pieceSavedRevision, readRefreshedBoard, refreshDependency, refuseWrite, requireViewedLanes, sameBoardView, savedDueScope, viewedLaneGuard, waitForPlanningBoardRead, waitingBars } from './planningBoardWriteRecovery';
 import { usePlanningBoardAutoReread } from './usePlanningBoardAutoReread';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
@@ -457,7 +457,7 @@ export function usePlanningBoardWriteQueue(options: Options) {
                 current.mountTimings.delete(id);
               }
             }
-            const savedRevision = result.sourceRevision ?? current.sourceRevision;
+            const savedRevision = result.sourceRevision ?? pieceSavedRevision(result.pieceSet, current.sourceRevision) ?? current.sourceRevision;
             if (savedRevision !== current.sourceRevision) {
               current.staleRevisions.add(requestRevision);
               current.staleRevisions.add(current.sourceRevision);
