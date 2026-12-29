@@ -5,7 +5,10 @@ import { normalizeTemplateItemValueKind } from '../part-measurement-template.ser
 import { SelfInspectionPaperImportService } from '../self-inspection-paper-import.service.js';
 import { SelfInspectionPaperQrCodec } from '../self-inspection-paper-qr-codec.js';
 import { SelfInspectionPaperReportIssueService } from '../self-inspection-paper-report-issue.service.js';
-import { buildSelfInspectionPaperReportPagePlans } from '../self-inspection-paper-report-planner.js';
+import {
+  buildSelfInspectionPaperReportPagePlans,
+  listSelfInspectionPaperPageItemIds
+} from '../self-inspection-paper-report-planner.js';
 import { updateSelfInspectionEntry } from '../self-inspection/use-cases/operator-entry.js';
 
 const { tx, prisma } = vi.hoisted(() => {
@@ -106,6 +109,17 @@ describe('buildSelfInspectionPaperReportPagePlans', () => {
     };
 
     const pages = buildSelfInspectionPaperReportPagePlans(template, 6);
+
+    for (const page of pages) {
+      const ids = [...listSelfInspectionPaperPageItemIds(template.items, page.pageNumber)];
+      expect(ids.length).toBe((page.markerNoTo ?? 0) - (page.markerNoFrom ?? 0) + 1);
+      expect(ids).toContain(`item-${(page.markerNoFrom ?? 0) - 1}`);
+      expect(ids).toContain(`item-${(page.markerNoTo ?? 0) - 1}`);
+    }
+    expect([...listSelfInspectionPaperPageItemIds(template.items, 3)]).toEqual(['item-14']);
+    expect(listSelfInspectionPaperPageItemIds(template.items, 4)).toEqual(
+      new Set(template.items.slice(0, 14).map((item) => item.id))
+    );
 
     expect(pages).toEqual([
       {

@@ -11,6 +11,8 @@ import {
 export const SELF_INSPECTION_PAPER_RECORD_POINTS_PER_PAGE = 14;
 export const SELF_INSPECTION_PAPER_RECORD_ENTRIES_PER_PAGE = 5;
 
+const SELF_INSPECTION_PAPER_FIRST_RECORD_PAGE_NUMBER = 2;
+
 export type SelfInspectionPaperReportPagePlan = {
   pageNumber: number;
   entryIndexFrom: number | null;
@@ -75,11 +77,13 @@ export function buildSelfInspectionPaperReportPagePlans(
   const pages: SelfInspectionPaperReportPagePlan[] = [];
 
   for (const entryPage of entryPages) {
-    for (const pointPage of pointPages) {
+    for (let pointPageIndex = 0; pointPageIndex < pointPages.length; pointPageIndex += 1) {
+      const pageNumber = SELF_INSPECTION_PAPER_FIRST_RECORD_PAGE_NUMBER + pages.length;
+      const pointPage = pointPageForPageNumber(pointPages, pageNumber);
       const entryNumbers = entryPage.map((entry) => entry.entryIndex);
       const markerNumbers = pointPage.map((point) => point.markerNo);
       pages.push({
-        pageNumber: pages.length + 2,
+        pageNumber,
         entryIndexFrom: minOrNull(entryNumbers),
         entryIndexTo: maxOrNull(entryNumbers),
         markerNoFrom: minOrNull(markerNumbers),
@@ -96,8 +100,13 @@ export function listSelfInspectionPaperPageItemIds(
   pageNumber: number
 ): Set<string> {
   const pointPages = splitIntoPointPages(items);
-  const pointPage = pointPages[(pageNumber - 2) % pointPages.length];
-  return new Set((pointPage ?? []).map((point) => point.id));
+  const pointPage = pointPageForPageNumber(pointPages, pageNumber);
+  return new Set(pointPage.map((point) => point.id));
+}
+
+function pointPageForPageNumber<T>(pointPages: T[][], pageNumber: number): T[] {
+  const index = (pageNumber - SELF_INSPECTION_PAPER_FIRST_RECORD_PAGE_NUMBER) % pointPages.length;
+  return pointPages[index] ?? [];
 }
 
 function splitIntoPointPages(items: TemplateForPaperReport['items']) {
