@@ -229,7 +229,7 @@ export async function driveProductionScheduleRowCompletion(params: {
         const changed = changedPieces.length > 0;
         if (operationChanged && !changed) await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { version: { increment: 1 } } });
         if (changed) {
-          await tx.productionScheduleSessakuPiece.updateMany({ where: { pieceSetId: set.id }, data: { isCompleted: nextIsCompleted, completedAt: nextIsCompleted ? new Date() : null } });
+          await tx.productionScheduleSessakuPiece.updateMany({ where: { id: { in: changedPieces.map((piece) => piece.id) } }, data: { isCompleted: nextIsCompleted, completedAt: nextIsCompleted ? new Date() : null } });
           await tx.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { version: { increment: 1 } } });
         }
         const supplement = await tx.productionScheduleOrderSupplement.findFirst({ where: { csvDashboardRowId: row.id } });
