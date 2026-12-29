@@ -55,23 +55,6 @@ export async function registrationPolicyForDevice(
   return (await isNameAuthDevice(db, clientDeviceId)) ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
 }
 
-/**
- * 完了・公差外承認では、そのセッションに名前確認(許可した端末でだけ作れる)の記録があるときだけ
- * 「計測機器の使用前点検」を求めない。入力時の判定(名前確認で入れた記録だけを外す)とそろえる。
- */
-export async function registrationPolicyForSession(
-  db: Prisma.TransactionClient,
-  policy: SelfInspectionRegistrationRequirementPolicy,
-  sessionId: string
-): Promise<SelfInspectionRegistrationRequirementPolicy> {
-  if (!policy.requireMeasuringInstrumentTag) return policy;
-  const nameAuth = await db.selfInspectionMeasurementActorAuthentication.findFirst({
-    where: { sessionId, employeeNfcTagUidSnapshot: null },
-    select: { id: true }
-  });
-  return nameAuth ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
-}
-
 /** 確認時点の社員・端末・モードを不変に記録する。 */
 export async function createMeasurementActorAuthentication(
   db: Prisma.TransactionClient,

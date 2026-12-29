@@ -3,6 +3,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
 import { updateSelfInspectionRegistrationPolicy } from '../../services/part-measurement/self-inspection-registration-policy.service.js';
+import { saveInspectorEntry, saveInspectorJudgements } from '../../services/part-measurement/self-inspection/inspector-entry.js';
+import { createMeasurementActorAuthentication } from '../../services/part-measurement/self-inspection/measurement-actor-authentication.js';
+import { createSelfInspectionEntry } from '../../services/part-measurement/self-inspection/use-cases/operator-entry.js';
+import { completeSelfInspectionSession } from '../../services/part-measurement/self-inspection/use-cases/session-completion.js';
 import { createTestClientDevice, createTestEmployee } from './helpers.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
@@ -23,7 +27,7 @@ async function cleanSelfInspectionTables() {
   await prisma.partMeasurementTemplate.deleteMany({});
 }
 
-async function createSession(clientDeviceId: string) {
+async function createSession(clientDeviceId: string, count = 1) {
   const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const template = await prisma.partMeasurementTemplate.create({
     data: {
@@ -32,7 +36,7 @@ async function createSession(clientDeviceId: string) {
       resourceCd: `NAME-${suffix}`.slice(0, 30),
       name: `name auth ${suffix}`,
       selfInspectionMode: 'FIXED_COUNT',
-      selfInspectionFixedCount: 1,
+      selfInspectionFixedCount: count,
       items: {
         create: [{
           sortOrder: 0,
@@ -61,8 +65,8 @@ async function createSession(clientDeviceId: string) {
       resourceCd: template.resourceCd,
       fhincd: template.fhincd,
       fhinmei: '名前確認テスト品',
-      plannedQuantity: 1,
-      expectedEntryCount: 1,
+      plannedQuantity: count,
+      expectedEntryCount: count,
       startedAt: new Date(),
       clientDeviceId
     }
@@ -163,6 +167,98 @@ describe('self-inspection name authentication for tablets', () => {
       headers: { 'x-client-key': tablet.apiKey }
     });
     expect(completed.statusCode).toBe(200);
+  });
+
+  async function prepareMeasurements(count = 1) {
+    const { id: clientDeviceId } = await createTestClientDevice();
+    await prisma.clientDevice.update({ where: { id: clientDeviceId }, data: { selfInspectionNameAuthEnabled: true } });
+    const { session, templateItem } = await createSession(clientDeviceId, count);
+    const operator = await createTestEmployee();
+    const inspector = await createTestEmployee();
+    const templateItemId = templateItem.id;
+    async function authenticate(measurementMode: 'operator' | 'inspector', byName: boolean, employee: typeof operator) {
+      const auth = await createMeasurementActorAuthentication(prisma, session.id, {
+        clientDeviceId, measurementMode,
+        ...(byName ? { employeeId: employee.id } : { employeeTagUid: employee.nfcTagUid! })
+      });
+      return { clientDeviceId, measurementActorAuthenticationId: auth.id };
+    }
+    async function measure(entryIndex: number, byName: boolean, pending = false) {
+      return createSelfInspectionEntry(session.id, {
+        entryIndex, ...await authenticate('operator', byName, operator),
+        values: [{ templateItemId, value: pending ? '11' : '10', outOfToleranceAcknowledged: pending }]
+      });
+    }
+    async function inspect(byName: boolean, judgeByName?: boolean, samePerson = false) {
+      await prisma.selfInspectionSession.update({
+        where: { id: session.id },
+        data: {
+          decisionWorkflow: 'INSPECTOR_FINAL_JUDGEMENT',
+          recordApprovalRequiredAt: new Date(), inspectorRemeasurementRequiredAt: new Date()
+        }
+      });
+      const entry = await saveInspectorEntry(session.id, {
+        entryIndex: 0, ...await authenticate('inspector', byName, inspector),
+        values: [{ templateItemId, value: '10' }]
+      });
+      if (judgeByName === undefined) return;
+      const judge = samePerson ? inspector : await createTestEmployee();
+      await saveInspectorJudgements(session.id, entry.id, {
+        ...await authenticate('inspector', judgeByName, judge),
+        judgements: [{ templateItemId, inspectorMeasurementValueId: entry.values[0]!.id, judgementStatus: 'FINAL_OK' }]
+      });
+    }
+    async function complete() {
+      await updateSelfInspectionRegistrationPolicy({ requireMeasuringInstrumentTag: true });
+      return completeSelfInspectionSession(session.id);
+    }
+    return { measure, inspect, complete };
+  }
+
+  it('作業者が社員証なら検査員が名前でも作業者の点検を求める', async () => {
+    const { measure, inspect, complete } = await prepareMeasurements();
+    await updateSelfInspectionRegistrationPolicy({ requireMeasuringInstrumentTag: false });
+    await measure(0, false);
+    await inspect(true);
+    await expect(complete()).rejects.toThrow('入力件 1 の計測機器の使用前点検が未登録のため完了できません');
+  });
+
+  it('作業者と検査員がともに名前で確定したら完了できる', async () => {
+    const { measure, inspect, complete } = await prepareMeasurements();
+    await measure(0, true);
+    await inspect(true);
+    expect((await complete()).completedAt).toBeTruthy();
+  });
+
+  it('件0が名前でも社員証で確定した件1の点検を求める', async () => {
+    const { measure, complete } = await prepareMeasurements(2);
+    await measure(0, true);
+    await updateSelfInspectionRegistrationPolicy({ requireMeasuringInstrumentTag: false });
+    await measure(1, false);
+    await expect(complete()).rejects.toThrow('入力件 2 の計測機器の使用前点検が未登録のため完了できません');
+  });
+
+  it('名前で確定後に社員証で確定し直した件は点検を求める', async () => {
+    const { measure, complete } = await prepareMeasurements();
+    await measure(0, true);
+    await updateSelfInspectionRegistrationPolicy({ requireMeasuringInstrumentTag: false });
+    await measure(0, false);
+    await expect(complete()).rejects.toThrow('入力件 1 の計測機器の使用前点検が未登録のため完了できません');
+  });
+
+  it.each([false, true])('名前で測定後に社員証で最終判定しても免除する（同一人物=%s）', async (samePerson) => {
+    const { measure, inspect, complete } = await prepareMeasurements();
+    await measure(0, true, true);
+    await inspect(true, false, samePerson);
+    expect((await complete()).completedAt).toBeTruthy();
+  });
+
+  it.each([false, true])('社員証で測定後に名前で最終判定しても点検を求める（同一人物=%s）', async (samePerson) => {
+    const { measure, inspect, complete } = await prepareMeasurements();
+    await measure(0, true, true);
+    await updateSelfInspectionRegistrationPolicy({ requireMeasuringInstrumentTag: false });
+    await inspect(false, true, samePerson);
+    await expect(complete()).rejects.toThrow('検査員入力件 1 の計測機器の使用前点検が未登録のため完了できません');
   });
 
   it('rejects name authentication from kiosks, disabled devices and unknown keys', async () => {

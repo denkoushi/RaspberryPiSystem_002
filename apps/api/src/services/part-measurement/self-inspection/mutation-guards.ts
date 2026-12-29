@@ -218,6 +218,44 @@ export async function assertAllEntriesReviewReady(
   }
 }
 
+async function loadEntryRegistrationPolicy(
+  db: Prisma.TransactionClient,
+  sessionId: string,
+  mode: 'OPERATOR' | 'INSPECTOR',
+  policy: SelfInspectionRegistrationRequirementPolicy
+) {
+  const confirmations = policy.requireMeasuringInstrumentTag
+    ? await db.selfInspectionMeasurementOperation.findMany({
+        where: { sessionId, mode, operationKind: 'ENTRY_CONFIRMED', entryIndex: { not: null } },
+        orderBy: { occurredAt: 'desc' },
+        select: {
+          entryIndex: true,
+          occurredAt: true,
+          authentication: { select: { employeeId: true, employeeNfcTagUidSnapshot: true } }
+        }
+      })
+    : [];
+  const byIndex = new Map<number, typeof confirmations>();
+  for (const operation of confirmations) {
+    if (operation.entryIndex === null) continue;
+    const history = byIndex.get(operation.entryIndex) ?? [];
+    history.push(operation);
+    byIndex.set(operation.entryIndex, history);
+  }
+  return (entryIndex: number, employeeId: string | null, judged = false) => {
+    const history = byIndex.get(entryIndex);
+    // 最終判定は一度だけで、判定後は再測定できない。判定分を除いて測定者と照合する。
+    const index = judged ? 1 : 0;
+    const measurement = history?.[index];
+    if (!employeeId || !measurement || measurement.authentication.employeeNfcTagUidSnapshot !== null) return policy;
+    if (mode === 'INSPECTOR' && measurement.authentication.employeeId !== employeeId) return policy;
+    // 確定の順序が分からないときは免除しない。
+    if (history?.[index + 1]?.occurredAt.getTime() === measurement.occurredAt.getTime() ||
+        (judged && history?.[0]?.occurredAt.getTime() === measurement.occurredAt.getTime())) return policy;
+    return { requireMeasuringInstrumentTag: false };
+  };
+}
+
 export async function assertAllEntriesHaveRegistration(
   db: Prisma.TransactionClient,
   sessionId: string,
@@ -232,11 +270,12 @@ export async function assertAllEntriesHaveRegistration(
       _count: { select: { instrumentUsages: true } }
     }
   });
+  const policyForEntry = await loadEntryRegistrationPolicy(db, sessionId, 'OPERATOR', registrationPolicy);
   for (const entry of entries) {
     if (
       !isSelfInspectionLotEntryRegistrationCompleteForPolicy(
         { ...entry, measuringInstrumentUsageCount: entry._count.instrumentUsages },
-        registrationPolicy
+        policyForEntry(entry.entryIndex, entry.createdByEmployeeId)
       )
     ) {
       const missing = entry.createdByEmployeeId
@@ -264,9 +303,10 @@ export async function assertAllInspectorEntriesHaveRegistration(
       entryIndex: true,
       inspectorEmployeeId: true,
       measuringInstrumentId: true,
-      _count: { select: { instrumentUsages: true } }
+      _count: { select: { instrumentUsages: true, values: { where: { finalJudgementStatus: { not: null } } } } }
     }
   });
+  const policyForEntry = await loadEntryRegistrationPolicy(db, sessionId, 'INSPECTOR', registrationPolicy);
   for (const entry of entries) {
     if (
       !isSelfInspectionLotEntryRegistrationCompleteForPolicy(
@@ -275,7 +315,7 @@ export async function assertAllInspectorEntriesHaveRegistration(
           measuringInstrumentId: entry.measuringInstrumentId,
           measuringInstrumentUsageCount: entry._count.instrumentUsages
         },
-        registrationPolicy
+        policyForEntry(entry.entryIndex, entry.inspectorEmployeeId, entry._count.values > 0)
       )
     ) {
       const missing = entry.inspectorEmployeeId
