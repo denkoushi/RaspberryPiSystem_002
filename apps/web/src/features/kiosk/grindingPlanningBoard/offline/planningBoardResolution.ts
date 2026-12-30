@@ -28,16 +28,29 @@ type BoardPayload = Exclude<Operation, { operationType: 'resource-capacity' | 'r
 export const MAX_REBUILDS = 10;
 const page = crypto.randomUUID();
 let offset: number | undefined;
+const CLOCK_TOLERANCE_MS = 60_000;
+/** Server time minus the device clock, kept only while the two roughly agree. */
+let clockOffset: number | undefined;
 export const stamp = () => ({ page, tick: performance.now() });
 export function operationTime(mark?: Operation['stamp']) {
   if (mark?.page === page && offset != null) return Math.round(offset + mark.tick);
 }
+/**
+ * When the operator made this edit. The elapsed-time clock ends with its page, so an edit from an earlier page
+ * falls back to the device clock. A clock that disagrees with the server leaves the time unknown.
+ */
+export function editTime({ stamp: mark, createdAt }: Pick<Operation, 'stamp' | 'createdAt'>) {
+  if (!mark || mark.page === page) return operationTime(mark);
+  if (clockOffset != null && createdAt <= Date.now()) return Math.round(createdAt + clockOffset);
+}
 
 export async function readTimes(site: string, keys: string[]) {
-  const start = performance.now();
+  const start = performance.now(), startedAt = Date.now();
   const { data } = await api.post<BoardTargetTimes>('/kiosk/production-schedule/grinding-planning-board/target-times', { keys });
   if (data.siteKey !== site || !Number.isFinite(data.serverTime) || !data.times) throw new Error('Invalid target times');
   offset = data.serverTime - (start + performance.now()) / 2;
+  const ahead = data.serverTime - (startedAt + Date.now()) / 2;
+  clockOffset = Math.abs(ahead) <= CLOCK_TOLERANCE_MS ? ahead : undefined;
   return data;
 }
 
@@ -147,7 +160,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     Object.assign(times, page.times);
     page.own?.forEach(key => own.add(key));
   }
-  op.operatedAt ??= operationTime(op.stamp);
+  op.operatedAt ??= editTime(op);
   const old = rows(base), now = rows(board);
   const result: LatestSettings & { board: Board; retry: boolean; conflicted: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, conflicted: false, reason: op.error ?? 'version' };
   const comparisons: NonNullable<Operation['comparisons']> = [];
