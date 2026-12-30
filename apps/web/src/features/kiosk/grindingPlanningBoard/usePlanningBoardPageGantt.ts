@@ -534,7 +534,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     if (previous.testBarUndo) { tests.undo(previous, forget); return; }
     const placed = legacy ? undefined : placements.undo(previous.orders[0], shelf?.onSaved ?? forget,
       () => restoreResourceOrder(previous, shelf, true), id => hasPendingSeiban(id, true));
-    if (placed !== undefined) { reportOrder(placed, 'undo'); return placed === true; }
+    if (placed !== undefined) { reportOrder(placed, previous.restoreResources?.length ? 'restore' : 'undo'); return placed === true; }
     let restoredItems = currentItemsRef.current;
     const lanesWithoutBulk = new Set(previous.restoreResources?.flatMap(restore => !restore.skipBulk ? [] : [restore.resourceCd ?? '未設定']));
     const orders = shelf ? [shelf.order] : previous.orders;
