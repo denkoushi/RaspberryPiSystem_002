@@ -4,6 +4,10 @@ export type AdjacencyValidationResult =
   | { ok: true; normalizedIndices: number[] }
   | { ok: false; reason: string };
 
+function isCellIndex(index: number, gridSize: number): boolean {
+  return Number.isInteger(index) && index >= 0 && index < gridSize * gridSize;
+}
+
 /**
  * セル index 集合が grid 内・非空・隣接矩形であることを検証する。
  */
@@ -14,10 +18,9 @@ export function validateAdjacentRectangle(
   if (cellIndices.length === 0) {
     return { ok: false, reason: 'EMPTY_CELLS' };
   }
-  const maxIndex = gridSize * gridSize - 1;
   const unique = [...new Set(cellIndices)].sort((a, b) => a - b);
   for (const idx of unique) {
-    if (!Number.isInteger(idx) || idx < 0 || idx > maxIndex) {
+    if (!isCellIndex(idx, gridSize)) {
       return { ok: false, reason: 'OUT_OF_BOUNDS' };
     }
   }
@@ -45,10 +48,7 @@ export function validateAdjacentRectangle(
 /** 2 セルが辺で隣接しているか */
 export function areOrthogonallyAdjacent(a: number, b: number, gridSize: number): boolean {
   if (!Number.isInteger(gridSize) || gridSize < 1) return false;
-  const cellCount = gridSize * gridSize;
-  if (!Number.isInteger(a) || a < 0 || a >= cellCount || !Number.isInteger(b) || b < 0 || b >= cellCount) {
-    return false;
-  }
+  if (!isCellIndex(a, gridSize) || !isCellIndex(b, gridSize)) return false;
   const pa = indexToRc(a, gridSize);
   const pb = indexToRc(b, gridSize);
   const dr = Math.abs(pa.r - pb.r);
