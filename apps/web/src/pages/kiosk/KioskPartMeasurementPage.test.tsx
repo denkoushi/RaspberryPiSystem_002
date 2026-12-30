@@ -143,3 +143,34 @@ it.each(['resume_draft', 'created_draft'])('does not navigate after editing the 
   expect(screen.getByRole('button', { name: '日程を照会' })).toBeEnabled();
   expect(screen.getByLabelText('製造order番号')).toHaveValue('new');
 });
+
+it('does not open the old order while the barcode reader is open', async () => {
+  const old = Promise.withResolvers<unknown>();
+  resolveTicket.mockReturnValueOnce(old.promise);
+  render(<MemoryRouter><KioskPartMeasurementPage /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText('製造order番号'), { target: { value: 'order' } });
+  fireEvent.click(screen.getByRole('button', { name: '日程を照会' }));
+  fireEvent.click(screen.getByRole('button', { name: 'バーコード' }));
+  await act(async () => old.resolve({ selected: candidate, processGroup: 'cutting' }));
+  expect(findOrOpen).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '読み取り完了' })).toBeInTheDocument();
+});
+
+it('stays on the finalized list when the previous sheet opens after leaving', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  resolveTicket.mockResolvedValue({ selected: candidate, processGroup: 'cutting' });
+  findOrOpen.mockReturnValueOnce(pending.promise);
+  render(<MemoryRouter><Routes>
+    <Route path="/" element={<KioskPartMeasurementPage />} />
+    <Route path="/kiosk/part-measurement/finalized" element={<p>確定一覧</p>} />
+    <Route path="/kiosk/part-measurement/edit/original-draft" element={<p>元の記録表</p>} />
+  </Routes></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText('製造order番号'), { target: { value: 'order' } });
+  fireEvent.click(screen.getByRole('button', { name: '日程を照会' }));
+  await waitFor(() => expect(findOrOpen).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole('link', { name: '確定記録の閲覧' }));
+  await screen.findByText('確定一覧');
+  await act(async () => pending.resolve({ mode: 'created_draft', sheet: draft }));
+  expect(screen.getByText('確定一覧')).toBeInTheDocument();
+  expect(listDrafts).toHaveBeenCalledTimes(1);
+});

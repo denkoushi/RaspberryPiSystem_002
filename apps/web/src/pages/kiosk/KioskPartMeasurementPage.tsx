@@ -29,6 +29,7 @@ import {
   loadPartMeasurementProcessGroup,
   savePartMeasurementProcessGroup
 } from '../../features/part-measurement/processGroupStorage';
+import { useMountedRef } from '../../lib/useMountedRef';
 
 import type {
   PartMeasurementProcessGroup,
@@ -64,7 +65,7 @@ export function KioskPartMeasurementPage() {
 
   const lookupVersion = useRef(0);
   const draftVersion = useRef(0);
-  const mounted = useRef(false);
+  const mounted = useMountedRef();
   const invalidateLookup = useCallback(() => {
     lookupVersion.current += 1;
     setResolving(false);
@@ -72,13 +73,9 @@ export function KioskPartMeasurementPage() {
     setMessage(null);
   }, []);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      lookupVersion.current += 1;
-      draftVersion.current += 1;
-    };
+  useEffect(() => () => {
+    lookupVersion.current += 1;
+    draftVersion.current += 1;
   }, []);
 
   useEffect(() => {
@@ -284,7 +281,7 @@ export function KioskPartMeasurementPage() {
               className="w-full text-slate-900"
             />
           </label>
-          <Button type="button" variant="secondary" onClick={() => setScanOpen(true)}>
+          <Button type="button" variant="secondary" onClick={() => { if (busy) invalidateLookup(); setScanOpen(true); }}>
             バーコード
           </Button>
           <Button type="button" variant="primary" onClick={() => void handleResolve()} disabled={busy}>
