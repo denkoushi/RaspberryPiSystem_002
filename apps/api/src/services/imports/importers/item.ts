@@ -135,6 +135,7 @@ export class ItemCsvImporter implements CsvImporter {
 
     // 各行をループ処理
     await prisma.$transaction(async (tx) => {
+      const clearedTags = new Set<string>();
       if (replaceExisting) {
         // 参照を切らない。旧バックアップの同一管理番号も残して、復元できない説明を維持する。
         const keepDescriptions = itemRows.filter(row => row.preserveDescription).map(row => row.itemCode);
@@ -152,13 +153,13 @@ export class ItemCsvImporter implements CsvImporter {
             where: { itemCode: { in: itemRows.map(row => row.itemCode) }, nfcTagUid: { not: null } },
             select: { itemCode: true, nfcTagUid: true }
           });
-          const moving = tagged.filter(item => {
+          for (const item of tagged) {
             const owner = itemNfcTagUidMap.get(item.nfcTagUid?.trim() ?? '')?.[0];
-            return owner !== undefined && owner !== item.itemCode;
-          });
-          if (moving.length > 0) {
+            if (owner !== undefined && owner !== item.itemCode) clearedTags.add(item.itemCode);
+          }
+          if (clearedTags.size > 0) {
             await tx.item.updateMany({
-              where: { itemCode: { in: moving.map(item => item.itemCode) } },
+              where: { itemCode: { in: [...clearedTags] } },
               data: { nfcTagUid: null }
             });
           }
@@ -207,6 +208,7 @@ export class ItemCsvImporter implements CsvImporter {
             where: { itemCode: row.itemCode },
             data: diff.data
           });
+          clearedTags.delete(row.itemCode);
           result.updated += 1;
         } else {
           // 作成処理
@@ -229,6 +231,8 @@ export class ItemCsvImporter implements CsvImporter {
           result.created += 1;
         }
       }
+      // タグを外しただけの工具も、他の列を更新した工具と重複せずに数える。
+      result.updated += clearedTags.size;
     }, {
       timeout: 30000,
       isolationLevel: 'ReadCommitted'

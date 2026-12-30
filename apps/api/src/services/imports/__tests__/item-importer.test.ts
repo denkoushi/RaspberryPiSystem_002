@@ -6,7 +6,7 @@ import { ItemCsvImporter } from '../importers/item.js';
 
 const mocks = vi.hoisted(() => ({
   outsideDeleteMany: vi.fn(),
-  item: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
+  item: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
   machineNfcTag: { findUnique: vi.fn() },
   inventoryNfcTag: { findFirst: vi.fn() },
   transactionOptions: vi.fn(),
@@ -220,6 +220,19 @@ describe('ItemCsvImporter.import', () => {
     expect(mocks.item.deleteMany).toHaveBeenCalledWith({
       where: { loans: { none: {} }, mobilePlacementEvents: { none: {} } }
     });
+  });
+
+  it.each(['スパナ', '新名称'])('counts a tag donor exactly once on replacement (name: %s)', async name => {
+    mocks.item.findMany.mockResolvedValue([{ itemCode: 'TO0001', nfcTagUid: '04AA' }]);
+    mocks.item.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(existingItem());
+    const summary = await importer().import([
+      { itemCode: 'TO0002', name: '新規', nfcTagUid: '04AA' },
+      { itemCode: 'TO0001', name, nfcTagUid: '' }
+    ], true);
+    expect(mocks.item.updateMany).toHaveBeenCalledWith({
+      where: { itemCode: { in: ['TO0001'] } }, data: { nfcTagUid: null }
+    });
+    expect(summary).toEqual({ processed: 2, created: 1, updated: 1 });
   });
 
   it('keeps existing descriptions when restoring a legacy CSV without replacement', async () => {
