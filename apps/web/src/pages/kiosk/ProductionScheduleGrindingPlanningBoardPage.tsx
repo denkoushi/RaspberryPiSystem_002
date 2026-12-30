@@ -702,7 +702,7 @@ export function PlanningBoardPage() {
         orderPreview={orderPreview} previewPending={writeQueue.pending || writeQueue.blocked}
         onChangeOrderMethod={changeOrderMethod} onApplyOrder={applyResourceOrder} onCancelOrder={() => { if (gate.attemptLocal()) setOrderPreview(null); }}
         onProposeOrder={proposeResourceOrder} onSortDue={sortResourceOrdersByDue} onUndoOrder={undoResourceOrder}
-        orderDisabled={orderActionsDisabled} canUndoOrder={Boolean(lastResourceOrder)} overlapCount={ganttLayout.overlapCount} onNextOverlap={gantt.scrollToNextOverlap}
+        orderDisabled={orderActionsDisabled} orderSaving={writeQueue.pending || gantt.capacityPending} canUndoOrder={Boolean(lastResourceOrder)} overlapCount={ganttLayout.overlapCount} onNextOverlap={gantt.scrollToNextOverlap}
         plant={plant} onPlantChange={(value) => requestScopeChange('plant', applyPlant.bind(null, plant, value, changePlant))}
         scheduleSource={scheduleSource} category={category} view={view} onScheduleSourceChange={(value) => requestScopeChange('source', changeScheduleSource.bind(null, value), { scheduleSource: value })}
         status={status} allocation={allocation}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Suspense, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,6 +33,34 @@ describe('PlanningBoardToolbar forward controls', () => {
       expect(screen.queryByRole('button', { name: '今日の分の終わりを表示' })).toBeNull();
     } finally {
       localStorage.removeItem(DAY_GOAL_STORAGE_KEY);
+    }
+  });
+
+  it('marks only the buttons locked by saving, after one second', () => {
+    vi.useFakeTimers();
+    try {
+      const marked = () => [...document.querySelectorAll('.animate-spin')].map((mark) => mark.previousElementSibling?.textContent || mark.previousElementSibling?.getAttribute('aria-label'));
+      const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+      const values = { ...props(), orderDisabled: true, orderSaving: true };
+      const { rerender } = render(<PlanningBoardToolbar {...values} />);
+      wait(999);
+      expect(marked()).toEqual([]);
+      wait(1);
+      expect(marked()).toEqual(['固定', '並べ替え', '納期順', '↶ 戻す']);
+      rerender(<PlanningBoardToolbar {...values} orderDisabled={false} orderSaving={false} />);
+      expect(marked()).toEqual([]);
+      rerender(<PlanningBoardToolbar {...values} orderSaving={false} />);
+      wait(1000);
+      expect(marked()).toEqual([]);
+      rerender(<PlanningBoardToolbar {...values} canUndoOrder={false} />);
+      wait(1000);
+      expect(marked()).toEqual(['固定', '並べ替え', '納期順']);
+      const metrics = { lateCount: 2, waitMinutes: 120 };
+      rerender(<PlanningBoardToolbar {...values} previewPending orderPreview={{ before: metrics, after: metrics }} />);
+      wait(1000);
+      expect(marked()).toEqual(['適用', 'やめる']);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
