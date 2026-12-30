@@ -5,7 +5,9 @@ import sharp from 'sharp';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { hasJpegMagic } from '../../lib/jpeg-magic.js';
+import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { getFileStorageRuntime } from '../file-storage/file-storage-runtime.js';
 
@@ -117,7 +119,13 @@ export async function readMobileScanFrame(id: string, variant: 'crop' | 'full' |
   const row = await prisma.mobileScanFrame.findUnique({ where: { id }, select: { fullKey: true, cropKey: true } });
   const key = variant.startsWith('crop') ? row?.cropKey : row?.fullKey;
   if (!key) throw new ApiError(404, '写真がありません');
-  const bytes = await getFileStorageRuntime().store.read(key, { verifyIntegrity: true });
+  const bytes = await getFileStorageRuntime().store.read(key, { verifyIntegrity: true }).catch((error: unknown) => {
+    if (isMissingFileError(error)) {
+      logger.error({ frameId: id, variant }, 'mobile_scan_frame_file_missing');
+      throw new ApiError(404, '写真がありません');
+    }
+    throw error;
+  });
   return variant.endsWith('-thumb')
     ? sharp(bytes).resize({ width: 160, height: 160, fit: 'inside', withoutEnlargement: true }).jpeg().toBuffer()
     : bytes;

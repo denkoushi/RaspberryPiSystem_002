@@ -447,6 +447,17 @@ describe('KioskLayout deploy status handling', () => {
     expect(handle).toBeVisible();
   });
 
+  it.each([
+    ['/kiosk/mobile-placement/schedule-seibans', 'z-[41]'],
+    ['/kiosk/mobile-placement/schedule-seibans/S001', 'z-[41]'],
+    ['/kiosk/call', 'z-40']
+  ])('places the handle above the standalone schedule only on its routes (%s)', (path, layer) => {
+    revealMode.real = true;
+    deployStatus = { isMaintenance: false };
+    render(<MemoryRouter initialEntries={[path]}><KioskLayout /></MemoryRouter>);
+    expect(screen.getByRole('button', { name: 'メニューを開く' })).toHaveClass(layer);
+  });
+
   it('reveals on handle hover and closes after leave or outside pointerdown', () => {
     vi.useFakeTimers();
     revealMode.real = true;

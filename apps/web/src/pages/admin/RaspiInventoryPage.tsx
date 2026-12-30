@@ -358,7 +358,7 @@ export function RaspiInventoryPage({ accessPassword }: { accessPassword?: string
         ))}
       </section> : null}
 
-      <div className="grid items-start gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
       <section className="rounded-lg border border-white/15 bg-slate-900/60 p-4">
         <h2 className="text-lg font-bold">登録レビュー</h2>
         {imports.length === 0 ? <p className="mt-3 text-sm text-white/60">保留中の候補はありません。</p> : (

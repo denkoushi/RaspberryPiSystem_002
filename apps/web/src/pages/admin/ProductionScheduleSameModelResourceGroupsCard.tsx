@@ -31,8 +31,8 @@ export function ProductionScheduleSameModelResourceGroupsCard() {
     }
   };
   return <Card title="同型機の組"><div className="space-y-3">
-    <div className="flex items-center gap-2"><label htmlFor="same-model-location" className="text-sm">工場</label>
-      <select id="same-model-location" value={location} disabled={mutation.isPending || !sites.length} onChange={(event) => setSelectedSite(event.target.value)} className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm">
+    <div className="flex items-center gap-2"><label htmlFor="same-model-location" className="shrink-0 text-sm">工場</label>
+      <select id="same-model-location" value={location} disabled={mutation.isPending || !sites.length} onChange={(event) => setSelectedSite(event.target.value)} className="min-w-0 max-w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm">
         {sites.map((site) => <option key={site.key} value={site.key}>{site.displayName}</option>)}
       </select></div>
     {groups.map((group, index) => <div key={index} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-300 p-2">
@@ -40,7 +40,7 @@ export function ProductionScheduleSameModelResourceGroupsCard() {
         <b className="font-mono">{cd}</b>{resources.find((resource) => resource.resourceCd === cd)?.resourceName}
         <button type="button" aria-label={`${cd}を外す`} disabled={busy} onClick={() => change(index, group.filter((value) => value !== cd))}>×</button>
       </span>)}
-      <select aria-label={`${index + 1}組に機械を追加`} value="" disabled={busy} onChange={(event) => { if (event.target.value) change(index, [...group, event.target.value]); }} className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm">
+      <select aria-label={`${index + 1}組に機械を追加`} value="" disabled={busy} onChange={(event) => { if (event.target.value) change(index, [...group, event.target.value]); }} className="min-w-0 max-w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm">
         <option value="">＋機械</option>{resources.filter((resource) => !used.has(resource.resourceCd)).map((resource) => <option key={resource.resourceCd} value={resource.resourceCd}>{resource.resourceCd} {resource.resourceName}</option>)}
       </select>
       <Button type="button" variant="danger" className="ml-auto" disabled={busy} onClick={() => setGroups(groups.filter((_, i) => i !== index))}>削除</Button>

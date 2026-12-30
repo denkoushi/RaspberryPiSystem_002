@@ -332,8 +332,8 @@ export function ProcedureManualWorkshop() {
   const actionColumn = `${maxActionButtons * 44 + (maxActionButtons - 1) * 4}px`;
   const usageColumn = filteredItems.some(item => item.otherAssignments.length > 0) ? '180px' : '0px';
   const approvalColumn = filteredItems.some(item => item.draftRevision || item.approval) ? '150px' : '0px';
-  return <div className="grid min-h-0 flex-1 grid-rows-[64px_minmax(0,1fr)] bg-[#0f1317] text-[#eef3f6]" data-testid="procedure-manuals-workshop">
-    <header className="flex items-center gap-4 border-b border-[#27313b] bg-[#161c22] px-5">
+  return <div className="grid min-h-0 min-w-0 flex-1 grid-rows-[64px_minmax(0,1fr)] overflow-auto bg-[#0f1317] text-[#eef3f6]" data-testid="procedure-manuals-workshop">
+    <header className="flex items-center gap-4 whitespace-nowrap border-b border-[#27313b] bg-[#161c22] px-5">
       <h1 className="text-[26px] font-black tracking-widest">要領書</h1>
       <span className="inline-flex h-10 items-center gap-2 rounded-full bg-[#f6b93b29] px-3.5 text-[19px] font-bold text-[#f6b93b]"><svg aria-hidden="true" className="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></svg>作る・直す</span>
       <div className="ml-auto flex gap-4">
@@ -372,7 +372,7 @@ export function ProcedureManualWorkshop() {
             </div>
             <input type="search" aria-label="名前で絞り込み" placeholder="名前で絞り込み" value={nameFilter} onChange={event => setNameFilter(event.target.value)} className="h-11 w-[260px] rounded-lg border border-[#344252] bg-white px-3 text-lg text-[#0f1317] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7cc4ff]" />
           </div>
-          <div role="table" aria-label={process ? shortName(process) : '全工程'} className="min-w-[1100px]">
+          <div role="table" aria-label={process ? shortName(process) : '全工程'} className="relative min-w-[1100px]">
           <div role="row" className="sr-only">
             {['品名', '品番', '工程', '作業', '補足', '状態', '他の使用先', '担当・承認', 'ページ', '操作'].map(label => <div role="columnheader" key={label}>{label}</div>)}
           </div>

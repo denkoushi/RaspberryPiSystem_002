@@ -117,6 +117,24 @@ export async function until(label, read, ok = Boolean, timeoutMs = 30_000) {
   throw new Error(`${label}: ${timeoutMs / 1000}秒待っても満たされません(最後の値 ${JSON.stringify(last)})`);
 }
 
+/** 管理画面を開く。ログインを求められたら admin で入って開き直す */
+export async function openAdmin(dev, path, ready) {
+  await dev.goto(path);
+  const user = dev.page.getByLabel('ユーザー名');
+  await until('画面かログイン', async () => (await user.isVisible()) || (await ready.isVisible()), Boolean, 30_000);
+  if (await user.isVisible()) {
+    await user.fill('admin');
+    try {
+      await dev.page.getByLabel('パスワード').fill(process.env.ADMIN_PASSWORD);
+      await dev.page.getByRole('checkbox').check(); // 「7日間…維持する」。付けないと、開き直すたびにログアウトする
+      await dev.page.getByRole('button', { name: 'ログイン' }).click();
+      await until('ログイン', () => dev.page.url(), (u) => !u.includes('/login'), 30_000);
+    } catch { throw new Error('流せず: admin でログインできない'); } // 元のエラーには入力値が出ることがあるので捨てる
+    // ログインすると、元の画面へ自動で戻る
+  }
+  await ready.waitFor({ timeout: 30_000 });
+}
+
 /** 開いたままの端末を全部閉じる(台本が途中で落ちても、次の端末が同じ口を使えるように) */
 export async function closeOpen() {
   for (const d of [...open.values()])  await d.close().catch(() => {});

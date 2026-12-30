@@ -267,18 +267,9 @@ export class PhotoProcessAnnotationService {
       select: { id: true },
     });
     if (!published) throw photoNotFound();
-    const asset = await this.readSourceImage(assetId);
+    const asset = await this.reader().readAsset(assetId);
     if (!asset) throw photoNotFound();
     return { bytes: asset.bytes, mimeType: asset.asset.mimeType };
-  }
-
-  private async readSourceImage(assetId: string) {
-    try {
-      return await this.reader().readAsset(assetId);
-    } catch (error) {
-      if (isMissingFileError(error)) return null;
-      throw error;
-    }
   }
 
   async readRetainedImage(sha256: string) {
@@ -316,7 +307,7 @@ export class PhotoProcessAnnotationService {
       photo.publishedVersionId === publishedVersionId && photo.step === step && photo.assetId === assetId,
     );
     if (live) {
-      const image = await this.readSourceImage(assetId);
+      const image = await this.reader().readAsset(assetId);
       if (image) {
         if (image.asset.sha256 !== sha256) throw new ApiError(409, '写真が変更されました');
         // Use the stored fingerprint, not the request value, for the storage key.
