@@ -301,6 +301,8 @@ w=\"application_name='$1'\"; q \"select pg_cancel_backend(pid) from pg_stat_acti
 part_abort() { remote _dump-abort || true; attempt_failed; }
 refresh_exit() { dump_cleanup "$APP_NAME"; part_abort; }
 attempt_failed() { remote _refresh-status attempt=failed || true; }
+DRAWINGS=skipped
+attempt_ok() { remote _refresh-status "drawings=$DRAWINGS" attempt=ok || true; } # 写しは受け取れた
 jst_secs() { local t; t=$(TZ=Asia/Tokyo date +%H:%M:%S); echo $((10#${t:0:2} * 3600 + 10#${t:3:2} * 60 + 10#${t:6:2})); }
 
 # 検査図面の画像2フォルダを、PC に無いファイルだけ送る。$1 秒以内
@@ -330,7 +332,7 @@ sync_drawings() {
 }
 
 cmd_refresh() {
-  local secs left rc rcs drawings
+  local secs left rc rcs
   once refresh-data
   secs=$(jst_secs)
   ((secs < 22 * 3600 + 40 * 60)) || fail3 "22:40 JST を過ぎているので、始めません"
@@ -363,18 +365,18 @@ cmd_refresh() {
     fail3 "写しを受け取れませんでした(終了 ${rcs[*]})。前の写しを使い続けます"
   fi
   remote _dump-commit || fail3 "受け取った写しは使えません。前の写しを使い続けます"
-  ON_EXIT=''
-  drawings=skipped
+  ON_EXIT=attempt_ok
   if [[ -z ${VERIFICATION_DUMP_SOURCE:-} ]]; then
     left=$((23 * 3600 - $(jst_secs)))
     if ((left > 60)); then
-      if sync_drawings "$left"; then drawings=ok; else
-        drawings=failed
+      DRAWINGS=failed # 途中で止められたときも、送れなかったと残す
+      if sync_drawings "$left"; then DRAWINGS=ok; else
         echo "[kenshoba] 図面の画像は送れませんでした(写しは受け取り済み)" >&2
       fi
     fi
   fi
-  remote _refresh-status "drawings=$drawings" attempt=ok || true
+  ON_EXIT=''
+  attempt_ok
   rc=0
   remote refresh-apply || rc=$?
   return "$rc"

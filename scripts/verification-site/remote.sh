@@ -136,14 +136,14 @@ dump_sig() { stat -c '%Y:%s' "$1" 2>/dev/null || true; }
 # 今ある写しの状態を refresh-status.json に書く(DGX の検証場が、写しを同期してよいかと古さを見る)。引数は変える項目だけ(committed / drawings=… / attempt=…)
 # status は loaded・rejected から毎回作る。写しの取り直しの後に、追いつき(follow)で入ることも断られることもあるため
 refresh_status() ( # 取り直しの途中に follow が入れ替えることもあるので、鍵を取ってから読んで書く
-  local sig status=pending
+  local sig status=ok
   mkdir -p "$DUMP_DIR"
   exec 6>"$DUMP_DIR/status.lock"
   flock 6
   sig=$(dump_sig "$DUMP_DIR/latest.dump")
   if [[ -z $sig ]]; then status=none
+  elif data_pending; then status=pending
   elif [[ $sig == "$(cat "$DUMP_DIR/rejected" 2>/dev/null)" ]]; then status=rejected
-  elif [[ $sig == "$(cat "$K/dump/loaded" 2>/dev/null)" ]]; then status=ok
   fi
   python3 - "$DUMP_DIR" "$sig" "$status" "$@" <<'PY' || echo "[kenshoba] refresh-status.json を書けませんでした" >&2
 import datetime, hashlib, json, os, sys
@@ -163,7 +163,9 @@ else:  # 写しが替わった
     if sig:
         with open(os.path.join(folder, "latest.dump"), "rb") as f:
             new["sha256"] = hashlib.file_digest(f, "sha256").hexdigest()
-        new["size"] = int(sig.split(":")[1])
+        mtime, new["size"] = map(int, sig.split(":"))
+        # 確定した時刻の記録が無い写しは、受け取り終えた時刻(ファイルの更新時刻)で古さを見る
+        new["dumpCommittedAt"] = datetime.datetime.fromtimestamp(mtime).astimezone().isoformat(timespec="seconds")
 new["lastAttempt"] = old.get("lastAttempt")
 for change in changes:
     key, _, value = change.partition("=")
@@ -328,8 +330,9 @@ check_counts() { # 戻した写し(genpon_new)の主な表の行が、今の gen
 
 # 写しを戻し、秘密を検証用の値へ替える。最後まで通った物だけを genpon と呼ぶ(途中で落ちた写しを次の up が使わないように)
 restore_data() { # restore_data [dump] [check]: check のとき、入れ替える前に行の数を今の genpon と比べる
-  local dump=${1:-$(default_dump)}
+  local dump=${1:-$(default_dump)} sig
   [[ -r $dump ]] || die "dump を読めません: $dump"
+  sig=$(dump_sig "$dump") # 戻している間に次の写しへ替わることがあるので、先に取っておく
   ensure_pod
   ensure_pg
   pg -d postgres -c 'drop database if exists genpon_new with (force)' -c 'create database genpon_new'
@@ -356,7 +359,13 @@ restore_data() { # restore_data [dump] [check]: check のとき、入れ替え�
   fi
   pg -d genpon_new -c analyze
   pg -d postgres -c 'drop database if exists genpon with (force)' -c 'alter database genpon_new rename to genpon'
-  [[ $dump != "$DUMP_DIR/latest.dump" ]] || { dump_sig "$dump" >"$LOADED"; [[ $SITE != 1 ]] || refresh_status; }
+  [[ $dump != "$DUMP_DIR/latest.dump" ]] || {
+    echo "$sig" >"$LOADED"
+    if [[ $SITE == 1 ]]; then
+      [[ $sig != "$(cat "$DUMP_DIR/rejected" 2>/dev/null)" ]] || rm -f "$DUMP_DIR/rejected" # 断った写しを、手の data で入れた
+      refresh_status
+    fi
+  }
 }
 
 cmd_data() {
@@ -493,7 +502,7 @@ keep_api_log() {
 }
 
 cmd_up() {
-  local sha=${1:-} name=${2:-} keep=0 mode=manual arg rc=0
+  local sha=${1:-} name=${2:-} keep=0 mode=manual arg rc=0 sig
   shift 2 || true
   for arg in "$@"; do
     case $arg in
@@ -520,11 +529,12 @@ cmd_up() {
   ensure_pg
   assert_isolated
   write_env_files
+  sig=$(dump_sig "$DUMP_DIR/latest.dump")
   if [[ $FOLLOW == 1 ]] && data_pending; then # 新しい写しが届いている。断られたら前の写しのまま続ける
     if bash "$SELF" _restore "$DUMP_DIR/latest.dump" check; then # 別の bash で流す(if の中だと途中の失敗で止まらないため)
       keep=0
     else
-      dump_sig "$DUMP_DIR/latest.dump" >"$DUMP_DIR/rejected"
+      echo "$sig" >"$DUMP_DIR/rejected"
       refresh_status
       echo "[kenshoba] !!!! 新しい写しは使えませんでした。前の写しのまま動かします(次の新しい写しが届くまで試しません)" >&2
       rc=4
