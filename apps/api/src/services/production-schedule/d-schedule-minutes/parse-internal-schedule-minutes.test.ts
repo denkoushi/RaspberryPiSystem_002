@@ -32,6 +32,46 @@ describe('internal schedule minutes parser', () => {
     ], warnings: [] });
   });
 
+  it('reads outsourced assembly between matching headers with the same date and alias rules', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【 外注 組立 】']);
+    sheet.addRow(['ZX000001(YY000001)', null, null, null, '12/28', '11/17', '12/29']);
+    sheet.addRow(['ZX000002', null, null, null, null, '11/20完']);
+    sheet.addRow(['ZX000003', null, null, null, null, '11月']);
+    sheet.addRow(['ZX000004', null, null, null, null, '11/19']).hidden = true;
+    sheet.addRow([]);
+    sheet.addRow(['製番', null, null, null, null, '部 品']);
+    sheet.addRow(['ZX000005', null, null, null, null, '11/18']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.slice(1)).toMatchObject([
+      { seiban: 'ZX000001', aliasSeibans: ['YY000001'], partsCompleteDate: '2026-11-17', sourceRow: 6 },
+      { seiban: 'ZX000002', partsCompleteDate: null },
+      { seiban: 'ZX000003', partsCompleteDate: null },
+      { seiban: 'ZX000005', partsCompleteDate: '2026-11-18' }
+    ]);
+    expect(result.warnings).toEqual([{ code: 'UNREADABLE_DATE', seiban: 'ZX000003', cell: 'F8', rawText: '11月' }]);
+  });
+
+  it.each(['other', 'moved', 'missing', 'hidden', 'interrupted', 'partial', 'no first key', 'no prior header'])(
+    'does not borrow uncertain columns for a section (%s)', async (kind) => {
+      const { workbook, sheet } = fixture();
+      if (kind === 'no prior header') sheet.getRow(3).hidden = true;
+      sheet.addRow([kind === 'other' ? '【別区分】' : '【外注組立】']);
+      if (kind === 'no first key') sheet.addRow([null, '見出しのない行']);
+      sheet.addRow(['ZX000001', null, null, null, null, '11/17']);
+      if (kind === 'interrupted') sheet.addRow(['【別区分】']);
+      if (kind === 'partial') sheet.addRow(['製番']);
+      if (kind !== 'missing') {
+        sheet.addRow(kind === 'moved' ? ['製番', '部品'] : ['製番', null, null, null, null, '部品']).hidden = kind === 'hidden';
+        sheet.addRow(['ZX000002', '11/18', null, null, null, '11/18']);
+      }
+      const result = await parse(workbook);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.blocks.map((block) => block.seiban)).not.toContain('ZX000001');
+    }
+  );
+
   it('selects only the latest normalized result sheet, even with a newer preliminary sheet', async () => {
     const { workbook } = fixture('1030結果');
     const latest = workbook.addWorksheet('１１０６ 結果');

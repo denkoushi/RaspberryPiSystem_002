@@ -51,7 +51,35 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   if (!selected) return fatal('MISSING_HEADERS');
   const { sheet } = selected;
   const compact = (cell: ExcelJS.Cell) => normalize(cellText(cell)).replace(/\s+/g, '');
-  let columns: { seiban: number; parts: number } | undefined;
+  const seibanPattern = /^([A-Z0-9]{8})(?=$|[\s(])(.*)$/s;
+  const headersAt = (row: ExcelJS.Row) => {
+    const headers = new Map<string, number>();
+    let duplicate = false;
+    row.eachCell((cell, column) => {
+      const label = compact(cell);
+      if (label !== '製番' && label !== '部品') return;
+      if (headers.has(label)) duplicate = true;
+      headers.set(label, column);
+    });
+    return { seiban: headers.get('製番'), parts: headers.get('部品'), duplicate };
+  };
+  type Columns = { seiban: number; parts: number; duplicate: boolean };
+  let columns: Columns | undefined;
+  // Only this subsection omits its header. Both surrounding tables must agree on the layout.
+  const continuesTable = (row: number, previous: Columns) => {
+    if (previous.duplicate || row >= sheet.rowCount || sheet.getRow(row + 1).hidden) return false;
+    const firstKey = normalize(cellText(sheet.getCell(row + 1, previous.seiban))).toUpperCase();
+    if (!seibanPattern.test(firstKey)) return false;
+    for (let next = row + 1; next <= sheet.rowCount; next++) {
+      if (/^【.*】$/.test(compact(sheet.getCell(next, 1)))) return false;
+      const current = sheet.getRow(next);
+      const header = headersAt(current);
+      if (header.seiban || header.parts) {
+        return !current.hidden && !header.duplicate && header.seiban === previous.seiban && header.parts === previous.parts;
+      }
+    }
+    return false;
+  };
   const blocks: DScheduleMinutesBlock[] = [];
   const warn = (code: string, seiban: string | null, cell: ExcelJS.Cell) => {
     warnings.push({ code, seiban, cell: cell.address, rawText: cellText(cell) || null });
@@ -64,21 +92,23 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   for (let row = 1; row <= sheet.rowCount; row++) {
     const current = sheet.getRow(row);
     if (current.hidden) continue;
-    const headers = new Map<string, number>();
-    current.eachCell((cell, column) => { headers.set(compact(cell), column); });
-    if (headers.has('製番') && headers.has('部品')) {
-      columns = { seiban: headers.get('製番')!, parts: headers.get('部品')! };
+    const { seiban, parts, duplicate } = headersAt(current);
+    if (seiban && parts) {
+      columns = { seiban, parts, duplicate };
       headerFound = true;
       continue;
     }
-    // Section rows reset the previous header, so data never inherits another section's columns.
-    if (/^【.*】$/.test(compact(sheet.getCell(row, 1)))) { columns = undefined; continue; }
+    const section = compact(sheet.getCell(row, 1));
+    if (/^【.*】$/.test(section)) {
+      if (section !== '【外注組立】' || !columns || !continuesTable(row, columns)) columns = undefined;
+      continue;
+    }
     if (!columns || !meetingDate) continue;
     const seibanCell = sheet.getCell(row, columns.seiban);
     const text = normalize(cellText(seibanCell)).toUpperCase();
     if (!text) continue;
     if (formulaWithoutResult(seibanCell)) { warn('FORMULA_NO_RESULT', null, seibanCell); continue; }
-    const match = text.match(/^([A-Z0-9]{8})(?=$|[\s(])(.*)$/s);
+    const match = text.match(seibanPattern);
     if (!match) { warn('INVALID_SEIBAN', null, seibanCell); continue; }
     const alias = match[2].match(/^\s*\(([A-Z0-9]{8})\)$/);
     if (match[2] && !alias) warn('UNREADABLE_ALIAS', match[1], seibanCell);
