@@ -99,14 +99,22 @@ export async function resolveSiblingGroupIdOnActivate(
   if (processGroup !== template.processGroup) {
     throw new ApiError(409, '同時に変更されました。図面を再読み込みしてください');
   }
-  const [current] = await findCurrentSiblingGroupByResource(tx, { ...lineage, templateScope: template.templateScope });
-  if (siblingGroupId) {
-    return current != null && current.siblingGroupId !== siblingGroupId ? null : siblingGroupId;
-  }
-  if (!current?.siblingGroupId) return null;
+  const versions = await tx.partMeasurementTemplate.findMany({
+    where: { ...lineage, templateScope: template.templateScope },
+    select: { createdAt: true, siblingGroup: { select: { id: true, processGroup: true, createdAt: true } } },
+    orderBy: { version: 'desc' }
+  });
+  // 組から外した版は組より後に、組を作る前からある版は組より先にできている。所属がいちばん後に決まった版が今の所属を示す。
+  const decidedAt = ({ createdAt, siblingGroup }: (typeof versions)[number]) =>
+    Math.max(createdAt.getTime(), siblingGroup?.createdAt.getTime() ?? 0);
+  const group = versions.reduce<(typeof versions)[number] | undefined>(
+    (latest, row) => (latest && decidedAt(latest) >= decidedAt(row) ? latest : row), undefined)?.siblingGroup;
+  // この版が単独の間に、組の工程だけが変わっていることがある。
+  if (!group || group.processGroup !== processGroup) return null;
+  if (siblingGroupId) return siblingGroupId === group.id ? siblingGroupId : null;
   const drawing = await tx.partMeasurementTemplate.findUniqueOrThrow({
     where: { id: template.id },
     select: { items: true, visualTemplate: { select: { drawingImageRelativePath: true } } }
   });
-  return templateSupportsInspectionDrawing(drawing) ? current.siblingGroupId : null;
+  return templateSupportsInspectionDrawing(drawing) ? group.id : null;
 }

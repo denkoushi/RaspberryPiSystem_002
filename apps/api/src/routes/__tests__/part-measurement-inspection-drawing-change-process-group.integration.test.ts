@@ -355,6 +355,23 @@ describe('inspection drawing template change-process-group API', () => {
     expect(template).toMatchObject({ isActive: true, siblingGroupId: drawing ? group.id : null });
     expect(await prisma.partMeasurementTemplate.count({ where: { siblingGroupId: group.id, isActive: true } }))
       .toBe(drawing ? 2 : 1);
+    // No one took the resource out of the group, so its grouped version goes back into it.
+    expect((await postOk(`templates/${v2.id}/activate`)).template).toMatchObject({ siblingGroupId: group.id });
+  });
+
+  it('keeps the group when it was made from a version that is not the newest', async () => {
+    const content = { name: 'old source', visualTemplateId: await createVisualTemplateId(), items: validInspectionDrawingItems() };
+    const { template: v1 } = await postOk('templates', {
+      ...content, fhincd: `OLD-SOURCE-${Date.now()}`, processGroup: 'cutting', resourceCd: 'RES-O1'
+    });
+    const { template: v2 } = await postOk(`templates/${v1.id}/revise`, content);
+    await postOk(`templates/${v2.id}/revise`, content);
+    await postOk(`templates/${v2.id}/activate`);
+    const { group } = await postOk(`inspection-drawing/templates/${v2.id}/resources`, { resourceCds: ['RES-O2'] });
+    for (const id of [v2.id, v1.id]) {
+      await postOk(`templates/${v2.id}/retire`);
+      expect((await postOk(`templates/${id}/activate`)).template).toMatchObject({ isActive: true, siblingGroupId: group.id });
+    }
   });
 
   it('keeps a resource added to a group in it when its older standalone drawing is reactivated', async () => {
