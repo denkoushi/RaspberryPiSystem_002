@@ -40,6 +40,7 @@ import { toFkojunstMailNormalizedRow } from '../production-schedule/fkojunst-sta
 import { buildFkojunstMailStatusKey } from '../production-schedule/fkojunst-mail-status-key.js';
 import { CsvDashboardDedupCleanupService } from './csv-dashboard-dedup-cleanup.service.js';
 import { findCsvDashboardRowsByDataHashes } from './csv-dashboard-existing-rows-by-hash.reader.js';
+import { createCsvDashboardRows } from './csv-dashboard-row-create.js';
 import {
   applyFkojunstDeferredRowUpdatesInTransaction,
   FKOJUNST_STATUS_MAIL_COMPLETION_TX_TIMEOUT_MS,
@@ -267,7 +268,7 @@ export class CsvDashboardIngestor {
           }));
         if (isProductionScheduleDashboard) {
           await publishSessakuPieceSourceCreates(prisma, createRows, { collectCreatedRows: false, pieceSets });
-        } else await prisma.csvDashboardRow.createMany({ data: createRows });
+        } else await createCsvDashboardRows(createRows);
         rowsAdded = ingestRows.length;
         rowsSkipped = preDedupSkippedRows;
       } else {
@@ -332,7 +333,7 @@ export class CsvDashboardIngestor {
           if (isProductionScheduleDashboard) {
             progressSyncCandidates.push(...await publishSessakuPieceSourceCreates(prisma, rowsToCreate, { pieceSets }));
           } else {
-            await prisma.csvDashboardRow.createMany({ data: rowsToCreate });
+            await createCsvDashboardRows(rowsToCreate);
           }
         }
 
