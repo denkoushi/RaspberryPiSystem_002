@@ -1,4 +1,4 @@
-import { recordRestoreFailure, recordRestoreSuccess, resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { recordRestoreFailure, recordRestoreSuccess, resolveRestoreSource, restoreReplacesHistory, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -125,7 +125,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
           overwrite: true,
         });
 
-        databaseRestored = targetKind === 'database';
+        databaseRestored = restoreReplacesHistory(targetKind);
         const completedId = await recordRestoreSuccess(historyService, historyId, historyParams.storageProvider, {
           targetKind, targetSource, path: body.backupPath
         });

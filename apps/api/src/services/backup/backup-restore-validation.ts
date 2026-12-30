@@ -7,6 +7,10 @@ import { decryptBackupIfEncrypted, isEncryptedBackup, loadBackupEncryptionKey } 
 import { stripDatabaseBackupExtension } from './backup-source-match.js';
 import type { BackupHistoryService, BackupSummary } from './backup-history.service.js';
 
+export function restoreReplacesHistory(targetKind: string): boolean {
+  return targetKind === 'database';
+}
+
 export async function recordRestoreSuccess(
   history: BackupHistoryService,
   historyId: string,
@@ -14,7 +18,7 @@ export async function recordRestoreSuccess(
   summary: BackupSummary & { targetKind: string; targetSource: string; path: string }
 ): Promise<string> {
   // DB全体の復元後は開始時の行が消えるので、完了した履歴を一度に書き込む。
-  if (summary.targetKind === 'database') {
+  if (restoreReplacesHistory(summary.targetKind)) {
     return history.createHistory({
       operationType: BackupOperationType.RESTORE,
       targetKind: summary.targetKind,

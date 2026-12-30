@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { recordRestoreFailure, recordRestoreSuccess, resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { recordRestoreFailure, recordRestoreSuccess, resolveRestoreSource, restoreReplacesHistory, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -187,7 +187,7 @@ export async function registerBackupRestoreDropboxRoutes(
           overwrite: true,
         });
 
-        databaseRestored = targetKind === 'database';
+        databaseRestored = restoreReplacesHistory(targetKind);
         const historyId = await recordRestoreSuccess(historyService, preHistoryId, 'dropbox', {
           targetKind,
           targetSource,
