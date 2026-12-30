@@ -95,7 +95,7 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
           affectedItemIds: [...(response.affectedItemIds ?? []), ...previousItems.filter((piece) => piece.parentItemId === parentItemId).map((piece) => piece.itemId)],
           target: { itemId: response.pieces.find((piece) => !piece.isCompleted && !previousIds.has(piece.itemId))?.itemId ?? parentItemId, parentItemId } };
       }, { pieceSet: (result) => result.response, refreshLanes: true, refreshOnFailure: () => true, recover: (error) => isPlanningBoardWriteConflict(error) ||
-        (isAxiosError(error) && error.response?.data?.errorCode === 'PIECE_QUANTITY_CONFLICT') });
+        isQuantityConflict(error) });
       if (generation !== gate.generation()) return;
       clearPieceCompletion(parentItemId);
       setCompletionNotice((current) => current && (current.item.parentItemId ?? current.item.itemId) === parentItemId ? null : current);
