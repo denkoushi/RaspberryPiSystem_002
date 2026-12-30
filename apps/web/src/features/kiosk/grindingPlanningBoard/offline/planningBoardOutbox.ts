@@ -421,7 +421,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             rewriteRestorePositions(d);
           });
           if (!retry) { reportDecision(log); if (resolved.conflicted) options.refused?.(op, 'conflict'); continue; }
-          op = data.operations.find(o => o.sequence === sequence)!;
+          op = data.operations.find(o => o.sequence === sequence)!; if (resolved.partial) options.refused?.(op, 'partial');
         }
         if (!options.current(op)) return;
         if (op.operationType === 'placements' && op.payload.placements.some(g =>

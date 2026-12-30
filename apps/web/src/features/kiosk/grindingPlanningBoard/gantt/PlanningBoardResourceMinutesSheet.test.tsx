@@ -276,3 +276,36 @@ it.each([false, true])('uses the minutes snapshot and blocks mismatched group ed
     expect(input).toBeDisabled();
   } finally { spy.mockRestore(); }
 });
+
+it('marks only the rows whose value save is unanswered for over a second, also after reopening', async () => {
+  vi.useFakeTimers();
+  const replies: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = [];
+  save.mockImplementation(() => new Promise((resolve, reject) => { replies.push({ resolve, reject }); }));
+  const { result } = renderHook(() => offlineContext.usePlanningBoardOffline());
+  const refreshRead = vi.fn(() => new Promise<never>(() => {}));
+  const spy = vi.spyOn(offlineContext, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, enabled: true, refreshRead });
+  try {
+    const items = ['SLOW-A', 'SLOW-B'].map(fhincd => ({ ...productionFixture(1, 1).items[0]!, itemId: fhincd, fhincd,
+      originalResourceCd: '021', effectiveResourceCd: '021' }));
+    const sheet = () => <PlanningBoardResourceMinutesSheet resourceCd="021" items={items} values={[]} disabled={false} />;
+    const marks = () => document.querySelectorAll('.animate-spin').length;
+    const first = render(sheet());
+    for (const { fhincd } of items) fireEvent.change(screen.getByLabelText(`${fhincd} 1台`), { target: { value: '5' } });
+    await act(async () => vi.advanceTimersByTime(400));
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTime(999));
+    expect(marks()).toBe(0);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(marks()).toBe(2);
+    expect(screen.getByLabelText('SLOW-A 1台')).toBeEnabled();
+    first.unmount();
+    render(sheet());
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(marks()).toBe(2);
+    await act(async () => replies[0]!.resolve({ values: [] }));
+    expect(refreshRead).toHaveBeenCalled();
+    expect(marks()).toBe(1);
+    await act(async () => replies[1]!.reject({ response: { status: 400 } }));
+    expect(marks()).toBe(0);
+  } finally { spy.mockRestore(); }
+});

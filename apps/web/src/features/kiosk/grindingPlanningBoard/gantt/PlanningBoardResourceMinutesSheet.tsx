@@ -1,6 +1,6 @@
 import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { isAxiosError } from 'axios';
-import { Fragment, memo, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups } from '../../../../api/hooks/production-schedule';
 import { formatResourceJapaneseNames } from '../../leaderOrderBoard/formatResourceCdWithJapaneseNames';
@@ -31,19 +31,26 @@ type SaveQueue = {
   failed: boolean;
   shown?: boolean;
   queued: (() => void) | null;
+  /** Waiting for the server's reply; the board re-reads that follow are not included. */
+  awaiting: boolean;
+  awaitingListeners: Set<() => void>;
   listeners: Set<(next: Value, failed: boolean, discard: boolean) => void>;
 };
 const queues = new Map<string, SaveQueue>();
 function queueFor(key: string): SaveQueue {
   let queue = queues.get(key);
   if (!queue) {
-    queue = { failed: false, saving: false, queued: null, listeners: new Set() };
+    queue = { failed: false, saving: false, queued: null, awaiting: false, awaitingListeners: new Set(), listeners: new Set() };
     queues.set(key, queue);
   }
   return queue;
 }
 function releaseQueue(key: string, queue: SaveQueue) {
   if (queues.get(key) === queue && !queue.listeners.size && !queue.saving && !queue.queued && !queue.failed && !drafts.has(key)) queues.delete(key);
+}
+function setAwaiting(queue: SaveQueue, awaiting: boolean) {
+  queue.awaiting = awaiting;
+  queue.awaitingListeners.forEach((notify) => notify());
 }
 const half = (value: number) => Math.round(value * 2) / 2;
 const empty = (): Value => ({ baseMinutes: null, perUnitMinutes: null, setupMinutes: null, ops: [], baseOpIds: [], baseOpNos: [], usedOpNos: [] });
@@ -131,6 +138,8 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<Value | null>(null);
   const queue = useMemo(() => queueFor(key), [key]);
+  const subscribeAwaiting = useCallback((notify: () => void) => { queue.awaitingListeners.add(notify); return () => { queue.awaitingListeners.delete(notify); }; }, [queue]);
+  const slowSave = useLongWait(useSyncExternalStore(subscribeAwaiting, () => queue.awaiting));
   const syncFailure = useRef<() => void>(() => undefined);
   syncFailure.current = () => {
     const unsaved = drafts.get(key);
@@ -156,6 +165,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
     if (drafts.get(key) !== next || next.awaitingRead?.pending || next.saveBlocked || (!next.resetRow && !complete(next))) return;
     if (queue.saving) { queue.queued = () => save.current(next); return; }
     queue.saving = true;
+    setAwaiting(queue, true);
     syncFailure.current();
     const payload: GrindingPlanningBoardResourcePartMinutesRequest = {
       resourceCd, fhincd, perUnitMinutes: unitOf(next), setupMinutes: setupOf(next), expectedOpIds: next.baseOpIds, expectedMinutes: next.baseMinutes,
@@ -201,6 +211,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       attempted = payload;
       return mutation.mutateAsync(payload);
     }).then(async (response) => {
+      setAwaiting(queue, false);
       if (generation !== gate.generation()) return;
       persisted.current = payload.perUnitMinutes !== null;
       queue.failed = false;
@@ -239,6 +250,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
         });
       }
     }).catch((error: unknown) => {
+      setAwaiting(queue, false);
       if (generation !== gate.generation()) return;
       const discard = isAxiosError(error) && error.response?.status === 409 &&
         ['OPERATION_SET_CHANGED', 'RESOURCE_MINUTES_CHANGED'].includes(error.response.data?.errorCode);
@@ -392,7 +404,8 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const bg = selected ? 'bg-[#13213a]' : 'bg-slate-900';
   return <tr onClick={() => select(fhincd)} onFocus={() => select(fhincd)} className={bg}>
     <td className={`${cell} sticky left-0 z-10 w-[170px] min-w-[170px] max-w-[170px] ${bg}`}><div className="font-mono text-lg font-bold">{fhincd}</div><div className="truncate text-[13px] text-slate-400">{items[0]?.fhinmei}</div>
-      {error && <span role="alert" className="text-xs text-rose-200">保存できませんでした。</span>}</td>
+      {error && <span role="alert" className="text-xs text-rose-200">保存できませんでした。</span>}
+      {slowSave && <LockedMark className="right-2 top-2" />}</td>
     <td className={`${cell} text-right text-lg`}>{quantity}個{count > 1 && <small className="ml-1 text-xs text-slate-400">{count}件</small>}</td>
     <td className={`${cell} text-right text-lg text-slate-400`}>{original !== null && quantity > 0 ? `${half(original / quantity)}分` : '−'}</td>
     <td className={`${cell} text-right whitespace-nowrap`}>

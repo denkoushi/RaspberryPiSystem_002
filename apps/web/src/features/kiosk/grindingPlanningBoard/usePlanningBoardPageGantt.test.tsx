@@ -259,6 +259,19 @@ describe('refused order notices', () => {
     } finally { capacity.isPending = false; }
   });
 
+  it.each([
+    ['loading', true, false, '一覧を読み込んでいます。終わってからもう一度操作してください。'],
+    ['write blocked', true, true, '最新の表示を読み込めていません。画面を開き直してから並べ替えてください。'],
+    ['load failed', false, false, '最新の表示を読み込めていません。画面を開き直してから並べ替えてください。']
+  ] as const)('tells why a pin cannot be changed while the list is not ready (%s)', (_name, boardLoading, queueBlocked, message) => {
+    const { fixture } = mixedLane(), notify = vi.fn();
+    const h = setup(fixture, { notify, bulkReady: false, boardLoading, pinMode: true,
+      ...(queueBlocked ? { writeQueue: { blocked: true } as never } : {}) });
+    act(() => h.result.current.page.togglePin(fixture.items[0]!));
+    expect(notify).toHaveBeenCalledExactlyOnceWith(message, 'error');
+    h.unmount();
+  });
+
   it.each((['apply', 'undo'] as const).flatMap(action => [false, true].map(completed => ({ action, completed }))))(
     'names the machine move it refuses during a save ($action, completed=$completed)', ({ action, completed }) => {
       const { fixture } = mixedLane();

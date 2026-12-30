@@ -19,6 +19,7 @@ import { enqueueOrder, movedLaneRevision, pinChange, placementWrites } from './p
 import { holdsTestBars, samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
 import { fillSeenPositions, planningBoardUndoOrder } from './planningBoardUndoOrder';
+import { planningBoardLoadingOrderMessage } from './planningBoardWriteConflict';
 import { planningBoardLaneBars, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
 import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlanningBoardTestBars';
 
@@ -51,6 +52,8 @@ type Options = {
   activeFseibans?: ReadonlySet<string>;
   scheduleSource?: GrindingPlanningBoardScheduleSource;
   bulkReady: boolean;
+  /** The list is still being read and has not failed. */
+  boardLoading: boolean;
   rankMutationReady: boolean;
   writeBlocked: boolean;
   writeQueue: ReturnType<typeof usePlanningBoardWriteQueue>;
@@ -95,7 +98,7 @@ function orderLimitMessage(limit: number, action: 'move' | 'sort' | 'drag' | 'un
 
 export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
-  data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
+  data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, boardLoading, rankMutationReady, writeBlocked, writeQueue, orderPreview,
   plant = 'mishima', resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
   setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
   scopeReady, pinMode, canMoveResource, notify, resourceOrderHistoryId, enqueueOverrides,
@@ -122,6 +125,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const verb = action === 'move' ? '移動でき' : action === 'undo' ? '順番を戻せ' : action === 'restore' ? '移動を戻せ' : '並べ替えでき';
     const retry = action === 'move' ? '移動してください。' : action === 'undo' || action === 'restore' ? '戻してください。' : '並べ替えてください。';
     notify(typeof result === 'object' ? orderLimitMessage(result.limit, action === 'restore' ? 'undo' : action)
+      : result === 'blocked' && boardLoading && !writeQueue.blocked ? planningBoardLoadingOrderMessage
       : result === 'blocked' ? `最新の表示を読み込めていません。画面を開き直してから${retry}`
       : result === 'busy' ? `前の変更を反映しています。終わってから${retry}`
       : result === 'seiban' ? `この製番の変更を反映しています。終わってから${retry}`

@@ -818,4 +818,28 @@ it.each([
   expect(stored?.operations).toEqual([]);
   expect(send).toHaveBeenCalledTimes(sent);
 });
+
+const later = { [boardTarget('pin', 'j')]: Number.MAX_SAFE_INTEGER };
+const addByDueDate = { operationType: 'seiban-order', payload: { process: 'cutting', movedIds: ['S', 'T'], sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['S', 'T'], addByDueDate: true } };
+it.each([
+  ['one item lost and the rest is sent', pins, three, later, 1, ['partial']],
+  ['one item is already as wanted', pins, three.map(item => ({ ...item, orderPinned: item.itemId === 'j' })), {}, 1, []],
+  ['rebuilt twice without losing more', pins, three, later, 2, ['partial']],
+  ['one seiban to add is already registered', addByDueDate, base.board.items, { [boardTarget('order', 'S', 'cutting')]: Number.MAX_SAFE_INTEGER }, 1, []]
+] as const)('tells that only part was saved: %s', async (_name, request, items, times, rebuilds, told) => {
+  const refused = vi.fn();
+  const store = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
+  await store().enqueue({ ...base, board: { ...base.board, items: three } as unknown as Confirmed['board'], ...request as unknown as PlanningBoardOperationRequest, targetIds: ['i'] });
+  vi.mocked(api.get).mockResolvedValue({ data: { ...base.board, category: 'cutting', items } });
+  vi.mocked(api.post).mockResolvedValue({ data: { siteKey: 's', serverTime: Date.now(), times } });
+  for (let i = 0; i < rebuilds; i++) send.mockRejectedValueOnce(stale);
+  send.mockResolvedValue({ ...guard, items: [] });
+  for (let i = 0; i < 3; i++) {
+    for (const op of stored!.operations) op.retryAt = undefined; // skip the backoff between rebuilds
+    await store().replay();
+  }
+  expect(refused.mock.calls.map(call => call[1])).toEqual(told);
+  expect(stored?.operations).toEqual([]);
+  expect(send).toHaveBeenCalledTimes(rebuilds + 1);
+});
 });
