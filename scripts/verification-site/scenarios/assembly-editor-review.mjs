@@ -8,6 +8,14 @@ const manuals = '/kiosk/assembly/manuals';
 const editor = /\/procedure-documents\/([^/?]+)\/edit/;
 const wrong = process.argv.find(a => a.startsWith('EXPECT_FAIL='))?.split('=')[1];
 const button = (p, name) => p.getByRole('button', { name, exact: true });
+// 工房の「作る」は、型番と工程を選んだ後だけ出る。割り当てのある組を1つ選んで開く。
+async function workshop() {
+  const [row] = await sql(`select a."modelCodeKey" as model, a."processId" as process from "ProcedureManualAssignment" a
+    join "ProcedureManualProcess" p on p.id=a."processId"
+    where p.active and p."parentId" is not null and p."subjectKind"='MODEL' order by a."createdAt",a.id limit 1`);
+  need(row, '型番と工程の割り当てがない');
+  return manuals + '/workshop?' + new URLSearchParams(row);
+}
 const sheet = p => p.getByTestId('document-editor-overlay-surface');
 const frames = p => sheet(p).locator('[data-overlay-id]');
 const spread = p => button(p, '2ページで表示');
@@ -73,7 +81,7 @@ async function single(p) {
 // 期待: 配置済みの同じ棚写真を再選択でき、保存後も両方が読めて実体は1つ。
 await S('E1', '棚の同じ写真を2回置く', async id => {
   const { name, storageKey } = fixture(id);
-  const dev = await open(manuals + '/workshop'), p = dev.page;
+  const dev = await open(await workshop()), p = dev.page;
   const doc = await blank(p, id);
   await place(p, name);
   // 2枚目も中央に来るので、先に1枚目を上へ移す(Shift+矢印は2%ずつ)。
@@ -136,7 +144,7 @@ async function feedbackCase() {
   need(false, '見開きの移動と単ページの両方で感想が変わる要領書がない');
 }
 
-// 期待: 版の最新の感想から表示ページ分だけが順に並ぶ。見開きでは部品が閉じ、感想欄が広がる。
+// 期待: 版の最新の感想から表示ページ分だけが順に並ぶ。見開きでは部品が閉じ、感想欄が 200px から 318px へ広がる(1ページ表示の 400px は変わらない)。
 await S('E2', 'ページ別の読んだ感想', async id => {
   const { row, list, n, pair } = await feedbackCase();
   const dev = await open('/kiosk/assembly/procedure-documents/' + row.id + '/edit'), p = dev.page;
@@ -160,12 +168,13 @@ await S('E2', 'ページ別の読んだ感想', async id => {
     } else softExpect(await button(p, pages[0] + 'ページ目（選択中）').isVisible() && await parts(p).isVisible(), '単ページの選択か部品欄が不一致');
     return width;
   }
-  const width = await check([1]);
+  const wide = w => Math.abs(w - 318) <= 2; // 直す前の見開きは 200px
+  await check([1]);
   await spread(p).click();
-  softExpect(await check([1, 2]) > width, '見開きで感想欄が広がらない');
+  softExpect(wide(await check([1, 2])), '見開きで感想欄が広がらない');
   await button(p, n + 'ページ目').click();
   expect(await button(p, n + 'ページ目（選択中）').waitFor().then(() => true, () => false), '指定ページに移動しない');
-  softExpect(await check(pair) > width, '移動後の見開きで感想欄が広がらない');
+  softExpect(wide(await check(pair)), '移動後の見開きで感想欄が広がらない');
   await shot(dev, id, '見開き');
   await single(p);
   await check([n]);
@@ -227,7 +236,7 @@ await S('E3', '白紙と取り込み写真の縦横', async id => {
   await button(p, '先頭ページを確認').click();
   await button(p, '下書きとして登録').click();
   await until('流せず: 取り込み元が登録されない', () => sql('select id from "AssemblyProcedureDocument" where name=$1', [name]), a => a.length === 1, 15000);
-  await dev.goto(manuals + '/workshop');
+  await dev.goto(await workshop());
   const doc = await blank(p, id);
   await button(p, '文字を置く').click();
   await p.locator('[data-kiosk-sop-target="assembly-document-editor-text-value"]').fill('縦横確認');
@@ -241,6 +250,8 @@ await S('E3', '白紙と取り込み写真の縦横', async id => {
     if (imported) {
       await button(p, 'ほかの要領書から入れる').click();
       const sources = p.locator('section[aria-label="コピー元の要領書一覧"]');
+      // 初めは編集中の要領書の型番と工程で絞られている。取り込んだだけの写真には割り当てが無い
+      for (const label of ['機種の絞り込みを外す', '工程の絞り込みを外す']) await button(p, label).click();
       await sources.getByLabel('名前で絞り込み').fill(name);
       await sources.getByRole('button').filter({ hasText: name }).click();
       await button(p.locator('section[aria-label="コピー元のページ"]'), '1ページ目').click();
@@ -296,7 +307,7 @@ async function confirmPhotos(p, id) {
   for (const key of partNumber) {
     need(await button(dialog, key).click().then(() => true, () => false), '準備した品番を検索できない');
   }
-  const hit = dialog.getByRole('button').filter({ hasText: partNumber });
+  const hit = dialog.getByRole('button').filter({ has: p.locator('b', { hasText: partNumber }) }); // 入力欄のボタンにも同じ文字が出る
   need(await hit.waitFor().then(() => true, () => false), '準備した品番が見つからない');
   await hit.click();
   const side = p.locator('aside[aria-label="写真の確定"]');
@@ -344,7 +355,7 @@ await S('E4', '写真の工程から下書きを作る', async id => {
 await S('E5', '保存前の工程バッジ', async id => {
   const dev = await open(manuals), p = dev.page;
   const badge = await confirmPhotos(p, id);
-  await dev.goto(manuals + '/workshop');
+  await dev.goto(await workshop());
   let saves = 0;
   p.on('request', r => {
     if (r.method() === 'PUT' && /\/assembly\/procedure-documents\/[^/]+\/overlays$/.test(new URL(r.url()).pathname)) saves++;

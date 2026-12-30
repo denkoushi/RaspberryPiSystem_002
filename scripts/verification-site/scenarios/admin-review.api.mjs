@@ -33,7 +33,7 @@ let result;
 try {
   const { prepareWeeklySummaryBatch } = await import(`${BASE}/reports/weekly-summary/weekly-summary-mail.js`);
   const { loadWeeklySummaryPageData } = await import(`${BASE}/reports/weekly-summary/weekly-summary-report.service.js`);
-  const { renderWeeklySummaryPdf } = await import(`${BASE}/reports/weekly-summary/weekly-summary-pdf.js`);
+  const { buildWeeklySummaryHtml, renderWeeklySummaryPdf } = await import(`${BASE}/reports/weekly-summary/weekly-summary-pdf.js`);
   const { getSharedChromium } = await import(`${BASE}/signage/loan-grid/playwright/playwright-browser-pool.js`);
   const jst = new Date(Date.now() + 9 * 3_600_000);
   const monday = new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - ((jst.getUTCDay() + 6) % 7)));
@@ -44,6 +44,15 @@ try {
   const pageData = await loadWeeklySummaryPageData(monday.toISOString().slice(0, 10));
   const { clients, network } = pageData.ledger;
   result = { weekly: { ...dump('weekly', pdf), clients: clients.map((c) => c.name), network } };
+  // 同じデータを、#3754 で直す前の斜線(グラデーション)で描いた物。大きさを比べるため
+  const swap = (html, from, to) => { if (html.split(from).length !== 2) throw new Error('斜線の描き方が変わっていて、直す前の形を作れない'); return html.replace(from, () => to); };
+  const oldHtml = swap(swap(buildWeeklySummaryHtml(pageData), '.q-before{background:#fff;', '.q-before{background:repeating-linear-gradient(135deg,#aeb6be 0 1px,#fff 1px 4px);'),
+    "of root.querySelectorAll('.q-before')", 'of []');
+  const page = await (await getSharedChromium()).newPage({ viewport: { width: 900, height: 1200 } });
+  await page.setContent(oldHtml, { waitUntil: 'load' });
+  await page.evaluate('document.fonts.ready.then(() => true)');
+  result.before = dump('weekly-before', await page.pdf({ format: 'A4', printBackground: true, margin: { top: '0', right: '0', bottom: '0', left: '0' }, tagged: false, outline: false }));
+  await page.close();
   // 続きのページが必ず出るように、台帳の端末を約80台にした2本目
   if (!clients.length) throw new Error('機器台帳の端末が0台で、2本目を作れない');
   const many = structuredClone(pageData);

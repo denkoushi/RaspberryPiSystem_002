@@ -18,10 +18,11 @@ async function openAdmin(dev, path, ready) {
     await user.fill('admin');
     try {
       await dev.page.getByLabel('パスワード').fill(process.env.ADMIN_PASSWORD);
+      await dev.page.getByRole('checkbox').check(); // 「7日間…維持する」。付けないと、開き直すたびにログアウトする
       await dev.page.getByRole('button', { name: 'ログイン' }).click();
       await until('ログイン', () => dev.page.url(), (u) => !u.includes('/login'), 30_000);
     } catch { throw new Error('流せず: admin でログインできない'); } // 元のエラーには入力値が出ることがあるので捨てる
-    await dev.goto(path);
+    // ログインすると、元の画面へ自動で戻る
   }
   await ready.waitFor({ timeout: 30_000 });
 }
@@ -100,7 +101,7 @@ await S('A1', '#3601 毎時の取込の「夜」の保存と次回の予定', as
   let minute0 = null, overlapSeen = false;
   const reload = async () => { list = await openSchedules(dev); name = await selectRow(p, target.id); return list.find((s) => s.id === target.id); };
   try {
-    if (converted) { await press(p, '周期', '毎時').catch(() => aside(p).getByRole('button', { name: '毎時', exact: true }).click()); note(id, `毎時の取込が無いので ${target.id} を毎時に変えて流した`); }
+    if (converted) { await press(p, '周期', '毎時').catch(() => aside(p).getByRole('button', { name: '毎時', exact: true }).click()); note(id, `重なりを見る種類の毎時の取込が無いので ${target.id} を毎時に変えて流した`); }
     const day = runDay(target.schedule);
     for (const [label, interval] of [['止める', null], ['60', 60]]) {
       await press(p, '夜', 'あり');
@@ -128,7 +129,7 @@ await S('A1', '#3601 毎時の取込の「夜」の保存と次回の予定', as
     // 重なりの確認がまだ出ていなければ、開始の分をずらして出す
     if (!overlapSeen) {
       minute0 = await output(p, '開始の分').catch(() => null);
-      for (let i = 0; minute0 && i < 15 && !overlapSeen; i++) {
+      for (let i = 0; minute0 && i < 60 && !overlapSeen; i++) {
         await stepBtn(p, '開始の分').click();
         overlapSeen = (await saveButton(p).innerText()).includes('重なり');
       }
@@ -219,7 +220,7 @@ await S('A3', '#3751 端末の右の欄の本体・CPU・メモリ・ストレ�
 /** 1本の PDF の大きさ・台帳の中身・続きのページの見出し・ページ全体の画像 */
 function checkPdf(id, label, d, limit) {
   note(id, `${label}: ${d.bytes} バイト、${d.pageCount} ページ`);
-  softExpect(d.bytes < limit, `${label}: ${d.bytes} バイトで ${limit} 以上`);
+  if (limit) softExpect(d.bytes < limit, `${label}: ${d.bytes} バイトで、斜線を直す前の ${limit} バイトより小さくない`);
   const squash = (t) => t.replace(/\s+/g, '');
   const linesOf = (t) => t.split('\n').map(squash).filter(Boolean);
   let first = d.pages.length;
@@ -243,10 +244,12 @@ function checkPdf(id, label, d, limit) {
 await S('A4', '#3754 週次サマリーの PDF と送信のカード', async (id) => {
   const file = `${OUT}/prepare/weekly.json`;
   if (!fs.existsSync(file)) throw new Error('流せず: 準備(admin-review.api.mjs)の結果が無い');
-  const { weekly, many, error } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const { weekly, many, before, error } = JSON.parse(fs.readFileSync(file, 'utf8'));
   expect(!error, `PDF の生成でエラー: ${error}`);
-  checkPdf(id, '写しの台帳', weekly, bad(id) ? 1000 : 6_000_000);
-  expect(checkPdf(id, '約80台の台帳', many, 6_000_000) >= 2, '約80台でも台帳が続きのページにならない');
+  // 大きさは週のデータとページの数で変わるので、同じデータを直す前の斜線で描いた PDF と比べる
+  note(id, `同じデータを直す前の斜線で描くと ${before.bytes} バイト、画像 ${before.images.length} 枚`);
+  checkPdf(id, '写しの台帳', weekly, bad(id) ? 1000 : before.bytes);
+  expect(checkPdf(id, '約80台の台帳', many) >= 2, '約80台でも台帳が続きのページにならない');
   const dev = await openDevice('mac', '/login');
   const p = dev.page;
   const title = p.getByText('週次サマリー(検査点検記録)の送信');
