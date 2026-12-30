@@ -15,6 +15,17 @@ describe('reviewed answer cache', () => {
     expect(call).toHaveBeenCalledWith('business_hermes_get_detail', { kind: 'nonconformity', id: 'record-1' });
   });
 
+  it('discards the answer when cancelled during the final source check', async () => {
+    const controller = new AbortController();
+    const call = vi.fn().mockImplementation(async () => {
+      controller.abort();
+      return detail;
+    });
+    const cache = new BusinessHermesAnswerCache({ call }, config, vi.fn().mockResolvedValue(Response.json({ result: stored })));
+    expect(await cache.answer(question, controller.signal)).toBeNull();
+    expect(call).toHaveBeenCalledOnce();
+  });
+
   it.each([
     { content: [{ type: 'text', text: '{"result":null}' }] },
     { content: [{ type: 'text', text: '{"condition":"updated"}' }] },

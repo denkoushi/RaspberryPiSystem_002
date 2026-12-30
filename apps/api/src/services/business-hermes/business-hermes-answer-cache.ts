@@ -81,7 +81,7 @@ export class BusinessHermesAnswerCache {
       for (const [index, source] of parsed.data.sources.entries()) {
         if (signal?.aborted || !Object.hasOwn(businessSourceAdapters, source.kind)) return null;
         const result = await this.details.call('business_hermes_get_detail', { kind: source.kind, id: source.id });
-        if (result.isError || sourceFingerprint(result) !== source.sha256) return null;
+        if (signal?.aborted || result.isError || sourceFingerprint(result) !== source.sha256) return null;
         const visible = result.content.some((part) => part.type === 'text'
           && JSON.parse(part.text).kind === source.kind && JSON.parse(part.text).id === source.id);
         if (!visible) return null;
