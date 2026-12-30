@@ -82,7 +82,7 @@ it('passes a refusal on to its subscribers until they leave', async () => {
   refused!({} as PlanningBoardOperation, 'conflict');
   expect(told.mock.calls).toEqual([['conflict']]);
   unsubscribe();
-  refused!({} as PlanningBoardOperation, 'limit');
+  refused!({} as PlanningBoardOperation, { error: new Error('refused') });
   expect(told).toHaveBeenCalledTimes(1);
 });
 

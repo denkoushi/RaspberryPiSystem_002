@@ -9,7 +9,7 @@ import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sa
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { checkPlacedLanes, markOmittedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
 import { jstArrivalDate, project, refreshPairWaitingAfter, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
-import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, editTime, operationTime, readTimes, reportDecision, type Decision, type Refusal, resolveBoardOperation } from './planningBoardResolution';
+import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, editTime, operationTime, readTimes, reportDecision, type Decision, type Refusal, refusedByServer, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
@@ -458,7 +458,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               result.items.some(row => !row?.itemId || !row.itemRevision)) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
         } catch (error) {
           const response = (error as { response?: { status: number; data?: { errorCode?: string; details?: { conflict?: PlanningBoardConflictDetails } } } })?.response;
-          await commit(d => {
+          const { operations } = await commit(d => {
             const current = d.operations.find(o => o.operationId === operationId)!;
             current.updatedAt = Date.now();
             if (error instanceof PlanningBoardOutboxInvalidResponseError || (response && response.status >= 200 && response.status < 300)) {
@@ -487,7 +487,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               current.retryAt = retryAt(current.attempts);
             }
           });
-          if (response?.data?.errorCode === 'PIECE_LIMIT_EXCEEDED') options.refused?.(op, 'limit');
+          if (operations.some(o => o.operationId === operationId && !isSettings(o) && refusedByServer(o))) options.refused?.(op, { error });
           if (!(error instanceof PlanningBoardOutboxInvalidResponseError) && (!response || response.status >= 500)) return;
           continue;
         }

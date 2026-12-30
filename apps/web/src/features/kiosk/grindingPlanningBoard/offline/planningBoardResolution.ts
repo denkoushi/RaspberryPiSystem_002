@@ -58,8 +58,13 @@ export type Decision = Pick<Operation, 'operationId' | 'operationType' | 'operat
   originalOperationId: string; comparisons: NonNullable<Operation['comparisons']>;
   reason: string; action: 'reapply' | 'cancel' | 'unconfirmed';
 };
-/** Why the queue gave an edit up, as the operator is told. */
-export type Refusal = 'limit' | 'conflict';
+/** Why the queue gave an edit up: lost to another change, or refused by the server with this error. */
+export type Refusal = 'conflict' | { error: unknown };
+
+/** The server turned the operation down, so it is given up instead of sent again. */
+export function refusedByServer(op: Operation) {
+  return op.state === 'failed' && !regroupable(op) && !['401','403','404','408','429','再送期限超過','未確認の応答'].includes(op.error ?? '');
+}
 export function reportDecision(context: Decision) {
   void postClientLogs({ clientId: 'kiosk-web', logs: [{ level: 'INFO', message: 'planning_board_resolution', context }] }).catch(() => undefined);
 }
@@ -183,7 +188,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     canMoveUnless(id, new Set(movedBoardIds(before, current)), key);
   const expired = op.error === '再送期限超過';
   const invalid = op.error === '未確認の応答';
-  const stopped = invalid || (op.state === 'failed' && !expired && !regroupable(op) && !['401','403','404','408','429'].includes(op.error ?? ''));
+  const stopped = invalid || refusedByServer(op);
   if ('expectedMemberships' in p) result.pairs = (await getKioskGrindingPlanningBoardPairs()).pairs;
   if ('expectedOpIds' in p) result.minutes = await getKioskGrindingPlanningBoardResourceMinutes();
   if ('expectedMemberships' in p && !Array.isArray(result.pairs)) throw new Error('Invalid pairs');
