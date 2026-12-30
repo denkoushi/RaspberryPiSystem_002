@@ -98,7 +98,8 @@ internal class GrindingApi(private val key: String) {
         }
         if (entry.action == GrindingAction.UNDO_ARRIVAL) {
             body.put("arrivalRecordId", entry.historyId)
-            postJson("mobile-placement/grinding-arrival-undos", body)
+            request("mobile-placement/grinding-arrival-undos", body.toString().toByteArray(Charsets.UTF_8),
+                headers = entry.completionHeaders())
             return ""
         }
         body.put("rowId", entry.rowId)

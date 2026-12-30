@@ -71,13 +71,21 @@ function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, re
   const [focusRequest, setFocusRequest] = useState<{ pointId: string; imageUrl: string | null } | null>(null);
   const [undoAction, setUndoAction] = useState<InspectionDrawingUndoAction | null>(null);
   const pendingUndo = useRef<InspectionDrawingUndoAction | null>(null);
-  const finishUndo = () => {
+  const finishUndo = useCallback(() => {
     const action = pendingUndo.current;
     if (!action) return;
     pendingUndo.current = null;
     setUndoAction(null);
     action.commit?.();
-  };
+  }, []);
+  // Leaving right after the operation, without another press, also ends the chance to undo it.
+  useEffect(() => {
+    window.addEventListener('pagehide', finishUndo);
+    return () => {
+      window.removeEventListener('pagehide', finishUndo);
+      finishUndo();
+    };
+  }, [finishUndo]);
   const editor = useInspectionDrawingEditor({
     templateId,
     search,
@@ -279,7 +287,7 @@ function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, re
       <TabletInspectionDrawingMetadata editor={editor} open={metadataOpen} landscape={landscape}
         conflict={conflict} onClose={() => setMetadataOpen(false)} />
       {(undoAction || message || drawing.drawingLoadError) && (
-        <div role="status" className="absolute left-1/2 top-[66px] z-40 flex min-h-12 -translate-x-1/2 items-center gap-2 rounded-xl border border-inv-line2 bg-inv-s2 px-3 text-[15px]">
+        <div role="status" className="absolute left-1/2 top-[66px] z-40 flex min-h-12 w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-inv-line2 bg-inv-s2 px-3 text-[15px]">
           {undoAction?.message ?? drawing.drawingLoadError ?? message}
           {undoAction && (
             <button type="button" className={tabletAction} data-keeps-undo onClick={() => {

@@ -275,7 +275,7 @@ it('retains the stream and detector across temporary input blocks', async () => 
   const tree = (blocked: boolean, scopeKey = 's:0') => (
     <MemoryRouter><FingerPointerProvider>
       <Enable />
-      <SelfInspectionFingerInput scopeKey={scopeKey} onCommit={vi.fn()} blocked={blocked} />
+      <SelfInspectionFingerInput scopeKey={scopeKey} onOpen={vi.fn()} onCommit={vi.fn()} blocked={blocked} />
     </FingerPointerProvider></MemoryRouter>
   );
   const view = render(tree(false));

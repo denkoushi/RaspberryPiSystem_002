@@ -58,8 +58,9 @@ export type Decision = Pick<Operation, 'operationId' | 'operationType' | 'operat
   originalOperationId: string; comparisons: NonNullable<Operation['comparisons']>;
   reason: string; action: 'reapply' | 'cancel' | 'unconfirmed';
 };
-/** Why the queue gave an edit up: lost to another change, or refused by the server with this error. */
-export type Refusal = 'conflict' | { error: unknown };
+/** Why the queue gave an edit up: lost to another change, or refused by the server with this error.
+ * 'partial' means part of it lost and the rest is sent again. */
+export type Refusal = 'conflict' | 'partial' | { error: unknown };
 
 /** The server turned the operation down, so it is given up instead of sent again. */
 export function refusedByServer(op: Operation) {
@@ -167,10 +168,12 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   }
   op.operatedAt ??= editTime(op);
   const old = rows(base), now = rows(board);
-  const result: LatestSettings & { board: Board; retry: boolean; conflicted: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, conflicted: false, reason: op.error ?? 'version' };
+  const result: LatestSettings & { board: Board; retry: boolean; partial: boolean; conflicted: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, partial: false, conflicted: false, reason: op.error ?? 'version' };
   const comparisons: NonNullable<Operation['comparisons']> = [];
   op.comparisons = comparisons;
   let lost = false, already = false;
+  // Adding by due date: a seiban another terminal already registered is as wanted, so only the others can lose.
+  let lostAddition: boolean | undefined;
   const compare = (key: string, matches: boolean, needed = true) => {
     const serverTime = times[key] ?? null, operatedAt = op.operatedAt ?? null;
     // Edits leave this device in the order they were made, so its own change is always the earlier one.
@@ -223,7 +226,12 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   // An unsent edit loses its anchor only to this terminal's own edits.
   const ownAnchorLost = op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR';
   // One item already as wanted does not speak for another that was dropped.
-  let dropped = 'placements' in p || ('items' in p && op.expected.items.some(({ itemId }) => !now.has(itemId) || (now.get(itemId)!.isCompleted && !old.get(itemId)?.isCompleted)));
+  const left = (id: string) => !now.has(id) || (now.get(id)!.isCompleted && !old.get(id)?.isCompleted);
+  let dropped = 'placements' in p || ('items' in p && op.expected.items.some(({ itemId }) => left(itemId)));
+  // Only what the operator changed: a lane order or a move also carries every untouched row of its lane.
+  const movedIds = op.movedIds ?? ('movedIds' in p ? p.movedIds : undefined);
+  const edited = 'move' in p ? [p.move.itemId] : movedIds?.length ? movedIds : 'placements' in p || ('items' in p && !('resourceCd' in p)) ? op.targetIds : [];
+  const editedLeft = edited.some(id => old.has(id) && left(id));
   const decide = (): boolean => {
     if (isSettings(op)) return resolveSettings(op, saved, latest, times, comparisons, compare);
     if ('process' in p) {
@@ -233,11 +241,13 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
       p.expectedSeibanOrder = registered;
       p.expectedUncheckedFseibans = board.uncheckedFseibans;
       if ('fseibans' in p) {
-        const allowed = (id: string) => canMove(id, before, registered, boardTarget('order', id, p.process));
+        const refused: string[] = [];
+        const allowed = (id: string) => canMove(id, before, registered, boardTarget('order', id, p.process)) || !refused.push(id);
         // Several moved seibans keep a hidden one in its slot, so one whose number did not change was still moved.
         const moves = p.movedIds && p.movedIds.length > 1 ? p.movedIds : movedBoardIds(before, p.fseibans, p.movedIds);
         const moved = moves.filter(id => allowed(id) && (registered.includes(id) || !before.includes(id)));
         if (p.movedIds) p.movedIds = moved;
+        if (p.addByDueDate) lostAddition = refused.some(id => !registered.includes(id));
         if (p.addByDueDate && moves.every(id => registered.includes(id))) { already = true; lost = false; }
         if (p.addByDueDate) p.fseibans = moved.filter(id => !registered.includes(id));
         else p.fseibans = reinsert(registered.filter(id => !before.includes(id) || p.fseibans.includes(id) || !allowed(id)), p.fseibans, moved, p.movedIds?.length ? before : undefined);
@@ -534,6 +544,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   const reached = op.operationType === 'test-bar/delete' ? !now.has('test:' + op.payload.id)
     : op.operationType === 'test-bar/restore' && now.has('test:' + op.payload.id);
   result.retry = decide();
+  result.partial = result.retry && !isSettings(op) && ((lostAddition ?? lost) || editedLeft);
   const silent = (already && !dropped) || expired || isSettings(op) || ownAnchorLost;
   result.conflicted = !reached && (lost || !silent);
   if (!result.retry) for (const c of comparisons) c.accepted = false;
