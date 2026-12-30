@@ -2708,6 +2708,13 @@ describe('assembly torque management API', () => {
     });
     expect(kioskNameSearch.statusCode).toBe(200);
     expect(kioskNameSearch.json().templates[0].id).toBe(created.json().template.id);
+    const kioskNameFilter = await app.inject({
+      method: 'GET',
+      url: '/api/assembly/templates/summary?procedureDocumentName=%E7%B5%B1%E5%90%88PDF',
+      headers
+    });
+    expect(kioskNameFilter.statusCode).toBe(200);
+    expect(kioskNameFilter.json().templates[0].id).toBe(created.json().template.id);
     const kioskNameOptions = await app.inject({
       method: 'GET',
       url: '/api/assembly/library/filter-options?field=templateProcedureDocumentName&q=%E7%B5%B1%E5%90%88PDF',

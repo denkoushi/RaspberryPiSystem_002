@@ -440,7 +440,7 @@ export class AssemblyProcedureSequenceService {
       return {
         mode: 'fallback',
         source,
-        reason: documents.length > 0 ? 'not_configured' : 'not_configured',
+        reason: 'not_configured',
         machineName: order.machineName,
         machineNameKey: order.machineNameKey,
         documents,
