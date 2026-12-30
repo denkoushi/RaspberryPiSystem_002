@@ -387,4 +387,15 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
     }
     expect(pdf.toString('latin1')).not.toMatch(/\/Subtype\s*\/Image/);
   }, 120_000);
+  it('(k) 「記録なし」の線は、マスごとの塗り模様にならない', async () => {
+    const { pdf } = await renderReal(NORMAL);
+    const page = await (await browserPool.getSharedChromium()).newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(makePageData(NORMAL)));
+      expect(await page.evaluate(`document.querySelectorAll('section .q-none').length`)).toBeGreaterThan(1);
+    } finally {
+      await page.close();
+    }
+    expect(pdf.toString('latin1')).not.toMatch(/\/PatternType/);
+  }, 120_000);
 });
