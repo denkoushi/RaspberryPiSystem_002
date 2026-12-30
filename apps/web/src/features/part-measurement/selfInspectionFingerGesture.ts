@@ -55,6 +55,7 @@ const HOLD_MS = 190;
 export const AGENT_PINCH_HOLD_MS = 80;
 export const AGENT_RELEASE_HOLD_MS = 70;
 export const AGENT_PINCH_MISS_TOLERANCE_MS = 150;
+const AGENT_RELEASE_RATIO = 0.36;
 const STILL_ENTER_RADIUS = 0.0065;
 const STILL_EXIT_RADIUS = 0.009;
 const STILL_LOCK_MS = 110;
@@ -222,6 +223,7 @@ export function createSelfInspectionFingerGesture() {
   let pressBase: Point3 | null = null;
   let waitForOpen = false;
   let pinchLow = 1;
+  let closeRun: { since: number; frames: number } | null = null;
   let previousNormal: [number, number, number] | null = null;
   let previousAt = 0;
 
@@ -264,6 +266,7 @@ export function createSelfInspectionFingerGesture() {
       previousOpen = open;
     }
     const picked = pickHand(result);
+    if (!picked || scopeChanged || gap || expired || !agent) closeRun = null;
     if (scopeChanged || gap || expired || !agent) {
       locked = false;
       stillAnchor = null;
@@ -372,7 +375,8 @@ export function createSelfInspectionFingerGesture() {
     while (trail.length && now - trail[0].at > 500) trail.shift();
     const handLength = distance2d(hand[0], hand[9]);
     const imageRatio = distance2d(hand[4], hand[8]) / handLength;
-    const close = agent ? ratio < 0.30 && imageRatio < 0.26 : ratio < 0.27 && imageRatio < 0.22;
+    const imageClose = imageRatio < (agent ? 0.26 : 0.22);
+    const close = ratio < (agent ? 0.30 : 0.27) && imageClose;
     if (agent && pinch.since === null && !wasPinching) {
       // 指が寄り始めた区間の始点を記憶。短い足踏みで隣の的に乗り換えない(画面幅に合わせて戻し半径も拡張)。
       const aimRadius = Math.max(AIM_RADIUS, screenScale * 0.045);
@@ -388,7 +392,19 @@ export function createSelfInspectionFingerGesture() {
       }
     }
     const entering = pinch.since === null && !wasPinching;
-    const heldPinch = pinch.update(!waitForOpen && close && turn < 300, now, agent, AGENT_PINCH_HOLD_MS);
+    const canPinch = !waitForOpen && turn < 300;
+    const matches = canPinch && close;
+    // ボタン上で2コマ続けて閉じたときだけ、確定の1コマで立体距離の揺れを許す。
+    // 画像上の近さ、確定時間、回転の制限は緩めない。盤や空白では従来どおり。
+    const confirm = agent && canPinch && !open && !!target && !wasPinching && !needsRelease &&
+      !folded && !pinchFolded && closeRun !== null && closeRun.frames >= 2 &&
+      now - closeRun.since >= AGENT_PINCH_HOLD_MS && now - closeRun.since <= AGENT_PINCH_MISS_TOLERANCE_MS &&
+      recent && dt > 0 && imageClose && ratio < AGENT_RELEASE_RATIO;
+    if (agent && matches && dt > 0 && !wasPinching) {
+      closeRun ??= { since: now, frames: 0 };
+      closeRun.frames++;
+    } else closeRun = null;
+    const heldPinch = pinch.update(matches, now, agent, AGENT_PINCH_HOLD_MS) || confirm;
     if (entering && pinch.since !== null) {
       pinchAt = agent ? now - performance.timeOrigin : now;
       pinchFolded = folded;
@@ -412,7 +428,7 @@ export function createSelfInspectionFingerGesture() {
       if (agent && !target) target = resolveTarget?.(position.x, position.y, null) ?? null;
     }
     pinchLow = pinching ? Math.min(pinchLow, ratio) : ratio;
-    const opening = agent ? ratio > 0.36 || ratio > pinchLow + 0.12 : ratio > 0.32 || ratio > pinchLow + 0.1;
+    const opening = agent ? ratio > AGENT_RELEASE_RATIO || ratio > pinchLow + 0.12 : ratio > 0.32 || ratio > pinchLow + 0.1;
     const released = release.update(opening, now, agent, AGENT_RELEASE_HOLD_MS);
     if (heldPinch) pinching = true;
     else if (released && (!waitForOpen || heldPalm)) {

@@ -717,3 +717,49 @@ it('searches for the target again when a slow agent pinch starts without one', (
   expect(hit.pinchStart).toBe(true);
   expect(hit.target).toBe(button);
 });
+
+// 手首から中指の付け根まで0.15。画像と立体で距離の比を別々に動かす。
+function depthFrame(image: number, world: number) {
+  const hand = approachingPalm(0, image * 0.15);
+  hand.worldLandmarks = approachingPalm(0, world * 0.15).landmarks;
+  return hand;
+}
+
+it.each([33, 53, 67])('confirms one short button pinch despite depth noise at %i ms intervals', (interval) => {
+  const { a, frame } = agentButtons(20);
+  const count = interval === 33 ? 3 : 2;
+  for (let i = 0; i < count; i++) {
+    expect(frame(depthFrame(0.17, 0.24), 230 + interval * i).pinchStart).toBe(false);
+  }
+  const at = 230 + interval * count;
+  expect(frame(depthFrame(0.24, 0.33), at)).toMatchObject({ target: a, pinchStart: true });
+  expect(frame(palm, at + 50).pinchStart).toBe(false);
+  expect(frame(palm, at + 130).pinchEnd).toBe(true);
+});
+
+it.each(['single', 'lost', 'wide', 'opening', 'early', 'late', 'empty', 'board', 'interrupted'])(
+  'keeps the strict start requirement on %s evidence', (reason) => {
+    const gesture = createSelfInspectionFingerGesture();
+    const target = reason === 'empty' ? null : document.createElement('button');
+    const frame = (input: HandLandmarkerResult, at: number) =>
+      gesture({ ...input, capturedAt: at }, at, reason === 'board', () => target);
+    for (let i = 0; i < 6; i++) frame(palm, 50 * i);
+    frame(depthFrame(0.2, 0.22), 300);
+    if (reason === 'lost') frame({ ...palm, landmarks: [] }, 325);
+    if (reason === 'interrupted') frame(palm, 325);
+    if (reason !== 'single') frame(depthFrame(0.18, 0.23), 353);
+    const end = reason === 'early' ? 379 : reason === 'late' ? 480 : 406;
+    expect(frame(depthFrame(reason === 'wide' ? 0.28 : 0.22, reason === 'opening' ? 0.38 : 0.33), end)?.pinchStart).toBe(false);
+    expect(frame(palm, end + 90)?.pinchStart).toBe(false);
+  }
+);
+
+it.each(['miss', 'open'])('does not count time before a brief %s as continuous depth evidence', (reason) => {
+  const { frame } = agentButtons(20);
+  const strict = depthFrame(0.2, 0.23);
+  frame(strict, 300);
+  frame(reason === 'miss' ? { ...palm, landmarks: [] } : palm, 325);
+  frame(strict, 350);
+  frame(strict, 375);
+  expect(frame(depthFrame(0.22, 0.33), 400).pinchStart).toBe(false);
+});
