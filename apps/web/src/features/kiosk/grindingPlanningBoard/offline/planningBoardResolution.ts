@@ -228,9 +228,9 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   // One item already as wanted does not speak for another that was dropped.
   const left = (id: string) => !now.has(id) || (now.get(id)!.isCompleted && !old.get(id)?.isCompleted);
   let dropped = 'placements' in p || ('items' in p && op.expected.items.some(({ itemId }) => left(itemId)));
-  // Only what the operator changed: a lane order also carries every untouched row of its lane.
+  // Only what the operator changed: a lane order or a move also carries every untouched row of its lane.
   const movedIds = op.movedIds ?? ('movedIds' in p ? p.movedIds : undefined);
-  const edited = movedIds?.length ? movedIds : 'placements' in p || ('items' in p && !('resourceCd' in p)) ? op.targetIds : [];
+  const edited = 'move' in p ? [p.move.itemId] : movedIds?.length ? movedIds : 'placements' in p || ('items' in p && !('resourceCd' in p)) ? op.targetIds : [];
   const editedLeft = edited.some(id => old.has(id) && left(id));
   const decide = (): boolean => {
     if (isSettings(op)) return resolveSettings(op, saved, latest, times, comparisons, compare);

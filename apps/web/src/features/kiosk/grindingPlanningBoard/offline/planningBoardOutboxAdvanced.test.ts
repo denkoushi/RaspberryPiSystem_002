@@ -820,6 +820,8 @@ it.each([
 });
 
 const later = { [boardTarget('pin', 'j')]: Number.MAX_SAFE_INTEGER };
+const move = { operationType: 'resource-move', payload: { ...guard, move: { itemId: 'i', itemRevision: 'v1', overrideVersion: 1, resourceCd: 'A', expectedMountedResourceCd: null },
+  items: ['j', 'k', 'i'].map(itemId => ({ itemId, itemRevision: 'v1', overrideVersion: 1 })) } };
 const addByDueDate = { operationType: 'seiban-order', payload: { process: 'cutting', movedIds: ['S', 'T'], sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['S', 'T'], addByDueDate: true } };
 it.each([
   ['one item lost and the rest is sent', pins, three, later, 1, ['partial']],
@@ -828,6 +830,7 @@ it.each([
   ['one item was completed on another terminal', pins, three.map(item => ({ ...item, isCompleted: item.itemId === 'j' })), {}, 2, ['partial']],
   ['one item left the board', pins, three.filter(item => item.itemId !== 'j'), {}, 2, ['partial']],
   ['only a neighbour of the moved item was completed', reorder, three.map(item => ({ ...item, isCompleted: item.itemId === 'i' })), {}, 1, []],
+  ['only another row of the lane the item moved to was completed', move, three.map(item => ({ ...item, isCompleted: item.itemId === 'j' })), {}, 1, []],
   ['one seiban to add is already registered', addByDueDate, base.board.items, { [boardTarget('order', 'S', 'cutting')]: Number.MAX_SAFE_INTEGER }, 1, []]
 ] as const)('tells that only part was saved: %s', async (_name, request, items, times, rebuilds, told) => {
   const refused = vi.fn();
