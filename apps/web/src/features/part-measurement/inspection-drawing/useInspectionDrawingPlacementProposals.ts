@@ -267,7 +267,9 @@ export function useInspectionDrawingPlacementProposals({
     if (onUndoableAction) {
       const markerNo = proposals.find((proposal) => proposal.id === row.id)?.markerNo;
       onUndoableAction({
-        message: markerNo === undefined ? 'AI案を却下しました' : `${markerNo} を却下しました`,
+        message: (markerNo === undefined ? 'AI案を却下しました' : `${markerNo} を却下しました`)
+          // A row the AI could not place has no server record to reject.
+          + ('reason' in row ? '' : '(保存を押さなくても残ります)'),
         commit,
         undo: () => setSession((previous) => ({
           ...previous, dismissed: current.dismissed, selectedId: current.selectedId
