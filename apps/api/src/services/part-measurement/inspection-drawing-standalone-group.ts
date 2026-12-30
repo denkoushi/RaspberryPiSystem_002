@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { PartMeasurementTemplate, Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { templateSupportsInspectionDrawing } from './part-measurement-inspection-drawing-policy.js';
@@ -65,4 +65,40 @@ export async function prepareStandaloneInspectionDrawingSource(
     });
   }
   return { source, group };
+}
+
+/** 資源ごとの今の所属は有効な版で判定し、有効な版が無ければ最大の版で判定する(停止後も組のIDが残る)。 */
+export function findCurrentSiblingGroupByResource(
+  tx: Prisma.TransactionClient,
+  where: Prisma.PartMeasurementTemplateWhereInput
+) {
+  return tx.partMeasurementTemplate.findMany({
+    where,
+    select: { resourceCd: true, siblingGroupId: true },
+    orderBy: [{ isActive: 'desc' }, { version: 'desc' }],
+    distinct: ['resourceCd']
+  });
+}
+
+/**
+ * 系譜(品番・工程・資源・工順)の今の所属が、この版の組と違うか。系譜のロックを取った後に呼ぶ。
+ * 組から外した後の古い版は組の改版や工程変更に付いていかないので、有効に戻すときは単独の図面にする。
+ */
+export async function hasLeftSiblingGroup(
+  tx: Prisma.TransactionClient,
+  template: Pick<PartMeasurementTemplate, 'id' | 'processGroup' | 'templateScope'>,
+  lineage: Prisma.PartMeasurementTemplateWhereInput
+) {
+  // 工程変更は系譜のロックを取らないので、行を押さえてから読み直す。
+  await tx.$queryRaw`SELECT "id" FROM "PartMeasurementTemplate" WHERE "id" = ${template.id} FOR UPDATE`;
+  const { siblingGroupId, processGroup } = await tx.partMeasurementTemplate.findUniqueOrThrow({
+    where: { id: template.id },
+    select: { siblingGroupId: true, processGroup: true }
+  });
+  if (processGroup !== template.processGroup) {
+    throw new ApiError(409, '同時に変更されました。図面を再読み込みしてください');
+  }
+  if (!siblingGroupId) return false;
+  const [current] = await findCurrentSiblingGroupByResource(tx, { ...lineage, templateScope: template.templateScope });
+  return current != null && current.siblingGroupId !== siblingGroupId;
 }
