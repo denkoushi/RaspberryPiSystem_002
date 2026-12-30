@@ -7,6 +7,7 @@ import type { BackupConfig } from '../backup/backup-config.js';
 import { StorageProviderFactory } from '../backup/storage-provider-factory.js';
 import type { StorageProvider } from '../backup/storage/storage-provider.interface.js';
 import { logger } from '../../lib/logger.js';
+import { assertUniqueMasterTargets, isMasterCsvTarget } from './import-schedule-policy.js';
 import { processCsvImportFromTargets } from './csv-import-process.service.js';
 import type { CsvImportTarget } from './csv-importer.types.js';
 import { CsvDashboardImportService } from '../csv-dashboard/csv-dashboard-import.service.js';
@@ -143,6 +144,7 @@ export class CsvImportExecutionService {
     importSchedule: NonNullable<BackupConfig['csvImports']>[0];
     skipRetry?: boolean;
   }): Promise<CsvImportExecutionSummary> {
+    assertUniqueMasterTargets(params.importSchedule.targets);
     if ((params.importSchedule.provider ?? params.config.storage.provider) !== 'gmail') return this.executeInSession(params);
     return runWithGmailSenderVerification(params.config, async () => {
       if (params.config.gmailIngestSenderPolicy?.allowedSenderDomains.length === 0) return {};
@@ -311,14 +313,7 @@ export class CsvImportExecutionService {
     const itemInventoryTargets = targets.filter((t) => t.type === 'itemInventoryGmail');
     const procedureMaterialTargets = targets.filter((t) => t.type === 'procedureMaterialGmail');
     const machineSignalTargets = targets.filter((t) => t.type === 'machineSignalGmail');
-    const importTargets = targets.filter(
-      (t) =>
-        t.type !== 'csvDashboards' &&
-        t.type !== 'productionActualHours' &&
-        t.type !== 'itemInventoryGmail' &&
-        t.type !== 'machineSignalGmail' &&
-        t.type !== 'procedureMaterialGmail' && t.type !== 'dScheduleMinutesGmail'
-    );
+    const importTargets = targets.filter(isMasterCsvTarget);
 
     if (itemInventoryTargets.length > 0 && provider !== 'gmail') {
       throw new Error('itemInventoryGmail import requires Gmail storage provider');

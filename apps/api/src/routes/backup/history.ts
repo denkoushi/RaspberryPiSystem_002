@@ -1,6 +1,7 @@
 import { BackupOperationType, BackupStatus } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 
+import { historyQuerySchema } from '../history-query.js';
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
 import { BackupHistoryService } from '../../services/backup/backup-history.service.js';
@@ -18,10 +19,6 @@ export async function registerBackupHistoryRoutes(app: FastifyInstance): Promise
           operationType: { type: 'string', enum: ['BACKUP', 'RESTORE'] },
           targetKind: { type: 'string' },
           status: { type: 'string', enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'] },
-          startDate: { type: 'string' },
-          endDate: { type: 'string' },
-          offset: { type: 'number' },
-          limit: { type: 'number' },
         },
       },
     },
@@ -30,28 +27,22 @@ export async function registerBackupHistoryRoutes(app: FastifyInstance): Promise
       operationType?: 'BACKUP' | 'RESTORE';
       targetKind?: string;
       status?: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
-      startDate?: string;
-      endDate?: string;
-      offset?: number;
-      limit?: number;
     };
 
+    const filters = historyQuerySchema.parse(request.query);
     const historyService = new BackupHistoryService();
     const result = await historyService.getHistoryWithFilter({
       operationType: query.operationType ? BackupOperationType[query.operationType] : undefined,
       targetKind: query.targetKind,
       status: query.status ? BackupStatus[query.status] : undefined,
-      startDate: query.startDate ? new Date(query.startDate) : undefined,
-      endDate: query.endDate ? new Date(query.endDate) : undefined,
-      offset: query.offset,
-      limit: query.limit,
+      ...filters,
     });
 
     return reply.status(200).send({
       history: result.history,
       total: result.total,
-      offset: query.offset ?? 0,
-      limit: query.limit ?? 100,
+      offset: filters.offset ?? 0,
+      limit: filters.limit ?? 100,
     });
   });
 

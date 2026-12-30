@@ -1,4 +1,6 @@
 import { stringify } from 'csv-stringify/sync';
+import { employeeBackupColumns, employeeBackupNameSchema } from '../../imports/importers/employee.js';
+import { itemBackupNameSchema, itemCodeSchema } from '../../imports/importers/item.js';
 import { prisma } from '../../../lib/prisma.js';
 import type { BackupTarget } from '../backup-target.interface.js';
 import type { BackupTargetInfo, RestoreOptions, RestoreResult } from '../backup-types.js';
@@ -13,7 +15,7 @@ import { getString } from '../../../lib/type-guards.js';
  */
 export class CsvBackupTarget implements BackupTarget {
   info: BackupTargetInfo;
-  private readonly type: 'employees' | 'items';
+  readonly type: 'employees' | 'items';
 
   constructor(type: 'employees' | 'items', metadata?: Record<string, unknown>) {
     const metadataLabel = metadata ? getString(metadata, 'label') : undefined;
@@ -44,6 +46,7 @@ export class CsvBackupTarget implements BackupTarget {
     let offset = 0;
     let isFirstBatch = true;
     const chunks: string[] = [];
+    let missingNameCount = 0;
 
     let hasMore = true;
     while (hasMore) {
@@ -55,24 +58,22 @@ export class CsvBackupTarget implements BackupTarget {
       hasMore = employees.length > 0;
       if (!hasMore) break;
 
-      const rows = employees.map(emp => ({
-        employeeCode: emp.employeeCode,
-        displayName: emp.displayName,
-        nfcTagUid: emp.nfcTagUid || '',
-        department: emp.department || '',
-        contact: emp.contact || '',
-        status: emp.status
-      }));
-
-      const csvChunk = stringify(rows, {
+      for (const employee of employees) {
+        if (!employeeBackupNameSchema.safeParse(employee).success) missingNameCount++;
+      }
+      const csvChunk = stringify(employees, {
         header: isFirstBatch,
-        columns: ['employeeCode', 'displayName', 'nfcTagUid', 'department', 'contact', 'status']
+        columns: employeeBackupColumns
       });
       chunks.push(csvChunk);
       isFirstBatch = false;
       offset += employees.length;
     }
 
+    this.info.metadata = { ...this.info.metadata, missingNameCount };
+    if (missingNameCount > 0) {
+      logger?.warn({ type: this.type, missingNameCount }, '従業員CSVに姓または名がなく復元できない行があります');
+    }
     return Buffer.from(chunks.join(''), 'utf-8');
   }
 
@@ -84,6 +85,8 @@ export class CsvBackupTarget implements BackupTarget {
     let offset = 0;
     let isFirstBatch = true;
     const chunks: string[] = [];
+    let invalidItemCodeCount = 0;
+    let missingItemNameCount = 0;
 
     let hasMore = true;
     while (hasMore) {
@@ -95,6 +98,10 @@ export class CsvBackupTarget implements BackupTarget {
       hasMore = items.length > 0;
       if (!hasMore) break;
 
+      for (const item of items) {
+        if (!itemCodeSchema.safeParse(item.itemCode).success) invalidItemCodeCount++;
+        if (!itemBackupNameSchema.safeParse(item).success) missingItemNameCount++;
+      }
       const rows = items.map(item => ({
         itemCode: item.itemCode,
         name: item.name,
@@ -102,18 +109,26 @@ export class CsvBackupTarget implements BackupTarget {
         category: item.category || '',
         storageLocation: item.storageLocation || '',
         status: item.status,
-        notes: item.notes || ''
+        notes: item.notes || '',
+        description: item.description || ''
       }));
 
       const csvChunk = stringify(rows, {
         header: isFirstBatch,
-        columns: ['itemCode', 'name', 'nfcTagUid', 'category', 'storageLocation', 'status', 'notes']
+        columns: ['itemCode', 'name', 'nfcTagUid', 'category', 'storageLocation', 'status', 'notes', 'description']
       });
       chunks.push(csvChunk);
       isFirstBatch = false;
       offset += items.length;
     }
 
+    this.info.metadata = { ...this.info.metadata, invalidItemCodeCount, missingItemNameCount };
+    if (invalidItemCodeCount > 0) {
+      logger?.warn({ type: this.type, invalidItemCodeCount }, '工具CSVに現行の管理番号形式で復元できない行があります');
+    }
+    if (missingItemNameCount > 0) {
+      logger?.warn({ type: this.type, missingItemNameCount }, '工具CSVに工具名がなく復元できない行があります');
+    }
     return Buffer.from(chunks.join(''), 'utf-8');
   }
 
@@ -121,10 +136,6 @@ export class CsvBackupTarget implements BackupTarget {
     logger?.info({ type: this.type }, '[CsvBackupTarget] Restoring CSV from backup');
 
     try {
-      // CSVデータをパースしてインポート処理を実行
-      const csvType = this.type;
-      const files = csvType === 'employees' ? { employees: backupData } : { items: backupData };
-
       const logWrapper = {
         info: (obj: unknown, msg: string) => {
           logger?.info(obj, msg);
@@ -134,7 +145,7 @@ export class CsvBackupTarget implements BackupTarget {
         }
       };
 
-      await processCsvImport(files, options?.overwrite ?? true, logWrapper);
+      await processCsvImport({ [this.type]: backupData }, options?.overwrite ?? true, logWrapper, 'backup');
 
       logger?.info({ type: this.type }, '[CsvBackupTarget] CSV restore completed');
 

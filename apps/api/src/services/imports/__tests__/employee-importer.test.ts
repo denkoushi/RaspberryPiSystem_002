@@ -20,6 +20,16 @@ describe('EmployeeCsvImporter position column', () => {
     id: 'e1', employeeCode: '0001', displayName: '山田太郎', lastName: '山田', firstName: '太郎', positionName: '以前の職位',
     department: null, section: null, nfcTagUid: null, status: 'ACTIVE',
   }); });
+  it('restores reordered employee fields without applying external column mappings or trimming', async () => {
+    config.getEffectiveConfig.mockResolvedValue({ columnDefinitions: [{
+      internalName: 'employeeCode', displayName: '社員番号', csvHeaderCandidates: ['社員番号'], dataType: 'string', order: 0
+    }] });
+    const csv = Buffer.from('firstName,employeeCode,contact,displayName,lastName\n一,0001, 内線1 , 試験 一 ,試験\n');
+    await expect(importer().parse(csv, 'backup')).resolves.toMatchObject([{
+      employeeCode: '0001', lastName: '試験', firstName: '一', contact: ' 内線1 ', displayName: ' 試験 一 '
+    }]);
+    expect(config.getEffectiveConfig).not.toHaveBeenCalled();
+  });
   it.each(['positionName', '職位'])('imports the optional %s column', async column => {
     const service = importer();
     const rows = await service.parse(Buffer.from(`employeeCode,lastName,firstName,${column}\n0001,山田,太郎,主任\n`));

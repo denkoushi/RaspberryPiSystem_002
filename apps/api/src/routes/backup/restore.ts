@@ -1,8 +1,11 @@
-import { validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
+import { ApiError } from '../../lib/errors.js';
+import { CsvBackupTarget } from '../../services/backup/targets/csv-backup.target.js';
+import { parseCsvImportRows } from '../../services/imports/csv-import-process.service.js';
 import { authorizeRoles } from '../../lib/auth.js';
 import { BackupService } from '../../services/backup/backup.service.js';
 import { LocalStorageProvider } from '../../services/backup/storage/local-storage.provider.js';
@@ -55,6 +58,16 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
     const body = restoreRequestSchema.parse(request.body ?? {});
     const destination = body.destination ? resolveRestoreDestination(body.destination) : undefined;
 
+    // バックアップパスからtargetKindとtargetSourceを推測
+    const backupPathParts = body.backupPath.split('/');
+    const targetKind = backupPathParts[0] || 'file'; // パスの最初の部分が種類（database, csv, file等）
+    const filename = backupPathParts[backupPathParts.length - 1] || body.backupPath;
+    const targetSource = resolveRestoreSource(targetKind, filename);
+
+    const config = await BackupConfigLoader.load();
+    const target = BackupTargetFactory.createFromConfig(config, targetKind as BackupKind, targetSource);
+    if (!target.restore && !destination) throw new ApiError(400, 'ファイルの復元先を指定してください');
+
     // ストレージプロバイダーを作成（Factoryパターンを使用）
     const protocol = request.headers['x-forwarded-proto'] || request.protocol || 'http';
     const host = request.headers.host || 'localhost:8080';
@@ -71,11 +84,6 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
       : new LocalStorageProvider();
 
     const historyService = new BackupHistoryService();
-
-    // バックアップパスからtargetKindとtargetSourceを推測
-    const backupPathParts = body.backupPath.split('/');
-    const targetKind = backupPathParts[0] || 'file'; // パスの最初の部分が種類（database, csv, file等）
-    const targetSource = backupPathParts[backupPathParts.length - 1] || body.backupPath;
 
     // リストア履歴を作成
     const historyId = await historyService.createHistory({
@@ -95,7 +103,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
       const preBackup = body.preBackup ?? (targetKind === 'database');
       if (preBackup) {
         await runPreRestoreBackup({
-          config: await BackupConfigLoader.load(),
+          config,
           targetKind: targetKind as BackupKind,
           targetSource,
           protocol: Array.isArray(request.headers['x-forwarded-proto'])
@@ -106,13 +114,6 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
             : (request.headers.host || 'localhost:8080'),
         });
       }
-
-
-      // 設定ファイルを読み込む
-      const config = await BackupConfigLoader.load();
-
-      // バックアップターゲットを作成（Factoryパターンを使用）
-      const target = BackupTargetFactory.createFromConfig(config, targetKind as BackupKind, targetSource);
 
       // ターゲットがrestoreメソッドを実装している場合はそれを使用
       if (target.restore) {
@@ -136,9 +137,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
         });
       } else {
         // restoreメソッドが実装されていない場合は通常の処理を実行
-        if (destination) {
-          await writeRestoredFile(destination, backupData);
-        }
+        await writeRestoredFile(destination!, backupData);
         const result = { success: true, timestamp: new Date() };
 
         // リストア履歴を完了として更新
@@ -195,7 +194,12 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
 
     const protocol = request.headers['x-forwarded-proto'] || request.protocol || 'http';
     const host = request.headers.host || 'localhost:8080';
-    const storageProvider = body.storage
+    const config = await BackupConfigLoader.load();
+    const configured = body.storage?.provider === 'dropbox' && !body.storage.options && config.storage.provider === 'dropbox'
+      ? await StorageProviderFactory.createFromConfig(config, String(protocol), host, undefined, true)
+      : undefined;
+    if (configured && configured.provider !== 'dropbox') throw new ApiError(400, 'Dropboxの接続設定を確認してください');
+    const storageProvider = configured?.storageProvider ?? (body.storage
       ? StorageProviderFactory.create({
         provider: body.storage.provider,
         accessToken: body.storage.options?.accessToken as string | undefined,
@@ -205,10 +209,9 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
         appSecret: body.storage.options?.appSecret as string | undefined,
         redirectUri: `${protocol}://${host}/api/backup/oauth/callback`,
       })
-      : new LocalStorageProvider();
+      : new LocalStorageProvider());
 
     const backupService = new BackupService(storageProvider);
-    const config = await BackupConfigLoader.load();
     const basePath = config.storage.options?.basePath as string | undefined;
 
     let normalizedBackupPath = body.backupPath;
@@ -221,10 +224,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
 
     const pathParts = normalizedBackupPath.split('/');
     const targetKind = body.targetKind || (pathParts[0] as BackupKind) || 'file';
-    let targetSource = pathParts[pathParts.length - 1] || normalizedBackupPath;
-    if (targetKind === 'csv' && targetSource.endsWith('.csv')) {
-      targetSource = targetSource.replace(/\.csv$/, '');
-    }
+    let targetSource = resolveRestoreSource(targetKind, pathParts[pathParts.length - 1] || normalizedBackupPath);
     if (targetKind === 'database') {
       if (targetSource.endsWith('.sql.gz')) {
         targetSource = targetSource.replace(/\.sql\.gz$/, '');
@@ -236,10 +236,19 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
     const list = await backupService.listBackups({ prefix: targetKind });
     const exists = list.find((entry) => {
       if (!entry.path) return false;
-      if (entry.path === body.backupPath) return true;
+      if (entry.path === body.backupPath || entry.path === normalizedBackupPath) return true;
       if (entry.path.endsWith(`/${normalizedBackupPath}`)) return true;
       return false;
     });
+
+    if (exists?.path && targetKind === 'csv') {
+      const target = BackupTargetFactory.createFromConfig(config, targetKind, targetSource);
+      if (!(target instanceof CsvBackupTarget)) throw new ApiError(400, 'CSVの復元対象が不正です');
+      const csv = await validateBackupForRestore(await storageProvider.download(exists.path), {
+        backupPath: exists.path,
+      });
+      await parseCsvImportRows(target.type, csv, 'backup');
+    }
 
     return reply.status(200).send({
       backupPath: body.backupPath,

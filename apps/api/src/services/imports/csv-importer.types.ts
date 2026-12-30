@@ -36,7 +36,7 @@ export interface CsvImporter {
    * @param buffer CSVファイルのバッファ
    * @returns パースされた行データの配列
    */
-  parse(buffer: Buffer): Promise<unknown[]>;
+  parse(buffer: Buffer, format?: 'backup'): Promise<unknown[]>;
 
   /**
    * CSVデータをインポートする

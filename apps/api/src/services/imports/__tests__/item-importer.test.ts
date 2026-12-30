@@ -6,8 +6,7 @@ import { ItemCsvImporter } from '../importers/item.js';
 
 const mocks = vi.hoisted(() => ({
   outsideDeleteMany: vi.fn(),
-  item: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
-  loan: { findMany: vi.fn() },
+  item: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
   machineNfcTag: { findUnique: vi.fn() },
   inventoryNfcTag: { findFirst: vi.fn() },
   transactionOptions: vi.fn(),
@@ -16,11 +15,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('dotenv', () => ({ config: vi.fn() }));
 
 vi.mock('../../../lib/prisma.js', () => {
-  const tx = { loan: mocks.loan, item: mocks.item, machineNfcTag: mocks.machineNfcTag, inventoryNfcTag: mocks.inventoryNfcTag };
+  const tx = { item: mocks.item, machineNfcTag: mocks.machineNfcTag, inventoryNfcTag: mocks.inventoryNfcTag };
   return {
     prisma: {
       item: { ...mocks.item, deleteMany: mocks.outsideDeleteMany },
-      loan: mocks.loan,
       $transaction: async (run: (client: unknown) => unknown, options: unknown) => {
         mocks.transactionOptions(options);
         return run(tx);
@@ -112,13 +110,11 @@ describe('ItemCsvImporter.import', () => {
     mocks.machineNfcTag.findUnique.mockResolvedValue(null);
     mocks.inventoryNfcTag.findFirst.mockResolvedValue(null);
     mocks.item.findFirst.mockResolvedValue(null);
-    mocks.loan.findMany.mockResolvedValue([]);
   });
 
   it('returns a zero summary without touching the DB for no rows', async () => {
     await expect(importer().import([], true)).resolves.toEqual({ processed: 0, created: 0, updated: 0 });
     expect(mocks.item.deleteMany).not.toHaveBeenCalled();
-    expect(mocks.loan.findMany).not.toHaveBeenCalled();
   });
 
   it('creates new items with defaults and normalized status', async () => {
@@ -218,18 +214,33 @@ describe('ItemCsvImporter.import', () => {
     expect((error as ApiError).message).toBe('このUIDは在庫管理のNFCタグで使用中です');
   });
 
-  it('replaceExisting keeps items referenced by loans', async () => {
-    mocks.loan.findMany.mockResolvedValue([{ itemId: 'item-a' }, { itemId: null }, { itemId: 'item-b' }]);
+  it('only removes items without loans or placement history on replacement', async () => {
     mocks.item.findUnique.mockResolvedValue(null);
     await importer().import([{ itemCode: 'TO0001', name: 'A' }], true);
-    expect(mocks.item.deleteMany).toHaveBeenCalledWith({ where: { id: { notIn: ['item-a', 'item-b'] } } });
+    expect(mocks.item.deleteMany).toHaveBeenCalledWith({
+      where: { loans: { none: {} }, mobilePlacementEvents: { none: {} } }
+    });
   });
 
-  it('replaceExisting deletes every item when no loans reference items', async () => {
-    mocks.loan.findMany.mockResolvedValue([{ itemId: null }]);
-    mocks.item.findUnique.mockResolvedValue(null);
-    await importer().import([{ itemCode: 'TO0001', name: 'A' }], true);
-    expect(mocks.item.deleteMany).toHaveBeenCalledWith();
+  it.each(['スパナ', '新名称'])('counts a tag donor exactly once on replacement (name: %s)', async name => {
+    mocks.item.findMany.mockResolvedValue([{ itemCode: 'TO0001', nfcTagUid: '04AA' }]);
+    mocks.item.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(existingItem());
+    const summary = await importer().import([
+      { itemCode: 'TO0002', name: '新規', nfcTagUid: '04AA' },
+      { itemCode: 'TO0001', name, nfcTagUid: '' }
+    ], true);
+    expect(mocks.item.updateMany).toHaveBeenCalledWith({
+      where: { itemCode: { in: ['TO0001'] } }, data: { nfcTagUid: null }
+    });
+    expect(summary).toEqual({ processed: 2, created: 1, updated: 1 });
+  });
+
+  it('keeps existing descriptions when restoring a legacy CSV without replacement', async () => {
+    mocks.item.findUnique.mockResolvedValue(existingItem({ description: '説明' }));
+    const service = importer();
+    const rows = await service.parse(csv('itemCode,name,notes\nTO0001,スパナ,備考\n'), 'backup');
+    await service.import(rows, false);
+    expect(mocks.item.update).toHaveBeenCalledWith({ where: { itemCode: 'TO0001' }, data: { notes: '備考' } });
   });
 
   it('keeps replacement deletion inside the transaction when a later insert fails', async () => {
