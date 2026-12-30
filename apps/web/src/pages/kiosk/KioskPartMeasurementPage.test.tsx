@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -85,4 +85,61 @@ it('U210 shows different operation numbers and opens the selected operation', as
   expect(findOrOpen).toHaveBeenCalledWith(expect.objectContaining({
     scheduleRowId: 'row-20', fkojun: '20'
   }), 'test-client');
+});
+
+it('does not open an old order or replace new candidates when the previous lookup returns last', async () => {
+  const old = Promise.withResolvers<unknown>();
+  resolveTicket.mockReturnValueOnce(old.promise).mockResolvedValueOnce({
+    ambiguous: true, processGroup: 'cutting', candidates: [{ ...candidate, productNo: 'new', fkojun: 20 }]
+  });
+  render(<MemoryRouter><KioskPartMeasurementPage /></MemoryRouter>);
+  const input = screen.getByLabelText('製造order番号');
+  const lookup = screen.getByRole('button', { name: '日程を照会' });
+  fireEvent.change(input, { target: { value: 'order' } });
+  fireEvent.click(lookup);
+  fireEvent.change(input, { target: { value: 'new' } });
+  fireEvent.click(lookup);
+  await act(async () => old.resolve({ selected: candidate, processGroup: 'cutting' }));
+  expect(findOrOpen).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: /工順 20/ })).toBeEnabled();
+});
+
+it.each(['barcode', 'resource', 'process'])('discards old candidate rows on %s change', async (change) => {
+  resolveTicket.mockResolvedValue({ ambiguous: true, processGroup: 'cutting', candidates: [candidate] });
+  render(<MemoryRouter><KioskPartMeasurementPage /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: '切削' }));
+  fireEvent.change(screen.getByLabelText('製造order番号'), { target: { value: 'order' } });
+  fireEvent.click(screen.getByRole('button', { name: '日程を照会' }));
+  await screen.findByRole('button', { name: /工順 10/ });
+  if (change === 'barcode') {
+    fireEvent.click(screen.getByRole('button', { name: 'バーコード' }));
+    fireEvent.click(screen.getByRole('button', { name: '読み取り完了' }));
+  } else if (change === 'resource') {
+    fireEvent.change(screen.getByLabelText(/資源CD絞込/), { target: { value: 'R2' } });
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: '研削' }));
+  }
+  expect(screen.queryByRole('button', { name: /工順 10/ })).toBeNull();
+});
+
+it.each(['resume_draft', 'created_draft'])('does not navigate after editing the order during %s', async (mode) => {
+  const pending = Promise.withResolvers<unknown>();
+  resolveTicket.mockResolvedValue({ selected: candidate, processGroup: 'cutting' });
+  findOrOpen.mockReturnValueOnce(pending.promise);
+  render(<MemoryRouter><Routes>
+    <Route path="/" element={<KioskPartMeasurementPage />} />
+    <Route path="/kiosk/part-measurement/edit/original-draft" element={<p>元の記録表</p>} />
+  </Routes></MemoryRouter>);
+  const input = screen.getByLabelText('製造order番号');
+  fireEvent.change(input, { target: { value: 'order' } });
+  fireEvent.click(screen.getByRole('button', { name: '日程を照会' }));
+  await waitFor(() => expect(findOrOpen).toHaveBeenCalledTimes(1));
+  fireEvent.change(input, { target: { value: 'new' } });
+  expect(screen.getByRole('button', { name: '日程を照会' })).toBeDisabled();
+  listDrafts.mockResolvedValueOnce({ sheets: [draft] });
+  await act(async () => pending.resolve({ mode, sheet: draft }));
+  expect(screen.queryByText('元の記録表')).toBeNull();
+  if (mode === 'created_draft') expect(screen.getByRole('link', { name: /測定値入力中の記録を開く/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '日程を照会' })).toBeEnabled();
+  expect(screen.getByLabelText('製造order番号')).toHaveValue('new');
 });
