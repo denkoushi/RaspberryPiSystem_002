@@ -66,6 +66,9 @@ test('V5 API と画面が返す競合理由を識別できる', () => {
   const api = 'api/src/services/part-measurement/self-inspection';
   const web = 'web/src/features/part-measurement';
   const source = (path) => readFileSync(new URL('../../apps/' + path, import.meta.url), 'utf8');
+  const operator = source(api + '/use-cases/operator-entry.ts');
+  const lockErrors = operator.matchAll(/if\s*\(locked\.count === 0\)\s*\{\s*throw new ApiError\(409,\s*['"]([^'"]+)['"]/g);
+  assert.deepEqual(Array.from(lockErrors, (match) => match[1]), [conflict[0], conflict[0]], '確定保存と下書き保存の競合通知を確認してください');
   for (const [file, messages] of [
     [api + '/shared.ts', conflict],
     [api + '/mutation-guards.ts', ['入力', '判定', '測定値'].map((item) => `他端末で既に登録された${item}と競合しています`)],
