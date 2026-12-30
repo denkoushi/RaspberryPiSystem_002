@@ -4,7 +4,7 @@ import { useUpsertSelfInspectionDraftEntry } from '../../api/hooks';
 import { isRetryableHttpError } from '../../lib/retryable-http-error';
 import { useMountedRef } from '../../lib/useMountedRef';
 
-import { isSelfInspectionEntryDraftDirty } from './selfInspectionEntryDraft';
+import { findSelfInspectionEntry, isSelfInspectionEntryDraftDirty } from './selfInspectionEntryDraft';
 import { buildSelfInspectionOutOfToleranceAcknowledgements } from './selfInspectionOutOfToleranceUiState';
 import {
   buildSelfInspectionDraftBoundKey,
@@ -135,7 +135,6 @@ export function useSelfInspectionEntryDrafts({
   /** 自動保存が返した記入。画面の検査票データが追いつく前に保存ボタンが押されたときに使う。 */
   const autosavedEntriesRef = useRef<Partial<Record<number, SelfInspectionLotEntryDto>>>({});
   const sessionKey = session?.id;
-  const focusedEntry = session?.focusedEntry;
   // 保存ボタンが自動保存を待つ間に入力が変わっても、待った後は最新の入力で送る。
   const latestDraftValuesRef = useRef(draftValuesByEntryIndex);
   latestDraftValuesRef.current = draftValuesByEntryIndex;
@@ -145,8 +144,7 @@ export function useSelfInspectionEntryDrafts({
   const valuesDirty = Boolean(session && selectedDraft && isSelfInspectionEntryDraftDirty(
     session, selectedEntryIndex, selectedDraft, savedDraftByEntryIndex[selectedEntryIndex]
   ));
-  const selectedEntry = focusedEntry?.entryIndex === selectedEntryIndex
-    ? focusedEntry : session?.entries.find((entry) => entry.entryIndex === selectedEntryIndex);
+  const selectedEntry = session ? findSelfInspectionEntry(session, selectedEntryIndex) : undefined;
   const canAutosave = shouldAutosaveSelfInspectionDraftEntry(selectedEntry?.persistenceStatus);
   const measurementActorAuthenticationId = activeMeasurementActorAuthentication?.id;
 

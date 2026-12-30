@@ -3,11 +3,15 @@ import { resolveSelfInspectionTemplateItemInputStatus } from './selfInspectionTe
 
 import type { SelfInspectionSessionDetailDto } from './types';
 
-export function selfInspectionEntryValues(session: SelfInspectionSessionDetailDto, entryIndex: number) {
-  const source = session.focusedEntry?.entryIndex === entryIndex
+/** 同じ件番号なら focusedEntry を entries より優先する */
+export function findSelfInspectionEntry(session: SelfInspectionSessionDetailDto, entryIndex: number) {
+  return session.focusedEntry?.entryIndex === entryIndex
     ? session.focusedEntry
     : session.entries.find(entry => entry.entryIndex === entryIndex);
-  return source?.values ?? [];
+}
+
+export function selfInspectionEntryValues(session: SelfInspectionSessionDetailDto, entryIndex: number) {
+  return findSelfInspectionEntry(session, entryIndex)?.values ?? [];
 }
 
 /** 選択中の入力件だけドラフトを組み立てる（全件一括生成を避ける） */

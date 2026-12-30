@@ -10,9 +10,11 @@ import type {
 
 export type SavedCells = Map<string, string | null | undefined>;
 
+export const PART_MEASUREMENT_MAX_QUANTITY = 2000;
+
 export function parseQuantityInput(raw: string): number | null {
   const value = Number(raw);
-  return /^\d+$/.test(raw.trim()) && value <= 2000 ? value : null;
+  return /^\d+$/.test(raw.trim()) && value <= PART_MEASUREMENT_MAX_QUANTITY ? value : null;
 }
 
 export function resultKey(pieceIndex: number, templateItemId: string) {

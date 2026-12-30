@@ -1,4 +1,4 @@
-import { buildSelfInspectionEntryDraft, isSelfInspectionEntryDraftDirty, selfInspectionEntryValues } from './selfInspectionEntryDraft';
+import { buildSelfInspectionEntryDraft, findSelfInspectionEntry, isSelfInspectionEntryDraftDirty, selfInspectionEntryValues } from './selfInspectionEntryDraft';
 import { buildSelfInspectionOutOfToleranceAcknowledgements } from './selfInspectionOutOfToleranceUiState';
 
 import type { SelfInspectionSessionDetailDto } from './types';
@@ -15,11 +15,7 @@ export function resolveSelfInspectionEntryRevision(
   session: SelfInspectionSessionDetailDto,
   entryIndex: number
 ): string | null {
-  const focused = session.focusedEntry;
-  if (focused?.entryIndex === entryIndex) {
-    return focused.updatedAt;
-  }
-  return session.entries.find((row) => row.entryIndex === entryIndex)?.updatedAt ?? null;
+  return findSelfInspectionEntry(session, entryIndex)?.updatedAt ?? null;
 }
 
 export function isSelfInspectionEntryIndexSavedOnServer(
