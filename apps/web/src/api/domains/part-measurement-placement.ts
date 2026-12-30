@@ -66,7 +66,12 @@ export async function postInspectionDrawingPlacementDecisions(
   const { data } = await api.post<{ updated: number }>(
     `/part-measurement/visual-templates/${visualTemplateId}/placement-proposals/decisions`,
     body,
-    { headers: clientKey ? { 'x-client-key': clientKey } : undefined }
+    {
+      headers: clientKey ? { 'x-client-key': clientKey } : undefined,
+      // A decision may be sent while the page is being left. Browsers refuse keepalive bodies over 64 KiB.
+      adapter: 'fetch',
+      fetchOptions: { keepalive: JSON.stringify(body).length < 60_000 }
+    }
   );
   return data;
 }

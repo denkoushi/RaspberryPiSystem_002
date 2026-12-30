@@ -18,14 +18,16 @@ type Pending = PlacementSession & {
 const queue = createOfflineQueueStore<Pending>('inspection-drawing-placement-events');
 const sending = new Set<string>();
 
-async function send(record: Pending) {
+async function send(record: Pending, stored?: Promise<void>) {
   const { clientRecordId, visualTemplateId, clientKey, runId, processGroup, events } = record;
   if (sending.has(clientRecordId)) return;
   sending.add(clientRecordId);
   try {
     await postInspectionDrawingPlacementDecisions(visualTemplateId, { runId, processGroup, events }, clientKey);
+    await stored;
     await queue.remove(clientRecordId);
   } catch (error) {
+    await stored;
     // Keep the original keys for the next connection; a request the server refuses will never succeed.
     if (isAxiosError(error) && error.response && !isRetryableHttpError(error)) await queue.remove(clientRecordId);
   } finally {
@@ -44,5 +46,6 @@ export function recordPlacementEvents(session: PlacementSession, clientKey: stri
   const record = {
     ...session, clientKey, events, clientRecordId: events[0].eventKey, scannedAt: new Date().toISOString()
   };
-  void queue.put(record).then(() => send(record), () => send(record));
+  // Send without waiting for the queue: a page being left does not live long enough to finish writing it.
+  void send(record, queue.put(record).catch(() => undefined));
 }
