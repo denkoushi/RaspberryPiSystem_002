@@ -42,6 +42,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 const nfc = vi.hoisted(() => ({ event: null as NfcEvent | null }));
 const handCamera = vi.hoisted(() => vi.fn());
+const drawing = vi.hoisted(() => ({ url: null as string | null }));
 vi.mock('../../features/part-measurement/useSelfInspectionHandCamera', () => ({
   useSelfInspectionHandCamera: handCamera
 }));
@@ -92,7 +93,7 @@ vi.mock('../../features/part-measurement/usePartMeasurementDrawingBlobUrl', asyn
   const actual = await vi.importActual<
     typeof import('../../features/part-measurement/usePartMeasurementDrawingBlobUrl')
   >('../../features/part-measurement/usePartMeasurementDrawingBlobUrl');
-  return { ...actual, usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: null, error: null }) };
+  return { ...actual, usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: drawing.url, error: null }) };
 });
 
 const timestamp = '2026-10-01T00:00:00.000Z';
@@ -264,6 +265,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(timestamp));
     nfc.event = null;
+    drawing.url = null;
     serverSession = buildSession();
     queryClient = new QueryClient({
       defaultOptions: {
@@ -599,6 +601,28 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(apiMocks.resolveSession).toHaveBeenCalledWith(Object.fromEntries(params));
     expect(screen.getByText('開始できません')).toBeInTheDocument();
     expect(apiMocks.getSession).not.toHaveBeenCalled();
+  });
+
+  it('入力欄に触れた後に図面の用意ができても、表示中の測定点が変わらない', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const originalScrollTo = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = () => {};
+    serverSession.template.visualTemplate = {
+      drawingImageRelativePath: 'drawing.png'
+    } as SelfInspectionSessionDetailDto['template']['visualTemplate'];
+    nfc.event = { uid: 'employee-tag', timestamp };
+    const view = renderPage();
+    await settle();
+    const input = screen.getByRole('textbox', { name: /測定値/ });
+    fireEvent.pointerDown(input);
+    fireEvent.change(input, { target: { value: '10.05' } });
+    drawing.url = 'blob:drawing';
+    view.rerender(pageTree());
+    await settle();
+    expect(document.querySelector('img[src="blob:drawing"]')).not.toBeNull();
+    expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('10.05');
+    expect(screen.queryByRole('group', { name: '管用ネジの判定' })).toBeNull();
+    Element.prototype.scrollTo = originalScrollTo;
   });
 
   it('creates an entry with numeric text and a PASS judgement, then disables save', async () => {

@@ -261,38 +261,62 @@ describe('useSelfInspectionGuidedFocus', () => {
     expect(result.current.focusRequest).toBeNull();
   });
 
-  it.each(['point', 'value', 'none'] as const)('drawing ready after the user started (%s)', (started) => {
+  function renderBeforeDrawingReady(draft: Record<number, Record<string, string>>) {
     const session = makeMultiEntrySession();
-    let draftByEntry: Record<number, Record<string, string>> = { 0: { p1: '', p2: '' } };
-    let selectedPointId: string | null = 'p1';
-    const { result, rerender } = renderHook(
-      (props: { ready: boolean }) =>
+    const selected = { id: null as string | null };
+    const onSelectPointId = vi.fn((id: string | null) => {
+      selected.id = id;
+    });
+    const view = renderHook(
+      (props: { entryIndex: number; ready: boolean }) =>
         useSelfInspectionGuidedFocus({
           session,
-          selectedEntryIndex: 0,
-          selectedPointId,
-          draftValuesByEntryIndex: draftByEntry,
+          selectedEntryIndex: props.entryIndex,
+          selectedPointId: selected.id,
+          draftValuesByEntryIndex: draft,
           isSessionReadOnly: false,
           isDrawingCanvasReady: props.ready,
           isDraftReadyForGuidedFocus: true,
           onDraftChange: vi.fn(),
-          onSelectPointId: (id) => {
-            selectedPointId = id;
-          },
+          onSelectPointId,
           onZoomLevel: vi.fn(),
           canvasZoom: 1
         }),
-      { initialProps: { ready: false } }
+      { initialProps: { entryIndex: 0, ready: false } }
     );
+    return { ...view, selected, onSelectPointId };
+  }
+
+  it.each(['point', 'value', 'none'] as const)('drawing ready after the user started (%s)', (started) => {
+    const draft: Record<number, Record<string, string>> = { 0: { p1: '', p2: '' } };
+    const { result, rerender, selected } = renderBeforeDrawingReady(draft);
     if (started === 'point') act(() => result.current.handleSelectPointManual('p1'));
     if (started === 'value') act(() => result.current.markUserStarted());
-    draftByEntry = { 0: { p1: '10', p2: '' } };
-    rerender({ ready: true });
+    draft[0] = { p1: '10', p2: '' };
+    rerender({ entryIndex: 0, ready: true });
 
     // 何も操作していなければ、図面が出たときに最初の未入力へ案内する。
-    expect(selectedPointId).toBe(started === 'none' ? 'p2' : 'p1');
+    expect(selected.id).toBe(started === 'none' ? 'p2' : started === 'point' ? 'p1' : null);
     if (started === 'none') return;
     act(() => result.current.goToNextPointManual());
-    expect(selectedPointId).toBe('p2');
+    expect(selected.id).toBe('p2');
+  });
+
+  it('does not move the user who started on the auto-advanced entry before the drawing was ready', () => {
+    const { result, rerender, selected, onSelectPointId } = renderBeforeDrawingReady({
+      0: { p1: '10', p2: '10' },
+      1: { p1: '10', p2: '' }
+    });
+    act(() => result.current.goToNextPointManual());
+    act(() => result.current.prepareAutoAdvanceToEntry(1));
+    rerender({ entryIndex: 1, ready: false });
+    act(() => result.current.markUserStarted());
+    onSelectPointId.mockClear();
+    rerender({ entryIndex: 1, ready: true });
+    expect(onSelectPointId).not.toHaveBeenCalled();
+    // 前の件で案内した点ではなく、表示中の先頭の次へ進む。
+    expect(selected.id).toBeNull();
+    act(() => result.current.goToNextPointManual());
+    expect(selected.id).toBe('p2');
   });
 });

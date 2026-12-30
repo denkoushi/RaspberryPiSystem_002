@@ -316,7 +316,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
             }}
           />
 
-          <div className="shrink-0">
+          <div className="shrink-0" onPointerDownCapture={isSessionInputLocked ? undefined : markUserStarted} onInputCapture={markUserStarted}>
             <InspectionDrawingValuePanel
               point={selectedPoint}
               savedTemplateItem={selectedItem ?? undefined}
@@ -329,7 +329,6 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               readOnly={isSessionInputLocked}
               onValueChange={(value) => {
                 if (!selectedPoint || isSessionInputLocked || !session) return;
-                markUserStarted();
                 clearAcknowledgementIfChanged(value);
                 setDraftValuesByEntryIndex((prev) => {
                   const current =

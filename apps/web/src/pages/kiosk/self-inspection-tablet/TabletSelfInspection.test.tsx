@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
 }));
 
 const db = vi.hoisted(() => new Map<string, unknown>());
+const drawing = vi.hoisted(() => ({ url: 'blob:drawing' as string | null }));
 vi.mock('../../../features/mobile-placement/local-data/mobileLocalDataStore', () => ({
   mobileLocalDataStore: {
     readFeatureData: async (key: string) => structuredClone(db.get(key)),
@@ -70,7 +71,7 @@ vi.mock('../../../features/barcode-scan', async importOriginal => ({
 }));
 vi.mock('../../../features/part-measurement/usePartMeasurementDrawingBlobUrl', async importOriginal => ({
   ...await importOriginal<typeof import('../../../features/part-measurement/usePartMeasurementDrawingBlobUrl')>(),
-  usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: 'blob:drawing', error: null })
+  usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: drawing.url, error: null })
 }));
 
 const item: PartMeasurementTemplateItemDto = {
@@ -127,6 +128,7 @@ beforeEach(() => {
 
 afterEach(() => {
   scan.text = 'MO:２４１２２１０００９';
+  drawing.url = 'blob:drawing';
   cleanup();
   db.clear();
   localStorage.clear();
@@ -672,6 +674,22 @@ it('測定点の一覧で状況を見て点を選べ、飛ばした点に戻り�
   expect(list.getByRole('button', { name: 'No.1 10.00' })).toHaveAttribute('data-status', 'ok');
   expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
   expect(button('2件目')).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('入力欄に触れた後に図面の用意ができても、表示中の測定点が変わらない', async () => {
+  drawing.url = null;
+  const items = [item, { ...item, id: 'p2', displayMarker: '2', sortOrder: 1 }];
+  api.detail.mockResolvedValue({ ...session, template: { ...session.template, items }, entries: [draft], focusedEntry: draft });
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  const list = within(screen.getByRole('group', { name: '測定点の一覧' }));
+  await waitFor(() => expect(list.getByRole('button', { pressed: true })).toHaveAccessibleName('No.1 10.00'));
+  fireEvent.pointerDown(screen.getByLabelText('測定値（直接入力）'));
+  drawing.url = 'blob:drawing';
+  press('その他'); // 画面を描き直して、図面の用意ができた状態にする。
+  expect(document.querySelector('.tsi-drawing img, .tsi-drawing image')).not.toBeNull();
+  expect(list.getByRole('button', { pressed: true })).toHaveAccessibleName('No.1 10.00');
 });
 
 it('「入力を保存」が失敗したらその件に留まり、成功したら次の件へ進む', async () => {

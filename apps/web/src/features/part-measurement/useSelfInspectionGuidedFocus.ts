@@ -97,8 +97,10 @@ export function useSelfInspectionGuidedFocus({
 
   /** 図面が後から表示されても、操作を始めた作業者を別の測定点へ動かさない（自動開始だけを止める） */
   const markUserStarted = useCallback(() => {
-    if (!session?.id || guidedFocusPrimedKeyRef.current?.startsWith(`${session.id}:`)) return;
-    guidedFocusPrimedKeyRef.current = buildPrimedKey(session.id, selectedEntryIndex);
+    if (!session?.id) return;
+    const key = buildPrimedKey(session.id, selectedEntryIndex);
+    guidedFocusPrimedKeyRef.current = key;
+    if (pendingAutoAdvanceKeyRef.current === key) pendingAutoAdvanceKeyRef.current = null;
   }, [buildPrimedKey, selectedEntryIndex, session?.id]);
 
   const applyFocusTarget = useCallback(
@@ -218,7 +220,8 @@ export function useSelfInspectionGuidedFocus({
   const goToNextPointManual = useCallback(() => {
     if (!session || !activeDraft) return;
     const points = buildEntryDrawingPoints(session, activeDraft);
-    const currentId = selectedPointId ?? focusRequest?.pointId ?? null;
+    // 未選択のとき、画面は先頭の測定点を表示している。
+    const currentId = selectedPointId ?? points[0]?.id ?? null;
     const nextId = findNextPointIdInMarkerOrder(points, session.template.items, currentId);
     if (!nextId) return;
     markUserStarted();
@@ -231,7 +234,6 @@ export function useSelfInspectionGuidedFocus({
     consumeNextBlurGuideAdvance,
     canvasZoom,
     enterManual,
-    focusRequest?.pointId,
     markUserStarted,
     nextRequestId,
     selectedPointId,
