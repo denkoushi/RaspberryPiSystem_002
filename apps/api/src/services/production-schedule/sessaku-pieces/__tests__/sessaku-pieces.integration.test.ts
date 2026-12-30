@@ -3057,7 +3057,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         SELECT count(*)::int AS count FROM pg_locks
         WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted
           AND classid = hashtext('production-schedule-parent-row')::oid AND objsubid = 2`;
-      expect(row.count).toBeGreaterThan(1);
+      expect(row.count).toBeGreaterThan(1000);
       expect(row.count).toBeLessThanOrEqual(1024);
     }, { timeout: 30000 });
   });
