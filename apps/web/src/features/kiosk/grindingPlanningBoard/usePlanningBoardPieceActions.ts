@@ -14,6 +14,10 @@ import type { usePlanningBoardNotices } from './usePlanningBoardNotices';
 import type { usePlanningBoardWriteQueue } from './usePlanningBoardWriteQueue';
 import type { useKioskSessakuPieceMutations } from '../../../api/hooks';
 
+const isQuantityConflict = (error: unknown) => isAxiosError(error) && error.response?.data?.errorCode === 'PIECE_QUANTITY_CONFLICT';
+const refusalMessage = (error: unknown) => isQuantityConflict(error) ? planningBoardStaleWriteMessage
+  : planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。');
+
 export const LocalPieceBase = createContext<Confirmed | undefined>(undefined);
 
 export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite, notify, pieceMutations, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, currentItemsRef, hiddenCompletedItems, setSelectedItemIdsByCategory, setPieceFocusRevision, localBase }: {
@@ -34,8 +38,7 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
   const subscribeRefusal = outbox?.subscribeRefusal;
   // The queue sends an edit after the operator left it, so an edit the server refused or one given up to another change is told here, at once.
   useLayoutEffect(() => {
-    if (localOperationEnabled) return subscribeRefusal?.(reason => notify(reason === 'conflict' ? planningBoardStaleWriteMessage
-      : planningBoardWriteErrorMessage(reason.error, '保存できませんでした。時間をおいて再試行してください。'), 'error'));
+    if (localOperationEnabled) return subscribeRefusal?.(reason => notify(reason === 'conflict' ? planningBoardStaleWriteMessage : refusalMessage(reason.error), 'error'));
   }, [localOperationEnabled, subscribeRefusal, notify]);
   const splitPieces = pieceMutations.split.mutateAsync; const mergePieces = pieceMutations.merge.mutateAsync;
   return useCallback(async (items: GrindingPlanningBoardItem[], quantities?: number[], opMutation?: { fromOpNo?: number }) => {
@@ -106,10 +109,9 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
       if (error instanceof PlanningBoardOutboxPreconditionError) throw new PieceOperationBlockedError(error.message);
       if (error instanceof PieceOperationBlockedError) throw error;
       reportSessakuPieceError(quantities || opMutation?.fromOpNo != null ? 'split' : 'merge', item, error);
-      const quantityConflict = isAxiosError(error) && error.response?.data?.errorCode === 'PIECE_QUANTITY_CONFLICT';
-      const message = quantityConflict ? planningBoardStaleWriteMessage : planningBoardWriteErrorMessage(error, '保存できませんでした。時間をおいて再試行してください。');
+      const message = refusalMessage(error);
       notify(message, 'error');
-      if (!quantityConflict && !isPlanningBoardWriteConflict(error)) throw new Error(message);
+      if (!isQuantityConflict(error) && !isPlanningBoardWriteConflict(error)) throw new Error(message);
     }
   }, [interactionLocked, writeBlocked, runItemWrite, notify, splitPieces, mergePieces, pieceMutations.opSplit, pieceMutations.opMerge, category, pieceFocusItemIdRef, bulkReady, refreshRequired, clearPieceCompletion, setCompletionNotice, gate, localOperationEnabled, outbox, localBase, currentItemsRef, hiddenCompletedItems, setPieceFocusRevision, setSelectedItemIdsByCategory]);
 }
