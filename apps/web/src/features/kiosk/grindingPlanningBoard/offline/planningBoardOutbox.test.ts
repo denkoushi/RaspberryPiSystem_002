@@ -800,6 +800,21 @@ it.each([['09:20','10:05',false], ['10:05','09:20',true], ['09:20','09:20',false
     expect(stored!.decisions![0].action).toBe(apply ? 'reapply' : 'cancel');
   });
 
+it.each([[-60_000, true], [60_000, false]])('compares an edit from an earlier page by its recovered time (other edit at %s ms)', async (other, apply) => {
+  const box = create();
+  await box.enqueue({ ...rank(), board: remote(['a', 'b']) });
+  const item = stored!.operations[0], made = item.createdAt;
+  marker = crypto.randomUUID();
+  Object.assign(item, { state: 'conflict', stamp: { page: 'previous', tick: 1 }, operatedAt: undefined });
+  vi.advanceTimersByTime(600_000);
+  vi.mocked(api.get).mockResolvedValueOnce({ data: remote(['b', 'a']) });
+  vi.mocked(api.post).mockResolvedValue({ data: { siteKey: 's', serverTime: Date.now(),
+    times: { [boardTarget('order', 'a')]: made + other } } });
+  await box.replay();
+  expect(send).toHaveBeenCalledTimes(Number(apply));
+  expect(stored!.decisions![0]).toMatchObject({ action: apply ? 'reapply' : 'cancel', operatedAt: made });
+});
+
 it('sends a queued position without guessing a rank with the resource change', async () => {
   const box = create();
   const patch = { itemId: 'a', itemRevision: 'r1', resourceCd: 'y', restorePosition: { before: 'hidden', after: null, sequence: 0 } };
