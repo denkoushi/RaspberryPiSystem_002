@@ -157,7 +157,8 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
     if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return false;
     const { lane, alternating } = readLane(resource);
-    if (tests.disabled || (alternating && !bulkReady) || isPendingPlanningTestBar(item) || isPendingPlanningTestBar(target) || item.isCompleted || target.isCompleted) return true;
+    if (tests.disabled || isPendingPlanningTestBar(item) || isPendingPlanningTestBar(target) || item.isCompleted || target.isCompleted) return true;
+    if (alternating && !bulkReady) { reportOrder('blocked'); return true; }
     const refuse = (text: string) => { notify(text, 'error'); return true; };
     const entered = target.kind !== 'test' || laneHasEnteredPiece(lane);
     if (localOperationEnabled && item.kind !== 'test' && hasPendingSeiban(item.fseiban, true)) { reportOrder('seiban'); return true; }
@@ -170,9 +171,8 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     const before: ResourceOrderSnapshot = { resourceCd: resource, itemIds: lane.map(member => member.itemId) };
     const order = droppedOrder(resource, proposed, item, before, alternate);
     if (alternatingOnly && !alternating && !order.pin) return false;
-    if (order.pin && !bulkReady) return true;
-    const id = ++resourceOrderHistoryId.current;
-    cancelReturn(item.itemId);
+    if (order.pin && !bulkReady) { reportOrder('blocked'); return true; }
+    const id = ++resourceOrderHistoryId.current; cancelReturn(item.itemId);
     const remember = () => rememberResourceOrder(id, before, fromShelf ? item.itemId : undefined);
     const legacy = () => enqueueResourceOrder(order, '順番', remember);
     const placed = item.kind !== 'test' ? placements.drop(item, order, before, remember, legacy) : undefined;

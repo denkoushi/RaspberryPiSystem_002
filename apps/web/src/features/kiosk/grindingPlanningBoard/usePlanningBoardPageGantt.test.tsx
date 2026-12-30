@@ -272,6 +272,19 @@ describe('refused order notices', () => {
     h.unmount();
   });
 
+  it.each([[true, '一覧を読み込んでいます。終わってからもう一度操作してください。'], [false, '最新の表示を読み込めていません。画面を開き直してから並べ替えてください。']] as const)(
+    'tells why a dropped bar cannot move in an alternating lane before the whole list is read (loading=%s)', (boardLoading, message) => {
+      const fixture = productionFixture(3, 1), notify = vi.fn();
+      fixture.items = fixture.items.map((item, i) => ({ ...item, kind: 'piece', unitRequiredMinutes: 30, pieceId: item.itemId, piecePosition: 1, fhincd: String(i), specialDue: null }));
+      const [a, b, c] = fixture.items;
+      const alternatePartKeys = [JSON.stringify([b!.fseiban, b!.fhincd, b!.productNo, '300'])];
+      const h = setup(fixture, { notify, data: boardData(fixture), alternatePartKeys, bulkReady: false, boardLoading });
+      act(() => { h.result.current.page.gantt.testBarControls.reorder!(a!, c!, 'after'); });
+      expect(notify).toHaveBeenCalledExactlyOnceWith(message, 'error');
+      expect(h.requests).toHaveLength(0);
+      h.unmount();
+    });
+
   it.each((['apply', 'undo'] as const).flatMap(action => [false, true].map(completed => ({ action, completed }))))(
     'names the machine move it refuses during a save ($action, completed=$completed)', ({ action, completed }) => {
       const { fixture } = mixedLane();
