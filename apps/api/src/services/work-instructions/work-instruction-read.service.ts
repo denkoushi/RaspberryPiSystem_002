@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import type {
   WorkInstructionAssetView,
   WorkInstructionGroupView,
@@ -99,7 +100,12 @@ export class WorkInstructionReadService {
   async readAsset(assetId: string, thumbnailWidth?: SetupPhotoWidth): Promise<WorkInstructionAssetResponse | null> {
     const asset = await this.repository.readAsset(assetId);
     if (!asset || asset.status !== 'ACTIVE') return null;
-    const bytes = thumbnailWidth ? await this.files.read(asset, thumbnailWidth) : await this.files.read(asset);
-    return { asset, bytes };
+    try {
+      const bytes = thumbnailWidth ? await this.files.read(asset, thumbnailWidth) : await this.files.read(asset);
+      return { asset, bytes };
+    } catch (error) {
+      if (isMissingFileError(error)) return null;
+      throw error;
+    }
   }
 }

@@ -157,6 +157,13 @@ describe('placement photo administration', () => {
     expect(files.read).toHaveBeenCalledWith(portrait ? 'crop' : 'full', { verifyIntegrity: true });
     expect(files.writeBatch).not.toHaveBeenCalled();
   });
+  it.each(['full', 'crop', 'full-thumb', 'crop-thumb'])('returns 404 only when the stored %s file is missing', async (variant) => {
+    vi.mocked(prisma.mobileScanFrame.findUnique).mockResolvedValue({ fullKey: 'full', cropKey: 'crop' } as never);
+    files.read.mockRejectedValueOnce({ code: 'ENOENT' }).mockRejectedValueOnce({ code: 'EIO' });
+    const get = () => app.inject({ method: 'GET', url: `/mobile-placement/admin/scan-frames/${frameId}/${variant}`, headers: authorization('ADMIN') });
+    expect((await get()).statusCode).toBe(404);
+    expect((await get()).statusCode).toBe(500);
+  });
   it('returns 404 for absent crop', async () => {
     vi.mocked(prisma.mobileScanFrame.findUnique).mockResolvedValue({ fullKey: 'full', cropKey: null } as never);
     expect((await app.inject({ method: 'GET', url: `/mobile-placement/admin/scan-frames/${frameId}/crop`, headers: authorization('ADMIN') })).statusCode).toBe(404);

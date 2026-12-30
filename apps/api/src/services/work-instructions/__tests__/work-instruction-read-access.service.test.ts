@@ -207,6 +207,17 @@ describe('WorkInstructionReadService', () => {
     expect(single.mock.calls).toEqual(keys.map((key) => [key]));
   });
 
+  it.each([undefined, 320, 1080] as const)('treats only a missing original as absent for width %s', async (width) => {
+    const repository = repositoryMock();
+    repository.readAsset = vi.fn().mockResolvedValue(asset);
+    const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
+    const read = vi.fn().mockRejectedValueOnce({ code: 'ENOENT' }).mockRejectedValueOnce(denied);
+    const service = new WorkInstructionReadService(repository, { read } as unknown as WorkInstructionFileStorePort);
+
+    await expect(service.readAsset(asset.assetId, width)).resolves.toBeNull();
+    await expect(service.readAsset(asset.assetId, width)).rejects.toBe(denied);
+  });
+
   it('returns only active assets and reads their bytes from durable storage', async () => {
     const repository = repositoryMock();
     const files = { read: vi.fn().mockResolvedValue(Buffer.from('img')) } as unknown as WorkInstructionFileStorePort;
