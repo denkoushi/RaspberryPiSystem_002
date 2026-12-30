@@ -37,7 +37,7 @@ const response: DrawingPlacementResponse = {
   unplaced: [{ ...first, id: 'unplaced-1', nominalValue: 30, reason: 'no-candidate' }]
 };
 
-function setup(enabled = true, tracked: Pick<Parameters<typeof useInspectionDrawingPlacementProposals>[0], 'savedRunId' | 'restoredSession'> = {}) {
+function setup(enabled = true, tracked: Pick<Parameters<typeof useInspectionDrawingPlacementProposals>[0], 'savedRunId' | 'restoredSession' | 'onUndoableAction'> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onPlaceMode = vi.fn();
   const onSelectPoint = vi.fn();
@@ -324,6 +324,18 @@ describe('useInspectionDrawingPlacementProposals', () => {
     await act(() => result.current.save());
     expect(postInspectionDrawingPlacementDecisions).toHaveBeenCalledTimes(2);
     warn.mockRestore();
+  });
+
+  it('says that a rejection stays without saving, except for a row the server does not record', async () => {
+    const onUndoableAction = vi.fn();
+    const { result } = setup(true, { onUndoableAction });
+    await waitFor(() => expect(result.current.placement.proposals).toHaveLength(2));
+    act(() => result.current.placement.reject(result.current.placement.proposals[0]));
+    expect(onUndoableAction.mock.lastCall![0].message).toBe('1 を却下しました(保存を押さなくても残ります)');
+    act(() => result.current.placement.arm(result.current.placement.unplaced[0]));
+    act(() => { result.current.placement.placeArmed(0.7, 0.8); });
+    act(() => result.current.placement.reject(result.current.placement.proposals.find((row) => 'reason' in row)!));
+    expect(onUndoableAction.mock.lastCall![0].message).toMatch(/ を却下しました$/);
   });
 
   it('arms an unplaced row, fills a normal point at the tap, and disarms after one placement', async () => {
