@@ -51,6 +51,14 @@ describe('KioskPortalPage', () => {
     fireEvent.click(screen.getByRole('link', { name: '持出' }));
     expect(screen.getByText('写真持出の遷移先')).toBeInTheDocument();
   });
+  it('keeps both card layouts scrollable and wraps groups inside the viewport', () => {
+    showPortal();
+    const cards = screen.getByLabelText('ポータルのカード');
+    expect(cards.parentElement).toHaveClass('overflow-auto');
+    expect(screen.getByRole('link', { name: '持出' }).parentElement).toHaveClass('flex-wrap');
+    fireEvent.click(screen.getByRole('button', { name: '50インチ表示' }));
+    expect(screen.getByLabelText('ポータルのカード')).toHaveClass('grid-cols-[repeat(auto-fill,262px)]');
+  });
   it('omits hidden cards and shows the empty state when all are hidden', () => {
     mocks.config.portalHiddenTabIds = ['borrow'];
     const view = showPortal();

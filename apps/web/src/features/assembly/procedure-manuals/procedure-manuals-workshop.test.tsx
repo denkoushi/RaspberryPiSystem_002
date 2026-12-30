@@ -560,7 +560,8 @@ describe('procedure-manuals workshop', () => {
 
   it('uses dense accessible rows, status colors and valid symbol actions without images', async () => {
     show();
-    expect(screen.getByTestId('procedure-manuals-workshop')).toHaveClass('grid-rows-[64px_minmax(0,1fr)]');
+    expect(screen.getByTestId('procedure-manuals-workshop')).toHaveClass('grid-rows-[64px_minmax(0,1fr)]', 'overflow-auto');
+    expect(screen.getByRole('table')).toHaveClass('relative');
     const modelColumn = screen.getByRole('region', { name: '機種一覧' });
     const split = modelColumn.parentElement;
     expect(split).toHaveClass('grid-cols-[460px_minmax(0,1fr)]');

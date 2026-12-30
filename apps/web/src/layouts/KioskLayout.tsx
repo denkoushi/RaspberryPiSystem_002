@@ -1,7 +1,7 @@
 import { KIOSK_INITIAL_ROUTE_PATHS, DEFAULT_KIOSK_HEADER_TAB_ORDER, normalizeKioskHeaderTabOrder } from '@raspi-system/shared-types';
 import clsx from 'clsx';
 import { useCallback, useEffect, useRef } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useMatch } from 'react-router-dom';
 
 import { getResolvedClientKey } from '../api/client';
 import { useDeployStatus, useKioskCallTargets, useKioskConfig } from '../api/hooks';
@@ -61,6 +61,7 @@ export function KioskLayout() {
   const deployStatusQuery = useDeployStatus();
   const deployConfirmed = deployStatusQuery.data !== undefined && deployStatusQuery.data.isMaintenance !== true;
   const location = useLocation();
+  const isPlacementSchedule = useMatch('/kiosk/mobile-placement/schedule-seibans/*');
   const isPortal = location.pathname.replace(/\/$/, '') === KIOSK_INITIAL_ROUTE_PATHS.portal;
   const { largeScreen: portalLargeScreen, toggleLargeScreen } = useKioskPortalLargeScreen();
   const immersiveKioskLayout = usesKioskImmersiveLayout(location.pathname);
@@ -134,7 +135,11 @@ export function KioskLayout() {
           ref={handleRef}
           type="button"
           hidden={headerReveal.isVisible}
-          className="fixed bottom-0 right-4 z-40 [&[hidden]]:hidden flex h-6 w-14 items-center justify-center rounded-t-lg border border-b-0 border-inv-faint bg-inv-s3 text-inv-text opacity-[.85] hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inv-cyan"
+          className={clsx(
+            // The standalone schedule covers the viewport at z-40. Keep other screens' overlay order intact.
+            isPlacementSchedule ? 'z-[41]' : 'z-40',
+            'fixed bottom-0 right-4 [&[hidden]]:hidden flex h-6 w-14 items-center justify-center rounded-t-lg border border-b-0 border-inv-faint bg-inv-s3 text-inv-text opacity-[.85] hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inv-cyan'
+          )}
           aria-label="メニューを開く"
           aria-expanded={headerReveal.isVisible}
           aria-controls="kiosk-dock"

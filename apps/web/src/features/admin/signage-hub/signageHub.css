@@ -711,8 +711,10 @@
 }
 
 /* ---- データボード（/admin/data-boards） ---- */
-.signage-hub.sh-boards .sh-body {
-  grid-template-columns: 288px minmax(0, 1fr) 420px;
+@media (width > 1180px) {
+  .signage-hub.sh-boards .sh-body {
+    grid-template-columns: 288px minmax(0, 1fr) 420px;
+  }
 }
 .signage-hub .sh-board-item {
   display: flex;

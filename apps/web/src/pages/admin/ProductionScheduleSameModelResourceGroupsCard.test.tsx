@@ -37,6 +37,7 @@ it('shows conflicting part numbers from a 409 response', async () => {
 it('selects the first registered factory and saves a different factory independently', async () => {
   renderCard();
   const select = screen.getByLabelText('工場');
+  expect(select).toHaveClass('min-w-0');
   expect(select).toHaveValue('factory-1');
   expect(within(select).getAllByRole('option').map((option) => (option as HTMLOptionElement).value)).toEqual(['factory-1', 'factory-2']);
   expect(mocks.read).toHaveBeenLastCalledWith('factory-1');
