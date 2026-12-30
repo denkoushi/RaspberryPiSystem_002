@@ -182,6 +182,7 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
         method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath, storage: { provider: 'dropbox' } },
       });
       expect(response.statusCode).toBe(400);
+      expect(mocks.download).toHaveBeenCalledWith('/backups/' + backupPath);
       expect(response.json().message).toMatch(/lastName.*firstName/);
       expect(mocks.restore).not.toHaveBeenCalled();
       expect(mocks.createHistory).not.toHaveBeenCalled();
@@ -208,8 +209,12 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
     it('rejects a file without a destination instead of recording a restore with no output', async () => {
       mocks.createTarget.mockReturnValue({});
       mocks.download.mockResolvedValue(encryptBackup(key, data));
-      const response = await restore({ backupPath: 'file/snapshot/settings.json' });
-      expect([response.statusCode, mocks.completeHistory.mock.calls.length]).toEqual([400, 0]);
+      const response = await restore({ backupPath: 'file/snapshot/settings.json', preBackup: true });
+      expect(response.statusCode).toBe(400);
+      expect(mocks.createHistory).not.toHaveBeenCalled();
+      expect(mocks.download).not.toHaveBeenCalled();
+      expect(mocks.preBackup).not.toHaveBeenCalled();
+      expect(mocks.completeHistory).not.toHaveBeenCalled();
     });
   }
 

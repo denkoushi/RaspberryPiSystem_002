@@ -112,6 +112,7 @@ export function BackupRestorePage() {
     }
     const request = Symbol(selectedHistoryId);
     dryRunRequest.current = request;
+    setDryRunResult(null);
     try {
       const result = await dryRunMutation.mutateAsync({
         backupPath: selectedBackupPath.trim(),

@@ -24,11 +24,12 @@ const itemCsvSchema = z.object({
 });
 
 const backupRowSchema = itemCsvSchema.extend({
-  name: z.string().regex(/\S/, '工具名は必須です')
+  name: z.string().regex(/\S/, '工具名は必須です'),
+  description: z.string().optional()
 });
 export const itemBackupNameSchema = backupRowSchema.pick({ name: true });
 
-type ItemCsvRow = z.infer<typeof itemCsvSchema>;
+type ItemCsvRow = z.infer<typeof backupRowSchema> & { preserveDescription?: boolean };
 
 function normalizeItemStatus(value?: string) {
   if (!value || !value.trim()) return ItemStatus.AVAILABLE;
@@ -86,7 +87,9 @@ export class ItemCsvImporter implements CsvImporter {
     const schema = isRestore ? backupRowSchema : itemCsvSchema;
     return parsedRows.map((row, index) => {
       try {
-        return schema.parse(row);
+        const parsed = schema.parse(row);
+        // 旧バックアップには説明列がない。空欄を明示した新形式と区別する。
+        return isRestore && row.description === undefined ? { ...parsed, preserveDescription: true } : parsed;
       } catch (error) {
         throw new ApiError(400, `アイテムCSVの${index + 2}行目でエラー: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -132,34 +135,23 @@ export class ItemCsvImporter implements CsvImporter {
 
     // 各行をループ処理
     await prisma.$transaction(async (tx) => {
-      // replaceExisting=trueの場合: Loanレコードが存在しないアイテムを削除
       if (replaceExisting) {
-        const loans = await tx.loan.findMany({
-          select: { itemId: true }
+        // 参照を切らない。旧バックアップの同一管理番号も残して、復元できない説明を維持する。
+        const keepDescriptions = itemRows.filter(row => row.preserveDescription).map(row => row.itemCode);
+        await tx.item.deleteMany({
+          where: {
+            loans: { none: {} },
+            mobilePlacementEvents: { none: {} },
+            ...(keepDescriptions.length ? { itemCode: { notIn: keepDescriptions } } : {})
+          }
         });
-        const itemIdsWithLoans = new Set(
-          loans
-            .map(l => l.itemId)
-            .filter((id): id is string => id !== null)
-        );
-
-        if (itemIdsWithLoans.size > 0) {
-          await tx.item.deleteMany({
-            where: {
-              id: {
-                notIn: Array.from(itemIdsWithLoans)
-              }
-            }
-          });
-        } else {
-          await tx.item.deleteMany();
-        }
       }
 
       for (const row of itemRows) {
         const updateData = {
           name: row.name,
-          description: row.notes || null,
+          // 通常取込は従来どおり備考を説明にも使う。復元時の空欄は消去する。
+          ...(row.preserveDescription ? {} : { description: (row.description ?? row.notes) || null }),
           category: row.category || null,
           storageLocation: row.storageLocation || null,
           nfcTagUid: row.nfcTagUid || null,

@@ -109,12 +109,13 @@ export class CsvBackupTarget implements BackupTarget {
         category: item.category || '',
         storageLocation: item.storageLocation || '',
         status: item.status,
-        notes: item.notes || ''
+        notes: item.notes || '',
+        description: item.description || ''
       }));
 
       const csvChunk = stringify(rows, {
         header: isFirstBatch,
-        columns: ['itemCode', 'name', 'nfcTagUid', 'category', 'storageLocation', 'status', 'notes']
+        columns: ['itemCode', 'name', 'nfcTagUid', 'category', 'storageLocation', 'status', 'notes', 'description']
       });
       chunks.push(csvChunk);
       isFirstBatch = false;

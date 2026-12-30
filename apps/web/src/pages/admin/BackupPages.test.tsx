@@ -123,3 +123,17 @@ it('discards a late CSV dry-run result after switching to database', async () =>
   await act(async () => { finish(); await pending; });
   expect(screen.queryByText(/obsolete/)).toBeNull();
 });
+
+it('clears the previous result as soon as a dry-run is retried, including on failure', async () => {
+  const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+  api.dryRun.mockResolvedValueOnce({ targetKind: 'csv', targetSource: 'previous', exists: true })
+    .mockRejectedValueOnce(new Error('unavailable'));
+  mount(<BackupRestorePage />);
+  fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'a' } });
+  fireEvent.click(button('ドライラン'));
+  expect(await screen.findByText(/previous/)).toBeVisible();
+  fireEvent.click(button('ドライラン'));
+  expect(screen.queryByText(/previous/)).toBeNull();
+  await waitFor(() => expect(alert).toHaveBeenCalledOnce());
+  expect(screen.queryByText(/previous/)).toBeNull();
+});
