@@ -111,18 +111,19 @@ const settleAll = (ms = 60_000) => until('落ち着く', async () => {
 }, Boolean, ms).catch(() => {});
 
 // 対象の値はページ内で比較し、一致・不一致だけ持ち帰る。
-function observePress([el], { what, key, index }) {
+function observePress([el], { what, key, index, refusal }) {
   if (!el) return;
   const log = window.comboLog ??= { events: [], screen: [] };
   log.abort?.abort();
   const signal = (log.abort = new AbortController()).signal;
+  const wordsRe = new RegExp(`完了にしました|未完了に戻しました|保存中|処理中|お待ち(?:ください)?|保存待ち|保存できませんでした|${refusal}|パレット番号|通信中|送信待ち|時間をおいて再試行してください|オフライン|読み込み中`, 'g');
   const visible = sel => [...document.querySelectorAll(sel)].filter(e => e.checkVisibility({ visibilityProperty: true }));
   const status = () => ({
     saving: !!visible('[data-planning-board-saving],[data-planning-board-pieces-writing=true],[aria-busy=true],[role=progressbar],.animate-spin').length,
     dialog: !!visible('dialog,[role=dialog],[aria-modal=true]').length,
     curtain: !!visible('.fixed.inset-0,[data-overlay],[class*=backdrop]').length,
     words: visible('[data-planning-board-notice],[role=alert],[role=status],[data-planning-board-saving],div.fixed')
-      .flatMap(e => e.innerText?.match(/完了にしました|未完了に戻しました|保存中|処理中|お待ち(?:ください)?|保存待ち|保存できませんでした|できません|置けません|しませんでした|再読み込み|確認してください|失敗|重なった|パレット番号|通信中|送信待ち|時間をおいて再試行してください|オフライン|読み込み中/g) ?? [])
+      .flatMap(e => e.innerText?.match(wordsRe) ?? [])
   });
   const sample = () => {
     const state = status(), last = log.screen.at(-1);
@@ -169,7 +170,7 @@ async function collectInput(rec) {
 async function press(loc, what, patient = false) {
   const l = loc.first();
   if (!(await l.count())) { if (TOOLBAR.has(what)) throw new Locked(`${what}が画面に無い(上の帯が別の表示に替わっている)`, what); throw new Gone(`${what}が画面に無い`); } // 上の帯のボタンは、案の確認中などに別の表示へ替わって消える=押せないだけ
-  if (C.watch) await l.evaluateAll(observePress, { index: C.watch.index, what, key: C.watch.t.piece ?? C.watch.t.key }).catch(() => {});
+  if (C.watch) await l.evaluateAll(observePress, { index: C.watch.index, what, key: C.watch.t.piece ?? C.watch.t.key, refusal: REFUSAL.source }).catch(() => {});
   if (patient) await until(`${what}が押せる`, async () => (await l.isEnabled()) && (await l.getAttribute('aria-disabled')) !== 'true', Boolean, 25_000).catch(() => {});
   if (!(await l.isEnabled()) || (await l.getAttribute('aria-disabled')) === 'true') throw new Locked(`${what}が押せない`, what);
   await topIn(l, what);
@@ -184,7 +185,7 @@ async function press(loc, what, patient = false) {
 // 押す点が隠れていたら中央へ送り、座標も取り直す。
 async function topIn(loc, what, offset) {
   if (C.watch && ['棒','棚のチップ'].includes(what))
-    await loc.first().evaluateAll(observePress, { index: C.watch.index, what, key: C.watch.t.piece ?? C.watch.t.key ?? `test:${C.watch.t.id}` }).catch(() => {});
+    await loc.first().evaluateAll(observePress, { index: C.watch.index, what, key: C.watch.t.piece ?? C.watch.t.key ?? `test:${C.watch.t.id}`, refusal: REFUSAL.source }).catch(() => {});
   const point = await loc.first().evaluate((e, offset) => {
     for (let i = 0; i < 2; i++) {
       if (i) e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
@@ -427,8 +428,8 @@ const piecesOf = (t) => sql(`select p.id, p."isCompleted" as done, (select count
 /** 画面の並びと DB の個別順位の並びが同じか(機械 lane) */
 async function orderOk(lane) {
   const keys = [...new Set((await laneBars(lane)).sort((a, c) => a.x - c.x).map((b) => b.key))].filter((k) => /^row:/.test(k));
-  const rows = await sql('select "itemKey" as k, "alternateRank" as rank, "overrideResourceCd" as res from "ProductionScheduleGrindingPlanningBoardOverride" where "csvDashboardId" = $1 and "siteKey" = $2 and "itemKey" = any($3)', [DASH, C.site, keys]);
-  const ranked = rows.filter((r) => r.rank != null && (r.res ?? dec(r.k)[2]) === lane).sort((a, c) => a.rank - c.rank).map((r) => r.k);
+  const rows = [...(await rankOverrides(keys)).values()];
+  const ranked = rows.filter((r) => r.rank != null && (r.res ?? dec(r.itemKey)[2]) === lane).sort((a, c) => a.rank - c.rank).map((r) => r.itemKey);
   return J(ranked) === J(keys.filter((k) => ranked.includes(k)));
 }
 const before = (rank, a, b) => rank[a] != null && rank[b] != null && rank[a] < rank[b];

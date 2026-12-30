@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { REFUSAL, isOwnRequest, reorderDropPoint, selectReachableRankCandidate, selectReorderPair } from './scenarios/board-combo-helpers.mjs';
+import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, reorderDropPoint, selectReachableRankCandidate, selectReorderPair } from './scenarios/board-combo-helpers.mjs';
 
 test('個別番号の拒否通知と既存の拒否を保存成功と区別する', () => {
   const source = readFileSync(new URL('../../apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx', import.meta.url), 'utf8');
@@ -52,6 +52,11 @@ test('通常・同期限・投入済みの各帯で別の表示順位へ動か�
   assert.equal(pick([row('a', 1, { entered: true, ...due }), row('b', 2, { entered: true })]).n, 2);
   // 特別納期の種類が無効で期限だけ残った行は通常帯として扱う
   assert.equal(pick([row('a', 1), row('b', 2, { specialDueExpiresAt: due.specialDueExpiresAt })]).n, 2);
+});
+
+test('個別番号の上限が共有定数 CONTIGUOUS_RANKS と一致する', () => {
+  const source = readFileSync(new URL('../../packages/shared-types/src/resource-order-ranks.ts', import.meta.url), 'utf8');
+  assert.match(source, new RegExp(`export const CONTIGUOUS_RANKS = ${MAX_SELECTABLE_RANK};`), 'packages/shared-types/src/resource-order-ranks.ts の CONTIGUOUS_RANKS と board-combo-helpers.mjs の MAX_SELECTABLE_RANK を揃えてください');
 });
 
 test('機械・帯が異なる行、同順位、範囲外の番号を選ばない', () => {
