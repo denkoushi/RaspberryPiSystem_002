@@ -54,19 +54,19 @@ export function PlaylistPanel({
   const confirm = useConfirm();
   const { update, remove } = useSignageScheduleMutations();
   const [edit, setEdit] = useState<{ id: string; draft: QuickWhen } | null>(null);
-  const [saveError, setSaveError] = useState<{ id: string; message: string } | null>(null);
+  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const open = (schedule: SignageSchedule) => {
     setError(null);
-    setSaveError(current => current?.id === schedule.id ? null : current);
+    setRowError(current => current?.id === schedule.id ? null : current);
     setEdit(edit?.id === schedule.id ? null : { id: schedule.id, draft: whenOf(schedule) });
   };
 
   const saveWhen = async () => {
     if (!edit) return;
     const { id, draft } = edit;
-    setSaveError(current => current?.id === id ? null : current);
+    setRowError(current => current?.id === id ? null : current);
     const problem = validateQuickWhen(draft);
     setError(problem);
     if (problem) return;
@@ -81,7 +81,7 @@ export function PlaylistPanel({
       });
       setEdit(current => current === edit ? null : current);
     } catch (err) {
-      setSaveError({ id, message: getApiErrorMessage(err, '保存できませんでした') });
+      setRowError({ id, message: getApiErrorMessage(err, '保存できませんでした') });
     }
   };
 
@@ -98,12 +98,12 @@ export function PlaylistPanel({
       tone: 'danger',
     });
     if (!ok) return;
-    setError(null);
+    setRowError(current => current?.id === schedule.id ? null : current);
     try {
       if (plan.action === 'delete') await remove.mutateAsync(schedule.id);
       else await update.mutateAsync({ id: schedule.id, payload: { targetClientDeviceIds: plan.targetClientDeviceIds } });
     } catch (err) {
-      setError(getApiErrorMessage(err, '外せませんでした'));
+      setRowError({ id: schedule.id, message: getApiErrorMessage(err, '外せませんでした') });
     }
   };
 
@@ -153,8 +153,8 @@ export function PlaylistPanel({
                   ×
                 </button>
               </div>
-              {saveError?.id === item.scheduleId && (
-                <p className="sh-error" role="alert" style={{ margin: 0 }}>{saveError.message}</p>
+              {rowError?.id === item.scheduleId && (
+                <p className="sh-error" role="alert" style={{ margin: 0 }}>{rowError.message}</p>
               )}
               {isOpen && edit && (
                 <div className="sh-pl-edit">

@@ -128,6 +128,19 @@ describe('PlaylistPanel', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it('shows a late removal failure on the removed item instead of the open editor', async () => {
+    const pending = Promise.withResolvers<void>();
+    remove.mockReturnValueOnce(pending.promise);
+    renderPanel([schedule({}), schedule({ id: 's2', name: '持出一覧' })]);
+    fireEvent.click(screen.getByRole('button', { name: '自主検査KPI を外す' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('s1'));
+    fireEvent.click(screen.getByRole('button', { name: /持出一覧.*いつも/ }));
+    await act(async () => pending.reject(new Error()));
+    const failedRow = screen.getByRole('button', { name: /自主検査KPI.*いつも/ }).closest('.sh-pl-row');
+    expect(failedRow).toContainElement(screen.getByRole('alert'));
+    expect(screen.getByRole('button', { name: /持出一覧.*いつも/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('deletes an all-screens item after warning that every screen is affected', async () => {
     renderPanel([schedule({})]);
     fireEvent.click(screen.getByRole('button', { name: '自主検査KPI を外す' }));
