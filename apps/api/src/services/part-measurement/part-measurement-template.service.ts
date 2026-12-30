@@ -1453,12 +1453,12 @@ export class PartMeasurementTemplateService {
     const conflictMessage = '変更先の工程に同じ品番・資源のテンプレートが既に存在します';
     try {
       await prisma.$transaction(async (tx) => {
-        const latestVersions = source.siblingGroupId
+        const currentGroups = source.siblingGroupId
           ? await findCurrentSiblingGroupByResource(tx, { ...scope, processGroup: currentProcessGroup })
           : [];
         const resourceCds = normalizeUniqueResourceCds([
           source.resourceCd,
-          ...latestVersions.filter((row) => row.siblingGroupId === source.siblingGroupId).map((row) => row.resourceCd)
+          ...[...currentGroups].filter(([, group]) => group?.id === source.siblingGroupId).map(([resourceCd]) => resourceCd)
         ]);
         const moveScope = { ...scope, resourceCd: { in: resourceCds } };
         const conflict = await tx.partMeasurementTemplate.findFirst({
