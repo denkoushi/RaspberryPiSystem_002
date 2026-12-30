@@ -630,8 +630,18 @@ await both('B7', 'ガント: 固定、並べ替えの案、納期順', async (id
 // 期待: 一覧で2件にチェックを付けて「一括変更」→ 資源CD を選んで「適用」すると、その場で2件が別の資源へ移り、DB の資源が変わり、開き直しても同じ。
 //   「+暦日」(加える日数)と「指定日」でも、行の日付が変わり DB の納期が入る。「元に戻す」で資源も日付も元に戻る。
 const rowOf = (p, key) => p.locator(`[data-planning-board-item-id="${key}"]`);
-const rowLane = (p, key) => rowOf(p, key).evaluate((e) => e.closest('article[data-resource-code]')?.getAttribute('data-resource-code') ?? null).catch(() => null);
-const rowText = async (p, key) => ((await rowOf(p, key).innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+// 一覧は見えている行だけを描く。資源を変えた行は個別の順位が消えて列の下へ回るので、描かれていない行は、使う人と同じように列を送って出す
+const bring = async (p, key) => { if (!(await rowOf(p, key).count())) await p.evaluate(async (k) => {
+  const found = () => document.querySelector(`[data-planning-board-item-id="${CSS.escape(k)}"]`);
+  for (const pane of document.querySelectorAll('[data-resource-scroll]')) {
+    const top0 = pane.scrollTop;
+    for (let top = 0; top < pane.scrollHeight; top += Math.max(100, pane.clientHeight / 2)) { pane.scrollTop = top; await new Promise((r) => setTimeout(r, 50)); if (found()) return; }
+    pane.scrollTop = top0;
+  }
+}, key); };
+const rowLane = async (p, key) => { await bring(p, key); return rowOf(p, key).evaluate((e) => e.closest('article[data-resource-code]')?.getAttribute('data-resource-code') ?? null, undefined, { timeout: 2000 }).catch(() => null); };
+const lanesOf = async (p, keys) => { const out = []; for (const k of keys) out.push(await rowLane(p, k)); return out; }; // 列を送るので、1件ずつ順に見る
+const rowText = async (p, key) => { await bring(p, key); return ((await rowOf(p, key).innerText({ timeout: 2000 }).catch(() => '')) || '').replace(/\s+/g, ' '); };
 const jstDate = (plus) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(Date.now() + plus * 86400000));
 async function showList(p) {
   await until('一覧表示', async () => { if (!(await p.locator('[data-planning-board-item-id]').count())) { const g = btn(p, 'ガント'); if ((await g.getAttribute('aria-pressed')) === 'true') await g.click(); } return p.locator('[data-planning-board-item-id]').count(); }, (n) => n > 0, 60_000);
@@ -654,7 +664,8 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
   expect(keys.length === 2, '流せず: 同じ資源の列に、一括変更できる行が2つ見つからない');
   const base = await overrides(dev.site, keys);
   let dueOf = async (k) => (await rowText(p, k)).match(/\b(\d{2}\/\d{2})\b/g)?.pop();
-  const select = async () => { for (const k of keys) { const c = rowOf(p, k).locator('input[type=checkbox]'); if (!(await c.isChecked())) await c.check(); } };
+  const rowsNow = async () => { const out = []; for (const k of keys) out.push([await rowLane(p, k), await dueOf(k)]); return out; };
+  const select = async () => { for (const k of keys) { await bring(p, k); const c = rowOf(p, k).locator('input[type=checkbox]'); if (!(await c.isChecked())) await c.check(); } };
   const dlg = () => p.getByRole('dialog');
   const apply = async (label, setup, expectScreen) => {
     await select();
@@ -663,7 +674,7 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
     await setup(dlg());
     const m = await mark(dev);
     await timed(id, `${label}: 「適用」を押してから画面が変わるまで`, async () => { await dlg().getByRole('button', { name: '適用', exact: true }).click(); await dlg().waitFor({ state: 'detached', timeout: 15_000 }); await until('画面', expectScreen, Boolean, 15_000); }, 1).catch(async (e) => { // 画面だけが古いのか、保存もされていないのかを残し、いつ直るかも見る
-      const say = async () => `画面 ${J(await Promise.all(keys.map(async (k) => [await rowLane(p, k), await dueOf(k)])))} DB ${J((await dbNow()).map((r) => [r.res, r.due]))}`;
+      const say = async () => `画面 ${J(await rowsNow())} DB ${J((await dbNow()).map((r) => [r.res, r.due]))}`;
       note(id, `${label}: 15秒たっても期待の画面にならない。${await say()}。送った書き込み ${J(dev.writes.slice(m.writes).map((w) => w.text ?? w))}`);
       const t0 = Date.now(), later = await until('その後', expectScreen, Boolean, 60_000).then(() => true, () => false);
       note(id, `${label}: ${later ? `さらに ${((Date.now() - t0) / 1000).toFixed(1)} 秒で期待の画面になった` : `さらに60秒たっても変わらない。${await say()}`}`); await shot(dev, id, 'late'); throw e;
@@ -672,16 +683,16 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
     await sleep(500);
   };
   const dbNow = () => overrides(dev.site, keys);
-  note(id, `始めの行: ${J(await Promise.all(keys.map(async (k) => [await rowLane(p, k), await dueOf(k)])))}`);
+  note(id, `始めの行: ${J(await rowsNow())}`);
   // 1) 資源
   const targets = await p.evaluate(() => [...document.querySelectorAll('button[aria-label$="へ変更"]')].map((b) => b.getAttribute('aria-label').match(/資源CD (\S+)へ変更/)?.[1]).filter(Boolean));
   await select(); await btn(p, '一括変更').click(); const cand = await dlg().locator('button[aria-label$="へ変更"]').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label').match(/資源CD (\S+)へ変更/)?.[1])); await p.keyboard.press('Escape'); await sleep(500);
   const target = cand.find((c) => c !== lane0);
   expect(target, '流せず: 変更先の資源が選べない');
-  await apply(`資源 ${lane0}→${target}`, (d) => d.getByRole('button', { name: `資源CD ${target}へ変更` }).click(), async () => (await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === target));
+  await apply(`資源 ${lane0}→${target}`, (d) => d.getByRole('button', { name: `資源CD ${target}へ変更` }).click(), async () => (await lanesOf(p, keys)).every((l) => l === target));
   softExpect((await dbNow()).every((r) => r.res === target), `資源: DB の資源が ${target} になっていない: ${J((await dbNow()).map((r) => r.res))}`);
   await reopenBoard(id, dev); p = dev.page; await showList(p);
-  softExpect((await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === target), '資源: 開き直したら、行が移動先の列に無い');
+  softExpect((await lanesOf(p, keys)).every((l) => l === target), '資源: 開き直したら、行が移動先の列に無い');
   // 2) +暦日(3日)
   dueOf = async (k) => (await rowText(p, k)).match(/\b(\d{2}\/\d{2})\b/g)?.pop();
   const due0 = await dueOf(keys[0]);
@@ -695,12 +706,12 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
   await apply(`指定日 ${day}`, async (d) => { await d.getByRole('button', { name: '指定日', exact: true }).click(); await d.locator('input[type=date]').fill(day); }, async () => (await dueOf(keys[0])) === `${day.slice(5, 7)}/${day.slice(8)}`);
   softExpect((await dbNow()).every((r) => r.due === day), `指定日: DB の納期が ${day} になっていない: ${J((await dbNow()).map((r) => r.due))}`);
   // 4) 元に戻す(資源と日付)
-  await apply('元に戻す(資源と日付)', async (d) => { for (const lg of ['資源CD', '日付']) await d.locator('fieldset', { has: p.locator(`legend:text-is("${lg}")`) }).getByRole('button', { name: '元に戻す', exact: true }).click(); }, async () => (await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === lane0) && (await dueOf(keys[0])) === due0);
+  await apply('元に戻す(資源と日付)', async (d) => { for (const lg of ['資源CD', '日付']) await d.locator('fieldset', { has: p.locator(`legend:text-is("${lg}")`) }).getByRole('button', { name: '元に戻す', exact: true }).click(); }, async () => (await lanesOf(p, keys)).every((l) => l === lane0) && (await dueOf(keys[0])) === due0);
   const end = await dbNow();
   const was = (k) => base.find((r) => r.k === k); // 変更を持たない品目は、初めは行が無い
   softExpect(end.every((r) => (r.res ?? null) === (was(r.k)?.res ?? null) && (r.due ?? null) === (was(r.k)?.due ?? null)), `元に戻す: DB が最初と違う: ${J(end.map((r) => [r.res, r.due]))}`);
   await reopenBoard(id, dev); p = dev.page; await showList(p);
-  softExpect((await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === lane0), '元に戻した後に開き直したら、行が元の列に無い');
+  softExpect((await lanesOf(p, keys)).every((l) => l === lane0), '元に戻した後に開き直したら、行が元の列に無い');
 });
 
 // ================= B9 =================
