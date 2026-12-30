@@ -3,6 +3,7 @@
 // 使う製造order・図面・社員は、すべて条件で DB と一覧から選ぶ。選べない番号は「流せず」(理由つきで落とす)。
 // 端末は aiwa(800x1280・指)。実機の Android は接続の種類を wifi と答えるので、同じ答えを返す(でないと端末の送信待ちが動かない)。
 import fs from 'node:fs';
+import { hasConflict, simultaneousSaveError } from './entry-conflict.mjs';
 import { deviceOf } from '../terminals.mjs';
 import { INSPECTIONS, activeOf, closeAll, confirmCount, confirmed, dbValue, finish, itemsOf, ngValue, notices, okValue, openDevice, pickEditable, pointButton, sql, until, versionCount } from './lib.mjs';
 import { S, bodyText, expect, note, obs, shot, softExpect, timed, timeObs } from './review-lib.mjs';
@@ -52,6 +53,8 @@ const overflowX = (p) => p.evaluate(() => ({ doc: document.documentElement.scrol
 // ---- 値と DB ----
 const worker = async () => (await sql(`select count(*)::int as n from "SelfInspectionMeasurementActorAuthentication"`))[0].n;
 const sessionsFor = (order, rc) => sql(`select id from "SelfInspectionSession" where "productNo" = $1 and "resourceCd" = $2`, [order, rc]);
+
+const entryValues = (sid) => sql(`select e."entryIndex" as i, e."persistenceStatus" as st, (select v.value::float8 from "SelfInspectionMeasurementValue" v join "PartMeasurementTemplateItem" t on t.id = v."templateItemId" where v."entryId" = e.id order by t."sortOrder" limit 1) as v from "SelfInspectionLotEntry" e where e."sessionId" = $1 order by 1`, [sid]);
 
 // ---- 自主検査の画面の部品 ----
 const slotButtons = (p) => p.locator('.tsi-slots button[aria-label$="件目"]');
@@ -362,7 +365,7 @@ await S('V4', '自主検査: 通信断と復帰(切れる・返事が来ない)'
 // ================= V5 =================
 // 期待: 同じ検査を閲覧タブレットとキオスクで同時に開き、同じ入力件を保存すると、片方だけが通り、もう片方は理由が画面に出る(確定は1回だけ)。
 await S('V5', '自主検査: キオスクと同時に同じ入力件を保存', async (id) => {
-  const { dev, p, sid, items, n } = await begin(id, { items: [2, 3], minSlots: 2 });
+  const { dev, p, sid, items } = await begin(id, { items: [2, 3], minSlots: 2 });
   const kiosk = await openDevice('sessaku01', `${INSPECTIONS}/sessions/${sid}`);
   const k = kiosk.page;
   await k.getByText('測定者NFCタグをスキャン').waitFor({ timeout: 60_000 });
@@ -378,35 +381,43 @@ await S('V5', '自主検査: キオスクと同時に同じ入力件を保存', 
   };
   const kioskSave = () => k.getByRole('button', { name: '入力を保存' });
   // 1) 先にキオスクが入力(下書きが自動で保存される)、あとからタブレットが同じ入力件を保存
-  await kioskFill(0, okValue(items[0], 0.3));
-  await k.waitForTimeout(1500);
-  await fillEntry(p, items, { first: okValue(items[0], 0.7) });
+  const [early, lateValue, kioskValue, tabletValue] = [0.3, 0.7, 0.2, 0.8].map((f) => okValue(items[0], f));
+  if (early === lateValue || kioskValue === tabletValue) throw new Error('流せず: 丸め後の測定値で端末を区別できない');
+  await kioskFill(0, early);
+  await until('キオスクの下書き', () => entryValues(sid), (rows) => rows.some((r) => r.i === 0 && r.st === 'DRAFT' && r.v === early), 15_000);
+  await fillEntry(p, items, { first: lateValue });
   await saveBtn(p).click();
-  await p.waitForTimeout(3000);
+  await until('期待外: タブレットの競合通知', () => notices(p), hasConflict, 15_000);
   const late = await saidOf(p);
   note(id, `キオスクが先に入力、あとからタブレットが保存: 確定 ${await confirmCount(sid, 0)} 回、タブレット ${JSON.stringify(late)}、ボタン ${(await saveBtn(p).isDisabled()) ? '押せない' : '押せる'}`);
   await shot(dev, id, 'tablet-late');
-  softExpect((await confirmCount(sid, 0)) === 0 && late.alerts.length + (/未同期|競合/.test(late.badge) ? 1 : 0) > 0, `あとからのタブレットの保存が断られて理由が出る形になっていない(確定 ${await confirmCount(sid, 0)} 回、${JSON.stringify(late)})`);
+  softExpect((await confirmCount(sid, 0)) === 0, `あとからのタブレットの保存が断られて理由が出る形になっていない(確定 ${await confirmCount(sid, 0)} 回、${JSON.stringify(late)})`);
   const bodyNow = await bodyText(p);
   note(id, `タブレットの画面に「競合」の文字: ${bodyNow.includes('競合')}`);
   await kioskSave().click();
   await until('キオスクの保存', () => confirmCount(sid, 0), (x) => x >= 1, 15_000);
+  expect((await confirmCount(sid, 0)) === 1 && (await dbValue(sid, 1, { saved: true })) === early, '1件目がキオスクの入力値で1回だけ確定されていない');
   // 2) 2件目を同時に保存
   await p.reload();
   await pickWorker(dev, id);
   await slotButtons(p).nth(1).click();
-  await kioskFill(1, okValue(items[0], 0.2));
-  await fillEntry(p, items, { first: okValue(items[0], 0.8) });
-  await p.waitForTimeout(1200);
+  await kioskFill(1, kioskValue);
+  await fillEntry(p, items, { first: tabletValue });
+  if ((await Promise.all([notices(p), notices(k)])).some(hasConflict)) throw new Error('流せず: 同時保存の前に競合が出ている');
   await Promise.all([saveBtn(p).click(), kioskSave().click()]);
-  await p.waitForTimeout(3500);
-  const [a, b] = [await saidOf(p), await notices(k)];
-  const stored = await dbValue(sid, 1, { saved: true });
-  note(id, `同時に保存(2件目): 確定 ${await confirmCount(sid, 1)} 回、タブレット ${JSON.stringify(a)}、キオスク ${JSON.stringify(b)}`);
+  await until('期待外: 2件目の確定', () => confirmCount(sid, 1), (x) => x >= 1, 15_000);
+  const [tablet, kioskMessages] = await until('期待外: 同時保存の競合通知', () => Promise.all([notices(p), notices(k)]),
+    ([a, b]) => hasConflict(a) || hasConflict(b), 15_000);
+  const count = await confirmCount(sid, 1);
+  const error = simultaneousSaveError({
+    entries: await entryValues(sid), count,
+    tablet: { value: tabletValue, messages: tablet },
+    kiosk: { value: kioskValue, messages: kioskMessages }
+  });
+  note(id, `同時に保存(2件目): 確定 ${count} 回、タブレット ${JSON.stringify(tablet)}、キオスク ${JSON.stringify(kioskMessages)}`);
   await shot(dev, id, 'simul-tablet');
   await shot(kiosk, id, 'simul-kiosk');
-  expect((await confirmCount(sid, 1)) === 1, `同時に保存したら確定が ${await confirmCount(sid, 1)} 回(1回のはず)`);
-  softExpect(a.alerts.length > 0 || b.length > 0, '同時に保存したのに、どちらにも断られた理由が出ない');
+  expect(!error, error);
 });
 
 // ================= 検査図面 =================
@@ -891,7 +902,7 @@ await S('V14', '自主検査: 保存を押すまでの間隔と、保存が DB �
 // 期待: 通信が切れている間に入れて元へ戻した値は、つながっても届かない。切れている間に入れて別の入力件へ移っても、つながると、押さずに前の件の下書きが届く。
 await S('V15', '自主検査: 切れている間に入れた下書き(値を戻す・件を移る)', async (id) => {
   const { dev, p, sid, items } = await begin(id, { items: [2, 4], minSlots: 2 });
-  const drafts = () => sql(`select e."entryIndex" as i, e."persistenceStatus" as st, (select v.value::float8 from "SelfInspectionMeasurementValue" v join "PartMeasurementTemplateItem" t on t.id = v."templateItemId" where v."entryId" = e.id order by t."sortOrder" limit 1) as v from "SelfInspectionLotEntry" e where e."sessionId" = $1 order by 1`, [sid]);
+  const drafts = () => entryValues(sid);
   const autosaves = async () => (await sql(`select count(*)::int as n from "SelfInspectionMeasurementOperation" where "sessionId" = $1 and "operationKind" = 'DRAFT_AUTOSAVED'`, [sid]))[0].n;
   const [a, b, c] = [0.5, 0.25, 0.75].map((f) => okValue(items[0], f));
   await commitPoint(p, 0, a);
