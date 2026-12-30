@@ -2,7 +2,9 @@
 # 検証場の入口(Mac から呼ぶ)。使い方:
 # 全部の命令の前に --site N(1〜20。無ければ 1)を付けると、N 番の検証場を使う(例: site.sh --site 3 up <コミット>)。
 #   N が 2 以上のときの名前は kenshobaN、PC の置き場所は ~/kenshoba/sites/N/。follow・refresh-data・import・view は 1 番だけ。
-#   site.sh sites で、立っている番号・版・始めた時刻・流している台本を1行ずつ出す。
+#   N が 2 以上の up・run・down などは、PC が混んでいるときは自動で DGX へ回る(Mac の kenshoba-auto があれば)。
+#   PC に固定するなら環境変数 KENSHOBA_ROUTE=pc を付ける。
+#   site.sh sites で、立っている番号・版・始めた時刻・流している台本を1行ずつ出す。DGX に立っている番号も続けて出す。
 #   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view [<端末名> [--yoko]] | run [--pace=<home|factory>] <台本> [引数…]
 #   | import start|once [--every 分] [--changed 行] [--kinds …] | import stop(写しの行から作った CSV を本番と同じ取り込み口へ流す)
 #   | follow(本番の版・設定に追いつく) | release(手で載せた版の使い終わり) | refresh-data(本番の新しい写しへ替える)
@@ -394,11 +396,31 @@ main() {
   case $sub in
     follow | refresh-data | import) [[ $SITE == 1 ]] || die "$sub は --site 1 だけです(本番を追う検証場は 1 番)" ;;
   esac
+  # PC が混んだら DGX へ回す(振り分けは kenshoba-auto)。1 番は渡さない
+  local auto=${KENSHOBA_AUTO:-$HOME/tools/verification-site/auto/kenshoba-auto}
+  [[ -z ${KENSHOBA_HOST:-} && -x $auto ]] || auto= # 接続先を名指ししたときと、道具が無い Mac では使わない
   case $sub in
-    up) cmd_up "$@" ;;
+    up | run | down | status | memory | memory-compare | data)
+      if ((SITE >= 2)) && [[ -n $auto && ${KENSHOBA_ROUTE:-} != pc ]]; then
+        exec "$auto" _site "$HERE/site.sh" "$SITE" "$sub" "$@"
+      fi
+      ;;
+  esac
+  case $sub in
+    up)
+      cmd_up "$@"
+      # PC に立った番号は、前に DGX へ回した記録を消す(続く run などが DGX の古い版へ行かないように)
+      if [[ -n $auto ]] && ((SITE >= 2)); then "$auto" _forget "$SITE" || true; fi
+      ;;
     run) cmd_run "$@" ;;
     view) cmd_view "$@" ;;
-    down | status | memory | memory-compare | import | data | sites) sync_bin; remote "$sub" "$@" ;;
+    down | status | memory | memory-compare | import | data) sync_bin; remote "$sub" "$@" ;;
+    sites)
+      sync_bin
+      remote sites "$@"
+      # DGX に立っている番号。PC に固定していても出す(空いていると思って重ねて立てないように)
+      [[ -z $auto ]] || "$auto" _sites || echo "[kenshoba] DGX に立っている番号は確かめられませんでした" >&2
+      ;;
     follow) cmd_follow ;;
     release) cmd_release ;;
     refresh-data) cmd_refresh ;;

@@ -60,25 +60,32 @@ scripts/verification-site/site.sh down               # 止める
 
 ## PC が混んでいるときは DGX へ自動で回す
 
-変更の確かめで台本を流すときは、次の入口を使う（Mac の道具。リポジトリの外にある）。PC の順番待ち（Slurm）と DGX の空きを見て、流す場所を自動で選ぶ。
+2〜20番の検証場は、いつもの `site.sh --site N up`・`run`・`down` のままで、PC が混んでいれば自動で DGX に立つ。PC の順番待ち（Slurm）と DGX の空きを見て決めるのは、Mac の道具 `~/tools/verification-site/auto/kenshoba-auto`（リポジトリの外にある。無い Mac では、いつも PC で流れる）。立ち上げから片付けまでを1回で済ませるときは、この道具を直接呼ぶ。
 
 ```bash
+scripts/verification-site/site.sh --site 12 up --here      # 混んでいれば DGX に立つ。続く run・status・down も同じ所へ行く
+KENSHOBA_ROUTE=pc scripts/verification-site/site.sh --site 12 up --here   # PC に固定する
 ~/tools/verification-site/auto/kenshoba-auto --site 12 --here -- three-screens.mjs -- planning-board-review.mjs B8 B6
 ~/tools/verification-site/auto/kenshoba-auto status   # DGX の回が開いているか、使っている枠の数
+~/tools/verification-site/auto/kenshoba-auto release  # DGX を今返す
 ```
 
+- DGX に立てた番号は、最後に使ってから45分で古くなり、だれも使わなければ DGX ごと返る。そのあとの `run` は、PC に同じ番号を立て直してから流す（`--here` なら、その時点の作業フォルダの中身になる）。PC でその番号をほかの会話が使っていれば、触らずに断るので、別の番号で `up` からやり直す。
+- すでに PC に立っている番号は、混んでいても PC のまま使う。
 - `--site` は PC で流すときの番号（2〜20）。DGX の番号は自動で決まる。版は `--here` かコミット。台本は `--` で区切って続けて書ける。
 - ふだんは PC で流れる。PC で3分以上待っている仕事が3件以上あるか、PC を丸ごと使う測定があるときだけ、DGX を借りる。DGX で流せなかったときは、自動で PC で最初から流す。最後の1行に、どちらで流したかと理由が出る。
-- DGX を借りるのは、ポータルが「先着順」で、貸出も待ちも無く、業務の AI が60分以上使われていない、08:00〜20:30 JST の間だけ。借りている間は業務の AI が止まり、返してから戻るまで約3分半かかる。5分使われないか、ほかの人が並ぶか、21:15 になると返す。業務の利用が来たら、流している途中でも返して、台本は PC で流し直す。
+- DGX を借りるのは、ポータルが「先着順」で、貸出も待ちも無く、業務の AI が60分以上使われていない、08:00〜20:30 JST の間だけ。借りている間は業務の AI が止まり、返してから戻るまで約3分半かかる。45分使われないか（Mac の `~/tools/verification-site/auto/settings.json` の `idle_minutes` で5〜60分に変えられる）、ほかの人が並ぶか、21:15 になると、流れている台本が終わりしだい返す（待つのは25分まで）。業務の利用が来たら、流している途中でも返して、台本は PC で流し直す。
+- 作業がひと段落したら、待たずに `kenshoba-auto release` で返す。流れている台本があれば、終わってから返る。すぐ返すなら `kenshoba-auto release --now`（流れていた台本は PC で流し直しになる）。ほかの会話も同じ DGX を使っていることがあるので、`status` で見てから使う。
 - 新しい版は DGX で組み立てる。組み立ては 2026-12-30 の実測3回で5〜17分（部品が無い初回が17分）。部品の取り寄せに失敗して PC へ移ることもある。
 - PC の検証場と同じなのは、立ち上げと台本の道具、サーバーの作り、外とつながらない囲い。違うのは、CPU の種類（arm64）と速さ、写しのデータの時点（夜の点検が取り寄せた物を使う。PC の写しより古いことがある）。
-- 秒数とメモリを比べる確かめ、反映の直前の3本、1番の検証場は、機械が違うので DGX へ回さない。今までどおり `site.sh` を使う。
+- 秒数とメモリを比べる確かめ、反映の直前の3本、1番の検証場は、機械が違うので DGX へ回さない。1番は回らない。2番以降で秒数やメモリを比べるときは、先に `export KENSHOBA_ROUTE=pc` をして、`up`・`run`・`status`・`memory`・`down` の全部を PC に固定する（`up` だけに付けても、前に DGX へ回した記録は消え、続く命令は PC へ行く）。
 - DGX で流した記録のうち、手順ごとの合否と通信の記録（`.json` と `.jsonl`）だけを Mac の `~/tools/verification-site/auto/dgx-log/` に写し、14日で消す。サーバーの記録と画面の写しは業務の中身を含むので写さない。要るときは PC で流し直す。
 
 ## 取り込みを流してメモリを比べる
 
 開きっぱなしの製番ボードのメモリが、取り込みの後に増えるかを調べるための道具である。`import` は、写しの今の行から本番と同じ本数・行数の CSV を作り、管理画面の手動の取り込み口(`POST /api/csv-dashboards/:id/upload`、取り込みの後の処理も同じ)へ順に送る。外へは何も送らない。結果は PC の `~/kenshoba/log/import.jsonl` に、ファイルごとの行数・足された行・秒として残る。
 
+- 2番以降の検証場でメモリを比べるときは、先に `export KENSHOBA_ROUTE=pc` をして PC に固定する（DGX とは機械が違い、比べられない）。
 - 種類: `--kinds schedule,status,supplement,purchase`(生産日程、工程の進み、補助、購買。既定は先頭の3つ)。
 - 間隔(`--every` 分): 既定は本番の中央値の 1 日 1 回(1440)。メモリを調べるときは `--every 10` から `--every 20` を付ける。
 - 変える行数(`--changed`): 既定は種類ごとの本番の値(`importer.mjs` の先頭に数え方がある)。付けると全部の種類にその数を使う。
