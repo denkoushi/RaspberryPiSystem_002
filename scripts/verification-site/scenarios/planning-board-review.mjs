@@ -382,12 +382,12 @@ await only('B12', '工程のつながり、次にやる順、移動票の読み�
 //   開き直しても灰色。「戻す」(画面下の知らせ)と、灰色のチップを押して出る「未完了に戻す」のどちらでも、画面も DB も元に戻る(それぞれ台帳に1件)。
 const tileBox = (page, id) => page.getByTestId(id).evaluate((t) => { const r = t.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
 const isGrey = (page, id) => page.getByTestId(id).evaluate((t) => { const m = getComputedStyle(t).backgroundColor.match(/\d+(\.\d+)?/g)?.map(Number) ?? []; return m.length >= 3 && Math.max(m[0], m[1], m[2]) - Math.min(m[0], m[1], m[2]) < 40 && (m[3] ?? 1) > 0.3; });
-/** 画面に見えている資源CDのチップのうち、DB でまだ完了しておらず、同じ列に他のチップもあるもの(最後の1つを完了にすると列ごと消えるため) */
+/** 画面に見えている資源CDのチップのうち、DB でまだ完了しておらず、同じ列に他のチップもあるもの(最後の1つを完了にすると列ごと消えるため)。取込で完了したチップ(縞の模様)は DB の進捗に入らず、押せないので外す */
 async function pickTile(page, skip = []) {
   const tiles = await page.evaluate((sel) => {
-    const all = [...document.querySelectorAll(sel)].map((t) => { const r = t.getBoundingClientRect(); return { id: t.getAttribute('data-testid'), x: r.x, y: r.y, w: r.width, h: r.height }; });
+    const all = [...document.querySelectorAll(sel)].map((t) => { const r = t.getBoundingClientRect(); return { id: t.getAttribute('data-testid'), x: r.x, y: r.y, w: r.width, h: r.height, hatch: getComputedStyle(t).backgroundImage !== 'none' }; });
     const col = (t) => Math.floor((t.x - 34) / 232);
-    return all.filter((t) => t.w > 20 && t.x > 40 && t.x + t.w < 1850 && t.y > 480 && t.y + t.h < 1000 && all.filter((o) => col(o) === col(t)).length >= 3);
+    return all.filter((t) => !t.hatch && t.w > 20 && t.x > 40 && t.x + t.w < 1850 && t.y > 480 && t.y + t.h < 1000 && all.filter((o) => col(o) === col(t)).length >= 3);
   }, TILE);
   for (const t of tiles) {
     if (skip.includes(t.id)) continue;
