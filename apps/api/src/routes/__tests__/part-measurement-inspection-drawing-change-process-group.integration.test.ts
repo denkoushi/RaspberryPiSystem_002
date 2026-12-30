@@ -318,4 +318,59 @@ describe('inspection drawing template change-process-group API', () => {
     expect(await prisma.partMeasurementTemplate.findUniqueOrThrow({ where: { id: g1Id } }))
       .toMatchObject({ isActive: true, siblingGroupId: created.group.id });
   });
+
+  async function postOk(url: string, payload?: object) {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/part-measurement/${url}`,
+      headers: createAuthHeader(adminToken),
+      payload
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json();
+  }
+
+  it.each([
+    { name: 'joins the group when a version older than the group is reactivated', drawing: true },
+    { name: 'keeps an old version without a drawing out of the group', drawing: false }
+  ])('$name', async ({ drawing }) => {
+    const visualTemplateId = await createVisualTemplateId();
+    const content = { name: 'pre group', visualTemplateId, items: validInspectionDrawingItems() };
+    const fhincd = `PRE-GROUP-${Date.now()}`;
+    const { template: v1 } = await postOk('templates', {
+      ...content,
+      ...(drawing ? {} : {
+        visualTemplateId: undefined,
+        items: [{ sortOrder: 0, datumSurface: 'A', measurementPoint: 'B', measurementLabel: 'L1' }]
+      }),
+      fhincd,
+      processGroup: 'cutting',
+      resourceCd: 'RES-P1'
+    });
+    const { template: v2 } = await postOk(`templates/${v1.id}/revise`, content);
+    const { group } = await postOk(`inspection-drawing/templates/${v2.id}/resources`, { resourceCds: ['RES-P2'] });
+
+    const { template } = await postOk(`templates/${v1.id}/activate`);
+
+    expect(template).toMatchObject({ isActive: true, siblingGroupId: drawing ? group.id : null });
+    expect(await prisma.partMeasurementTemplate.count({ where: { siblingGroupId: group.id, isActive: true } }))
+      .toBe(drawing ? 2 : 1);
+  });
+
+  it('keeps a resource added to a group in it when its older standalone drawing is reactivated', async () => {
+    const visualTemplateId = await createVisualTemplateId();
+    const content = { name: 'added later', visualTemplateId, items: validInspectionDrawingItems() };
+    const lineage = { fhincd: `ADD-GROUP-${Date.now()}`, processGroup: 'cutting' };
+    const { group } = await postOk('inspection-drawing/template-groups', {
+      ...content, ...lineage, resourceCds: ['RES-A1', 'RES-A2']
+    });
+    const { template: old } = await postOk('templates', { ...content, ...lineage, resourceCd: 'RES-A3' });
+    await postOk(`templates/${old.id}/retire`);
+    await postOk(`inspection-drawing/template-groups/${group.id}/resources`, { resourceCds: ['RES-A3'] });
+
+    const { template } = await postOk(`templates/${old.id}/activate`);
+
+    expect(template).toMatchObject({ isActive: true, siblingGroupId: group.id });
+    expect(await prisma.partMeasurementTemplate.count({ where: { siblingGroupId: group.id, isActive: true } })).toBe(3);
+  });
 });

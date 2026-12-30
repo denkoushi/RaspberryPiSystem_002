@@ -151,8 +151,9 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
   ])('U58: 有効版切替は工順 %s の系譜だけを無効化する', async (fkojun, routeFilter) => {
     const template = {
       id: 'old-version', fhincd: 'PART-1', processGroup: 'CUTTING', templateScope: 'THREE_KEY',
-      resourceCd: 'R1', fkojun
+      resourceCd: 'R1', fkojun, siblingGroupId: null
     };
+    mocks.tx.partMeasurementTemplate.findMany.mockResolvedValueOnce([]);
     mocks.prisma.partMeasurementTemplate.findUnique.mockResolvedValueOnce(template);
     mocks.prisma.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
     mocks.tx.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
@@ -167,7 +168,7 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
       data: { isActive: false }
     });
     expect(mocks.tx.partMeasurementTemplate.update).toHaveBeenCalledWith({
-      where: { id: template.id }, data: { isActive: true }
+      where: { id: template.id }, data: { isActive: true, siblingGroupId: null }
     });
   });
 

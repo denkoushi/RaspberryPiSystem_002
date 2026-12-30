@@ -81,10 +81,11 @@ export function findCurrentSiblingGroupByResource(
 }
 
 /**
- * 系譜(品番・工程・資源・工順)の今の所属が、この版の組と違うか。系譜のロックを取った後に呼ぶ。
- * 組から外した後の古い版は組の改版や工程変更に付いていかないので、有効に戻すときは単独の図面にする。
+ * 有効に戻す版が入る組のID(単独の図面なら null)。系譜(品番・工程・資源・工順)のロックを取った後に呼ぶ。
+ * 組から外した後の古い版は組の改版や工程変更に付いていかないので単独の図面にし、
+ * 組を作る前からある版は、検査図面として使えれば今の組に入れる。
  */
-export async function hasLeftSiblingGroup(
+export async function resolveSiblingGroupIdOnActivate(
   tx: Prisma.TransactionClient,
   template: Pick<PartMeasurementTemplate, 'id' | 'processGroup' | 'templateScope'>,
   lineage: Prisma.PartMeasurementTemplateWhereInput
@@ -98,7 +99,14 @@ export async function hasLeftSiblingGroup(
   if (processGroup !== template.processGroup) {
     throw new ApiError(409, '同時に変更されました。図面を再読み込みしてください');
   }
-  if (!siblingGroupId) return false;
   const [current] = await findCurrentSiblingGroupByResource(tx, { ...lineage, templateScope: template.templateScope });
-  return current != null && current.siblingGroupId !== siblingGroupId;
+  if (siblingGroupId) {
+    return current != null && current.siblingGroupId !== siblingGroupId ? null : siblingGroupId;
+  }
+  if (!current?.siblingGroupId) return null;
+  const drawing = await tx.partMeasurementTemplate.findUniqueOrThrow({
+    where: { id: template.id },
+    select: { items: true, visualTemplate: { select: { drawingImageRelativePath: true } } }
+  });
+  return templateSupportsInspectionDrawing(drawing) ? current.siblingGroupId : null;
 }
