@@ -127,7 +127,7 @@ describe('PurchaseOrderLookupPage', () => {
     expect(screen.getByRole('button', { name: '← 配膳に戻る' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '注文番号10桁（スキャンで入力）' })).toHaveAttribute('readonly');
     expect(screen.queryByRole('button', { name: '手入力' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'スキャン', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'スキャン' }));
     fireEvent.click(screen.getByRole('button', { name: '読取成功' }));
     expect(await screen.findByText('既存DB: ナット M12')).toBeInTheDocument();
     expect(screen.queryByText('部品マスタでは「ナット M12」')).not.toBeInTheDocument();
@@ -138,14 +138,14 @@ describe('PurchaseOrderLookupPage', () => {
     const media = { matches: false, addEventListener: vi.fn((_name, callback) => { notify = callback; }), removeEventListener: vi.fn() };
     vi.stubGlobal('matchMedia', vi.fn(() => media));
     mount();
-    fireEvent.click(screen.getByRole('button', { name: 'スキャン', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'スキャン' }));
     fireEvent.click(screen.getByRole('button', { name: '読取成功' }));
     await screen.findByText('DAD-3220');
     act(() => { media.matches = true; notify(); });
     expect(screen.getByRole('tab', { name: '購買' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('DAD-3220')).toBeInTheDocument();
     act(() => { media.matches = false; notify(); });
-    expect(screen.getByRole('button', { name: 'スキャン', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'スキャン' })).toBeInTheDocument();
     expect(screen.getByText('既存DB: ナット M12')).toBeInTheDocument();
   });
 

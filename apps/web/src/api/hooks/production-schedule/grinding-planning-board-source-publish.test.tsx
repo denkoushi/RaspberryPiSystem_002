@@ -22,6 +22,7 @@ function item(id: string, minutes: number): GrindingPlanningBoardItem {
     fseiban: '26-1', fhincd: id, fhinmei: id, machineName: null, productNo: '1', processOrder: '10',
     originalResourceCd: '021', effectiveResourceCd: null, originalDueDate: '2026-11-12', effectiveDueDate: null,
     originalRank: null, alternateRank: null, plannedQuantity: 1, requiredMinutes: minutes,
+    originalRequiredMinutes: minutes, ownRequiredMinutes: null, requiredMinutesSource: 'original',
     requiredMinutesKnown: true, isCompleted: false, lslhSurface: false,
     progress: { completed: 0, total: 1, quantityKnown: true }
   };
@@ -29,7 +30,7 @@ function item(id: string, minutes: number): GrindingPlanningBoardItem {
 function page(id: string, minutes: number, nextCursor: string | null, snapshotId = 'same-snapshot'): GrindingPlanningBoardResponse {
   return {
     siteKey: 'test', category: 'cutting', view: 'resource', sourceRevision: 'same-board-revision', boardVersion: 1,
-    registeredFseibans: ['26-1'], seibanOrder: ['26-1'], resources: ['021'], items: [item(id, minutes)],
+    registeredFseibans: ['26-1'], uncheckedFseibans: [], seibanOrder: ['26-1'], resources: ['021'], items: [item(id, minutes)],
     load: [], unknownRequiredMinutesCount: 0, seibanProgress: {}, snapshotId, nextCursor
   };
 }
@@ -117,7 +118,7 @@ it('allows the save to settle before the complete board read in the page-owned f
     : Promise.resolve({ ...page('a', 10, '160', 'configured'), sourceRevision: 'configured-revision' }));
   let settled = false;
   act(() => { void hook.result.current.configure.mutateAsync({ itemId: 'piece:a', itemRevision: 'r',
-    expectedPieceSetVersion: 1, resourceCd: '021', minutes: [10, 20] }).then(() => {
+    expectedPieceSetVersion: 1, expectedOpIds: [], expectedMinutes: null, resourceCd: '021', minutes: [10, 20] }).then(() => {
       settled = true;
       void hook.result.current.board.refetch({ loadAlreadyInvalidated: true });
       void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });
