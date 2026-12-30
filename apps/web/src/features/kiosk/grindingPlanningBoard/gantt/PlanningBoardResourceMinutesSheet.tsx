@@ -13,6 +13,7 @@ import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoa
 import { LocalPieceBase } from '../usePlanningBoardPieceActions';
 
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
+import { LockedButtonMark } from './PlanningBoardWaiting';
 import { usePlanningBoardResourceMinutesWrite } from './usePlanningBoardResourceMinutesWrite';
 
 import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMinutesConflictDetails, GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourcePartMinutesRequest } from '@raspi-system/shared-types';
@@ -448,6 +449,9 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
   const [error, setError] = useState<string | null>(null);
   const saving = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
+  // 保存中の印を出すボタン。表の代表の機械と、押したボタンの名前。
+  const [pressed, setPressed] = useState('');
+  const mark = (button: string, dark?: boolean) => <LockedButtonMark dark={dark} waiting={isSaving && pressed === button} />;
   const visible = resourceCds?.length ? resourceCds : [props.resourceCd];
   const tables = new Map<string, string[]>();
   for (const cd of visible) {
@@ -460,10 +464,11 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
     const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? formatResourceJapaneseNames(resourceNameMap?.[cd]);
     return `${cd}${resourceName ? ` ${resourceName}` : ''}`;
   };
-  const saveGroups = async (heading: string, body: KioskSameModelResourceGroupsRequest) => {
+  const saveGroups = async (heading: string, body: KioskSameModelResourceGroupsRequest, button: string) => {
     if (saving.current || !(offline.localOperationEnabled ? offline.gate.attemptLocal() : offline.gate.attempt())) return;
     saving.current = true;
     setIsSaving(true);
+    setPressed(`${heading}:${button}`);
     setError(null);
     const generation = offline.gate.generation();
     try {
@@ -509,17 +514,17 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
       return <div key={representative} className={`flex flex-1 flex-col border-slate-700 [&+&]:border-t-2 ${tables.size > 1 ? 'min-h-[360px]' : 'min-h-0'}`}>
         <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 font-bold">
           {group ? group.resourceCds.map((cd) => <span key={cd} className={`inline-flex h-11 items-center gap-1.5 rounded-full border-2 border-slate-700 pl-3.5 pr-1.5 ${visible.includes(cd) ? '' : 'text-slate-400'}`}>
-            {name(cd)}<button type="button" aria-label={`${cd}を組から外す`} disabled={blocked || !!pending} className="h-8 w-8 rounded-full text-xl text-slate-400 disabled:opacity-35" onClick={() => {
+            {name(cd)}<span className="relative flex"><button type="button" aria-label={`${cd}を組から外す`} disabled={blocked || !!pending} className="h-8 w-8 rounded-full text-xl text-slate-400 disabled:opacity-35" onClick={() => {
               const rest = group.resourceCds.filter((member) => member !== cd);
-              void saveGroups(representative, { groups: [...others, ...(rest.length > 1 ? [{ resourceCds: rest }] : [])] });
-            }}>×</button>
+              void saveGroups(representative, { groups: [...others, ...(rest.length > 1 ? [{ resourceCds: rest }] : [])] }, cd);
+            }}>×</button>{mark(`${representative}:${cd}`)}</span>
           </span>) : <span>{name(representative)}</span>}
-          <select aria-label="機械を足す" className={`${button} border-dashed bg-transparent`} value="" disabled={blocked || !!pending || !query.data} onChange={(event) => {
-            if (event.target.value) void saveGroups(representative, { groups: [...others, { resourceCds: [...(group?.resourceCds ?? [representative]), event.target.value] }] });
+          <span className="relative flex"><select aria-label="機械を足す" className={`${button} border-dashed bg-transparent`} value="" disabled={blocked || !!pending || !query.data} onChange={(event) => {
+            if (event.target.value) void saveGroups(representative, { groups: [...others, { resourceCds: [...(group?.resourceCds ?? [representative]), event.target.value] }] }, 'add');
           }}>
             <option value="">＋機械</option>{query.data?.resources.filter(({ resourceCd }) => resourceCd !== representative && !groups.some((group) => group.resourceCds.includes(resourceCd))).map(({ resourceCd }) => <option key={resourceCd} value={resourceCd} className="bg-slate-900 text-slate-100">{name(resourceCd)}</option>)}
-          </select>
-          {group && <button type="button" className={`${button} ml-auto`} disabled={blocked || !!pending} onClick={() => void saveGroups(representative, { groups: others })}>組を解く</button>}
+          </select>{mark(`${representative}:add`)}</span>
+          {group && <span className="relative ml-auto flex"><button type="button" className={button} disabled={blocked || !!pending} onClick={() => void saveGroups(representative, { groups: others }, 'dissolve')}>組を解く</button>{mark(`${representative}:dissolve`)}</span>}
           {error === representative && <span role="alert" className="text-xs text-rose-200">保存できませんでした。</span>}
         </div>
         {conflict && <div role="alert" className="mx-4 mb-3 grid shrink-0 gap-2.5 rounded-[10px] border-2 border-rose-400 p-3">
@@ -532,7 +537,7 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
               <b className="font-mono">{name(cd)}</b><span className={`text-sm ${conflict.choices[fhincd] === cd ? 'text-amber-400' : 'text-slate-400'}`}>{(value.ops.length ? value.ops : [{ opNo: 1, setupMinutes: value.setupMinutes, minutes: value.perUnitMinutes }]).map((op) => `${op.opNo}工程 ${op.setupMinutes ?? 0}+${op.minutes}`).join('　')}</span>
             </button>)}
           </div>)}
-          <div className="flex flex-wrap gap-2"><button type="button" className={`${button} border-amber-400 bg-amber-400 font-bold text-slate-900`} disabled={blocked || conflict.details.fhincds.some((fhincd) => !conflict.choices[fhincd])} onClick={() => void saveGroups(representative, { ...conflict.body, resolutions: conflict.choices })}>組にする</button>
+          <div className="flex flex-wrap gap-2"><span className="relative flex"><button type="button" className={`${button} border-amber-400 bg-amber-400 font-bold text-slate-900`} disabled={blocked || conflict.details.fhincds.some((fhincd) => !conflict.choices[fhincd])} onClick={() => void saveGroups(representative, { ...conflict.body, resolutions: conflict.choices }, 'resolve')}>組にする</button>{mark(`${representative}:resolve`, true)}</span>
             <button type="button" className={button} disabled={blocked} onClick={() => setPending(null)}>やめる</button></div>
         </div>}
         <ResourceMinutesTable {...props} disabled={props.disabled || groupsCacheMismatch || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} sameModelResourceGroups={groups} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => isPlanningBoardItemOn(item, members))} />

@@ -89,9 +89,26 @@ it.each([{ members: ['021', '022'], remaining: [] }, { members: ['021', '022', '
 });
 it('dissolves a group and shows absent member chips in muted color', async () => {
   renderGroups([{ resourceCds: ['021', '022', '023'] }]);
-  expect(screen.getByLabelText('023を組から外す').parentElement).toHaveClass('text-slate-400');
+  expect(screen.getByLabelText('023を組から外す').parentElement!.parentElement).toHaveClass('text-slate-400');
   fireEvent.click(screen.getByRole('button', { name: '組を解く' }));
   await waitFor(() => expect(replaceGroups).toHaveBeenCalledWith({ groups: [] }));
+});
+it.each(['022を組から外す', '組を解く', '機械を足す'])('marks only the pressed control when saving a group takes over a second: %s', async (label) => {
+  vi.useFakeTimers();
+  const { container } = renderGroups([{ resourceCds: ['021', '022'] }]);
+  let finish = () => {};
+  replaceGroups.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+  const control = screen.queryByLabelText(label) ?? screen.getByRole('button', { name: label });
+  const marks = () => container.querySelectorAll('.animate-spin');
+  if (label === '機械を足す') fireEvent.change(control, { target: { value: '023' } });
+  else fireEvent.click(control);
+  await act(async () => vi.advanceTimersByTime(999));
+  expect(marks()).toHaveLength(0);
+  await act(async () => vi.advanceTimersByTime(1));
+  expect(marks()).toHaveLength(1);
+  expect(marks()[0].parentElement).toBe(control.parentElement);
+  await act(async () => finish());
+  expect(marks()).toHaveLength(0);
 });
 const groupConflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'SAME_MODEL_MINUTES_CONFLICT', details: {
   fhincds: ['CONFLICT', 'SECOND'], values: Object.fromEntries(['CONFLICT', 'SECOND'].map((fhincd) => [fhincd, {
