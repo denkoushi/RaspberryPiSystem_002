@@ -1,5 +1,8 @@
 #!/bin/bash
 set -e
+umask 077
+# shellcheck source=scripts/server/lib/local-backup.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/local-backup.sh"
 
 # バックアップスクリプト
 # 使用方法: ./scripts/server/backup.sh
@@ -71,7 +74,7 @@ backup_via_api() {
   fi
 
   if ! response=$(run_in_active_api "${cli_args[@]}" 2>&1); then
-    echo "❌ ${kind}バックアップ失敗（API経由）: ${response}"
+    echo "❌ ${kind}バックアップ失敗（API経由）" >&2
     return 1
   fi
 
@@ -80,7 +83,7 @@ backup_via_api() {
     echo "${response}" | grep -o '"path":"[^"]*"' | head -1 | cut -d'"' -f4 || true
     return 0
   else
-    echo "❌ ${kind}バックアップ失敗（API経由）: ${response}"
+    echo "❌ ${kind}バックアップ失敗（API経由）" >&2
     return 1
   fi
 }
@@ -88,7 +91,8 @@ backup_via_api() {
 # データベースURLを取得
 get_database_url() {
   # Docker Composeの環境変数から取得
-  local db_url=$(docker compose -f "${COMPOSE_FILE}" config 2>/dev/null | grep -A 5 "DATABASE_URL:" | grep -o "postgresql://[^ ]*" | head -1 || echo "")
+  local db_url
+  db_url=$(docker compose -f "${COMPOSE_FILE}" config 2>/dev/null | grep -A 5 "DATABASE_URL:" | grep -o "postgresql://[^ ]*" | head -1 || echo "")
   
   if [ -z "${db_url}" ]; then
     # 環境変数ファイルから取得
@@ -186,18 +190,19 @@ fi
 
 # ローカルバックアップも実行（API経由のバックアップが失敗した場合のフォールバック）
 if [ -f "${PROJECT_DIR}/apps/api/.env" ]; then
-  cp "${PROJECT_DIR}/apps/api/.env" "${BACKUP_DIR}/api_env_${DATE}.env" 2>/dev/null || true
+  cp "${PROJECT_DIR}/apps/api/.env" "${BACKUP_DIR}/$(local_backup_name api "$DATE")" 2>/dev/null || true
 fi
 if [ -f "${PROJECT_DIR}/apps/web/.env" ]; then
-  cp "${PROJECT_DIR}/apps/web/.env" "${BACKUP_DIR}/web_env_${DATE}.env" 2>/dev/null || true
+  cp "${PROJECT_DIR}/apps/web/.env" "${BACKUP_DIR}/$(local_backup_name web "$DATE")" 2>/dev/null || true
 fi
 if [ -f "${PROJECT_DIR}/infrastructure/docker/.env" ]; then
-  cp "${PROJECT_DIR}/infrastructure/docker/.env" "${BACKUP_DIR}/docker_env_${DATE}.env" 2>/dev/null || true
+  cp "${PROJECT_DIR}/infrastructure/docker/.env" "${BACKUP_DIR}/$(local_backup_name docker "$DATE")" 2>/dev/null || true
 fi
 if [ -f "${PROJECT_DIR}/clients/nfc-agent/.env" ]; then
-  cp "${PROJECT_DIR}/clients/nfc-agent/.env" "${BACKUP_DIR}/nfc_agent_env_${DATE}.env" 2>/dev/null || true
+  cp "${PROJECT_DIR}/clients/nfc-agent/.env" "${BACKUP_DIR}/$(local_backup_name nfc_agent "$DATE")" 2>/dev/null || true
 fi
 
+archive_failed=0
 # 3. 写真ディレクトリのバックアップ
 echo ""
 echo "3. 写真ディレクトリのバックアップを開始..."
@@ -220,12 +225,12 @@ if [ -d "${PHOTO_STORAGE_DIR}/photos" ] || [ -d "${PHOTO_STORAGE_DIR}/thumbnails
   
   if [ "${RUN_LOCAL_PHOTO_BACKUP}" = true ]; then
     # ローカルバックアップ（従来の方法）
-    tar -czf "${BACKUP_DIR}/photos_backup_${DATE}.tar.gz" -C "${PHOTO_STORAGE_DIR}" photos thumbnails 2>/dev/null || {
-      echo "警告: 写真ディレクトリのバックアップに失敗しました（スキップします）"
-    }
-    if [ -f "${BACKUP_DIR}/photos_backup_${DATE}.tar.gz" ]; then
-      echo "   → ローカルバックアップ完了: ${BACKUP_DIR}/photos_backup_${DATE}.tar.gz"
-      echo "   → バックアップサイズ: $(du -h "${BACKUP_DIR}/photos_backup_${DATE}.tar.gz" | cut -f1)"
+    photo_file="$BACKUP_DIR/$(local_backup_name photos "$DATE")"
+    if archive_photos "$PHOTO_STORAGE_DIR" "$photo_file"; then
+      echo "   → ローカルバックアップ完了: $photo_file"
+    else
+      echo "写真バックアップ失敗" >&2
+      archive_failed=1
     fi
   fi
 else
@@ -264,12 +269,12 @@ if [ "${USE_API}" = true ]; then
   done
 fi
 
+(( archive_failed == 0 )) || exit 1
+
 # 6. 古いバックアップを削除（30日以上前）
 echo ""
 echo "6. 古いバックアップを削除中..."
-find "${BACKUP_DIR}" -name "*.gz" -mtime +${RETENTION_DAYS} -delete 2>/dev/null || true
-find "${BACKUP_DIR}" -name "*.tar.gz" -mtime +${RETENTION_DAYS} -delete 2>/dev/null || true
-find "${BACKUP_DIR}" -name "*.env" -mtime +${RETENTION_DAYS} -delete 2>/dev/null || true
+prune_local_backups "$BACKUP_DIR" "$RETENTION_DAYS" standard
 
 echo ""
 echo "=========================================="

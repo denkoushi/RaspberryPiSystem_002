@@ -1,19 +1,28 @@
 #!/bin/bash
-set -e
+set -euo pipefail
+umask 077
+# shellcheck source=scripts/server/lib/local-backup.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/local-backup.sh"
 
 # 暗号化バックアップのリストアスクリプト
-# 使用方法: ./scripts/server/restore-encrypted.sh <バックアップファイルのパス>
+# 使用方法: ./scripts/server/restore-encrypted.sh <バックアップファイルのパス> [復旧先DB名]
 # 
 # 環境変数:
 #   BACKUP_DECRYPTION_KEY: GPG秘密鍵のIDまたはパス（オプション、デフォルトは環境変数から読み込み）
 
-if [ $# -lt 1 ]; then
-  echo "使用方法: $0 <バックアップファイルのパス>"
+if (( $# < 1 || $# > 2 )); then
+  echo "使用方法: $0 <バックアップファイルのパス> [復旧先DB名]"
   echo "例: $0 /opt/backups/db_backup_20250101_020000.sql.gz.gpg"
   exit 1
 fi
 
 BACKUP_FILE="$1"
+RESTORE_DB="${2-borrow_return}"
+# psql -d には接続文字列を渡さず、DB名だけを受け付ける。
+if [[ ! "$RESTORE_DB" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+  echo "復旧先DB名が不正です" >&2
+  exit 1
+fi
 PROJECT_DIR="/opt/RaspberryPiSystem_002"
 
 if [ ! -f "${BACKUP_FILE}" ]; then
@@ -24,6 +33,8 @@ fi
 # GPG鍵の確認
 GPG_KEY="${BACKUP_DECRYPTION_KEY:-}"
 
+work=$(mktemp -d "${TMPDIR:-/tmp}/restore.XXXXXXXX")
+trap 'rm -f -- "$work/dump" "$work/dump.gz" "$work/input.sql"; rmdir "$work"' EXIT
 # 暗号化ファイルかどうかを確認
 if [[ "${BACKUP_FILE}" == *.gpg ]]; then
   if [ -z "${GPG_KEY}" ]; then
@@ -32,43 +43,30 @@ if [[ "${BACKUP_FILE}" == *.gpg ]]; then
   fi
   
   # 復号化
-  DECRYPTED_FILE="${BACKUP_FILE%.gpg}"
+  DECRYPTED_FILE="$work/dump"
+  if [[ "$BACKUP_FILE" == *.gz.gpg ]]; then
+    DECRYPTED_FILE+=.gz
+  fi
   echo "バックアップファイルを復号化中..."
-  gpg --decrypt --output "${DECRYPTED_FILE}" "${BACKUP_FILE}"
+  gpg --decrypt --output "${DECRYPTED_FILE}" -- "${BACKUP_FILE}"
   BACKUP_FILE="${DECRYPTED_FILE}"
   echo "復号化完了: ${BACKUP_FILE}"
 fi
 
-echo "警告: この操作は既存のデータベースを上書きします。"
+echo "警告: この操作は既存のデータベース「$RESTORE_DB」を上書きします。"
 echo "バックアップファイル: ${BACKUP_FILE}"
-read -p "続行しますか？ (yes/no): " CONFIRM
+read -r -p "続行しますか？ (yes/no): " CONFIRM
 
 if [ "${CONFIRM}" != "yes" ]; then
   echo "リストアをキャンセルしました。"
-  # 復号化したファイルを削除
-  if [ -f "${DECRYPTED_FILE}" ]; then
-    rm -f "${DECRYPTED_FILE}"
-  fi
   exit 0
 fi
 
 # データベースをリストア
 echo "データベースをリストア中..."
-# --cleanオプションで既存のオブジェクトを削除してからリストア
-if [[ "${BACKUP_FILE}" == *.gz ]]; then
-  gunzip -c "${BACKUP_FILE}" | \
-    docker compose -f "${PROJECT_DIR}/infrastructure/docker/docker-compose.server.yml" exec -T db \
-    psql -U postgres -d borrow_return --set ON_ERROR_STOP=off
-else
-  docker compose -f "${PROJECT_DIR}/infrastructure/docker/docker-compose.server.yml" exec -T db \
-    psql -U postgres -d borrow_return --set ON_ERROR_STOP=off < "${BACKUP_FILE}"
+if [[ "$BACKUP_FILE" == *.gz ]]; then
+  gzip -dc -- "$BACKUP_FILE" > "$work/input.sql"
+  BACKUP_FILE="$work/input.sql"
 fi
-
-# 復号化したファイルを削除（セキュリティのため）
-if [ -f "${DECRYPTED_FILE}" ]; then
-  rm -f "${DECRYPTED_FILE}"
-  echo "復号化ファイルを削除しました。"
-fi
-
+restore_sql_dump "$PROJECT_DIR" "$BACKUP_FILE" "$RESTORE_DB"
 echo "リストア完了"
-
