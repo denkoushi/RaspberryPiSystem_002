@@ -182,6 +182,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   useEffect(() => {
     if (!data || boardQuery.isPlaceholderData) return;
     setCompletionOverlay((current) => {
+      if (!current.size) return current;
       const next = new Map(current);
       // A GET acknowledges or replaces a whole parent's piece set. Never retain
       // revisions once that set is current, even if only the parent CSV changed.
@@ -431,7 +432,8 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       if (valid) return next;
     }
     const items = [...queuedItems];
-    const itemIds = completionOverlay.size ? new Set(items.map(item => item.itemId)) : undefined;
+    const itemIds = new Set<string>();
+    if (completionOverlay.size) for (const item of items) if (completionOverlay.has(item.itemId)) itemIds.add(item.itemId);
     // Keep the row available for instant undo even after the filtered GET omits it.
     // While switching scheduleSource, require an exact source match until the new scope settles to avoid leaking out-of-scope rows.
     for (const [itemId, overlay] of completionOverlay) {
@@ -439,7 +441,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       const matchesSource = scheduleSource === 'both' || (boardQuery.isPlaceholderData || boardQuery.scopeReady === false
         ? overlay.scheduleSource === scheduleSource
         : seibanOrder?.includes(overlay.item.fseiban));
-      if (overlay.item.kind !== 'piece' && !itemIds?.has(itemId) && overlay.siteKey === data?.siteKey &&
+      if (overlay.item.kind !== 'piece' && !itemIds.has(itemId) && overlay.siteKey === data?.siteKey &&
         (category === 'all' || overlay.category === category) && matchesSource) items.push(overlay.item);
     }
     const result: Rows = { displayItems: [], hiddenCompletedItems: [], positions: new Int32Array(items.length),

@@ -4,6 +4,7 @@ import { replaceEqualDeep } from '@tanstack/react-query';
 import { applyOptimisticOverride, restoreDisplayRanks, type RestoreDisplay } from '../planningBoardPageModel';
 import { projectPlacements } from '../planningBoardPlacements';
 import { samePlanningBoardReorderBand } from '../planningBoardReorderBand';
+import { editRows } from '../planningBoardSeibanGroups';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
@@ -89,16 +90,15 @@ function applyEdits(base: Board, edits: Edit[]): Board {
     } else if (op.operationType === 'mount-timing') {
       const { itemId, countingStartedAt } = op.payload;
       const shift = <T extends BoardBar>(i: T) => i.itemId === itemId && i.countingStartedAt !== countingStartedAt ? { ...i, countingStartedAt } : i;
-      board = { ...board, items: board.items.map(shift), testBars: board.testBars?.map(shift) };
+      board = { ...board, items: editRows(board.items, new Set([itemId]), shift), testBars: board.testBars?.map(shift) };
     } else if (op.operationType === 'arrival') {
       const { itemId, recorded } = op.payload;
       const date = jstArrivalDate(op.createdAt);
-      board = { ...board, items: refreshPairWaiting(board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
+      board = { ...board, items: refreshPairWaiting(editRows(board.items, new Set([itemId]), i => patchItem(i, {
         manualArrivalDate: recorded ? i.manualArrivalDate ?? date : null, arrived: recorded || Boolean(i.arrivedWithoutManual) })), itemId, board.resourceCategories) };
     } else if (op.operationType === 'first-process-arrival') {
       const { itemId, state } = op.payload;
-      board = { ...board, items: refreshPairWaiting(board.items.map(i => {
-        if (i.itemId !== itemId) return i;
+      board = { ...board, items: refreshPairWaiting(editRows(board.items, new Set([itemId]), i => {
         // The unmarked value is only sent while a manual record exists, so keep it for later cancels. Older snapshots only know the placement.
         const unmarked = i.arrivedWithoutManual ?? (i.firstProcessState ? Boolean(i.placement) : i.arrived !== false);
         return patchItem(i, { firstProcessState: state, arrived: state ? state === 'arrived' : unmarked,
@@ -107,7 +107,7 @@ function applyEdits(base: Board, edits: Edit[]): Board {
     } else if (op.operationType === 'completion') {
       const { itemId, intent } = op.payload;
       const isCompleted = intent === 'complete';
-      board = { ...board, items: refreshPairWaiting(board.items.map(i => i.itemId !== itemId ? i : patchItem(i, {
+      board = { ...board, items: refreshPairWaiting(editRows(board.items, new Set([itemId]), i => patchItem(i, {
         isCompleted, completionSource: isCompleted ? 'manual' : null, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null })), itemId, board.resourceCategories) };
     } else if (op.operationType === 'placements') {
       board = { ...board, ...projectPlacements(board.items, board.registeredFseibans, op.payload, op.restoreRuns, board, board.testBars) };
@@ -127,7 +127,7 @@ function applyEdits(base: Board, edits: Edit[]): Board {
     } else if (op.operationType === 'pins') {
       const { pinned } = op.payload;
       const ids = new Set(op.payload.items.map(i => i.itemId));
-      board = { ...board, items: board.items.map(i => ids.has(i.itemId) && i.orderPinned !== pinned ? { ...i, orderPinned: pinned } : i) };
+      board = { ...board, items: editRows(board.items, ids, i => i.orderPinned !== pinned ? { ...i, orderPinned: pinned } : i) };
     } else if (op.operationType === 'rank') {
       const { itemId, alternateRank } = op.payload;
       board = { ...board, items: board.items.map(i => i.itemId === itemId && i.alternateRank !== alternateRank ? { ...i, alternateRank } : i),

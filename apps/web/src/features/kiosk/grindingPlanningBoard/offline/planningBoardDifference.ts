@@ -1,3 +1,4 @@
+import { changedGroupRows, inItemOrder, planningBoardSeibanGroups } from '../planningBoardSeibanGroups';
 import { internPlanningBoardItem, sharePlanningBoardItem } from '../usePlanningBoardQueryData';
 
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
@@ -17,16 +18,23 @@ export function difference(base: Board, board: Board, key: string): Delta | unde
   if (unset.length) delta.unset = unset;
   if (base.items === board.items) return delta;
   const sameOrder = board.items.length === base.items.length && board.items.every((row, i) => row.itemId === base.items[i]!.itemId);
-  const rows = new Map(sameOrder ? [] : base.items.map(row => [row.itemId, row]));
+  const before = planningBoardSeibanGroups(base), after = planningBoardSeibanGroups(board);
+  const groups = before && after ? { before, after } : undefined;
+  const byPosition = sameOrder && !groups;
+  const rows = new Map(byPosition ? []
+    : (groups ? changedGroupRows(groups.before, groups.after) : base.items).map(row => [row.itemId, row]));
   // The page has usually compared these rows already, and sharePlanningBoardItem remembers equal ones.
-  const changed = board.items.filter((row, i) => {
-    const previous = sameOrder ? base.items[i]! : rows.get(row.itemId);
-    if (!sameOrder) rows.delete(row.itemId);
+  let changed = (groups ? changedGroupRows(groups.after, groups.before) : board.items).filter((row, i) => {
+    const previous = byPosition ? base.items[i]! : rows.get(row.itemId);
+    if (!byPosition) rows.delete(row.itemId);
     return previous !== row && (!previous || sharePlanningBoardItem(previous, row) !== previous);
   });
   if (changed.length + rows.size >= 500) return;
+  let removed = [...rows.values()];
+  // Stored deltas list the rows in board and base order.
+  if (groups) [changed, removed] = [inItemOrder(board.items, changed), inItemOrder(base.items, removed)];
   if (changed.length) delta.changed = changed;
-  if (rows.size) delta.removed = [...rows.keys()];
+  if (removed.length) delta.removed = removed.map(row => row.itemId);
   if (!sameOrder) delta.order = board.items.map(row => row.itemId);
   return delta;
 }

@@ -1,6 +1,7 @@
 import { addPlanningBoardVersion, compareNullableIsoDate, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, PLANNING_BOARD_VERSION_LIMIT, planningBoardChunkKey, planningBoardRankBand } from '@raspi-system/shared-types';
 
 import { getResolvedClientKey } from '../../../../api/client';
+import { group, grouped, type SeibanGroups } from '../planningBoardSeibanGroups';
 import { comparePlanningBoardItemPosition, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate } from '../sortGrindingPlanningBoardItems';
 import { internPlanningBoardItem } from '../usePlanningBoardQueryData';
 
@@ -14,7 +15,6 @@ export const MAX_SAVED_PLANNING_BOARD_SCOPES = 8;
 export class StaleBoardRead extends Error {}
 export const supportsBoardChanges = ({ completionFilter, includeMountedSeibans, fseibans }: Pick<Query, 'completionFilter' | 'includeMountedSeibans' | 'fseibans'>) =>
   completionFilter !== 'complete' && !includeMountedSeibans && !fseibans?.length;
-export type SeibanGroups = ReadonlyMap<string, readonly Item[]>;
 type Chunk = Changes['chunks'][number] & { groups: SeibanGroups };
 type Saved = {
   board: Board; chunks: Chunk[]; fieldVersions: Changes['fieldVersions']; ids: Set<string>; compare: ReturnType<typeof resourceOrder>;
@@ -39,29 +39,6 @@ export function restoreChunks(board: Board, parts: Changes['chunks'], versions?:
     board.items.sort(resourceOrder(board));
     remember(board, parts.map(part => ({ ...part, groups: group(part.items) })), versions);
   }
-}
-
-// View switches copy the board but keep its items. Join the small maps only on demand.
-const grouped = new WeakMap<Item[], { parts: SeibanGroups[]; groups?: SeibanGroups }>();
-export function planningBoardSeibanGroups(board: Board) {
-  const entry = grouped.get(board.items);
-  if (entry) return entry.groups ??= new Map(entry.parts.flatMap(part => [...part]));
-}
-
-function group(items: Item[], previous?: SeibanGroups): SeibanGroups {
-  const groups = new Map<string, Item[]>();
-  for (const item of items) {
-    const key = planningBoardChunkKey(item);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(item);
-  }
-  const result = new Map<string, readonly Item[]>();
-  for (const [key, rows] of groups) {
-    const old = previous?.get(key);
-    const members = new Set(rows);
-    result.set(key, old && old.length === rows.length && old.every(row => members.has(row)) ? old : rows);
-  }
-  return result;
 }
 
 // GET uses the effective machine first and compares dates before unregistered names.
