@@ -298,8 +298,9 @@ w=\"application_name='$1'\"; q \"select pg_cancel_backend(pid) from pg_stat_acti
 [ \"\$(q \"select count(*) from pg_stat_activity where \$w\")\" = 0 ] || q \"select pg_terminate_backend(pid) from pg_stat_activity where \$w\" >/dev/null" ||
     echo "[kenshoba] !!!! 本番の pg_dump の接続を止められたか確かめられませんでした($1)" >&2
 }
-part_abort() { remote _dump-abort || true; }
+part_abort() { remote _dump-abort || true; attempt_failed; }
 refresh_exit() { dump_cleanup "$APP_NAME"; part_abort; }
+attempt_failed() { remote _refresh-status attempt=failed || true; }
 jst_secs() { local t; t=$(TZ=Asia/Tokyo date +%H:%M:%S); echo $((10#${t:0:2} * 3600 + 10#${t:3:2} * 60 + 10#${t:6:2})); }
 
 # 検査図面の画像2フォルダを、PC に無いファイルだけ送る。$1 秒以内
@@ -329,7 +330,7 @@ sync_drawings() {
 }
 
 cmd_refresh() {
-  local secs left rc rcs
+  local secs left rc rcs drawings
   once refresh-data
   secs=$(jst_secs)
   ((secs < 22 * 3600 + 40 * 60)) || fail3 "22:40 JST を過ぎているので、始めません"
@@ -337,6 +338,8 @@ cmd_refresh() {
   ((left > 2400)) && left=2400 # 上限は40分。23:00 JST までには必ず終える
   APP_NAME=kenshoba-refresh-$(date +%s)-$$
   ssh "${SSH_OPTS[@]}" "$HOST" true 2>/dev/null || fail3 "PC につながりません"
+  sync_bin
+  ON_EXIT=attempt_failed # ここから先で終われば、取り直しの失敗として残す
   if [[ -z ${VERIFICATION_DUMP_SOURCE:-} ]]; then
     [[ -n $PROD_HOST ]] || die "本番の接続名を環境変数 VERIFICATION_PROD_HOST か ~/.config/verification-site-prod-host に書いてください"
     local stat load cpus clam dump
@@ -346,7 +349,6 @@ cmd_refresh() {
     ((clam == 0 && dump == 0)) || fail3 "本番で clamscan か pg_dump が動いているので、今回は流しません"
     [[ $(prod_probe '[]') == *'"maintenance":false'* ]] || fail3 "本番はメンテナンス中なので、今回は流しません"
   fi
-  sync_bin
   echo "[kenshoba] 本番の写しを受け取ります(上限 $((left / 60))分)"
   ON_EXIT=refresh_exit
   set +e
@@ -362,10 +364,17 @@ cmd_refresh() {
   fi
   remote _dump-commit || fail3 "受け取った写しは使えません。前の写しを使い続けます"
   ON_EXIT=''
+  drawings=skipped
   if [[ -z ${VERIFICATION_DUMP_SOURCE:-} ]]; then
     left=$((23 * 3600 - $(jst_secs)))
-    ((left > 60)) && { sync_drawings "$left" || echo "[kenshoba] 図面の画像は送れませんでした(写しは受け取り済み)" >&2; }
+    if ((left > 60)); then
+      if sync_drawings "$left"; then drawings=ok; else
+        drawings=failed
+        echo "[kenshoba] 図面の画像は送れませんでした(写しは受け取り済み)" >&2
+      fi
+    fi
   fi
+  remote _refresh-status "drawings=$drawings" attempt=ok || true
   rc=0
   remote refresh-apply || rc=$?
   return "$rc"

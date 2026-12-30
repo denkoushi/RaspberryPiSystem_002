@@ -2,7 +2,7 @@
 # 検証場の PC 側(site.sh が ssh で呼ぶ)。使い方:
 #   remote.sh [--site N] up <sha> <表示名> [--keep-data] [--follow] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2>
 #   | import start|once [--every 分] [--changed 行] [--kinds 種類,…] | import stop | data [dump のパス] | run [--pace=名前] <台本.mjs> [引数…]
-#   | sites | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv | _storage-commit | _storage-abort
+#   | sites | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv | _storage-commit | _storage-abort | _refresh-status
 # 守っていること: 箱は pod kenshoba(--network none)の中だけ。触るのは ~/kenshoba と、名前が kenshoba で始まる箱・volume・イメージだけ。
 # --site N(1〜20。無ければ 1)で同じ検証場を並べて立てる。1 は今までと同じ名前と置き場所。2 以上は pod・箱・volume が kenshobaN で始まり、
 # 状態・記録・sock・lock・api.env などは ~/kenshoba/sites/N/ に置く。イメージ・組み立ての箱・repo.git・bin・写し・図面の元・設定・秘密は全番号で共有する。
@@ -133,6 +133,51 @@ valid_settings() { # 全部の行が正しければ 0。違う行があれば理
 }
 settings_hash() { { { valid_settings 2>/dev/null && cat "$PROD_SETTINGS" 2>/dev/null; } || true; } | sha256sum | cut -c1-16; }
 dump_sig() { stat -c '%Y:%s' "$1" 2>/dev/null || true; }
+# 今ある写しの状態を refresh-status.json に書く(DGX の検証場が、写しを同期してよいかと古さを見る)。引数は変える項目だけ(committed / drawings=… / attempt=…)
+# status は loaded・rejected から毎回作る。写しの取り直しの後に、追いつき(follow)で入ることも断られることもあるため
+refresh_status() ( # 取り直しの途中に follow が入れ替えることもあるので、鍵を取ってから読んで書く
+  local sig status=pending
+  exec 6>"$DUMP_DIR/status.lock"
+  flock 6
+  sig=$(dump_sig "$DUMP_DIR/latest.dump")
+  if [[ -z $sig ]]; then status=none
+  elif [[ $sig == "$(cat "$DUMP_DIR/rejected" 2>/dev/null)" ]]; then status=rejected
+  elif [[ $sig == "$(cat "$K/dump/loaded" 2>/dev/null)" ]]; then status=ok
+  fi
+  python3 - "$DUMP_DIR" "$sig" "$status" "$@" <<'PY' || echo "[kenshoba] refresh-status.json を書けませんでした" >&2
+import datetime, hashlib, json, os, sys
+folder, sig, status, *changes = sys.argv[1:]
+path = os.path.join(folder, "refresh-status.json")
+now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+try:
+    old = json.load(open(path))
+except (OSError, ValueError):
+    old = {}
+new = {"status": status, "signature": sig or None}
+keep = ("sha256", "size", "dumpCommittedAt", "drawings")
+if sig and old.get("signature") == sig:
+    new.update({k: old.get(k) for k in keep})
+else:  # 写しが替わった
+    new.update(dict.fromkeys(keep))
+    if sig:
+        with open(os.path.join(folder, "latest.dump"), "rb") as f:
+            new["sha256"] = hashlib.file_digest(f, "sha256").hexdigest()
+        new["size"] = int(sig.split(":")[1])
+new["lastAttempt"] = old.get("lastAttempt")
+for change in changes:
+    key, _, value = change.partition("=")
+    if key == "committed":
+        new["dumpCommittedAt"] = now
+    elif key == "drawings":
+        new["drawings"] = value
+    elif key == "attempt":
+        new["lastAttempt"] = {"result": value, "finishedAt": now}
+os.umask(0o077)
+with open(path + ".new", "w") as f:
+    json.dump(new, f, ensure_ascii=False)
+os.replace(path + ".new", path)
+PY
+)
 data_pending() { # latest.dump が、まだ genpon に戻されていない(断られた物も除く)
   local sig
   [[ -f $DUMP_DIR/latest.dump ]] || return 1
@@ -310,7 +355,7 @@ restore_data() { # restore_data [dump] [check]: check のとき、入れ替え�
   fi
   pg -d genpon_new -c analyze
   pg -d postgres -c 'drop database if exists genpon with (force)' -c 'alter database genpon_new rename to genpon'
-  [[ $dump != "$DUMP_DIR/latest.dump" ]] || dump_sig "$dump" >"$LOADED"
+  [[ $dump != "$DUMP_DIR/latest.dump" ]] || { dump_sig "$dump" >"$LOADED"; [[ $SITE != 1 ]] || refresh_status; }
 }
 
 cmd_data() {
@@ -479,6 +524,7 @@ cmd_up() {
       keep=0
     else
       dump_sig "$DUMP_DIR/latest.dump" >"$DUMP_DIR/rejected"
+      refresh_status
       echo "[kenshoba] !!!! 新しい写しは使えませんでした。前の写しのまま動かします(次の新しい写しが届くまで試しません)" >&2
       rc=4
     fi
@@ -853,6 +899,7 @@ cmd_dump_commit() {
   rm -f "$DUMP_DIR/previous.dump"
   [[ ! -f $DUMP_DIR/latest.dump ]] || mv "$DUMP_DIR/latest.dump" "$DUMP_DIR/previous.dump"
   mv "$part" "$DUMP_DIR/latest.dump"
+  refresh_status committed
   echo "[kenshoba] 新しい写しを置きました($(du -h "$DUMP_DIR/latest.dump" | cut -f1))"
 }
 # 検査図面の画像(標準入力は tar)。一時のフォルダ(~/kenshoba/moto の中)へ展開し、tar が最後まで正しく終わったときだけ残す。
@@ -875,7 +922,7 @@ main() {
   [[ $# -gt 0 ]] && shift
   mkdir -p "$SK/log" "$SK/sock"
   case $sub in # 本番を追う・取り込み・写しと図面の受け取りは、番号 1 の検証場だけ
-    import | follow-check | refresh-apply | _view | _dump-* | _storage-*) [[ $SITE == 1 ]] || die "$sub は --site 1 だけです" ;;
+    import | follow-check | refresh-apply | _view | _dump-* | _storage-* | _refresh-status) [[ $SITE == 1 ]] || die "$sub は --site 1 だけです" ;;
   esac
   case $sub in
     sites) cmd_sites ;;
@@ -897,6 +944,7 @@ main() {
     _storage-recv) cmd_storage_recv ;;
     _storage-commit) cmd_storage_commit ;;
     _storage-abort) cmd_storage_abort ;;
+    _refresh-status) refresh_status "$@" ;;
     _view) cmd_view_info ;;
     _build) build_images "$@" ;;
     *) die "使い方: remote.sh up|down|status|memory|memory-compare|import|data|run|sites" ;;
