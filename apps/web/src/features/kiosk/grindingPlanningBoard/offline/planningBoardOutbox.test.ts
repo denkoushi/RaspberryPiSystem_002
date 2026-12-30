@@ -1200,8 +1200,8 @@ it('keeps the read mount when the reply says nothing about it', () => {
   expect(keepReadFields(silent, mounted)).toMatchObject(mount);
 });
 
-it('takes a removed pallet from the reply', () => {
-  expect(keepReadFields({ ...silent, mountedResourceCd: 'x', mountedPalletNo: null }, mounted)).toMatchObject({ ...mount, mountedPalletNo: null });
+it.each([{ mountedPalletNo: null }, { countingStartedAt: null }])('takes %j of the same mount from the reply', cleared => {
+  expect(keepReadFields({ ...silent, mountedResourceCd: 'x', ...cleared }, mounted)).toMatchObject({ ...mount, ...cleared });
 });
 
 it.each([{ mountedResourceCd: null }, { mountedResourceCd: 'y' }, { effectiveResourceCd: 'y' }, { entered: false }, { isCompleted: true }])(

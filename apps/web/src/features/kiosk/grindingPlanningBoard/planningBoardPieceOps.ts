@@ -31,7 +31,7 @@ function mergeReadFields<T extends GrindingPlanningBoardItem>(saved: T, readFiel
       && !(saved.entered === false && sameItem.entered) ? {
       mountedResourceCd: saved.mountedResourceCd ?? sameItem.mountedResourceCd,
       mountedPalletNo: saved.mountedPalletNo === undefined ? sameItem.mountedPalletNo : saved.mountedPalletNo,
-      countingStartedAt: saved.countingStartedAt ?? sameItem.countingStartedAt
+      countingStartedAt: saved.countingStartedAt === undefined ? sameItem.countingStartedAt : saved.countingStartedAt
     } : {})
   };
   const row = { ...saved };
