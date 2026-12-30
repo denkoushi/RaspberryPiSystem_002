@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Prisma } from '@prisma/client';
 
 import { prisma } from '../../../lib/prisma.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID } from '../constants.js';
@@ -286,6 +287,41 @@ describe('superseded refresh from status mail (real PostgreSQL)', () => {
     const result = await refreshSupersededProductionScheduleRows(prisma);
     expect(result).toMatchObject({ marked: 0, cleared: 0, supersededNow: 1 });
     expect(await markedRows()).toEqual([{ id: 'old' }]);
+  });
+
+  it('状態の行のカーソルを開いた後に確定した行は、その回には混ぜず、次の回で拾う', async () => {
+    // 日付が読める形(MM/DD/YYYY)でないと、新しい日付の行が勝たない。
+    await createMailRow('0004000001', 'X', { date: '11/25/2026 00:00:00' });
+    let interrupted = 0;
+    const interrupting = (tx: Prisma.TransactionClient) => new Proxy(tx, {
+      get(target, property) {
+        if (property !== '$executeRaw') return Reflect.get(target, property);
+        return async (query: TemplateStringsArray, ...values: unknown[]) => {
+          const executed = await target.$executeRaw(query, ...values);
+          if (query[0]?.startsWith('DECLARE mail_rows')) {
+            interrupted += 1;
+            // 取引の外の接続で確定させる。
+            await createMailRow('0004000001', 'P', { date: '11/26/2026 00:00:00' });
+          }
+          return executed;
+        };
+      },
+    });
+    // refresh は自分で取引を開くので、開いた取引のほうを包む。
+    const client = new Proxy(prisma, {
+      get(target, property) {
+        if (property !== '$transaction') return Reflect.get(target, property);
+        return (run: (tx: Prisma.TransactionClient) => Promise<unknown>, options: { timeout?: number; maxWait?: number }) =>
+          target.$transaction((tx) => run(interrupting(tx)), options);
+      },
+    });
+    const result = await refreshSupersededProductionScheduleRows(client);
+    expect(interrupted).toBe(1);
+    expect(result).toMatchObject({ marked: 1, cleared: 0 });
+    expect(await markedRows()).toEqual([{ id: 'old' }]);
+
+    expect(await refreshSupersededProductionScheduleRows(prisma)).toMatchObject({ marked: 0, cleared: 1 });
+    expect(await markedRows()).toEqual([]);
   });
 
   it('同じ4列キーに別番号がなくなったら既存の印を外す', async () => {

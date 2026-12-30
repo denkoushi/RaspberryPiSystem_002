@@ -19,19 +19,14 @@ import { readScheduleDayReview } from './schedule-complete-day.js';
 import { sessakuPieceParentItemId, type SessakuPieceLogicalKey } from './sessaku-pieces/piece-key.js';
 import { buildProductionScheduleCompletionFilterJoinSql, buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
 import { chunk } from '../../lib/chunk.js';
+import { forEachWithPause } from '../../lib/for-each-with-pause.js';
 import { toTrimmedString as normalizeToken } from '../../lib/string-normalize.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { acquireFkojunstStatusMailCriticalTransactionLock } from './fkojunst-status-mail-critical-lock.js';
 import { prelockPlanningSourceWrites } from './grinding-planning-board/source-row-lock.js';
 import { buildFkojunstMailStatusKey } from './fkojunst-mail-status-key.js';
-import {
-  fetchFkojunstStatusMailSourceRowsOrdered,
-  hasVisibleFkojunstStatusMailSourceRows,
-} from './fkojunst-status-mail-source-rows.reader.js';
-import {
-  collectFkojunstMailNormalizedRowsFromSourceRows,
-  dedupeFkojunstMailRowsByLatest,
-} from './fkojunst-status-mail-sync.pipeline.js';
+import { hasVisibleFkojunstStatusMailSourceRows } from './fkojunst-status-mail-source-rows.reader.js';
+import { dedupedMailGroups } from './fkojunst-status-mail-sync.pipeline.js';
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
 import { carryOverSupersededOrderData, lockSupersededOrderCarryOverPairs, readCarryOverValueIds, type CarryOverCounts } from './superseded-order-carry-over.js';
 
@@ -73,43 +68,45 @@ const statusKeyOf = (row: SupersedeCandidateRow): string =>
 const statusKeyWithoutResource = (fkojun: string, fsezono: string): string =>
   buildFkojunstMailStatusKey({ fkojun, fkoteicd: '', fsezono });
 
-function groupRowsWithMultipleProductNos(rows: readonly SupersedeCandidateRow[]): SupersedeCandidateRow[][] {
+async function groupRowsWithMultipleProductNos(rows: readonly SupersedeCandidateRow[]): Promise<SupersedeCandidateRow[][]> {
   const groups = new Map<string, SupersedeCandidateRow[]>();
-  for (const row of rows) {
+  await forEachWithPause(rows, (row) => {
     // DB の winner 条件と同じく、4列は COALESCE(...,'') の完全一致(trim しない)で同じキーとみなす
     const groupKey = JSON.stringify([row.fseiban, row.fhincd, row.fsigencd, row.fkojun]);
     const group = groups.get(groupKey);
     if (group) group.push(row);
     else groups.set(groupKey, [row]);
-  }
-  return [...groups.values()].filter((group) => {
-    if (group.length < 2) return false;
-    const productNo = normalizeToken(group[0].productNo);
-    return group.some((row) => normalizeToken(row.productNo) !== productNo);
   });
+  const multiple: SupersedeCandidateRow[][] = [];
+  await forEachWithPause(groups.values(), (group) => {
+    if (group.length < 2) return;
+    const productNo = normalizeToken(group[0].productNo);
+    if (group.some((row) => normalizeToken(row.productNo) !== productNo)) multiple.push(group);
+  });
+  return multiple;
 }
 
 /** 印を付けるべき行 id の集合(純粋関数)。 */
-export function computeSupersededRowIds(
+export async function computeSupersededRowIds(
   rows: readonly SupersedeCandidateRow[],
   statusByKey: MarkerStatusByKey
-): Set<string> {
-  return computeSupersededGroupRowIds(groupRowsWithMultipleProductNos(rows), statusByKey);
+): Promise<Set<string>> {
+  return computeSupersededGroupRowIds(await groupRowsWithMultipleProductNos(rows), statusByKey);
 }
 
-function computeSupersededGroupRowIds(
+async function computeSupersededGroupRowIds(
   groups: readonly SupersedeCandidateRow[][],
   statusByKey: MarkerStatusByKey
-): Set<string> {
+): Promise<Set<string>> {
   const isX = (row: SupersedeCandidateRow) => {
     const status = statusByKey.get(statusKeyOf(row))
       ?? statusByKey.get(statusKeyWithoutResource(normalizeToken(row.fkojun), normalizeToken(row.productNo)));
     return status === SUPERSEDED_STATUS_CODE;
   };
   const superseded = new Set<string>();
-  for (const group of groups) {
+  await forEachWithPause(groups, (group) => {
     const alive = group.filter((row) => !isX(row));
-    if (alive.length === 0) continue; // 全部 X なら全部見える
+    if (alive.length === 0) return; // 全部 X なら全部見える
     for (const row of group) {
       if (!isX(row)) continue;
       // 生きている番号が、この行とは別の ProductNo であること
@@ -118,14 +115,14 @@ function computeSupersededGroupRowIds(
       );
       if (hasOtherAliveProductNo) superseded.add(row.id);
     }
-  }
+  });
   return superseded;
 }
 
 export function statusByKeyFromDedupedMailRows(
-  dedupedRows: ReadonlyArray<{ fkojun: string; fkoteicd: string; fsezono: string; statusCode: string }>
+  dedupedRows: ReadonlyArray<{ fkojun: string; fkoteicd: string; fsezono: string; statusCode: string }>,
+  map = new Map<string, string>()
 ): Map<string, string> {
-  const map = new Map<string, string>();
   for (const row of dedupedRows) {
     map.set(
       buildFkojunstMailStatusKey({ fkojun: row.fkojun, fkoteicd: row.fkoteicd, fsezono: row.fsezono }),
@@ -235,24 +232,36 @@ export async function refreshSupersededProductionScheduleRows(
       WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
     `);
 
-    const groups = groupRowsWithMultipleProductNos(rows);
+    const groups = await groupRowsWithMultipleProductNos(rows);
     let statusByKey = options?.statusByKey;
     if (statusByKey === undefined) {
-      const productNos = [...new Set(groups.flatMap((group) => group.map((row) => normalizeToken(row.productNo))))].filter(Boolean);
-      // Ingestion trims FSEZONO. Use the indexed expression and bind all candidates as one array.
-      const sourceRows = productNos.length === 0 ? [] : await fetchFkojunstStatusMailSourceRowsOrdered(tx, {
-        where: Prisma.sql`BTRIM(r."rowData"->>'FSEZONO') = ANY(${productNos}::text[])`,
+      const candidates = new Set<string>();
+      await forEachWithPause(groups, (group) => {
+        for (const row of group) candidates.add(normalizeToken(row.productNo));
       });
-      if (sourceRows.length === 0 && !(await hasVisibleFkojunstStatusMailSourceRows(tx))) {
+      candidates.delete('');
+      const productNos = [...candidates];
+      const stats = { scanned: 0, skippedInvalidStatus: 0, skippedUnparseableDate: 0 };
+      const statuses = new Map<string, string>();
+      if (productNos.length > 0) {
+        for await (const deduped of dedupedMailGroups(tx, stats, productNos)) statusByKeyFromDedupedMailRows(deduped, statuses);
+      }
+      if (stats.scanned === 0 && !(await hasVisibleFkojunstStatusMailSourceRows(tx))) {
         return { total: rows.length, marked: 0, cleared: 0, supersededNow: rows.filter((row) => row.marked || row.resourceDropped).length, carriedOver: null };
       }
-      const { normalizedRows } = collectFkojunstMailNormalizedRowsFromSourceRows(sourceRows);
-      statusByKey = statusByKeyFromDedupedMailRows(dedupeFkojunstMailRowsByLatest(normalizedRows));
+      statusByKey = statuses;
     }
 
-    const shouldMark = computeSupersededGroupRowIds(groups, statusByKey);
-    const toMark = rows.filter((row) => shouldMark.has(row.id) && !row.marked).map((row) => row.id);
-    const toClear = rows.filter((row) => !shouldMark.has(row.id) && row.marked);
+    const shouldMark = await computeSupersededGroupRowIds(groups, statusByKey);
+    const toMark: string[] = [];
+    const toClear: ScheduleRow[] = [];
+    let supersededNow = 0;
+    await forEachWithPause(rows, (row) => {
+      const mark = shouldMark.has(row.id);
+      if (mark && !row.marked) toMark.push(row.id);
+      if (!mark && row.marked) toClear.push(row);
+      if (mark || row.resourceDropped) supersededNow += 1;
+    });
 
     const pairs = await prepareCarryOver(tx, toMark, toClear.filter(row => !row.resourceDropped).map(row => row.id),
       toClear.map(row => row.id));
@@ -261,7 +270,6 @@ export async function refreshSupersededProductionScheduleRows(
     const carriedOver = newlyMarked.size > 0
       ? await carryOverSupersededOrderData(tx, pairs.filter((pair) => newlyMarked.has(pair.oldId)))
       : null;
-    const supersededNow = rows.filter((row) => row.resourceDropped || shouldMark.has(row.id)).length;
     return { total: rows.length, marked: newlyMarked.size, cleared: cleared.length, supersededNow, carriedOver };
   };
 

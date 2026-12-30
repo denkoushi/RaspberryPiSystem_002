@@ -7,6 +7,7 @@ import { filterPieceSyncKeys, type PieceWinnerState } from './piece-sync-filter.
 type SetKey = SessakuPieceLogicalKey & { id: string };
 
 const PIECE_READ_SEIBANS = 100;
+const PIECE_READ_SETS = 1000;
 
 export async function loadPieceWinners(executor: Prisma.TransactionClient, sets: SetKey[], options?: { filterBySeiban: boolean }) {
   const winnerIdBySetKey = new Map<string, string | null>(sets.map(set => [encodeSessakuPieceKey(set), null]));
@@ -67,10 +68,25 @@ export async function planPieces(executor: Prisma.TransactionClient, sets: SetKe
   // Pieces are read a few seibans at a time: holding all of them at once has exhausted the API heap (KB-467).
   // A part never spans two seibans, so every part is judged with all of its sets.
   const needed = new Set<SessakuPieceLogicalKey>();
-  const fseibans = [...new Set(sets.map(set => set.fseiban))];
-  for (let i = 0; i < fseibans.length; i += PIECE_READ_SEIBANS) {
-    const chunk = new Set(fseibans.slice(i, i + PIECE_READ_SEIBANS));
-    const group = sets.filter(set => chunk.has(set.fseiban));
+  const setsBySeiban = new Map<string, SetKey[]>();
+  for (const set of sets) {
+    const same = setsBySeiban.get(set.fseiban);
+    if (same) same.push(set);
+    else setsBySeiban.set(set.fseiban, [set]);
+  }
+  const groups: SetKey[][] = [];
+  let seibans = 0;
+  for (const same of setsBySeiban.values()) {
+    const last = groups.at(-1);
+    if (last && seibans < PIECE_READ_SEIBANS && last.length + same.length <= PIECE_READ_SETS) {
+      last.push(...same);
+      seibans += 1;
+    } else {
+      groups.push([...same]);
+      seibans = 1;
+    }
+  }
+  for (const group of groups) {
     const live = await executor.productionScheduleSessakuPieceSet.findMany({
       where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, id: { in: group.map(set => set.id) }, ...LIVE_PIECE_SET },
       include: { pieces: { include: { opCompletions: { select: { opNo: true } }, opSplits: { select: { fromOpNo: true, sourceResourceCd: true } } } } }
