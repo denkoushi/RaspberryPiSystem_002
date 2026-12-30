@@ -132,18 +132,25 @@ export async function readGrindingScanArrivalState(source: GrindingScanArrivalSo
  */
 export async function readRecordedArrivals(siteKey: string, items: readonly GrindingPlanningBoardItem[], client: Prisma.TransactionClient) {
   if (!items.length) return () => false;
-  const itemKeys = items.flatMap((item) => [item.itemId, arrivalItemKey(item)]);
-  const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set(itemKeys)] } };
+  const where = recordedArrivalWhere(siteKey, items);
   const [manual, firstProcess] = await Promise.all([
     client.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } }),
     client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({ where, select: { itemKey: true, state: true, recordedAt: true } })
   ]);
   const resolveArrival = await firstProcessArrivalResolver(items, firstProcess, client);
-  const recorded = new Set(manual.map((entry) => entry.itemKey));
-  return (item: GrindingPlanningBoardItem) => {
-    const parent = arrivalItemKey(item);
-    return recorded.has(item.itemId) || recorded.has(parent) || resolveArrival(item).recorded;
-  };
+  const hasManual = manualArrivalCheck(manual);
+  return (item: GrindingPlanningBoardItem) => hasManual(item) || resolveArrival(item).recorded;
+}
+
+// An arrival counts under the item's own key or the key a scan writes to (a piece's parent).
+function recordedArrivalWhere(siteKey: string, items: readonly GrindingPlanningBoardItem[]) {
+  const itemKeys = items.flatMap((item) => [item.itemId, arrivalItemKey(item)]);
+  return { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: [...new Set(itemKeys)] } };
+}
+
+function manualArrivalCheck(rows: readonly { itemKey: string }[]) {
+  const recorded = new Set(rows.map((row) => row.itemKey));
+  return (item: GrindingPlanningBoardItem) => recorded.has(item.itemId) || recorded.has(arrivalItemKey(item));
 }
 
 /** Every item an arrival written under `itemKey` changes. The parent view hides split pieces, so read them too. */
@@ -158,8 +165,7 @@ async function readArrivalGroup(client: Prisma.TransactionClient, siteKey: strin
 /** The items the board does not currently show as arrived by a recorded arrival. */
 async function readNotArrived(client: Prisma.TransactionClient, siteKey: string, isFirstProcess: boolean,
   items: readonly GrindingPlanningBoardItem[]) {
-  const itemKeys = [...new Set(items.flatMap((item) => [item.itemId, arrivalItemKey(item)]))];
-  const where = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey, itemKey: { in: itemKeys } };
+  const where = recordedArrivalWhere(siteKey, items);
   if (isFirstProcess) {
     const rows = await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
       where, select: { itemKey: true, state: true, recordedAt: true }
@@ -167,9 +173,8 @@ async function readNotArrived(client: Prisma.TransactionClient, siteKey: string,
     const resolveArrival = await firstProcessArrivalResolver(items, rows, client);
     return items.filter((item) => resolveArrival(item).state !== 'arrived');
   }
-  const rows = await client.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } });
-  const arrived = new Set(rows.map((row) => row.itemKey));
-  return items.filter((item) => !arrived.has(item.itemId) && !arrived.has(arrivalItemKey(item)));
+  const hasManual = manualArrivalCheck(await client.productionScheduleGrindingPlanningBoardArrival.findMany({ where, select: { itemKey: true } }));
+  return items.filter((item) => !hasManual(item));
 }
 
 type GrindingArrivalResult =
@@ -309,7 +314,7 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
 
   // A queued scan counts as made when it was scanned, not when it arrives here.
   const scannedAt = params.edgeRecord ? Date.parse(params.edgeRecord.scannedAt) : Date.now();
-  return runAsBoardActor(params.edgeRecord?.clientDeviceId, 'grinding-scan-arrival', new Date(Math.min(scannedAt, Date.now())), run)
+  return runAsBoardActor(params.edgeRecord?.clientDeviceId, 'grinding-scan-arrival', scannedAt, run)
     .catch((error: unknown) => rethrowWriteConflict(error, 'HAIZEN_SCAN_STALE_SOURCE', '同時更新がありました。もう一度スキャンしてください'));
 }
 
@@ -372,7 +377,9 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
     }
     if (!removed) throw cannotUndo('この着はあとから変更されています', 'HAIZEN_SCAN_ARRIVAL_CHANGED');
     const kind = written.table === 'arrival' ? 'arrival' : 'first-process-arrival';
-    await recordChanges(client, siteKey, kind, group.map((entry) => boardTarget(kind, entry.itemId)));
+    // A piece that keeps an arrival of its own did not change.
+    const notArrived = await readNotArrived(client, siteKey, written.table === 'firstProcess', group);
+    await recordChanges(client, siteKey, kind, notArrived.map((entry) => boardTarget(kind, entry.itemId)));
     await client.haizenScanEvent.update({ where: { id }, data: { scheduleSnapshot: { ...saved, undoneAt: new Date().toISOString() } } });
     return { undone: true };
   }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
