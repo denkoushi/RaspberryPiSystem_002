@@ -11,6 +11,7 @@ import {
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 import { Dialog } from '../../../components/ui/Dialog';
 
+import { LockedButtonMark } from './gantt/PlanningBoardWaiting';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { projectPairs } from './offline/planningBoardOutboxTestBars';
 import { PlanningBoardPartSearchKeyboard, usePlanningBoardPartSearch } from './PlanningBoardPartSearchKeyboard';
@@ -23,6 +24,8 @@ export function PlanningBoardPairsDialog({ localBase, plant = 'mishima', onClose
   const [first, setFirst] = useState<GrindingPlanningBoardPairPart | null>(null);
   const [secondChoice, setSecondChoice] = useState<GrindingPlanningBoardPairPart | null>();
   const [pending, setPending] = useState(false);
+  // 保存中の印を出すボタン。行の品番か 'create'。組の ID は2つの行で同じなので使わない。
+  const [pressed, setPressed] = useState('');
   const [failed, setFailed] = useState(false);
   const { frozen, gate, enabled, refreshRead, localOperationEnabled, outbox } = usePlanningBoardOffline();
   const client = useQueryClient();
@@ -167,9 +170,12 @@ export function PlanningBoardPairsDialog({ localBase, plant = 'mishima', onClose
                     <span className="font-mono text-xs">{part.seibanCount}製番</span>
                   </span>}
               </button>
-              {partner && <button type="button" aria-label={`${partLabel(part)} ⇄ ${partLabel(partner)}を削除`} disabled={disabled}
-                className="h-11 w-11 shrink-0 rounded-lg border border-slate-600"
-                onClick={() => void save(() => deleteKioskGrindingPlanningBoardPair(partner.id), () => pickFirst(null), partner.id)}>✕</button>}
+              {partner && <span className="relative flex shrink-0">
+                <button type="button" aria-label={`${partLabel(part)} ⇄ ${partLabel(partner)}を削除`} disabled={disabled}
+                  className="h-11 w-11 shrink-0 rounded-lg border border-slate-600"
+                  onClick={() => { setPressed(part.partCode); void save(() => deleteKioskGrindingPlanningBoardPair(partner.id), () => pickFirst(null), partner.id); }}>✕</button>
+                <LockedButtonMark waiting={pending && pressed === part.partCode} />
+              </span>}
             </div>;
           })}
         </div>
@@ -186,15 +192,20 @@ export function PlanningBoardPairsDialog({ localBase, plant = 'mishima', onClose
         {part && <><span>{part.partName}</span><small className="font-mono text-[13px] font-semibold text-slate-400">{part.partCode}</small></>}
       </button>)}
       <span aria-hidden="true" className="col-start-2 row-start-1 text-center text-xl text-slate-400">⇄</span>
-      <button type="button" disabled={!canSave}
-        className={clsx('col-start-4 row-start-1 h-12 rounded-[10px] text-base font-extrabold',
-          registeredPartner ? 'border-2 border-sky-300 text-sky-300' : 'bg-violet-300 text-indigo-950 disabled:opacity-35')}
-        onClick={() => {
-          if (canSave) void save(() => createKioskGrindingPlanningBoardPair({
-            firstPartCode: first.partCode, firstPartName: first.partName,
-            secondPartCode: second.partCode, secondPartName: second.partName
-          }), () => { pickFirst(null); search.setQuery(''); });
-        }}>{registeredPartner ? '登録済み' : '組にする'}</button>
+      <span className="relative col-start-4 row-start-1 grid">
+        <button type="button" disabled={!canSave}
+          className={clsx('h-12 rounded-[10px] text-base font-extrabold',
+            registeredPartner ? 'border-2 border-sky-300 text-sky-300' : 'bg-violet-300 text-indigo-950 disabled:opacity-35')}
+          onClick={() => {
+            if (!canSave) return;
+            setPressed('create');
+            void save(() => createKioskGrindingPlanningBoardPair({
+              firstPartCode: first.partCode, firstPartName: first.partName,
+              secondPartCode: second.partCode, secondPartName: second.partName
+            }), () => { pickFirst(null); search.setQuery(''); });
+          }}>{registeredPartner ? '登録済み' : '組にする'}</button>
+        <LockedButtonMark waiting={pending && pressed === 'create'} />
+      </span>
     </div>
     {(failed || registered.isError || candidates.isError || status.isError) &&
       <p role="alert" className="mt-2 text-sm text-rose-300">{failed ? '組を更新できませんでした。' : '組を読み込めませんでした。'}</p>}
