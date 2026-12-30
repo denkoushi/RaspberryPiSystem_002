@@ -57,6 +57,22 @@ scripts/verification-site/site.sh down               # 止める
 
 `three-screens`、`offline-recovery`、`two-terminals` は基本の3本で、Pi5 への反映の直前にも、反映の担当が流す([決まり](deployment.md#反映の直前の検証場))。3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。
 
+## PC が混んでいるときは DGX へ自動で回す
+
+変更の確かめで台本を流すときは、次の入口を使う（Mac の道具。リポジトリの外にある）。PC の順番待ち（Slurm）と DGX の空きを見て、流す場所を自動で選ぶ。
+
+```bash
+~/tools/verification-site/auto/kenshoba-auto --site 12 --here -- three-screens.mjs -- planning-board-review.mjs B8 B6
+~/tools/verification-site/auto/kenshoba-auto status   # DGX の回が開いているか、使っている枠の数
+```
+
+- `--site` は PC で流すときの番号（2〜20）。DGX の番号は自動で決まる。版は `--here` かコミット。台本は `--` で区切って続けて書ける。
+- ふだんは PC で流れる。PC で3分以上待っている仕事が3件以上あるか、PC を丸ごと使う測定があるときだけ、DGX を借りる。DGX で流せなかったときは、自動で PC で最初から流す。最後の1行に、どちらで流したかと理由が出る。
+- DGX を借りるのは、ポータルが「先着順」で、貸出も待ちも無く、業務の AI が60分以上使われていない、08:00〜20:30 JST の間だけ。借りている間は業務の AI が止まり、返してから戻るまで約3分半かかる。5分使われないか、ほかの人が並ぶか、21:15 になると返す。業務の利用が来たら、流している途中でも返して、台本は PC で流し直す。
+- 新しい版は DGX で組み立てるので、頼んでから合格まで約7分かかる（2026-12-30 の実測。うち組み立てが約5分）。
+- 秒数とメモリを比べる確かめ、反映の直前の3本、1番の検証場は、機械が違うので DGX へ回さない。今までどおり `site.sh` を使う。
+- DGX で流した記録は `~/tools/verification-site/auto/dgx-log/` に写し、14日で消す。
+
 ## 取り込みを流してメモリを比べる
 
 開きっぱなしの製番ボードのメモリが、取り込みの後に増えるかを調べるための道具である。`import` は、写しの今の行から本番と同じ本数・行数の CSV を作り、管理画面の手動の取り込み口(`POST /api/csv-dashboards/:id/upload`、取り込みの後の処理も同じ)へ順に送る。外へは何も送らない。結果は PC の `~/kenshoba/log/import.jsonl` に、ファイルごとの行数・足された行・秒として残る。
