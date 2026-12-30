@@ -277,11 +277,20 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
         done();
         return true;
       }
-      return mutate(item, action, () => {
+      // baseBars, not bars: our own delete that is still saving hides the bar but may yet fail.
+      const present = !disabled && data ? baseBars.some(bar => (bar.itemId === item.itemId || bar.itemId === currentId) && !bar.deletedAt) : undefined;
+      const gone = present === false && data?.testBars !== undefined;
+      if ((action === 'delete' && gone) || (action === 'restore' && present)) {
+        done();
+        return true;
+      }
+      const sent = mutate(item, action, () => {
         if (action === 'restore') setSelectedId(item.itemId);
         else if (action === 'delete') setSelectedId(null);
         done();
       }, { restoreAfterItemId });
+      if (sent && gone && (action === 'complete' || action === 'incomplete')) done();
+      return sent;
     }
   };
 }
