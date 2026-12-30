@@ -340,6 +340,22 @@ function drawMap(layout) {
   return svg+labels+'</svg>';
 }
 
+// 名前の縁取りは、濃い字の写しを周りに16個ずらして下に重ねて描く(ずらす幅 1.5 は元の縁の太さ 3px の半分)。
+// stroke の縁は、字の大きさと縁の太さの組ごとに別の字体として PDF に入り、PDF が数 MB 大きくなるため。
+function addOutline(lines) {
+  const texts = [...lines.children], outline = document.createElementNS('http://www.w3.org/2000/svg','g');
+  outline.setAttribute('class','outline');
+  for (let i = 0; i < 16; i++) {
+    const a = 2*Math.PI*i/16, move = `translate(${(1.5*Math.cos(a)).toFixed(3)} ${(1.5*Math.sin(a)).toFixed(3)})`;
+    for (const text of texts) {
+      const copy = text.cloneNode(true);
+      copy.setAttribute('transform',move);
+      outline.append(copy);
+    }
+  }
+  lines.prepend(outline);
+}
+
 // 太字の実寸で改行候補を選ぶ。工程数も含めて収め、8px 未満になる名前は省く。
 function fitMapLabels() {
   for (const label of root.querySelectorAll('.covmap .area')) {
@@ -357,6 +373,7 @@ function fitMapLabels() {
     const {lines,box,scale} = best;
     label.replaceChildren(lines);
     lines.setAttribute('transform',`scale(${scale}) translate(${-box.x-box.width/2} ${-box.y-box.height/2})`);
+    addOutline(lines);
   }
   for (const label of root.querySelectorAll('.covmap .model')) {
     const limit = +label.dataset.width;
