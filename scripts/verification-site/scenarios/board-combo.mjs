@@ -121,7 +121,7 @@ function observePress([el], { what, key, index }) {
     dialog: !!visible('dialog,[role=dialog],[aria-modal=true]').length,
     curtain: !!visible('.fixed.inset-0,[data-overlay],[class*=backdrop]').length,
     words: visible('[data-planning-board-notice],[role=alert],[role=status],[data-planning-board-saving],div.fixed')
-      .flatMap(e => e.innerText?.match(/完了にしました|未完了に戻しました|保存中|処理中|お待ち(?:ください)?|保存待ち|保存できませんでした|できません|しませんでした|再読み込み|確認してください|失敗|重なった|パレット番号|通信中|送信待ち|時間をおいて再試行してください|オフライン|読み込み中/g) ?? [])
+      .flatMap(e => e.innerText?.match(/完了にしました|未完了に戻しました|保存中|処理中|お待ち(?:ください)?|保存待ち|保存できませんでした|置けません|できません|しませんでした|再読み込み|確認してください|失敗|重なった|パレット番号|通信中|送信待ち|時間をおいて再試行してください|オフライン|読み込み中/g) ?? [])
   });
   const sample = () => {
     const state = status(), last = log.screen.at(-1);
@@ -575,7 +575,14 @@ async function pickExistingPiece(taken, needOps = false) {
       and (not $2 or exists (select 1 from "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" m join "ProductionScheduleGrindingPlanningBoardResourcePartOpMinutes" o on o."partMinutesId" = m.id where m."csvDashboardId" = $3 and m."siteKey" = $4 and m.fhincd = btrim(s.fhincd) and m."resourceCd" = btrim(s.fsigencd) group by m.id having count(*) >= 2))`, [keys.map((k) => k.slice(6)), needOps, DASH, C.site]);
     const pick = rows.find((r) => !r.done && r.q === 1 && r.splits === 0);
     if (!pick && needOps) { // 工程が定義された品の片が無ければ、画面の1台ずつの片で「2工程にする」→「まとめる」をして、その品の工程の定義だけを残す(準備。以降の組は定義のある片を使える)
-      const any = (await sql(`select p.id, s.id as sid, s.fseiban as f, s.fhincd as h, s.fsigencd as r, s.fkojun as k, s."productNo" as n from "ProductionScheduleSessakuPiece" p join "ProductionScheduleSessakuPieceSet" s on s.id = p."pieceSetId" where p.id = any($1) and not p."isCompleted" and p.quantity = 1 and not exists (select 1 from "ProductionScheduleSessakuPieceOpSplit" o where o."pieceId" = p.id)`, [keys.map((k) => k.slice(6))]))[0];
+      const found = await sql(`select p.id, s.id as sid, s.fseiban as f, s.fhincd as h, s.fsigencd as r, s.fkojun as k, s."productNo" as n from "ProductionScheduleSessakuPiece" p join "ProductionScheduleSessakuPieceSet" s on s.id = p."pieceSetId" where p.id = any($1) and not p."isCompleted" and p.quantity = 1 and not exists (select 1 from "ProductionScheduleSessakuPieceOpSplit" o where o."pieceId" = p.id) order by p.id`, [keys.map((k) => k.slice(6))]);
+      let any = null; // 1台あたりの時間が無い片などには、画面が数量のボタンを出さない。帯にボタンが出る片を探す
+      for (const x of found.slice(0, 12)) {
+        try { await stripOpen(`piece:${x.id}`); } catch (e) { if (e instanceof Gone || e instanceof Locked) continue; throw e; } // 開けない片は飛ばして次の片へ
+        await sleep(300);
+        if (await quantityBtn(`piece:${x.id}`).count()) { any = x; break; }
+        if (VERBOSE) { const it = (await api('GET', `/kiosk/production-schedule/grinding-planning-board?${new URLSearchParams({ category: PRO[C.cat], includePieces: 'true', includeLoad: 'false', fseibans: x.f })}`)).json?.items?.find((i) => i.itemId === `piece:${x.id}`); console.log(`     [数量のボタンが無い片を飛ばす] ${J(it && { 資源: it.effectiveResourceCd, 元の資源: x.r, 時間なし: it.standardHoursMissing, 一台の分: it.unitRequiredMinutes ?? null, 手で完了: it.manualIsCompleted, 数量: it.plannedQuantity, 警告: it.quantityWarning ?? null, 種類: it.kind })}`); }
+      }
       if (!any) throw new NG('工程を定義できる1台ずつの片が見えていない');
       const piece = `piece:${any.id}`, sibs = (await sql('select id from "ProductionScheduleSessakuPiece" where "pieceSetId" = $1 order by position', [any.sid])).map((x) => x.id);
       await stripOpen(piece); await qty(piece); await press(btn('2工程にする'), '2工程にする'); await settle();
@@ -740,7 +747,7 @@ const OPS = [
     await enter('切削', 'list'); await focusSlip(dec(t.key)[4].trim(), `[data-planning-board-item-id="piece:${t.pieceIds[0]}"]`); return t;
   }, run: async (t) => { for (const id of t.pieceIds) { const cb = P().locator(`[data-planning-board-item-id="piece:${id}"] input[type=checkbox]`); if (!(await cb.count())) throw new Gone('一覧に片の行が出ない'); await topIn(cb, '行のチェック'); await cb.first().check({ timeout: 2000 }); } await qty(`piece:${t.pieceIds[0]}`); await press(btn('まとめる'), 'まとめる'); }, done: async (t) => (await piecesOf(t)).length <= 1, after: (t) => C.burn.add(t.key) },
   { name: '工程の✂', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), run: async (t) => press(await findOpBtn(t, /^工程\d+の前で分ける$/), '✂'), done: async (t) => (await ownSplits(t)) > 0, after: (t) => C.burn.add(t.key) },
-  { name: '工程の完了', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), run: async (t) => press(await findOpBtn(t, /^工程\d+を完了にする$/), '工程を完了にする'), done: async (t) => (await opDone(t)) > 0, after: (t) => C.burn.add(t.key) },
+  { name: '工程の完了', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), closeAfter: true, run: async (t) => press(await findOpBtn(t, /^工程\d+を完了にする$/), '工程を完了にする'), done: async (t) => (await opDone(t)) > 0, after: (t) => C.burn.add(t.key) },
   { name: '工程の完了取消', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), prep: async (t) => { await press(await findOpBtn(t, /^工程\d+を完了にする$/), '工程を完了にする'); await settle(); await until('工程の完了', () => opDone(t), Boolean, 20_000); await P().keyboard.press('Escape'); }, run: async (t) => press(await findOpBtn(t, /^工程\d+を未完了にする$/), '工程を未完了にする'), done: async (t) => (await opDone(t)) === 0, after: (t) => C.burn.add(t.key) },
   { name: 'テスト棒の復元', cat: 'KG', undoLike: true, view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbRemove(t.id); await settle(); await until('消えた', async () => (await tbRow(t.id)).gone, Boolean, 20_000); }, run: (t) => { t.undoAt = Date.now(); return press(btn('↶ 戻す'), '↶ 戻す'); }, done: async (t) => !(await tbRow(t.id)).gone, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: 'テスト棒の完了取消', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'); await settle(); await until('完了', async () => (await tbRow(t.id)).done, Boolean, 20_000); }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '未完了に戻す' }), '帯の「未完了に戻す」'), done: async (t) => { const r = await tbRow(t.id); return !r.done && !r.gone; }, after: async (t) => { await settle(); await tbClear(t.id); } },
@@ -949,7 +956,7 @@ const wantC = (i, j) => !SEL.length || SEL.some((s) => {
   const [x, y] = r.split('-'); return (x === '*' || x === OPS[i].name) && (y === '*' || y === OPS[j].name);
 });
 const wantO = (i) => !SEL.length || SEL.some((s) => s === 'O' || (s.startsWith('O:') && s.slice(2).split(',').some((x) => x === '*' || x === OPS[i].name || (x.endsWith('*') && OPS[i].name.startsWith(x.slice(0, -1))))));
-const REFUSAL = /できません|しませんでした|再読み込み|確認してください|失敗|重なった/, WAITING = /保存中|処理中|お待ち/;
+const REFUSAL = /置けません|できません|しませんでした|再読み込み|確認してください|失敗|重なった/, WAITING = /保存中|処理中|お待ち/;
 const cats = (a, b) => (a.cat.includes('K') && b.cat.includes('K') ? '切削' : a.cat.includes('G') && b.cat.includes('G') ? '研削' : null);
 const toSec = (ms) => Math.round(ms / 100) / 10;
 
@@ -958,8 +965,13 @@ async function quietAfter(wb) {
   await sleep(700);
   await until('書き込みの返事', async () => { const w = C.net.writes.slice(wb); return w.every((x) => x.status !== null) && Date.now() - C.net.last >= 500; }, Boolean, 25_000).catch(() => {});
 }
-/** 操作を1回押して、受け付けられたか(ok)・待たせた(wait)・断った(refused)・消えた(gone/silent)を返す */
+/** 押した後も開いたままになる窓を閉じる(開いたままだと、押し直し・後片付け・次の組が窓に覆われる) */
+const closeWindow = async (op) => { if (op.closeAfter) await P().keyboard.press('Escape'); };
+/** 操作を1回押して、受け付けられたか(ok)・待たせた(wait)・断った(refused)・消えた(gone/silent)を返す。窓は、中の文言を読み終えてから閉じる */
 async function attempt(op, t, retry = false) {
+  try { return await pressOnce(op, t, retry); } finally { await closeWindow(op); }
+}
+async function pressOnce(op, t, retry) {
   C.net.finishAttempt?.();
   const nb = await texts(), wb = C.net.writes.length, rec = C.rec;
   const evidence = rec && { retry, at: Date.now(), ownRequest: false };
@@ -1104,16 +1116,18 @@ async function runPairOnce(i, j) {
     const notices = await texts();
     // 1つ目(前の操作の影響で押せなければ20秒まで待つ)
     const ta = rec.aAt = Date.now(); let ra = await attempt1(A, t1); if (ra && VERBOSE) console.log(`     [1つ目の最初の失敗] ${A.name}: ${String(ra).slice(0, 200)}`);
-    for (let k = 0; ra && /押せない/.test(ra) && Date.now() - ta < 20_000; k++) { await sleep(2000); try { await (A.retry ? A.retry(t1) : A.run(t1)); ra = null; } catch (e) { if (e instanceof Locked) ra = e.message; else if (e instanceof Gone) ra = e.message; else throw e; } }
+    for (let k = 0; ra && /押せない/.test(ra) && Date.now() - ta < 20_000; k++) { await sleep(2000); await closeWindow(A); try { await (A.retry ? A.retry(t1) : A.run(t1)); ra = null; } catch (e) { if (e instanceof Locked) ra = e.message; else if (e instanceof Gone) ra = e.message; else throw e; } }
     const tEnd = Date.now(); lp('1つ目を押した');
     if (ra) { rec.refused = (await texts()).some((x) => !notices.includes(x) && REFUSAL.test(x)); C.rec = null; rec.mark = '―'; rec.text = `流せず: 1つ目が押せない(${ra})`; await after2(A, t1, B, t2); return rec; }
+    let waitingInWindow = false;
+    if (A.closeAfter) { waitingInWindow = (await texts()).some(x => WAITING.test(x)); await closeWindow(A); } // 開いた窓を閉じてから2つ目へ。窓の中の「保存中…」は閉じる前に読む
     if (!same) { await ensure(cB, B.view, true); C.lane = laneB; }
     await sleep(Math.max(0, 300 - (Date.now() - tEnd)));
     const beforeB = await texts();
     if (rec.sameLane != null) rec.firstShownBeforeB = await P().locator(`[data-planning-board-item-id="${t1.id}"] button[aria-label$="の個別指定"]`).evaluateAll(bs => bs[0]?.textContent.trim());
     rec.refused = beforeB.some((x) => !notices.includes(x) && REFUSAL.test(x));
     if (A.name === '同型機の追加' && B.name === '同型機の解除') t2.added = t1.cd;
-    rec.waitingBeforeB = beforeB.some(x => WAITING.test(x));
+    rec.waitingBeforeB = waitingInWindow || beforeB.some(x => WAITING.test(x));
     const tb = rec.bAt = Date.now(); let rb = await attempt(B, t2), waited = null, lockInd = null, part = null;
     const waitMax = Number(ARG.WAITMAX ?? ([A, B].some((x) => x.name.startsWith('テスト棒')) ? 120 : 60)); // テスト加工の棒は、前の保存が終わるまで押せない時間が長い
     if (rb.kind === 'wait' && !rb.executed) { // 押せない: 2秒おきに同じ操作を試す(最大 waitMax 秒)
