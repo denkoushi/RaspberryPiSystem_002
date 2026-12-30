@@ -212,6 +212,30 @@ describe('refused order notices', () => {
       h.unmount();
     });
 
+  it.each((['machine', 'placement', 'placedMachine'] as const).flatMap(route => (['reported', 'blocked', 'busy', 'changed'] as const).map(reason => ({ route, reason }))))(
+    'keeps the reason a $route undo was refused ($reason)', ({ route, reason }) => {
+      const { fixture } = mixedLane(), notify = vi.fn(), refuse = vi.fn();
+      const [item, next] = fixture.items as [typeof fixture.items[0], typeof fixture.items[0]];
+      vi.mocked(supportsBoardPlacements).mockReturnValue(route !== 'machine');
+      try {
+        const h = setup(fixture, { data: boardData(fixture), notify, hasPendingSeiban: () => false,
+          enqueueWrite: write => { refuse(write.label); if (reason !== 'changed') write.onRefused?.(reason); return false; },
+          enqueueOverrides: (...args) => { refuse(args[2]); if (reason !== 'changed') args[5]?.onRefused?.(reason); return false; },
+          resourceOrderHistory: [{ id: 1, scope: 'perf:grinding', orders: [{ resourceCd: '300', itemIds: [next.itemId, item.itemId],
+            ...(route !== 'machine' ? { undoPlacement: { operationType: 'placements' as const, movedIds: [item.itemId], payload: { restore: true,
+              placements: [{ resourceCd: '300', after: next.itemId, before: null, items: [{ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version }] }] } } } : {}) }],
+          ...(route !== 'placement' ? { restoreResources: [{ itemId: item.itemId, resourceCd: '301' }] } : {}) }] });
+        act(() => h.result.current.page.undoResourceOrder());
+        expect(refuse).toHaveBeenCalledExactlyOnceWith(route === 'machine' ? '資源CDを戻す' : '順番を戻す');
+        const message = { reported: undefined, blocked: '最新の表示を読み込めていません。画面を開き直してから戻してください。',
+          busy: '前の変更を反映しています。終わってから戻してください。',
+          changed: `対象の工程が変わったため${route === 'placement' ? '順番を戻せません' : '移動を戻せません'}。表示を確認してください。` }[reason];
+        if (message) expect(notify).toHaveBeenCalledExactlyOnceWith(message, 'error');
+        else expect(notify).not.toHaveBeenCalled();
+        h.unmount();
+      } finally { vi.mocked(supportsBoardPlacements).mockReturnValue(false); }
+    });
+
   it.each((['apply', 'undo'] as const).flatMap(action => [false, true].map(completed => ({ action, completed }))))(
     'names the machine move it refuses during a save ($action, completed=$completed)', ({ action, completed }) => {
       const { fixture } = mixedLane();
