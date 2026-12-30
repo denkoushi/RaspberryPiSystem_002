@@ -27,8 +27,8 @@ function JigSettings() {
   const [cameraId, setCameraId] = useState('');
   const save = useMutation({
     mutationFn: saveJigType,
-    onSuccess: async () => {
-      setForm(empty);
+    onSuccess: async (_, submitted) => {
+      setForm(current => current === submitted ? empty : current);
       await client.invalidateQueries({ queryKey: ['jig-types'] });
       await client.invalidateQueries({ queryKey: ['jig-placement'] });
     }
