@@ -870,7 +870,7 @@ it('uses each saved sibling revision for three drops before the completion read 
   }
 });
 
-it.each(['reorder', 'completion', 'due', 'own', 'failed', 'moved again', 'local'] as const)(
+it.each(['reorder', 'completion', 'due', 'own', 'failed', 'moved again', 'rank', 'local'] as const)(
   'returns a shelf placement once across a pending save (%s)', async scenario => {
     const fixture = productionFixture(5, 2);
     fixture.items = fixture.items.map((item, i) => ({ ...item, specialDue: null, originalResourceCd: i < 3 ? '300' : '301' }));
@@ -948,6 +948,9 @@ it.each(['reorder', 'completion', 'due', 'own', 'failed', 'moved again', 'local'
         expect(h.result.current.history).toHaveLength(0);
         back();
         if (scenario === 'moved again') act(() => { h.result.current.page.gantt.testBarControls.reorder!(moved, d!, 'before'); });
+        if (scenario === 'rank') act(() => { h.result.current.page.place({ label: 'rank', itemIds: [a!.itemId], seibans: [a!.fseiban], laneResources: ['301'],
+          localRequest: { operationType: 'rank', payload: { sourceRevision: 'source-0', itemId: a!.itemId, itemRevision: a!.itemRevision, overrideVersion: a!.version, alternateRank: null } },
+          apply: display => display, save: async () => { await api.put('/rank'); return {}; } }); });
         expect(local ? enqueue : put).toHaveBeenCalledOnce();
         await act(async () => {
           release();
@@ -962,7 +965,7 @@ it.each(['reorder', 'completion', 'due', 'own', 'failed', 'moved again', 'local'
         expect(local ? enqueue : put).toHaveBeenCalledTimes(2);
       }
       if (local) expect(enqueue.mock.calls[1]![0]).toMatchObject({ operationType: 'placements', payload: { restore: true } });
-      else if (scenario === 'moved again') expect(put.mock.calls[1]![1]).not.toMatchObject({ restore: true });
+      else if (scenario === 'moved again' || scenario === 'rank') expect(put.mock.calls[1]![1]).not.toMatchObject({ restore: true });
       else expect(put.mock.calls.at(-1)![1]).toMatchObject({ restore: true });
       expect(notify).not.toHaveBeenCalled();
       expect(onError).not.toHaveBeenCalled();

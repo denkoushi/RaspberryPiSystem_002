@@ -216,7 +216,7 @@ export function refuseWrite(write: PlanningBoardWrite, reason: OrderRefusal) {
 
 export type WaitingBar = GrindingPlanningBoardItem & { dueReset?: boolean; missing?: boolean };
 
-const placedIds = (op: PlacementOperation) => op.payload.placements.flatMap(group => group.items.map(i => i.itemId));
+export const placedIds = (op: Pick<PlacementOperation, 'payload'>) => op.payload.placements.flatMap(group => group.items.map(i => i.itemId));
 
 export function waitingBars(op: PlacementOperation, rows: GrindingPlanningBoardItem[]): WaitingBar[] {
   const ids = new Set(placedIds(op));

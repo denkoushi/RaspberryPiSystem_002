@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 
 import { forgetShelfReturn, returnItemToOrigin, type ResourceOrderHistory, type ResourceOrderSnapshot } from '../planningBoardPageModel';
+import { placedIds } from '../planningBoardWriteRecovery';
 import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 
 import type { usePlanningBoardOffline } from './planningBoardOfflineContext';
@@ -37,7 +38,7 @@ export function useDeferredShelfReturn({ historyScope, resourceOrderHistory, cur
     const entry = resourceOrderHistory.filter(previous => previous.scope === historyScope && previous.shelfItemId === itemId).at(-1);
     const origin = entry?.orders[0];
     const item = currentItemsRef.current.find(candidate => candidate.itemId === itemId);
-    const ids = new Set([itemId, ...(origin?.undoPlacement?.payload.placements.flatMap(group => group.items.map(ref => ref.itemId)) ?? [])]);
+    const ids = new Set([itemId, ...(origin?.undoPlacement ? placedIds(origin.undoPlacement) : [])]);
     const pending = writeQueue.pendingForShelf(ids);
     if (capacityPending) return 'wait';
     if (!writeQueue.blocked || writeQueue.pending) {

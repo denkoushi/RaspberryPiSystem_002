@@ -593,7 +593,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   });
   return {
     place: (write: Parameters<typeof placements.place>[0], origin?: ResourceOrderSnapshot) => {
-      if (write.localRequest?.operationType === 'resource-order') cancelReturn(write.localRequest.payload.itemId);
+      if (write.localRequest?.operationType === 'resource-order' || write.localRequest?.operationType === 'rank') cancelReturn(write.localRequest.payload.itemId);
       reportOrder(placements.place(write, origin));
     }, focusItems, gantt: { ...gantt, enteredOrder: gantt.enteredView && { ...gantt.enteredView, commit: enteredOrder.commit } },
     orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
