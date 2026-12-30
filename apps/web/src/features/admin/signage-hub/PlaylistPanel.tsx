@@ -53,39 +53,35 @@ export function PlaylistPanel({
     .map(({ displaySeconds }) => displaySeconds ?? switchSeconds));
   const confirm = useConfirm();
   const { update, remove } = useSignageScheduleMutations();
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<QuickWhen | null>(null);
+  const [edit, setEdit] = useState<{ id: string; draft: QuickWhen } | null>(null);
+  const [saveError, setSaveError] = useState<{ id: string; message: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const open = (schedule: SignageSchedule) => {
     setError(null);
-    if (openId === schedule.id) {
-      setOpenId(null);
-      setDraft(null);
-      return;
-    }
-    setOpenId(schedule.id);
-    setDraft(whenOf(schedule));
+    setSaveError(current => current?.id === schedule.id ? null : current);
+    setEdit(edit?.id === schedule.id ? null : { id: schedule.id, draft: whenOf(schedule) });
   };
 
-  const saveWhen = async (schedule: SignageSchedule) => {
-    if (!draft) return;
+  const saveWhen = async () => {
+    if (!edit) return;
+    const { id, draft } = edit;
+    setSaveError(current => current?.id === id ? null : current);
     const problem = validateQuickWhen(draft);
     setError(problem);
     if (problem) return;
     try {
       await update.mutateAsync({
-        id: schedule.id,
+        id,
         payload: {
           dayOfWeek: draft.always ? ALL_DAYS : [...draft.dayOfWeek].sort((a, b) => a - b),
           startTime: draft.always ? ALWAYS_START : draft.startTime,
           endTime: draft.always ? ALWAYS_END : draft.endTime,
         },
       });
-      setOpenId(null);
-      setDraft(null);
+      setEdit(current => current === edit ? null : current);
     } catch (err) {
-      setError(getApiErrorMessage(err, '保存できませんでした'));
+      setSaveError({ id, message: getApiErrorMessage(err, '保存できませんでした') });
     }
   };
 
@@ -129,7 +125,7 @@ export function PlaylistPanel({
         {items.map((item) => {
           const schedule = schedules.find((entry) => entry.id === item.scheduleId);
           if (!schedule) return null;
-          const isOpen = openId === item.scheduleId;
+          const isOpen = edit?.id === item.scheduleId;
           return (
             <div key={item.scheduleId} className="sh-pl-row" data-onair={item.isOnAir} data-new={justAddedId === item.scheduleId} data-open={isOpen}>
               <div className="sh-pl-main">
@@ -157,9 +153,12 @@ export function PlaylistPanel({
                   ×
                 </button>
               </div>
-              {isOpen && draft && (
+              {saveError?.id === item.scheduleId && (
+                <p className="sh-error" role="alert" style={{ margin: 0 }}>{saveError.message}</p>
+              )}
+              {isOpen && edit && (
                 <div className="sh-pl-edit">
-                  <WhenEditor value={draft} onChange={setDraft} idPrefix={`sh-pl-${item.scheduleId}`} />
+                  <WhenEditor value={edit.draft} onChange={draft => setEdit({ id: edit.id, draft })} idPrefix={`sh-pl-${item.scheduleId}`} />
                   {error && (
                     <p className="sh-error" role="alert" style={{ margin: 0 }}>
                       {error}
@@ -169,7 +168,7 @@ export function PlaylistPanel({
                     <button type="button" className="sh-mini-btn" onClick={() => onAdvanced(schedule)}>
                       詳しく
                     </button>
-                    <button type="button" className="sh-btn sh-btn-light" style={{ minHeight: 36 }} onClick={() => void saveWhen(schedule)} disabled={update.isPending}>
+                    <button type="button" className="sh-btn sh-btn-light" style={{ minHeight: 36 }} onClick={() => void saveWhen()} disabled={update.isPending}>
                       {update.isPending ? '保存中…' : '保存'}
                     </button>
                   </div>
@@ -179,7 +178,7 @@ export function PlaylistPanel({
           );
         })}
       </div>
-      {!openId && error && (
+      {!edit && error && (
         <p className="sh-error" role="alert" style={{ margin: 0 }}>
           {error}
         </p>

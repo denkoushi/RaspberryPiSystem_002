@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildPlaylist } from './playlistModel';
@@ -75,6 +75,46 @@ describe('PlaylistPanel', () => {
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({ id: 's1', payload: { dayOfWeek: [1, 2, 3, 4, 5], startTime: '13:00', endTime: '17:00' } }),
     );
+  });
+
+  it.each(['success', 'failure'])('keeps the next schedule draft after a late save %s', async (outcome) => {
+    const pending = Promise.withResolvers<void>();
+    update.mockReturnValueOnce(pending.promise);
+    renderPanel([schedule({}), schedule({ id: 's2', name: '持出一覧' })]);
+    fireEvent.click(screen.getByRole('button', { name: /自主検査KPI.*いつも/ }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    fireEvent.click(screen.getByRole('button', { name: /持出一覧.*いつも/ }));
+    fireEvent.click(screen.getByRole('button', { name: '時間を決める' }));
+    fireEvent.change(screen.getByLabelText('始まりの時刻'), { target: { value: '11:30' } });
+    await act(async () => {
+      if (outcome === 'success') pending.resolve();
+      else pending.reject(new Error());
+    });
+
+    if (outcome === 'failure') {
+      const failedRow = screen.getByRole('button', { name: /自主検査KPI.*いつも/ }).closest('.sh-pl-row');
+      expect(failedRow).toContainElement(screen.getByRole('alert'));
+    } else {
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+    expect(screen.getByLabelText('始まりの時刻')).toHaveValue('11:30');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(update).toHaveBeenLastCalledWith({ id: 's2', payload: expect.objectContaining({ startTime: '11:30' }) });
+    await waitFor(() => expect(screen.queryByLabelText('始まりの時刻')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /自主検査KPI.*いつも/ }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps edits made to the same schedule after pressing save', async () => {
+    const pending = Promise.withResolvers<void>();
+    update.mockReturnValueOnce(pending.promise);
+    renderPanel([schedule({})]);
+    fireEvent.click(screen.getByRole('button', { name: /自主検査KPI.*いつも/ }));
+    fireEvent.click(screen.getByRole('button', { name: '時間を決める' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    fireEvent.change(screen.getByLabelText('始まりの時刻'), { target: { value: '10:30' } });
+    await act(async () => pending.resolve());
+    expect(screen.getByLabelText('始まりの時刻')).toHaveValue('10:30');
   });
 
   it('refuses a time window without days and does not save', () => {
