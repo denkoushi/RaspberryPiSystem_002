@@ -578,7 +578,8 @@ async function pickExistingPiece(taken, needOps = false) {
       const found = await sql(`select p.id, s.id as sid, s.fseiban as f, s.fhincd as h, s.fsigencd as r, s.fkojun as k, s."productNo" as n from "ProductionScheduleSessakuPiece" p join "ProductionScheduleSessakuPieceSet" s on s.id = p."pieceSetId" where p.id = any($1) and not p."isCompleted" and p.quantity = 1 and not exists (select 1 from "ProductionScheduleSessakuPieceOpSplit" o where o."pieceId" = p.id) order by p.id`, [keys.map((k) => k.slice(6))]);
       let any = null; // 1台あたりの時間が無い片などには、画面が数量のボタンを出さない。帯にボタンが出る片を探す
       for (const x of found.slice(0, 12)) {
-        await stripOpen(`piece:${x.id}`); await sleep(300);
+        try { await stripOpen(`piece:${x.id}`); } catch (e) { if (e instanceof Gone || e instanceof Locked) continue; throw e; } // 開けない片は飛ばして次の片へ
+        await sleep(300);
         if (await quantityBtn(`piece:${x.id}`).count()) { any = x; break; }
         if (VERBOSE) { const it = (await api('GET', `/kiosk/production-schedule/grinding-planning-board?${new URLSearchParams({ category: PRO[C.cat], includePieces: 'true', includeLoad: 'false', fseibans: x.f })}`)).json?.items?.find((i) => i.itemId === `piece:${x.id}`); console.log(`     [数量のボタンが無い片を飛ばす] ${J(it && { 資源: it.effectiveResourceCd, 元の資源: x.r, 時間なし: it.standardHoursMissing, 一台の分: it.unitRequiredMinutes ?? null, 手で完了: it.manualIsCompleted, 数量: it.plannedQuantity, 警告: it.quantityWarning ?? null, 種類: it.kind })}`); }
       }
@@ -964,8 +965,13 @@ async function quietAfter(wb) {
   await sleep(700);
   await until('書き込みの返事', async () => { const w = C.net.writes.slice(wb); return w.every((x) => x.status !== null) && Date.now() - C.net.last >= 500; }, Boolean, 25_000).catch(() => {});
 }
-/** 操作を1回押して、受け付けられたか(ok)・待たせた(wait)・断った(refused)・消えた(gone/silent)を返す */
+/** 押した後も開いたままになる窓を閉じる(開いたままだと、押し直し・後片付け・次の組が窓に覆われる) */
+const closeWindow = async (op) => { if (op.closeAfter) await P().keyboard.press('Escape'); };
+/** 操作を1回押して、受け付けられたか(ok)・待たせた(wait)・断った(refused)・消えた(gone/silent)を返す。窓は、中の文言を読み終えてから閉じる */
 async function attempt(op, t, retry = false) {
+  try { return await pressOnce(op, t, retry); } finally { await closeWindow(op); }
+}
+async function pressOnce(op, t, retry) {
   C.net.finishAttempt?.();
   const nb = await texts(), wb = C.net.writes.length, rec = C.rec;
   const evidence = rec && { retry, at: Date.now(), ownRequest: false };
@@ -1110,11 +1116,11 @@ async function runPairOnce(i, j) {
     const notices = await texts();
     // 1つ目(前の操作の影響で押せなければ20秒まで待つ)
     const ta = rec.aAt = Date.now(); let ra = await attempt1(A, t1); if (ra && VERBOSE) console.log(`     [1つ目の最初の失敗] ${A.name}: ${String(ra).slice(0, 200)}`);
-    for (let k = 0; ra && /押せない/.test(ra) && Date.now() - ta < 20_000; k++) { await sleep(2000); try { await (A.retry ? A.retry(t1) : A.run(t1)); ra = null; } catch (e) { if (e instanceof Locked) ra = e.message; else if (e instanceof Gone) ra = e.message; else throw e; } }
+    for (let k = 0; ra && /押せない/.test(ra) && Date.now() - ta < 20_000; k++) { await sleep(2000); await closeWindow(A); try { await (A.retry ? A.retry(t1) : A.run(t1)); ra = null; } catch (e) { if (e instanceof Locked) ra = e.message; else if (e instanceof Gone) ra = e.message; else throw e; } }
     const tEnd = Date.now(); lp('1つ目を押した');
     if (ra) { rec.refused = (await texts()).some((x) => !notices.includes(x) && REFUSAL.test(x)); C.rec = null; rec.mark = '―'; rec.text = `流せず: 1つ目が押せない(${ra})`; await after2(A, t1, B, t2); return rec; }
     let waitingInWindow = false;
-    if (A.closeAfter) { waitingInWindow = (await texts()).some(x => WAITING.test(x)); await P().keyboard.press('Escape'); } // 開いた窓を閉じてから2つ目へ。窓の中の「保存中…」は閉じる前に読む
+    if (A.closeAfter) { waitingInWindow = (await texts()).some(x => WAITING.test(x)); await closeWindow(A); } // 開いた窓を閉じてから2つ目へ。窓の中の「保存中…」は閉じる前に読む
     if (!same) { await ensure(cB, B.view, true); C.lane = laneB; }
     await sleep(Math.max(0, 300 - (Date.now() - tEnd)));
     const beforeB = await texts();
