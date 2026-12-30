@@ -1,5 +1,6 @@
 import { BOARD_DUE_JOINS_SQL, BOARD_MANUAL_UPDATED_AT_SQL } from './d-schedule-minutes/board-due.sql.js';
 import { ApiError } from '../../lib/errors.js';
+import { forEachWithPause } from '../../lib/for-each-with-pause.js';
 import { Prisma } from '@prisma/client';
 import { FKOJUNST_MAIL_LIST_VISIBLE_STATUS_CODES } from './completion/fkojunst-mail-status-completion.policy.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID, PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID } from './constants.js';
@@ -21,15 +22,15 @@ export function missingStandardHoursItemId(row: { fsezono: string; fkojun: strin
 const token = (value: unknown) => String(value ?? '').trim();
 
 /** Input mail rows are the existing latest-per-triple winners (including hidden/invalid statuses). */
-export function buildMissingStandardHoursProcesses(
+export async function buildMissingStandardHoursProcesses(
   mail: readonly FkojunstMailNormalizedRow[], schedule: readonly ScheduleWinnerRow[]
-): Prisma.ProductionScheduleMissingStandardHoursProcessCreateManyInput[] {
+): Promise<Prisma.ProductionScheduleMissingStandardHoursProcessCreateManyInput[]> {
   const donors = new Map<string, ScheduleWinnerRow>();
   const scheduledProcesses = new Set<string>();
   const resources = new Set<string>();
   const latestByProcess = new Map<string, number>();
   const processKey = (order: string, process: string) => JSON.stringify([order, process]);
-  for (const row of schedule) {
+  await forEachWithPause(schedule, (row) => {
     const data = row;
     const order = token(data.ProductNo), process = token(data.FKOJUN);
     resources.add(normalizeProductionScheduleResourceCd(token(data.FSIGENCD)));
@@ -38,23 +39,25 @@ export function buildMissingStandardHoursProcesses(
     // Deterministic donor: minimum process order, then lexicographically smallest CSV row ID.
     const comparison = donor ? compareProcessOrder(process, token(donor.FKOJUN)) : -1;
     if (!donor || comparison < 0 || comparison === 0 && row.id < donor.id) donors.set(order, row);
-  }
-  for (const row of mail) {
+  });
+  await forEachWithPause(mail, (row) => {
     const key = processKey(row.fsezono, row.fkojun);
     latestByProcess.set(key, Math.max(latestByProcess.get(key) ?? -Infinity, row.sourceUpdatedAt.getTime()));
-  }
-  return mail.flatMap((row) => {
+  });
+  const processes: Prisma.ProductionScheduleMissingStandardHoursProcessCreateManyInput[] = [];
+  await forEachWithPause(mail, (row) => {
     const donor = donors.get(row.fsezono), key = processKey(row.fsezono, row.fkojun);
     if (!(FKOJUNST_MAIL_LIST_VISIBLE_STATUS_CODES as readonly string[]).includes(row.statusCode)
       || !donor || scheduledProcesses.has(key)
       || row.sourceUpdatedAt.getTime() < latestByProcess.get(key)!
       || !resources.has(row.fkoteicd)
       // Column widths (VARCHAR 32/20/40): an oversized mail value must not roll back the whole sync.
-      || row.fsezono.length > 32 || row.fkojun.length > 20 || row.fkoteicd.length > 40) return [];
-    return [{ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: donor.id,
+      || row.fsezono.length > 32 || row.fkojun.length > 20 || row.fkoteicd.length > 40) return;
+    processes.push({ csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: donor.id,
       fsezono: row.fsezono, fkojun: row.fkojun, fkoteicd: row.fkoteicd,
-      statusCode: row.statusCode, sourceUpdatedAt: row.sourceUpdatedAt }];
+      statusCode: row.statusCode, sourceUpdatedAt: row.sourceUpdatedAt });
   });
+  return processes;
 }
 
 /** Caller holds the status-mail critical lock. Schedule resource membership is materialized here (condition 5). */
@@ -62,7 +65,7 @@ export async function replaceMissingStandardHoursProcesses(
   tx: Prisma.TransactionClient, mail: readonly FkojunstMailNormalizedRow[], scheduleRows?: readonly ScheduleWinnerRow[]
 ): Promise<void> {
   const schedule = scheduleRows ?? (mail.length ? await readScheduleWinnerRows(tx, PRODUCTION_SCHEDULE_DASHBOARD_ID) : []);
-  const inputs = buildMissingStandardHoursProcesses(mail, schedule);
+  const inputs = await buildMissingStandardHoursProcesses(mail, schedule);
   const model = tx.productionScheduleMissingStandardHoursProcess;
   const current = await model.findMany({ where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID } });
   const byKey = new Map(current.map((row) => [missingStandardHoursItemId(row), row]));

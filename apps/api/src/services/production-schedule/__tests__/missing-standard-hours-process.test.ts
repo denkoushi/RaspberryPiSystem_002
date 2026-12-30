@@ -30,47 +30,47 @@ describe('missing standard hours selection', () => {
     expect(tx.$queryRaw.mock.calls[0][0].sql).toContain('"CsvDashboardRow"."supersededAt" IS NULL');
   });
 
-  it.each(['R', 'S'])('accepts visible %s state for 0004091808/710/587', (statusCode) => {
-    expect(buildMissingStandardHoursProcesses([mail({ statusCode })], [schedule()])).toEqual([
+  it.each(['R', 'S'])('accepts visible %s state for 0004091808/710/587', async (statusCode) => {
+    expect(await buildMissingStandardHoursProcesses([mail({ statusCode })], [schedule()])).toEqual([
       expect.objectContaining({ fsezono: '0004091808', fkojun: '710', fkoteicd: '587', statusCode, csvDashboardRowId: 'donor' })
     ]);
   });
-  it.each(['C', 'X', 'O', 'P', '', '?'])('excludes latest %s status', (statusCode) => {
+  it.each(['C', 'X', 'O', 'P', '', '?'])('excludes latest %s status', async (statusCode) => {
     const rows = dedupeFkojunstMailRowsByLatest([mail(), mail({ statusCode, sourceUpdatedAt: new Date('2026-11-11') })]);
-    expect(buildMissingStandardHoursProcesses(rows, [schedule()])).toEqual([]);
+    expect(await buildMissingStandardHoursProcesses(rows, [schedule()])).toEqual([]);
   });
-  it('requires a donor with exactly the same manufacturing order', () => {
-    expect(buildMissingStandardHoursProcesses([mail()], [schedule({ ProductNo: 'other' })])).toEqual([]);
+  it('requires a donor with exactly the same manufacturing order', async () => {
+    expect(await buildMissingStandardHoursProcesses([mail()], [schedule({ ProductNo: 'other' })])).toEqual([]);
   });
-  it.each(['587', '999', ''])('excludes a scheduled process on resource %s', (resource) => {
-    expect(buildMissingStandardHoursProcesses([mail()], [schedule(), schedule({ FKOJUN: '710', FSIGENCD: resource }, 'present')])).toEqual([]);
+  it.each(['587', '999', ''])('excludes a scheduled process on resource %s', async (resource) => {
+    expect(await buildMissingStandardHoursProcesses([mail()], [schedule(), schedule({ FKOJUN: '710', FSIGENCD: resource }, 'present')])).toEqual([]);
   });
-  it.each(['S', 'C', 'O', '?'])('excludes old resource even when newer resource status is %s', (statusCode) => {
+  it.each(['S', 'C', 'O', '?'])('excludes old resource even when newer resource status is %s', async (statusCode) => {
     const rows = [mail(), mail({ fkoteicd: '999', statusCode, sourceUpdatedAt: new Date('2026-11-11') })];
-    expect(buildMissingStandardHoursProcesses(rows, [schedule()])).toEqual([]);
+    expect(await buildMissingStandardHoursProcesses(rows, [schedule()])).toEqual([]);
   });
-  it('keeps equal timestamps, as only a strictly newer other resource excludes a triple', () => {
-    expect(buildMissingStandardHoursProcesses([mail(), mail({ fkoteicd: '999' })], [schedule()])).toHaveLength(1);
+  it('keeps equal timestamps, as only a strictly newer other resource excludes a triple', async () => {
+    expect(await buildMissingStandardHoursProcesses([mail(), mail({ fkoteicd: '999' })], [schedule()])).toHaveLength(1);
   });
-  it.each(['731', 'OUTSOURCE'])('excludes resource %s absent from every schedule row', (fkoteicd) => {
-    expect(buildMissingStandardHoursProcesses([mail({ fkoteicd })], [schedule()])).toEqual([]);
+  it.each(['731', 'OUTSOURCE'])('excludes resource %s absent from every schedule row', async (fkoteicd) => {
+    expect(await buildMissingStandardHoursProcesses([mail({ fkoteicd })], [schedule()])).toEqual([]);
   });
-  it('skips values wider than the evidence columns instead of failing the mail sync', () => {
+  it('skips values wider than the evidence columns instead of failing the mail sync', async () => {
     const order = '0'.repeat(33);
-    expect(buildMissingStandardHoursProcesses([mail({ fkojun: '7'.repeat(21) })], [schedule()])).toEqual([]);
-    expect(buildMissingStandardHoursProcesses([mail({ fsezono: order })], [schedule({ ProductNo: order })])).toEqual([]);
+    expect(await buildMissingStandardHoursProcesses([mail({ fkojun: '7'.repeat(21) })], [schedule()])).toEqual([]);
+    expect(await buildMissingStandardHoursProcesses([mail({ fsezono: order })], [schedule({ ProductNo: order })])).toEqual([]);
   });
-  it('allows resource membership supplied by another manufacturing order', () => {
-    expect(buildMissingStandardHoursProcesses([mail({ fkoteicd: '588' })], [schedule(), schedule({ ProductNo: 'other', FSIGENCD: '588' }, 'other')])).toHaveLength(1);
+  it('allows resource membership supplied by another manufacturing order', async () => {
+    expect(await buildMissingStandardHoursProcesses([mail({ fkoteicd: '588' })], [schedule(), schedule({ ProductNo: 'other', FSIGENCD: '588' }, 'other')])).toHaveLength(1);
   });
-  it('chooses numeric minimum process, then smallest row ID regardless of input order', () => {
+  it('chooses numeric minimum process, then smallest row ID regardless of input order', async () => {
     const rows = [schedule({ FKOJUN: '100' }, 'a'), schedule({ FKOJUN: '20' }, 'z'), schedule({ FKOJUN: '20' }, 'b')];
     for (const ordered of [rows, [...rows].reverse()]) {
-      expect(buildMissingStandardHoursProcesses([mail()], ordered)[0]?.csvDashboardRowId).toBe('b');
+      expect((await buildMissingStandardHoursProcesses([mail()], ordered))[0]?.csvDashboardRowId).toBe('b');
     }
   });
   it('inserts, updates and clears only changed evidence inside the supplied transaction', async () => {
-    const existing = { ...buildMissingStandardHoursProcesses([mail()], [schedule()])[0], id: 'existing' };
+    const existing = { ...(await buildMissingStandardHoursProcesses([mail()], [schedule()]))[0], id: 'existing' };
     const model = {
       findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([existing]),
       deleteMany: vi.fn(), createMany: vi.fn(), update: vi.fn()

@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { parse } from 'csv-parse/sync';
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { forEachWithPause } from '../../lib/for-each-with-pause.js';
 import { toTrimmedString as normalizeToken } from '../../lib/string-normalize.js';
 import {
   PRODUCTION_SCHEDULE_DASHBOARD_ID,
@@ -22,6 +23,7 @@ import {
   readScheduleWinnerRows,
   type ScheduleWinnerRow,
 } from './fkojunst-mail-winner-by-triple.reader.js';
+import { readCurrentMailStatuses } from './fkojunst-mail-status-projection.reader.js';
 import { buildFkojunstMailStatusKey } from './fkojunst-mail-status-key.js';
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
 import { fetchFkojunstStatusMailGenerationSignals } from './fkojunst-status-mail-generation-signals.js';
@@ -246,7 +248,7 @@ async function scheduleProductGroups(tx: Prisma.TransactionClient) {
   return new Set(rows.map(({ product }) => productGroup(normalizeToken(product))).filter(Boolean));
 }
 
-async function* dedupedMailGroups(
+export async function* dedupedMailGroups(
   tx: Prisma.TransactionClient,
   stats?: Pick<FkojunstMailSyncResult, 'scanned' | 'skippedInvalidStatus' | 'skippedUnparseableDate'>,
   products?: string[]
@@ -358,34 +360,32 @@ async function resolveFkojunstMailWinners(
   scheduleRows?: readonly ScheduleWinnerRow[]
 ) {
   const winnerProcessKeys = new Set<string>();
+  const triples: Array<{ fkojun: string; fkoteicd: string; fsezono: string }> = [];
+  await forEachWithPause(dedupedRows, ({ fkojun, fkoteicd, fsezono }) => { triples.push({ fkojun, fkoteicd, fsezono }); });
   const winnerIdByKey = dedupedRows.length === 0 ? new Map<string, string>() : await findFkojunstMailWinnerIdsByMailTriples({
     client,
     winnerProcessKeys,
     scheduleRows,
     productionScheduleDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-    triples: dedupedRows.map((row) => ({
-      fkojun: row.fkojun,
-      fkoteicd: row.fkoteicd,
-      fsezono: row.fsezono,
-    })),
+    triples,
   });
   return { winnerIdByKey, winnerProcessKeys };
 }
 
-export function buildFkojunstMailReplacementCreateInputs(
+export async function buildFkojunstMailReplacementCreateInputs(
   dedupedRows: readonly FkojunstMailNormalizedRow[],
   winnerIdByKey: Map<string, string>,
   winnerProcessKeys?: ReadonlySet<string>
-): {
+): Promise<{
   matched: number;
   unmatched: number;
   createInputs: Prisma.ProductionScheduleFkojunstMailStatusCreateManyInput[];
   resourceSwapEvidenceInputs: Prisma.ProductionScheduleFkojunstResourceSwapEvidenceCreateManyInput[];
-} {
+}> {
   const createInputs: Prisma.ProductionScheduleFkojunstMailStatusCreateManyInput[] = [];
   const resourceSwapEvidenceInputs: Prisma.ProductionScheduleFkojunstResourceSwapEvidenceCreateManyInput[] = [];
 
-  for (const row of dedupedRows) {
+  await forEachWithPause(dedupedRows, (row) => {
     const key = buildFkojunstMailStatusKey({
       fkojun: row.fkojun,
       fkoteicd: row.fkoteicd,
@@ -394,7 +394,7 @@ export function buildFkojunstMailReplacementCreateInputs(
     const winnerRowId = winnerIdByKey.get(key);
     if (!winnerRowId) {
       // 状態 CSV は履歴を含めて約92万の組がある(2026-11-25 本番)。winner の無い工程は判定に使わないので残さない。
-      if (winnerProcessKeys && !winnerProcessKeys.has(buildFkojunstWinnerProcessKey(row.fsezono, row.fkojun))) continue;
+      if (winnerProcessKeys && !winnerProcessKeys.has(buildFkojunstWinnerProcessKey(row.fsezono, row.fkojun))) return;
       resourceSwapEvidenceInputs.push({
         sourceCsvDashboardId: PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID,
         productNo: row.fsezono,
@@ -403,7 +403,7 @@ export function buildFkojunstMailReplacementCreateInputs(
         statusCode: row.statusCode,
         sourceUpdatedAt: row.hasUnparseableDate ? null : row.sourceUpdatedAt,
       });
-      continue;
+      return;
     }
     createInputs.push({
       csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
@@ -416,7 +416,7 @@ export function buildFkojunstMailReplacementCreateInputs(
       sourceUpdatedAt: row.sourceUpdatedAt,
       hasUnparseableDate: row.hasUnparseableDate,
     });
-  }
+  });
 
   return { matched: createInputs.length, unmatched: resourceSwapEvidenceInputs.length, createInputs, resourceSwapEvidenceInputs };
 }
@@ -430,7 +430,7 @@ export async function replaceFkojunstMailProjections(
 ) {
   const { winnerIdByKey, winnerProcessKeys } = winners ?? await resolveFkojunstMailWinners(tx, dedupedRows);
   const { matched, createInputs, resourceSwapEvidenceInputs } =
-    buildFkojunstMailReplacementCreateInputs(dedupedRows, winnerIdByKey, winnerProcessKeys);
+    await buildFkojunstMailReplacementCreateInputs(dedupedRows, winnerIdByKey, winnerProcessKeys);
   const unmatched = dedupedRows.length - matched;
   const sourceCsvDashboardId = PRODUCTION_SCHEDULE_FKOJUNST_STATUS_MAIL_DASHBOARD_ID;
   const mailSource = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, sourceCsvDashboardId };
@@ -443,16 +443,21 @@ export async function replaceFkojunstMailProjections(
     // Keep the existing projection rows whose key, status and destination still match.
     const evidenceKey = (row: { productNo: string; fkojun: string; resourceCd: string }) =>
       buildFkojunstMailStatusKey({ fsezono: row.productNo, fkojun: row.fkojun, fkoteicd: row.resourceCd });
-    const currentEvidence = new Map((await tx.productionScheduleFkojunstResourceSwapEvidence.findMany({
+    const evidenceRows = await tx.productionScheduleFkojunstResourceSwapEvidence.findMany({
       where: { sourceCsvDashboardId },
-    })).map((row) => [evidenceKey(row), row]));
-    evidenceToCreate = resourceSwapEvidenceInputs.filter((input) => {
+    });
+    const currentEvidence = new Map<string, (typeof evidenceRows)[number]>();
+    await forEachWithPause(evidenceRows, (row) => { currentEvidence.set(evidenceKey(row), row); });
+    evidenceToCreate = [];
+    await forEachWithPause(resourceSwapEvidenceInputs, (input) => {
       const key = evidenceKey(input);
       const existing = currentEvidence.get(key);
       const updatedAt = input.sourceUpdatedAt == null ? undefined : new Date(input.sourceUpdatedAt).getTime();
-      if (!existing || existing.statusCode !== input.statusCode || existing.sourceUpdatedAt?.getTime() !== updatedAt) return true;
+      if (!existing || existing.statusCode !== input.statusCode || existing.sourceUpdatedAt?.getTime() !== updatedAt) {
+        evidenceToCreate.push(input);
+        return;
+      }
       currentEvidence.delete(key);
-      return false;
     });
     const removedEvidence = [...currentEvidence.values()].map(({ productNo, fkojun, resourceCd }) => ({ productNo, fkojun, resourceCd }));
     for (let i = 0; i < removedEvidence.length; i += CREATE_MANY_CHUNK_SIZE) {
@@ -461,21 +466,18 @@ export async function replaceFkojunstMailProjections(
       })).count;
     }
 
-    const currentMail = new Map((await tx.productionScheduleFkojunstMailStatus.findMany({
-      where: mailSource,
-      select: {
-        csvDashboardRowId: true, fsezono: true, fkojun: true, fkoteicd: true,
-        statusCode: true, sourceUpdatedAt: true, hasUnparseableDate: true,
-      },
-    })).map((row) => [row.csvDashboardRowId, row]));
-    mailToCreate = createInputs.filter((input) => {
+    const currentMail = await readCurrentMailStatuses(tx, mailSource);
+    mailToCreate = [];
+    await forEachWithPause(createInputs, (input) => {
       const existing = currentMail.get(input.csvDashboardRowId);
       if (!existing || existing.fsezono !== input.fsezono || existing.fkojun !== input.fkojun
         || existing.fkoteicd !== input.fkoteicd || existing.statusCode !== input.statusCode
         || existing.hasUnparseableDate !== input.hasUnparseableDate
-        || existing.sourceUpdatedAt.getTime() !== new Date(input.sourceUpdatedAt).getTime()) return true;
+        || existing.sourceUpdatedAt.getTime() !== new Date(input.sourceUpdatedAt).getTime()) {
+        mailToCreate.push(input);
+        return;
+      }
       currentMail.delete(input.csvDashboardRowId);
-      return false;
     });
     const removedMail = [...currentMail.keys()];
     for (let i = 0; i < removedMail.length; i += CREATE_MANY_CHUNK_SIZE) {
