@@ -1,6 +1,7 @@
 import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from '../planningBoardItemResource';
+import { keepReadFields } from '../planningBoardPieceOps';
 import { sharePlanningBoardItem, sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
@@ -152,7 +153,8 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
       ? (row.kind === 'test' ? base.testBars : base.items)?.find(i => i.itemId === ref.itemId)
       : undefined;
     const provedByLaneRankStep = Boolean(before && before.itemRevision === ref.itemRevision && before.version === ref.overrideVersion &&
-      sameItemExceptRank(before, row));
+      // The base row keeps read-only values that the reply row does not carry.
+      sameItemExceptRank(before, before.kind !== 'test' && row.kind !== 'test' ? keepReadFields(row, before) : row));
     if (!provedByExpected && !provedByLaneRankStep) continue;
     if (next.operationType === 'arrival' && prior.operationType === 'arrival' && row.kind !== 'test' &&
         row.manualArrivalDate !== undefined && prior.expected.expectedManualArrivalDate !== undefined) {
@@ -543,10 +545,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                   markPlacedLane(d, key, planningBoardItemResource(updated));
                   if (!provedItems.has(i.itemId) && result.previousItemRevisions?.[i.itemId] !== i.itemRevision) return i;
                 }
-                if (full) return sharePlanningBoardItem(i, updated);
+                if (full) return sharePlanningBoardItem(i, keepReadFields(updated, i));
                 const proved = provedItems.get(i.itemId);
                 return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||
-                  proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
+                  proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? keepReadFields(updated, i) : i;
               }), target.resourceCategories),
               laneRevisions: full && !checkedLanes ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
               testBars: full && result.testBar?.deletedAt
