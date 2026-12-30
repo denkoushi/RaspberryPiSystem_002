@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { STRING_TRIM_CHARACTERS } from '../grinding-planning-board/shared.js';
 import { prisma } from '../../../lib/prisma.js';
 import {
   COMPLETED_PROGRESS_VALUE,
@@ -65,7 +66,13 @@ export async function fetchProductionScheduleDashboardRowsRawPage(params: {
       "n"."dueDate" AS "dueDate",
       "supplement"."plannedQuantity" AS "plannedQuantity",
       "supplement"."plannedStartDate" AS "plannedStartDate",
-      "supplement"."plannedEndDate" AS "plannedEndDate"
+      "supplement"."plannedEndDate" AS "plannedEndDate"${dashboardFromWhereOrder(baseWhere, queryWhere)}
+    LIMIT ${safeLimit} OFFSET ${safeOffset}
+  `;
+}
+
+function dashboardFromWhereOrder(baseWhere: Prisma.Sql, queryWhere: Prisma.Sql) {
+  return Prisma.sql`
     FROM "CsvDashboardRow"
     LEFT JOIN "ProductionScheduleProgress" AS "p"
       ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
@@ -97,7 +104,32 @@ export async function fetchProductionScheduleDashboardRowsRawPage(params: {
         WHEN ("CsvDashboardRow"."rowData"->>'FKOJUN') ~ '^\\d+$' THEN (("CsvDashboardRow"."rowData"->>'FKOJUN'))::int
         ELSE NULL
       END) ASC,
-      ("CsvDashboardRow"."rowData"->>'FHINCD') ASC
-    LIMIT ${safeLimit} OFFSET ${safeOffset}
+      ("CsvDashboardRow"."rowData"->>'FHINCD') ASC`;
+}
+
+export type InspectionCandidate = Pick<ProductionScheduleRow, 'id' | 'rowData' | 'plannedQuantity'>;
+
+export function fetchSelfInspectionCandidates(baseWhere: Prisma.Sql, queryWhere: Prisma.Sql) {
+  // 資源・工順は絞らず、仙台から使う三島図面や工順未設定の図面も装飾側で判定する。
+  const candidateWhere = Prisma.sql`${queryWhere} AND (
+    "CsvDashboardRow"."id" IN (
+      SELECT "scheduleRowId" FROM "SelfInspectionSession"
+      WHERE "invalidatedAt" IS NULL AND "supersededAt" IS NULL
+    )
+    OR BTRIM("CsvDashboardRow"."rowData"->>'FHINCD', ${STRING_TRIM_CHARACTERS}) IN (
+      SELECT "fhincd" FROM "PartMeasurementTemplate"
+      WHERE "isActive" AND "templateScope" = 'THREE_KEY'
+    )
+  )`;
+  return prisma.$queryRaw<InspectionCandidate[]>`
+    SELECT "CsvDashboardRow"."id", "supplement"."plannedQuantity",
+      jsonb_build_object(
+        'ProductNo', "CsvDashboardRow"."rowData"->>'ProductNo',
+        'FSEIBAN', "CsvDashboardRow"."rowData"->>'FSEIBAN',
+        'FHINCD', "CsvDashboardRow"."rowData"->>'FHINCD',
+        'FHINMEI', "CsvDashboardRow"."rowData"->>'FHINMEI',
+        'FSIGENCD', "CsvDashboardRow"."rowData"->>'FSIGENCD',
+        'FKOJUN', "CsvDashboardRow"."rowData"->>'FKOJUN'
+      ) AS "rowData"${dashboardFromWhereOrder(baseWhere, candidateWhere)}, "CsvDashboardRow"."id" ASC
   `;
 }

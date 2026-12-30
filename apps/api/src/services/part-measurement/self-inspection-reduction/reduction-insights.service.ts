@@ -252,7 +252,7 @@ async function loadLatestDecisions(fhincds: string[]): Promise<Map<string, Reduc
 async function loadNonconformityCounts(fhincds: string[], since: Date, until?: Date): Promise<Map<string, number>> {
   const rows = await prisma.scawStfutekigoCurrent.groupBy({
     by: ['partNumber'],
-    where: { partNumber: { in: fhincds }, discoveredOn: until ? { gte: since, lt: until } : { gte: since } },
+    where: { partNumber: { in: fhincds }, isPresentInLatestSnapshot: true, discoveredOn: until ? { gte: since, lt: until } : { gte: since } },
     _count: { _all: true }
   });
   return new Map(rows.map((row) => [row.partNumber ?? '', row._count._all]));
@@ -262,7 +262,7 @@ async function loadSecondsPerPiece(since: Date): Promise<number | null> {
   const rows = await prisma.selfInspectionMeasurementOperation.findMany({
     where: {
       mode: 'OPERATOR', operationKind: 'ENTRY_CONFIRMED', occurredAt: { gte: since },
-      session: { supersededAt: null }
+      session: activeSelfInspectionSessionWhere
     },
     select: { sessionId: true, occurredAt: true }
   });

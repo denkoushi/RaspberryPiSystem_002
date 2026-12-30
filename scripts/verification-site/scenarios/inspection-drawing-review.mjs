@@ -1,4 +1,4 @@
-// 検査図面の総点検(D1〜D11)。見つけて証拠を残すだけで、アプリは直さない。
+// 検査図面の総点検(D1〜D13)。見つけて証拠を残すだけで、アプリは直さない。
 // 使い方: site.sh run <この台本の絶対パス> [D1 D5 …](番号を付けるとその番号だけ。どの番号も単独で流せる)。
 // 編集に使う図面・登録に使う図面は、条件で DB から選ぶ。選べない番号は「流せず」(理由つきで落とす)。
 // 台本が作る図面・テンプレートは、名前や品番の頭に TEST_PREFIX / KS を付けて、本番の物と見分ける。
@@ -433,6 +433,101 @@ await S('D6', '図面の登録・名前の変更・差し替え', async (id) => 
   await rename(r.locator('table[aria-label="図面ライブラリ"] tbody tr').filter({ hasText: name.slice(-6) }).first(), `${name}(名称試し)`);
   await r.getByLabel('品番', { exact: true }).fill(made.fhincd);
   await until('一覧の図面名', () => bodyText(r), (t) => t.includes(`${name}(名称試し)`), 15_000);
+});
+
+// ================= D12(#3299) =================
+/** 作成・編集画面の上の帯が2段で、各段が1行に収まり、文字がはみ出していないか(e2e/helpers/inspectionDrawingCreateHeaderLayout.ts と同じ見方) */
+const headerNg = (p) => p.getByTestId('inspection-drawing-create-header-band').evaluate((band) => {
+  const ng = [];
+  const rows = ['inspection-drawing-create-header-first-row', 'inspection-drawing-create-toolbar-slot'].map((t) => band.querySelector(`[data-testid="${t}"]`));
+  for (const [i, row] of rows.entries()) {
+    if (!row || !row.getBoundingClientRect().height) { ng.push(`${i + 1}段目が無い`); continue; }
+    for (const g of [row, ...row.querySelectorAll('.flex-wrap')]) {
+      const c = [...g.children].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).map((r) => r.y + r.height / 2);
+      if (c.length && Math.max(...c) - Math.min(...c) > 4) ng.push(`${i + 1}段目が折り返している`);
+      if (g.scrollWidth - g.clientWidth > 1) ng.push(`${i + 1}段目がはみ出している`);
+    }
+    for (const e of row.querySelectorAll('*')) if (e.clientWidth && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && e.scrollWidth - e.clientWidth > 1) ng.push(`文字が欠けている: ${e.textContent.trim().slice(0, 20)}`);
+  }
+  if (band.scrollWidth - band.clientWidth > 1) ng.push('帯がはみ出している');
+  if (band.children[0].getBoundingClientRect().bottom > band.children[1].getBoundingClientRect().top) ng.push('1段目と2段目が重なっている');
+  return ng;
+});
+await S('D12', '資源のまとまりが無いテンプレートに資源を追加', async (id) => {
+  const none = `"isActive" and "siblingGroupId" is null and "templateScope" = 'THREE_KEY'`;
+  const [t] = await sql(`select t.id from "PartMeasurementTemplate" t where ${none} and "resourceCd" <> '__LEGACY__' and "visualTemplateId" is not null and fhincd not like 'KS%' and fhincd not like $1 and exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id) order by "updatedAt" desc limit 1`, [`${TEST_PREFIX}%`]);
+  if (!t) throw new Error('流せず: 資源のまとまりが無い有効なテンプレートが無い');
+  const dev = await openEdit(id, 'stonebase01', t.id);
+  const p = dev.page;
+  await p.setViewportSize({ width: 1920, height: 1080 });
+  const add = p.getByRole('button', { name: '＋ 資源追加' });
+  const chips = add.locator('xpath=../..').locator(':scope > span[title]');
+  const scope = p.getByRole('group', { name: '保存範囲' });
+  const before = await chips.count();
+  expect((await scope.count()) === 0, '追加の前から「保存範囲」が出ている');
+  await add.click();
+  const panel = p.getByRole('dialog', { name: '資源追加' });
+  const boxes = panel.getByRole('checkbox');
+  const index = await until('選べる資源', async () => { for (let i = 0; i < (await boxes.count()); i++) if ((await boxes.nth(i).isEnabled()) && !(await boxes.nth(i).isChecked())) return i + 1; return 0; }, Boolean, 15_000);
+  await boxes.nth(index - 1).check();
+  await panel.getByRole('button', { name: '追加', exact: true }).click();
+  await panel.waitFor({ state: 'detached', timeout: 30_000 });
+  await scope.waitFor({ timeout: 15_000 }).catch(() => {});
+  await shot(dev, id, 'resource-added');
+  const want = before + (process.argv.includes(`EXPECT_FAIL=${id}`) ? 2 : 1);
+  softExpect((await chips.count()) === want, `資源の札が ${await chips.count()} 個(期待 ${want} 個)`);
+  softExpect((await scope.count()) === 1, '追加の後に「保存範囲」が出ない');
+  const ng = await headerNg(p);
+  softExpect(!ng.length, `帯が2段に収まらない: ${[...new Set(ng)].join(' / ')}`);
+  const added = (await chips.last().locator('b').innerText()).trim();
+  const [{ gid }] = await sql(`select "siblingGroupId" as gid from "PartMeasurementTemplate" where id = $1`, [t.id]);
+  expect(gid, 'DB の元のテンプレートに siblingGroupId が付いていない');
+  const [{ n }] = await sql(`select count(*)::int as n from "PartMeasurementTemplate" where "siblingGroupId" = $1 and "resourceCd" = $2 and "isActive"`, [gid, added]);
+  expect(n === 1, `資源 ${added} の有効なテンプレートが同じまとまりに ${n} 件`);
+});
+
+// ================= D13(#3916) =================
+await S('D13', 'ブラウザの「戻る」: 作成中の確認と、配膳の「ほかの画面」の窓', async (id) => {
+  const dev = await openLibrary(id);
+  const p = dev.page;
+  await p.locator('table[aria-label="図面ライブラリ"] a[title$="で新規作成"]').first().click();
+  const field = p.getByLabel('品番', { exact: true });
+  await until('作成画面', () => p.url(), (u) => u.includes('/inspection/create'), 30_000);
+  const typed = `KS${Date.now()}`;
+  await field.fill(typed);
+  await blur(p);
+  const MESSAGE = '保存されていない変更があります。保存せずに移動しますか？';
+  const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? `${MESSAGE}x` : MESSAGE;
+  const back = async (answer) => {
+    let message = null;
+    const handler = (d) => { message = d.message(); void d[answer](); };
+    p.once('dialog', handler);
+    await p.evaluate(() => history.back());
+    await until('確認の表示', async () => message, Boolean, 10_000).catch(() => {});
+    p.off('dialog', handler);
+    expect(message === want, `「戻る」の確認が ${message ?? '出ない'}`);
+  };
+  for (const n of [1, 2]) {
+    await back('dismiss');
+    await p.waitForTimeout(500);
+    expect(p.url().includes('/inspection/create') && (await field.inputValue()) === typed, `取り消し${n}回目の後、画面か入力が残っていない`);
+  }
+  await back('accept');
+  await until('一覧へ戻る', () => new URL(p.url()).pathname, (path) => path === LIB, 10_000);
+  // 配膳
+  await p.setViewportSize({ width: 390, height: 844 });
+  await dev.goto('/kiosk/purchase-order-lookup');
+  await dev.page.locator('button, a').filter({ hasText: /^\s*配膳\s*$/ }).first().click();
+  await until('配膳の画面', () => p.url(), (u) => u.includes('/kiosk/mobile-placement'), 15_000);
+  for (const n of [1, 2, 3]) {
+    await p.getByRole('button', { name: 'ほかの画面' }).click();
+    await p.getByRole('dialog').waitFor({ timeout: 10_000 });
+    await p.evaluate(() => history.back());
+    await until(`${n}回目の「戻る」で窓が閉じる`, () => p.getByRole('dialog').count(), (c) => c === 0, 10_000);
+    await p.waitForTimeout(500);
+    expect(new URL(p.url()).pathname === '/kiosk/mobile-placement', `${n}回目の「戻る」でハブから離れた(${new URL(p.url()).pathname})`);
+  }
+  await shot(dev, id, 'mobile-hub');
 });
 
 await closeAll();

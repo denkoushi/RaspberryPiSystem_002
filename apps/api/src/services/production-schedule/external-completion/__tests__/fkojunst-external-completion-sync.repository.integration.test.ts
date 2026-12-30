@@ -145,6 +145,34 @@ describeDatabase('replaceAllWinnerExternalCompletionStatesFromMailSync', () => {
     });
   });
 
+  it('names every changed row with its own untrimmed schedule values, in id order', async () => {
+    await fixture(async ({ tx, prefix, addRow }) => {
+      const names = new Map<string, { fseiban: string; productNo: string; fsigencd: string }>();
+      for (const [suffix, productNo, fsigencd] of [['a', ' 1', ' 021'], ['b ', '2 ', '052 '], ['c', '3', '301']]) {
+        const fseiban = `${prefix}-${suffix}`;
+        names.set(await addRow(fseiban, productNo, fsigencd), { fseiban, productNo, fsigencd });
+      }
+      const unnamed = (await tx.csvDashboardRow.create({ data: {
+        csvDashboardId: dashboardId, occurredAt: new Date(), dataHash: `${prefix}-unnamed`, rowData: { FHINCD: 'P', FKOJUN: '10' }
+      } })).id;
+      names.set(unnamed, { fseiban: '', productNo: '', fsigencd: '' });
+
+      const spy = vi.spyOn(tx, '$queryRaw');
+      let changed: Array<{ id: string }>;
+      try {
+        await replaceAllWinnerExternalCompletionStatesFromMailSync(tx);
+        const call = spy.mock.calls.findIndex(([sql]) => String(sql).includes('"pending" p'));
+        changed = await spy.mock.results[call].value;
+      } finally { spy.mockRestore(); }
+
+      const ids = [...names.keys()];
+      const own = changed.filter(row => names.has(row.id));
+      const ordered = await tx.csvDashboardRow.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' }, select: { id: true } });
+      expect(own.map(row => row.id)).toEqual(ordered.map(row => row.id));
+      for (const row of own) expect(row).toMatchObject({ ...names.get(row.id), fhincd: 'P', fkojun: '10' });
+    });
+  });
+
   it('writes and clears unfinished swap load only when the stored state changes', async () => {
     await fixture(async ({ tx, prefix, addRow }) => {
       await acquireFkojunstStatusMailCriticalTransactionLock(tx);

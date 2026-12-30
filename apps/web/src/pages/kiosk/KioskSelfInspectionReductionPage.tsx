@@ -123,6 +123,7 @@ export function KioskSelfInspectionReductionPage() {
     if (!selectedId || !rows.some((row) => row.id === selectedId)) setSelectedId(rows[0]!.id);
   }, [rows, selectedId]);
   const selectedRow = allRows.find((row) => row.id === selectedId) ?? null;
+  const selectedTemplateId = selectedRow?.part.templateId;
 
   // ---------- NFC (承認・変化点・承認者追加で共用) ----------
   const [nfcPurpose, setNfcPurpose] = useState<NfcPurpose | null>(null);
@@ -157,10 +158,10 @@ export function KioskSelfInspectionReductionPage() {
 
   useEffect(() => {
     const approval = approvalRequestRef.current?.request;
-    if (approval && (approval.periodDays !== periodDays || approval.cpkThreshold !== policy.cpkThreshold)) {
+    if (approval && (approval.periodDays !== periodDays || approval.cpkThreshold !== policy.cpkThreshold || !selectedTemplateId)) {
       disarm();
     }
-  }, [disarm, periodDays, policy.cpkThreshold]);
+  }, [disarm, periodDays, policy.cpkThreshold, selectedTemplateId]);
 
   const submitEmployee = useCallback((identity: { employeeId: string } | { employeeTagUid: string }) => {
     if (!nfcPurpose || nfcBusy) return;

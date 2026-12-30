@@ -387,7 +387,8 @@ export const selfInspectionEntryIdParamsSchema = z.object({
 
 export const selfInspectionEntryIndexParamsSchema = z.object({
   id: z.string().guid(),
-  entryIndex: z.coerce.number().int().min(0).max(1999)
+  // 上限は検査方法と指示数で決まるので、ここでは決めず業務処理(assertEntryIndexAllowed)で確かめる
+  entryIndex: z.coerce.number().int().min(0)
 });
 
 export const selfInspectionEntryValueSchema = z.object({

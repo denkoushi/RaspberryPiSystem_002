@@ -11,10 +11,6 @@ import type { ProductionScheduleCompletionFilter } from '../production-schedule-
 import type { ProcessChangeResidualMode } from '../leaderboard/leaderboard-process-change-residual.types.js';
 import type { LeaderboardPartFooterProcessItem } from '../leaderboard/leaderboard-part-footer-processes.service.js';
 
-export const SELF_INSPECTION_SCHEDULE_SCAN_CHUNK_SIZE = 200;
-/** 1 リクエストあたりの生産日程スキャン上限（200 × 50 行） */
-export const SELF_INSPECTION_SCHEDULE_MAX_SCAN_PAGES = 50;
-
 export type ProductionScheduleSelfInspectionStatus =
   | 'not_started'
   | 'in_progress'
@@ -84,7 +80,7 @@ export type ProductionScheduleListParams = {
    */
   responseProfile?: 'full' | 'leaderboard';
   plant?: ProductionSchedulePlant;
-  /** true のとき自主検査開始可能行だけを返す（生産日程をチャンク走査） */
+  /** true のとき自主検査開始可能行だけを返す */
   selfInspectionEligibleOnly?: boolean;
   /** 順位ボード向け。既定 all で後方互換を維持する。 */
   completionFilter?: ProductionScheduleCompletionFilter;
@@ -107,6 +103,6 @@ export type ProductionScheduleListResult = {
   /** `responseProfile=leaderboard` のときのみ。部品キー → 材料の入荷状況。 */
   leaderboardMaterialArrivalByPartKey?: Record<string, MaterialArrivalStatus>;
   leaderboardMaterialArrivalBasisByPartKey?: Record<string, MaterialArrivalBasis>;
-  /** `selfInspectionEligibleOnly` のとき。さらに候補がありうる（走査上限または未走査の日程が残る） */
+  /** `selfInspectionEligibleOnly` のとき。次ページにも対象行がある */
   hasMore?: boolean;
 };

@@ -6,7 +6,14 @@ import { randomUUID } from 'node:crypto';
 
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
-import { createAuthHeader, createTestClientDevice, createTestEmployee, createTestUser } from './helpers.js';
+import { MeasuringInstrumentLoanEventService } from '../../services/measuring-instruments/measuring-instrument-loan-event.service.js';
+import {
+  createAuthHeader,
+  createTestClientDevice,
+  createTestEmployee,
+  createTestMeasuringInstrumentWithTag,
+  createTestUser
+} from './helpers.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
@@ -314,5 +321,42 @@ describe('measuring instrument genres integration', () => {
       else process.env.PHOTO_STORAGE_DIR = previousPhotoStorageDir;
       await rm(tempStorageDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('計測機器の持出の取消', () => {
+  let app: Awaited<ReturnType<typeof buildServer>>;
+  beforeAll(async () => { app = await buildServer(); });
+  afterAll(async () => { await app.close(); });
+
+  it('取消した持出はサイネージの持出中から外れ、持ち出し直すと1件だけ出る', async () => {
+    const client = await createTestClientDevice();
+    const employee = await createTestEmployee();
+    const { instrument, rfidTagUid } = await createTestMeasuringInstrumentWithTag();
+    const headers = { 'x-client-key': client.apiKey };
+    const borrow = async () => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/measuring-instruments/borrow',
+        headers,
+        payload: { instrumentTagUid: rfidTagUid, employeeTagUid: employee.nfcTagUid }
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().loan.id as string;
+    };
+    const shownLoanIds = async () =>
+      (await new MeasuringInstrumentLoanEventService().getTodayBorrowedRowsJst())
+        .filter((row) => row.managementNumber === instrument.managementNumber)
+        .map((row) => row.loanId);
+
+    const first = await borrow();
+    expect(await shownLoanIds()).toEqual([first]);
+
+    const cancelled = await app.inject({ method: 'POST', url: '/api/tools/loans/cancel', headers, payload: { loanId: first } });
+    expect(cancelled.statusCode).toBe(200);
+    expect(await shownLoanIds()).toEqual([]);
+
+    const second = await borrow();
+    expect(await shownLoanIds()).toEqual([second]);
   });
 });

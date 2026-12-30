@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '../../../lib/prisma.js';
@@ -56,11 +57,11 @@ vi.mock('../../part-measurement/self-inspection.service.js', () => ({
     async buildLeaderboardDecorations(rows: Array<{ id: string; machineName?: string | null }>) {
       return rows.map((row) => ({
         id: row.id,
-        hasSelfInspectionDrawing: row.id === 'row-eligible',
-        selfInspectionTemplateId: row.id === 'row-eligible' ? 'tpl-1' : null,
+        hasSelfInspectionDrawing: row.id.startsWith('row-eligible'),
+        selfInspectionTemplateId: row.id.startsWith('row-eligible') ? 'tpl-1' : null,
         selfInspectionStatus: null,
         selfInspectionEntryPath:
-          row.id === 'row-eligible'
+          row.id.startsWith('row-eligible')
             ? `/kiosk/part-measurement/self-inspection/start?machineName=${encodeURIComponent(row.machineName ?? '')}`
             : null,
         resolvedPlannedQuantity: 5
@@ -104,7 +105,7 @@ const baseListParams = {
   hasDueDateOnly: false,
   allowResourceOnly: true,
   locationKey: 'kiosk-1'
-} as const;
+};
 
 describe('listSelfInspectionEligibleProductionScheduleRows scan', () => {
   beforeEach(() => {
@@ -144,95 +145,79 @@ describe('listSelfInspectionEligibleProductionScheduleRows scan', () => {
     expect(result.hasMore).toBe(false);
   });
 
-  it('fetches a second dashboard chunk when the first 200 rows have no eligible candidate', async () => {
-    let dashboardPageQueries = 0;
-
-    vi.mocked(prisma.$queryRaw).mockImplementation(async () => {
-      dashboardPageQueries += 1;
-      if (dashboardPageQueries === 1) {
-        return Array.from({ length: 200 }, (_, index) => makeDashboardRow(`row-${index}`));
-      }
-      if (dashboardPageQueries === 2) {
-        return [makeDashboardRow('row-eligible')];
-      }
-      return [];
-    });
-
-    const result = await listSelfInspectionEligibleProductionScheduleRows({
-      ...baseListParams
-    });
-
-    expect(dashboardPageQueries).toBe(2);
-    expect(leaderboardMocks.fetchLeaderboardScheduleRowsWithSeibanAwarePriority).not.toHaveBeenCalled();
-    expect(result.rows).toHaveLength(1);
-    expect(result.rows[0]?.id).toBe('row-eligible');
-    expect(result.rows[0]?.resolvedMachineName).toBe('機種-FS');
-    expect(result.rows[0]?.selfInspectionEntryPath).toContain('machineName=%E6%A9%9F%E7%A8%AE-FS');
-    expect(machineNameEnrichmentMocks.enrichProductionScheduleRowsWithResolvedMachineName).toHaveBeenCalledTimes(1);
-    expect(
-      machineNameEnrichmentMocks.enrichProductionScheduleRowsWithResolvedMachineName.mock.calls[0]?.[0]
-    ).toHaveLength(1);
-    expect(
-      machineNameEnrichmentMocks.enrichProductionScheduleRowsWithResolvedMachineName.mock.calls[0]?.[0][0]?.id
-    ).toBe('row-eligible');
-  });
-
-  it('routes selfInspectionEligibleOnly through the dashboard OFFSET scanner (ignores leaderboard profile)', async () => {
-    let dashboardPageQueries = 0;
-
-    vi.mocked(prisma.$queryRaw).mockImplementation(async () => {
-      dashboardPageQueries += 1;
-      if (dashboardPageQueries === 1) {
-        return Array.from({ length: 200 }, (_, index) => makeDashboardRow(`row-${index}`));
-      }
-      return [makeDashboardRow('row-eligible')];
-    });
-
-    const result = await listProductionScheduleRows({
-      ...baseListParams,
-      selfInspectionEligibleOnly: true,
-      responseProfile: 'leaderboard'
-    });
-
-    expect(dashboardPageQueries).toBeGreaterThanOrEqual(2);
-    expect(leaderboardMocks.fetchLeaderboardScheduleRowsWithSeibanAwarePriority).not.toHaveBeenCalled();
-    expect(result.rows[0]?.id).toBe('row-eligible');
-  });
-
-  it('looks past a full chunk containing exactly one page of eligible candidates', async () => {
+  it('reads lightweight candidates once and batches decoration past 200 rejected rows', async () => {
+    const rejected = Array.from({ length: 200 }, (_, i) => makeDashboardRow(`row-${i}`));
+    const eligible = makeDashboardRow('row-eligible');
+    const candidates = [...rejected, eligible].map(({ id, rowData, plannedQuantity }) => ({
+      id, rowData, plannedQuantity
+    }));
     vi.mocked(prisma.$queryRaw)
-      .mockResolvedValueOnce([
-        makeDashboardRow('row-eligible'),
-        ...Array.from({ length: 199 }, (_, index) => makeDashboardRow(`row-${index}`))
-      ])
-      .mockResolvedValueOnce([makeDashboardRow('row-ineligible')]);
+      .mockResolvedValueOnce(candidates)
+      .mockResolvedValueOnce([{ ...eligible, globalRank: 3, note: '備考' }]);
 
-    const result = await listSelfInspectionEligibleProductionScheduleRows({ ...baseListParams, pageSize: 1 });
+    const result = await listSelfInspectionEligibleProductionScheduleRows({ ...baseListParams });
 
-    expect(result.rows.map((row) => row.id)).toEqual(['row-eligible']);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+    const [strings, ...values] = vi.mocked(prisma.$queryRaw).mock.calls[0];
+    const sql = Prisma.sql(strings as TemplateStringsArray, ...values).sql;
+    expect(sql).toContain('"SelfInspectionSession"');
+    expect(sql).toContain('"PartMeasurementTemplate"');
+    expect(sql).toContain('"CsvDashboardRow"."id" ASC');
+    expect(sql).not.toMatch(/OFFSET|LIMIT|processingOrder|globalRank/);
+    expect(selfInspectionMocks.ensureSelfInspectionTemplatesForRows).toHaveBeenCalledTimes(2);
+    expect(selfInspectionMocks.ensureSelfInspectionTemplatesForRows)
+      .toHaveBeenNthCalledWith(1, expect.anything(), candidates.slice(0, 200));
+    expect(selfInspectionMocks.ensureSelfInspectionSessionsInCache)
+      .toHaveBeenNthCalledWith(1, expect.anything(), rejected.map((row) => row.id));
+    expect(selfInspectionMocks.ensureSelfInspectionSessionsInCache)
+      .toHaveBeenNthCalledWith(2, expect.anything(), [eligible.id]);
+    expect(result.rows).toMatchObject([{
+      id: eligible.id, globalRank: 3, note: '備考', resolvedMachineName: '機種-FS',
+      selfInspectionEntryPath: expect.stringContaining('machineName=%E6%A9%9F%E7%A8%AE-FS')
+    }]);
     expect(result.hasMore).toBe(false);
   });
 
-  it('deduplicates the same eligible row when a later chunk would repeat it', async () => {
-    let dashboardPageQueries = 0;
+  it('uses candidate order and resolves names only for the requested page even with leaderboard profile', async () => {
+    const rows = ['a', 'b', 'c', 'd', 'e'].map((key) => makeDashboardRow(`row-eligible-${key}`));
+    vi.mocked(prisma.$queryRaw)
+      .mockResolvedValueOnce([rows[0], ...rows])
+      .mockResolvedValueOnce([rows[3], rows[2]]);
 
-    vi.mocked(prisma.$queryRaw).mockImplementation(async () => {
-      dashboardPageQueries += 1;
-      if (dashboardPageQueries === 1) {
-        return [
-          makeDashboardRow('row-eligible'),
-          ...Array.from({ length: 199 }, (_, index) => makeDashboardRow(`row-${index}`))
-        ];
-      }
-      return [makeDashboardRow('row-eligible')];
+    const result = await listProductionScheduleRows({
+      ...baseListParams, page: 2, pageSize: 2, selfInspectionEligibleOnly: true, responseProfile: 'leaderboard'
     });
 
-    const result = await listSelfInspectionEligibleProductionScheduleRows({
-      ...baseListParams
-    });
-
-    expect(dashboardPageQueries).toBeGreaterThanOrEqual(2);
-    expect(result.rows.filter((row) => row.id === 'row-eligible')).toHaveLength(1);
+    expect(leaderboardMocks.fetchLeaderboardScheduleRowsWithSeibanAwarePriority).not.toHaveBeenCalled();
+    expect(result.rows.map((row) => row.id)).toEqual(['row-eligible-c', 'row-eligible-d']);
+    expect(result.hasMore).toBe(true);
     expect(result.total).toBeUndefined();
+    const resolve = machineNameEnrichmentMocks.enrichProductionScheduleRowsWithResolvedMachineName;
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(resolve).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'row-eligible-c' }), expect.objectContaining({ id: 'row-eligible-d' })
+    ]);
+  });
+
+  it('checks the next batch before declaring an exactly full page final', async () => {
+    const eligible = makeDashboardRow('row-eligible');
+    vi.mocked(prisma.$queryRaw)
+      .mockResolvedValueOnce([eligible, ...Array.from({ length: 200 }, (_, i) => makeDashboardRow(`row-${i}`))])
+      .mockResolvedValueOnce([eligible]);
+
+    const result = await listSelfInspectionEligibleProductionScheduleRows({ ...baseListParams, pageSize: 1 });
+
+    expect(selfInspectionMocks.ensureSelfInspectionSessionsInCache).toHaveBeenCalledTimes(2);
+    expect(result.rows.map((row) => row.id)).toEqual([eligible.id]);
+    expect(result.hasMore).toBe(false);
+  });
+
+  it('skips details and machine names for an empty page', async () => {
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([makeDashboardRow('row-eligible')]);
+    const result = await listSelfInspectionEligibleProductionScheduleRows({ ...baseListParams, page: 2 });
+    expect(result.rows).toEqual([]);
+    expect(result.hasMore).toBe(false);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(machineNameEnrichmentMocks.enrichProductionScheduleRowsWithResolvedMachineName).not.toHaveBeenCalled();
   });
 });
