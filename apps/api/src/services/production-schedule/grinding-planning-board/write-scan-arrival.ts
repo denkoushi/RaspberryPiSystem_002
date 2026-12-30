@@ -389,6 +389,11 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
     const group = await readArrivalGroup(client, siteKey, sourceRowId, itemKey, policy, pieceKeys.length > 0, current);
     const isFirstProcess = written.table === 'firstProcess';
     const notArrivedBefore = new Set(await readNotArrived(client, siteKey, isFirstProcess, group));
+    const kind = isFirstProcess ? 'first-process-arrival' : 'arrival';
+    // Another device's rescan keeps this record, so an undo pressed before that rescan must not remove it.
+    if ((await laterChanges(client, siteKey, group.filter((entry) => !notArrivedBefore.has(entry)).map((entry) => boardTarget(kind, entry.itemId)))).length) {
+      throw cannotUndo('この着はあとから変更されています', 'HAIZEN_SCAN_ARRIVAL_CHANGED');
+    }
     let removed: number;
     if (written.table === 'arrival') {
       ({ count: removed } = await client.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where: { id: written.id } }));
@@ -400,7 +405,6 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
         : await firstProcess.deleteMany({ where }));
     }
     if (!removed) throw cannotUndo('この着はあとから変更されています', 'HAIZEN_SCAN_ARRIVAL_CHANGED');
-    const kind = written.table === 'arrival' ? 'arrival' : 'first-process-arrival';
     // Only an item this undo took the arrival from changed: not one that keeps its own, nor one that had none.
     const changed = (await readNotArrived(client, siteKey, isFirstProcess, group)).filter((entry) => !notArrivedBefore.has(entry));
     await recordChanges(client, siteKey, kind, changed.map((entry) => boardTarget(kind, entry.itemId)));

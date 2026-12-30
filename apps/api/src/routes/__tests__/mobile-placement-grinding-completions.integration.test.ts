@@ -294,6 +294,20 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
     await expect(saveFirstProcess('excluded', time + 2000, 'arrived', randomUUID())).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD' });
   });
 
+  it('keeps the arrival of a later process when a scan is undone before another device rescanned it', async () => {
+    await prisma.csvDashboardRow.create({ data: { csvDashboardId, occurredAt: new Date(), dataHash: `${siteKey}-prior`,
+      rowData: { FSEIBAN: fseiban, FHINCD: 'PART', FSIGENCD: '1', FKOJUN: '0', ProductNo: orderNumber } } });
+    const time = Date.now() - 20_000;
+    const [device, recordId] = [await scanner('A'), randomUUID()];
+    await delayedScan(device, time, recordId);
+    await delayedScan(await scanner('B'), time + 4000);
+    const undo = await app.inject({ method: 'POST', url: '/mobile-placement/grinding-arrival-undos',
+      headers: { 'x-client-key': device, [BOARD_OPERATED_AT]: String(time + 2000) },
+      payload: { orderNumber, arrivalRecordId: recordId } });
+    expect(undo.statusCode, undo.body).toBe(422);
+    expect(await prisma.productionScheduleGrindingPlanningBoardArrival.count({ where: { siteKey } })).toBe(1);
+  });
+
   describe.each(['row', 'piece'])('%s', kind => {
     beforeEach(async () => {
       if (kind === 'piece') await splitIntoPieces();
