@@ -107,12 +107,7 @@ export function KioskAssemblyWorkSessionPage() {
         value, source: torqueSource, expectedBoltId: session.currentBoltId, expectedRecordCount: session.torqueRecords.length
       }).catch(async (error: unknown) => {
         const latest = await getAssemblyWorkSession(session.id).catch(() => null);
-        if (latest) {
-          if (latest.currentBoltId !== session.currentBoltId || latest.torqueRecords.length !== session.torqueRecords.length) {
-            setTorqueValue('');
-          }
-          setSession(latest);
-        }
+        if (latest) setSession(latest);
         throw error;
       });
       setSession(result.session);
@@ -519,7 +514,10 @@ export function KioskAssemblyWorkSessionPage() {
         onCancel={() => setRestartConfirmOpen(false)}
         onConfirm={() => {
           setRestartConfirmOpen(false);
-          void runBusy(async () => setSession(await restartAssemblyArea(session.id, { reason: '画面操作によるエリアやり直し' })));
+          void runBusy(async () => {
+            setSession(await restartAssemblyArea(session.id, { reason: '画面操作によるエリアやり直し' }));
+            setTorqueValue('');
+          });
         }}
       />
     </div>

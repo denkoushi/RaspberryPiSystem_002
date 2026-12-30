@@ -12,6 +12,7 @@ import { useHermesPageContext } from '../../components/hermes/HermesPageContext'
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
+import { DEFAULT_UNSAVED_NAVIGATION_MESSAGE } from '../../features/navigation/useUnsavedChangesGuard';
 import * as editHelpers from '../../features/part-measurement/kioskPartMeasurementEditHelpers';
 import { KioskPartMeasurementEditTopStrip } from '../../features/part-measurement/KioskPartMeasurementEditTopStrip';
 import { KioskPartMeasurementSessionSheetCards } from '../../features/part-measurement/KioskPartMeasurementSessionSheetCards';
@@ -325,6 +326,11 @@ export function KioskPartMeasurementEditPage() {
     setMessage(null);
   };
 
+  const cancelPendingAutosaves = (id: string) => {
+    takeScheduledSave();
+    saveGenerationRef.current.set(id, (saveGenerationRef.current.get(id) ?? 0) + 1);
+  };
+
   const handleManualSave = async () => {
     if (!sheet || sheet.status !== 'DRAFT') return;
     const items = sheet.template?.items ?? [];
@@ -333,8 +339,7 @@ export function KioskPartMeasurementEditPage() {
     setBusy(true);
     setMessage(null);
     try {
-      takeScheduledSave();
-      saveGenerationRef.current.set(sheet.id, (saveGenerationRef.current.get(sheet.id) ?? 0) + 1);
+      cancelPendingAutosaves(sheet.id);
       await queueSave(sheet.id, () => flushPatchSheet(sheet.id, n, cellValues, items));
       if (isCurrentView()) setMessage('保存しました。');
     } catch (e: unknown) {
@@ -378,25 +383,27 @@ export function KioskPartMeasurementEditPage() {
     }
   };
 
-  const canLeaveWithQuantity = () => {
-    if (editView.unsaved?.quantity !== null) return true;
-    setMessageState({ text: '個数は0〜2000の整数で入力してください。', autosave: true });
-    return false;
-  };
-
   const saveBeforeLeaving = async () => {
-    if (!canLeaveWithQuantity()) return false;
-    if (sheet?.status === 'DRAFT' && editView.unsaved) {
-      setLeaving(true);
-      try {
-        if (scheduledSaveRef.current || !pendingSavesRef.current.has(sheet.id)) await handleManualSave();
-        else await pendingSavesRef.current.get(sheet.id);
-        if (!isCurrentView() || editView.unsaved) return false;
-      } finally {
-        if (isCurrentView()) setLeaving(false);
-      }
+    if (busy || leaving) return false;
+    if (sheet?.status !== 'DRAFT' || !editView.unsaved) return true;
+    if (locked || templateItems.length === 0) {
+      if (!window.confirm(DEFAULT_UNSAVED_NAVIGATION_MESSAGE)) return false;
+      cancelPendingAutosaves(sheet.id);
+      return true;
     }
-    return true;
+    if (editView.unsaved.quantity === null) {
+      setMessageState({ text: '個数は0〜2000の整数で入力してください。', autosave: true });
+      return false;
+    }
+    setLeaving(true);
+    try {
+      const pending = pendingSavesRef.current.get(sheet.id);
+      if (scheduledSaveRef.current || !pending) await handleManualSave();
+      else await pending;
+      return isCurrentView() && !editView.unsaved;
+    } finally {
+      if (isCurrentView()) setLeaving(false);
+    }
   };
 
   const readOnly = leaving || locked || (sheet != null && autosavePausedRef.current.has(sheet.id)) ||
@@ -440,8 +447,9 @@ export function KioskPartMeasurementEditPage() {
         <KioskPartMeasurementSessionSheetCards
           session={session}
           activeSheetId={sheet.id}
-          onSelectSheet={(id) => {
-            if (!leaving && id !== sheetId && canLeaveWithQuantity()) void navigate(`/kiosk/part-measurement/edit/${id}`, { state: location.state });
+          onSelectSheet={async (id) => {
+            if (id === sheetId || !await saveBeforeLeaving()) return;
+            void navigate(`/kiosk/part-measurement/edit/${id}`, { state: location.state });
           }}
         />
       ) : null}
