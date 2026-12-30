@@ -5,6 +5,7 @@ from email.message import Message
 import io
 import importlib.util
 import json
+import subprocess
 import sys
 import ssl
 import urllib.error
@@ -29,6 +30,14 @@ def load_status_agent(filename="status-agent.py"):
 
 
 class StatusAgentTest(unittest.TestCase):
+    def test_hostname_fallback_has_timeout(self):
+        agent = load_status_agent()
+        with patch.object(agent.socket, "socket", side_effect=OSError), patch.object(
+            agent.subprocess, "check_output", side_effect=subprocess.TimeoutExpired("hostname", 5)
+        ) as hostname:
+            self.assertEqual(agent.get_ip_address(), "127.0.0.1")
+            hostname.assert_called_once_with(["hostname", "-I"], timeout=5)
+
     def test_posts_reject_redirects_without_another_request(self) -> None:
         for filename in ("status-agent.py", "status-agent-macos.py"):
             for code in (301, 302, 303, 307, 308):

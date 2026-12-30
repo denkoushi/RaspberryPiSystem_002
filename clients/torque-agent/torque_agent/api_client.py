@@ -122,7 +122,7 @@ class OutboxSender:
                         continue
                     self.queue.mark_attempt(event_id, f"HTTP {response.status_code}: {response.text}")
                     return False
-            except (httpx.TimeoutException, httpx.NetworkError) as error:
+            except httpx.RequestError as error:
                 self.queue.mark_attempt(event_id, str(error))
                 return False
         return True
