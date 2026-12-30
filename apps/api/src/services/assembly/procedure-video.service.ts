@@ -3,11 +3,12 @@ import { env } from '../../config/env.js';
 import { aggregateAutoEditStats, autoEditLatestOrder, PROCEDURE_VIDEO_AUTO_EDIT_PROMPT_VERSION, type AutoEditConfirmed } from './procedure-video-auto-edit.js';
 import { AssemblyProcedureDocumentEditLeaseService, type AssemblyProcedureEditActor } from './assembly-procedure-document-edit-lease.service.js';
 import { Prisma } from '@prisma/client';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { sha256Hex } from '../../lib/sha256.js';
 import { logger } from '../../lib/logger.js';
 import { FfmpegProcedureVideoTranscoderAdapter } from './ffmpeg-procedure-video-transcoder.adapter.js';
 import type { ProcedureVideoTranscoderPort } from './procedure-video-transcoder.port.js';
@@ -74,7 +75,7 @@ export class ProcedureVideoService {
 
   async ingest(video: ProcedureMaterialVideo, common: { gmailMessageId: string; fromEmail: string | null; subjectHint: string | null; receivedAt: Date }): Promise<boolean> {
     // A previous message may still be deleting its original after commit. Only retries of this attachment share a path.
-    const attachment = createHash('sha256').update(video.gmailDedupeKey).digest('hex');
+    const attachment = sha256Hex(video.gmailDedupeKey);
     const sourceStorageKey = `procedure-videos/incoming/${video.sha256}/${attachment}/original`;
     try {
       return await runAssemblyTransaction(async (tx) => {

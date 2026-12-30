@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
+import { sha256Hex } from '../../../lib/sha256.js';
 import type { GmailMessage } from '../../backup/gmail-api-client.js';
 import { defaultBackupConfig } from '../../backup/backup-config.js';
 import { FileStorageAlreadyExistsError } from '../../file-storage/file-storage-errors.js';
@@ -50,7 +51,7 @@ describe('procedure-video Gmail', () => {
     expect(await service.runOnce(options)).toMatchObject({ saved: 1, messages: [{ trashed: true }] });
     expect(await service.runOnce(options)).toMatchObject({ duplicate: 1, saved: 0, messages: [{ trashed: true }] });
     expect(rows).toHaveLength(1); expect(rows[0]).toMatchObject({ status: 'PENDING', title: '手順', sourceContentType: 'video/mp4', sourceByteSize: bytes.length });
-    expect(store.write).toHaveBeenCalledWith({ key: `procedure-videos/incoming/${createHash('sha256').update(bytes).digest('hex')}/${createHash('sha256').update(rows[0].gmailDedupeKey).digest('hex')}/original`, data: bytes, mode: 'create', integrity: true });
+    expect(store.write).toHaveBeenCalledWith({ key: `procedure-videos/incoming/${sha256Hex(bytes)}/${sha256Hex(rows[0].gmailDedupeKey)}/original`, data: bytes, mode: 'create', integrity: true });
     expect(gmail.getAttachment).toHaveBeenCalledOnce(); expect(kick).toHaveBeenCalled();
     gmail.getMessage.mockResolvedValue({ ...message(), payload: { ...message().payload, headers: [{ name: 'Authentication-Results', value: 'mx.google.com; spf=pass; dkim=pass; dmarc=pass' }, { name: 'Subject', value: '[Procedure-material]' }, { name: 'From', value: 'sender@example.com' }] } });
     expect(await service.runOnce(options)).toMatchObject({ skipped: 1, saved: 0 });
@@ -64,7 +65,7 @@ describe('procedure-video Gmail', () => {
     expect(await service.ingest(video, { gmailMessageId: 'gmail-1', fromEmail: null, subjectHint: null, receivedAt: new Date() })).toBe(true);
     // pg_advisory_xact_lock returns void, which $queryRaw cannot deserialize.
     expect(db.$executeRaw).toHaveBeenCalledOnce(); expect(db.$queryRaw).not.toHaveBeenCalled();
-    expect(store.hash).toHaveBeenCalledWith(`procedure-videos/incoming/${video.sha256}/${createHash('sha256').update(video.gmailDedupeKey).digest('hex')}/original`);
+    expect(store.hash).toHaveBeenCalledWith(`procedure-videos/incoming/${video.sha256}/${sha256Hex(video.gmailDedupeKey)}/original`);
     expect(store.read).not.toHaveBeenCalled();
     store.hash.mockResolvedValue({ sha256: createHash('sha256').update('wrong').digest('hex') });
     await expect(service.ingest(video, { gmailMessageId: 'gmail-1', fromEmail: null, subjectHint: null, receivedAt: new Date() })).rejects.toThrow('identity conflict');

@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 
+import { sha256Hex } from '../../../lib/sha256.js';
 import { prisma } from '../../../lib/prisma.js';
 import { FileStorageIntegrityCatalog } from '../../file-storage/file-storage-integrity-catalog.js';
 import { LocalDurableFileStore } from '../../file-storage/local-durable-file-store.js';
@@ -16,7 +17,7 @@ it('keeps an identical attachment received while deletion of the previous origin
   const processing = new ProcedureVideoProcessingService(undefined, prisma, store);
   const receiver = new ProcedureVideoService(prisma, store);
   const buffer = Buffer.from(randomUUID());
-  const sha256 = createHash('sha256').update(buffer).digest('hex');
+  const sha256 = sha256Hex(buffer);
   const first = randomUUID(), second = randomUUID();
   const ingest = (id: string) => receiver.ingest(
     { buffer, sha256, gmailDedupeKey: id, filename: 'test.mp4', contentType: 'video/mp4' },
