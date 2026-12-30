@@ -139,6 +139,24 @@ describe('QuickAddDialog', () => {
     expect(screen.queryByAltText('撮影したページ')).toBeNull();
   });
 
+  it.each(['ボード', 'PDF・画像'])('restores the %s name after editing the page URL', source => {
+    renderDialog();
+    const tab = screen.getByRole('button', { name: source });
+    fireEvent.click(tab);
+    if (source === 'ボード') {
+      fireEvent.click(screen.getByRole('button', { name: '持出一覧' }));
+    } else {
+      const file = new File(['pdf'], '予定表.pdf', { type: 'application/pdf' });
+      fireEvent.change(screen.getByLabelText(/のファイルを選ぶ/), { target: { files: [file] } });
+    }
+    const name = source === 'ボード' ? '持出一覧' : '予定表';
+    expect(screen.getByLabelText('名前')).toHaveValue(name);
+    fireEvent.click(screen.getByRole('button', { name: 'ページ' }));
+    fireEvent.change(screen.getByLabelText(/映したいページの URL/), { target: { value: '/admin/' } });
+    fireEvent.click(tab);
+    expect(screen.getByLabelText('名前')).toHaveValue(name);
+  });
+
   it('refuses another site and keeps the main button disabled until something is chosen', () => {
     renderDialog();
     expect(screen.getByRole('button', { name: '映す' })).toBeDisabled();

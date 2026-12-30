@@ -75,3 +75,19 @@ it('drops an obsolete preview error but preserves a save error on a path edit', 
   act(() => result.current.setDraft({ ...result.current.draft, path: '/admin/another' }));
   expect(result.current.error).toBe('名前を入力してください');
 });
+
+it.each(['success', 'failure'])('clears a previous save error when starting a preview (%s)', async outcome => {
+  const shot = Promise.withResolvers<unknown>();
+  preview.mockReturnValueOnce(shot.promise);
+  const { result } = renderHook(useWebCaptureEditor);
+  await act(async () => { await result.current.save(); });
+  expect(result.current.error).toBe('名前を入力してください');
+  act(() => { void result.current.runPreview(); });
+  const errorWhileCapturing = result.current.error;
+  await act(async () => {
+    if (outcome === 'success') shot.resolve({ imageDataUrl: 'image' });
+    else shot.reject(new Error('試し撮り失敗'));
+  });
+  expect(result.current.error).toBe(outcome === 'success' ? null : '試し撮り失敗');
+  expect(errorWhileCapturing).toBeNull();
+});

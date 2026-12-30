@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { previewSignageWebCapture } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
@@ -62,8 +62,7 @@ export function QuickAddDialog({
   const pdfMutations = useSignagePdfMutations();
 
   const [source, setSource] = useState<Source>('page');
-  const [name, setName] = useState('');
-  const nameTouched = useRef(false);
+  const [manualName, setManualName] = useState<string | null>(null);
   const [targets, setTargets] = useState<string[]>([]);
   const [when, setWhen] = useState<QuickWhen>(DEFAULT_QUICK_WHEN);
   const [error, setError] = useState<string | null>(null);
@@ -82,14 +81,22 @@ export function QuickAddDialog({
   const [board, setBoard] = useState<{ content: QuickContent; name: string } | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
-  // 開くたびに初期状態へ戻す
-  useEffect(() => {
+  const suggestedName = source === 'page' ? preview?.pageTitle
+    : source === 'file' ? file?.name.replace(/\.(pdf|jpe?g|png)$/i, '')
+    : board?.name.replace('（表）', '');
+  const name = manualName ?? suggestedName ?? '';
+
+  const invalidateCapture = useCallback(() => {
     captureRequest.current += 1;
     setIsCapturing(false);
+  }, []);
+
+  // 開くたびに初期状態へ戻す
+  useEffect(() => {
+    invalidateCapture();
     if (!isOpen) return;
     setSource('page');
-    setName('');
-    nameTouched.current = false;
+    setManualName(null);
     setTargets([]);
     setWhen(DEFAULT_QUICK_WHEN);
     setError(null);
@@ -99,7 +106,7 @@ export function QuickAddDialog({
     setHideSelectors([]);
     setFile(null);
     setBoard(null);
-  }, [isOpen]);
+  }, [invalidateCapture, isOpen]);
 
   // 選んだ画像は URL を作らず、キャンバスへ直接描いて確認用に見せる
   const isImageFile = file !== null && file.type.startsWith('image/');
@@ -121,19 +128,13 @@ export function QuickAddDialog({
     };
   }, [file, isImageFile]);
 
-  const suggestName = (value: string) => {
-    if (!nameTouched.current) setName(value);
-  };
-
   const changePath = (value: string) => {
-    captureRequest.current += 1;
-    setIsCapturing(false);
+    invalidateCapture();
     setPath(value);
     setPreview(null);
     setCapturedPath(null);
     setHideSelectors([]);
     setError(null);
-    if (!nameTouched.current) setName('');
   };
 
   const capture = async (nextHide: string[] | null) => {
@@ -156,7 +157,6 @@ export function QuickAddDialog({
       setPreview(result);
       setCapturedPath(trimmed);
       setHideSelectors(nextHide ?? result.autoHiddenSelectors);
-      if (result.pageTitle) suggestName(result.pageTitle);
     } catch (err) {
       if (request !== captureRequest.current) return;
       setPreview(null);
@@ -252,8 +252,7 @@ export function QuickAddDialog({
         ).map(([value, label]) => (
           <button key={value} type="button" className="sh-quick-source" aria-pressed={source === value} onClick={() => {
             if (value !== source) {
-              captureRequest.current += 1;
-              setIsCapturing(false);
+              invalidateCapture();
               setSource(value);
             }
             setError(null);
@@ -326,11 +325,7 @@ export function QuickAddDialog({
                 type="file"
                 className="sh-quick-file"
                 accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
-                onChange={(e) => {
-                  const next = e.target.files?.[0] ?? null;
-                  setFile(next);
-                  if (next) suggestName(next.name.replace(/\.(pdf|jpe?g|png)$/i, ''));
-                }}
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
               <div className="sh-stage sh-quick-stage">
                 {isImageFile ? (
@@ -352,10 +347,7 @@ export function QuickAddDialog({
                     type="button"
                     className="sh-quick-board"
                     aria-pressed={board !== null && board.name === option.name}
-                    onClick={() => {
-                      setBoard({ content: option.content, name: option.name });
-                      suggestName(option.name.replace('（表）', ''));
-                    }}
+                    onClick={() => setBoard({ content: option.content, name: option.name })}
                   >
                     {option.name}
                   </button>
@@ -379,10 +371,7 @@ export function QuickAddDialog({
               style={{ minHeight: 48, fontSize: 16, fontWeight: 600 }}
               value={name}
               maxLength={80}
-              onChange={(e) => {
-                setName(e.target.value);
-                nameTouched.current = true;
-              }}
+              onChange={(e) => setManualName(e.target.value)}
             />
           </div>
           <div className="sh-fld">

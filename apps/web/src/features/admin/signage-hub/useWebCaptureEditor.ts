@@ -19,9 +19,8 @@ export const NEW_WEB_CAPTURE_DRAFT: SignageWebCaptureInput = {
   enabled: true,
 };
 
-function draftOf(capture: SignageWebCapture): SignageWebCaptureInput {
+function previewSettings(capture: SignageWebCaptureInput) {
   return {
-    name: capture.name,
     path: capture.path,
     viewportWidth: capture.viewportWidth,
     viewportHeight: capture.viewportHeight,
@@ -29,6 +28,13 @@ function draftOf(capture: SignageWebCapture): SignageWebCaptureInput {
     waitSeconds: capture.waitSeconds,
     hideSelectors: capture.hideSelectors,
     clipSelector: capture.clipSelector,
+  };
+}
+
+function draftOf(capture: SignageWebCapture): SignageWebCaptureInput {
+  return {
+    name: capture.name,
+    ...previewSettings(capture),
     refreshIntervalSeconds: capture.refreshIntervalSeconds,
     enabled: capture.enabled,
   };
@@ -60,28 +66,17 @@ export function useWebCaptureEditor() {
   }, [resetPreview]);
 
   const changeDraft = (next: SignageWebCaptureInput) => {
-    if (
-      next.path !== draft.path || next.viewportWidth !== draft.viewportWidth || next.viewportHeight !== draft.viewportHeight ||
-      next.waitMode !== draft.waitMode || next.waitSeconds !== draft.waitSeconds ||
-      next.hideSelectors !== draft.hideSelectors || next.clipSelector !== draft.clipSelector
-    ) resetPreview();
+    if (JSON.stringify(previewSettings(next)) !== JSON.stringify(previewSettings(draft))) resetPreview();
     setDraft(next);
   };
 
   const runPreview = useCallback(async (settings: SignageWebCaptureInput) => {
     const request = ++previewRequest.current;
     setIsPreviewing(true);
+    setError(null);
     setPreviewError(null);
     try {
-      const result = await previewSignageWebCapture({
-        path: settings.path,
-        viewportWidth: settings.viewportWidth,
-        viewportHeight: settings.viewportHeight,
-        waitMode: settings.waitMode,
-        waitSeconds: settings.waitSeconds,
-        hideSelectors: settings.hideSelectors,
-        clipSelector: settings.clipSelector,
-      });
+      const result = await previewSignageWebCapture(previewSettings(settings));
       if (request === previewRequest.current) setPreview(result);
     } catch (err) {
       if (request !== previewRequest.current) return;
