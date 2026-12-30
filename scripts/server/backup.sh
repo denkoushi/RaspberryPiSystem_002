@@ -190,18 +190,19 @@ fi
 
 # ローカルバックアップも実行（API経由のバックアップが失敗した場合のフォールバック）
 if [ -f "${PROJECT_DIR}/apps/api/.env" ]; then
-  cp "${PROJECT_DIR}/apps/api/.env" "${BACKUP_DIR}/api_env_${DATE}.env" 2>/dev/null || true
+  cp "${PROJECT_DIR}/apps/api/.env" "${BACKUP_DIR}/$(local_backup_name api "$DATE")" 2>/dev/null || true
 fi
 if [ -f "${PROJECT_DIR}/apps/web/.env" ]; then
-  cp "${PROJECT_DIR}/apps/web/.env" "${BACKUP_DIR}/web_env_${DATE}.env" 2>/dev/null || true
+  cp "${PROJECT_DIR}/apps/web/.env" "${BACKUP_DIR}/$(local_backup_name web "$DATE")" 2>/dev/null || true
 fi
 if [ -f "${PROJECT_DIR}/infrastructure/docker/.env" ]; then
-  cp "${PROJECT_DIR}/infrastructure/docker/.env" "${BACKUP_DIR}/docker_env_${DATE}.env" 2>/dev/null || true
+  cp "${PROJECT_DIR}/infrastructure/docker/.env" "${BACKUP_DIR}/$(local_backup_name docker "$DATE")" 2>/dev/null || true
 fi
 if [ -f "${PROJECT_DIR}/clients/nfc-agent/.env" ]; then
-  cp "${PROJECT_DIR}/clients/nfc-agent/.env" "${BACKUP_DIR}/nfc_agent_env_${DATE}.env" 2>/dev/null || true
+  cp "${PROJECT_DIR}/clients/nfc-agent/.env" "${BACKUP_DIR}/$(local_backup_name nfc_agent "$DATE")" 2>/dev/null || true
 fi
 
+archive_failed=0
 # 3. 写真ディレクトリのバックアップ
 echo ""
 echo "3. 写真ディレクトリのバックアップを開始..."
@@ -224,10 +225,12 @@ if [ -d "${PHOTO_STORAGE_DIR}/photos" ] || [ -d "${PHOTO_STORAGE_DIR}/thumbnails
   
   if [ "${RUN_LOCAL_PHOTO_BACKUP}" = true ]; then
     # ローカルバックアップ（従来の方法）
-    archive_photos "$PHOTO_STORAGE_DIR" "$BACKUP_DIR/photos_backup_$DATE.tar.gz"
-    if [ -f "${BACKUP_DIR}/photos_backup_${DATE}.tar.gz" ]; then
-      echo "   → ローカルバックアップ完了: ${BACKUP_DIR}/photos_backup_${DATE}.tar.gz"
-      echo "   → バックアップサイズ: $(du -h "${BACKUP_DIR}/photos_backup_${DATE}.tar.gz" | cut -f1)"
+    photo_file="$BACKUP_DIR/$(local_backup_name photos "$DATE")"
+    if archive_photos "$PHOTO_STORAGE_DIR" "$photo_file"; then
+      echo "   → ローカルバックアップ完了: $photo_file"
+    else
+      echo "写真バックアップ失敗" >&2
+      archive_failed=1
     fi
   fi
 else
@@ -265,6 +268,8 @@ if [ "${USE_API}" = true ]; then
     fi
   done
 fi
+
+(( archive_failed == 0 )) || exit 1
 
 # 6. 古いバックアップを削除（30日以上前）
 echo ""

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "offline-dr-copy.sh"
+SCRIPT = Path(__file__).resolve().parents[2] / "google_drive_dr" / "offline-dr-copy.sh"
 
 
 class OfflineCopyTests(unittest.TestCase):
