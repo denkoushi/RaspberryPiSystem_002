@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { postClientLogs } from '../../../../api/domains/clients';
 import { api } from '../../../../api/http';
+import { keepReadFields } from '../planningBoardPieceOps';
 import { planningBoardLaneBars } from '../sortGrindingPlanningBoardItems';
 
 import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { openOutbox } from './planningBoardOutboxRecord';
 
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
-import type { PlanningBoardOperation } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardItem, PlanningBoardOperation } from '@raspi-system/shared-types';
 
 vi.mock('../../../../api/domains/clients', () => ({ postClientLogs: vi.fn(async () => undefined) }));
 vi.mock('../../../../api/http', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
@@ -637,7 +638,7 @@ it('does not count a cancelled send as an attempt', async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
-it('advances same-lane consecutive relative reorders only when neighbours changed solely by one rank step', async () => {
+it.each([[{}, {}], [{ machineName: 'M', arrived: true }, { machineName: null }]])('advances same-lane consecutive relative reorders only when neighbours changed solely by one rank step (read %j)', async (read, unread) => {
   const box = create();
   const board = {
     ...base.board,
@@ -646,7 +647,7 @@ it('advances same-lane consecutive relative reorders only when neighbours change
       { itemId: 'b', itemRevision: 'rb1', version: 1, alternateRank: 2, orderPinned: false },
       { itemId: 'z', itemRevision: 'rz1', version: 1, alternateRank: 3, orderPinned: false },
       { itemId: 'w', itemRevision: 'rw1', version: 1, alternateRank: 4, orderPinned: false }
-    ]
+    ].map(row => ({ ...row, ...read }))
   } as unknown as Confirmed['board'];
   await box.enqueue({ ...base, board, targetIds: ['a', 'b', 'z', 'w'], operationType: 'resource-order',
     payload: { sourceRevision: 'v1', laneRevisions: { x: 'l1' }, itemId: 'b', itemRevision: 'rb1', overrideVersion: 1,
@@ -663,7 +664,7 @@ it('advances same-lane consecutive relative reorders only when neighbours change
       { itemId: 'z', itemRevision: 'rz2', version: 2, alternateRank: 4, orderPinned: false },
       // w also had orderPinned changed by another terminal -> must NOT advance
       { itemId: 'w', itemRevision: 'rw2', version: 2, alternateRank: 3, orderPinned: true }
-    ]
+    ].map(row => ({ ...row, ...unread }))
   });
   await box.replay();
   expect(send).toHaveBeenCalledTimes(2);
@@ -727,6 +728,26 @@ it('advances proven item expectations and recovery bases across overlapping sche
     items: [{ itemId: 'a', itemRevision: 'r2', overrideVersion: 2 }]
   });
   expect((await box.read()).bases[scopeKey(generalScope)].items[0]).toMatchObject({ itemRevision: 'r2', version: 2 });
+});
+
+it.each(['overrides', 'placements'] as const)('keeps read-only values that the %s reply leaves out, in every scope', async operationType => {
+  const box = create();
+  const read = { machineName: 'M', materialArrivalStatus: 'arrived', arrived: true, placement: { shelves: [] },
+    waitingForPair: true, pairPartCode: 'P', lslhSurface: true };
+  const board = { ...base.board, laneRevisions: { x: 'l1' },
+    items: [{ itemId: 'a', itemRevision: 'r1', version: 1, effectiveResourceCd: 'x', ...read }] } as unknown as Confirmed['board'];
+  const ref = { itemId: 'a', itemRevision: 'r1', overrideVersion: 1 };
+  const payload = operationType === 'overrides' ? { sourceRevision: 'v1', laneRevisions: { x: 'l1' }, items: [{ ...ref, resourceCd: 'y' }] }
+    : { placements: [{ resourceCd: 'y', after: null, before: null, items: [{ ...ref, expectedMountedResourceCd: null }] }] };
+  const other = { ...base, scheduleSource: 'general' as const, board };
+  await box.enqueue({ ...base, board, targetIds: ['a'], operationType, payload } as Parameters<typeof box.enqueue>[0]);
+  await box.enqueue({ ...other, targetIds: ['a'], operationType: 'pins', payload: { sourceRevision: 'v1', items: [ref], pinned: true } });
+  const saved = { itemRevision: 'r2', version: 2, effectiveResourceCd: 'y' };
+  send.mockResolvedValueOnce({ sourceRevision: 'v2', items: [{ itemId: 'a', ...saved, machineName: null, lslhSurface: false }] })
+    .mockRejectedValueOnce({ response: { status: 503 } });
+  await box.replay();
+  const { bases } = await box.read();
+  for (const scope of [base, other]) expect(bases[scopeKey(scope)].items[0]).toMatchObject({ ...read, ...saved });
 });
 
 it('advances test-bar revisions shifted solely by a preceding relative reorder in a mixed lane', async () => {
@@ -1169,4 +1190,28 @@ it('limits comparison details to 50 without limiting the applied items', async (
   expect(send.mock.calls[0][0].payload.items).toHaveLength(51);
   expect(stored!.decisions![0].comparisons.map(c => c.key)).toEqual(ids.slice(0,50).map(id => boardTarget('pin',id)));
 });
+});
+
+const mount = { mountedResourceCd: 'x', mountedPalletNo: 1, countingStartedAt: 't' };
+const mounted = { itemId: 'a', effectiveResourceCd: 'x', isCompleted: false, entered: true, ...mount } as unknown as GrindingPlanningBoardItem;
+const silent = { itemId: 'a', effectiveResourceCd: 'x', isCompleted: false } as unknown as GrindingPlanningBoardItem;
+
+it('keeps the read mount when the reply says nothing about it', () => {
+  expect(keepReadFields(silent, mounted)).toMatchObject(mount);
+});
+
+it('takes a removed pallet from the reply', () => {
+  expect(keepReadFields({ ...silent, mountedResourceCd: 'x', mountedPalletNo: null }, mounted)).toMatchObject({ ...mount, mountedPalletNo: null });
+});
+
+it.each([{ mountedResourceCd: null }, { mountedResourceCd: 'y' }, { effectiveResourceCd: 'y' }, { entered: false }, { isCompleted: true }])(
+  'does not bring back the read mount over %j', change => {
+    const row = keepReadFields({ ...silent, ...change }, mounted);
+    expect(row.mountedResourceCd).toBe('mountedResourceCd' in change ? change.mountedResourceCd : undefined);
+    expect([row.mountedPalletNo, row.countingStartedAt]).toEqual([undefined, undefined]);
+  });
+
+it.each([[2, { y: 5 }], [3, undefined]])('keeps minutes per destination only for the same quantity (%s)', (quantity, minutes) => {
+  const read = { ...silent, quantity: 2, ownRequiredMinutesByResource: { y: 5 } };
+  expect(keepReadFields({ ...silent, quantity }, read).ownRequiredMinutesByResource).toStrictEqual(minutes);
 });

@@ -6,6 +6,48 @@ export class PieceOperationBlockedError extends Error {
   constructor(message: string, readonly failure = false) { super(message); }
 }
 
+// A save reply leaves out what only the board read fills in, so those values stay from the row read before.
+function mergeReadFields<T extends GrindingPlanningBoardItem>(saved: T, readFields?: GrindingPlanningBoardItem, sameItem?: GrindingPlanningBoardItem): T {
+  const known: Partial<GrindingPlanningBoardItem> = {
+    machineName: saved.machineName || readFields?.machineName,
+    arrived: saved.arrived ?? readFields?.arrived,
+    waitingForPair: saved.waitingForPair ?? readFields?.waitingForPair,
+    pairPartCode: saved.pairPartCode ?? readFields?.pairPartCode,
+    isFirstProcess: saved.isFirstProcess ?? readFields?.isFirstProcess,
+    firstProcessState: saved.firstProcessState ?? readFields?.firstProcessState,
+    manualArrivalDate: saved.manualArrivalDate ?? readFields?.manualArrivalDate,
+    arrivedWithoutManual: saved.arrivedWithoutManual ?? readFields?.arrivedWithoutManual,
+    materialArrivalStatus: saved.materialArrivalStatus ?? readFields?.materialArrivalStatus,
+    materialArrivalBasis: saved.materialArrivalBasis ?? readFields?.materialArrivalBasis,
+    placement: saved.placement ?? readFields?.placement,
+    lslhSurface: readFields?.lslhSurface ?? saved.lslhSurface,
+    afterLslhSurface: saved.afterLslhSurface ?? readFields?.afterLslhSurface,
+    sendOutDestinationName: saved.sendOutDestinationName ?? readFields?.sendOutDestinationName,
+    completedAt: saved.completedAt ?? (saved.isCompleted ? sameItem?.completedAt : undefined),
+    // Mounts are stored against the exact item ID and disappear on completion, a resource change or leaving the board.
+    // A mount the reply does carry, including null, wins over the one read before.
+    ...(!saved.isCompleted && sameItem?.mountedResourceCd && sameItem.mountedResourceCd === saved.effectiveResourceCd
+      && (saved.mountedResourceCd === undefined || saved.mountedResourceCd === sameItem.mountedResourceCd)
+      && !(saved.entered === false && sameItem.entered) ? {
+      mountedResourceCd: saved.mountedResourceCd ?? sameItem.mountedResourceCd,
+      mountedPalletNo: saved.mountedPalletNo === undefined ? sameItem.mountedPalletNo : saved.mountedPalletNo,
+      countingStartedAt: saved.countingStartedAt ?? sameItem.countingStartedAt
+    } : {})
+  };
+  const row = { ...saved };
+  // The board response leaves out what it does not know. An undefined field would make the same row look changed.
+  for (const key of Object.keys(known) as (keyof typeof known)[]) if (known[key] !== undefined) Object.assign(row, { [key]: known[key] });
+  return row;
+}
+
+export function keepReadFields<T extends GrindingPlanningBoardItem>(saved: T, read: GrindingPlanningBoardItem): T {
+  const row = mergeReadFields(saved, read, read);
+  // Minutes per destination follow the quantity, so the read ones hold only while it is unchanged.
+  if (row.ownRequiredMinutesByResource === undefined && read.ownRequiredMinutesByResource !== undefined &&
+      row.quantity === read.quantity && row.plannedQuantity === read.plannedQuantity) row.ownRequiredMinutesByResource = read.ownRequiredMinutesByResource;
+  return row;
+}
+
 // Show the returned pieces in place of the parent's old bars. Every pass over the board compares rows by position,
 // so a returned piece keeps its row, and a new one joins right after the piece before it in the reply.
 export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[], result: SessakuPiecesMutationResponse) {
@@ -19,32 +61,7 @@ export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[
   for (const piece of pieces) {
     const sameItem = previous.get(piece.itemId);
     const readFields = sameItem ?? previous.get(parentItemId) ?? (piece.itemId === parentItemId ? previous.values().next().value : undefined);
-    const known: Partial<GrindingPlanningBoardItem> = {
-      machineName: piece.machineName || readFields?.machineName,
-      arrived: piece.arrived ?? readFields?.arrived,
-      waitingForPair: piece.waitingForPair ?? readFields?.waitingForPair,
-      pairPartCode: piece.pairPartCode ?? readFields?.pairPartCode,
-      isFirstProcess: piece.isFirstProcess ?? readFields?.isFirstProcess,
-      firstProcessState: piece.firstProcessState ?? readFields?.firstProcessState,
-      manualArrivalDate: piece.manualArrivalDate ?? readFields?.manualArrivalDate,
-      arrivedWithoutManual: piece.arrivedWithoutManual ?? readFields?.arrivedWithoutManual,
-      materialArrivalStatus: piece.materialArrivalStatus ?? readFields?.materialArrivalStatus,
-      materialArrivalBasis: piece.materialArrivalBasis ?? readFields?.materialArrivalBasis,
-      placement: piece.placement ?? readFields?.placement,
-      lslhSurface: readFields?.lslhSurface ?? piece.lslhSurface,
-      afterLslhSurface: piece.afterLslhSurface ?? readFields?.afterLslhSurface,
-      sendOutDestinationName: piece.sendOutDestinationName ?? readFields?.sendOutDestinationName,
-      completedAt: piece.completedAt ?? (piece.isCompleted ? sameItem?.completedAt : undefined),
-      // Mounts are stored against the exact item ID and disappear on completion or a resource change.
-      ...(!piece.isCompleted && sameItem?.mountedResourceCd && sameItem.mountedResourceCd === piece.effectiveResourceCd ? {
-        mountedResourceCd: piece.mountedResourceCd ?? sameItem.mountedResourceCd,
-        mountedPalletNo: piece.mountedPalletNo ?? sameItem.mountedPalletNo,
-        countingStartedAt: piece.countingStartedAt ?? sameItem.countingStartedAt
-      } : {})
-    };
-    const row = { ...piece, pieceSetVersion } as T;
-    // The board response leaves out what it does not know. An undefined field would make the same row look changed.
-    for (const key of Object.keys(known) as (keyof typeof known)[]) if (known[key] !== undefined) Object.assign(row, { [key]: known[key] });
+    const row = mergeReadFields({ ...piece, pieceSetVersion } as T, readFields, sameItem);
     if (sameItem) saved.set(piece.itemId, place = []);
     place.push(row);
   }
