@@ -21,6 +21,7 @@ import {
   buildFkojunstWinnerProcessKey,
   findFkojunstMailWinnerIdsByMailTriples,
   readScheduleWinnerRows,
+  type FkojunstMailWinnerTripleInput,
   type ScheduleWinnerRow,
 } from './fkojunst-mail-winner-by-triple.reader.js';
 import { readCurrentMailStatuses } from './fkojunst-mail-status-projection.reader.js';
@@ -360,7 +361,7 @@ async function resolveFkojunstMailWinners(
   scheduleRows?: readonly ScheduleWinnerRow[]
 ) {
   const winnerProcessKeys = new Set<string>();
-  const triples: Array<{ fkojun: string; fkoteicd: string; fsezono: string }> = [];
+  const triples: FkojunstMailWinnerTripleInput[] = [];
   await forEachWithPause(dedupedRows, ({ fkojun, fkoteicd, fsezono }) => { triples.push({ fkojun, fkoteicd, fsezono }); });
   const winnerIdByKey = dedupedRows.length === 0 ? new Map<string, string>() : await findFkojunstMailWinnerIdsByMailTriples({
     client,
