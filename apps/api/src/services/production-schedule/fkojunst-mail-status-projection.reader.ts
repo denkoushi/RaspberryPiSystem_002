@@ -6,7 +6,8 @@ const READ_SIZE = 20_000;
 
 /**
  * 今の工程状態の行を、日程の行 id ごとに読む。約9万行を一度に受け取ると、その間 API が止まるので分けて読む。
- * 書くのは共通ロックの中だけなので、呼び出し側がそのロックを持っていれば、分けて読んでも混ざらない。
+ * 足す・書き換えるのは共通ロックの中だけ(呼び出し側が持つ)。日程の行の削除に連れて消えることはあるが、
+ * 呼び出し側は1行ずつ見比べるだけなので、読む時点が分かれても結果は一度に読むときと変わらない。
  */
 export async function readCurrentMailStatuses(
   tx: Prisma.TransactionClient, mailSource: { csvDashboardId: string; sourceCsvDashboardId: string }
