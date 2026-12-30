@@ -32,9 +32,9 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
 }) {
   const { gate, outbox, localOperationEnabled } = usePlanningBoardOffline();
   const subscribeRefusal = outbox?.subscribeRefusal;
-  // The queue sends a split after its popover closed, so a refusal is told here: at once, before the operator moves on to another part.
+  // The queue sends an edit after the operator left it, so a split over the limit or any edit given up to another change is told here, at once.
   useLayoutEffect(() => {
-    if (localOperationEnabled) return subscribeRefusal?.(() => notify(sessakuPieceLimitMessage, 'error'));
+    if (localOperationEnabled) return subscribeRefusal?.(reason => notify(reason === 'limit' ? sessakuPieceLimitMessage : planningBoardStaleWriteMessage, 'error'));
   }, [localOperationEnabled, subscribeRefusal, notify]);
   const splitPieces = pieceMutations.split.mutateAsync; const mergePieces = pieceMutations.merge.mutateAsync;
   return useCallback(async (items: GrindingPlanningBoardItem[], quantities?: number[], opMutation?: { fromOpNo?: number }) => {

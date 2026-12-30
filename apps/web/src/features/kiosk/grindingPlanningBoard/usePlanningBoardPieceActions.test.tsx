@@ -46,14 +46,14 @@ describe.each([['通常の端末', false], ['ローカル運用の端末', true]
     expect(local ? mocks.enqueue : mocks.split).toHaveBeenCalledTimes(1);
   });
 
-  it('送った後に断られた分割は、送り待ちからの知らせで理由を出す', () => {
+  it.each([['limit', '片は50までです'], ['conflict', 'ほかの変更と重なったため保存しませんでした']] as const)('送り待ちからの知らせ(%s)で理由を出す', (reason, message) => {
     const unsubscribe = vi.fn();
     mocks.subscribeRefusal.mockReturnValue(unsubscribe);
     const view = render(pieces(2), local);
     view.rerender();
     expect(mocks.subscribeRefusal).toHaveBeenCalledTimes(local ? 1 : 0);
-    mocks.subscribeRefusal.mock.calls[0]?.[0]();
-    expect(mocks.notify.mock.calls).toEqual(local ? [['片は50までです', 'error']] : []);
+    mocks.subscribeRefusal.mock.calls[0]?.[0](reason);
+    expect(mocks.notify.mock.calls).toEqual(local ? [[message, 'error']] : []);
     view.unmount();
     expect(unsubscribe).toHaveBeenCalledTimes(local ? 1 : 0);
   });

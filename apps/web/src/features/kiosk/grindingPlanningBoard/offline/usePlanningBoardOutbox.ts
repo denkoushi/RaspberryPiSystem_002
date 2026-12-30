@@ -13,6 +13,7 @@ import { partition } from './planningBoardSnapshotStore';
 
 import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
+import type { Refusal } from './planningBoardResolution';
 import type { PlanningBoardWriteGate } from './planningBoardWriteGate';
 import type {
   GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse,
@@ -44,8 +45,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     completionListeners.current.add(listener);
     return () => { completionListeners.current.delete(listener); };
   }, []);
-  const refusalListeners = useRef(new Set<() => void>());
-  const subscribeRefusal = useCallback((listener: () => void) => {
+  const refusalListeners = useRef(new Set<(reason: Refusal) => void>());
+  const subscribeRefusal = useCallback((listener: (reason: Refusal) => void) => {
     refusalListeners.current.add(listener);
     return () => { refusalListeners.current.delete(listener); };
   }, []);
@@ -109,8 +110,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
           const target = items.find(item => item.itemId === op.payload.itemId);
           if (target) for (const listener of completionListeners.current) listener(target, op.payload.intent);
         },
-        refused() {
-          if (!disposed) for (const listener of refusalListeners.current) listener();
+        refused(_, reason) {
+          if (!disposed) for (const listener of refusalListeners.current) listener(reason);
         },
         changed(data) {
           const source = store;
