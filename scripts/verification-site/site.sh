@@ -398,26 +398,28 @@ main() {
   esac
   # PC が混んだら DGX へ回す(振り分けは kenshoba-auto)。1 番は渡さない
   local auto=${KENSHOBA_AUTO:-$HOME/tools/verification-site/auto/kenshoba-auto}
-  # PC に固定して立て直す番号は、前に DGX へ回した記録を消す(続く run などが DGX の古い版へ行かないように)
-  if [[ $sub == up && ${KENSHOBA_ROUTE:-} == pc && -z ${KENSHOBA_HOST:-} && -x $auto ]] && ((SITE >= 2)); then
-    "$auto" _forget "$SITE" || true
-  fi
+  [[ -z ${KENSHOBA_HOST:-} && -x $auto ]] || auto= # 接続先を名指ししたときと、道具が無い Mac では使わない
   case $sub in
     up | run | down | status | memory | memory-compare | data)
-      if ((SITE >= 2)) && [[ -z ${KENSHOBA_HOST:-} && ${KENSHOBA_ROUTE:-} != pc && -x $auto ]]; then
+      if ((SITE >= 2)) && [[ -n $auto && ${KENSHOBA_ROUTE:-} != pc ]]; then
         exec "$auto" _site "$HERE/site.sh" "$SITE" "$sub" "$@"
       fi
       ;;
   esac
   case $sub in
-    up) cmd_up "$@" ;;
+    up)
+      cmd_up "$@"
+      # PC に立った番号は、前に DGX へ回した記録を消す(続く run などが DGX の古い版へ行かないように)
+      if [[ -n $auto ]] && ((SITE >= 2)); then "$auto" _forget "$SITE" || true; fi
+      ;;
     run) cmd_run "$@" ;;
     view) cmd_view "$@" ;;
     down | status | memory | memory-compare | import | data) sync_bin; remote "$sub" "$@" ;;
     sites)
       sync_bin
       remote sites "$@"
-      [[ -n ${KENSHOBA_HOST:-} || ${KENSHOBA_ROUTE:-} == pc || ! -x $auto ]] || "$auto" _sites # DGX に立っている番号
+      # DGX に立っている番号。PC に固定していても出す(空いていると思って重ねて立てないように)
+      [[ -z $auto ]] || "$auto" _sites || echo "[kenshoba] DGX に立っている番号は確かめられませんでした" >&2
       ;;
     follow) cmd_follow ;;
     release) cmd_release ;;
