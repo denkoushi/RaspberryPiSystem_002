@@ -317,7 +317,7 @@ describe('fkojunst-status-mail-sync.pipeline', () => {
     expect(row.skippedUnparseableDate).toBe(true);
   });
 
-  it('keeps only unmatched keys as resource-swap evidence, including non-C and invalid dates', () => {
+  it('keeps only unmatched keys as resource-swap evidence, including non-C and invalid dates', async () => {
     const row: FkojunstMailNormalizedRow = {
       sourceRowId: 's1',
       fkojun: '1',
@@ -329,26 +329,26 @@ describe('fkojunst-status-mail-sync.pipeline', () => {
     };
     const key = buildFkojunstMailStatusKey({ fkojun: '1', fkoteicd: 'R1', fsezono: 'PN' });
     const winnerIdByKey = new Map([[key, 'winner-row']]);
-    const { matched, unmatched, createInputs, resourceSwapEvidenceInputs } = buildFkojunstMailReplacementCreateInputs([row], winnerIdByKey);
+    const { matched, unmatched, createInputs, resourceSwapEvidenceInputs } = await buildFkojunstMailReplacementCreateInputs([row], winnerIdByKey);
     expect(matched).toBe(1);
     expect(unmatched).toBe(0);
     expect(createInputs).toHaveLength(1);
     expect(createInputs[0]!.csvDashboardRowId).toBe('winner-row');
     expect(resourceSwapEvidenceInputs).toEqual([]);
 
-    const empty = buildFkojunstMailReplacementCreateInputs([row], new Map());
+    const empty = await buildFkojunstMailReplacementCreateInputs([row], new Map());
     expect(empty.matched).toBe(0);
     expect(empty.unmatched).toBe(1);
     expect(empty.createInputs).toHaveLength(0);
     expect(empty.resourceSwapEvidenceInputs).toEqual([expect.objectContaining({
       productNo: 'PN', fkojun: '1', resourceCd: 'R1', statusCode: 'S', sourceUpdatedAt: row.sourceUpdatedAt,
     })]);
-    expect(buildFkojunstMailReplacementCreateInputs([{ ...row, hasUnparseableDate: true }], new Map())
+    expect((await buildFkojunstMailReplacementCreateInputs([{ ...row, hasUnparseableDate: true }], new Map()))
       .resourceSwapEvidenceInputs[0]?.sourceUpdatedAt).toBeNull();
 
     // winner の無い工程(製造オーダ+工順)は証拠に残さない。
-    expect(buildFkojunstMailReplacementCreateInputs([row], new Map(), new Set()).resourceSwapEvidenceInputs).toEqual([]);
-    expect(buildFkojunstMailReplacementCreateInputs([row], new Map(), new Set([buildFkojunstWinnerProcessKey('PN', '1')]))
+    expect((await buildFkojunstMailReplacementCreateInputs([row], new Map(), new Set())).resourceSwapEvidenceInputs).toEqual([]);
+    expect((await buildFkojunstMailReplacementCreateInputs([row], new Map(), new Set([buildFkojunstWinnerProcessKey('PN', '1')])))
       .resourceSwapEvidenceInputs).toHaveLength(1);
   });
 

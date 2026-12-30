@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { forEachWithPause } from '../../lib/for-each-with-pause.js';
 import { toTrimmedString as normalizeToken } from '../../lib/string-normalize.js';
 import { buildFkojunstMailStatusKey } from './fkojunst-mail-status-key.js';
 import { normalizeProductionScheduleResourceCd } from './policies/resource-category-policy.service.js';
@@ -44,46 +45,45 @@ export async function findFkojunstMailWinnerIdsByMailTriples(params: {
   scheduleRows?: readonly ScheduleWinnerRow[];
 }): Promise<Map<string, string>> {
   const keyToTriple = new Map<string, FkojunstMailWinnerTripleInput>();
-  for (const t of params.triples) {
+  await forEachWithPause(params.triples, (t) => {
     const fkojun = normalizeToken(t.fkojun);
     const fkoteicd = normalizeProductionScheduleResourceCd(normalizeToken(t.fkoteicd));
     const fsezono = normalizeToken(t.fsezono);
     if (fkojun.length === 0 || fkoteicd.length === 0 || fsezono.length === 0) {
-      continue;
+      return;
     }
     keyToTriple.set(buildFkojunstMailStatusKey({ fkojun, fkoteicd, fsezono }), { fkojun, fkoteicd, fsezono });
-  }
+  });
 
   const uniqueTriples = [...keyToTriple.values()];
   if (uniqueTriples.length === 0) {
     return new Map();
   }
 
-  const requestedKeys = new Set(
-    uniqueTriples.map((triple) =>
-      buildFkojunstMailStatusKey({
-        fkojun: triple.fkojun,
-        fkoteicd: triple.fkoteicd,
-        fsezono: triple.fsezono,
-      })
-    )
-  );
+  const requestedKeys = new Set<string>();
+  await forEachWithPause(uniqueTriples, (triple) => {
+    requestedKeys.add(buildFkojunstMailStatusKey({
+      fkojun: triple.fkojun,
+      fkoteicd: triple.fkoteicd,
+      fsezono: triple.fsezono,
+    }));
+  });
 
   const winnerRows = params.scheduleRows
     ?? await readScheduleWinnerRows(params.client, params.productionScheduleDashboardId);
 
   const winnerIdByKey = new Map<string, string>();
-  for (const row of winnerRows) {
+  await forEachWithPause(winnerRows, (row) => {
     const fkojun = normalizeToken(row.FKOJUN);
     const fkoteicd = normalizeProductionScheduleResourceCd(normalizeToken(row.FSIGENCD));
     const fsezono = normalizeToken(row.ProductNo);
-    if (fkojun.length === 0 || fkoteicd.length === 0 || fsezono.length === 0) continue;
+    if (fkojun.length === 0 || fkoteicd.length === 0 || fsezono.length === 0) return;
     params.winnerProcessKeys?.add(buildFkojunstWinnerProcessKey(fsezono, fkojun));
     const key = buildFkojunstMailStatusKey({ fkojun, fkoteicd, fsezono });
     if (requestedKeys.has(key)) {
       winnerIdByKey.set(key, row.id);
     }
-  }
+  });
 
   return winnerIdByKey;
 }
