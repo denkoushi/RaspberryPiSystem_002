@@ -151,6 +151,9 @@ PY
     rel=scenarios/$(basename "$script")
     ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p ~/$(bin_dir)/scenarios"
     rsync -a -e "ssh ${SSH_OPTS[*]}" "$script" "$HOST:$(bin_dir)/$rel"
+    if [[ -f ${script%.mjs}.api.mjs ]]; then # 先に API の箱の中で流す準備も一緒に
+      rsync -a -e "ssh ${SSH_OPTS[*]}" "${script%.mjs}.api.mjs" "$HOST:$(bin_dir)/${rel%.mjs}.api.mjs"
+    fi
   fi
   remote run ${pace:+"--pace=$pace"} "$rel" "$@"
 }
