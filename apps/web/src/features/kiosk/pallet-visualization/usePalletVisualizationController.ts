@@ -231,7 +231,10 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
   }, [selectedItemId, deleteMutation, hasPendingRequests, currentTarget]);
 
   const clearCurrentPallet = useCallback(() => {
-    if (!hasPendingRequests) clearMutation.mutate(currentTarget());
+    if (hasPendingRequests) return;
+    // 消した項目を選んだままにすると、次の読み取りが上書きになって失敗する。
+    setSelectedItemId(null);
+    clearMutation.mutate(currentTarget());
   }, [clearMutation, hasPendingRequests, currentTarget]);
 
   const latest = [addMutation, replaceMutation, deleteMutation, clearMutation]
