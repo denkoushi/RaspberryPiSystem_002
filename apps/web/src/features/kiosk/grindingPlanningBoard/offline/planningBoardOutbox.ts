@@ -9,7 +9,7 @@ import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sa
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { checkPlacedLanes, markOmittedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
 import { jstArrivalDate, project, refreshPairWaitingAfter, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
-import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, operationTime, readTimes, reportDecision, type Decision, type Refusal, resolveBoardOperation } from './planningBoardResolution';
+import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, editTime, operationTime, readTimes, reportDecision, type Decision, type Refusal, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
@@ -366,7 +366,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           try { await readTimes(op.siteKey, []); } catch { return; }
         }
         if (!options.current(op)) return;
-        op.operatedAt ??= operationTime(op.stamp);
+        op.operatedAt ??= editTime(op);
         const now = operationTime(stamp()) ?? Date.now();
         const expired = op.firstSentAt != null && now - op.firstSentAt >= PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS;
         const unreadable = op.error === '未確認の応答';

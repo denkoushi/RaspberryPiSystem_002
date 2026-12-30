@@ -786,7 +786,11 @@ it.each([['09:20','10:05',false], ['10:05','09:20',true], ['09:20','09:20',false
     item.stamp = { page: 'previous', tick: 1 };
     item.operatedAt = local ? deviceTime(local) : undefined;
     vi.mocked(api.get).mockResolvedValueOnce({ data: remote(['b', 'a']) });
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { siteKey: 's', serverTime: Date.now(),
+    // Without a stored time, only a device clock that disagrees with the server leaves the edit undated.
+    const serverTime = Date.now() + (local ? 0 : 3600_000);
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { siteKey: 's', serverTime, times: {} } });
+    await (await import('./planningBoardResolution')).readTimes('s', []);
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { siteKey: 's', serverTime,
       times: { [boardTarget('order', 'a')]: deviceTime(other) } } });
     await box.replay();
     expect(stored!.operations).toEqual([]);
@@ -997,6 +1001,39 @@ it('dates a same-page offline edit by server time and monotonic elapsed time', a
   await readTimes('s', []);
   expect(operationTime(mark)).toBe(deviceTime('09:20'));
   expect(operationTime({ ...mark, page: 'old-page' })).toBeUndefined();
+});
+
+it('dates an edit from an earlier page by the device clock only while it agrees with the server', async () => {
+  const { editTime, readTimes } = await import('./planningBoardResolution');
+  const op = { createdAt: Date.now(), stamp: { page: 'earlier-page', tick: 1 } };
+  vi.advanceTimersByTime(600_000);
+  const sync = async (ahead: number) => {
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { siteKey: 's', serverTime: Date.now() + ahead, times: {} } });
+    await readTimes('s', []);
+  };
+  await sync(2_000);
+  expect(editTime(op)).toBe(op.createdAt + 2_000);
+  expect(editTime({ ...op, stamp: undefined })).toBeUndefined();
+  expect(editTime({ ...op, createdAt: Date.now() + 1 })).toBeUndefined();
+  await sync(61_000);
+  expect(editTime(op)).toBeUndefined();
+  await sync(-61_000);
+  expect(editTime(op)).toBeUndefined();
+});
+
+it.each([true, false])('sends an edit from an earlier page with the time it was made (clock agrees: %s)', async agrees => {
+  const box = create({ syncClock: true });
+  await box.enqueue(rank());
+  const item = stored!.operations[0], made = item.createdAt;
+  marker = crypto.randomUUID();
+  item.stamp = { page: 'earlier-page', tick: 1 };
+  item.operatedAt = undefined;
+  vi.advanceTimersByTime(600_000);
+  const { readTimes } = await import('./planningBoardResolution');
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { siteKey: 's', serverTime: Date.now() + (agrees ? 0 : 3600_000), times: {} } });
+  await readTimes('s', []);
+  await box.replay();
+  expect(send.mock.calls[0][0].operatedAt).toBe(agrees ? made : undefined);
 });
 
 it('backs off if a rebuilt operation conflicts again', async () => {
