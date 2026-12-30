@@ -39,7 +39,7 @@ describe('parent order slot assignment', () => {
     const tx = { $executeRaw: execute };
     await acquireProductionScheduleParentRowLockInTransaction(tx as never, 'parent');
     await acquireProductionScheduleParentRowLockInTransaction(tx as never, 'parent');
-    expect(execute.mock.calls[0][1]).toBe(execute.mock.calls[1][1]);
+    expect(execute.mock.calls[0]).toEqual(execute.mock.calls[1]);
     await acquireUnifiedOrderSlotLocksInTransaction(tx as never, slots);
     expect(execute).toHaveBeenCalledTimes(4);
     expect(execute.mock.calls.every(([sql]) => sql.join('').includes('pg_advisory_xact_lock'))).toBe(true);

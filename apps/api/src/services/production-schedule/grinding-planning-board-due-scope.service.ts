@@ -31,7 +31,7 @@ import { normalizeGrindingPlanningBoardResourceCd, buildGrindingPlanningBoardRow
 import { ensurePlanningBoardState, lockState } from './grinding-planning-board/state.js';
 import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
 import { resolvePlanningBoardDueRequest } from './grinding-planning-board/shared.js';
-import { acquireProductionScheduleParentRowLockInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
+import { acquireProductionScheduleParentRowLocksInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 
 type DbClient = Prisma.TransactionClient | typeof prisma;
 type RowData = Record<string, unknown>;
@@ -505,7 +505,7 @@ export async function updateGrindingPlanningBoardDueScope(params: { siteKey: str
       const state = await lockState(client, params.siteKey);
       const targetKey = 'due-scope:' + fseiban;
       if (op) op.expected[targetKey] = params.request.scopeRevision;
-      for (const row of rowsToLock) await acquireProductionScheduleParentRowLockInTransaction(client, row.id);
+      await acquireProductionScheduleParentRowLocksInTransaction(client, [...lockedKeys.keys()]);
       const before = await readSnapshotParts({ client, siteKey: params.siteKey, fseiban, sourceGenerationToken: await readLeaderboardShellSnapshotGenerationToken({ client }) });
       // Use the same revision-checked inputs for every override under READ COMMITTED.
       if (before.sourceGenerationToken !== params.request.sourceGenerationToken || before.scopeRevision !== params.request.scopeRevision

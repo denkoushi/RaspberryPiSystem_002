@@ -433,6 +433,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     handleUserEntrySelect,
     prepareAutoAdvanceToEntry,
     handleCommitValue,
+    markUserStarted,
     consumeNextBlurGuideAdvance,
     enterManualAfterPersist
   } = useSelfInspectionGuidedFocus({
@@ -507,7 +508,7 @@ export function useSelfInspectionSessionContext({ mode = 'operator', sessionPath
     fingerCamera, fingerInputEnabled, toggleFingerInput,
     fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase, drawingLoadError,
     selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
-    consumeNextBlurGuideAdvance, flushAutosave, handleUserEntrySelect, setDraftValuesByEntryIndex,
+    markUserStarted, consumeNextBlurGuideAdvance, flushAutosave, handleUserEntrySelect, setDraftValuesByEntryIndex,
     setInspectorJudgementsByValueId, goToNextPointManual, operatorValuesByPointId,
   };
 }
