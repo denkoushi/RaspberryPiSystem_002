@@ -4,7 +4,7 @@
 #   N が 2 以上のときの名前は kenshobaN、PC の置き場所は ~/kenshoba/sites/N/。follow・refresh-data・import・view は 1 番だけ。
 #   N が 2 以上の up・run・down などは、PC が混んでいるときは自動で DGX へ回る(Mac の kenshoba-auto があれば)。
 #   PC に固定するなら環境変数 KENSHOBA_ROUTE=pc を付ける。
-#   site.sh sites で、立っている番号・版・始めた時刻・流している台本を1行ずつ出す。
+#   site.sh sites で、立っている番号・版・始めた時刻・流している台本を1行ずつ出す。DGX に立っている番号も続けて出す。
 #   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view [<端末名> [--yoko]] | run [--pace=<home|factory>] <台本> [引数…]
 #   | import start|once [--every 分] [--changed 行] [--kinds …] | import stop(写しの行から作った CSV を本番と同じ取り込み口へ流す)
 #   | follow(本番の版・設定に追いつく) | release(手で載せた版の使い終わり) | refresh-data(本番の新しい写しへ替える)
@@ -399,7 +399,7 @@ main() {
   # PC が混んだら DGX へ回す(振り分けは kenshoba-auto)。1 番は渡さない
   local auto=${KENSHOBA_AUTO:-$HOME/tools/verification-site/auto/kenshoba-auto}
   case $sub in
-    up | run | down | status | memory | data)
+    up | run | down | status | memory | memory-compare | data)
       if ((SITE >= 2)) && [[ -z ${KENSHOBA_HOST:-} && ${KENSHOBA_ROUTE:-} != pc && -x $auto ]]; then
         exec "$auto" _site "$HERE/site.sh" "$SITE" "$sub" "$@"
       fi
@@ -409,7 +409,12 @@ main() {
     up) cmd_up "$@" ;;
     run) cmd_run "$@" ;;
     view) cmd_view "$@" ;;
-    down | status | memory | memory-compare | import | data | sites) sync_bin; remote "$sub" "$@" ;;
+    down | status | memory | memory-compare | import | data) sync_bin; remote "$sub" "$@" ;;
+    sites)
+      sync_bin
+      remote sites "$@"
+      [[ -n ${KENSHOBA_HOST:-} || ${KENSHOBA_ROUTE:-} == pc || ! -x $auto ]] || "$auto" _sites # DGX に立っている番号
+      ;;
     follow) cmd_follow ;;
     release) cmd_release ;;
     refresh-data) cmd_refresh ;;
