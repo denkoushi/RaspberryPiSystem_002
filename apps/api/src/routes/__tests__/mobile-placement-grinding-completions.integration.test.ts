@@ -85,13 +85,16 @@ async function boardItem() {
   return item!;
 }
 
-async function saveFirstProcess(state: 'excluded' | 'arrived', time?: number, expectedFirstProcessState: 'excluded' | 'arrived' | null = null) {
+async function saveFirstProcess(state: 'excluded' | 'arrived', time?: number, expectedFirstProcessState: 'excluded' | 'arrived' | null = null,
+  operationId?: string) {
   const { withBoardActor } = await import('../../services/production-schedule/grinding-planning-board/target-changes.js');
   const { updateGrindingPlanningBoardFirstProcessArrival } = await import('../../services/production-schedule/grinding-planning-board/write-arrival.js');
   const { itemId, itemRevision } = await currentItem();
   const headers = time === undefined ? {} : { [BOARD_OPERATED_AT]: String(time) };
   return withBoardActor({ headers }, siteKey, 'first-process-arrival', () =>
-    updateGrindingPlanningBoardFirstProcessArrival({ siteKey, itemId, itemRevision, state, expectedFirstProcessState }));
+    updateGrindingPlanningBoardFirstProcessArrival({ siteKey, itemId, itemRevision, state, expectedFirstProcessState },
+      operationId ? { siteKey, clientDeviceId: siteKey, operationId, operationType: 'first-process-arrival', routePath: 'test',
+        expected: {}, requestHash: operationId, replayed: false, responseStatus: 200 } : undefined));
 }
 
 async function verifyAt(time: number) {
@@ -271,6 +274,24 @@ describe.skipIf(!dedicated)('grinding completion ledger (real Postgres)', () => 
     await saveArrival(false, time + 5000);
     expect(await delayedScan(await scanner('A'), time)).toMatchObject(changedAfterScan);
     expect(await prisma.productionScheduleGrindingPlanningBoardArrival.count({ where: { siteKey } })).toBe(0);
+  });
+
+  it('does not mark the next process when the scanned one was completed before the delivery', async () => {
+    await prisma.csvDashboardRow.create({ data: { csvDashboardId, occurredAt: new Date(), dataHash: `${siteKey}-next`,
+      rowData: { FSEIBAN: fseiban, FHINCD: 'PART', FSIGENCD: '581', FKOJUN: '2', ProductNo: orderNumber } } });
+    const time = Date.now() - 20_000;
+    await saveFirstProcess('arrived', time - 5000);
+    await send('complete', 'done', 'B', time + 5000);
+    expect(await delayedScan(await scanner('A'), time))
+      .toMatchObject({ resolutionStatus: 'UNRESOLVED', arrival: { reason: 'PROCESS_COMPLETED_AFTER_SCAN' } });
+    expect(await prisma.productionScheduleGrindingPlanningBoardArrival.count({ where: { siteKey } })).toBe(0);
+  });
+
+  it('rejects a cancellation older than a rescan of the arrived process', async () => {
+    const time = Date.now() - 20_000;
+    await delayedScan(await scanner('A'), time);
+    await delayedScan(await scanner('B'), time + 4000);
+    await expect(saveFirstProcess('excluded', time + 2000, 'arrived', randomUUID())).rejects.toMatchObject({ code: 'STALE_PLANNING_BOARD' });
   });
 
   describe.each(['row', 'piece'])('%s', kind => {
