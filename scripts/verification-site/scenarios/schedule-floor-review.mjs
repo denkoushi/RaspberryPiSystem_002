@@ -129,12 +129,14 @@ await S('F3', '負荷平準化で超過分を別の資源に移管し、1つ戻�
   const bar = page.getByTestId('load-balancing-scenario-bar');
   const auto = button(page, '自動選定');
   const undo = button(page, '1つ戻す');
+  const transfer = page.getByTestId('load-balancing-cell-detail').getByText(/→ 034/);
   await auto.click();
-  await page.getByTestId('load-balancing-cell-detail').getByText(/→ 034/).waitFor();
+  await transfer.waitFor();
   const result = await bar.textContent();
   expect(result.includes('移管 1 · 30H') && result.includes('10 → 0H'), '移管の件数・時間か超過計が違う');
   await undo.click();
   await bar.getByText('—', { exact: true }).waitFor();
+  expect(!await transfer.isVisible(), '取り消した移管先が明細に残る');
   expect(await undo.isDisabled() && await auto.isEnabled(), '取り消しても超過または履歴が元に戻らない');
 });
 
