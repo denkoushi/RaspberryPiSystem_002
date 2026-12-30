@@ -167,6 +167,39 @@ describe('grinding arrival scans', () => {
     expect(await run()).toMatchObject({ resolutionStatus: 'RESOLVED', arrival: { itemId: buildGrindingPlanningBoardRowItemId(rows[1]!.rowData) } });
   });
 
+  const laterCompletion = (id: string) => mocks.tx.$queryRaw.mockImplementation((async (sql: TemplateStringsArray, _site: string, keys: string[]) =>
+    String(sql).includes('PlanningBoardTargetChange')
+      ? keys.filter(key => key === boardTarget('completion', id)).map(targetKey => ({ targetKey })) : []) as never);
+  const completedThenOpen = () => new Map([['one', item('one', '10', true)], ['two', item('two', '20')]]);
+
+  it.each([['after', 'one'], ['before', 'none']])('handles a completion recorded %s the scan', async (when, changed) => {
+    mocks.projection.mockResolvedValue({ byItemId: completedThenOpen() });
+    laterCompletion(changed);
+    expect(await run()).toMatchObject(when === 'after'
+      ? { resolutionStatus: 'UNRESOLVED', arrival: { reason: 'PROCESS_COMPLETED_AFTER_SCAN' } }
+      : { resolutionStatus: 'RESOLVED', arrival: { itemId: 'two' } });
+    expect(arrival.create).toHaveBeenCalledTimes(when === 'after' ? 0 : 1);
+    expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('PlanningBoardTargetChange')))
+      .toHaveLength(when === 'after' ? 0 : 1);
+  });
+
+  it('leaves the scan unresolved when a split piece was completed after it', async () => {
+    mocks.pieces.mockResolvedValue([{ fseiban: 'S' }]);
+    mocks.projection.mockImplementation(async ({ allowPieceParent }) => ({ byItemId: allowPieceParent ? completedThenOpen()
+      : new Map([['piece:x', { ...item('piece:x', '10', true), parentItemId: 'one' }]]) }));
+    laterCompletion('piece:x');
+    expect(await run()).toMatchObject({ resolutionStatus: 'UNRESOLVED', arrival: { reason: 'PROCESS_COMPLETED_AFTER_SCAN' } });
+    expect(arrival.create).not.toHaveBeenCalled();
+  });
+
+  it('records the time of a rescan of an already arrived process', async () => {
+    arrival.findFirst.mockResolvedValue({ arrivalDate: new Date('2020-01-01') });
+    arrival.findMany.mockResolvedValue([{ itemKey: 'r' }]);
+    await run();
+    const changes = mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('PlanningBoardTargetChange'));
+    expect(changes.map((call) => call[5])).toEqual([[boardTarget('arrival', 'r')]]);
+  });
+
   const purchase = { seiban: 'S ', purchasePartCodeMatchKey: 'PART', purchasePartCodeNormalized: 'PART', purchasePartName: '足' };
   const purchaseRows = [
     { rowId: 'r', productNo: '0000012345', fhincd: 'PART-001', fsigencd: 'G1' },

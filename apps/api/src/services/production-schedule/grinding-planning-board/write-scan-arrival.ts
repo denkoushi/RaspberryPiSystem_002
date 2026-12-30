@@ -70,8 +70,9 @@ export function grindingScanItems(items: Iterable<GrindingPlanningBoardItem>, ma
 }
 
 // The arrival target: the smallest incomplete grinding process. A purchase order cannot tell two live ProductNos apart.
-function selectGrindingScanArrivalItem(items: Iterable<GrindingPlanningBoardItem>, matchesProductNo: (value: string) => boolean, policy: GrindingPolicy) {
-  const open = grindingScanItems(items, matchesProductNo, policy).filter((entry) => !entry.isCompleted);
+function selectGrindingScanArrivalItem(items: Iterable<GrindingPlanningBoardItem>, matchesProductNo: (value: string) => boolean, policy: GrindingPolicy,
+  isOpen = (entry: GrindingPlanningBoardItem) => !entry.isCompleted) {
+  const open = grindingScanItems(items, matchesProductNo, policy).filter(isOpen);
   if (new Set(open.map((entry) => entry.productNo.trim())).size > 1) return null;
   return open[0] ?? null;
 }
@@ -109,6 +110,20 @@ async function resolveGrindingScanArrivalItem(
     client, siteKey, sourceRowIds: source.sourceRowIds, itemIds: [], policy: source.policy, allowPieceParent: true
   });
   return { current, item: selectGrindingScanArrivalItem(current.byItemId.values(), source.matchesProductNo, source.policy) };
+}
+
+/** The completed items whose completion (their own or a split piece's) was recorded after this scan. */
+async function readCompletedAfterScan(client: Prisma.TransactionClient, siteKey: string, source: GrindingScanArrivalSource,
+  items: Iterable<GrindingPlanningBoardItem>, hasPieces: boolean) {
+  const completed = grindingScanItems(items, source.matchesProductNo, source.policy).filter((entry) => entry.isCompleted);
+  if (!completed.length) return new Set<string>();
+  const pieces = hasPieces ? [...(await resolveCurrentProjectionInTransaction({
+    client, siteKey, sourceRowIds: source.sourceRowIds, itemIds: [], policy: source.policy
+  })).byItemId.values()] : [];
+  const owners = new Map(completed.flatMap(({ itemId }) =>
+    [itemId, ...pieces.filter((piece) => piece.parentItemId === itemId).map((piece) => piece.itemId)]
+      .map((id) => [boardTarget('completion', id), itemId] as const)));
+  return new Set((await laterChanges(client, siteKey, [...owners.keys()])).map((key) => owners.get(key)!));
 }
 
 export const arrivalItemKey = (item: GrindingPlanningBoardItem) => item.parentItemId ?? item.itemId;
@@ -232,6 +247,12 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
       // The board projection owns completion (local progress OR external completion).
       const { current, item } = await resolveGrindingScanArrivalItem(client, siteKey, source);
       if (!item) return unresolved();
+      // A late delivery must not move on to the next process when this one was still open at scan time.
+      const completedLater = await readCompletedAfterScan(client, siteKey, source, current.byItemId.values(), pieceKeys.length > 0);
+      if (completedLater.size && selectGrindingScanArrivalItem(current.byItemId.values(), source.matchesProductNo, policy,
+        (entry) => !entry.isCompleted || completedLater.has(entry.itemId))?.itemId !== item.itemId) {
+        return unresolved('PROCESS_COMPLETED_AFTER_SCAN');
+      }
       const [arrival] = await enrichRowsWithProcessArrival([{
         id: item.itemId, sourceRowId: item.sourceRowId,
         rowData: { FSEIBAN: item.fseiban, FHINCD: item.fhincd, ProductNo: item.productNo, FKOJUN: item.processOrder }
@@ -269,7 +290,8 @@ export async function applyGrindingPlanningBoardScanArrival(params: {
           written = { table: 'arrival', id: created.id };
         }
       }
-      await recordChanges(client, siteKey, kind, notArrived.map((entry) => boardTarget(kind, entry.itemId)));
+      // A rescan also counts, so an older cancellation delivered later cannot remove the arrival.
+      await recordChanges(client, siteKey, kind, group.map((entry) => boardTarget(kind, entry.itemId)));
       return { written, resolutionStatus: 'RESOLVED' as const, arrival: {
         productNo, siteKey, itemId: item.itemId, itemKey: key.itemKey, isFirstProcess: Boolean(arrival?.isFirstProcess),
         ...(params.edgeRecord ? { resourceCd: normalizeProductionScheduleResourceCd(item.originalResourceCd ?? '') } : {})
@@ -367,6 +389,11 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
     const group = await readArrivalGroup(client, siteKey, sourceRowId, itemKey, policy, pieceKeys.length > 0, current);
     const isFirstProcess = written.table === 'firstProcess';
     const notArrivedBefore = new Set(await readNotArrived(client, siteKey, isFirstProcess, group));
+    const kind = isFirstProcess ? 'first-process-arrival' : 'arrival';
+    // Another device's rescan keeps this record, so an undo pressed before that rescan must not remove it.
+    if ((await laterChanges(client, siteKey, group.filter((entry) => !notArrivedBefore.has(entry)).map((entry) => boardTarget(kind, entry.itemId)))).length) {
+      throw cannotUndo('この着はあとから変更されています', 'HAIZEN_SCAN_ARRIVAL_CHANGED');
+    }
     let removed: number;
     if (written.table === 'arrival') {
       ({ count: removed } = await client.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where: { id: written.id } }));
@@ -378,7 +405,6 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
         : await firstProcess.deleteMany({ where }));
     }
     if (!removed) throw cannotUndo('この着はあとから変更されています', 'HAIZEN_SCAN_ARRIVAL_CHANGED');
-    const kind = written.table === 'arrival' ? 'arrival' : 'first-process-arrival';
     // Only an item this undo took the arrival from changed: not one that keeps its own, nor one that had none.
     const changed = (await readNotArrived(client, siteKey, isFirstProcess, group)).filter((entry) => !notArrivedBefore.has(entry));
     await recordChanges(client, siteKey, kind, changed.map((entry) => boardTarget(kind, entry.itemId)));
