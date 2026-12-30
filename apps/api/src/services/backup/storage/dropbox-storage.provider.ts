@@ -8,6 +8,8 @@ import { logger } from '../../../lib/logger.js';
 import { getString, isRecord, toErrorInfo } from '../../../lib/type-guards.js';
 import { DropboxOAuthService } from '../dropbox-oauth.service.js';
 
+export class DropboxFileNotFoundError extends Error {}
+
 /**
  * Dropbox APIを使用したストレージプロバイダー。
  * 標準のCA検証とホスト名検証、TLS 1.2以上で通信し、リトライロジックを実装。
@@ -248,7 +250,11 @@ export class DropboxStorageProvider implements StorageProvider, LargeFileUploadP
           const errorTag = this.getDropboxTag(error) || 'not_found';
           const errorSummary = this.getDropboxErrorSummary(error) || 'File not found';
           logger?.error({ path: fullPath, errorTag, errorSummary }, '[DropboxStorageProvider] File not found');
-          throw new Error(`Backup file not found in Dropbox: ${fullPath}. Error: ${errorSummary}`);
+          const message = `Backup file not found in Dropbox: ${fullPath}. Error: ${errorSummary}`;
+          if (this.getNestedDropboxErrorTags(error).includes('not_found') || errorSummary.startsWith('path/not_found/')) {
+            throw new DropboxFileNotFoundError(message);
+          }
+          throw new Error(message);
         }
         
         // レート制限エラー（429）の場合、リトライ

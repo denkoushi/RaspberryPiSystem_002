@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { recordRestoreFailure, resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { recordRestoreFailure, recordRestoreSuccess, resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -9,6 +9,8 @@ import { z } from 'zod';
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
+import { DATABASE_BACKUP_EXTENSION } from '../../services/backup/backup-source-match.js';
+import { DropboxFileNotFoundError } from '../../services/backup/storage/dropbox-storage.provider.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
 import { BackupHistoryService } from '../../services/backup/backup-history.service.js';
 import { BackupTargetFactory } from '../../services/backup/backup-target-factory.js';
@@ -135,9 +137,8 @@ export async function registerBackupRestoreDropboxRoutes(
       try {
         backupData = await dropboxProvider.download(actualBackupPath);
       } catch (error) {
-        if (targetKind !== 'database' || targetSource !== filename ||
-            !(error instanceof Error) || !error.message.includes('Error: path/not_found/')) throw error;
-        actualBackupPath = normalizedBackupPath + '.sql.gz';
+        if (targetKind !== 'database' || targetSource !== filename || !(error instanceof DropboxFileNotFoundError)) throw error;
+        actualBackupPath = normalizedBackupPath + DATABASE_BACKUP_EXTENSION;
         backupData = await dropboxProvider.download(actualBackupPath);
       }
 
@@ -186,25 +187,14 @@ export async function registerBackupRestoreDropboxRoutes(
           overwrite: true,
         });
 
-        // DB全体の復元後は開始時の行が消えるので、完了した履歴を一度に書き込む。
         databaseRestored = targetKind === 'database';
-        const summary = {
+        const historyId = await recordRestoreSuccess(historyService, preHistoryId, 'dropbox', {
           targetKind,
           targetSource,
           sizeBytes: backupData.length,
           hash: body.verifyIntegrity ? (await import('../../services/backup/backup-verifier.js')).BackupVerifier.calculateHash(backupData) : undefined,
           path: actualBackupPath,
-        };
-        let historyId = preHistoryId;
-        if (databaseRestored) {
-          historyId = await historyService.createHistory({
-            operationType: BackupOperationType.RESTORE,
-            targetKind, targetSource, storageProvider: 'dropbox', completedSummary: summary,
-          });
-        } else {
-          await historyService.completeHistory(preHistoryId, summary);
-        }
-
+        });
         return reply.status(200).send({ success: result.success, timestamp: result.timestamp, historyId });
       } else {
         // restoreメソッドが実装されていない場合は汎用的なリストア（ファイルとして保存）
@@ -246,7 +236,7 @@ export async function registerBackupRestoreDropboxRoutes(
       }
 
       // ファイルが見つからない場合のエラーメッセージを改善
-      if (errorMessage.includes('not found') || errorMessage.includes('Backup file not found')) {
+      if (error instanceof DropboxFileNotFoundError) {
         throw new ApiError(
           404,
           `Backup file not found: ${body.backupPath}. Please check the backup path and ensure the file exists in Dropbox.`

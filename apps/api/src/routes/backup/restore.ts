@@ -1,4 +1,4 @@
-import { recordRestoreFailure, resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { recordRestoreFailure, recordRestoreSuccess, resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -93,7 +93,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
       backupPath: body.backupPath,
       storageProvider: body.storage?.provider || 'local',
     };
-    let historyId = await historyService.createHistory(historyParams);
+    const historyId = await historyService.createHistory(historyParams);
     let databaseRestored = false;
 
     try {
@@ -125,18 +125,14 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
           overwrite: true,
         });
 
-        const summary = { targetKind, targetSource, path: body.backupPath };
-        if (targetKind === 'database') {
-          databaseRestored = true;
-          historyId = await historyService.createHistory({ ...historyParams, completedSummary: summary });
-        } else {
-          await historyService.completeHistory(historyId, summary);
-        }
-
+        databaseRestored = targetKind === 'database';
+        const completedId = await recordRestoreSuccess(historyService, historyId, historyParams.storageProvider, {
+          targetKind, targetSource, path: body.backupPath
+        });
         return reply.status(200).send({
           success: result.success,
           timestamp: result.timestamp,
-          historyId,
+          historyId: completedId,
         });
       } else {
         // restoreメソッドが実装されていない場合は通常の処理を実行

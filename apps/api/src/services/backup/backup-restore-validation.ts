@@ -4,7 +4,28 @@ import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { decryptBackupIfEncrypted, isEncryptedBackup, loadBackupEncryptionKey } from './storage/backup-encryption.js';
-import type { BackupHistoryService } from './backup-history.service.js';
+import { stripDatabaseBackupExtension } from './backup-source-match.js';
+import type { BackupHistoryService, BackupSummary } from './backup-history.service.js';
+
+export async function recordRestoreSuccess(
+  history: BackupHistoryService,
+  historyId: string,
+  storageProvider: string,
+  summary: BackupSummary & { targetKind: string; targetSource: string; path: string }
+): Promise<string> {
+  // DB全体の復元後は開始時の行が消えるので、完了した履歴を一度に書き込む。
+  if (summary.targetKind === 'database') {
+    return history.createHistory({
+      operationType: BackupOperationType.RESTORE,
+      targetKind: summary.targetKind,
+      targetSource: summary.targetSource,
+      storageProvider,
+      completedSummary: summary
+    });
+  }
+  await history.completeHistory(historyId, summary);
+  return historyId;
+}
 
 export async function recordRestoreFailure(
   history: BackupHistoryService, historyId: string, error: unknown, databaseRestored: boolean
@@ -23,7 +44,7 @@ export async function recordRestoreFailure(
 
 export function resolveRestoreSource(kind: string, filename: string): string {
   if (kind === 'database') {
-    const name = filename.replace(/\.sql(?:\.gz)?$/, '');
+    const name = stripDatabaseBackupExtension(filename);
     if (!name.trim()) throw new ApiError(400, '復元対象のデータベース名がありません');
     return name;
   }

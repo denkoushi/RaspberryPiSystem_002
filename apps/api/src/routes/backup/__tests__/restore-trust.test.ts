@@ -20,7 +20,8 @@ vi.mock('../../../services/backup/backup-config.loader.js', () => ({
 vi.mock('../../../services/backup/dropbox-oauth.service.js', () => ({
   DropboxOAuthService: class { refreshAccessToken = mocks.refresh; }
 }));
-vi.mock('../../../services/backup/storage/dropbox-storage.provider.js', () => ({
+vi.mock('../../../services/backup/storage/dropbox-storage.provider.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../services/backup/storage/dropbox-storage.provider.js')>(),
   DropboxStorageProvider: class { list = mocks.list; download = mocks.download; }
 }));
 vi.mock('../../../services/backup/storage/local-storage.provider.js', async importOriginal => ({
@@ -43,6 +44,7 @@ vi.mock('../../../services/backup/pre-restore-backup.service.js', () => ({ runPr
 import { initializeCsvImporters } from '../../../services/imports/index.js';
 import { registerBackupRestoreRoutes } from '../restore.js';
 import { registerBackupRestoreDropboxRoutes } from '../restore-dropbox.js';
+import { DropboxFileNotFoundError } from '../../../services/backup/storage/dropbox-storage.provider.js';
 import { encryptBackup } from '../../../services/backup/storage/backup-encryption.js';
 import { ApiError } from '../../../lib/errors.js';
 
@@ -304,7 +306,7 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
   if (url.endsWith('from-dropbox')) {
     it('only tries the compressed name when the specified extensionless backup is missing', async () => {
       const backupPath = 'database/snapshot/db';
-      mocks.download.mockRejectedValueOnce(new Error('Backup file not found in Dropbox: db. Error: path/not_found/...'))
+      mocks.download.mockRejectedValueOnce(new DropboxFileNotFoundError('missing'))
         .mockResolvedValueOnce(encryptBackup(key, data));
       expect((await restore({ backupPath })).statusCode).toBe(200);
       expect(mocks.download.mock.calls).toEqual([[backupPath], [backupPath + '.sql.gz']]);
@@ -313,8 +315,8 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
       }));
     });
 
-    it('does not switch backups when the named download fails for another reason', async () => {
-      mocks.download.mockRejectedValueOnce(new Error('network unavailable')).mockResolvedValue(encryptBackup(key, data));
+    it.each(['network unavailable', 'Error: path/not_found/...'])('does not switch backups based on error text: %s', async message => {
+      mocks.download.mockRejectedValueOnce(new Error(message)).mockResolvedValue(encryptBackup(key, data));
       expect((await restore({ backupPath: 'database/snapshot/db' })).statusCode).toBe(500);
       expect(mocks.download).toHaveBeenCalledExactlyOnceWith('database/snapshot/db');
       expect(mocks.restore).not.toHaveBeenCalled();
