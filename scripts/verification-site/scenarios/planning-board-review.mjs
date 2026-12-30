@@ -1005,28 +1005,30 @@ await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用'
   softExpect(switchWrites === 0, `並べ方の切り替えの間に書き込みが ${switchWrites} 件送られた`);
   if (dev.local) softExpect((await outboxIds(dev.page, dev.key)).length === 0, '並べ方の切り替えの間に送信待ちができた');
   let last = '2台に均す';
-  if (sigs[last] === sig0) { last = METHODS.find((x) => sigs[x] !== sig0); await method(last).click(); await until(`「${last}」の並び`, () => boardSig(p), (s) => s === sigs[last], 15_000); }
+  const start = J(pair.map((lane) => before.order.get(lane)));
+  if (orders[last] === start) { last = METHODS.find((x) => orders[x] !== start); await method(last).click(); await until(`「${last}」の並び`, () => boardSig(p), (s) => s === sigs[last], 15_000); }
   note(id, `${cd} の2台表示で「${last}」を適用`);
   await shot(dev, id, 'preview');
-  const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? sig0 : sigs[last];
+  const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? start : orders[last];
   note(id, `3通りの案の並びは ${new Set(Object.values(orders)).size} 種類(全部の棒で比べた)`);
   let m = await mark(dev);
   await p.getByRole('button', { name: '適用', exact: true }).click();
   await cmp.waitFor({ state: 'detached', timeout: 30_000 });
   await settledAny(id, dev, m);
-  softExpect((await stableSig(id, '適用', p)) === want, '「適用」の後の並びが、最後に選んだ比較の並びと違う');
+  softExpect((await stableSig(id, '適用', p)) === sigs[last], '「適用」の後の並びが、最後に選んだ比較の並びと違う');
   const applied = await pairNg(pair, '適用');
-  softExpect(J(pair.map((lane) => applied.order.get(lane))) === orders[last], '「適用」の後の全部の棒の並びが、最後に選んだ案と違う');
+  softExpect(J(pair.map((lane) => applied.order.get(lane))) === want, '「適用」の後の全部の棒の並びが、最後に選んだ案と違う');
   { const { ng, counts, lanes } = applied; const moved = [...lanes].filter(([k, lane]) => before.lanes.has(k) && before.lanes.get(k) !== lane).length;
     note(id, `「${last}」で加工機が変わった棒 ${moved} 本`);
-    if (last === '2台に均す') softExpect(moved > 0, '「2台に均す」を適用しても、加工機の変わった棒が DB に無い');
+    const plan = JSON.parse(orders[last]).flatMap((keys, n) => keys.filter((k) => before.lanes.has(k) && before.lanes.get(k) !== pair[n])).length;
+    softExpect(moved === plan, `案で加工機が変わる棒は ${plan} 本なのに、適用の後の DB では ${moved} 本`);
     expect(counts.some((n) => n > 1), '流せず: 適用の後、DB の順位と比べられる棒が無い'); softExpect(!ng.length, `適用の後、DB が画面と違う(${ng.join(',')})`); }
   m = await mark(dev);
   await undoBtn(p).click();
   await settledAny(id, dev, m);
   await until('戻った画面', () => boardSig(p), (s) => s === sig0, 60_000).catch(() => softExpect(false, '「戻す」で元の並びに戻らない'));
   { const { ng, lanes, order } = await pairNg(pair, '戻す');
-    softExpect(J(pair.map((lane) => order.get(lane))) === J(pair.map((lane) => before.order.get(lane))), '「戻す」の後の全部の棒の並びが、適用の前と違う');
+    softExpect(J(pair.map((lane) => order.get(lane))) === start, '「戻す」の後の全部の棒の並びが、適用の前と違う');
     softExpect(J([...lanes].sort()) === J([...before.lanes].sort()), '戻すの後、DB の加工機が適用の前と違う'); softExpect(!ng.length, `戻すの後、DB が画面と違う(${ng.join(',')})`); }
 });
 
