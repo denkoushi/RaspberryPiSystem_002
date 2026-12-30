@@ -63,7 +63,7 @@ export function QuickAddDialog({
 
   const [source, setSource] = useState<Source>('page');
   const [name, setName] = useState('');
-  const [nameTouched, setNameTouched] = useState(false);
+  const nameTouched = useRef(false);
   const [targets, setTargets] = useState<string[]>([]);
   const [when, setWhen] = useState<QuickWhen>(DEFAULT_QUICK_WHEN);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +74,7 @@ export function QuickAddDialog({
   const [capturedPath, setCapturedPath] = useState<string | null>(null);
   const [hideSelectors, setHideSelectors] = useState<string[]>([]);
   const [isCapturing, setIsCapturing] = useState(false);
+  const captureRequest = useRef(0);
 
   const [file, setFile] = useState<File | null>(null);
   const fileCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -83,10 +84,12 @@ export function QuickAddDialog({
 
   // 開くたびに初期状態へ戻す
   useEffect(() => {
+    captureRequest.current += 1;
+    setIsCapturing(false);
     if (!isOpen) return;
     setSource('page');
     setName('');
-    setNameTouched(false);
+    nameTouched.current = false;
     setTargets([]);
     setWhen(DEFAULT_QUICK_WHEN);
     setError(null);
@@ -119,7 +122,18 @@ export function QuickAddDialog({
   }, [file, isImageFile]);
 
   const suggestName = (value: string) => {
-    if (!nameTouched) setName(value);
+    if (!nameTouched.current) setName(value);
+  };
+
+  const changePath = (value: string) => {
+    captureRequest.current += 1;
+    setIsCapturing(false);
+    setPath(value);
+    setPreview(null);
+    setCapturedPath(null);
+    setHideSelectors([]);
+    setError(null);
+    if (!nameTouched.current) setName('');
   };
 
   const capture = async (nextHide: string[] | null) => {
@@ -128,6 +142,7 @@ export function QuickAddDialog({
       setError(normalized.reason);
       return;
     }
+    const request = ++captureRequest.current;
     const trimmed = normalized.path;
     setPath(trimmed);
     setIsCapturing(true);
@@ -137,16 +152,18 @@ export function QuickAddDialog({
         { path: trimmed, ...VIEWPORT, waitMode: 'network_idle', waitSeconds: 3, hideSelectors: nextHide ?? [], clipSelector: null },
         { autoHideLandmarks: nextHide === null },
       );
+      if (request !== captureRequest.current) return;
       setPreview(result);
       setCapturedPath(trimmed);
       setHideSelectors(nextHide ?? result.autoHiddenSelectors);
       if (result.pageTitle) suggestName(result.pageTitle);
     } catch (err) {
+      if (request !== captureRequest.current) return;
       setPreview(null);
       setCapturedPath(null);
       setError(getApiErrorMessage(err, 'ページを撮れませんでした'));
     } finally {
-      setIsCapturing(false);
+      if (request === captureRequest.current) setIsCapturing(false);
     }
   };
 
@@ -233,7 +250,14 @@ export function QuickAddDialog({
             ['board', 'ボード'],
           ] as Array<[Source, string]>
         ).map(([value, label]) => (
-          <button key={value} type="button" className="sh-quick-source" aria-pressed={source === value} onClick={() => { setSource(value); setError(null); }}>
+          <button key={value} type="button" className="sh-quick-source" aria-pressed={source === value} onClick={() => {
+            if (value !== source) {
+              captureRequest.current += 1;
+              setIsCapturing(false);
+              setSource(value);
+            }
+            setError(null);
+          }}>
             {label}
           </button>
         ))}
@@ -261,7 +285,7 @@ export function QuickAddDialog({
                   placeholder="/admin/..."
                   autoComplete="off"
                   spellCheck={false}
-                  onChange={(e) => setPath(e.target.value)}
+                  onChange={(e) => changePath(e.target.value)}
                 />
                 <button type="submit" className="sh-btn" disabled={isCapturing}>
                   {isCapturing ? '撮っています…' : preview && capturedPath === path.trim() ? '撮り直す' : '撮る'}
@@ -357,7 +381,7 @@ export function QuickAddDialog({
               maxLength={80}
               onChange={(e) => {
                 setName(e.target.value);
-                setNameTouched(true);
+                nameTouched.current = true;
               }}
             />
           </div>
