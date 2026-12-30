@@ -54,7 +54,7 @@ describe('internal schedule minutes parser', () => {
   });
 
   it.each(['other', 'moved', 'missing', 'hidden', 'interrupted', 'partial', 'partial before', 'hidden before',
-    'duplicate before', 'duplicate after', 'no first key', 'no prior header'])(
+    'duplicate before', 'duplicate after', 'hidden first key', 'no first key', 'no prior header'])(
     'does not borrow uncertain columns for a section (%s)', async (kind) => {
       const { workbook, sheet } = fixture();
       if (kind === 'no prior header') sheet.getRow(3).hidden = true;
@@ -63,6 +63,7 @@ describe('internal schedule minutes parser', () => {
       if (kind === 'duplicate before') sheet.getCell('E3').value = '部品';
       sheet.addRow([kind === 'other' ? '【別区分】' : '【外注組立】']);
       if (kind === 'no first key') sheet.addRow([null, '見出しのない行']);
+      if (kind === 'hidden first key') sheet.addRow(['ZX000003']).hidden = true;
       sheet.addRow(['ZX000001', null, null, null, null, '11/17', '11/27']);
       if (kind === 'interrupted') sheet.addRow(['【別区分】']);
       if (kind === 'partial') sheet.addRow(['製番']);
@@ -77,6 +78,30 @@ describe('internal schedule minutes parser', () => {
       expect(result.blocks.map((block) => block.seiban)).not.toContain('ZX000001');
     }
   );
+
+  it('does not infer a layout from a key merged into the first row from above', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['区分', '製番', '部品']);
+    sheet.addRow(['【外注組立】', 'ZX000001']);
+    sheet.addRow([null, null, '11/16']);
+    sheet.mergeCells('B6:B7');
+    sheet.addRow([null, 'ZX000002', '11/17']);
+    sheet.addRow(['区分', '製番', '部品']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.map((block) => block.seiban)).toEqual(['BA1SB203']);
+  });
+
+  it('retains the conflict warnings when outsourced assembly disagrees with another section', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow(['BA1SB203', null, null, null, null, '11/19']);
+    sheet.addRow(['製番', null, null, null, null, '部品']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.map((block) => block.seiban)).toEqual(['BA1SB202']);
+    expect(result.warnings.map((warning) => warning.code)).toEqual(['DUPLICATE_SEIBAN', 'DUPLICATE_SEIBAN']);
+  });
 
   it('selects only the latest normalized result sheet, even with a newer preliminary sheet', async () => {
     const { workbook } = fixture('1030結果');

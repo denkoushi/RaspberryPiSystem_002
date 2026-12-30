@@ -69,8 +69,8 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   // Only this subsection omits its header. Both surrounding tables must agree on the layout.
   const continuesTable = (row: number, previous: Columns) => {
     if (row >= sheet.rowCount || sheet.getRow(row + 1).hidden) return false;
-    const firstKey = normalize(cellText(sheet.getCell(row + 1, previous.seiban))).toUpperCase();
-    if (!seibanPattern.test(firstKey)) return false;
+    const firstKey = sheet.getCell(row + 1, previous.seiban);
+    if (firstKey.master.address !== firstKey.address || !seibanPattern.test(normalize(cellText(firstKey)).toUpperCase())) return false;
     const matchesNearestHeader = (step: -1 | 1) => {
       for (let index = row + step; index >= 1 && index <= sheet.rowCount; index += step) {
         if (sectionPattern.test(compact(sheet.getCell(index, 1)))) return false;
