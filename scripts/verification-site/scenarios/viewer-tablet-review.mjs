@@ -59,8 +59,9 @@ const pointButtons = (p) => p.getByRole('group', { name: '測定点の一覧' })
 const saveBtn = (p) => p.getByRole('button', { name: '入力を保存' });
 const completeBtn = (p) => p.getByRole('button', { name: '自主検査を完了' });
 const keypad = (p) => p.getByRole('group', { name: '数字キー' });
+const keypadKey = (p, ch) => keypad(p).getByRole('button', { name: ch === '-' ? '−' : ch, exact: true });
 async function typeValue(p, value) {
-  for (const ch of String(value)) await keypad(p).getByRole('button', { name: ch === '-' ? '−' : ch, exact: true }).click();
+  for (const ch of String(value)) await keypadKey(p, ch).click();
 }
 /** 点 index に値を入れて「次へ」で確定。公差外なら確認の窓で「公差外のまま進む」 */
 async function commitPoint(p, index, value, { ng = false } = {}) {
@@ -418,15 +419,15 @@ async function openEditor(id, tid) {
   await timed(id, '編集画面を開いて測定点が出るまで', () => strip(dev.page).first().waitFor({ timeout: 60_000 }));
   return dev;
 }
-/** 点1の上限公差を delta 足す(テンキーで) */
-async function bumpUpper(p, delta = 0.01) {
+/** 点1の上限公差を delta 足す(テンキーで)。type は打ち方(文字の列を受け取る) */
+async function bumpUpper(p, delta = 0.01, type = (chars) => typeValue(p, chars)) {
   await strip(p).first().click();
   const u = p.getByLabel('上限公差');
   await until('上限公差', () => u.inputValue(), (v) => v !== '', 10_000);
   const next = String(Number((Number(await u.inputValue()) + delta).toFixed(3)));
   await u.click();
-  await keypad(p).getByRole('button', { name: 'C', exact: true }).click();
-  for (const ch of next) await keypad(p).getByRole('button', { name: ch === '-' ? '−' : ch, exact: true }).click();
+  await type('C');
+  await type(next);
   return next;
 }
 
@@ -929,7 +930,7 @@ async function fingerType(dev, chars, { overlap = false } = {}) {
   const keys = [...chars];
   let held = null, overlaps = 0;
   for (const [i, ch] of keys.entries()) {
-    const box = await keypad(dev.page).getByRole('button', { name: ch === '-' ? '−' : ch, exact: true }).boundingBox();
+    const box = await keypadKey(dev.page, ch).boundingBox();
     const point = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: i + 1 };
     if (!overlap) {
       await send('touchStart', [point]);
@@ -990,16 +991,12 @@ await S('V17', '検査図面の編集: テンキーを速く打つ', async (id) 
   const upperOf = async (tid) => (await sql(`select "upperLimit"::float8 as hi from "PartMeasurementTemplateItem" where "templateId" = $1 order by "sortOrder" limit 1`, [tid]))[0].hi;
   const dev = await openEditor(id, t.id);
   const p = dev.page;
-  await strip(p).first().click();
-  const u = p.getByLabel('上限公差');
-  await until('上限公差', () => u.inputValue(), (v) => v !== '', 10_000);
-  const next = String(Number((Number(await u.inputValue()) + 0.01).toFixed(3)));
-  await u.click();
-  await fingerType(dev, 'C');
-  const overlaps = await fingerType(dev, next, { overlap: true });
+  let overlaps = 0;
+  const next = await bumpUpper(p, 0.01, async (chars) => { overlaps += await fingerType(dev, chars, { overlap: true }); });
   expect(overlaps > 0, '流せず: 指が重なる打ち方が1回も作れない');
   await p.waitForTimeout(200);
-  expect((await u.inputValue()) === next, `上限公差の欄 ${await u.inputValue()} が打った ${next} と違う`);
+  const got = await p.getByLabel('上限公差').inputValue();
+  expect(got === next, `上限公差の欄 ${got} が打った ${next} と違う`);
   await saveD(p).click();
   await until('新しい版', () => versionCount(T), (n) => n > total0, 20_000);
   await p.waitForTimeout(1500);
