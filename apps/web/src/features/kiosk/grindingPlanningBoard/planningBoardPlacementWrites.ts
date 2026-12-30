@@ -136,7 +136,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
       movedIds: [item.itemId] }, moving, origin);
   }
 
-  function undo(origin: ResourceOrderSnapshot | undefined, done: () => void, legacy: () => void, pending: (id: string) => boolean) {
+  function undo(origin: ResourceOrderSnapshot | undefined, done: () => void, legacy: () => void, pending: (id: string) => boolean): true | OrderRefusal | undefined {
     if (!origin?.undoPlacement || !enabled()) return;
     const op = structuredClone(origin.undoPlacement);
     const refs = op.payload.placements.flatMap(g => g.items);
@@ -155,7 +155,7 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
       itemIds: [...moving.keys()], seibans: members.map(i => i.fseiban), affectsLoad: laneResources.length > 1,
       apply: display => display, save: async () => { fallback = true; return {}; },
       onSaved: () => { if (fallback) legacy(); else done(); }
-    }, op, moving) === true;
+    }, op, moving);
   }
   return { place, drop, undo };
 }
