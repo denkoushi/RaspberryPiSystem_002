@@ -743,18 +743,40 @@ it('checks a later minutes edit even after the original values return', async ()
   expect(stored!.decisions![0].comparisons).toMatchObject([{ serverTime: 30, accepted: false }]);
 });
 
-it.each([['PIECE_LIMIT_EXCEEDED', 1], ['PIECE_QUANTITY_CONFLICT', 0]])('tells once, before dropping it, that a split was refused with %s: %i', async (errorCode, told) => {
-  const refused = vi.fn();
+it.each([['PIECE_LIMIT_EXCEEDED', 400], ['PIECE_QUANTITY_CONFLICT', 400], ['COMPLETED_PIECE', 409], [undefined, 400],
+  ['SESSAKU_PIECES_CREATE_DISABLED', 403]] as const)('tells once, before dropping it, that the server refused a split with %s (%i)', async (errorCode, status) => {
+  const refused = vi.fn(), error = { response: { status, data: { errorCode } } };
   const store = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
   await store().enqueue({ ...base, operationType: 'piece/split', payload: { ...piece, quantities: [1, 1] }, targetIds: ['i'] });
-  send.mockRejectedValueOnce({ response: { status: 400, data: { errorCode } } });
+  send.mockRejectedValueOnce(error);
   await store().replay();
-  expect(refused.mock.calls.map(call => call[1])).toEqual(told ? ['limit'] : []);
+  expect(refused.mock.calls.map(call => call[1])).toEqual([{ error }]);
   await store().replay();
   await store().replay();
-  expect(refused).toHaveBeenCalledTimes(told);
+  expect(refused).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledTimes(1);
   expect(stored?.operations).toEqual([]);
+});
+
+it.each([['401', { response: { status: 401 } }], ['429', { response: { status: 429 } }], ['500', { response: { status: 500 } }],
+  ['a lost connection', new Error('network')]] as const)('tells nothing and keeps the edit to send again after %s', async (_name, error) => {
+  const refused = vi.fn();
+  const store = createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
+  await store.enqueue({ ...base, operationType: 'piece/split', payload: { ...piece, quantities: [1, 1] }, targetIds: ['i'] });
+  send.mockRejectedValueOnce(error);
+  await store.replay();
+  expect(refused).not.toHaveBeenCalled();
+  expect(stored?.operations).toHaveLength(1);
+});
+
+it('tells nothing about a refused setting', async () => {
+  const refused = vi.fn();
+  const store = createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
+  await store.enqueue({ ...base, operationType: 'resource-capacity', payload: { expectedSettingsVersion: 1, dailyHoursByResource: {}, runsThroughBreaksResources: [] }, targetIds: [] });
+  send.mockRejectedValueOnce({ response: { status: 400, data: {} } });
+  await store.replay();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(refused).not.toHaveBeenCalled();
 });
 
 const stale = { response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } };
@@ -781,7 +803,6 @@ it.each([
   ['one item is already pinned and the other is gone', pins, [{ ...three[0], orderPinned: true }], {}, stale, 1, 1],
   ['the moved item went to another machine', reorder, three.map(item => item.itemId === 'k' ? { ...item, effectiveResourceCd: 'B' } : item), { [boardTarget('order', 'k')]: 1 }, stale, 1, 1],
   ['the resend saves it', split, base.board.items, {}, stale, 0, 2],
-  ['a business error', split, base.board.items, {}, { response: { status: 400, data: { errorCode: 'PIECE_QUANTITY_CONFLICT' } } }, 0, 1],
   ['the reply is unconfirmed', split, [], {}, undefined, 0, 0]
 ] as const)('tells a conflict only when the edit lost to another change: %s', async (_name, request, items, times, error, told, sent) => {
   const refused = vi.fn();

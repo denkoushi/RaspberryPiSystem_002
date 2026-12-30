@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
+import { AxiosError, type AxiosResponse } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePieceChanges } from './usePlanningBoardPieceActions';
@@ -46,7 +47,16 @@ describe.each([['通常の端末', false], ['ローカル運用の端末', true]
     expect(local ? mocks.enqueue : mocks.split).toHaveBeenCalledTimes(1);
   });
 
-  it.each([['limit', '片は50までです'], ['conflict', 'ほかの変更と重なったため保存しませんでした']] as const)('送り待ちからの知らせ(%s)で理由を出す', (reason, message) => {
+  const refusal = (status: number, errorCode: string, message: string) => ({ error: new AxiosError('failed', undefined, undefined, undefined,
+    { status, data: { errorCode, message } } as AxiosResponse) });
+
+  it.each([
+    [refusal(400, 'PIECE_LIMIT_EXCEEDED', '片は50までです'), '片は50までです'],
+    [refusal(400, 'PIECE_QUANTITY_CONFLICT', '分割数量の合計が指示数と一致しません'), 'ほかの変更と重なったため保存しませんでした'],
+    [refusal(409, 'COMPLETED_ITEM', '完了済みの工程は変更できません'), '完了済みの工程は変更できません'],
+    [refusal(409, 'STALE_SESSAKU_PIECES', '片が変更されています'), 'ほかの変更と重なったため保存しませんでした'],
+    ['conflict', 'ほかの変更と重なったため保存しませんでした']
+  ] as const)('送り待ちからの知らせ(%s)で理由を出す', (reason, message) => {
     const unsubscribe = vi.fn();
     mocks.subscribeRefusal.mockReturnValue(unsubscribe);
     const view = render(pieces(2), local);
