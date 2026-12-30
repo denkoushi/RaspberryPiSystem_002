@@ -10,7 +10,6 @@ import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
-import type { BackupConfig } from '../../services/backup/backup-config.js';
 import { BackupHistoryService } from '../../services/backup/backup-history.service.js';
 import { BackupTargetFactory } from '../../services/backup/backup-target-factory.js';
 import type { BackupKind } from '../../services/backup/backup-types.js';
@@ -18,13 +17,6 @@ import { StorageProviderFactory } from '../../services/backup/storage-provider-f
 import { runPreRestoreBackup } from '../../services/backup/pre-restore-backup.service.js';
 
 const RESTORE_RATE_LIMIT = { max: 10, timeWindow: '1 minute' };
-
-type LegacyStorageOptions = NonNullable<BackupConfig['storage']['options']> & {
-  accessToken?: string;
-  refreshToken?: string;
-  appKey?: string;
-  appSecret?: string;
-};
 
 const restoreFromDropboxRequestSchema = z.object({
   backupPath: z.string().min(1, 'バックアップパスは必須です'),
@@ -67,11 +59,6 @@ export async function registerBackupRestoreDropboxRoutes(
       throw new ApiError(400, 'Dropbox storage provider is not configured');
     }
 
-    const accessToken = config.storage.options?.accessToken as string | undefined;
-    if (!accessToken) {
-      throw new ApiError(400, 'Dropbox access token is required in config file');
-    }
-
     // ストレージプロバイダーを作成（Factoryパターンを使用）
     const protocol = Array.isArray(request.headers['x-forwarded-proto'])
       ? request.headers['x-forwarded-proto'][0]
@@ -83,17 +70,15 @@ export async function registerBackupRestoreDropboxRoutes(
     // トークン更新コールバック
     const onTokenUpdate = async (newToken: string) => {
       const latest = await BackupConfigLoader.load();
-      (latest.storage.options ??= {});
-      // 旧キー（現行実装が参照している可能性あり）
-      const legacyOpts = latest.storage.options as LegacyStorageOptions;
-      legacyOpts.accessToken = newToken;
-      // 新構造も更新
-      legacyOpts.dropbox = { ...(legacyOpts.dropbox ?? {}), accessToken: newToken };
+      latest.storage.options ??= {};
+      latest.storage.options.dropbox = { ...latest.storage.options.dropbox, accessToken: newToken };
       await BackupConfigLoader.save(latest);
     };
 
-    // Dropboxストレージプロバイダーを作成（Factoryパターンを使用）
-    const dropboxProvider = await StorageProviderFactory.createFromConfig(config, protocol, host, onTokenUpdate);
+    // 認証不足・更新失敗時にローカルへ切り替わっても、別の保存先から復元しない。
+    const { provider, storageProvider: dropboxProvider } =
+      await StorageProviderFactory.createFromConfig(config, protocol, host, onTokenUpdate, true);
+    if (provider !== 'dropbox') throw new ApiError(400, 'Dropboxの接続設定を確認してください');
 
     const historyService = new BackupHistoryService();
 
