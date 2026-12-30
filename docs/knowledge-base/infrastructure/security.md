@@ -1116,7 +1116,7 @@ tailscale status | head -3
 
 **Prevention**: Pi5 の Tailscale 状態をデプロイ前チェックに含める。Pi4 復旧手順（[KB-443](#kb-443-pi4-キオスク非表示tailscale-再認証後の-netmap-未同期)）と **タグ取り違え**を混同しない。
 
-**References**: [mac-ssh-access.md §admin 不通](../../guides/mac-ssh-access.md#tailscale-接続済みなのに-https1001061582admin-が開けない場合2026-06-03) · [KB-442](#kb-442-tailscale経由で-https-admin-にアクセスできないtagadmin-欠落)
+**References**: [mac-ssh-access.md §admin 不通](../../guides/mac-ssh-access.md#tailscale-admin-unreachable) · [KB-442](#kb-442-tailscale経由で-https-admin-にアクセスできないtagadmin-欠落)
 
 ---
 

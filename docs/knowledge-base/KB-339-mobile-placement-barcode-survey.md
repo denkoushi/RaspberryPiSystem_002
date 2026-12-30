@@ -34,6 +34,8 @@
   - **誤読が増えた**: ラベル・距離・照明。**必要なら**購買のみ `stabilityConfig` を戻す（`BarcodeScanModal` の任意 prop・`barcodeReadStability.ts` は維持）。
   - **Pi5 だけで足りるか**: `/kiosk/...` を Pi5 から配信する運用なら **他ホストの Ansible は不要**（過去の Web のみ変更と同趣旨）。
 
+<a id="v25-mobile-pallet-viz-card-only-scroll-2026-04-24"></a>
+
 ## V25（2026-04-24）配膳スマホ パレット可視化・テンキー固定とカード一覧スクロール {#v25-mobile-pallet-viz-card-only-scroll-2026-04-24}
 
 - **目的**: `/kiosk/mobile-placement/pallet-viz` で **カードが多いときに一覧だけ**を縦スクロールし、**テンキー・操作行は常に表示**する（現場要望）。
