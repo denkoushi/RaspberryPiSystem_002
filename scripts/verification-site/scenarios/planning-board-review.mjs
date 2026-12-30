@@ -578,7 +578,8 @@ await both('B7', 'ガント: 固定、並べ替えの案、納期順', async (id
   await p.locator('button[aria-label="固定"]').click().catch(() => {});
   // 並べ替え: やめる → 適用
   const sig0 = await boardSig(p);
-  const marks = async () => (await allKeys(p)).filter(isMark).length;
+  const marks = async () => (await p.evaluate(() => [...new Set([...document.querySelectorAll('[data-gantt-bar-item]')].flatMap(b =>
+    b.dataset.missingHoursMarks ? JSON.parse(b.dataset.missingHoursMarks) : [b.dataset.ganttBarItem]))])).filter(isMark).length;
   const marks0 = await marks();
   m = await mark(dev);
   await btn(p, '並べ替え').click();

@@ -4,11 +4,12 @@ import { normalizeWorkInstructionPartNumber } from '../../../../lib/workInstruct
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 
 import { isNormalGanttBar, planningBoardBarStart, type GanttGroup, type GanttRow } from './planningBoardGanttLayout';
+import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
 import { foldedBarStart } from './planningBoardSingleResourceWindows';
 
 import type { FoldedRow } from './useSharedFoldedRows';
 
-type Mark = { part: string; key: string; start: number };
+type Mark = { missing: boolean; part: string; key: string; start: number };
 const NONE: ReadonlySet<string> = new Set();
 
 /** The bars that carry the nonconformity triangle, by planningBoardNonconformityMarkKey. */
@@ -34,7 +35,7 @@ export function PlanningBoardNonconformityMarksProvider({ groups, foldedRows, ch
         const start = window ? foldedBarStart(bar, window)! : planningBoardBarStart(bar);
         if (!Number.isFinite(start)) continue;
         const part = `${bar.resource}\n${normalizeWorkInstructionPartNumber(bar.item.fhincd)}`;
-        result.push({ part, key: planningBoardNonconformityMarkKey(row.key, bar.item.itemId), start });
+        result.push({ missing: isMissingHoursMark(bar), part, key: planningBoardNonconformityMarkKey(row.key, bar.item.itemId), start });
       }
       cache.set(row, result);
       return result;
@@ -46,7 +47,7 @@ export function PlanningBoardNonconformityMarksProvider({ groups, foldedRows, ch
     const first = new Map<string, Mark>();
     for (const { rows } of groups) for (const row of rows) for (const mark of marks(row, foldedRows?.get(row.key)?.clipWindow)) {
       const found = first.get(mark.part);
-      if (!found || mark.start < found.start) first.set(mark.part, mark);
+      if (!found || (found.missing !== mark.missing ? found.missing : mark.start < found.start)) first.set(mark.part, mark);
     }
     const keys = new Set([...first.values()].map(({ key }) => key));
     return keys.size === previous.current.size && [...keys].every(key => previous.current.has(key)) ? previous.current : keys;

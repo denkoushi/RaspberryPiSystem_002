@@ -1,4 +1,5 @@
 import { workingPeriods } from './planningBoardGanttLayout';
+import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
 
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
 
@@ -104,6 +105,11 @@ export function foldedBarBounds(bars: readonly GanttBar[], window: SingleResourc
 }
 
 export function clipSingleResourceBar(bar: GanttBar, window: SingleResourceWindow, dayWidth: number): GanttBar | null {
+  if (isMissingHoursMark(bar)) {
+    if (bar.start < window.start - EPSILON || bar.start >= window.end - EPSILON) return null;
+    const start = singleResourceWindowTime(window, bar.start);
+    return { ...bar, start, end: start };
+  }
   const clip = <T extends Period>(segments: T[]): T[] => {
     const result: T[] = [];
     for (const segment of segments) for (const period of window.periods) {

@@ -1,3 +1,5 @@
+import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
+
 import type { KioskResourceProgressProcessChip } from '../../../../components/kiosk/resourceProgress/KioskResourceProcessChips';
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -102,7 +104,7 @@ export function layoutForwardRowChips(bars: readonly GanttBar[], chipsByPart: Pl
     if (bar.item.kind === 'test') continue;
     const left = barStart(bar);
     const current = firstBars.get(bar.partKey);
-    if (left != null && (chipsByPart.get(bar.partKey)?.length || planningBoardBadgeWidth(placementOf(bar))) && (!current || left < current.start)) firstBars.set(bar.partKey, { ...bar, start: left });
+    if (left != null && (chipsByPart.get(bar.partKey)?.length || planningBoardBadgeWidth(placementOf(bar))) && (!current || (isMissingHoursMark(current) !== isMissingHoursMark(bar) ? isMissingHoursMark(current) : left < current.start))) firstBars.set(bar.partKey, { ...bar, start: left });
   }
   return layoutChipStrips([...firstBars.values()].map((bar) => {
     const chips = chipsByPart.get(bar.partKey) ?? [];
