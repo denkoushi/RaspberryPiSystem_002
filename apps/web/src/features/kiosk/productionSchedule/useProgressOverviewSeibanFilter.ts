@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-const PROGRESS_OVERVIEW_SEIBAN_FILTER_STORAGE_KEY = 'kiosk-progress-overview-seiban-filter';
-const PROGRESS_OVERVIEW_SEIBAN_FILTER_SCHEMA_VERSION = 1;
+export const PROGRESS_OVERVIEW_SEIBAN_FILTER_STORAGE_KEY = 'kiosk-progress-overview-seiban-filter';
+export const PROGRESS_OVERVIEW_SEIBAN_FILTER_SCHEMA_VERSION = 1;
 
 type ProgressOverviewSeibanFilterPersistedValue = {
   schemaVersion: number;
@@ -67,12 +67,14 @@ const loadSelection = (): Record<string, boolean> => {
   }
 };
 
-export function useProgressOverviewSeibanFilter(candidatesInput: ProgressOverviewSeibanFilterCandidate[]) {
-  const candidates = useMemo(() => normalizeCandidates(candidatesInput), [candidatesInput]);
+export function useProgressOverviewSeibanFilter(candidatesInput: ProgressOverviewSeibanFilterCandidate[] | undefined) {
+  const candidates = useMemo(() => normalizeCandidates(candidatesInput ?? []), [candidatesInput]);
   const candidateSeibans = useMemo(() => candidates.map((candidate) => candidate.fseiban), [candidates]);
   const [selectionBySeiban, setSelectionBySeiban] = useState<Record<string, boolean>>(loadSelection);
 
+  const loaded = candidatesInput !== undefined;
   useEffect(() => {
+    if (!loaded) return;
     setSelectionBySeiban((prev) => {
       if (candidateSeibans.length === 0) {
         return {};
@@ -95,10 +97,10 @@ export function useProgressOverviewSeibanFilter(candidatesInput: ProgressOvervie
 
       return changed ? next : prev;
     });
-  }, [candidateSeibans]);
+  }, [candidateSeibans, loaded]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
+    if (!loaded || typeof window === 'undefined') {
       return;
     }
     const payload: ProgressOverviewSeibanFilterPersistedValue = {
@@ -106,7 +108,7 @@ export function useProgressOverviewSeibanFilter(candidatesInput: ProgressOvervie
       selectionBySeiban
     };
     window.localStorage.setItem(PROGRESS_OVERVIEW_SEIBAN_FILTER_STORAGE_KEY, JSON.stringify(payload));
-  }, [selectionBySeiban]);
+  }, [loaded, selectionBySeiban]);
 
   const items = useMemo<ProgressOverviewSeibanFilterItem[]>(
     () =>

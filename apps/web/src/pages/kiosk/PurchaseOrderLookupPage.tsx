@@ -37,15 +37,15 @@ export function PurchaseOrderLookupPage({ embedded = false }: { embedded?: boole
     ? '照会中…'
     : mp.error != null
       ? mp.error
-      : mp.result != null
-        ? `照会完了 — ${mp.result.purchaseOrderNo}`
+      : mp.currentResult != null
+        ? `照会完了 — ${mp.currentResult.purchaseOrderNo}`
         : '';
 
   const statusClass = mp.loading
     ? purchaseOrderLookupKioskTheme.statusLoading
     : mp.error != null
       ? purchaseOrderLookupKioskTheme.statusErr
-      : mp.result != null
+      : mp.currentResult != null
         ? purchaseOrderLookupKioskTheme.statusOk
         : 'min-h-[1.25rem]';
 
@@ -79,9 +79,9 @@ export function PurchaseOrderLookupPage({ embedded = false }: { embedded?: boole
           {statusText}
         </div>
 
-        {mp.result != null ? (
+        {mp.currentResult != null ? (
           <div className={purchaseOrderLookupKioskTheme.resultShell}>
-            <PurchaseOrderLookupResultList data={mp.result} />
+            <PurchaseOrderLookupResultList data={mp.currentResult} />
           </div>
         ) : null}
       </div>

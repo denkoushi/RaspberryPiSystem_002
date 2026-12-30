@@ -351,6 +351,22 @@ describe('ProductionScheduleManualOrderPage', () => {
     expect(screen.getByRole('button', { name: '資源内の順位 1、タップで変更' })).toBeEnabled();
   });
 
+  it('saves the highest rank after a failed edit without switching the target device', async () => {
+    mocks.saveOrder.mockRejectedValueOnce(new Error('conflict'));
+    renderPage();
+    await selectDevice();
+    chooseOrder('3');
+    await settle();
+    expect(screen.getByText('保存に失敗しました。再度お試しください。')).toBeInTheDocument();
+    chooseOrder('10');
+    await settle();
+    expect(mocks.saveOrder).toHaveBeenLastCalledWith('100', {
+      resourceCd: '305', orderNumber: 10, targetDeviceScopeKey: 'device-a'
+    });
+    expect(screen.getByRole('button', { name: '資源内の順位 10、タップで変更' })).toBeInTheDocument();
+    expect(screen.queryByText('保存に失敗しました。再度お試しください。')).not.toBeInTheDocument();
+  });
+
   it('guards assigned resources, cancels a draft, then saves the chosen resource order', async () => {
     renderPage();
     let dialog = await openAssignment();

@@ -12,10 +12,10 @@ import {
   normalizeLeaderboardSeibanOrTokens
 } from './cache/filterLeaderboardBoardBySeibanOr';
 import { reconcileLeaderboardBoardCacheWithServer } from './cache/leaderboardBoardCacheReconcilePolicy';
+import { isCompleteLeaderboardBoardSnapshot } from './cache/leaderboardBoardCacheRecord';
 import { buildLeaderboardBoardReconcileFetchParams } from './cache/leaderboardBoardFetchParams';
 import { canDisplayLeaderboardSeibanClientFilter } from './cache/leaderboardBoardSeibanClientFilterPolicy';
-import { resolveScopedLeaderboardAppendOverride } from './leaderboardBoardAppendOverrideScopePolicy';
-import { runLeaderboardBoardAppendSession } from './leaderboardBoardAppendSessionRunner';
+import { runLeaderboardBoardAppendSession, type LeaderboardBoardAppendSessionRunnerRefs } from './leaderboardBoardAppendSessionRunner';
 
 export function useLeaderboardSeibanOrClientFilterOverlay(input: {
   enabled: boolean;
@@ -58,9 +58,6 @@ export function useLeaderboardSeibanOrClientFilterOverlay(input: {
     useState<ProductionScheduleLeaderboardBoardResponse | null>(null);
   const prevSeibanOrFiltersKeyRef = useRef(seibanOrFiltersKey);
   const reconcileRunIdRef = useRef(0);
-  const reconcileAppendOverrideRef = useRef<ProductionScheduleLeaderboardBoardResponse | null>(null);
-  const reconcileAppendOverrideParamsKeyRef = useRef<string | null>(null);
-  const reconcileLatestParamsKeyRef = useRef('');
 
   useEffect(() => {
     if (!overlayActive) return;
@@ -134,7 +131,6 @@ export function useLeaderboardSeibanOrClientFilterOverlay(input: {
     }
 
     const runId = ++reconcileRunIdRef.current;
-    reconcileLatestParamsKeyRef.current = reconcileParamsKey;
     let cancelled = false;
 
     void (async () => {
@@ -146,19 +142,18 @@ export function useLeaderboardSeibanOrClientFilterOverlay(input: {
         if (cancelled || runId !== reconcileRunIdRef.current) return;
 
         if (serverBoard.resources.some((r) => r.hasMore)) {
-          reconcileAppendOverrideRef.current = null;
-          reconcileAppendOverrideParamsKeyRef.current = null;
+          const refs: LeaderboardBoardAppendSessionRunnerRefs = {
+            appendOverrideRef: { current: null },
+            appendOverrideParamsKeyRef: { current: null },
+            latestParamsKeyRef: { current: reconcileParamsKey }
+          };
           await runLeaderboardBoardAppendSession({
             runId,
             paramsKey: reconcileParamsKey,
             shell: serverBoard,
             boardQueryParams: params,
             orderedResourceCds,
-            refs: {
-              appendOverrideRef: reconcileAppendOverrideRef,
-              appendOverrideParamsKeyRef: reconcileAppendOverrideParamsKeyRef,
-              latestParamsKeyRef: reconcileLatestParamsKeyRef
-            },
+            refs,
             isRunCurrent: (id) => !cancelled && id === reconcileRunIdRef.current,
             shouldAbort: () => cancelled,
             onAppending: () => {},
@@ -169,15 +164,10 @@ export function useLeaderboardSeibanOrClientFilterOverlay(input: {
             onRetry: () => {}
           });
           if (cancelled || runId !== reconcileRunIdRef.current) return;
-          serverBoard =
-            reconcileAppendOverrideRef.current ??
-            resolveScopedLeaderboardAppendOverride({
-              paramsKey: reconcileParamsKey,
-              overrideParamsKey: reconcileAppendOverrideParamsKeyRef.current,
-              override: reconcileAppendOverrideRef.current
-            }) ??
-            serverBoard;
+          if (!refs.appendOverrideRef.current) return;
+          serverBoard = refs.appendOverrideRef.current;
         }
+        if (!isCompleteLeaderboardBoardSnapshot(serverBoard)) return;
 
         const clientFiltered = filterLeaderboardBoardBySeibanOr(
           networkDisplayBoard,
@@ -187,9 +177,7 @@ export function useLeaderboardSeibanOrClientFilterOverlay(input: {
         if (clientFiltered == null) return;
 
         const result = reconcileLeaderboardBoardCacheWithServer(clientFiltered, serverBoard);
-        if (!cancelled && runId === reconcileRunIdRef.current && result.kind === 'serverWins') {
-          setServerVerifiedBoard(serverBoard);
-        }
+        setServerVerifiedBoard(result.kind === 'serverWins' ? serverBoard : null);
       } catch {
         // reconcile 失敗時はクライアントフィルタ表示を維持
       }

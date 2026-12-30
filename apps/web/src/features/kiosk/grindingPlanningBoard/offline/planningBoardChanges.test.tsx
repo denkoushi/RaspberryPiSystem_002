@@ -235,3 +235,44 @@ it('clears cached and pending chunks when the terminal changes during a read', a
   await refresh();
   expect(versions()).toEqual([first, undefined]);
 });
+
+it.each(['stale', 'snapshot', 'first duplicate', 'tail duplicate', 'cursor'])(
+  'discards inconsistent GET pages before initializing the local cache (%s)', async reason => {
+    const { firstPage, lastPage } = versionedPages();
+    const old = versionedPages();
+    old.firstPage.data.items[0]!.itemId = 'discard';
+    if (reason === 'cursor') old.firstPage.data.nextCursor = '0';
+    if (reason === 'first duplicate') old.firstPage.data.items.push({ ...old.firstPage.data.items[0]! });
+    mocks.get.mockResolvedValueOnce(old.firstPage);
+    if (reason === 'stale') {
+      mocks.get.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_SNAPSHOT' } } });
+    } else if (reason === 'snapshot' || reason === 'tail duplicate') {
+      if (reason === 'snapshot') old.lastPage.data.snapshotId = 'other';
+      else old.lastPage.data.items[0]!.itemId = 'discard';
+      mocks.get.mockResolvedValueOnce(old.lastPage);
+    }
+    mocks.get.mockResolvedValueOnce(firstPage).mockResolvedValueOnce(lastPage);
+    const { result } = renderHook(() => useOfflineBoard(params, { refetchIntervalMs: false }));
+    await waitFor(() => expect(result.current.isComplete).toBe(true));
+    expect(result.current.data?.items.map(item => item.itemId)).toEqual(['a', 'a2', 'b']);
+    expect(mocks.get.mock.calls.map(([, config]) => config.params.cursor)).toEqual(
+      reason === 'cursor' || reason === 'first duplicate' ? [0, 0, 1] : [0, 1, 0, 1]
+    );
+    expect(mocks.post).not.toHaveBeenCalled();
+  }
+);
+
+it.each([true, false])('keeps a partial GET invisible until the last page arrives (local=%s)', async local => {
+  mocks.local = local;
+  const { firstPage, lastPage } = versionedPages();
+  let release!: (value: typeof lastPage) => void;
+  const pending = new Promise<typeof lastPage>(resolve => { release = resolve; });
+  mocks.get.mockResolvedValueOnce(firstPage).mockReturnValueOnce(pending);
+  const { result } = renderHook(() => useOfflineBoard(params, { refetchIntervalMs: false }));
+  await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+  expect(result.current.data).toBeUndefined();
+  expect(result.current.scopeReady).toBe(false);
+  await act(async () => { release(lastPage); });
+  await waitFor(() => expect(result.current.scopeReady).toBe(true));
+  expect(result.current.data?.items.map(row => row.itemId)).toEqual(['a', 'a2', 'b']);
+});

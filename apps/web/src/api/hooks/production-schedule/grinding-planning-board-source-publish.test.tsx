@@ -177,3 +177,45 @@ it.each([false, true])('suppresses revision-triggered load invalidation on write
   expect(invalidate.mock.calls.filter(([query]) => JSON.stringify(query?.queryKey) === JSON.stringify(productionScheduleQueryKeys.grindingPlanningBoardLoadAll))).toHaveLength(affectsLoad ? 2 : 1);
   hook.unmount(); client.clear();
 });
+
+it.each([
+  ['changed snapshot', page('b', 3, null, 'different')],
+  ['duplicate across pages', page('a', 3, null)],
+  ['duplicate within a continuation', { ...page('b', 3, null), items: [item('b', 3), item('b', 4)] }],
+  ['fractional cursor', page('b', 3, '1.5')],
+  ['repeated cursor', page('b', 3, '160')]
+] as const)('never marks a partial board complete after a %s', async (_, tail) => {
+  mocks.board.mockResolvedValueOnce(page('a', 1, '160')).mockResolvedValueOnce(tail);
+  const { hook, client } = setup();
+  try {
+    await flush();
+    expect(mocks.board).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.appendError).toBeInstanceOf(Error);
+    expect(hook.result.current.isComplete).toBe(false);
+    const ids = hook.result.current.data!.items.map(row => row.itemId);
+    expect(ids[0]).toBe('a');
+    expect(new Set(ids).size).toBe(ids.length);
+  } finally {
+    hook.unmount();
+    client.clear();
+  }
+});
+
+it('restarts from the first page on a stale snapshot and discards all earlier items', async () => {
+  mocks.board.mockResolvedValueOnce(page('old', 1, '160', 'expired'))
+    .mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_PLANNING_BOARD_SNAPSHOT' } } })
+    .mockResolvedValueOnce(page('new', 2, '160', 'fresh'))
+    .mockResolvedValueOnce(page('last', 3, null, 'fresh'));
+  const { hook, client } = setup();
+  try {
+    await flush();
+    await flush();
+    expect(mocks.board.mock.calls.map(([query]) => query.snapshotId)).toEqual([undefined, 'expired', undefined, 'fresh']);
+    expect(hook.result.current.isComplete).toBe(true);
+    expect(hook.result.current.data?.items.map(row => row.itemId)).toEqual(['new', 'last']);
+    expect(hook.result.current.appendError).toBeNull();
+  } finally {
+    hook.unmount();
+    client.clear();
+  }
+});

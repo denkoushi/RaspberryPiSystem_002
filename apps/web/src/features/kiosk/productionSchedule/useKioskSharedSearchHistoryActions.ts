@@ -12,6 +12,15 @@ import { normalizeHistoryList } from './useProductionScheduleQueryParams';
 
 export type KioskSharedSearchHistoryOperation = { type: 'add' | 'remove'; value: string };
 
+export const SHARED_HISTORY_MAX_RETRIES = 2;
+
+export function applySharedHistoryOperation(history: string[], operation: KioskSharedSearchHistoryOperation) {
+  const current = normalizeHistoryList(history);
+  return operation.type === 'add'
+    ? normalizeHistoryList([operation.value, ...current])
+    : current.filter((item) => item !== operation.value);
+}
+
 /**
  * 生産スケジュールの共有 search-state（履歴のみサーバ永続）の読み取りと書き込み。
  * 手動順番ページの {@link useSharedSearchHistory} と同じ If-Match / 409 収束を、URL 状態なしで使う。
@@ -60,19 +69,13 @@ export function useKioskSharedSearchHistoryActions(options?: {
           queryClient.invalidateQueries({ queryKey: productionScheduleQueryKeys.progressOverviewAll })
         ]).catch(() => {});
       } catch (error) {
-        if (isAxiosError(error) && error.response?.status === 409 && attempt < 2) {
+        if (isAxiosError(error) && error.response?.status === 409 && attempt < SHARED_HISTORY_MAX_RETRIES) {
           const details = (error.response?.data?.details ?? {}) as {
             state?: { history?: string[] };
             updatedAt?: string | null;
             etag?: string | null;
           };
-          const latestHistory = normalizeHistoryList(details.state?.history ?? []);
-          let rebasedHistory = latestHistory;
-          if (operation.type === 'add') {
-            rebasedHistory = normalizeHistoryList([operation.value, ...latestHistory]);
-          } else {
-            rebasedHistory = latestHistory.filter((item) => item !== operation.value);
-          }
+          const rebasedHistory = applySharedHistoryOperation(details.state?.history ?? [], operation);
           if (details.etag) {
             etagRef.current = details.etag;
           }
@@ -95,9 +98,8 @@ export function useKioskSharedSearchHistoryActions(options?: {
       if (fresh?.etag) {
         etagRef.current = fresh.etag;
       }
-      const current = normalizeHistoryList(fresh?.state?.history ?? []);
-      const next = normalizeHistoryList([trimmed, ...current]);
-      await writeHistory(next, { type: 'add', value: trimmed }, 0);
+      const operation = { type: 'add', value: trimmed } as const;
+      await writeHistory(applySharedHistoryOperation(fresh?.state?.history ?? [], operation), operation);
     },
     [searchStateQuery, writeHistory]
   );
@@ -108,9 +110,8 @@ export function useKioskSharedSearchHistoryActions(options?: {
       if (fresh?.etag) {
         etagRef.current = fresh.etag;
       }
-      const current = normalizeHistoryList(fresh?.state?.history ?? []);
-      const next = current.filter((item) => item !== fseiban);
-      await writeHistory(next, { type: 'remove', value: fseiban }, 0);
+      const operation = { type: 'remove', value: fseiban } as const;
+      await writeHistory(applySharedHistoryOperation(fresh?.state?.history ?? [], operation), operation);
     },
     [searchStateQuery, writeHistory]
   );

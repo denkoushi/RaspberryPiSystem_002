@@ -23,6 +23,7 @@ vi.mock('../../features/barcode-scan', async (importOriginal) => ({
     scanProps(props);
     return props.open ? <div role="dialog" aria-label="スキャナ">
       <button onClick={() => props.onSuccess('4501238876')}>読取成功</button>
+      <button onClick={() => props.onSuccess('0000000002')}>次を読取</button>
       <button onClick={() => props.onSuccess('450')}>部分読取</button>
       <button onClick={props.onAbort}>取消</button>
     </div> : null;
@@ -147,6 +148,67 @@ describe('PurchaseOrderLookupPage', () => {
     act(() => { media.matches = false; notify(); });
     expect(screen.getByRole('button', { name: 'スキャン' })).toBeInTheDocument();
     expect(screen.getByText('既存DB: ナット M12')).toBeInTheDocument();
+  });
+
+  it.each(['late success', 'late error'])('ignores the first scan after a newer manual lookup (%s)', async outcome => {
+    let resolve!: (data: PurchaseOrderLookupResponse) => void;
+    let reject!: (error: Error) => void;
+    const first = new Promise<PurchaseOrderLookupResponse>((ok, ng) => { resolve = ok; reject = ng; });
+    vi.mocked(getKioskPurchaseOrderLookup).mockReturnValueOnce(first)
+      .mockResolvedValueOnce({ purchaseOrderNo: '0000000002', rows: [] });
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: '注文番号を読む' }));
+    fireEvent.click(screen.getByRole('button', { name: '読取成功' }));
+    await screen.findByText('照会中…');
+    fireEvent.click(screen.getByRole('button', { name: '手入力' }));
+    fireEvent.change(screen.getByLabelText('注文番号10桁'), { target: { value: '0000000002' } });
+    fireEvent.click(screen.getByRole('button', { name: '照会' }));
+    await screen.findByText('データがありません');
+    await act(async () => {
+      if (outcome === 'late success') resolve(data);
+      else reject(new Error('古い照会の失敗'));
+    });
+    expect(getKioskPurchaseOrderLookup).toHaveBeenLastCalledWith('0000000002', 'test-key');
+    expect(screen.getByText('0件')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('照会結果1件')).not.toBeInTheDocument();
+  });
+
+  it.each(['empty', 'error'])('hides the previous desktop card throughout a new lookup (%s)', async outcome => {
+    vi.stubGlobal('matchMedia', undefined);
+    mount();
+    const scan = screen.getByRole('button', { name: 'スキャン' });
+    fireEvent.click(scan);
+    fireEvent.click(screen.getByRole('button', { name: '読取成功' }));
+    await screen.findByRole('article');
+    let finish!: () => void;
+    vi.mocked(getKioskPurchaseOrderLookup).mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = () => outcome === 'empty'
+        ? resolve({ purchaseOrderNo: '0000000002', rows: [] })
+        : reject(new Error('通信エラー'));
+    }));
+    fireEvent.click(scan);
+    fireEvent.click(screen.getByRole('button', { name: '次を読取' }));
+    await screen.findByText('照会中…');
+    expect(screen.getByRole('textbox')).toHaveValue('0000000002');
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    await act(async () => { finish(); });
+    expect(await screen.findByText(outcome === 'empty' ? '照会完了 — 0000000002' : '通信エラー')).toBeInTheDocument();
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+  });
+
+  it('clears a previous desktop result on a partial scan without another API call', async () => {
+    vi.stubGlobal('matchMedia', undefined);
+    mount();
+    const scan = screen.getByRole('button', { name: 'スキャン' });
+    fireEvent.click(scan);
+    fireEvent.click(screen.getByRole('button', { name: '読取成功' }));
+    await screen.findByRole('article');
+    fireEvent.click(scan);
+    fireEvent.click(screen.getByRole('button', { name: '部分読取' }));
+    expect(screen.getByRole('textbox')).toHaveValue('450');
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(getKioskPurchaseOrderLookup).toHaveBeenCalledOnce();
   });
 
   it('shows lookup failures without retaining misleading result cards', async () => {
