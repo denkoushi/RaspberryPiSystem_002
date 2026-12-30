@@ -740,7 +740,7 @@ const OPS = [
     await enter('切削', 'list'); await focusSlip(dec(t.key)[4].trim(), `[data-planning-board-item-id="piece:${t.pieceIds[0]}"]`); return t;
   }, run: async (t) => { for (const id of t.pieceIds) { const cb = P().locator(`[data-planning-board-item-id="piece:${id}"] input[type=checkbox]`); if (!(await cb.count())) throw new Gone('一覧に片の行が出ない'); await topIn(cb, '行のチェック'); await cb.first().check({ timeout: 2000 }); } await qty(`piece:${t.pieceIds[0]}`); await press(btn('まとめる'), 'まとめる'); }, done: async (t) => (await piecesOf(t)).length <= 1, after: (t) => C.burn.add(t.key) },
   { name: '工程の✂', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), run: async (t) => press(await findOpBtn(t, /^工程\d+の前で分ける$/), '✂'), done: async (t) => (await ownSplits(t)) > 0, after: (t) => C.burn.add(t.key) },
-  { name: '工程の完了', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), run: async (t) => press(await findOpBtn(t, /^工程\d+を完了にする$/), '工程を完了にする'), done: async (t) => (await opDone(t)) > 0, after: (t) => C.burn.add(t.key) },
+  { name: '工程の完了', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), run: async (t) => { await press(await findOpBtn(t, /^工程\d+を完了にする$/), '工程を完了にする'); await P().keyboard.press('Escape'); }, done: async (t) => (await opDone(t)) > 0, after: (t) => C.burn.add(t.key) },
   { name: '工程の完了取消', cat: 'K', view: 'gantt', pick: (tk) => pickExistingPiece(tk, true), prep: async (t) => { await press(await findOpBtn(t, /^工程\d+を完了にする$/), '工程を完了にする'); await settle(); await until('工程の完了', () => opDone(t), Boolean, 20_000); await P().keyboard.press('Escape'); }, run: async (t) => press(await findOpBtn(t, /^工程\d+を未完了にする$/), '工程を未完了にする'), done: async (t) => (await opDone(t)) === 0, after: (t) => C.burn.add(t.key) },
   { name: 'テスト棒の復元', cat: 'KG', undoLike: true, view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbRemove(t.id); await settle(); await until('消えた', async () => (await tbRow(t.id)).gone, Boolean, 20_000); }, run: (t) => { t.undoAt = Date.now(); return press(btn('↶ 戻す'), '↶ 戻す'); }, done: async (t) => !(await tbRow(t.id)).gone, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: 'テスト棒の完了取消', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'); await settle(); await until('完了', async () => (await tbRow(t.id)).done, Boolean, 20_000); }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '未完了に戻す' }), '帯の「未完了に戻す」'), done: async (t) => { const r = await tbRow(t.id); return !r.done && !r.gone; }, after: async (t) => { await settle(); await tbClear(t.id); } },
@@ -949,7 +949,7 @@ const wantC = (i, j) => !SEL.length || SEL.some((s) => {
   const [x, y] = r.split('-'); return (x === '*' || x === OPS[i].name) && (y === '*' || y === OPS[j].name);
 });
 const wantO = (i) => !SEL.length || SEL.some((s) => s === 'O' || (s.startsWith('O:') && s.slice(2).split(',').some((x) => x === '*' || x === OPS[i].name || (x.endsWith('*') && OPS[i].name.startsWith(x.slice(0, -1))))));
-const REFUSAL = /できません|しませんでした|再読み込み|確認してください|失敗|重なった/, WAITING = /保存中|処理中|お待ち/;
+const REFUSAL = /置けません|できません|しませんでした|再読み込み|確認してください|失敗|重なった/, WAITING = /保存中|処理中|お待ち/;
 const cats = (a, b) => (a.cat.includes('K') && b.cat.includes('K') ? '切削' : a.cat.includes('G') && b.cat.includes('G') ? '研削' : null);
 const toSec = (ms) => Math.round(ms / 100) / 10;
 
