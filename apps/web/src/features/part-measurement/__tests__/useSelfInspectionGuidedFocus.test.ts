@@ -260,4 +260,39 @@ describe('useSelfInspectionGuidedFocus', () => {
     expect(result.current.guideMode).toBe('manual');
     expect(result.current.focusRequest).toBeNull();
   });
+
+  it.each(['point', 'value', 'none'] as const)('drawing ready after the user started (%s)', (started) => {
+    const session = makeMultiEntrySession();
+    let draftByEntry: Record<number, Record<string, string>> = { 0: { p1: '', p2: '' } };
+    let selectedPointId: string | null = 'p1';
+    const { result, rerender } = renderHook(
+      (props: { ready: boolean }) =>
+        useSelfInspectionGuidedFocus({
+          session,
+          selectedEntryIndex: 0,
+          selectedPointId,
+          draftValuesByEntryIndex: draftByEntry,
+          isSessionReadOnly: false,
+          isDrawingCanvasReady: props.ready,
+          isDraftReadyForGuidedFocus: true,
+          onDraftChange: vi.fn(),
+          onSelectPointId: (id) => {
+            selectedPointId = id;
+          },
+          onZoomLevel: vi.fn(),
+          canvasZoom: 1
+        }),
+      { initialProps: { ready: false } }
+    );
+    if (started === 'point') act(() => result.current.handleSelectPointManual('p1'));
+    if (started === 'value') act(() => result.current.markUserStarted());
+    draftByEntry = { 0: { p1: '10', p2: '' } };
+    rerender({ ready: true });
+
+    // 何も操作していなければ、図面が出たときに最初の未入力へ案内する。
+    expect(selectedPointId).toBe(started === 'none' ? 'p2' : 'p1');
+    if (started === 'none') return;
+    act(() => result.current.goToNextPointManual());
+    expect(selectedPointId).toBe('p2');
+  });
 });

@@ -95,6 +95,12 @@ export function useSelfInspectionGuidedFocus({
     consumeNextBlurGuideAdvanceRef.current = false;
   }, []);
 
+  /** 図面が後から表示されても、操作を始めた作業者を別の測定点へ動かさない（自動開始だけを止める） */
+  const markUserStarted = useCallback(() => {
+    if (!session?.id || guidedFocusPrimedKeyRef.current?.startsWith(`${session.id}:`)) return;
+    guidedFocusPrimedKeyRef.current = buildPrimedKey(session.id, selectedEntryIndex);
+  }, [buildPrimedKey, selectedEntryIndex, session?.id]);
+
   const applyFocusTarget = useCallback(
     (target: { pointId: string; zoom: number; focusRequest: SelfInspectionGuidedFocusRequest }) => {
       onZoomLevel(target.zoom);
@@ -215,6 +221,7 @@ export function useSelfInspectionGuidedFocus({
     const currentId = selectedPointId ?? focusRequest?.pointId ?? null;
     const nextId = findNextPointIdInMarkerOrder(points, session.template.items, currentId);
     if (!nextId) return;
+    markUserStarted();
     consumeNextBlurGuideAdvance();
     enterManual();
     applyFocusTarget(createGuidedFocusTarget(nextId, nextRequestId(), canvasZoom));
@@ -225,6 +232,7 @@ export function useSelfInspectionGuidedFocus({
     canvasZoom,
     enterManual,
     focusRequest?.pointId,
+    markUserStarted,
     nextRequestId,
     selectedPointId,
     session
@@ -244,11 +252,12 @@ export function useSelfInspectionGuidedFocus({
 
   const handleSelectPointManual = useCallback(
     (pointId: string) => {
+      markUserStarted();
       consumeNextBlurGuideAdvance();
       enterManual();
       onSelectPointId(pointId);
     },
-    [consumeNextBlurGuideAdvance, enterManual, onSelectPointId]
+    [consumeNextBlurGuideAdvance, enterManual, markUserStarted, onSelectPointId]
   );
 
   const handleEntrySwitch = useCallback(() => {
@@ -431,6 +440,7 @@ export function useSelfInspectionGuidedFocus({
     handleUserEntrySelect,
     prepareAutoAdvanceToEntry,
     handleCommitValue,
+    markUserStarted,
     consumeNextBlurGuideAdvance,
     enterManualAfterPersist,
     activePoints

@@ -41,7 +41,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     handleSelectPointManual, zoom, fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase,
     drawingLoadError, registration, requireMeasuringInstrumentTag, selectedEntryIndex,
     inspectorSlotStates, selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
-    entryIndexPage, setEntryIndexPage, consumeNextBlurGuideAdvance, flushAutosave,
+    entryIndexPage, setEntryIndexPage, markUserStarted, consumeNextBlurGuideAdvance, flushAutosave,
     handleUserEntrySelect, setSelectedEntryIndex, setActionError,
     setDraftValuesByEntryIndex,
     selectedInspectorSlotBlocked, setInspectorJudgementsByValueId, goToNextPointManual,
@@ -329,6 +329,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               readOnly={isSessionInputLocked}
               onValueChange={(value) => {
                 if (!selectedPoint || isSessionInputLocked || !session) return;
+                markUserStarted();
                 clearAcknowledgementIfChanged(value);
                 setDraftValuesByEntryIndex((prev) => {
                   const current =
