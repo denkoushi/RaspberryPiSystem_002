@@ -290,7 +290,7 @@ describe('TabletInspectionDrawingCreatePage', () => {
     fireEvent.click(button('却下'));
     expect(mocks.decisions).not.toHaveBeenCalled();
     if (way === 'pagehide') fireEvent(window, new Event('pagehide'));
-    cleanup();
+    else cleanup();
     expect(mocks.decisions).toHaveBeenCalledExactlyOnceWith(
       visual.id, { rejectedIds: [proposal.id], processGroup: 'cutting' }, 'tablet-key'
     );
@@ -308,7 +308,7 @@ describe('TabletInspectionDrawingCreatePage', () => {
     fireEvent.click(button('却下'));
     expect(mocks.decisions).toHaveBeenCalledTimes(2);
     if (way === 'pagehide') fireEvent(window, new Event('pagehide'));
-    cleanup();
+    else cleanup();
     expect(mocks.decisions).toHaveBeenCalledTimes(3);
     expect(mocks.decisions).toHaveBeenLastCalledWith(visual.id, {
       runId: 'run-a', processGroup: 'cutting',

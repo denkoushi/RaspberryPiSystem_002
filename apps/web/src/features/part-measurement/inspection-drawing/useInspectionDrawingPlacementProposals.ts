@@ -43,6 +43,9 @@ function emptySession(visualTemplateId: string | null, processGroup: PartMeasure
   };
 }
 
+/** A row the AI could not place has no server record to approve or reject. */
+const hasServerRecord = (row: DrawingPlacementProposal) => !('reason' in row);
+
 export function useInspectionDrawingPlacementProposals({
   visualTemplateId, processGroup, enabled, clientKey, points, selectedPointId, onPointsChange, onSelectPoint, onPlaceMode,
   onUndoableAction, markersVisible = true, savedRunId, restoredSession
@@ -242,7 +245,7 @@ export function useInspectionDrawingPlacementProposals({
         point.placementOrigin = { pointKey: createHaizenClientRecordId(), proposalId: row.id };
         point.placedDuring = proposalTracking;
         point.pendingApproval = { xRatio: point.xRatio, yRatio: point.yRatio };
-      } else if (!('reason' in row)) pending[row.id] = point.id;
+      } else if (hasServerRecord(row)) pending[row.id] = point.id;
       next.push(point);
       dismissed.push(row.id);
     }
@@ -255,8 +258,7 @@ export function useInspectionDrawingPlacementProposals({
   const reject = (row: DrawingPlacementProposal) => {
     if (!enabled || !visualTemplateId) return;
     setSession((previous) => ({ ...previous, dismissed: [...previous.dismissed, row.id], selectedId: null }));
-    // A row the AI could not place has no server record to reject.
-    const recorded = !('reason' in row);
+    const recorded = hasServerRecord(row);
     const commit = () => {
       if (!recorded) return;
       if (proposalTracking) {
