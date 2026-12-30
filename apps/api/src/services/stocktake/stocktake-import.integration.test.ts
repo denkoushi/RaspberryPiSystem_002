@@ -1,13 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
-import { ciWorkerDatabaseUrl } from '../../test/ci-worker-database.js';
 import { clearStocktakeList, importStocktakeTargets } from './stocktake-import.js';
 import { createStocktakeTarget, lockStocktakeParts } from './stocktake-targets.js';
 
-describe('stocktake import locks', () => {
+const dedicated = await vi.hoisted(async () => {
+  const { ciWorkerDatabaseUrl } = await import('../../test/ci-worker-database.js');
+  const url = ciWorkerDatabaseUrl() || process.env.TEST_DATABASE_URL?.trim();
+  if (!url || ['/', '/borrow_return', '/postgres', '/template0', '/template1'].includes(new URL(url).pathname)) return false;
+  vi.stubEnv('DATABASE_URL', url);
+  return true;
+});
+
+afterAll(() => { vi.unstubAllEnvs(); });
+
+describe.skipIf(!dedicated)('stocktake import locks', () => {
   const fseiban = randomUUID().toUpperCase();
   const row = { line: 2, fseiban, fhincd: 'SG', machineName: null, partName: 'ガイド', quantity: 5 };
 
@@ -62,7 +71,7 @@ describe('stocktake import locks', () => {
     expect(await prisma.stocktakeTarget.count({ where: { fseiban } })).toBe(2);
   });
 
-  it.skipIf(!ciWorkerDatabaseUrl() && !process.env.TEST_DATABASE_URL)('refuses a list clear during an import before touching any rows', async () => {
+  it('refuses a list clear during an import before touching any rows', async () => {
     expect(await prisma.stocktakeTarget.count()).toBe(0);
     await prisma.$transaction(async tx => {
       await lockStocktakeParts(tx, [row]);
