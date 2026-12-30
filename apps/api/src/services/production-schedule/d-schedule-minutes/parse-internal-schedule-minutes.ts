@@ -52,6 +52,7 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   const { sheet } = selected;
   const compact = (cell: ExcelJS.Cell) => normalize(cellText(cell)).replace(/\s+/g, '');
   const seibanPattern = /^([A-Z0-9]{8})(?=$|[\s(])(.*)$/s;
+  const sectionPattern = /^【.*】$/;
   const headersAt = (row: ExcelJS.Row) => {
     const headers = new Map<string, number>();
     let duplicate = false;
@@ -63,22 +64,25 @@ export async function parseInternalScheduleMinutesXlsx(input: {
     });
     return { seiban: headers.get('製番'), parts: headers.get('部品'), duplicate };
   };
-  type Columns = { seiban: number; parts: number; duplicate: boolean };
+  type Columns = { seiban: number; parts: number };
   let columns: Columns | undefined;
   // Only this subsection omits its header. Both surrounding tables must agree on the layout.
   const continuesTable = (row: number, previous: Columns) => {
-    if (previous.duplicate || row >= sheet.rowCount || sheet.getRow(row + 1).hidden) return false;
+    if (row >= sheet.rowCount || sheet.getRow(row + 1).hidden) return false;
     const firstKey = normalize(cellText(sheet.getCell(row + 1, previous.seiban))).toUpperCase();
     if (!seibanPattern.test(firstKey)) return false;
-    for (let next = row + 1; next <= sheet.rowCount; next++) {
-      if (/^【.*】$/.test(compact(sheet.getCell(next, 1)))) return false;
-      const current = sheet.getRow(next);
-      const header = headersAt(current);
-      if (header.seiban || header.parts) {
-        return !current.hidden && !header.duplicate && header.seiban === previous.seiban && header.parts === previous.parts;
+    const matchesNearestHeader = (step: -1 | 1) => {
+      for (let index = row + step; index >= 1 && index <= sheet.rowCount; index += step) {
+        if (sectionPattern.test(compact(sheet.getCell(index, 1)))) return false;
+        const current = sheet.getRow(index);
+        const header = headersAt(current);
+        if (header.seiban || header.parts) {
+          return !current.hidden && !header.duplicate && header.seiban === previous.seiban && header.parts === previous.parts;
+        }
       }
-    }
-    return false;
+      return false;
+    };
+    return matchesNearestHeader(-1) && matchesNearestHeader(1);
   };
   const blocks: DScheduleMinutesBlock[] = [];
   const warn = (code: string, seiban: string | null, cell: ExcelJS.Cell) => {
@@ -92,14 +96,14 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   for (let row = 1; row <= sheet.rowCount; row++) {
     const current = sheet.getRow(row);
     if (current.hidden) continue;
-    const { seiban, parts, duplicate } = headersAt(current);
+    const { seiban, parts } = headersAt(current);
     if (seiban && parts) {
-      columns = { seiban, parts, duplicate };
+      columns = { seiban, parts };
       headerFound = true;
       continue;
     }
     const section = compact(sheet.getCell(row, 1));
-    if (/^【.*】$/.test(section)) {
+    if (sectionPattern.test(section)) {
       if (section !== '【外注組立】' || !columns || !continuesTable(row, columns)) columns = undefined;
       continue;
     }

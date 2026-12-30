@@ -53,17 +53,23 @@ describe('internal schedule minutes parser', () => {
     expect(result.warnings).toEqual([{ code: 'UNREADABLE_DATE', seiban: 'ZX000003', cell: 'F8', rawText: '11月' }]);
   });
 
-  it.each(['other', 'moved', 'missing', 'hidden', 'interrupted', 'partial', 'no first key', 'no prior header'])(
+  it.each(['other', 'moved', 'missing', 'hidden', 'interrupted', 'partial', 'partial before', 'hidden before',
+    'duplicate before', 'duplicate after', 'no first key', 'no prior header'])(
     'does not borrow uncertain columns for a section (%s)', async (kind) => {
       const { workbook, sheet } = fixture();
       if (kind === 'no prior header') sheet.getRow(3).hidden = true;
+      if (kind === 'partial before') sheet.addRow([null, null, null, null, null, null, '部品']);
+      if (kind === 'hidden before') sheet.addRow(['製番', '部品']).hidden = true;
+      if (kind === 'duplicate before') sheet.getCell('E3').value = '部品';
       sheet.addRow([kind === 'other' ? '【別区分】' : '【外注組立】']);
       if (kind === 'no first key') sheet.addRow([null, '見出しのない行']);
-      sheet.addRow(['ZX000001', null, null, null, null, '11/17']);
+      sheet.addRow(['ZX000001', null, null, null, null, '11/17', '11/27']);
       if (kind === 'interrupted') sheet.addRow(['【別区分】']);
       if (kind === 'partial') sheet.addRow(['製番']);
       if (kind !== 'missing') {
-        sheet.addRow(kind === 'moved' ? ['製番', '部品'] : ['製番', null, null, null, null, '部品']).hidden = kind === 'hidden';
+        const header = sheet.addRow(kind === 'moved' ? ['製番', '部品'] : ['製番', null, null, null, null, '部品']);
+        header.hidden = kind === 'hidden';
+        if (kind === 'duplicate after') header.getCell(5).value = '部品';
         sheet.addRow(['ZX000002', '11/18', null, null, null, '11/18']);
       }
       const result = await parse(workbook);
