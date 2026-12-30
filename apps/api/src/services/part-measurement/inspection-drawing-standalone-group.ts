@@ -67,26 +67,37 @@ export async function prepareStandaloneInspectionDrawingSource(
   return { source, group };
 }
 
-/** 資源ごとの今の所属は有効な版で判定し、有効な版が無ければ最大の版で判定する(停止後も組のIDが残る)。 */
-export function findCurrentSiblingGroupByResource(
+/**
+ * 資源ごとの今の組(単独なら null)。組から外した版は組より後に、組を作る前からある版は組より先にできているので、
+ * 所属がいちばん後に決まった版(同点なら版番号の大きい方)が今の所属を示す。
+ */
+export async function findCurrentSiblingGroupByResource(
   tx: Prisma.TransactionClient,
   where: Prisma.PartMeasurementTemplateWhereInput
 ) {
-  return tx.partMeasurementTemplate.findMany({
+  const versions = await tx.partMeasurementTemplate.findMany({
     where,
-    select: { resourceCd: true, siblingGroupId: true },
-    orderBy: [{ isActive: 'desc' }, { version: 'desc' }],
-    distinct: ['resourceCd']
+    select: { resourceCd: true, createdAt: true, siblingGroup: { select: { id: true, processGroup: true, createdAt: true } } },
+    orderBy: { version: 'desc' }
   });
+  const decidedAt = ({ createdAt, siblingGroup }: (typeof versions)[number]) =>
+    Math.max(createdAt.getTime(), siblingGroup?.createdAt.getTime() ?? 0);
+  const latest = new Map<string, (typeof versions)[number]>();
+  for (const row of versions) {
+    const current = latest.get(row.resourceCd);
+    if (!current || decidedAt(row) > decidedAt(current)) latest.set(row.resourceCd, row);
+  }
+  return new Map([...latest].map(([resourceCd, row]) => [resourceCd, row.siblingGroup]));
 }
 
 /**
- * 系譜(品番・工程・資源・工順)の今の所属が、この版の組と違うか。系譜のロックを取った後に呼ぶ。
- * 組から外した後の古い版は組の改版や工程変更に付いていかないので、有効に戻すときは単独の図面にする。
+ * 有効に戻す版が入る組のID(単独の図面なら null)。系譜(品番・工程・資源・工順)のロックを取った後に呼ぶ。
+ * 組から外した後の古い版は組の改版や工程変更に付いていかないので単独の図面にし、
+ * 組を作る前からある版は、検査図面として使えれば今の組に入れる。
  */
-export async function hasLeftSiblingGroup(
+export async function resolveSiblingGroupIdOnActivate(
   tx: Prisma.TransactionClient,
-  template: Pick<PartMeasurementTemplate, 'id' | 'processGroup' | 'templateScope'>,
+  template: Pick<PartMeasurementTemplate, 'id' | 'processGroup' | 'resourceCd' | 'templateScope'>,
   lineage: Prisma.PartMeasurementTemplateWhereInput
 ) {
   // 工程変更は系譜のロックを取らないので、行を押さえてから読み直す。
@@ -98,7 +109,14 @@ export async function hasLeftSiblingGroup(
   if (processGroup !== template.processGroup) {
     throw new ApiError(409, '同時に変更されました。図面を再読み込みしてください');
   }
-  if (!siblingGroupId) return false;
-  const [current] = await findCurrentSiblingGroupByResource(tx, { ...lineage, templateScope: template.templateScope });
-  return current != null && current.siblingGroupId !== siblingGroupId;
+  const groups = await findCurrentSiblingGroupByResource(tx, { ...lineage, templateScope: template.templateScope });
+  const group = groups.get(template.resourceCd);
+  // この版が単独の間に、組の工程だけが変わっていることがある。
+  if (!group || group.processGroup !== processGroup) return null;
+  if (siblingGroupId) return siblingGroupId === group.id ? siblingGroupId : null;
+  const drawing = await tx.partMeasurementTemplate.findUniqueOrThrow({
+    where: { id: template.id },
+    select: { items: true, visualTemplate: { select: { drawingImageRelativePath: true } } }
+  });
+  return templateSupportsInspectionDrawing(drawing) ? group.id : null;
 }
