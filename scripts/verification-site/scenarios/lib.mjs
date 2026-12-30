@@ -55,10 +55,11 @@ function watch(dev, page) {
 }
 
 /** 偽の NFC エージェント。実機と同じく、タグを読んだときの1件だけを流す(つながった直後に何も流さない) */
-function installFakeNfc(context) {
+async function installFakeNfc(context) {
   const sockets = new Set();
   let eventId = Date.now();
-  context.routeWebSocket('ws://localhost:7071/stream', (ws) => {
+  // 取り付けの途中で画面を開き直すと台本ごと落ちるので、終わるまで待つ
+  await context.routeWebSocket('ws://localhost:7071/stream', (ws) => {
     sockets.add(ws);
     ws.onClose(() => sockets.delete(ws));
   });
@@ -80,7 +81,7 @@ export async function openDevice(name, path = deviceOf(name)?.path ?? BOARD, { c
   const terminal = await openTerminal({ name, clientKey: key, port, profileDir, path, clock });
   watch(name, terminal.page);
   terminal.context.on('page', (p) => watch(name, p));
-  const tap = installFakeNfc(terminal.context);
+  const tap = await installFakeNfc(terminal.context);
   const device = {
     name, key, terminal, tap,
     get page() { return terminal.page; },

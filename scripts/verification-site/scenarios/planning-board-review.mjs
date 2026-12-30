@@ -1,10 +1,10 @@
-// 製番ボードの総点検(B1〜B13)。見つけて証拠を残すだけで、アプリは直さない。
+// 製番ボードの総点検(B1〜B14)。見つけて証拠を残すだけで、アプリは直さない。
 // 使い方: site.sh run planning-board-review [B6 B8s …](番号を付けるとその番号だけ。末尾 s は stonebase01 で流す。どの番号も単独で流せる)。
 // 守っていること: DB は読むだけ。書き込みは必ず画面から。使う棒・製番・部品は DB と画面から条件で選び、値はこのファイルに書かない。
 // 注意: B1 と B1s は全部のチェックを外す(登録は残る)ので最後に流し、流した後は site.sh up で DB を戻す。1回の run は20分で切れるので、番号を分けて流す。
 // 記録: observations.jsonl(秒・画面・DB・台帳)、events.jsonl(4xx/5xx・pageerror)、PNG。「期待外:」で始まる失敗は不具合の候補、それ以外は台本側の問題の可能性が高い。
 import fs from 'node:fs';
-import { BOARD, closeAll, finish, ledgerCounts, openDevice, outboxIds, siteOf, sql, trackOps, until, waitLocalReady } from './lib.mjs';
+import { BOARD, OUT, closeAll, finish, ledgerCounts, openDevice, outboxIds, siteOf, sql, trackOps, until, waitLocalReady } from './lib.mjs';
 import { S, expect, note, obs, shot, softExpect, timed } from './review-lib.mjs';
 
 const DASH = '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01'; // アプリの定数(製番ボードの CsvDashboard)
@@ -1031,6 +1031,136 @@ await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用'
   { const { ng, lanes, order } = await pairNg(pair, '戻す');
     softExpect(J(pair.map((lane) => order.get(lane))) === start, '「戻す」の後の全部の棒の並びが、適用の前と違う');
     softExpect(J([...lanes].sort()) === J([...before.lanes].sort()), '戻すの後、DB の加工機が適用の前と違う'); softExpect(!ng.length, `戻すの後、DB が画面と違う(${ng.join(',')})`); }
+});
+
+// ================= B14(#3737) =================
+// 期待: 棚の部品を何も無い所へ落としても何もしない。パレットの枠へ落とすと結び付けが DB に入り、札が絵と棚の上に出て、開き直しても残る。札の ✕ で外れる。
+/** canvas の枠と札は画素なので、直近の1回の描画の四角と文字を canvas ごとにためる */
+function recordCanvas() {
+  const drawn = new WeakMap();
+  window.__drawn = (canvas) => drawn.get(canvas) ?? drawn.set(canvas, { rects: [], texts: [] }).get(canvas);
+  for (const name of ['fillRect', 'clearRect', 'strokeRect', 'fillText']) {
+    const original = CanvasRenderingContext2D.prototype[name];
+    CanvasRenderingContext2D.prototype[name] = function (...args) {
+      const d = window.__drawn(this.canvas);
+      const [x, y, w, h] = args;
+      if (name === 'strokeRect') d.rects.push(args);
+      else if (name === 'fillText') d.texts.push(args);
+      else if (x === 0 && y === 0 && w === this.canvas.clientWidth && h === this.canvas.clientHeight) { d.rects = []; d.texts = []; } // 描き始め
+      return original.apply(this, args);
+    };
+  }
+}
+
+await only('B14', 'パレット追跡: 製番の棚から部品をドラッグして結び付ける', async (id, name) => {
+  const PAGE = '/kiosk/pallet-tracking';
+  const { objects } = JSON.parse(fs.readFileSync(`${OUT}/prepare/pallet.json`, 'utf8'));
+  const dev = await openDevice(name, PAGE);
+  await dev.terminal.context.addInitScript(recordCanvas);
+  const posts = [];
+  dev.terminal.context.on('request', (q) => { if (q.method() === 'POST' && q.url().includes('/pallet-tracking/part-links')) posts.push(q); });
+  await dev.reopen(PAGE);
+  let p = dev.page;
+  const site = await siteOf(dev.key);
+  const links = () => sql(`select "siteKey", "objectId", "partKey", seiban, "partName" from pallet_tracking_part_links where "siteKey" = $1`, [site]);
+  const start = (await links()).length;
+  const camera = () => p.getByLabel('カメラの静止画', { exact: true });
+  /** 2つの物の枠(画面の座標)。札の文字にいちばん近い四角を、その物の枠とする */
+  const boxes = () => camera().evaluate((c, labels) => labels.map((label) => {
+    const { rects, texts } = window.__drawn(c);
+    const text = texts.find((t) => t[0] === label);
+    if (!text || !rects.length) return null;
+    const far = (r) => Math.hypot(r[0] - text[1], r[1] - text[2]);
+    const [x, y, w, h] = rects.reduce((a, b) => (far(b) < far(a) ? b : a));
+    const r = c.getBoundingClientRect();
+    const sx = r.width / c.clientWidth, sy = r.height / c.clientHeight;
+    return { left: r.left + x * sx, right: r.left + (x + w) * sx, x: r.left + (x + w / 2) * sx, y: r.top + (y + h / 2) * sy };
+  }), objects.map((o) => o.label));
+  const readBoxes = async () => { await until('2つの枠', async () => (await boxes()).every(Boolean), Boolean, 60_000); return boxes(); };
+  /** 絵の上に「製番 部品名」の札があるか(長い札は末尾が … に切られる) */
+  const tagged = (parts) => camera().evaluate((c, wants) => wants.map((full) => window.__drawn(c).texts.some(([t]) =>
+    (t.endsWith('…') ? t.length > 1 && full.startsWith(t.slice(0, -1)) : t === full))), parts.map((x) => `${x.seiban} ${x.name}`));
+  const waitTags = (label, parts, want) => until(label, async () => J(await tagged(parts)) === J(want), Boolean, 15_000);
+
+  // 前の回の試験用の物が残っていると古い物が選ばれた状態で開くので、今回の物を選ぶ
+  const select = (i) => p.getByRole('group', { name: '対象' }).getByRole('button', { name: objects[i].label, exact: true }).click();
+  await select(0);
+  await readBoxes();
+  await btn(p, '製番').click();
+  const shelf = p.getByRole('group', { name: '製番の棚' });
+  /** 棚で今見えている部品 */
+  const shelfParts = () => shelf.evaluate((root) => [...root.querySelectorAll('button.cursor-grab')].flatMap((button) => {
+    const b = button.querySelector('b'), span = button.querySelector('span');
+    const seiban = button.parentElement?.parentElement?.parentElement?.querySelector(':scope > button[aria-label]')?.getAttribute('aria-label');
+    const r = button.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (!b || !span || !seiban || !button.contains(document.elementFromPoint(x, y))) return [];
+    const code = span.textContent.trim();
+    return [{ seiban, code, name: b.textContent.trim() || code, x, y }];
+  }));
+  await until('棚の部品', async () => (await shelfParts()).length >= 2, Boolean, 60_000).catch(() => { throw new Error('流せず: 棚に見えている部品が2つ無い'); });
+  // 棚は段階的に読み込まれて列が入れ替わるので、2秒変わらなくなってから選ぶ
+  let last = '', since = Date.now();
+  await until('棚の並びが落ち着く', async () => { const now = J(await shelfParts()); if (now !== last) { last = now; since = Date.now(); } return Date.now() - since > 2000; }, Boolean, 60_000);
+  const seen = await shelfParts();
+  const same = (a, b) => a.seiban === b.seiban && a.code === b.code && a.name === b.name;
+  const A = seen[0];
+  const B = seen.find((x) => x.seiban !== A.seiban) ?? seen.find((x) => !same(x, A));
+  expect(B, '流せず: 棚に違う部品が2つ無い');
+  note(id, `部品A: 製番 ${A.seiban.length} 文字・部品名 ${A.name.length} 文字、部品B: 製番 ${B.seiban.length} 文字・部品名 ${B.name.length} 文字`);
+  const drag = async (part, to) => {
+    const from = (await shelfParts()).find((x) => same(x, part));
+    expect(from, '流せず: 選んだ部品が棚に見えなくなった');
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    await p.mouse.move(to.x, to.y, { steps: 8 });
+    await p.mouse.up();
+  };
+
+  // (1) 枠の間の空き
+  const [l, r] = await readBoxes();
+  expect(l.right < r.left, '流せず: 2つの枠の間に空きが無い');
+  await drag(A, { x: (l.right + r.left) / 2, y: l.y });
+  await sleep(1500);
+  expect(posts.length === 0 && (await links()).length === start, '何も無い所へ落としたのに結び付けが送られた');
+  // (2) 左へ A、右へ B
+  for (const [i, part] of [A, B].entries()) {
+    await drag(part, (await readBoxes())[i]);
+    await until('結び付けが DB に入る', async () => (await links()).length, (n) => n === start + i + 1, 15_000);
+  }
+  const rows = await links();
+  for (const [i, part] of [A, B].entries()) {
+    const mine = rows.filter((x) => x.objectId === objects[i].id);
+    const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? `${part.name}×` : part.name;
+    expect(mine.length === 1 && mine[0].siteKey === site, `${i + 1}つ目の物の結び付けが1行でない`);
+    expect(mine[0].seiban === part.seiban && mine[0].partName === want && J(JSON.parse(mine[0].partKey).slice(0, 2)) === J([part.seiban, part.code]),
+      `${i + 1}つ目の物の結び付けの中身(製番・部品名・品番)が画面と違う`);
+  }
+  await waitTags('絵の上の2つの札', [A, B], [true, true]);
+  const chips = () => p.locator('button[aria-label$="を外す"]');
+  const chipIndex = async (part) => (await chips().evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')))).indexOf(`${part.seiban} ${part.name}を外す`);
+  for (const [i, part] of [A, B].entries()) {
+    await select(i);
+    await until('棚の上の札', async () => (await chipIndex(part)) >= 0, Boolean, 15_000);
+  }
+  await shot(dev, id, 'linked');
+  // (3) 開き直す
+  await dev.reopen(PAGE);
+  p = dev.page;
+  await select(0);
+  await readBoxes();
+  await waitTags('開き直した後の2つの札', [A, B], [true, true]);
+  // (4) ✕ で外す
+  await btn(p, '製番').click();
+  for (const [i, part] of [A, B].entries()) {
+    await select(i);
+    await until('棚の上の札', async () => (await chipIndex(part)) >= 0, Boolean, 15_000);
+    await chips().nth(await chipIndex(part)).click();
+    await until('DB から消える', async () => (await links()).length, (n) => n === start + 1 - i, 15_000);
+    expect(!(await links()).some((x) => x.objectId === objects[i].id), '外した物と違う結び付けが消えた');
+    await until('棚の上の札が消える', async () => (await chipIndex(part)) < 0, Boolean, 15_000);
+    await waitTags('絵の上の札', [A, B], [false, i === 0]);
+  }
 });
 
 // ================= B1 =================
