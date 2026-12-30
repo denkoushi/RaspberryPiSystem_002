@@ -76,7 +76,7 @@ if [[ -n "${EXTRA_ARGS}" ]]; then
 fi
 
 if [[ -n "${MMPROJ}" ]]; then
-  echo "mmproj=${MMPROJ}" >>"${LOG_PATH}"
+  printf '\nmmproj=%s\n' "${MMPROJ}" >>"${LOG_PATH}"
 fi
 
 nohup "${BIN}" "${LLAMA_ARGS[@]}" >>"${LOG_PATH}" 2>&1 &

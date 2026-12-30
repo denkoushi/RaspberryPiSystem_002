@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -110,6 +112,27 @@ class VisionReadinessTests(unittest.TestCase):
             )
             self.assertEqual(ready, ("text", "vision"))
             self.assertEqual(reason, "mmproj_configured")
+
+    def test_launcher_separates_detected_mmproj_from_unfinished_log_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log_path = root / "llama-server.log"
+            log_path.write_text("unfinished", encoding="utf-8")
+            mmproj = root / "mmproj-F16.gguf"
+            mmproj.touch()
+            subprocess.run(
+                ["bash", str(MODULE_DIR / "start-llama-server.sh")],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "LLAMA_SERVER_BIN": "true",
+                    "LLAMA_SERVER_MODEL": str(root / "model.gguf"),
+                    "LLAMA_SERVER_LOG_PATH": str(log_path),
+                    "LLAMA_SERVER_PID_PATH": str(root / "llama-server.pid"),
+                },
+                check=True,
+                capture_output=True,
+            )
+            self.assertIn(f"mmproj={mmproj}", log_path.read_text(encoding="utf-8").splitlines())
 
     def test_green_with_mmproj_in_log_is_vision_ready(self):
         with tempfile.TemporaryDirectory() as tmp:
