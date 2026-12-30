@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { hasConflict, simultaneousSaveError } from './scenarios/entry-conflict.mjs';
+import { hasConflict, kioskNotices, simultaneousSaveError } from './scenarios/entry-conflict.mjs';
 
 const conflict = ['他端末で更新されています。再読み込みしてください。'];
 const saved = ['保存しました'];
@@ -46,4 +47,35 @@ test('V5 競合通知の欠落、保存側だけの通知、両方への通知�
 
 test('V5 丸めで入力が一致した場合は保存元を推定しない', () => {
   assert.match(result({ tablet: { value: 2, messages: conflict } }), /区別できない/);
+});
+
+test('V5 キオスク上部の role がない通知と通常の通知を両方読む', async () => {
+  const page = {
+    getByTestId: (id) => id === 'self-inspection-session-notice' ? conflict : [],
+    locator: (selector) => {
+      assert.equal(selector, '[role=alert], [role=status]');
+      return { or: (header) => ({ allInnerTexts: async () => [...saved, ...header] }) };
+    }
+  };
+  const messages = await kioskNotices(page);
+  assert.deepEqual(messages, [...saved, ...conflict]);
+  assert.equal(hasConflict(messages), true);
+});
+
+test('V5 API と画面が返す競合理由を識別できる', () => {
+  const api = 'api/src/services/part-measurement/self-inspection';
+  const web = 'web/src/features/part-measurement';
+  const source = (path) => readFileSync(new URL('../../apps/' + path, import.meta.url), 'utf8');
+  for (const [file, messages] of [
+    [api + '/shared.ts', conflict],
+    [api + '/mutation-guards.ts', ['入力', '判定', '測定値'].map((item) => `他端末で既に登録された${item}と競合しています`)],
+    [web + '/useSelfInspectionEntryDrafts.ts', [...conflict, '他の端末でこの件数が保存されていたため、最新の値を表示しました。']]
+  ]) {
+    const code = source(file);
+    for (const message of messages) {
+      assert.ok(code.includes(message), `${file} の通知文と V5 の判定を確認してください`);
+      assert.equal(hasConflict([message]), true);
+    }
+  }
+  assert.match(source(web + '/SelfInspectionSessionHeader.tsx'), /data-testid="self-inspection-session-notice"/);
 });

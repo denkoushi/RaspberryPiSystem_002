@@ -3,7 +3,7 @@
 // 使う製造order・図面・社員は、すべて条件で DB と一覧から選ぶ。選べない番号は「流せず」(理由つきで落とす)。
 // 端末は aiwa(800x1280・指)。実機の Android は接続の種類を wifi と答えるので、同じ答えを返す(でないと端末の送信待ちが動かない)。
 import fs from 'node:fs';
-import { hasConflict, simultaneousSaveError } from './entry-conflict.mjs';
+import { hasConflict, kioskNotices, simultaneousSaveError } from './entry-conflict.mjs';
 import { deviceOf } from '../terminals.mjs';
 import { INSPECTIONS, activeOf, closeAll, confirmCount, confirmed, dbValue, finish, itemsOf, ngValue, notices, okValue, openDevice, pickEditable, pointButton, sql, until, versionCount } from './lib.mjs';
 import { S, bodyText, expect, note, obs, shot, softExpect, timed, timeObs } from './review-lib.mjs';
@@ -403,10 +403,11 @@ await S('V5', '自主検査: キオスクと同時に同じ入力件を保存', 
   await slotButtons(p).nth(1).click();
   await kioskFill(1, kioskValue);
   await fillEntry(p, items, { first: tabletValue });
-  if ((await Promise.all([notices(p), notices(k)])).some(hasConflict)) throw new Error('流せず: 同時保存の前に競合が出ている');
+  const readNotices = () => Promise.all([notices(p), kioskNotices(k)]);
+  if ((await readNotices()).some(hasConflict)) throw new Error('流せず: 同時保存の前に競合が出ている');
   await Promise.all([saveBtn(p).click(), kioskSave().click()]);
   await until('期待外: 2件目の確定', () => confirmCount(sid, 1), (x) => x >= 1, 15_000);
-  const [tablet, kioskMessages] = await until('期待外: 同時保存の競合通知', () => Promise.all([notices(p), notices(k)]),
+  const [tablet, kioskMessages] = await until('期待外: 同時保存の競合通知', readNotices,
     ([a, b]) => hasConflict(a) || hasConflict(b), 15_000);
   const count = await confirmCount(sid, 1);
   const error = simultaneousSaveError({

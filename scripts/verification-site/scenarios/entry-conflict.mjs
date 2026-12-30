@@ -1,3 +1,8 @@
+// キオスクの上部通知は aria-live だけで、通常の alert/status には含まれない。
+export async function kioskNotices(page) {
+  return page.locator('[role=alert], [role=status]').or(page.getByTestId('self-inspection-session-notice')).allInnerTexts();
+}
+
 // V5: 通常の保存状態や通信断の「未同期」は、他端末との競合を知らせた証拠にならない。
 export const hasConflict = (messages) =>
   messages.some((text) => /他端末で更新されています|他の端末でこの件数が保存されていた|他端末で既に登録された.+と競合しています/.test(text));
