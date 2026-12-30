@@ -1,17 +1,20 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeAll, beforeEach } from 'vitest';
 
 const { createImporterMock } = vi.hoisted(() => ({
   createImporterMock: vi.fn(),
 }));
 
-vi.mock('../csv-importer-factory.js', () => ({
-  CsvImporterFactory: {
-    create: createImporterMock,
-  },
-}));
+vi.mock('../csv-importer-factory.js', async importOriginal => {
+  const { CsvImporterFactory } = await importOriginal<typeof import('../csv-importer-factory.js')>();
+  return { CsvImporterFactory: { create: createImporterMock, getRegisteredTypes: CsvImporterFactory.getRegisteredTypes } };
+});
+
+import { initializeCsvImporters } from '../index.js';
 
 import { ApiError } from '../../../lib/errors.js';
 import { processCsvImportFromTargets } from '../csv-import-process.service.js';
+
+beforeAll(initializeCsvImporters);
 
 describe('processCsvImportFromTargets', () => {
   const log = {

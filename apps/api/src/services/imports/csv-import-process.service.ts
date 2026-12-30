@@ -13,7 +13,8 @@ export async function processCsvImportFromTargets(
   targets: CsvImportTarget[],
   files: Map<string, Buffer>,
   replaceExisting: boolean,
-  log: { info: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void }
+  log: { info: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void },
+  format?: 'backup'
 ): Promise<{ summary: Record<string, ImportSummary> }> {
   if (targets.length === 0) {
     throw new ApiError(400, 'インポート対象が指定されていません');
@@ -45,7 +46,7 @@ export async function processCsvImportFromTargets(
     }
 
     const importer = CsvImporterFactory.create(target.type);
-    const rows = await importer.parse(buffer);
+    const rows = await importer.parse(buffer, format);
     parsedData.set(target.type, rows);
 
     // タグUIDを収集
@@ -139,7 +140,8 @@ export async function processCsvImportFromTargets(
 export async function processCsvImport(
   files: { employees?: Buffer; items?: Buffer },
   replaceExisting: boolean,
-  log: { info: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void }
+  log: { info: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void },
+  format?: 'backup'
 ) {
   // 旧形式を新形式に変換
   const targets: CsvImportTarget[] = [];
@@ -158,5 +160,5 @@ export async function processCsvImport(
     throw new ApiError(400, 'employees.csv もしくは items.csv をアップロードしてください');
   }
 
-  return processCsvImportFromTargets(targets, fileMap, replaceExisting, log);
+  return processCsvImportFromTargets(targets, fileMap, replaceExisting, log, format);
 }

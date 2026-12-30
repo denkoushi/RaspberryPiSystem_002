@@ -58,6 +58,8 @@ const employeeCsvSchema = z.object({
 });
 
 const backupRowSchema = employeeCsvSchema.extend({
+  lastName: z.string().regex(/\S/, '苗字は必須です'),
+  firstName: z.string().regex(/\S/, '名前は必須です'),
   displayName: z.string().optional(),
   contact: z.string().optional(),
 });
@@ -77,14 +79,14 @@ function normalizeEmployeeStatus(value?: string) {
   throw new ApiError(400, `無効な従業員ステータス: ${value}`);
 }
 
-function parseCsvRows(buffer: Buffer): Record<string, string>[] {
+function parseCsvRows(buffer: Buffer, trim: boolean): Record<string, string>[] {
   if (!buffer.length) {
     return [];
   }
   return parse(buffer, {
     columns: true,
     skip_empty_lines: true,
-    trim: true,
+    trim,
     bom: true // UTF-8 BOMを自動的に処理
   }) as Record<string, string>[];
 }
@@ -132,7 +134,7 @@ export class EmployeeCsvImporter implements CsvImporter {
       });
     }
 
-    const parsedRows = parseCsvRows(buffer).map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
+    const parsedRows = parseCsvRows(buffer, !isBackup).map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
     const schema = isBackup ? backupRowSchema : employeeCsvSchema;
     return parsedRows.map((row, index) => {
       try {

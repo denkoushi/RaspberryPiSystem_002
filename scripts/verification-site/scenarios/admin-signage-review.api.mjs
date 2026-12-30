@@ -14,7 +14,7 @@ const base = '/app/apps/api/dist';
 const { prisma } = await import(base + '/lib/prisma.js');
 const { CsvBackupTarget } = await import(base + '/services/backup/targets/csv-backup.target.js');
 const { EmployeeCsvImporter } = await import(base + '/services/imports/importers/employee.js');
-const { ItemCsvImporter } = await import(base + '/services/imports/importers/item.js');
+const { ItemCsvImporter, itemCodeSchema } = await import(base + '/services/imports/importers/item.js');
 const results = [];
 try {
   for (const [type, parser, model] of [['employees', new EmployeeCsvImporter(), prisma.employee], ['items', new ItemCsvImporter(), prisma.item]]) {
@@ -24,23 +24,23 @@ try {
     if (type === 'items') {
       const items = await model.findMany({ orderBy: { itemCode: 'asc' }, select: { itemCode: true } });
       const exported = parse(csv, { columns: true });
-      const valid = exported.filter(row => /^TO\d{4}$/.test(row.itemCode));
+      const valid = exported.filter(row => itemCodeSchema.safeParse(row.itemCode).success);
       const invalid = count - valid.length;
       if (exported.length !== count || items.some((item, i) => item.itemCode !== exported[i].itemCode)
           || target.info.metadata.invalidItemCodeCount !== invalid) throw new Error('工具の出力行または形式不一致の集計が不正');
       if (invalid > 0) {
         let rejected = false;
-        try { await parser.parse(csv); } catch (error) {
+        try { await parser.parse(csv, 'backup'); } catch (error) {
           rejected = error.statusCode === 400 && String(error.message).includes('管理番号はTO');
         }
         if (!rejected) throw new Error('工具の非定型番号を復元前に検出できない');
-        const rows = valid.length ? await parser.parse(Buffer.from(stringify(valid, { header: true }))) : [];
+        const rows = valid.length ? await parser.parse(Buffer.from(stringify(valid, { header: true })), 'backup') : [];
         results.push({ type, count, parsed: rows.length, invalid });
         continue;
       }
     }
     try {
-      const rows = await parser.parse(csv);
+      const rows = await parser.parse(csv, 'backup');
       results.push({ type, count, parsed: rows.length });
     } catch (error) {
       // 検証用データの値を出さず、既知の列名と失敗の種類だけを残す。

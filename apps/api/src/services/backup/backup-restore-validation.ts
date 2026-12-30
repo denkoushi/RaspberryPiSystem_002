@@ -5,6 +5,10 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { decryptBackupIfEncrypted, isEncryptedBackup, loadBackupEncryptionKey } from './storage/backup-encryption.js';
 
+export function resolveRestoreSource(kind: string, filename: string): string {
+  return kind === 'csv' ? filename.replace(/\.csv$/, '') : filename;
+}
+
 /** 必ず復元開始前のDBで照合する。呼び出し側の照合値は使用しない。 */
 export async function validateBackupForRestore(
   raw: Buffer,

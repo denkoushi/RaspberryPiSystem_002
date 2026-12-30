@@ -1,12 +1,13 @@
 import { z } from 'zod';
 
+import { CsvImporterFactory } from './csv-importer-factory.js';
 import { ApiError } from '../../lib/errors.js';
 import type { BackupConfig, CsvImportTarget } from '../backup/backup-config.js';
 
 export const MIN_CSV_IMPORT_INTERVAL_MINUTES = 5;
 
 export function isMasterCsvTarget({ type }: CsvImportTarget): boolean {
-  return type === 'employees' || type === 'items' || type === 'measuringInstruments' || type === 'riggingGears' || type === 'machines';
+  return CsvImporterFactory.getRegisteredTypes().some(registered => registered === type);
 }
 
 // 通常マスタはファイルと解析結果を種別ごとに1件だけ保持する。

@@ -1,9 +1,10 @@
-import { validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
+import { CsvBackupTarget } from '../../services/backup/targets/csv-backup.target.js';
 import { CsvImporterFactory } from '../../services/imports/csv-importer-factory.js';
 import { authorizeRoles } from '../../lib/auth.js';
 import { BackupService } from '../../services/backup/backup.service.js';
@@ -78,7 +79,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
     const backupPathParts = body.backupPath.split('/');
     const targetKind = backupPathParts[0] || 'file'; // パスの最初の部分が種類（database, csv, file等）
     const filename = backupPathParts[backupPathParts.length - 1] || body.backupPath;
-    const targetSource = targetKind === 'csv' ? filename.replace(/\.csv$/, '') : filename;
+    const targetSource = resolveRestoreSource(targetKind, filename);
 
     // リストア履歴を作成
     const historyId = await historyService.createHistory({
@@ -227,10 +228,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
 
     const pathParts = normalizedBackupPath.split('/');
     const targetKind = body.targetKind || (pathParts[0] as BackupKind) || 'file';
-    let targetSource = pathParts[pathParts.length - 1] || normalizedBackupPath;
-    if (targetKind === 'csv' && targetSource.endsWith('.csv')) {
-      targetSource = targetSource.replace(/\.csv$/, '');
-    }
+    let targetSource = resolveRestoreSource(targetKind, pathParts[pathParts.length - 1] || normalizedBackupPath);
     if (targetKind === 'database') {
       if (targetSource.endsWith('.sql.gz')) {
         targetSource = targetSource.replace(/\.sql\.gz$/, '');
@@ -247,11 +245,13 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
       return false;
     });
 
-    if (exists && targetKind === 'csv' && (targetSource === 'employees' || targetSource === 'items')) {
+    if (exists && targetKind === 'csv') {
+      const target = BackupTargetFactory.createFromConfig(config, targetKind, targetSource);
+      if (!(target instanceof CsvBackupTarget)) throw new ApiError(400, 'CSVの復元対象が不正です');
       const csv = await validateBackupForRestore(await storageProvider.download(normalizedBackupPath), {
         backupPath: normalizedBackupPath,
       });
-      await CsvImporterFactory.create(targetSource).parse(csv);
+      await CsvImporterFactory.create(target.type).parse(csv, 'backup');
     }
 
     return reply.status(200).send({

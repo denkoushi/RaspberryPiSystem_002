@@ -34,14 +34,14 @@ function normalizeItemStatus(value?: string) {
   return ItemStatus.AVAILABLE;
 }
 
-function parseCsvRows(buffer: Buffer): Record<string, string>[] {
+function parseCsvRows(buffer: Buffer, trim: boolean): Record<string, string>[] {
   if (!buffer.length) {
     return [];
   }
   return parse(buffer, {
     columns: true,
     skip_empty_lines: true,
-    trim: true,
+    trim,
     bom: true // UTF-8 BOMを自動的に処理
   }) as Record<string, string>[];
 }
@@ -62,8 +62,9 @@ export class ItemCsvImporter implements CsvImporter {
     this.rowMapper = rowMapper;
   }
 
-  async parse(buffer: Buffer): Promise<ItemCsvRow[]> {
-    const config = await this.configService.getEffectiveConfig(this.type);
+  async parse(buffer: Buffer, format?: 'backup'): Promise<ItemCsvRow[]> {
+    // バックアップの管理番号は外部CSVの列変換や空白除去を通さず、保存時の値で検証する。
+    const config = format === 'backup' ? null : await this.configService.getEffectiveConfig(this.type);
     if (config?.columnDefinitions?.length) {
       const mappedRows = this.rowMapper.mapBuffer(buffer, config.columnDefinitions);
       return mappedRows.map((row, index) => {
@@ -75,7 +76,7 @@ export class ItemCsvImporter implements CsvImporter {
       });
     }
 
-    const parsedRows = parseCsvRows(buffer);
+    const parsedRows = parseCsvRows(buffer, format !== 'backup');
     return parsedRows.map((row, index) => {
       try {
         return itemCsvSchema.parse(row);

@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -111,14 +111,9 @@ export async function registerBackupRestoreDropboxRoutes(
 
     const backupPathParts = normalizedBackupPath.split('/');
     const targetKind = body.targetKind || backupPathParts[0] || 'file';
-    let targetSource = backupPathParts[backupPathParts.length - 1] || normalizedBackupPath;
+    let targetSource = resolveRestoreSource(targetKind, backupPathParts[backupPathParts.length - 1] || normalizedBackupPath);
 
     logger?.info({ targetKind, targetSource, backupPathParts }, '[BackupRoute] Extracted targetKind and targetSource');
-
-    // CSVの場合はファイル名から拡張子を削除（employees.csv -> employees）
-    if (targetKind === 'csv' && targetSource.endsWith('.csv')) {
-      targetSource = targetSource.replace(/\.csv$/, '');
-    }
 
     // データベースバックアップの場合は拡張子を削除（borrow_return.sql.gz -> borrow_return）
     if (targetKind === 'database') {

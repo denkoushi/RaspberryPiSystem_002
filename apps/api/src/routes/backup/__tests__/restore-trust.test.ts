@@ -52,7 +52,12 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
     vi.stubEnv('BACKUP_ENCRYPTION_KEY', key.toString('base64'));
     mocks.createHistory.mockResolvedValue('history');
     mocks.restore.mockResolvedValue({ success: true, timestamp: new Date() });
-    mocks.createTarget.mockReturnValue({ restore: mocks.restore });
+    const { BackupTargetFactory } = await vi.importActual<typeof import('../../../services/backup/backup-target-factory.js')>(
+      '../../../services/backup/backup-target-factory.js'
+    );
+    mocks.createTarget.mockImplementation((config, kind, source) => kind === 'csv'
+      ? BackupTargetFactory.createFromConfig(config, kind, source)
+      : { restore: mocks.restore });
     const storageProvider = new EncryptedStorageProvider({
       download: mocks.download, upload: vi.fn(), delete: vi.fn(), list: mocks.list
     });
@@ -123,12 +128,38 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
     expect(mocks.restore).toHaveBeenCalledWith(data, expect.any(Object));
   });
 
+  it('passes the CSV source without its extension to the restore target', async () => {
+    mocks.createTarget.mockReturnValueOnce({ restore: mocks.restore });
+    mocks.download.mockResolvedValue(encryptBackup(key, data));
+    const response = await restore({ backupPath: 'csv/snapshot/employees.csv' });
+    expect(response.statusCode).toBe(200);
+    expect(mocks.createTarget).toHaveBeenCalledWith(expect.anything(), 'csv', 'employees');
+  });
+
   if (url === '/backup/restore') {
-    it('passes the CSV source without its extension to the restore target', async () => {
-      mocks.download.mockResolvedValue(encryptBackup(key, data));
-      const response = await restore({ backupPath: 'csv/snapshot/employees.csv' });
-      expect(response.statusCode).toBe(200);
-      expect(mocks.createTarget).toHaveBeenCalledWith(expect.anything(), 'csv', 'employees');
+    it('rejects an unsupported CSV source during dry-run before downloading it', async () => {
+      const backupPath = 'csv/snapshot/unknown.csv';
+      mocks.list.mockResolvedValue([{ path: '/backups/' + backupPath }]);
+      const response = await app.inject({
+        method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath, storage: { provider: 'dropbox' } },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().message).toContain('Invalid CSV source: unknown');
+      expect(mocks.download).not.toHaveBeenCalled();
+      expect(mocks.createHistory).not.toHaveBeenCalled();
+    });
+
+    it('checks untrimmed item codes during dry-run', async () => {
+      initializeCsvImporters();
+      const backupPath = 'csv/snapshot/items.csv';
+      mocks.list.mockResolvedValue([{ path: '/backups/' + backupPath }]);
+      mocks.download.mockResolvedValue(encryptBackup(key, Buffer.from('itemCode,name\nTO0001 ,工具\n')));
+      const response = await app.inject({
+        method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath, storage: { provider: 'dropbox' } },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().message).toContain('管理番号');
+      expect(mocks.createHistory).not.toHaveBeenCalled();
     });
 
     it('does not inspect a local fallback as a Dropbox backup', async () => {

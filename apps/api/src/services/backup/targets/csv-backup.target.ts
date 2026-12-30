@@ -15,7 +15,7 @@ import { getString } from '../../../lib/type-guards.js';
  */
 export class CsvBackupTarget implements BackupTarget {
   info: BackupTargetInfo;
-  private readonly type: 'employees' | 'items';
+  readonly type: 'employees' | 'items';
 
   constructor(type: 'employees' | 'items', metadata?: Record<string, unknown>) {
     const metadataLabel = metadata ? getString(metadata, 'label') : undefined;
@@ -130,10 +130,6 @@ export class CsvBackupTarget implements BackupTarget {
     logger?.info({ type: this.type }, '[CsvBackupTarget] Restoring CSV from backup');
 
     try {
-      // CSVデータをパースしてインポート処理を実行
-      const csvType = this.type;
-      const files = csvType === 'employees' ? { employees: backupData } : { items: backupData };
-
       const logWrapper = {
         info: (obj: unknown, msg: string) => {
           logger?.info(obj, msg);
@@ -143,7 +139,7 @@ export class CsvBackupTarget implements BackupTarget {
         }
       };
 
-      await processCsvImport(files, options?.overwrite ?? true, logWrapper);
+      await processCsvImport({ [this.type]: backupData }, options?.overwrite ?? true, logWrapper, 'backup');
 
       logger?.info({ type: this.type }, '[CsvBackupTarget] CSV restore completed');
 

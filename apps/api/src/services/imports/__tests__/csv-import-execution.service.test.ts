@@ -1,11 +1,26 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { initializeCsvImporters } from '../index.js';
+import { CsvImporterFactory } from '../csv-importer-factory.js';
+import { isMasterCsvTarget } from '../import-schedule-policy.js';
 import { CsvImportExecutionService } from '../csv-import-execution.service.js';
 import { ActualHoursImportOrchestratorService } from '../../production-schedule/actual-hours/actual-hours-import-orchestrator.service.js';
 import type { StorageProvider } from '../../backup/storage/storage-provider.interface.js';
 import { ImportScheduleAdminService } from '../import-schedule-admin.service.js';
 import { BackupConfigSchema, type BackupConfig } from '../../backup/backup-config.js';
 
+beforeAll(initializeCsvImporters);
+
 describe('ImportScheduleAdminService', () => {
+  it('uses the registered importer types for master selection', () => {
+    const registered = vi.spyOn(CsvImporterFactory, 'getRegisteredTypes').mockReturnValue(['productionActualHours']);
+    try {
+      expect(isMasterCsvTarget({ type: 'productionActualHours', source: 'a' })).toBe(true);
+      expect(isMasterCsvTarget({ type: 'employees', source: 'b' })).toBe(false);
+    } finally {
+      registered.mockRestore();
+    }
+  });
+
   it('rejects duplicate masters on create and update but keeps distinct dashboard targets', async () => {
     let config = BackupConfigSchema.parse({ storage: { provider: 'local' }, targets: [], csvImports: [] });
     const store = { load: vi.fn(async () => config), save: vi.fn(async (next: BackupConfig) => { config = next; }) };
