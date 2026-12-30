@@ -24,7 +24,7 @@ export function PlanningBoardPairsDialog({ localBase, plant = 'mishima', onClose
   const [first, setFirst] = useState<GrindingPlanningBoardPairPart | null>(null);
   const [secondChoice, setSecondChoice] = useState<GrindingPlanningBoardPairPart | null>();
   const [pending, setPending] = useState(false);
-  // 保存中の印を出すボタン。行の品番か 'create'。組の ID は2つの行で同じなので使わない。
+  // 保存中の印を出すボタン。行の品名と品番か 'create'。組の ID は2つの行で同じなので使わない。
   const [pressed, setPressed] = useState('');
   const [failed, setFailed] = useState(false);
   const { frozen, gate, enabled, refreshRead, localOperationEnabled, outbox } = usePlanningBoardOffline();
@@ -173,8 +173,8 @@ export function PlanningBoardPairsDialog({ localBase, plant = 'mishima', onClose
               {partner && <span className="relative flex shrink-0">
                 <button type="button" aria-label={`${partLabel(part)} ⇄ ${partLabel(partner)}を削除`} disabled={disabled}
                   className="h-11 w-11 shrink-0 rounded-lg border border-slate-600"
-                  onClick={() => { setPressed(part.partCode); void save(() => deleteKioskGrindingPlanningBoardPair(partner.id), () => pickFirst(null), partner.id); }}>✕</button>
-                <LockedButtonMark waiting={pending && pressed === part.partCode} />
+                  onClick={() => { setPressed(partLabel(part)); void save(() => deleteKioskGrindingPlanningBoardPair(partner.id), () => pickFirst(null), partner.id); }}>✕</button>
+                <LockedButtonMark waiting={pending && pressed === partLabel(part)} />
               </span>}
             </div>;
           })}
