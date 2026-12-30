@@ -1,7 +1,7 @@
 // site.sh --site N run haizen-record-review [H1 H2] [EXPECT_FAIL=H1]
 // 期間や当日の照合件数に左右されないよう、照合の記録と足取りの応答を固定する。
 import { closeAll, finish, openDevice } from './lib.mjs';
-import { expect, S } from './review-lib.mjs';
+import { expect, S, softExpect } from './review-lib.mjs';
 
 const haizen = '/kiosk/inventory/haizen';
 const button = (root, name) => root.getByRole('button', { name, exact: true });
@@ -21,7 +21,8 @@ async function history() {
   const dev = await openDevice('stonebase01', '/kiosk/purchase-order-lookup');
   const { page } = dev;
   await button(page, 'スキャン').waitFor();
-  await page.route('**/api/mobile-placement/verify-records?*', route => {
+  await page.route(url => url.pathname === '/api/mobile-placement/verify-records', route => {
+    softExpect(route.request().method() === 'GET', '閲覧中に照合の記録へGET以外の要求が出た');
     const days = new URL(route.request().url()).searchParams.get('days');
     return route.fulfill({ json: { records: days === '7' ? records : days === '1' ? records.slice(0, 1) : [] } });
   });
@@ -35,6 +36,8 @@ await S('H1', '照合の記録で再照合後の結果に絞り、期間を変�
   const table = page.getByRole('table', { name: '照合の記録' });
   const results = page.getByRole('group', { name: '結果' });
   const link = page.getByRole('link', { name: '足取り', exact: true });
+  await button(table, '未登録 ' + second).click();
+  expect(await link.getAttribute('href') === haizen + '/trail?order=' + second, '2件目を選んでも明細が切り替わらない');
   await button(results, '一致 1').click();
   await page.getByTestId('recheck-line').getByText('一致', { exact: true }).waitFor();
   expect(await table.getByRole('row').count() === 2 && await button(table, '未登録 ' + second).isVisible(),
