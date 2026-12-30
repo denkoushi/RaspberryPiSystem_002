@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { useActiveLoans } from '../../api/hooks';
 import { Button } from '../../components/ui/Button';
@@ -21,12 +21,12 @@ export function KioskInstrumentReturnPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (targetLoanId: string) => {
+    if (isSubmitting) return;
     setIsSubmitting(true);
     setMessage(null);
     try {
-      await handleReturn(loanId);
+      await handleReturn(targetLoanId);
     } catch (error) {
       console.error(error);
       setMessage('エラーが発生しました。Loan IDを確認してください。');
@@ -62,7 +62,7 @@ export function KioskInstrumentReturnPage() {
           <span className="text-white/70">氏名: {loan.employee?.displayName ?? '不明'}</span>
         </div>
         <div className="flex gap-2">
-          <Button type="button" onClick={() => handleReturn(loan.id)}>
+          <Button type="button" disabled={isSubmitting} onClick={() => void handleSubmit(loan.id)}>
             返却
           </Button>
         </div>
@@ -73,7 +73,7 @@ export function KioskInstrumentReturnPage() {
   return (
     <div className="flex flex-col items-center gap-6 p-6">
       <Card title="計測機器 返却">
-        <form onSubmit={handleSubmit} className="grid gap-4 md:grid-cols-2">
+        <form onSubmit={(event) => { event.preventDefault(); void handleSubmit(loanId); }} className="grid gap-4 md:grid-cols-2">
           <label className="text-sm text-white/70">
             Loan ID
             <Input

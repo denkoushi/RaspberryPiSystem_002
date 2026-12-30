@@ -61,6 +61,11 @@ interface LoanWithRelations extends Loan {
   client?: { id: string; name: string; location: string | null } | null;
 }
 
+// キー付き写真は持出端末とキーの組で再送を判定する。操作端末は Transaction に記録する。
+function closingLoanClientId(loan: Loan, clientId?: string) {
+  return loan.photoBorrowIdempotencyKey ? loan.clientId : clientId ?? loan.clientId;
+}
+
 export class LoanService {
   private itemService: ItemService;
   private employeeService: EmployeeService;
@@ -276,7 +281,7 @@ export class LoanService {
         data: {
           returnedAt,
           returnReceivedAt: timing.receivedAt,
-          clientId: resolvedClientId ?? loan.clientId,
+          clientId: closingLoanClientId(loan, resolvedClientId),
           notes: input.note ?? loan.notes ?? undefined
         }
       });
@@ -588,7 +593,7 @@ export class LoanService {
         transition: 'CANCEL',
         data: {
           cancelledAt: new Date(),
-          clientId: resolvedClientId ?? loan.clientId,
+          clientId: closingLoanClientId(loan, resolvedClientId),
         }
       });
       const loanResult = await tx.loan.findUniqueOrThrow({

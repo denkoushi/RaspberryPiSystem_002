@@ -8,12 +8,14 @@ import { LoanService } from '../loan.service.js';
 
 const mocks = vi.hoisted(() => ({
   findEmployee: vi.fn(),
+  lookupPhoto: vi.fn(),
+  transition: vi.fn(),
   runOnce: vi.fn(),
 }));
 
 vi.mock('../../../lib/prisma.js', () => ({
   prisma: {
-    loan: { findFirst: vi.fn(), create: vi.fn() },
+    loan: { findFirst: mocks.lookupPhoto, create: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: mocks.transition },
     transaction: { create: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -145,6 +147,41 @@ describe('LoanService.photoBorrow idempotency', () => {
     findFirst.mockResolvedValue(null);
     vi.mocked(PhotoStorage.savePhoto).mockRejectedValue(new Error('disk full'));
     await expect(borrow()).rejects.toMatchObject({ statusCode: 500, message: '写真の処理に失敗しました: disk full' });
+    expect(create).not.toHaveBeenCalled();
+  });
+});
+
+// Model the mutable Loan row, including the clientId actually written by the terminal transition.
+async function replayAfterClosing(action: 'return' | 'cancel', terminal: string) {
+  const row = { id: 'first', employee, employeeId: employee.id, borrowedAt: new Date(), clientId: 'client-1',
+    photoBorrowIdempotencyKey: key, photoBorrowRequestFingerprint: fingerprint };
+  vi.mocked(prisma.loan.findUnique).mockResolvedValue(row as never);
+  vi.mocked(prisma.loan.findUniqueOrThrow).mockResolvedValue(row as never);
+  mocks.transition.mockImplementation(async ({ data }: Prisma.LoanUpdateManyArgs) => {
+    Object.assign(row, data);
+    return { count: 1 };
+  });
+  mocks.lookupPhoto.mockImplementation(async (args: Prisma.LoanFindFirstArgs) => {
+    const match = args.where?.clientId === row.clientId && args.where.photoBorrowIdempotencyKey === key;
+    return match ? row : null;
+  });
+  const service = new LoanService();
+  if (action === 'return') await service.return({ loanId: row.id }, terminal);
+  else await service.cancel(row.id, terminal);
+  expect(prisma.transaction.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+    action: action.toUpperCase(), clientId: terminal, loanId: row.id,
+  }) });
+  return borrow();
+}
+
+describe.each(['return', 'cancel'] as const)('photo replay after %s', action => {
+  it('keeps the original identity at the same terminal', async () => {
+    expect((await replayAfterClosing(action, 'client-1')).id).toBe('first');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the original identity when a different terminal closes the loan', async () => {
+    expect((await replayAfterClosing(action, 'client-2')).id).toBe('first');
     expect(create).not.toHaveBeenCalled();
   });
 });
