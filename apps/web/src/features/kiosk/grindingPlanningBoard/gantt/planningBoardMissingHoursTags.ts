@@ -1,7 +1,10 @@
-import { ganttBarGeometry } from './planningBoardGanttGeometry';
+import { ganttBarGeometry, hasMountMark } from './planningBoardGanttGeometry';
 import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
 
 import type { GanttBar } from './planningBoardGanttLayout';
+
+/** The room one triangle or star takes. */
+export const MISSING_HOURS_ICON_WIDTH = 17;
 
 export function missingHoursTags(bars: readonly GanttBar[], start: number, dayWidth: number, width: number,
   textScale: number, folded: boolean, triangle: (id: string) => boolean, lateStars: ReadonlySet<string>) {
@@ -15,9 +18,9 @@ export function missingHoursTags(bars: readonly GanttBar[], start: number, dayWi
     if (isMissingHoursMark(bar)) continue;
     if (triangle(bar.item.itemId)) {
       const rect = ganttBarGeometry(bar, start, dayWidth, true, false, folded);
-      if (rect) obstacles.push({ left: rect.left, right: rect.left + 17 });
+      if (rect) obstacles.push({ left: rect.left, right: rect.left + MISSING_HOURS_ICON_WIDTH });
     }
-    if (!bar.item.isCompleted && bar.item.mountedResourceCd === bar.resource && !bar.continuesInNextWindow) {
+    if (hasMountMark(bar)) {
       const rect = ganttBarGeometry(bar, start, dayWidth, true, true, folded);
       if (!rect) continue;
       const right = rect.left + rect.width;
@@ -35,7 +38,7 @@ export function missingHoursTags(bars: readonly GanttBar[], start: number, dayWi
       if (triangle(bar.item.itemId)) icons.push({ bar, star: false });
       if (lateStars.has(bar.item.itemId)) icons.push({ bar, star: true });
     }
-    const iconWidth = icons.length * 17;
+    const iconWidth = icons.length * MISSING_HOURS_ICON_WIDTH;
     const labelWidth = Math.ceil([...text].reduce((sum, c) => sum + (c.charCodeAt(0) < 128 ? 7.5 : 11.5), 0) * textScale) + 8;
     let left = Math.max(0, (members[0]!.start - start) * dayWidth);
     for (const block of obstacles) {
@@ -59,7 +62,7 @@ export function missingHoursTags(bars: readonly GanttBar[], start: number, dayWi
     while (tags.length) {
       const previous = tags.at(-1)!;
       const right = previous.left + previous.width;
-      if ((tag.marks[0]!.start - start) * dayWidth >= right && tag.left - tag.icons.length * 17 >= right) break;
+      if ((tag.marks[0]!.start - start) * dayWidth >= right && tag.left - tag.icons.length * MISSING_HOURS_ICON_WIDTH >= right) break;
       tags.pop();
       tag = place(previous.marks.concat(tag.marks));
     }

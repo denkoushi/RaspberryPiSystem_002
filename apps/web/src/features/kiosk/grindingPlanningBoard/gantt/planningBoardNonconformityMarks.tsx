@@ -4,7 +4,7 @@ import { normalizeWorkInstructionPartNumber } from '../../../../lib/workInstruct
 import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } from '../planningBoardNonconformities';
 
 import { isNormalGanttBar, planningBoardBarStart, type GanttGroup, type GanttRow } from './planningBoardGanttLayout';
-import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
+import { isMissingHoursMark, precedesAsPartBar } from './planningBoardMissingHoursMarks';
 import { foldedBarStart } from './planningBoardSingleResourceWindows';
 
 import type { FoldedRow } from './useSharedFoldedRows';
@@ -47,7 +47,7 @@ export function PlanningBoardNonconformityMarksProvider({ groups, foldedRows, ch
     const first = new Map<string, Mark>();
     for (const { rows } of groups) for (const row of rows) for (const mark of marks(row, foldedRows?.get(row.key)?.clipWindow)) {
       const found = first.get(mark.part);
-      if (!found || (found.missing !== mark.missing ? found.missing : mark.start < found.start)) first.set(mark.part, mark);
+      if (!found || precedesAsPartBar(mark, found)) first.set(mark.part, mark);
     }
     const keys = new Set([...first.values()].map(({ key }) => key));
     return keys.size === previous.current.size && [...keys].every(key => previous.current.has(key)) ? previous.current : keys;

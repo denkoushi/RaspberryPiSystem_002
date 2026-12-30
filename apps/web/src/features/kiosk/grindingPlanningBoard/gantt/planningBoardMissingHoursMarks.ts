@@ -1,8 +1,12 @@
-import { dateToDay, isNormalGanttBar, type GanttBar, type GanttLayout, type GanttRow, type NormalGanttBar } from './planningBoardGanttLayout';
+import { dateToDay, forwardLateness, isNormalGanttBar, waitConnectors, type GanttBar, type GanttLayout, type GanttRow, type NormalGanttBar } from './planningBoardGanttLayout';
 
 type MissingHoursMark = NormalGanttBar & { missingHoursMark: true; start: number; end: number };
 export const isMissingHoursMark = (bar: GanttBar): bar is MissingHoursMark =>
   'missingHoursMark' in bar && bar.missingHoursMark === true;
+
+/** Which of two bars of one part carries its chips and triangle: an order before a tag, then the earlier one. */
+export const precedesAsPartBar = (a: { missing: boolean; start: number }, b: { missing: boolean; start: number }) =>
+  a.missing !== b.missing ? b.missing : a.start < b.start;
 
 type WorkingStart = (resource: string, time: number) => number;
 type Placement = { row: GanttRow; marks: MissingHoursMark[]; delta: number; lastEnd: number; tail?: number };
@@ -25,9 +29,9 @@ function placeRow(row: GanttRow, resource: string, workingStart: WorkingStart): 
     }
     // A lane without orders has nothing to line up with: keep the place, only draw it as a tag.
     const end = !orders.length ? bar.start! : anchor?.start ?? (tail ??= workingStart(resource, lastEnd));
-    const lateDays = bar.due ? Math.max(0, Math.ceil(end - dateToDay(bar.due) - 1 - 1e-10)) : 0;
-    delta += Number(lateDays > 0) - Number(bar.tone === 'late');
-    const mark: MissingHoursMark = { ...bar, missingHoursMark: true, start: end, end, segments: [], lateDays, tone: lateDays ? 'late' : 'planned' };
+    const lateness = forwardLateness(end, bar.due ? dateToDay(bar.due) : null);
+    delta += Number(lateness.tone === 'late') - Number(bar.tone === 'late');
+    const mark: MissingHoursMark = { ...bar, missingHoursMark: true, start: end, end, segments: [], ...lateness };
     delete mark.waitFrom;
     delete mark.predecessorEnd;
     const bucket = before.get(anchor) ?? [];
@@ -37,7 +41,7 @@ function placeRow(row: GanttRow, resource: string, workingStart: WorkingStart): 
   });
   const removed = new Set<GanttBar>(missing);
   const bars = row.bars.filter(bar => !removed.has(bar)).flatMap(bar => [...(before.get(bar) ?? []), bar]).concat(before.get(undefined) ?? []);
-  const connectors = bars.filter(bar => bar.waitFrom != null).map(bar => ({ start: bar.waitFrom!, end: bar.start! }));
+  const connectors = waitConnectors(bars);
   const result = { row: { ...row, bars, connectors }, marks, delta, lastEnd, tail };
   cache.set(row.bars, result);
   return result;

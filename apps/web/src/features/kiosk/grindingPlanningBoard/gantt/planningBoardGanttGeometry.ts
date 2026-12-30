@@ -1,3 +1,5 @@
+import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
+
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 
@@ -28,12 +30,18 @@ export function forwardBarVerticalGeometry(folded: boolean, verticalScale: numbe
 /** The same CSS pixel geometry as the bar buttons, independent of whether they are mounted. */
 export function ganttBarGeometry(bar: GanttBar, start: number, dayWidth: number, forward: boolean, last = false, folded = false, verticalScale = 1) {
   if (forward) {
-    const segment = bar.unknown && !folded ? { start: bar.start!, end: bar.end! }
+    // A missing-hours tag has no segments, also in a folded row.
+    const point = bar.unknown && (!folded || isMissingHoursMark(bar));
+    const segment = point ? { start: bar.start!, end: bar.end! }
       : last ? bar.segments?.at(-1) : bar.segments?.[0];
     if (!segment) return null;
-    return { left: (segment.start - start) * dayWidth, width: bar.unknown && !folded ? 70 : Math.max(2, (segment.end - segment.start) * dayWidth - operationSplitGap(bar, last || (bar.segments?.length ?? 0) === 1)), ...forwardBarVerticalGeometry(folded, verticalScale) };
+    return { left: (segment.start - start) * dayWidth, width: point ? 70 : Math.max(2, (segment.end - segment.start) * dayWidth - operationSplitGap(bar, last || (bar.segments?.length ?? 0) === 1)), ...forwardBarVerticalGeometry(folded, verticalScale) };
   }
   if (bar.end == null) return null;
   const width = Math.max(44, bar.unknown ? unknownPlanningBarWidth(bar.item) : Math.max(5, (bar.end - bar.start!) * dayWidth));
   return { left: (bar.end - start) * dayWidth - width, width, top: 6, height: 44 };
 }
+
+/** Whether the bar shows the square of the part now on the machine, at its last drawn end. */
+export const hasMountMark = (bar: GanttBar) =>
+  !bar.item.isCompleted && bar.item.mountedResourceCd === bar.resource && !bar.continuesInNextWindow;

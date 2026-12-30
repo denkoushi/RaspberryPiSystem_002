@@ -19,7 +19,7 @@ import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
 import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
-import { missingHoursTags } from './planningBoardMissingHoursTags';
+import { MISSING_HOURS_ICON_WIDTH, missingHoursTags } from './planningBoardMissingHoursTags';
 import { PlanningBoardMountMark } from './PlanningBoardMountMark';
 import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark';
 import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksContext } from './planningBoardNonconformityMarks';
@@ -367,7 +367,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     id => nonconformityMarks.has(planningBoardNonconformityMarkKey(row.key, id)), lateStars) : [],
   [showContents, row.bars, row.key, start, dayWidth, width, textScale, foldedWindow, nonconformityMarks, lateStars]);
   const tagTop = forwardBarVerticalGeometry(Boolean(foldedWindow), verticalScale).top - 11 * textScale;
-  const visibleTags = tags.filter(tag => !window || (tag.left - 17 * tag.icons.length <= window.right && tag.left + tag.width >= window.left));
+  const visibleTags = tags.filter(tag => !window || (tag.left - MISSING_HOURS_ICON_WIDTH * tag.icons.length <= window.right && tag.left + tag.width >= window.left));
   for (const tag of visibleTags) for (const bar of tag.marks) visibleIds.add(bar.item.itemId);
   const barFont = barTextMetrics(fontStep * textScale);
   const scaledChips = useMemo(() => !chipLayout || verticalScale === 1 ? chipLayout : layoutChipStrips(chipLayout.strips.map((strip) => ({
@@ -412,7 +412,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
             color ? `${color} text-slate-950` : 'bg-slate-800 text-slate-200', dimmed)}
           style={{ left, width: tagWidth, top: tagTop, height: 15 * textScale, fontSize: 11 * textScale }}>
           {icons.map(({ bar, star }, i) => {
-            const x = (i - icons.length) * 17 - 1;
+            const x = (i - icons.length) * MISSING_HOURS_ICON_WIDTH - 1;
             return star ? <PlanningBoardLateStar key={i} left={x} top={-1} />
               : <PlanningBoardNonconformityMark key={i} itemId={bar.item.itemId} partNumber={bar.item.fhincd} resourceCd={bar.resource}
                 dimmed={false} unfocusedMark={false} style={{ left: x, top: -1 }} />;

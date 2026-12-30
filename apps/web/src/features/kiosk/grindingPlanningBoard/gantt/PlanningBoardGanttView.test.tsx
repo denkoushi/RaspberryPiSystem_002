@@ -1087,6 +1087,17 @@ describe('forward PlanningBoardGanttView', () => {
     expect(tag.style.top).toBe('23px');
   });
 
+  it.each(['scrollToNextLate', 'scrollToItem'] as const)('moves to a tag in a folded row with %s', method => {
+    const values = withTags([item({ requiredMinutes: 420, originalDueDate: '2026-10-30' }), { ...missingHours('m', 'P2'), originalDueDate: method === 'scrollToItem' ? null : '2026-10-13' }]);
+    const ref = { current: null as import('./PlanningBoardGanttView').PlanningBoardGanttHandle | null };
+    render(<PlanningBoardGanttView {...values} ref={ref} singleResourceCd="305" scale={1} />);
+    const row = screen.getByTestId('planning-gantt-missing-hours-m').closest('[data-gantt-window-row]')!;
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 900, bottom: 1000, left: 0, right: 0, width: 0, height: 100 } as DOMRect);
+    const viewport = screen.getByLabelText('ガントの日付と工程');
+    act(() => { if (method === 'scrollToItem') ref.current!.scrollToItem('m'); else ref.current!.scrollToNextLate(); });
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+  });
+
   it.each([true, false])('prefers the matching order for chips and triangles and otherwise uses the tag (matching=%s)', matching => {
     enableResourceChips();
     const missing = missingHours('m');
