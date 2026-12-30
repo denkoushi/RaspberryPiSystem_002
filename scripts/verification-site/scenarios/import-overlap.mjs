@@ -6,8 +6,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import pg from 'pg';
-import { OUT, closeAll, finish, siteOf } from './lib.mjs';
+import { OUT, closeAll, finish, siteOf, sql } from './lib.mjs';
 import { S, expect, note, obs, softExpect } from './review-lib.mjs';
 import { keyOf } from '../terminals.mjs';
 
@@ -21,9 +20,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- 送る ----
 const bad = []; // 不合格の応答と、移動先にいないなどの食い違い
-const stats = new Map(); // 操作ごとの件数・409・秒・取り込みの最中の成功
+const stats = new Map(); // 操作ごとの件数・409・秒・成功した操作の区間
 let importing = false;
-const statOf = (name) => stats.get(name) ?? stats.set(name, { count: 0, conflicts: 0, gaveUp: 0, seconds: [], during: {}, errorCodes: new Set() }).get(name);
+const statOf = (name) => stats.get(name) ?? stats.set(name, { count: 0, conflicts: 0, gaveUp: 0, seconds: [], passed: [], errorCodes: new Set() }).get(name);
 
 async function send(dev, method, path, params, body) {
   const headers = { 'x-client-key': keyOf(dev) };
@@ -71,11 +70,11 @@ async function write(dev, name, build) {
     if (!board) return false;
     const request = build(board);
     if (!request) return false;
-    const during = importing, t0 = Date.now();
+    const t0 = Date.now();
     const r = await send(dev, 'PUT', request.path, undefined, request.body);
     stat.count++;
     stat.seconds.push((Date.now() - t0) / 1000);
-    if (r.ok) { if (during) stat.during[dev] = (stat.during[dev] ?? 0) + 1; return true; }
+    if (r.ok) { stat.passed.push({ dev, from: t0, to: Date.now() }); return true; }
     stat.errorCodes.add(r.errorCode);
     if (r.status !== 409) { refused(dev, name, r); return false; }
     stat.conflicts++;
@@ -163,10 +162,7 @@ const roundOf = [
 
 // ---- ロックとデッドロックの見張り ----
 async function watchLocks() {
-  const db = new pg.Client({ host: '127.0.0.1', port: 5432, user: 'postgres', password: 'kenshoba', database: 'borrow_return', options: '-c default_transaction_read_only=on' });
-  db.on('error', () => {});
-  await db.connect();
-  const q = async (text) => (await db.query(text)).rows[0];
+  const q = async (text) => (await sql(text))[0];
   const deadlocks = async () => (await q('select deadlocks::int as n from pg_stat_database where datname = current_database()')).n;
   const limit = (await q("select current_setting('max_locks_per_transaction')::int * current_setting('max_connections')::int as n")).n;
   const seen = { total: 0, one: 0, at: null, samples: 0, missed: 0 };
@@ -185,11 +181,17 @@ async function watchLocks() {
   return async () => {
     clearInterval(timer);
     await sampling;
-    try {
-      await sleep(1500); // 統計の反映を待つ
-      return { ...seen, limit, deadlocks: (await deadlocks()) - before };
-    } finally { await db.end(); }
+    await sleep(1500); // 統計の反映を待つ
+    return { ...seen, limit, deadlocks: (await deadlocks()) - before };
   };
+}
+
+/** import.jsonl から、CSV を送っていた区間(t は送信の終わり、sec は送信の秒) */
+function sendingSpans() {
+  const file = `${OUT}/import.jsonl`;
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .filter((r) => r.event === 'file' && r.ok).map((r) => ({ from: Date.parse(r.t) - r.sec * 1000, to: Date.parse(r.t) }));
 }
 
 await S('X1', '納期エクセルの反映', async (id) => {
@@ -198,8 +200,10 @@ await S('X1', '納期エクセルの反映', async (id) => {
   const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
   for (const kind of ['D_COMPANY', 'INTERNAL']) softExpect(rows.some((r) => r.kind === kind), `${kind} の記録がない`);
   for (const r of rows) {
-    note(id, `${r.kind}: ${r.status ?? '失敗'} ${r.seconds ?? '-'}秒、製番 ${r.seibans}件(日付を変えた ${r.changed}件)、ロックの山 ${r.peakLocks}${r.error ? `、${r.error.code} ${r.error.message}` : ''}`);
+    note(id, `${r.kind}: ${r.status ?? '失敗'} ${r.seconds ?? '-'}秒、製番 ${r.seibans}件(日付を変えた ${r.changed}件)、ロックの山 ${r.peakLocks}、数えた ${r.samples}回(損ない ${r.missed})${r.error ? `、${r.error.code} ${r.error.message}` : ''}`);
     obs(id, { kind: 'excel', ...r });
+    softExpect(r.samples > 0 && r.missed === 0, `${r.kind} のロックを数えられていない(${r.samples}回、損ない ${r.missed}回)`);
+    if (r.peakLocks > r.limit / 2) note(id, `注意: ロックの山が目安の半分を超えた(${r.peakLocks}/${r.limit})`);
     softExpect(r.status === 'SUCCESS' && !r.error, `${r.kind} の反映が通らない`);
   }
 });
@@ -253,15 +257,19 @@ await S('M1', '取り込みの最中の機械の移動・並べ替え・完了',
   note(id, `ロックの山: 全体 ${locks.total}、1接続 ${locks.one}(${locks.at})、数えた ${locks.samples}回(損ない ${locks.missed})、目安の上限 ${locks.limit}、デッドロック +${locks.deadlocks}`);
   obs(id, { kind: 'locks', ...locks });
   if (locks.total > locks.limit / 2) note(id, `注意: ロックの山が目安の半分を超えた(${locks.total}/${locks.limit})`);
+  const spans = sendingSpans();
   for (const [name, s] of stats) {
+    const during = {};
+    for (const p of s.passed) if (spans.some((w) => p.from <= w.to && p.to >= w.from)) during[p.dev] = (during[p.dev] ?? 0) + 1;
+    s.during = during;
     const sec = [...s.seconds].sort((a, b) => a - b);
     const median = sec.length ? (sec[Math.floor((sec.length - 1) / 2)] + sec[Math.floor(sec.length / 2)]) / 2 : null;
-    const row = { name, count: s.count, conflicts: s.conflicts, gaveUp: s.gaveUp, median, max: sec.at(-1) ?? null, during: s.during, errorCodes: [...s.errorCodes] };
+    const row = { name, count: s.count, conflicts: s.conflicts, gaveUp: s.gaveUp, median, max: sec.at(-1) ?? null, during, errorCodes: [...s.errorCodes] };
     note(id, `${name}: ${row.count}件、409 ${row.conflicts}回(やり直しても通らず ${row.gaveUp}回)、中央 ${median?.toFixed(2) ?? '-'}秒、最大 ${row.max?.toFixed(2) ?? '-'}秒`);
     obs(id, { kind: 'op', ...row });
   }
   softExpect(exit === 0, `取り込みの終了コード ${timedOut ? '(17分で打ち切り)' : exit}`);
-  for (const dev of DEVICES) for (const name of OPS) softExpect(statOf(name).during[dev], `${dev} の${name}が取り込みの最中に1回も通らない`);
+  for (const dev of DEVICES) for (const name of OPS) softExpect(statOf(name).during?.[dev], `${dev} の${name}が取り込みの最中に1回も通らない`);
   softExpect(!bad.length, `不合格の応答 ${bad.length}件: ${[...new Set(bad)].slice(0, 10).join('、')}`);
   softExpect(locks.deadlocks === 0, `デッドロックが ${locks.deadlocks}件増えた`);
   softExpect(locks.samples > 0 && locks.missed === 0, `ロックを数えられていない(${locks.samples}回、損ない ${locks.missed}回)`);

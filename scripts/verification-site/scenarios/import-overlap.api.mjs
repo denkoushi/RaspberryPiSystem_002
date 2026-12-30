@@ -10,6 +10,7 @@ const LOCKS = 'select coalesce(sum(n),0)::int as total, coalesce(max(n),0)::int 
 const day = (d) => d?.toISOString().slice(0, 10) ?? null;
 const results = [];
 let prisma;
+let limit;
 // 失敗の code と短い message。文面には値が混じることがあるので、引用と番号らしい語を伏せて最後の1行だけ
 const brief = (e) => {
   const text = String(e?.message ?? e);
@@ -20,8 +21,9 @@ const brief = (e) => {
 try {
   ({ prisma } = await import('/app/apps/api/dist/lib/prisma.js'));
   const { applyDScheduleMinutes } = await import('/app/apps/api/dist/services/production-schedule/d-schedule-minutes/apply-d-schedule-minutes.service.js');
+  [{ n: limit }] = await prisma.$queryRawUnsafe("select current_setting('max_locks_per_transaction')::int * current_setting('max_connections')::int as n");
   for (const kind of ['D_COMPANY', 'INTERNAL']) {
-    const row = { kind, seibans: 0, changed: 0, seconds: null, status: null, peakLocks: 0, error: null };
+    const row = { kind, seibans: 0, changed: 0, seconds: null, status: null, peakLocks: 0, samples: 0, missed: 0, limit, error: null };
     results.push(row);
     let timer, sampling;
     try {
@@ -40,7 +42,7 @@ try {
       row.seibans = all.length;
       const meetingDate = day(new Date(last.meetingDate.getTime() + 7 * 86400000));
       timer = setInterval(() => {
-        sampling ??= prisma.$queryRawUnsafe(LOCKS).then(([r]) => { row.peakLocks = Math.max(row.peakLocks, r.total); }).catch(() => {}).finally(() => { sampling = undefined; });
+        sampling ??= prisma.$queryRawUnsafe(LOCKS).then(([r]) => { row.samples++; row.peakLocks = Math.max(row.peakLocks, r.total); }).catch(() => { row.missed++; }).finally(() => { sampling = undefined; });
       }, 250);
       const t0 = Date.now();
       try {
@@ -56,7 +58,7 @@ try {
     }
   }
 } catch (e) {
-  results.push({ kind: '準備', seibans: 0, changed: 0, seconds: null, status: null, peakLocks: 0, error: brief(e) });
+  results.push({ kind: '準備', seibans: 0, changed: 0, seconds: null, status: null, peakLocks: 0, samples: 0, missed: 0, limit, error: brief(e) });
 }
 for (const r of results) console.log(`${r.kind}: ${r.status ?? r.error?.code} ${r.seconds ?? '-'}s`);
 await writeFile('/tmp/prepare/excel.json', JSON.stringify(results));
