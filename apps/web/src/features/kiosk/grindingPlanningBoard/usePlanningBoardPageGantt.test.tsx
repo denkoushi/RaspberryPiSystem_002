@@ -236,6 +236,30 @@ describe('refused order notices', () => {
       } finally { vi.mocked(supportsBoardPlacements).mockReturnValue(false); }
     });
 
+  it.each(['saving', 'pending', 'unread', 'completed', 'completedMove', 'never from the shelf'] as const)('tells why a bar dragged back to the shelf stays put (%s)', reason => {
+    const { fixture } = mixedLane(), notify = vi.fn(), ids = fixture.items.map(item => item.itemId), completed = reason.startsWith('completed');
+    fixture.items = fixture.items.map(item => ({ ...item, specialDue: null, isCompleted: completed && item.itemId === ids[1] }));
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => {
+      const context = useOffline();
+      return reason === 'saving' ? { ...context, outbox: { ...context.outbox, saving: true } as NonNullable<typeof context.outbox> } : context;
+    });
+    try {
+      const h = setup(fixture, { notify, bulkReady: reason !== 'unread', resourceOrderHistory: reason === 'never from the shelf' ? [] : [{ id: 1, scope: 'perf:grinding', shelfItemId: ids[1],
+        orders: [{ resourceCd: '300', itemIds: ids }], ...(reason === 'completedMove' ? { restoreResources: [{ itemId: ids[1]!, resourceCd: '301' }] } : {}) }] });
+      const back = (accepted: boolean) => act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(fixture.items[1]!)).toBe(accepted); });
+      if (reason === 'pending') { back(true); expect(notify).not.toHaveBeenCalled(); }
+      const sent = h.requests.length;
+      back(false);
+      const message = reason === 'never from the shelf' ? undefined : completed ? `対象の工程が変わったため${reason === 'completed' ? '順番' : '移動'}を戻せません。表示を確認してください。`
+        : reason === 'unread' ? '最新の表示を読み込めていません。画面を開き直してから戻してください。' : '前の変更を反映しています。終わってから戻してください。';
+      if (message) expect(notify).toHaveBeenCalledExactlyOnceWith(message, 'error');
+      else expect(notify).not.toHaveBeenCalled();
+      expect(h.requests).toHaveLength(sent);
+      h.unmount();
+    } finally { spy.mockRestore(); }
+  });
+
   it.each((['apply', 'undo'] as const).flatMap(action => [false, true].map(completed => ({ action, completed }))))(
     'names the machine move it refuses during a save ($action, completed=$completed)', ({ action, completed }) => {
       const { fixture } = mixedLane();
