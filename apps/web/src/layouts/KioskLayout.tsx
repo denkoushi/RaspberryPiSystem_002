@@ -61,7 +61,7 @@ export function KioskLayout() {
   const deployStatusQuery = useDeployStatus();
   const deployConfirmed = deployStatusQuery.data !== undefined && deployStatusQuery.data.isMaintenance !== true;
   const location = useLocation();
-  const isPlacementSchedule = useMatch('/kiosk/mobile-placement/schedule-seibans/*');
+  const isPlacementSchedule = useMatch(`${KIOSK_INITIAL_ROUTE_PATHS.mobile_placement_schedule_seibans}/*`);
   const isPortal = location.pathname.replace(/\/$/, '') === KIOSK_INITIAL_ROUTE_PATHS.portal;
   const { largeScreen: portalLargeScreen, toggleLargeScreen } = useKioskPortalLargeScreen();
   const immersiveKioskLayout = usesKioskImmersiveLayout(location.pathname);

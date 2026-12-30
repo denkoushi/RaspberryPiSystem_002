@@ -1,7 +1,7 @@
 // site.sh --site N run narrow-screen-navigation
 import assert from 'node:assert/strict';
 
-import { closeAll, finish, openDevice, step } from './lib.mjs';
+import { closeAll, finish, openAdmin, openDevice, step } from './lib.mjs';
 
 try {
   const device = await openDevice('aiwa', '/kiosk/portal');
@@ -34,16 +34,7 @@ try {
   }
   await step('データボード 390px 1列で横溢れしない', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await device.goto('/login');
-    await page.getByLabel('ユーザー名').fill('admin');
-    try {
-      await page.getByLabel('パスワード').fill(process.env.ADMIN_PASSWORD);
-      await page.getByRole('checkbox').check();
-      await page.getByRole('button', { name: 'ログイン' }).click();
-      await page.waitForURL(url => url.pathname !== '/login');
-    } catch { throw new Error('検証場の管理ログインに失敗'); }
-    await device.goto('/admin/data-boards');
-    await page.getByRole('searchbox', { name: 'ボードを検索' }).waitFor();
+    await openAdmin(device, '/admin/data-boards', page.getByRole('searchbox', { name: 'ボードを検索' }));
     assert.equal(await page.locator('.sh-boards .sh-body').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
   });

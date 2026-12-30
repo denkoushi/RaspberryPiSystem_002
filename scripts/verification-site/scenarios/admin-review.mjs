@@ -2,30 +2,12 @@
 // 使い方: site.sh run <この台本の絶対パス> [A1 A3 …](番号を付けるとその番号だけ)。EXPECT_FAIL=A1 のように付けると、その番号の期待値を1つ変えて落ちることを見る。
 // DB は読むだけ。A1(と、行が無いときの A2)の書き込みは画面から。A4 の PDF は admin-review.api.mjs が先に作る。
 import fs from 'node:fs';
-import { OUT, closeAll, finish, openDevice, sql, until } from './lib.mjs';
+import { OUT, closeAll, finish, openAdmin, openDevice, sql, until } from './lib.mjs';
 import { S, expect, note, shot, softExpect } from './review-lib.mjs';
 
 const bad = (id) => process.argv.includes(`EXPECT_FAIL=${id}`);
 const SUPPLEMENT = '8f0b8d6e-4b77-4e7e-8d9a-6c8b2f5d1a31'; // shared-types の PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID
 const WRITE = (r) => /\/api\/imports\/schedule/.test(r.url()) && r.request().method() !== 'GET';
-
-/** 管理画面を開く。ログインを求められたら admin で入って開き直す */
-async function openAdmin(dev, path, ready) {
-  await dev.goto(path);
-  const user = dev.page.getByLabel('ユーザー名');
-  await until('画面かログイン', async () => (await user.isVisible()) || (await ready.isVisible()), Boolean, 30_000);
-  if (await user.isVisible()) {
-    await user.fill('admin');
-    try {
-      await dev.page.getByLabel('パスワード').fill(process.env.ADMIN_PASSWORD);
-      await dev.page.getByRole('checkbox').check(); // 「7日間…維持する」。付けないと、開き直すたびにログアウトする
-      await dev.page.getByRole('button', { name: 'ログイン' }).click();
-      await until('ログイン', () => dev.page.url(), (u) => !u.includes('/login'), 30_000);
-    } catch { throw new Error('流せず: admin でログインできない'); } // 元のエラーには入力値が出ることがあるので捨てる
-    // ログインすると、元の画面へ自動で戻る
-  }
-  await ready.waitFor({ timeout: 30_000 });
-}
 
 // ---- 取込スケジュール ----
 /** 「自動」の画面を開き直して、API が返したスケジュールの一覧を返す */
