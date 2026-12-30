@@ -17,9 +17,7 @@ export function PurchaseOrderLookupPhoneView({ lookup, embedded = false }: { loo
   const localData = useMobileLocalData('purchase');
   const [manualOpen, setManualOpen] = useState(false);
   const [manualNo, setManualNo] = useState('');
-  const { orderNo, result, loading, error } = lookup;
-  // A new lookup can be pending while the hook retains the previous response.
-  const currentResult = result?.purchaseOrderNo === orderNo && !loading && !error ? result : null;
+  const { orderNo, result, currentResult, loading, error } = lookup;
   const actions = <>
     <button type="button" aria-label={result ? '次の注文番号を読む' : '注文番号を読む'} className="flex h-16 min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-[var(--hp-line)] bg-[var(--hp-panel)] p-1 leading-[1.15] text-[var(--hp-lime)]" onClick={() => lookup.setScanOpen(true)}>
       <HaizenIcon name="scan" /><span className="text-[22px] font-black">注文番号</span>

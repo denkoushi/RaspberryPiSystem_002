@@ -72,6 +72,23 @@ describe('useKioskSharedSearchHistoryActions', () => {
     await invalidation;
   });
 
+  it.each(['add', 'remove'])('rebases %s on a concurrent terminal update and ends on success', async operation => {
+    const client = new QueryClient();
+    searchStateQuery.refetch.mockResolvedValue({ data: { etag: 'v1', state: { history: ['B'] } } });
+    const history = operation === 'add' ? ['A', 'C', 'B'] : ['C'];
+    updateMutation.mutateAsync.mockRejectedValueOnce({
+      isAxiosError: true, response: { status: 409, data: { details: { etag: 'v2', state: { history: ['C', 'B'] } } } }
+    }).mockResolvedValueOnce({ etag: 'v3', state: { history } });
+    const { result } = renderHook(() => useKioskSharedSearchHistoryActions(), { wrapper: createWrapper(client) });
+    await act(async () => {
+      if (operation === 'add') await result.current.addSeibanToHistory(' A ');
+      else await result.current.removeSeibanFromHistory('B');
+    });
+    expect(updateMutation.mutateAsync).toHaveBeenCalledTimes(2);
+    expect(updateMutation.mutateAsync).toHaveBeenLastCalledWith({ ifMatch: 'v2', state: { history } });
+    client.clear();
+  });
+
   it('保存失敗時は invalidate を開始せず呼出側へエラーを返す', async () => {
     const queryClient = new QueryClient();
     const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');

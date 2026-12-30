@@ -111,8 +111,7 @@ function renderPage() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/kiosk/production-schedule/due-management']}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter initialEntries={['/kiosk/production-schedule/due-management']}>
         <Routes>
           <Route path="/kiosk/production-schedule/due-management" element={<ProductionScheduleDueManagementPage />} />
         </Routes>
@@ -287,6 +286,76 @@ describe('ProductionScheduleDueManagementPage', () => {
     expect(api.detail).toHaveBeenCalledWith('S-200', noFilter);
   });
 
+  it('builds consecutive registrations from the initial read and then the saved history and ETag', async () => {
+    let finish!: (value: Api.ProductionScheduleSearchStateResponse) => void;
+    api.searchState.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderPage();
+    const input = screen.getByPlaceholderText('製番を検索');
+    fireEvent.change(input, { target: { value: 'AUDIT01' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(api.saveSearch).not.toHaveBeenCalled();
+    finish({ state: { history: ['BASE'] }, updatedAt: timestamp, etag: 'etag-1' });
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(api.saveSearch).toHaveBeenNthCalledWith(1, {
+      state: { history: ['AUDIT01', 'BASE'] }, ifMatch: 'etag-1'
+    });
+    fireEvent.change(input, { target: { value: 'AUDIT02' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(api.saveSearch).toHaveBeenNthCalledWith(2, {
+      state: { history: ['AUDIT02', 'AUDIT01', 'BASE'] }, ifMatch: 'etag-2'
+    });
+    expect(screen.getByText('AUDIT01')).toBeInTheDocument();
+  });
+
+  it('finishes registration and deletion after rebasing each conflict on the other terminal’s history', async () => {
+    const conflict = (history: string[], etag: string) => ({
+      isAxiosError: true, response: { status: 409, data: { details: { state: { history }, etag } } }
+    });
+    api.saveSearch.mockRejectedValueOnce(conflict(['OTHER'], 'other-1'));
+    renderPage();
+    await ready();
+    const input = screen.getByPlaceholderText('製番を検索');
+    fireEvent.change(input, { target: { value: 'AUDIT01' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(api.saveSearch).toHaveBeenNthCalledWith(2, {
+      state: { history: ['AUDIT01', 'OTHER'] }, ifMatch: 'other-1'
+    });
+    await waitFor(() => expect(api.detail).toHaveBeenCalledWith('AUDIT01', noFilter));
+    api.saveSearch.mockRejectedValueOnce(conflict(['NEW', 'AUDIT01', 'OTHER'], 'other-2'));
+    fireEvent.click(await screen.findByLabelText('履歴から削除: AUDIT01'));
+    await waitFor(() => expect(api.detail).toHaveBeenCalledWith('NEW', noFilter));
+    expect(api.saveSearch).toHaveBeenNthCalledWith(4, {
+      state: { history: ['NEW', 'OTHER'] }, ifMatch: 'other-2'
+    });
+    expect(screen.queryByLabelText('履歴から削除: AUDIT01')).not.toBeInTheDocument();
+  });
+
+  it('keeps the search input and stops after two unsuccessful conflict retries', async () => {
+    api.saveSearch.mockRejectedValue({
+      isAxiosError: true, response: { status: 409, data: { details: { state: { history: ['OTHER'] }, etag: 'other' } } }
+    });
+    renderPage();
+    await ready();
+    const input = screen.getByPlaceholderText('製番を検索');
+    fireEvent.change(input, { target: { value: 'AUDIT01' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.saveSearch).toHaveBeenCalledTimes(3));
+    expect(input).toHaveValue('AUDIT01');
+    expect(api.detail).not.toHaveBeenCalledWith('AUDIT01', noFilter);
+  });
+
+  it.each([['305', '305'], ['999', '']])('validates saved resource %s only after resources arrive', async (saved, expected) => {
+    const key = 'due-management-resource-filters';
+    localStorage.setItem(key, JSON.stringify({ selectedResourceCd: saved }));
+    renderPage();
+    expect(JSON.parse(localStorage.getItem(key)!).selectedResourceCd).toBe(saved);
+    await screen.findByRole('option', { name: /305/ });
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!).selectedResourceCd).toBe(expected));
+    expect(screen.getByRole('combobox', { name: '資源CDフィルタ' })).toHaveValue(expected);
+  });
+
   it('selects a candidate, saves target membership and filters to selected candidates', async () => {
     renderPage();
     await ready();
@@ -379,6 +448,24 @@ describe('ProductionScheduleDueManagementPage', () => {
     await waitFor(() => expect(api.saveDueDate).toHaveBeenCalledWith('S-100', { dueDate: '2026-10-25' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByRole('button', { name: '納期日: 10/25(日)' })).toBeInTheDocument();
+    expect(api.saveProcessingDueDate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the date picker open on a failed save and retries for the same seiban', async () => {
+    api.saveDueDate.mockRejectedValueOnce(new Error('temporary failure'));
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '納期日: 10/23(金)' }));
+    const dialog = screen.getByRole('dialog', { name: '納期日' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '10月25日' }));
+    await waitFor(() => expect(api.saveDueDate).toHaveBeenCalledOnce());
+    const retry = within(dialog).getByRole('button', { name: '10月26日' });
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.saveDueDate.mock.calls).toEqual([
+      ['S-100', { dueDate: '2026-10-25' }], ['S-100', { dueDate: '2026-10-26' }]
+    ]);
     expect(api.saveProcessingDueDate).not.toHaveBeenCalled();
   });
 

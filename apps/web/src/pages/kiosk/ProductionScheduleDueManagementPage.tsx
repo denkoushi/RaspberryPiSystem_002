@@ -1,6 +1,7 @@
 import { normalizeKioskProductionScheduleSearchHistory as normalizeHistoryList, uniqueNonEmpty } from '@raspi-system/shared-types';
+import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import {
   useKioskProductionScheduleDueManagementDailyPlan,
@@ -23,6 +24,7 @@ import {
   useUpdateKioskProductionScheduleDueManagementTriageSelection,
   useUpdateKioskProductionScheduleSearchState
 } from '../../api/hooks';
+import { productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
 import { DueManagementActiveContextBar } from '../../components/kiosk/dueManagement/DueManagementActiveContextBar';
 import { DueManagementDetailPanel } from '../../components/kiosk/dueManagement/DueManagementDetailPanel';
 import { DueManagementLayoutShell } from '../../components/kiosk/dueManagement/DueManagementLayoutShell';
@@ -67,7 +69,7 @@ import { KIOSK_DEFAULT_SITE_KEY, useKioskSiteKeys } from '../../features/kiosk/s
 import { useCollapsibleSectionPersistence } from '../../hooks/useCollapsibleSectionPersistence';
 import { isMacEnvironment } from '../../lib/client-key/resolver';
 
-import type { ProductionScheduleDueManagementManualOrderOverviewResultV2 } from '../../api/client';
+import type { ProductionScheduleDueManagementManualOrderOverviewResultV2, ProductionScheduleSearchStateResponse } from '../../api/client';
 
 const NOTE_MAX_LENGTH = 100;
 const DUE_MANAGEMENT_TARGET_LOCATION_STORAGE_KEY = 'due-management-target-location';
@@ -130,6 +132,7 @@ export function ProductionScheduleDueManagementPage() {
   const triageQuery = useKioskProductionScheduleDueManagementTriage(dueManagementFilterParams);
   const dailyPlanQuery = useKioskProductionScheduleDueManagementDailyPlan(dueManagementFilterParams);
   const globalRankQuery = useKioskProductionScheduleDueManagementGlobalRank(dueManagementGlobalRankContext);
+  const queryClient = useQueryClient();
   const searchStateQuery = useKioskProductionScheduleSearchState();
   const actorSiteKey = searchStateQuery.data?.locationScope?.siteKey;
   const manualOrderOverviewContext = useMemo(() => {
@@ -192,8 +195,6 @@ export function ProductionScheduleDueManagementPage() {
   const updateDailyPlanMutation = useUpdateKioskProductionScheduleDueManagementDailyPlan();
   const autoGenerateGlobalRankMutation = useAutoGenerateKioskProductionScheduleDueManagementGlobalRank();
 
-  const searchStateUpdatedAtRef = useRef<string | null>(null);
-  const searchStateEtagRef = useRef<string | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [showSelectedOnly, setShowSelectedOnly] = useState(false);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
@@ -345,7 +346,7 @@ export function ProductionScheduleDueManagementPage() {
   );
 
   useEffect(() => {
-    if (!dueManagementFilters.selectedResourceCd) {
+    if (!resourcesQuery.isSuccess || !dueManagementFilters.selectedResourceCd) {
       return;
     }
     if (visibleResourceCds.includes(dueManagementFilters.selectedResourceCd)) {
@@ -355,7 +356,7 @@ export function ProductionScheduleDueManagementPage() {
       ...prev,
       selectedResourceCd: ''
     }));
-  }, [dueManagementFilters.selectedResourceCd, visibleResourceCds]);
+  }, [dueManagementFilters.selectedResourceCd, resourcesQuery.isSuccess, visibleResourceCds]);
 
   const setSelectedResourceCd = (resourceCd: string) => {
     setDueManagementFilters((prev) => ({
@@ -422,72 +423,50 @@ export function ProductionScheduleDueManagementPage() {
     [cuttingExcludedResourceCds, dueManagementFilterParams, orderedParts, rightPanelFilterActive]
   );
 
-  useEffect(() => {
-    const incomingEtag = searchStateQuery.data?.etag ?? null;
-    if (incomingEtag) {
-      searchStateEtagRef.current = incomingEtag;
-    }
-    const incomingUpdatedAt = searchStateQuery.data?.updatedAt ?? null;
-    if (incomingUpdatedAt) {
-      searchStateUpdatedAtRef.current = incomingUpdatedAt;
-    }
-  }, [searchStateQuery.data?.etag, searchStateQuery.data?.updatedAt]);
-
-  const updateSharedHistory = async (
-    nextHistory: string[],
-    operation: { type: 'add' | 'remove'; value: string },
-    attempt = 0
-  ) => {
-    if (!searchStateEtagRef.current) {
+  const updateSharedHistory = async (type: 'add' | 'remove', value: string) => {
+    const queryKey = productionScheduleQueryKeys.searchStateAll;
+    let current = queryClient.getQueryData<ProductionScheduleSearchStateResponse>(queryKey);
+    if (!current?.etag) {
       const latest = await searchStateQuery.refetch();
-      const latestEtag = latest.data?.etag ?? null;
-      if (latestEtag) searchStateEtagRef.current = latestEtag;
+      if (latest.isError) return null;
+      current = latest.data;
     }
-    const ifMatch = searchStateEtagRef.current;
-    if (!ifMatch) return;
-    try {
-      const result = await updateSearchStateMutation.mutateAsync({
-        state: { history: nextHistory },
-        ifMatch
-      });
-      searchStateUpdatedAtRef.current = result.updatedAt;
-      if (result.etag) {
-        searchStateEtagRef.current = result.etag;
+    // 履歴と If-Match は必ず同じ応答から取り、競合時だけ最新の履歴に操作を適用し直す。
+    for (let attempt = 0; current?.etag; attempt += 1) {
+      const history = normalizeHistoryList(current.state?.history ?? []);
+      const next = type === 'add'
+        ? normalizeHistoryList([value, ...history])
+        : history.filter((item) => item !== value);
+      try {
+        const saved = await updateSearchStateMutation.mutateAsync({
+          state: { history: next },
+          ifMatch: current.etag
+        });
+        await queryClient.cancelQueries({ queryKey, exact: true });
+        queryClient.setQueryData<ProductionScheduleSearchStateResponse>(queryKey, { ...current, ...saved });
+        return normalizeHistoryList(saved.state.history ?? []);
+      } catch (error) {
+        if (!isAxiosError(error) || error.response?.status !== 409 || attempt >= 2) return null;
+        const details = error.response.data?.details;
+        if (!details?.etag || !Array.isArray(details.state?.history)) return null;
+        current = { ...current, state: details.state, etag: details.etag };
       }
-    } catch (error) {
-      if (isAxiosError(error) && error.response?.status === 409 && attempt < 2) {
-        const details = (error.response?.data?.details ?? {}) as {
-          state?: { history?: string[] };
-          etag?: string | null;
-        };
-        const latestHistory = normalizeHistoryList(details.state?.history ?? []);
-        const rebased =
-          operation.type === 'add'
-            ? normalizeHistoryList([operation.value, ...latestHistory])
-            : latestHistory.filter((item) => item !== operation.value);
-        if (details.etag) {
-          searchStateEtagRef.current = details.etag;
-        }
-        await updateSharedHistory(rebased, operation, attempt + 1);
-      }
-      throw error;
     }
+    return null;
   };
 
   const applySearch = async () => {
     const trimmed = searchInput.trim();
     if (trimmed.length === 0) return;
-    const nextHistory = normalizeHistoryList([trimmed, ...sharedHistory]);
-    await updateSharedHistory(nextHistory, { type: 'add', value: trimmed });
+    if (!(await updateSharedHistory('add', trimmed))) return;
     setSelectedFseiban(trimmed);
     setSearchInput('');
   };
 
   const removeFromHistory = async (fseiban: string) => {
-    const nextHistory = sharedHistory.filter((item) => item !== fseiban);
-    await updateSharedHistory(nextHistory, { type: 'remove', value: fseiban });
-    if (selectedFseiban === fseiban) {
-      setSelectedFseiban(nextHistory[0] ?? null);
+    const savedHistory = await updateSharedHistory('remove', fseiban);
+    if (savedHistory && selectedFseiban === fseiban) {
+      setSelectedFseiban(savedHistory[0] ?? null);
     }
   };
 

@@ -86,6 +86,7 @@ export function usePurchaseOrderLookup(options?: UsePurchaseOrderLookupOptions) 
     loading,
     error,
     result,
+    currentResult: result?.purchaseOrderNo === orderNo && !loading && !error ? result : null,
     onScanSuccess
   };
 }
