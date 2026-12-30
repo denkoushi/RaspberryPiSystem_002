@@ -6,10 +6,13 @@ import { api } from '../../../api/http';
 
 import { productionFixture } from './__perf__/fixture';
 import { useDueSortHarness } from './__perf__/harness';
+import { usePlanningBoardShelfReturn } from './gantt/usePlanningBoardShelfReturn';
 import * as offline from './offline/planningBoardOfflineContext';
 import { supportsBoardPlacements } from './offline/usePlanningBoardOfflineConfig';
 import { planningBoardLaneBars, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import * as queues from './usePlanningBoardWriteQueue';
 
+import type { GanttBar } from './gantt/planningBoardGanttLayout';
 import type { OrderPreview } from './planningBoardPageModel';
 import type { usePlanningBoardPageGantt } from './usePlanningBoardPageGantt';
 import type { PlanningBoardWrite } from './usePlanningBoardWriteQueue';
@@ -17,11 +20,12 @@ import type { GrindingPlanningBoardResponse, GrindingPlanningBoardResourceMoveRe
 
 vi.mock('./planningBoardPlacementSwitch', () => ({ USE_PLACEMENTS: true }));
 vi.mock('./offline/usePlanningBoardOfflineConfig', () => ({ supportsBoardPlacements: vi.fn(() => false) }));
+const capacity = vi.hoisted(() => ({ isPending: false }));
 vi.mock('../../../api/hooks', () => ({
   useKioskGrindingPlanningBoardResourceMinutes: () => ({ data: { ownSourceResourceCds: ['305'], values: [] } }),
   useUpdateKioskGrindingPlanningBoardResourceMinutesSource: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
   useKioskGrindingPlanningBoardResourceCapacity: () => ({ data: undefined }),
-  useUpdateKioskGrindingPlanningBoardResourceCapacity: () => ({ mutate: vi.fn(), isPending: false, isError: false })
+  useUpdateKioskGrindingPlanningBoardResourceCapacity: () => ({ mutate: vi.fn(), ...capacity, isError: false })
 }));
 
 type PageOptions = Partial<Parameters<typeof usePlanningBoardPageGantt>[0]>;
@@ -236,28 +240,23 @@ describe('refused order notices', () => {
       } finally { vi.mocked(supportsBoardPlacements).mockReturnValue(false); }
     });
 
-  it.each(['saving', 'pending', 'unread', 'completed', 'completedMove', 'never from the shelf'] as const)('tells why a bar dragged back to the shelf stays put (%s)', reason => {
-    const { fixture } = mixedLane(), notify = vi.fn(), ids = fixture.items.map(item => item.itemId), completed = reason.startsWith('completed');
-    fixture.items = fixture.items.map(item => ({ ...item, specialDue: null, isCompleted: completed && item.itemId === ids[1] }));
-    const useOffline = offline.usePlanningBoardOffline;
-    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => {
-      const context = useOffline();
-      return reason === 'saving' ? { ...context, outbox: { ...context.outbox, saving: true } as NonNullable<typeof context.outbox> } : context;
-    });
+  it.each(['missing', 'unread', 'completed', 'completedMove', 'never from the shelf'] as const)('tells why a bar dragged back to the shelf stays put (%s)', reason => {
+    const { fixture } = mixedLane(), notify = vi.fn(), ids = fixture.items.map(item => item.itemId);
+    const dragged = fixture.items[1]!;
+    fixture.items = fixture.items.filter(item => reason !== 'missing' || item !== dragged).map(item => ({ ...item, specialDue: null,
+      isCompleted: reason.startsWith('completed') && item === dragged, effectiveResourceCd: reason === 'completedMove' && item === dragged ? '301' : null }));
     try {
       const h = setup(fixture, { notify, bulkReady: reason !== 'unread', resourceOrderHistory: reason === 'never from the shelf' ? [] : [{ id: 1, scope: 'perf:grinding', shelfItemId: ids[1],
-        orders: [{ resourceCd: '300', itemIds: ids }], ...(reason === 'completedMove' ? { restoreResources: [{ itemId: ids[1]!, resourceCd: '301' }] } : {}) }] });
-      const back = (accepted: boolean) => act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(fixture.items[1]!)).toBe(accepted); });
-      if (reason === 'pending') { back(true); expect(notify).not.toHaveBeenCalled(); }
-      const sent = h.requests.length;
-      back(false);
-      const message = reason === 'never from the shelf' ? undefined : completed ? `対象の工程が変わったため${reason === 'completed' ? '順番' : '移動'}を戻せません。表示を確認してください。`
-        : reason === 'unread' ? '最新の表示を読み込めていません。画面を開き直してから戻してください。' : '前の変更を反映しています。終わってから戻してください。';
+        orders: [{ resourceCd: '300', itemIds: ids }] }] });
+      act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(dragged)).toBe(false); });
+      const message = reason === 'never from the shelf' ? undefined
+        : reason === 'unread' ? '最新の表示を読み込めていません。画面を開き直してから戻してください。'
+        : `対象の工程が変わったため${reason === 'completedMove' ? '移動' : '順番'}を戻せません。表示を確認してください。`;
       if (message) expect(notify).toHaveBeenCalledExactlyOnceWith(message, 'error');
       else expect(notify).not.toHaveBeenCalled();
-      expect(h.requests).toHaveLength(sent);
+      expect(h.requests).toHaveLength(0);
       h.unmount();
-    } finally { spy.mockRestore(); }
+    } finally { capacity.isPending = false; }
   });
 
   it.each((['apply', 'undo'] as const).flatMap(action => [false, true].map(completed => ({ action, completed }))))(
@@ -869,4 +868,147 @@ it('uses each saved sibling revision for three drops before the completion read 
     put.mockRestore();
     vi.mocked(supportsBoardPlacements).mockReturnValue(false);
   }
+});
+
+it.each(['reorder', 'completion', 'due', 'own', 'failed', 'moved again', 'rank', 'local'] as const)(
+  'returns a shelf placement once across a pending save (%s)', async scenario => {
+    const fixture = productionFixture(5, 2);
+    fixture.items = fixture.items.map((item, i) => ({ ...item, specialDue: null, originalResourceCd: i < 3 ? '300' : '301' }));
+    const [a, b, c, d, e] = fixture.items;
+    const moved = { ...a!, effectiveResourceCd: '301', alternateRank: 6, version: 2, itemRevision: 'placed' };
+    const data = boardData(fixture), notify = vi.fn(), onError = vi.fn();
+    const local = scenario === 'local';
+    const useQueue = queues.usePlanningBoardWriteQueue;
+    const queueSpy = vi.spyOn(queues, 'usePlanningBoardWriteQueue').mockImplementation(options => useQueue({ ...options, onError,
+      localBase: local ? { devicePartition: 'd', siteKey: 'site', category: 'grinding', plant: 'sendai', scheduleSource: 'both', board: data } : undefined }));
+    const useOffline = offline.usePlanningBoardOffline;
+    let release!: () => void;
+    const saved = new Promise<void>(resolve => { release = resolve; });
+    const enqueue = vi.fn().mockImplementationOnce(async () => { await saved; return 'move'; }).mockResolvedValue('restore');
+    const box = { saving: false, operations: [], enqueue, supportedOperations: ['placements'], movesSaved: () => saved.then(() => true) };
+    const offlineSpy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => {
+      const context = useOffline();
+      return local ? { ...context, localOperationEnabled: true, outbox: box as unknown as NonNullable<typeof context.outbox> } : context;
+    });
+    const put = vi.spyOn(api, 'put').mockImplementationOnce(() => new Promise((resolve, reject) => {
+      void saved.then(() => scenario === 'failed' ? reject(new Error('move failed')) : resolve({ data: { items: [moved] } }));
+    })).mockResolvedValue({ data: { items: [] } });
+    vi.mocked(supportsBoardPlacements).mockReturnValue(true);
+    const h = setup(fixture, { data, notify });
+    const lane = () => planningBoardLaneBars('300', h.result.current.queue.items, [], fixture.seibans).map(row => row.itemId);
+    const back = () => act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(moved)).toBe(true); });
+    try {
+      h.refresh.mockResolvedValue({ isError: false, data });
+      act(() => { h.result.current.page.moveResourceInGantt(a!, '301', e!, 'after', true); });
+      if (local) {
+        box.saving = true;
+        h.rerender({ data, notify });
+      }
+      if (scenario === 'reorder' || scenario === 'completion' || scenario === 'due') {
+        await act(async () => release());
+        expect(h.result.current.history).toHaveLength(1);
+        put.mockClear();
+        let finish!: () => void;
+        const prior = new Promise<void>(resolve => { finish = resolve; });
+        if (scenario === 'reorder') {
+          put.mockImplementationOnce(() => new Promise(resolve => {
+            void prior.then(() => resolve({ data: { items: [{ ...d!, alternateRank: 5, version: 2, itemRevision: 'ordered' }] } }));
+          }));
+          act(() => { h.result.current.page.gantt.testBarControls.reorder!(d!, e!, 'after'); });
+          back();
+          expect(lane()).toEqual([a!.itemId, b!.itemId, c!.itemId]);
+          expect(put).toHaveBeenCalledOnce();
+          await act(async () => finish());
+          expect(put).toHaveBeenCalledTimes(2);
+        } else {
+          const due = scenario === 'due';
+          const board = { ...data, laneRevisions: { '301': 'old' } };
+          h.rerender({ data: board, notify });
+          let read!: () => void;
+          const fresh = { ...moved, itemRevision: 'read', version: 3 };
+          const items = [fresh, ...fixture.items.slice(1)];
+          h.refresh.mockImplementationOnce(() => new Promise(resolve => { read = () => resolve({ isError: false, data: { ...board, items } }); }));
+          act(() => { h.result.current.queue.enqueue({
+            label: scenario, wholeSeiban: due, seibans: [a!.fseiban], itemIds: due ? [] : [d!.itemId], laneResources: ['301'],
+            refreshLanes: !due, itemWrite: due ? undefined : { target: d!, id: d!.itemId, part: 'part-1', wait: true, rowCompletion: true },
+            apply: display => display, save: async () => { await prior; return { awaitItemRefresh: due }; }
+          }); });
+          back();
+          expect(lane()).not.toContain(a!.itemId);
+          await act(async () => finish());
+          expect(put).not.toHaveBeenCalled();
+          await act(async () => {
+            read();
+            if (due) { fixture.items = items; h.rerender({ data: { ...board, items }, notify }); }
+          });
+          expect(put).toHaveBeenCalledOnce();
+          expect(put.mock.calls[0]![1]).toMatchObject({ placements: [{ items: [{ itemRevision: 'read' }] }] });
+        }
+      } else {
+        expect(h.result.current.history).toHaveLength(0);
+        back();
+        if (scenario === 'moved again') act(() => { h.result.current.page.gantt.testBarControls.reorder!(moved, d!, 'before'); });
+        if (scenario === 'rank') act(() => { h.result.current.page.place({ label: 'rank', itemIds: [a!.itemId], seibans: [a!.fseiban], laneResources: ['301'],
+          localRequest: { operationType: 'rank', payload: { sourceRevision: 'source-0', itemId: a!.itemId, itemRevision: a!.itemRevision, overrideVersion: a!.version, alternateRank: null } },
+          apply: display => display, save: async () => { await api.put('/rank'); return {}; } }); });
+        expect(local ? enqueue : put).toHaveBeenCalledOnce();
+        await act(async () => {
+          release();
+          if (local) { box.saving = false; h.rerender({ data, notify }); }
+        });
+        if (scenario === 'failed') {
+          expect(put).toHaveBeenCalledOnce();
+          expect(onError).toHaveBeenCalledOnce();
+          expect(notify).not.toHaveBeenCalled();
+          return;
+        }
+        expect(local ? enqueue : put).toHaveBeenCalledTimes(2);
+      }
+      if (local) expect(enqueue.mock.calls[1]![0]).toMatchObject({ operationType: 'placements', payload: { restore: true } });
+      else if (scenario === 'moved again' || scenario === 'rank') expect(put.mock.calls[1]![1]).not.toMatchObject({ restore: true });
+      else expect(put.mock.calls.at(-1)![1]).toMatchObject({ restore: true });
+      expect(notify).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      h.unmount();
+      queueSpy.mockRestore();
+      offlineSpy.mockRestore();
+      vi.mocked(supportsBoardPlacements).mockReturnValue(false);
+      put.mockRestore();
+    }
+  });
+
+it.each([false, true])('takes a shelf release while saving arrival (cancel=%s)', cancel => {
+  const fixture = productionFixture(3, 1), notify = vi.fn(), onArrivalChange = vi.fn();
+  const item = { ...fixture.items[1]!, manualArrivalDate: cancel ? '2026-12-01' : null };
+  const h = setup(fixture, { notify, resourceOrderHistory: [{ id: 1, scope: 'perf:grinding', shelfItemId: item.itemId,
+    orders: [{ resourceCd: '300', itemIds: fixture.items.map(row => row.itemId) }] }] });
+  const root = document.createElement('div');
+  root.innerHTML = '<div data-testid="planning-seiban-shelf"></div>';
+  vi.spyOn(root.firstElementChild!, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 50, bottom: 50 } as DOMRect);
+  const drop = renderHook(() => usePlanningBoardShelfReturn({ category: 'grinding', onArrivalChange,
+    resourceMove: h.result.current.page.ganttMoves }, () => root));
+  act(() => { drop.result.current({ item } as GanttBar, 10, 10); });
+  expect(onArrivalChange).toHaveBeenCalledTimes(cancel ? 1 : 0);
+  expect(h.requests).toHaveLength(cancel ? 0 : 1);
+  expect(notify).not.toHaveBeenCalled();
+  drop.unmount();
+  h.unmount();
+});
+
+it('returns a bar to the shelf after the machine hours are saved', () => {
+  const fixture = productionFixture(3, 1), notify = vi.fn();
+  const options: PageOptions = { notify, resourceOrderHistory: [{ id: 1, scope: 'perf:grinding', shelfItemId: fixture.items[1]!.itemId,
+    orders: [{ resourceCd: '300', itemIds: fixture.items.map(row => row.itemId) }] }] };
+  capacity.isPending = true;
+  try {
+    const h = setup(fixture, options);
+    act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(fixture.items[1]!)).toBe(true); });
+    expect(h.requests).toHaveLength(0);
+    capacity.isPending = false;
+    h.rerender({ ...options });
+    expect(h.requests).toHaveLength(1);
+    expect(notify).not.toHaveBeenCalled();
+    h.unmount();
+  } finally { capacity.isPending = false; }
 });

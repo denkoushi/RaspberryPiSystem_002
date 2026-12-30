@@ -157,5 +157,5 @@ export function placementWrites(enqueue: (write: PlanningBoardWrite) => boolean,
       onSaved: () => { if (fallback) legacy(); else done(); }
     }, op, moving);
   }
-  return { place, drop, undo };
+  return { place, drop, undo, enabled };
 }
