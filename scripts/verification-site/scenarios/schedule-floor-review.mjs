@@ -47,11 +47,11 @@ await S('F1', '一覧で前後に空白のある製番を検索し、備考あ�
   const input = page.getByPlaceholder('製造order番号 / 製番で検索');
   await input.fill('  TEST01  ');
   await button(page, '検索').click();
+  expect(await input.inputValue() === 'TEST01', '検索後の製番に空白が残る');
   const table = page.getByRole('table');
   const order = n => table.getByText('ORDER-' + n, { exact: true });
   await order(1).waitFor();
   await order(2).waitFor();
-  expect(await input.inputValue() === 'TEST01', '検索後の製番に空白が残る');
   await button(page, '備考あり').click();
   await order(2).waitFor({ state: 'hidden' });
   await order(1).waitFor();
@@ -132,8 +132,8 @@ await S('F3', '負荷平準化で超過分を別の資源に移管し、1つ戻�
   const transfer = page.getByTestId('load-balancing-cell-detail').getByText(/→ 034/);
   await auto.click();
   await transfer.waitFor();
-  const result = await bar.textContent();
-  expect(result.includes('移管 1 · 30H') && result.includes('10 → 0H'), '移管の件数・時間か超過計が違う');
+  expect(await bar.getByText('移管 1 · 30H', { exact: true }).isVisible(), '移管の件数か時間が違う');
+  expect(await bar.getByText('10 → 0H', { exact: true }).isVisible(), '移管前後の超過計が違う');
   await undo.click();
   await bar.getByText('—', { exact: true }).waitFor();
   expect(!await transfer.isVisible(), '取り消した移管先が明細に残る');
