@@ -283,6 +283,19 @@ describe('TabletInspectionDrawingCreatePage', () => {
     );
   });
 
+  it.each(['pagehide', 'unmount'])('records a rejection when the page is left without another operation: %s', async (way) => {
+    renderPage(tabletEditorPaths.create(visual.id, 'cutting'));
+    fireEvent.click(button('閉じる'));
+    fireEvent.click(await screen.findByRole('button', { name: 'AI案 1' }));
+    fireEvent.click(button('却下'));
+    expect(mocks.decisions).not.toHaveBeenCalled();
+    if (way === 'pagehide') fireEvent(window, new Event('pagehide'));
+    cleanup();
+    expect(mocks.decisions).toHaveBeenCalledExactlyOnceWith(
+      visual.id, { rejectedIds: [proposal.id], processGroup: 'cutting' }, 'tablet-key'
+    );
+  });
+
   it('logs only visible markers and commits deletion after the undo opportunity', async () => {
     mocks.placement.mockResolvedValue({
       status: 'ready', runId: 'run-a', proposals: [{ ...proposal, markerAtRatio: true }], unplaced: []

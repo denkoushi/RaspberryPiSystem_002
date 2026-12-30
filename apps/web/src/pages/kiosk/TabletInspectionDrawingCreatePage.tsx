@@ -71,13 +71,21 @@ function TabletEditor({ templateId, search, draftKey, savedMessage, conflict, re
   const [focusRequest, setFocusRequest] = useState<{ pointId: string; imageUrl: string | null } | null>(null);
   const [undoAction, setUndoAction] = useState<InspectionDrawingUndoAction | null>(null);
   const pendingUndo = useRef<InspectionDrawingUndoAction | null>(null);
-  const finishUndo = () => {
+  const finishUndo = useCallback(() => {
     const action = pendingUndo.current;
     if (!action) return;
     pendingUndo.current = null;
     setUndoAction(null);
     action.commit?.();
-  };
+  }, []);
+  // Leaving right after the operation, without another press, also ends the chance to undo it.
+  useEffect(() => {
+    window.addEventListener('pagehide', finishUndo);
+    return () => {
+      window.removeEventListener('pagehide', finishUndo);
+      finishUndo();
+    };
+  }, [finishUndo]);
   const editor = useInspectionDrawingEditor({
     templateId,
     search,
