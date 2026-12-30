@@ -6,6 +6,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import type { CsvImporter, ImportSummary } from '../csv-importer.types.js';
+import { codesReleasingNfcTags } from './nfc-tag-reassignment.js';
 import { buildUpdateDiff } from '../diff/master-data-diff.js';
 import { CsvImportConfigService } from '../csv-import-config.service.js';
 import { CsvRowMapper } from '../csv-row-mapper.js';
@@ -199,7 +200,7 @@ export class EmployeeCsvImporter implements CsvImporter {
         where: { employeeCode: { in: missingKana } }, select: { employeeCode: true, nameKana: true },
       })).map(row => [row.employeeCode, row.nameKana]) : []);
 
-      const clearedTags = new Set<string>();
+      let clearedTags = new Set<string>();
       if (replaceExisting) {
         try {
           await tx.employee.deleteMany({ where: unreferencedEmployeeWhere });
@@ -218,10 +219,7 @@ export class EmployeeCsvImporter implements CsvImporter {
             where: { employeeCode: { in: employeeRows.map(row => row.employeeCode) }, nfcTagUid: { not: null } },
             select: { employeeCode: true, nfcTagUid: true }
           });
-          for (const employee of tagged) {
-            const owner = nfcTagUidMap.get(employee.nfcTagUid?.trim() ?? '')?.[0];
-            if (owner !== undefined && owner !== employee.employeeCode) clearedTags.add(employee.employeeCode);
-          }
+          clearedTags = codesReleasingNfcTags(tagged, nfcTagUidMap, row => row.employeeCode);
           if (clearedTags.size > 0) {
             await tx.employee.updateMany({
               where: { employeeCode: { in: [...clearedTags] } },
