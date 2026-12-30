@@ -39,8 +39,8 @@ import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../featur
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { ganttShowsMachines, planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
-import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
-import { useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
+import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardReflectingWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
+import { type OrderRefusal, useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
 import { usePlanningBoardGanttWaiting } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardAutoReread';
@@ -395,7 +395,7 @@ export function PlanningBoardPage() {
   const editorTargets = useEditorTargets(editor, editorOpen && !offline.localOperationEnabled ? editorSnapshot : null);
   const enqueueOverrides = useLatestCallback((
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
-    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; awaitable?: boolean; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
+    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; awaitable?: boolean; onRefused?: (reason: OrderRefusal) => void; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
   ) => {
     // While an order preview is open, only applying that same preview may write.
     if (!gate.attemptLocal() || writeQueue.blocked || (orderPreview && snapshot !== orderPreview) || originals.some(item => item.standardHoursMissing || (orderAction && !orderAction.awaitable && hasPendingSeiban(item.fseiban, true)))) return false;
@@ -429,7 +429,7 @@ export function PlanningBoardPage() {
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
         }) }),
       ...(snapshot && snapshot === editorSnapshot ? editorTargets() : {}), onFailed,
-      onRefused: reason => { if (reason === 'busy' && (!orderAction || orderAction.awaitable)) notify(planningBoardStaleWriteMessage, 'error'); }
+      onRefused: reason => { orderAction?.onRefused?.(reason); if (reason === 'busy' && (!orderAction || orderAction.awaitable)) notify(planningBoardReflectingWriteMessage, 'error'); }
     });
   });
 

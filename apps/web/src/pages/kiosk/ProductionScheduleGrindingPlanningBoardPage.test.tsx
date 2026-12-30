@@ -2689,6 +2689,21 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it('読み直し中に表示が切り替わって捨てた操作は、切り替えのためと知らせて残す', async () => {
+    const original = writeQueueHook.usePlanningBoardWriteQueue;
+    let queue!: ReturnType<typeof original>, suffix = '';
+    const spy = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue')
+      .mockImplementation(options => { queue = original({ ...options, scope: options.scope + suffix }); return queue; });
+    mocks.refetch.mockImplementation(() => new Promise(() => undefined));
+    const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const write = { label: '順位', itemIds: ['a'], seibans: ['26-1041'], apply: <T,>(display: T) => display, save: () => new Promise<never>(() => undefined) };
+    await act(async () => { queue.enqueue(write); queue.enqueue({ ...write, itemIds: ['b'] }); void queue.recoverConflict(); });
+    suffix = ':switched';
+    await act(async () => page.rerender(<ProductionScheduleGrindingPlanningBoardPage />));
+    expect(screen.getByRole('status')).toHaveTextContent('表示を切り替えたため保存しませんでした');
+    spy.mockRestore();
+  });
+
   it('restores the selected category when the page is remounted', () => {
     const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(screen.getByRole('button', { name: '工程', exact: true })).toHaveTextContent('研削');
@@ -3193,6 +3208,24 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const moved = mocks.overrides.mock.calls[0]![0].items as { resourceCd: string }[];
     expect(moved.length).toBeGreaterThan(0);
     expect(moved.every((item) => item.resourceCd === '584')).toBe(true);
+  });
+
+  it('機械の変更を含む案の適用を反映中に断ると、反映中のためと一度だけ知らせる', () => {
+    const original = writeQueueHook.usePlanningBoardWriteQueue, queued = vi.fn();
+    const spy = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation(options => ({ ...original(options),
+      enqueue: write => { queued(write.label); write.onRefused?.('busy'); return false; } }));
+    localStorage.setItem('kiosk.planning-board.single-resource:site-1:grinding', JSON.stringify({ schemaVersion: 1, resourceCd: '305+584' }));
+    const data = fixture();
+    data.items = data.items.map((item, index) => ({ ...item, kind: 'piece' as const, parentItemId: `parent-${index}`, unitRequiredMinutes: 20, alternateRank: index + 1 })) as never;
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getByRole('button', { name: '並べ替え' }));
+    fireEvent.click(screen.getByRole('button', { name: '2台に均す' }));
+    fireEvent.click(screen.getByRole('button', { name: '適用', exact: true }));
+    expect(queued).toHaveBeenCalledExactlyOnceWith('資源CDと並べ替え');
+    expect(screen.getByText('前の変更を反映しています。終わってから並べ替えてください。')).toBeVisible();
+    expect(screen.queryByText(/対象の工程が変わったため|反映中のため保存/)).not.toBeInTheDocument();
+    spy.mockRestore();
   });
 
   it('does not move pinned slots or write an unchanged pinned lane', async () => {

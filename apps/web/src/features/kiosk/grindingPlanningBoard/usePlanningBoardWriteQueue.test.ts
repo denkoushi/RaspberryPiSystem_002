@@ -281,6 +281,7 @@ describe('planning board background writes', () => {
     expect(dependentPiece).not.toHaveBeenCalled();
     expect(rejected).toHaveBeenCalledOnce();
     expect(h.onError).toHaveBeenCalledOnce();
+    expect(h.onError.mock.calls[0]![0]).toMatchObject({ failure: true, message: '前の変更を反映中のため保存しませんでした' });
     expect(await completion).toMatchObject({ message: 'ほかの変更と重なったため保存しませんでした' });
     expect(await independent).toBe('item-saved');
     expect(independentItem).toHaveBeenCalledOnce();
