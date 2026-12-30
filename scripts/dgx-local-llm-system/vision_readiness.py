@@ -7,9 +7,10 @@ from profile_capabilities import CAPABILITY_TEXT, CAPABILITY_VISION
 
 
 def _read_tail(path: Path, max_bytes: int = 16_384) -> str:
-    if not path.exists():
+    try:
+        data = path.read_bytes()
+    except OSError:
         return ""
-    data = path.read_bytes()
     if len(data) > max_bytes:
         data = data[-max_bytes:]
     return data.decode("utf-8", errors="replace")
@@ -70,7 +71,7 @@ def assess_runtime_readiness(
         return declared, "mmproj_configured"
 
     log_text = _read_tail(Path(llama_log_path))
-    if "mmproj=" in log_text:
+    if any(line.startswith("mmproj=") and line.removeprefix("mmproj=").strip() for line in log_text.splitlines()):
         return declared, "mmproj_detected"
 
     # vision 宣言はあるが mmproj 未検出

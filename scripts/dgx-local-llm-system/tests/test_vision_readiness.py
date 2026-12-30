@@ -59,7 +59,6 @@ class VisionReadinessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "manifest.json"
             log_path = Path(tmp) / "llama-server.log"
-            log_path.write_text("started pid=1\n", encoding="utf-8")
             manifest.write_text(
                 json.dumps(
                     {
@@ -74,9 +73,19 @@ class VisionReadinessTests(unittest.TestCase):
                 encoding="utf-8",
             )
             profile = load_model_profile_manifest(manifest)
-            ready, reason = assess_runtime_readiness(profile, llama_log_path=str(log_path))
-            self.assertEqual(ready, ("text",))
-            self.assertEqual(reason, "mmproj_missing")
+            for content in ("started pid=1\n", "mmproj=  \n", "no_mmproj=1\n"):
+                with self.subTest(content=content):
+                    log_path.write_text(content, encoding="utf-8")
+                    self.assertEqual(
+                        assess_runtime_readiness(profile, llama_log_path=str(log_path)),
+                        (("text",), "mmproj_missing"),
+                    )
+            for unavailable in (Path(tmp), Path(tmp) / "missing.log"):
+                with self.subTest(path=unavailable):
+                    self.assertEqual(
+                        assess_runtime_readiness(profile, llama_log_path=str(unavailable)),
+                        (("text",), "mmproj_missing"),
+                    )
 
     def test_green_with_mmproj_in_start_env_is_vision_ready(self):
         with tempfile.TemporaryDirectory() as tmp:
