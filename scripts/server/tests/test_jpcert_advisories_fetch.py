@@ -449,6 +449,12 @@ def test_invalid_items_skipped_individually(config):
     assert run(config, body=body) == 0
     assert list(state(config)['seen']) == ['https://a.test/1|2026-10-30T00:00Z']
     assert 'Skipped invalid items: 2' in log(config)
+    # The same unreadable items alert once; a different set alerts again.
+    run(config, body=body, at=NOW + timedelta(days=1))
+    alert, = alerts(config)
+    assert json.loads(alert.read_text())['message'] == 'JPCERT/CC: 読めない記事を2件飛ばしました'
+    run(config, body=body.replace(b'>soon<', b'>later<'), at=NOW + timedelta(days=2))
+    assert len(alerts(config)) == 2
     with pytest.raises(ValueError):
         f.parse_feed(f'<rdf:RDF {ns}>{bad}</rdf:RDF>'.encode())
 
