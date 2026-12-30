@@ -252,7 +252,7 @@ describe('inspection drawing template change-process-group API', () => {
   });
 
   it.each([
-    { name: 'includes a sibling whose grouped old version was reactivated', action: 'reactivate', g2: 'GRINDING' },
+    { name: 'leaves a detached sibling whose old version was reactivated on its own', action: 'reactivate', g2: 'CUTTING' },
     { name: 'leaves a sibling whose active version is outside the group', action: 'none', g2: 'CUTTING' },
     { name: 'includes a retired sibling', action: 'retire', g2: 'GRINDING' }
   ])('$name', async ({ action, g2 }) => {
@@ -291,7 +291,7 @@ describe('inspection drawing template change-process-group API', () => {
         orderBy: { version: 'asc' }
       });
       expect(before.map((row) => [row.version, row.isActive, row.siblingGroupId])).toEqual([
-        [1, true, created.group.id],
+        [1, true, null],
         [2, false, null]
       ]);
     }
@@ -303,5 +303,16 @@ describe('inspection drawing template change-process-group API', () => {
       [...new Set(rows.filter((row) => row.resourceCd === resourceCd).map((row) => row.processGroup))];
     expect(groupsOf('RES-G1')).toEqual(['GRINDING']);
     expect(groupsOf('RES-G2')).toEqual([g2]);
+
+    // The group has moved on: an old version of a detached resource comes back as a drawing of its own.
+    if (action === 'none') {
+      const { template } = await post(`templates/${g2Id}/activate`);
+      expect(template).toMatchObject({ isActive: true, processGroup: 'cutting', siblingGroupId: null });
+    }
+    // A member of the group stays in it when an older version is reactivated.
+    await post(`templates/${g1Id}/revise`, content);
+    await post(`templates/${g1Id}/activate`);
+    expect(await prisma.partMeasurementTemplate.findUniqueOrThrow({ where: { id: g1Id } }))
+      .toMatchObject({ isActive: true, siblingGroupId: created.group.id });
   });
 });

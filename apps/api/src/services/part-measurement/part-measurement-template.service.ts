@@ -16,7 +16,7 @@ import {
 import { normalizePartMeasurementResourceCd as normalizeResourceCd } from './part-measurement-resource-cd.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { templateSupportsInspectionDrawing } from './part-measurement-inspection-drawing-policy.js';
-import { prepareStandaloneInspectionDrawingSource } from './inspection-drawing-standalone-group.js';
+import { hasLeftSiblingGroup, prepareStandaloneInspectionDrawingSource } from './inspection-drawing-standalone-group.js';
 import {
   assertNumericOnlyMeasurementTemplate,
   assertOperableProductionPartMeasurementTemplate,
@@ -1516,18 +1516,17 @@ export class PartMeasurementTemplateService {
       if (isProductionThreeKeyLineage(t.templateScope, t.processGroup)) {
         await acquireThreeKeyLineageTransactionLock(tx, t.fhincd, t.processGroup, t.resourceCd);
       }
-      await tx.partMeasurementTemplate.updateMany({
-        where: {
-          fhincd: lineageFhincdWhere(t.templateScope, t.processGroup, t.fhincd),
-          processGroup: t.processGroup,
-          resourceCd: t.resourceCd,
-          AND: [fkojunWhere(normalizeFkojun(t.fkojun))]
-        },
-        data: { isActive: false }
-      });
+      const lineage = {
+        fhincd: lineageFhincdWhere(t.templateScope, t.processGroup, t.fhincd),
+        processGroup: t.processGroup,
+        resourceCd: t.resourceCd,
+        AND: [fkojunWhere(normalizeFkojun(t.fkojun))]
+      } satisfies Prisma.PartMeasurementTemplateWhereInput;
+      const detached = await hasLeftSiblingGroup(tx, t.siblingGroupId, lineage);
+      await tx.partMeasurementTemplate.updateMany({ where: lineage, data: { isActive: false } });
       await tx.partMeasurementTemplate.update({
         where: { id: templateId },
-        data: { isActive: true }
+        data: { isActive: true, ...(detached ? { siblingGroupId: null } : {}) }
       });
     });
     return prisma.partMeasurementTemplate.findUniqueOrThrow({

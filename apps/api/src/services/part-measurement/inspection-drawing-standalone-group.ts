@@ -66,3 +66,22 @@ export async function prepareStandaloneInspectionDrawingSource(
   }
   return { source, group };
 }
+
+/**
+ * 系譜(品番・工程・資源・工順)の今の所属が、この版の組と違うか。
+ * 今の所属は工程変更と同じく、有効な版、無ければ最大の版で判定する。組から外した後の古い版は
+ * 組の改版や工程変更に付いていかないので、有効に戻すときは単独の図面にする。
+ */
+export async function hasLeftSiblingGroup(
+  tx: Prisma.TransactionClient,
+  siblingGroupId: string | null,
+  lineage: Prisma.PartMeasurementTemplateWhereInput
+) {
+  if (!siblingGroupId) return false;
+  const current = await tx.partMeasurementTemplate.findFirst({
+    where: lineage,
+    select: { siblingGroupId: true },
+    orderBy: [{ isActive: 'desc' }, { version: 'desc' }]
+  });
+  return current != null && current.siblingGroupId !== siblingGroupId;
+}
