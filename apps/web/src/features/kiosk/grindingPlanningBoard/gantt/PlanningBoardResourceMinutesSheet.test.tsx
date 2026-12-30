@@ -164,6 +164,18 @@ it('resolves every conflicting part before resubmitting with resolutions', async
   await waitFor(() => expect(replaceGroups).toHaveBeenLastCalledWith({ groups: [{ resourceCds: ['021', '022'] }], resolutions: { CONFLICT: '022', SECOND: '021' } }));
   await waitFor(() => expect(screen.queryByText('品番の値が食い違っています')).not.toBeInTheDocument());
 });
+it('marks the resolve button while saving the chosen values takes over a second', async () => {
+  vi.useFakeTimers();
+  const { container } = renderGroups(); replaceGroups.mockRejectedValueOnce(groupConflict).mockReturnValueOnce(new Promise<void>(() => {}));
+  await act(async () => { fireEvent.change(screen.getAllByLabelText('機械を足す')[0], { target: { value: '022' } }); });
+  screen.getAllByRole('button', { name: '022 機械022 1工程 20+8' }).forEach((choice) => fireEvent.click(choice));
+  const submit = screen.getByRole('button', { name: '組にする' });
+  fireEvent.click(submit);
+  await act(async () => vi.advanceTimersByTime(1000));
+  const marks = container.querySelectorAll('.animate-spin');
+  expect(marks).toHaveLength(1);
+  expect(marks[0].parentElement).toBe(submit.parentElement);
+});
 it('cancels conflicts without another PUT or changing groups', async () => {
   renderGroups(); replaceGroups.mockRejectedValueOnce(groupConflict);
   fireEvent.change(screen.getAllByLabelText('機械を足す')[0], { target: { value: '022' } });
