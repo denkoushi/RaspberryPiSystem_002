@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-const PROGRESS_OVERVIEW_SEIBAN_FILTER_STORAGE_KEY = 'kiosk-progress-overview-seiban-filter';
-const PROGRESS_OVERVIEW_SEIBAN_FILTER_SCHEMA_VERSION = 1;
+export const PROGRESS_OVERVIEW_SEIBAN_FILTER_STORAGE_KEY = 'kiosk-progress-overview-seiban-filter';
+export const PROGRESS_OVERVIEW_SEIBAN_FILTER_SCHEMA_VERSION = 1;
 
 type ProgressOverviewSeibanFilterPersistedValue = {
   schemaVersion: number;

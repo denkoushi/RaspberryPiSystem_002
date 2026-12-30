@@ -1,7 +1,7 @@
 import { normalizeKioskProductionScheduleSearchHistory as normalizeHistoryList, uniqueNonEmpty } from '@raspi-system/shared-types';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   useKioskProductionScheduleDueManagementDailyPlan,
@@ -65,6 +65,11 @@ import { normalizeMachineName } from '../../features/kiosk/productionSchedule/ma
 import { formatPlannedDateLabel, formatPlannedQuantityLabel } from '../../features/kiosk/productionSchedule/plannedDueDisplay';
 import { getGrindingAndCuttingResourceCds } from '../../features/kiosk/productionSchedule/resourceCategory';
 import { useDueManagementSelectionActions } from '../../features/kiosk/productionSchedule/useDueManagementSelectionActions';
+import {
+  applySharedHistoryOperation,
+  type KioskSharedSearchHistoryOperation,
+  SHARED_HISTORY_MAX_RETRIES
+} from '../../features/kiosk/productionSchedule/useKioskSharedSearchHistoryActions';
 import { KIOSK_DEFAULT_SITE_KEY, useKioskSiteKeys } from '../../features/kiosk/sites/useKioskSiteKeys';
 import { useCollapsibleSectionPersistence } from '../../hooks/useCollapsibleSectionPersistence';
 import { isMacEnvironment } from '../../lib/client-key/resolver';
@@ -191,6 +196,7 @@ export function ProductionScheduleDueManagementPage() {
   const resourcesQuery = useKioskProductionScheduleResources();
   const processingTypeOptionsQuery = useKioskProductionScheduleProcessingTypeOptions();
   const updateSearchStateMutation = useUpdateKioskProductionScheduleSearchState();
+  const historyWriteQueue = useRef<Promise<string[] | null>>(Promise.resolve(null));
   const updateTriageSelectionMutation = useUpdateKioskProductionScheduleDueManagementTriageSelection();
   const updateDailyPlanMutation = useUpdateKioskProductionScheduleDueManagementDailyPlan();
   const autoGenerateGlobalRankMutation = useAutoGenerateKioskProductionScheduleDueManagementGlobalRank();
@@ -423,7 +429,7 @@ export function ProductionScheduleDueManagementPage() {
     [cuttingExcludedResourceCds, dueManagementFilterParams, orderedParts, rightPanelFilterActive]
   );
 
-  const updateSharedHistory = async (type: 'add' | 'remove', value: string) => {
+  const saveSharedHistory = async (operation: KioskSharedSearchHistoryOperation) => {
     const queryKey = productionScheduleQueryKeys.searchStateAll;
     let current = queryClient.getQueryData<ProductionScheduleSearchStateResponse>(queryKey);
     if (!current?.etag) {
@@ -433,10 +439,7 @@ export function ProductionScheduleDueManagementPage() {
     }
     // 履歴と If-Match は必ず同じ応答から取り、競合時だけ最新の履歴に操作を適用し直す。
     for (let attempt = 0; current?.etag; attempt += 1) {
-      const history = normalizeHistoryList(current.state?.history ?? []);
-      const next = type === 'add'
-        ? normalizeHistoryList([value, ...history])
-        : history.filter((item) => item !== value);
+      const next = applySharedHistoryOperation(current.state?.history ?? [], operation);
       try {
         const saved = await updateSearchStateMutation.mutateAsync({
           state: { history: next },
@@ -446,7 +449,7 @@ export function ProductionScheduleDueManagementPage() {
         queryClient.setQueryData<ProductionScheduleSearchStateResponse>(queryKey, { ...current, ...saved });
         return normalizeHistoryList(saved.state.history ?? []);
       } catch (error) {
-        if (!isAxiosError(error) || error.response?.status !== 409 || attempt >= 2) return null;
+        if (!isAxiosError(error) || error.response?.status !== 409 || attempt >= SHARED_HISTORY_MAX_RETRIES) return null;
         const details = error.response.data?.details;
         if (!details?.etag || !Array.isArray(details.state?.history)) return null;
         current = { ...current, state: details.state, etag: details.etag };
@@ -455,18 +458,25 @@ export function ProductionScheduleDueManagementPage() {
     return null;
   };
 
+  const updateSharedHistory = (operation: KioskSharedSearchHistoryOperation) => {
+    // 直前の保存・競合解消とキャッシュ更新が済んでから、次の履歴を組み立てる。
+    const save = () => saveSharedHistory(operation);
+    historyWriteQueue.current = historyWriteQueue.current.then(save, save);
+    return historyWriteQueue.current;
+  };
+
   const applySearch = async () => {
     const trimmed = searchInput.trim();
     if (trimmed.length === 0) return;
-    if (!(await updateSharedHistory('add', trimmed))) return;
+    if (!(await updateSharedHistory({ type: 'add', value: trimmed }))) return;
     setSelectedFseiban(trimmed);
-    setSearchInput('');
+    setSearchInput((current) => current.trim() === trimmed ? '' : current);
   };
 
   const removeFromHistory = async (fseiban: string) => {
-    const savedHistory = await updateSharedHistory('remove', fseiban);
-    if (savedHistory && selectedFseiban === fseiban) {
-      setSelectedFseiban(savedHistory[0] ?? null);
+    const savedHistory = await updateSharedHistory({ type: 'remove', value: fseiban });
+    if (savedHistory) {
+      setSelectedFseiban((current) => current === fseiban ? savedHistory[0] ?? null : current);
     }
   };
 

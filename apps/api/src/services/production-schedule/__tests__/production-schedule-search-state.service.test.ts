@@ -118,6 +118,26 @@ describe('production-schedule-search-state.service', () => {
     expect(result).toEqual({ state, updatedAt: after, etag: `W/"${after.toISOString()}"` });
   });
 
+  it('returns history and ETag from the same row if another kiosk writes immediately after our update', async () => {
+    const store = prisma.kioskProductionScheduleSearchState;
+    const before = new Date('2026-12-30T00:00:00Z');
+    const after = new Date('2026-12-30T00:00:02Z');
+    const latest = { history: ['OTHER', 'NEW', 'BASE'] };
+    vi.mocked(store.findUnique)
+      .mockResolvedValueOnce({ state: { history: ['BASE'] }, updatedAt: before } as never)
+      .mockResolvedValueOnce({ state: latest, updatedAt: after } as never);
+    vi.mocked(store.updateMany).mockResolvedValueOnce({ count: 1 });
+
+    const result = await updateProductionScheduleSearchState({
+      locationKey: 'kiosk-1', ifMatchHeader: `W/"${before.toISOString()}"`, incomingHistory: ['NEW', 'BASE']
+    });
+
+    expect(store.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { state: { history: ['NEW', 'BASE'] } }
+    }));
+    expect(result).toEqual({ state: latest, updatedAt: after, etag: `W/"${after.toISOString()}"` });
+  });
+
   it('updateProductionScheduleSearchHistory は履歴を正規化して保存する', async () => {
     vi.mocked(prisma.kioskProductionScheduleSearchState.upsert).mockResolvedValue({
       updatedAt: new Date('2026-02-12T00:00:00Z'),

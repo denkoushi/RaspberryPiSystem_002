@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  PROGRESS_OVERVIEW_SEIBAN_FILTER_SCHEMA_VERSION as schemaVersion,
+  PROGRESS_OVERVIEW_SEIBAN_FILTER_STORAGE_KEY as key
+} from '../../features/kiosk/productionSchedule/useProgressOverviewSeibanFilter';
+
 import { ProductionScheduleProgressOverviewPage } from './ProductionScheduleProgressOverviewPage';
 
 import type { ProductionScheduleProgressOverviewResult } from '../../api/client';
@@ -12,7 +17,6 @@ const item = (fseiban: string) => ({ fseiban, seibanJoinKey: fseiban, machineNam
 const data: ProductionScheduleProgressOverviewResult = {
   updatedAt: null, registeredFseibans: ['A', 'B'], scheduled: [item('A')], unscheduled: [item('B')]
 };
-const key = 'kiosk-progress-overview-seiban-filter';
 afterEach(() => { localStorage.removeItem(key); });
 
 describe('ProductionScheduleProgressOverviewPage', () => {
@@ -43,7 +47,7 @@ describe('ProductionScheduleProgressOverviewPage', () => {
     expect(screen.getAllByRole('article').map(card => card.querySelector('header span')?.textContent)).toEqual(['A', 'B']);
   });
 
-  it.each(['{', 'null', '{"schemaVersion":2,"selectionBySeiban":{"A":false}}'])(
+  it.each(['{', 'null', JSON.stringify({ schemaVersion: schemaVersion + 1, selectionBySeiban: { A: false } })])(
     'ignores broken or incompatible stored filters (%s)', raw => {
       localStorage.setItem(key, raw);
       overview.mockReturnValue({ data });
@@ -53,7 +57,7 @@ describe('ProductionScheduleProgressOverviewPage', () => {
   );
 
   it('preserves all-off through loading and failure, but clears obsolete choices on a successful empty list', () => {
-    const saved = JSON.stringify({ schemaVersion: 1, selectionBySeiban: { A: false, B: false } });
+    const saved = JSON.stringify({ schemaVersion, selectionBySeiban: { A: false, B: false } });
     localStorage.setItem(key, saved);
     overview.mockReturnValue({ isLoading: true });
     const view = render(<ProductionScheduleProgressOverviewPage />);
@@ -70,7 +74,7 @@ describe('ProductionScheduleProgressOverviewPage', () => {
   });
 
   it('keeps a hidden item when a loaded list gains another seiban and allows restoring all cards', () => {
-    localStorage.setItem(key, JSON.stringify({ schemaVersion: 1, selectionBySeiban: { A: false, B: 'false' } }));
+    localStorage.setItem(key, JSON.stringify({ schemaVersion, selectionBySeiban: { A: false, B: 'false' } }));
     overview.mockReturnValue({ data });
     const view = render(<ProductionScheduleProgressOverviewPage />);
     expect(screen.getByRole('article')).toHaveTextContent('B');

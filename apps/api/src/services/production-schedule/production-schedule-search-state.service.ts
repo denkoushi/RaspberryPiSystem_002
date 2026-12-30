@@ -244,20 +244,8 @@ export async function updateProductionScheduleSearchState(params: {
     throw buildConflictError(latest);
   }
 
-  const updated = await prisma.kioskProductionScheduleSearchState.findUnique({
-    where: {
-      csvDashboardId_location: {
-        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-        location: SHARED_SEARCH_STATE_LOCATION
-      }
-    }
-  });
-  const updatedEtag = updated?.updatedAt?.toISOString() ?? SEARCH_STATE_MISSING_ETAG;
-  return {
-    state: { history: mergedHistory },
-    updatedAt: updated?.updatedAt ?? null,
-    etag: buildSearchStateEtag(updatedEtag)
-  };
+  // 更新と再読込の間に別端末が保存しても、履歴と ETag は同じ版を返す。
+  return getProductionScheduleSearchState(locationKey);
 }
 
 export async function updateProductionScheduleSearchHistory(params: {

@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { DUE_MANAGEMENT_FILTERS_STORAGE_KEY } from '../../features/kiosk/productionSchedule/dueManagementFilters';
 
 import { ProductionScheduleDueManagementPage } from './ProductionScheduleDueManagementPage';
 
@@ -308,6 +310,42 @@ describe('ProductionScheduleDueManagementPage', () => {
     expect(screen.getByText('AUDIT01')).toBeInTheDocument();
   });
 
+  it('serializes overlapping submissions and preserves the next input until its own save completes', async () => {
+    let finishFirst!: (value: Api.ProductionScheduleSearchStateUpdateResponse) => void;
+    let finishSecond!: (value: Api.ProductionScheduleSearchStateUpdateResponse) => void;
+    api.saveSearch
+      .mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { finishSecond = resolve; }));
+    renderPage();
+    await ready();
+    const input = screen.getByPlaceholderText('製番を検索');
+    const submit = (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    };
+
+    submit('AUDIT01');
+    await waitFor(() => expect(api.saveSearch).toHaveBeenCalledOnce());
+    await act(async () => { submit('AUDIT02'); });
+    expect(api.saveSearch).toHaveBeenCalledOnce();
+    await act(async () => {
+      finishFirst({ state: { history: ['AUDIT01'] }, etag: 'etag-2', updatedAt: timestamp });
+    });
+    await waitFor(() => expect(api.saveSearch).toHaveBeenNthCalledWith(2, {
+      state: { history: ['AUDIT02', 'AUDIT01'] }, ifMatch: 'etag-2'
+    }));
+    expect(input).toHaveValue('AUDIT02');
+    await act(async () => {
+      finishSecond({ state: { history: ['AUDIT02', 'AUDIT01'] }, etag: 'etag-3', updatedAt: timestamp });
+    });
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(await screen.findByLabelText('履歴から削除: AUDIT02')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('履歴から削除: AUDIT01'));
+    await waitFor(() => expect(api.saveSearch).toHaveBeenNthCalledWith(3, {
+      state: { history: ['AUDIT02'] }, ifMatch: 'etag-3'
+    }));
+  });
+
   it('finishes registration and deletion after rebasing each conflict on the other terminal’s history', async () => {
     const conflict = (history: string[], etag: string) => ({
       isAxiosError: true, response: { status: 409, data: { details: { state: { history }, etag } } }
@@ -347,12 +385,11 @@ describe('ProductionScheduleDueManagementPage', () => {
   });
 
   it.each([['305', '305'], ['999', '']])('validates saved resource %s only after resources arrive', async (saved, expected) => {
-    const key = 'due-management-resource-filters';
-    localStorage.setItem(key, JSON.stringify({ selectedResourceCd: saved }));
+    localStorage.setItem(DUE_MANAGEMENT_FILTERS_STORAGE_KEY, JSON.stringify({ selectedResourceCd: saved }));
     renderPage();
-    expect(JSON.parse(localStorage.getItem(key)!).selectedResourceCd).toBe(saved);
+    expect(JSON.parse(localStorage.getItem(DUE_MANAGEMENT_FILTERS_STORAGE_KEY)!).selectedResourceCd).toBe(saved);
     await screen.findByRole('option', { name: /305/ });
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!).selectedResourceCd).toBe(expected));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(DUE_MANAGEMENT_FILTERS_STORAGE_KEY)!).selectedResourceCd).toBe(expected));
     expect(screen.getByRole('combobox', { name: '資源CDフィルタ' })).toHaveValue(expected);
   });
 
