@@ -129,6 +129,7 @@ await S('K10', '写真持出を別端末で返却後、同一キー・同一画�
   const context = dev.terminal.context;
   // 実カメラの代わりに無地の映像を渡す。撮影・圧縮・送信は画面の処理を通す。
   await context.addInitScript(() => {
+    if (location.pathname !== '/kiosk/photo') return; // 開き直す途中の空ページにはカメラがない
     navigator.mediaDevices.getUserMedia = async () => {
       const canvas = document.createElement('canvas');
       canvas.width = 320;
