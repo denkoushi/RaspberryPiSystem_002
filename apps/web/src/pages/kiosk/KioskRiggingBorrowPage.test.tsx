@@ -4,9 +4,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { KioskRiggingBorrowPage } from './KioskRiggingBorrowPage';
 
+import type { NfcEvent } from '../../hooks/useNfcStream';
+
 const submit = vi.fn();
 const lookup = vi.fn();
-let event: { uid: string; timestamp: string } | null;
+let event: NfcEvent | null;
 let defaultMode: string;
 vi.mock('../../hooks/useNfcStream', () => ({ useNfcStream: (enabled: boolean) => enabled ? event : null }));
 vi.mock('../../api/client', () => ({
@@ -30,8 +32,8 @@ async function mount(query = '?tagUid=GEAR') {
   );
   const view = render(tree());
   if (query) await screen.findByText('試験吊具');
-  return async (uid: string) => {
-    event = { uid, timestamp };
+  return async (uid: string, ids: Pick<NfcEvent, 'eventId' | 'eventKey'> = {}) => {
+    event = { uid, timestamp, ...ids };
     await act(async () => view.rerender(tree()));
   };
 }
@@ -68,6 +70,15 @@ it('does not use one gear scan as both gear and employee', async () => {
   expect(submit).toHaveBeenCalledExactlyOnceWith({
     route: 'riggingBorrow', body: expect.objectContaining({ riggingTagUid: 'GEAR', employeeTagUid: 'USER' })
   }, timestamp);
+});
+
+it.each([0, undefined])('ignores a repeated read even if its eventKey changes (eventId=%s)', async eventId => {
+  const scan = await mount('');
+  await scan('GEAR', { eventId, eventKey: 'first' });
+  await scan('GEAR', { eventId, eventKey: 'retry' });
+  expect(submit).not.toHaveBeenCalled();
+  await scan('USER', { eventId: 1 });
+  expect(submit).toHaveBeenCalledTimes(1);
 });
 
 it('reset after rejection discards the previous employee event', async () => {
