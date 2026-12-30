@@ -9,7 +9,7 @@ import {
 import { createHaizenClientRecordId } from '../../mobile-placement/haizen/offline/haizenOfflineQueueStore';
 
 import { resolveInspectionDrawingCandidateTolerance } from './inspectionDrawingCandidateTolerance';
-import { recordPlacementEvents, retryPlacementEvents } from './inspectionDrawingPlacementEvents';
+import { recordPlacementEvents, recordPlacementRejection, retryPlacementEvents } from './inspectionDrawingPlacementEvents';
 import { filterExistingPlacementRows, numberPlacementProposals, proposalToDrawingPoint } from './proposalToDrawingPoint';
 import { round6 } from './toleranceFields';
 
@@ -255,21 +255,21 @@ export function useInspectionDrawingPlacementProposals({
   const reject = (row: DrawingPlacementProposal) => {
     if (!enabled || !visualTemplateId) return;
     setSession((previous) => ({ ...previous, dismissed: [...previous.dismissed, row.id], selectedId: null }));
+    // A row the AI could not place has no server record to reject.
+    const recorded = !('reason' in row);
     const commit = () => {
-      if ('reason' in row) return;
+      if (!recorded) return;
       if (proposalTracking) {
         recordPlacementEvents(proposalTracking, clientKey, [{ action: 'REJECTED', eventKey: createHaizenClientRecordId(), proposalId: row.id }]);
         return;
       }
-      void postInspectionDrawingPlacementDecisions(visualTemplateId, { rejectedIds: [row.id], processGroup }, clientKey)
-        .catch((error: unknown) => console.warn('AI案の却下記録に失敗しました。', error));
+      recordPlacementRejection({ visualTemplateId, processGroup }, clientKey, [row.id]);
     };
     if (onUndoableAction) {
       const markerNo = proposals.find((proposal) => proposal.id === row.id)?.markerNo;
       onUndoableAction({
         message: (markerNo === undefined ? 'AI案を却下しました' : `${markerNo} を却下しました`)
-          // A row the AI could not place has no server record to reject.
-          + ('reason' in row ? '' : '(保存を押さなくても残ります)'),
+          + (recorded ? '(保存を押さなくても残ります)' : ''),
         commit,
         undo: () => setSession((previous) => ({
           ...previous, dismissed: current.dismissed, selectedId: current.selectedId
