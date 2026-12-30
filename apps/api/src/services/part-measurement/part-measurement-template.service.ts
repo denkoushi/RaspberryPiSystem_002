@@ -16,7 +16,11 @@ import {
 import { normalizePartMeasurementResourceCd as normalizeResourceCd } from './part-measurement-resource-cd.js';
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { templateSupportsInspectionDrawing } from './part-measurement-inspection-drawing-policy.js';
-import { hasLeftSiblingGroup, prepareStandaloneInspectionDrawingSource } from './inspection-drawing-standalone-group.js';
+import {
+  findCurrentSiblingGroupByResource,
+  hasLeftSiblingGroup,
+  prepareStandaloneInspectionDrawingSource
+} from './inspection-drawing-standalone-group.js';
 import {
   assertNumericOnlyMeasurementTemplate,
   assertOperableProductionPartMeasurementTemplate,
@@ -1449,14 +1453,8 @@ export class PartMeasurementTemplateService {
     const conflictMessage = '変更先の工程に同じ品番・資源のテンプレートが既に存在します';
     try {
       await prisma.$transaction(async (tx) => {
-        // 資源ごとの所属は有効な版で判定し、有効な版が無ければ最大の版で判定する（停止後もグループIDが残る）。
         const latestVersions = source.siblingGroupId
-          ? await tx.partMeasurementTemplate.findMany({
-              where: { ...scope, processGroup: currentProcessGroup },
-              select: { resourceCd: true, siblingGroupId: true },
-              orderBy: [{ isActive: 'desc' }, { version: 'desc' }],
-              distinct: ['resourceCd']
-            })
+          ? await findCurrentSiblingGroupByResource(tx, { ...scope, processGroup: currentProcessGroup })
           : [];
         const resourceCds = normalizeUniqueResourceCds([
           source.resourceCd,
@@ -1528,6 +1526,9 @@ export class PartMeasurementTemplateService {
         where: { id: templateId },
         data: { isActive: true, ...(detached ? { siblingGroupId: null } : {}) }
       });
+    }).catch((error: unknown) => {
+      // 工程変更との行ロックの取り合いで打ち切られた場合は409にする。
+      throw isSerializationFailure(error) ? new ApiError(409, '同時に変更されました。図面を再読み込みしてください') : error;
     });
     return prisma.partMeasurementTemplate.findUniqueOrThrow({
       where: { id: templateId },

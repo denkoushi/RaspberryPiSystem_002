@@ -67,10 +67,22 @@ export async function prepareStandaloneInspectionDrawingSource(
   return { source, group };
 }
 
+/** 資源ごとの今の所属は有効な版で判定し、有効な版が無ければ最大の版で判定する(停止後も組のIDが残る)。 */
+export function findCurrentSiblingGroupByResource(
+  tx: Prisma.TransactionClient,
+  where: Prisma.PartMeasurementTemplateWhereInput
+) {
+  return tx.partMeasurementTemplate.findMany({
+    where,
+    select: { resourceCd: true, siblingGroupId: true },
+    orderBy: [{ isActive: 'desc' }, { version: 'desc' }],
+    distinct: ['resourceCd']
+  });
+}
+
 /**
  * 系譜(品番・工程・資源・工順)の今の所属が、この版の組と違うか。系譜のロックを取った後に呼ぶ。
- * 今の所属は工程変更と同じく、有効な版、無ければ最大の版で判定する。組から外した後の古い版は
- * 組の改版や工程変更に付いていかないので、有効に戻すときは単独の図面にする。
+ * 組から外した後の古い版は組の改版や工程変更に付いていかないので、有効に戻すときは単独の図面にする。
  */
 export async function hasLeftSiblingGroup(
   tx: Prisma.TransactionClient,
@@ -87,10 +99,6 @@ export async function hasLeftSiblingGroup(
     throw new ApiError(409, '同時に変更されました。図面を再読み込みしてください');
   }
   if (!siblingGroupId) return false;
-  const current = await tx.partMeasurementTemplate.findFirst({
-    where: { ...lineage, templateScope: template.templateScope },
-    select: { siblingGroupId: true },
-    orderBy: [{ isActive: 'desc' }, { version: 'desc' }]
-  });
+  const [current] = await findCurrentSiblingGroupByResource(tx, { ...lineage, templateScope: template.templateScope });
   return current != null && current.siblingGroupId !== siblingGroupId;
 }
