@@ -222,9 +222,10 @@ export function KioskAssemblyRecordApprovalPage() {
     setListLoading(true);
     setListError(null);
     try {
-      const next = await listAssemblyWorkSessionSummaries({ status: 'completed', limit: 50 });
-      const pending = next.length === 50
-        ? await listAssemblyWorkSessionSummaries({ status: 'completed', approval: 'pending', limit: 50 })
+      const limit = 50;
+      const next = await listAssemblyWorkSessionSummaries({ status: 'completed', limit });
+      const pending = next.length === limit
+        ? await listAssemblyWorkSessionSummaries({ status: 'completed', approval: 'pending', limit })
         : next;
       setPendingSessions(pending.filter(session => session.approval == null));
       setSessions(next);

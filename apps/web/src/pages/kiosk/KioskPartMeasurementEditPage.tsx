@@ -42,7 +42,11 @@ export function KioskPartMeasurementEditPage() {
   const lastNfcKeyRef = useRef<string | null>(null);
   const lockedTagRef = useRef<{ sheetId: string; uid: string } | null>(null); // 編集ロック中に読んだ社員証。引き継ぎ後に反映する
   const scheduledSaveRef = useRef<{ timer: ReturnType<typeof setTimeout>; send: () => void } | null>(null);
-  const editView = useMemo(() => ({ sheetId, saveFailed: false, savedCells: new Map<string, string | null | undefined>() }), [sheetId]);
+  const editView = useMemo(() => ({
+    sheetId,
+    unsaved: null as { quantity: number | null; cells: Record<string, string> } | null,
+    savedCells: new Map<string, string | null | undefined>()
+  }), [sheetId]);
   const activeViewRef = useRef<typeof editView | null>(null);
   const isCurrentView = useCallback(() => activeViewRef.current === editView, [editView]);
 
@@ -101,9 +105,10 @@ export function KioskPartMeasurementEditPage() {
   }, [editView]);
 
   const syncCellsFromSheet = useCallback((s: PartMeasurementSheetDto) => {
+    editView.unsaved = null;
     setCellValues(syncSavedCells(s));
     setQuantityInput(s.quantity != null ? String(s.quantity) : '');
-  }, [syncSavedCells]);
+  }, [editView, syncSavedCells]);
 
   const load = useCallback(async () => {
     if (!sheetId) return;
@@ -190,13 +195,12 @@ export function KioskPartMeasurementEditPage() {
           { quantity: qty, results: results.length > 0 ? results : undefined },
           clientKey
         );
-        editView.saveFailed = false;
+        if (editView.unsaved?.cells === cells && editView.unsaved.quantity === qty) editView.unsaved = null;
         syncSavedCells(updated);
         if (!isCurrentView() || updated.id !== sheetId) return;
         setSheet(updated);
         if (nextSession) setSession(nextSession);
       } catch (e: unknown) {
-        editView.saveFailed = true;
         editHelpers.forgetUnconfirmedCells(editView.savedCells, results, qty);
         reportLock(e);
         throw e;
@@ -215,6 +219,7 @@ export function KioskPartMeasurementEditPage() {
     takeScheduledSave();
     const items = sheet.template?.items ?? [];
     const n = editHelpers.parseQuantityInput(quantity);
+    editView.unsaved = { quantity: n, cells };
     if (items.length === 0 || n === null) return;
 
     const generation = saveGenerationRef.current.get(sheet.id) ?? 0;
@@ -223,7 +228,7 @@ export function KioskPartMeasurementEditPage() {
         if (autosavePausedRef.current.has(sheet.id) || (saveGenerationRef.current.get(sheet.id) ?? 0) !== generation) return;
         try {
           await flushPatchSheet(sheet.id, n, cells, items);
-          if (isCurrentView()) setMessageState((prev) => prev?.autosave ? null : prev);
+          if (isCurrentView() && !editView.unsaved) setMessageState((prev) => prev?.autosave ? null : prev);
         } catch (e: unknown) {
           if (!isCurrentView() || autosavePausedRef.current.has(sheet.id)) return;
           const err = e as { response?: { data?: { message?: string } } };
@@ -373,13 +378,20 @@ export function KioskPartMeasurementEditPage() {
     }
   };
 
+  const canLeaveWithQuantity = () => {
+    if (editView.unsaved?.quantity !== null) return true;
+    setMessageState({ text: '個数は0〜2000の整数で入力してください。', autosave: true });
+    return false;
+  };
+
   const saveBeforeLeaving = async () => {
-    if (sheet?.status === 'DRAFT' && (scheduledSaveRef.current || pendingSavesRef.current.has(sheet.id) || editView.saveFailed)) {
+    if (!canLeaveWithQuantity()) return false;
+    if (sheet?.status === 'DRAFT' && editView.unsaved) {
       setLeaving(true);
       try {
-        if (scheduledSaveRef.current || editView.saveFailed) await handleManualSave();
+        if (scheduledSaveRef.current || !pendingSavesRef.current.has(sheet.id)) await handleManualSave();
         else await pendingSavesRef.current.get(sheet.id);
-        if (!isCurrentView() || editView.saveFailed) return false;
+        if (!isCurrentView() || editView.unsaved) return false;
       } finally {
         if (isCurrentView()) setLeaving(false);
       }
@@ -429,7 +441,7 @@ export function KioskPartMeasurementEditPage() {
           session={session}
           activeSheetId={sheet.id}
           onSelectSheet={(id) => {
-            if (!leaving && id !== sheetId) void navigate(`/kiosk/part-measurement/edit/${id}`, { state: location.state });
+            if (!leaving && id !== sheetId && canLeaveWithQuantity()) void navigate(`/kiosk/part-measurement/edit/${id}`, { state: location.state });
           }}
         />
       ) : null}

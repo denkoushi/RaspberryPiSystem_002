@@ -837,6 +837,32 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     }
   });
 
+  it('still confirms a pending correction after the five-second leave lock expires', async () => {
+    serverSession = buildSession(buildEntry());
+    let fail!: (reason: Error) => void;
+    apiMocks.updateEntry.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    await openAuthenticated();
+    enterMeasurements('10.06');
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.updateEntry).toHaveBeenCalledOnce();
+    const back = screen.getByRole('button', { name: '一覧へ' });
+    expect(back).toBeDisabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5001); });
+    expect(back).toBeEnabled();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      fireEvent.click(back);
+      expect(confirm).toHaveBeenCalledOnce();
+      await act(async () => { fail(new Error('offline')); });
+      await settle();
+      expect(screen.getByRole('button', { name: '入力を保存' })).toBeEnabled();
+      expect(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ })).toHaveTextContent('10.06');
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('autosaves acknowledgement on a reopened draft without changing its measurement', async () => {
     serverSession = buildSession({ ...buildEntry('10.20'), persistenceStatus: 'draft' });
     await openAuthenticated();

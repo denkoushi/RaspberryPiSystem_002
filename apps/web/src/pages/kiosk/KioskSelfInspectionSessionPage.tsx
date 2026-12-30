@@ -65,8 +65,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
       const dirty = listDirtySelfInspectionEntryIndices(
         session, sessionContext.draftValuesByEntryIndex, sessionContext.savedDraftByEntryIndex
       );
-      if (session.entries.some(entry => entry.persistenceStatus === 'confirmed' && dirty.includes(entry.entryIndex) &&
-          (!isSavingEntry || entry.entryIndex !== selectedEntryIndex)) &&
+      if (session.entries.some(entry => entry.persistenceStatus === 'confirmed' && dirty.includes(entry.entryIndex)) &&
           !window.confirm(DEFAULT_UNSAVED_NAVIGATION_MESSAGE)) return;
     }
     flushAutosave();

@@ -169,14 +169,14 @@ export function useAssemblyDocumentEditorRecovery(input: {
 
   useEffect(() => {
     if (!enabled || !dirty) return;
-    const save = () => saveImmediately({ baseUpdatedAt, editVersion });
+    const save = () => latestWrite.current?.();
     window.addEventListener('pagehide', save);
     window.addEventListener('beforeunload', save);
     return () => {
       window.removeEventListener('pagehide', save);
       window.removeEventListener('beforeunload', save);
     };
-  }, [enabled, dirty, saveImmediately, baseUpdatedAt, editVersion]);
+  }, [enabled, dirty]);
 
   const clear = () => {
     latestWrite.current = null;
@@ -206,6 +206,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
     hasUnsavedChanges: boolean,
     placements?: PendingMaterialPlacement[]
   ) => {
+    latestWrite.current = null;
     if (pending) {
       rebasePending({ ...pending, ...next, elements: transform(pending.elements) });
     } else if (hasUnsavedChanges) {
@@ -220,6 +221,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
     hasUnsavedChanges: boolean,
     placements: PendingMaterialPlacement[]
   ) => {
+    latestWrite.current = null;
     if (pending) {
       const survivingPages = new Map(currentElements.map(element => [element.id, element.pageIndex]));
       const removedIds = new Set(pending.elements.filter(element => element.pageIndex === pageIndex && !survivingPages.has(element.id)).map(element => element.id));

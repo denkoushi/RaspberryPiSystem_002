@@ -140,6 +140,32 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     }, 'test-client');
   });
 
+  it('keeps an edit when clearing the quantity cancels the pending save before leaving', async () => {
+    const { first } = mockTwoDraftSheets();
+    mocks.patchSheet.mockResolvedValue({ sheet: first, session: null });
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    vi.useFakeTimers();
+    fireEvent.change(cell, { target: { value: '11' } });
+    fireEvent.change(screen.getByLabelText('個数'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(screen.queryByText('measurement list')).not.toBeInTheDocument();
+    expect(mocks.patchSheet).not.toHaveBeenCalled();
+    expect(screen.getByText('個数は0〜2000の整数で入力してください。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /測定表2/ }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByLabelText('個数')).toHaveDisplayValue('');
+    fireEvent.change(screen.getByLabelText('個数'), { target: { value: '2' } });
+    expect(screen.getByDisplayValue('11')).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(mocks.patchSheet).toHaveBeenCalledExactlyOnceWith(first.id, {
+      quantity: 2, results: [{ pieceIndex: 0, templateItemId: 'item-1', value: '11' }]
+    }, 'test-client');
+    expect(screen.getByText('measurement list')).toBeInTheDocument();
+  });
+
   it('waits for an autosave already sent before returning to the list', async () => {
     const sheet = buildDraftSheet();
     mocks.getSheet.mockResolvedValue({ sheet, session: null });
