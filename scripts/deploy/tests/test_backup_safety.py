@@ -140,6 +140,25 @@ exit "${GPG_STATUS:-0}"''')
         self.assertIn("ON_ERROR_STOP=on", args)
         self.assertIn("--single-transaction --file=-", args)
 
+    def test_restore_database_argument_and_default(self):
+        path = self.root / "dump.gz.gpg"
+        path.write_bytes(gzip.compress(b"test"))
+        for supplied, expected in [(("borrow_return_restore_test",), "borrow_return_restore_test"),
+                                   ((), "borrow_return")]:
+            with self.subTest(database=expected):
+                result = self.execute("restore-encrypted.sh", path, *supplied)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = (self.root / "called").read_text().split()
+                self.assertEqual(args[args.index("-d") + 1], expected)
+
+    def test_invalid_database_never_reaches_psql(self):
+        path = self.root / "dump.sql"
+        path.write_bytes(b"test")
+        for invalid in ("", "dbname=other", "postgresql://host/db"):
+            result = self.execute("restore-encrypted.sh", path, invalid)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((self.root / "called").exists())
+
     def test_decryption_cleanup_and_sql_failure(self):
         path = self.root / "dump.gz.gpg"
         path.write_bytes(gzip.compress(b"test"))

@@ -56,5 +56,5 @@ prune_local_backups() {
 restore_sql_dump() {
   [[ -s "$2" ]] || { echo "復旧用SQLが空です" >&2; return 1; }
   docker compose -f "$1/infrastructure/docker/docker-compose.server.yml" exec -T db \
-    psql -X -U postgres -d borrow_return --set ON_ERROR_STOP=on --single-transaction --file=- < "$2"
+    psql -X -U postgres -d "${3:?復旧先DB名が必要です}" --set ON_ERROR_STOP=on --single-transaction --file=- < "$2"
 }

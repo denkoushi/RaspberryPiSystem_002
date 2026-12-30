@@ -40,5 +40,5 @@ if [ "$(head -c 8 -- "$BACKUP_FILE")" = "RPBKENC1" ]; then
 else
   gzip -dc -- "$BACKUP_FILE" > "$work/input.sql"
 fi
-restore_sql_dump "$PROJECT_DIR" "$work/input.sql"
+restore_sql_dump "$PROJECT_DIR" "$work/input.sql" borrow_return
 echo "リストア完了"
