@@ -1,4 +1,4 @@
-import { isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
+import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, isEnteredPlanningBoardBar } from '@raspi-system/shared-types';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useKioskGrindingPlanningBoardResourceMinutes, useUpdateKioskGrindingPlanningBoardResourceMinutesSource, useKioskGrindingPlanningBoardResourceCapacity, useUpdateKioskGrindingPlanningBoardResourceCapacity } from '../../../../api/hooks';
@@ -12,6 +12,8 @@ import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
 
 import { isPlanningBoardEscape } from './planningBoardEscape';
 import { planningBoardLayoutState } from './planningBoardForwardChanges';
+import { nextWorkingStart } from './planningBoardGanttLayout';
+import { placeMissingHoursMarks } from './planningBoardMissingHoursMarks';
 import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardEnteredView } from './usePersistedPlanningBoardEnteredView';
 import { usePersistedPlanningBoardGanttMode } from './usePersistedPlanningBoardGanttMode';
@@ -23,7 +25,7 @@ import type { GanttLayoutOptions } from './planningBoardGanttLayout';
 import type { PlanningBoardGanttHandle } from './PlanningBoardGanttView';
 import type { GrindingPlanningBoardResourceDailyHours, ProductionSchedulePlant } from '@raspi-system/shared-types';
 
-const DEFAULT_CAPACITY = {};
+const DEFAULT_CAPACITY: GanttLayoutOptions['dailyHoursByResource'] = {};
 const EMPTY_ITEMS: GanttLayoutOptions['items'] = [];
 
 export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' | 'dailyHoursByResource' | 'runsThroughBreaks'> & {
@@ -159,7 +161,9 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
     return planningBoardLayoutState(previous.current, inputs);
   }, [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
   useLayoutEffect(() => { previous.current = computed; }, [computed]);
-  const { layout } = computed;
+  const layout = useMemo(() => placeMissingHoursMarks(computed.layout, (resource, time) =>
+    nextWorkingStart(time, dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !runsThroughBreaks.has(resource))
+  ), [computed.layout, dailyHoursByResource, runsThroughBreaks]);
   const [selectingTestBarPosition, setSelectingTestBarPosition] = useState(false);
   useEffect(() => { setSelectingTestBarPosition(false); }, [enabled, effectiveMode, effectiveView, singleResourceCd, allocation, preferenceScope]);
   const testBarInsertion = { active: selectingTestBarPosition, setActive: setSelectingTestBarPosition };

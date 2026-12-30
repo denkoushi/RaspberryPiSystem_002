@@ -387,4 +387,25 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
     }
     expect(pdf.toString('latin1')).not.toMatch(/\/Subtype\s*\/Image/);
   }, 120_000);
+  it('(k) 「記録なし」の線は、マスごとの塗り模様にならない', async () => {
+    const { pdf } = await renderReal(NORMAL);
+    const page = await (await browserPool.getSharedChromium()).newPage();
+    try {
+      await page.setContent(buildWeeklySummaryHtml(makePageData(NORMAL)));
+      // 凡例と表のマスの両方で、線がマスの中央に幅60%・太さ1px・#9aa1a9 で出る
+      const lines = (await page.evaluate(`['.lg .q-none', 'td.c .q-none'].map((sel) => {
+        const e = document.querySelector('section ' + sel);
+        if (!e) return null;
+        const s = getComputedStyle(e, '::before');
+        return { content: s.content, ratio: parseFloat(s.width) / e.clientWidth, height: s.height, color: s.backgroundColor, align: getComputedStyle(e).alignItems };
+      })`)) as Array<{ content: string; ratio: number; height: string; color: string; align: string } | null>;
+      for (const line of lines) {
+        expect(line).toMatchObject({ content: '""', height: '1px', color: 'rgb(154, 161, 169)', align: 'center' });
+        expect(line!.ratio).toBeCloseTo(0.6, 2);
+      }
+    } finally {
+      await page.close();
+    }
+    expect(pdf.toString('latin1')).not.toMatch(/\/PatternType/);
+  }, 120_000);
 });
