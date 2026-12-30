@@ -6,7 +6,11 @@
 
 本番環境では、HTTPSを強制することを推奨します。カメラAPIなどのブラウザAPIを使用する場合は、HTTPS接続が必須です。
 
+Pi5 の標準反映では [Phase 3 の Compose](../../infrastructure/docker/docker-compose.phase3.yml) の `gateway` が 80/443 番ポートを受けます。`GATEWAY_CONFIG_FILE` が指定する `/srv/bluegreen/Caddyfile` を使い、`${PI5_PROJECT_DIR:-/opt/RaspberryPiSystem_002}/certs` を `/srv/certs` に読み取り専用でマウントします。[HTTPS 用テンプレート](../../infrastructure/docker/Caddyfile.gateway.template) が読むファイルは `cert.pem` と `key.pem` です。
+
 ## HTTPS設定方法の選択
+
+以下の方法1・2と開発環境の説明は、`docker-compose.server.yml` 単体で `web` を起動する構成向けです。ここでの `PI5_CERTS_DIR`、`USE_LOCAL_CERTS`、`DOMAIN` の変更は標準反映の `gateway` には効きません。
 
 ### 方法1: 自己署名証明書を使用したHTTPS（工場現場での運用に推奨）
 
@@ -113,12 +117,11 @@
 
 ## セキュリティヘッダー
 
-本番環境用Caddyfileには以下のセキュリティヘッダーが含まれています：
+標準反映の [gateway の HTTPS 設定](../../infrastructure/docker/Caddyfile.gateway.template) には以下のヘッダーがあります。
 
 - `Strict-Transport-Security`: HSTS（HTTP Strict Transport Security）
 - `X-Content-Type-Options`: MIMEタイプスニッフィング対策
 - `X-Frame-Options`: クリックジャッキング対策
-- `X-XSS-Protection`: XSS対策
 - `Referrer-Policy`: リファラー情報の制御
 
 ---
@@ -129,7 +132,7 @@
 
 - 各クライアント端末で証明書を信頼する設定を行ってください
 
-### 証明書が取得できない（Let's Encryptの場合）
+### 証明書が取得できない（単体構成の Let's Encrypt の場合）
 
 - ポート80と443が外部からアクセス可能であることを確認
 - ドメインのDNS設定が正しいことを確認
@@ -137,14 +140,20 @@
 
 ### HTTPリダイレクトが動作しない
 
-- `DOMAIN`環境変数または`USE_LOCAL_CERTS`環境変数が正しく設定されていることを確認
-- Caddyのログを確認：`docker compose -f infrastructure/docker/docker-compose.server.yml logs web`
+Pi5 の標準構成では、[release_pi5 のプロジェクト名](../../infrastructure/ansible/roles/release_pi5/defaults/main.yml) とサービス名で入口を特定し、表示されたコンテナ ID を使って Caddy のログを確認します。
+
+```bash
+docker ps -a --filter label=com.docker.compose.project=bluegreen --filter label=com.docker.compose.service=gateway
+docker logs --tail 100 CONTAINER_ID
+```
+
+単体構成では `web` の `DOMAIN` と `USE_LOCAL_CERTS` を確認します。
 
 ### HTTPS接続できない
 
 - ポート443が開いていることを確認：`sudo netstat -tlnp | grep 443`
 - ファイアウォールでポート443が許可されていることを確認
-- Dockerコンテナが正常に起動していることを確認：`docker compose -f infrastructure/docker/docker-compose.server.yml ps`
+- Pi5 の標準構成では上記の `docker ps -a` で `gateway` の起動状態とポート割り当てを確認
 
 ### カメラAPIが動作しない
 

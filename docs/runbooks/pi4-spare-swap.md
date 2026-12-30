@@ -26,7 +26,7 @@ update-frequency: medium
 - 予備の Pi4 を数台と、交換用 SD カードを用意する。カードは旧カードと同容量が安全。Pi5 の USB カードリーダーか、SSD 起動の Pi5 の空き SD スロットを使う。根拠: [fleet-100-scale-gap-execplan.md「5番 端末の使い捨て化」](../plans/fleet-100-scale-gap-execplan.md#5番-端末の使い捨て化照合項目2)、[pi4-sd-card-backup.md:43](./pi4-sd-card-backup.md#L43)。
 - 予備機・空カード・使用禁止カードを分け、ラベルを用意する。予備の保管場所と担当者を事前に決め、下欄へ記入する。保管場所の既定はない。根拠: [pi4-sd-card-backup.md:45,60](./pi4-sd-card-backup.md#L45)、[fleet-100-scale-gap-execplan.md「5番 端末の使い捨て化」](../plans/fleet-100-scale-gap-execplan.md#5番-端末の使い捨て化照合項目2)。
 - Pi5 SSD に対象ホストの最新の週次バックアップがあることを確認する。週次タイマーは導入だけでは有効にならない。バックアップ対象外の端末もある。確認・有効化は既存手順に従う。根拠: [pi4-sd-card-backup.md:24–39](./pi4-sd-card-backup.md#L24)。
-- 対象の inventory ホスト名、設置場所、status-agent の clientId、接続先を控える。ホスト名と clientId は別の値。接続先はネットワーク設定から解決する。例は `raspi4-kensaku-02` と `raspi4-kensaku-02-kiosk1`。秘密値は記録しない。根拠: [inventory.yml の raspi4-kensaku-02](../../infrastructure/ansible/inventory.yml#L546-L562)。
+- 対象の inventory ホスト名、設置場所、status-agent の clientId、接続先を控える。ホスト名と clientId は別の値。接続先はネットワーク設定から解決する。例は `raspi4-kensaku-02` と `raspi4-kensaku-02-kiosk1`。秘密値は記録しない。根拠: [inventory.yml の raspi4-kensaku-02](../../infrastructure/ansible/inventory.yml#L546-L564)。
 - C 用の鍵交換は管理者が準備する。対象 UUID、配布する新しい鍵、承認済みの release と成果物を揃える。鍵の値を現場の記録へ書かない。DB 交換前に1台分の配布が開始できることを確認する。根拠: [security-client-key-rotation-phase-b.md:99–110,143–158](../plans/security-client-key-rotation-phase-b.md#L99)。
 
 ```text
@@ -114,7 +114,7 @@ status-agent と業務用 unit はこの導入で Ansible が設置する。返�
    scripts/update-all-clients.sh --status RUN_ID --inventory infrastructure/ansible/inventory.yml
    ```
 
-   返された runId だけを追う。除外されたホストは成功に数えない。status、recap、health、rollback の結果を確認する。根拠: [事故を防ぐ標準順序](../guides/deployment.md#事故を防ぐ標準順序)。
+   返された runId だけを追う。除外されたホストは成功に数えない。status、recap、health、rollback の結果を確認する。根拠: [停止条件と完了条件](../guides/deployment.md#停止条件と完了条件)。
 2. **画面と NFC を確認する**。キオスク画面が表示され、NFC を1回読み取って通常の操作ができることを確認する。根拠: [pi4-sd-card-backup.md:60](./pi4-sd-card-backup.md#L60)。
 3. **heartbeat を確認する**。`/admin/clients` で対象 clientId の最終受信時刻が進むことを確認する。C では同じ端末行が維持されていることも確認する。根拠: [pi4-sd-card-backup.md:55](./pi4-sd-card-backup.md#L55)、[security-client-key-rotation-phase-b.md:158](../plans/security-client-key-rotation-phase-b.md#L158)。
 4. **終了を記録する**。旧カード・旧機の隔離、終了時刻、実測時間、deploy runId と確認結果を残す。根拠: [pi4-sd-card-backup.md:45,60](./pi4-sd-card-backup.md#L60)、[security-client-key-rotation-phase-b.md:154–158](../plans/security-client-key-rotation-phase-b.md#L154)。
