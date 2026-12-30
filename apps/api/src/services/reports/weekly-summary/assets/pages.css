@@ -150,4 +150,5 @@ table.t .n1{display:block}
 .covmap svg{display:block;width:100%;height:430px;margin-top:4px}
 .covmap .frame{fill:#f3f4f2;stroke:#dcdfdb}
 .covmap .model{font-size:13px;font-weight:700;fill:var(--ink)}
-.covmap .area{font-weight:900;text-anchor:middle;fill:white;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:3px;stroke-linejoin:round}
+.covmap .area{font-weight:900;text-anchor:middle;fill:white}
+.covmap .area .outline{fill:black;opacity:.55}
