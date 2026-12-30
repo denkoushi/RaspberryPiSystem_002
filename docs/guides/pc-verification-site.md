@@ -119,6 +119,7 @@ scripts/verification-site/site.sh down               # 止める
 - 版(`site.sh follow`): 本番で動いているサーバーの版を読み、違えば同じ版で立て直す。反映の途中(サーバーが2つ見える、メンテナンス中、起動から10分たっていない)は何もしない。
 - 設定: 3機能に関わる名前(`KIOSK_` `GRINDING_` `LEADERBOARD_` `SESSAKU_` `ACTUAL_HOURS_` `PART_MEASUREMENT_` `INSPECTION_DRAWING_` `WEBRTC_` で始まる物)を本番の版のコードから拾い、値が `true`・`false`・数の物だけを読んで合わせる。秘密らしい名前は読まない。
 - データ(`site.sh refresh-data`): 週1回、本番の DB の写しを PC へ直接流す。Mac と Pi5 にはファイルを置かない。22:40 JST より後には始めず、40分で打ち切る。最後まで読めない写しと、主な表の行が前の7割より少ない写しは使わず、前の写しで動き続ける。続けて、検査図面の画像を増えた分だけ送る。
+- 写しの状態: PC の `~/kenshoba/dump/refresh-status.json` に残る。DGX の検証場が、写しを同期してよいか(`status` が `ok`)と古さ(`dumpCommittedAt`)を見る。`status` は今ある写しの状態(`ok` = 番号 1 に入った、`pending` = まだ入れていない、`rejected` = 断った、`none` = 写しが無い)、`lastAttempt` は最後の取り直しの結果。取り直しに失敗しても、前の写しの `status` は変わらない。
 - 待つとき: 台本を流している間と、手で `up` した版を使っている間(最後に使ってから2時間)は、必ず待つ。使い終わったら `site.sh release` を流すと、次の回で追いつく。PC で秒数を比べる測定が動いているときは、3時間まで待つ。
 - 立て直しの始まりと終わりの時刻は、PC の `~/kenshoba/log/tatenaoshi.log` に残る。
 - 今どうなっているかは `site.sh status` で見る(本番の版、同じかどうか、写しの日付)。
