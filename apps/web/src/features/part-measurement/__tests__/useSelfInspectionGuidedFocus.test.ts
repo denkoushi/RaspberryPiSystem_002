@@ -310,7 +310,10 @@ describe('useSelfInspectionGuidedFocus', () => {
     act(() => result.current.goToNextPointManual());
     act(() => result.current.prepareAutoAdvanceToEntry(1));
     rerender({ entryIndex: 1, ready: false });
+    expect(result.current.guideMode).toBe('manual');
     act(() => result.current.markUserStarted());
+    // 前の件で手動になっていても、次の件では値の確定で次の点へ進める。
+    expect(result.current.guideMode).toBe('guided');
     onSelectPointId.mockClear();
     rerender({ entryIndex: 1, ready: true });
     expect(onSelectPointId).not.toHaveBeenCalled();

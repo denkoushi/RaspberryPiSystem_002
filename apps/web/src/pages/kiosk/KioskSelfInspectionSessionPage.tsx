@@ -225,6 +225,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               blocked={fingerInputBlocked}
               point={selectedPoint}
               item={selectedItem}
+              onOpen={markUserStarted}
               onCommit={onFingerCommit}
             />
           )}

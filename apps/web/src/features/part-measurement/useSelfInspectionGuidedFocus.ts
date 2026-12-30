@@ -100,7 +100,12 @@ export function useSelfInspectionGuidedFocus({
     if (!session?.id) return;
     const key = buildPrimedKey(session.id, selectedEntryIndex);
     guidedFocusPrimedKeyRef.current = key;
-    if (pendingAutoAdvanceKeyRef.current === key) pendingAutoAdvanceKeyRef.current = null;
+    if (pendingAutoAdvanceKeyRef.current !== key) return;
+    // 保存後に自動で進んだ件では、測定点は動かさず、案内だけを再開する（前の件の案内文も消す）。
+    pendingAutoAdvanceKeyRef.current = null;
+    setGuideMode('guided');
+    setFocusRequest(null);
+    setGuideHint(null);
   }, [buildPrimedKey, selectedEntryIndex, session?.id]);
 
   const applyFocusTarget = useCallback(

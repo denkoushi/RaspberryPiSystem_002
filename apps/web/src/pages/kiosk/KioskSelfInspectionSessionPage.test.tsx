@@ -434,7 +434,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     it.each(['session', 'entry', 'point', 'blocked', 'missing'])('clears board and gesture on %s without remounting video', async (change) => {
       const point = templateItemToDrawingPoint(numericItem);
       const props = {
-        scopeKey: 's:0', blocked: false, point, item: numericItem, onCommit: vi.fn()
+        scopeKey: 's:0', blocked: false, point, item: numericItem, onOpen: vi.fn(), onCommit: vi.fn()
       };
       const changed = {
         ...props,
@@ -454,6 +454,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       fireEvent.click(screen.getByText('ON'));
       const video = view.container.querySelector('video');
       fistThenPalm();
+      expect(props.onOpen).toHaveBeenCalledTimes(1);
       frame(document.querySelector('[data-finger-value="9.88"]'), 0.15);
       view.rerender(tree(changed));
       expect(view.container.querySelector('video')).toBe(video);
