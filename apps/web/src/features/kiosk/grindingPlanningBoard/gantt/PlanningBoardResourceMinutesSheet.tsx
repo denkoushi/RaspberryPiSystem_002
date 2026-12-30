@@ -449,7 +449,7 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
   const [error, setError] = useState<string | null>(null);
   const saving = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [pressed, setPressed] = useState({ heading: '', button: '' });
+  const [pressed, setPressed] = useState({ machine: '', button: '' });
   const longSave = useLongWait(isSaving);
   const visible = resourceCds?.length ? resourceCds : [props.resourceCd];
   const tables = new Map<string, string[]>();
@@ -458,8 +458,6 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
     const representative = group ? [...group.resourceCds].sort()[0] : cd;
     tables.set(representative, [...(tables.get(representative) ?? []), cd]);
   }
-  const inGroup = (representative: string, cd: string) => !!groups.find((group) => group.resourceCds.includes(representative))?.resourceCds.includes(cd);
-  const pressedTable = [...tables.keys()].find((cd) => cd === pressed.heading || inGroup(cd, pressed.heading)) ?? [...tables.keys()][0];
   const blocked = props.disabled || isPlanningBoardWriteBlocked(offline.frozen, offline.gate) || isSaving || mutation.isPending;
   const name = (cd: string) => {
     const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? formatResourceJapaneseNames(resourceNameMap?.[cd]);
@@ -469,7 +467,7 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
     if (saving.current || !(offline.localOperationEnabled ? offline.gate.attemptLocal() : offline.gate.attempt())) return;
     saving.current = true;
     setIsSaving(true);
-    setPressed({ heading, button });
+    setPressed({ machine: tables.get(heading)![0], button });
     setError(null);
     const generation = offline.gate.generation();
     try {
@@ -513,8 +511,8 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
       const others = groups.filter((entry) => entry !== group);
       const conflict = pending?.heading === representative ? pending : null;
       // 保存の途中で一覧が先に変わり、押したボタンが消えたら、残りの待ちは「＋機械」に出す。
-      const remains = pressed.button === 'dissolve' ? group : pressed.button === 'resolve' ? conflict : inGroup(representative, pressed.button);
-      const marked = longSave && representative === pressedTable && (remains ? pressed.button : 'add');
+      const remains = pressed.button === 'dissolve' ? group : pressed.button === 'resolve' ? conflict : group?.resourceCds.includes(pressed.button);
+      const marked = longSave && members.includes(pressed.machine) && (remains ? pressed.button : 'add');
       return <div key={representative} className={`flex flex-1 flex-col border-slate-700 [&+&]:border-t-2 ${tables.size > 1 ? 'min-h-[360px]' : 'min-h-0'}`}>
         <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 font-bold">
           {group ? group.resourceCds.map((cd) => <span key={cd} className={`inline-flex h-11 items-center gap-1.5 rounded-full border-2 border-slate-700 pl-3.5 pr-1.5 ${visible.includes(cd) ? '' : 'text-slate-400'}`}>

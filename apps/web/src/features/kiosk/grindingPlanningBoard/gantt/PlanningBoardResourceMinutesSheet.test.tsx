@@ -129,6 +129,20 @@ it.each([
   await act(async () => finish());
   expect(container.querySelectorAll('.animate-spin')).toHaveLength(0);
 });
+it('keeps the mark on the pressed table when its hidden representative leaves the list', async () => {
+  vi.useFakeTimers();
+  renderGroups([{ resourceCds: ['022', '031'] }]).unmount();
+  replaceGroups.mockReturnValue(new Promise<void>(() => {}));
+  const sheet = () => <PlanningBoardResourceMinutesSheet resourceCd="021" resourceCds={['021', '031']} items={[]} values={[]} disabled={false} />;
+  const { container, rerender } = render(sheet());
+  fireEvent.click(screen.getByRole('button', { name: '組を解く' }));
+  await act(async () => vi.advanceTimersByTime(1000));
+  groupQuery.data = { ...groupQuery.data!, groups: [] };
+  rerender(sheet());
+  const marks = container.querySelectorAll('.animate-spin');
+  expect(marks).toHaveLength(1);
+  expect(marks[0].parentElement).toBe(screen.getAllByLabelText('機械を足す')[1].parentElement);
+});
 const groupConflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'SAME_MODEL_MINUTES_CONFLICT', details: {
   fhincds: ['CONFLICT', 'SECOND'], values: Object.fromEntries(['CONFLICT', 'SECOND'].map((fhincd) => [fhincd, {
     '021': { perUnitMinutes: 5, setupMinutes: 10, ops: [{ opNo: 1, setupMinutes: 10, minutes: 5 }] },
