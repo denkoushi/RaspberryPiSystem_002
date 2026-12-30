@@ -275,6 +275,44 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
       .toBe(order === undefined ? '10' : order.trim() || null);
   });
 
+  it.each(['success', 'ambiguous', 'offline'])('keeps the sheet locked from save through a delayed operation lookup (%s)', async outcome => {
+    const { first, session } = mockTwoDraftSheets();
+    const sheet = { ...first, resourceCdSnapshot: 'R001' };
+    mocks.getSheet.mockResolvedValue({ sheet, session });
+    const finishSave = deferSave();
+    let finishLookup!: () => void;
+    mocks.resolveTicket.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finishLookup = resolve; });
+      if (outcome === 'offline') throw new Error('offline');
+      const orders = outcome === 'ambiguous' ? [10, 20] : [10];
+      return { candidates: orders.map(fkojun => ({ fseiban: sheet.fseiban, fhincd: sheet.fhincd, fkojun })) };
+    });
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    const quantity = screen.getByLabelText('個数');
+    fireEvent.change(cell, { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: '別テンプレを追加' }));
+    await waitFor(() => expect(mocks.patchSheet).toHaveBeenCalledOnce());
+    expect(cell).toBeDisabled();
+    expect(mocks.resolveTicket).not.toHaveBeenCalled();
+    await finishSave(sheet);
+    expect(mocks.resolveTicket).toHaveBeenCalledOnce();
+    expect(cell).toBeDisabled();
+    expect(quantity).toBeDisabled();
+    expect(screen.queryAllByTitle('行コピー')).toHaveLength(0);
+    await act(async () => finishLookup());
+    if (outcome === 'success') {
+      expect(screen.getByText('template picker')).toBeInTheDocument();
+    } else {
+      expect(screen.getByText(outcome === 'offline'
+        ? '日程の照会に失敗しました。'
+        : '日程の工順を特定できません。生産スケジュールから開き直してください。')).toBeInTheDocument();
+      expect(cell).toBeEnabled();
+      expect(cell).toHaveValue('11');
+      expect(quantity).toBeEnabled();
+    }
+  });
+
   it('does not finalize when the preceding save fails', async () => {
     mocks.getSheet.mockResolvedValue({ sheet: buildDraftSheet(), session: null });
     mocks.patchSheet.mockRejectedValue({ response: { data: { message: '小数桁数は最大2桁です' } } });

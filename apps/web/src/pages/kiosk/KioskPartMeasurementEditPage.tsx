@@ -419,20 +419,19 @@ export function KioskPartMeasurementEditPage() {
       setMessage('資源CDのスナップショットがありません。一覧から開き直してください。');
       return;
     }
-    setBusy(true);
+    setLeaving(true);
     try {
       const state = await editHelpers.buildAppendTemplatePickState({ sheet, session, resourceCd: rc, scheduleFkojun, clientKey });
       if (!isCurrentView()) return;
-      if (!state) {
-        setMessage('日程の工順を特定できません。生産スケジュールから開き直してください。');
+      if (state) {
+        await navigate('/kiosk/part-measurement/template/pick', { state });
         return;
       }
-      void navigate('/kiosk/part-measurement/template/pick', { state });
+      setMessage('日程の工順を特定できません。生産スケジュールから開き直してください。');
     } catch {
       if (isCurrentView()) setMessage('日程の照会に失敗しました。');
-    } finally {
-      if (isCurrentView()) setBusy(false);
     }
+    if (isCurrentView()) setLeaving(false);
   };
 
   if (!sheetId) {
