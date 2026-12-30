@@ -598,6 +598,7 @@ async function pickExistingPiece(taken, needOps = false) {
     if (!pick && needOps) { // 工程が定義された品の片が無ければ、画面の1台ずつの片で「2工程にする」→「まとめる」をして、その品の工程の定義だけを残す(準備。以降の組は定義のある片を使える)
       const found = await sql(`select p.id, s.id as sid, s.fseiban as f, s.fhincd as h, s.fsigencd as r, s.fkojun as k, s."productNo" as n from "ProductionScheduleSessakuPiece" p join "ProductionScheduleSessakuPieceSet" s on s.id = p."pieceSetId" where p.id = any($1) and not p."isCompleted" and p.quantity = 1 and not exists (select 1 from "ProductionScheduleSessakuPieceOpSplit" o where o."pieceId" = p.id) order by p.id`, [keys.map((k) => k.slice(6))]);
       let any = null; // 1台あたりの時間が無い片などには、画面が数量のボタンを出さない。帯にボタンが出る片を探す
+      const { miss, covered } = C.rec ?? {};
       for (const x of found.slice(0, 12)) {
         try { await stripOpen(`piece:${x.id}`); } catch (e) { if (e instanceof Gone || e instanceof Locked) continue; throw e; } // 開けない片は飛ばして次の片へ
         await sleep(300);
@@ -605,6 +606,7 @@ async function pickExistingPiece(taken, needOps = false) {
         if (VERBOSE) { const it = (await api('GET', `/kiosk/production-schedule/grinding-planning-board?${new URLSearchParams({ category: PRO[C.cat], includePieces: 'true', includeLoad: 'false', fseibans: x.f })}`)).json?.items?.find((i) => i.itemId === `piece:${x.id}`); console.log(`     [数量のボタンが無い片を飛ばす] ${J(it && { 資源: it.effectiveResourceCd, 元の資源: x.r, 時間なし: it.standardHoursMissing, 一台の分: it.unitRequiredMinutes ?? null, 手で完了: it.manualIsCompleted, 数量: it.plannedQuantity, 警告: it.quantityWarning ?? null, 種類: it.kind })}`); }
       }
       if (!any) throw new NG('工程を定義できる1台ずつの片が見えていない');
+      if (C.rec) Object.assign(C.rec, { miss, covered }); // 飛ばした片の「覆われた」印を、使える片で流した組の判定に残さない
       const piece = `piece:${any.id}`, sibs = (await sql('select id from "ProductionScheduleSessakuPiece" where "pieceSetId" = $1 order by position', [any.sid])).map((x) => x.id);
       await stripOpen(piece); await qty(piece); await press(btn('2工程にする'), '2工程にする'); await settle();
       const op = await until('工程の棒', async () => { const l = P().locator(`[data-gantt-bar-item^="pieceops:${any.id}:"]`).first(); return (await l.count()) ? l.getAttribute('data-gantt-bar-item') : null; }, Boolean, 30_000);
@@ -1152,7 +1154,7 @@ async function runPairOnce(i, j) {
     const ta = rec.aAt = Date.now(); let ra = await attempt1(A, t1); if (ra && VERBOSE) console.log(`     [1つ目の最初の失敗] ${A.name}: ${String(ra).slice(0, 200)}`);
     for (let k = 0; ra && /押せない/.test(ra) && Date.now() - ta < 20_000; k++) { await sleep(2000); await closeWindow(A); try { await (A.retry ? A.retry(t1) : A.run(t1)); ra = null; } catch (e) { if (e instanceof Locked) ra = e.message; else if (e instanceof Gone) ra = e.message; else throw e; } }
     const tEnd = Date.now(); lp('1つ目を押した');
-    if (ra) { rec.refused = (await texts()).some((x) => !notices.includes(x) && REFUSAL.test(x)); C.rec = null; rec.mark = '―'; rec.text = `流せず: 1つ目が押せない(${ra})`; await after2(A, t1, B, t2); return rec; }
+    if (ra) { rec.refused = (await texts()).some((x) => !notices.includes(x) && REFUSAL.test(x)); C.rec = null; rec.mark = '―'; rec.text = `流せず: 1つ目が押せない(${ra})`; await closeWindow(A); await after2(A, t1, B, t2); return rec; }
     let waitingInWindow = false;
     if (A.closeAfter) { waitingInWindow = (await texts()).some(x => WAITING.test(x)); await closeWindow(A); } // 開いた窓を閉じてから2つ目へ。窓の中の「保存中…」は閉じる前に読む
     if (!same) { await ensure(cB, B.view, true); C.lane = laneB; }
@@ -1245,7 +1247,7 @@ async function attempt1(op, t) { try { await op.run(t); return null; } catch (e)
 async function after2(A, t1, B, t2) { await settle(); await Promise.resolve().then(() => A.after?.(t1)).catch(() => {}); await Promise.resolve().then(() => B.after?.(t2)).catch(() => {}); await settle(); }
 const solo = new Map();
 async function soloOk(op) { // 単独でも押せるか(1回だけ確かめる)
-  if (!solo.has(op.name)) { try { await enter(firstCat(op), op.view, prefLane(op)); const t = (await op.pick?.(new Set())) ?? {}; await op.prep?.(t); await settle(); solo.set(op.name, (await attempt1(op, t)) === null); await settle(); await op.after?.(t); } catch { solo.set(op.name, false); } }
+  if (!solo.has(op.name)) { try { await enter(firstCat(op), op.view, prefLane(op)); const t = (await op.pick?.(new Set())) ?? {}; await op.prep?.(t); await settle(); solo.set(op.name, (await attempt1(op, t)) === null); await settle(); await closeWindow(op); await op.after?.(t); } catch { solo.set(op.name, false); } }
   return solo.get(op.name);
 }
 
