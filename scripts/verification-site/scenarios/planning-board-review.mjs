@@ -1,6 +1,6 @@
 // 製番ボードの総点検(B1〜B14)。見つけて証拠を残すだけで、アプリは直さない。
 // 使い方: site.sh run planning-board-review [B6 B8s …](番号を付けるとその番号だけ。末尾 s は stonebase01 で流す。どの番号も単独で流せる)。
-// 守っていること: DB は読むだけ。書き込みは必ず画面から。使う棒・製番・部品は DB と画面から条件で選び、値はこのファイルに書かない。
+// 守っていること: DB は読むだけ。書き込みは必ず画面から(例外は、写しに無いパレットを作る B14 の準備 planning-board-review.api.mjs だけ)。使う棒・製番・部品は DB と画面から条件で選び、値はこのファイルに書かない。
 // 注意: B1 と B1s は全部のチェックを外す(登録は残る)ので最後に流し、流した後は site.sh up で DB を戻す。1回の run は20分で切れるので、番号を分けて流す。
 // 記録: observations.jsonl(秒・画面・DB・台帳)、events.jsonl(4xx/5xx・pageerror)、PNG。「期待外:」で始まる失敗は不具合の候補、それ以外は台本側の問題の可能性が高い。
 import fs from 'node:fs';
@@ -1105,7 +1105,7 @@ await only('B14', 'パレット追跡: 製番の棚から部品をドラッグ�
   const seen = await shelfParts();
   const same = (a, b) => a.seiban === b.seiban && a.code === b.code && a.name === b.name;
   const A = seen[0];
-  const B = seen.find((x) => x.seiban !== A.seiban) ?? seen.find((x) => !same(x, A));
+  const B = seen.find((x) => x.seiban !== A.seiban) ?? seen.find((x) => x.name !== A.name); // 絵の上の札(製番と部品名)で見分けられる物
   expect(B, '流せず: 棚に違う部品が2つ無い');
   note(id, `部品A: 製番 ${A.seiban.length} 文字・部品名 ${A.name.length} 文字、部品B: 製番 ${B.seiban.length} 文字・部品名 ${B.name.length} 文字`);
   const drag = async (part, to) => {
