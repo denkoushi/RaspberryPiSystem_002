@@ -145,6 +145,24 @@ export class ItemCsvImporter implements CsvImporter {
             ...(keepDescriptions.length ? { itemCode: { notIn: keepDescriptions } } : {})
           }
         });
+        // CSV内で移動するタグだけ先に外し、交換も行順に依存させない。
+        // CSV外の工具のタグは外さず、競合時は下の重複検査で置換全体を取り消す。
+        if (itemNfcTagUidMap.size > 0) {
+          const tagged = await tx.item.findMany({
+            where: { itemCode: { in: itemRows.map(row => row.itemCode) }, nfcTagUid: { not: null } },
+            select: { itemCode: true, nfcTagUid: true }
+          });
+          const moving = tagged.filter(item => {
+            const owner = itemNfcTagUidMap.get(item.nfcTagUid?.trim() ?? '')?.[0];
+            return owner !== undefined && owner !== item.itemCode;
+          });
+          if (moving.length > 0) {
+            await tx.item.updateMany({
+              where: { itemCode: { in: moving.map(item => item.itemCode) } },
+              data: { nfcTagUid: null }
+            });
+          }
+        }
       }
 
       for (const row of itemRows) {
