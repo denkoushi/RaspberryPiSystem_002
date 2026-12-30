@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import { boardTarget, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 const mocks = vi.hoisted(() => ({
   tx: {
@@ -8,7 +8,8 @@ const mocks = vi.hoisted(() => ({
     $queryRaw: vi.fn(),
     haizenScanEvent: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
-    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
+    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+    orderPlacementBranchState: { findMany: vi.fn() }, mobileSlipVerifyRecord: { groupBy: vi.fn() }
   },
   lookup: vi.fn(), bySeiban: vi.fn(), purchases: vi.fn(), rows: vi.fn(), discover: vi.fn(), projection: vi.fn(), pieces: vi.fn(),
   pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), parentLocks: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
@@ -305,6 +306,22 @@ describe('grinding arrival scan undo', () => {
     await scanWithEdge();
     await expect(undo()).rejects.toMatchObject({ statusCode: 422, code: 'HAIZEN_SCAN_ARRIVAL_NOT_WRITTEN' });
     expect(first.updateMany).not.toHaveBeenCalled(); expect(first.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it.each(['excluded', 'arrived'])('records the undo time only on pieces that lose their arrival, not on one already %s itself', async state => {
+    const piece = (id: string) => ({ ...item(id, '020'), parentItemId: 'r' });
+    mocks.projection.mockResolvedValue({ byItemId: new Map([['a', piece('a')], ['b', piece('b')]]) });
+    mocks.enrich.mockResolvedValue([{ isFirstProcess: true }]);
+    mocks.tx.orderPlacementBranchState.findMany.mockResolvedValue([]);
+    mocks.tx.mobileSlipVerifyRecord.groupBy.mockResolvedValue([]);
+    await scanWithEdge();
+    const own = { itemKey: 'a', state, recordedAt: new Date() };
+    first.findMany.mockResolvedValue([{ itemKey: 'r', state: 'arrived', recordedAt: new Date(0) }, own]);
+    first.deleteMany.mockImplementation(async () => { first.findMany.mockResolvedValue([own]); return { count: 1 }; });
+    mocks.tx.$executeRaw.mockClear();
+    await undo();
+    const changes = mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('PlanningBoardTargetChange'));
+    expect(changes.map((call) => call[5])).toEqual([[boardTarget('first-process-arrival', 'b')]]);
   });
 
   it('rejects an unknown scan and a scan of another slip', async () => {

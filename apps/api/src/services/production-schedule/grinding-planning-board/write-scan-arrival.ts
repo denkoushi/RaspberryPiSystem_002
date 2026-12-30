@@ -365,6 +365,8 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
       throw cannotUndo('完了済みの工程です。先に完を取り消してください', 'COMPLETED_ITEM');
     }
     const group = await readArrivalGroup(client, siteKey, sourceRowId, itemKey, policy, pieceKeys.length > 0, current);
+    const isFirstProcess = written.table === 'firstProcess';
+    const notArrivedBefore = new Set(await readNotArrived(client, siteKey, isFirstProcess, group));
     let removed: number;
     if (written.table === 'arrival') {
       ({ count: removed } = await client.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where: { id: written.id } }));
@@ -377,9 +379,9 @@ export async function undoGrindingPlanningBoardScanArrival(params: {
     }
     if (!removed) throw cannotUndo('この着はあとから変更されています', 'HAIZEN_SCAN_ARRIVAL_CHANGED');
     const kind = written.table === 'arrival' ? 'arrival' : 'first-process-arrival';
-    // A piece that keeps an arrival of its own did not change.
-    const notArrived = await readNotArrived(client, siteKey, written.table === 'firstProcess', group);
-    await recordChanges(client, siteKey, kind, notArrived.map((entry) => boardTarget(kind, entry.itemId)));
+    // Only an item this undo took the arrival from changed: not one that keeps its own, nor one that had none.
+    const changed = (await readNotArrived(client, siteKey, isFirstProcess, group)).filter((entry) => !notArrivedBefore.has(entry));
+    await recordChanges(client, siteKey, kind, changed.map((entry) => boardTarget(kind, entry.itemId)));
     await client.haizenScanEvent.update({ where: { id }, data: { scheduleSnapshot: { ...saved, undoneAt: new Date().toISOString() } } });
     return { undone: true };
   }, PRODUCTION_SCHEDULE_WRITE_TX_OPTIONS).catch((error: unknown) => rethrowWriteConflict(error, 'STALE_PLANNING_BOARD'));
