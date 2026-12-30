@@ -921,5 +921,93 @@ await S('V15', '自主検査: 切れている間に入れた下書き(値を戻�
   const last = await drafts();
   expect(last.length === 1 && last[0].st === 'DRAFT', '保存を押していないのに確定になったか、別の件に入った');
 });
+// ---- テンキーを指で速く打つ ----
+/** overlap は前の指を離す前に次のキーへ触れる(同じキーが続く所は一度離す)。戻り値は指が重なった回数 */
+async function fingerType(dev, chars, { overlap = false } = {}) {
+  const cdp = await dev.terminal.context.newCDPSession(dev.page);
+  const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const keys = [...chars];
+  let held = null, overlaps = 0;
+  for (const [i, ch] of keys.entries()) {
+    const box = await keypad(dev.page).getByRole('button', { name: ch === '-' ? '−' : ch, exact: true }).boundingBox();
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: i + 1 };
+    if (!overlap) {
+      await send('touchStart', [point]);
+      await send('touchEnd', []);
+      continue;
+    }
+    if (held && keys[i - 1] === ch) { await send('touchEnd', []); held = null; }
+    if (held) {
+      await send('touchStart', [held, point]);
+      await send('touchMove', [point]); // 前の指を離す
+      overlaps++;
+    } else await send('touchStart', [point]);
+    held = point;
+  }
+  if (held) await send('touchEnd', []);
+  await cdp.detach();
+  return overlaps;
+}
+
+// ================= V16(#4017) =================
+// 期待: 前の指を離す前に次の数字へ触れても、1本ずつ速く打っても、打った順の文字が欄に入り、そのまま保存される。
+await S('V16', '自主検査: テンキーを速く打つ(前の指を離す前に次の数字)', async (id) => {
+  const { dev, p, sid, items } = await begin(id, { items: [2, 4] });
+  const expected = [];
+  let overlaps = 0;
+  for (let i = 0; i < items.length; i++) {
+    const value = String(okValue(items[i], [0.5, 0.25, 0.75, 0.4][i]));
+    expected.push(process.argv.includes(`EXPECT_FAIL=${id}`) ? value.slice(0, -1) : value);
+    await pointButtons(p).nth(i).click();
+    overlaps += await fingerType(dev, i === 0 ? `${value}1` : value, { overlap: i % 2 === 0 }); // 1点目は数字を1つ余分に重ねて打つ
+    if (i === 0) {
+      await p.waitForTimeout(200);
+      const extra = await p.getByLabel('測定値（直接入力）').inputValue();
+      softExpect(extra === `${value}1`, `余分な数字まで打った欄が打った文字と違う(欄 ${extra.length} 文字、期待 ${value.length + 1} 文字)`);
+      await fingerType(dev, '⌫');
+    }
+    await p.waitForTimeout(200);
+    const got = await p.getByLabel('測定値（直接入力）').inputValue();
+    softExpect(got === expected[i], `点${i + 1}の欄が打った文字と違う(欄 ${got.length} 文字、期待 ${expected[i].length} 文字)`);
+    await keypad(p).getByRole('button', { name: '次へ' }).click();
+    await p.waitForTimeout(150);
+  }
+  expect(overlaps > 0, '流せず: 指が重なる打ち方が1回も作れない');
+  note(id, `指が重なった回数 ${overlaps}`);
+  await saveBtn(p).click();
+  await until('保存で確定', () => confirmed(sid), (k) => k >= 1, 15_000);
+  for (let i = 0; i < items.length; i++) {
+    softExpect((await dbValue(sid, i + 1, { saved: true })) === Number(expected[i]), `点${i + 1}の保存された値が打った値と違う`);
+  }
+});
+
+// ================= V17(#4017) =================
+// 期待: 上限公差を指を重ねて打っても、打った順の値が欄に入り、保存した新しい版の上限が同じだけ増える。
+await S('V17', '検査図面の編集: テンキーを速く打つ', async (id) => {
+  const T = await pickEditable();
+  const t = await activeOf(T);
+  const total0 = await versionCount(T);
+  const upperOf = async (tid) => (await sql(`select "upperLimit"::float8 as hi from "PartMeasurementTemplateItem" where "templateId" = $1 order by "sortOrder" limit 1`, [tid]))[0].hi;
+  const dev = await openEditor(id, t.id);
+  const p = dev.page;
+  await strip(p).first().click();
+  const u = p.getByLabel('上限公差');
+  await until('上限公差', () => u.inputValue(), (v) => v !== '', 10_000);
+  const next = String(Number((Number(await u.inputValue()) + 0.01).toFixed(3)));
+  await u.click();
+  await fingerType(dev, 'C');
+  const overlaps = await fingerType(dev, next, { overlap: true });
+  expect(overlaps > 0, '流せず: 指が重なる打ち方が1回も作れない');
+  await p.waitForTimeout(200);
+  expect((await u.inputValue()) === next, `上限公差の欄 ${await u.inputValue()} が打った ${next} と違う`);
+  await saveD(p).click();
+  await until('新しい版', () => versionCount(T), (n) => n > total0, 20_000);
+  await p.waitForTimeout(1500);
+  expect((await versionCount(T)) === total0 + 1, `版が ${(await versionCount(T)) - total0} つ増えた(1つのはず)`);
+  const added = (await upperOf((await activeOf(T)).id)) - (await upperOf(t.id));
+  const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? 0.02 : 0.01;
+  expect(Math.abs(added - want) < 1e-6, `上限の増え方が ${added.toFixed(4)}(期待 ${want})`);
+});
+
 await closeAll();
 finish('viewer-tablet-review');
