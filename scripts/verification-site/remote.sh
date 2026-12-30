@@ -137,6 +137,7 @@ dump_sig() { stat -c '%Y:%s' "$1" 2>/dev/null || true; }
 # status は loaded・rejected から毎回作る。写しの取り直しの後に、追いつき(follow)で入ることも断られることもあるため
 refresh_status() ( # 取り直しの途中に follow が入れ替えることもあるので、鍵を取ってから読んで書く
   local sig status=pending
+  mkdir -p "$DUMP_DIR"
   exec 6>"$DUMP_DIR/status.lock"
   flock 6
   sig=$(dump_sig "$DUMP_DIR/latest.dump")
