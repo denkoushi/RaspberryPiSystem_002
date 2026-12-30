@@ -17,7 +17,7 @@ export type PlanningBoardGanttCapacity = {
 export type PlanningBoardGanttResourceMove = {
   onResourceReorder?: ForwardReorder;
   onResourceMove?: ForwardMove;
-  onShelfReturn?: (item: GrindingPlanningBoardItem) => boolean;
+  onShelfReturn?: (item: GrindingPlanningBoardItem, reason?: 'arrivalPending') => boolean;
   canMoveResource?: (item: GrindingPlanningBoardItem, resource: string) => boolean;
 };
 

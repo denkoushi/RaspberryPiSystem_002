@@ -616,7 +616,16 @@ export function usePlanningBoardWriteQueue(options: Options) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision, state, hasPendingSeiban]);
   const pendingDue = useMemo(() => new Set<string>(JSON.parse(pendingDueKey)), [pendingDueKey]);
-  return { ...display, pendingDue, editor: state.current.editor, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds,
+  const pendingForShelf = (ids: ReadonlySet<string>) => {
+    const { writes, recovery, refreshDependencies, running } = state.current;
+    if (recovery || refreshDependencies.length || (running && !writes.length)) return 'wait';
+    if (!writes.length) return;
+    return writes.every(({ order, exclusive, wholeSeiban, refreshLanes, refreshPart, itemWrite, localRequest: op, itemIds }) =>
+      order && !exclusive && !wholeSeiban && !refreshLanes && !refreshPart && !itemWrite && (op?.operationType === 'placements'
+        ? op.payload.placements.every(group => group.items.every(item => !ids.has(item.itemId)))
+        : (op?.operationType === 'resource-order' || op?.operationType === 'resource-order/bulk') && itemIds.every(id => !ids.has(id)))) ? 'order' : 'wait';
+  };
+  return { ...display, pendingForShelf, pendingDue, editor: state.current.editor, viewedLaneRevisions, enqueue, runItemWrite, hasPendingItem, exclusiveItemIds,
     pending: state.current.running || Boolean(state.current.recovery && !state.current.recovery.silent),
     blocked: state.current.blocked || Boolean(state.current.recovery?.blocking), hasPendingSeiban, acceptRefreshedState, recoverConflict };
 }

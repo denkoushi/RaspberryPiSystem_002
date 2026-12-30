@@ -11,8 +11,9 @@ import { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { useAfterPlanningBoardSave } from './offline/useAfterPlanningBoardSave';
+import { useDeferredShelfReturn, type ShelfRestore } from './offline/useDeferredShelfReturn';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
-import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, forgetShelfReturn, resourceOrderLimit, resourceRestore, resourceRestoreRequest, returnItemToOrigin, todayJst, withExpectedMount } from './planningBoardPageModel';
+import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, resourceOrderLimit, resourceRestore, resourceRestoreRequest, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { droppedOrder } from './planningBoardPlacements';
 import { enqueueOrder, movedLaneRevision, pinChange, placementWrites } from './planningBoardPlacementWrites';
 import { holdsTestBars, samePlanningBoardReorderBand } from './planningBoardReorderBand';
@@ -167,6 +168,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     if (alternatingOnly && !alternating && !order.pin) return false;
     if (order.pin && !bulkReady) return true;
     const id = ++resourceOrderHistoryId.current;
+    cancelReturn(item.itemId);
     const remember = () => rememberResourceOrder(id, before, fromShelf ? item.itemId : undefined);
     const legacy = () => enqueueResourceOrder(order, '順番', remember);
     const placed = item.kind !== 'test' ? placements.drop(item, order, before, remember, legacy) : undefined;
@@ -278,6 +280,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     }
     const sameBand = !target || samePlanningBoardReorderBand(item, target);
     const id = ++resourceOrderHistoryId.current;
+    cancelReturn(item.itemId);
     const seen = { ...item, ...(grabbed ? { mountedResourceCd: grabbed.mountedResourceCd } : {}) };
     const request = withExpectedMount({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, resourceCd: targetResource }, seen);
     const movedItem = applyOptimisticOverride(item, request);
@@ -526,15 +529,15 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       onSaved
     });
   };
-  const restoreResourceOrder = (previous: ResourceOrderHistory | undefined, shelf?: { order: ResourceOrderSnapshot; onSaved: () => void }, legacy = false): boolean | undefined => {
-    if (!gate.attemptLocal() || gantt.mode !== 'forward' || allocation !== 'alternate' || orderActionsDisabled || !previous) return false;
+  const restoreResourceOrder = (previous: ResourceOrderHistory | undefined, shelf?: ShelfRestore, legacy = false): boolean | undefined => {
+    if (!gate.attemptLocal() || gantt.mode !== 'forward' || allocation !== 'alternate' || (shelf ? orderActionsBlocked : orderActionsDisabled) || !previous) return false;
     if (previous.testBarUndo && !localOperationEnabled && !gate.attempt()) return false;
     const forget = () => setResourceOrderHistory(history => history.filter(entry => entry.id !== previous.id));
     if (previous.enteredUndo) { enteredOrder.undo(previous.enteredUndo, forget); return; }
     if (previous.testBarUndo) { tests.undo(previous, forget); return; }
     const placed = legacy ? undefined : placements.undo(previous.orders[0], shelf?.onSaved ?? forget,
       () => restoreResourceOrder(previous, shelf, true), id => hasPendingSeiban(id, true));
-    if (placed !== undefined) { reportOrder(placed, previous.restoreResources?.length ? 'restore' : 'undo'); return placed === true; }
+    if (placed !== undefined) { reportOrder(placed, shelf?.action ?? (previous.restoreResources?.length ? 'restore' : 'undo')); return placed === true; }
     let restoredItems = currentItemsRef.current;
     const lanesWithoutBulk = new Set(previous.restoreResources?.flatMap(restore => !restore.skipBulk ? [] : [restore.resourceCd ?? '未設定']));
     const orders = shelf ? [shelf.order] : previous.orders;
@@ -578,28 +581,21 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       const itemIds = prepared.get(snapshot) ?? prepareOrder(snapshot);
       const queued = enqueueResourceOrder({ ...snapshot, itemIds }, '順番を戻す', saved, undefined, undefined, restoredItems);
       if (queued !== true) {
-        reportOrder(queued, 'undo'); if (!shelf && itemIds.length > limit(snapshot.resourceCd)) saved(); // Never sendable, so keep it from blocking older undos.
+        reportOrder(queued, shelf?.action ?? 'undo'); if (!shelf && itemIds.length > limit(snapshot.resourceCd)) saved(); // Never sendable, so keep it from blocking older undos.
       }
     }
     return true;
   };
-  const returnToShelf = ({ itemId }: GrindingPlanningBoardItem) => {
-    const entry = resourceOrderHistory.filter((previous) => previous.scope === historyScope && previous.shelfItemId === itemId).at(-1);
-    const origin = entry?.orders[0], index = origin?.itemIds.indexOf(itemId) ?? -1;
-    const item = currentItemsRef.current.find((candidate) => candidate.itemId === itemId);
-    if (!entry || !origin || index < 0) return false;
-    // The drag stays enabled in these states, so say why the bar did not go back.
-    const refusal = outbox?.saving || writeQueue.pending || gantt.capacityPending ? 'busy' : orderActionsBlocked ? 'blocked' : !item || item.isCompleted ? 'changed' : undefined;
-    if (!item || refusal) { reportOrder(refusal ?? 'changed', entry.restoreResources?.length ? 'restore' : 'undo'); return false; }
-    const resourceCd = origin.resourceCd === '未設定' ? null : origin.resourceCd, currentResource = resolveGrindingPlanningBoardResource(item, allocation);
-    const saved = entry.restoreResources?.find((move) => move.itemId === itemId);
-    return restoreResourceOrder({ ...entry, restoreResources: currentResource === resourceCd ? undefined : [saved ?? { itemId, resourceCd }] }, {
-      order: returnItemToOrigin({ ...snapshotResourceOrder(origin.resourceCd), pin: origin.pin }, origin, itemId),
-      onSaved: () => setResourceOrderHistory((history) => forgetShelfReturn(history, entry, itemId))
-    }) === true;
-  };
+  const { returnToShelf, cancelReturn } = useDeferredShelfReturn({
+    outbox, gate, historyScope, resourceOrderHistory, currentItemsRef, writeQueue, setResourceOrderHistory, allocation,
+    capacityPending: gantt.capacityPending, orderActionsBlocked, disabled: writeBlocked || !scopeReady || gantt.mode !== 'forward' || allocation !== 'alternate',
+    placementsEnabled: placements.enabled, snapshotResourceOrder, restoreResourceOrder, reportOrder
+  });
   return {
-    place: (...args: Parameters<typeof placements.place>) => reportOrder(placements.place(...args)), focusItems, gantt: { ...gantt, enteredOrder: gantt.enteredView && { ...gantt.enteredView, commit: enteredOrder.commit } },
+    place: (write: Parameters<typeof placements.place>[0], origin?: ResourceOrderSnapshot) => {
+      if (write.localRequest?.operationType === 'resource-order') cancelReturn(write.localRequest.payload.itemId);
+      reportOrder(placements.place(write, origin));
+    }, focusItems, gantt: { ...gantt, enteredOrder: gantt.enteredView && { ...gantt.enteredView, commit: enteredOrder.commit } },
     orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
     reorderAlternate: alternate && ((item: GrindingPlanningBoardItem, target: GrindingPlanningBoardItem, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) =>
       reorderLane(item, target, placement, fromShelf, true)),
