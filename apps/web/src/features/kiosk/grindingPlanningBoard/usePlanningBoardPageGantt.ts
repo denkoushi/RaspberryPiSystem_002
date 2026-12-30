@@ -585,12 +585,13 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   };
   const returnToShelf = ({ itemId }: GrindingPlanningBoardItem) => {
     const entry = resourceOrderHistory.filter((previous) => previous.scope === historyScope && previous.shelfItemId === itemId).at(-1);
-    const origin = entry?.orders[0];
+    const origin = entry?.orders[0], index = origin?.itemIds.indexOf(itemId) ?? -1;
     const item = currentItemsRef.current.find((candidate) => candidate.itemId === itemId);
-    const index = origin?.itemIds.indexOf(itemId) ?? -1;
-    if (outbox?.saving || !entry || !origin || index < 0 || !item || item.isCompleted) return false;
-    const resourceCd = origin.resourceCd === '未設定' ? null : origin.resourceCd;
-    const currentResource = resolveGrindingPlanningBoardResource(item, allocation);
+    if (!entry || !origin || index < 0) return false;
+    // The drag stays enabled in these states, so say why the bar did not go back.
+    const refusal = outbox?.saving || writeQueue.pending || gantt.capacityPending ? 'busy' : orderActionsBlocked ? 'blocked' : !item || item.isCompleted ? 'changed' : undefined;
+    if (!item || refusal) { reportOrder(refusal ?? 'changed', entry.restoreResources?.length ? 'restore' : 'undo'); return false; }
+    const resourceCd = origin.resourceCd === '未設定' ? null : origin.resourceCd, currentResource = resolveGrindingPlanningBoardResource(item, allocation);
     const saved = entry.restoreResources?.find((move) => move.itemId === itemId);
     return restoreResourceOrder({ ...entry, restoreResources: currentResource === resourceCd ? undefined : [saved ?? { itemId, resourceCd }] }, {
       order: returnItemToOrigin({ ...snapshotResourceOrder(origin.resourceCd), pin: origin.pin }, origin, itemId),
