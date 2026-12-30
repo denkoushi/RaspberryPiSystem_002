@@ -135,8 +135,17 @@ const allKeys = (p) => p.evaluate(() => [...new Set([...document.querySelectorAl
  * 同じ部品の後の工程が、前の工程より左で始まっているのも食い違いに数える
  */
 async function dbOrderNg(dev, p) {
-  const rows = new Map((await overrides(dev.site, await allKeys(p))).map((r) => [r.k, r]));
-  const lanes = await Promise.all((await laneCodes(p)).map(async (lane) => [lane, await laneBars(p, lane)]));
+  // 見えている所から遠い加工機の棒は、画面が作らない。前の工程の棒を見落とさないよう、列を順に見える所へ出して全部集める
+  const view = p.locator('[data-gantt-viewport]').first(), top = await view.evaluate((v) => v.scrollTop);
+  const lanes = [];
+  for (const lane of await laneCodes(p)) {
+    await p.locator(`[data-gantt-lane][data-resource-code="${lane}"]`).evaluate((l) => { l.closest('[data-gantt-viewport]').scrollTop += l.getBoundingClientRect().top - l.closest('[data-gantt-viewport]').getBoundingClientRect().top - 100; });
+    await sleep(200);
+    lanes.push([lane, await laneBars(p, lane)]);
+  }
+  await view.evaluate((v, y) => { v.scrollTop = y; }, top);
+  await sleep(200);
+  const rows = new Map((await overrides(dev.site, [...new Set(lanes.flatMap(([, bars]) => bars.map((b) => b.key)))])).map((r) => [r.k, r]));
   const span = new Map(); // 棒の始めと終わり(続きの棒も合わせる)
   for (const [, bars] of lanes) for (const b of bars) { const o = span.get(b.key); span.set(b.key, { x: Math.min(o?.x ?? Infinity, b.x), end: Math.max(o?.end ?? -Infinity, b.x + b.w) }); }
   const parts = new Map();
@@ -746,7 +755,7 @@ await both('B9', '組、1台表示、交互(1台ずつの分割・投入・計�
   await p.locator('button[aria-label="工程"]').click();
   await p.locator('button[aria-pressed]').filter({ hasText: /^切削$/ }).last().click();
   const cutLanes = await until('切削', () => laneCodes(p), (l) => l.length > 9, 60_000).catch(() => null);
-  if (!cutLanes) note(id, '流せず(交互): 60秒たっても切削の加工機が出ない');
+  if (!cutLanes) softExpect(false, '流せず: 交互。60秒たっても切削の加工機が出ない');
   else {
     await p.getByRole('button', { name: '製番登録ペインを開く' }).first().click();
     const alt = p.getByRole('dialog').getByRole('button', { name: '交互', exact: true });
@@ -760,13 +769,13 @@ await both('B9', '組、1台表示、交互(1台ずつの分割・投入・計�
     const checks = p.getByRole('dialog').locator('[role=checkbox][aria-label$="を交互"]');
     const got = await until('交互のチェック', () => checks.count(), (n) => n > 0, 15_000).then(() => true, () => false);
     await shot(dev, id, 'alt');
-    if (!got) note(id, '流せず(交互): 「交互」を押しても、チェックの列に使える製番が出ない');
+    if (!got) softExpect(false, '流せず: 交互。「交互」を押しても、チェックの列に使える製番が出ない');
     else {
       const altKeys = async () => (await sql(`select coalesce("alternatePartKeys", '[]'::jsonb) as k from "ProductionScheduleGrindingPlanningBoardProcessState" where "csvDashboardId" = $1 and "siteKey" = $2 and process = 'cutting'`, [DASH, dev.site]))[0]?.k.length ?? 0;
       const k0 = await altKeys();
       const on = () => checks.evaluateAll((cs) => cs.map((c) => c.getAttribute('aria-checked') === 'true'));
       const at = (await on()).indexOf(false); // 初めから印の付いている行もあるので、印の無い行で試す
-      expect(at >= 0, '流せず(交互): 印の無い製番の行が無い');
+      expect(at >= 0, '流せず: 交互。印の無い製番の行が無い');
       m = await mark(dev);
       await checks.nth(at).click();
       await settledAny(id, dev, m);
