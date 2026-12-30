@@ -17,7 +17,7 @@ type Options = Pick<Parameters<typeof usePlanningBoardPageGantt>[0], 'historySco
   placementsEnabled: () => boolean;
   snapshotResourceOrder: (resource: string) => ResourceOrderSnapshot;
   restoreResourceOrder: (entry: ResourceOrderHistory, shelf: ShelfRestore) => boolean | undefined;
-  reportOrder: (reason: 'busy' | 'blocked' | 'changed', action: ShelfRestore['action']) => void;
+  reportOrder: (reason: 'blocked' | 'changed', action: ShelfRestore['action']) => void;
 };
 
 export function useDeferredShelfReturn({ historyScope, resourceOrderHistory, currentItemsRef, writeQueue, setResourceOrderHistory,
@@ -39,7 +39,8 @@ export function useDeferredShelfReturn({ historyScope, resourceOrderHistory, cur
     const item = currentItemsRef.current.find(candidate => candidate.itemId === itemId);
     const ids = new Set([itemId, ...(origin?.undoPlacement?.payload.placements.flatMap(group => group.items.map(ref => ref.itemId)) ?? [])]);
     const pending = writeQueue.pendingForShelf(ids);
-    if (!capacityPending && (!writeQueue.blocked || writeQueue.pending)) {
+    if (capacityPending) return 'wait';
+    if (!writeQueue.blocked || writeQueue.pending) {
       if (outbox?.saving || localSave.current || pending === 'wait' || (!pending && writeQueue.pending)) return 'wait';
       if (pending && (deferred || !origin?.undoPlacement || !placementsEnabled() || orderActionsBlocked)) return 'wait';
       const members = currentItemsRef.current.filter(row => ids.has(row.itemId));
@@ -50,8 +51,8 @@ export function useDeferredShelfReturn({ historyScope, resourceOrderHistory, cur
     const resourceCd = origin.resourceCd === '未設定' ? null : origin.resourceCd;
     const transfer = resolveGrindingPlanningBoardResource(item ?? dragged, allocation) !== resourceCd;
     const action = transfer ? 'restore' : 'undo';
-    if (capacityPending || orderActionsBlocked || !item || item.isCompleted) {
-      reportOrder(capacityPending ? 'busy' : orderActionsBlocked ? 'blocked' : 'changed', action);
+    if (orderActionsBlocked || !item || item.isCompleted) {
+      reportOrder(orderActionsBlocked ? 'blocked' : 'changed', action);
       return false;
     }
     const saved = entry.restoreResources?.find(move => move.itemId === itemId);
@@ -64,13 +65,12 @@ export function useDeferredShelfReturn({ historyScope, resourceOrderHistory, cur
   useEffect(() => {
     if (!waiting.size) return;
     if (!gate.canAcceptLocal() || (disabled && !writeQueue.blocked)) { waiting.clear(); return; }
-    if (outbox?.saving || localSave.current || writeQueue.pending) return;
+    if (outbox?.saving || localSave.current || capacityPending || writeQueue.pending) return;
     for (const [id, item] of waiting) {
       if (run(item, true) !== 'wait') waiting.delete(id);
     }
   });
-  const returnToShelf = (item: GrindingPlanningBoardItem, reason?: 'arrivalPending') => {
-    if (reason) { reportOrder('busy', 'undo'); return false; }
+  const returnToShelf = (item: GrindingPlanningBoardItem) => {
     if (waiting.has(item.itemId)) return true;
     const result = run(item, false);
     if (result !== 'wait') return result;

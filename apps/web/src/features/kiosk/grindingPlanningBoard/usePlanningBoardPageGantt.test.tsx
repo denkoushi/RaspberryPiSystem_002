@@ -240,17 +240,16 @@ describe('refused order notices', () => {
       } finally { vi.mocked(supportsBoardPlacements).mockReturnValue(false); }
     });
 
-  it.each(['capacity', 'missing', 'unread', 'completed', 'completedMove', 'never from the shelf'] as const)('tells why a bar dragged back to the shelf stays put (%s)', reason => {
+  it.each(['missing', 'unread', 'completed', 'completedMove', 'never from the shelf'] as const)('tells why a bar dragged back to the shelf stays put (%s)', reason => {
     const { fixture } = mixedLane(), notify = vi.fn(), ids = fixture.items.map(item => item.itemId);
     const dragged = fixture.items[1]!;
     fixture.items = fixture.items.filter(item => reason !== 'missing' || item !== dragged).map(item => ({ ...item, specialDue: null,
       isCompleted: reason.startsWith('completed') && item === dragged, effectiveResourceCd: reason === 'completedMove' && item === dragged ? '301' : null }));
-    capacity.isPending = reason === 'capacity';
     try {
       const h = setup(fixture, { notify, bulkReady: reason !== 'unread', resourceOrderHistory: reason === 'never from the shelf' ? [] : [{ id: 1, scope: 'perf:grinding', shelfItemId: ids[1],
         orders: [{ resourceCd: '300', itemIds: ids }] }] });
       act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(dragged)).toBe(false); });
-      const message = reason === 'never from the shelf' ? undefined : reason === 'capacity' ? '前の変更を反映しています。終わってから戻してください。'
+      const message = reason === 'never from the shelf' ? undefined
         : reason === 'unread' ? '最新の表示を読み込めていません。画面を開き直してから戻してください。'
         : `対象の工程が変わったため${reason === 'completedMove' ? '移動' : '順番'}を戻せません。表示を確認してください。`;
       if (message) expect(notify).toHaveBeenCalledExactlyOnceWith(message, 'error');
@@ -976,7 +975,7 @@ it.each(['reorder', 'completion', 'due', 'own', 'failed', 'moved again', 'local'
     }
   });
 
-it.each([false, true])('only blocks an arrival cancellation while saving arrival (cancel=%s)', cancel => {
+it.each([false, true])('takes a shelf release while saving arrival (cancel=%s)', cancel => {
   const fixture = productionFixture(3, 1), notify = vi.fn(), onArrivalChange = vi.fn();
   const item = { ...fixture.items[1]!, manualArrivalDate: cancel ? '2026-12-01' : null };
   const h = setup(fixture, { notify, resourceOrderHistory: [{ id: 1, scope: 'perf:grinding', shelfItemId: item.itemId,
@@ -984,13 +983,29 @@ it.each([false, true])('only blocks an arrival cancellation while saving arrival
   const root = document.createElement('div');
   root.innerHTML = '<div data-testid="planning-seiban-shelf"></div>';
   vi.spyOn(root.firstElementChild!, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 50, bottom: 50 } as DOMRect);
-  const drop = renderHook(() => usePlanningBoardShelfReturn({ category: 'grinding', arrivalPending: true, onArrivalChange,
+  const drop = renderHook(() => usePlanningBoardShelfReturn({ category: 'grinding', onArrivalChange,
     resourceMove: h.result.current.page.ganttMoves }, () => root));
   act(() => { drop.result.current({ item } as GanttBar, 10, 10); });
-  expect(onArrivalChange).not.toHaveBeenCalled();
+  expect(onArrivalChange).toHaveBeenCalledTimes(cancel ? 1 : 0);
   expect(h.requests).toHaveLength(cancel ? 0 : 1);
-  if (cancel) expect(notify).toHaveBeenCalledExactlyOnceWith('前の変更を反映しています。終わってから戻してください。', 'error');
-  else expect(notify).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
   drop.unmount();
   h.unmount();
+});
+
+it('returns a bar to the shelf after the machine hours are saved', () => {
+  const fixture = productionFixture(3, 1), notify = vi.fn();
+  const options: PageOptions = { notify, resourceOrderHistory: [{ id: 1, scope: 'perf:grinding', shelfItemId: fixture.items[1]!.itemId,
+    orders: [{ resourceCd: '300', itemIds: fixture.items.map(row => row.itemId) }] }] };
+  capacity.isPending = true;
+  try {
+    const h = setup(fixture, options);
+    act(() => { expect(h.result.current.page.ganttMoves.onShelfReturn(fixture.items[1]!)).toBe(true); });
+    expect(h.requests).toHaveLength(0);
+    capacity.isPending = false;
+    h.rerender({ ...options });
+    expect(h.requests).toHaveLength(1);
+    expect(notify).not.toHaveBeenCalled();
+    h.unmount();
+  } finally { capacity.isPending = false; }
 });

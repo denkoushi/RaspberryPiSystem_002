@@ -1753,9 +1753,9 @@ describe('forward PlanningBoardGanttView', () => {
       expect(onArrivalChange).not.toHaveBeenCalled();
       expect(onFirstProcessArrivalChange).not.toHaveBeenCalled();
     });
-    it('does nothing while another arrival is saving', () => {
+    it('takes the release while another arrival is saving', () => {
       const { onArrivalChange } = release([arrived], 300, 'grinding', true);
-      expect(onArrivalChange).not.toHaveBeenCalled();
+      expect(onArrivalChange).toHaveBeenCalledExactlyOnceWith(arrived, false);
     });
   });
   const chainItems = () => [item({ itemId: 'b', processOrder: '20', originalResourceCd: '306', requiredMinutes: 60 }),
