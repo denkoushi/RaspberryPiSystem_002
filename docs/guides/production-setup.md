@@ -45,25 +45,13 @@
    sudo chown $USER:$USER cert.pem key.pem
    ```
 
-2. **Docker Compose設定の更新**
+2. **Docker Compose設定の確認**
 
-   `docker-compose.server.yml`を更新：
-
-   ```yaml
-   web:
-     environment:
-       USE_LOCAL_CERTS: "true"
-     volumes:
-       - thumbnail-storage:/srv/storage/thumbnails:ro
-       - ./certs:/srv/certs:ro  # 証明書をマウント
-     ports:
-       - "80:80"
-       - "443:443"
-   ```
+   [サーバー用 Compose](../../infrastructure/docker/docker-compose.server.yml) の `web` は `USE_LOCAL_CERTS: "true"` を設定済みです。`PI5_CERTS_DIR`（既定は `/opt/RaspberryPiSystem_002/certs`）を `/srv/certs` に読み取り専用でマウントします。配置先に `cert.pem` と `key.pem` があることを確認してください。
 
 3. **証明書の信頼設定（各クライアント端末）**
 
-   Raspberry Pi 4（クライアント）のブラウザで証明書を信頼する必要があります。詳細は[クライアントデバイス統合アーキテクチャ](../architecture/overview.md#クライアントデバイス統合)を参照してください。
+   Raspberry Pi 4（クライアント）のブラウザで証明書を信頼する必要があります。
 
 ---
 
@@ -89,7 +77,7 @@
 
 1. **環境変数の設定**
 
-   `docker-compose.server.yml`または`.env`ファイルに以下を追加：
+   `docker-compose.server.yml` の `web.environment` から `USE_LOCAL_CERTS` を外し、以下の環境変数を設定します。既存の他の設定は保持します。`.env` に追加するだけでは、現行の Compose はこの2変数をコンテナに渡しません。
 
    ```yaml
    web:
@@ -103,7 +91,7 @@
 
 2. **Caddyfile.productionの使用**
 
-   `DOMAIN`環境変数が設定されている場合、自動的に`Caddyfile.production`が使用されます。
+   [Web の起動処理](../../infrastructure/docker/Dockerfile.web)は、値が空でない変数を `GATEWAY_CONFIG_FILE` → `SLOT_API_UPSTREAM` → `USE_LOCAL_CERTS` → `DOMAIN` の順で判定します。`DOMAIN` が選ばれた場合に `Caddyfile.production` を使用します。
 
 3. **証明書の自動取得**
 
@@ -117,7 +105,7 @@
 
 ### 開発環境での動作
 
-`DOMAIN`環境変数も`USE_LOCAL_CERTS`環境変数も設定されていない場合、開発用の`Caddyfile`（HTTPのみ）が使用されます。
+上記4変数がすべて未設定または空の場合、開発用の`Caddyfile`（HTTPのみ）が使用されます。
 
 **注意:** 開発環境でカメラAPIを使用する場合は、`USE_LOCAL_CERTS=true`を設定してHTTPSを有効化してください。
 
@@ -140,7 +128,6 @@
 ### 証明書の警告が表示される（自己署名証明書の場合）
 
 - 各クライアント端末で証明書を信頼する設定を行ってください
-- 詳細は[クライアントデバイス統合アーキテクチャ](../architecture/overview.md#クライアントデバイス統合)を参照
 
 ### 証明書が取得できない（Let's Encryptの場合）
 
@@ -151,13 +138,13 @@
 ### HTTPリダイレクトが動作しない
 
 - `DOMAIN`環境変数または`USE_LOCAL_CERTS`環境変数が正しく設定されていることを確認
-- Caddyのログを確認：`docker compose logs web`
+- Caddyのログを確認：`docker compose -f infrastructure/docker/docker-compose.server.yml logs web`
 
 ### HTTPS接続できない
 
 - ポート443が開いていることを確認：`sudo netstat -tlnp | grep 443`
 - ファイアウォールでポート443が許可されていることを確認
-- Dockerコンテナが正常に起動していることを確認：`docker compose ps`
+- Dockerコンテナが正常に起動していることを確認：`docker compose -f infrastructure/docker/docker-compose.server.yml ps`
 
 ### カメラAPIが動作しない
 
@@ -374,7 +361,7 @@ grep -q "\.env$" .gitignore && echo "OK" || echo "WARNING: .env not in .gitignor
 
 ## 関連ドキュメント
 
-- [クライアントデバイス統合アーキテクチャ](../architecture/overview.md#クライアントデバイス統合) - デバイス統合パターンと拡張性
+- [端末の中身](../architecture/overview.md#3-端末の中身) - キオスクとサイネージの構成
 - [アーキテクチャ概要](../architecture/overview.md) - システム全体のアーキテクチャ
 - [デプロイメントガイド](./deployment.md) - デプロイ手順の詳細
 - [バックアップ・リストア手順](./backup-and-restore.md) - バックアップとリストアの詳細

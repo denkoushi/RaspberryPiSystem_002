@@ -26,7 +26,7 @@ update-frequency: medium
 - 予備の Pi4 を数台と、交換用 SD カードを用意する。カードは旧カードと同容量が安全。Pi5 の USB カードリーダーか、SSD 起動の Pi5 の空き SD スロットを使う。根拠: [fleet-100-scale-gap-execplan.md「5番 端末の使い捨て化」](../plans/fleet-100-scale-gap-execplan.md#5番-端末の使い捨て化照合項目2)、[pi4-sd-card-backup.md:43](./pi4-sd-card-backup.md#L43)。
 - 予備機・空カード・使用禁止カードを分け、ラベルを用意する。予備の保管場所と担当者を事前に決め、下欄へ記入する。保管場所の既定はない。根拠: [pi4-sd-card-backup.md:45,60](./pi4-sd-card-backup.md#L45)、[fleet-100-scale-gap-execplan.md「5番 端末の使い捨て化」](../plans/fleet-100-scale-gap-execplan.md#5番-端末の使い捨て化照合項目2)。
 - Pi5 SSD に対象ホストの最新の週次バックアップがあることを確認する。週次タイマーは導入だけでは有効にならない。バックアップ対象外の端末もある。確認・有効化は既存手順に従う。根拠: [pi4-sd-card-backup.md:24–39](./pi4-sd-card-backup.md#L24)。
-- 対象の inventory ホスト名、設置場所、status-agent の clientId、接続先を控える。ホスト名と clientId は別の値。接続先はネットワーク設定から解決する。例は `raspi4-kensaku-02` と `raspi4-kensaku-02-kiosk1`。秘密値は記録しない。根拠: [infrastructure/ansible/inventory.yml:482–492](../../infrastructure/ansible/inventory.yml#L482)、[同:320–329](../../infrastructure/ansible/inventory.yml#L320)。
+- 対象の inventory ホスト名、設置場所、status-agent の clientId、接続先を控える。ホスト名と clientId は別の値。接続先はネットワーク設定から解決する。例は `raspi4-kensaku-02` と `raspi4-kensaku-02-kiosk1`。秘密値は記録しない。根拠: [inventory.yml の raspi4-kensaku-02](../../infrastructure/ansible/inventory.yml#L546-L562)。
 - C 用の鍵交換は管理者が準備する。対象 UUID、配布する新しい鍵、承認済みの release と成果物を揃える。鍵の値を現場の記録へ書かない。DB 交換前に1台分の配布が開始できることを確認する。根拠: [security-client-key-rotation-phase-b.md:99–110,143–158](../plans/security-client-key-rotation-phase-b.md#L99)。
 
 ```text
@@ -83,7 +83,7 @@ update-frequency: medium
    sudo tailscale up --advertise-tags=tag:kiosk
    ```
 
-   新ノードの接続先は管理者が inventory のネットワーク設定と照合する。名前だけで同一ノードと判断しない。接続先設定の既存注記: [infrastructure/ansible/inventory.yml:320–329](../../infrastructure/ansible/inventory.yml#L320)。SSH の旧識別も残るため「足りないもの」を参照。
+   新ノードの接続先は管理者が inventory のネットワーク設定と照合する。名前だけで同一ノードと判断しない。接続先の定義: [group_vars/all.yml のネットワーク設定](../../infrastructure/ansible/group_vars/all.yml#L26-L49)。SSH の旧識別も残るため「足りないもの」を参照。
 4. **Pi5 で client key を交換（準備済みで3分枠）**。旧機の隔離と新ノードの到達を確認してから、管理者が実施する。新しい値は既存の鍵管理・レビュー・CI・配布の手順で用意する。DB バックアップを取る。旧値と新値を表示せず環境変数へ渡す。Pi5 で既存スクリプトのヘッダーに従い dry-run の件数を確認し、本実行する。対象はホスト名や clientId ではなく `ClientDevice` の UUID。DB が先、対象1台の標準更新が後。根拠: [rotate-client-key.sh:2–12](../../scripts/security/rotate-client-key.sh#L2)、[security-client-key-rotation-phase-b.md:99–110,143–158](../plans/security-client-key-rotation-phase-b.md#L99)。Phase A の調査だけでは鍵は変わらない: [phase-a.md:98–104](../plans/security-client-key-rotation-phase-a.md#L98)。
 5. **新しい鍵を配布・確認（9分枠）**。「共通の成功確認」を行う。旧キーの kiosk API 要求が HTTP 401、新キーで通常操作が成功、管理画面の端末行が1件であることを管理者が確認する。値を記録しない。旧機は再起動しない。根拠: [security-client-key-rotation-phase-b.md:154–158](../plans/security-client-key-rotation-phase-b.md#L154)。失敗時に旧鍵へ戻す通常の復旧手順は、旧機の鍵も再び有効にする。隔離を保証できなければ適用せず停止する。通常の復旧手順の参照元: [同:162–164](../plans/security-client-key-rotation-phase-b.md#L162)。
 
@@ -106,7 +106,7 @@ status-agent と業務用 unit はこの導入で Ansible が設置する。返�
 
 ## 共通の成功確認
 
-1. **対象1台の標準更新を行う**。管理者が成功済み CI の対象 SHA と成果物を確定する。以下は既存の書式。`PATTERN` は対象の exact ホスト名1つへ、`<branch>` は承認済みの配布対象へ置き換える。plan の対象・SHA・成果物を照合する。C では DB 交換前にも配布可能なことを確認する。鍵を含む Pi4 ファイルが配布対象外なら進めない。根拠: [deployment.md:93–113](../guides/deployment.md#L93)、[security-client-key-rotation-phase-b.md:104–106,131](../plans/security-client-key-rotation-phase-b.md#L104)。
+1. **対象1台の標準更新を行う**。管理者が成功済み CI の対象 SHA と成果物を確定する。以下は既存の書式。`PATTERN` は対象の exact ホスト名1つへ、`<branch>` は承認済みの配布対象へ置き換える。plan の対象・SHA・成果物を照合する。C では DB 交換前にも配布可能なことを確認する。鍵を含む Pi4 ファイルが配布対象外なら進めない。根拠: [事故を防ぐ標準順序](../guides/deployment.md#事故を防ぐ標準順序)、[security-client-key-rotation-phase-b.md:104–106,131](../plans/security-client-key-rotation-phase-b.md#L104)。
 
    ```bash
    scripts/update-all-clients.sh <branch> infrastructure/ansible/inventory.yml --print-plan --limit PATTERN
@@ -114,12 +114,12 @@ status-agent と業務用 unit はこの導入で Ansible が設置する。返�
    scripts/update-all-clients.sh --status RUN_ID --inventory infrastructure/ansible/inventory.yml
    ```
 
-   返された runId だけを追う。除外されたホストは成功に数えない。status、recap、health、rollback の結果を確認する。根拠: [deployment.md:60–62,103–113](../guides/deployment.md#L60)。
+   返された runId だけを追う。除外されたホストは成功に数えない。status、recap、health、rollback の結果を確認する。根拠: [事故を防ぐ標準順序](../guides/deployment.md#事故を防ぐ標準順序)。
 2. **画面と NFC を確認する**。キオスク画面が表示され、NFC を1回読み取って通常の操作ができることを確認する。根拠: [pi4-sd-card-backup.md:60](./pi4-sd-card-backup.md#L60)。
 3. **heartbeat を確認する**。`/admin/clients` で対象 clientId の最終受信時刻が進むことを確認する。C では同じ端末行が維持されていることも確認する。根拠: [pi4-sd-card-backup.md:55](./pi4-sd-card-backup.md#L55)、[security-client-key-rotation-phase-b.md:158](../plans/security-client-key-rotation-phase-b.md#L158)。
 4. **終了を記録する**。旧カード・旧機の隔離、終了時刻、実測時間、deploy runId と確認結果を残す。根拠: [pi4-sd-card-backup.md:45,60](./pi4-sd-card-backup.md#L60)、[security-client-key-rotation-phase-b.md:154–158](../plans/security-client-key-rotation-phase-b.md#L154)。
 
-復元した端末は既設扱い。初回導入を使わない。空の新規 Chromium キオスクだけが初回導入の対象。OS Desktop、Docker Compose、SSH/sudo、ネットワーク、登録、Desktop Autologin 等を先に整える。既存の初回登録と導入は [deployment.md:64–89](../guides/deployment.md#L64) に従う。これは共通イメージや自動登録の代わりにはならない。
+復元した端末は既設扱い。初回導入を使わない。空の新規 Chromium キオスクだけが初回導入の対象。OS Desktop、Docker Compose、SSH/sudo、ネットワーク、登録、Desktop Autologin 等を先に整える。既存の初回登録と導入は [空のPi4キオスクへの初回導入](../guides/deployment.md#空のpi4キオスクへの初回導入) に従う。これは共通イメージや自動登録の代わりにはならない。
 
 ## 訓練
 
