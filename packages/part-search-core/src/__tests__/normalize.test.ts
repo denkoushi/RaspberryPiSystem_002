@@ -7,6 +7,10 @@ import {
 } from '../normalize.js';
 
 describe('normalizePartSearchQuery', () => {
+  it('removes spacing voice marks without inserting word boundaries', () => {
+    expect(normalizePartSearchQuery('ハ゛ネ　ハ゜イフ゜')).toBe(normalizePartSearchQuery('ﾊﾞﾈ ﾊﾟｲﾌﾟ'));
+  });
+
   it('unifies hiragana to katakana', () => {
     expect(normalizePartSearchQuery('てすと')).toBe('テスト');
     expect(normalizePartSearchQuery('テスト')).toBe('テスト');

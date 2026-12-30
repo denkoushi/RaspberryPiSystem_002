@@ -11,7 +11,8 @@ const row: LocalPurchaseRow = { purchaseOrderNo: '000123', seiban: 'FS1', purcha
 
 describe('independent purchase display data', () => {
   it('round trips base fields without derived display values', () => {
-    expect(unpackBasePurchase(packBasePurchase({ ...row, masterPartName: 'stale', machineName: 'stale' }))).toEqual(row);
+    const stale: LocalPurchaseRow = { ...row, masterPartName: 'stale', machineName: 'stale', plannedStartDate: '2026-11-03' };
+    expect(unpackBasePurchase(packBasePurchase(stale))).toEqual(row);
   });
   it('keeps match-key / normalized-code / normalized-name priority and earliest dates within each match', () => {
     const enrichment: PurchaseEnrichmentTuple[] = [

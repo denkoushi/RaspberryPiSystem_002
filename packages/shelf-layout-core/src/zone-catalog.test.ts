@@ -162,6 +162,12 @@ describe('validateAdjacentRectangle edge cases', () => {
 });
 
 describe('areOrthogonallyAdjacent', () => {
+  it.each([[-3, 0, 3], [6, 9, 3], [0.5, 1.5, 3], [0, 1, 2.5]])(
+    'rejects invalid cells or grid size (%s, %s, %s)', (a, b, size) => {
+      expect(areOrthogonallyAdjacent(a, b, size)).toBe(false);
+    }
+  );
+
   it('accepts edge neighbours only', () => {
     expect(areOrthogonallyAdjacent(0, 1, 3)).toBe(true);
     expect(areOrthogonallyAdjacent(0, 3, 3)).toBe(true);

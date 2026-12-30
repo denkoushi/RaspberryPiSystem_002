@@ -44,6 +44,11 @@ export function validateAdjacentRectangle(
 
 /** 2 セルが辺で隣接しているか */
 export function areOrthogonallyAdjacent(a: number, b: number, gridSize: number): boolean {
+  if (!Number.isInteger(gridSize) || gridSize < 1) return false;
+  const cellCount = gridSize * gridSize;
+  if (!Number.isInteger(a) || a < 0 || a >= cellCount || !Number.isInteger(b) || b < 0 || b >= cellCount) {
+    return false;
+  }
   const pa = indexToRc(a, gridSize);
   const pb = indexToRc(b, gridSize);
   const dr = Math.abs(pa.r - pb.r);

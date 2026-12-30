@@ -168,7 +168,8 @@ export function toPartSearchComparable(value: string): string {
  * - 濁点・半濁点・長音を吸収（DB `translate` と対）
  */
 export function normalizePartSearchQuery(input: string): string {
-  let s = input.normalize('NFKC').trim();
+  // NFKC turns spacing dakuten and handakuten into a space plus a combining mark.
+  let s = input.replace(/[゛゜]/g, '').normalize('NFKC').trim();
   s = replaceHiraganaYoonWithKatakana(s);
   s = mapSmallKanaToOrdinary(s);
   s = hiraganaToKatakana(s);
