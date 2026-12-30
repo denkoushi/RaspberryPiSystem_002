@@ -15,7 +15,7 @@ import {
   toRetrievalEnrichment,
   verifyEvidence,
 } from './enrichment-contract.mjs';
-import { ENRICHMENT_MAX_TOKENS, withinWindow } from './enrichment-dgx.mjs';
+import { ENRICHMENT_MAX_TOKENS, requestEnrichment, withinWindow } from './enrichment-dgx.mjs';
 import {
   MAX_CONTENT_ATTEMPTS, selectRecords, needsEnrichment, readIdAllowlist, runEnrichmentBatch,
 } from './enrichment-runner.mjs';
@@ -495,4 +495,17 @@ test('the retrieval worker attaches the agreed enrichment shape when a store ent
 test('enrichment excludes rank-only API rows and snapshot records', () => {
   const hidden = { id: 'material', bodyText: 'private material' };
   assert.deepEqual(selectRecords([...records, { ...hidden, kind: 'procedure_material' }, { ...hidden, sourceId: 'procedure_material' }]), records);
+});
+
+test('a stalled enrichment body does not trigger a second inference without the schema', async () => {
+  let calls = 0;
+  const result = await requestEnrichment({
+    settings: batchSettings(), systemPrompt: 'test', recordText: 'record',
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: true, text: async () => { throw new DOMException('deadline', 'TimeoutError'); } };
+    },
+  });
+  assert.equal(result.errorClass, 'timeout');
+  assert.equal(calls, 1);
 });

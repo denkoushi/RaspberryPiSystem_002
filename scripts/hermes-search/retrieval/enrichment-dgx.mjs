@@ -89,6 +89,7 @@ async function postChat(fetchFn, settings, messages, guided) {
     };
   }
   let response;
+  let raw;
   try {
     response = await fetchFn(`${settings.origin.replace(/\/$/u, '')}/v1/chat/completions`, {
       method: 'POST',
@@ -101,11 +102,11 @@ async function postChat(fetchFn, settings, messages, guided) {
       },
       body: JSON.stringify(body),
     });
+    raw = await response.text();
   } catch (error) {
     return { ok: false, errorClass: error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'timeout' : 'transport', latencyMs: Date.now() - started };
   }
   if (!response.ok) {
-    await response.text().catch(() => '');
     return {
       ok: false,
       unsupported: guided && response.status === 400,
@@ -116,7 +117,7 @@ async function postChat(fetchFn, settings, messages, guided) {
   }
   let payload;
   try {
-    payload = JSON.parse(await response.text());
+    payload = JSON.parse(raw);
   } catch {
     return { ok: false, errorClass: 'invalid_json', latencyMs: Date.now() - started };
   }

@@ -323,3 +323,37 @@ test('obsolete mail vectors cannot rank or consume the material re-embedding bud
   assert.equal(next.deferred, 0);
   assert.deepEqual((await readDenseStore(storePath)).map(entry => entry.id), ['material:1', 'material:2']);
 });
+
+test('duplicate DGX indices retry individually without storing a partial batch twice', async () => {
+  const storePath = path.join(await mkdtemp(path.join(tmpdir(), 'dense-dgx-')), 'store.bin');
+  const records = ['a', 'b'].map((id) => ({ id, condition: id }));
+  const { embed } = createDgxEmbedder({
+    baseUrl: 'http://127.0.0.1:9',
+    fetchImpl: async (_, options) => Response.json({
+      data: JSON.parse(options.body).input.map(() => ({ index: 0, embedding: Array.from(vector(1)) })),
+    }),
+  });
+  const result = await refreshDenseIndex({ records, bodyFields, storePath, embed });
+  assert.equal(result.embedded, 2);
+  assert.deepEqual((await readDenseStore(storePath)).map((entry) => entry.id), ['a', 'b']);
+});
+
+test('DGX rejects invalid indices and values outside finite Float32 range, but accepts reordered rows', async () => {
+  const row = (index, value) => ({ index, embedding: [value, ...Array(DGX_EMBED_DIM - 1).fill(0)] });
+  const embedRows = (data) => createDgxEmbedder({
+    baseUrl: 'http://127.0.0.1:9', fetchImpl: async () => Response.json({ data }),
+  }).embed(data.map(() => 'doc'));
+  for (const invalid of [row(null, 1), row(0, null), row(0, '1'), row(0, 1e100)]) {
+    await assert.rejects(embedRows([invalid]), { code: 'failed' });
+  }
+  const ordered = await embedRows([row(1, 2), row(0, 1)]);
+  assert.deepEqual(ordered.map((v) => v[0]), [1, 2]);
+});
+
+test('a timeout reading the embedding body retains the timeout fallback reason', async () => {
+  const { embed } = createDgxEmbedder({
+    baseUrl: 'http://127.0.0.1:9',
+    fetchImpl: async () => ({ ok: true, text: async () => { throw new DOMException('deadline', 'AbortError'); } }),
+  });
+  await assert.rejects(embed(['query'], { role: 'query' }), { code: 'timeout' });
+});

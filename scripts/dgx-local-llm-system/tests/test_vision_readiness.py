@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -59,7 +61,6 @@ class VisionReadinessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "manifest.json"
             log_path = Path(tmp) / "llama-server.log"
-            log_path.write_text("started pid=1\n", encoding="utf-8")
             manifest.write_text(
                 json.dumps(
                     {
@@ -74,9 +75,19 @@ class VisionReadinessTests(unittest.TestCase):
                 encoding="utf-8",
             )
             profile = load_model_profile_manifest(manifest)
-            ready, reason = assess_runtime_readiness(profile, llama_log_path=str(log_path))
-            self.assertEqual(ready, ("text",))
-            self.assertEqual(reason, "mmproj_missing")
+            for content in ("started pid=1\n", "mmproj=  \n", "no_mmproj=1\n"):
+                with self.subTest(content=content):
+                    log_path.write_text(content, encoding="utf-8")
+                    self.assertEqual(
+                        assess_runtime_readiness(profile, llama_log_path=str(log_path)),
+                        (("text",), "mmproj_missing"),
+                    )
+            for unavailable in (Path(tmp), Path(tmp) / "missing.log"):
+                with self.subTest(path=unavailable):
+                    self.assertEqual(
+                        assess_runtime_readiness(profile, llama_log_path=str(unavailable)),
+                        (("text",), "mmproj_missing"),
+                    )
 
     def test_green_with_mmproj_in_start_env_is_vision_ready(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -101,6 +112,27 @@ class VisionReadinessTests(unittest.TestCase):
             )
             self.assertEqual(ready, ("text", "vision"))
             self.assertEqual(reason, "mmproj_configured")
+
+    def test_launcher_separates_detected_mmproj_from_unfinished_log_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log_path = root / "llama-server.log"
+            log_path.write_text("unfinished", encoding="utf-8")
+            mmproj = root / "mmproj-F16.gguf"
+            mmproj.touch()
+            subprocess.run(
+                ["bash", str(MODULE_DIR / "start-llama-server.sh")],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "LLAMA_SERVER_BIN": "true",
+                    "LLAMA_SERVER_MODEL": str(root / "model.gguf"),
+                    "LLAMA_SERVER_LOG_PATH": str(log_path),
+                    "LLAMA_SERVER_PID_PATH": str(root / "llama-server.pid"),
+                },
+                check=True,
+                capture_output=True,
+            )
+            self.assertIn(f"mmproj={mmproj}", log_path.read_text(encoding="utf-8").splitlines())
 
     def test_green_with_mmproj_in_log_is_vision_ready(self):
         with tempfile.TemporaryDirectory() as tmp:

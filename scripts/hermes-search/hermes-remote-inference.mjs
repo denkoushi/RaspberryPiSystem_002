@@ -19,7 +19,13 @@ export function throughEgress(proxyOrigin) {
         chunks.push(chunk);
       });
       response.on('error',reject);
-      response.on('end',()=>resolve(new Response(Buffer.concat(chunks),{status:response.statusCode})));
+      response.on('end',()=>{
+        try {
+          resolve(new Response(size ? Buffer.concat(chunks) : null,{status:response.statusCode}));
+        } catch (error) {
+          reject(error);
+        }
+      });
     });
     request.on('error',reject);
     request.end(options.body);
