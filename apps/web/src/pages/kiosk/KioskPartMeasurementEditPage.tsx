@@ -12,6 +12,7 @@ import { useHermesPageContext } from '../../components/hermes/HermesPageContext'
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
+import { DEFAULT_UNSAVED_NAVIGATION_MESSAGE } from '../../features/navigation/useUnsavedChangesGuard';
 import * as editHelpers from '../../features/part-measurement/kioskPartMeasurementEditHelpers';
 import { KioskPartMeasurementEditTopStrip } from '../../features/part-measurement/KioskPartMeasurementEditTopStrip';
 import { KioskPartMeasurementSessionSheetCards } from '../../features/part-measurement/KioskPartMeasurementSessionSheetCards';
@@ -42,7 +43,11 @@ export function KioskPartMeasurementEditPage() {
   const lastNfcKeyRef = useRef<string | null>(null);
   const lockedTagRef = useRef<{ sheetId: string; uid: string } | null>(null); // 編集ロック中に読んだ社員証。引き継ぎ後に反映する
   const scheduledSaveRef = useRef<{ timer: ReturnType<typeof setTimeout>; send: () => void } | null>(null);
-  const editView = useMemo(() => ({ sheetId, savedCells: new Map<string, string | null | undefined>() }), [sheetId]);
+  const editView = useMemo(() => ({
+    sheetId,
+    unsaved: null as { quantity: number | null; cells: Record<string, string> } | null,
+    savedCells: new Map<string, string | null | undefined>()
+  }), [sheetId]);
   const activeViewRef = useRef<typeof editView | null>(null);
   const isCurrentView = useCallback(() => activeViewRef.current === editView, [editView]);
 
@@ -60,6 +65,7 @@ export function KioskPartMeasurementEditPage() {
   const pendingSavesRef = useRef(new Map<string, Promise<void>>());
   const saveGenerationRef = useRef(new Map<string, number>()); // 手動保存が並んだら、未送信の自動保存は送らない
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const takeScheduledSave = useCallback(() => {
     const scheduled = scheduledSaveRef.current;
     if (scheduled) clearTimeout(scheduled.timer);
@@ -72,6 +78,7 @@ export function KioskPartMeasurementEditPage() {
     takeScheduledSave()?.send();
     setSheet(null);
     setSession(null);
+    setLeaving(false);
     return () => { activeViewRef.current = null; };
   }, [editView, takeScheduledSave]);
 
@@ -99,9 +106,10 @@ export function KioskPartMeasurementEditPage() {
   }, [editView]);
 
   const syncCellsFromSheet = useCallback((s: PartMeasurementSheetDto) => {
+    editView.unsaved = null;
     setCellValues(syncSavedCells(s));
     setQuantityInput(s.quantity != null ? String(s.quantity) : '');
-  }, [syncSavedCells]);
+  }, [editView, syncSavedCells]);
 
   const load = useCallback(async () => {
     if (!sheetId) return;
@@ -138,7 +146,7 @@ export function KioskPartMeasurementEditPage() {
   }, [sheet, sheetId, navigate]);
 
   const { cards, lifecycleButton, csvButton, locked, reportLock } = usePartMeasurementSheetActions({
-    sheetId, status: sheet?.status, clientKey, busy, setBusy, setMessage, load,
+    sheetId, status: sheet?.status, clientKey, busy: busy || leaving, setBusy, setMessage, load,
     runDraftAction: async (action) => {
       if (!sheetId || autosavePausedRef.current.has(sheetId)) return;
       autosavePausedRef.current.add(sheetId);
@@ -188,6 +196,7 @@ export function KioskPartMeasurementEditPage() {
           { quantity: qty, results: results.length > 0 ? results : undefined },
           clientKey
         );
+        if (editView.unsaved?.cells === cells && editView.unsaved.quantity === qty) editView.unsaved = null;
         syncSavedCells(updated);
         if (!isCurrentView() || updated.id !== sheetId) return;
         setSheet(updated);
@@ -211,6 +220,7 @@ export function KioskPartMeasurementEditPage() {
     takeScheduledSave();
     const items = sheet.template?.items ?? [];
     const n = editHelpers.parseQuantityInput(quantity);
+    editView.unsaved = { quantity: n, cells };
     if (items.length === 0 || n === null) return;
 
     const generation = saveGenerationRef.current.get(sheet.id) ?? 0;
@@ -219,7 +229,7 @@ export function KioskPartMeasurementEditPage() {
         if (autosavePausedRef.current.has(sheet.id) || (saveGenerationRef.current.get(sheet.id) ?? 0) !== generation) return;
         try {
           await flushPatchSheet(sheet.id, n, cells, items);
-          if (isCurrentView()) setMessageState((prev) => prev?.autosave ? null : prev);
+          if (isCurrentView() && !editView.unsaved) setMessageState((prev) => prev?.autosave ? null : prev);
         } catch (e: unknown) {
           if (!isCurrentView() || autosavePausedRef.current.has(sheet.id)) return;
           const err = e as { response?: { data?: { message?: string } } };
@@ -316,6 +326,11 @@ export function KioskPartMeasurementEditPage() {
     setMessage(null);
   };
 
+  const cancelPendingAutosaves = (id: string) => {
+    takeScheduledSave();
+    saveGenerationRef.current.set(id, (saveGenerationRef.current.get(id) ?? 0) + 1);
+  };
+
   const handleManualSave = async () => {
     if (!sheet || sheet.status !== 'DRAFT') return;
     const items = sheet.template?.items ?? [];
@@ -324,8 +339,7 @@ export function KioskPartMeasurementEditPage() {
     setBusy(true);
     setMessage(null);
     try {
-      takeScheduledSave();
-      saveGenerationRef.current.set(sheet.id, (saveGenerationRef.current.get(sheet.id) ?? 0) + 1);
+      cancelPendingAutosaves(sheet.id);
       await queueSave(sheet.id, () => flushPatchSheet(sheet.id, n, cellValues, items));
       if (isCurrentView()) setMessage('保存しました。');
     } catch (e: unknown) {
@@ -369,33 +383,55 @@ export function KioskPartMeasurementEditPage() {
     }
   };
 
-  const readOnly = locked || (sheet != null && autosavePausedRef.current.has(sheet.id)) ||
+  const saveBeforeLeaving = async () => {
+    if (busy || leaving) return false;
+    if (sheet?.status !== 'DRAFT' || !editView.unsaved) return true;
+    if (locked || templateItems.length === 0) {
+      if (!window.confirm(DEFAULT_UNSAVED_NAVIGATION_MESSAGE)) return false;
+      cancelPendingAutosaves(sheet.id);
+      return true;
+    }
+    if (editView.unsaved.quantity === null) {
+      setMessageState({ text: '個数は0〜2000の整数で入力してください。', autosave: true });
+      return false;
+    }
+    setLeaving(true);
+    try {
+      const pending = pendingSavesRef.current.get(sheet.id);
+      if (scheduledSaveRef.current || !pending) await handleManualSave();
+      else await pending;
+      return isCurrentView() && !editView.unsaved;
+    } finally {
+      if (isCurrentView()) setLeaving(false);
+    }
+  };
+
+  const readOnly = leaving || locked || (sheet != null && autosavePausedRef.current.has(sheet.id)) ||
     ['FINALIZED', 'CANCELLED', 'INVALIDATED'].includes(sheet?.status ?? '');
   const scheduleFkojun = (location.state as { fkojun?: string | null } | null)?.fkojun;
 
   const canAppendAnotherTemplate = Boolean(session && !session.completedAt);
 
   const goAppendTemplatePick = async () => {
-    if (!sheet || !session) return;
+    if (!sheet || !session || !await saveBeforeLeaving()) return;
     const rc = sheet.resourceCdSnapshot?.trim() ?? '';
     if (!rc) {
       setMessage('資源CDのスナップショットがありません。一覧から開き直してください。');
       return;
     }
-    setBusy(true);
+    setLeaving(true);
     try {
       const state = await editHelpers.buildAppendTemplatePickState({ sheet, session, resourceCd: rc, scheduleFkojun, clientKey });
       if (!isCurrentView()) return;
-      if (!state) {
-        setMessage('日程の工順を特定できません。生産スケジュールから開き直してください。');
+      if (state) {
+        await navigate('/kiosk/part-measurement/template/pick', { state });
         return;
       }
-      void navigate('/kiosk/part-measurement/template/pick', { state });
+      setMessage('日程の工順を特定できません。生産スケジュールから開き直してください。');
     } catch {
       if (isCurrentView()) setMessage('日程の照会に失敗しました。');
-    } finally {
-      if (isCurrentView()) setBusy(false);
     }
+    if (isCurrentView()) setLeaving(false);
   };
 
   if (!sheetId) {
@@ -410,8 +446,9 @@ export function KioskPartMeasurementEditPage() {
         <KioskPartMeasurementSessionSheetCards
           session={session}
           activeSheetId={sheet.id}
-          onSelectSheet={(id) => {
-            if (id !== sheetId) void navigate(`/kiosk/part-measurement/edit/${id}`, { state: location.state });
+          onSelectSheet={async (id) => {
+            if (id === sheetId || !await saveBeforeLeaving()) return;
+            void navigate(`/kiosk/part-measurement/edit/${id}`, { state: location.state });
           }}
         />
       ) : null}
@@ -420,7 +457,7 @@ export function KioskPartMeasurementEditPage() {
         actions={
           <>
             {lifecycleButton}
-            <Button type="button" variant="secondary" onClick={() => void navigate('/kiosk/part-measurement')}>
+            <Button type="button" variant="secondary" disabled={busy || leaving} onClick={async () => { if (await saveBeforeLeaving()) void navigate('/kiosk/part-measurement'); }}>
               一覧へ
             </Button>
             {canAppendAnotherTemplate ? (
@@ -428,13 +465,13 @@ export function KioskPartMeasurementEditPage() {
                 type="button"
                 variant="secondary"
                 onClick={() => void goAppendTemplatePick()}
-                disabled={busy || !sheet}
+                disabled={busy || leaving || !sheet}
               >
                 別テンプレを追加
               </Button>
             ) : null}
             {sheet?.status === 'DRAFT' ? (
-              <Button type="button" variant="secondary" className="min-h-11" onClick={() => void handleManualSave()} disabled={busy}>
+              <Button type="button" variant="secondary" className="min-h-11" onClick={() => void handleManualSave()} disabled={busy || leaving}>
                 手動保存
               </Button>
             ) : null}
@@ -560,7 +597,7 @@ export function KioskPartMeasurementEditPage() {
 
           {sheet.status === 'DRAFT' ? (
             <div className="flex shrink-0 flex-wrap gap-2">
-              <Button type="button" variant="primary" onClick={() => void handleFinalize()} disabled={busy}>
+              <Button type="button" variant="primary" onClick={() => void handleFinalize()} disabled={busy || leaving}>
                 確定
               </Button>
             </div>

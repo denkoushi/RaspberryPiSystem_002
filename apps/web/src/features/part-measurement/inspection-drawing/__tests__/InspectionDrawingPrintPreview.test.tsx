@@ -75,6 +75,15 @@ describe('InspectionDrawingPrintPreview', () => {
     expect(table.getAllByTestId('inspection-print-measurement-value-boxes')).toHaveLength(2);
   });
 
+  it('audit: reports a drawing decode error instead of staying in the loading state', () => {
+    render(<InspectionDrawingPrintPreview viewModel={viewModel} imageUrl="blob:broken-drawing" />);
+    const probe = document.querySelector('img[src="blob:broken-drawing"]');
+    expect(probe).toBeInTheDocument();
+    fireEvent.error(probe!);
+    expect(screen.queryByRole('button', { name: '図面読込中…' })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
   it('shows a loading error instead of waiting forever when ZXing fails', async () => {
     vi.spyOn(zxingReader, 'loadZxingLibrary').mockRejectedValueOnce(new Error('offline'));
     render(<InspectionDrawingPrintPreview viewModel={viewModel} imageUrl={INSPECTION_DRAWING_PREVIEW_IMAGE_URL} />);

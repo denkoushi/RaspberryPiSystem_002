@@ -188,6 +188,8 @@ export const createAssemblyLotBodySchema = z
 export const recordTorqueBodySchema = z.object({
   value: z.coerce.number(),
   source: z.enum(['manual', 'mock']).default('manual'),
+  expectedBoltId: z.string().guid().optional(),
+  expectedRecordCount: z.number().int().nonnegative().optional(),
   rawPayload: z.unknown().optional()
 });
 

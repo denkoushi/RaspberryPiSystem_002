@@ -16,6 +16,31 @@ function source() {
     findPurchaseOrderLookupRows: vi.fn(() => Promise.resolve([purchase])) };
 }
 describe('shared slip verification', () => {
+  it.each([
+    [schedule.fhincd, 'match'],
+    ['OTHER', 'different_part'],
+    ['0000000001', 'part_required']
+  ])('checks the scanned part on a multi-part 製番 even when a different part sorts first: %s', async (part, reason) => {
+    const data = source();
+    data.listScheduleRowsByFseiban.mockResolvedValue([{ ...schedule, rowId: 'first', fhincd: 'OTHER' }, schedule]);
+    const result = await verifySlipMatch({ ...input, actualOrderBarcodeRaw: '', actualFseibanRaw: 'FS1', actualPartBarcodeRaw: part }, data);
+    expect(result).toMatchObject({ ok: reason === 'match', reason, actualResolvedBy: 'fseiban' });
+    expect(data.findPurchaseOrderLookupRows).not.toHaveBeenCalled();
+  });
+
+  it('rejects the same part code and name from a different purchase 製番', async () => {
+    const data = source();
+    data.findPurchaseOrderLookupRows.mockResolvedValue([{ ...purchase, seiban: 'FS2' }]);
+    expect(await verifySlipMatch(input, data)).toMatchObject({ ok: false, reason: 'different_seiban', actualResolvedBy: 'purchaseOrder' });
+  });
+
+  it('does not fall back to a matching purchase after resolving a conflicting product number', async () => {
+    const data = source();
+    data.listScheduleRowsByProductNo.mockImplementation(no => Promise.resolve(no === 'T1' ? [schedule] : [{ ...schedule, productNo: no, fhincd: 'OTHER' }]));
+    expect(await verifySlipMatch(input, data)).toMatchObject({ ok: false, reason: 'different_part', actualResolvedBy: 'productNo' });
+    expect(data.findPurchaseOrderLookupRows).not.toHaveBeenCalled();
+  });
+
   it('round-trips every wire column including normalized codes and joined fields', () => {
     expect(unpackPurchase(packPurchase(purchase))).toEqual(purchase);
     expect(unpackSchedule(packSchedule(schedule))).toEqual(schedule);

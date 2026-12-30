@@ -450,6 +450,7 @@ export class AssemblyWorkSessionService {
 
   async listSummary(params: {
     status?: 'in_progress' | 'completed' | 'cancelled' | 'all';
+    approval?: 'pending';
     limit?: number;
     productNo?: string;
     workId?: string;
@@ -470,9 +471,8 @@ export class AssemblyWorkSessionService {
     const sessions = await prisma.assemblyWorkSession.findMany({
       where: {
         ...(status ? { status } : {}),
-        workUnit: {
-          invalidatedAt: null
-        },
+        ...(params.approval === 'pending' ? { approval: null } : {}),
+        workUnit: { invalidatedAt: null },
         ...(productNo ? { productNo: { equals: productNo, mode: 'insensitive' } } : {}),
         ...(normalizedWorkId ? { workId: { equals: normalizedWorkId, mode: 'insensitive' } } : {})
       },
@@ -560,15 +560,20 @@ export class AssemblyWorkSessionService {
     actorDevice?: ClientDeviceOperationActor | null;
     value: number;
     inputSource: AssemblyTorqueInputSource;
+    expectedBoltId?: string;
+    expectedRecordCount?: number;
     rawPayload?: unknown;
   }): Promise<{ session: AssemblyWorkSessionDetail; outcome: AssemblyTorqueRecordOutcome }> {
-    if (!Number.isFinite(input.value)) {
-      throw new ApiError(400, 'トルク値が不正です');
-    }
+    if (!Number.isFinite(input.value)) throw new ApiError(400, 'トルク値が不正です');
     const now = new Date();
     const result = await runLockedAssemblyWorkSessionTransaction(input.sessionId, async (tx, session) => {
       assertClientDeviceOperationScope(input.actorDevice ?? null, session.clientDeviceId);
       if (session.status !== 'IN_PROGRESS') throw sessionStateConflict('この作業は入力できない状態です');
+      // NG ではボルトが進まないため、表示時点から記録が増えた場合も再送を受け付けない。
+      if ((input.expectedBoltId !== undefined && input.expectedBoltId !== session.currentBoltId) ||
+          (input.expectedRecordCount !== undefined && input.expectedRecordCount !== session.torqueRecords.length)) {
+        throw sessionStateConflict('締付記録が更新されました。現在の締付箇所を確認してください。');
+      }
       if (!session.currentAreaId || !session.currentBoltId) {
         throw new ApiError(409, '現在のエリアは完了しています。次工程へ進むか作業完了してください。');
       }

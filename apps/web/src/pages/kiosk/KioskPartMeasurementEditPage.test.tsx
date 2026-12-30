@@ -124,6 +124,78 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
   });
 
 
+  it('audit: flushes the edited cell on immediate return to the list', async () => {
+    const sheet = buildDraftSheet();
+    mocks.getSheet.mockResolvedValue({ sheet, session: null });
+    mocks.patchSheet.mockResolvedValue({ sheet, session: null });
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    vi.useFakeTimers();
+    fireEvent.change(cell, { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText('measurement list')).toBeInTheDocument();
+    expect(mocks.patchSheet).toHaveBeenCalledExactlyOnceWith('sheet-1', {
+      quantity: 2, results: [{ pieceIndex: 0, templateItemId: 'item-1', value: '11' }]
+    }, 'test-client');
+  });
+
+  it('keeps an edit when clearing the quantity cancels the pending save before leaving', async () => {
+    const { first } = mockTwoDraftSheets();
+    mocks.patchSheet.mockResolvedValue({ sheet: first, session: null });
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    vi.useFakeTimers();
+    fireEvent.change(cell, { target: { value: '11' } });
+    fireEvent.change(screen.getByLabelText('個数'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(screen.queryByText('measurement list')).not.toBeInTheDocument();
+    expect(mocks.patchSheet).not.toHaveBeenCalled();
+    expect(screen.getByText('個数は0〜2000の整数で入力してください。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /測定表2/ }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByLabelText('個数')).toHaveDisplayValue('');
+    fireEvent.change(screen.getByLabelText('個数'), { target: { value: '2' } });
+    expect(screen.getByDisplayValue('11')).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(mocks.patchSheet).toHaveBeenCalledExactlyOnceWith(first.id, {
+      quantity: 2, results: [{ pieceIndex: 0, templateItemId: 'item-1', value: '11' }]
+    }, 'test-client');
+    expect(screen.getByText('measurement list')).toBeInTheDocument();
+  });
+
+  it('waits for an autosave already sent before returning to the list', async () => {
+    const sheet = buildDraftSheet();
+    mocks.getSheet.mockResolvedValue({ sheet, session: null });
+    const finish = deferSave();
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    vi.useFakeTimers();
+    fireEvent.change(cell, { target: { value: '11' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    expect(cell).toBeDisabled();
+    expect(screen.queryByText('measurement list')).not.toBeInTheDocument();
+    await finish(sheet);
+    expect(mocks.patchSheet).toHaveBeenCalledOnce();
+    expect(screen.getByText('measurement list')).toBeInTheDocument();
+  });
+
+  it('keeps the last reading editable if the save before leaving fails', async () => {
+    mocks.getSheet.mockResolvedValue({ sheet: buildDraftSheet(), session: null });
+    mocks.patchSheet.mockRejectedValueOnce(new Error('offline'));
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    fireEvent.change(cell, { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    expect(await screen.findByText('保存に失敗しました。')).toBeInTheDocument();
+    expect(cell).toHaveValue('11');
+    expect(cell).toBeEnabled();
+    expect(screen.queryByText('measurement list')).not.toBeInTheDocument();
+  });
+
   it.each(['', '   '])('sends a cleared cell as null before finalizing: %j', async value => {
     const draft = buildDraftSheet();
     mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });
@@ -201,6 +273,44 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await screen.findByText('template picker');
     expect(JSON.parse(screen.getByTestId('route-state').textContent!).fkojun)
       .toBe(order === undefined ? '10' : order.trim() || null);
+  });
+
+  it.each(['success', 'ambiguous', 'offline'])('keeps the sheet locked from save through a delayed operation lookup (%s)', async outcome => {
+    const { first, session } = mockTwoDraftSheets();
+    const sheet = { ...first, resourceCdSnapshot: 'R001' };
+    mocks.getSheet.mockResolvedValue({ sheet, session });
+    const finishSave = deferSave();
+    let finishLookup!: () => void;
+    mocks.resolveTicket.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finishLookup = resolve; });
+      if (outcome === 'offline') throw new Error('offline');
+      const orders = outcome === 'ambiguous' ? [10, 20] : [10];
+      return { candidates: orders.map(fkojun => ({ fseiban: sheet.fseiban, fhincd: sheet.fhincd, fkojun })) };
+    });
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    const quantity = screen.getByLabelText('個数');
+    fireEvent.change(cell, { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: '別テンプレを追加' }));
+    await waitFor(() => expect(mocks.patchSheet).toHaveBeenCalledOnce());
+    expect(cell).toBeDisabled();
+    expect(mocks.resolveTicket).not.toHaveBeenCalled();
+    await finishSave(sheet);
+    expect(mocks.resolveTicket).toHaveBeenCalledOnce();
+    expect(cell).toBeDisabled();
+    expect(quantity).toBeDisabled();
+    expect(screen.queryAllByTitle('行コピー')).toHaveLength(0);
+    await act(async () => finishLookup());
+    if (outcome === 'success') {
+      expect(screen.getByText('template picker')).toBeInTheDocument();
+    } else {
+      expect(screen.getByText(outcome === 'offline'
+        ? '日程の照会に失敗しました。'
+        : '日程の工順を特定できません。生産スケジュールから開き直してください。')).toBeInTheDocument();
+      expect(cell).toBeEnabled();
+      expect(cell).toHaveValue('11');
+      expect(quantity).toBeEnabled();
+    }
   });
 
   it('does not finalize when the preceding save fails', async () => {
@@ -406,7 +516,7 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     expect(mocks.cancelSheet).not.toHaveBeenCalled();
   });
 
-  it('U41 keeps the new sheet active after a delayed save from the previous sheet', async () => {
+  it('U41 waits for the in-flight autosave before switching sheets', async () => {
     vi.useFakeTimers();
     const { first, second, session } = mockTwoDraftSheets();
     const finishSave = deferSave();
@@ -416,8 +526,10 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(mocks.patchSheet).toHaveBeenCalledOnce();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /測定表2/ })); });
-    expect(screen.getAllByDisplayValue('20')).toHaveLength(2);
+    expect(screen.getByDisplayValue('11')).toBeDisabled();
+    expect(mocks.getSheet).toHaveBeenCalledOnce();
     await finishSave(first);
+    expect(screen.getAllByDisplayValue('20')).toHaveLength(2);
     expect(screen.getByTestId('page-context')).toHaveTextContent('FH002');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '手動保存' })); });
     expect(mocks.patchSheet).toHaveBeenLastCalledWith(second.id, { quantity: 2, results: undefined }, 'test-client');
@@ -431,15 +543,97 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
     await act(async () => { render(pageTree()); });
     fireEvent.change(screen.getAllByDisplayValue('10')[0], { target: { value: '11' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /測定表2/ })); });
+    expect(mocks.getSheet).toHaveBeenCalledOnce();
+    await finishSave(first);
     fireEvent.change(screen.getAllByDisplayValue('20')[0], { target: { value: '21' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(mocks.patchSheet).toHaveBeenNthCalledWith(1, first.id, expect.objectContaining({
       results: expect.arrayContaining([expect.objectContaining({ pieceIndex: 0, value: '11' })]),
     }), 'test-client');
-    await finishSave(first);
     expect(mocks.patchSheet).toHaveBeenLastCalledWith(second.id, expect.objectContaining({
       results: expect.arrayContaining([expect.objectContaining({ pieceIndex: 0, value: '21' })]),
     }), 'test-client');
+  });
+
+  it.each([0, 600])('retains the edited sheet when a delayed save fails during a switch at %i ms', async delay => {
+    vi.useFakeTimers();
+    const { first } = mockTwoDraftSheets();
+    let fail!: (error: Error) => void;
+    mocks.patchSheet.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }))
+      .mockResolvedValueOnce({ sheet: first });
+    await act(async () => { render(pageTree()); });
+    fireEvent.change(screen.getAllByDisplayValue('10')[0], { target: { value: '11' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+    const next = screen.getByRole('button', { name: /測定表2/ });
+    await act(async () => { fireEvent.click(next); });
+    expect(mocks.patchSheet).toHaveBeenCalledOnce();
+    expect(mocks.getSheet).toHaveBeenCalledOnce();
+    await act(async () => { fail(new Error('offline')); });
+    expect(screen.getByText('保存に失敗しました。')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('11')).toBeEnabled();
+    await act(async () => { fireEvent.click(next); });
+    expect(mocks.patchSheet).toHaveBeenLastCalledWith(first.id, {
+      quantity: 2, results: [{ pieceIndex: 0, templateItemId: 'item-1', value: '11' }]
+    }, 'test-client');
+    expect(screen.getAllByDisplayValue('20')).toHaveLength(2);
+  });
+
+  it('allows explicit discard after a lock conflict without retrying the rejected edit', async () => {
+    mockTwoDraftSheets();
+    mocks.patchSheet.mockRejectedValue({ response: { status: 409, data: { errorCode: 'PART_MEASUREMENT_EDIT_LOCKED' } } });
+    render(pageTree());
+    fireEvent.change((await screen.findAllByDisplayValue('10'))[0], { target: { value: '11' } });
+    const back = screen.getByRole('button', { name: '一覧へ' });
+    fireEvent.click(back);
+    fireEvent.click(await screen.findByRole('button', { name: '閉じる' }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      await act(async () => { fireEvent.click(back); });
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(screen.getByDisplayValue('11')).toBeDisabled();
+      fireEvent.click(back);
+      expect(await screen.findByText('measurement list')).toBeInTheDocument();
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(mocks.patchSheet).toHaveBeenCalledOnce();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it('can switch sheets after discarding a blank quantity locked by an NFC conflict', async () => {
+    mockTwoDraftSheets();
+    mocks.patchSheet.mockRejectedValue({ response: { status: 409, data: { errorCode: 'PART_MEASUREMENT_EDIT_LOCKED' } } });
+    const view = render(pageTree());
+    fireEvent.change(await screen.findByLabelText('個数'), { target: { value: '' } });
+    mocks.nfcEvent = { uid: 'tag-b', timestamp: '2026-12-08T00:00:00Z' };
+    view.rerender(pageTree());
+    fireEvent.click(await screen.findByRole('button', { name: '閉じる' }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /測定表2/ }));
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(await screen.findAllByDisplayValue('20')).toHaveLength(2);
+      expect(mocks.patchSheet).toHaveBeenCalledOnce();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it('allows discarding a quantity change when the template has no items to save', async () => {
+    const sheet = buildDraftSheet();
+    sheet.template!.items = [];
+    mocks.getSheet.mockResolvedValue({ sheet, session: null });
+    render(pageTree());
+    fireEvent.change(await screen.findByLabelText('個数'), { target: { value: '3' } });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(await screen.findByText('measurement list')).toBeInTheDocument();
+      expect(mocks.patchSheet).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
   it('U42 sends the manual save after the in-flight autosave and drops the not-yet-sent one', async () => {

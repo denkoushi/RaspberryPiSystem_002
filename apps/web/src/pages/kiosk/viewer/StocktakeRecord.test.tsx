@@ -45,9 +45,9 @@ const getUserMedia = vi.fn();
 const stop = vi.fn();
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 
-function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = []) {
+function mount(targets: StocktakeTargetDto[], placements: HaizenOverviewRow[] = [], mailDomain: string | null = null) {
   const client = new QueryClient();
-  client.setQueryData(stocktakeTargetsQuery.queryKey, { targets, completed: 0, mailDomain: null });
+  client.setQueryData(stocktakeTargetsQuery.queryKey, { targets, completed: 0, mailDomain });
   client.setQueryData(['kiosk-viewer', 'server'], { placements: { rows: placements }, shelves: { shelves } });
   function Panel() {
     const query = useQuery({ ...stocktakeTargetsQuery, enabled: false });
@@ -152,6 +152,32 @@ describe('閲覧タブレットの棚卸記録', () => {
     expect(api.put).toHaveBeenLastCalledWith(root + '/record/count', { countedQuantity: 6 }, { timeout: 10_000 });
     await waitFor(() => expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeEnabled());
     expect(screen.getByRole('button', { name: '個数を入れる' })).toHaveTextContent('6');
+  });
+
+  it('keeps PDF blocked when an older count succeeds after a newer offline edit', async () => {
+    const connection = Object.assign(new EventTarget(), { type: 'wifi' });
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, connection });
+    let finish!: (value: unknown) => void;
+    vi.mocked(api.put).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ data: { ...part, countedQuantity: 5 } });
+    mount([{ ...part, countedQuantity: 3 }], [], 'example.com');
+    click(/スライドガイド/);
+    click('1つ増やす');
+    connection.type = 'none';
+    click('1つ増やす');
+    expect(screen.getByRole('alert')).toHaveTextContent('オフラインです');
+    connection.type = 'wifi';
+    finish({ data: { ...part, countedQuantity: 4 } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeEnabled());
+    expect(api.put).toHaveBeenCalledOnce();
+    click('一覧');
+    expect(screen.getByRole('button', { name: 'PDF をメール' })).toBeDisabled();
+    click(/スライドガイド/);
+    click('1つ増やす');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'この記録を消す' })).toBeEnabled());
+    expect(api.put).toHaveBeenLastCalledWith(root + '/record/count', { countedQuantity: 5 }, { timeout: 10_000 });
+    click('一覧');
+    expect(screen.getByRole('button', { name: 'PDF をメール' })).toBeEnabled();
   });
 
   it('リンクが none なら個数を送らずオフラインを表示する', () => {

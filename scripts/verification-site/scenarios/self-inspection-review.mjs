@@ -1,4 +1,4 @@
-// 自主検査の総点検(S1〜S13)。見つけて証拠を残すだけで、アプリは直さない。
+// 自主検査の総点検(S1〜S15)。見つけて証拠を残すだけで、アプリは直さない。
 // 使い方: site.sh run <この台本の絶対パス> [S1 S5 …](番号を付けるとその番号だけ。どの番号も単独で流せる)。
 // 使う製造order・図面・社員・計測機器は、すべて条件で DB と一覧から選ぶ。選べない番号は「流せず」(理由つきで落とす)。
 import { INSPECTIONS, closeAll, confirmed, dbValue, finish, itemsOf, ngValue, okValue, openDevice, pointButton, sql, until } from './lib.mjs';
@@ -505,6 +505,72 @@ await S('S13', '計測機器の使用前点検', async (id) => {
   await slotButtons(p).first().click();
   await p.waitForTimeout(800);
   expect((await panel()).includes('使用前点検済') || (await panel()).includes(a.mn), '保存した入力件に使用前点検の表示が無い');
+});
+
+// ================= S14 =================
+// 期待: 確認済みの公差外を別の公差外へ変更し、再入力を選んで別の件を往復しても確認は復活しない。
+await S('S14', '確定済み公差外の修正と入力件の往復', async id => {
+  const { dev, sid, items } = await newSession(id, { items: [1, 3], qty: [2, 10] });
+  const p = dev.page;
+  const first = ngValue(items[0]);
+  const changed = Number((first + 1).toFixed(3));
+  const saved = () => dbValue(sid, 1, { saved: true });
+  await fillAll(p, items, { ngFirst: true });
+  await saveButton(p).click();
+  await until('確認した値を確定', saved, value => value === first);
+  await until('次の入力件', () => slotLabel(p), t => t.startsWith('2 /'), 10_000);
+  const select = async index => {
+    const slot = slotButtons(p).nth(index);
+    await slot.click();
+    await until('入力件を選択', () => slot.getAttribute('aria-pressed'), pressed => pressed === 'true');
+  };
+  await select(0);
+  const input = field(p, '測定値（直接入力）');
+  await pointButton(p, 1).click();
+  await until('確定値を表示', () => input.inputValue(), value => Number(value) === first);
+  await typeValue(p, 1, changed);
+  await p.getByRole('dialog').getByRole('button', { name: '再入力' }).click();
+  expect(await saveButton(p).isDisabled(), '再入力を選んだのに保存できる');
+  await select(1);
+  await until('2件目の表示', () => input.inputValue(), value => value === '');
+  await select(0);
+  await pointButton(p, 1).click();
+  await until('修正値を表示', () => input.inputValue(), value => Number(value) === changed);
+  await until('公差外の状態', () => summaryOf(p, 1), text => /NG・(未確認|確認済み)/.test(text));
+  const acknowledged = (await summaryOf(p, 1)).includes('NG・確認済み');
+  const enabled = await saveButton(p).isEnabled();
+  note(id, '別件から戻った時の状態', { acknowledged, enabled, originalUnchanged: await saved() === first });
+  expect(!acknowledged && !enabled, '変更後の値に旧値の確認が復活した');
+});
+
+// ================= S15 =================
+// 期待: 確定済みの値の未同期修正を破棄する前に確認する。確認が出たら取り消す。
+await S('S15', '確定済みの測定値を修正して保存前に一覧へ戻る', async id => {
+  const { dev, sid, items } = await newSession(id, { items: [1, 3], qty: [2, 10] });
+  const p = dev.page;
+  const first = okValue(items[0]);
+  const changed = okValue(items[0], 0.75);
+  if (first === changed) throw new Error('流せず: 2つの異なる公差内の値が必要');
+  const saved = () => dbValue(sid, 1, { saved: true });
+  await fillAll(p, items);
+  await saveButton(p).click();
+  await until('1件目の確定', saved, value => value === first);
+  await until('次の入力件', () => slotLabel(p), t => t.startsWith('2 /'), 10_000);
+  await slotButtons(p).first().click();
+  await pointButton(p, 1).click();
+  const input = field(p, '測定値（直接入力）');
+  await until('確定値を表示', () => input.inputValue(), value => Number(value) === first);
+  await input.fill(String(changed));
+  await p.getByText('下書き 未同期', { exact: true }).waitFor({ timeout: 5000 });
+  let prompted = false;
+  p.once('dialog', async dialog => { prompted = true; await dialog.dismiss(); });
+  await p.getByRole('button', { name: '一覧へ', exact: true }).click();
+  await until('確認または一覧', async () => prompted || await p.getByRole('dialog').isVisible() || new URL(p.url()).pathname === INSPECTIONS);
+  const left = new URL(p.url()).pathname === INSPECTIONS;
+  const originalUnchanged = await saved() === first;
+  note(id, '未同期修正後の離脱', { left, originalUnchanged, prompted: prompted || await p.getByRole('dialog').isVisible() });
+  expect(!left, '未同期の修正を確認せず一覧へ移った');
+  expect(originalUnchanged, '確認せずに確定値が書き換わった');
 });
 
 await closeAll();

@@ -31,6 +31,7 @@ vi.mock('../../../lib/prisma.js', () => ({
     },
     haizenScanEvent: { delete: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), create: vi.fn() },
     haizenCurrentPlacement: {
+      findUnique: vi.fn(),
       delete: vi.fn(),
       findMany: vi.fn()
     },
@@ -471,6 +472,17 @@ describe('deleteHaizenCurrentPlacement', () => {
       select: { id: true, manufacturingOrderBarcodeRaw: true, shelfCodeRaw: true }
     });
     for (const method of Object.values(prisma.haizenScanEvent)) expect(method).not.toHaveBeenCalled();
+  });
+  it('rejects a placement moved after confirmation without deleting its new location', async () => {
+    const shown = new Date('2026-12-30T01:00:00Z');
+    vi.mocked(prisma.haizenCurrentPlacement.delete).mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('moved', { code: 'P2025', clientVersion: '5' })
+    );
+    vi.mocked(prisma.haizenCurrentPlacement.findUnique).mockResolvedValue({ id: 'current' } as never);
+    await expect(deleteHaizenCurrentPlacement('current', shown)).rejects.toMatchObject({ statusCode: 409 });
+    expect(prisma.haizenCurrentPlacement.delete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { id: 'current', updatedAt: shown }
+    }));
   });
   it('returns 404 for a missing or concurrently deleted branch', async () => {
     vi.mocked(prisma.haizenCurrentPlacement.delete).mockRejectedValue(new Prisma.PrismaClientKnownRequestError('missing', { code: 'P2025', clientVersion: '5' }));

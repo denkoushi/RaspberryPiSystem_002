@@ -122,7 +122,7 @@ export function KioskSelfInspectionReductionPage() {
     if (rows.length === 0) return;
     if (!selectedId || !rows.some((row) => row.id === selectedId)) setSelectedId(rows[0]!.id);
   }, [rows, selectedId]);
-  const selectedRow = allRows.find((row) => row.id === selectedId) ?? null;
+  const selectedRow = rows.find((row) => row.id === selectedId) ?? null;
   const selectedTemplateId = selectedRow?.part.templateId;
 
   // ---------- NFC (承認・変化点・承認者追加で共用) ----------
@@ -157,11 +157,16 @@ export function KioskSelfInspectionReductionPage() {
   const nfcEvent = useNfcStream(!byName && isActiveRoute && nfcPurpose != null && !nfcBusy);
 
   useEffect(() => {
+    if (!selectedRow && changePointOpen) {
+      setChangePointOpen(false);
+      setChangePointKind(null);
+      if (nfcPurpose === 'changePoint') disarm();
+    }
     const approval = approvalRequestRef.current?.request;
-    if (approval && (approval.periodDays !== periodDays || approval.cpkThreshold !== policy.cpkThreshold || !selectedTemplateId)) {
+    if (approval && (approval.periodDays !== periodDays || approval.cpkThreshold !== policy.cpkThreshold || !selectedTemplateId || approvalRequestRef.current?.rowId !== selectedRow?.id)) {
       disarm();
     }
-  }, [disarm, periodDays, policy.cpkThreshold, selectedTemplateId]);
+  }, [changePointOpen, disarm, nfcPurpose, periodDays, policy.cpkThreshold, selectedRow, selectedTemplateId]);
 
   const submitEmployee = useCallback((identity: { employeeId: string } | { employeeTagUid: string }) => {
     if (!nfcPurpose || nfcBusy) return;
@@ -320,7 +325,7 @@ export function KioskSelfInspectionReductionPage() {
           type="button"
           aria-label="判定設定"
           className={clsx(kioskButtonClass, 'shrink-0 max-[1799px]:w-11 max-[1799px]:justify-center max-[1799px]:px-0')}
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => { disarm(); setSettingsOpen(true); }}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
             <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />

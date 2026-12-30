@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 
 import {
   advanceAssemblyArea,
+  getAssemblyWorkSession,
   completeAssemblyWorkSession,
   recordAssemblyOperatorAccess,
   recordAssemblyCheck,
@@ -101,7 +102,14 @@ export function KioskAssemblyWorkSessionPage() {
       if (!session) throw new Error('作業を開始してください。');
       const value = Number(torqueValue);
       if (!Number.isFinite(value)) throw new Error('トルク値を入力してください。');
-      const result = await recordAssemblyTorque(session.id, { value, source: torqueSource });
+      if (!session.currentBoltId) return;
+      const result = await recordAssemblyTorque(session.id, {
+        value, source: torqueSource, expectedBoltId: session.currentBoltId, expectedRecordCount: session.torqueRecords.length
+      }).catch(async (error: unknown) => {
+        const latest = await getAssemblyWorkSession(session.id).catch(() => null);
+        if (latest) setSession(latest);
+        throw error;
+      });
       setSession(result.session);
       setTorqueValue('');
       if (result.outcome.kind === 'ignored_duplicate') setMessage('1秒以内の再送信として無視しました。');
@@ -432,14 +440,14 @@ export function KioskAssemblyWorkSessionPage() {
             <input
               className="rounded bg-slate-950 px-3 py-3 text-lg"
               value={torqueValue}
-              disabled={!sessionActive}
+              disabled={!sessionActive || busy}
               onChange={(event) => setTorqueValue(event.target.value)}
               placeholder="トルク値"
             />
             <select
               className="rounded bg-slate-950 px-2 text-sm"
               value={torqueSource}
-              disabled={!sessionActive}
+              disabled={!sessionActive || busy}
               onChange={(event) => setTorqueSource(event.target.value as 'manual' | 'mock')}
             >
               <option value="manual">手入力</option>
@@ -506,7 +514,10 @@ export function KioskAssemblyWorkSessionPage() {
         onCancel={() => setRestartConfirmOpen(false)}
         onConfirm={() => {
           setRestartConfirmOpen(false);
-          void runBusy(async () => setSession(await restartAssemblyArea(session.id, { reason: '画面操作によるエリアやり直し' })));
+          void runBusy(async () => {
+            setSession(await restartAssemblyArea(session.id, { reason: '画面操作によるエリアやり直し' }));
+            setTorqueValue('');
+          });
         }}
       />
     </div>

@@ -114,6 +114,10 @@ export function KioskHaizenPage() {
       setConfirmId(null);
       setToast(`「${row.fhinmei || '品名未登録'}」を消しました`);
     } catch (error) {
+      if (isAxiosError(error) && error.response?.status === 409) {
+        setConfirmId(null);
+        void overview.refetch();
+      }
       const message = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
       setToast(message || (error instanceof Error ? error.message : '消せませんでした'));
     }
@@ -191,16 +195,17 @@ export function KioskHaizenPage() {
           {items.length === 0 && <p className="py-12 text-center text-inv-muted">空き — この棚には何も置かれていません</p>}
           {items.map(row => {
             const siblings = [...new Set((grouped.byOrder.get(row.manufacturingOrderBarcodeRaw) ?? []).filter(other => other.branchNo !== row.branchNo && other.shelfCodeRaw !== row.shelfCodeRaw).map(other => other.shelfCodeRaw))];
+            const confirmationKey = haizenRowKey(row) + ':' + row.updatedAt;
             return <article key={haizenRowKey(row)} aria-label={`${row.fhinmei || '品名未登録'} 分配${formatHaizenBranch(row.branchNo)}`} className={`${invCard} grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-4 gap-y-2 bg-inv-s2 px-4 py-3 ${isHaizenRowHit(hitIds, row) ? 'border-2 border-inv-cyan' : ''}`}>
               <h3 className="break-words text-[22px] font-black">{row.fhinmei || '品名未登録'}</h3>
               <div className="text-right text-sm tabular-nums text-inv-muted"><strong className="text-2xl text-inv-text">{timeSincePlaced(row.updatedAt, now)}</strong><br /><time dateTime={row.updatedAt}>{formatHaizenPlacedAt(row.updatedAt)}</time></div>
               <Link className={`${invButton} h-12`} to={`/kiosk/inventory/haizen/trail?order=${encodeURIComponent(row.manufacturingOrderBarcodeRaw)}`}><TrailIcon />足取り</Link>
-              <button type="button" aria-label="消す" disabled={deletion.isPending} className="flex h-12 w-12 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s1 text-xl text-inv-muted hover:border-inv-red hover:text-inv-red disabled:opacity-40" onClick={() => setConfirmId(haizenRowKey(row))}>🗑</button>
+              <button type="button" aria-label="消す" disabled={deletion.isPending} className="flex h-12 w-12 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s1 text-xl text-inv-muted hover:border-inv-red hover:text-inv-red disabled:opacity-40" onClick={() => setConfirmId(confirmationKey)}>🗑</button>
               <dl className="col-span-full flex flex-wrap gap-x-5 gap-y-2">
                 {([['fseiban', '製番', row.fseiban], ['fhincd', '品番', row.fhincd], ['machineName', '機種名', normalizeMachineName(row.machineName)], ['order', '製造オーダー', row.manufacturingOrderBarcodeRaw], ['branch', '分配', formatHaizenBranch(row.branchNo)]] as const).map(([kind, label, value]) => <div key={kind} className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">{label}</dt><dd className="break-all font-mono text-lg font-bold">{isHaizenRowHit(hitIds, row) && query?.kind === kind ? <mark className="rounded bg-inv-cyan px-1 text-inv-cyan-ink">{value || '—'}</mark> : value || '—'}</dd></div>)}
               </dl>
               {siblings.length > 0 && <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-inv-muted">分けて置いた残りは{siblings.map(code => <button type="button" key={code} className={invButtonGhost} onClick={() => openShelf(code)}>{haizenShelfName(shelfByCode.get(code) ?? { shelfCodeRaw: code })}</button>)}</div>}
-              {confirmId === haizenRowKey(row) && <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-inv-line pt-2">
+              {confirmId === confirmationKey && <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-inv-line pt-2">
                 <strong className="mr-auto text-inv-red">この品物を消しますか？</strong>
                 <button type="button" className={invButtonDanger} disabled={deletion.isPending} onClick={() => void deleteItem(row)}>🗑 消す</button>
                 <button type="button" className={invButton} disabled={deletion.isPending} onClick={() => setConfirmId(null)}>やめる</button>

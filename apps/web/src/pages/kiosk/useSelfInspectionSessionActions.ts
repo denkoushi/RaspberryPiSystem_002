@@ -578,15 +578,7 @@ export function useSelfInspectionSessionActions(sessionContext: ReturnType<typeo
 
   const clearAcknowledgementIfChanged = (value: string) => {
     if (!selectedPoint || !session) return;
-    const savedRow =
-      session.focusedEntry?.entryIndex === selectedEntryIndex
-        ? session.focusedEntry.values.find((row) => row.templateItemId === selectedPoint.id)
-        : undefined;
-    const savedValue =
-      selectedPoint.valueKind === 'judgement'
-        ? savedRow?.judgementResult
-        : savedRow?.value;
-    if (savedValue !== value) {
+    if (selectedPoint.testValue !== value) {
       setOutOfToleranceAcknowledgedByEntryIndex((prev) => {
         const current = prev[selectedEntryIndex] ?? {};
         if (current[selectedPoint.id] !== true) return prev;

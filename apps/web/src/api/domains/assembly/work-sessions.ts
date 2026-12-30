@@ -65,6 +65,7 @@ export async function recordAssemblyOperatorAccess(
 }
 
 export async function listAssemblyWorkSessionSummaries(params?: {
+  approval?: 'pending';
   status?: 'in_progress' | 'completed' | 'cancelled' | 'all';
   productNo?: string;
   workId?: string;
@@ -74,6 +75,7 @@ export async function listAssemblyWorkSessionSummaries(params?: {
   const qs = new URLSearchParams();
   if (params?.status) qs.set('status', params.status);
   if (params?.productNo) qs.set('productNo', params.productNo);
+  if (params?.approval) qs.set('approval', params.approval);
   if (params?.workId) qs.set('workId', params.workId);
   if (params?.serialNo) qs.set('serialNo', params.serialNo);
   if (params?.limit) qs.set('limit', String(params.limit));
@@ -89,7 +91,7 @@ export async function getAssemblyWorkSession(id: string) {
 
 export async function recordAssemblyTorque(
   sessionId: string,
-  payload: { value: number; source?: 'manual' | 'mock' | 'agent'; rawPayload?: unknown }
+  payload: { value: number; expectedBoltId?: string; expectedRecordCount?: number; source?: 'manual' | 'mock' | 'agent'; rawPayload?: unknown }
 ) {
   const { data } = await api.post<{ session: AssemblyWorkSessionDto; outcome: AssemblyTorqueRecordOutcome }>(
     `/assembly/work-sessions/${sessionId}/record-torque`,

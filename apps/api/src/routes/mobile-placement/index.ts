@@ -55,6 +55,10 @@ import {
 } from '../../services/mobile-placement/shelf-layout-read.service.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
+const placementDeleteQuerySchema = z.object({
+  expectedUpdatedAt: z.string().datetime({ offset: true }).transform(value => new Date(value)).optional()
+});
+
 const haizenMaterialArrivalBodySchema = z.object({
   parts: z.array(z.object({ fseiban: z.string().min(1).max(100), fhincd: z.string().min(1).max(100) })).max(50_000)
 });
@@ -571,11 +575,8 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
       const params = request.params as { id?: string };
       const branchStateId = typeof params.id === 'string' ? params.id.trim() : '';
       if (branchStateId.length === 0) throw new ApiError(400, '分配枝IDが必要です');
-      const query = z.object({ expectedUpdatedAt: z.string().datetime({ offset: true }).optional() }).parse(request.query);
-      return { deleted: await deleteOrderPlacementBranch(
-        branchStateId,
-        query.expectedUpdatedAt === undefined ? undefined : new Date(query.expectedUpdatedAt)
-      ) };
+      const { expectedUpdatedAt } = placementDeleteQuerySchema.parse(request.query);
+      return { deleted: await deleteOrderPlacementBranch(branchStateId, expectedUpdatedAt) };
     }
   );
 
@@ -587,7 +588,8 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
       const params = request.params as { id?: string };
       const id = typeof params.id === 'string' ? params.id.trim() : '';
       if (id.length === 0) throw new ApiError(400, '配膳記録IDが必要です');
-      return { deleted: await deleteHaizenCurrentPlacement(id) };
+      const { expectedUpdatedAt } = placementDeleteQuerySchema.parse(request.query);
+      return { deleted: await deleteHaizenCurrentPlacement(id, expectedUpdatedAt) };
     }
   );
 

@@ -23,6 +23,18 @@ beforeEach(() => {
 });
 
 describe('document-editor workshop entry', () => {
+  it('audit: returns a missing document route to the procedure library without starting an edit', () => {
+    mocks.controller.mockClear();
+    render(<MemoryRouter initialEntries={['/edit']}>
+      <Routes>
+        <Route path="/edit" element={<AssemblyProcedureDocumentEditorPage />} />
+        <Route path="*" element={<Location />} />
+      </Routes>
+    </MemoryRouter>);
+    expect(screen.getByText('/kiosk/assembly/library?focus=procedures')).toBeInTheDocument();
+    expect(mocks.controller).not.toHaveBeenCalled();
+  });
+
   it('opens the created document on the existing editor route and retains the return path', () => {
     const returnTo = '/kiosk/assembly/manuals/workshop?model=DFD1&process=assembly';
     show({ returnTo });

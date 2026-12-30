@@ -665,6 +665,58 @@ describe('KioskViewerPage stocktake', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('blocks PDF until the failed count is saved again', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    const target = { ...row, id: 'failed-count', listed: true, partName: row.fhinmei, shelfName: 'A', countedQuantity: 3, photos: [] };
+    vi.mocked(api.get).mockImplementation(async path => ({
+      data: path === stocktakeKeysPath ? { enabled: true, targets: [] } : { targets: [target], completed: 0, mailDomain: 'example.com' }
+    }));
+    vi.mocked(api.put).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ data: { ...target, countedQuantity: 4 } });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚卸' }));
+    fireEvent.click(await screen.findByRole('button', { name: /ベースプレート/ }));
+    fireEvent.click(screen.getByRole('button', { name: '1つ増やす' }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: '一覧' }));
+    expect(screen.getByRole('button', { name: 'PDF をメール' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /ベースプレート/ }));
+    fireEvent.click(screen.getByRole('button', { name: '1つ増やす' }));
+    fireEvent.click(screen.getByRole('button', { name: '一覧' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'PDF をメール' })).toBeEnabled());
+  });
+
+  it('audit: does not start a PDF request before the pending count reaches the server', async () => {
+    window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
+    const target = { ...row, id: 'pending-count', listed: true, partName: row.fhinmei, shelfName: 'A', countedQuantity: 3, photos: [] };
+    let finish!: () => void;
+    const pending = new Promise<{ data: typeof target }>(resolve => {
+      finish = () => resolve({ data: { ...target, countedQuantity: 4 } });
+    });
+    vi.mocked(api.get).mockImplementation(async path => ({
+      data: path === stocktakeKeysPath ? { enabled: true, targets: [] } : { targets: [target], completed: 0, mailDomain: 'example.com' }
+    }));
+    vi.mocked(api.put).mockImplementationOnce(async () => pending);
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { messageId: 'test' } });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚卸' }));
+    fireEvent.click(await screen.findByRole('button', { name: /ベースプレート/ }));
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '1つ増やす' }));
+      expect(api.put).toHaveBeenCalledWith(stocktakeTargetsPath + '/pending-count/count', { countedQuantity: 4 }, expect.anything());
+      fireEvent.click(screen.getByRole('button', { name: '一覧' }));
+      fireEvent.click(screen.getByRole('button', { name: 'PDF をメール' }));
+      const dialog = screen.queryByRole('dialog', { name: 'PDF をメールで送る' });
+      if (dialog) {
+        fireEvent.change(within(dialog).getByRole('textbox', { name: '宛先' }), { target: { value: 'audit' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: '送る' }));
+      }
+      expect(api.post).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { finish(); });
+    }
+    await waitFor(() => expect(screen.getByRole('button', { name: 'PDF をメール' })).toBeEnabled());
+  });
+
   it('draws the stocktake list in stages again when coming back from a record', async () => {
     window.HaizenNative = { isAvailable: () => true, scanFseiban: vi.fn() };
     const targets = Array.from({ length: 30 }, (_, i) => ({

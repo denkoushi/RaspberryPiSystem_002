@@ -319,6 +319,12 @@ Extend work-session detail used by `/kiosk/assembly/record-approvals` (same `GET
 
 - Display check aggregate alongside area torque summaries; list unchecked required items on completed-but-not-approved sessions if any data inconsistency (should not happen post-complete gate).
 
+### 2026-12-30 — 記録の取り違えと離脱時の保存
+
+- 組立チェックシートの条件内に NG が残る間は、一括「該当なし」を拒否する。手入力トルクは画面が送るボルト ID と記録件数をロック内で照合し、NG の再送も拒否する。旧形式の要求にはこの照合がない。
+- 記録確認の URL が指定した対象は一覧の先頭に置き換えない。承認者の照会結果は対象を切り替えたときと次のタグを読んだときに無効にする。
+- [検証場](../guides/pc-verification-site.md)では [組立・検査 K1〜K6](../../scripts/verification-site/scenarios/assembly-inspection-review.mjs) と [自主検査 S14・S15](../../scripts/verification-site/scenarios/self-inspection-review.mjs) で、一覧への離脱前の保存、検索後の選択、公差外の再確認と確定済み修正の破棄確認を点検する。
+
 ## Phase 4 — Validation plan
 
 | Area | Checks |

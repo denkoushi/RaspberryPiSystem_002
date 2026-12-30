@@ -3,20 +3,22 @@ import { resolveSelfInspectionTemplateItemInputStatus } from './selfInspectionTe
 
 import type { SelfInspectionSessionDetailDto } from './types';
 
+export function selfInspectionEntryValues(session: SelfInspectionSessionDetailDto, entryIndex: number) {
+  const source = session.focusedEntry?.entryIndex === entryIndex
+    ? session.focusedEntry
+    : session.entries.find(entry => entry.entryIndex === entryIndex);
+  return source?.values ?? [];
+}
+
 /** 選択中の入力件だけドラフトを組み立てる（全件一括生成を避ける） */
 export function buildSelfInspectionEntryDraft(
   session: SelfInspectionSessionDetailDto,
   entryIndex: number
 ): Record<string, string> {
-  const valueSource =
-    session.focusedEntry?.entryIndex === entryIndex
-      ? session.focusedEntry
-      : session.entries.find((entry) => entry.entryIndex === entryIndex && entry.values.length > 0)
-        ? session.entries.find((entry) => entry.entryIndex === entryIndex)
-        : null;
+  const values = selfInspectionEntryValues(session, entryIndex);
   return Object.fromEntries(
     session.template.items.map((item) => {
-      const savedValue = valueSource?.values.find((value) => value.templateItemId === item.id);
+      const savedValue = values.find((value) => value.templateItemId === item.id);
       const existingValue =
         item.valueKind === 'judgement'
           ? savedValue?.judgementResult ?? ''
