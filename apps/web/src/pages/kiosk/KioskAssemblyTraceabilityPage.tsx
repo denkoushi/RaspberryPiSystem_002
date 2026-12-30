@@ -127,7 +127,6 @@ export function KioskAssemblyTraceabilityPage() {
     setParentWorkId(workId);
     if (!changed && selection.current.saving) return false;
     selection.current = { workId: normalized, saving: false, requested };
-    setPreviousSaveError(null);
     setMessage(null);
     setBusy(false);
     if (!changed) return true;

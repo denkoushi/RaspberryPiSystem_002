@@ -141,6 +141,26 @@ describe('KioskAssemblyTraceabilityPage', () => {
     await act(async () => link.reject(new Error()));
     expect(screen.getByRole('status')).toHaveTextContent('FINAL-001');
     expect(child).toHaveValue('SUB-2');
+    fireEvent.change(screen.getByPlaceholderText('作業用IDをスキャンまたは入力'), { target: { value: 'FINAL-003' } });
+    expect(screen.getByRole('status')).toHaveTextContent('FINAL-001');
+  });
+
+  it('reloads the parent when a save finishes after switching away and back', async () => {
+    const link = Promise.withResolvers<void>();
+    mockLink.mockReturnValueOnce(link.promise);
+    mockList.mockResolvedValue([detail.workUnit, second]);
+    mockResolve.mockResolvedValueOnce(detail).mockResolvedValueOnce(secondDetail);
+    renderPage('?workId=FINAL-001');
+    fireEvent.change(await screen.findByPlaceholderText('完了済み子の作業用ID'), { target: { value: 'SUB-1' } });
+    fireEvent.click(screen.getByRole('button', { name: '紐付け' }));
+    fireEvent.click(screen.getByRole('button', { name: /FINAL-002/ }));
+    await screen.findByRole('heading', { name: /FINAL-002/ });
+    fireEvent.click(screen.getByRole('button', { name: /FINAL-001/ }));
+    await screen.findByRole('heading', { name: /FINAL-001/ });
+    expect(mockResolve).toHaveBeenCalledTimes(3);
+    await act(async () => link.resolve());
+    expect(mockResolve).toHaveBeenCalledTimes(4);
+    expect(mockResolve).toHaveBeenLastCalledWith('FINAL-001');
   });
 
   it('keeps the saved formal ID visible until refresh and preserves a later edit', async () => {
