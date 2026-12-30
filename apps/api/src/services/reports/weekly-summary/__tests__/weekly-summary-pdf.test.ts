@@ -122,7 +122,9 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
             return cells.length;
           })),
           outlines: maps.every(s => [...s.querySelectorAll('.area')].every(g =>
-            g.querySelectorAll('.outline > text').length === 16 * (g.firstElementChild.children.length - 1))),
+            g.querySelectorAll('.outline > text').length === 16 * (g.firstElementChild.children.length - 1)
+            && new Set([...g.querySelectorAll('.outline > text')].map(t => t.getAttribute('transform'))).size === 16
+            && [...g.querySelectorAll('text')].every(t => getComputedStyle(t).stroke === 'none'))),
           // 縁取りの写しは名前の枠の外へ少し出てよい(前の stroke の縁と同じ)ので、外してから測る
           fits: maps.every(s => s.querySelector('.area') && [...s.querySelectorAll('.area')].every(g => {
             g.querySelector('.outline').remove();
