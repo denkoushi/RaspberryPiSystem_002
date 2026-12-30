@@ -116,11 +116,11 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
   const placements = placementWrites(enqueueWrite, currentItemsRef, registeredFseibans, tests.bars, localOperationEnabled, outbox?.supportedOperations, placementQuery, data, tests.accept, alternate, id => hasPendingSeiban(id, true));
-  const reportOrder = (result: true | OrderRefusal, action: 'drag' | 'sort' | 'move' | 'undo' = 'drag') => {
+  const reportOrder = (result: true | OrderRefusal, action: 'drag' | 'sort' | 'move' | 'undo' | 'restore' = 'drag') => {
     if (result === true || result === 'reported') return;
-    const verb = action === 'move' ? '移動でき' : action === 'undo' ? '順番を戻せ' : '並べ替えでき';
-    const retry = action === 'move' ? '移動してください。' : action === 'undo' ? '戻してください。' : '並べ替えてください。';
-    notify(typeof result === 'object' ? orderLimitMessage(result.limit, action)
+    const verb = action === 'move' ? '移動でき' : action === 'undo' ? '順番を戻せ' : action === 'restore' ? '移動を戻せ' : '並べ替えでき';
+    const retry = action === 'move' ? '移動してください。' : action === 'undo' || action === 'restore' ? '戻してください。' : '並べ替えてください。';
+    notify(typeof result === 'object' ? orderLimitMessage(result.limit, action === 'restore' ? 'undo' : action)
       : result === 'blocked' ? `最新の表示を読み込めていません。画面を開き直してから${retry}`
       : result === 'busy' ? `前の変更を反映しています。終わってから${retry}`
       : result === 'seiban' ? `この製番の変更を反映しています。終わってから${retry}`
@@ -534,7 +534,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     if (previous.testBarUndo) { tests.undo(previous, forget); return; }
     const placed = legacy ? undefined : placements.undo(previous.orders[0], shelf?.onSaved ?? forget,
       () => restoreResourceOrder(previous, shelf, true), id => hasPendingSeiban(id, true));
-    if (placed !== undefined) return placed;
+    if (placed !== undefined) { reportOrder(placed, 'undo'); return placed === true; }
     let restoredItems = currentItemsRef.current;
     const lanesWithoutBulk = new Set(previous.restoreResources?.flatMap(restore => !restore.skipBulk ? [] : [restore.resourceCd ?? '未設定']));
     const orders = shelf ? [shelf.order] : previous.orders;
@@ -552,9 +552,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     };
     if (restores.size) {
       const items = restoredItems.filter(item => restores.has(item.itemId));
-      if (items.length !== restores.size || items.some(item => item.isCompleted)) {
-        notify('対象の工程が変わったため移動を戻せません。表示を確認してください。', 'error'); return;
-      }
+      if (items.length !== restores.size || items.some(item => item.isCompleted)) return void reportOrder('changed', 'restore');
       if (items.some(item => hasPendingSeiban(item.fseiban, true))) return void reportOrder('seiban', 'undo');
       const requests = items.map(item => resourceRestoreRequest(restores.get(item.itemId)!, item));
       const byId = new Map(requests.map(request => [request.itemId, request]));
@@ -563,7 +561,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       for (const order of orders) if (!shelf || !lanesWithoutBulk.has(order.resourceCd)) prepared.set(order, prepareOrder(order));
       const restored = shelf && (lanesWithoutBulk.size || shelf.order.itemIds.length > limit(shelf.order.resourceCd)) ? shelf.onSaved : () => setResourceOrderHistory((history) => forgetRestoredResources(history, previous.id, lanesWithoutBulk));
       if (localOperationEnabled) fillSeenPositions(byId, restoreRuns);
-      if (!enqueueOverrides(items, requests, '資源CDを戻す', undefined, undefined, { restoresMove: previous.moveKey, restoreRuns, onSaved: result => { if (result) tests.accept(result); if (!pin) restored(); } })) return;
+      let refusal: OrderRefusal = 'changed';
+      if (!enqueueOverrides(items, requests, '資源CDを戻す', undefined, undefined, { restoresMove: previous.moveKey, restoreRuns, onRefused: reason => { refusal = reason; },
+        onSaved: result => { if (result) tests.accept(result); if (!pin) restored(); } })) return void reportOrder(refusal, 'restore');
       const pinItem = pin && items.find(item => item.itemId === pin.itemId);
       if (pinItem) enqueuePin(pinItem, pin.pinned, restored);
     }
