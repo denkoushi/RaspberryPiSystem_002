@@ -82,10 +82,18 @@ it.each([0, undefined])('ignores a repeated read even if its eventKey changes (e
 });
 
 it('reset after rejection discards the previous employee event', async () => {
-  submit.mockRejectedValue(new Error('持出拒否'));
+  submit.mockRejectedValueOnce(new Error('持出拒否')).mockResolvedValueOnce({ id: 'next-loan' });
   const scan = await mount();
   await scan('USER');
   fireEvent.click(screen.getByRole('button', { name: 'リセット' }));
-  await act(async () => {});
+  expect(screen.getByText('吊具タグUID:').nextElementSibling).toHaveTextContent('-');
+  expect(screen.getByText('従業員タグUID:').nextElementSibling).toHaveTextContent('-');
+  await scan('GEAR2');
   expect(submit).toHaveBeenCalledTimes(1);
+  await scan('USER2');
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit).toHaveBeenLastCalledWith({
+    route: 'riggingBorrow', body: expect.objectContaining({ riggingTagUid: 'GEAR2', employeeTagUid: 'USER2' })
+  }, timestamp);
+  expect(screen.getByText('タグ画面')).toBeInTheDocument();
 });
