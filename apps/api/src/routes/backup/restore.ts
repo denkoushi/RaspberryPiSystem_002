@@ -1,4 +1,4 @@
-import { resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { recordRestoreFailure, resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -86,13 +86,15 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
     const historyService = new BackupHistoryService();
 
     // リストア履歴を作成
-    const historyId = await historyService.createHistory({
+    const historyParams = {
       operationType: BackupOperationType.RESTORE,
       targetKind,
       targetSource,
       backupPath: body.backupPath,
       storageProvider: body.storage?.provider || 'local',
-    });
+    };
+    let historyId = await historyService.createHistory(historyParams);
+    let databaseRestored = false;
 
     try {
       // バックアップデータをダウンロードし、復元してよいものかを先に確かめる(事前バックアップより前)
@@ -123,12 +125,13 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
           overwrite: true,
         });
 
-        // リストア履歴を完了として更新
-        await historyService.completeHistory(historyId, {
-          targetKind,
-          targetSource,
-          path: body.backupPath,
-        });
+        const summary = { targetKind, targetSource, path: body.backupPath };
+        if (targetKind === 'database') {
+          databaseRestored = true;
+          historyId = await historyService.createHistory({ ...historyParams, completedSummary: summary });
+        } else {
+          await historyService.completeHistory(historyId, summary);
+        }
 
         return reply.status(200).send({
           success: result.success,
@@ -154,9 +157,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
         });
       }
     } catch (error) {
-      // リストア履歴を失敗として更新
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      await historyService.failHistory(historyId, errorMessage);
+      await recordRestoreFailure(historyService, historyId, error, databaseRestored);
       throw error;
     }
   });
@@ -224,14 +225,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
 
     const pathParts = normalizedBackupPath.split('/');
     const targetKind = body.targetKind || (pathParts[0] as BackupKind) || 'file';
-    let targetSource = resolveRestoreSource(targetKind, pathParts[pathParts.length - 1] || normalizedBackupPath);
-    if (targetKind === 'database') {
-      if (targetSource.endsWith('.sql.gz')) {
-        targetSource = targetSource.replace(/\.sql\.gz$/, '');
-      } else if (targetSource.endsWith('.sql')) {
-        targetSource = targetSource.replace(/\.sql$/, '');
-      }
-    }
+    const targetSource = resolveRestoreSource(targetKind, pathParts[pathParts.length - 1] || normalizedBackupPath);
 
     const list = await backupService.listBackups({ prefix: targetKind });
     const exists = list.find((entry) => {

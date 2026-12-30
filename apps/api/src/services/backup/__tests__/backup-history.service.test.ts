@@ -1,13 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackupHistoryService } from '../backup-history.service.js';
 
-const { updateManyMock } = vi.hoisted(() => ({
-  updateManyMock: vi.fn()
+const { createMock, updateManyMock } = vi.hoisted(() => ({
+  createMock: vi.fn(), updateManyMock: vi.fn()
 }));
 
 vi.mock('../../../lib/prisma.js', () => ({
-  prisma: { backupHistory: { updateMany: updateManyMock } }
+  prisma: { backupHistory: { create: createMock, updateMany: updateManyMock } }
 }));
+
+it('creates a completed database restore in one write without an intermediate processing row', async () => {
+  const completedSummary = { path: 'database/snapshot/db.sql.gz', sizeBytes: 123, hash: 'hash' };
+  createMock.mockResolvedValue({ id: 'after' });
+  await expect(new BackupHistoryService().createHistory({
+    operationType: 'RESTORE', targetKind: 'database', targetSource: 'db', completedSummary
+  })).resolves.toBe('after');
+  expect(createMock).toHaveBeenCalledExactlyOnceWith({ data: expect.objectContaining({
+    status: 'COMPLETED', completedAt: expect.any(Date), summary: completedSummary,
+    backupPath: completedSummary.path, sizeBytes: 123, hash: 'hash'
+  }) });
+});
 
 describe('BackupHistoryService.markHistoryAsDeletedByPath', () => {
   beforeEach(() => {

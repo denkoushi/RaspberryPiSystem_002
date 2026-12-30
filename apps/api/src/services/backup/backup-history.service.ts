@@ -26,19 +26,23 @@ export class BackupHistoryService {
     backupPath?: string;
     storageProvider?: string;
     sizeBytes?: number;
+    completedSummary?: BackupSummary;
     hash?: string;
   }): Promise<string> {
+    const summary = params.completedSummary;
+    const now = new Date();
     const history = await prisma.backupHistory.create({
       data: {
         operationType: params.operationType,
         targetKind: params.targetKind,
         targetSource: params.targetSource,
-        backupPath: params.backupPath,
+        backupPath: summary?.path ?? params.backupPath,
         storageProvider: params.storageProvider || 'local',
-        sizeBytes: params.sizeBytes,
-        hash: params.hash,
-        status: BackupStatus.PROCESSING,
-        startedAt: new Date()
+        sizeBytes: summary?.sizeBytes ?? params.sizeBytes,
+        hash: summary?.hash ?? params.hash,
+        status: summary ? BackupStatus.COMPLETED : BackupStatus.PROCESSING,
+        startedAt: now,
+        ...(summary ? { completedAt: now, summary: summary as Prisma.JsonObject } : {})
       }
     });
     return history.id;

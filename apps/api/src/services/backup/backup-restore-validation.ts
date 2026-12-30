@@ -4,8 +4,29 @@ import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { decryptBackupIfEncrypted, isEncryptedBackup, loadBackupEncryptionKey } from './storage/backup-encryption.js';
+import type { BackupHistoryService } from './backup-history.service.js';
+
+export async function recordRestoreFailure(
+  history: BackupHistoryService, historyId: string, error: unknown, databaseRestored: boolean
+): Promise<void> {
+  if (databaseRestored) {
+    logger?.error({ err: error }, '[BackupRoute] Failed to record database restore');
+    throw new ApiError(500, 'データベースの復元は完了しましたが、履歴の記録に失敗しました。');
+  }
+  // SQL失敗時は復元全体がロールバックされ、開始時の履歴が残る。
+  try {
+    await history.failHistory(historyId, error instanceof Error ? error.message : 'Unknown error');
+  } catch (err) {
+    logger?.error({ err }, '[BackupRoute] Failed to record restore failure');
+  }
+}
 
 export function resolveRestoreSource(kind: string, filename: string): string {
+  if (kind === 'database') {
+    const name = filename.replace(/\.sql(?:\.gz)?$/, '');
+    if (!name.trim()) throw new ApiError(400, '復元対象のデータベース名がありません');
+    return name;
+  }
   return kind === 'csv' ? filename.replace(/\.csv$/, '') : filename;
 }
 
