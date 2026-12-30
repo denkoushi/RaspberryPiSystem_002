@@ -41,7 +41,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     handleSelectPointManual, zoom, fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase,
     drawingLoadError, registration, requireMeasuringInstrumentTag, selectedEntryIndex,
     inspectorSlotStates, selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
-    entryIndexPage, setEntryIndexPage, consumeNextBlurGuideAdvance, flushAutosave,
+    entryIndexPage, setEntryIndexPage, markUserStarted, consumeNextBlurGuideAdvance, flushAutosave,
     handleUserEntrySelect, setSelectedEntryIndex, setActionError,
     setDraftValuesByEntryIndex,
     selectedInspectorSlotBlocked, setInspectorJudgementsByValueId, goToNextPointManual,
@@ -225,6 +225,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               blocked={fingerInputBlocked}
               point={selectedPoint}
               item={selectedItem}
+              onOpen={markUserStarted}
               onCommit={onFingerCommit}
             />
           )}
@@ -316,7 +317,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
             }}
           />
 
-          <div className="shrink-0">
+          <div className="shrink-0" onPointerDownCapture={isSessionInputLocked ? undefined : markUserStarted} onInputCapture={markUserStarted}>
             <InspectionDrawingValuePanel
               point={selectedPoint}
               savedTemplateItem={selectedItem ?? undefined}

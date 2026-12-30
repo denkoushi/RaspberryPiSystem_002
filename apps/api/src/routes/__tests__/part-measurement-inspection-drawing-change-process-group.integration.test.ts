@@ -252,7 +252,7 @@ describe('inspection drawing template change-process-group API', () => {
   });
 
   it.each([
-    { name: 'includes a sibling whose grouped old version was reactivated', action: 'reactivate', g2: 'GRINDING' },
+    { name: 'leaves a detached sibling whose old version was reactivated on its own', action: 'reactivate', g2: 'CUTTING' },
     { name: 'leaves a sibling whose active version is outside the group', action: 'none', g2: 'CUTTING' },
     { name: 'includes a retired sibling', action: 'retire', g2: 'GRINDING' }
   ])('$name', async ({ action, g2 }) => {
@@ -279,10 +279,11 @@ describe('inspection drawing template change-process-group API', () => {
     const g1Id = members.find((row) => row.resourceCd === 'RES-G1')!.id;
     const g2Id = members.find((row) => row.resourceCd === 'RES-G2')!.id;
 
+    let detachedId = '';
     if (action === 'retire') {
       await post(`templates/${g2Id}/retire`);
     } else {
-      await post(`templates/${g2Id}/revise`, { ...content, detachFromSiblingGroup: true });
+      ({ template: { id: detachedId } } = await post(`templates/${g2Id}/revise`, { ...content, detachFromSiblingGroup: true }));
     }
     if (action === 'reactivate') {
       await post(`templates/${g2Id}/activate`);
@@ -291,7 +292,7 @@ describe('inspection drawing template change-process-group API', () => {
         orderBy: { version: 'asc' }
       });
       expect(before.map((row) => [row.version, row.isActive, row.siblingGroupId])).toEqual([
-        [1, true, created.group.id],
+        [1, true, null],
         [2, false, null]
       ]);
     }
@@ -303,5 +304,18 @@ describe('inspection drawing template change-process-group API', () => {
       [...new Set(rows.filter((row) => row.resourceCd === resourceCd).map((row) => row.processGroup))];
     expect(groupsOf('RES-G1')).toEqual(['GRINDING']);
     expect(groupsOf('RES-G2')).toEqual([g2]);
+
+    // The group has moved on: an old version of a detached resource comes back as a drawing of its own.
+    // With the detached version retired, its latest version still tells that it left.
+    if (action === 'none') {
+      await post(`templates/${detachedId}/retire`);
+      const { template } = await post(`templates/${g2Id}/activate`);
+      expect(template).toMatchObject({ isActive: true, processGroup: 'cutting', siblingGroupId: null });
+    }
+    // A member of the group stays in it when an older version is reactivated.
+    await post(`templates/${g1Id}/revise`, content);
+    await post(`templates/${g1Id}/activate`);
+    expect(await prisma.partMeasurementTemplate.findUniqueOrThrow({ where: { id: g1Id } }))
+      .toMatchObject({ isActive: true, siblingGroupId: created.group.id });
   });
 });

@@ -104,7 +104,7 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
       focusedFseiban: null, sortedItemsBySeiban: new Map(), view: 'resource', visibleItems: queue.items, ganttItems: queue.items,
       arrivalFilterEnabled: input.arrivalFilterEnabled ?? true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: input.category ?? 'cutting',
       data: { resources: input.resources, siteKey: 'test', sourceRevision: input.sourceRevision ?? 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
-      alternatePartKeys: input.alternatePartKeys, bulkReady: true, rankMutationReady: true, writeBlocked: queue.blocked || Boolean(preview), writeQueue: queue, orderPreview: preview,
+      alternatePartKeys: input.alternatePartKeys, bulkReady: true, boardLoading: false, rankMutationReady: true, writeBlocked: queue.blocked || Boolean(preview), writeQueue: queue, orderPreview: preview,
       resourceOrderHistory: history, historyScope: 'unit', currentItemsRef,
       hasPendingSeiban: (seiban, wholeOnly) => pending.has(seiban) || queue.hasPendingSeiban(seiban, wholeOnly),
       enqueueWrite: write => { localRequests.push(write.localRequest); return queue.enqueue(write); },

@@ -283,6 +283,39 @@ describe('TabletInspectionDrawingCreatePage', () => {
     );
   });
 
+  it.each(['pagehide', 'unmount'])('records a rejection when the page is left without another operation: %s', async (way) => {
+    renderPage(tabletEditorPaths.create(visual.id, 'cutting'));
+    fireEvent.click(button('閉じる'));
+    fireEvent.click(await screen.findByRole('button', { name: 'AI案 1' }));
+    fireEvent.click(button('却下'));
+    expect(mocks.decisions).not.toHaveBeenCalled();
+    if (way === 'pagehide') fireEvent(window, new Event('pagehide'));
+    else cleanup();
+    expect(mocks.decisions).toHaveBeenCalledExactlyOnceWith(
+      visual.id, { rejectedIds: [proposal.id], processGroup: 'cutting' }, 'tablet-key'
+    );
+  });
+
+  it.each(['pagehide', 'unmount'])('records a tracked rejection when the page is left: %s', async (way) => {
+    mocks.placement.mockResolvedValue({
+      status: 'ready', runId: 'run-a', proposals: [{ ...proposal, markerAtRatio: true }], unplaced: []
+    });
+    renderPage(tabletEditorPaths.create(visual.id, 'cutting'));
+    fireEvent.click(button('閉じる'));
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledOnce());
+    fireEvent.click(button('AI案 1'));
+    await waitFor(() => expect(mocks.decisions).toHaveBeenCalledTimes(2));
+    fireEvent.click(button('却下'));
+    expect(mocks.decisions).toHaveBeenCalledTimes(2);
+    if (way === 'pagehide') fireEvent(window, new Event('pagehide'));
+    else cleanup();
+    expect(mocks.decisions).toHaveBeenCalledTimes(3);
+    expect(mocks.decisions).toHaveBeenLastCalledWith(visual.id, {
+      runId: 'run-a', processGroup: 'cutting',
+      events: [{ eventKey: expect.any(String), action: 'REJECTED', proposalId: proposal.id }]
+    }, 'tablet-key');
+  });
+
   it('logs only visible markers and commits deletion after the undo opportunity', async () => {
     mocks.placement.mockResolvedValue({
       status: 'ready', runId: 'run-a', proposals: [{ ...proposal, markerAtRatio: true }], unplaced: []

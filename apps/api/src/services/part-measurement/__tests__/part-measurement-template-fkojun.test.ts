@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
   const tx = {
     $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     partMeasurementTemplateSiblingGroup: { create: vi.fn(), updateMany: vi.fn() },
     partMeasurementTemplate: {
+      findUniqueOrThrow: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
       update: vi.fn(),
@@ -153,6 +155,7 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
     };
     mocks.prisma.partMeasurementTemplate.findUnique.mockResolvedValueOnce(template);
     mocks.prisma.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
+    mocks.tx.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
 
     await new PartMeasurementTemplateService().setActiveVersion(template.id);
 
@@ -166,6 +169,26 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
     expect(mocks.tx.partMeasurementTemplate.update).toHaveBeenCalledWith({
       where: { id: template.id }, data: { isActive: true }
     });
+  });
+
+  it.each([
+    ['読み直した工程が変わっていた', () => mocks.tx.partMeasurementTemplate.findUniqueOrThrow
+      .mockResolvedValueOnce({ siblingGroupId: null, processGroup: 'GRINDING' })],
+    ['行ロックの取り合いで打ち切られた', () => mocks.tx.$queryRaw.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('conflict', { code: 'P2034', clientVersion: 'test' })
+    )]
+  ])('有効版切替は%sとき409にして版を書き換えない', async (_label, arrange) => {
+    mocks.prisma.partMeasurementTemplate.findUnique.mockResolvedValueOnce({
+      id: 'old-version', fhincd: 'PART-1', processGroup: 'CUTTING', templateScope: 'THREE_KEY',
+      resourceCd: 'R1', fkojun: '10'
+    });
+    arrange();
+
+    await expect(new PartMeasurementTemplateService().setActiveVersion('old-version'))
+      .rejects.toMatchObject({ statusCode: 409 });
+
+    expect(mocks.tx.partMeasurementTemplate.updateMany).not.toHaveBeenCalled();
+    expect(mocks.tx.partMeasurementTemplate.update).not.toHaveBeenCalled();
   });
 
   describe('工程変更', () => {

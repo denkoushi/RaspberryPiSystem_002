@@ -23,6 +23,7 @@ type InputProps = {
   value: string;
   disabled: boolean;
   onCommit: (value: string, confirmed: boolean) => void;
+  onStart: () => void;
   slots: ReactNode;
 };
 
@@ -31,7 +32,7 @@ function readMode() {
   catch { return false; }
 }
 
-export function TabletMeasurementInput({ item, value, disabled, onCommit, slots }: InputProps) {
+export function TabletMeasurementInput({ item, value, disabled, onCommit, onStart, slots }: InputProps) {
   const [board, setBoard] = useState(readMode);
   const [buffer, setBuffer] = useState('');
   const point = useMemo(() => templateItemToDrawingPoint(item), [item]);
@@ -62,7 +63,7 @@ export function TabletMeasurementInput({ item, value, disabled, onCommit, slots 
       </div>
       <button className="tsi-btn tsi-toggle" aria-pressed={board} onClick={toggle}>候補</button>
     </div>
-    <div className="tsi-input">
+    <div className="tsi-input" onPointerDownCapture={disabled ? undefined : onStart}>
       {board ? <CandidateBoard item={item} disabled={disabled} onCommit={commit} /> :
         <DirectInput item={item} disabled={disabled} onCommit={commit} buffer={buffer} setBuffer={setBuffer} />}
     </div>

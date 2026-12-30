@@ -7,7 +7,7 @@ import { reportSessakuPieceError } from '../errorTelemetry';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardOutboxPreconditionError, type Confirmed } from './offline/planningBoardOutbox';
 import { PieceOperationBlockedError, runPieceOpMutation } from './planningBoardPieceOps';
-import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardWriteConflict, planningBoardPartialWriteMessage, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { usePlanningBoardPieceFocus } from './PlanningBoardPiecePopover';
 import type { usePlanningBoardNotices } from './usePlanningBoardNotices';
@@ -38,7 +38,8 @@ export function usePieceChanges({ interactionLocked, writeBlocked, runItemWrite,
   const subscribeRefusal = outbox?.subscribeRefusal;
   // The queue sends an edit after the operator left it, so an edit the server refused or one given up to another change is told here, at once.
   useLayoutEffect(() => {
-    if (localOperationEnabled) return subscribeRefusal?.(reason => notify(reason === 'conflict' ? planningBoardStaleWriteMessage : refusalMessage(reason.error), 'error'));
+    if (localOperationEnabled) return subscribeRefusal?.(reason => notify(reason === 'conflict' ? planningBoardStaleWriteMessage
+      : reason === 'partial' ? planningBoardPartialWriteMessage : refusalMessage(reason.error), 'error'));
   }, [localOperationEnabled, subscribeRefusal, notify]);
   const splitPieces = pieceMutations.split.mutateAsync; const mergePieces = pieceMutations.merge.mutateAsync;
   return useCallback(async (items: GrindingPlanningBoardItem[], quantities?: number[], opMutation?: { fromOpNo?: number }) => {

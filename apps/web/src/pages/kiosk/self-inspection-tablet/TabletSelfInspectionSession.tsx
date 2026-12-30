@@ -52,6 +52,11 @@ function Session() {
   const committed = useRef<string | null>(null);
   const mounted = useMountedRef();
 
+  function selectPoint(pointId: string) {
+    ctx.markUserStarted();
+    ctx.setSelectedPointId(pointId);
+  }
+
   function selectSlot(next: number) {
     if (next !== index) ctx.flushAutosave();
     moveToSlot(next);
@@ -181,7 +186,7 @@ function Session() {
       <div className="tsi-drawing">
         {ctx.drawingBlobUrl && <TabletSessionDrawing key={ctx.drawingBlobUrl} imageUrl={ctx.drawingBlobUrl}
           selected={point} points={activeDraft.points} statuses={activeDraft.inputStatusByPointId}
-          onSelect={ctx.setSelectedPointId} />}
+          onSelect={selectPoint} />}
         {!ctx.isSessionReadOnly && !actor && <WorkerPicker sessionId={session.id} onAuthenticated={({ id, employee }) => {
           ctx.setActiveMeasurementActorAuthentication({ id, employeeDisplayName: employee.displayName });
           ctx.setActionError(null);
@@ -189,10 +194,10 @@ function Session() {
         {(ctx.actionError || ctx.drawingLoadError) && <p role="alert">{ctx.actionError || ctx.drawingLoadError}</p>}
       </div>
       <TabletPointList entryIndex={index} points={points} statuses={activeDraft.inputStatusByPointId}
-        selectedId={point.id} onSelect={ctx.setSelectedPointId} />
+        selectedId={point.id} onSelect={selectPoint} />
     </div>
     <TabletMeasurementInput key={`${index}:${point.id}:${inputRevision}`} item={item} value={point.testValue}
-      disabled={disabled} onCommit={commit} slots={slotButtons} />
+      disabled={disabled} onCommit={commit} onStart={ctx.markUserStarted} slots={slotButtons} />
     <ConfirmDialog isOpen={ctx.resetPhase !== null} tone="danger"
       title={completedReset ? '完了済みの実績を削除します' : '自主検査を初期化しますか？'}
       description={completedReset ? '完了済みを含む本番の入力実績がすべて削除され、最新図面の新しいセッションで再開します。この操作は取り消せません。'

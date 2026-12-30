@@ -22,8 +22,8 @@ export function useLongWait(waiting: boolean) {
   return waiting && shown;
 }
 
-export function LockedMark({ dark }: { dark?: boolean }) {
-  return <WaitingMark small dark={dark} className="absolute right-[3px] top-[3px]" />;
+export function LockedMark({ dark, className = 'right-[3px] top-[3px]' }: { dark?: boolean; className?: string }) {
+  return <WaitingMark small dark={dark} className={`absolute ${className}`} />;
 }
 
 // 押せない待ちが1秒を超えたときだけ、ボタンの右上に出す。
