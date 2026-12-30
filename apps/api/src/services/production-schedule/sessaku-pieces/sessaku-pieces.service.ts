@@ -31,7 +31,7 @@ import { disableJit, readRanks, readRowDetails, readWinnerRowsByLogicalKeyFseiba
 import { type MountCompletionGuard } from '../grinding-planning-board/shared.js';
 import { boardRevision, ensurePlanningBoardState, readState, stateOrder } from '../grinding-planning-board/state.js';
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../policies/resource-category-policy.service.js';
-import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
+import { acquireProductionScheduleParentRowLocksInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
 import { sessakuPieceItemIds, acquireSessakuPieceBoardStateLocks, acquireSessakuPieceLogicalLocks, decodeSessakuPieceParentItemId, findSessakuPieceWinner, piecesReferencing, readSessakuPieceSet, readSessakuPieceSets, sessakuPieceKeyFromRow, encodeSessakuPieceKey, resolveSessakuPieceItemKeys, sessakuPieceConflict, sessakuPieceParentItemId, sessakuPieceSetWhere, type SessakuPieceLogicalKey } from './piece-key.js';
 import { reconcileSessakuPieceQuantities } from './piece-quantity.js';
 import { reconcileSessakuPieceProgress } from './piece-completion.js';
@@ -236,6 +236,7 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
   if (params.audit) Object.assign(params.audit, { parentItemId: params.parentItemId, fseiban: key.fseiban });
   if (!batch) await ensurePlanningBoardState(params.siteKey);
   const retryWithExpandedLocks = new Error('Later process lock scope changed');
+  const discoveredWinnerIds = new Set<string>();
   const discoveredKeys = new Map<string, SessakuPieceLogicalKey>();
   const execute = () => {
     if (params.deadline !== undefined && performance.now() >= params.deadline) conflict('AUTO_UNIT_SPLIT_BUDGET');
@@ -292,10 +293,11 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
         const candidates = candidateRows.map((row) => sessakuPieceKeyFromRow(row.rowData));
         lockedKeys = await acquireSessakuPieceLogicalLocks(tx, [key, ...definitionKeys, ...candidates, ...discoveredKeys.values()]);
         await acquireSessakuPieceBoardStateLocks(tx);
-        for (const row of [...candidateRows].sort((a, b) => a.id.localeCompare(b.id))) {
-          await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
-          await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR NO KEY UPDATE`;
-          lockedRowIds.add(row.id);
+        const rowIds = [...new Set([...candidateRows.map(row => row.id), ...discoveredWinnerIds])].sort((a, b) => a.localeCompare(b));
+        await acquireProductionScheduleParentRowLocksInTransaction(tx, rowIds);
+        for (const id of rowIds) {
+          await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${id} FOR NO KEY UPDATE`;
+          lockedRowIds.add(id);
         }
       });
       if (batch) { lockedKeys = batch.lockedKeys; for (const id of batch.rowIds) lockedRowIds.add(id); }
@@ -316,10 +318,12 @@ async function operate(params: { laneCategory?: SessakuPieceCompletionRequest['l
         .filter((state) => state.siteKey === params.siteKey || stateOrder(state).includes(key.fseiban) || overrideSites.has(state.siteKey)).map((s) => s.siteKey);
       const winner = await timed(params.audit, 'winnerReadMs', () => findSessakuPieceWinner(tx, key));
       if (!winner) conflict('SOURCE_ITEM_MISSING');
-      if (batch && !batch.rowIds.has(winner.id)) conflict('STALE_SESSAKU_PIECES');
-      if (!batch) await timed(params.audit, 'lockWaitMs', async () => {
-        await acquireProductionScheduleParentRowLockInTransaction(tx, winner.id); await tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${winner.id} FOR NO KEY UPDATE`;
-        await prelockOrderAssignmentReleaseSlots(tx, [...new Set([...lockedRowIds, winner.id])]); });
+      if (!lockedRowIds.has(winner.id)) {
+        if (batch) conflict('STALE_SESSAKU_PIECES');
+        discoveredWinnerIds.add(winner.id);
+        throw retryWithExpandedLocks;
+      }
+      if (!batch) await timed(params.audit, 'lockWaitMs', () => prelockOrderAssignmentReleaseSlots(tx, [...lockedRowIds]));
       const detail = (await timed(params.audit, 'rowDetailsMs', () => readRowDetails(tx, [winner.id]))).get(winner.id);
       if (params.audit) params.audit.beforeJson = { count: set?.pieces.length ?? 0, quantities: (set?.pieces ?? []).map((p) => p.quantity), pieceIds: (set?.pieces ?? []).map((p) => p.id), completedPieceIds: (set?.pieces ?? []).filter((p) => p.isCompleted).map((p) => p.id), plannedQuantity: detail?.orderSupplements[0]?.plannedQuantity ?? null };
       if ((set?.version ?? 0) !== params.expectedPieceSetVersion) stalePiece('piece-set:' + params.parentItemId, set?.version ?? 0);
