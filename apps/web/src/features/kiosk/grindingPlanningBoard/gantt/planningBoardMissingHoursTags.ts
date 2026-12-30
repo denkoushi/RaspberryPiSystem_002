@@ -42,7 +42,16 @@ export function missingHoursTags(bars: readonly GanttBar[], start: number, dayWi
       if (block.left >= left + iconWidth + labelWidth) break;
       if (block.right > left) left = block.right;
     }
-    return { marks: members, count, icons, text, width: labelWidth, left: Math.max(iconWidth, Math.min(left + iconWidth, width - labelWidth)) };
+    const edge = Math.max(0, width - iconWidth - labelWidth);
+    if (left > edge) {
+      // Pulled back from the right edge: step left past the marks it would cover, if there is room.
+      left = edge;
+      for (const block of [...obstacles].reverse()) {
+        if (block.left < left + iconWidth + labelWidth && block.right > left) left = block.left - iconWidth - labelWidth;
+      }
+      if (left < 0) left = edge;
+    }
+    return { marks: members, count, icons, text, width: labelWidth, left: left + iconWidth };
   };
   for (const mark of marks) {
     let tag = place([mark]);

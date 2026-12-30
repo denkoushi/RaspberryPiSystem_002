@@ -32,3 +32,10 @@ it('keeps the merged tag inside the right edge', () => {
   expect(result).toHaveLength(1);
   expect(result[0]!.left + result[0]!.width).toBe(400);
 });
+
+it('does not cover a triangle again when the right edge pulls the tag back', () => {
+  const triangle = { resource: '305', item: { itemId: 'triangle' }, segments: [{ start: 370, end: 398 }] } as GanttBar;
+  const [tag] = tags([triangle, mark('a', 370)], 400);
+  expect(tag!.left + tag!.width).toBe(370);
+  expect(tags([{ ...triangle, segments: [{ start: 20, end: 98 }] } as GanttBar, mark('a', 20)], 140)[0]!.left).toBeGreaterThanOrEqual(0);
+});
