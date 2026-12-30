@@ -355,7 +355,7 @@ export function KioskPartMeasurementEditPage() {
     if (!sheet || sheet.status !== 'DRAFT' || autosavePausedRef.current.has(sheet.id)) return;
     const n = editHelpers.parseQuantityInput(quantityInput);
     if (n === null || n < 1) {
-      setMessage('個数は1〜2000の整数で入力してください。');
+      setMessage(`個数は1〜${editHelpers.PART_MEASUREMENT_MAX_QUANTITY}の整数で入力してください。`);
       return;
     }
     autosavePausedRef.current.add(sheet.id);
@@ -392,7 +392,7 @@ export function KioskPartMeasurementEditPage() {
       return true;
     }
     if (editView.unsaved.quantity === null) {
-      setMessageState({ text: '個数は0〜2000の整数で入力してください。', autosave: true });
+      setMessageState({ text: `個数は0〜${editHelpers.PART_MEASUREMENT_MAX_QUANTITY}の整数で入力してください。`, autosave: true });
       return false;
     }
     setLeaving(true);
