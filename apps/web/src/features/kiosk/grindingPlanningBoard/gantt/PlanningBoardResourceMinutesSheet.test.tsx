@@ -110,6 +110,25 @@ it.each(['022を組から外す', '組を解く', '機械を足す'])('marks onl
   await act(async () => finish());
   expect(marks()).toHaveLength(0);
 });
+it.each([
+  { label: '022を組から外す', after: [] }, { label: '組を解く', after: [] }, { label: '機械を足す', after: [{ resourceCds: ['011', '021', '022'] }] }
+])('keeps a mark when the list changes before the save finishes: $label', async ({ label, after }) => {
+  vi.useFakeTimers();
+  const { container, rerender } = renderGroups([{ resourceCds: ['021', '022'] }]);
+  let finish = () => {};
+  replaceGroups.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+  const control = screen.queryByLabelText(label) ?? screen.getByRole('button', { name: label });
+  if (label === '機械を足す') fireEvent.change(control, { target: { value: '023' } });
+  else fireEvent.click(control);
+  await act(async () => vi.advanceTimersByTime(1000));
+  groupQuery.data = { ...groupQuery.data!, groups: after };
+  rerender(<PlanningBoardResourceMinutesSheet resourceCd="021" resourceCds={['021', '022']} items={[]} values={[]} disabled={false} />);
+  const marks = container.querySelectorAll('.animate-spin');
+  expect(marks).toHaveLength(1);
+  expect(marks[0].parentElement).toBe(screen.getAllByLabelText('機械を足す')[0].parentElement);
+  await act(async () => finish());
+  expect(container.querySelectorAll('.animate-spin')).toHaveLength(0);
+});
 const groupConflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'SAME_MODEL_MINUTES_CONFLICT', details: {
   fhincds: ['CONFLICT', 'SECOND'], values: Object.fromEntries(['CONFLICT', 'SECOND'].map((fhincd) => [fhincd, {
     '021': { perUnitMinutes: 5, setupMinutes: 10, ops: [{ opNo: 1, setupMinutes: 10, minutes: 5 }] },
