@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { ApiError } from '../../lib/errors.js';
 import { CsvBackupTarget } from '../../services/backup/targets/csv-backup.target.js';
-import { CsvImporterFactory } from '../../services/imports/csv-importer-factory.js';
+import { parseCsvImportRows } from '../../services/imports/csv-import-process.service.js';
 import { authorizeRoles } from '../../lib/auth.js';
 import { BackupService } from '../../services/backup/backup.service.js';
 import { LocalStorageProvider } from '../../services/backup/storage/local-storage.provider.js';
@@ -247,7 +247,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
       const csv = await validateBackupForRestore(await storageProvider.download(exists.path), {
         backupPath: exists.path,
       });
-      await CsvImporterFactory.create(target.type).parse(csv, 'backup');
+      await parseCsvImportRows(target.type, csv, 'backup');
     }
 
     return reply.status(200).send({

@@ -62,6 +62,7 @@ export function BackupRestorePage() {
 
   const selectedCandidate = visibleCandidates.find((c) => c.id === selectedHistoryId);
   const selectedBackupPath = selectedCandidate?.path ?? '';
+  const actionsDisabled = isRestoring || dryRunMutation.isPending || !selectedBackupPath.trim();
 
   useEffect(() => {
     setPreBackup(targetKind === 'database');
@@ -261,14 +262,14 @@ export function BackupRestorePage() {
             <Button
               variant="secondary"
               onClick={handleDryRun}
-              disabled={isRestoring || dryRunMutation.isPending || !selectedBackupPath.trim()}
+              disabled={actionsDisabled}
               className="w-full md:w-auto"
             >
               ドライラン
             </Button>
             <Button
               onClick={handleRestore}
-              disabled={isRestoring || !selectedBackupPath.trim()}
+              disabled={actionsDisabled}
               className="w-full md:w-auto"
             >
               {isRestoring ? 'リストア中...' : 'リストア実行'}

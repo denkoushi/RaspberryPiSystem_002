@@ -44,6 +44,12 @@ import { ApiError } from '../../../lib/errors.js';
 const key = Buffer.alloc(32, 7);
 const data = Buffer.from('trusted database dump');
 const hash = createHash('sha256').update(data).digest('hex');
+const emptyCsvCases = [
+  ['items', ''],
+  ['items', 'itemCode,name\r\n\r\n'],
+  ['employees', ''],
+  ['employees', 'employeeCode,lastName,firstName\n']
+] as const;
 
 describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore validation', (url) => {
   let app: ReturnType<typeof Fastify>;
@@ -136,7 +142,31 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
     expect(mocks.createTarget).toHaveBeenCalledWith(expect.anything(), 'csv', 'employees');
   });
 
+  it.each(emptyCsvCases)('records FAILED for %s CSV with no data rows (%j)', async (type, csv) => {
+    initializeCsvImporters();
+    mocks.download.mockResolvedValue(encryptBackup(key, Buffer.from(csv)));
+    // Dropboxの任意の整合性検証を外しても、CSV自体の検査で拒否する。
+    const response = await restore({ backupPath: `csv/snapshot/${type}.csv`, verifyIntegrity: false });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().message).toContain('データ行がありません');
+    expect(mocks.failHistory).toHaveBeenCalledWith('history', response.json().message);
+    expect(mocks.completeHistory).not.toHaveBeenCalled();
+  });
+
   if (url === '/backup/restore') {
+    it.each(emptyCsvCases)('rejects a dry-run of %s CSV with no data rows (%j)', async (type, csv) => {
+      initializeCsvImporters();
+      const backupPath = `csv/snapshot/${type}.csv`;
+      mocks.list.mockResolvedValue([{ path: backupPath }]);
+      mocks.download.mockResolvedValue(encryptBackup(key, Buffer.from(csv)));
+      const response = await app.inject({
+        method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath, storage: { provider: 'dropbox' } },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().message).toContain('データ行がありません');
+      expect(mocks.createHistory).not.toHaveBeenCalled();
+    });
+
     it('rejects an unsupported CSV source during dry-run before downloading it', async () => {
       const backupPath = 'csv/snapshot/unknown.csv';
       mocks.list.mockResolvedValue([{ path: '/backups/' + backupPath }]);

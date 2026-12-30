@@ -4,7 +4,16 @@ import { ApiError } from '../../lib/errors.js';
 import { getString, isRecord, toErrorInfo } from '../../lib/type-guards.js';
 import { assertUniqueMasterTargets } from './import-schedule-policy.js';
 import { CsvImporterFactory } from './csv-importer-factory.js';
-import type { CsvImportTarget, ImportSummary } from './csv-importer.types.js';
+import type { CsvImportTarget, CsvImportType, ImportSummary } from './csv-importer.types.js';
+
+export async function parseCsvImportRows(type: CsvImportType, buffer: Buffer, format?: 'backup') {
+  const rows = await CsvImporterFactory.create(type).parse(buffer, format);
+  // 通常取込の空ファイルはスキップするが、復元では何も書かずに成功としない。
+  if (format === 'backup' && rows.length === 0) {
+    throw new ApiError(400, '復元対象のCSVにデータ行がありません');
+  }
+  return rows;
+}
 
 /**
  * CSVインポート処理（新形式: targets配列ベース）
@@ -45,8 +54,7 @@ export async function processCsvImportFromTargets(
       continue; // ファイルが存在しない場合はスキップ
     }
 
-    const importer = CsvImporterFactory.create(target.type);
-    const rows = await importer.parse(buffer, format);
+    const rows = await parseCsvImportRows(target.type, buffer, format);
     parsedData.set(target.type, rows);
 
     // タグUIDを収集

@@ -8,7 +8,8 @@ import { BackupRestorePage } from './BackupRestorePage';
 import { BackupTargetsPage } from './BackupTargetsPage';
 
 const api = vi.hoisted(() => ({
-  history: vi.fn(), confirm: vi.fn(), remove: vi.fn(), update: vi.fn(), restore: vi.fn(), dryRun: vi.fn()
+  history: vi.fn(), confirm: vi.fn(), remove: vi.fn(), update: vi.fn(), restore: vi.fn(), dryRun: vi.fn(),
+  dryRunPending: vi.fn()
 }));
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => api.confirm }));
 vi.mock('../../api/hooks', () => ({
@@ -22,7 +23,7 @@ vi.mock('../../api/hooks', () => ({
   useBackupConfigHistoryById: (id?: string) => ({ data: id ? { diff: { updated: id } } : undefined }),
   useBackupHistory: api.history,
   useRestoreFromDropbox: () => ({ mutateAsync: api.restore }),
-  useRestoreDryRun: () => ({ mutateAsync: api.dryRun })
+  useRestoreDryRun: () => ({ mutateAsync: api.dryRun, isPending: api.dryRunPending() })
 }));
 
 const row = {
@@ -86,6 +87,16 @@ it('resets the selected path on type change and defaults to a pre-backup for dat
   expect(button('リストア実行')).toBeDisabled();
   expect(button('ドライラン')).toBeDisabled();
   expect(screen.getByLabelText(/リストア前に事前/)).toBeChecked();
+});
+
+it('blocks restore while a dry-run is pending and re-enables it when finished', () => {
+  api.dryRunPending.mockReturnValue(true);
+  const { rerender } = mount(<BackupRestorePage />);
+  fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'a' } });
+  expect(button('リストア実行')).toBeDisabled();
+  api.dryRunPending.mockReturnValue(false);
+  rerender(<MemoryRouter><BackupRestorePage /></MemoryRouter>);
+  expect(button('リストア実行')).toBeEnabled();
 });
 
 it('does not restore when confirmation is declined', () => {

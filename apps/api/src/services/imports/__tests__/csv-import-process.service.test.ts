@@ -42,6 +42,16 @@ describe('processCsvImportFromTargets', () => {
     });
   });
 
+  it('still skips empty files in regular imports, even in replacement mode', async () => {
+    const write = vi.fn();
+    createImporterMock.mockReturnValue({ parse: async () => [], import: write });
+    const result = await processCsvImportFromTargets(
+      [{ type: 'items', source: 'items.csv' }], new Map([['items', Buffer.alloc(0)]]), true, log
+    );
+    expect(result.summary).toEqual({});
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it.each(['itemInventoryGmail', 'dScheduleMinutesGmail', 'procedureMaterialGmail', 'machineSignalGmail'] as const)(
     'keeps %s out of the master CSV parser', async type => {
       await expect(processCsvImportFromTargets([{ type, source: 'mail' }], new Map(), false, log))
