@@ -34,9 +34,21 @@ function useArrivalOverlays(siteKey: string | undefined) {
   return { setFirstProcessOverlay, setOverlay, setCancelOverlay, applyArrival };
 }
 
+/** Arrival writes are sent one at a time. Another bar's write waits its turn; a second one for the same bar would send an old revision. */
+function useArrivalTurns() {
+  const turns = useRef(new Map<string, Promise<void>>()).current;
+  return (itemId: string) => {
+    if (turns.has(itemId)) return;
+    const wait = [...turns.values()].at(-1);
+    let finish!: () => void;
+    turns.set(itemId, new Promise(resolve => { finish = resolve; }));
+    return { wait, done: () => { turns.delete(itemId); finish(); } };
+  };
+}
+
 export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | undefined, _nowMs: number, dueSource?: 'excel' | 'scaw', onConflict?: (message: string) => Promise<void>, base?: LocalBase) {
   const { gate, localOperationEnabled, outbox, snapshot, enabled, refreshRead, restored } = usePlanningBoardOffline();
-  const pending = useRef(false);
+  const takeTurn = useArrivalTurns();
   const response = useMemo(() => data && Symbol(), [data]);
   const latestResponse = useRef(response); latestResponse.current = response;
   const siteKey = data?.siteKey;
@@ -89,9 +101,11 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
   const changeFirstProcessArrival = useLatestCallback(async (item: GrindingPlanningBoardItem, state: GrindingPlanningBoardFirstProcessState) => {
     if (!gate.attemptLocal()) return false;
     const generation = gate.generation();
-    if (item.standardHoursMissing || pending.current || !siteKey) return false;
-    pending.current = true;
+    if (item.standardHoursMissing || !siteKey) return false;
+    const turn = takeTurn(item.itemId);
+    if (!turn) return false;
     try {
+      if (turn.wait) { await turn.wait; if (generation !== gate.generation()) return false; }
       if (localOperationEnabled) {
         if (!base || !outbox) return false;
         await outbox.enqueue({ ...base, operationType: 'first-process-arrival', targetIds: [item.itemId],
@@ -110,17 +124,19 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
       return true;
     } catch (error) {
       return await handleFailure(error, generation);
-    } finally { pending.current = false; }
+    } finally { turn.done(); }
   });
   const changeArrival = useLatestCallback(async (item: GrindingPlanningBoardItem, recorded: boolean) => {
     if (!gate.attemptLocal()) return false;
     const generation = gate.generation();
-    if (item.standardHoursMissing || pending.current || !siteKey) return false;
-    pending.current = true;
+    if (item.standardHoursMissing || !siteKey) return false;
+    const turn = takeTurn(item.itemId);
+    if (!turn) return false;
     const cancel = !localOperationEnabled && !recorded && item.arrivedWithoutManual !== undefined ? { siteKey, arrived: item.arrivedWithoutManual } : undefined;
     if (cancel) updateCancel(item.itemId, cancel);
     let saved = false;
     try {
+      if (turn.wait) { await turn.wait; if (generation !== gate.generation()) return false; }
       if (localOperationEnabled) {
         if (!base || !outbox) return false;
         await outbox.enqueue({ ...base, operationType: 'arrival', targetIds: [item.itemId],
@@ -143,7 +159,7 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
     } catch (error) {
       return await handleFailure(error, generation);
     } finally {
-      pending.current = false;
+      turn.done();
       if (cancel && !saved) updateCancel(item.itemId, undefined);
     }
   });

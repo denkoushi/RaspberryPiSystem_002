@@ -32,18 +32,11 @@ describe('groupStaleCandidatesForRelease', () => {
     const released: Array<string> = [];
     const executor = {
       productionScheduleOrderAssignment: {
-        findUnique: async ({ where }: { where: { csvDashboardRowId_location: { csvDashboardRowId: string; location: string } } }) => ({
-          orderNumber:
-            where.csvDashboardRowId_location.csvDashboardRowId === 'r4'
-              ? 4
-              : where.csvDashboardRowId_location.csvDashboardRowId === 'r3'
-                ? 3
-                : 2,
-          resourceCd: '080',
-        }),
+        findUnique: async () => ({ resourceCd: '080' }),
+        findMany: async () => [],
         delete: async ({ where }: { where: { csvDashboardRowId_location: { csvDashboardRowId: string; location: string } } }) => {
           released.push(where.csvDashboardRowId_location.csvDashboardRowId);
-          return {};
+          return { orderNumber: Number(where.csvDashboardRowId_location.csvDashboardRowId.slice(1)) };
         },
         updateMany: async () => ({ count: 1 }),
       },
@@ -66,6 +59,22 @@ describe('groupStaleCandidatesForRelease', () => {
 });
 
 describe('release with Prisma 7 nested transactions', () => {
+  it('ロック待ちの間に3番から2番に繰り上がった行は、削除時の2番を空ける', async () => {
+    const scope = { location: 'L1', resourceCd: '080' };
+    const model = {
+      findUnique: async () => ({ resourceCd: scope.resourceCd, orderNumber: 3 }),
+      delete: async () => ({ orderNumber: 2 }),
+      findMany: vi.fn().mockResolvedValue([{ orderNumber: 3 }]),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    };
+    const executor = { productionScheduleOrderAssignment: model, $executeRaw: async () => 0 };
+    const result = await releaseOrderAssignmentAtLocation(executor as never, { csvDashboardRowId: 'r3', location: scope.location });
+    expect(model.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ ...scope, orderNumber: { gt: 2 } }),
+    }));
+    expect(result).toEqual({ released: true, resourceCd: '080', orderNumber: 2, shiftCount: 1 });
+  });
+
   it('does not recursively start transactions for parent assignments', async () => {
     const nestedTransaction = vi.fn(() => { throw new Error('unexpected nested transaction'); });
     const model = { findUnique: vi.fn().mockResolvedValue(null) };

@@ -95,6 +95,24 @@ describe('usePlanningBoardArrival', () => {
     expect(hook.result.current.applyArrival(later)).toBe(later);
   });
 
+  it.each([false, true])('sends a second bar after the first arrival is saved (first fails=%s)', async (fails) => {
+    const hook = setup(), other = { ...item, itemId: 'other', isFirstProcess: false, manualArrivalDate: '2026-11-06' };
+    let finish!: () => void;
+    mocks.first.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => fails ? reject(new Error('failed')) : resolve({ itemId: item.itemId, firstProcessState: 'arrived' });
+    }));
+    mocks.arrival.mockResolvedValue({ itemId: 'other', manualArrivalDate: null });
+    let first!: Promise<boolean>, second!: Promise<boolean>;
+    act(() => {
+      first = hook.result.current.changeFirstProcessArrival(item, 'arrived');
+      second = hook.result.current.changeArrival(other, false);
+    });
+    await act(async () => { expect(await hook.result.current.changeArrival(other, false)).toBe(false); });
+    expect(mocks.arrival).not.toHaveBeenCalled();
+    await act(async () => { finish(); await Promise.all([first, second]); });
+    expect(mocks.arrival).toHaveBeenCalledExactlyOnceWith({ itemId: 'other', itemRevision: 'revision', overrideVersion: 2, recorded: false });
+  });
+
   it('removes the manual overlay on cancellation after midnight', async () => {
     const later = { ...item, isFirstProcess: false };
     const hook = setup();

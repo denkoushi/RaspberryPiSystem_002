@@ -17,7 +17,8 @@ MNT=/mnt/offline-dr
 MOUNTED_BY_US=0
 fail() { echo "RESULT=FAILED: $*"; exit 1; }
 cleanup() { if [ "$MOUNTED_BY_US" = 1 ]; then sync; umount "$MNT" 2>/dev/null && echo "unmounted" || echo "WARNING: unmount failed"; fi; }
-trap 'echo "RESULT=FAILED: line $LINENO"; cleanup' ERR
+trap cleanup EXIT
+trap 'echo "RESULT=FAILED: line $LINENO"' ERR
 CONF=/etc/raspi-google-drive-dr/rclone.conf
 PASS=/etc/raspi-google-drive-dr/restic-password
 SRC=google-drive:RaspberryPiSystem_002/business-pi5
@@ -56,7 +57,7 @@ free=$(df -B1 --output=avail "$MNT" | tail -1)
 [ "$free" -gt $(( need * 2 )) ] || fail "not enough free space on the stick"
 
 # copy (no deletions, no overwrites), then compare
-rclone --config "$CONF" copy "$SRC" "$DEST" --exclude "locks/**" --immutable --transfers 4 --stats 30s --stats-one-line -v 2>&1 | grep -v ": Copied (new)" || true
+rclone --config "$CONF" copy "$SRC" "$DEST" --exclude "locks/**" --immutable --transfers 4 --stats 30s --stats-one-line -v 2>&1 | sed '/: Copied (new)/d'
 rclone --config "$CONF" check "$SRC" "$DEST" --exclude "locks/**" --one-way 2>&1 | tail -3
 rclone --config "$CONF" sync "$SRC/keys" "$DEST/keys" -v 2>&1 | tail -5
 sync
@@ -64,7 +65,6 @@ sync
 # verify every byte with restic, and list what is inside
 restic -r "$DEST" --password-file "$PASS" --no-cache check --read-data
 restic -r "$DEST" --password-file "$PASS" --no-cache --no-lock snapshots --compact | tail -12
-rm -rf "$DEST/locks"/* 2>/dev/null || true
 {
   echo "Encrypted restic repository copied from Google Drive on $(date '+%F %T %Z')."
   echo "Source: rclone:$SRC   Host: $(hostname)"
@@ -73,7 +73,7 @@ rm -rf "$DEST/locks"/* 2>/dev/null || true
 } >"$MNT/README-offline-dr.txt"
 du -sh "$DEST"
 sync
-trap - ERR
+trap - ERR EXIT
 MOUNTED_BY_US=1
 cleanup
 mountpoint -q "$MNT" && { echo "RESULT=FAILED: still mounted"; exit 1; }

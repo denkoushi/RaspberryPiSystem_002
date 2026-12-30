@@ -8,7 +8,7 @@ import { difference, restore } from './planningBoardDifference';
 import OutboxCheckWorker from './planningBoardOutboxCheck.worker?worker&inline';
 import { setStoredPlanningBoardOutboxRecords } from './planningBoardOutboxPresence';
 import { pruneTestBars } from './planningBoardOutboxTestBars';
-import { operationTime } from './planningBoardResolution';
+import { editTime } from './planningBoardResolution';
 import { boardPrefix, isLost, OUTBOX_DB, readOrStartOver, readStored, retryLost, storedBoard } from './planningBoardStoredRead';
 
 import type { Delta } from './planningBoardDifference';
@@ -250,7 +250,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
       const data = forUpdate(source);
       for (const [siteKey, capacity] of Object.entries(data.resourceCapacity ?? {})) capacity.siteKey = siteKey;
       data.operations = data.operations.filter(validProcess);
-      for (const item of data.operations) item.operatedAt ??= operationTime(item.stamp);
+      for (const item of data.operations) item.operatedAt ??= editTime(item);
       update?.(data);
       pruneTestBars(data);
       const version = crypto.randomUUID();

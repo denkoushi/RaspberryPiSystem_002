@@ -121,13 +121,20 @@ describe.runIf(BROWSER)('weekly summary PDF (real browser)', () => {
             const cells = [...svg.querySelectorAll('rect:not(.frame)')];
             return cells.length;
           })),
-          fits: maps.every(s => s.querySelector('.area') && [...s.querySelectorAll('.area')].every(g =>
-            g.getBBox().width <= +g.dataset.width + 0.1 && g.getBBox().height <= +g.dataset.height + 0.1)),
+          outlines: maps.every(s => [...s.querySelectorAll('.area')].every(g =>
+            g.querySelectorAll('.outline > text').length === 16 * (g.firstElementChild.children.length - 1)
+            && new Set([...g.querySelectorAll('.outline > text')].map(t => t.getAttribute('transform'))).size === 16
+            && [...g.querySelectorAll('text')].every(t => getComputedStyle(t).stroke === 'none'))),
+          // 縁取りの写しは名前の枠の外へ少し出てよい(前の stroke の縁と同じ)ので、外してから測る
+          fits: maps.every(s => s.querySelector('.area') && [...s.querySelectorAll('.area')].every(g => {
+            g.querySelector('.outline').remove();
+            return g.getBBox().width <= +g.dataset.width + 0.1 && g.getBBox().height <= +g.dataset.height + 0.1;
+          })),
         };
       })()`);
       expect(result).toEqual({
         pages: pageCount(pdf), order: ['切削', '研削'], next: ['機種別自主検査マップ', '機種別自主検査状況'],
-        diagrams: [15, 15, 66, 66], fits: true,
+        diagrams: [15, 15, 66, 66], outlines: true, fits: true,
       });
     } finally {
       await page.close();

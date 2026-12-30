@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../api/client';
 
@@ -12,6 +12,7 @@ import type {
   ProductionScheduleListResponse,
   ProductionScheduleRow
 } from '../../api/client';
+import type { MockInstance } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   devices: vi.fn<typeof import('../../api/client').getKioskProductionScheduleManualOrderSiteDevices>(),
@@ -134,9 +135,7 @@ function renderPage() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter
-        initialEntries={['/kiosk/production-schedule/manual-order']}
-      >
+      <MemoryRouter initialEntries={['/kiosk/production-schedule/manual-order']}>
         <Routes>
           <Route path="/kiosk/production-schedule/manual-order" element={<ProductionScheduleManualOrderPage />} />
         </Routes>

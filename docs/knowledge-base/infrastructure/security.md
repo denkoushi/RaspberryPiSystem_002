@@ -603,6 +603,11 @@ update-frequency: medium
 - オフラインUSBメディアを実際にマウントした状態でのバックアップコピー/削除テストは未実施（USB接続時に実施予定）
 - TrivyのDockerイメージ単位のスキャンは未実装（今後の課題）
 
+**バックアップ・復旧時の確認**:
+- ローカル保存では `scripts/server/lib/local-backup.sh` を併せて配置する。世代整理は直下の所定の名前とAPIの日時別フォルダのDB・環境設定ファイルを対象とする。ローカルのアーカイブ失敗時は他の控えを保存し、世代整理をせず異常終了する。
+- 復旧前に一時領域の空き容量を確認する。展開したSQLとGPG復号分が必要。展開後に単一トランザクションで読み込み、終了コードと復旧先の状態を確認する。
+- オフラインDRコピーはログ末尾の `RESULT=OK` を確認する。失敗時はマウント状態も確認する。
+
 **関連ファイル**: 
 - `docs/plans/security-hardening-execplan.md` (Phase 7 進捗)
 - `docs/security/requirements.md` (テスト状況)
@@ -1116,7 +1121,7 @@ tailscale status | head -3
 
 **Prevention**: Pi5 の Tailscale 状態をデプロイ前チェックに含める。Pi4 復旧手順（[KB-443](#kb-443-pi4-キオスク非表示tailscale-再認証後の-netmap-未同期)）と **タグ取り違え**を混同しない。
 
-**References**: [mac-ssh-access.md §admin 不通](../../guides/mac-ssh-access.md#tailscale-接続済みなのに-https1001061582admin-が開けない場合2026-06-03) · [KB-442](#kb-442-tailscale経由で-https-admin-にアクセスできないtagadmin-欠落)
+**References**: [mac-ssh-access.md §admin 不通](../../guides/mac-ssh-access.md#tailscale-admin-unreachable) · [KB-442](#kb-442-tailscale経由で-https-admin-にアクセスできないtagadmin-欠落)
 
 ---
 

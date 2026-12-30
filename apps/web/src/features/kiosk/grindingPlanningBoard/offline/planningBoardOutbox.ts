@@ -1,6 +1,7 @@
 import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from '../planningBoardItemResource';
+import { keepReadFields } from '../planningBoardPieceOps';
 import { sharePlanningBoardItem, sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
@@ -9,7 +10,7 @@ import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sa
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { checkPlacedLanes, markOmittedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
 import { jstArrivalDate, project, refreshPairWaitingAfter, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
-import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, operationTime, readTimes, reportDecision, type Decision, type Refusal, resolveBoardOperation } from './planningBoardResolution';
+import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, editTime, operationTime, readTimes, reportDecision, type Decision, type Refusal, refusedByServer, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
@@ -152,7 +153,8 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
       ? (row.kind === 'test' ? base.testBars : base.items)?.find(i => i.itemId === ref.itemId)
       : undefined;
     const provedByLaneRankStep = Boolean(before && before.itemRevision === ref.itemRevision && before.version === ref.overrideVersion &&
-      sameItemExceptRank(before, row));
+      // The base row keeps read-only values that the reply row does not carry.
+      sameItemExceptRank(before, before.kind !== 'test' && row.kind !== 'test' ? keepReadFields(row, before) : row));
     if (!provedByExpected && !provedByLaneRankStep) continue;
     if (next.operationType === 'arrival' && prior.operationType === 'arrival' && row.kind !== 'test' &&
         row.manualArrivalDate !== undefined && prior.expected.expectedManualArrivalDate !== undefined) {
@@ -366,7 +368,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           try { await readTimes(op.siteKey, []); } catch { return; }
         }
         if (!options.current(op)) return;
-        op.operatedAt ??= operationTime(op.stamp);
+        op.operatedAt ??= editTime(op);
         const now = operationTime(stamp()) ?? Date.now();
         const expired = op.firstSentAt != null && now - op.firstSentAt >= PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS;
         const unreadable = op.error === '未確認の応答';
@@ -458,7 +460,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               result.items.some(row => !row?.itemId || !row.itemRevision)) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
         } catch (error) {
           const response = (error as { response?: { status: number; data?: { errorCode?: string; details?: { conflict?: PlanningBoardConflictDetails } } } })?.response;
-          await commit(d => {
+          const { operations } = await commit(d => {
             const current = d.operations.find(o => o.operationId === operationId)!;
             current.updatedAt = Date.now();
             if (error instanceof PlanningBoardOutboxInvalidResponseError || (response && response.status >= 200 && response.status < 300)) {
@@ -487,7 +489,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               current.retryAt = retryAt(current.attempts);
             }
           });
-          if (response?.data?.errorCode === 'PIECE_LIMIT_EXCEEDED') options.refused?.(op, 'limit');
+          if (operations.some(o => o.operationId === operationId && !isSettings(o) && refusedByServer(o))) options.refused?.(op, { error });
           if (!(error instanceof PlanningBoardOutboxInvalidResponseError) && (!response || response.status >= 500)) return;
           continue;
         }
@@ -543,10 +545,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                   markPlacedLane(d, key, planningBoardItemResource(updated));
                   if (!provedItems.has(i.itemId) && result.previousItemRevisions?.[i.itemId] !== i.itemRevision) return i;
                 }
-                if (full) return sharePlanningBoardItem(i, updated);
+                if (full) return sharePlanningBoardItem(i, keepReadFields(updated, i));
                 const proved = provedItems.get(i.itemId);
                 return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||
-                  proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
+                  proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? keepReadFields(updated, i) : i;
               }), target.resourceCategories),
               laneRevisions: full && !checkedLanes ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
               testBars: full && result.testBar?.deletedAt

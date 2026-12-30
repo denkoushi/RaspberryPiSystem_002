@@ -118,7 +118,7 @@ it('allows the save to settle before the complete board read in the page-owned f
     : Promise.resolve({ ...page('a', 10, '160', 'configured'), sourceRevision: 'configured-revision' }));
   let settled = false;
   act(() => { void hook.result.current.configure.mutateAsync({ itemId: 'piece:a', itemRevision: 'r',
-    expectedPieceSetVersion: 1, resourceCd: '021', minutes: [10, 20], expectedOpIds: [], expectedMinutes: null }).then(() => {
+    expectedPieceSetVersion: 1, expectedOpIds: [], expectedMinutes: null, resourceCd: '021', minutes: [10, 20] }).then(() => {
       settled = true;
       void hook.result.current.board.refetch({ loadAlreadyInvalidated: true });
       void client.invalidateQueries({ queryKey: productionScheduleQueryKeys.grindingPlanningBoardLoadAll });

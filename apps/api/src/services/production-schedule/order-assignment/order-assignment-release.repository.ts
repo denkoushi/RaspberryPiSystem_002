@@ -23,7 +23,7 @@ export type OrderAssignmentReleaseTarget = {
 export type PrismaOrderAssignmentExecutor = Pick<PrismaClient, '$executeRaw' | '$queryRaw'> & {
   productionScheduleOrderAssignment: Pick<
     PrismaClient['productionScheduleOrderAssignment'],
-    'findUnique' | 'delete' | 'updateMany'
+    'findUnique' | 'findMany' | 'delete' | 'updateMany'
   >;
   $transaction?: PrismaClient['$transaction'];
 };
@@ -90,19 +90,28 @@ async function shiftHigherOrderSlotsAfterRelease(
     releasedOrderNumber: number;
   }
 ): Promise<number> {
-  const shiftWhere = {
+  const scope = {
     csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
     location: params.location,
-    resourceCd: params.resourceCd,
-    orderNumber: { gt: params.releasedOrderNumber }
-  } as const;
+    resourceCd: params.resourceCd
+  };
 
-  const shiftResult = await executor.productionScheduleOrderAssignment.updateMany({
-    where: shiftWhere,
-    data: { orderNumber: { decrement: 1 } }
+  const higherSlots = await executor.productionScheduleOrderAssignment.findMany({
+    where: { ...scope, orderNumber: { gt: params.releasedOrderNumber } },
+    select: { orderNumber: true },
+    orderBy: { orderNumber: 'asc' }
   });
 
-  return shiftResult.count;
+  // PostgreSQL は行ごとに一意性を検査する。小さい番号から移し、次の移動先を先に空ける。
+  let shiftCount = 0;
+  for (const { orderNumber } of higherSlots) {
+    const result = await executor.productionScheduleOrderAssignment.updateMany({
+      where: { ...scope, orderNumber },
+      data: { orderNumber: { decrement: 1 } }
+    });
+    shiftCount += result.count;
+  }
+  return shiftCount;
 }
 
 export async function releaseOrderAssignmentAtLocation(
@@ -135,10 +144,7 @@ async function releaseOrderAssignmentInTransaction(
         location: target.location
       }
     },
-    select: {
-      orderNumber: true,
-      resourceCd: true
-    }
+    select: { resourceCd: true }
   });
 
   if (!currentAssignment) {
@@ -150,25 +156,28 @@ async function releaseOrderAssignmentInTransaction(
     resourceCd: currentAssignment.resourceCd
   }));
 
-  await executor.productionScheduleOrderAssignment.delete({
+  // ロック待ちの間に別の完了で順位が変わるため、実際に削除した番号から詰める。
+  const released = await executor.productionScheduleOrderAssignment.delete({
     where: {
+      resourceCd: currentAssignment.resourceCd,
       csvDashboardRowId_location: {
         csvDashboardRowId: target.csvDashboardRowId,
         location: target.location
       }
-    }
+    },
+    select: { orderNumber: true }
   });
 
   const shiftCount = await shiftHigherOrderSlotsAfterRelease(executor, {
     location: target.location,
     resourceCd: currentAssignment.resourceCd,
-    releasedOrderNumber: currentAssignment.orderNumber
+    releasedOrderNumber: released.orderNumber
   });
 
   return {
     released: true,
     resourceCd: currentAssignment.resourceCd,
-    orderNumber: currentAssignment.orderNumber,
+    orderNumber: released.orderNumber,
     shiftCount
   };
 }

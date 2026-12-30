@@ -28,16 +28,29 @@ type BoardPayload = Exclude<Operation, { operationType: 'resource-capacity' | 'r
 export const MAX_REBUILDS = 10;
 const page = crypto.randomUUID();
 let offset: number | undefined;
+const CLOCK_TOLERANCE_MS = 60_000;
+/** Server time minus the device clock, kept only while the two roughly agree. */
+let clockOffset: number | undefined;
 export const stamp = () => ({ page, tick: performance.now() });
 export function operationTime(mark?: Operation['stamp']) {
   if (mark?.page === page && offset != null) return Math.round(offset + mark.tick);
 }
+/**
+ * When the operator made this edit. The elapsed-time clock ends with its page, so an edit from an earlier page
+ * falls back to the device clock. A clock that disagrees with the server leaves the time unknown.
+ */
+export function editTime({ stamp: mark, createdAt }: Pick<Operation, 'stamp' | 'createdAt'>) {
+  if (!mark || mark.page === page) return operationTime(mark);
+  if (clockOffset != null && createdAt <= Date.now()) return Math.round(createdAt + clockOffset);
+}
 
 export async function readTimes(site: string, keys: string[]) {
-  const start = performance.now();
+  const start = performance.now(), startedAt = Date.now();
   const { data } = await api.post<BoardTargetTimes>('/kiosk/production-schedule/grinding-planning-board/target-times', { keys });
   if (data.siteKey !== site || !Number.isFinite(data.serverTime) || !data.times) throw new Error('Invalid target times');
   offset = data.serverTime - (start + performance.now()) / 2;
+  const ahead = data.serverTime - (startedAt + Date.now()) / 2;
+  clockOffset = Math.abs(ahead) <= CLOCK_TOLERANCE_MS ? ahead : undefined;
   return data;
 }
 
@@ -45,8 +58,13 @@ export type Decision = Pick<Operation, 'operationId' | 'operationType' | 'operat
   originalOperationId: string; comparisons: NonNullable<Operation['comparisons']>;
   reason: string; action: 'reapply' | 'cancel' | 'unconfirmed';
 };
-/** Why the queue gave an edit up, as the operator is told. */
-export type Refusal = 'limit' | 'conflict';
+/** Why the queue gave an edit up: lost to another change, or refused by the server with this error. */
+export type Refusal = 'conflict' | { error: unknown };
+
+/** The server turned the operation down, so it is given up instead of sent again. */
+export function refusedByServer(op: Operation) {
+  return op.state === 'failed' && !regroupable(op) && !['401','403','404','408','429','再送期限超過','未確認の応答'].includes(op.error ?? '');
+}
 export function reportDecision(context: Decision) {
   void postClientLogs({ clientId: 'kiosk-web', logs: [{ level: 'INFO', message: 'planning_board_resolution', context }] }).catch(() => undefined);
 }
@@ -147,7 +165,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     Object.assign(times, page.times);
     page.own?.forEach(key => own.add(key));
   }
-  op.operatedAt ??= operationTime(op.stamp);
+  op.operatedAt ??= editTime(op);
   const old = rows(base), now = rows(board);
   const result: LatestSettings & { board: Board; retry: boolean; conflicted: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, conflicted: false, reason: op.error ?? 'version' };
   const comparisons: NonNullable<Operation['comparisons']> = [];
@@ -170,7 +188,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     canMoveUnless(id, new Set(movedBoardIds(before, current)), key);
   const expired = op.error === '再送期限超過';
   const invalid = op.error === '未確認の応答';
-  const stopped = invalid || (op.state === 'failed' && !expired && !regroupable(op) && !['401','403','404','408','429'].includes(op.error ?? ''));
+  const stopped = invalid || refusedByServer(op);
   if ('expectedMemberships' in p) result.pairs = (await getKioskGrindingPlanningBoardPairs()).pairs;
   if ('expectedOpIds' in p) result.minutes = await getKioskGrindingPlanningBoardResourceMinutes();
   if ('expectedMemberships' in p && !Array.isArray(result.pairs)) throw new Error('Invalid pairs');
