@@ -234,6 +234,34 @@ describe('order-assignment reconciliation (integration)', () => {
     });
   });
 
+  it('後続の連番が逆順に格納されていても、欠番を保って各行を1つずつ繰り上げる', async () => {
+    const scope = { csvDashboardId: DASHBOARD_ID, location: LOCATION, siteKey: LOCATION, resourceCd: '080' };
+    await prisma.$transaction(async (tx) => {
+      await tx.productionScheduleOrderAssignment.createMany({
+        data: [
+          { ...scope, csvDashboardRowId: rowVisibleId, orderNumber: 1 },
+          { ...scope, csvDashboardRowId: rowCurrentWinnerId, orderNumber: 5 },
+          { ...scope, csvDashboardRowId: rowFormerWinnerId, orderNumber: 4 },
+          { ...scope, csvDashboardRowId: rowInvisibleId, orderNumber: 2 },
+        ],
+      });
+      // 一括更新が偶然インデックスの昇順で通るのを防ぐ。設定はこの取引だけに限定する。
+      await tx.$executeRaw`SET LOCAL enable_indexscan = off`;
+      await tx.$executeRaw`SET LOCAL enable_bitmapscan = off`;
+      const result = await releaseOrderAssignmentAtLocation(tx, { csvDashboardRowId: rowVisibleId, location: LOCATION });
+      expect(result).toEqual({ released: true, resourceCd: '080', orderNumber: 1, shiftCount: 3 });
+      expect(await tx.productionScheduleOrderAssignment.findMany({
+        where: scope,
+        select: { csvDashboardRowId: true, orderNumber: true },
+        orderBy: { orderNumber: 'asc' },
+      })).toEqual([
+        { csvDashboardRowId: rowInvisibleId, orderNumber: 1 },
+        { csvDashboardRowId: rowFormerWinnerId, orderNumber: 3 },
+        { csvDashboardRowId: rowCurrentWinnerId, orderNumber: 4 },
+      ]);
+    });
+  });
+
   it('releases externally completed assignments (A)', async () => {
     await prisma.productionScheduleOrderAssignment.create({
       data: {
