@@ -35,6 +35,7 @@ scripts/verification-site/site.sh run assembly-editor-review E1 E3   # 要領書
 scripts/verification-site/site.sh run admin-review A1 A4          # 管理画面の点検(夜の取り込み・件名・端末の型番・週次サマリーの PDF)
 scripts/verification-site/site.sh run viewer-tablet-review V1 V4    # 閲覧タブレットの自主検査・検査図面の点検(V11 は PW=<操作時パスワード> も付ける)
 scripts/verification-site/site.sh run --pace=home pace   # 速さを実機に合わせた設定で、4つの画面を開く秒を測る(次の節)
+scripts/verification-site/site.sh --site 2 run import-overlap  # 取り込みの最中に製番ボードの操作を重ね、DB の鍵の数を見張る(下の節)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)
 scripts/verification-site/site.sh memory-compare <始まり1> <終わり1> <始まり2> <終わり2>   # 2つの時間帯のメモリを端末ごとに並べる(次の節)
 scripts/verification-site/site.sh import once        # 本番と同じ取り込みを1回流す(次の節)
@@ -75,6 +76,16 @@ scripts/verification-site/site.sh down               # 止める
 3. `site.sh up` で立て直す。メモリの記録は消えず、立て直しの印が入る。
 4. `site.sh import start --every 10` を流し、2時間置く。終わったら `site.sh import stop`。
 5. `site.sh memory-compare <2の始め> <2の終わり> <4の始め> <4の終わり>` を流す。時刻は PC の時刻(JST)で `2026-12-28T10:30` の形。立て直しをまたいで全部の記録を読む(`memory` だけは最後の立て直しからを見せる)。端末ごとに、始めと終わりのメモリ、増えた量、1時間あたりの増え方、DOM の数が2つの時間帯で並ぶ。始まりから10分以内の値は、開いた直後なので使わない。`site.sh memory` の右端の2列は、その5分に取り込みがあったか、足された行がいくつだったか。
+
+## 取り込みの最中に操作を重ねる
+
+`import-overlap` は、件数や同時の操作が増えたときに、DB の鍵の表があふれる失敗([KB-458](../knowledge-base/KB-458-planning-board-test-bar-lock-table-exhausted.md))が戻っていないかを見る台本である。取り込み、鍵の取り方、製番ボードの保存、分割の数を増やす変更のときに流す。
+
+- X1: 写しに保存済みの納期エクセル2種類の中身を、部品完成日を一部ずらして反映する。エクセルのファイルの読み取りは通らない。
+- M1: 取り込み(`importer.mjs`)を1回流す間に、通常の端末とローカル運用の端末の両方の送り方で、研削の機械の移動・並べ替え・完了と取り消しを API から繰り返す。画面は開かない。
+- 不合格: 5xx、409 以外で断られた、デッドロックが増えた、取り込みが失敗した、取り込みの間に1回も通らない操作がある。
+- 鍵の数の山が上限の目安(`max_locks_per_transaction` × `max_connections`)の半分を超えたら、「注意」と出す(不合格にはしない)。0.25 秒ごとに数えるので、それより短い山は見逃す。
+- DB の中身が変わるので 2 番以降で流し、終わったら `up` で戻す。機械は `LANES=587,584`、取り込みの種類は `KINDS=status` のように替えられる。
 
 ## 速さを実機に合わせる
 
