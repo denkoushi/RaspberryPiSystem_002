@@ -481,7 +481,7 @@ describe('parseDScheduleMinutesXlsx', () => {
     expect(result.warnings).toContainEqual(expect.objectContaining({ code: 'BLOCK_SHAPE', seiban: 'AB1C2345' }));
   });
 
-  it.each([null, '　 ', '★'])('reads a block missing its first A number (%s) with a non-blocking warning', async (value) => {
+  it.each([null, '　 ', '★', '●', '〇'])('reads a block missing its first A number (%s) with a non-blocking warning', async (value) => {
     const fixture = buildWorkbook();
     const original = success(await parse(fixture));
     fixture.sheet.getCell(fixture.start, 1).value = value;
@@ -494,9 +494,9 @@ describe('parseDScheduleMinutesXlsx', () => {
     expect(result.warnings.some((warning) => warning.code === 'BLOCK_SHAPE')).toBe(false);
   });
 
-  it('warns and skips a block missing its first A number with incorrect following numbers', async () => {
+  it.each([null, '●', '〇'])('skips a block starting with %s when the following numbers are incorrect', async (value) => {
     const fixture = buildWorkbook();
-    fixture.sheet.getCell(fixture.start, 1).value = null;
+    fixture.sheet.getCell(fixture.start, 1).value = value;
     fixture.sheet.getCell(fixture.start + 2, 1).value = 4;
     const result = success(await parse(fixture));
     expect(result.blocks).toHaveLength(4);
