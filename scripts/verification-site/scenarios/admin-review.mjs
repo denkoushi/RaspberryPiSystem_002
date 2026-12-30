@@ -29,14 +29,19 @@ async function openAdmin(dev, path, ready) {
 
 // ---- 取込スケジュール ----
 /** 「自動」の画面を開き直して、API が返したスケジュールの一覧を返す */
-async function openSchedules(dev) {
+async function openSchedules(dev, again = true) {
   const res = dev.page.waitForResponse((r) => /\/api\/imports\/schedule$/.test(r.url()) && r.request().method() === 'GET' && r.ok(), { timeout: 60_000 });
   res.catch(() => {});
   const auto = dev.page.getByRole('button', { name: '自動', exact: true });
   await openAdmin(dev, '/admin/import', auto);
   await auto.click();
   await dev.page.getByRole('heading', { name: '取込スケジュール' }).waitFor({ timeout: 30_000 });
-  return (await (await res).json()).schedules;
+  // 返事の本文の読み取りには時間の上限が無いので、15秒で開き直す(1回だけ)
+  let timer;
+  const body = await Promise.race([res.then((r) => r.json()), new Promise((done) => { timer = setTimeout(done, 15_000, null); })]).finally(() => clearTimeout(timer));
+  if (body) return body.schedules;
+  if (!again) throw new Error('流せず: 取込スケジュールの返事の本文を読めない');
+  return openSchedules(dev, false);
 }
 const aside = (p) => p.locator('aside').filter({ has: p.locator('h3') }).last();
 async function selectRow(p, scheduleId) {

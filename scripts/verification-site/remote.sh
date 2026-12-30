@@ -751,7 +751,7 @@ cmd_run() {
   if [[ -f $out/bin/${script%.mjs}.api.mjs ]]; then
     mkdir "$out/prepare"
     podman exec $API_BOX sh -c 'rm -rf /tmp/prepare && mkdir /tmp/prepare'
-    timeout 300 podman exec -i $API_BOX node --input-type=module - "$@" <"$out/bin/${script%.mjs}.api.mjs" >"$out/prepare.log" 2>&1 || {
+    timeout 310 podman exec -i $API_BOX timeout 300 node --input-type=module - "$@" <"$out/bin/${script%.mjs}.api.mjs" >"$out/prepare.log" 2>&1 9>&- 7>&- || {
       tail -20 "$out/prepare.log" >&2
       die "台本の準備に失敗しました(記録: $out/prepare.log)"
     }

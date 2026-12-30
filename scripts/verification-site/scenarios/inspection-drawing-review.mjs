@@ -455,8 +455,7 @@ const headerNg = (p) => p.getByTestId('inspection-drawing-create-header-band').e
 });
 await S('D12', '資源のまとまりが無いテンプレートに資源を追加', async (id) => {
   const none = `"isActive" and "siblingGroupId" is null and "templateScope" = 'THREE_KEY'`;
-  let [t] = await sql(`select id from "PartMeasurementTemplate" where ${none} and fhincd = 'MD005280561' and fkojun = '200' and "resourceCd" = '27M' and "processGroup" = 'CUTTING'`);
-  [t] = t ? [t] : await sql(`select t.id from "PartMeasurementTemplate" t where ${none} and "resourceCd" <> '__LEGACY__' and "visualTemplateId" is not null and fhincd not like 'KS%' and fhincd not like $1 and exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id) order by "updatedAt" desc limit 1`, [`${TEST_PREFIX}%`]);
+  const [t] = await sql(`select t.id from "PartMeasurementTemplate" t where ${none} and "resourceCd" <> '__LEGACY__' and "visualTemplateId" is not null and fhincd not like 'KS%' and fhincd not like $1 and exists (select 1 from "PartMeasurementTemplateItem" i where i."templateId" = t.id) order by "updatedAt" desc limit 1`, [`${TEST_PREFIX}%`]);
   if (!t) throw new Error('流せず: 資源のまとまりが無い有効なテンプレートが無い');
   const dev = await openEdit(id, 'stonebase01', t.id);
   const p = dev.page;

@@ -35,9 +35,9 @@ try {
   const { loadWeeklySummaryPageData } = await import(`${BASE}/reports/weekly-summary/weekly-summary-report.service.js`);
   const { buildWeeklySummaryHtml, renderWeeklySummaryPdf } = await import(`${BASE}/reports/weekly-summary/weekly-summary-pdf.js`);
   const { getSharedChromium } = await import(`${BASE}/signage/loan-grid/playwright/playwright-browser-pool.js`);
-  const jst = new Date(Date.now() + 9 * 3_600_000);
-  const monday = new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - ((jst.getUTCDay() + 6) % 7)));
-  const periodEnd = new Date(+monday - 86_400_000); // 今週の月曜の前日
+  const { DAY_MS, jstMondayOf } = await import('/app/apps/api/dist/lib/jst-date.js');
+  const monday = jstMondayOf(new Date());
+  const periodEnd = new Date(+monday - DAY_MS); // 今週の月曜の前日
   const { mails, tooLarge, skipped } = await prepareWeeklySummaryBatch('default', periodEnd, ['x@example.com']);
   const pdf = mails[0]?.attachments?.find((a) => a.contentType === 'application/pdf')?.content;
   if (!pdf || tooLarge || skipped.length) throw new Error(`添付の PDF が作れていない(tooLarge=${tooLarge} skipped=${skipped.length})`);

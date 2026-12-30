@@ -970,7 +970,7 @@ await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用'
       if (ranks.some((r, n) => n && r < ranks[n - 1])) ng.push(`${lane} 順位が画面の順と違う`);
       obs(id, { kind: 'pair', label, lane, bars: keys.length, ranked: ranks.length, odd: odd.map((k) => [k, db.get(k)]), ranks });
     }
-    note(id, `${label}: DB と比べた棒 ${pair.map((lane, n) => `${lane} ${counts[n]} 本`).join('、')}`);
+    note(id, `${label}: DB と比べた棒 ${pair.map((lane, n) => `${lane} ${order.get(lane).length} 本(うち順位あり ${counts[n]} 本)`).join('、')}`);
     return { ng, counts, lanes, order };
   };
   let tried = 0, found = null, switchWrites = 0;
@@ -1025,7 +1025,8 @@ await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用'
   await undoBtn(p).click();
   await settledAny(id, dev, m);
   await until('戻った画面', () => boardSig(p), (s) => s === sig0, 60_000).catch(() => softExpect(false, '「戻す」で元の並びに戻らない'));
-  { const { ng, lanes } = await pairNg(pair, '戻す');
+  { const { ng, lanes, order } = await pairNg(pair, '戻す');
+    softExpect(J(pair.map((lane) => order.get(lane))) === J(pair.map((lane) => before.order.get(lane))), '「戻す」の後の全部の棒の並びが、適用の前と違う');
     softExpect(J([...lanes].sort()) === J([...before.lanes].sort()), '戻すの後、DB の加工機が適用の前と違う'); softExpect(!ng.length, `戻すの後、DB が画面と違う(${ng.join(',')})`); }
 });
 
