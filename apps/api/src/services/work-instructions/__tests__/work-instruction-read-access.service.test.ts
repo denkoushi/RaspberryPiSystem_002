@@ -16,6 +16,8 @@ import {
 import { PrismaWorkInstructionRepository } from '../repositories/prisma-work-instruction.repository.js';
 
 const verifyDueManagementAccessPassword = vi.hoisted(() => vi.fn());
+const logError = vi.hoisted(() => vi.fn());
+vi.mock('../../../lib/logger.js', () => ({ logger: { error: logError } }));
 
 vi.mock('../../production-schedule/production-schedule-settings.service.js', () => ({
   SHARED_DUE_MANAGEMENT_PASSWORD_LOCATION: 'shared',
@@ -208,6 +210,7 @@ describe('WorkInstructionReadService', () => {
   });
 
   it.each([undefined, 320, 1080] as const)('treats only a missing original as absent for width %s', async (width) => {
+    logError.mockClear();
     const repository = repositoryMock();
     repository.readAsset = vi.fn().mockResolvedValue(asset);
     const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
@@ -215,10 +218,13 @@ describe('WorkInstructionReadService', () => {
     const service = new WorkInstructionReadService(repository, { read } as unknown as WorkInstructionFileStorePort);
 
     await expect(service.readAsset(asset.assetId, width)).resolves.toBeNull();
+    expect(logError).toHaveBeenCalledExactlyOnceWith({ assetId: asset.assetId }, 'work_instruction_asset_file_missing');
     await expect(service.readAsset(asset.assetId, width)).rejects.toBe(denied);
+    expect(logError).toHaveBeenCalledTimes(1);
   });
 
   it('returns only active assets and reads their bytes from durable storage', async () => {
+    logError.mockClear();
     const repository = repositoryMock();
     const files = { read: vi.fn().mockResolvedValue(Buffer.from('img')) } as unknown as WorkInstructionFileStorePort;
     const service = new WorkInstructionReadService(repository, files);
@@ -231,6 +237,7 @@ describe('WorkInstructionReadService', () => {
     repository.readAsset = vi.fn().mockResolvedValue(asset);
     await expect(service.readAsset(asset.assetId)).resolves.toEqual({ asset, bytes: Buffer.from('img') });
     expect(files.read).toHaveBeenCalledWith(asset);
+    expect(logError).not.toHaveBeenCalled();
   });
 });
 

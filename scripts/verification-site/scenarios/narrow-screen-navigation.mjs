@@ -12,8 +12,10 @@ try {
     await page.setViewportSize({ width, height });
     await step(`ポータル ${width}px 全カードに届く`, async () => {
       await device.goto('/kiosk/portal');
-      const cards = page.getByLabel('ポータルのカード').locator('a, button');
+      const group = page.getByLabel('ポータルのカード');
+      const cards = group.locator('a, button');
       await cards.first().waitFor();
+      assert.match(await group.evaluate(el => getComputedStyle(el.parentElement).overflowY), /^(auto|scroll)$/);
       // 文書幅だけでは overflow-hidden の中で見切れたカードを検出できない。
       for (const card of await cards.all()) {
         await card.scrollIntoViewIfNeeded();

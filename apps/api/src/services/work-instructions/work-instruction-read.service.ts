@@ -1,4 +1,5 @@
 import { isMissingFileError } from '../../lib/fs-errors.js';
+import { logger } from '../../lib/logger.js';
 import type {
   WorkInstructionAssetView,
   WorkInstructionGroupView,
@@ -104,7 +105,10 @@ export class WorkInstructionReadService {
       const bytes = thumbnailWidth ? await this.files.read(asset, thumbnailWidth) : await this.files.read(asset);
       return { asset, bytes };
     } catch (error) {
-      if (isMissingFileError(error)) return null;
+      if (isMissingFileError(error)) {
+        logger.error({ assetId }, 'work_instruction_asset_file_missing');
+        return null;
+      }
       throw error;
     }
   }

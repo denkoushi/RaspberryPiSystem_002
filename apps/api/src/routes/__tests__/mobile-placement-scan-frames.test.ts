@@ -20,6 +20,8 @@ vi.mock('../../lib/prisma.js', () => ({ prisma: {
   orderPlacementEvent: { findUnique: vi.fn() }
 } }));
 const files = vi.hoisted(() => ({ writeBatch: vi.fn(), read: vi.fn(), delete: vi.fn() }));
+const logError = vi.hoisted(() => vi.fn());
+vi.mock('../../lib/logger.js', () => ({ logger: { error: logError } }));
 vi.mock('../../services/file-storage/file-storage-runtime.js', () => ({ getFileStorageRuntime: () => ({ store: files }) }));
 
 let app: ReturnType<typeof Fastify>;
@@ -162,10 +164,13 @@ describe('placement photo administration', () => {
     files.read.mockRejectedValueOnce({ code: 'ENOENT' }).mockRejectedValueOnce({ code: 'EIO' });
     const get = () => app.inject({ method: 'GET', url: `/mobile-placement/admin/scan-frames/${frameId}/${variant}`, headers: authorization('ADMIN') });
     expect((await get()).statusCode).toBe(404);
+    expect(logError).toHaveBeenCalledExactlyOnceWith({ frameId, variant }, 'mobile_scan_frame_file_missing');
     expect((await get()).statusCode).toBe(500);
+    expect(logError).toHaveBeenCalledTimes(1);
   });
   it('returns 404 for absent crop', async () => {
     vi.mocked(prisma.mobileScanFrame.findUnique).mockResolvedValue({ fullKey: 'full', cropKey: null } as never);
     expect((await app.inject({ method: 'GET', url: `/mobile-placement/admin/scan-frames/${frameId}/crop`, headers: authorization('ADMIN') })).statusCode).toBe(404);
+    expect(logError).not.toHaveBeenCalled();
   });
 });
