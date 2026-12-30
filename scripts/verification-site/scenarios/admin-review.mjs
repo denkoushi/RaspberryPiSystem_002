@@ -88,10 +88,10 @@ await S('A1', '#3601 毎時の取込の「夜」の保存と次回の予定', as
   const dev = await openDevice('mac', '/login');
   let list = await openSchedules(dev);
   const p = dev.page;
-  const hourly = (s) => /^(\*(\/\d+)?|\d+(-\d+)?\/\d+|\d+(,\d+)+) \* /.test(s.schedule);
+  const hourly = (s) => /^(\*(\/\d+)?|\d+(-\d+)?\/\d+|\d+(,\d+)*) \* /.test(s.schedule);
   const gated = (s) => s.provider === 'gmail' && s.targets?.some((t) => t.type === 'csvDashboards');
   const usable = list.filter((s) => s.enabled).sort((a, b) => Number(!!a.night) - Number(!!b.night) || Number(!!gated(b)) - Number(!!gated(a)));
-  let target = usable.find(hourly);
+  let target = usable.find((s) => hourly(s) && gated(s)); // 順番待ちの対象でない取込は「別枠で動くため重なりません」になる
   const converted = !target;
   target ??= usable.find((s) => /^\d+ \d+ \* /.test(s.schedule));
   if (!target) throw new Error('流せず: 有効な毎時・1日1回の取込が無い');
@@ -101,7 +101,7 @@ await S('A1', '#3601 毎時の取込の「夜」の保存と次回の予定', as
   let minute0 = null, overlapSeen = false;
   const reload = async () => { list = await openSchedules(dev); name = await selectRow(p, target.id); return list.find((s) => s.id === target.id); };
   try {
-    if (converted) { await press(p, '周期', '毎時').catch(() => aside(p).getByRole('button', { name: '毎時', exact: true }).click()); note(id, `重なりを見る種類の毎時の取込が無いので ${target.id} を毎時に変えて流した`); }
+    if (converted) { await press(p, '周期', '毎時').catch(() => aside(p).getByRole('button', { name: '毎時', exact: true }).click()); note(id, `順番待ちの対象(CSV ダッシュボード)に有効な毎時の取込が無いので、1日1回の ${target.id} を毎時に変えて流した`); }
     const day = runDay(target.schedule);
     for (const [label, interval] of [['止める', null], ['60', 60]]) {
       await press(p, '夜', 'あり');
@@ -146,7 +146,7 @@ await S('A1', '#3601 毎時の取込の「夜」の保存と次回の予定', as
     await save(p);
     const restored = await reload();
     softExpect(!restored.night, '「なし」で保存したのに、夜の設定が残っている');
-    if (!converted && !target.night) softExpect(restored.schedule === target.schedule, `取込の時刻が元に戻っていない(${target.schedule} → ${restored.schedule})`);
+    if (!target.night) softExpect(restored.schedule === target.schedule, `取込の時刻が元に戻っていない(${target.schedule} → ${restored.schedule})`);
   }
   note(id, '次回の予定はサーバーの API に無く、画面が計算した時間軸で見た。夜に実際に止まる所は見ていない');
   if (!overlapSeen) throw new Error('流せず: 「重なりあり・保存」が出る条件を作れなかった(夜の確認と復元は済んでいる)');

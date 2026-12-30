@@ -41,6 +41,14 @@ try {
     data[id] = { name, storageKey };
   }
   if (run('E3')) await writeFile('/tmp/prepare/E3.png', await photo(400, 600));
+  if (run('E3')) { // 同じ写真を1ページいっぱいに置いた PDF
+    const { getSharedChromium } = await import('/app/apps/api/dist/services/signage/loan-grid/playwright/playwright-browser-pool.js');
+    const page = await (await getSharedChromium()).newPage();
+    const src = 'data:image/png;base64,' + (await photo(400, 600)).toString('base64');
+    await page.setContent(`<style>*{margin:0}img{display:block;width:400px;height:600px}</style><img src="${src}">`, { waitUntil: 'load' });
+    await writeFile('/tmp/prepare/E3.pdf', await page.pdf({ width: '400px', height: '600px', printBackground: true, pageRanges: '1' }));
+    await page.close();
+  }
   for (const id of ['E4', 'E5'].filter(run)) {
     const { PrismaWorkInstructionRepository } = await import('/app/apps/api/dist/services/work-instructions/repositories/prisma-work-instruction.repository.js');
     const { WorkInstructionFileStoreAdapter } = await import('/app/apps/api/dist/services/work-instructions/work-instruction-file-store.adapter.js');

@@ -227,15 +227,19 @@ async function imageColors(p, horizontal) {
 
 // 期待: 白紙の文字・図形は台紙内に収まり、往復後はDBで0.000001、画面で1px以内。写真は比率と向きを保つ。
 await S('E3', '白紙と取り込み写真の縦横', async id => {
-  const file = OUT + '/prepare/E3.png';
-  need(fs.existsSync(file), '取り込み用PNGがない');
   const dev = await open('/kiosk/assembly/library'), p = dev.page;
-  const name = TEST_PREFIX + '写真' + Date.now();
-  await p.locator('[data-kiosk-sop-target="assembly-file-register"]').click();
-  await p.locator('input[type=file][accept*=".png"]').setInputFiles({ name: name + '.png', mimeType: 'image/png', buffer: fs.readFileSync(file) });
-  await button(p, '先頭ページを確認').click();
-  await button(p, '下書きとして登録').click();
-  await until('流せず: 取り込み元が登録されない', () => sql('select id from "AssemblyProcedureDocument" where name=$1', [name]), a => a.length === 1, 15000);
+  const names = {};
+  for (const [kind, ext, mimeType] of [['写真', 'png', 'image/png'], ['PDF', 'pdf', 'application/pdf']]) {
+    const file = OUT + '/prepare/E3.' + ext;
+    need(fs.existsSync(file), '取り込み用の' + kind + 'がない');
+    const name = names[kind] = TEST_PREFIX + kind + Date.now();
+    if (kind === 'PDF') await dev.goto('/kiosk/assembly/library');
+    await p.locator('[data-kiosk-sop-target="assembly-file-register"]').click();
+    await p.locator('input[type=file][accept*=".png"]').setInputFiles({ name: name + '.' + ext, mimeType, buffer: fs.readFileSync(file) });
+    await button(p, '先頭ページを確認').click();
+    await button(p, '下書きとして登録').click();
+    await until('流せず: 取り込み元が登録されない', () => sql('select id from "AssemblyProcedureDocument" where name=$1', [name]), a => a.length === 1, 30000);
+  }
   await dev.goto(await workshop());
   const doc = await blank(p, id);
   await button(p, '文字を置く').click();
@@ -246,17 +250,17 @@ await S('E3', '白紙と取り込み写真の縦横', async id => {
   for (let i = 0; i < 10; i++) await frames(p).last().press('Shift+ArrowDown');
   await save(p);
   let original, originalBoxes;
-  for (const imported of [false, true]) {
+  for (const imported of [null, '写真', 'PDF']) {
     if (imported) {
       await button(p, 'ほかの要領書から入れる').click();
       const sources = p.locator('section[aria-label="コピー元の要領書一覧"]');
       // 初めは編集中の要領書の型番と工程で絞られている。取り込んだだけの写真には割り当てが無い
       for (const label of ['機種の絞り込みを外す', '工程の絞り込みを外す']) await button(p, label).click();
-      await sources.getByLabel('名前で絞り込み').fill(name);
-      await sources.getByRole('button').filter({ hasText: name }).click();
+      await sources.getByLabel('名前で絞り込み').fill(names[imported]);
+      await sources.getByRole('button').filter({ hasText: names[imported] }).click();
       await button(p.locator('section[aria-label="コピー元のページ"]'), '1ページ目').click();
       await button(p, '1ページを入れる').click();
-      expect(await button(p, '2ページ目（選択中）').waitFor().then(() => true, () => false), '写真のページが追加されない');
+      expect(await button(p, (imported === 'PDF' ? 3 : 2) + 'ページ目（選択中）').waitFor().then(() => true, () => false), '写真のページが追加されない');
       await single(p);
     }
     for (const phase of ['元', '横', '縦']) {
@@ -264,7 +268,7 @@ await S('E3', '白紙と取り込み写真の縦横', async id => {
       if (phase !== '元') await button(p, horizontal ? '台紙を横にする' : '台紙を縦にする').click();
       await orientation(p, horizontal);
       const page = await sheet(p).boundingBox();
-      await shot(dev, id, (imported ? '写真' : '白紙') + phase);
+      await shot(dev, id, (imported ?? '白紙') + phase);
       if (imported) {
         await imageColors(p, horizontal);
         continue;

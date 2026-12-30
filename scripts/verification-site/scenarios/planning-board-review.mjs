@@ -898,19 +898,37 @@ await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用'
     const own = new Map((await overrides(dev.site, [...keys, ...[...sets.values()].map((x) => x.parent)])).map((x) => [x.k, x]));
     return new Map(keys.map((k) => { const o = own.get(k) ?? own.get(sets.get(k)?.parent); return [k, { lane: o?.res ?? sets.get(k)?.home ?? dec(k)[2], rank: o?.rank ?? null }]; }));
   };
-  /** 2台の棒の加工機と順位が、DB と画面で違う所。順位は画面が並べた順(要素の順)と比べる */
+  /** 加工機の列の棒を、画面が並べた順(要素の順)に全部集める。見えていない行の棒は作られないので、上から下まで送りながら読む */
+  const collect = async (lane) => {
+    const keys = await p.locator(`[data-gantt-viewport]:has([data-resource-code="${lane}"])`).last().evaluate(async (v, lane) => {
+      const seen = new Set(), top = v.scrollTop, step = Math.max(100, v.clientHeight * 0.8), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      for (let y = 0; ; y += step) {
+        v.scrollTop = y;
+        await wait(60);
+        for (const b of v.querySelectorAll(`[data-gantt-lane][data-resource-code="${lane}"] [data-gantt-bar-item]`)) seen.add(b.getAttribute('data-gantt-bar-item'));
+        if (v.scrollTop < y - 1) break;
+      }
+      v.scrollTop = top;
+      await wait(300);
+      return [...seen];
+    }, lane);
+    return keys.filter((k) => !isMark(k) && !k.startsWith('pieceops:'));
+  };
+  /** 2台の棒の加工機と順位が、DB と画面で違う所。順位は画面が並べた順と比べる */
   const pairNg = async (pair, label) => {
-    const ng = [];
-    let compared = 0;
+    const ng = [], lanes = new Map(), order = new Map(), counts = [];
     for (const lane of pair) {
-      const keys = uniqKeys(await laneBars(p, lane)).filter((k) => !k.startsWith('pieceops:')), db = await placed(keys);
+      const keys = await collect(lane), db = await placed(keys);
+      order.set(lane, keys);
+      for (const k of keys) lanes.set(k, db.get(k).lane);
       const odd = keys.filter((k) => db.get(k).lane !== lane), ranks = keys.map((k) => db.get(k).rank).filter((r) => r != null);
-      compared += ranks.length;
+      counts.push(ranks.length);
       if (odd.length) ng.push(`${lane} DB の加工機が違う棒 ${odd.length} 本`);
       if (ranks.some((r, n) => n && r < ranks[n - 1])) ng.push(`${lane} 順位が画面の順と違う`);
       obs(id, { kind: 'pair', label, lane, bars: keys.length, ranked: ranks.length, odd: odd.map((k) => [k, db.get(k)]), ranks });
     }
-    return { ng, compared };
+    note(id, `${label}: DB と比べた棒 ${pair.map((lane, n) => `${lane} ${counts[n]} 本`).join('、')}`);
+    return { ng, counts, lanes, order };
   };
   let tried = 0, found = null, switchWrites = 0;
   for (const cd of resources.slice(0, 10)) {
@@ -918,10 +936,11 @@ await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用'
     const pair = await openPair(cd);
     if (!pair) continue;
     tried++;
+    const before = await pairNg(pair, '適用の前');
     const sig0 = await stableSig(id, `${cd} の2台表示`, p);
     await btn(p, '並べ替え').click();
     if (!(await cmp.waitFor({ timeout: 15_000 }).then(() => true, () => false))) continue;
-    const sigs = {};
+    const sigs = {}, orders = {};
     const writes0 = dev.writes.length;
     if (await method('まとめる').count()) {
       for (const label of METHODS) {
@@ -930,15 +949,16 @@ await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用'
         await until(`「${label}」が選ばれる`, () => method(label).getAttribute('aria-pressed'), (v) => v === 'true', 15_000);
         for (const other of METHODS.filter((x) => x !== label)) softExpect((await method(other).getAttribute('aria-pressed')) === 'false', `「${label}」を押したのに「${other}」も選ばれている`);
         sigs[label] = await still();
+        orders[label] = J([await collect(pair[0]), await collect(pair[1])]); // 見えている所だけでは同じに見える並べ方がある
       }
     }
     switchWrites += dev.writes.length - writes0;
-    if (new Set(Object.values(sigs)).size >= 2) { found = { cd, pair, sig0, sigs }; break; }
+    if (new Set(Object.values(orders)).size >= 2) { found = { cd, pair, before, sig0, sigs, orders }; break; }
     note(id, `${cd}: 並べ方で案の並びが変わらないので別の資源を試す`);
     await p.getByRole('button', { name: 'やめる', exact: true }).click();
   }
   if (!found) throw new Error(`流せず: 2台表示で並べ方による違いが出る資源が無い(2台にできた資源 ${tried} 件)`);
-  const { cd, pair, sig0, sigs } = found;
+  const { cd, pair, before, sig0, sigs, orders } = found;
   softExpect(switchWrites === 0, `並べ方の切り替えの間に書き込みが ${switchWrites} 件送られた`);
   if (dev.local) softExpect((await outboxIds(dev.page, dev.key)).length === 0, '並べ方の切り替えの間に送信待ちができた');
   let last = '2台に均す';
@@ -946,17 +966,24 @@ await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用'
   note(id, `${cd} の2台表示で「${last}」を適用`);
   await shot(dev, id, 'preview');
   const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? sig0 : sigs[last];
+  note(id, `3通りの案の並びは ${new Set(Object.values(orders)).size} 種類(全部の棒で比べた)`);
   let m = await mark(dev);
   await p.getByRole('button', { name: '適用', exact: true }).click();
   await cmp.waitFor({ state: 'detached', timeout: 30_000 });
   await settledAny(id, dev, m);
   softExpect((await stableSig(id, '適用', p)) === want, '「適用」の後の並びが、最後に選んだ比較の並びと違う');
-  { const { ng, compared } = await pairNg(pair, '適用'); expect(compared >= 2, `流せず: 適用の後、DB の順位と比べられる棒が ${compared} 本しか無い`); softExpect(!ng.length, `適用の後、DB が画面と違う(${ng.join(',')})`); }
+  const applied = await pairNg(pair, '適用');
+  softExpect(J(pair.map((lane) => applied.order.get(lane))) === orders[last], '「適用」の後の全部の棒の並びが、最後に選んだ案と違う');
+  { const { ng, counts, lanes } = applied; const moved = [...lanes].filter(([k, lane]) => before.lanes.has(k) && before.lanes.get(k) !== lane).length;
+    note(id, `「${last}」で加工機が変わった棒 ${moved} 本`);
+    if (last === '2台に均す') softExpect(moved > 0, '「2台に均す」を適用しても、加工機の変わった棒が DB に無い');
+    expect(counts.some((n) => n > 1), '流せず: 適用の後、DB の順位と比べられる棒が無い'); softExpect(!ng.length, `適用の後、DB が画面と違う(${ng.join(',')})`); }
   m = await mark(dev);
   await undoBtn(p).click();
   await settledAny(id, dev, m);
   await until('戻った画面', () => boardSig(p), (s) => s === sig0, 60_000).catch(() => softExpect(false, '「戻す」で元の並びに戻らない'));
-  { const { ng } = await pairNg(pair, '戻す'); softExpect(!ng.length, `戻すの後、DB が画面と違う(${ng.join(',')})`); }
+  { const { ng, lanes } = await pairNg(pair, '戻す');
+    softExpect(J([...lanes].sort()) === J([...before.lanes].sort()), '戻すの後、DB の加工機が適用の前と違う'); softExpect(!ng.length, `戻すの後、DB が画面と違う(${ng.join(',')})`); }
 });
 
 // ================= B1 =================
