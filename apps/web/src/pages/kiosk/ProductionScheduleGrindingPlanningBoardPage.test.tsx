@@ -2689,6 +2689,21 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     }
   });
 
+  it('読み直し中に表示が切り替わって捨てた操作は、切り替えのためと知らせて残す', async () => {
+    const original = writeQueueHook.usePlanningBoardWriteQueue;
+    let queue!: ReturnType<typeof original>, suffix = '';
+    const spy = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue')
+      .mockImplementation(options => { queue = original({ ...options, scope: options.scope + suffix }); return queue; });
+    mocks.refetch.mockImplementation(() => new Promise(() => undefined));
+    const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    const write = { label: '順位', itemIds: ['a'], seibans: ['26-1041'], apply: <T,>(display: T) => display, save: () => new Promise<never>(() => undefined) };
+    await act(async () => { queue.enqueue(write); queue.enqueue({ ...write, itemIds: ['b'] }); void queue.recoverConflict(); });
+    suffix = ':switched';
+    await act(async () => page.rerender(<ProductionScheduleGrindingPlanningBoardPage />));
+    expect(screen.getByRole('status')).toHaveTextContent('表示を切り替えたため保存しませんでした');
+    spy.mockRestore();
+  });
+
   it('restores the selected category when the page is remounted', () => {
     const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
     expect(screen.getByRole('button', { name: '工程', exact: true })).toHaveTextContent('研削');
@@ -3193,6 +3208,24 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const moved = mocks.overrides.mock.calls[0]![0].items as { resourceCd: string }[];
     expect(moved.length).toBeGreaterThan(0);
     expect(moved.every((item) => item.resourceCd === '584')).toBe(true);
+  });
+
+  it('機械の変更を含む案の適用を反映中に断ると、反映中のためと一度だけ知らせる', () => {
+    const original = writeQueueHook.usePlanningBoardWriteQueue, queued = vi.fn();
+    const spy = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue').mockImplementation(options => ({ ...original(options),
+      enqueue: write => { queued(write.label); write.onRefused?.('busy'); return false; } }));
+    localStorage.setItem('kiosk.planning-board.single-resource:site-1:grinding', JSON.stringify({ schemaVersion: 1, resourceCd: '305+584' }));
+    const data = fixture();
+    data.items = data.items.map((item, index) => ({ ...item, kind: 'piece' as const, parentItemId: `parent-${index}`, unitRequiredMinutes: 20, alternateRank: index + 1 })) as never;
+    mocks.snapshot.mockReturnValue({ data, isLoading: false, isError: false, refetch: mocks.refetch });
+    render(<ProductionScheduleGrindingPlanningBoardPage />);
+    fireEvent.click(screen.getByRole('button', { name: '並べ替え' }));
+    fireEvent.click(screen.getByRole('button', { name: '2台に均す' }));
+    fireEvent.click(screen.getByRole('button', { name: '適用', exact: true }));
+    expect(queued).toHaveBeenCalledExactlyOnceWith('資源CDと並べ替え');
+    expect(screen.getByText('前の変更を反映しています。終わってから並べ替えてください。')).toBeVisible();
+    expect(screen.queryByText(/対象の工程が変わったため|反映中のため保存/)).not.toBeInTheDocument();
+    spy.mockRestore();
   });
 
   it('does not move pinned slots or write an unchanged pinned lane', async () => {
@@ -4083,8 +4116,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it.each([
-    ['特別納期', false, false], ['特別納期', false, true], ['特別納期', true, false],
-    ['一括変更', false, false], ['一括変更', false, true], ['一括変更', true, false]
+    ['特別納期', false, false], ['特別納期', false, true], ['特別納期', true, false], ['特別納期', 'unread', false],
+    ['一括変更', false, false], ['一括変更', false, true], ['一括変更', true, false], ['一括変更', 'unread', true]
   ] as const)('納期範囲の保存中に%sを受け付け、自分の保存だけを追う（他端末の変更 %s、再読遅延 %s）', async (action, conflict, delayed) => {
     const data = { ...fixture(), laneRevisions: { '305': 'old', '584': 'other' } };
     const before = data.items[1]!;
@@ -4112,7 +4145,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(within(row()).getByText('今日中')).toBeVisible();
     }
     expect(mocks.overrides).not.toHaveBeenCalled();
-    if (delayed) mocks.refetch.mockResolvedValueOnce({ isError: true });
+    if (conflict === 'unread') mocks.refetch.mockResolvedValue({ isError: true });
+    else if (delayed) mocks.refetch.mockResolvedValueOnce({ isError: true });
     const applyFirst = action === '一括変更' && delayed;
     const editor = () => within(screen.getByRole('dialog', { name: action }));
     if (applyFirst) {
@@ -4126,10 +4160,16 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       fireEvent.click(editor().getByRole('button', { name: '適用' }));
     }
     if (conflict) {
-      expect(await screen.findAllByText('ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
+      expect(await screen.findAllByText(conflict === 'unread' ? '最新状態を取得できなかったため保存しませんでした' : 'ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
       expect(onError).toHaveBeenCalledOnce();
       expect(mocks.overrides).not.toHaveBeenCalled();
       expect(within(row()).queryByText('今日中')).not.toBeInTheDocument();
+      if (conflict === 'unread') {
+        expect(screen.getByRole('button', { name: '最新状態を取得' })).toBeVisible();
+        if (action === '一括変更') expect(editor().getByRole('button', { name: '資源CD 584へ変更' })).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'ガント', exact: true }));
+        expect(screen.getByText('最新状態を取得できなかったため保存しませんでした')).toBeVisible();
+      }
     } else {
       await waitFor(() => expect(mocks.overrides).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         laneRevisions: expect.objectContaining({ '305': 'new' }),

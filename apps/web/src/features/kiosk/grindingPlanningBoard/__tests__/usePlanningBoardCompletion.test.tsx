@@ -457,14 +457,16 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     }
   );
 
-  it.each(['success', 'first conflict', 'second conflict', 'moved elsewhere'])('shows sibling completions immediately and saves in order: %s', async outcome => {
+  it.each(['success', 'first conflict', 'second conflict', 'moved elsewhere', 'unread'])('shows sibling completions immediately and saves in order: %s', async outcome => {
     const h = setup(initialPieces(), true);
+    if (outcome === 'moved elsewhere') h.refetch.mockResolvedValue({ isError: false, data: { ...board([savedPieces()[0]!,
+      { ...savedPieces()[1]!, itemRevision: 'moved', effectiveResourceCd: '584' }]), laneRevisions: { '305': 'new', '584': 'new' } } });
     const save = vi.mocked(h.options.completePiece);
     const conflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } };
     let finishFirst!: () => void, finishSecond!: () => void;
     save.mockImplementationOnce(() => new Promise((resolve, reject) => {
       finishFirst = () => outcome === 'first conflict' ? reject(conflict) : resolve({ ...response(), pieceSetVersion: 2,
-        previousItemRevisions: { 'piece:a': 'piece:a-revision', 'piece:b': outcome === 'moved elsewhere' ? 'remote' : 'piece:b-revision' } });
+        previousItemRevisions: { 'piece:a': 'piece:a-revision', 'piece:b': outcome === 'moved elsewhere' || outcome === 'unread' ? 'remote' : 'piece:b-revision' } });
     })).mockImplementationOnce(() => new Promise((resolve, reject) => {
       const both = savedPieces().map(entry => ({ ...entry, pieceSetVersion: 3, isCompleted: true, completionSource: 'manual' as const }));
       finishSecond = () => outcome === 'second conflict' ? reject(conflict) : resolve({ ...response(both), pieceSetVersion: 3 });
@@ -483,12 +485,15 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       await act(async () => { await second; });
       expect(save).toHaveBeenCalledTimes(1);
       expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
-    } else if (outcome === 'moved elsewhere') {
+    } else if (outcome === 'moved elsewhere' || outcome === 'unread') {
       await act(async () => { await second; });
       expect(save).toHaveBeenCalledTimes(1);
       expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:b']);
-      expect(h.onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'ほかの変更と重なったため保存しませんでした' }));
-      expect(h.options.notify).not.toHaveBeenCalled();
+      const [reported, silent] = outcome === 'unread' ? [h.onError, h.options.notify] : [h.options.notify, h.onError];
+      expect(reported).toHaveBeenCalledOnce();
+      expect(silent).not.toHaveBeenCalled();
+      if (outcome === 'unread') expect(h.onError).toHaveBeenCalledWith(expect.objectContaining({ message: '最新状態を取得できなかったため保存しませんでした' }));
+      else expect(h.options.notify).toHaveBeenCalledWith('ほかの変更と重なったため保存しませんでした', 'error');
     } else {
       expect(h.result.current.completionPendingParentIds.has('parent')).toBe(true);
       expect(h.result.current.hiddenCompletedItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
