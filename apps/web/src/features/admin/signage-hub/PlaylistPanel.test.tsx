@@ -36,20 +36,20 @@ const schedule = (partial: Partial<SignageSchedule>): SignageSchedule => ({
 });
 
 function renderPanel(schedules: SignageSchedule[], onAdvanced = vi.fn()) {
-  const items = buildPlaylist(schedules, 'key-a', { scheduleIds: schedules.map((s) => s.id), currentIndex: 0, secondsUntilSwitch: 10, isFallback: false });
-  render(
+  const panel = (rows: SignageSchedule[]) => (
     <PlaylistPanel
-      items={items}
-      schedules={schedules}
+      items={buildPlaylist(rows, 'key-a', { scheduleIds: rows.map((s) => s.id), currentIndex: 0, secondsUntilSwitch: 10, isFallback: false })}
+      schedules={rows}
       clientDeviceId="key-a"
       clientName="現場 Pi3"
       switchSeconds={30}
       justAddedId={null}
       onAdd={vi.fn()}
       onAdvanced={onAdvanced}
-    />,
+    />
   );
-  return { onAdvanced };
+  const view = render(panel(schedules));
+  return { onAdvanced, rerender: (next: SignageSchedule[]) => view.rerender(panel(next)) };
 }
 
 describe('PlaylistPanel', () => {
@@ -103,6 +103,25 @@ describe('PlaylistPanel', () => {
     await waitFor(() => expect(screen.queryByLabelText('始まりの時刻')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: /自主検査KPI.*いつも/ }));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows the saved time in a reopened row until the user changes it', async () => {
+    const pending = Promise.withResolvers<void>();
+    update.mockReturnValueOnce(pending.promise);
+    const original = schedule({ dayOfWeek: [1], startTime: '09:00', endTime: '17:00' });
+    const { rerender } = renderPanel([original]);
+    const row = screen.getByRole('button', { name: /自主検査KPI.*いま映っています/ });
+    fireEvent.click(row);
+    fireEvent.change(screen.getByLabelText('始まりの時刻'), { target: { value: '10:30' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    fireEvent.click(row);
+    fireEvent.click(row);
+    await act(async () => pending.resolve());
+    rerender([{ ...original, startTime: '10:30' }]);
+    expect(screen.getByLabelText('始まりの時刻')).toHaveValue('10:30');
+    fireEvent.change(screen.getByLabelText('始まりの時刻'), { target: { value: '12:30' } });
+    rerender([{ ...original, startTime: '11:00' }]);
+    expect(screen.getByLabelText('始まりの時刻')).toHaveValue('12:30');
   });
 
   it('keeps edits made to the same schedule after pressing save', async () => {

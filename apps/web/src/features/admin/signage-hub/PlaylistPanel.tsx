@@ -53,19 +53,20 @@ export function PlaylistPanel({
     .map(({ displaySeconds }) => displaySeconds ?? switchSeconds));
   const confirm = useConfirm();
   const { update, remove } = useSignageScheduleMutations();
-  const [edit, setEdit] = useState<{ id: string; draft: QuickWhen } | null>(null);
+  const [edit, setEdit] = useState<{ id: string; draft: QuickWhen | null } | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const open = (schedule: SignageSchedule) => {
     setError(null);
     setRowError(current => current?.id === schedule.id ? null : current);
-    setEdit(edit?.id === schedule.id ? null : { id: schedule.id, draft: whenOf(schedule) });
+    setEdit(edit?.id === schedule.id ? null : { id: schedule.id, draft: null });
   };
 
-  const saveWhen = async () => {
+  const saveWhen = async (schedule: SignageSchedule) => {
     if (!edit) return;
-    const { id, draft } = edit;
+    const { id } = edit;
+    const draft = edit.draft ?? whenOf(schedule);
     setRowError(current => current?.id === id ? null : current);
     const problem = validateQuickWhen(draft);
     setError(problem);
@@ -158,7 +159,7 @@ export function PlaylistPanel({
               )}
               {isOpen && edit && (
                 <div className="sh-pl-edit">
-                  <WhenEditor value={edit.draft} onChange={draft => setEdit({ id: edit.id, draft })} idPrefix={`sh-pl-${item.scheduleId}`} />
+                  <WhenEditor value={edit.draft ?? whenOf(schedule)} onChange={draft => setEdit({ id: edit.id, draft })} idPrefix={`sh-pl-${item.scheduleId}`} />
                   {error && (
                     <p className="sh-error" role="alert" style={{ margin: 0 }}>
                       {error}
@@ -168,7 +169,7 @@ export function PlaylistPanel({
                     <button type="button" className="sh-mini-btn" onClick={() => onAdvanced(schedule)}>
                       詳しく
                     </button>
-                    <button type="button" className="sh-btn sh-btn-light" style={{ minHeight: 36 }} onClick={() => void saveWhen()} disabled={update.isPending}>
+                    <button type="button" className="sh-btn sh-btn-light" style={{ minHeight: 36 }} onClick={() => void saveWhen(schedule)} disabled={update.isPending}>
                       {update.isPending ? '保存中…' : '保存'}
                     </button>
                   </div>
