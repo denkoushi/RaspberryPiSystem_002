@@ -4,6 +4,7 @@ import { resolveSignagePreviewTargetInput } from './signage-preview-target.servi
 import { Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 
+import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
@@ -85,28 +86,31 @@ async function createTelemetrySlackAlerts(params: {
       }
       if (!decision) continue;
 
-      const existingOpenAlert = await prisma.alert.findFirst({
-        where: {
-          ...(kiosk ? {
-            type: decision.type,
-            timestamp: { gt: new Date(now.getTime() - (decision.type === 'kiosk-network-degraded' ? KIOSK_NETWORK_ALERT_COOLDOWN_MS : KIOSK_ALERT_COOLDOWN_MS)) },
-            source: { path: [typeof deviceId === 'string' ? 'clientDeviceId' : 'clientId'], equals: deviceId ?? params.clientId }
-          } : { fingerprint: decision.fingerprint }),
-          ...(decision.dedupeAcrossAcknowledgedAlerts ? {} : { acknowledged: false })
-        },
-        select: { id: true }
-      });
-      if (existingOpenAlert) {
-        await params.deliverNotice(params.clientId, entry);
-        continue;
-      }
+      // 画面の通知は時刻の区切りをまたいでも同じ端末・種類で判定する。
+      const alertKey = kiosk ? JSON.stringify([decision.type, deviceId ?? params.clientId]) : decision.fingerprint;
+      await prisma.$transaction(async tx => {
+        await lockByTextKey(tx, 'telemetry-alert:' + alertKey);
+        const existingOpenAlert = await tx.alert.findFirst({
+          where: {
+            ...(kiosk ? {
+              type: decision.type,
+              timestamp: { gt: new Date(now.getTime() - (decision.type === 'kiosk-network-degraded' ? KIOSK_NETWORK_ALERT_COOLDOWN_MS : KIOSK_ALERT_COOLDOWN_MS)) },
+              source: { path: [typeof deviceId === 'string' ? 'clientDeviceId' : 'clientId'], equals: deviceId ?? params.clientId }
+            } : { fingerprint: decision.fingerprint }),
+            ...(decision.dedupeAcrossAcknowledgedAlerts ? {} : { acknowledged: false })
+          },
+          select: { id: true }
+        });
+        if (existingOpenAlert) return;
 
-      const routeKey = resolveRouteKey(kiosk ? 'terminal-agent-health-kiosk-ui' : decision.type, config.routing);
-      await createAlertWithSlackDelivery({
-        alert: decision,
-        routeKey,
-        requestId: params.requestId,
-        skipDelivery: osUpdate
+        const routeKey = resolveRouteKey(kiosk ? 'terminal-agent-health-kiosk-ui' : decision.type, config.routing);
+        await createAlertWithSlackDelivery({
+          alert: decision,
+          routeKey,
+          requestId: params.requestId,
+          skipDelivery: osUpdate,
+          tx
+        });
       });
       await params.deliverNotice(params.clientId, entry);
     }

@@ -455,7 +455,7 @@ describe('OS update health delivery', () => {
     vi.mocked(prisma.alert.findFirst).mockResolvedValue(null);
     alertCreate.mockResolvedValue({ id: 'alert-1' });
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
-      return (callback as (tx: unknown) => Promise<unknown>)({ $executeRaw: prisma.$executeRaw, clientDevice: prisma.clientDevice, alert: { create: alertCreate }, alertDelivery: { create: deliveryCreate } });
+      return (callback as (tx: unknown) => Promise<unknown>)({ $executeRaw: prisma.$executeRaw, clientDevice: prisma.clientDevice, alert: { findFirst: prisma.alert.findFirst, create: alertCreate }, alertDelivery: { create: deliveryCreate } });
     });
   });
   async function report(level: 'WARN' | 'INFO', extra: Record<string, unknown> = {}) {
@@ -587,7 +587,8 @@ describe('kiosk UI logs', () => {
       { context: { path: ['category'], equals: 'kiosk_ui_error' } }, { context: { path: ['clientDeviceId'], equals: 'device-1' } }
     ] }) }));
     expect(prisma.alert.findFirst).toHaveBeenCalledWith({ where: { type, timestamp: { gt: new Date(now.getTime() - cooldown) }, source: { path: ['clientDeviceId'], equals: 'device-1' } }, select: { id: true } });
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(resolveRouteKey).not.toHaveBeenCalled();
     uptime.mockRestore();
   });
   it.each(['api_5xx', 'api_timeout', 'api_network'])('does not inflate %s counts with the other error class', async (kind) => {
@@ -612,7 +613,7 @@ describe('kiosk UI logs', () => {
     const createDelivery = vi.fn().mockResolvedValue({});
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
       if (typeof callback !== 'function') throw new Error('Expected transaction callback');
-      return callback({ alert: { create: createAlert }, alertDelivery: { create: createDelivery } } as never);
+      return callback({ $executeRaw: prisma.$executeRaw, alert: { findFirst: prisma.alert.findFirst, create: createAlert }, alertDelivery: { create: createDelivery } } as never);
     });
     await storeClientLogs({ clientKey: 'key', clientId: 'placeholder', requestId: 'req', deliverNotice: deliverTelemetryNotice, logs: ['api_timeout', 'api_5xx'].map((kind) => ({
       level: 'ERROR', message: 'kiosk', context: { category: 'kiosk_ui_error', kind, count: 1, urlPath: '/kiosk/config' }
