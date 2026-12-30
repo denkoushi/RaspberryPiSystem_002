@@ -6,7 +6,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  findFirst: vi.fn(), download: vi.fn(), restore: vi.fn(), createProvider: vi.fn(), createTarget: vi.fn(),
+  list: vi.fn(), findFirst: vi.fn(), download: vi.fn(), restore: vi.fn(), createProvider: vi.fn(), createTarget: vi.fn(),
   createHistory: vi.fn(), completeHistory: vi.fn(), failHistory: vi.fn(), preBackup: vi.fn()
 }));
 vi.mock('dotenv', () => ({ config: vi.fn() }));
@@ -34,6 +34,7 @@ vi.mock('../../../services/backup/backup-history.service.js', () => ({
 }));
 vi.mock('../../../services/backup/pre-restore-backup.service.js', () => ({ runPreRestoreBackup: mocks.preBackup }));
 
+import { initializeCsvImporters } from '../../../services/imports/index.js';
 import { registerBackupRestoreRoutes } from '../restore.js';
 import { registerBackupRestoreDropboxRoutes } from '../restore-dropbox.js';
 import { EncryptedStorageProvider } from '../../../services/backup/storage/encrypted-storage.provider.js';
@@ -52,9 +53,11 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
     mocks.createHistory.mockResolvedValue('history');
     mocks.restore.mockResolvedValue({ success: true, timestamp: new Date() });
     mocks.createTarget.mockReturnValue({ restore: mocks.restore });
-    mocks.createProvider.mockReturnValue(new EncryptedStorageProvider({
-      download: mocks.download, upload: vi.fn(), delete: vi.fn(), list: vi.fn()
-    }));
+    const storageProvider = new EncryptedStorageProvider({
+      download: mocks.download, upload: vi.fn(), delete: vi.fn(), list: mocks.list
+    });
+    mocks.createProvider.mockImplementation((_config, _protocol, _host, _update, returnProvider) =>
+      returnProvider ? { provider: 'dropbox', storageProvider } : storageProvider);
     app = Fastify();
     app.setErrorHandler((error: FastifyError, _request: FastifyRequest, reply: FastifyReply) => {
       const status = error instanceof ApiError ? error.statusCode : 500;
@@ -118,6 +121,75 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
     const response = await restore({ expectedHash: 'wrong' });
     expect(response.statusCode).toBe(200);
     expect(mocks.restore).toHaveBeenCalledWith(data, expect.any(Object));
+  });
+
+  if (url === '/backup/restore') {
+    it('passes the CSV source without its extension to the restore target', async () => {
+      mocks.download.mockResolvedValue(encryptBackup(key, data));
+      const response = await restore({ backupPath: 'csv/snapshot/employees.csv' });
+      expect(response.statusCode).toBe(200);
+      expect(mocks.createTarget).toHaveBeenCalledWith(expect.anything(), 'csv', 'employees');
+    });
+
+    it('does not inspect a local fallback as a Dropbox backup', async () => {
+      mocks.createProvider.mockResolvedValueOnce({ provider: 'local', storageProvider: { list: mocks.list } });
+      const response = await app.inject({
+        method: 'POST', url: '/backup/restore/dry-run',
+        payload: { backupPath: 'csv/snapshot/items.csv', storage: { provider: 'dropbox' } },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(mocks.list).not.toHaveBeenCalled();
+    });
+
+    it('checks the stored employee CSV without running a restore or recording a write', async () => {
+      initializeCsvImporters();
+      const backupPath = 'csv/snapshot/employees.csv';
+      mocks.list.mockResolvedValue([{ path: '/backups/' + backupPath }]);
+      const legacy = Buffer.from('employeeCode,displayName,nfcTagUid,department,contact,status\n0001,試験一,,,,ACTIVE\n');
+      mocks.download.mockResolvedValue(encryptBackup(key, legacy));
+      const response = await app.inject({
+        method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath, storage: { provider: 'dropbox' } },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().message).toMatch(/lastName.*firstName/);
+      expect(mocks.restore).not.toHaveBeenCalled();
+      expect(mocks.createHistory).not.toHaveBeenCalled();
+    });
+
+    it('records completion only after writing the verified file', async () => {
+      const base = await fs.mkdtemp(path.join(os.tmpdir(), 'restore-file-'));
+      vi.stubEnv('BACKUP_STORAGE_DIR', base);
+      mocks.createTarget.mockReturnValue({});
+      mocks.download.mockResolvedValue(encryptBackup(key, data));
+      const output = path.join(base, 'restored', 'settings.json');
+      mocks.completeHistory.mockImplementation(async () => {
+        expect(await fs.readFile(output)).toEqual(data);
+      });
+      try {
+        const response = await restore({ backupPath: 'file/snapshot/settings.json', destination: 'settings.json' });
+        expect(response.statusCode).toBe(200);
+        expect(mocks.completeHistory).toHaveBeenCalledOnce();
+      } finally {
+        await fs.rm(base, { recursive: true });
+      }
+    });
+
+    it('rejects a file without a destination instead of recording a restore with no output', async () => {
+      mocks.createTarget.mockReturnValue({});
+      mocks.download.mockResolvedValue(encryptBackup(key, data));
+      const response = await restore({ backupPath: 'file/snapshot/settings.json' });
+      expect([response.statusCode, mocks.completeHistory.mock.calls.length]).toEqual([400, 0]);
+    });
+  }
+
+  it('stops before writing when the pre-restore backup fails', async () => {
+    mocks.download.mockResolvedValue(encryptBackup(key, data));
+    mocks.preBackup.mockRejectedValue(new ApiError(500, 'pre-backup failed'));
+    const response = await restore({ preBackup: true });
+    expect(response.statusCode).toBe(500);
+    expect(mocks.restore).not.toHaveBeenCalled();
+    expect(mocks.completeHistory).not.toHaveBeenCalled();
+    expect(mocks.failHistory).toHaveBeenCalledWith('history', 'pre-backup failed');
   });
 
   if (url.endsWith('from-dropbox')) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { getApiErrorMessage } from '../../api/errors';
@@ -11,7 +11,7 @@ import type { RestoreDryRunResponse } from '../../api/backup';
 export function BackupRestorePage() {
   const [targetKind, setTargetKind] = useState<'database' | 'csv'>('csv');
   const [selectedHistoryId, setSelectedHistoryId] = useState<string>('');
-  const [selectedBackupPath, setSelectedBackupPath] = useState<string>('');
+  const dryRunRequest = useRef<symbol | null>(null);
   const [showExistsOnly, setShowExistsOnly] = useState(false);
   const [verifyIntegrity, setVerifyIntegrity] = useState(true);
   const [preBackup, setPreBackup] = useState(false);
@@ -60,23 +60,14 @@ export function BackupRestorePage() {
     return candidates.filter((c) => c.fileStatus === 'EXISTS');
   }, [candidates, showExistsOnly]);
 
-  const selectedCandidate = useMemo(
-    () => candidates.find((c) => c.id === selectedHistoryId) ?? null,
-    [candidates, selectedHistoryId]
-  );
+  const selectedCandidate = visibleCandidates.find((c) => c.id === selectedHistoryId);
+  const selectedBackupPath = selectedCandidate?.path ?? '';
 
   useEffect(() => {
     setPreBackup(targetKind === 'database');
     setDryRunResult(null);
-  }, [
-    backupHistoryQuery.data,
-    candidates.length,
-    selectedCandidate?.fileStatus,
-    selectedHistoryId,
-    showExistsOnly,
-    targetKind,
-    visibleCandidates.length
-  ]);
+    return () => { dryRunRequest.current = null; };
+  }, [selectedBackupPath, selectedCandidate?.fileStatus, selectedHistoryId, targetKind]);
 
   const formatRestoreError = (error: unknown) => getApiErrorMessage(error, 'リストアに失敗しました');
 
@@ -103,7 +94,6 @@ export function BackupRestorePage() {
         preBackup: targetKind === 'database' ? preBackup : false
       });
       alert('リストアが完了しました');
-      setSelectedBackupPath('');
       setSelectedHistoryId('');
       setDryRunResult(null);
       refetchRestoreHistory();
@@ -120,14 +110,17 @@ export function BackupRestorePage() {
       alert('リストアするバックアップを選択してください');
       return;
     }
+    const request = Symbol(selectedHistoryId);
+    dryRunRequest.current = request;
     try {
       const result = await dryRunMutation.mutateAsync({
         backupPath: selectedBackupPath.trim(),
         targetKind,
         storage: { provider: 'dropbox' }
       });
-      setDryRunResult(result);
+      if (request === dryRunRequest.current) setDryRunResult(result);
     } catch (error) {
+      if (request !== dryRunRequest.current) return;
       const errorMessage = formatRestoreError(error);
       alert(`ドライランに失敗しました: ${errorMessage}`);
     }
@@ -153,7 +146,6 @@ export function BackupRestorePage() {
             onChange={(e) => {
               setTargetKind(e.target.value as 'database' | 'csv');
               // 種別変更時は選択をクリア（誤操作防止）
-              setSelectedBackupPath('');
               setSelectedHistoryId('');
             }}
             disabled={isRestoring}
@@ -177,6 +169,19 @@ export function BackupRestorePage() {
             </Button>
           </div>
 
+          <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
+            <input
+              type="checkbox"
+              checked={showExistsOnly}
+              onChange={(e) => {
+                setShowExistsOnly(e.target.checked);
+                if (e.target.checked && selectedCandidate?.fileStatus !== 'EXISTS') setSelectedHistoryId('');
+              }}
+              disabled={isRestoring}
+              className="rounded border-2 border-slate-500"
+            />
+            fileStatus=EXISTS のみ表示
+          </label>
           {backupHistoryQuery.isLoading ? (
             <p className="text-sm font-semibold text-slate-700">読み込み中...</p>
           ) : visibleCandidates.length === 0 ? (
@@ -192,36 +197,19 @@ export function BackupRestorePage() {
               </div>
             </div>
           ) : (
-            <>
-              <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={showExistsOnly}
-                  onChange={(e) => setShowExistsOnly(e.target.checked)}
-                  disabled={isRestoring}
-                  className="rounded border-2 border-slate-500"
-                />
-                fileStatus=EXISTS のみ表示
-              </label>
-              <select
-                className="w-full rounded-md border-2 border-slate-500 bg-white p-2 text-sm font-semibold text-slate-900"
-                value={selectedHistoryId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedHistoryId(id);
-                  const selected = candidates.find((c) => c.id === id);
-                  setSelectedBackupPath(selected?.path ?? '');
-                }}
-                disabled={isRestoring}
-              >
-                <option value="">選択してください（最新{Math.min(visibleCandidates.length, 200)}件）</option>
-                {visibleCandidates.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    [{item.fileStatus}] {new Date(item.startedAt).toLocaleString()} / {item.targetKind} / {item.targetSource} / {item.path}
-                  </option>
-                ))}
-              </select>
-            </>
+            <select
+              className="w-full rounded-md border-2 border-slate-500 bg-white p-2 text-sm font-semibold text-slate-900"
+              value={selectedCandidate?.id ?? ''}
+              onChange={(e) => setSelectedHistoryId(e.target.value)}
+              disabled={isRestoring}
+            >
+              <option value="">選択してください（最新{Math.min(visibleCandidates.length, 200)}件）</option>
+              {visibleCandidates.map((item) => (
+                <option key={item.id} value={item.id}>
+                  [{item.fileStatus}] {new Date(item.startedAt).toLocaleString()} / {item.targetKind} / {item.targetSource} / {item.path}
+                </option>
+              ))}
+            </select>
           )}
 
           {selectedBackupPath && (

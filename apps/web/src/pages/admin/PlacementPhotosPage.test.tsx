@@ -21,6 +21,16 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe('placement photos admin page', () => {
+  it('does not create blob URLs when thumbnail requests finish after unmount', async () => {
+    let finish!: (value: Blob) => void;
+    const pending = new Promise<Blob>(resolve => { finish = resolve; });
+    vi.mocked(getPlacementPhoto).mockReturnValue(pending);
+    const view = mount();
+    await waitFor(() => expect(getPlacementPhoto).toHaveBeenCalledTimes(2));
+    view.unmount();
+    await act(async () => { finish(new Blob(['jpeg'])); await pending; });
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
   it.each(['MANAGER', 'VIEWER'])('does not request list or images for %s', (role) => {
     vi.mocked(useAuth).mockReturnValue({ user: { role } } as ReturnType<typeof useAuth>);
     mount(); expect(listPlacementPhotos).not.toHaveBeenCalled(); expect(getPlacementPhoto).not.toHaveBeenCalled();

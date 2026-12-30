@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 
 import {
@@ -40,14 +40,17 @@ function PalletTrackingCamerasContent() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [rows, setRows] = useState<CalibrationRow[]>([]);
+  const shot = useRef(0);
   const [snapshot, setSnapshot] = useState<{ url: string } | { error: string } | null>(null);
   const editing = cameras.find((c) => c.id === editingId) ?? null;
 
+  useEffect(() => () => { shot.current++; }, []);
   useEffect(() => () => {
     if (snapshot && 'url' in snapshot) URL.revokeObjectURL(snapshot.url);
   }, [snapshot]);
 
   const select = (camera: PalletTrackingAdminCamera | null) => {
+    shot.current++;
     setEditingId(camera?.id ?? null);
     setForm(camera ? { name: camera.name, sourceKind: camera.sourceKind, address: '', intervalSec: camera.intervalSec, enabled: camera.enabled } : NEW_FORM);
     setSnapshot(null);
@@ -78,9 +81,14 @@ function PalletTrackingCamerasContent() {
     }
   });
   const shoot = useMutation({
-    mutationFn: () => snapshotPalletTrackingAdminCamera(editingId as string),
-    onSuccess: (blob) => setSnapshot({ url: URL.createObjectURL(blob) }),
-    onError: async (error) => setSnapshot({ error: await readPalletTrackingErrorCode(error) })
+    mutationFn: ({ id }: { id: string; request: number }) => snapshotPalletTrackingAdminCamera(id),
+    onSuccess: (blob, { request }) => {
+      if (shot.current === request) setSnapshot({ url: URL.createObjectURL(blob) });
+    },
+    onError: async (error, { request }) => {
+      const code = await readPalletTrackingErrorCode(error);
+      if (shot.current === request) setSnapshot({ error: code });
+    }
   });
 
   const calibrate = useMutation({
@@ -159,7 +167,7 @@ function PalletTrackingCamerasContent() {
         </label>
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={!canSave} busy={save.isPending}>保存</Button>
-          {editingId && <Button type="button" variant="secondary" busy={shoot.isPending} onClick={() => shoot.mutate()}>1枚撮る</Button>}
+          {editingId && <Button type="button" variant="secondary" busy={shoot.isPending} onClick={() => shoot.mutate({ id: editingId, request: ++shot.current })}>1枚撮る</Button>}
           {editingId && <Button type="button" variant="danger" onClick={() => setConfirmDelete(true)}>削除</Button>}
         </div>
         {(save.isError || remove.isError) && <p role="alert" className="text-red-600">失敗しました</p>}

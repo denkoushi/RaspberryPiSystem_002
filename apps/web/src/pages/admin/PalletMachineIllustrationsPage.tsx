@@ -129,6 +129,8 @@ function PalletMachineCard(props: {
     setPalletCountDraft(String(m.palletCount));
   }, [m.palletCount, m.machineCd]);
 
+  const count = Number(palletCountDraft);
+  const validCount = Number.isInteger(count) && count >= 1 && count <= MAX_ADMIN_PALLET_COUNT;
   return (
           <Card title={`${m.machineName} (${m.machineCd})`}>
             <div className="space-y-3">
@@ -146,14 +148,8 @@ function PalletMachineCard(props: {
                   <Button
                     type="button"
                     variant="secondary"
-                    disabled={patchPalletCountBusy}
-                    onClick={() => {
-                      const n = Number.parseInt(palletCountDraft, 10);
-                      if (!Number.isInteger(n) || n < 1 || n > MAX_ADMIN_PALLET_COUNT) {
-                        return;
-                      }
-                      onPatchPalletCount(n);
-                    }}
+                    disabled={patchPalletCountBusy || !validCount}
+                    onClick={() => onPatchPalletCount(count)}
                   >
                     台数を保存
                   </Button>

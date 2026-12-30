@@ -2,9 +2,53 @@ import { describe, expect, it, vi } from 'vitest';
 import { CsvImportExecutionService } from '../csv-import-execution.service.js';
 import { ActualHoursImportOrchestratorService } from '../../production-schedule/actual-hours/actual-hours-import-orchestrator.service.js';
 import type { StorageProvider } from '../../backup/storage/storage-provider.interface.js';
-import type { BackupConfig } from '../../backup/backup-config.js';
+import { ImportScheduleAdminService } from '../import-schedule-admin.service.js';
+import { BackupConfigSchema, type BackupConfig } from '../../backup/backup-config.js';
+
+describe('ImportScheduleAdminService', () => {
+  it('rejects duplicate masters on create and update but keeps distinct dashboard targets', async () => {
+    let config = BackupConfigSchema.parse({ storage: { provider: 'local' }, targets: [], csvImports: [] });
+    const store = { load: vi.fn(async () => config), save: vi.fn(async (next: BackupConfig) => { config = next; }) };
+    const scheduler = { reload: vi.fn(async () => {}), runImport: vi.fn(async () => ({})) };
+    const service = new ImportScheduleAdminService(store, () => scheduler);
+    const input = { id: 'night', schedule: '0 4 * * *' };
+    const targets = ['a', 'b'].map(source => ({ type: 'employees' as const, source }));
+    await expect(service.createSchedule({ ...input, targets })).rejects.toMatchObject({ statusCode: 400 });
+    expect(config.csvImports?.some(row => row.id === input.id)).toBe(false);
+    const dashboards = ['a', 'b'].map(source => ({ type: 'csvDashboards' as const, source }));
+    await service.createSchedule({ ...input, targets: dashboards });
+    store.save.mockClear();
+    await expect(service.updateSchedule(input.id, { targets })).rejects.toMatchObject({ statusCode: 400 });
+    expect(store.save).not.toHaveBeenCalled();
+    expect(config.csvImports?.find(row => row.id === input.id)?.targets).toEqual(dashboards);
+  });
+});
 
 describe('CsvImportExecutionService', () => {
+  it('rejects repeated master types before replacing the first CSV with the second', async () => {
+    const downloadMasterCsv = vi.fn()
+      .mockResolvedValueOnce({ buffer: Buffer.from('first'), resolvedSource: 'a.csv' })
+      .mockResolvedValueOnce({ buffer: Buffer.from('second'), resolvedSource: 'b.csv' });
+    const process = vi.fn().mockResolvedValue({ summary: {} });
+    const svc = new CsvImportExecutionService({
+      storageProviderFactory: { createFromConfig: vi.fn().mockResolvedValue({}) },
+      createCsvImportSourceService: vi.fn().mockReturnValue({ downloadMasterCsv }),
+      createCsvImportConfigService: vi.fn().mockReturnValue({ getEffectiveConfig: vi.fn().mockResolvedValue(null) }),
+      processCsvImportFromTargets: process
+    });
+    await expect(svc.execute({
+      config: { storage: { provider: 'dropbox' } } as BackupConfig,
+      importSchedule: {
+        id: 'two-items', schedule: '0 4 * * *', enabled: true, replaceExisting: true,
+        autoBackupAfterImport: { enabled: false, targets: [] },
+        targets: [{ type: 'items', source: 'a.csv' }, { type: 'items', source: 'b.csv' }]
+      },
+      skipRetry: true
+    })).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('items') });
+    expect(downloadMasterCsv).not.toHaveBeenCalled();
+    expect(process).not.toHaveBeenCalled();
+  });
+
   it('should throw when provider is not gmail/dropbox', async () => {
     const svc = new CsvImportExecutionService({
       // ここは呼ばれない想定だが、念のため差し替え

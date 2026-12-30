@@ -2,6 +2,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { getString, isRecord, toErrorInfo } from '../../lib/type-guards.js';
+import { assertUniqueMasterTargets } from './import-schedule-policy.js';
 import { CsvImporterFactory } from './csv-importer-factory.js';
 import type { CsvImportTarget, ImportSummary } from './csv-importer.types.js';
 
@@ -17,6 +18,8 @@ export async function processCsvImportFromTargets(
   if (targets.length === 0) {
     throw new ApiError(400, 'インポート対象が指定されていません');
   }
+
+  assertUniqueMasterTargets(targets);
 
   // すべてのタイプのタグUIDを収集して重複チェック
   const tagUidMap = new Map<string, { type: string; identifier: string }[]>();

@@ -1,8 +1,23 @@
 import { z } from 'zod';
 
+import { ApiError } from '../../lib/errors.js';
 import type { BackupConfig, CsvImportTarget } from '../backup/backup-config.js';
 
 export const MIN_CSV_IMPORT_INTERVAL_MINUTES = 5;
+
+export function isMasterCsvTarget({ type }: CsvImportTarget): boolean {
+  return type === 'employees' || type === 'items' || type === 'measuringInstruments' || type === 'riggingGears' || type === 'machines';
+}
+
+// 通常マスタはファイルと解析結果を種別ごとに1件だけ保持する。
+export function assertUniqueMasterTargets(targets: CsvImportTarget[] = []): void {
+  const seen = new Set<CsvImportTarget['type']>();
+  for (const target of targets) {
+    if (!isMasterCsvTarget(target)) continue;
+    if (seen.has(target.type)) throw new ApiError(400, `同じマスタを複数指定できません: ${target.type}`);
+    seen.add(target.type);
+  }
+}
 
 const hour = z.number().int().min(0).max(23);
 export const csvImportNightSchema = z.object({

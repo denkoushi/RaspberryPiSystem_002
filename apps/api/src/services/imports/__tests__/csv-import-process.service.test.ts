@@ -23,11 +23,47 @@ describe('processCsvImportFromTargets', () => {
     vi.clearAllMocks();
   });
 
+  it.each(['employees', 'items', 'measuringInstruments', 'riggingGears', 'machines'] as const)(
+    'rejects duplicate %s targets before parsing either file', async type => {
+      const targets = ['a', 'b'].map(source => ({ type, source }));
+      await expect(processCsvImportFromTargets(targets, new Map([[type, Buffer.from('b')]]), true, log))
+        .rejects.toMatchObject({ statusCode: 400 });
+      expect(createImporterMock).not.toHaveBeenCalled();
+    }
+  );
+
   it('throws 400 when targets are empty', async () => {
     await expect(processCsvImportFromTargets([], new Map(), false, log)).rejects.toMatchObject({
       statusCode: 400,
       message: 'インポート対象が指定されていません',
     });
+  });
+
+  it.each(['itemInventoryGmail', 'dScheduleMinutesGmail', 'procedureMaterialGmail', 'machineSignalGmail'] as const)(
+    'keeps %s out of the master CSV parser', async type => {
+      await expect(processCsvImportFromTargets([{ type, source: 'mail' }], new Map(), false, log))
+        .rejects.toMatchObject({ statusCode: 400 });
+      expect(createImporterMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['parse', 'write'])('distinguishes a second file %s failure from a rollback of the first file', async phase => {
+    const targets = [{ type: 'employees', source: 'e.csv' }, { type: 'items', source: 'i.csv' }] as const;
+    const files = new Map(targets.map(t => [t.type, Buffer.from(t.source)]));
+    const committed: string[] = [];
+    createImporterMock.mockImplementation((type: string) => ({
+      parse: async () => {
+        if (phase === 'parse' && type === 'items') throw new ApiError(400, 'invalid row');
+        return [{}];
+      },
+      import: async () => {
+        if (type === 'items') throw new ApiError(400, 'write failed');
+        committed.push(type);
+        return { processed: 1, created: 1, updated: 0 };
+      }
+    }));
+    await expect(processCsvImportFromTargets([...targets], files, true, log)).rejects.toMatchObject({ statusCode: 400 });
+    expect(committed).toEqual(phase === 'parse' ? [] : ['employees']);
   });
 
   it('throws 400 when cross-type nfcTagUid is duplicated', async () => {

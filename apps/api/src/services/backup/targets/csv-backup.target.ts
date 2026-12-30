@@ -1,4 +1,6 @@
 import { stringify } from 'csv-stringify/sync';
+import { employeeBackupColumns } from '../../imports/importers/employee.js';
+import { itemCodeSchema } from '../../imports/importers/item.js';
 import { prisma } from '../../../lib/prisma.js';
 import type { BackupTarget } from '../backup-target.interface.js';
 import type { BackupTargetInfo, RestoreOptions, RestoreResult } from '../backup-types.js';
@@ -44,6 +46,7 @@ export class CsvBackupTarget implements BackupTarget {
     let offset = 0;
     let isFirstBatch = true;
     const chunks: string[] = [];
+    let missingNameCount = 0;
 
     let hasMore = true;
     while (hasMore) {
@@ -55,24 +58,22 @@ export class CsvBackupTarget implements BackupTarget {
       hasMore = employees.length > 0;
       if (!hasMore) break;
 
-      const rows = employees.map(emp => ({
-        employeeCode: emp.employeeCode,
-        displayName: emp.displayName,
-        nfcTagUid: emp.nfcTagUid || '',
-        department: emp.department || '',
-        contact: emp.contact || '',
-        status: emp.status
-      }));
-
-      const csvChunk = stringify(rows, {
+      for (const employee of employees) {
+        if (!employee.lastName?.trim() || !employee.firstName?.trim()) missingNameCount++;
+      }
+      const csvChunk = stringify(employees, {
         header: isFirstBatch,
-        columns: ['employeeCode', 'displayName', 'nfcTagUid', 'department', 'contact', 'status']
+        columns: employeeBackupColumns
       });
       chunks.push(csvChunk);
       isFirstBatch = false;
       offset += employees.length;
     }
 
+    this.info.metadata = { ...this.info.metadata, missingNameCount };
+    if (missingNameCount > 0) {
+      logger?.warn({ type: this.type, missingNameCount }, '従業員CSVに姓または名がなく復元できない行があります');
+    }
     return Buffer.from(chunks.join(''), 'utf-8');
   }
 
@@ -84,6 +85,7 @@ export class CsvBackupTarget implements BackupTarget {
     let offset = 0;
     let isFirstBatch = true;
     const chunks: string[] = [];
+    let invalidItemCodeCount = 0;
 
     let hasMore = true;
     while (hasMore) {
@@ -95,6 +97,9 @@ export class CsvBackupTarget implements BackupTarget {
       hasMore = items.length > 0;
       if (!hasMore) break;
 
+      for (const item of items) {
+        if (!itemCodeSchema.safeParse(item.itemCode).success) invalidItemCodeCount++;
+      }
       const rows = items.map(item => ({
         itemCode: item.itemCode,
         name: item.name,
@@ -114,6 +119,10 @@ export class CsvBackupTarget implements BackupTarget {
       offset += items.length;
     }
 
+    this.info.metadata = { ...this.info.metadata, invalidItemCodeCount };
+    if (invalidItemCodeCount > 0) {
+      logger?.warn({ type: this.type, invalidItemCodeCount }, '工具CSVに現行の管理番号形式で復元できない行があります');
+    }
     return Buffer.from(chunks.join(''), 'utf-8');
   }
 

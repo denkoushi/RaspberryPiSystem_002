@@ -3,7 +3,7 @@ import { BackupConfigLoader } from '../backup/backup-config.loader.js';
 import type { BackupConfig } from '../backup/backup-config.js';
 import { getCsvImportScheduler } from './csv-import-scheduler.js';
 import { mapManualImportRunError } from './import-schedule-error-mapper.js';
-import { buildCsvImportCrons, detectGmailScheduleMinuteCollisions } from './import-schedule-policy.js';
+import { assertUniqueMasterTargets, buildCsvImportCrons, detectGmailScheduleMinuteCollisions } from './import-schedule-policy.js';
 import { ensureProductionScheduleCsvImportSchedules } from './fkojunst-import-schedule.ensure.js';
 import { CUSTOMER_SCAW_CSV_IMPORT_SCHEDULE_ID } from './customer-scaw-import-schedule.policy.js';
 import { SCAW_STFUTEKIGO_CSV_IMPORT_SCHEDULE_ID } from './scaw-stfutekigo-import-schedule.policy.js';
@@ -159,6 +159,7 @@ export class ImportScheduleAdminService {
       retryConfig: input.retryConfig,
       metadata: input.metadata,
     };
+    assertUniqueMasterTargets(newSchedule.targets);
     assertNightSchedule(newSchedule);
     this.assertGmailScheduleSubjectPatternsAllowed(config, newSchedule);
 
@@ -197,6 +198,7 @@ export class ImportScheduleAdminService {
     else if (night !== undefined) updatedSchedule.night = night;
 
     const canonicalSchedule = normalizeSystemCsvImportRowForPersistence(updatedSchedule);
+    assertUniqueMasterTargets(canonicalSchedule.targets);
     assertNightSchedule(canonicalSchedule);
     this.assertGmailScheduleSubjectPatternsAllowed(config, canonicalSchedule);
     config.csvImports![scheduleIndex] = canonicalSchedule;

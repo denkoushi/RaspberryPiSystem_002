@@ -1,5 +1,5 @@
 import { formatClientDeviceLocationLabel } from '@raspi-system/shared-types';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   getSignageCurrentImageUrl,
@@ -30,11 +30,23 @@ const renderPdfImage = (src?: string, alt?: string) => {
       alt={alt ?? 'PDF'}
       className="max-h-full max-w-full object-contain drop-shadow-[0_25px_80px_rgba(0,0,0,0.55)]"
       onError={(e) => {
-        (e.target as HTMLImageElement).src = '/placeholder-pdf.png';
+        const image = e.currentTarget;
+        if (image.getAttribute('src') !== '/placeholder-pdf.png') image.src = '/placeholder-pdf.png';
       }}
     />
   );
 };
+
+function PdfSlideshow({ pages, seconds }: { pages: string[]; seconds?: number | null }) {
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    setPage(0);
+    if (pages.length < 2 || (seconds ?? 5) <= 0) return;
+    const timer = window.setInterval(() => setPage((prev) => (prev + 1) % pages.length), (seconds ?? 5) * 1000);
+    return () => window.clearInterval(timer);
+  }, [pages, seconds]);
+  return renderPdfImage(pages[page], `PDF Page ${page + 1}`);
+}
 
 function ToolCard({ tool, compact = false }: { tool: ToolItem; compact?: boolean }) {
   const isInstrument = Boolean(tool.isInstrument);
@@ -163,8 +175,6 @@ function InstrumentCard({ instrument }: { instrument: InstrumentItem }) {
 
 export function SignageDisplayPage() {
   const { data: content, error, isLoading } = useSignageContent();
-  const [currentPdfPage, setCurrentPdfPage] = useState(0);
-  const [pdfPages, setPdfPages] = useState<string[]>([]);
   const [kioskProgressImageTick, setKioskProgressImageTick] = useState(0);
 
   const fullLayoutSlot = content?.layoutConfig?.layout === 'FULL' ? content.layoutConfig.slots[0] : undefined;
@@ -185,30 +195,6 @@ export function SignageDisplayPage() {
     }, 5000);
     return () => window.clearInterval(id);
   }, [isCanvasSignage, isKioskJpegFullSignage]);
-
-  const pdfIntervalMs = useMemo(() => {
-    if (!content?.pdf || content.displayMode !== 'SLIDESHOW') {
-      return null;
-    }
-    return (content.pdf.slideInterval ?? 5) * 1000;
-  }, [content?.pdf, content?.displayMode]);
-
-  useEffect(() => {
-    if (pdfIntervalMs && content?.pdf?.pages?.length) {
-      const interval = setInterval(() => {
-        setCurrentPdfPage((prev) => (prev + 1) % content.pdf!.pages.length);
-      }, pdfIntervalMs);
-      return () => clearInterval(interval);
-    }
-    return undefined;
-  }, [content?.pdf, pdfIntervalMs]);
-
-  useEffect(() => {
-    if (content?.pdf?.pages) {
-      setPdfPages(content.pdf.pages);
-      setCurrentPdfPage(0);
-    }
-  }, [content?.pdf?.pages]);
 
   const renderStateScreen = (title: string, description?: string) => (
   <div className={`${screenClass} flex items-center justify-center p-6`}>
@@ -426,7 +412,7 @@ export function SignageDisplayPage() {
       return (
         <div className={`${screenClass} flex items-center justify-center p-4`}>
           <div className={`${panelClass} flex h-full w-full items-center justify-center`}>
-            {renderPdfImage(pdfPages[currentPdfPage], `PDF Page ${currentPdfPage + 1}`)}
+            <PdfSlideshow key={content.pdf.id} pages={content.pdf.pages} seconds={content.pdf.slideInterval} />
           </div>
         </div>
       );
@@ -435,7 +421,7 @@ export function SignageDisplayPage() {
     return (
       <div className={`${screenClass} flex items-center justify-center p-4`}>
         <div className={`${panelClass} flex h-full w-full items-center justify-center`}>
-          {renderPdfImage(pdfPages[0], 'PDF')}
+          {renderPdfImage(content.pdf.pages[0], 'PDF')}
         </div>
       </div>
     );
@@ -503,7 +489,7 @@ export function SignageDisplayPage() {
               <div className="flex flex-1 items-center justify-center">
                 {pdf && pages.length > 0 ? (
                   isSlideshow
-                    ? renderPdfImage(pages[currentPdfPage % pages.length], `PDF Page ${(currentPdfPage % pages.length) + 1}`)
+                    ? <PdfSlideshow key={pdfConfig.pdfId} pages={pages} seconds={pdfConfig.slideInterval ?? pdf.slideInterval} />
                     : renderPdfImage(pages[0], 'PDF')
                 ) : (
                   <p className="text-white/60">PDFが設定されていません</p>
@@ -665,8 +651,8 @@ export function SignageDisplayPage() {
             <div className="flex flex-1 items-center justify-center">
               {content.pdf && content.pdf.pages.length > 0 ? (
                 content.displayMode === 'SLIDESHOW'
-                  ? renderPdfImage(pdfPages[currentPdfPage], `PDF Page ${currentPdfPage + 1}`)
-                  : renderPdfImage(pdfPages[0], 'PDF')
+                  ? <PdfSlideshow key={content.pdf.id} pages={content.pdf.pages} seconds={content.pdf.slideInterval} />
+                  : renderPdfImage(content.pdf.pages[0], 'PDF')
               ) : (
                 <p className="text-white/60">PDFが設定されていません</p>
               )}

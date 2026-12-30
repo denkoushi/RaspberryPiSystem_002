@@ -11,8 +11,10 @@ import { assertInventoryNfcUidAvailable } from '../../../lib/nfc-uid-availabilit
 
 const { ItemStatus } = pkg;
 
+export const itemCodeSchema = z.string().regex(/^TO\d{4}$/, '管理番号はTO + 数字4桁である必要があります（例: TO0001）');
+
 const itemCsvSchema = z.object({
-  itemCode: z.string().regex(/^TO\d{4}$/, '管理番号はTO + 数字4桁である必要があります（例: TO0001）'),
+  itemCode: itemCodeSchema,
   name: z.string().min(1, '工具名は必須です'),
   nfcTagUid: z.string().optional(),
   category: z.string().optional(),
