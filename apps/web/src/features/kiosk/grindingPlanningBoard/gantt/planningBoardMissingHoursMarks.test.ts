@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { planningBoardLayoutState } from './planningBoardForwardChanges';
 import { buildPlanningBoardGanttLayout, dateToDay, nextWorkingStart, workingPeriods } from './planningBoardGanttLayout';
 import { isMissingHoursMark, placeMissingHoursMarks } from './planningBoardMissingHoursMarks';
-import { clipSingleResourceBar } from './planningBoardSingleResourceWindows';
+import { clipSingleResourceBar, foldSingleResourceRows } from './planningBoardSingleResourceWindows';
 import { planningBoardTestBarInsertionSlots } from './planningBoardTestBarInsertion';
 
 import type { GanttBar, GanttLayout, GanttLayoutOptions } from './planningBoardGanttLayout';
@@ -71,15 +71,27 @@ describe('placeMissingHoursMarks', () => {
     expect(row(placeMissingHoursMarks(input, (_, time) => time)).bars.at(-1)?.start).toBe(end);
   });
 
-  it('leaves orderless, pending, backward and seiban lanes unchanged', () => {
+  it('leaves pending, backward and seiban lanes unchanged', () => {
     const m = bar('m', day, null, true);
     const a = bar('a', day);
     const seiban = layout([m, a]);
     seiban.groups[0]!.resource = null;
     const backward: GanttLayout = { ...layout([m, a]), mode: 'backward' };
-    for (const input of [seiban, backward, layout([m, test]), layout([{ ...m, arrivalPending: true }, a]), layout([a])]) {
+    for (const input of [seiban, backward, layout([{ ...m, arrivalPending: true }, a]), layout([a])]) {
       expect(placeMissingHoursMarks(input, working)).toBe(input);
     }
+  });
+
+  it('turns the marks of a lane without orders into tags where they are', () => {
+    const m = bar('m', day + 0.4, null, true), n = bar('n', day + 0.4, today, true);
+    const marks = row(placeMissingHoursMarks(layout([m, test, n]), () => day + 3)).bars.filter(isMissingHoursMark);
+    expect(marks.map(mark => [mark.item.itemId, mark.start])).toEqual([['m', day + 0.4], ['n', day + 0.4]]);
+  });
+
+  it('keeps the tag of a head that started before the first folded row', () => {
+    const windows = [0, 1].map(i => ({ key: `${i}`, day, start: day + 0.5 + i, end: day + 1.5 + i, working: false, periods: [{ start: day + 0.5 + i, end: day + 1.5 + i }] }));
+    const placed = row(placeMissingHoursMarks(layout([bar('m', day, today, true), { ...bar('a', day + 0.1, null), end: day + 0.6 }]), working));
+    expect(foldSingleResourceRows(placed, windows, 500).map(r => r.bars.filter(isMissingHoursMark).map(mark => mark.start))).toEqual([[day + 0.5], []]);
   });
 
   it('matches a fresh schedule after reordering and restoring the lane', () => {

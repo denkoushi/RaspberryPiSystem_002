@@ -14,7 +14,6 @@ function placeRow(row: GanttRow, resource: string, workingStart: WorkingStart): 
   const missing = row.bars.filter(isNormalGanttBar).filter(bar => bar.item.standardHoursMissing && bar.start != null && !bar.arrivalPending);
   if (!missing.length) return;
   const orders = row.bars.filter(bar => isNormalGanttBar(bar) && !bar.item.standardHoursMissing && bar.start != null && bar.end != null);
-  if (!orders.length) return;
   const lastEnd = orders.reduce((end, bar) => Math.max(end, bar.end!), -Infinity);
   const before = new Map<GanttBar | undefined, MissingHoursMark[]>();
   let tail: number | undefined;
@@ -24,7 +23,8 @@ function placeRow(row: GanttRow, resource: string, workingStart: WorkingStart): 
     if (bar.due) for (const order of orders) {
       if ((!order.due || order.due > bar.due) && (!anchor || order.start! < anchor.start!)) anchor = order;
     }
-    const end = anchor?.start ?? (tail ??= workingStart(resource, lastEnd));
+    // A lane without orders has nothing to line up with: keep the place, only draw it as a tag.
+    const end = !orders.length ? bar.start! : anchor?.start ?? (tail ??= workingStart(resource, lastEnd));
     const lateDays = bar.due ? Math.max(0, Math.ceil(end - dateToDay(bar.due) - 1 - 1e-10)) : 0;
     delta += Number(lateDays > 0) - Number(bar.tone === 'late');
     const mark: MissingHoursMark = { ...bar, missingHoursMark: true, start: end, end, segments: [], lateDays, tone: lateDays ? 'late' : 'planned' };
