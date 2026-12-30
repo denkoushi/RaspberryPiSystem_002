@@ -115,8 +115,10 @@ export class EmployeeCsvImporter implements CsvImporter {
     if (header === legacyBackupColumns.join(',')) {
       throw new ApiError(400, '従業員CSVに姓（lastName）と名（firstName）の列がありません。氏名を確認してください');
     }
-    const hasBackupColumns = header === employeeBackupColumns.join(',');
-    const config = hasBackupColumns ? null : await this.configService.getEffectiveConfig(this.type);
+    const isRestore = format === 'backup';
+    // 復元は列順に依存しない。通常取込でバックアップの列を使う場合も空白は除去する。
+    const useBackupSchema = isRestore || header === employeeBackupColumns.join(',');
+    const config = useBackupSchema ? null : await this.configService.getEffectiveConfig(this.type);
     if (config?.columnDefinitions?.length) {
       const definitions = [...config.columnDefinitions];
       // 列定義が保存済みの古い設定にも、後から足した任意列を補う
@@ -135,8 +137,8 @@ export class EmployeeCsvImporter implements CsvImporter {
       });
     }
 
-    const parsedRows = parseCsvRows(buffer, format !== 'backup').map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
-    const schema = hasBackupColumns ? backupRowSchema : employeeCsvSchema;
+    const parsedRows = parseCsvRows(buffer, !isRestore).map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
+    const schema = useBackupSchema ? backupRowSchema : employeeCsvSchema;
     return parsedRows.map((row, index) => {
       try {
         return schema.parse(row);

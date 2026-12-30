@@ -23,6 +23,10 @@ const itemCsvSchema = z.object({
   notes: z.string().optional()
 });
 
+const backupRowSchema = itemCsvSchema.extend({
+  name: z.string().regex(/\S/, '工具名は必須です')
+});
+
 type ItemCsvRow = z.infer<typeof itemCsvSchema>;
 
 function normalizeItemStatus(value?: string) {
@@ -64,7 +68,8 @@ export class ItemCsvImporter implements CsvImporter {
 
   async parse(buffer: Buffer, format?: 'backup'): Promise<ItemCsvRow[]> {
     // バックアップの管理番号は外部CSVの列変換や空白除去を通さず、保存時の値で検証する。
-    const config = format === 'backup' ? null : await this.configService.getEffectiveConfig(this.type);
+    const isRestore = format === 'backup';
+    const config = isRestore ? null : await this.configService.getEffectiveConfig(this.type);
     if (config?.columnDefinitions?.length) {
       const mappedRows = this.rowMapper.mapBuffer(buffer, config.columnDefinitions);
       return mappedRows.map((row, index) => {
@@ -76,10 +81,11 @@ export class ItemCsvImporter implements CsvImporter {
       });
     }
 
-    const parsedRows = parseCsvRows(buffer, format !== 'backup');
+    const parsedRows = parseCsvRows(buffer, !isRestore);
+    const schema = isRestore ? backupRowSchema : itemCsvSchema;
     return parsedRows.map((row, index) => {
       try {
-        return itemCsvSchema.parse(row);
+        return schema.parse(row);
       } catch (error) {
         throw new ApiError(400, `アイテムCSVの${index + 2}行目でエラー: ${error instanceof Error ? error.message : String(error)}`);
       }

@@ -1,8 +1,9 @@
+import { stringify } from 'csv-stringify/sync';
 import { beforeAll, expect, it, vi } from 'vitest';
 
 import { initializeCsvImporters } from '../../imports/index.js';
 import { CsvImporterFactory } from '../../imports/csv-importer-factory.js';
-import { EmployeeCsvImporter } from '../../imports/importers/employee.js';
+import { employeeBackupColumns, EmployeeCsvImporter } from '../../imports/importers/employee.js';
 import { ItemCsvImporter } from '../../imports/importers/item.js';
 import { CsvBackupTarget } from '../targets/csv-backup.target.js';
 
@@ -17,10 +18,17 @@ vi.mock('../../../lib/prisma.js', () => ({
 beforeAll(initializeCsvImporters);
 
 it('round-trips quoted item names, line breaks and UTF-8 through the restore parser', async () => {
-  const item = { itemCode: 'TO0001', name: '試験, "工具"', notes: '一行目\n二行目', status: 'AVAILABLE' };
+  const item = { itemCode: 'TO0001', name: ' 試験, "工具" ', notes: '一行目\n二行目', status: 'AVAILABLE' };
   db.items.mockResolvedValueOnce([item]).mockResolvedValueOnce([]);
   const csv = await new CsvBackupTarget('items').createBackup();
   expect(await new ItemCsvImporter().parse(csv, 'backup')).toMatchObject([item]);
+});
+
+it('rejects a whitespace-only item name during restore', async () => {
+  const csv = Buffer.from('name,itemCode\n   ,TO0001\n');
+  await expect(new ItemCsvImporter().parse(csv, 'backup')).rejects.toMatchObject({
+    statusCode: 400, message: expect.stringContaining('工具名は必須です')
+  });
 });
 
 it('R9 keeps the family and given names required by the employee restore parser', async () => {
@@ -29,6 +37,14 @@ it('R9 keeps the family and given names required by the employee restore parser'
   db.employees.mockResolvedValueOnce([employee]).mockResolvedValueOnce([]);
   const csv = await new CsvBackupTarget('employees').createBackup();
   await expect(new EmployeeCsvImporter().parse(csv, 'backup')).resolves.toMatchObject([employee]);
+});
+
+it.each(['lastName', 'firstName'])('rejects blank %s even with reordered backup columns', async field => {
+  const row = { employeeCode: '0001', lastName: '試験', firstName: '一', [field]: '   ' };
+  const csv = Buffer.from(stringify([row], { header: true, columns: [...employeeBackupColumns].reverse() }));
+  await expect(new EmployeeCsvImporter().parse(csv, 'backup')).rejects.toMatchObject({
+    statusCode: 400, message: expect.stringContaining(field)
+  });
 });
 
 it('trims edited backup columns during a regular employee import', async () => {
