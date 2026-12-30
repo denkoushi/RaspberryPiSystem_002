@@ -12,15 +12,23 @@ function WaitingMark({ className = '', dark = false, small = false }: { classNam
   return <span aria-hidden="true" className={`pointer-events-none block ${small ? 'h-3 w-3' : 'h-4 w-4'} animate-spin rounded-full border-2 motion-reduce:animate-none ${dark ? 'border-[#020617]' : 'border-sky-300'} border-t-transparent ${className}`} />;
 }
 
-// 押せない待ちが1秒を超えたときだけ、ボタンの右上に出す。
-export function LockedButtonMark({ waiting, dark }: { waiting: boolean; dark?: boolean }) {
+export function useLongWait(waiting: boolean) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setShown(true), 1000);
     return () => { clearTimeout(timer); setShown(false); };
   }, [waiting]);
-  return waiting && shown ? <WaitingMark small dark={dark} className="absolute right-[3px] top-[3px]" /> : null;
+  return waiting && shown;
+}
+
+export function LockedMark({ dark }: { dark?: boolean }) {
+  return <WaitingMark small dark={dark} className="absolute right-[3px] top-[3px]" />;
+}
+
+// 押せない待ちが1秒を超えたときだけ、ボタンの右上に出す。
+export function LockedButtonMark({ waiting, dark }: { waiting: boolean; dark?: boolean }) {
+  return useLongWait(waiting) ? <LockedMark dark={dark} /> : null;
 }
 
 export function MachineWaitingMark({ className }: { className: string }) {
