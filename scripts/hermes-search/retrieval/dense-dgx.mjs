@@ -95,6 +95,7 @@ async function postEmbeddings(fetchFn, baseUrl, token, inputs, timeoutMs) {
     headers['x-llm-token'] = token;
   }
   let response;
+  let raw;
   try {
     response = await fetchFn(`${String(baseUrl).replace(/\/$/u, '')}/v1/embeddings`, {
       method: 'POST',
@@ -103,6 +104,7 @@ async function postEmbeddings(fetchFn, baseUrl, token, inputs, timeoutMs) {
       headers,
       body: JSON.stringify({ model: DGX_EMBED_MODEL, input: inputs }),
     });
+    raw = await response.text();
   } catch (error) {
     const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
     throw Object.assign(new Error(timedOut ? 'query embedding timed out' : 'embedding transport failed'), {
@@ -110,12 +112,11 @@ async function postEmbeddings(fetchFn, baseUrl, token, inputs, timeoutMs) {
     });
   }
   if (!response.ok) {
-    await response.text().catch(() => '');
     throw Object.assign(new Error('embedding http failed'), { code: 'failed' });
   }
   let payload;
   try {
-    payload = JSON.parse(await response.text());
+    payload = JSON.parse(raw);
   } catch {
     throw Object.assign(new Error('embedding payload failed'), { code: 'failed' });
   }
@@ -125,14 +126,15 @@ async function postEmbeddings(fetchFn, baseUrl, token, inputs, timeoutMs) {
   }
   const vectors = new Array(inputs.length);
   for (const row of rows) {
-    const index = Number(row?.index);
+    const index = row?.index;
     const embedding = row?.embedding;
-    if (!Number.isInteger(index) || index < 0 || index >= inputs.length || !Array.isArray(embedding) || embedding.length !== DGX_EMBED_DIM) {
+    if (!Number.isInteger(index) || index < 0 || index >= inputs.length || vectors[index]
+      || !Array.isArray(embedding) || embedding.length !== DGX_EMBED_DIM
+      || embedding.some((value) => !Number.isFinite(value) || !Number.isFinite(Math.fround(value)))) {
       throw Object.assign(new Error('embedding shape mismatch'), { code: 'failed' });
     }
     vectors[index] = Float32Array.from(embedding);
   }
-  if (vectors.some((vector) => !vector)) throw Object.assign(new Error('embedding shape mismatch'), { code: 'failed' });
   return vectors;
 }
 
