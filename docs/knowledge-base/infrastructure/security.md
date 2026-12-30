@@ -603,6 +603,11 @@ update-frequency: medium
 - オフラインUSBメディアを実際にマウントした状態でのバックアップコピー/削除テストは未実施（USB接続時に実施予定）
 - TrivyのDockerイメージ単位のスキャンは未実装（今後の課題）
 
+**バックアップ・復旧時の確認**:
+- ローカル保存では `scripts/server/lib/local-backup.sh` を併せて配置する。世代整理は保存先直下の所定の名前だけを対象とする。GPG版の作成失敗時は世代整理に進まない。
+- 復旧の完了判定には終了コードを使う。SQLエラーで停止した場合、適用済みの変更は自動で戻らないため、復旧先の状態を確認してから再試行する。
+- オフラインDRコピーはログ末尾の `RESULT=OK` を確認する。失敗時はマウント状態も確認する。
+
 **関連ファイル**: 
 - `docs/plans/security-hardening-execplan.md` (Phase 7 進捗)
 - `docs/security/requirements.md` (テスト状況)

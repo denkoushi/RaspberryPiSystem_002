@@ -1,5 +1,6 @@
 #!/bin/bash
-set -e
+set -euo pipefail
+umask 077
 
 # 暗号化バックアップのリストアスクリプト
 # 使用方法: ./scripts/server/restore-encrypted.sh <バックアップファイルのパス>
@@ -32,23 +33,24 @@ if [[ "${BACKUP_FILE}" == *.gpg ]]; then
   fi
   
   # 復号化
-  DECRYPTED_FILE="${BACKUP_FILE%.gpg}"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/restore.XXXXXXXX")
+  DECRYPTED_FILE="$work/dump"
+  if [[ "$BACKUP_FILE" == *.gz.gpg ]]; then
+    DECRYPTED_FILE+=.gz
+  fi
+  trap 'rm -f -- "$DECRYPTED_FILE"; rmdir "$work"' EXIT
   echo "バックアップファイルを復号化中..."
-  gpg --decrypt --output "${DECRYPTED_FILE}" "${BACKUP_FILE}"
+  gpg --decrypt --output "${DECRYPTED_FILE}" -- "${BACKUP_FILE}"
   BACKUP_FILE="${DECRYPTED_FILE}"
   echo "復号化完了: ${BACKUP_FILE}"
 fi
 
 echo "警告: この操作は既存のデータベースを上書きします。"
 echo "バックアップファイル: ${BACKUP_FILE}"
-read -p "続行しますか？ (yes/no): " CONFIRM
+read -r -p "続行しますか？ (yes/no): " CONFIRM
 
 if [ "${CONFIRM}" != "yes" ]; then
   echo "リストアをキャンセルしました。"
-  # 復号化したファイルを削除
-  if [ -f "${DECRYPTED_FILE}" ]; then
-    rm -f "${DECRYPTED_FILE}"
-  fi
   exit 0
 fi
 
@@ -56,19 +58,13 @@ fi
 echo "データベースをリストア中..."
 # --cleanオプションで既存のオブジェクトを削除してからリストア
 if [[ "${BACKUP_FILE}" == *.gz ]]; then
-  gunzip -c "${BACKUP_FILE}" | \
+  gzip -t -- "$BACKUP_FILE"
+  gunzip -c -- "${BACKUP_FILE}" | \
     docker compose -f "${PROJECT_DIR}/infrastructure/docker/docker-compose.server.yml" exec -T db \
-    psql -U postgres -d borrow_return --set ON_ERROR_STOP=off
+    psql -U postgres -d borrow_return --set ON_ERROR_STOP=on
 else
   docker compose -f "${PROJECT_DIR}/infrastructure/docker/docker-compose.server.yml" exec -T db \
-    psql -U postgres -d borrow_return --set ON_ERROR_STOP=off < "${BACKUP_FILE}"
-fi
-
-# 復号化したファイルを削除（セキュリティのため）
-if [ -f "${DECRYPTED_FILE}" ]; then
-  rm -f "${DECRYPTED_FILE}"
-  echo "復号化ファイルを削除しました。"
+    psql -U postgres -d borrow_return --set ON_ERROR_STOP=on < "${BACKUP_FILE}"
 fi
 
 echo "リストア完了"
-
