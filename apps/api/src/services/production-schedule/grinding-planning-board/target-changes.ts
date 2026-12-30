@@ -10,6 +10,10 @@ export function withBoardActor<T>(request: { headers: Record<string, unknown> },
   const time = Number(request.headers[BOARD_OPERATED_AT]);
   const now = Date.now();
   const operatedAt = new Date(time > 0 && Number.isSafeInteger(time) ? Math.min(time, now) : now);
+  return runAsBoardActor(device, operationType, operatedAt, run);
+}
+
+export function runAsBoardActor<T>(device: string | undefined, operationType: string, operatedAt: Date, run: () => T) {
   return actor.run({ device, operationType, operatedAt }, run);
 }
 

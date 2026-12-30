@@ -66,6 +66,7 @@ export async function registerGrindingCompletionRoutes(app: FastifyInstance) {
     const { clientDevice } = await requireGrindingScope(request.headers['x-client-key']);
     const body = arrivalUndoBody.parse(request.body);
     const { clientDeviceId } = resolveCredentialIdentity(clientDevice);
-    return undoGrindingPlanningBoardScanArrival({ ...body, clientDeviceId });
+    return withBoardActor(request, clientDeviceId, 'grinding-scan-arrival-undo',
+      () => undoGrindingPlanningBoardScanArrival({ ...body, clientDeviceId }));
   });
 }

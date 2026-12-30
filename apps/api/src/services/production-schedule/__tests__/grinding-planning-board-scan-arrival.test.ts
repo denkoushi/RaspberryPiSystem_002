@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     haizenScanEvent: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
     productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
@@ -51,6 +52,7 @@ const first = mocks.tx.productionScheduleGrindingPlanningBoardFirstProcessArriva
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.tx.$transaction.mockImplementation(async callback => callback(mocks.tx));
+  mocks.tx.$queryRaw.mockResolvedValue([]);
   mocks.policy.mockResolvedValue({ grindingResourceCds: ['G1'], cuttingExcludedResourceCds: [] });
   mocks.lookup.mockResolvedValue([{ rowId: 'r', fsigencd: 'G1' }]);
   mocks.rows.mockResolvedValue([row('r', '020')]);
@@ -219,7 +221,8 @@ describe('grinding edge replay', () => {
     mocks.projection.mockResolvedValue({ byItemId: new Map([['next', item('next', '30')]]) });
     expect(await applyGrindingPlanningBoardScanArrival({ ...input, edgeRecord })).toEqual(firstResult);
     expect(firstResult).toMatchObject({ resolutionStatus: 'RESOLVED', arrival: { itemKey: 'r', resourceCd: 'G1' } });
-    expect(mocks.tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('PlanningBoardTargetChange'))).toHaveLength(1);
     expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('FOR NO KEY UPDATE'))).toHaveLength(1);
     expect(arrival.create).toHaveBeenCalledOnce();
     expect(events.create).toHaveBeenCalledOnce();
