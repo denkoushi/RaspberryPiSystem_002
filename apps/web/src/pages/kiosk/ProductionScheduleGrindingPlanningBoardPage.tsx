@@ -39,8 +39,8 @@ import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../featur
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { ganttShowsMachines, planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
-import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
-import { useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
+import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardReflectingWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
+import { type OrderRefusal, useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
 import { usePlanningBoardGanttWaiting } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardAutoReread';
@@ -196,7 +196,7 @@ export function PlanningBoardPage() {
     cancelTimer();
     setFeedback(message);
     setFeedbackKind(kind);
-    if (kind === 'success' || message === planningBoardStaleWriteMessage) {
+    if (kind === 'success' || isPlanningBoardHeldBackMessage(message)) {
       feedbackTimerRef.current = setTimeout(expireFeedback, 2500, feedbackRevisionRef.current);
     }
   });
@@ -395,7 +395,7 @@ export function PlanningBoardPage() {
   const editorTargets = useEditorTargets(editor, editorOpen && !offline.localOperationEnabled ? editorSnapshot : null);
   const enqueueOverrides = useLatestCallback((
     originals: readonly GrindingPlanningBoardItem[], requests: GrindingPlanningBoardOverrideItemRequest[],
-    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; awaitable?: boolean; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
+    label: string, onFailed?: (error: unknown) => void, snapshot?: Pick<GrindingPlanningBoardResponse, 'sourceRevision' | 'laneRevisions'>, orderAction?: RestoreDisplay & { moveKey?: string; restoresMove?: string; awaitable?: boolean; onRefused?: (reason: OrderRefusal) => void; onSaved: () => void }, onSaved?: () => void, onDiscarded?: () => void
   ) => {
     // While an order preview is open, only applying that same preview may write.
     if (!gate.attemptLocal() || writeQueue.blocked || (orderPreview && snapshot !== orderPreview) || originals.some(item => item.standardHoursMissing || (orderAction && !orderAction.awaitable && hasPendingSeiban(item.fseiban, true)))) return false;
@@ -429,7 +429,7 @@ export function PlanningBoardPage() {
           return { ...request, itemRevision: item.itemRevision, overrideVersion: item.version };
         }) }),
       ...(snapshot && snapshot === editorSnapshot ? editorTargets() : {}), onFailed,
-      onRefused: reason => { if (reason === 'busy' && (!orderAction || orderAction.awaitable)) notify(planningBoardStaleWriteMessage, 'error'); }
+      onRefused: reason => { orderAction?.onRefused?.(reason); if (reason === 'busy' && (!orderAction || orderAction.awaitable)) notify(planningBoardReflectingWriteMessage, 'error'); }
     });
   });
 
@@ -498,7 +498,7 @@ export function PlanningBoardPage() {
       const accepted = enqueueOverrides(editorItems, items, `${items.length}件の変更`, (error) => {
         resolve(false);
         if (editorGenerationRef.current !== editorGeneration) return;
-        if (isPlanningBoardWriteConflict(error) || planningBoardWriteErrorMessage(error, '') === planningBoardStaleWriteMessage) { setEditorSnapshot((current) => current && { ...current, retry: true }); return; }
+        if (isPlanningBoardWriteConflict(error) || isPlanningBoardHeldBackMessage(planningBoardWriteErrorMessage(error, ''))) { setEditorSnapshot((current) => current && { ...current, retry: true }); return; }
         setEditorError(planningBoardWriteErrorMessage(error, '保存できませんでした。入力内容と通信状態を確認してください。'));
         setEditorOpen(true);
       }, editorSnapshot.retry ? undefined : editorSnapshot, undefined, () => resolve(true), () => resolve(false));
@@ -702,7 +702,7 @@ export function PlanningBoardPage() {
         orderPreview={orderPreview} previewPending={writeQueue.pending || writeQueue.blocked}
         onChangeOrderMethod={changeOrderMethod} onApplyOrder={applyResourceOrder} onCancelOrder={() => { if (gate.attemptLocal()) setOrderPreview(null); }}
         onProposeOrder={proposeResourceOrder} onSortDue={sortResourceOrdersByDue} onUndoOrder={undoResourceOrder}
-        orderDisabled={orderActionsDisabled} canUndoOrder={Boolean(lastResourceOrder)} overlapCount={ganttLayout.overlapCount} onNextOverlap={gantt.scrollToNextOverlap}
+        orderDisabled={orderActionsDisabled} orderSaving={writeQueue.pending || gantt.capacityPending} canUndoOrder={Boolean(lastResourceOrder)} overlapCount={ganttLayout.overlapCount} onNextOverlap={gantt.scrollToNextOverlap}
         plant={plant} onPlantChange={(value) => requestScopeChange('plant', applyPlant.bind(null, plant, value, changePlant))}
         scheduleSource={scheduleSource} category={category} view={view} onScheduleSourceChange={(value) => requestScopeChange('source', changeScheduleSource.bind(null, value), { scheduleSource: value })}
         status={status} allocation={allocation}
@@ -725,7 +725,7 @@ export function PlanningBoardPage() {
               : feedbackKind === 'processing' ? 'bg-sky-950 text-sky-100'
                 : 'bg-emerald-950 text-emerald-100'
           }`} role="status">
-            <span className="min-w-0 flex-1 truncate">{showRetry ? planningBoardReadFailedMessage : notice}</span>
+            <span className="min-w-0 flex-1 truncate">{showRetry && !(notice && isPlanningBoardHeldBackMessage(notice)) ? planningBoardReadFailedMessage : notice}</span>
             {showRetry ? (
               <button type="button" className="h-11 w-11 shrink-0 rounded text-lg text-emerald-100" onClick={() => void refreshAfterOrderConflict()} aria-label="最新状態を取得">↻</button>
             ) : null}

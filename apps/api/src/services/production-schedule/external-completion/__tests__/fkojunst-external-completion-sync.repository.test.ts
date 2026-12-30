@@ -43,6 +43,14 @@ describe('mail completion lock scope', () => {
     expect(statements.join(' ')).not.toMatch(/FOR (NO KEY )?UPDATE|advisory|INSERT|DELETE/);
   });
 
+  it('looks up the names of changed rows one by one instead of joining the whole row table', async () => {
+    const { tx, statements } = client(false);
+    await replaceAllWinnerExternalCompletionStatesFromMailSync(tx as never, true);
+    expect(statements[0]).toContain('"pending" AS MATERIALIZED (');
+    const lookup = statements[0].slice(statements[0].indexOf('FROM "pending" p'));
+    expect(lookup).toMatch(/CROSS JOIN LATERAL \(\s*SELECT "rowData" FROM "CsvDashboardRow" WHERE "id" = p\."id" OFFSET 0\s*\)/);
+  });
+
   it('computes all winners before locking only the changed unsplit part', async () => {
     const { tx, statements } = client(true);
     expect(await replaceAllWinnerExternalCompletionStatesFromMailSync(tx as never)).toBe(1);

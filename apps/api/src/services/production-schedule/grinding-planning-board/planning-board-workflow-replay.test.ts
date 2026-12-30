@@ -146,6 +146,40 @@ describe.skipIf(!dedicated)('PostgreSQL planning workflow', () => {
     expect((await request('arrival', { ...ref, overrideVersion: 99, expectedManualArrivalDate: null }, 'old')).json().details.conflict.kind).toBe('version_conflict');
   });
 
+  it.each([
+    { path: 'arrival', on: {}, off: {}, expected: 'expectedManualArrivalDate', result: 'manualArrivalDate' },
+    { path: 'first-process-arrival', on: { state: 'arrived' }, off: { state: null }, expected: 'expectedFirstProcessState', result: 'firstProcessState' }
+  ])('refuses an older $path after another terminal pressed it and took it back', async ({ path, on, off, expected, result }) => {
+    const { ref } = await read();
+    const remote = randomUUID(), now = Date.now();
+    const where = { siteKey, itemKey: itemId };
+    const count = () => path === 'arrival' ? prisma.productionScheduleGrindingPlanningBoardArrival.count({ where })
+      : prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.count({ where });
+    const press = (before: unknown, device: string, at: number) =>
+      request(path, { ...ref, ...on, [expected]: before }, randomUUID(), 'PUT', device, at);
+    const cancel = (before: unknown, device: string, at: number) =>
+      request(path, { ...ref, ...off, [expected]: before }, randomUUID(), path === 'arrival' ? 'DELETE' : 'PUT', device, at);
+    await prisma.productionScheduleGrindingPlanningBoardArrival.deleteMany({ where });
+    await prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.deleteMany({ where });
+    await prisma.$executeRaw`DELETE FROM "PlanningBoardTargetChange" WHERE "siteKey" = ${siteKey}`;
+
+    const pressed = await press(null, remote, now - 40_000);
+    expect(pressed.statusCode, pressed.body).toBe(200);
+    const cancelled = await cancel(pressed.json()[result], remote, now - 30_000);
+    expect(cancelled.statusCode, cancelled.body).toBe(200);
+    const older = await press(null, siteKey, now - 50_000);
+    expect(older.statusCode, older.body).toBe(409);
+    expect(older.json().details.conflict.kind).toBe('version_conflict');
+    expect(await count()).toBe(0);
+
+    const newer = await press(null, siteKey, now - 20_000);
+    expect(newer.statusCode, newer.body).toBe(200);
+    // The same value again: only the time shows that this cancel is older than the press.
+    const olderCancel = await cancel(newer.json()[result], remote, now - 25_000);
+    expect(olderCancel.statusCode, olderCancel.body).toBe(409);
+    expect(await count()).toBe(1);
+  });
+
   it('checks explicit seiban state across independent writes and detects a remote order change', async () => {
     const initial = await read();
     await twice('seiban-order', { process: 'cutting', sourceRevision: initial.sourceRevision, expectedSeibanOrder: [fseiban],

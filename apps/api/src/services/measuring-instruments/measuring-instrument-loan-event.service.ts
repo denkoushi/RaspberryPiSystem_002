@@ -3,6 +3,8 @@ import { prisma } from '../../lib/prisma.js';
 import type { Prisma } from '@prisma/client';
 import { logger } from '../../lib/logger.js';
 import type { ColumnDefinition } from '../csv-dashboard/csv-dashboard.types.js';
+import { extractLoanIdFromEventRaw } from '../visualization/data-sources/measuring-instrument-loan-inspection/extract-loan-id-from-event-raw.js';
+import { loadCancelledLoanIdSet } from '../visualization/data-sources/measuring-instrument-loan-inspection/load-cancelled-loan-id-set.js';
 
 type ColumnMapping = Array<{ csvIndex: number; internalName: string; columnDef: ColumnDefinition }>;
 
@@ -179,8 +181,17 @@ export class MeasuringInstrumentLoanEventService {
       }
     }
 
+    const cancelledLoanIds = await loadCancelledLoanIdSet(
+      prisma,
+      borrowEvents.map((event) => extractLoanIdFromEventRaw(event.raw)).filter((id): id is string => id !== null)
+    );
+
     return borrowEvents
       .filter((borrow) => {
+        const loanId = extractLoanIdFromEventRaw(borrow.raw);
+        if (loanId && cancelledLoanIds.has(loanId)) {
+          return false;
+        }
         const latestReturn = latestReturnMap.get(borrow.managementNumber);
         if (!latestReturn) {
           return true;

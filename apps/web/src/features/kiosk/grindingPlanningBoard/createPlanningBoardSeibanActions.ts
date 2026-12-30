@@ -1,7 +1,7 @@
 import { movedBoardIds, uniqueNonEmpty } from '@raspi-system/shared-types';
 
 import { reinsert } from './offline/planningBoardSeibanEdits';
-import { planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardHeldBackMessage, planningBoardReadFailedMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { PlanningBoardWriteGate } from './offline/planningBoardWriteGate';
 import type { FeedbackKind } from './planningBoardPageModel';
@@ -85,7 +85,7 @@ export function createPlanningBoardSeibanActions({
           onRejected?.();
           resolve(false);
           const message = planningBoardWriteErrorMessage(error, '製番登録を保存できませんでした。通信状態と入力値を確認してください。');
-          setOrderRegistrationError(message === planningBoardStaleWriteMessage ? null : message);
+          setOrderRegistrationError(isPlanningBoardHeldBackMessage(message) ? null : message);
         }
       });
       if (accepted) onAccepted?.(); else resolve(false);

@@ -29,6 +29,7 @@ MAX_FEED_BYTES = 4 * 1024 * 1024
 
 
 USER_AGENT = 'RaspberryPiSystem-JPCERT-Advisories/1.0'
+ALERT_FETCH_ERROR = 'jpcert-advisory-fetch-error'
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -50,7 +51,7 @@ class PageText(HTMLParser):
         self.anchor = ''
 
     def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
+        attrs = {key: value or '' for key, value in attrs}
         hide = tag in ('script', 'style', 'nav', 'header', 'footer', 'noscript') or bool(
             re.search(r'(?:^|[-_\s])(nav|header|footer|breadcrumb)(?:$|[-_\s])',
                       attrs.get('class', '') + ' ' + attrs.get('id', ''), re.I))
@@ -59,7 +60,7 @@ class PageText(HTMLParser):
             self.hidden += int(hide)
         if self.hidden:
             return
-        identity = attrs.get('id', attrs.get('name', ''))
+        identity = attrs.get('id') or attrs.get('name', '')
         if identity.isdigit():
             self.anchor = identity
         if re.fullmatch(r'h[1-6]', tag):
@@ -94,6 +95,9 @@ class PageText(HTMLParser):
                 start = offset
                 end = next((o for o, l, _ in self.headings[index + 1:] if l <= level), end)
                 break
+        else:
+            if fragment:
+                return ''
         return ' '.join(''.join(self.parts[start:end]).split())[:12000]
 
 
@@ -244,13 +248,14 @@ def write_job(config, key, now, item, products, rules, opener, runner):
     root = Path(config['jobs_dir'])
     # A replay after state loss must also respect jobs already claimed or completed.
     if any((root / folder / (identity + '.json')).exists() for folder in ('pending', 'claimed', 'done', 'invalid')):
-        return
+        return products
     page = page_text(item['link'], config, opener)
     page_products = matches(item, rules, page['page_text'])
     products = list(dict.fromkeys(products + page_products))[:30]
     value = dict(version=1, id=identity, key=key, **item, products=products, detected_at=utc(now),
                  **page, **probe_products(products, rules, config, runner))
     atomic_write(root / 'pending' / (identity + '.json'), encoded(value), exclusive=True)
+    return products
 
 
 def timestamp(value):
@@ -290,7 +295,7 @@ def atomic_write(path, text, mode=0o600, exclusive=False):
             os.unlink(temporary)
 
 
-def parse_feed(data):
+def parse_feed(data, skipped=None):
     # Remove NULs for declaration detection in UTF-16/32 as well as UTF-8.
     if re.search(br'<!\s*(DOCTYPE|ENTITY)\b', data.replace(b'\x00', b''), re.I):
         raise ValueError('XML declarations forbidden')
@@ -298,14 +303,21 @@ def parse_feed(data):
     if root.tag != '{' + NS['rdf'] + '}RDF':
         raise ValueError('RSS RDF required')
     items = []
+    skipped = [] if skipped is None else skipped
     for element in root.findall('rss:item', NS):
         item = {key: element.findtext(tag, default='', namespaces=NS).strip()
                 for key, tag in [('title', 'rss:title'), ('description', 'rss:description'), ('date', 'dc:date')]}
         item['link'] = element.attrib.get('{' + NS['rdf'] + '}about', '').strip()
-        if not item['link'] or not item['title']:
-            raise ValueError('incomplete item')
-        timestamp(item['date'])
+        try:
+            if not item['link'] or not item['title']:
+                raise ValueError('incomplete item')
+            timestamp(item['date'])
+        except ValueError:
+            skipped.append(item)
+            continue
         items.append(item)
+    if skipped and not items:
+        raise ValueError('no valid item')
     return items
 
 
@@ -356,6 +368,20 @@ def single_line(value):
     return ' '.join(value.split()).replace(START, 'JPCERT start marker').replace(END, 'JPCERT end marker')
 
 
+def report_skipped(config, state, now, skipped, lines):
+    if not skipped:
+        state.pop('skipped_alerted', None)
+        return
+    lines.append(f'Skipped invalid items: {len(skipped)}')
+    labels = [single_line(f"{item['date']} | {item['title']} | {item['link']}")[:300] for item in skipped]
+    digest = hashlib.sha256('\n'.join(labels).encode()).hexdigest()
+    # The same unreadable items stay in the feed for weeks: alert once per set.
+    if state.get('skipped_alerted') != digest:
+        write_alert(config, 'skipped|' + digest, now, ALERT_FETCH_ERROR,
+                    f'JPCERT/CC: 読めない記事を{len(skipped)}件飛ばしました', '\n'.join(labels))
+        state['skipped_alerted'] = digest
+
+
 def append_log(path, lines):
     path = Path(path)
     block = '\n'.join(lines) + '\n'
@@ -365,15 +391,26 @@ def append_log(path, lines):
     with path.open(encoding='utf-8') as stream:
         from collections import deque
         tail = list(deque(stream, maxlen=max(2000, len(lines))))
-    if path.stat().st_size > len(''.join(tail).encode('utf-8')):
-        atomic_write(path, ''.join(tail), 0o640)
+    kept = ''.join(tail)
+    if path.stat().st_size > len(kept.encode('utf-8')):
+        atomic_write(path, kept, 0o640)
 
 
 def fetch(config, opener=urlopen, clock=lambda: datetime.now().astimezone(), probe_runner=run_probe):
     now = clock()
     lines = [f'[{now.isoformat()}] {START}']
     path = Path(config['state_path'])
-    state, fresh = load_state(path, lines)
+    try:
+        state, fresh = load_state(path, lines)
+    except OSError:
+        # Leave the unreadable state untouched; the dated key allows one alert per day.
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        lines.append('Fetch result: error (state file unreadable; nothing fetched)')
+        write_alert(config, f'state-error|{now.date().isoformat()}', day, ALERT_FETCH_ERROR,
+                    'JPCERT/CC: 状態ファイルを読めません', '状態ファイルの権限とディスクを確認してください。')
+        lines.append(f'[{clock().isoformat()}] {END}')
+        append_log(config['log_path'], lines)
+        return 1
     cutoff = now - timedelta(days=config['seen_retention_days'])
     state['seen'] = {key: entry for key, entry in state['seen'].items()
                      if timestamp(entry['first_seen']) >= cutoff}
@@ -399,7 +436,9 @@ def fetch(config, opener=urlopen, clock=lambda: datetime.now().astimezone(), pro
                 data = response.read(MAX_FEED_BYTES + 1)
                 if len(data) > MAX_FEED_BYTES:
                     raise ValueError('feed size limit')
-                items = parse_feed(data)
+                skipped = []
+                items = parse_feed(data, skipped)
+                report_skipped(config, state, now, skipped, lines)
                 for item in items:
                     key = item['link'] + '|' + item['date']
                     if key in state['seen']:
@@ -408,7 +447,7 @@ def fetch(config, opener=urlopen, clock=lambda: datetime.now().astimezone(), pro
                     entry = {'first_seen': utc(now)}
                     products = matches(item, rules)
                     if products and (not fresh or timestamp(item['date']) >= now - timedelta(days=config['initial_lookback_days'])):
-                        write_job(config, key, now, item, products, rules, opener, probe_runner)
+                        products = write_job(config, key, now, item, products, rules, opener, probe_runner)
                         entry.update(item, products=products)
                     state['seen'][key] = entry
                 for field, header in [('etag', 'ETag'), ('last_modified', 'Last-Modified')]:
@@ -426,7 +465,7 @@ def fetch(config, opener=urlopen, clock=lambda: datetime.now().astimezone(), pro
         lines.append('Fetch result: error (network, HTTP, feed or local I/O)')
         if state['consecutive_failures'] == config['failure_alert_threshold']:
             write_alert(config, 'fetch-error|' + state['failure_started'], now,
-                        'jpcert-advisory-fetch-error', 'JPCERT/CC: RSS取得の連続失敗',
+                        ALERT_FETCH_ERROR, 'JPCERT/CC: RSS取得の連続失敗',
                         f"連続失敗: {state['consecutive_failures']}。接続とサービスログを確認してください。")
     atomic_write(path, encoded(state))
     lines.append(f'New items: {new_items}')

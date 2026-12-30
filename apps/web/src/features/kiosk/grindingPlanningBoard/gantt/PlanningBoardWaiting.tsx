@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 import { JST_OFFSET_MS } from '../../../../lib/time-constants';
 
@@ -8,8 +8,19 @@ const RefreshContext = createContext(false);
 const noPendingDue = new Set<string>();
 const PendingDueContext = createContext<ReadonlySet<string>>(noPendingDue);
 
-function WaitingMark({ className = '', dark = false }: { className?: string; dark?: boolean }) {
-  return <span aria-hidden="true" className={`pointer-events-none block h-4 w-4 animate-spin rounded-full border-2 motion-reduce:animate-none ${dark ? 'border-[#020617]' : 'border-sky-300'} border-t-transparent ${className}`} />;
+function WaitingMark({ className = '', dark = false, small = false }: { className?: string; dark?: boolean; small?: boolean }) {
+  return <span aria-hidden="true" className={`pointer-events-none block ${small ? 'h-3 w-3' : 'h-4 w-4'} animate-spin rounded-full border-2 motion-reduce:animate-none ${dark ? 'border-[#020617]' : 'border-sky-300'} border-t-transparent ${className}`} />;
+}
+
+// 押せない待ちが1秒を超えたときだけ、ボタンの右上に出す。
+export function LockedButtonMark({ waiting, dark }: { waiting: boolean; dark?: boolean }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setShown(true), 1000);
+    return () => { clearTimeout(timer); setShown(false); };
+  }, [waiting]);
+  return waiting && shown ? <WaitingMark small dark={dark} className="absolute right-[3px] top-[3px]" /> : null;
 }
 
 export function MachineWaitingMark({ className }: { className: string }) {

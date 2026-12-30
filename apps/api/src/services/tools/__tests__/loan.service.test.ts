@@ -384,7 +384,7 @@ describe('LoanService', () => {
       expect(result).toEqual(mockReturnedLoan);
       expect(prisma.loan.findUnique).toHaveBeenCalledWith({
         where: { id: 'loan-123' },
-        include: { item: true, employee: true },
+        include: { item: true, employee: true, measuringInstrument: true },
       });
     });
 

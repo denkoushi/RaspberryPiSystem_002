@@ -184,6 +184,58 @@ describe('planning board mixed test-bar order', () => {
   });
 });
 
+describe('refused order notices', () => {
+  const messages = (verb: string, retry: string) => ({ reported: undefined, busy: `前の変更を反映しています。終わってから${retry}`,
+    seiban: `この製番の変更を反映しています。終わってから${retry}`, changed: `対象の工程が変わったため${verb}ません。表示を確認してください。` });
+  it.each((['apply', 'machines', 'undo'] as const).flatMap(action => (['reported', 'busy', 'seiban', 'changed'] as const).map(reason => ({ action, reason }))))(
+    'keeps the reason a queue refused $action ($reason)', ({ action, reason }) => {
+      const { fixture } = mixedLane();
+      fixture.items = fixture.items.filter(item => !item.specialDue).map((item, index) => ({ ...item,
+        originalDueDate: index ? '2026-11-05' : '2026-11-20', effectiveDueDate: null }));
+      const lane = fixture.items.map(item => item.itemId), notify = vi.fn(), setOrderPreview = vi.fn();
+      const proposed = setup(fixture, { data: boardData(fixture), setOrderPreview });
+      act(() => proposed.result.current.page.proposeResourceOrder());
+      proposed.unmount();
+      const preview: OrderPreview = { ...setOrderPreview.mock.calls[0]![0], current: { '300': lane }, proposal: { '300': [...lane].reverse() },
+        ...(action === 'machines' ? { resourceChanges: [{ itemId: lane[0]!, previousResourceCd: '300', resourceCd: '301' }] } : {}) };
+      setOrderPreview.mockClear();
+      const h = setup(fixture, { data: boardData(fixture), notify, setOrderPreview, orderPreview: action === 'undo' ? null : preview,
+        hasPendingSeiban: () => reason === 'seiban',
+        enqueueWrite: write => { if (reason !== 'seiban') write.onRefused?.(reason); return false; },
+        enqueueOverrides: (...args) => { if (reason !== 'seiban') args[5]?.onRefused?.(reason); return false; },
+        resourceOrderHistory: action === 'undo' ? [{ id: 1, scope: 'perf:grinding', orders: [{ resourceCd: '300', itemIds: lane }] }] : [] });
+      act(() => { if (action === 'undo') h.result.current.page.undoResourceOrder(); else h.result.current.page.applyResourceOrder(); });
+      const message = (action === 'undo' ? messages('順番を戻せ', '戻してください。') : messages('並べ替えでき', '並べ替えてください。'))[reason];
+      if (message) expect(notify).toHaveBeenCalledExactlyOnceWith(message, 'error');
+      else expect(notify).not.toHaveBeenCalled();
+      if (action !== 'undo') expect(setOrderPreview).toHaveBeenCalledExactlyOnceWith(null);
+      h.unmount();
+    });
+
+  it.each((['apply', 'undo'] as const).flatMap(action => [false, true].map(completed => ({ action, completed }))))(
+    'names the machine move it refuses during a save ($action, completed=$completed)', ({ action, completed }) => {
+      const { fixture } = mixedLane();
+      fixture.items = fixture.items.filter(item => !item.specialDue).map((item, index) => ({ ...item,
+        originalDueDate: index ? '2026-11-05' : '2026-11-20', effectiveDueDate: null }));
+      const lane = fixture.items.map(item => item.itemId), notify = vi.fn(), enqueueOverrides = vi.fn(() => true), setOrderPreview = vi.fn();
+      const proposed = setup(fixture, { data: boardData(fixture), setOrderPreview });
+      act(() => proposed.result.current.page.proposeResourceOrder());
+      proposed.unmount();
+      fixture.items = fixture.items.map((item, index) => ({ ...item, isCompleted: completed && !index }));
+      const h = setup(fixture, { data: boardData(fixture), notify, setOrderPreview, hasPendingSeiban: () => true, enqueueOverrides,
+        orderPreview: action === 'undo' ? null : { ...setOrderPreview.mock.calls[0]![0], current: { '300': lane }, proposal: { '300': [...lane].reverse() },
+          resourceChanges: lane.map(itemId => ({ itemId, previousResourceCd: '300', resourceCd: '301' })) },
+        resourceOrderHistory: action === 'undo' ? [{ id: 1, scope: 'perf:grinding', orders: [{ resourceCd: '300', itemIds: lane }],
+          restoreResources: lane.map(itemId => ({ itemId, resourceCd: '301' })) }] : [] });
+      act(() => { if (action === 'undo') h.result.current.page.undoResourceOrder(); else h.result.current.page.applyResourceOrder(); });
+      const message = !completed ? `この製番の変更を反映しています。終わってから${action === 'undo' ? '戻してください。' : '並べ替えてください。'}`
+        : `対象の工程が変わったため${action === 'undo' ? '移動を戻せません' : '並べ替えできません'}。表示を確認してください。`;
+      expect(notify).toHaveBeenCalledExactlyOnceWith(message, 'error');
+      expect(enqueueOverrides).not.toHaveBeenCalled();
+      h.unmount();
+    });
+});
+
 describe('planning board due order', () => {
   it('excludes missing-hours markers from due ordering and automatic proposals', () => {
     const fixture = productionFixture(30, 1);

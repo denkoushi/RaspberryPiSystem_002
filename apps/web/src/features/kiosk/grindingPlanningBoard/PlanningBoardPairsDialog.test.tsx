@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { PlanningBoardPairsDialog } from './PlanningBoardPairsDialog';
@@ -66,6 +66,24 @@ it('keeps registered pairs removable in Mishima without imported rows', async ()
   const { status } = openDialog();
   fireEvent.click(await status.findByRole('button', { name: `${label(stand1)} ⇄ ${label(stand2)}を削除` }));
   await waitFor(() => expect(api.remove).toHaveBeenCalledWith('registered'));
+});
+
+it('marks only the pressed remove button while the delete is saving', async () => {
+  api.remove.mockReturnValue(new Promise(() => undefined));
+  const { status } = openDialog();
+  const remove = await status.findByRole('button', { name: `${label(stand1)} ⇄ ${label(stand2)}を削除` });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(remove);
+    act(() => { vi.advanceTimersByTime(999); });
+    expect(document.querySelectorAll('.animate-spin')).toHaveLength(0);
+    act(() => { vi.advanceTimersByTime(1); });
+    const marks = document.querySelectorAll('.animate-spin');
+    expect(marks).toHaveLength(1);
+    expect(marks[0].previousElementSibling).toBe(remove);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('limits registered parts to Sendai candidates only after they load', async () => {

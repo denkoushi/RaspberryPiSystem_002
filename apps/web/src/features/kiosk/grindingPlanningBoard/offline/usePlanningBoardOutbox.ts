@@ -13,6 +13,7 @@ import { partition } from './planningBoardSnapshotStore';
 
 import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
+import type { Refusal } from './planningBoardResolution';
 import type { PlanningBoardWriteGate } from './planningBoardWriteGate';
 import type {
   GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse,
@@ -44,8 +45,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     completionListeners.current.add(listener);
     return () => { completionListeners.current.delete(listener); };
   }, []);
-  const refusalListeners = useRef(new Set<() => void>());
-  const subscribeRefusal = useCallback((listener: () => void) => {
+  const refusalListeners = useRef(new Set<(reason: Refusal) => void>());
+  const subscribeRefusal = useCallback((listener: (reason: Refusal) => void) => {
     refusalListeners.current.add(listener);
     return () => { refusalListeners.current.delete(listener); };
   }, []);
@@ -109,8 +110,8 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
           const target = items.find(item => item.itemId === op.payload.itemId);
           if (target) for (const listener of completionListeners.current) listener(target, op.payload.intent);
         },
-        refused() {
-          if (!disposed) for (const listener of refusalListeners.current) listener();
+        refused(_, reason) {
+          if (!disposed) for (const listener of refusalListeners.current) listener(reason);
         },
         changed(data) {
           const source = store;
@@ -355,13 +356,14 @@ export function enqueueLocalPlanningBoardWrite(params: {
   laneKey: (resource: string | null) => string;
   itemIds: readonly string[];
   staleError: () => unknown;
+  refuse?: (reason: 'blocked' | 'reported') => boolean;
   isCurrent: () => boolean;
   onSaved?: () => void;
   onFailed?: (error: unknown) => void;
   onError: (error: unknown) => void;
 }): boolean {
-  const { outbox, base, local, dueSource, laneResources, laneBaseline, laneKey, itemIds, staleError, isCurrent, onSaved, onFailed, onError } = params;
-  if (!base || !outbox) return false;
+  const { outbox, base, local, dueSource, laneResources, laneBaseline, laneKey, itemIds, staleError, refuse, isCurrent, onSaved, onFailed, onError } = params;
+  if (!base || !outbox) return refuse?.('blocked') ?? false;
   const request = structuredClone(local);
   if (!isSettings(request) && request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
       request.operationType !== 'mount-timing' && request.operationType !== 'pair/create' && request.operationType !== 'pair/delete' && request.operationType !== 'resource-minutes/value') request.payload.dueSource = dueSource;
@@ -370,7 +372,7 @@ export function enqueueLocalPlanningBoardWrite(params: {
     const lanes = (laneResources ?? []).map(laneKey);
     if (!lanes.length || lanes.some(key => !laneBaseline?.[key])) {
       onError(staleError());
-      return false;
+      return refuse?.('reported') ?? false;
     }
     Object.assign(request.payload, { laneCategory: base.category, laneRevisions: Object.fromEntries(lanes.map(key => [key, laneBaseline![key]])) });
   }

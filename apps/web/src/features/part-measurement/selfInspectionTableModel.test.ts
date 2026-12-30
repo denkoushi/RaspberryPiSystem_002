@@ -103,6 +103,29 @@ describe('self-inspection workflow actions', () => {
     expect(candidateRow.machineName).toBe('ABC123設備');
   });
 
+  it.each([
+    { status: null, label: '未開始' },
+    { status: 'in_progress' as const, label: '入力中' },
+    { status: 'review_pending' as const, label: '承認待ち' },
+    { status: 'completed' as const, label: '完了' }
+  ])('shows $label as the progress of a candidate row', ({ status, label }) => {
+    const row = presentSelfInspectionCandidateRow({
+      id: 'candidate-1',
+      productNo: 'ORDER-1',
+      fseiban: 'S-1',
+      resourceCd: '581',
+      fhincd: 'P-1',
+      fhinmei: '部品',
+      machineName: null,
+      updatedAt: null,
+      processGroup: 'cutting',
+      selfInspectionTemplateId: 'template-1',
+      plannedQuantity: 3,
+      status
+    });
+    expect(row.metadataSecondaryLine).toContain(`進捗 ${label} / 指示数 3`);
+  });
+
   it('keeps a completed inspector measurement on the inspector screen for final judgement', () => {
     const session = makeSelfInspectionSessionDetailForTest({
       items: [makeSelfInspectionTemplateItemForTest({ id: 'p1', sortOrder: 0 })]

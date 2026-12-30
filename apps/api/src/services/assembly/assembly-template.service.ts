@@ -212,32 +212,44 @@ function normalizeCalloutTip(
 
 function normalizeCheckItems(checkItems: AssemblyTemplateCheckItemInput[]): AssemblyTemplateCheckItemInput[] {
   const markerNos = new Set<number>();
-  const sortOrders = new Set<number>();
   return [...checkItems]
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((item, index) => {
       const markerNo = Math.max(1, Math.trunc(item.markerNo));
-      const sortOrder = index;
       if (markerNos.has(markerNo)) {
         throw new ApiError(400, `チェック項目 markerNo ${markerNo} が重複しています`);
       }
-      if (sortOrders.has(sortOrder)) {
-        throw new ApiError(400, `チェック項目 sortOrder ${sortOrder} が重複しています`);
-      }
       markerNos.add(markerNo);
-      sortOrders.add(sortOrder);
       const calloutTip = normalizeCalloutTip(item.calloutTipXRatio, item.calloutTipYRatio);
       return {
         ...item,
         ...calloutTip,
         markerNo,
-        sortOrder,
+        sortOrder: index,
         label: item.label?.trim() || null,
         required: item.required ?? true,
         xRatio: clampRatio(item.xRatio),
         yRatio: clampRatio(item.yRatio)
       };
     });
+}
+
+// Matches the primary procedure document or any document in the procedure sequence by name.
+function procedureDocumentNameConditions(text: string): Prisma.AssemblyTemplateWhereInput[] {
+  const contains: Prisma.StringFilter = { contains: text, mode: 'insensitive' };
+  return [
+    { procedureDocument: { name: contains } },
+    {
+      procedureItems: {
+        some: {
+          OR: [
+            { assemblyProcedureDocument: { name: contains } },
+            { kioskDocument: { OR: [{ displayTitle: contains }, { title: contains }] } }
+          ]
+        }
+      }
+    }
+  ];
 }
 
 function generatedTighteningId(markerNo: number): string {
@@ -517,46 +529,7 @@ export class AssemblyTemplateService {
       });
     }
     if (procedureDocumentName) {
-      sequenceFilters.push({
-        OR: [
-          {
-            procedureDocument: {
-              name: { contains: procedureDocumentName, mode: 'insensitive' }
-            }
-          },
-          {
-            procedureItems: {
-              some: {
-                OR: [
-                  {
-                    assemblyProcedureDocument: {
-                      name: { contains: procedureDocumentName, mode: 'insensitive' }
-                    }
-                  },
-                  {
-                    kioskDocument: {
-                      OR: [
-                        {
-                          displayTitle: {
-                            contains: procedureDocumentName,
-                            mode: 'insensitive'
-                          }
-                        },
-                        {
-                          title: {
-                            contains: procedureDocumentName,
-                            mode: 'insensitive'
-                          }
-                        }
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        ]
-      });
+      sequenceFilters.push({ OR: procedureDocumentNameConditions(procedureDocumentName) });
     }
     if (q) {
       sequenceFilters.push({
@@ -564,28 +537,7 @@ export class AssemblyTemplateService {
           { modelCode: { contains: q, mode: 'insensitive' } },
           { procedurePattern: { contains: q, mode: 'insensitive' } },
           { name: { contains: q, mode: 'insensitive' } },
-          { procedureDocument: { name: { contains: q, mode: 'insensitive' } } },
-          {
-            procedureItems: {
-              some: {
-                OR: [
-                  {
-                    assemblyProcedureDocument: {
-                      name: { contains: q, mode: 'insensitive' }
-                    }
-                  },
-                  {
-                    kioskDocument: {
-                      OR: [
-                        { displayTitle: { contains: q, mode: 'insensitive' } },
-                        { title: { contains: q, mode: 'insensitive' } }
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          }
+          ...procedureDocumentNameConditions(q)
         ]
       });
     }
