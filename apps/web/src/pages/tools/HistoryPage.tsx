@@ -13,7 +13,8 @@ function historyNames(tx: Transaction) {
   const details = tx.details as Record<string, { name?: string } | null> | null;
   return {
     itemName: details?.itemSnapshot?.name ?? details?.instrumentSnapshot?.name ??
-      details?.riggingSnapshot?.name ?? tx.loan?.item?.name ?? '-',
+      details?.riggingSnapshot?.name ?? tx.loan?.item?.name ?? tx.loan?.measuringInstrument?.name ??
+      tx.loan?.riggingGear?.name ?? '-',
     employeeName: details?.employeeSnapshot?.name ?? tx.actorEmployee?.displayName ?? '-'
   };
 }

@@ -83,7 +83,13 @@ describe('TransactionService', () => {
         take: 20,
         include: {
           loan: {
-            include: { item: true, employee: true, client: true },
+            include: {
+              item: true,
+              employee: true,
+              client: true,
+              measuringInstrument: { select: { id: true, managementNumber: true, name: true } },
+              riggingGear: { select: { id: true, managementNumber: true, name: true } }
+            },
           },
           actorEmployee: true,
           performedByUser: true,
@@ -180,7 +186,13 @@ describe('TransactionService', () => {
         take: 5,
         include: {
           loan: {
-            include: { item: true, employee: true, client: true },
+            include: {
+              item: true,
+              employee: true,
+              client: true,
+              measuringInstrument: { select: { id: true, managementNumber: true, name: true } },
+              riggingGear: { select: { id: true, managementNumber: true, name: true } }
+            },
           },
           actorEmployee: true,
           performedByUser: true,

@@ -104,13 +104,20 @@ it('records an inspection without linking a loan and clears the form', async () 
   }));
 });
 
-it.each(['instrumentSnapshot', 'riggingSnapshot'])('displays the asset name from %s in history and CSV', async snapshot => {
-  history.mockReturnValue({ data: { page: 1, pageSize: 20, total: 1, transactions: [{
+it.each([
+  ['instrumentSnapshot', 'measuringInstrument'],
+  ['riggingSnapshot', 'riggingGear']
+])('uses %s for borrows and the master for returns in history and CSV', async (snapshot, asset) => {
+  const loan = { item: null, [asset]: { name: '現在の名称' } };
+  history.mockReturnValue({ data: { page: 1, pageSize: 20, total: 2, transactions: [{
     id: 'tx', action: 'BORROW', createdAt: '2026-12-30T00:00:00Z',
-    details: { [snapshot]: { name: '点検対象', managementNumber: 'M1' } }, loan: { item: null }
+    details: { [snapshot]: { name: '点検対象', managementNumber: 'M1' } }, loan
+  }, {
+    id: 'return', action: 'RETURN', createdAt: '2026-12-30T01:00:00Z', details: { note: null }, loan
   }] } });
   render(<HistoryPage />);
   expect(screen.queryByText('点検対象')).toBeInTheDocument();
+  expect(screen.getByText('現在の名称')).toBeInTheDocument();
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const createObjectURL = vi.fn((_blob: Blob) => 'blob:history');
   vi.stubGlobal('URL', class extends URL {
@@ -123,6 +130,7 @@ it.each(['instrumentSnapshot', 'riggingSnapshot'])('displays the asset name from
     const csv = new Promise(resolve => { reader.onload = () => resolve(reader.result); });
     reader.readAsText(createObjectURL.mock.calls[0][0]);
     expect(await csv).toContain('"BORROW","点検対象"');
+    expect(await csv).toContain('"RETURN","現在の名称"');
   } finally {
     vi.unstubAllGlobals();
     click.mockRestore();
