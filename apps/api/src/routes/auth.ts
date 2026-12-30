@@ -44,7 +44,7 @@ const updateRoleSchema = z.object({
 });
 
 const auditQuerySchema = z.object({
-  limit: z.coerce.number().min(1).max(200).optional()
+  limit: z.coerce.number().int().min(1).max(200).optional()
 });
 
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {

@@ -3,6 +3,25 @@ import { visualizationDashboardCreateSchema, visualizationDashboardUpdateSchema 
 
 const base = { name: '作動油交換', dataSourceType: 'hydraulic_oil_exchange', rendererType: 'hydraulic_oil_exchange', rendererConfig: {} };
 const valid = { csvDashboardId: '11111111-1111-1111-1111-111111111111' };
+
+describe('uninspected machines config schema', () => {
+  const dashboard = { ...base, dataSourceType: 'uninspected_machines', rendererType: 'uninspected_machines' };
+
+  it.each([valid, { ...valid, date: '2024-02-29' }])('accepts an omitted date or a leap day (%j)', (dataSourceConfig) => {
+    for (const schema of [visualizationDashboardCreateSchema, visualizationDashboardUpdateSchema]) {
+      expect(schema.parse({ ...dashboard, dataSourceConfig }).dataSourceConfig).toEqual(dataSourceConfig);
+    }
+  });
+
+  it.each(['2026-02-29', '2026-04-31', '2026-13-01', '2026-01-00', ' 2026-01-01 ', ''])('rejects invalid date %j', (date) => {
+    for (const schema of [visualizationDashboardCreateSchema, visualizationDashboardUpdateSchema]) {
+      const result = schema.safeParse({ ...dashboard, dataSourceConfig: { ...valid, date } });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.issues[0].path).toEqual(['dataSourceConfig', 'date']);
+    }
+  });
+});
+
 describe('hydraulic oil exchange config schema', () => {
   it.each([valid, { ...valid, targetEquipmentNumbers: [] }, { ...valid, targetEquipmentNumbers: [' M1 ', 'x'.repeat(30)] },
     { ...valid, targetEquipmentNumbers: Array.from({ length: 200 }, (_, i) => `M${i}`) }, { ...valid, inspectionItem: '作動油の交換', maxRows: 200 }])('accepts config %j', (dataSourceConfig) => {
