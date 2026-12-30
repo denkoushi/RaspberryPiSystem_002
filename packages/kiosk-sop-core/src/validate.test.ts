@@ -73,6 +73,7 @@ describe('validateKioskSopDefinition', () => {
 
   it.each([
     ['schemaVersion', definition({ schemaVersion: 2 as 1 }), 'Unsupported kiosk SOP schemaVersion.'],
+    ['null id', definition({ id: null as unknown as string }), /manual id must match/],
     ['uppercase id', definition({ id: 'Sample' }), /manual id must match/],
     ['id starting with a digit', definition({ id: '1manual' }), /manual id must match/],
     ['blank title', definition({ title: '   ' }), 'Manual title is required.'],
@@ -124,6 +125,8 @@ describe('validateKioskSopDefinition', () => {
   });
 
   it.each([
+    ['NaN x', { x: NaN, y: 0.5 }],
+    ['null y', { x: 0.5, y: null as unknown as number }],
     ['x < 0', { x: -0.01, y: 0.5 }],
     ['x > 1', { x: 1.01, y: 0.5 }],
     ['y < 0', { x: 0.5, y: -0.01 }],
@@ -224,9 +227,11 @@ describe('validateKioskSopManifest', () => {
 
   it('validates DOM semantics of each geometry row', () => {
     const row = manifest().geometry.first[0];
-    expect(() => validateKioskSopManifest(manifest({
-      geometry: { first: [{ ...row, semantics: { ...row.semantics, tagName: 'BUTTON' } }] }
-    }))).toThrow('Manifest DOM tagName is invalid: first/save');
+    for (const tagName of ['BUTTON', null as unknown as string]) {
+      expect(() => validateKioskSopManifest(manifest({
+        geometry: { first: [{ ...row, semantics: { ...row.semantics, tagName } }] }
+      }))).toThrow('Manifest DOM tagName is invalid: first/save');
+    }
     expect(() => validateKioskSopManifest(manifest({
       geometry: { first: [{ ...row, semantics: { ...row.semantics, role: 1 as unknown as string } }] }
     }))).toThrow('Manifest DOM role is invalid: first/save');

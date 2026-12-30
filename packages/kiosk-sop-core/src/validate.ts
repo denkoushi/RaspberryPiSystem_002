@@ -4,7 +4,7 @@ const ID_PATTERN = /^[a-z][a-z0-9-]*$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 
 function assertId(value: string, label: string): void {
-  if (!ID_PATTERN.test(value)) throw new Error(`${label} must match ${ID_PATTERN}: ${value}`);
+  if (typeof value !== 'string' || !ID_PATTERN.test(value)) throw new Error(`${label} must match ${ID_PATTERN}: ${value}`);
 }
 
 function assertUnique(values: readonly string[], label: string): void {
@@ -13,7 +13,7 @@ function assertUnique(values: readonly string[], label: string): void {
 }
 
 function assertTarget(target: KioskSopTarget, label: string): void {
-  if (target.x < 0 || target.x > 1 || target.y < 0 || target.y > 1) {
+  if (!Number.isFinite(target.x) || !Number.isFinite(target.y) || target.x < 0 || target.x > 1 || target.y < 0 || target.y > 1) {
     throw new Error(`Target must use normalized coordinates: ${label}`);
   }
 }
@@ -80,7 +80,7 @@ export function validateKioskSopManifest(manifest: KioskSopManifest): KioskSopMa
       assertId(id, 'manifest step id');
       assertId(targetId, 'manifest target id');
       assertTarget(target, id);
-      if (!semantics || !/^[a-z][a-z0-9-]*$/.test(semantics.tagName)) {
+      if (!semantics || typeof semantics.tagName !== 'string' || !ID_PATTERN.test(semantics.tagName)) {
         throw new Error(`Manifest DOM tagName is invalid: ${sheetId}/${targetId}`);
       }
       if (semantics.role !== null && typeof semantics.role !== 'string') {
