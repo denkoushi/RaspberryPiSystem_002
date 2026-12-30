@@ -737,7 +737,7 @@ it.each([33, 53, 67])('confirms one short button pinch despite depth noise at %i
   expect(frame(palm, at + 130).pinchEnd).toBe(true);
 });
 
-it.each(['single', 'lost', 'wide', 'opening', 'early', 'late', 'empty', 'board', 'interrupted'])(
+it.each(['single', 'lost', 'wide', 'above release', 'early', 'late', 'empty', 'board', 'interrupted'])(
   'keeps the strict start requirement on %s evidence', (reason) => {
     const gesture = createSelfInspectionFingerGesture();
     const target = reason === 'empty' ? null : document.createElement('button');
@@ -749,7 +749,7 @@ it.each(['single', 'lost', 'wide', 'opening', 'early', 'late', 'empty', 'board',
     if (reason === 'interrupted') frame(palm, 325);
     if (reason !== 'single') frame(depthFrame(0.18, 0.23), 353);
     const end = reason === 'early' ? 379 : reason === 'late' ? 480 : 406;
-    expect(frame(depthFrame(reason === 'wide' ? 0.28 : 0.22, reason === 'opening' ? 0.38 : 0.33), end)?.pinchStart).toBe(false);
+    expect(frame(depthFrame(reason === 'wide' ? 0.28 : 0.22, reason === 'above release' ? 0.38 : 0.33), end)?.pinchStart).toBe(false);
     expect(frame(palm, end + 90)?.pinchStart).toBe(false);
   }
 );
@@ -762,4 +762,23 @@ it.each(['miss', 'open'])('does not count time before a brief %s as continuous d
   frame(strict, 350);
   frame(strict, 375);
   expect(frame(depthFrame(0.22, 0.33), 400).pinchStart).toBe(false);
+});
+
+it.each(['turn', 'link', 'folded', 'steady'])('confirms only a steady button pinch (%s)', (kind) => {
+  const gesture = createSelfInspectionFingerGesture();
+  const target = document.createElement(kind === 'link' ? 'a' : 'button');
+  const frame = (input: HandLandmarkerResult, at: number) =>
+    gesture({ ...input, capturedAt: at }, at, false, () => target)!;
+  for (let i = 0; i < 6; i++) frame(palm, i * 50);
+  frame(depthFrame(0.20, 0.24), 300);
+  frame(depthFrame(0.18, 0.23), 353);
+  const last = depthFrame(0.22, 0.33);
+  const shape = last.worldLandmarks[0];
+  if (kind === 'turn') {
+    // 106msで20度。従来の300度/秒より遅いひねり。
+    for (const p of shape) p.z = (p.x - shape[0].x) * Math.tan(20 * Math.PI / 180);
+  }
+  if (kind === 'folded') for (const i of [12, 16, 20]) shape[i] = { ...shape[0] };
+  expect(frame(last, 406).pinchStart).toBe(kind === 'steady');
+  if (kind === 'steady') expect(frame(depthFrame(0.18, 0.23), 450).pinchStart).toBe(false);
 });

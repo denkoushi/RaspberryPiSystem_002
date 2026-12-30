@@ -56,6 +56,8 @@ export const AGENT_PINCH_HOLD_MS = 80;
 export const AGENT_RELEASE_HOLD_MS = 70;
 export const AGENT_PINCH_MISS_TOLERANCE_MS = 150;
 const AGENT_RELEASE_RATIO = 0.36;
+const SHORT_PINCH_MAX_MS = 150;
+const SHORT_PINCH_MIN_DOT = Math.cos(10 * Math.PI / 180);
 const STILL_ENTER_RADIUS = 0.0065;
 const STILL_EXIT_RADIUS = 0.009;
 const STILL_LOCK_MS = 110;
@@ -223,7 +225,7 @@ export function createSelfInspectionFingerGesture() {
   let pressBase: Point3 | null = null;
   let waitForOpen = false;
   let pinchLow = 1;
-  let closeRun: { since: number; frames: number } | null = null;
+  let closeRun: { since: number; frames: number; normal: ReturnType<typeof palmNormal> } | null = null;
   let previousNormal: [number, number, number] | null = null;
   let previousAt = 0;
 
@@ -394,14 +396,14 @@ export function createSelfInspectionFingerGesture() {
     const entering = pinch.since === null && !wasPinching;
     const canPinch = !waitForOpen && turn < 300;
     const matches = canPinch && close;
-    // ボタン上で2コマ続けて閉じたときだけ、確定の1コマで立体距離の揺れを許す。
-    // 画像上の近さ、確定時間、回転の制限は緩めない。盤や空白では従来どおり。
-    const confirm = agent && canPinch && !open && !!target && !wasPinching && !needsRelease &&
+    // ボタンに枠が付く位置で2コマ以上閉じたら、80ms以降の1コマだけ立体の比を離しの境界まで許す。
+    // 立体の比が開始条件を満たす時間は80ms未満でもよい。ひねりや握りかけにはこの補足を使わない。
+    const confirm = agent && canPinch && !open && target?.tagName === 'BUTTON' && !wasPinching && !needsRelease &&
       !folded && !pinchFolded && closeRun !== null && closeRun.frames >= 2 &&
-      now - closeRun.since >= AGENT_PINCH_HOLD_MS && now - closeRun.since <= AGENT_PINCH_MISS_TOLERANCE_MS &&
-      recent && dt > 0 && imageClose && ratio < AGENT_RELEASE_RATIO;
+      now - closeRun.since >= AGENT_PINCH_HOLD_MS && now - closeRun.since <= SHORT_PINCH_MAX_MS &&
+      recent && dt > 0 && imageClose && ratio < AGENT_RELEASE_RATIO && dot(normal, closeRun.normal) >= SHORT_PINCH_MIN_DOT;
     if (agent && matches && dt > 0 && !wasPinching) {
-      closeRun ??= { since: now, frames: 0 };
+      closeRun ??= { since: now, frames: 0, normal };
       closeRun.frames++;
     } else closeRun = null;
     const heldPinch = pinch.update(matches, now, agent, AGENT_PINCH_HOLD_MS) || confirm;
