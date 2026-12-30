@@ -1659,6 +1659,26 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(['finished', 'failed'].flatMap(end => [
+    [end, '一覧を読み込んでいます。終わってからもう一度操作してください。', false] as const,
+    [end, '前の変更を反映しています。終わってから並べ替えてください。', true] as const
+  ]))('when the list is %s, leaves the notice "%s" shown: %s', (end, message, stays) => {
+    const data = fixture();
+    let isComplete = false, appendError: Error | null = null;
+    mocks.snapshot.mockImplementation(() => ({ data, isComplete, appendError, isLoading: false, isError: false, refetch: mocks.refetch }));
+    let options!: Parameters<typeof pageGanttHook.usePlanningBoardPageGantt>[0];
+    const originalGantt = pageGanttHook.usePlanningBoardPageGantt;
+    vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt').mockImplementation((next) => { options = next; return originalGantt(next); });
+    const page = render(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(options.boardLoading).toBe(true);
+    act(() => options.notify(message, 'error'));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    if (end === 'finished') isComplete = true; else appendError = new Error('append');
+    page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    expect(options.boardLoading).toBe(false);
+    expect(screen.queryByText(message) !== null).toBe(stays);
+  });
+
   it('keeps no board between the first and the preceding one after three rounds of five different page refreshes', async () => {
     // React's development build keeps the closures that created each element (_debugStack). When the
     // clock reads about 16:00-16:15 JST, that record of one button holds an old board. The production build has no such record.

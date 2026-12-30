@@ -39,7 +39,7 @@ import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../featur
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { ganttShowsMachines, planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
-import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardReflectingWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
+import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardLoadingOrderMessage, planningBoardReadFailedMessage, planningBoardReflectingWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { type OrderRefusal, useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
@@ -210,9 +210,9 @@ export function PlanningBoardPage() {
     boardQuery.isComplete && boardQuery.scopeReady && !restored?.hasUnconfirmedWrites, boardScope, offline.refreshRead);
   const { response, data } = usePlanningBoardPageData(projected, `${plant}:${category}:${scheduleSource}:${view}:${status}:${dueSource}`);
   const { chainItems, onChainPartChange } = usePlanningBoardPageChainItems(boardScope, data?.items);
-  const scopeReady = boardQuery.scopeReady; const bulkReady = scopeReady && boardQuery.isComplete;
-  const interactionLocked = !scopeReady || Boolean(orderPreview);
-  const sourceRevision = data?.sourceRevision ?? '';
+  const scopeReady = boardQuery.scopeReady; const bulkReady = scopeReady && boardQuery.isComplete; const boardLoading = !bulkReady && !boardQuery.isError && !boardQuery.appendError;
+  useEffect(() => { if (!boardLoading && feedback === planningBoardLoadingOrderMessage) clearFeedback(); }, [boardLoading, feedback, clearFeedback]);
+  const interactionLocked = !scopeReady || Boolean(orderPreview); const sourceRevision = data?.sourceRevision ?? '';
   const rankScopeKey = `${data?.siteKey ?? ''}\0${plant}\0${category}\0${scheduleSource}\0${status}`;
   const writeScope = `${rankScopeKey}:${dueSource}`;
   const rankMutationReady = Boolean(data && data.category === category && data.view === view &&
@@ -541,7 +541,7 @@ export function PlanningBoardPage() {
     reorderAlternate, ganttMoves, sortResourceOrdersByDue, proposeResourceOrder, applyResourceOrder, togglePin, undoResourceOrder, changeOrderMethod
   } = usePlanningBoardPageGantt({ placementQuery: boardScope, localBase, movedBar,
     focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
-    data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, rankMutationReady, writeBlocked, writeQueue, orderPreview,
+    data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, boardLoading, rankMutationReady, writeBlocked, writeQueue, orderPreview,
     plant, resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
     setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
     scopeReady, pinMode, canMoveResource, notify, resourceOrderHistoryId, enqueueOverrides,

@@ -9,6 +9,8 @@ export const planningBoardStaleWriteMessage = 'ほかの変更と重なったた
 export const planningBoardUnreadWriteMessage = '最新状態を取得できなかったため保存しませんでした';
 export const planningBoardSwitchedWriteMessage = '表示を切り替えたため保存しませんでした';
 export const planningBoardReflectingWriteMessage = '前の変更を反映中のため保存しませんでした';
+export const planningBoardPartialWriteMessage = 'ほかの変更と重なったため、一部を保存しませんでした';
+export const planningBoardLoadingOrderMessage = '一覧を読み込んでいます。終わってからもう一度操作してください。';
 
 /** The save was held back before it was sent. The board notice says so once, and the input stays as it was. */
 export const isPlanningBoardHeldBackMessage = (message: string) =>
