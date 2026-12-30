@@ -160,6 +160,37 @@ describe('Visualizations API', () => {
     expect(body.dashboard.enabled).toBe(false);
   });
 
+  it('validates config-only updates using the stored type and permits renaming legacy dashboards', async () => {
+    const csvDashboardId = '11111111-1111-4111-8111-111111111111';
+    const legacyConfig = { csvDashboardId, date: '2025-02-29' };
+    const dashboard = await prisma.visualizationDashboard.create({
+      data: {
+        name: 'Legacy',
+        dataSourceType: 'uninspected_machines',
+        rendererType: 'uninspected_machines',
+        dataSourceConfig: legacyConfig,
+        rendererConfig: {},
+      },
+    });
+    const update = (payload: Record<string, unknown>) => app.inject({
+      method: 'PUT',
+      url: `/api/visualizations/${dashboard.id}`,
+      headers: createAuthHeader(adminToken),
+      payload,
+    });
+
+    const renamed = await update({ name: 'Renamed' });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().dashboard).toMatchObject({ name: 'Renamed', dataSourceConfig: legacyConfig });
+
+    const invalid = await update({ dataSourceConfig: { csvDashboardId, date: '2026-02-30' } });
+    expect(invalid.statusCode).toBe(400);
+
+    const valid = await update({ dataSourceConfig: { csvDashboardId, date: '2024-02-29' } });
+    expect(valid.statusCode).toBe(200);
+    expect(valid.json().dashboard.dataSourceConfig.date).toBe('2024-02-29');
+  });
+
   it('should delete a visualization dashboard', async () => {
     const dashboard = await prisma.visualizationDashboard.create({
       data: {
