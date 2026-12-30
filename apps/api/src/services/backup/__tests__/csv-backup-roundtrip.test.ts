@@ -8,6 +8,8 @@ import { ItemCsvImporter } from '../../imports/importers/item.js';
 import { CsvBackupTarget } from '../targets/csv-backup.target.js';
 
 const db = vi.hoisted(() => ({ employees: vi.fn(), items: vi.fn() }));
+const warn = vi.hoisted(() => vi.fn());
+vi.mock('../../../lib/logger.js', () => ({ logger: { info: vi.fn(), error: vi.fn(), warn } }));
 vi.mock('../../../lib/prisma.js', () => ({
   prisma: {
     employee: { findMany: db.employees }, item: { findMany: db.items },
@@ -24,8 +26,16 @@ it('round-trips quoted item names, line breaks and UTF-8 through the restore par
   expect(await new ItemCsvImporter().parse(csv, 'backup')).toMatchObject([item]);
 });
 
-it('rejects a whitespace-only item name during restore', async () => {
-  const csv = Buffer.from('name,itemCode\n   ,TO0001\n');
+it('warns about blank item names across batches and preserves the rows rejected by restore', async () => {
+  warn.mockClear();
+  db.items.mockResolvedValueOnce([{ itemCode: 'TO0001', name: '   ' }, { itemCode: 'TO0002', name: ' 工具 ' }])
+    .mockResolvedValueOnce([{ itemCode: 'TO0003', name: '　' }]).mockResolvedValueOnce([]);
+  const target = new CsvBackupTarget('items');
+  const csv = await target.createBackup();
+  expect(target.info.metadata).toMatchObject({ missingItemNameCount: 2, invalidItemCodeCount: 0 });
+  expect(warn).toHaveBeenCalledExactlyOnceWith({ type: 'items', missingItemNameCount: 2 }, expect.stringContaining('工具名'));
+  expect(csv.toString()).toContain('TO0001,   ,');
+  expect(csv.toString()).toContain('TO0003,　,');
   await expect(new ItemCsvImporter().parse(csv, 'backup')).rejects.toMatchObject({
     statusCode: 400, message: expect.stringContaining('工具名は必須です')
   });

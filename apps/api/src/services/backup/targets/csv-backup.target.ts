@@ -1,6 +1,6 @@
 import { stringify } from 'csv-stringify/sync';
 import { employeeBackupColumns, employeeBackupNameSchema } from '../../imports/importers/employee.js';
-import { itemCodeSchema } from '../../imports/importers/item.js';
+import { itemBackupNameSchema, itemCodeSchema } from '../../imports/importers/item.js';
 import { prisma } from '../../../lib/prisma.js';
 import type { BackupTarget } from '../backup-target.interface.js';
 import type { BackupTargetInfo, RestoreOptions, RestoreResult } from '../backup-types.js';
@@ -86,6 +86,7 @@ export class CsvBackupTarget implements BackupTarget {
     let isFirstBatch = true;
     const chunks: string[] = [];
     let invalidItemCodeCount = 0;
+    let missingItemNameCount = 0;
 
     let hasMore = true;
     while (hasMore) {
@@ -99,6 +100,7 @@ export class CsvBackupTarget implements BackupTarget {
 
       for (const item of items) {
         if (!itemCodeSchema.safeParse(item.itemCode).success) invalidItemCodeCount++;
+        if (!itemBackupNameSchema.safeParse(item).success) missingItemNameCount++;
       }
       const rows = items.map(item => ({
         itemCode: item.itemCode,
@@ -119,9 +121,12 @@ export class CsvBackupTarget implements BackupTarget {
       offset += items.length;
     }
 
-    this.info.metadata = { ...this.info.metadata, invalidItemCodeCount };
+    this.info.metadata = { ...this.info.metadata, invalidItemCodeCount, missingItemNameCount };
     if (invalidItemCodeCount > 0) {
       logger?.warn({ type: this.type, invalidItemCodeCount }, '工具CSVに現行の管理番号形式で復元できない行があります');
+    }
+    if (missingItemNameCount > 0) {
+      logger?.warn({ type: this.type, missingItemNameCount }, '工具CSVに工具名がなく復元できない行があります');
     }
     return Buffer.from(chunks.join(''), 'utf-8');
   }

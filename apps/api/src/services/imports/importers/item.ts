@@ -26,6 +26,7 @@ const itemCsvSchema = z.object({
 const backupRowSchema = itemCsvSchema.extend({
   name: z.string().regex(/\S/, '工具名は必須です')
 });
+export const itemBackupNameSchema = backupRowSchema.pick({ name: true });
 
 type ItemCsvRow = z.infer<typeof itemCsvSchema>;
 
