@@ -328,7 +328,9 @@ export function useSelfInspectionEntryDrafts({
     };
     setDraftValuesByEntryIndex({ [requestedEntryIndex]: binding.draft });
     setSavedDraftByEntryIndex({ [requestedEntryIndex]: binding.saved });
-    setOutOfToleranceAcknowledgedByEntryIndex({});
+    setOutOfToleranceAcknowledgedByEntryIndex({
+      [requestedEntryIndex]: binding.acknowledged
+    });
     setDraftBoundKey(binding.boundKey);
   }, [isInspectorMode, onRequestedEntryChange, requestedEntryIndex, session?.id]);
 
@@ -350,23 +352,9 @@ export function useSelfInspectionEntryDrafts({
     draftRevisionsRef.current[entryIndex] = resolveSelfInspectionEntryRevision(currentSession, entryIndex);
     setDraftValuesByEntryIndex((prev) => ({ ...prev, [entryIndex]: binding.draft }));
     setSavedDraftByEntryIndex((prev) => ({ ...prev, [entryIndex]: binding.saved }));
+    setOutOfToleranceAcknowledgedByEntryIndex(prev => ({ ...prev, [entryIndex]: binding.acknowledged }));
     setDraftBoundKey(binding.boundKey);
   }, []);
-
-  useEffect(() => {
-    if (!focusedEntry) return;
-    const acknowledgedByPointId = buildSelfInspectionOutOfToleranceAcknowledgements(
-      focusedEntry.values
-    );
-    if (Object.keys(acknowledgedByPointId).length === 0) return;
-    setOutOfToleranceAcknowledgedByEntryIndex((prev) => ({
-      ...prev,
-      [focusedEntry.entryIndex]: {
-        ...(prev[focusedEntry.entryIndex] ?? {}),
-        ...acknowledgedByPointId
-      }
-    }));
-  }, [focusedEntry]);
 
   useEffect(() => {
     if (!session?.id || !draftBoundKey) return;
@@ -457,10 +445,8 @@ export function useSelfInspectionEntryDrafts({
     }));
     setOutOfToleranceAcknowledgedByEntryIndex((prev) => ({
       ...prev,
-      [entryIndex]: Object.fromEntries(
-        savedEntry.values
-          .filter((value) => value.reviewStatus !== 'NOT_REQUIRED')
-          .map((value) => [value.templateItemId, true])
+      [entryIndex]: buildSelfInspectionOutOfToleranceAcknowledgements(
+        savedEntry.values.filter(row => latestDraftValuesRef.current[entryIndex]?.[row.templateItemId] === draft[row.templateItemId])
       )
     }));
   };

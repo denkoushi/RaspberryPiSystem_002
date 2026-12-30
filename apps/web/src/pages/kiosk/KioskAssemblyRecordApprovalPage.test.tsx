@@ -306,6 +306,24 @@ describe('KioskAssemblyRecordApprovalPage', () => {
     expect(mockListSummaries).toHaveBeenCalledTimes(3);
   });
 
+  it('audit: does not substitute the first session for an absent requested approval target', async () => {
+    mockGetSession.mockResolvedValue({ ...detail, id: 'older-session', productNo: 'OLDER' });
+    renderPage('/kiosk/assembly/record-approvals?sessionId=older-session');
+    expect(await screen.findByRole('heading', { name: 'OLDER' })).toBeInTheDocument();
+    await screen.findByRole('button', { name: /ASM-001/ });
+    await act(async () => {});
+    expect(mockGetSession).not.toHaveBeenCalledWith('session-1');
+  });
+
+  it('queries pending work before applying the limit when the latest page is full', async () => {
+    mockListSummaries.mockResolvedValueOnce(Array.from({ length: 50 }, (_, i) => ({ ...summary, id: 'new-' + i })))
+      .mockResolvedValueOnce([summary]);
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'ASM-001' })).toBeInTheDocument();
+    expect(mockListSummaries).toHaveBeenLastCalledWith({ status: 'completed', approval: 'pending', limit: 50 });
+    expect(mockGetSession).toHaveBeenCalledWith(summary.id);
+  });
+
   it('lets a row replace the initial URL selection and marks only that row current', async () => {
     mockListSummaries.mockResolvedValue([summary, { ...summary, id: 'session-2', productNo: 'ASM-002' }]);
     mockGetSession.mockImplementation(async (id: string) => ({ ...detail, id, productNo: id === 'session-2' ? 'ASM-002' : 'ASM-001' }));
@@ -386,6 +404,22 @@ describe('KioskAssemblyRecordApprovalPage', () => {
     await waitFor(() => expect(mockListSummaries).toHaveBeenCalledTimes(2));
     expect(mockResolveOperatorNfc).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: '未承認 0', exact: true })).toBeInTheDocument();
+  });
+
+  it('audit: keeps the latest approver when two tag lookups resolve in reverse order', async () => {
+    let finish!: () => void;
+    mockResolveOperatorNfc.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ employeeId: 'first', displayName: '先着' });
+    })).mockResolvedValueOnce({ employeeId: 'second', displayName: '後着' });
+    renderPage();
+    await screen.findByRole('button', { name: '承認: タグをかざす' });
+    mockUseNfcStream.mockReturnValue({ uid: 'first-tag', timestamp: '1' });
+    fireEvent.click(screen.getByRole('button', { name: '全て' }));
+    mockUseNfcStream.mockReturnValue({ uid: 'second-tag', timestamp: '2' });
+    fireEvent.click(screen.getByRole('button', { name: '未承認 1' }));
+    await screen.findByRole('button', { name: '承認: 後着で承認' });
+    await act(async () => finish());
+    expect(screen.getByRole('status', { name: '承認者照合' })).toHaveTextContent('承認者: 後着');
   });
 
   it('announces NFC lookup progress and the resolved approver beside the badge', async () => {

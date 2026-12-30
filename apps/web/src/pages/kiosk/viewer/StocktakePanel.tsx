@@ -190,7 +190,7 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
         <span className="ml-1 text-xl font-black tabular-nums">{completed}<small className="text-[15px] font-bold text-inv-muted"> / {targets.length} 入力済</small></span>
         <button type="button" aria-pressed={enabled === true} disabled={enabled === undefined} onClick={onToggleEnabled}
           className={buttonBase + ' ml-auto h-12 text-lg text-inv-muted aria-pressed:border-inv-cyan aria-pressed:bg-inv-cyan aria-pressed:text-inv-cyan-ink'}>有効</button>
-        <button type="button" className={button + ' h-12 text-lg'} disabled={!mailDomain || mail.sending}
+        <button type="button" className={button + ' h-12 text-lg'} disabled={!mailDomain || mail.sending || flow.countsUnsaved}
           onClick={() => { setNotice(undefined); setMailOpen(true); }}>{mail.sending ? '送信中…' : 'PDF をメール'}</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -233,7 +233,7 @@ export function StocktakePanel({ targets, completed, mailDomain, enabled, words,
     </div>}
     <BarcodeScanModal tablet open={scan !== null} formats={BARCODE_FORMAT_PRESET_ALL_COMMON} engine="auto-native" camera={STOCKTAKE_SCAN_CAMERA} {...KIOSK_STANDARD_BARCODE_SCAN_SESSION}
       title="移動票・現品票を読む" showInstructions={false} onSuccess={flow.scanSlip} onAbort={() => flow.setScan(null)} />
-    {mailOpen && mailDomain && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)} />}
+    {mailOpen && mailDomain && !flow.countsUnsaved && <StocktakeMailDialog targets={targets} domain={mailDomain} onClose={() => setMailOpen(false)} />}
     {notice && <div role="status" className={'pointer-events-none absolute z-20 bg-inv-text font-black text-inv-bg ' + (notice.mail
       ? 'bottom-[110px] left-1/2 -translate-x-1/2 rounded-[14px] px-[22px] py-3 text-center text-[22px]'
       : 'bottom-[126px] right-5 rounded-2xl px-6 py-3.5 text-[26px]')}>{notice.text}</div>}

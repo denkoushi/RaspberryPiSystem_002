@@ -124,6 +124,52 @@ describe('KioskPartMeasurementEditPage Hermes context', () => {
   });
 
 
+  it('audit: flushes the edited cell on immediate return to the list', async () => {
+    const sheet = buildDraftSheet();
+    mocks.getSheet.mockResolvedValue({ sheet, session: null });
+    mocks.patchSheet.mockResolvedValue({ sheet, session: null });
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    vi.useFakeTimers();
+    fireEvent.change(cell, { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText('measurement list')).toBeInTheDocument();
+    expect(mocks.patchSheet).toHaveBeenCalledExactlyOnceWith('sheet-1', {
+      quantity: 2, results: [{ pieceIndex: 0, templateItemId: 'item-1', value: '11' }]
+    }, 'test-client');
+  });
+
+  it('waits for an autosave already sent before returning to the list', async () => {
+    const sheet = buildDraftSheet();
+    mocks.getSheet.mockResolvedValue({ sheet, session: null });
+    const finish = deferSave();
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    vi.useFakeTimers();
+    fireEvent.change(cell, { target: { value: '11' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    expect(cell).toBeDisabled();
+    expect(screen.queryByText('measurement list')).not.toBeInTheDocument();
+    await finish(sheet);
+    expect(mocks.patchSheet).toHaveBeenCalledOnce();
+    expect(screen.getByText('measurement list')).toBeInTheDocument();
+  });
+
+  it('keeps the last reading editable if the save before leaving fails', async () => {
+    mocks.getSheet.mockResolvedValue({ sheet: buildDraftSheet(), session: null });
+    mocks.patchSheet.mockRejectedValueOnce(new Error('offline'));
+    render(pageTree());
+    const [cell] = await screen.findAllByDisplayValue('10');
+    fireEvent.change(cell, { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+    expect(await screen.findByText('保存に失敗しました。')).toBeInTheDocument();
+    expect(cell).toHaveValue('11');
+    expect(cell).toBeEnabled();
+    expect(screen.queryByText('measurement list')).not.toBeInTheDocument();
+  });
+
   it.each(['', '   '])('sends a cleared cell as null before finalizing: %j', async value => {
     const draft = buildDraftSheet();
     mocks.getSheet.mockResolvedValue({ sheet: draft, session: null });

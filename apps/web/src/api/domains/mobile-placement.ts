@@ -401,10 +401,11 @@ export async function getMobilePlacementHaizenCurrent(params?: {
   return data;
 }
 
-export async function deleteHaizenCurrentPlacement(id: string) {
+export async function deleteHaizenCurrentPlacement(id: string, expectedUpdatedAt?: string) {
   const { data } = await api.delete<{
     deleted: Pick<HaizenCurrentRowDto, 'id' | 'manufacturingOrderBarcodeRaw' | 'shelfCodeRaw'>;
-  }>(`/mobile-placement/haizen-current/${encodeURIComponent(id)}`);
+  }>(`/mobile-placement/haizen-current/${encodeURIComponent(id)}`,
+    expectedUpdatedAt === undefined ? undefined : { params: { expectedUpdatedAt } });
   return data;
 }
 

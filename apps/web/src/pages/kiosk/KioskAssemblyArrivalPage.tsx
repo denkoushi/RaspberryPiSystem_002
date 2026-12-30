@@ -118,9 +118,13 @@ export function KioskAssemblyArrivalPage() {
   const [searchValue, setSearchValue] = useState('');
   const [selection, setSelection] = useState<{ resource: AssemblyArrivalResource; fseiban: string } | null>(null);
   const { values: picked, toggle } = useStoredToggleSet('kiosk-assembly-arrival-picked-seibans', storedSeibanToggleOptions);
-  const first = data?.boards.KUMITATE2[0] ?? data?.boards.KUMITATE1[0];
-  const firstResource = data?.boards.KUMITATE2.length ? 'KUMITATE2' : 'KUMITATE1';
-  const selected = selection && data?.boards[selection.resource].find(row => row.fseiban === selection.fseiban);
+  const matching = (code: AssemblyArrivalResource) => (data?.boards[code] ?? []).filter(row =>
+    !searchValue || (searchMode === '製番' ? row.fseiban :
+      extractInspectionDrawingAsciiDigits(row.machineName.normalize('NFKC'))).includes(searchValue));
+  const boards = { KUMITATE2: matching('KUMITATE2'), KUMITATE1: matching('KUMITATE1') };
+  const first = boards.KUMITATE2[0] ?? boards.KUMITATE1[0];
+  const firstResource = boards.KUMITATE2.length ? 'KUMITATE2' : 'KUMITATE1';
+  const selected = selection && boards[selection.resource].find(row => row.fseiban === selection.fseiban);
   const detail = selected || first;
   const detailResource = selected && selection ? selection.resource : firstResource;
 
@@ -154,10 +158,7 @@ export function KioskAssemblyArrivalPage() {
       {isError && <p role="alert" className="px-2.5 text-sm text-rose-200">取得失敗</p>}
       <div className="grid min-h-0 flex-1 grid-cols-[.88fr_.88fr_1.24fr] gap-2.5 px-2.5 pb-2.5">
         {RESOURCES.map(({ code, name }) => {
-          const matching = (data?.boards[code] ?? []).filter(row => !searchValue || (searchMode === '製番'
-            ? row.fseiban
-            : extractInspectionDrawingAsciiDigits(row.machineName.normalize('NFKC'))).includes(searchValue));
-          const rows = orderAssemblyArrivalSeibans(matching, picked);
+          const rows = orderAssemblyArrivalSeibans(boards[code], picked);
           return (
             <section key={code} aria-label={name} className={clsx(PANEL_CLASS, 'overflow-auto p-2')}>
               <h2 className="mx-0.5 mb-1.5 flex items-baseline gap-2">

@@ -59,8 +59,8 @@ export function useDeleteHaizenPlacement() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (row: HaizenOverviewRow) => row.source === 'zero2w'
-      ? deleteHaizenCurrentPlacement(row.id)
-      : deleteOrderPlacementBranch(row.id),
+      ? deleteHaizenCurrentPlacement(row.id, row.updatedAt)
+      : deleteOrderPlacementBranch(row.id, row.updatedAt),
     onSuccess: () => client.invalidateQueries({ queryKey: ['mobile-placement', 'haizen-overview'] })
   });
 }

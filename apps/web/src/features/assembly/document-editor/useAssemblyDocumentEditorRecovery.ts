@@ -46,13 +46,16 @@ export function useAssemblyDocumentEditorRecovery(input: {
   const pendingAfterPageChange = useRef<AssemblyDocumentEditorRecoveryRecord | null>(null);
   const lastImmediateSave = useRef<AssemblyDocumentEditorRecoveryMatch | null>(null);
   const throttleTimer = useRef<number | null>(null);
-  const latestWrite = useRef<() => void>(() => undefined);
+  const latestWrite = useRef<(() => void) | null>(null);
   const clearThrottleTimer = useCallback(() => {
     if (throttleTimer.current === null) return;
     window.clearTimeout(throttleTimer.current);
     throttleTimer.current = null;
   }, []);
-  useEffect(() => clearThrottleTimer, [clearThrottleTimer]);
+  useEffect(() => () => {
+    clearThrottleTimer();
+    latestWrite.current?.();
+  }, [clearThrottleTimer]);
 
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
@@ -85,12 +88,15 @@ export function useAssemblyDocumentEditorRecovery(input: {
 
   useEffect(() => {
     if (!enabled || !dirty || typeof window === 'undefined') {
+      latestWrite.current = null;
       if (typeof window !== 'undefined') clearThrottleTimer();
       return;
     }
     pendingAfterPageChange.current = null;
     setPending(null);
     const write = () => {
+      if (latestWrite.current !== write) return;
+      latestWrite.current = null;
       try {
         writeAssemblyDocumentEditorRecovery(window.localStorage, {
           version: 1,
@@ -114,7 +120,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
       // 操作中は待ち直さず、10秒の枠の終わりに最新の内容を1回だけ書く
       throttleTimer.current ??= window.setTimeout(() => {
         throttleTimer.current = null;
-        latestWrite.current();
+        latestWrite.current?.();
       }, 10_000);
       return;
     }
@@ -149,6 +155,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
         shootingTarget: target,
         materialPlacements: placements
       });
+      latestWrite.current = null;
       lastImmediateSave.current = { documentId, ...next };
       pendingAfterPageChange.current = null;
       setPending(null);
@@ -172,6 +179,7 @@ export function useAssemblyDocumentEditorRecovery(input: {
   }, [enabled, dirty, saveImmediately, baseUpdatedAt, editVersion]);
 
   const clear = () => {
+    latestWrite.current = null;
     if (typeof window === 'undefined') return;
     try {
       clearAssemblyDocumentEditorRecovery(window.localStorage, documentId);

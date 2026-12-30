@@ -10,18 +10,21 @@ import type { StocktakeTargetDto } from '@raspi-system/slip-match-core';
 type Put = (count: number | null) => Promise<StocktakeTargetDto>;
 type OnSaved = (saved: StocktakeTargetDto) => Promise<void>;
 type Entry = { count: number | null; inFlight: boolean; put: Put; onSaved: OnSaved };
-type State = { entries: ReadonlyMap<string, Entry>; error?: string };
+type State = { entries: ReadonlyMap<string, Entry>; failed: ReadonlySet<string>; error?: string };
 
 const waiters = new Map<string, Array<(saved: boolean) => void>>();
 let epoch = 0;
-const store = createViewerStore<State>({ entries: new Map() });
+const store = createViewerStore<State>({ entries: new Map(), failed: new Set() });
 const { set } = store;
 
-function change(id: string, entry: Entry | undefined, error = store.get().error) {
+function change(id: string, entry: Entry | undefined, error?: string) {
   const entries = new Map(store.get().entries);
   if (entry) entries.set(id, entry);
   else entries.delete(id);
-  set({ entries, error });
+  const failed = new Set(store.get().failed);
+  if (error) failed.add(id);
+  else if (!entry) failed.delete(id);
+  set({ entries, failed, error: error ?? store.get().error });
 }
 
 function settle(id: string, saved: boolean) {
@@ -33,7 +36,8 @@ function settle(id: string, saved: boolean) {
 export function useStocktakeCountSave(id?: string) {
   const current = store.use();
   const entry = id ? current.entries.get(id) : undefined;
-  return { count: entry?.count, saving: !!entry, error: current.error };
+  return { count: entry?.count, saving: !!entry, error: current.error,
+    unsaved: (targetId: string) => current.entries.has(targetId) || current.failed.has(targetId) };
 }
 
 export function clearStocktakeCountError() {
@@ -69,7 +73,7 @@ async function drain(id: string) {
 
 export function saveStocktakeCount(id: string, count: number | null, put: Put, onSaved: OnSaved) {
   if (isLocalLinkOffline()) {
-    set({ ...store.get(), error: 'オフラインです' });
+    set({ ...store.get(), failed: new Set(store.get().failed).add(id), error: 'オフラインです' });
     return Promise.resolve(false);
   }
   const started = store.get().entries.get(id)?.inFlight;
@@ -82,5 +86,5 @@ export function saveStocktakeCount(id: string, count: number | null, put: Put, o
 export function resetStocktakeCountSaves() {
   epoch++;
   waiters.clear();
-  set({ entries: new Map() });
+  set({ entries: new Map(), failed: new Set() });
 }

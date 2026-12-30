@@ -791,6 +791,45 @@ describe('KioskAssemblyWorkSessionPage procedure sequence', () => {
     await waitFor(() => expect(screen.queryByText(restartMessage)).not.toBeInTheDocument());
   });
 
+  it('audit: binds a manual retry to the displayed bolt or reloads the session after a lost response', async () => {
+    mockRecordAssemblyTorque.mockRejectedValue(new Error('応答なし'));
+    renderPage();
+    const field = await screen.findByPlaceholderText('トルク値');
+    fireEvent.change(field, { target: { value: '10.5' } });
+    const record = screen.getByRole('button', { name: 'トルク記録' });
+    const reads = mockGetAssemblyWorkSession.mock.calls.length;
+    fireEvent.click(record);
+    await screen.findByText('応答なし');
+    expect(mockRecordAssemblyTorque).toHaveBeenCalledOnce();
+    fireEvent.click(record);
+    await waitFor(() => expect(record).toBeEnabled());
+    expect(mockGetAssemblyWorkSession.mock.calls.length).toBeGreaterThan(reads);
+    expect(mockRecordAssemblyTorque.mock.calls[1][1]).toMatchObject({
+      expectedBoltId: session.currentBoltId, expectedRecordCount: 0
+    });
+  });
+
+  it('audit: preserves a newer manual reading while the preceding torque is being recorded', async () => {
+    let finish!: () => void;
+    mockRecordAssemblyTorque.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ session, outcome: { kind: 'accepted_ok' } });
+    }));
+    renderPage();
+    const field = await screen.findByPlaceholderText('トルク値');
+    fireEvent.change(field, { target: { value: '10.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'トルク記録' }));
+    expect(mockRecordAssemblyTorque).toHaveBeenCalledWith(session.id, expect.objectContaining({ value: 10.5, source: 'manual' }));
+    if (field.matches(':enabled')) {
+      fireEvent.change(field, { target: { value: '10.6' } });
+      expect(field).toHaveValue('10.6');
+      await act(async () => finish());
+      expect(field).toHaveValue('10.6');
+    } else {
+      await act(async () => finish());
+      expect(field).toBeEnabled();
+    }
+  });
+
   it('enables and highlights manual torque recording only for a valid numeric value', async () => {
     renderPage();
     await screen.findByRole('heading', { name: '組立作業' });

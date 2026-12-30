@@ -356,14 +356,17 @@ export async function listHaizenCurrentPlacements(input: {
 }
 
 /** Remove only the current placement, preserving HaizenScanEvent history. */
-export async function deleteHaizenCurrentPlacement(id: string) {
+export async function deleteHaizenCurrentPlacement(id: string, expectedUpdatedAt?: Date) {
   try {
     return await prisma.haizenCurrentPlacement.delete({
-      where: { id },
+      where: { id, ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}) },
       select: { id: true, manufacturingOrderBarcodeRaw: true, shelfCodeRaw: true }
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      if (expectedUpdatedAt && await prisma.haizenCurrentPlacement.findUnique({ where: { id }, select: { id: true } })) {
+        throw new ApiError(409, '配置が更新されています');
+      }
       throw new ApiError(404, 'この品物はもうありません');
     }
     throw error;

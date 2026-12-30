@@ -47,6 +47,24 @@ describe('assembly document editor recovery write throttling', () => {
   const writes = () => setItem.mock.calls.filter(call => call[0] === key);
   const lastText = () => JSON.parse(String(writes().at(-1)?.[1])).elements[0].text;
 
+  it('audit: distinguishes pagehide from unmount during the recovery delay', () => {
+    const { rerender, unmount } = render(false, 'old');
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(lastText()).toBe('old');
+    rerender({ interacting: false, text: 'latest' });
+    act(() => { vi.advanceTimersByTime(749); });
+    unmount();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(lastText()).toBe('latest');
+  });
+
+  it('does not restore discarded edits on unmount', () => {
+    const { result, unmount } = render(false, 'discard');
+    act(() => result.current.clear());
+    unmount();
+    expect(writes()).toHaveLength(0);
+  });
+
   it('writes 750 ms after the last change when not interacting', () => {
     const { rerender } = render(false, 'a');
     act(() => { vi.advanceTimersByTime(700); });

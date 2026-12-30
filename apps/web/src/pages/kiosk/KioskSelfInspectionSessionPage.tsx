@@ -2,9 +2,10 @@ import clsx from 'clsx';
 
 import { useKioskConfig } from '../../api/hooks';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { DEFAULT_UNSAVED_NAVIGATION_MESSAGE } from '../../features/navigation/useUnsavedChangesGuard';
 import { InspectionDrawingCanvas, InspectionDrawingPointSummaryList, InspectionDrawingValuePanel, inspectionDrawingCanvasColumnClassName } from '../../features/part-measurement/inspection-drawing';
 import { SelfInspectionAutosaveBadge } from '../../features/part-measurement/SelfInspectionAutosaveBadge';
-import { buildSelfInspectionEntryDraft, selfInspectionEntryPageForEntryIndex } from '../../features/part-measurement/selfInspectionEntryDraft';
+import { buildSelfInspectionEntryDraft, listDirtySelfInspectionEntryIndices, selfInspectionEntryPageForEntryIndex } from '../../features/part-measurement/selfInspectionEntryDraft';
 import { SelfInspectionEntrySlotSelector } from '../../features/part-measurement/SelfInspectionEntrySlotSelector';
 import { SelfInspectionFingerInput } from '../../features/part-measurement/SelfInspectionFingerInput';
 import { SelfInspectionInspectorJudgementPanel } from '../../features/part-measurement/SelfInspectionInspectorJudgementPanel';
@@ -59,6 +60,18 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     measurementStatusOverrides,
   } = useSelfInspectionSessionActions(sessionContext, pathFor(KIOSK_SELF_INSPECTION_LIST_PATH));
   const isLeaveLocked = useSelfInspectionLeaveLock(isSavingEntry);
+  const backToList = () => {
+    if (session) {
+      const dirty = listDirtySelfInspectionEntryIndices(
+        session, sessionContext.draftValuesByEntryIndex, sessionContext.savedDraftByEntryIndex
+      );
+      if (session.entries.some(entry => entry.persistenceStatus === 'confirmed' && dirty.includes(entry.entryIndex) &&
+          (!isSavingEntry || entry.entryIndex !== selectedEntryIndex)) &&
+          !window.confirm(DEFAULT_UNSAVED_NAVIGATION_MESSAGE)) return;
+    }
+    flushAutosave();
+    navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH));
+  };
 
   if (!resolvedSessionId && resolveMutation.isPending) {
     return <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-900 text-white">セッション作成中…</div>;
@@ -128,7 +141,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           fitToView();
         }}
         onResumeGuide={resumeGuided}
-        onBackToList={() => navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH))}
+        onBackToList={backToList}
         backDisabled={isLeaveLocked}
         onReset={isInspectorMode ? undefined : () => setResetPhase('destructive')}
         resetDisabled={resetDisabled}

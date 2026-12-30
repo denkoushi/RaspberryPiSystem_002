@@ -311,6 +311,19 @@ describe('KioskHaizenPage', () => {
     fireEvent.scroll(window);
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
+  it('audit: checks the placement version shown at deletion confirmation', async () => {
+    overview = { rows: [rows[0]], truncated: false };
+    vi.mocked(deleteOrderPlacementBranch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '棚 西-北-01 棚名1' }));
+    const card = within(screen.getByRole('article'));
+    fireEvent.click(card.getByRole('button', { name: '消す' }));
+    fireEvent.click(card.getByRole('button', { name: '🗑 消す' }));
+    await waitFor(() => expect(deleteOrderPlacementBranch).toHaveBeenCalledOnce());
+    expect(deleteOrderPlacementBranch).toHaveBeenCalledWith(rows[0].id, rows[0].updatedAt);
+    await waitFor(() => expect(card.queryByText('この品物を消しますか？')).not.toBeInTheDocument());
+  });
+
   it('confirms deletion inline, disables pending controls, refreshes and shows a four-second toast', async () => {
     let resolveDelete!: (value: Awaited<ReturnType<typeof deleteOrderPlacementBranch>>) => void;
     vi.mocked(deleteOrderPlacementBranch).mockImplementation(() => new Promise(resolve => { resolveDelete = resolve; }));
@@ -323,7 +336,7 @@ describe('KioskHaizenPage', () => {
     expect(card).not.toHaveTextContent('この品物を消しますか？');
     fireEvent.click(within(card).getByRole('button', { name: '消す', exact: true }));
     fireEvent.click(within(card).getByRole('button', { name: '🗑 消す' }));
-    await waitFor(() => expect(deleteOrderPlacementBranch).toHaveBeenCalledExactlyOnceWith('1'));
+    await waitFor(() => expect(deleteOrderPlacementBranch).toHaveBeenCalledExactlyOnceWith('1', rows[0].updatedAt));
     expect(within(card).getByRole('button', { name: '🗑 消す' })).toBeDisabled();
     expect(within(card).getByRole('button', { name: 'やめる' })).toBeDisabled();
     overview = { rows: rows.slice(1), truncated: false };
@@ -359,7 +372,7 @@ describe('KioskHaizenPage', () => {
     expect(deleteHaizenCurrentPlacement).not.toHaveBeenCalled();
     overview = { rows, truncated: false };
     fireEvent.click(within(card).getByRole('button', { name: '🗑 消す' }));
-    await waitFor(() => expect(deleteHaizenCurrentPlacement).toHaveBeenCalledExactlyOnceWith('1'));
+    await waitFor(() => expect(deleteHaizenCurrentPlacement).toHaveBeenCalledExactlyOnceWith('1', zero2w.updatedAt));
     expect(deleteOrderPlacementBranch).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('article', { name: '棚番端末の部品 分配—' })).not.toBeInTheDocument());
     expect(screen.getByRole('article', { name: 'ブラケット 分配1' })).toBeInTheDocument();

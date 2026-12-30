@@ -796,6 +796,47 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     });
   });
 
+  it('audit: requires fresh acknowledgement for a changed NG value after switching slots', async () => {
+    const first = buildEntry('10.20');
+    first.values[0] = { ...first.values[0], reviewStatus: 'PENDING', outOfToleranceAcknowledgedAt: timestamp };
+    serverSession = {
+      ...buildSession(first), selfInspectionMode: 'full', plannedQuantity: 2,
+      expectedEntryCount: 2, requiredEntryCount: 2
+    };
+    apiMocks.getSession.mockImplementation(async (_, options) => ({
+      ...serverSession, focusedEntry: options?.entryIndex === 1 ? null : first
+    }));
+    await openAuthenticated();
+    expect(screen.getByText('公差外で確認済み')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: /測定値/ }), { target: { value: '10.30' } });
+    expect(screen.getByRole('button', { name: '入力を保存' })).toBeDisabled();
+    fireEvent.click(screen.getByTitle('2'));
+    await settle();
+    expect(screen.getByTitle('2')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTitle('1'));
+    await settle();
+    expect(screen.getByDisplayValue('10.30')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.updateEntry).not.toHaveBeenCalled();
+  });
+
+  it('audit: protects an unsaved correction when returning to the list', async () => {
+    serverSession = buildSession(buildEntry());
+    await openAuthenticated();
+    enterMeasurements('10.06');
+    expect(screen.getByText('下書き 未同期')).toBeInTheDocument();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+      await settle();
+      expect(apiMocks.updateEntry).not.toHaveBeenCalled();
+      expect(screen.queryByRole('heading', { name: '自主検査' })).not.toBeInTheDocument();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('autosaves acknowledgement on a reopened draft without changing its measurement', async () => {
     serverSession = buildSession({ ...buildEntry('10.20'), persistenceStatus: 'draft' });
     await openAuthenticated();

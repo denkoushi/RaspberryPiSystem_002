@@ -357,6 +357,20 @@ describe('TabletInspectionDrawingCreatePage', () => {
     expect(storedDraftCount()).toBe(0);
   });
 
+  it('recovers a sent revision after local cleanup fails without publishing it twice on reopen', async () => {
+    await editNominal();
+    const remove = vi.spyOn(tabletDrawingOutbox, 'remove').mockRejectedValueOnce(new Error('storage unavailable'));
+    fireEvent.click(button('保存'));
+    await waitFor(() => expect(remove).toHaveBeenCalledOnce());
+    expect((await tabletDrawingOutbox.list())[0]).toMatchObject({ status: 'sent' });
+    expect(mocks.revise).toHaveBeenCalledOnce();
+    cleanup();
+    renderPage();
+    expect(await screen.findByText('保存しました。履歴から旧版を確認できます。')).toBeVisible();
+    expect(await tabletDrawingOutbox.list()).toHaveLength(0);
+    expect(mocks.revise).toHaveBeenCalledOnce();
+  });
+
   it('shows an offline submission and reports success after reconnecting', async () => {
     await editNominal();
     setOnline(false);
