@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { productionScheduleQueryKeys } from '../../api/queryKeys/productionSchedule';
 import { DUE_MANAGEMENT_FILTERS_STORAGE_KEY } from '../../features/kiosk/productionSchedule/dueManagementFilters';
 
 import { ProductionScheduleDueManagementPage } from './ProductionScheduleDueManagementPage';
@@ -344,6 +345,33 @@ describe('ProductionScheduleDueManagementPage', () => {
     await waitFor(() => expect(api.saveSearch).toHaveBeenNthCalledWith(3, {
       state: { history: ['AUDIT02'] }, ifMatch: 'etag-3'
     }));
+  });
+
+  it('keeps the newer GET history and selects its first entry when a delayed delete PUT arrives', async () => {
+    const queryKey = productionScheduleQueryKeys.searchStateAll;
+    api.searchState.mockResolvedValueOnce({
+      state: { history: ['S-100', 'S-200'] }, updatedAt: timestamp, etag: 'etag-1'
+    });
+    let finishDelete!: (value: Api.ProductionScheduleSearchStateUpdateResponse) => void;
+    api.saveSearch.mockReturnValueOnce(new Promise(resolve => { finishDelete = resolve; }));
+    renderPage();
+    await ready();
+    fireEvent.click(await screen.findByLabelText('履歴から削除: S-100'));
+    await waitFor(() => expect(api.saveSearch).toHaveBeenCalledWith({
+      state: { history: ['S-200'] }, ifMatch: 'etag-1'
+    }));
+
+    const latest = {
+      state: { history: ['OTHER', 'S-200'] }, updatedAt: '2026-10-20T03:00:02Z', etag: 'etag-3'
+    };
+    api.searchState.mockResolvedValue(latest);
+    await act(async () => { await client.refetchQueries({ queryKey, exact: true }); });
+    expect(await screen.findByLabelText('履歴から削除: OTHER')).toBeInTheDocument();
+    await act(async () => {
+      finishDelete({ state: { history: ['S-200'] }, updatedAt: '2026-10-20T03:00:01Z', etag: 'etag-2' });
+    });
+    expect(client.getQueryData(queryKey)).toEqual(latest);
+    await waitFor(() => expect(api.detail).toHaveBeenCalledWith('OTHER', noFilter));
   });
 
   it('finishes registration and deletion after rebasing each conflict on the other terminal’s history', async () => {

@@ -446,6 +446,11 @@ export function ProductionScheduleDueManagementPage() {
           ifMatch: current.etag
         });
         await queryClient.cancelQueries({ queryKey, exact: true });
+        // PUT の応答待ちに定期取得が先の版を読んでいたら、削除後の選択にもその履歴を使う。
+        const cached = queryClient.getQueryData<ProductionScheduleSearchStateResponse>(queryKey);
+        if (cached?.updatedAt && Date.parse(cached.updatedAt) > Date.parse(saved.updatedAt)) {
+          return normalizeHistoryList(cached.state?.history ?? []);
+        }
         queryClient.setQueryData<ProductionScheduleSearchStateResponse>(queryKey, { ...current, ...saved });
         return normalizeHistoryList(saved.state.history ?? []);
       } catch (error) {
