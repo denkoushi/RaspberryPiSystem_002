@@ -368,7 +368,8 @@ describe('planning board background writes', () => {
     } else {
       expect(sent).not.toHaveBeenCalled();
       expect(h.failed).toHaveBeenCalledOnce();
-      expect(h.onError).toHaveBeenCalledOnce();
+      expect(h.onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        message: mode === 'failed' ? '最新状態を取得できなかったため保存しませんでした' : 'ほかの変更と重なったため保存しませんでした' }));
       expect(h.result.current.items[0]?.effectiveDueDate).not.toBe(date);
     }
   });

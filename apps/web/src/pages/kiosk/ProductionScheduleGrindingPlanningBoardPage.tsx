@@ -39,7 +39,7 @@ import { reordersWithTestBars, samePlanningBoardReorderBand } from '../../featur
 import { PlanningBoardSeibanDrawerController } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardSeibanDrawerController';
 import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardToolbar';
 import { ganttShowsMachines, planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
-import { isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
+import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
 import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
@@ -196,7 +196,7 @@ export function PlanningBoardPage() {
     cancelTimer();
     setFeedback(message);
     setFeedbackKind(kind);
-    if (kind === 'success' || message === planningBoardStaleWriteMessage) {
+    if (kind === 'success' || isPlanningBoardHeldBackMessage(message)) {
       feedbackTimerRef.current = setTimeout(expireFeedback, 2500, feedbackRevisionRef.current);
     }
   });
@@ -498,7 +498,7 @@ export function PlanningBoardPage() {
       const accepted = enqueueOverrides(editorItems, items, `${items.length}件の変更`, (error) => {
         resolve(false);
         if (editorGenerationRef.current !== editorGeneration) return;
-        if (isPlanningBoardWriteConflict(error) || planningBoardWriteErrorMessage(error, '') === planningBoardStaleWriteMessage) { setEditorSnapshot((current) => current && { ...current, retry: true }); return; }
+        if (isPlanningBoardWriteConflict(error) || isPlanningBoardHeldBackMessage(planningBoardWriteErrorMessage(error, ''))) { setEditorSnapshot((current) => current && { ...current, retry: true }); return; }
         setEditorError(planningBoardWriteErrorMessage(error, '保存できませんでした。入力内容と通信状態を確認してください。'));
         setEditorOpen(true);
       }, editorSnapshot.retry ? undefined : editorSnapshot, undefined, () => resolve(true), () => resolve(false));
@@ -725,7 +725,7 @@ export function PlanningBoardPage() {
               : feedbackKind === 'processing' ? 'bg-sky-950 text-sky-100'
                 : 'bg-emerald-950 text-emerald-100'
           }`} role="status">
-            <span className="min-w-0 flex-1 truncate">{showRetry ? planningBoardReadFailedMessage : notice}</span>
+            <span className="min-w-0 flex-1 truncate">{showRetry && !(notice && isPlanningBoardHeldBackMessage(notice)) ? planningBoardReadFailedMessage : notice}</span>
             {showRetry ? (
               <button type="button" className="h-11 w-11 shrink-0 rounded text-lg text-emerald-100" onClick={() => void refreshAfterOrderConflict()} aria-label="最新状態を取得">↻</button>
             ) : null}

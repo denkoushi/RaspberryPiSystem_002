@@ -5,7 +5,7 @@ import { normalizeDueDateInput } from '../productionSchedule/dueManagement';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { projectedDate, protectedProcessingTypes } from './offline/planningBoardOutboxTestBars';
 import { planningBoardItemResource } from './planningBoardItemResource';
-import { planningBoardReadFailedMessage, planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardHeldBackMessage, planningBoardReadFailedMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { DuePickerState, FeedbackKind, PendingDueScopeUpdate } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
@@ -161,7 +161,7 @@ export function usePlanningBoardDueActions({
         setPendingDueScope((pending) => pending?.fseiban === current.fseiban ? null : pending);
         if (dueDetailIdentityRef.current !== current.fseiban) return;
         const message = planningBoardWriteErrorMessage(error, '納期を保存できませんでした。時間をおいて再試行してください。');
-        setDueError(message === planningBoardStaleWriteMessage ? null : message);
+        setDueError(isPlanningBoardHeldBackMessage(message) ? null : message);
       }
     });
     if (accepted) { setPendingDueScope(pendingUpdate); setDuePickerState(null); }
