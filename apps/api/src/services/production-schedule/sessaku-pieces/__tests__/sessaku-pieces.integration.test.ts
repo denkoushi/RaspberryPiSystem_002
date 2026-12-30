@@ -1,4 +1,5 @@
 import { url } from './sessaku-pieces.test-database.js';
+import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../../order-assignment/production-schedule-parent-row-lock.service.js';
 import { replaceSameModelResourceGroups } from '../../same-model-resource-groups.service.js';
 import pg from 'pg';
 import * as laneWrites from '../piece-lane-writes.js';
@@ -29,7 +30,7 @@ import { getGrindingPlanningBoardDueScope, updateGrindingPlanningBoardDueScope }
 import { createPlanningTestBar } from '../../grinding-planning-board/test-bars.js';
 import { readPlanningSnapshotGenerationDetails, readPlanningSnapshotGenerationToken } from '../../grinding-planning-board/state.js';
 import { canReuseRows } from '../../grinding-planning-board/planning-source-cache.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../../lib/prisma.js';
@@ -2919,7 +2920,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           if (index >= 2 && String(args[0]).includes('logical_locks')) csvReady();
           const result = await execute(...args);
           if (sql.includes('pg_advisory_xact_lock')) {
-            stages.push(sql.includes('sessaku-piece-board-states') ? 'board' : String(args[0]).includes('logical_locks') ? 'logical' : typeof args[1] === 'bigint' ? 'row' : 'critical');
+            stages.push(sql.includes('sessaku-piece-board-states') ? 'board' : String(args[0]).includes('logical_locks') ? 'logical' : sql.includes('production-schedule-parent-row') ? 'row' : 'critical');
           }
           if (index === 0 && stages.at(-1) === 'logical') { firstReady(); await firstUnlock; }
           return result;
@@ -2947,10 +2948,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         expect(stages.slice(3).every((stage) => stage === 'row')).toBe(true);
       }
       const logicalLock = sessakuPieceLockName(laterKey);
-      const parentLock = createHash('sha256').update(row.id).digest().readBigInt64BE(0);
       await reader.$transaction(async (tx) => {
         expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext('sessaku-pieces'), (hashtextextended(${logicalLock}, 0) & 2047)::int) AS locked`).toEqual([{ locked: false }]);
-        expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(${parentLock}) AS locked`).toEqual([{ locked: false }]);
+        expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext('production-schedule-parent-row'), (hashtextextended(${row.id}, 0) & 1023)::int) AS locked`).toEqual([{ locked: false }]);
       });
       await expect(reader.$transaction((tx) => tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR UPDATE NOWAIT`)).rejects.toMatchObject({ code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '55P03' } } } });
       csvPending = new ProgressSyncFromCsvService().sync({ candidates: [{ rowId: row.id, rowData: row.rowData, occurredAt: row.occurredAt }] });
@@ -3050,6 +3050,28 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect((await readSessakuPieceSet(prisma, key()))?.quantityWarning).toBeNull();
     expect((await prisma.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: rowId } }))?.isCompleted ?? false).toBe(false);
   });
+  it('bounds 10000 parent rows to 1024 transaction slots', async () => {
+    await reader.$transaction(async tx => {
+      await acquireProductionScheduleParentRowLocksInTransaction(tx, Array.from({ length: 10000 }, (_, i) => String(i)));
+      const [row] = await tx.$queryRaw<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM pg_locks
+        WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted
+          AND classid = hashtext('production-schedule-parent-row')::oid AND objsubid = 2`;
+      expect(row.count).toBeGreaterThan(1);
+      expect(row.count).toBeLessThanOrEqual(1024);
+    }, { timeout: 30000 });
+  });
+
+  it('blocks a single parent lock while a batch holds the same row', async () => {
+    await reader.$transaction(async tx => {
+      await acquireProductionScheduleParentRowLocksInTransaction(tx, ['other', rowId]);
+      await expect(prisma.$transaction(async waiter => {
+        await waiter.$executeRaw`SET LOCAL lock_timeout = '250ms'`;
+        await acquireProductionScheduleParentRowLockInTransaction(waiter, rowId);
+      })).rejects.toMatchObject({ code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '55P03' } } } });
+    });
+  });
+
   it('bounds 3000 part locks to 2048 transaction slots', async () => {
     await reader.$transaction(async tx => {
       const keys = Array.from({ length: 3000 }, (_, i) => ({ ...key(), fseiban: String(i), fhincd: 'lock-test' }));

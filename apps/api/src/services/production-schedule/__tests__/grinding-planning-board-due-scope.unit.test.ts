@@ -38,7 +38,7 @@ vi.mock('../sessaku-pieces/piece-key.js', async (original) => ({
   ...await original<typeof import('../sessaku-pieces/piece-key.js')>(), readSessakuPieceSets: vi.fn().mockResolvedValue(new Map()),
   lockSessakuPieceParts: vi.fn()
 }));
-vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLockInTransaction: vi.fn() }));
+vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({ acquireProductionScheduleParentRowLocksInTransaction: vi.fn() }));
 
 const row = { id: 'row', updatedAt: null, rowData: { FSEIBAN: 'S', FHINCD: 'P', FSIGENCD: '305', FKOJUN: '1' } };
 const itemKey = buildGrindingPlanningBoardRowItemId(row.rowData);
