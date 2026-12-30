@@ -63,6 +63,7 @@ const backupRowSchema = employeeCsvSchema.extend({
   displayName: z.string().optional(),
   contact: z.string().optional(),
 });
+export const employeeBackupNameSchema = backupRowSchema.pick({ lastName: true, firstName: true });
 type EmployeeCsvRow = z.infer<typeof backupRowSchema>;
 
 function normalizeNameKana(value: string): string | null {
@@ -107,15 +108,15 @@ export class EmployeeCsvImporter implements CsvImporter {
     this.rowMapper = rowMapper;
   }
 
-  async parse(buffer: Buffer): Promise<EmployeeCsvRow[]> {
+  async parse(buffer: Buffer, format?: 'backup'): Promise<EmployeeCsvRow[]> {
     // 自身が出力した形式は、外部CSV用に設定された列名の影響を受けない。
     const end = buffer.indexOf(10);
     const header = buffer.toString('utf8', 0, end < 0 ? buffer.length : end).trim();
     if (header === legacyBackupColumns.join(',')) {
       throw new ApiError(400, '従業員CSVに姓（lastName）と名（firstName）の列がありません。氏名を確認してください');
     }
-    const isBackup = header === employeeBackupColumns.join(',');
-    const config = isBackup ? null : await this.configService.getEffectiveConfig(this.type);
+    const hasBackupColumns = header === employeeBackupColumns.join(',');
+    const config = hasBackupColumns ? null : await this.configService.getEffectiveConfig(this.type);
     if (config?.columnDefinitions?.length) {
       const definitions = [...config.columnDefinitions];
       // 列定義が保存済みの古い設定にも、後から足した任意列を補う
@@ -134,8 +135,8 @@ export class EmployeeCsvImporter implements CsvImporter {
       });
     }
 
-    const parsedRows = parseCsvRows(buffer, !isBackup).map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
-    const schema = isBackup ? backupRowSchema : employeeCsvSchema;
+    const parsedRows = parseCsvRows(buffer, format !== 'backup').map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
+    const schema = hasBackupColumns ? backupRowSchema : employeeCsvSchema;
     return parsedRows.map((row, index) => {
       try {
         return schema.parse(row);

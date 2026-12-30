@@ -15,6 +15,6 @@ it('preserves separate names and personnel columns even with CSV delimiters', as
     const employee = { ...fields, employeeCode: '0001', displayName: fields.lastName + fields.firstName, status: 'ACTIVE' };
     employees.mockResolvedValueOnce([employee]).mockResolvedValueOnce([]);
     const csv = await new CsvBackupTarget('employees').createBackup();
-    await expect(new EmployeeCsvImporter().parse(csv)).resolves.toMatchObject([employee]);
+    await expect(new EmployeeCsvImporter().parse(csv, 'backup')).resolves.toMatchObject([employee]);
   }));
 });

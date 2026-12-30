@@ -1,5 +1,5 @@
 import { stringify } from 'csv-stringify/sync';
-import { employeeBackupColumns } from '../../imports/importers/employee.js';
+import { employeeBackupColumns, employeeBackupNameSchema } from '../../imports/importers/employee.js';
 import { itemCodeSchema } from '../../imports/importers/item.js';
 import { prisma } from '../../../lib/prisma.js';
 import type { BackupTarget } from '../backup-target.interface.js';
@@ -59,7 +59,7 @@ export class CsvBackupTarget implements BackupTarget {
       if (!hasMore) break;
 
       for (const employee of employees) {
-        if (!employee.lastName?.trim() || !employee.firstName?.trim()) missingNameCount++;
+        if (!employeeBackupNameSchema.safeParse(employee).success) missingNameCount++;
       }
       const csvChunk = stringify(employees, {
         header: isFirstBatch,

@@ -28,15 +28,26 @@ it('R9 keeps the family and given names required by the employee restore parser'
     department: '製造', section: '加工', positionName: '主任', nameKana: 'シケン　イチ', contact: ' 内線123 ' };
   db.employees.mockResolvedValueOnce([employee]).mockResolvedValueOnce([]);
   const csv = await new CsvBackupTarget('employees').createBackup();
-  await expect(new EmployeeCsvImporter().parse(csv)).resolves.toMatchObject([employee]);
+  await expect(new EmployeeCsvImporter().parse(csv, 'backup')).resolves.toMatchObject([employee]);
 });
 
-it('rejects a blank name even when preserving whitespace in backup fields', async () => {
-  db.employees.mockResolvedValueOnce([{ employeeCode: '0001', lastName: '  ', firstName: '一' }]).mockResolvedValueOnce([]);
+it('trims edited backup columns during a regular employee import', async () => {
+  db.employees.mockResolvedValueOnce([{
+    employeeCode: '0001 ', lastName: ' 試験 ', firstName: ' 一 ', nfcTagUid: ' TAG1 ', department: ' 製造 '
+  }]).mockResolvedValueOnce([]);
+  const csv = await new CsvBackupTarget('employees').createBackup();
+  await expect(new EmployeeCsvImporter().parse(csv)).resolves.toMatchObject([{
+    employeeCode: '0001', lastName: '試験', firstName: '一', nfcTagUid: 'TAG1', department: '製造'
+  }]);
+});
+
+it.each(['lastName', 'firstName'])('counts and rejects a blank %s in backup fields', async field => {
+  db.employees.mockResolvedValueOnce([{ employeeCode: '0001', lastName: '試験', firstName: '一', [field]: '  ' }])
+    .mockResolvedValueOnce([]);
   const target = new CsvBackupTarget('employees');
   const csv = await target.createBackup();
   expect(target.info.metadata?.missingNameCount).toBe(1);
-  await expect(new EmployeeCsvImporter().parse(csv)).rejects.toMatchObject({ statusCode: 400 });
+  await expect(new EmployeeCsvImporter().parse(csv, 'backup')).rejects.toMatchObject({ statusCode: 400 });
 });
 
 it('keeps display-only employees and flags missing names without splitting them', async () => {
@@ -46,12 +57,12 @@ it('keeps display-only employees and flags missing names without splitting them'
   const csv = await target.createBackup();
   expect(csv.toString()).toContain('試験一');
   expect(target.info.metadata?.missingNameCount).toBe(1);
-  await expect(new EmployeeCsvImporter().parse(csv)).rejects.toMatchObject({ statusCode: 400 });
+  await expect(new EmployeeCsvImporter().parse(csv, 'backup')).rejects.toMatchObject({ statusCode: 400 });
 });
 
 it('reports both missing columns without guessing a split for a legacy name', async () => {
   const legacy = Buffer.from('employeeCode,displayName,nfcTagUid,department,contact,status\n0001,試験一,,,,ACTIVE\n');
-  await expect(new EmployeeCsvImporter().parse(legacy)).rejects.toMatchObject({
+  await expect(new EmployeeCsvImporter().parse(legacy, 'backup')).rejects.toMatchObject({
     statusCode: 400, message: expect.stringMatching(/lastName.*firstName/)
   });
 });
