@@ -1522,7 +1522,7 @@ export class PartMeasurementTemplateService {
         resourceCd: t.resourceCd,
         AND: [fkojunWhere(normalizeFkojun(t.fkojun))]
       } satisfies Prisma.PartMeasurementTemplateWhereInput;
-      const detached = await hasLeftSiblingGroup(tx, t.siblingGroupId, lineage);
+      const detached = await hasLeftSiblingGroup(tx, t, lineage);
       await tx.partMeasurementTemplate.updateMany({ where: lineage, data: { isActive: false } });
       await tx.partMeasurementTemplate.update({
         where: { id: templateId },

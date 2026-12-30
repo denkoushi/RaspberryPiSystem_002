@@ -279,10 +279,11 @@ describe('inspection drawing template change-process-group API', () => {
     const g1Id = members.find((row) => row.resourceCd === 'RES-G1')!.id;
     const g2Id = members.find((row) => row.resourceCd === 'RES-G2')!.id;
 
+    let detachedId = '';
     if (action === 'retire') {
       await post(`templates/${g2Id}/retire`);
     } else {
-      await post(`templates/${g2Id}/revise`, { ...content, detachFromSiblingGroup: true });
+      ({ template: { id: detachedId } } = await post(`templates/${g2Id}/revise`, { ...content, detachFromSiblingGroup: true }));
     }
     if (action === 'reactivate') {
       await post(`templates/${g2Id}/activate`);
@@ -305,7 +306,9 @@ describe('inspection drawing template change-process-group API', () => {
     expect(groupsOf('RES-G2')).toEqual([g2]);
 
     // The group has moved on: an old version of a detached resource comes back as a drawing of its own.
+    // With the detached version retired, its latest version still tells that it left.
     if (action === 'none') {
+      await post(`templates/${detachedId}/retire`);
       const { template } = await post(`templates/${g2Id}/activate`);
       expect(template).toMatchObject({ isActive: true, processGroup: 'cutting', siblingGroupId: null });
     }

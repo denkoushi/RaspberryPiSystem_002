@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
   const tx = {
     $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     partMeasurementTemplateSiblingGroup: { create: vi.fn(), updateMany: vi.fn() },
     partMeasurementTemplate: {
+      findUniqueOrThrow: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
       update: vi.fn(),
@@ -153,6 +155,7 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
     };
     mocks.prisma.partMeasurementTemplate.findUnique.mockResolvedValueOnce(template);
     mocks.prisma.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
+    mocks.tx.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
 
     await new PartMeasurementTemplateService().setActiveVersion(template.id);
 
