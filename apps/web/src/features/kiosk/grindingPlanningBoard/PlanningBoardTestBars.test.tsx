@@ -14,6 +14,7 @@ import { buildPlanningBoardGanttLayout, planningBoardVisibleBars, type GanttBar 
 import { PlanningBoardSingleResourceHead } from './gantt/PlanningBoardSingleResourceHead';
 import { usePlanningBoardEnteredGantt } from './gantt/usePlanningBoardEnteredGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
+import * as offline from './offline/planningBoardOfflineContext';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { PlanningBoardPageView } from './PlanningBoardPageView';
 import { PlanningBoardTestBarDialog, PlanningBoardTestBarRenameDialog } from './PlanningBoardTestBarDialog';
@@ -563,6 +564,89 @@ describe('テスト加工の順番と選択', () => {
     act(() => { result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: { ...mounted, isCompleted: true }, action: 'incomplete' } }, done); });
     expect(done).toHaveBeenCalledOnce();
     expect(enqueue).not.toHaveBeenCalled();
+  });
+  const renderUndo = (testBars: GrindingPlanningBoardTestBar[] | undefined, disabled = false) => {
+    const data = testBars && optimisticBoard(testBars).data;
+    const writes: PlanningBoardWrite[] = [];
+    const enqueue = vi.fn((write: PlanningBoardWrite) => { writes.push(write); return true; });
+    const done = vi.fn();
+    const { result } = renderHook(() => usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled }));
+    const undo = (action: 'delete' | 'complete' | 'incomplete') => act(() => {
+      result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: testBar(), action } }, done);
+    });
+    return { undo, writes, enqueue, done };
+  };
+  it.each(['complete', 'incomplete'] as const)('sends a %s undo for a bar that has gone and drops it', action => {
+    const h = renderUndo([]);
+    h.undo(action);
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    expect(h.done).toHaveBeenCalledOnce();
+  });
+  it('keeps the deletion undo while its own delete is still saving and then fails', () => {
+    const h = renderUndo([testBar()]);
+    h.undo('delete');
+    h.undo('delete');
+    expect(h.enqueue).toHaveBeenCalledTimes(2);
+    act(() => h.writes[0]!.onFailed?.(new Error('failed')));
+    expect(h.done).not.toHaveBeenCalled();
+  });
+  it.each(['delete', 'complete', 'incomplete'] as const)('keeps the %s undo when the bar is still there and saving fails', action => {
+    const h = renderUndo([testBar({ isCompleted: action === 'incomplete' })]);
+    h.undo(action);
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    act(() => h.writes[0]!.onFailed?.(new Error('failed')));
+    expect(h.done).not.toHaveBeenCalled();
+  });
+  it.each(['disabled', 'without data'] as const)('neither sends nor drops an undo while %s on a locally stored board', state => {
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({ ...useOffline(), localOperationEnabled: true }));
+    try {
+      const h = renderUndo(state === 'disabled' ? [] : undefined, state === 'disabled');
+      h.undo('delete');
+      expect(h.enqueue).not.toHaveBeenCalled();
+      expect(h.done).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+  it.each([
+    ['restore', testBar({ deletedAt: '2026-11-05' }), testBar()],
+    ['delete', testBar(), testBar({ itemId: 'test:local-1' })]
+  ] as const)('still queues the %s undo when a locally stored board holds the bar deleted or under its server id', (action, row, item) => {
+    const useOffline = offline.usePlanningBoardOffline;
+    const outbox = { testBarIds: { 'local-1': { serverItemId: testBar().itemId } } } as unknown as ReturnType<typeof useOffline>['outbox'];
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({ ...useOffline(), localOperationEnabled: true, outbox }));
+    try {
+      const enqueue = vi.fn((_write: PlanningBoardWrite) => true), done = vi.fn();
+      const { data } = optimisticBoard([row]);
+      const { result } = renderHook(() => usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false }));
+      act(() => { result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item, action } }, done); });
+      expect(enqueue.mock.calls[0]![0].localRequest?.operationType).toBe(`test-bar/${action}`);
+      expect(done).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+  it('undoes completion and then insertion on a locally stored board', async () => {
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({ ...useOffline(), localOperationEnabled: true }));
+    try {
+      const { data } = optimisticBoard([]);
+      const history: NonNullable<Parameters<PlanningBoardTestBarControls['undo']>[0]['testBarUndo']>[] = [];
+      const enqueue = vi.fn((write: PlanningBoardWrite) => { write.onSaved?.({}, new Map()); return true; });
+      const { result, rerender } = renderHook(({ board }) => usePlanningBoardTestBars({ data: board, enqueue, disabled: false,
+        remember: (item, action) => { history.push({ item, action }); } }), { initialProps: { board: data } });
+      await act(async () => { await result.current.create('300', 30); });
+      const made = history[0]!.item;
+      const show = (isCompleted: boolean) => rerender({ board: { ...data, testBars: [{ ...made, isCompleted }] } });
+      show(false);
+      act(() => result.current.complete(result.current.bars[0]!, 'complete'));
+      show(true);
+      const undo = () => act(() => {
+        result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: history.at(-1)! }, () => { history.pop(); });
+      });
+      undo();
+      show(false);
+      undo();
+      expect(enqueue.mock.calls.at(-1)![0].localRequest?.operationType).toBe('test-bar/delete');
+      expect(history).toEqual([]);
+    } finally { spy.mockRestore(); }
   });
   it.each(['normal', 'head', 'test', 'band'] as const)('keeps the %s predecessor through queued delete and undo', async (scenario) => {
     const made = testBar({ alternateRank: scenario === 'head' || scenario === 'band' ? 1 : 2 });
