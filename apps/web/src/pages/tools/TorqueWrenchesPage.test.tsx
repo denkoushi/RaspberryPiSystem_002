@@ -47,6 +47,7 @@ it.each([['accepted_ok', /OKとして受付/], ['recorded_ng', /NG実績とし�
     list.mockResolvedValue([]);
     await load();
     fireEvent.click(screen.getByText('監査情報付きで記録'));
+    expect(screen.getByLabelText(/作業セッションID/)).toBeDisabled();
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(record).toHaveBeenCalledExactlyOnceWith('S1', { confirmationId: 'c', value: 12.5, unit: 'N·m', reason: '通信断' });
     expect(list).toHaveBeenCalledTimes(2);

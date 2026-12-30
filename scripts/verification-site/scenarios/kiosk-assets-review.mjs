@@ -1,5 +1,6 @@
 // site.sh --site N run kiosk-assets-review [K1 K2 …]。K6 EXPECT_FAIL=K6 で判定の反転を確認。
-// K1〜K4・K10〜K12 は毎回別の架空タグで操作し、DB は読み取りだけ。K5 は貸出を送信前に遮断する。
+// 準備で試験用工具・社員を作り、画面でのみ貸出操作を行う。K5 は貸出を送信前に遮断する。
+// K2・K3 は持出拒否を仮定した調査用。運用判断が未確定のため、番号を明示したときだけ検査する。
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { OUT, closeAll, finish, openDevice, sql, until } from './lib.mjs';
@@ -55,7 +56,8 @@ for (const [id, action] of [['K1', '返却'], ['K4', '取消']]) {
 }
 
 for (const [id, title] of [['K2', '整備中工具'], ['K3', '利用停止社員']]) {
-  await S(id, title + 'の持出を拒否', async () => {
+  if (!process.argv.slice(2).includes(id)) continue;
+  await S(id, '仮説検査：' + title + 'の持出を拒否', async () => {
     const { response, row } = await borrow(id);
     expect([400, 403, 409, 422].includes(response.status()) && row.total === 0 &&
       row.status === (id === 'K2' ? 'MAINTENANCE' : 'AVAILABLE'), title + 'の持出を拒否して状態を維持できない');

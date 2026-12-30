@@ -42,3 +42,22 @@ it('blocks destructive actions only for a pallet with pending requests', async (
   act(() => result.current.setPalletNo(2));
   expect(result.current.hasPendingRequests).toBe(false);
 });
+
+it('keeps a pending scan attached to the override pallet while switching', async () => {
+  const { result } = mount();
+  await waitFor(() => expect(result.current.selectedMachineCd).toBe('MC'));
+  let fail!: (error: Error) => void;
+  mocks.submit.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  act(() => {
+    result.current.setPalletNo(2);
+    result.current.addBarcodeToPallet('ORDER', 2);
+  });
+  await waitFor(() => expect(result.current.busy).toBe(true));
+  act(() => result.current.setPalletNo(1));
+  expect(result.current.busy).toBe(true);
+  act(() => fail(new Error('追加失敗')));
+  await waitFor(() => expect(result.current.busy).toBe(false));
+  expect(result.current.mutationError).toBeNull();
+  act(() => result.current.setPalletNo(2));
+  expect(result.current.mutationError).toBe('追加失敗');
+});

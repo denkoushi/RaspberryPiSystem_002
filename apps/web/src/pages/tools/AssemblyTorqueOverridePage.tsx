@@ -18,13 +18,13 @@ export function AssemblyTorqueOverridePage() {
   const [unit, setUnit] = useState('N·m');
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'loading' | 'submitting' | null>(null);
 
   const loadConfirmations = async () => {
     const normalizedSessionId = sessionId.trim();
     if (!normalizedSessionId) return;
     const version = sessionVersion.current;
-    setBusy(true);
+    setBusy('loading');
     setMessage(null);
     try {
       const result = await listCurrentTorqueWrenchConfirmations(normalizedSessionId);
@@ -38,15 +38,14 @@ export function AssemblyTorqueOverridePage() {
       setConfirmationId('');
       setMessage(getApiErrorMessage(error, '作業セッションを取得できませんでした。'));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !confirmationId) return;
-    const version = sessionVersion.current;
-    setBusy(true);
+    setBusy('submitting');
     setMessage(null);
     try {
       const result = await recordAssemblyTorqueOverride(sessionId.trim(), {
@@ -55,20 +54,17 @@ export function AssemblyTorqueOverridePage() {
         unit,
         reason: reason.trim()
       });
-      if (version !== sessionVersion.current) return;
       const label = result.outcome.kind === 'accepted_ok' ? 'OKとして受付し、次の締付位置へ進みました。' : 'NG実績として記録し、現在位置を維持しました。';
       const nextConfirmations = await listCurrentTorqueWrenchConfirmations(sessionId.trim());
-      if (version !== sessionVersion.current) return;
       setConfirmations(nextConfirmations);
       setConfirmationId(nextConfirmations[0]?.id ?? '');
       setMessage(`管理者例外入力を${label}`);
       setValue('');
       setReason('');
     } catch (error) {
-      if (version !== sessionVersion.current) return;
       setMessage(getApiErrorMessage(error, '管理者例外入力に失敗しました。'));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
@@ -85,7 +81,7 @@ export function AssemblyTorqueOverridePage() {
         <label className="grid gap-1 text-sm font-semibold">
           作業セッションID
           <div className="flex gap-2">
-            <Input required value={sessionId} onChange={(event) => {
+            <Input required disabled={busy === 'submitting'} value={sessionId} onChange={(event) => {
               const next = event.target.value;
               if (next.trim() !== sessionId.trim()) {
                 sessionVersion.current++;
@@ -95,7 +91,7 @@ export function AssemblyTorqueOverridePage() {
               }
               setSessionId(next);
             }} />
-            <Button type="button" variant="primary" disabled={busy || !sessionId.trim()} onClick={() => void loadConfirmations()}>
+            <Button type="button" variant="primary" disabled={busy !== null || !sessionId.trim()} onClick={() => void loadConfirmations()}>
               読み込み
             </Button>
           </div>
@@ -142,7 +138,7 @@ export function AssemblyTorqueOverridePage() {
           例外入力の理由（監査記録に保存）
           <textarea className="min-h-24 rounded bg-slate-950 p-3" required maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
-        <Button type="submit" variant="primary" disabled={busy || !confirmationId || !value || !reason.trim()}>監査情報付きで記録</Button>
+        <Button type="submit" variant="primary" disabled={busy !== null || !confirmationId || !value || !reason.trim()}>監査情報付きで記録</Button>
       </form>
     </div>
   );

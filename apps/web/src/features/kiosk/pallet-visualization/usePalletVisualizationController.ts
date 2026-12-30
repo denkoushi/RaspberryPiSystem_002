@@ -130,9 +130,9 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
     void queryClient.invalidateQueries({ queryKey: palletVisualizationQueryKeys.kioskBoard(clientKey) });
   }, [queryClient, clientKey]);
 
-  const mutationKey = ['pallet-visualization', selectedCd, palletNo];
+  const currentTarget = () => ({ machineCd: selectedCd, palletNo });
   const addMutation = useMutation({
-    mutationKey,
+    onMutate: ({ palletNoOverride }) => ({ machineCd: selectedCd, palletNo: palletNoOverride ?? palletNo }),
     mutationFn: (input: { barcode: string; palletNoOverride?: number }) =>
       offline.submit({
         route: 'add', machineCd: selectedCd, palletNo: input.palletNoOverride ?? palletNo, clientKey,
@@ -144,7 +144,7 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
   });
 
   const replaceMutation = useMutation({
-    mutationKey,
+    onMutate: currentTarget,
     mutationFn: ({ itemId, barcode }: { itemId: string; barcode: string }) =>
       offline.submit({ route: 'replace', machineCd: selectedCd, palletNo, clientKey, itemId, body: { manufacturingOrderBarcodeRaw: barcode } }),
     onSuccess: () => {
@@ -154,7 +154,7 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
   });
 
   const deleteMutation = useMutation({
-    mutationKey,
+    onMutate: currentTarget,
     mutationFn: (itemId: string) => deleteKioskPalletVisualizationItem(itemId, clientKey),
     onSuccess: () => {
       setSelectedItemId(null);
@@ -163,7 +163,7 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
   });
 
   const clearMutation = useMutation({
-    mutationKey,
+    onMutate: currentTarget,
     mutationFn: () => clearKioskPalletVisualizationPallet(selectedCd, palletNo, clientKey),
     onSuccess: () => {
       void invalidateBoard();
@@ -236,7 +236,9 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
 
   const latest = [addMutation, replaceMutation, deleteMutation, clearMutation]
     .reduce((prev, next) => next.submittedAt > prev.submittedAt ? next : prev);
-  const mutationError = resolveMutationError(latest.error);
+  const mutationError = latest.context?.machineCd === selectedCd && latest.context.palletNo === palletNo
+    ? resolveMutationError(latest.error)
+    : null;
 
   return {
     clientKey,

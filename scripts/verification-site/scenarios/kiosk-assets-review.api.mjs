@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 
 const only = process.argv.slice(2).filter(a => /^[A-Z]\d+[a-z]?$/.test(a));
-const cases = ['K1', 'K2', 'K3', 'K4', 'K10', 'K11', 'K12'].filter(id => !only.length || only.includes(id));
+const cases = ['K1', 'K2', 'K3', 'K4', 'K10', 'K11', 'K12']
+  .filter(id => only.length ? only.includes(id) : id !== 'K2' && id !== 'K3');
 if (!cases.length) process.exit(0);
 
 const { prisma } = await import('/app/apps/api/dist/lib/prisma.js');
