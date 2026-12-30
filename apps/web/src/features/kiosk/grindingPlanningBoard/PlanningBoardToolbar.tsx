@@ -219,6 +219,8 @@ export function PlanningBoardToolbar({ localBase,
   };
   const { gate, frozen: offline } = usePlanningBoardOffline();
   const frozen = isPlanningBoardWriteBlocked(offline, gate);
+  const orderable = ganttMode === 'forward' && allocation === 'alternate', undoable = orderable && canUndoOrder;
+  const savingLock = orderDisabled && orderSaving;
   const [pairsOpen, setPairsOpen] = useState(false);
   const pairsButton = category === 'grinding' && <button type="button" aria-haspopup="dialog" disabled={frozen || Boolean(orderPreview)}
     onClick={() => setPairsOpen(true)}
@@ -377,27 +379,27 @@ export function PlanningBoardToolbar({ localBase,
                 className={clsx('grid h-[46px] w-[46px] shrink-0 place-items-center rounded-md border disabled:opacity-40', pinMode ? 'border-sky-300 bg-sky-400 text-slate-950' : 'border-slate-600 text-sky-300')}>
                 <PlanningBoardPinIcon />
               </button>
-              <LockedButtonMark waiting={orderDisabled && orderSaving} />
+              <LockedButtonMark waiting={savingLock} />
             </span>
             <span className="relative flex shrink-0">
-              <button type="button" aria-disabled={frozen || undefined} onClick={onProposeOrder} disabled={allocation !== 'alternate' || orderDisabled}
+              <button type="button" aria-disabled={frozen || undefined} onClick={onProposeOrder} disabled={!orderable || orderDisabled}
                 className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md border border-slate-600 px-2 text-[13px] font-bold text-sky-300 disabled:opacity-40">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5" aria-hidden="true"><path d="M7 20V4m-4 4 4-4 4 4M17 4v16m-4-4 4 4 4-4" /></svg>並べ替え
               </button>
-              <LockedButtonMark waiting={orderDisabled && orderSaving && allocation === 'alternate'} />
+              <LockedButtonMark waiting={savingLock && orderable} />
             </span>
           </>)}
           {!orderPreview && <span className="relative flex shrink-0">
             <button type="button" aria-label="納期順に並べる" aria-disabled={frozen || undefined} onClick={onSortDue}
-              disabled={ganttMode !== 'forward' || allocation !== 'alternate' || orderDisabled}
+              disabled={!orderable || orderDisabled}
               className="min-h-11 shrink-0 rounded-md bg-emerald-900 px-2 text-[13px] font-bold text-emerald-100 disabled:opacity-40">納期順</button>
-            <LockedButtonMark waiting={orderDisabled && orderSaving && ganttMode === 'forward' && allocation === 'alternate'} />
+            <LockedButtonMark waiting={savingLock && orderable} />
           </span>}
           <span className="relative flex shrink-0">
             <button type="button" aria-disabled={frozen || undefined} onClick={onUndoOrder}
-              disabled={ganttMode !== 'forward' || allocation !== 'alternate' || orderDisabled || !canUndoOrder}
+              disabled={!undoable || orderDisabled}
               className="min-h-11 shrink-0 rounded-md border border-slate-600 px-2 text-[13px] font-bold text-slate-200 disabled:opacity-40">↶ 戻す</button>
-            <LockedButtonMark waiting={orderDisabled && orderSaving && !orderPreview && ganttMode === 'forward' && allocation === 'alternate' && canUndoOrder} />
+            <LockedButtonMark waiting={savingLock && undoable && !orderPreview} />
           </span>
       </div>}
       <SegmentGroup ariaLabel="進捗">
