@@ -253,21 +253,25 @@ it('keeps the selection when the mark is held on the blank chart', () => {
   } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
 });
 
-it('opens from a disabled bar and follows the process of the held bar', () => {
+it('opens from the triangle beside a missing-hours tag and follows the process of the held bar', () => {
   cleanup();
   localStorage.removeItem('kiosk.planning-board.single-resource:entered-chain');
   lanes = ['021', '305'];
   marks = new Map([['PART', [{ ...nonconformity, process: 'cutting', nonconformityContent: '切削の傷' }, { ...nonconformity, id: 'nc-2', process: 'grinding', nonconformityContent: '研削の焼け' }]]]) as never;
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
-  act(() => update(items => items.map(item => item.itemId === 'item-1' ? { ...item, originalResourceCd: '305', effectiveResourceCd: '305', standardHoursMissing: true } : item)));
-  expect(bar(1)).toBeDisabled();
+  act(() => update(items => items.map(item => item.itemId === 'item-1' ? { ...item, originalResourceCd: '305', effectiveResourceCd: '305', standardHoursMissing: true, requiredMinutes: null, requiredMinutesKnown: false } : item)));
+  // The tag takes no presses, so its triangle is matched by position alone.
+  const tag = screen.getByTestId('planning-gantt-missing-hours-item-1');
+  const away = vi.spyOn(screen.getByTestId('planning-gantt-nonconformity-item-0'), 'getBoundingClientRect')
+    .mockReturnValue({ left: 300, right: 316, top: 0, bottom: 16 } as DOMRect);
   vi.useFakeTimers();
   vi.stubGlobal('PointerEvent', TestPointerEvent);
   try {
-    hold(bar(1));
+    hold(tag.closest('[data-gantt-track]')!);
     expect(openWindow()).toHaveTextContent('研削の焼け');
     expect(openWindow()).not.toHaveTextContent('切削の傷');
-    release(bar(1));
+    release(tag);
+    away.mockRestore();
     hold(bar(0));
     expect(openWindow()).toHaveTextContent('切削の傷');
     expect(openWindow()).not.toHaveTextContent('研削の焼け');

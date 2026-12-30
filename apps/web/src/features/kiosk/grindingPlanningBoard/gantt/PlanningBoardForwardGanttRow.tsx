@@ -18,6 +18,8 @@ import { dateToDay, workingPeriods } from './planningBoardGanttLayout';
 import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
 import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
+import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
+import { MISSING_HOURS_ICON_WIDTH, missingHoursTags } from './planningBoardMissingHoursTags';
 import { PlanningBoardMountMark } from './PlanningBoardMountMark';
 import { PlanningBoardNonconformityMark } from './PlanningBoardNonconformityMark';
 import { planningBoardNonconformityMarkKey, PlanningBoardNonconformityMarksContext } from './planningBoardNonconformityMarks';
@@ -347,6 +349,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     ? layoutForwardRowChips(row.bars, chipsByPart, placementByPart, start, dayWidth) : null,
   [showContents, showResourceChips, row.bars, chipsByPart, placementByPart, start, dayWidth]);
   const visibleBars = useMemo(() => showContents ? row.bars.filter((bar) => {
+    if (isMissingHoursMark(bar)) return false;
     // A selected bar's due mark sits on its due day, which can be on screen while the bar itself is not.
     if (!window || bar.item.itemId === heldItemId || bar.item.itemId === draggedItemId || selectedItemIds.has(bar.item.itemId)) return true;
     const segments = bar.unknown ? [{ start: bar.start!, end: bar.start! + 70 / dayWidth }] : bar.segments ?? [];
@@ -360,6 +363,12 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const verticalScale = fillRowHeight === undefined ? 1 : rowHeight / originalHeight;
   // Text grows less than the bar so names and part numbers still fit the fixed-width columns.
   const textScale = Math.min(verticalScale, GANTT_FILL_MAX_TEXT_SCALE);
+  const tags = useMemo(() => showContents ? missingHoursTags(row.bars, start, dayWidth, width, textScale, Boolean(foldedWindow),
+    id => nonconformityMarks.has(planningBoardNonconformityMarkKey(row.key, id)), lateStars) : [],
+  [showContents, row.bars, row.key, start, dayWidth, width, textScale, foldedWindow, nonconformityMarks, lateStars]);
+  const tagTop = forwardBarVerticalGeometry(Boolean(foldedWindow), verticalScale).top - 11 * textScale;
+  const visibleTags = tags.filter(tag => !window || (tag.left - MISSING_HOURS_ICON_WIDTH * tag.icons.length <= window.right && tag.left + tag.width >= window.left));
+  for (const tag of visibleTags) for (const bar of tag.marks) visibleIds.add(bar.item.itemId);
   const barFont = barTextMetrics(fontStep * textScale);
   const scaledChips = useMemo(() => !chipLayout || verticalScale === 1 ? chipLayout : layoutChipStrips(chipLayout.strips.map((strip) => ({
     ...strip, left: strip.left / verticalScale
@@ -392,6 +401,25 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         </span>}
         <PlanningBoardChipLine done={done} shown={shown} hidden={hidden} chipClassName="pointer-events-auto" />
       </div>)}
+      {visibleTags.map(({ marks, text, left, width: tagWidth, icons }) => {
+        const { item } = marks[0]!;
+        const color = seibanColors?.get(item.fseiban);
+        const dimmed = focusedSeiban !== null ? !marks.some(bar => bar.item.fseiban === focusedSeiban) && 'opacity-20 saturate-[.3]'
+          : focusedPartKey !== null && !marks.some(bar => bar.partKey === focusedPartKey) && 'opacity-30';
+        return <span key={item.itemId} title={text} data-testid={`planning-gantt-missing-hours-${item.itemId}`} data-gantt-bar-item={item.itemId}
+          data-missing-hours-marks={JSON.stringify(marks.map(bar => bar.item.itemId))} data-seiban-unfocused={focusedSeiban === null ? 'mark' : undefined}
+          className={clsx('pointer-events-none absolute z-[9] flex items-center whitespace-nowrap rounded border border-dashed border-slate-200 px-[3px] font-bold leading-none',
+            color ? `${color} text-slate-950` : 'bg-slate-800 text-slate-200', dimmed)}
+          style={{ left, width: tagWidth, top: tagTop, height: 15 * textScale, fontSize: 11 * textScale }}>
+          {icons.map(({ bar, star }, i) => {
+            const x = (i - icons.length) * MISSING_HOURS_ICON_WIDTH - 1;
+            return star ? <PlanningBoardLateStar key={i} left={x} top={-1} />
+              : <PlanningBoardNonconformityMark key={i} itemId={bar.item.itemId} partNumber={bar.item.fhincd} resourceCd={bar.resource}
+                dimmed={false} unfocusedMark={false} style={{ left: x, top: -1 }} />;
+          })}
+          {text}
+        </span>;
+      })}
       {visibleBars.map((bar) => {
         const suppressHeadMenu = Boolean(onHeadShiftStart && (bar.mountedHeadMinutes != null || bar.mountedHead));
         const test = bar.item.kind === 'test' ? bar.item : null;

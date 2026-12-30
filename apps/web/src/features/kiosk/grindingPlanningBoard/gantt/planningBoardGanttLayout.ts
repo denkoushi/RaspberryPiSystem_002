@@ -28,6 +28,16 @@ import type { AlternateRows, GrindingPlanningBoardCategory, GrindingPlanningBoar
 
 export { DAY_MS };
 export const NO_PREDECESSORS: readonly string[] = [];
+/** How late a forward bar ending at `end` is against its due day. */
+export function forwardLateness(end: number, dueDay: number | null): { tone: 'late' | 'planned'; lateDays: number } {
+  const lateDays = dueDay == null ? 0 : Math.max(0, Math.ceil(end - dueDay - 1 - 1e-10));
+  return { tone: lateDays > 0 ? 'late' : 'planned', lateDays };
+}
+
+/** The dotted waiting lines of a row. */
+export const waitConnectors = (bars: readonly GanttBar[]) =>
+  bars.filter((bar) => bar.waitFrom != null).map((bar) => ({ start: bar.waitFrom!, end: bar.start! }));
+
 export const dateToDay = (date: string): number => {
   const [year, month, day] = date.split('-').map(Number);
   return Date.UTC(year, month - 1, day) / DAY_MS;
@@ -488,7 +498,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   });
   const row = (key: string, label: string, detail: string, members: GanttBar[]): GanttRow => ({
     key, label, detail, bars: members, flagged: false,
-    connectors: members.filter((bar) => bar.waitFrom != null).map((bar) => ({ start: bar.waitFrom!, end: bar.start! }))
+    connectors: waitConnectors(members)
   });
   const groups: GanttGroup[] = view === 'resource'
     ? sortPlanningBoardResources([...new Set([...resources, ...bars.map((bar) => bar.resource)])], options.category, options.resourceCategories).map((resource) => ({
@@ -560,9 +570,9 @@ export function scheduleForward(
     }
     const due = resolveGrindingPlanningBoardDueDate(item, allocation);
     readiness.placed(item, timing.end);
-    const lateDays = due ? Math.max(0, Math.ceil(timing.end - dueDay(due) - 1 - 1e-10)) : 0;
+    const lateness = forwardLateness(timing.end, due ? dueDay(due) : null);
     put({ item, resource, due, unknown, ...timing,
-      partKey: planningBoardPartKey(item), tone: lateDays > 0 ? 'late' : 'planned', lateDays,
+      partKey: planningBoardPartKey(item), ...lateness,
       overlaps: [], flagged: false,
       ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
       ...(mountedHead ? { mountedHead: true } : {}),

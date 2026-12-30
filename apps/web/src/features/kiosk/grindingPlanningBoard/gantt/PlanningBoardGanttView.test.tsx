@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
 import { PlanningBoardCompletionBlockedContext } from '../planningBoardCompletionBlocked';
+import { PlanningBoardNonconformitiesContext } from '../planningBoardNonconformities';
 import { PlanningBoardPiecesContext, usePlanningBoardPieceActions } from '../PlanningBoardPiecePopover';
 import { buildPlanningBoardPlacementByPart } from '../planningBoardProcessChipData';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
@@ -19,6 +20,7 @@ import { buildPlanningBoardGanttLayout, nextWorkingStart, planningBoardPartKey, 
 import { GANTT_IMPORT_HATCH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttView as ControlledPlanningBoardGanttView } from './PlanningBoardGanttView';
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
+import { placeMissingHoursMarks } from './planningBoardMissingHoursMarks';
 import { pieceNotchClipPath } from './planningBoardPieceNotch';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
 import { CHAIN_VIEW_STORAGE_KEY } from './usePersistedPlanningBoardChainView';
@@ -1058,6 +1060,59 @@ describe('forward PlanningBoardGanttView', () => {
       layout: buildPlanningBoardGanttLayout({ items, mode: 'forward', allocation: 'alternate', view: 'resource', seibanOrder: [], resources: ['305'],
         dailyHoursByResource: {}, today: '2026-10-14', now: new Date('2026-10-14T09:00:00+09:00'), scale: 2 }) };
   }
+  const missingHours = (itemId: string, fhincd = 'P1') => item({ itemId, fhincd, standardHoursMissing: true, processOrder: '710',
+    requiredMinutes: null, requiredMinutesKnown: false, originalDueDate: '2026-10-15' });
+  const withTags = (items: GrindingPlanningBoardItem[]) => {
+    const values = forwardProps(items);
+    return { ...values, layout: placeMissingHoursMarks(values.layout, (_, time) => nextWorkingStart(time, 8, true)) };
+  };
+
+  it('renders a read-only combined tag above a clickable order', () => {
+    const values = withTags([item({ requiredMinutes: 60 }), missingHours('m'), missingHours('n', 'P2')]);
+    render(<PlanningBoardGanttView {...values} />);
+    const tag = screen.getByText('710 標準工数入力忘れ ×2');
+    expect(tag).toHaveClass('pointer-events-none');
+    expect(tag).toHaveAttribute('title', '710 標準工数入力忘れ ×2');
+    expect(JSON.parse(tag.dataset.missingHoursMarks!)).toEqual(expect.arrayContaining(['m', 'n']));
+    expect(screen.queryByTestId('planning-gantt-bar-m')).toBeNull();
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
+    expect(screen.getByTestId('planning-gantt-chain-strip')).toBeInTheDocument();
+  });
+
+  it.each([360, 420])('shows a tail tag in exactly one folded row after %i working minutes from 09:00', minutes => {
+    const values = withTags([item({ requiredMinutes: minutes }), { ...missingHours('m', 'P2'), originalDueDate: null }]);
+    render(<PlanningBoardGanttView {...values} singleResourceCd="305" scale={1} />);
+    const tag = screen.getByTestId('planning-gantt-missing-hours-m');
+    expect(tag.closest('[data-gantt-window-row]')?.getAttribute('data-gantt-window-row')).toMatch(/:single:1$/);
+    expect(tag.style.top).toBe('23px');
+  });
+
+  it.each(['scrollToNextLate', 'scrollToItem'] as const)('moves to a tag in a folded row with %s', method => {
+    const values = withTags([item({ requiredMinutes: 420, originalDueDate: '2026-10-30' }), { ...missingHours('m', 'P2'), originalDueDate: method === 'scrollToItem' ? null : '2026-10-13' }]);
+    const ref = { current: null as import('./PlanningBoardGanttView').PlanningBoardGanttHandle | null };
+    render(<PlanningBoardGanttView {...values} ref={ref} singleResourceCd="305" scale={1} />);
+    const row = screen.getByTestId('planning-gantt-missing-hours-m').closest('[data-gantt-window-row]')!;
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 900, bottom: 1000, left: 0, right: 0, width: 0, height: 100 } as DOMRect);
+    const viewport = screen.getByLabelText('ガントの日付と工程');
+    act(() => { if (method === 'scrollToItem') ref.current!.scrollToItem('m'); else ref.current!.scrollToNextLate(); });
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+  });
+
+  it.each([true, false])('prefers the matching order for chips and triangles and otherwise uses the tag (matching=%s)', matching => {
+    enableResourceChips();
+    const missing = missingHours('m');
+    const values = withTags([item({ fhincd: matching ? 'P1' : 'P2', requiredMinutes: 60 }), missing]);
+    const chips = new Map([[planningBoardPartKey(missing), [{ rowId: 'm', resourceCd: '305', isCompleted: false }]]]);
+    const nc = { id: 'nc', process: 'grinding' as const, discoveredOn: null, originDepartmentName: null, remarks: null,
+      nonconformityContent: null, dispositionContent: null, correctiveContent1: null, correctiveContent2: null, partName: null, machineName: null };
+    render(<PlanningBoardNonconformitiesContext.Provider value={new Map([['P1', [nc]]])}>
+      <PlanningBoardProcessChipsContext.Provider value={chips}><PlanningBoardGanttView {...values} /></PlanningBoardProcessChipsContext.Provider>
+    </PlanningBoardNonconformitiesContext.Provider>);
+    const id = matching ? 'a' : 'm';
+    expect(screen.getByTestId(`planning-gantt-chips-${id}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`planning-gantt-nonconformity-${id}`)).toBeInTheDocument();
+  });
+
   it.each([[3, '2026-10-13T23:55:00.000Z'], [-3, '2026-10-13T23:35:00.000Z'], [-80, '2026-10-13T23:05:00.000Z']] as const)
     ('shifts only the mounted head and its lane with the right button (%i px)', (delta, expected) => {
       const head = item({ requiredMinutes: 60, alternateRank: 1, mountedResourceCd: '305', countingStartedAt: '2026-10-13T23:45:00.000Z' });

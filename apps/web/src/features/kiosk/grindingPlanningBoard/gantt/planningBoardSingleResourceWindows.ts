@@ -1,4 +1,5 @@
 import { workingPeriods } from './planningBoardGanttLayout';
+import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
 
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
 
@@ -104,6 +105,11 @@ export function foldedBarBounds(bars: readonly GanttBar[], window: SingleResourc
 }
 
 export function clipSingleResourceBar(bar: GanttBar, window: SingleResourceWindow, dayWidth: number): GanttBar | null {
+  if (isMissingHoursMark(bar)) {
+    if (bar.start < window.start - EPSILON || bar.start >= window.end - EPSILON) return null;
+    const start = singleResourceWindowTime(window, bar.start);
+    return { ...bar, start, end: start };
+  }
   const clip = <T extends Period>(segments: T[]): T[] => {
     const result: T[] = [];
     for (const segment of segments) for (const period of window.periods) {
@@ -141,7 +147,10 @@ export function foldSingleResourceRow(row: GanttRow, window: SingleResourceWindo
 
 /** Fold chronological, non-overlapping windows using a start-time index and active bars. */
 export function foldSingleResourceRows(row: GanttRow, windows: readonly SingleResourceWindow[], dayWidth: number): GanttRow[] {
-  const byStart = row.bars.flatMap((bar, order) => {
+  const first = windows[0]?.start ?? -Infinity;
+  const byStart = row.bars.flatMap((source, order) => {
+    // A running head starts before the first row; its tag stays at the left edge instead of falling off.
+    const bar = isMissingHoursMark(source) && source.start < first ? { ...source, start: first, end: first } : source;
     const segments = bar.unknown && bar.start != null ? [{ start: bar.start, end: bar.start + 70 / dayWidth }] : bar.segments ?? [];
     const start = segments.reduce((value, segment) => Math.min(value, segment.start), Infinity);
     const end = segments.reduce((value, segment) => Math.max(value, segment.end), -Infinity);
