@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -43,9 +43,9 @@ const detail = {
   genealogy: []
 };
 
-function renderPage() {
+function renderPage(search = '') {
   return render(
-    <MemoryRouter initialEntries={['/kiosk/assembly/traceability']}>
+    <MemoryRouter initialEntries={['/kiosk/assembly/traceability' + search]}>
       <Routes>
         <Route path="/kiosk/assembly/traceability" element={<KioskAssemblyTraceabilityPage />} />
       </Routes>
@@ -69,6 +69,111 @@ describe('KioskAssemblyTraceabilityPage', () => {
     mockLink.mockResolvedValue({ id: 'link-1' });
     mockAssignFormal.mockResolvedValue({ id: 'formal-1', formalId: 'FORMAL-001' });
     vi.spyOn(window, 'prompt').mockReturnValue('2520');
+  });
+
+  const second = { ...detail.workUnit, id: 'second', workId: 'FINAL-002' };
+  const secondDetail = { ...detail, workUnit: second, root: { ...detail.root, workUnit: second } };
+
+  it.each(['success', 'failure'])('ignores a late %s for the previous parent', async (outcome) => {
+    const first = Promise.withResolvers<typeof detail>();
+    mockList.mockResolvedValue([detail.workUnit, second]);
+    mockResolve.mockReturnValueOnce(first.promise).mockResolvedValueOnce(secondDetail);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /FINAL-001/ }));
+    fireEvent.click(screen.getByRole('button', { name: /FINAL-002/ }));
+    fireEvent.change(await screen.findByPlaceholderText('正式IDをスキャンまたは入力'), { target: { value: 'NEW' } });
+    await act(async () => {
+      if (outcome === 'success') first.resolve(detail);
+      else first.reject(new Error());
+    });
+    expect(screen.getByPlaceholderText('作業用IDをスキャンまたは入力')).toHaveValue('FINAL-002');
+    expect(screen.getByPlaceholderText('正式IDをスキャンまたは入力')).toHaveValue('NEW');
+    fireEvent.click(screen.getByRole('button', { name: '付与' }));
+    expect(mockAssignFormal).toHaveBeenCalledWith(expect.objectContaining({ workId: 'FINAL-002', formalId: 'NEW' }));
+  });
+
+  it('keeps a typed parent when the initial URL lookup finishes', async () => {
+    const first = Promise.withResolvers<typeof detail>();
+    mockResolve.mockReturnValueOnce(first.promise);
+    renderPage('?workId=FINAL-001');
+    const input = await screen.findByPlaceholderText('作業用IDをスキャンまたは入力');
+    await waitFor(() => expect(mockResolve).toHaveBeenCalledWith('FINAL-001'));
+    fireEvent.change(input, { target: { value: 'FINAL-002' } });
+    await act(async () => first.resolve(detail));
+    expect(input).toHaveValue('FINAL-002');
+    expect(mockResolve).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '確認' })).toBeEnabled();
+    expect(screen.queryByText('子アセンブリを追加')).toBeNull();
+  });
+
+  it('does not restore a saved parent over a newly selected one', async () => {
+    const link = Promise.withResolvers<void>();
+    mockList.mockResolvedValue([second]);
+    mockLink.mockReturnValueOnce(link.promise);
+    mockResolve.mockResolvedValueOnce(detail).mockResolvedValueOnce(secondDetail);
+    renderPage('?workId=FINAL-001');
+    fireEvent.change(await screen.findByPlaceholderText('完了済み子の作業用ID'), { target: { value: 'SUB-1' } });
+    fireEvent.click(screen.getByRole('button', { name: '紐付け' }));
+    fireEvent.click(screen.getByRole('button', { name: /FINAL-002/ }));
+    await screen.findByRole('heading', { name: /FINAL-002/ });
+    const child = screen.getByPlaceholderText('完了済み子の作業用ID');
+    expect(child).toHaveValue('');
+    fireEvent.change(child, { target: { value: 'SUB-2' } });
+    await act(async () => link.resolve());
+    expect(child).toHaveValue('SUB-2');
+    expect(screen.getByPlaceholderText('作業用IDをスキャンまたは入力')).toHaveValue('FINAL-002');
+    expect(mockResolve).toHaveBeenCalledTimes(2);
+    expect(mockList).toHaveBeenCalledTimes(2);
+  });
+
+  it('identifies the failed save after switching parents without losing the new input', async () => {
+    const link = Promise.withResolvers<void>();
+    mockList.mockResolvedValue([second]);
+    mockLink.mockReturnValueOnce(link.promise);
+    mockResolve.mockResolvedValueOnce(detail).mockResolvedValueOnce(secondDetail);
+    renderPage('?workId=FINAL-001');
+    fireEvent.change(await screen.findByPlaceholderText('完了済み子の作業用ID'), { target: { value: 'SUB-1' } });
+    fireEvent.click(screen.getByRole('button', { name: '紐付け' }));
+    fireEvent.click(screen.getByRole('button', { name: /FINAL-002/ }));
+    await screen.findByRole('heading', { name: /FINAL-002/ });
+    const child = screen.getByPlaceholderText('完了済み子の作業用ID');
+    fireEvent.change(child, { target: { value: 'SUB-2' } });
+    await act(async () => link.reject(new Error()));
+    expect(screen.getByRole('status')).toHaveTextContent('FINAL-001');
+    expect(child).toHaveValue('SUB-2');
+  });
+
+  it('keeps the saved formal ID visible until refresh and preserves a later edit', async () => {
+    const again = Promise.withResolvers<typeof detail>();
+    mockResolve.mockResolvedValueOnce(detail).mockReturnValueOnce(again.promise);
+    renderPage('?workId=FINAL-001');
+    const input = await screen.findByPlaceholderText('正式IDをスキャンまたは入力');
+    fireEvent.change(input, { target: { value: 'NEW' } });
+    fireEvent.click(screen.getByRole('button', { name: '付与' }));
+    await waitFor(() => expect(mockResolve).toHaveBeenCalledTimes(2));
+    expect(input).toHaveValue('NEW');
+    fireEvent.change(input, { target: { value: 'NEXT' } });
+    await act(async () => again.resolve(detail));
+    expect(input).toHaveValue('NEXT');
+  });
+
+  it('keeps the next child and formal ID through a save and refresh of the same parent', async () => {
+    const link = Promise.withResolvers<void>();
+    mockLink.mockReturnValueOnce(link.promise);
+    mockList.mockResolvedValue([detail.workUnit]);
+    renderPage('?workId=FINAL-001');
+    const child = await screen.findByPlaceholderText('完了済み子の作業用ID');
+    fireEvent.change(child, { target: { value: 'SUB-1' } });
+    fireEvent.click(screen.getByRole('button', { name: '紐付け' }));
+    fireEvent.click(screen.getByRole('button', { name: /FINAL-001/ }));
+    fireEvent.change(child, { target: { value: 'SUB-2' } });
+    const formal = screen.getByPlaceholderText('正式IDをスキャンまたは入力');
+    fireEvent.change(formal, { target: { value: 'NEW' } });
+    await act(async () => link.resolve());
+    expect(mockResolve).toHaveBeenCalledTimes(2);
+    expect(child).toHaveValue('SUB-2');
+    expect(formal).toHaveValue('NEW');
+    expect(screen.getByRole('button', { name: '紐付け' })).toBeEnabled();
   });
 
   it('authenticates, resolves a parent work ID, and sends work-ID contracts', async () => {
