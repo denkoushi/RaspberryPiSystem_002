@@ -282,7 +282,8 @@ it('marks only the rows whose value save is unanswered for over a second, also a
   const replies: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = [];
   save.mockImplementation(() => new Promise((resolve, reject) => { replies.push({ resolve, reject }); }));
   const { result } = renderHook(() => offlineContext.usePlanningBoardOffline());
-  const refreshRead = vi.fn(() => new Promise<never>(() => {}));
+  const reads: Array<() => void> = [];
+  const refreshRead = vi.fn(() => new Promise<boolean>(resolve => { reads.push(() => resolve(false)); }));
   const spy = vi.spyOn(offlineContext, 'usePlanningBoardOffline').mockReturnValue({ ...result.current, enabled: true, refreshRead });
   try {
     const items = ['SLOW-A', 'SLOW-B'].map(fhincd => ({ ...productionFixture(1, 1).items[0]!, itemId: fhincd, fhincd,
@@ -306,6 +307,17 @@ it('marks only the rows whose value save is unanswered for over a second, also a
     expect(refreshRead).toHaveBeenCalled();
     expect(marks()).toBe(1);
     await act(async () => replies[1]!.reject({ response: { status: 400 } }));
+    expect(marks()).toBe(0);
+    // A value entered during the re-read is not sent yet, so it waits too.
+    fireEvent.change(screen.getByLabelText('SLOW-A 1台'), { target: { value: '6' } });
+    await act(async () => vi.advanceTimersByTime(400));
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(marks()).toBe(1);
+    await act(async () => reads.forEach(resolve => resolve()));
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(marks()).toBe(1);
+    await act(async () => replies[2]!.resolve({ values: [] }));
     expect(marks()).toBe(0);
   } finally { spy.mockRestore(); }
 });

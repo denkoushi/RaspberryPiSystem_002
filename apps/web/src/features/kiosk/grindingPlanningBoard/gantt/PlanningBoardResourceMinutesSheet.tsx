@@ -31,7 +31,7 @@ type SaveQueue = {
   failed: boolean;
   shown?: boolean;
   queued: (() => void) | null;
-  /** Waiting for the server's reply; the board re-reads that follow are not included. */
+  /** The sent value has no reply yet. The board re-reads that follow are not included, but a value queued behind them is still unsaved. */
   awaiting: boolean;
   awaitingListeners: Set<() => void>;
   listeners: Set<(next: Value, failed: boolean, discard: boolean) => void>;
@@ -139,7 +139,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const pending = useRef<Value | null>(null);
   const queue = useMemo(() => queueFor(key), [key]);
   const subscribeAwaiting = useCallback((notify: () => void) => { queue.awaitingListeners.add(notify); return () => { queue.awaitingListeners.delete(notify); }; }, [queue]);
-  const slowSave = useLongWait(useSyncExternalStore(subscribeAwaiting, () => queue.awaiting));
+  const slowSave = useLongWait(useSyncExternalStore(subscribeAwaiting, () => queue.awaiting || Boolean(queue.queued)));
   const syncFailure = useRef<() => void>(() => undefined);
   syncFailure.current = () => {
     const unsaved = drafts.get(key);
@@ -163,7 +163,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
     if (!gate.canAcceptLocal()) return;
     const generation = gate.generation();
     if (drafts.get(key) !== next || next.awaitingRead?.pending || next.saveBlocked || (!next.resetRow && !complete(next))) return;
-    if (queue.saving) { queue.queued = () => save.current(next); return; }
+    if (queue.saving) { queue.queued = () => save.current(next); setAwaiting(queue, queue.awaiting); return; }
     queue.saving = true;
     setAwaiting(queue, true);
     syncFailure.current();
@@ -271,6 +271,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       const nextQueued = queue.queued;
       queue.queued = null;
       if (generation === gate.generation() && gate.canAcceptLocal()) nextQueued?.();
+      setAwaiting(queue, queue.awaiting);
       releaseQueue(key, queue);
       syncFailure.current();
     });
