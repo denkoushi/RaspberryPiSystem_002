@@ -23,6 +23,8 @@ A kiosk keeps failed NFC borrow and return requests in IndexedDB while the serve
 
 ## Decision Log
 
+- (2026-12-30) A keyed photo loan keeps its originating `Loan.clientId` on return and cancellation. Replacing it with another kiosk's ID changed the unique pair with `photoBorrowIdempotencyKey` and let a retry create a second loan. The closing kiosk is recorded in `Transaction.clientId`. Other loans keep their existing behavior. This does not repair earlier rows. Check both transitions in `loan-photo-borrow-idempotency.test.ts` and a cross-kiosk return with `site.sh --site N run kiosk-assets-review K10`.
+
 - Decision: Store both borrow and return eventKey/fingerprint on Transaction, unique with clientId.
   Rationale: This follows photo-borrow's unique constraint and fingerprint pattern. Loan.clientId is mutable on return from another kiosk; audit transactions retain the originating client, preserving deduplication. Both audit rows are atomic with loan state changes.
   Date/Author: 2026-11-03 / Codex

@@ -17,14 +17,6 @@ type BorrowEvent =
   | { type: 'SUCCESS'; loan: Loan }
   | { type: 'FAIL'; message: string };
 
-function isSuccessEvent(event: BorrowEvent | undefined): event is Extract<BorrowEvent, { type: 'SUCCESS' }> {
-  return event?.type === 'SUCCESS';
-}
-
-function isFailEvent(event: BorrowEvent | undefined): event is Extract<BorrowEvent, { type: 'FAIL' }> {
-  return event?.type === 'FAIL';
-}
-
 export function createBorrowMachine() {
   return createMachine({
     types: {
@@ -103,20 +95,14 @@ export function createBorrowMachine() {
           SUCCESS: {
             target: 'success',
             actions: assign({
-              loan: (_ctx, event) => {
-                const typed = event as BorrowEvent | undefined;
-                return isSuccessEvent(typed) ? typed.loan : undefined;
-              },
+              loan: ({ event }) => event.loan,
               error: () => undefined
             })
           },
           FAIL: {
             target: 'collecting',
             actions: assign({
-              error: (_ctx, event) => {
-                const typed = event as BorrowEvent | undefined;
-                return isFailEvent(typed) ? typed.message : '登録エラーが発生しました';
-              },
+              error: ({ event }) => event.message,
               itemTagUid: () => undefined,
               employeeTagUid: () => undefined
             })

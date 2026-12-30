@@ -35,6 +35,7 @@ export function KioskRiggingBorrowPage() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const processingRef = useRef(false);
+  const lastEventRef = useRef<number | string | null>(null);
 
   const [riggingGear, setRiggingGear] = useState<RiggingGear | null>(null);
   const [isRiggingGearLoading, setIsRiggingGearLoading] = useState(false);
@@ -97,7 +98,11 @@ export function KioskRiggingBorrowPage() {
 
   // NFCイベント: 1枚目=吊具タグ, 2枚目=従業員タグ
   useEffect(() => {
-    if (!nfcEvent || processingRef.current) return;
+    if (!nfcEvent) return;
+    const eventKey = nfcEvent.eventId ?? nfcEvent.eventKey ?? `${nfcEvent.uid}:${nfcEvent.timestamp}`;
+    if (lastEventRef.current === eventKey) return;
+    lastEventRef.current = eventKey;
+    if (processingRef.current) return;
     processingRef.current = true;
 
     // デバッグログ送信
@@ -181,7 +186,6 @@ export function KioskRiggingBorrowPage() {
         processingRef.current = false;
       }
     })();
-    // success表示中でも新しいイベントは処理するので依存配列なし
   }, [nfcEvent, riggingTagUid, employeeTagUid, resolvedClientId, resolvedClientKey, navigate, returnPath, submit]);
 
   return (

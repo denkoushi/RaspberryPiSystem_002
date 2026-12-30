@@ -1,0 +1,80 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import { KioskRiggingBorrowPage } from './KioskRiggingBorrowPage';
+
+const submit = vi.fn();
+const lookup = vi.fn();
+let event: { uid: string; timestamp: string } | null;
+let defaultMode: string;
+vi.mock('../../hooks/useNfcStream', () => ({ useNfcStream: (enabled: boolean) => enabled ? event : null }));
+vi.mock('../../api/client', () => ({
+  getResolvedClientKey: () => 'terminal', postClientLogs: async () => {},
+  getRiggingGearByTagUid: (uid: string) => lookup(uid)
+}));
+vi.mock('../../api/hooks', () => ({ useKioskConfig: () => ({ data: { defaultMode } }) }));
+vi.mock('../../features/kiosk/loan/offline/useLoanOfflineQueue', () => ({ useLoanOfflineQueue: () => ({ submit }) }));
+vi.mock('../../features/kiosk/loan/offline/loanOutboxRunner', () => ({ isRetryableLoanError: () => false }));
+
+const timestamp = '2026-12-30T03:00:00.000Z';
+async function mount(query = '?tagUid=GEAR') {
+  const tree = () => (
+    <MemoryRouter initialEntries={['/kiosk/rigging/borrow' + query]}>
+      <Routes>
+        <Route path="/kiosk/rigging/borrow" element={<KioskRiggingBorrowPage />} />
+        <Route path="/kiosk/photo" element={<p>写真画面</p>} />
+        <Route path="/kiosk/tag" element={<p>タグ画面</p>} />
+      </Routes>
+    </MemoryRouter>
+  );
+  const view = render(tree());
+  if (query) await screen.findByText('試験吊具');
+  return async (uid: string) => {
+    event = { uid, timestamp };
+    await act(async () => view.rerender(tree()));
+  };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  event = null;
+  defaultMode = 'TAG';
+  lookup.mockResolvedValue({ name: '試験吊具' });
+});
+
+it.each([['TAG', 'タグ画面'], ['PHOTO', '写真画面']])('returns to %s after durable capture', async (mode, label) => {
+  defaultMode = mode;
+  const scan = await mount();
+  await scan('USER');
+  expect(submit).toHaveBeenNthCalledWith(1, {
+    route: 'riggingBorrow', body: expect.objectContaining({ riggingTagUid: 'GEAR', employeeTagUid: 'USER' })
+  }, timestamp);
+  expect(screen.getByText(label)).toBeInTheDocument();
+});
+
+it('does not resubmit the employee event while navigating after durable capture', async () => {
+  const scan = await mount();
+  await scan('USER');
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it('does not use one gear scan as both gear and employee', async () => {
+  submit.mockResolvedValue({ id: 'loan' });
+  const scan = await mount('');
+  await scan('GEAR');
+  expect(submit).not.toHaveBeenCalled();
+  await scan('USER');
+  expect(submit).toHaveBeenCalledExactlyOnceWith({
+    route: 'riggingBorrow', body: expect.objectContaining({ riggingTagUid: 'GEAR', employeeTagUid: 'USER' })
+  }, timestamp);
+});
+
+it('reset after rejection discards the previous employee event', async () => {
+  submit.mockRejectedValue(new Error('持出拒否'));
+  const scan = await mount();
+  await scan('USER');
+  fireEvent.click(screen.getByRole('button', { name: 'リセット' }));
+  await act(async () => {});
+  expect(submit).toHaveBeenCalledTimes(1);
+});

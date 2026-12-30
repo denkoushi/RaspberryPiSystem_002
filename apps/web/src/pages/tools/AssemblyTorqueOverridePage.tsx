@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 
 import {
   listCurrentTorqueWrenchConfirmations,
@@ -10,6 +10,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 
 export function AssemblyTorqueOverridePage() {
+  const sessionVersion = useRef(0);
   const [sessionId, setSessionId] = useState('');
   const [confirmations, setConfirmations] = useState<CurrentTorqueWrenchConfirmationApi[]>([]);
   const [confirmationId, setConfirmationId] = useState('');
@@ -22,14 +23,17 @@ export function AssemblyTorqueOverridePage() {
   const loadConfirmations = async () => {
     const normalizedSessionId = sessionId.trim();
     if (!normalizedSessionId) return;
+    const version = sessionVersion.current;
     setBusy(true);
     setMessage(null);
     try {
       const result = await listCurrentTorqueWrenchConfirmations(normalizedSessionId);
+      if (version !== sessionVersion.current) return;
       setConfirmations(result);
       setConfirmationId(result[0]?.id ?? '');
       setMessage(result.length > 0 ? '現在の丸数字に有効な確認済みレンチを読み込みました。' : '有効な確認済みレンチがありません。');
     } catch (error) {
+      if (version !== sessionVersion.current) return;
       setConfirmations([]);
       setConfirmationId('');
       setMessage(getApiErrorMessage(error, '作業セッションを取得できませんでした。'));
@@ -40,6 +44,8 @@ export function AssemblyTorqueOverridePage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy || !confirmationId) return;
+    const version = sessionVersion.current;
     setBusy(true);
     setMessage(null);
     try {
@@ -49,14 +55,17 @@ export function AssemblyTorqueOverridePage() {
         unit,
         reason: reason.trim()
       });
+      if (version !== sessionVersion.current) return;
       const label = result.outcome.kind === 'accepted_ok' ? 'OKとして受付し、次の締付位置へ進みました。' : 'NG実績として記録し、現在位置を維持しました。';
       const nextConfirmations = await listCurrentTorqueWrenchConfirmations(sessionId.trim());
+      if (version !== sessionVersion.current) return;
       setConfirmations(nextConfirmations);
       setConfirmationId(nextConfirmations[0]?.id ?? '');
       setMessage(`管理者例外入力を${label}`);
       setValue('');
       setReason('');
     } catch (error) {
+      if (version !== sessionVersion.current) return;
       setMessage(getApiErrorMessage(error, '管理者例外入力に失敗しました。'));
     } finally {
       setBusy(false);
@@ -76,7 +85,16 @@ export function AssemblyTorqueOverridePage() {
         <label className="grid gap-1 text-sm font-semibold">
           作業セッションID
           <div className="flex gap-2">
-            <Input required value={sessionId} onChange={(event) => setSessionId(event.target.value)} />
+            <Input required value={sessionId} onChange={(event) => {
+              const next = event.target.value;
+              if (next.trim() !== sessionId.trim()) {
+                sessionVersion.current++;
+                setConfirmations([]);
+                setConfirmationId('');
+                setMessage(null);
+              }
+              setSessionId(next);
+            }} />
             <Button type="button" variant="primary" disabled={busy || !sessionId.trim()} onClick={() => void loadConfirmations()}>
               読み込み
             </Button>

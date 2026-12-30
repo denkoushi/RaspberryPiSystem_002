@@ -9,6 +9,15 @@ import { escapeCsvCell } from '../../utils/csv';
 
 import type { Transaction } from '../../api/types';
 
+function historyNames(tx: Transaction) {
+  const details = tx.details as Record<string, { name?: string } | null> | null;
+  return {
+    itemName: details?.itemSnapshot?.name ?? details?.instrumentSnapshot?.name ??
+      details?.riggingSnapshot?.name ?? tx.loan?.item?.name ?? '-',
+    employeeName: details?.employeeSnapshot?.name ?? tx.actorEmployee?.displayName ?? '-'
+  };
+}
+
 export function HistoryPage() {
   const [page, setPage] = useState(1);
   const [startDate, setStartDate] = useState<string>('');
@@ -30,15 +39,8 @@ export function HistoryPage() {
   const handleDownloadCsv = () => {
     const header = ['日時', 'アクション', 'アイテム', '従業員', '端末'];
     const rows = transactions.map((tx) => {
-      const details = tx.details as { itemSnapshot?: { name?: string }; employeeSnapshot?: { name?: string } } | null;
-      return [
-      new Date(tx.createdAt).toLocaleString(),
-      tx.action,
-      // スナップショットを優先し、無ければマスタ
-      details?.itemSnapshot?.name ?? tx.loan?.item?.name ?? '-',
-      details?.employeeSnapshot?.name ?? tx.actorEmployee?.displayName ?? '-',
-      tx.client?.name ?? '-'
-    ];
+      const { itemName, employeeName } = historyNames(tx);
+      return [new Date(tx.createdAt).toLocaleString(), tx.action, itemName, employeeName, tx.client?.name ?? '-'];
     });
     const csv = [header, ...rows]
       .map((row) => row.map((cell) => escapeCsvCell(cell, true)).join(','))
@@ -101,9 +103,7 @@ export function HistoryPage() {
               </thead>
               <tbody>
                 {transactions.map((tx: Transaction) => {
-                  const details = tx.details as { itemSnapshot?: { name?: string }; employeeSnapshot?: { name?: string } } | null;
-                  const itemName = details?.itemSnapshot?.name ?? tx.loan?.item?.name ?? '-';
-                  const employeeName = details?.employeeSnapshot?.name ?? tx.actorEmployee?.displayName ?? '-';
+                  const { itemName, employeeName } = historyNames(tx);
                   // 写真サムネイルのURLを生成
                   const thumbnailUrl = tx.loan?.photoUrl
                     ? tx.loan.photoUrl.replace('/api/storage/photos', '/storage/thumbnails').replace('.jpg', '_thumb.jpg')

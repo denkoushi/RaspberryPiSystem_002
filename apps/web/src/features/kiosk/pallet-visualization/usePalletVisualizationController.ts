@@ -130,7 +130,9 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
     void queryClient.invalidateQueries({ queryKey: palletVisualizationQueryKeys.kioskBoard(clientKey) });
   }, [queryClient, clientKey]);
 
+  const mutationKey = ['pallet-visualization', selectedCd, palletNo];
   const addMutation = useMutation({
+    mutationKey,
     mutationFn: (input: { barcode: string; palletNoOverride?: number }) =>
       offline.submit({
         route: 'add', machineCd: selectedCd, palletNo: input.palletNoOverride ?? palletNo, clientKey,
@@ -142,6 +144,7 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
   });
 
   const replaceMutation = useMutation({
+    mutationKey,
     mutationFn: ({ itemId, barcode }: { itemId: string; barcode: string }) =>
       offline.submit({ route: 'replace', machineCd: selectedCd, palletNo, clientKey, itemId, body: { manufacturingOrderBarcodeRaw: barcode } }),
     onSuccess: () => {
@@ -151,6 +154,7 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
   });
 
   const deleteMutation = useMutation({
+    mutationKey,
     mutationFn: (itemId: string) => deleteKioskPalletVisualizationItem(itemId, clientKey),
     onSuccess: () => {
       setSelectedItemId(null);
@@ -159,6 +163,7 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
   });
 
   const clearMutation = useMutation({
+    mutationKey,
     mutationFn: () => clearKioskPalletVisualizationPallet(selectedCd, palletNo, clientKey),
     onSuccess: () => {
       void invalidateBoard();
@@ -229,10 +234,9 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
     if (!hasPendingRequests) clearMutation.mutate();
   }, [clearMutation, hasPendingRequests]);
 
-  const mutationError =
-    resolveMutationError(addMutation.error) ??
-    resolveMutationError(replaceMutation.error) ??
-    null;
+  const latest = [addMutation, replaceMutation, deleteMutation, clearMutation]
+    .reduce((prev, next) => next.submittedAt > prev.submittedAt ? next : prev);
+  const mutationError = resolveMutationError(latest.error);
 
   return {
     clientKey,
@@ -258,6 +262,6 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
     deleteSelectedItem,
     clearCurrentPallet,
     mutationError,
-    phoneMutationError: mutationError ?? resolveMutationError(deleteMutation.error) ?? resolveMutationError(clearMutation.error),
+    phoneMutationError: mutationError,
   };
 }
