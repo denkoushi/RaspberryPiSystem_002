@@ -224,6 +224,48 @@ function sampleHand(offset: number, ratio: number) {
     .map(p => [p.x, p.y, p.z]);
 }
 
+// 手の形は合成し、撮影・受信の時計だけを実測値にする。合図を撮影時刻に同期させない。
+if (process.env.FINGER_TIMING) {
+  const chunks = readLocal(process.env.FINGER_TIMING, raw => raw.trim().split('\n').map(line => JSON.parse(line) as Chunk));
+  const source = chunks.flatMap(c => c.h);
+  const first = source.findIndex(r => r[4].length === 21);
+  if (first < 0) throw new Error('No hand clock in recording');
+  const start = source[first][1];
+  const clock = source.slice(first).filter(r => r[1] < start + 50000);
+  for (const kind of ['normal', 'shortStable', 'brief', 'approach', 'single', 'belowHold'] as const) {
+    it(`scores 50 unsynchronised ${kind} gestures on the recorded clock`, async () => {
+      expect(source.at(-1)![1] - start).toBeGreaterThanOrEqual(50000);
+      const intended = kind === 'normal' || kind === 'shortStable' || kind === 'brief';
+      const duration = kind === 'normal' ? 260 : kind === 'belowHold' ? 79 : 145;
+      const trials = Array.from({ length: 50 }, () => ({ close: 0, near: [] as number[] }));
+      const rows: Row[] = clock.map(([at, captured]) => {
+        const elapsed = (captured - start) % 1000 - 450;
+        const trial = trials[Math.floor((captured - start) / 1000)];
+        const near = elapsed >= 0 && elapsed < duration;
+        const depthClose = kind === 'single' ? !trial.close : kind !== 'approach' && (kind !== 'brief' || elapsed < 85);
+        if (near) {
+          trial.near.push(elapsed);
+          if (depthClose) trial.close++;
+        }
+        const image = sampleHand(0, near ? 0.21 : 0.55);
+        const world = near && !depthClose ? sampleHand(0, 0.33) : image;
+        return [at, captured, 0, 0, image, world];
+      });
+      const result = await replay(rows, [center]);
+      const slot = (at: number) => Math.floor((at + rows[0][0] - start - 450) / 1000);
+      const hits = new Set(result.downs.map(slot).filter(i => i >= 0 && i < trials.length));
+      const misses = intended ? trials.filter((_, i) => !hits.has(i)) : [];
+      const tooFew = misses.filter(t => t.close < 2).length;
+      const tooShort = misses.filter(t => t.close >= 2 && t.near.at(-1)! - t.near[0] < 80).length;
+      const unexpected = result.downs.length - (intended ? hits.size : 0);
+      console.log(JSON.stringify({ clockTest: kind, frames: rows.length, trials: trials.length,
+        downs: result.downs.length, clicks: result.clicks.length, missed: misses.length, unexpected,
+        tooFew, tooShort, other: misses.length - tooFew - tooShort }));
+      expect(unexpected).toBe(0);
+    });
+  }
+}
+
 const scenarios = ['click', 'brief', 'open', 'pass', 'drag', 'lost', 'hover'] as const;
 type Scenario = typeof scenarios[number];
 
