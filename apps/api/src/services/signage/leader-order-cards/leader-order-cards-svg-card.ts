@@ -3,12 +3,27 @@ import { PO_SIGNAGE_TEXT_MUTED } from '../kiosk-progress-overview/progress-overv
 import type { LeaderOrderCardViewModel } from './leader-order-cards-data.service.js';
 import { buildLeaderOrderCardHeaderSvgFragment } from './leader-order-cards-svg-header.js';
 import { LEADER_ORDER_SVG_CARD_OUTER_STROKE_WIDTH } from './leader-order-cards-svg-layout-tokens.js';
-import type { LeaderOrderSignageSvgMetrics } from './leader-order-cards-svg-metrics.js';
+import { computeLeaderOrderSignageSvgMetrics, type LeaderOrderSignageSvgMetrics } from './leader-order-cards-svg-metrics.js';
 import {
   buildLeaderOrderScheduleRowSvgFragment,
   estimateLeaderOrderScheduleRowHeightPx,
+  leaderOrderBaseRowHeight,
 } from './leader-order-cards-svg-schedule-row.js';
 import { LEADER_ORDER_SVG_CARD_BG, LEADER_ORDER_SVG_CARD_BORDER } from './leader-order-cards-svg-theme.js';
+
+function cardBodyHeight(cardH: number, m: LeaderOrderSignageSvgMetrics): number {
+  return cardH - 2 * m.cardPad - m.headerH - Math.round(8 * m.scale);
+}
+
+export function maxLeaderOrderCardRows(width: number, height: number): number {
+  const m = computeLeaderOrderSignageSvgMetrics(width, height);
+  const available = cardBodyHeight(m.gridSlots[0].cardH, m);
+  const rowHeight = Math.min(
+    leaderOrderBaseRowHeight(m.scale, m.smallFs),
+    leaderOrderBaseRowHeight(m.scale, m.smallFs, m.bodyFs)
+  );
+  return Math.max(1, Math.floor((available + m.rowGapInside) / (rowHeight + m.rowGapInside)));
+}
 
 function layoutVisibleRows(
   rows: LeaderOrderCardViewModel['rows'],
@@ -18,7 +33,7 @@ function layoutVisibleRows(
   bodyFs: number,
   smallFs: number,
   rowGapInside: number
-): { visible: LeaderOrderCardViewModel['rows']; overflowCount: number; layouts: Array<{ y: number; h: number }> } {
+): { visible: LeaderOrderCardViewModel['rows']; layouts: Array<{ y: number; h: number }> } {
   const layouts: Array<{ y: number; h: number }> = [];
   let y = bodyTop;
   const visible: LeaderOrderCardViewModel['rows'] = [];
@@ -39,7 +54,6 @@ function layoutVisibleRows(
 
   return {
     visible,
-    overflowCount: Math.max(0, rows.length - visible.length),
     layouts,
   };
 }
@@ -59,9 +73,9 @@ export function buildLeaderOrderResourceCardSvgFragment(
   const jp = card.resourceJapaneseNames.trim();
 
   const bodyTop = y0 + cardPad + headerH;
-  const bodyHeightAvailable = cardH - 2 * cardPad - headerH - Math.round(8 * scale);
+  const bodyHeightAvailable = cardBodyHeight(cardH, m);
 
-  const { visible, overflowCount, layouts } = layoutVisibleRows(
+  const { visible, layouts } = layoutVisibleRows(
     card.rows,
     bodyTop,
     bodyHeightAvailable,
@@ -71,6 +85,7 @@ export function buildLeaderOrderResourceCardSvgFragment(
     rowGapInside
   );
 
+  const overflowCount = Math.max(0, card.total - visible.length);
   const contentLeft = x0 + cardPad;
   const rowBlocks = visible
     .map((row, ri) => {

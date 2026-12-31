@@ -43,17 +43,19 @@ function buildClusterTspans(segments: string[], quantityInlineJa: string | null)
 }
 
 /** 行ブロックの縦寸法見積もり（カード内の可視行数計算用）。 */
+export function leaderOrderBaseRowHeight(scale: number, smallFs: number, fallbackBodyFs?: number): number {
+  const line = fallbackBodyFs == null ? Math.round(smallFs * 1.12) : Math.round(fallbackBodyFs * 1.05);
+  return 2 * Math.round(6 * scale) + line;
+}
+
 export function estimateLeaderOrderScheduleRowHeightPx(
   row: SignageLeaderOrderSvgRow,
   scale: number,
   bodyFs: number,
   smallFs: number
 ): number {
-  const padY = Math.round(6 * scale);
-  let h = padY + Math.round(smallFs * 1.12);
-  if (row.clusterSegments.length === 0 && !row.quantityInlineJa) {
-    h = padY + Math.round(bodyFs * 1.05);
-  }
+  const fallback = row.clusterSegments.length === 0 && !row.quantityInlineJa;
+  let h = leaderOrderBaseRowHeight(scale, smallFs, fallback ? bodyFs : undefined);
   if (row.partNameLine.length > 0) {
     h += Math.round(smallFs * 1.1);
   }
@@ -63,7 +65,7 @@ export function estimateLeaderOrderScheduleRowHeightPx(
   if (row.footerChips.length > 0) {
     h += Math.round(smallFs + 18 * scale);
   }
-  return h + padY;
+  return h;
 }
 
 /**
