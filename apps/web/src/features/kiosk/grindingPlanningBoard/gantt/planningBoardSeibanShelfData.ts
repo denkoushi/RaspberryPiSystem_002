@@ -173,6 +173,7 @@ export function updateShelfLanes(column: SeibanShelfColumn, before: readonly Gan
 }
 
 export const matchesSeiban = (bar: GanttBar, key: string) => bar.item.kind !== 'test' && bar.item.fseiban === key;
+export const hasSeiban = (bars: readonly GanttBar[], seiban: string) => bars.some(bar => matchesSeiban(bar, seiban));
 
 export function readShelfColumn(column: SeibanShelfColumn, reads: Pick<GanttReads, 'seiban'>) {
   const { bars, forwardQueue } = reads.seiban(column.seiban.trim());

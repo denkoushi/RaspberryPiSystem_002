@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { dragCandidate } from './planningBoardForwardDrop';
-import { laneItem, laneWindow, type GanttReads, type LayoutReads } from './planningBoardGanttReads';
+import { connectorInWindow, laneItem, laneWindow, type GanttReads, type LayoutReads } from './planningBoardGanttReads';
 import { sameGanttValue } from './planningBoardGanttSharing';
 import { matchesSeiban } from './planningBoardSeibanShelfData';
 import { canIndexFoldedBars, clipSingleResourceBar, foldedBarBounds, foldedBarStart, foldedSourceBar, unknownBarSpan, foldSingleResourceConnectors, foldSingleResourceRows, type SingleResourceWindow } from './planningBoardSingleResourceWindows';
@@ -74,7 +74,7 @@ const keepMembers = (before: GanttRow | undefined, next: GanttRow) =>
   before && before.label === next.label && before.detail === next.detail && before.flagged === next.flagged &&
     sameGanttValue(before.bars, next.bars) && sameGanttValue(before.connectors, next.connectors) ? before : next;
 const overlapping = (row: Pick<GanttRow, 'connectors'>, window: SingleResourceWindow) =>
-  row.connectors.length ? row.connectors.filter(link => link.end > window.start && link.start < window.end) : row.connectors;
+  row.connectors.length ? row.connectors.filter(link => connectorInWindow(link, window.start, window.end)) : row.connectors;
 
 /** Keep only the current window's members, never a closure over the previous board. */
 function windowMembers(source: GanttRow, window: SingleResourceWindow, key: string, before?: GanttRow): GanttRow {
