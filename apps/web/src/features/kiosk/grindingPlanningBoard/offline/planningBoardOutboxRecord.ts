@@ -14,7 +14,7 @@ import { boardPrefix, isLost, OUTBOX_DB, readOrStartOver, readStored, retryLost,
 import type { Delta } from './planningBoardDifference';
 import type { OutboxData, PairParts } from './planningBoardOutbox';
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
-import type { DBSchema, IDBPTransaction } from 'idb';
+import type { DBSchema, IDBPDatabase, IDBPTransaction } from 'idb';
 
 const empty = (): OutboxData => ({ sequence: 0, operations: [], bases: {} });
 // Older tabs may write without changing the marker.
@@ -137,9 +137,37 @@ async function writeRecord(store: Store, device: string, data: OutboxData, previ
 
 export function openOutbox(devicePartition: string, changed: (data: OutboxData) => void,
   validProcess: (op: OutboxData['operations'][number]) => boolean, writeSplitRecord?: boolean) {
-  const db = openDB<OutboxDB>(OUTBOX_DB, 1, {
-    upgrade(database) { if (!database.objectStoreNames.contains('devices')) database.createObjectStore('devices'); }
-  });
+  let closed = false;
+  let connection: Promise<IDBPDatabase<OutboxDB>> | undefined;
+  function connect() {
+    if (closed) return Promise.reject(new DOMException('The outbox is closed', 'InvalidStateError'));
+    if (!connection) {
+      const release = () => { if (connection === opening) connection = undefined; };
+      const opening = openDB<OutboxDB>(OUTBOX_DB, 1, {
+        upgrade(database) { if (!database.objectStoreNames.contains('devices')) database.createObjectStore('devices'); },
+        // The browser can drop the connection. The next read or write opens another.
+        terminated: release
+      }).catch((error: unknown) => { release(); throw error; });
+      connection = opening;
+    }
+    return connection;
+  }
+  async function begin<Mode extends 'readonly' | 'readwrite' = 'readonly'>(mode?: Mode, options?: IDBTransactionOptions) {
+    const start = (database: IDBPDatabase<OutboxDB>) => ({ database, tx: database.transaction('devices', mode, options) });
+    const opened = connect();
+    const database = await opened;
+    try { return start(database); }
+    catch (error) {
+      // The connection was dropped before `terminated` arrived. No transaction exists yet, so nothing can be applied twice.
+      if (closed || !(error instanceof DOMException) || error.name !== 'InvalidStateError') throw error;
+      if (connection === opened) connection = undefined;
+      return start(await connect());
+    }
+  }
+  async function close() {
+    closed = true;
+    (await connection?.catch(() => undefined))?.close();
+  }
   const versionKey = 'outbox-version:' + devicePartition;
   let cached: { version: string | undefined; data: OutboxData; readAt: number } | undefined;
   let latest: OutboxData | undefined;
@@ -169,17 +197,18 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
     } catch { checker = undefined; /* Not available. The next full read checks again. */ }
   }
   async function retryBoard(key: string) {
-    const database = await db;
-    const retry = () => readStored(database.transaction('devices'), key);
+    const retry = async () => readStored((await begin()).tx, key);
     const result = await retryLost<Awaited<ReturnType<typeof retry>>>({ lost: true }, retry);
     if (result.lost) confirmedLost.add(key);
     return result.value;
   }
-  async function read(poll = true) {
+  async function read(poll = true, retried = false): Promise<OutboxData> {
     const expired = !!cached && needsFullRead(cached);
     if (expired) cached = undefined;
-    const database = await db;
+    const { database, tx } = await begin('readonly', { durability: 'strict' });
+    let first: typeof tx | undefined = tx;
     let invalid = false;
+    let refused: unknown;
     async function expand(value: StoredRecord | string | undefined, store?: Pick<Store, 'get'> & { getKey(key: string): Promise<unknown> }) {
       if (invalidRecord(value)) {
         invalid = true;
@@ -193,8 +222,8 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
             store = undefined; // Chromium aborted the transaction.
           }
         } else {
-          const first = await readStored(database.transaction('devices'), key);
-          if (!first.lost) return first.value;
+          const stored = await readStored((await begin()).tx, key);
+          if (!stored.lost) return stored.value;
         }
         return retryBoard(key);
       }, async key => {
@@ -207,9 +236,23 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
         }
       }, latest);
     }
-    const { value, version, reused, versionLost } = await readOrStartOver<StoredRecord>(
-      mode => database.transaction('devices', mode, { durability: 'strict' }), devicePartition, empty(),
-      () => reportKioskException('window_error', new Error('Planning board outbox lost')), versionKey, { expand, cached: poll || cached?.version ? cached : undefined });
+    let stored;
+    try {
+      stored = await readOrStartOver<StoredRecord>(
+        mode => {
+          try {
+            const opened = first ?? database.transaction('devices', mode, { durability: 'strict' });
+            first = undefined;
+            return opened;
+          } catch (error) { refused = error; throw error; }
+        }, devicePartition, empty(),
+        () => reportKioskException('window_error', new Error('Planning board outbox lost')), versionKey, { expand, cached: poll || cached?.version ? cached : undefined });
+    } catch (error) {
+      // Dropped while waiting to read a damaged value again. No transaction was made, so start over once.
+      if (retried || closed || error !== refused || !(error instanceof DOMException) || error.name !== 'InvalidStateError') throw error;
+      return read(poll, true);
+    }
+    const { value, version, reused, versionLost } = stored;
     if (reused) return value as OutboxData;
     const data = await expand(value);
     if (expired) checkBoards(data);
@@ -233,7 +276,7 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
   async function save(update?: (data: OutboxData) => void, checked = new Map<string, StoredRecord | string | undefined>()): Promise<OutboxData> {
     let unreadable: string | undefined;
     const expired = !!cached && needsFullRead(cached);
-    const tx = (await db).transaction('devices', 'readwrite', { durability: 'strict' });
+    const { tx } = await begin('readwrite', { durability: 'strict' });
     try {
       const marker = update && cached?.version ? await tx.store.get(versionKey) : undefined;
       const previous = cached?.version && cached.version === marker && !needsFullRead(cached) ? cached : undefined;
@@ -274,5 +317,5 @@ export function openOutbox(devicePartition: string, changed: (data: OutboxData) 
       throw error;
     }
   }
-  return { db, read, commit };
+  return { begin, close, read, commit };
 }

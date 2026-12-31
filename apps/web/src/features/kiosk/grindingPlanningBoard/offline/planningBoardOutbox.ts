@@ -227,7 +227,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
 }) {
   type Check = { started: number; generation?: number; answer: Promise<boolean>; apply?: () => void };
   const checks = new WeakMap<OutboxData, Check>();
-  const { db, read, commit } = openOutbox(devicePartition, options.changed, validProcess, options.writeSplitRecord);
+  const { begin, close, read, commit } = openOutbox(devicePartition, options.changed, validProcess, options.writeSplitRecord);
   async function enqueue(input: Confirmed & Request & RestoreDisplay & { targetIds: string[] }, prepare?: (op: Operation) => Promise<unknown> | undefined): Promise<void> {
     const { board: source, completionFilter, dueSource, ...fields } = input;
     const request = structuredClone(fields);
@@ -580,10 +580,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   });
   const partsKey = (site: string, plant: string) => 'pair-parts:' + JSON.stringify([devicePartition, site, plant]);
   async function savePairParts(site: string, plant: string, parts: PairParts) {
-    await (await db).put('devices', parts, partsKey(site, plant));
+    await begin('readwrite').then(({ tx }) => Promise.all([tx.store.put(parts, partsKey(site, plant)), tx.done]));
   }
   async function readPairParts(site: string, plant: string) {
-    const parts = await (await db).get('devices', partsKey(site, plant));
+    const parts = await (await begin()).tx.store.get(partsKey(site, plant));
     return Array.isArray(parts) ? parts : [];
   }
   const saveMinutes = (value: NonNullable<PieceData['resourceMinutes']>[string]) => commit(d => {
@@ -611,5 +611,5 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   const restoreBase = (key: string, board: Board) => commit(d => {
     if (!d.bases[key] && d.operations.some(op => scopeKey(op) === key)) d.bases[key] = board;
   });
-  return { restoreBase, saveCapacity, saveGroups, saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
+  return { restoreBase, saveCapacity, saveGroups, saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close };
 }
