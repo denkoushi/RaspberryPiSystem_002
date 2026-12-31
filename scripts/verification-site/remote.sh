@@ -37,6 +37,8 @@ BROWSER_IMAGE=localhost/kenshoba-browser:2
 IMPORTER=$P-importer # 取り込み役の箱。あるあいだは up と follow が立て直さない
 SPEC=5   # 箱の作り方を変えたら上げる(古い pod・DB の箱を作り直す印)。/dev/shm は pod の全部の箱で共有(1536m)で、箱ごとの --shm-size は効かない
 LOG_OPTS=(--log-driver k8s-file --log-opt max-size=20m) # 記録は ~ の中に置く
+KEEP_CACHE_MB=20000 # イメージ作りの作業データの上限。超えた分は、使っていない物から消える
+KEEP_DOWN_DBS=3     # 止めてある番号(2〜20)の DB を残す数。1つ 8〜12GB
 [[ $SITE == 1 ]] || LOG_OPTS+=(--cpu-shares 128) # 2 以上は、混んだら 1 とほかの仕事に CPU を譲る
 STORAGE_DIRS=(photos voice-eval knowledge-assets procedure-materials procedure-videos assembly-check-sheet-sources
   knowledge-git thumbnails pdfs pdf-pages signage-rendered part-measurement-drawings part-measurement-drawings-derivatives
@@ -232,6 +234,8 @@ build_images() { # junban の中で動く。tsukuru.sh と同じ作り方(本番
     echo "$k $((SECONDS - t))秒"
   done
   rm -rf "${K:?}/src/$sha"
+  # BuildKit が自分で行う片付けは、組み立ての後すぐ箱を止めるので当てにできない。止める前に毎回ここで上限まで減らす
+  podman exec kenshoba-buildkit buildctl prune --keep-storage $KEEP_CACHE_MB >/dev/null || echo "[kenshoba] 作業データを減らせませんでした(イメージはできています)" >&2
 }
 
 images_ready() { podman image exists "localhost/kenshoba-api:$1" && podman image exists "localhost/kenshoba-web:$1"; }
@@ -276,6 +280,24 @@ prune_images() { # 新しい3世代だけ残す(kenshoba-api と kenshoba-web �
       while read -r tag; do
         [[ " ${used//$'\n'/ } " == *" $tag "* ]] || podman rmi "localhost/kenshoba-$repo:$tag" >/dev/null 2>&1 || true
       done
+  done
+}
+
+# 止めてある番号の DB は、最後に使った KEEP_DOWN_DBS 個だけ残す。消した番号の次の up は、写しから作り直す。
+# 1 番と、pod がある番号と、lock を取られている番号(立てている途中など)は消さない。箱が使っている volume は podman も断る
+prune_volumes() {
+  local n sk kept=0
+  for n in $(podman volume ls -q | sed -nE 's/^kenshoba([2-9]|1[0-9]|20)-pg$/\1/p' |
+    while read -r n; do
+      podman pod exists "kenshoba$n" || echo "$(stat -c %Y "$K/sites/$n/lock" 2>/dev/null || echo 0) $n" # lock の時刻 = 最後に up・run・data・down をした時刻
+    done | sort -rn | cut -d' ' -f2); do
+    ((++kept > KEEP_DOWN_DBS)) || continue
+    sk=$K/sites/$n
+    mkdir -p "$sk"
+    (
+      flock -n 8 && ! podman pod exists "kenshoba$n" && podman volume rm "kenshoba$n-pg" >/dev/null &&
+        rm -f "$sk/dump-loaded" && echo "[kenshoba] 使っていない $n 番の DB を消しました(次の up で写しから作り直します)"
+    ) 8>>"$sk/lock" || true
   done
 }
 
@@ -567,7 +589,8 @@ cmd_down() {
   keep_api_log
   podman pod rm -f $POD >/dev/null 2>&1 || true
   rm -f "$SK/state.json"
-  echo "[kenshoba] 箱と pod を消しました(volume・イメージ・写しは残してあります)"
+  echo "[kenshoba] 箱と pod を消しました(イメージ・写しと、最後に使った${KEEP_DOWN_DBS}つの番号の DB は残します)"
+  prune_volumes
 }
 
 # ---- 見る ----
