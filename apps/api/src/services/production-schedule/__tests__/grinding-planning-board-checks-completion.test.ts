@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   state: { id: 'board', version: 0, seibanOrder: ['A', 'B', 'C', 'D', 'E', 'F'], uncheckedFseibans: null as string[] | null },
   rows: [] as { id: string; rowData: Record<string, string> }[],
   details: new Map(),
-  update: vi.fn(), transaction: vi.fn(), readWinners: vi.fn(),
+  update: vi.fn(), transaction: vi.fn(), readWinners: vi.fn(), readOpen: vi.fn(),
   minutes: vi.fn().mockResolvedValue([]), missing: vi.fn().mockResolvedValue([])
 }));
 vi.mock('../missing-standard-hours-process.js', async (original) => ({
@@ -36,6 +36,7 @@ vi.mock('../../../lib/prisma.js', () => {
 vi.mock('../grinding-planning-board/source.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../grinding-planning-board/source.js')>(),
   readWinnerRowsByFseibans: mocks.readWinners,
+  readFseibansWithOpenRow: mocks.readOpen,
   readRowDetails: vi.fn(async () => mocks.details)
 }));
 vi.mock('../sessaku-pieces/piece-key.js', async (importOriginal) => ({
@@ -68,6 +69,7 @@ beforeEach(() => {
   mocks.rows = []; mocks.details = new Map(); mocks.missing.mockResolvedValue([]);
   mocks.minutes.mockResolvedValue([]);
   mocks.readWinners.mockImplementation(async () => mocks.rows);
+  mocks.readOpen.mockImplementation(async () => new Set());
   mocks.transaction.mockImplementation(async (fn, _options, client) => fn(client));
   mocks.update.mockImplementation(async ({ data }) => {
     mocks.state = { ...mocks.state, ...data, version: mocks.state.version + 1 };
@@ -252,6 +254,14 @@ describe('post-ingest completion pruning', () => {
     expect(mocks.cutting).toMatchObject({ seibanOrder: ['F', 'C'], uncheckedFseibans: ['F'] });
     expect(mocks.state.version).toBe(1);
     expect(mocks.transaction.mock.calls[0][1]).toEqual({ isolationLevel: 'ReadCommitted' });
+  });
+  it('neither reads nor removes a seiban already returned as having an open row', async () => {
+    process('1', 'A', '305', true); process('2', 'B', '305', true);
+    mocks.readOpen.mockResolvedValue(new Set(['B']));
+    mocks.readWinners.mockImplementation(async (_client, order: string[]) => mocks.rows.filter((row) => order.includes(row.rowData.FSEIBAN!)));
+    await pruneCompletedGrindingPlanningBoardSeibans();
+    expect(mocks.readWinners.mock.calls.map((call) => call[1])).toEqual([['A', 'C', 'D', 'E', 'F']]);
+    expect(mocks.state.seibanOrder).toEqual(['B', 'C', 'D', 'E', 'F']);
   });
   it('keeps a seiban with another unfinished part or missing completion detail', async () => {
     process('1', 'A', '305', true); process('2', 'A', '305', false, false, 'OTHER');

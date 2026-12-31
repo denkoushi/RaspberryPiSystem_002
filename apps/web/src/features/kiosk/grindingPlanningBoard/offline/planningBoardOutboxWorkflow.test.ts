@@ -267,6 +267,64 @@ it('projects registration and checks, arrivals and cancellation, and rebases a c
   expect(stored!.operations).toEqual([]);
 });
 
+const row = (itemId: string, extra: object) => ({ ...ref, itemId, version: 0, fseiban: 'F', processOrder: '10', isCompleted: false, arrived: true, ...extra });
+const withItems = (items: object[]) => ({ ...base, board: { ...base.board, items } }) as unknown as Confirmed;
+const arrivalOp = (itemId: string, recorded: boolean) => ({ operationType: 'arrival' as const, payload: { ...ref, itemId, recorded } });
+
+it('recomputes the pair wait after an offline arrival and its cancel, and after the send', async () => {
+  const pair = withItems([row('a', { fhincd: 'A', pairPartCode: 'B', waitingForPair: true }),
+    row('b', { fhincd: 'B', pairPartCode: 'A', waitingForPair: false, arrived: false, arrivedWithoutManual: false }),
+    row('c', { fhincd: 'C', pairPartCode: 'Z', waitingForPair: true })]);
+  const waiting = async () => project(pair, (await create().read()).operations).items.map(i => i.waitingForPair);
+  await create().enqueue({ ...pair, ...arrivalOp('b', true), targetIds: ['b'] });
+  expect(await waiting()).toEqual([false, false, true]);
+  await create().enqueue({ ...pair, ...arrivalOp('b', false), targetIds: ['b'] });
+  expect(await waiting()).toEqual([true, false, true]);
+  stored = undefined;
+  send.mockImplementation(async (op, board) => ({ sourceRevision: 's1', items: project({ ...pair, board }, [op]).items.filter(i => i.itemId === 'b') }));
+  await create().enqueue({ ...pair, operationType: 'arrival', payload: { ...ref, itemId: 'b', recorded: true, expectedManualArrivalDate: null }, targetIds: ['b'] });
+  await create().replay();
+  const sent = (await create().read()).bases[scopeKey(base)].items;
+  expect(sent.map(i => i.waitingForPair)).toEqual([false, false, true]);
+});
+
+it('does not count a cutting row of the counterpart part as arrived', async () => {
+  const pair = withItems([row('a', { fhincd: 'A', pairPartCode: 'B', waitingForPair: false }),
+    row('b', { fhincd: 'B', pairPartCode: 'A', waitingForPair: false, originalResourceCd: '305', manualArrivalDate: '2026-12-29', arrivedWithoutManual: false }),
+    row('cut', { fhincd: 'B', originalResourceCd: '021' })]);
+  pair.board.resourceCategories = { '305': 'grinding', '021': 'cutting' };
+  await create().enqueue({ ...pair, ...arrivalOp('b', false), targetIds: ['b'] });
+  expect(project(pair, (await create().read()).operations).items[0].waitingForPair).toBe(true);
+});
+
+it('does not wait for a counterpart without standard hours', async () => {
+  const pair = withItems([row('a', { fhincd: 'A', pairPartCode: 'B', waitingForPair: false, arrived: false }),
+    row('b', { fhincd: 'B', standardHoursMissing: true, arrived: false })]);
+  await create().enqueue({ ...pair, ...arrivalOp('a', true), targetIds: ['a'] });
+  expect(project(pair, (await create().read()).operations).items[0]).toMatchObject({ arrived: true, waitingForPair: false });
+});
+
+it('keeps a first process arrived after cancelling its manual arrival', async () => {
+  const first = (extra: object) => withItems([row('i', { isFirstProcess: true, ...extra })]);
+  const cancel = async (confirmed: Confirmed) => {
+    await create().enqueue({ ...confirmed, operationType: 'first-process-arrival', payload: { ...ref, state: null }, targetIds: ['i'] });
+    return project(confirmed, (await create().read()).operations).items[0].arrived;
+  };
+  expect(await cancel(first({ firstProcessState: 'arrived', arrivedWithoutManual: true }))).toBe(true);
+  stored = undefined;
+  expect(await cancel(first({ firstProcessState: 'arrived' }))).toBe(false);
+  // An older snapshot has no unmarked value, but it knows the placement.
+  stored = undefined;
+  expect(await cancel(first({ firstProcessState: 'arrived', placement: { shelves: [] } }))).toBe(true);
+});
+
+it('keeps an unmarked arrived first process arrived when marked and then cleared offline', async () => {
+  const confirmed = withItems([row('i', { isFirstProcess: true, firstProcessState: null })]);
+  for (const state of ['arrived', null] as const) await create().enqueue({ ...confirmed,
+    operationType: 'first-process-arrival', payload: { ...ref, state }, targetIds: ['i'] });
+  expect(project(confirmed, (await create().read()).operations).items[0].arrived).toBe(true);
+});
+
 it('uses the existing direct write queue when local operation is disabled', async () => {
   const save = vi.fn(async () => ({}));
   const { result, unmount } = renderHook(() => usePlanningBoardWriteQueue({ scope: 's', items: base.board.items,

@@ -9,16 +9,22 @@ import { getSendaiResourceCds } from './resource-master.service.js';
 import { planningPlantScope, type PlanningBoardPlant } from './grinding-planning-board/shared.js';
 import { prisma } from '../../lib/prisma.js';
 import { createGrindingPlanningBoardPerformance } from './grinding-planning-board-performance.js';
+import { disableJit } from './grinding-planning-board/source.js';
 import {
   PRODUCTION_SCHEDULE_DASHBOARD_ID,
   SEIBAN_MACHINE_NAME_UNREGISTERED_LABEL
 } from './constants.js';
-import { buildProductionScheduleEffectiveCompletedSql } from './production-schedule-effective-completion.sql.js';
+import {
+  buildProductionScheduleEffectiveCompletedSql,
+  productionScheduleCompletionJoinSql
+} from './production-schedule-effective-completion.sql.js';
 import { buildResourceCategoryCondition } from './production-schedule-query/filters.js';
 import { getResourceCategoryPolicy } from './policies/resource-category-policy.service.js';
 import { resolveSeibanMachineDisplayNamesBatched } from './seiban-machine-display-names.service.js';
 import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from './leaderboard/leaderboard-materialized-winner-cache.js';
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from './row-resolver/max-product-no-winner-materialization.js';
+import { buildMaxProductNoLogicalKeyPartitionExprs, buildMaxProductNoWinnerCondition } from './row-resolver/index.js';
+import { buildMaxProductNoCountedRowCondition } from './row-resolver/max-product-no-winner-spec.js';
 
 type CandidateRow = {
   fseiban: string;
@@ -64,8 +70,9 @@ export function resolveSeibanCandidateDateRange(today: string, monthsAhead = 1):
 /** The planning board offers seibans up to three months ahead, since later ones are sometimes started early. */
 export const PLANNING_BOARD_SEIBAN_CANDIDATE_MONTHS_AHEAD = 3;
 
-const dueExpression = Prisma.sql`COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate")`;
 const fseibanExpression = Prisma.sql`BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')`;
+const rowDue = Prisma.sql`COALESCE("seibanDue"."dueDate", "n"."dueDate", "supplement"."plannedEndDate")`;
+const earliestDue = Prisma.sql`MIN(${rowDue})`;
 const scheduleDueJoins = Prisma.sql`
     LEFT JOIN "ProductionScheduleRowNote" AS "n"
       ON "n"."csvDashboardRowId" = "CsvDashboardRow"."id"
@@ -81,7 +88,7 @@ const scheduleDueJoins = Prisma.sql`
 /** The seiban due when registered: the earliest due over every row of the seiban, whatever its process or plant. */
 const seibanScheduleDueCte = (baseWhere: Prisma.Sql, fseibanCondition: Prisma.Sql) => Prisma.sql`
     "scheduleDue" AS (
-      SELECT ${fseibanExpression} AS "fseiban", MIN(${dueExpression}) AS "dueDate"
+      SELECT ${fseibanExpression} AS "fseiban", ${earliestDue} AS "dueDate"
       FROM "CsvDashboardRow"
       ${scheduleDueJoins}
       WHERE ${baseWhere} AND ${fseibanExpression} ${fseibanCondition}
@@ -117,22 +124,22 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
   const { rangeStart, rangeEnd } = resolveSeibanCandidateDateRange(today, PLANNING_BOARD_SEIBAN_CANDIDATE_MONTHS_AHEAD);
   const completionFilter = params.completionFilter ?? 'incomplete';
   const perf = createGrindingPlanningBoardPerformance('grinding-planning-board/seiban-candidates');
-  const [winners, policy, sendai] = await perf.measure('baseWhereAndPolicy', () => Promise.all([
-    resolveLeaderboardMaterializedWinnersWithGenerationCache(prisma),
+  const [policy, sendai] = await perf.measure('policy', () => Promise.all([
     getResourceCategoryPolicy({ siteKey: params.siteKey }), getSendaiResourceCds()
   ]));
-  // Same membership form as the board reads; on production data it halved the cutting query (2.2s -> 1.0s).
-  const baseWhere = buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners(
-    PRODUCTION_SCHEDULE_DASHBOARD_ID, [...winners.winnerRowIds], { useCCollation: true }
-  );
   const normalizedResource = Prisma.sql`NULLIF(UPPER(BTRIM("CsvDashboardRow"."rowData"->>'FSIGENCD')), '')`;
   const excluded = policy.cuttingExcludedResourceCds.filter((cd) => !policy.grindingResourceCds.includes(cd));
   const categoryCondition = params.category === 'all'
     ? Prisma.sql`AND ${normalizedResource} IS NOT NULL ${excluded.length ? Prisma.sql`AND ${normalizedResource} NOT IN (${Prisma.join(excluded)})` : Prisma.empty}`
     : buildResourceCategoryCondition(params.category, policy);
-  const incompleteHaving = completionFilter === 'incomplete'
-    ? Prisma.sql`AND SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END) < COUNT(*)`
+  const categoryRows = Prisma.sql`(TRUE ${categoryCondition} ${planningPlantScope(sendai, params.plant).where()})`;
+  const incompleteCondition = completionFilter === 'incomplete'
+    ? Prisma.sql`AND "completedProcessCount" < "totalProcessCount"`
     : Prisma.empty;
+  const from = dateFromYmd(rangeStart);
+  const to = dateFromYmd(rangeEnd);
+  const countedRows = Prisma.sql`"CsvDashboardRow"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          AND ${Prisma.raw(buildMaxProductNoCountedRowCondition('CsvDashboardRow'))}`;
 
   // The order and shown date use the registered seiban due (readSeibanRegistrationDates): the Excel parts-complete
   // date first, else the earliest due over every row of the seiban. A seiban is offered when that date falls in
@@ -140,44 +147,70 @@ export async function getGrindingPlanningBoardSeibanCandidates(params: {
   // processes are long overdue but whose rows here are still ahead is not dropped, and its shown date is then
   // older than the window, as it is late.
   // Category and plant pick which seibans are offered and what the process counts cover.
-  const rows = await perf.measure('candidateQuery', () => prisma.$queryRaw<CandidateRow[]>(Prisma.sql`
-    WITH "grouped" AS (
-    SELECT
-      BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN') AS "fseiban",
-      MIN(${dueExpression}) AS "categoryDue",
-      SUM(CASE WHEN ${buildProductionScheduleEffectiveCompletedSql()} THEN 1 ELSE 0 END)::bigint AS "completedProcessCount",
-      COUNT(*)::bigint AS "totalProcessCount"
-    FROM "CsvDashboardRow"
-    LEFT JOIN "ProductionScheduleProgress" AS "p"
-      ON "p"."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND "p"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    LEFT JOIN "ProductionScheduleExternalCompletion" AS "ext"
-      ON "ext"."csvDashboardRowId" = "CsvDashboardRow"."id"
-      AND "ext"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
-    ${scheduleDueJoins}
-    WHERE ${baseWhere}
-      AND NULLIF(BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN'), '') IS NOT NULL
-      ${categoryCondition}
-      ${planningPlantScope(sendai, params.plant).where()}
-    GROUP BY BTRIM("CsvDashboardRow"."rowData"->>'FSEIBAN')
-    HAVING TRUE ${incompleteHaving}
-    ),
-    ${seibanScheduleDueCte(baseWhere, Prisma.sql`IN (SELECT "fseiban" FROM "grouped")`)}
-    SELECT "candidate"."fseiban", "candidate"."dueDate",
-      "candidate"."completedProcessCount", "candidate"."totalProcessCount"
-    FROM (
-      SELECT "grouped"."fseiban", COALESCE(minutes."partsCompleteDate", "scheduleDue"."dueDate") AS "dueDate",
-        COALESCE(minutes."partsCompleteDate", "grouped"."categoryDue") AS "categoryWindowDue",
-        "grouped"."completedProcessCount", "grouped"."totalProcessCount"
-      FROM "grouped"
-      LEFT JOIN "scheduleDue" USING ("fseiban")
-      LEFT JOIN "ProductionScheduleDScheduleMinutes" AS minutes
-        ON minutes."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND minutes."fseiban" = "grouped"."fseiban"
-    ) AS "candidate"
-    WHERE ("candidate"."dueDate" >= ${dateFromYmd(rangeStart)} AND "candidate"."dueDate" <= ${dateFromYmd(rangeEnd)})
-      OR ("candidate"."categoryWindowDue" >= ${dateFromYmd(rangeStart)} AND "candidate"."categoryWindowDue" <= ${dateFromYmd(rangeEnd)})
-    ORDER BY "candidate"."dueDate" ASC, "candidate"."fseiban" ASC
-  `));
+  // The planner's estimate for these reads is high enough that JIT setup alone costs 0.2-0.3s.
+  const rows = await prisma.$transaction(async (tx) => {
+    await disableJit(tx);
+    // Misses no candidate: a minimum inside the window means some row of the seiban has its due inside it. With an
+    // Excel date, that date alone decides.
+    // Start from the schedule rows, not from the dates: the board's own reads keep every schedule row in memory, but
+    // not the primary key, and looking up 32,000 rows by id read 18,000 of its pages from disk (8s on the Pi5) each
+    // time nobody had opened this list for a while.
+    const windowSeibans = await perf.measure('windowSeibans', () => tx.$queryRaw<Array<{ fseiban: string }>>(Prisma.sql`
+      SELECT "fseiban" FROM (
+        SELECT "fseiban" FROM "ProductionScheduleDScheduleMinutes"
+        WHERE "csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          AND "partsCompleteDate" >= ${from} AND "partsCompleteDate" <= ${to}
+        UNION
+        SELECT ${fseibanExpression} FROM "CsvDashboardRow"
+        ${scheduleDueJoins}
+        WHERE ${countedRows}
+        GROUP BY ${fseibanExpression}
+        HAVING BOOL_OR(${rowDue} >= ${from} AND ${rowDue} <= ${to})
+      ) AS "dated"
+      WHERE NULLIF("fseiban", '') IS NOT NULL
+    `));
+    if (windowSeibans.length === 0) return [];
+    const windowRows = Prisma.sql`${countedRows}
+          AND ${fseibanExpression} = ANY(${windowSeibans.map((row) => row.fseiban)}::text[])`;
+    // Rows sharing one order key are rare (an import before its cleanup), and looking for a preferred row per row
+    // is over half of the whole read. Find the seibans that have such rows first and pick winners only there.
+    const overlapping = await perf.measure('overlappingSeibans', () => tx.$queryRaw<Array<{ fseiban: string }>>(Prisma.sql`
+      SELECT DISTINCT ${fseibanExpression} AS "fseiban" FROM "CsvDashboardRow" WHERE ${windowRows}
+      GROUP BY ${fseibanExpression}, ${Prisma.raw(buildMaxProductNoLogicalKeyPartitionExprs('CsvDashboardRow'))} HAVING COUNT(*) > 1
+    `));
+    const winnerCondition = overlapping.length
+      ? Prisma.sql`AND (${fseibanExpression} <> ALL(${overlapping.map((row) => row.fseiban)}::text[]) OR ${buildMaxProductNoWinnerCondition('CsvDashboardRow')})`
+      : Prisma.empty;
+    return perf.measure('candidateQuery', () => tx.$queryRaw<CandidateRow[]>(Prisma.sql`
+      WITH "seibans" AS (
+        SELECT
+          ${fseibanExpression} AS "fseiban",
+          ${earliestDue} AS "scheduleDue",
+          ${earliestDue} FILTER (WHERE ${categoryRows}) AS "categoryDue",
+          COUNT(*) FILTER (WHERE ${categoryRows} AND ${buildProductionScheduleEffectiveCompletedSql()})::bigint AS "completedProcessCount",
+          COUNT(*) FILTER (WHERE ${categoryRows})::bigint AS "totalProcessCount"
+        FROM "CsvDashboardRow"
+        ${productionScheduleCompletionJoinSql}
+        ${scheduleDueJoins}
+        WHERE ${windowRows} ${winnerCondition}
+        GROUP BY ${fseibanExpression}
+      )
+      SELECT "candidate"."fseiban", "candidate"."dueDate",
+        "candidate"."completedProcessCount", "candidate"."totalProcessCount"
+      FROM (
+        SELECT "seibans"."fseiban", COALESCE(minutes."partsCompleteDate", "seibans"."scheduleDue") AS "dueDate",
+          COALESCE(minutes."partsCompleteDate", "seibans"."categoryDue") AS "categoryWindowDue",
+          "seibans"."completedProcessCount", "seibans"."totalProcessCount"
+        FROM "seibans"
+        LEFT JOIN "ProductionScheduleDScheduleMinutes" AS minutes
+          ON minutes."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID} AND minutes."fseiban" = "seibans"."fseiban"
+        WHERE "totalProcessCount" > 0 ${incompleteCondition}
+      ) AS "candidate"
+      WHERE ("candidate"."dueDate" >= ${from} AND "candidate"."dueDate" <= ${to})
+        OR ("candidate"."categoryWindowDue" >= ${from} AND "candidate"."categoryWindowDue" <= ${to})
+      ORDER BY "candidate"."dueDate" ASC, "candidate"."fseiban" ASC
+    `));
+  }, { isolationLevel: 'RepeatableRead', maxWait: 10_000, timeout: 30_000 });
 
   const machineNames = await perf.measure('machineNames', () => resolveSeibanMachineDisplayNamesBatched(rows.map((row) => row.fseiban)));
   perf.flush({ candidateCount: rows.length });

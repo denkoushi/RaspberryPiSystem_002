@@ -49,9 +49,9 @@ CI は複数ジョブに分割されている。失敗時は **どのジョブ�
 |----------|------|
 | `repo-policy` | classifierとworkflow契約。docs-only PRではこのjobだけを実行 |
 | `workspace-quality` | lint・共有package build/test・pnpm audit |
-| `api` / `api-coverage` / `web` | 対象applicationのtestとbuild。APIは全eventでcoverage付き3 shard、`api-coverage`が合算して閾値判定 |
+| `api` / `api-coverage` / `web` | 対象applicationのtestとbuild。APIは全eventでcoverage付き5 shard、`api-coverage`が合算して閾値判定 |
 | `db-infra` | Prisma migration、backup/restore、monitoring |
-| `deploy-contract` / `client` | deploy・inventory・Ansible・端末agentの隔離契約 |
+| `deploy-contract` / `client` | deploy・inventory・Ansible・端末agentの隔離契約。`deploy-contract`は`contracts`・`python-release`・`python-pi4`・`python-rest`の4つを並べて実行（Python testの分け方は`scripts/ci/deploy_contract_python_tests.py`。手元の`run-deploy-contracts-local.sh`は`--part`なしで全部実行） |
 | `docker-security` | Trivy（fs + image）とBuildx image build |
 | `e2e-smoke` / `e2e-tests` | Playwright smokeとfull E2E（3 shard）。retryで通ったflaky testはstep summaryに出る |
 | `ci-required` | 選択jobの成功と非選択jobのskipを集約する固定required check |

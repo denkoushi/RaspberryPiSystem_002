@@ -3,6 +3,8 @@ import { prisma } from '../../lib/prisma.js';
 import type { Prisma } from '@prisma/client';
 import { logger } from '../../lib/logger.js';
 import type { ColumnDefinition } from '../csv-dashboard/csv-dashboard.types.js';
+import { extractLoanIdFromEventRaw } from '../visualization/data-sources/measuring-instrument-loan-inspection/extract-loan-id-from-event-raw.js';
+import { loadCancelledLoanIdSet } from '../visualization/data-sources/measuring-instrument-loan-inspection/load-cancelled-loan-id-set.js';
 
 type ColumnMapping = Array<{ csvIndex: number; internalName: string; columnDef: ColumnDefinition }>;
 
@@ -126,6 +128,15 @@ export class MeasuringInstrumentLoanEventService {
     });
   }
 
+  /** この貸出の持出記録があるか。貸出中に管理番号が変わっても見つかるよう、貸出IDで見る */
+  async hasNfcBorrowEvent(db: Prisma.TransactionClient, loan: { id: string; borrowedAt: Date }): Promise<boolean> {
+    const event = await db.measuringInstrumentLoanEvent.findFirst({
+      where: { eventAt: loan.borrowedAt, action: '持ち出し', raw: { path: ['loanId'], equals: loan.id } },
+      select: { id: true },
+    });
+    return event !== null;
+  }
+
   async getTodayBorrowedRowsJst(): Promise<Array<Record<string, unknown>>> {
     const nowUtc = new Date();
     const jstOffset = 9 * 60 * 60 * 1000;
@@ -170,8 +181,17 @@ export class MeasuringInstrumentLoanEventService {
       }
     }
 
+    const cancelledLoanIds = await loadCancelledLoanIdSet(
+      prisma,
+      borrowEvents.map((event) => extractLoanIdFromEventRaw(event.raw)).filter((id): id is string => id !== null)
+    );
+
     return borrowEvents
       .filter((borrow) => {
+        const loanId = extractLoanIdFromEventRaw(borrow.raw);
+        if (loanId && cancelledLoanIds.has(loanId)) {
+          return false;
+        }
         const latestReturn = latestReturnMap.get(borrow.managementNumber);
         if (!latestReturn) {
           return true;

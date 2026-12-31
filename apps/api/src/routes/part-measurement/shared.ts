@@ -36,7 +36,6 @@ import type {
   PartMeasurementDrawingOcrQueuePriority
 } from '../../services/part-measurement/part-measurement-drawing-ocr.service.js';
 import type { PartMeasurementDrawingDimensionMapService } from '../../services/part-measurement/part-measurement-drawing-dimension-map.service.js';
-import type { PartMeasurementDrawingDimensionMapCandidate } from '../../services/part-measurement/part-measurement-drawing-dimension-map-candidates.js';
 
 export { templateItemSchema };
 export const processGroupSchema = apiProcessGroupSchema;
@@ -388,7 +387,8 @@ export const selfInspectionEntryIdParamsSchema = z.object({
 
 export const selfInspectionEntryIndexParamsSchema = z.object({
   id: z.string().guid(),
-  entryIndex: z.coerce.number().int().min(0).max(1999)
+  // 上限は検査方法と指示数で決まるので、ここでは決めず業務処理(assertEntryIndexAllowed)で確かめる
+  entryIndex: z.coerce.number().int().min(0)
 });
 
 export const selfInspectionEntryValueSchema = z.object({
@@ -716,29 +716,6 @@ export function serializeDrawingOcrCandidate(candidate: {
   return candidate;
 }
 
-/** 寸法マップの候補を OCR 候補と同じ形で返す（画面は 1 つの候補行で扱う）。 */
-export function serializeDrawingDimensionMapCandidate(candidate: PartMeasurementDrawingDimensionMapCandidate) {
-  return {
-    valueText: candidate.valueText,
-    rawText: candidate.dimensionText,
-    confidence: null,
-    score: candidate.distanceRatio,
-    distanceRatio: candidate.distanceRatio,
-    xRatio: candidate.xRatio,
-    yRatio: candidate.yRatio,
-    widthRatio: 0,
-    heightRatio: 0,
-    passKind: 'full' as const,
-    preprocessKind: 'raw' as const,
-    rotation: 0,
-    source: 'dimensionMap' as const,
-    dimensionText: candidate.dimensionText,
-    dimensionKind: candidate.kind,
-    suggestedUpperTolerance: candidate.suggestedUpperTolerance,
-    suggestedLowerTolerance: candidate.suggestedLowerTolerance
-  };
-}
-
 export function serializeTemplateScope(scope: string): 'three_key' | 'fhincd_resource' | 'fhinmei_only' {
   if (scope === 'FHINCD_RESOURCE') return 'fhincd_resource';
   if (scope === 'FHINMEI_ONLY') return 'fhinmei_only';
@@ -912,10 +889,12 @@ export function serializeSelfInspectionPaperReportForPrint(report: {
   updatedAt: Date;
   template: Parameters<typeof serializeTemplate>[0];
   pages: Array<Parameters<typeof serializeSelfInspectionPaperReportPage>[0]>;
+  session: { resourceCd: string };
 }) {
   return {
     report: {
       ...serializeSelfInspectionPaperReport(report),
+      resourceCd: report.session.resourceCd,
       pages: report.pages.map(serializeSelfInspectionPaperReportPage)
     },
     template: serializeTemplate({

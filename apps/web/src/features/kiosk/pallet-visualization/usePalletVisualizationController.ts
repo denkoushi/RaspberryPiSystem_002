@@ -17,7 +17,10 @@ import { usePalletOfflineQueue } from './offline/usePalletOfflineQueue';
 import { PALLET_VIZ_SELECTED_MACHINE_LS_KEY } from './palletVisualizationStorage';
 import { mapPalletVisualizationDtoToListItem } from './palletVizListItemMapping';
 
+import type { PalletRequest } from './offline/palletQueueRequest';
 import type { PalletVizListItem } from './palletVizListItem';
+
+type PalletTarget = Pick<PalletRequest, 'machineCd' | 'palletNo' | 'clientKey'>;
 
 function mapItemsToListItems(items: PalletVisualizationItemDto[]): PalletVizListItem[] {
   return items.map(mapPalletVisualizationDtoToListItem);
@@ -130,36 +133,38 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
     void queryClient.invalidateQueries({ queryKey: palletVisualizationQueryKeys.kioskBoard(clientKey) });
   }, [queryClient, clientKey]);
 
+  // オフライン保留中に画面が切り替わっても、送信とエラー表示は操作時の対象を使う。
+  const currentTarget = useCallback((no = palletNo): PalletTarget => ({
+    machineCd: selectedCd, palletNo: no, clientKey,
+  }), [selectedCd, palletNo, clientKey]);
   const addMutation = useMutation({
-    mutationFn: (input: { barcode: string; palletNoOverride?: number }) =>
+    mutationFn: ({ barcode, clientKey, ...pallet }: PalletTarget & { barcode: string }) =>
       offline.submit({
-        route: 'add', machineCd: selectedCd, palletNo: input.palletNoOverride ?? palletNo, clientKey,
-        body: { machineCd: selectedCd, palletNo: input.palletNoOverride ?? palletNo, manufacturingOrderBarcodeRaw: input.barcode },
+        route: 'add', ...pallet, clientKey,
+        body: { ...pallet, manufacturingOrderBarcodeRaw: barcode },
       }),
     onSuccess: () => {
       void invalidateBoard();
     },
   });
 
+  const onItemChanged = (_: unknown, { itemId }: { itemId: string }) => {
+    setSelectedItemId(current => current === itemId ? null : current);
+    invalidateBoard();
+  };
   const replaceMutation = useMutation({
-    mutationFn: ({ itemId, barcode }: { itemId: string; barcode: string }) =>
-      offline.submit({ route: 'replace', machineCd: selectedCd, palletNo, clientKey, itemId, body: { manufacturingOrderBarcodeRaw: barcode } }),
-    onSuccess: () => {
-      setSelectedItemId(null);
-      void invalidateBoard();
-    },
+    mutationFn: ({ barcode, ...target }: PalletTarget & { itemId: string; barcode: string }) =>
+      offline.submit({ route: 'replace', ...target, body: { manufacturingOrderBarcodeRaw: barcode } }),
+    onSuccess: onItemChanged,
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (itemId: string) => deleteKioskPalletVisualizationItem(itemId, clientKey),
-    onSuccess: () => {
-      setSelectedItemId(null);
-      void invalidateBoard();
-    },
+    mutationFn: ({ itemId, clientKey }: PalletTarget & { itemId: string }) => deleteKioskPalletVisualizationItem(itemId, clientKey),
+    onSuccess: onItemChanged,
   });
 
   const clearMutation = useMutation({
-    mutationFn: () => clearKioskPalletVisualizationPallet(selectedCd, palletNo, clientKey),
+    mutationFn: ({ machineCd, palletNo, clientKey }: PalletTarget) => clearKioskPalletVisualizationPallet(machineCd, palletNo, clientKey),
     onSuccess: () => {
       void invalidateBoard();
     },
@@ -170,21 +175,21 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
       const barcode = raw.trim();
       if (!barcode) return;
       if (selectedItemId) {
-        replaceMutation.mutate({ itemId: selectedItemId, barcode });
+        replaceMutation.mutate({ ...currentTarget(), itemId: selectedItemId, barcode });
       } else {
-        addMutation.mutate({ barcode, palletNoOverride: options?.palletNo });
+        addMutation.mutate({ ...currentTarget(options?.palletNo), barcode });
       }
     },
-    [selectedItemId, addMutation, replaceMutation]
+    [selectedItemId, addMutation, replaceMutation, currentTarget]
   );
 
   const addBarcodeToPallet = useCallback(
     (raw: string, palletNoOverride: number) => {
       const barcode = raw.trim();
       if (!barcode) return;
-      addMutation.mutate({ barcode, palletNoOverride });
+      addMutation.mutate({ ...currentTarget(palletNoOverride), barcode });
     },
-    [addMutation]
+    [addMutation, currentTarget]
   );
 
   const handleScanSuccess = useCallback(
@@ -222,17 +227,21 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
   const hasPendingRequests = offline.records.some(record => record.status === 'pending' && record.machineCd === selectedCd && record.palletNo === palletNo);
 
   const deleteSelectedItem = useCallback(() => {
-    if (!hasPendingRequests && selectedItemId) deleteMutation.mutate(selectedItemId);
-  }, [selectedItemId, deleteMutation, hasPendingRequests]);
+    if (!hasPendingRequests && selectedItemId) deleteMutation.mutate({ ...currentTarget(), itemId: selectedItemId });
+  }, [selectedItemId, deleteMutation, hasPendingRequests, currentTarget]);
 
   const clearCurrentPallet = useCallback(() => {
-    if (!hasPendingRequests) clearMutation.mutate();
-  }, [clearMutation, hasPendingRequests]);
+    if (hasPendingRequests) return;
+    // 消した項目を選んだままにすると、次の読み取りが上書きになって失敗する。
+    setSelectedItemId(null);
+    clearMutation.mutate(currentTarget());
+  }, [clearMutation, hasPendingRequests, currentTarget]);
 
-  const mutationError =
-    resolveMutationError(addMutation.error) ??
-    resolveMutationError(replaceMutation.error) ??
-    null;
+  const latest = [addMutation, replaceMutation, deleteMutation, clearMutation]
+    .reduce((prev, next) => next.submittedAt > prev.submittedAt ? next : prev);
+  const mutationError = latest.variables?.machineCd === selectedCd && latest.variables.palletNo === palletNo
+    ? resolveMutationError(latest.error)
+    : null;
 
   return {
     clientKey,
@@ -258,6 +267,6 @@ export function usePalletVisualizationController(options?: UsePalletVisualizatio
     deleteSelectedItem,
     clearCurrentPallet,
     mutationError,
-    phoneMutationError: mutationError ?? resolveMutationError(deleteMutation.error) ?? resolveMutationError(clearMutation.error),
+    phoneMutationError: mutationError,
   };
 }

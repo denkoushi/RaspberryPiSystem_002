@@ -1,6 +1,11 @@
 #!/bin/bash
 # 検証場の入口(Mac から呼ぶ)。使い方:
-#   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view | run [--pace=<home|factory>] <台本> [引数…]
+# 全部の命令の前に --site N(1〜20。無ければ 1)を付けると、N 番の検証場を使う(例: site.sh --site 3 up <コミット>)。
+#   N が 2 以上のときの名前は kenshobaN、PC の置き場所は ~/kenshoba/sites/N/。follow・refresh-data・import・view は 1 番だけ。
+#   N が 2 以上の up・run・down などは、PC が混んでいるときは自動で DGX へ回る(Mac の kenshoba-auto があれば)。
+#   PC に固定するなら環境変数 KENSHOBA_ROUTE=pc を付ける。
+#   site.sh sites で、立っている番号・版・始めた時刻・流している台本を1行ずつ出す。DGX に立っている番号も続けて出す。
+#   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view [<端末名> [--yoko]] | run [--pace=<home|factory>] <台本> [引数…]
 #   | import start|once [--every 分] [--changed 行] [--kinds …] | import stop(写しの行から作った CSV を本番と同じ取り込み口へ流す)
 #   | follow(本番の版・設定に追いつく) | release(手で載せた版の使い終わり) | refresh-data(本番の新しい写しへ替える)
 # follow と refresh-data だけは本番の Pi5 を読む(名前は環境変数 VERIFICATION_PROD_HOST か ~/.config/verification-site-prod-host)。
@@ -15,9 +20,13 @@ PROD_HOST=${VERIFICATION_PROD_HOST:-$(cat "$HOME/.config/verification-site-prod-
 SSH_OPTS=(-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 export GIT_SSH_COMMAND="ssh ${SSH_OPTS[*]}"
 
+SITE=1 # --site N で替わる。N=1 のときは remote.sh へ何も足さない(今までと同じ呼び方)
 die() { echo "[kenshoba] $*" >&2; exit 1; }
+# 台本の置き場所は番号ごとに分ける(同じ所だと、別の番号の命令が流している途中の台本を入れ替える)
+bin_dir() { [[ $SITE == 1 ]] && echo kenshoba/bin || echo "kenshoba/sites/$SITE/bin"; }
 remote() { # PC の remote.sh を、引数を守ったまま呼ぶ
-  local cmd='bash ~/kenshoba/bin/remote.sh' arg
+  local cmd="bash ~/$(bin_dir)/remote.sh" arg
+  [[ $SITE == 1 ]] || cmd="$cmd --site $SITE"
   for arg in "$@"; do cmd="$cmd $(printf '%q' "$arg")"; done
   ssh "${SSH_OPTS[@]}" "$HOST" "$cmd"
 }
@@ -28,7 +37,7 @@ fail3() { echo "[kenshoba] $*" >&2; exit 3; }
 # 同じ命令が重ならないようにする(macOS に flock が無いので mkdir)。残った印は、持ち主のプロセスが居なければ外す
 ON_EXIT=''
 once() {
-  ONCE_DIR=$HOME/.cache/verification-site/$1.lock
+  ONCE_DIR=$HOME/Library/Caches/verification-site/$1.lock # ~/.cache は外付けのことがあり、launchd から書けない
   mkdir -p "$(dirname "$ONCE_DIR")"
   if ! mkdir "$ONCE_DIR" 2>/dev/null; then
     [[ -s $ONCE_DIR/pid ]] || sleep 1
@@ -43,7 +52,10 @@ once() {
   trap 'trap - EXIT; [[ -z $ON_EXIT ]] || $ON_EXIT; rm -rf "$ONCE_DIR"' EXIT
   trap 'exit 130' INT TERM HUP
 }
-sync_bin() { rsync -a --delete --exclude .DS_Store -e "ssh ${SSH_OPTS[*]}" "$HERE/" "$HOST:kenshoba/bin/"; }
+sync_bin() {
+  [[ $SITE == 1 ]] || ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p ~/$(bin_dir)"
+  rsync -a --delete --exclude .DS_Store -e "ssh ${SSH_OPTS[*]}" "$HERE/" "$HOST:$(bin_dir)/"
+}
 
 # 今の中身を一時の commit にして PC の repo.git へ送り、sha を返す(HEAD と同じ中身なら HEAD)
 snapshot() {
@@ -139,18 +151,58 @@ PY
     rel=${script#"$HERE"/}
   else # 本フォルダの外の台本は scenarios/ へ1本だけ送る
     rel=scenarios/$(basename "$script")
-    ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p ~/kenshoba/bin/scenarios'
-    rsync -a -e "ssh ${SSH_OPTS[*]}" "$script" "$HOST:kenshoba/bin/$rel"
+    ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p ~/$(bin_dir)/scenarios"
+    rsync -a -e "ssh ${SSH_OPTS[*]}" "$script" "$HOST:$(bin_dir)/$rel"
+    if [[ -f ${script%.mjs}.api.mjs ]]; then # 先に API の箱の中で流す準備も一緒に
+      rsync -a -e "ssh ${SSH_OPTS[*]}" "${script%.mjs}.api.mjs" "$HOST:$(bin_dir)/${rel%.mjs}.api.mjs"
+    fi
   fi
   remote run ${pace:+"--pace=$pace"} "$rel" "$@"
 }
 
+# 端末の形(devices.json)に名前があれば、その入口の path を出す。無ければ使える名前を示して断る
+device_path() {
+  python3 - "$HERE/devices.json" "$1" <<'PY'
+import json, sys
+devices = json.load(open(sys.argv[1]))["devices"]
+if sys.argv[2] not in devices:
+    sys.exit("[kenshoba] %s は知らない端末です(使えるのは %s)" % (sys.argv[2], " / ".join(devices)))
+print(devices[sys.argv[2]]["path"])
+PY
+}
+
+# 引数なし: Mac のブラウザで見る口を作る。<端末名>: 加えて、その端末の大きさと指の操作をまねた Chrome の窓を開く(--yoko は横向き)
 cmd_view() {
+  [[ $SITE == 1 ]] || die "view は 1 番の検証場だけです"
+  local name='' yoko='' arg path='' sock
+  for arg in "$@"; do
+    case $arg in
+      --yoko) yoko=--yoko ;;
+      -*) die "使い方: site.sh view [<端末名> [--yoko]]" ;;
+      *) [[ -z $name ]] || die "使い方: site.sh view [<端末名> [--yoko]]"; name=$arg ;;
+    esac
+  done
+  [[ -z $yoko || -n $name ]] || die "--yoko は端末名と一緒に使います(例: site.sh view aiwa --yoko)"
+  if [[ -n $name ]]; then
+    path=$(device_path "$name") || exit 1
+    command -v node >/dev/null || die "Mac に node がありません"
+  fi
   sync_bin
-  local sock
   remote _view # 開く URL と、検証用のパスワードを出す
   sock=$(ssh "${SSH_OPTS[@]}" "$HOST" 'echo ~/kenshoba/sock/web.sock')
-  exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST"
+  if [[ -z $name ]]; then
+    exec ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST"
+  fi
+  ! nc -z 127.0.0.1 4480 2>/dev/null || die "4480 番はすでに使われています(別の view が動いていませんか)"
+  ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:4480:$sock" "$HOST" &
+  VIEW_SSH_PID=$! # local にすると、関数を抜けた後の trap から見えず、口が残る
+  trap 'kill "$VIEW_SSH_PID" 2>/dev/null || true' EXIT # 窓を閉じても Ctrl-C でも、ssh の口を残さない
+  trap 'exit 130' INT TERM HUP
+  until nc -z 127.0.0.1 4480 2>/dev/null; do
+    kill -0 "$VIEW_SSH_PID" 2>/dev/null || die "ssh の口を作れませんでした"
+    sleep 0.3
+  done
+  node "$HERE/view-device.mjs" --name "$name" --url "http://127.0.0.1:4480$path?clientKey=client-key-kenshoba-$name" ${yoko:+"$yoko"}
 }
 
 # ---- 本番に追いつく ----
@@ -214,7 +266,7 @@ cmd_follow() {
 
 cmd_release() { sync_bin; remote release; }
 
-# ---- 本番の写しへ替える(週1回、夜) ----
+# ---- 本番の写しへ替える(毎晩 21:30 JST) ----
 # 送り元の命令。VERIFICATION_DUMP_SOURCE があればそれ(試し用)。本番の pg_dump は、$1 秒で止め、$2 を application_name にする
 dump_source() {
   if [[ -n ${VERIFICATION_DUMP_SOURCE:-} ]]; then
@@ -248,8 +300,11 @@ w=\"application_name='$1'\"; q \"select pg_cancel_backend(pid) from pg_stat_acti
 [ \"\$(q \"select count(*) from pg_stat_activity where \$w\")\" = 0 ] || q \"select pg_terminate_backend(pid) from pg_stat_activity where \$w\" >/dev/null" ||
     echo "[kenshoba] !!!! 本番の pg_dump の接続を止められたか確かめられませんでした($1)" >&2
 }
-part_abort() { remote _dump-abort || true; }
+part_abort() { remote _dump-abort || true; attempt_failed; }
 refresh_exit() { dump_cleanup "$APP_NAME"; part_abort; }
+attempt_failed() { remote _refresh-status attempt=failed || true; }
+DRAWINGS=skipped
+attempt_ok() { remote _refresh-status "drawings=$DRAWINGS" attempt=ok || true; } # 写しは受け取れた
 jst_secs() { local t; t=$(TZ=Asia/Tokyo date +%H:%M:%S); echo $((10#${t:0:2} * 3600 + 10#${t:3:2} * 60 + 10#${t:6:2})); }
 
 # 検査図面の画像2フォルダを、PC に無いファイルだけ送る。$1 秒以内
@@ -287,6 +342,8 @@ cmd_refresh() {
   ((left > 2400)) && left=2400 # 上限は40分。23:00 JST までには必ず終える
   APP_NAME=kenshoba-refresh-$(date +%s)-$$
   ssh "${SSH_OPTS[@]}" "$HOST" true 2>/dev/null || fail3 "PC につながりません"
+  sync_bin
+  ON_EXIT=attempt_failed # ここから先で終われば、取り直しの失敗として残す
   if [[ -z ${VERIFICATION_DUMP_SOURCE:-} ]]; then
     [[ -n $PROD_HOST ]] || die "本番の接続名を環境変数 VERIFICATION_PROD_HOST か ~/.config/verification-site-prod-host に書いてください"
     local stat load cpus clam dump
@@ -296,7 +353,6 @@ cmd_refresh() {
     ((clam == 0 && dump == 0)) || fail3 "本番で clamscan か pg_dump が動いているので、今回は流しません"
     [[ $(prod_probe '[]') == *'"maintenance":false'* ]] || fail3 "本番はメンテナンス中なので、今回は流しません"
   fi
-  sync_bin
   echo "[kenshoba] 本番の写しを受け取ります(上限 $((left / 60))分)"
   ON_EXIT=refresh_exit
   set +e
@@ -311,11 +367,18 @@ cmd_refresh() {
     fail3 "写しを受け取れませんでした(終了 ${rcs[*]})。前の写しを使い続けます"
   fi
   remote _dump-commit || fail3 "受け取った写しは使えません。前の写しを使い続けます"
-  ON_EXIT=''
+  ON_EXIT=attempt_ok
   if [[ -z ${VERIFICATION_DUMP_SOURCE:-} ]]; then
     left=$((23 * 3600 - $(jst_secs)))
-    ((left > 60)) && { sync_drawings "$left" || echo "[kenshoba] 図面の画像は送れませんでした(写しは受け取り済み)" >&2; }
+    if ((left > 60)); then
+      DRAWINGS=failed # 途中で止められたときも、送れなかったと残す
+      if sync_drawings "$left"; then DRAWINGS=ok; else
+        echo "[kenshoba] 図面の画像は送れませんでした(写しは受け取り済み)" >&2
+      fi
+    fi
   fi
+  ON_EXIT=''
+  attempt_ok
   rc=0
   remote refresh-apply || rc=$?
   return "$rc"
@@ -323,17 +386,45 @@ cmd_refresh() {
 
 main() {
   [[ -n $HOST ]] || die "PC の接続先を $HOST_FILE に1行で書いてください(利用者@住所)"
+  if [[ ${1:-} == --site ]]; then
+    SITE=${2:-}
+    [[ $SITE =~ ^([1-9]|1[0-9]|20)$ ]] || die "--site は 1〜20 です"
+    shift 2
+  fi
   local sub=${1:-}
   [[ $# -gt 0 ]] && shift
   case $sub in
-    up) cmd_up "$@" ;;
+    follow | refresh-data | import) [[ $SITE == 1 ]] || die "$sub は --site 1 だけです(本番を追う検証場は 1 番)" ;;
+  esac
+  # PC が混んだら DGX へ回す(振り分けは kenshoba-auto)。1 番は渡さない
+  local auto=${KENSHOBA_AUTO:-$HOME/tools/verification-site/auto/kenshoba-auto}
+  [[ -z ${KENSHOBA_HOST:-} && -x $auto ]] || auto= # 接続先を名指ししたときと、道具が無い Mac では使わない
+  case $sub in
+    up | run | down | status | memory | memory-compare | data)
+      if ((SITE >= 2)) && [[ -n $auto && ${KENSHOBA_ROUTE:-} != pc ]]; then
+        exec "$auto" _site "$HERE/site.sh" "$SITE" "$sub" "$@"
+      fi
+      ;;
+  esac
+  case $sub in
+    up)
+      cmd_up "$@"
+      # PC に立った番号は、前に DGX へ回した記録を消す(続く run などが DGX の古い版へ行かないように)
+      if [[ -n $auto ]] && ((SITE >= 2)); then "$auto" _forget "$SITE" || true; fi
+      ;;
     run) cmd_run "$@" ;;
-    view) cmd_view ;;
+    view) cmd_view "$@" ;;
     down | status | memory | memory-compare | import | data) sync_bin; remote "$sub" "$@" ;;
+    sites)
+      sync_bin
+      remote sites "$@"
+      # DGX に立っている番号。PC に固定していても出す(空いていると思って重ねて立てないように)
+      [[ -z $auto ]] || "$auto" _sites || echo "[kenshoba] DGX に立っている番号は確かめられませんでした" >&2
+      ;;
     follow) cmd_follow ;;
     release) cmd_release ;;
     refresh-data) cmd_refresh ;;
-    *) die "使い方: site.sh up|down|status|memory|memory-compare|import|data|view|run|follow|release|refresh-data" ;;
+    *) die "使い方: site.sh [--site N] up|down|status|sites|memory|memory-compare|import|data|view|run|follow|release|refresh-data" ;;
   esac
 }
 main "$@"

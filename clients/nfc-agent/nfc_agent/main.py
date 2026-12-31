@@ -41,13 +41,11 @@ class WebSocketManager:
     async def broadcast(self, message: Dict[str, Any]) -> bool:
         delivered = False
         dead: list[WebSocket] = []
-        for websocket in self.connections:
+        for websocket in self.connections.copy():
             try:
                 await websocket.send_json(message)
                 delivered = True
-            except RuntimeError:
-                dead.append(websocket)
-            except WebSocketDisconnect:
+            except (RuntimeError, WebSocketDisconnect, OSError):
                 dead.append(websocket)
         for websocket in dead:
             await self.disconnect(websocket)
@@ -123,6 +121,8 @@ def create_app(
             while True:
                 await websocket.receive_text()
         except WebSocketDisconnect:
+            pass
+        finally:
             await event_manager.disconnect(websocket)
 
     return app

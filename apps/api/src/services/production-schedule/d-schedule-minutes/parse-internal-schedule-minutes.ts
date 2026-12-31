@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { assertZipExpansionWithinBudget } from '../../../lib/zip-expansion-budget.js';
 
-import { calendarDate, cellText, formulaWithoutResult, inferDate, normalize, plausibleDate, readDate } from './date-cell.js';
+import { calendarDate, cellText, formulaWithoutResult, inferDate, normalize, plausibleDate, readDate, seibanText } from './date-cell.js';
 import type { DScheduleMinutesBlock, DScheduleMinutesParseResult, DScheduleMinutesWarning } from './parse-d-schedule-minutes.js';
 
 function readPartsDate(cell: ExcelJS.Cell, meetingDate: string, date1904: boolean | undefined, onAmbiguous: () => void) {
@@ -51,7 +51,52 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   if (!selected) return fatal('MISSING_HEADERS');
   const { sheet } = selected;
   const compact = (cell: ExcelJS.Cell) => normalize(cellText(cell)).replace(/\s+/g, '');
-  let columns: { seiban: number; parts: number } | undefined;
+  const seibanPattern = /^([A-Z0-9]{8})(?=$|[\s(])(.*)$/s;
+  const sectionCellText = (cell: ExcelJS.Cell) => cell.master.address === cell.address ? seibanText(cell) : '';
+  const isSectionKey = (text: string, purpose: 'inherit' | 'warn', hasOtherValue = false) => {
+    const key = seibanPattern.exec(text)?.[1];
+    if (purpose === 'inherit') return Boolean(key);
+    // A short identifier or a date-like number needs a second value to suggest a skipped data row.
+    if (!key) return hasOtherValue && /^[A-Z0-9]{7}$/.test(text) && /\d/.test(text);
+    const ymd = key.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (ymd && meetingDate) {
+      const date = calendarDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+      if (date && plausibleDate(date, meetingDate)) return hasOtherValue;
+    }
+    return true;
+  };
+  const sectionPattern = /^【.*】$/;
+  const headersAt = (row: ExcelJS.Row) => {
+    const headers = new Map<string, number>();
+    let duplicate = false;
+    row.eachCell((cell, column) => {
+      const label = compact(cell);
+      if (label !== '製番' && label !== '部品') return;
+      if (headers.has(label)) duplicate = true;
+      headers.set(label, column);
+    });
+    return { seiban: headers.get('製番'), parts: headers.get('部品'), duplicate };
+  };
+  type Columns = { seiban: number; parts: number };
+  let columns: Columns | undefined;
+  // Only this subsection omits its header. Both surrounding tables must agree on the layout.
+  const continuesTable = (row: number, previous: Columns) => {
+    if (row >= sheet.rowCount || sheet.getRow(row + 1).hidden) return false;
+    const firstKey = sheet.getCell(row + 1, previous.seiban);
+    if (!isSectionKey(sectionCellText(firstKey), 'inherit')) return false;
+    const matchesNearestHeader = (step: -1 | 1) => {
+      for (let index = row + step; index >= 1 && index <= sheet.rowCount; index += step) {
+        if (sectionPattern.test(compact(sheet.getCell(index, 1)))) return false;
+        const current = sheet.getRow(index);
+        const header = headersAt(current);
+        if (header.seiban || header.parts) {
+          return !current.hidden && !header.duplicate && header.seiban === previous.seiban && header.parts === previous.parts;
+        }
+      }
+      return false;
+    };
+    return matchesNearestHeader(-1) && matchesNearestHeader(1);
+  };
   const blocks: DScheduleMinutesBlock[] = [];
   const warn = (code: string, seiban: string | null, cell: ExcelJS.Cell) => {
     warnings.push({ code, seiban, cell: cell.address, rawText: cellText(cell) || null });
@@ -61,24 +106,49 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   const meetingDate = b1 instanceof Date && Number.isFinite(b1.getTime()) ? b1.toISOString().slice(0, 10)
     : receivedAt ? (filenameMMDD ? dateFromMMDD(filenameMMDD, receivedAt) : null) ?? selected.date : null;
   let headerFound = false;
+  let pendingSection: { cell: ExcelJS.Cell; hasContent: boolean; hasKey: boolean } | undefined;
+  const finishSection = (beforeHeader: boolean) => {
+    // Notes can precede a section's own header. A skipped key still matters even if a new table follows.
+    if (pendingSection && (beforeHeader ? pendingSection.hasKey : pendingSection.hasContent)) {
+      warn('UNREADABLE_SECTION', null, pendingSection.cell);
+    }
+    pendingSection = undefined;
+  };
   for (let row = 1; row <= sheet.rowCount; row++) {
     const current = sheet.getRow(row);
     if (current.hidden) continue;
-    const headers = new Map<string, number>();
-    current.eachCell((cell, column) => { headers.set(compact(cell), column); });
-    if (headers.has('製番') && headers.has('部品')) {
-      columns = { seiban: headers.get('製番')!, parts: headers.get('部品')! };
+    const { seiban, parts } = headersAt(current);
+    if (seiban && parts) {
+      finishSection(true);
+      columns = { seiban, parts };
       headerFound = true;
       continue;
     }
-    // Section rows reset the previous header, so data never inherits another section's columns.
-    if (/^【.*】$/.test(compact(sheet.getCell(row, 1)))) { columns = undefined; continue; }
+    const sectionCell = sheet.getCell(row, 1);
+    const section = compact(sectionCell);
+    if (sectionPattern.test(section)) {
+      finishSection(false);
+      const outsourced = section === '【外注組立】';
+      if (!outsourced || !columns || !continuesTable(row, columns)) columns = undefined;
+      if (outsourced && !columns) pendingSection = { cell: sectionCell, hasContent: false, hasKey: false };
+      continue;
+    }
+    if (pendingSection && !pendingSection.hasKey && current.hasValues) {
+      // Recognize a possible data row for the warning only. Never infer column positions from it.
+      const values: string[] = [];
+      current.eachCell((cell) => {
+        const text = sectionCellText(cell);
+        if (text) values.push(text);
+      });
+      pendingSection.hasContent ||= values.length > 0;
+      pendingSection.hasKey = values.some((text) => isSectionKey(text, 'warn', values.length > 1));
+    }
     if (!columns || !meetingDate) continue;
     const seibanCell = sheet.getCell(row, columns.seiban);
-    const text = normalize(cellText(seibanCell)).toUpperCase();
+    const text = seibanText(seibanCell);
     if (!text) continue;
     if (formulaWithoutResult(seibanCell)) { warn('FORMULA_NO_RESULT', null, seibanCell); continue; }
-    const match = text.match(/^([A-Z0-9]{8})(?=$|[\s(])(.*)$/s);
+    const match = text.match(seibanPattern);
     if (!match) { warn('INVALID_SEIBAN', null, seibanCell); continue; }
     const alias = match[2].match(/^\s*\(([A-Z0-9]{8})\)$/);
     if (match[2] && !alias) warn('UNREADABLE_ALIAS', match[1], seibanCell);
@@ -107,6 +177,7 @@ export async function parseInternalScheduleMinutesXlsx(input: {
     }
     blocks.push(block);
   }
+  finishSection(false);
   if (!headerFound) return fatal('MISSING_HEADERS');
   if (!meetingDate) return fatal('NO_BASE_DATE');
   if (!blocks.length) return fatal('ZERO_BLOCKS');

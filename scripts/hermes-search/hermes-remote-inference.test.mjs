@@ -68,3 +68,11 @@ test('local readiness and number-route startup do not request Spark compute',asy
  await client.dispose(); client.stop();
  await assert.rejects(client.expandQuery(),/disabled/);
 });
+
+test('an empty proxy response rejects the inference request without crashing the worker', async t => {
+ const proxy=http.createServer((req,res)=>res.writeHead(204).end());
+ await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
+ t.after(()=>proxy.close());
+ const client=new RemoteInference({...config,proxyOrigin:`http://127.0.0.1:${proxy.address().port}`});
+ await assert.rejects(client.request('embed',{}));
+});

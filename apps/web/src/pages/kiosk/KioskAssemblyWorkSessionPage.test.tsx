@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useTorqueRecordLiveRefresh } from '../../features/assembly';
+
 import { KioskAssemblyWorkSessionPage } from './KioskAssemblyWorkSessionPage';
 
 import type { AssemblyProcedureSequenceDto, AssemblyWorkSessionDto } from '../../features/assembly/types';
@@ -43,6 +45,7 @@ vi.mock('../../features/assembly', async () => {
   const actual = await vi.importActual<typeof import('../../features/assembly')>('../../features/assembly');
   return {
     ...actual,
+    useTorqueRecordLiveRefresh: vi.fn(actual.useTorqueRecordLiveRefresh),
     AssemblyProcedureCanvas: () => <div data-testid="legacy-assembly-procedure-canvas" />
   };
 });
@@ -124,6 +127,17 @@ const session: AssemblyWorkSessionDto = {
   },
   torqueRecords: [],
   restartLogs: []
+};
+
+const twoBoltSession: AssemblyWorkSessionDto = {
+  ...session,
+  template: {
+    ...session.template,
+    areas: session.template.areas.map(area => ({
+      ...area,
+      bolts: [...area.bolts, { ...area.bolts[0], id: 'bolt-2', sortOrder: 1, tighteningId: 'BOLT-2', markerNo: 2 }]
+    }))
+  }
 };
 
 const requiredSession: AssemblyWorkSessionDto = {
@@ -387,6 +401,8 @@ describe('KioskAssemblyWorkSessionPage procedure sequence', () => {
     expect(restart).toHaveClass('min-h-11', 'self-start', 'border-[#e5484d]');
     expect(restart.previousElementSibling?.previousElementSibling).toBe(screen.getByRole('heading', { name: '履歴' }));
     expect(restart.parentElement?.lastElementChild).toBe(restart);
+    const field = screen.getByPlaceholderText('トルク値');
+    fireEvent.change(field, { target: { value: '10.5' } });
     fireEvent.click(restart);
     expect(mockRestartAssemblyArea).not.toHaveBeenCalled();
     const dialog = within(screen.getByRole('dialog', { name: 'このエリアをやり直しますか？' }));
@@ -395,6 +411,8 @@ describe('KioskAssemblyWorkSessionPage procedure sequence', () => {
 
     await waitFor(() => expect(mockRestartAssemblyArea).toHaveBeenCalledExactlyOnceWith('session-1', { reason: '画面操作によるエリアやり直し' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(field).toHaveValue(''));
+    expect(screen.getByRole('button', { name: 'トルク記録' })).toBeDisabled();
   });
 
   it('does not restart when confirmation is cancelled', async () => {
@@ -789,6 +807,84 @@ describe('KioskAssemblyWorkSessionPage procedure sequence', () => {
     served = { ...served, torqueRecords: [...served.torqueRecords, ok] };
     notify('event-5');
     await waitFor(() => expect(screen.queryByText(restartMessage)).not.toBeInTheDocument());
+  });
+
+  it('audit: binds a manual retry to the displayed bolt or reloads the session after a lost response', async () => {
+    mockRecordAssemblyTorque.mockRejectedValue(new Error('応答なし'));
+    renderPage();
+    const field = await screen.findByPlaceholderText('トルク値');
+    fireEvent.change(field, { target: { value: '10.5' } });
+    const record = screen.getByRole('button', { name: 'トルク記録' });
+    const reads = mockGetAssemblyWorkSession.mock.calls.length;
+    fireEvent.click(record);
+    await screen.findByText('応答なし');
+    expect(mockRecordAssemblyTorque).toHaveBeenCalledOnce();
+    fireEvent.click(record);
+    await waitFor(() => expect(record).toBeEnabled());
+    expect(mockGetAssemblyWorkSession.mock.calls.length).toBeGreaterThan(reads);
+    expect(mockRecordAssemblyTorque.mock.calls[1][1]).toMatchObject({
+      expectedBoltId: session.currentBoltId, expectedRecordCount: 0
+    });
+  });
+
+  it.each(['bolt-2', 'bolt-1'])('clears the reading after a lost response when the server recorded it and targets %s', async boltId => {
+    mockGetAssemblyWorkSession.mockResolvedValueOnce(twoBoltSession);
+    mockRecordAssemblyTorque.mockRejectedValueOnce(new Error('応答なし'));
+    renderPage();
+    const field = await screen.findByPlaceholderText('トルク値');
+    mockGetAssemblyWorkSession.mockResolvedValueOnce({
+      ...twoBoltSession, currentBoltId: boltId,
+      torqueRecords: [{
+        id: 'record-1', templateBoltId: 'bolt-1', value: '10.5', inputSource: 'manual',
+        markerNo: 1, judgement: boltId === 'bolt-1' ? 'ng' : 'ok', recordedAt: session.startedAt
+      }]
+    });
+    fireEvent.change(field, { target: { value: '10.5' } });
+    const record = screen.getByRole('button', { name: 'トルク記録' });
+    fireEvent.click(record);
+    await screen.findByText('応答なし');
+    expect(mockGetAssemblyWorkSession).toHaveBeenCalledTimes(2);
+    expect(field).toHaveValue('');
+    expect(record).toBeDisabled();
+    expect(mockRecordAssemblyTorque).toHaveBeenCalledOnce();
+  });
+
+  it('clears a stale reading when a later session refresh changes only the bolt after reload failed', async () => {
+    mockGetAssemblyWorkSession.mockResolvedValueOnce(twoBoltSession);
+    mockRecordAssemblyTorque.mockRejectedValueOnce(new Error('応答なし'));
+    renderPage();
+    const field = await screen.findByPlaceholderText('トルク値');
+    mockGetAssemblyWorkSession.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.change(field, { target: { value: '10.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'トルク記録' }));
+    await screen.findByText('応答なし');
+    expect(field).toHaveValue('10.5');
+    const refresh = vi.mocked(useTorqueRecordLiveRefresh).mock.lastCall![0].onSessionLoaded;
+    act(() => refresh({ ...twoBoltSession }));
+    expect(field).toHaveValue('10.5');
+    act(() => refresh({ ...twoBoltSession, currentBoltId: 'bolt-2' }));
+    expect(screen.getAllByText('丸数字 2').length).toBeGreaterThan(0);
+    expect(field).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'トルク記録' })).toBeDisabled();
+  });
+
+  it('locks manual input and source until torque recording completes', async () => {
+    let finish!: () => void;
+    mockRecordAssemblyTorque.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ session, outcome: { kind: 'accepted_ok' } });
+    }));
+    renderPage();
+    const field = await screen.findByPlaceholderText('トルク値');
+    fireEvent.change(field, { target: { value: '10.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'トルク記録' }));
+    expect(mockRecordAssemblyTorque).toHaveBeenCalledWith(session.id, expect.objectContaining({ value: 10.5, source: 'manual' }));
+    expect(field).toBeDisabled();
+    expect(screen.getByDisplayValue('手入力')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'トルク記録' })).toBeDisabled();
+    await act(async () => finish());
+    expect(field).toBeEnabled();
+    expect(field).toHaveValue('');
+    expect(screen.getByDisplayValue('手入力')).toBeEnabled();
   });
 
   it('enables and highlights manual torque recording only for a valid numeric value', async () => {

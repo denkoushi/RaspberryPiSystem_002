@@ -1,6 +1,8 @@
 import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS } from '@raspi-system/shared-types';
 
 import { planningBoardItemResource } from '../planningBoardItemResource';
+import { keepReadFields } from '../planningBoardPieceOps';
+import { editRows } from '../planningBoardSeibanGroups';
 import { sharePlanningBoardItem, sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
@@ -8,8 +10,8 @@ import { openOutbox } from './planningBoardOutboxRecord';
 import { acceptSettings, isMinutesWrite, isSettings, overlaps, projectGroups, sameModelDetails, settingsVersions } from './planningBoardOutboxSettings';
 import { acceptAdvanced, projectAdvanced, resolveAliases, sameItemExceptRank, type AdvancedData } from './planningBoardOutboxTestBars';
 import { checkPlacedLanes, markOmittedLanes, markPlacedLane, placedGuards, waitsForDeparture } from './planningBoardPlacementLanes';
-import { jstArrivalDate, project, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
-import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, operationTime, readTimes, reportDecision, type Decision, resolveBoardOperation } from './planningBoardResolution';
+import { jstArrivalDate, project, refreshPairWaitingAfter, sameScope, scopeKey, type BaseQuery, type Confirmed } from './planningBoardProjection';
+import { anchorConflict, MAX_REBUILDS, removeTestAnchors, stamp, editTime, operationTime, readTimes, reportDecision, type Decision, type Refusal, refusedByServer, resolveBoardOperation } from './planningBoardResolution';
 import { rewriteRestorePositions, type MovedPositions } from './planningBoardRestoreRanks';
 import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges } from './planningBoardSeibanEdits';
 
@@ -152,7 +154,8 @@ function advance(next: Operation, prior: Operation, result: Result, base: Board,
       ? (row.kind === 'test' ? base.testBars : base.items)?.find(i => i.itemId === ref.itemId)
       : undefined;
     const provedByLaneRankStep = Boolean(before && before.itemRevision === ref.itemRevision && before.version === ref.overrideVersion &&
-      sameItemExceptRank(before, row));
+      // The base row keeps read-only values that the reply row does not carry.
+      sameItemExceptRank(before, before.kind !== 'test' && row.kind !== 'test' ? keepReadFields(row, before) : row));
     if (!provedByExpected && !provedByLaneRankStep) continue;
     if (next.operationType === 'arrival' && prior.operationType === 'arrival' && row.kind !== 'test' &&
         row.manualArrivalDate !== undefined && prior.expected.expectedManualArrivalDate !== undefined) {
@@ -219,12 +222,12 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   canSend(op: Operation, publish?: (apply: () => void) => void): Promise<boolean>;
   current(op: Operation): boolean;
   send(op: Operation, base: Board): Promise<Result>;
-  saved?(op: Operation, result: Result): void;
+  saved?(op: Operation, result: Result): void; refused?(op: Operation, reason: Refusal): void;
   changed(data: OutboxData): void;
 }) {
   type Check = { started: number; generation?: number; answer: Promise<boolean>; apply?: () => void };
   const checks = new WeakMap<OutboxData, Check>();
-  const { db, read, commit } = openOutbox(devicePartition, options.changed, validProcess, options.writeSplitRecord);
+  const { begin, close, read, commit } = openOutbox(devicePartition, options.changed, validProcess, options.writeSplitRecord);
   async function enqueue(input: Confirmed & Request & RestoreDisplay & { targetIds: string[] }, prepare?: (op: Operation) => Promise<unknown> | undefined): Promise<void> {
     const { board: source, completionFilter, dueSource, ...fields } = input;
     const request = structuredClone(fields);
@@ -366,7 +369,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           try { await readTimes(op.siteKey, []); } catch { return; }
         }
         if (!options.current(op)) return;
-        op.operatedAt ??= operationTime(op.stamp);
+        op.operatedAt ??= editTime(op);
         const now = operationTime(stamp()) ?? Date.now();
         const expired = op.firstSentAt != null && now - op.firstSentAt >= PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS;
         const unreadable = op.error === '未確認の応答';
@@ -418,8 +421,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
             }
             rewriteRestorePositions(d);
           });
-          if (!retry) { reportDecision(log); continue; }
-          op = data.operations.find(o => o.sequence === sequence)!;
+          if (!retry) { reportDecision(log); if (resolved.conflicted) options.refused?.(op, 'conflict'); continue; }
+          op = data.operations.find(o => o.sequence === sequence)!; if (resolved.partial) options.refused?.(op, 'partial');
         }
         if (!options.current(op)) return;
         if (op.operationType === 'placements' && op.payload.placements.some(g =>
@@ -457,10 +460,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
           if (!result?.sourceRevision || typeof result.sourceRevision !== 'string' || !Array.isArray(result.items) ||
               result.items.some(row => !row?.itemId || !row.itemRevision)) throw new PlanningBoardOutboxInvalidResponseError('未確認の応答');
         } catch (error) {
-          const response = (error as { response?: { status: number; data?: {
-            errorCode?: string; details?: { conflict?: PlanningBoardConflictDetails }
-          } } })?.response;
-          await commit(d => {
+          const response = (error as { response?: { status: number; data?: { errorCode?: string; details?: { conflict?: PlanningBoardConflictDetails } } } })?.response;
+          const { operations } = await commit(d => {
             const current = d.operations.find(o => o.operationId === operationId)!;
             current.updatedAt = Date.now();
             if (error instanceof PlanningBoardOutboxInvalidResponseError || (response && response.status >= 200 && response.status < 300)) {
@@ -489,6 +490,7 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               current.retryAt = retryAt(current.attempts);
             }
           });
+          if (operations.some(o => o.operationId === operationId && !isSettings(o) && refusedByServer(o))) options.refused?.(op, { error });
           if (!(error instanceof PlanningBoardOutboxInvalidResponseError) && (!response || response.status >= 500)) return;
           continue;
         }
@@ -527,14 +529,13 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               ...(full && result.alternateRows ? { alternateRows: result.alternateRows } : {}),
               nextTestBarSequence: full ? result.nextTestBarSequence ?? target.nextTestBarSequence : target.nextTestBarSequence,
               sourceRevision: full && (result.testBar || (result.seibanOrder && result.uncheckedFseibans)) ? result.sourceRevision : target.sourceRevision,
-              items: target.items.map(i => {
-                const updated = rows.get(i.itemId);
-                if (!updated || result.pieceResult) return i;
+              items: refreshPairWaitingAfter(op, result.pieceResult ? target.items : editRows(target.items, rows, i => {
+                const updated = rows.get(i.itemId)!;
                 if (op.operationType === 'arrival' && (i.manualArrivalDate ?? null) === op.expected.expectedManualArrivalDate) {
                   return { ...i, manualArrivalDate: updated.manualArrivalDate, arrived: Boolean(updated.manualArrivalDate || i.arrivedWithoutManual) };
                 }
                 if (op.operationType === 'first-process-arrival' && (i.firstProcessState ?? null) === op.expected.expectedFirstProcessState) {
-                  return { ...i, firstProcessState: updated.firstProcessState, arrived: updated.arrived };
+                  return { ...i, firstProcessState: updated.firstProcessState, arrived: updated.arrived, ...(updated.arrivedWithoutManual === undefined ? {} : { arrivedWithoutManual: updated.arrivedWithoutManual }) };
                 }
                 if (op.operationType === 'arrival' || op.operationType === 'first-process-arrival') return i;
                 if (op.operationType === 'due-scope') return { ...i, itemRevision: updated.itemRevision, version: updated.version,
@@ -544,11 +545,11 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
                   markPlacedLane(d, key, planningBoardItemResource(updated));
                   if (!provedItems.has(i.itemId) && result.previousItemRevisions?.[i.itemId] !== i.itemRevision) return i;
                 }
-                if (full) return sharePlanningBoardItem(i, updated);
+                if (full) return sharePlanningBoardItem(i, keepReadFields(updated, i));
                 const proved = provedItems.get(i.itemId);
                 return result.previousItemRevisions?.[i.itemId] === i.itemRevision ||
-                  proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? updated : i;
-              }),
+                  proved && proved.itemRevision === i.itemRevision && proved.overrideVersion === i.version ? keepReadFields(updated, i) : i;
+              }), target.resourceCategories),
               laneRevisions: full && !checkedLanes ? { ...target.laneRevisions, ...result.laneRevisions } : nextLanes,
               testBars: full && result.testBar?.deletedAt
                 ? [...(result.testBars ?? target.testBars ?? []).filter(b => b.itemId !== result.testBar!.itemId &&
@@ -579,10 +580,10 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   });
   const partsKey = (site: string, plant: string) => 'pair-parts:' + JSON.stringify([devicePartition, site, plant]);
   async function savePairParts(site: string, plant: string, parts: PairParts) {
-    await (await db).put('devices', parts, partsKey(site, plant));
+    await begin('readwrite').then(({ tx }) => Promise.all([tx.store.put(parts, partsKey(site, plant)), tx.done]));
   }
   async function readPairParts(site: string, plant: string) {
-    const parts = await (await db).get('devices', partsKey(site, plant));
+    const parts = await (await begin()).tx.store.get(partsKey(site, plant));
     return Array.isArray(parts) ? parts : [];
   }
   const saveMinutes = (value: NonNullable<PieceData['resourceMinutes']>[string]) => commit(d => {
@@ -610,5 +611,5 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
   const restoreBase = (key: string, board: Board) => commit(d => {
     if (!d.bases[key] && d.operations.some(op => scopeKey(op) === key)) d.bases[key] = board;
   });
-  return { restoreBase, saveCapacity, saveGroups, saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close: async () => (await db).close() };
+  return { restoreBase, saveCapacity, saveGroups, saveMinutes, markBoardFresh, enqueue, read, replay, savePairs, savePairParts, readPairParts, close };
 }

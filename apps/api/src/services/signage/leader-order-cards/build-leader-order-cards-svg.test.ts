@@ -9,6 +9,7 @@ describe('buildLeaderOrderCardsSvg', () => {
       {
         resourceCd: '060',
         resourceJapaneseNames: '旋盤 1号機',
+        total: 9,
         rows: [
           {
             fkojun: '010 / 切削',
@@ -50,6 +51,7 @@ describe('buildLeaderOrderCardsSvg', () => {
     expect(svg).toContain('BA1S1319');
     expect(svg).toContain('#fbbf24');
     expect(svg).toContain('8個');
+    expect(svg).toContain('+7 件');
     expect(svg).toContain('1/6(火)');
     expect(svg).not.toContain('LEADER_ORDER_SVG_BADGE_FILL');
     expect(svg).not.toContain('010 / 切削');

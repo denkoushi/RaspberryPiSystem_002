@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import pkg from '@prisma/client';
 
+import { historyQuerySchema } from '../history-query.js';
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
 
@@ -23,28 +24,17 @@ export async function registerImportHistoryRoutes(app: FastifyInstance): Promise
     const query = request.query as {
       status?: string;
       scheduleId?: string;
-      startDate?: string;
-      endDate?: string;
-      offset?: string;
-      limit?: string;
     };
 
     const status = (query.status && isImportStatus(query.status))
       ? query.status
       : undefined;
     const scheduleId = query.scheduleId;
-    const startDate = query.startDate ? new Date(query.startDate) : undefined;
-    const endDate = query.endDate ? new Date(query.endDate) : undefined;
-    const offset = query.offset ? parseInt(query.offset, 10) : undefined;
-    const limit = query.limit ? parseInt(query.limit, 10) : undefined;
 
     const result = await historyService.getHistoryWithFilter({
       status,
       scheduleId,
-      startDate,
-      endDate,
-      offset,
-      limit,
+      ...historyQuerySchema.parse(query),
     });
 
     return result;
@@ -59,27 +49,16 @@ export async function registerImportHistoryRoutes(app: FastifyInstance): Promise
 
     const query = request.query as {
       status?: string;
-      startDate?: string;
-      endDate?: string;
-      offset?: string;
-      limit?: string;
     };
 
     const status = (query.status && isImportStatus(query.status))
       ? query.status
       : undefined;
-    const startDate = query.startDate ? new Date(query.startDate) : undefined;
-    const endDate = query.endDate ? new Date(query.endDate) : undefined;
-    const offset = query.offset ? parseInt(query.offset, 10) : undefined;
-    const limit = query.limit ? parseInt(query.limit, 10) : undefined;
 
     const result = await historyService.getHistoryWithFilter({
       scheduleId: id,
       status,
-      startDate,
-      endDate,
-      offset,
-      limit,
+      ...historyQuerySchema.parse(query),
     });
 
     return result;
@@ -92,25 +71,14 @@ export async function registerImportHistoryRoutes(app: FastifyInstance): Promise
 
     const query = request.query as {
       scheduleId?: string;
-      startDate?: string;
-      endDate?: string;
-      offset?: string;
-      limit?: string;
     };
 
     const scheduleId = query.scheduleId;
-    const startDate = query.startDate ? new Date(query.startDate) : undefined;
-    const endDate = query.endDate ? new Date(query.endDate) : undefined;
-    const offset = query.offset ? parseInt(query.offset, 10) : undefined;
-    const limit = query.limit ? parseInt(query.limit, 10) : undefined;
 
     const result = await historyService.getHistoryWithFilter({
       status: ImportStatus.FAILED,
       scheduleId,
-      startDate,
-      endDate,
-      offset,
-      limit,
+      ...historyQuerySchema.parse(query),
     });
 
     return result;

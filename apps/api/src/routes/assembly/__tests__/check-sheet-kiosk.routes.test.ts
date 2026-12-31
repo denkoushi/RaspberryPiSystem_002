@@ -291,6 +291,20 @@ describe('check-sheet kiosk route contracts with real service', () => {
     expect((await stamp(0, { values: { result: 'NG' } })).statusCode).toBe(400);
     expect((await stamp(0, { result: 'NG', values: { result: 'NG' }, flagged: true, ngReason: '傷' })).statusCode).toBe(200);
   });
+  it('audit: keeps completion blocked when a condition contains an unresolved flagged NG', async () => {
+    sheet!.revision.items.slice(0, 2).forEach(item => {
+      item.conditionKey = 'motor';
+      item.conditionLabel = 'モータ付き';
+    });
+    for (const index of [2, 3]) expect((await stamp(index)).statusCode).toBe(200);
+    expect((await stamp(0, { result: 'NG', flagged: true, ngReason: '再確認' })).statusCode).toBe(200);
+    const complete = () => request(`/${sheet!.id}/complete`, { nfcTagUid: 'worker' });
+    expect((await complete()).statusCode).toBe(409);
+    const skip = await request(`/${sheet!.id}/conditions`, { conditionKey: 'motor', applies: false, nfcTagUid: 'worker' });
+    const after = await complete();
+    expect({ skip: skip.statusCode, complete: after.statusCode }).toEqual({ skip: 409, complete: 409 });
+  });
+
   it('blocks incomplete/flagged completion, then completes and rejects all mutations', async () => {
     expect((await request(`/${sheet!.id}/complete`, { nfcTagUid: 'worker' })).statusCode).toBe(409);
     for (let index = 0; index < 4; index++) await stamp(index);

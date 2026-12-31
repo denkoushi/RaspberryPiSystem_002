@@ -162,7 +162,6 @@ export async function scanProductionScheduleRowsForSignageAutoTargetSelector(
 /** auto 候補選定に必要な rowDecorations のみ（顧客名・フッタチップ・実績時間を省略） */
 export async function decorateRowsForSelfInspectionMachineTargetSelector(params: {
   rows: SignageAutoTargetSelectorScheduleRow[];
-  locationKey: string;
   siteKey?: string;
   decorationCache: SelfInspectionDecorationCache;
 }): Promise<SelfInspectionMachineTargetSelectorRowDecoration[]> {
@@ -183,7 +182,6 @@ export async function decorateRowsForSelfInspectionMachineTargetSelector(params:
   );
   const withSelfInspection = await enrichProductionScheduleRowsForSelfInspectionCandidate(
     productionRows,
-    params.locationKey,
     params.siteKey,
     params.decorationCache
   );

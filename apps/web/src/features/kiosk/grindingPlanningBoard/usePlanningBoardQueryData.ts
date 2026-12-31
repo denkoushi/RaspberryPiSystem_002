@@ -2,6 +2,7 @@ import { replaceEqualDeep } from '@tanstack/react-query';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { planningBoardItemChanges } from './planningBoardItemChanges';
+import { FEW_ROWS, changedGroupRows, group, grouped, planningBoardItemGroups, reuseGroup, type SeibanGroups } from './planningBoardSeibanGroups';
 
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
 
@@ -104,9 +105,45 @@ export function sharePlanningBoardItem<T extends { itemId: string }>(before: T |
   return shared;
 }
 
+/** Compares only the rows of the seibans whose group changed. */
+function shareGroups(previous: Row[], incoming: Row[], before: SeibanGroups, after: SeibanGroups): Row[] {
+  const old = new Map(changedGroupRows(before, after).map(row => [row.itemId, row]));
+  const replaced = new Map<Row, Row>();
+  const groups = new Map(after);
+  for (const [key, rows] of after) {
+    if (before.get(key) === rows) continue;
+    groups.set(key, reuseGroup(before.get(key), rows.map(row => {
+      const shared = sharePlanningBoardItem(old.get(row.itemId), row);
+      if (shared !== row) replaced.set(row, shared);
+      return shared;
+    })));
+  }
+  let items = incoming;
+  if (replaced.size > FEW_ROWS) items = incoming.map(row => replaced.get(row) ?? row);
+  else if (replaced.size) {
+    items = incoming.slice();
+    for (const [row, shared] of replaced) items[incoming.indexOf(row)] = shared;
+  }
+  // Equal groups can still come in another order.
+  if (previous.length === items.length && items.every((row, i) => row === previous[i])) return previous;
+  grouped.set(items, { parts: [groups] });
+  return items;
+}
+
 /** A save can reorder the next response. Match items by ID while keeping the incoming order. */
 export function sharePlanningBoardItems<A extends readonly { itemId: string }[]>(previous: A | undefined, incoming: A): A {
   if (!previous || previous === incoming) return incoming;
+  const rows = [previous, incoming] as unknown as [Row[], Row[]];
+  const before = planningBoardItemGroups(rows[0]), after = planningBoardItemGroups(rows[1]);
+  if (before && after) return shareGroups(...rows, before, after) as unknown as A;
+  const result = shareAllRows(previous, incoming), known = before ?? after;
+  // Rows can come from `previous`, so group the result itself instead of reusing the known groups.
+  const items = result as unknown as Row[];
+  if (known && !grouped.has(items)) grouped.set(items, { parts: [group(items, known)] });
+  return result;
+}
+
+function shareAllRows<A extends readonly { itemId: string }[]>(previous: A, incoming: A): A {
   const changes = planningBoardItemChanges(previous, incoming);
   if (changes) {
     let result: A[number][] | undefined;

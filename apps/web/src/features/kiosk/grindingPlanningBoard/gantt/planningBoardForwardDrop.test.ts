@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { allowedForwardDropResources, beginForwardDropCache, endForwardDropCache, findForwardDrop, forwardDropBoard, forwardDropInLane, forwardDropViewportRect, invalidateForwardDropCache } from './planningBoardForwardDrop';
+import { allowedForwardDropResources, beginForwardDropCache, endForwardDropCache, findForwardDrop, forwardDropBoard, forwardDropInLane, forwardDropViewportRect, invalidateForwardDropCache, isForwardDragActive, resolveForwardDrop, subscribeForwardDragActivity } from './planningBoardForwardDrop';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -182,6 +182,29 @@ describe('forward drop hit-test cache', () => {
     expect(drop(60, 10)?.resource).toBe('306');
     expect(drop(395, 10)).toBeNull();
     expect(drop(390, 150)).toBeNull();
+  });
+
+  it('coalesces moves and cancels the pending frame when the drag owner unmounts', () => {
+    vi.useFakeTimers();
+    const changes: boolean[] = [];
+    const unsubscribe = subscribeForwardDragActivity(() => changes.push(isForwardDragActive()));
+    try {
+      const owner = renderHook(() => usePlanningBoardDragPreview());
+      act(() => owner.result.current.setPreview({ bar: source, x: 60, y: 10, allowed, drop: null }));
+      const hit = vi.fn();
+      resolveForwardDrop(false, () => hit('old'));
+      resolveForwardDrop(false, () => hit('latest'));
+      vi.advanceTimersToNextFrame();
+      expect(hit).toHaveBeenCalledExactlyOnceWith('latest');
+      resolveForwardDrop(false, () => hit('after navigation'));
+      owner.unmount();
+      vi.advanceTimersToNextFrame();
+      expect(hit).toHaveBeenCalledOnce();
+      expect(changes).toEqual([true, false]);
+    } finally {
+      unsubscribe();
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the shared cache when an unused local drag hook unmounts mid-drag', () => {

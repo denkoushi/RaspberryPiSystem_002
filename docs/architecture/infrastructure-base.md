@@ -51,7 +51,7 @@ update-frequency: low
 | gateway | Caddy。TLS の固定入口。`/admin` の許可リストとセキュリティヘッダーを設定。認証ヘッダー(`X-Client-Key` など)はアクセスログで伏せる。内部用エンドポイントは外部からは 404 |
 | web | ビルド済みの静的ファイルを Caddy で配信(内部 80 番) |
 | api | Node 24 の Fastify。内部 8080 番 |
-| db | `pgvector/pgvector:pg18`。データは名前付きボリューム `db-data-pg18`。旧バージョンのデータは移行用に読み取り専用でのみ接続 |
+| db | `pgvector/pgvector:pg18`。データは名前付きボリューム `db-data-pg18` |
 
 - 資源の取り合いを避けるため `cpu_shares` を設定しています(db と api は 4096、web と gateway は 2048)。
 - ログは JSON 形式で、10MB × 3 世代で回転します。

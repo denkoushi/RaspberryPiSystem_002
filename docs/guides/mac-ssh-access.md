@@ -300,6 +300,8 @@ ping -c 1 <Pi5 の LAN IP>
 ssh -v <Pi5 のユーザー名>@<Pi5 の LAN IP>
 ```
 
+<a id="tailscale-admin-unreachable"></a>
+
 ### Tailscale 接続済みなのに `https://<Pi5 の Tailscale IP>/admin` が開けない場合（2026-06-03）
 
 **症状**:

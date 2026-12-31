@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import {
@@ -29,6 +29,7 @@ import {
   loadPartMeasurementProcessGroup,
   savePartMeasurementProcessGroup
 } from '../../features/part-measurement/processGroupStorage';
+import { useMountedRef } from '../../lib/useMountedRef';
 
 import type {
   PartMeasurementProcessGroup,
@@ -58,7 +59,24 @@ export function KioskPartMeasurementPage() {
   const [drafts, setDrafts] = useState<PartMeasurementSheetDto[]>([]);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const busy = resolving || opening;
+
+  const lookupVersion = useRef(0);
+  const draftVersion = useRef(0);
+  const mounted = useMountedRef();
+  const invalidateLookup = useCallback(() => {
+    lookupVersion.current += 1;
+    setResolving(false);
+    setResolveResult(null);
+    setMessage(null);
+  }, []);
+
+  useEffect(() => () => {
+    lookupVersion.current += 1;
+    draftVersion.current += 1;
+  }, []);
 
   useEffect(() => {
     savePartMeasurementProcessGroup(processGroup);
@@ -67,6 +85,7 @@ export function KioskPartMeasurementPage() {
   useEffect(() => {
     const st = location.state as HubLocationState | null;
     if (!st) return;
+    invalidateLookup();
     if (typeof st.productNo === 'string' && st.productNo.trim()) {
       setProductNoInput(st.productNo.trim());
     }
@@ -77,14 +96,17 @@ export function KioskPartMeasurementPage() {
       setMessage('テンプレートを登録しました。日程を照会して記録表を開始してください。');
     }
     void navigate(location.pathname, { replace: true, state: null });
-  }, [location.pathname, location.state, navigate]);
+  }, [invalidateLookup, location.pathname, location.state, navigate]);
 
   const refreshDrafts = useCallback(async () => {
+    const version = ++draftVersion.current;
     try {
       const { sheets } = await listPartMeasurementDrafts({ limit: 50 }, clientKey);
+      if (version !== draftVersion.current) return;
       setDrafts(sheets);
       setDraftError(null);
     } catch (e: unknown) {
+      if (version !== draftVersion.current) return;
       const failed = (e as { response?: unknown }).response ? e : null;
       setDraftError(getApiErrorMessage(failed, '取得に失敗しました。'));
     }
@@ -95,18 +117,20 @@ export function KioskPartMeasurementPage() {
   }, [refreshDrafts]);
 
   const handleScanSuccess = (text: string) => {
+    invalidateLookup();
     setProductNoInput(text.trim());
     setScanOpen(false);
-    setMessage(null);
   };
 
+  // 送信済みの記録表作成は取り消せない。応答が戻るまで次の照会を待たせる。
   const openSheetFromResolved = async (
     row: PartMeasurementResolvedCandidate,
     resolvedGroup: PartMeasurementProcessGroup,
     scannedBarcodeRaw: string
   ) => {
+    const version = lookupVersion.current;
     const fkojun = row.fkojun == null ? undefined : String(row.fkojun);
-    setBusy(true);
+    setOpening(true);
     try {
       const res = await findOrOpenPartMeasurementSheet(
         {
@@ -123,15 +147,26 @@ export function KioskPartMeasurementPage() {
         },
         clientKey
       );
+      if (version !== lookupVersion.current) {
+        if (mounted.current && res.mode === 'created_draft') void refreshDrafts();
+        return;
+      }
       if (!navigateAfterFindOrOpen(navigate, res, { fkojun: fkojun ?? null, scheduleRowId: row.scheduleRowId, scannedBarcodeRaw })) {
         setMessage('記録表を開けませんでした。');
       }
     } catch (e: unknown) {
+      if (version !== lookupVersion.current) return;
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '記録表を開けませんでした。');
     } finally {
-      setBusy(false);
+      setOpening(false);
     }
+  };
+
+  const changeProcessGroup = (next: PartMeasurementProcessGroup) => {
+    if (next === processGroup) return;
+    invalidateLookup();
+    setProcessGroup(next);
   };
 
   const handleResolve = async () => {
@@ -141,7 +176,8 @@ export function KioskPartMeasurementPage() {
       setMessage('製造order番号を入力するかバーコードをスキャンしてください。');
       return;
     }
-    setBusy(true);
+    const version = ++lookupVersion.current;
+    setResolving(true);
     setMessage(null);
     setResolveResult(null);
     try {
@@ -154,6 +190,7 @@ export function KioskPartMeasurementPage() {
         },
         clientKey
       );
+      if (version !== lookupVersion.current) return;
       setResolveResult(res);
       if (res.fhincdMismatch) {
         setMessage('日程データと照合で不一致がありました。候補から行を選んでください。');
@@ -166,10 +203,11 @@ export function KioskPartMeasurementPage() {
         await openSheetFromResolved(res.selected, res.processGroup, raw);
       }
     } catch (e: unknown) {
+      if (version !== lookupVersion.current) return;
       const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '照会に失敗しました。');
     } finally {
-      setBusy(false);
+      if (version === lookupVersion.current) setResolving(false);
     }
   };
 
@@ -190,7 +228,7 @@ export function KioskPartMeasurementPage() {
           type="button"
           variant="primary"
           className={clsx(processGroup !== 'cutting' && 'opacity-40 grayscale')}
-          onClick={() => setProcessGroup('cutting')}
+          onClick={() => changeProcessGroup('cutting')}
         >
           切削
         </Button>
@@ -198,7 +236,7 @@ export function KioskPartMeasurementPage() {
           type="button"
           variant="primary"
           className={clsx(processGroup !== 'grinding' && 'opacity-40 grayscale')}
-          onClick={() => setProcessGroup('grinding')}
+          onClick={() => changeProcessGroup('grinding')}
         >
           研削
         </Button>
@@ -230,7 +268,7 @@ export function KioskPartMeasurementPage() {
             製造order番号
             <Input
               value={productNoInput}
-              onChange={(e) => setProductNoInput(e.target.value)}
+              onChange={(e) => { invalidateLookup(); setProductNoInput(e.target.value); }}
               placeholder="スキャンまたは手入力"
               className="w-full text-slate-900"
             />
@@ -239,11 +277,11 @@ export function KioskPartMeasurementPage() {
             資源CD絞込（任意）
             <Input
               value={resourceCdFilter}
-              onChange={(e) => setResourceCdFilter(e.target.value)}
+              onChange={(e) => { invalidateLookup(); setResourceCdFilter(e.target.value); }}
               className="w-full text-slate-900"
             />
           </label>
-          <Button type="button" variant="secondary" onClick={() => setScanOpen(true)}>
+          <Button type="button" variant="secondary" onClick={() => { if (busy) invalidateLookup(); setScanOpen(true); }}>
             バーコード
           </Button>
           <Button type="button" variant="primary" onClick={() => void handleResolve()} disabled={busy}>

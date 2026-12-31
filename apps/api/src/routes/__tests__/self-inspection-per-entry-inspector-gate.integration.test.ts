@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildServer } from '../../app.js';
 import { prisma } from '../../lib/prisma.js';
-import { createTestClientDevice, createTestEmployee } from './helpers.js';
+import { createTestClientDevice, createTestEmployee, createTestMeasuringInstrumentWithTag } from './helpers.js';
 
 process.env.DATABASE_URL ??= 'postgresql://postgres:postgres@localhost:5432/borrow_return';
 process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-1234567890';
@@ -303,6 +303,101 @@ describe('self-inspection per-entry inspector gate', () => {
       expect(parallelInspector.json().errorCode).toBe('SELF_INSPECTION_OPERATOR_ENTRY_UNCONFIRMED');
     }
   });
+
+  it.each(['operator', 'inspector'] as const)(
+    're-checks the loan and restores a missing borrow event on %s rescan',
+    async (mode) => {
+      const kiosk = await createTestClientDevice();
+      const operator = await createTestEmployee({ displayName: '作業者' });
+      const inspector = await createTestEmployee({ displayName: '検査員' });
+      const other = await createTestEmployee({ displayName: '別の社員' });
+      const employee = mode === 'operator' ? operator : inspector;
+      const { session, templateItem } = await createFixture();
+      const sessionUrl = `/api/part-measurement/self-inspection/sessions/${session.id}`;
+      const headers = { 'x-client-key': kiosk.apiKey };
+      const { instrument, rfidTagUid: instrumentTagUid } = await createTestMeasuringInstrumentWithTag();
+      const measurementActorAuthenticationId = await authenticate({
+        sessionId: session.id,
+        employeeTagUid: employee.nfcTagUid,
+        clientKey: kiosk.apiKey,
+        measurementMode: mode
+      });
+      if (mode === 'inspector') {
+        const operatorAuth = await authenticate({
+          sessionId: session.id,
+          employeeTagUid: operator.nfcTagUid,
+          clientKey: kiosk.apiKey,
+          measurementMode: 'operator'
+        });
+        const saved = await app.inject({
+          method: 'POST',
+          url: `${sessionUrl}/entries`,
+          headers,
+          payload: {
+            entryIndex: 0,
+            measurementActorAuthenticationId: operatorAuth,
+            values: [{ templateItemId: templateItem.id, value: '10.00' }]
+          }
+        });
+        expect(saved.statusCode).toBe(200);
+      }
+      const preUse = () =>
+        app.inject({
+          method: 'POST',
+          url: `${sessionUrl}/${mode === 'operator' ? 'entries' : 'inspector-entries'}/0/instrument-usages/pre-use-inspection`,
+          headers,
+          payload: { instrumentTagUid, employeeTagUid: employee.nfcTagUid, measurementActorAuthenticationId }
+        });
+      const where = { managementNumber: instrument.managementNumber };
+      const findEvents = () => prisma.measuringInstrumentLoanEvent.findMany({ where });
+
+      expect((await preUse()).statusCode).toBe(200);
+      const dueAt = new Date('2027-01-31T08:00:00.000Z');
+      const { id: loanId } = await prisma.loan.findFirstOrThrow({ where: { measuringInstrumentId: instrument.id } });
+      const loan = await prisma.loan.update({ where: { id: loanId }, data: { dueAt } });
+      await prisma.measuringInstrumentLoanEvent.deleteMany({ where });
+
+      expect((await preUse()).statusCode).toBe(200);
+      expect((await preUse()).statusCode).toBe(200);
+      const events = await findEvents();
+      expect(events).toHaveLength(1);
+      expect(events[0]!.eventAt.getTime()).toBe(loan.borrowedAt.getTime());
+      expect(events[0]!.raw).toMatchObject({ loanId: loan.id, expectedReturnAt: dueAt.toISOString() });
+
+      await prisma.measuringInstrument.update({
+        where: { id: instrument.id },
+        data: { managementNumber: `${instrument.managementNumber}-NEW` }
+      });
+      expect((await preUse()).statusCode).toBe(200);
+      expect(
+        await prisma.measuringInstrumentLoanEvent.count({ where: { raw: { path: ['loanId'], equals: loan.id } } })
+      ).toBe(1);
+      await prisma.measuringInstrument.update({
+        where: { id: instrument.id },
+        data: { managementNumber: instrument.managementNumber }
+      });
+
+      await prisma.loan.update({ where: { id: loan.id }, data: { returnedAt: new Date() } });
+      await prisma.measuringInstrumentLoanEvent.deleteMany({ where });
+      expect((await preUse()).statusCode).toBe(200);
+      expect(await findEvents()).toHaveLength(0);
+
+      await prisma.loan.create({ data: { measuringInstrumentId: instrument.id, employeeId: other.id } });
+      const countRows = () =>
+        Promise.all([
+          prisma.loan.count({ where: { measuringInstrumentId: instrument.id } }),
+          prisma.inspectionRecord.count({ where: { measuringInstrumentId: instrument.id } }),
+          prisma.selfInspectionLotEntryInstrumentUsage.count({ where: { measuringInstrumentId: instrument.id } }),
+          prisma.selfInspectionInspectorEntryInstrumentUsage.count({ where: { measuringInstrumentId: instrument.id } }),
+          prisma.measuringInstrumentLoanEvent.count({ where })
+        ]);
+      const before = await countRows();
+      const blocked = await preUse();
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.json().message).toContain('別の社員が貸出中');
+      expect(await countRows()).toEqual(before);
+    }
+  );
 
   it('rejects final judgement for a DRAFT operator slot even when inspector data already exists', async () => {
     const kiosk = await createTestClientDevice();

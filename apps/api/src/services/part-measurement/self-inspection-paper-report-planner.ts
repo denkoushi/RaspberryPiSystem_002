@@ -11,6 +11,8 @@ import {
 export const SELF_INSPECTION_PAPER_RECORD_POINTS_PER_PAGE = 14;
 export const SELF_INSPECTION_PAPER_RECORD_ENTRIES_PER_PAGE = 5;
 
+const SELF_INSPECTION_PAPER_FIRST_RECORD_PAGE_NUMBER = 2;
+
 export type SelfInspectionPaperReportPagePlan = {
   pageNumber: number;
   entryIndexFrom: number | null;
@@ -70,23 +72,18 @@ export function buildSelfInspectionPaperReportPagePlans(
     throw new ApiError(409, '自主検査の必要件数を解決できません');
   }
 
-  const points = template.items
-    .map((item) => ({
-      id: item.id,
-      markerNo: resolveMarkerNo(item.displayMarker, item.sortOrder)
-    }))
-    .sort((a, b) => a.markerNo - b.markerNo || a.id.localeCompare(b.id));
-
-  const pointPages = chunk(points, SELF_INSPECTION_PAPER_RECORD_POINTS_PER_PAGE);
+  const pointPages = splitIntoPointPages(template.items);
   const entryPages = chunk(entrySlots, SELF_INSPECTION_PAPER_RECORD_ENTRIES_PER_PAGE);
   const pages: SelfInspectionPaperReportPagePlan[] = [];
 
   for (const entryPage of entryPages) {
-    for (const pointPage of pointPages) {
+    for (let pointPageIndex = 0; pointPageIndex < pointPages.length; pointPageIndex += 1) {
+      const pageNumber = SELF_INSPECTION_PAPER_FIRST_RECORD_PAGE_NUMBER + pages.length;
+      const pointPage = pointPageForPageNumber(pointPages, pageNumber);
       const entryNumbers = entryPage.map((entry) => entry.entryIndex);
       const markerNumbers = pointPage.map((point) => point.markerNo);
       pages.push({
-        pageNumber: pages.length + 2,
+        pageNumber,
         entryIndexFrom: minOrNull(entryNumbers),
         entryIndexTo: maxOrNull(entryNumbers),
         markerNoFrom: minOrNull(markerNumbers),
@@ -96,6 +93,30 @@ export function buildSelfInspectionPaperReportPagePlans(
   }
 
   return pages;
+}
+
+export function listSelfInspectionPaperPageItemIds(
+  items: TemplateForPaperReport['items'],
+  pageNumber: number
+): Set<string> {
+  const pointPages = splitIntoPointPages(items);
+  const pointPage = pointPageForPageNumber(pointPages, pageNumber);
+  return new Set(pointPage.map((point) => point.id));
+}
+
+function pointPageForPageNumber<T>(pointPages: T[][], pageNumber: number): T[] {
+  const index = (pageNumber - SELF_INSPECTION_PAPER_FIRST_RECORD_PAGE_NUMBER) % pointPages.length;
+  return pointPages[index] ?? [];
+}
+
+function splitIntoPointPages(items: TemplateForPaperReport['items']) {
+  const points = items
+    .map((item) => ({
+      id: item.id,
+      markerNo: resolveMarkerNo(item.displayMarker, item.sortOrder)
+    }))
+    .sort((a, b) => a.markerNo - b.markerNo || a.id.localeCompare(b.id));
+  return chunk(points, SELF_INSPECTION_PAPER_RECORD_POINTS_PER_PAGE);
 }
 
 function templateConfigFromTemplate(template: TemplateForPaperReport): SelfInspectionTemplateConfig {

@@ -30,6 +30,12 @@ describe('pickSpeechSearchText', () => {
     expect(pickSpeechSearchText(['パルプ', 'missing'], index, [{ field: 'machine', value: 'DAD3350' }])).toBe('パルプ');
   });
 
+  it('drops spacing dakuten and handakuten without leaving extra spaces', () => {
+    expect(pickSpeechSearchText(['ハ\u309Bネ'], index, [])).toBe('ハネ');
+    expect(pickSpeechSearchText(['ハ\u309Cルフ\u309C'], index, [])).toBe('ハルフ');
+    expect(pickSpeechSearchText([' ハ\u309B ネ \u309C'], index, [])).toBe('ハ ネ');
+  });
+
   it('handles missing or blank candidates', () => {
     expect(pickSpeechSearchText([], index, [])).toBe('');
     expect(pickSpeechSearchText([' ', ' Ｐ－０１ '], index, [])).toBe('P-01');

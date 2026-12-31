@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import { boardTarget, type GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 const mocks = vi.hoisted(() => ({
   tx: {
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     haizenScanEvent: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
-    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() }
+    productionScheduleGrindingPlanningBoardFirstProcessArrival: { upsert: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+    orderPlacementBranchState: { findMany: vi.fn() }, mobileSlipVerifyRecord: { groupBy: vi.fn() }
   },
   lookup: vi.fn(), bySeiban: vi.fn(), purchases: vi.fn(), rows: vi.fn(), discover: vi.fn(), projection: vi.fn(), pieces: vi.fn(),
   pieceLocks: vi.fn(), stateLock: vi.fn(), parentLock: vi.fn(), parentLocks: vi.fn(), ensureState: vi.fn(), enrich: vi.fn(), policy: vi.fn(), complete: vi.fn(), completePiece: vi.fn(), align: vi.fn()
@@ -51,6 +53,7 @@ const first = mocks.tx.productionScheduleGrindingPlanningBoardFirstProcessArriva
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.tx.$transaction.mockImplementation(async callback => callback(mocks.tx));
+  mocks.tx.$queryRaw.mockResolvedValue([]);
   mocks.policy.mockResolvedValue({ grindingResourceCds: ['G1'], cuttingExcludedResourceCds: [] });
   mocks.lookup.mockResolvedValue([{ rowId: 'r', fsigencd: 'G1' }]);
   mocks.rows.mockResolvedValue([row('r', '020')]);
@@ -164,6 +167,39 @@ describe('grinding arrival scans', () => {
     expect(await run()).toMatchObject({ resolutionStatus: 'RESOLVED', arrival: { itemId: buildGrindingPlanningBoardRowItemId(rows[1]!.rowData) } });
   });
 
+  const laterCompletion = (id: string) => mocks.tx.$queryRaw.mockImplementation((async (sql: TemplateStringsArray, _site: string, keys: string[]) =>
+    String(sql).includes('PlanningBoardTargetChange')
+      ? keys.filter(key => key === boardTarget('completion', id)).map(targetKey => ({ targetKey })) : []) as never);
+  const completedThenOpen = () => new Map([['one', item('one', '10', true)], ['two', item('two', '20')]]);
+
+  it.each([['after', 'one'], ['before', 'none']])('handles a completion recorded %s the scan', async (when, changed) => {
+    mocks.projection.mockResolvedValue({ byItemId: completedThenOpen() });
+    laterCompletion(changed);
+    expect(await run()).toMatchObject(when === 'after'
+      ? { resolutionStatus: 'UNRESOLVED', arrival: { reason: 'PROCESS_COMPLETED_AFTER_SCAN' } }
+      : { resolutionStatus: 'RESOLVED', arrival: { itemId: 'two' } });
+    expect(arrival.create).toHaveBeenCalledTimes(when === 'after' ? 0 : 1);
+    expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('PlanningBoardTargetChange')))
+      .toHaveLength(when === 'after' ? 0 : 1);
+  });
+
+  it('leaves the scan unresolved when a split piece was completed after it', async () => {
+    mocks.pieces.mockResolvedValue([{ fseiban: 'S' }]);
+    mocks.projection.mockImplementation(async ({ allowPieceParent }) => ({ byItemId: allowPieceParent ? completedThenOpen()
+      : new Map([['piece:x', { ...item('piece:x', '10', true), parentItemId: 'one' }]]) }));
+    laterCompletion('piece:x');
+    expect(await run()).toMatchObject({ resolutionStatus: 'UNRESOLVED', arrival: { reason: 'PROCESS_COMPLETED_AFTER_SCAN' } });
+    expect(arrival.create).not.toHaveBeenCalled();
+  });
+
+  it('records the time of a rescan of an already arrived process', async () => {
+    arrival.findFirst.mockResolvedValue({ arrivalDate: new Date('2020-01-01') });
+    arrival.findMany.mockResolvedValue([{ itemKey: 'r' }]);
+    await run();
+    const changes = mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('PlanningBoardTargetChange'));
+    expect(changes.map((call) => call[5])).toEqual([[boardTarget('arrival', 'r')]]);
+  });
+
   const purchase = { seiban: 'S ', purchasePartCodeMatchKey: 'PART', purchasePartCodeNormalized: 'PART', purchasePartName: '足' };
   const purchaseRows = [
     { rowId: 'r', productNo: '0000012345', fhincd: 'PART-001', fsigencd: 'G1' },
@@ -219,7 +255,8 @@ describe('grinding edge replay', () => {
     mocks.projection.mockResolvedValue({ byItemId: new Map([['next', item('next', '30')]]) });
     expect(await applyGrindingPlanningBoardScanArrival({ ...input, edgeRecord })).toEqual(firstResult);
     expect(firstResult).toMatchObject({ resolutionStatus: 'RESOLVED', arrival: { itemKey: 'r', resourceCd: 'G1' } });
-    expect(mocks.tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('PlanningBoardTargetChange'))).toHaveLength(1);
     expect(mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('FOR NO KEY UPDATE'))).toHaveLength(1);
     expect(arrival.create).toHaveBeenCalledOnce();
     expect(events.create).toHaveBeenCalledOnce();
@@ -304,6 +341,22 @@ describe('grinding arrival scan undo', () => {
     expect(first.updateMany).not.toHaveBeenCalled(); expect(first.deleteMany).not.toHaveBeenCalled();
   });
 
+  it.each(['excluded', 'arrived'])('records the undo time only on pieces that lose their arrival, not on one already %s itself', async state => {
+    const piece = (id: string) => ({ ...item(id, '020'), parentItemId: 'r' });
+    mocks.projection.mockResolvedValue({ byItemId: new Map([['a', piece('a')], ['b', piece('b')]]) });
+    mocks.enrich.mockResolvedValue([{ isFirstProcess: true }]);
+    mocks.tx.orderPlacementBranchState.findMany.mockResolvedValue([]);
+    mocks.tx.mobileSlipVerifyRecord.groupBy.mockResolvedValue([]);
+    await scanWithEdge();
+    const own = { itemKey: 'a', state, recordedAt: new Date() };
+    first.findMany.mockResolvedValue([{ itemKey: 'r', state: 'arrived', recordedAt: new Date(0) }, own]);
+    first.deleteMany.mockImplementation(async () => { first.findMany.mockResolvedValue([own]); return { count: 1 }; });
+    mocks.tx.$executeRaw.mockClear();
+    await undo();
+    const changes = mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes('PlanningBoardTargetChange'));
+    expect(changes.map((call) => call[5])).toEqual([[boardTarget('first-process-arrival', 'b')]]);
+  });
+
   it('rejects an unknown scan and a scan of another slip', async () => {
     await expect(undo()).rejects.toMatchObject({ statusCode: 404, code: 'HAIZEN_SCAN_ARRIVAL_NOT_FOUND' });
     await scanWithEdge();
@@ -348,7 +401,8 @@ describe('grinding completion scans', () => {
   it.each(['complete', 'incomplete'] as const)('sends %s to the same command even when already in that state', async (intent) => {
     project(operationItem('r', '20', intent === 'complete'));
     expect(await setGrindingScanCompletion({ ...operation, rowId: 'r', intent })).toEqual({ success: true });
-    expect(mocks.complete).toHaveBeenCalledExactlyOnceWith({ rowId: 'r', locationKey: 'factory - scanner', intent, expectedUnsplit: true });
+    expect(mocks.complete).toHaveBeenCalledExactlyOnceWith({ rowId: 'r', locationKey: 'factory - scanner', intent,
+      expectedUnsplit: true, boardWrite: expect.objectContaining({ tx: mocks.tx, verify: expect.any(Function) }) });
     expect(mocks.align).toHaveBeenCalledExactlyOnceWith('factory');
   });
 
@@ -356,10 +410,28 @@ describe('grinding completion scans', () => {
     project(piece('second', 2), piece('first', 1, intent === 'complete'));
     expect(await setGrindingScanCompletion({ ...operation, rowId: 'piece:first', intent })).toEqual({ success: true });
     expect(mocks.completePiece).toHaveBeenCalledExactlyOnceWith({
-      pieceId: 'first', siteKey: 'factory', expectedPieceSetVersion: 4, itemRevision: 'latest', intent
+      pieceId: 'first', siteKey: 'factory', expectedPieceSetVersion: 4, itemRevision: 'latest', intent,
+      boardOperation: undefined, omitLaneRevisions: true, verifyMount: expect.any(Function)
     });
     expect(mocks.complete).not.toHaveBeenCalled();
     expect(mocks.align).toHaveBeenCalledExactlyOnceWith('factory');
+  });
+
+  it('rejects a later arrived process when an earlier process is still open under lock', async () => {
+    project(operationItem('r', '20'), operationItem('earlier', '10'));
+    arrival.findMany.mockResolvedValue([{ itemKey: 'earlier' }, { itemKey: 'r' }]);
+    mocks.complete.mockImplementationOnce(({ boardWrite }) => boardWrite.verify(boardWrite.tx, 'r'));
+    await expect(setGrindingScanCompletion({ ...operation, rowId: 'r', intent: 'complete' }))
+      .rejects.toMatchObject({ statusCode: 422, code: 'GRINDING_COMPLETION_NOT_ELIGIBLE' });
+    expect(mocks.align).not.toHaveBeenCalled();
+  });
+
+  it('rejects a winner row replaced before the completion lock', async () => {
+    project(operationItem('r', '20'));
+    mocks.rows.mockResolvedValueOnce([row('r', '020')]).mockResolvedValueOnce([]);
+    mocks.complete.mockImplementationOnce(({ boardWrite }) => boardWrite.verify(boardWrite.tx, 'r'));
+    await expect(setGrindingScanCompletion({ ...operation, rowId: 'r', intent: 'complete' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'HAIZEN_SCAN_STALE_SOURCE' });
   });
 
   it('rejects a row from another order before calling a writer', async () => {
@@ -399,7 +471,7 @@ describe('touch-free scan decision', () => {
     expect(await next()).toEqual({ productNo: order, next: 'arrival', candidates: [] });
     await scan();
     expect(await next()).toEqual({ productNo: order, next: 'complete', candidates: [{ rowId: 'r', resourceCd: 'G1', processOrder: '20' }] });
-    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ state: 'arrived' }) }));
+    expect(first.findMany).toHaveBeenCalledWith(expect.objectContaining({ select: { itemKey: true, state: true, recordedAt: true } }));
   });
 
   it('asks for the arrival of the next process once the first is complete', async () => {

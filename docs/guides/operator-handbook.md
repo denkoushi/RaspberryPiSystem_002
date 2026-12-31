@@ -22,7 +22,7 @@ update-frequency: medium
 - 決まり: チェック一覧の全部が pass か skipping であることを確かめてからマージする。fail か pending が1つでもあれば止める。`gh pr checks --watch` が終わったこと、`mergeStateStatus` が UNSTABLE や MERGEABLE であることは、合格の証拠にならない。
 - 決まり: head SHA のチェックの件数と状態を GitHub の API で数える方法も使える。件数が想定(Control Plane は9件)に届き、全部 completed かつ success / skipped / neutral のときだけ進める。ブランチを更新した直後はチェックがまだ登録されておらず、件数が足りないまま「失敗なし」に見えることがある。
 - 理由: 失敗したチェックを見落としたまま Control Plane に入れて main を赤くし、DGX のデプロイを止めた例がある。
-- 詳しい文書: `claude-review`(Mac の自動レビュー係が付けるチェック)の扱いは `.cursor/rules/20-git-workflow.mdc` の「PRとCI」。必須チェックは [ci-branch-protection.md](./ci-branch-protection.md)。
+- 詳しい文書: `claude-review`(自宅の Ubuntu PC の自動レビュー係が付けるチェック)の扱いは `.cursor/rules/20-git-workflow.mdc` の「PRとCI」。必須チェックは [ci-branch-protection.md](./ci-branch-protection.md)。
 
 ### squash マージは件名と本文を必ず渡す
 

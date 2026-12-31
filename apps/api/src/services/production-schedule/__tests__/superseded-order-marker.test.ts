@@ -28,8 +28,8 @@ const statusKey = (productNo: string, fsigencd = '200', fkojun = '10') =>
   buildFkojunstMailStatusKey({ fkojun, fkoteicd: fsigencd, fsezono: productNo });
 
 describe('computeSupersededRowIds', () => {
-  it('同じキーに X でない番号があるとき、X の古い番号に印が付く', () => {
-    const ids = computeSupersededRowIds(
+  it('同じキーに X でない番号があるとき、X の古い番号に印が付く', async () => {
+    const ids = await computeSupersededRowIds(
       [row('old', '0004000001'), row('new', '0004000002')],
       new Map([
         [statusKey('0004000001'), 'X'],
@@ -39,8 +39,8 @@ describe('computeSupersededRowIds', () => {
     expect([...ids]).toEqual(['old']);
   });
 
-  it('両方 X なら両方見える(印なし)', () => {
-    const ids = computeSupersededRowIds(
+  it('両方 X なら両方見える(印なし)', async () => {
+    const ids = await computeSupersededRowIds(
       [row('a', '0004000001'), row('b', '0004000002')],
       new Map([
         [statusKey('0004000001'), 'X'],
@@ -50,8 +50,8 @@ describe('computeSupersededRowIds', () => {
     expect(ids.size).toBe(0);
   });
 
-  it('X でない別注文(生きている番号)どうしには印が付かない', () => {
-    const ids = computeSupersededRowIds(
+  it('X でない別注文(生きている番号)どうしには印が付かない', async () => {
+    const ids = await computeSupersededRowIds(
       [row('a', '0004146538'), row('b', '0004146555')],
       new Map([
         [statusKey('0004146538'), 'C'],
@@ -61,8 +61,8 @@ describe('computeSupersededRowIds', () => {
     expect(ids.size).toBe(0);
   });
 
-  it('工程状態がまだ無い新しい番号は X でない扱いで、X の古い番号に印が付く', () => {
-    const ids = computeSupersededRowIds(
+  it('工程状態がまだ無い新しい番号は X でない扱いで、X の古い番号に印が付く', async () => {
+    const ids = await computeSupersededRowIds(
       [row('old', '0004000001'), row('fresh', '0004000002')],
       new Map([[statusKey('0004000001'), 'X']])
     );
@@ -77,7 +77,7 @@ describe('computeSupersededRowIds', () => {
     { exact: 'P', other: ['X', 'X'], marks: [] },
     { exact: '', other: ['X', 'X'], marks: [] },
     { exact: 'X', other: ['P', 'X'], marks: ['old'] },
-  ])('3列一致が $exact、他の工程コードが $other のときは $marks に印を付ける', ({ exact, other, marks }) => {
+  ])('3列一致が $exact、他の工程コードが $other のときは $marks に印を付ける', async ({ exact, other, marks }) => {
     const statuses = other.map((statusCode, i) => ({ fkoteicd: String(568 + i), statusCode }));
     if (exact !== undefined) statuses.push({ fkoteicd: '200', statusCode: exact });
     const statusByKey = statusByKeyFromDedupedMailRows([
@@ -85,19 +85,19 @@ describe('computeSupersededRowIds', () => {
       { fkoteicd: '568', statusCode: 'P', fkojun: '20', fsezono: '1' },
       { fkoteicd: '568', statusCode: 'P', fkojun: '10', fsezono: '3' },
     ]);
-    expect([...computeSupersededRowIds([row('old', '1'), row('new', '2')], statusByKey)]).toEqual(marks);
+    expect([...await computeSupersededRowIds([row('old', '1'), row('new', '2')], statusByKey)]).toEqual(marks);
   });
 
-  it('キーが違う行(品番・資源・工順が違う)の X には印が付かない', () => {
-    const ids = computeSupersededRowIds(
+  it('キーが違う行(品番・資源・工順が違う)の X には印が付かない', async () => {
+    const ids = await computeSupersededRowIds(
       [row('x', '0004000001'), row('other-part', '0004000002', { fhincd: 'OTHER' })],
       new Map([[statusKey('0004000001'), 'X']])
     );
     expect(ids.size).toBe(0);
   });
 
-  it('資源コードは大文字小文字・空白を無視して工程状態と結び付く', () => {
-    const ids = computeSupersededRowIds(
+  it('資源コードは大文字小文字・空白を無視して工程状態と結び付く', async () => {
+    const ids = await computeSupersededRowIds(
       [row('old', '0004000001', { fsigencd: ' r01 ' }), row('new', '0004000002', { fsigencd: 'R01' })],
       new Map([[statusKey('0004000001', 'R01'), 'X']])
     );
@@ -187,13 +187,14 @@ describe('refreshSupersededProductionScheduleRows', () => {
         { id: 'new', fseiban: 'S', fhincd: 'H', fsigencd: '200', fkojun: '10', productNo: '2', marked: false },
         { id: 'stale', fseiban: 'S', fhincd: 'H2', fsigencd: '200', fkojun: '10', productNo: '3', marked: true },
       ])
-      // 2回目: 工程状態メールの生データ
+      // 2回目: 工程状態メールの生データ(分けて読むので、空が返るまで)
       .mockResolvedValueOnce([
         { id: 'm1', FKOJUN: '10', FKOTEICD: '200', FSEZONO: '1', FKOJUNST: 'X', FUPDTEDT: '2026/11/01 00:00:00',
           createdAt: new Date('2026-11-01T00:00:00Z'), updatedAt: null, sourceRowOrdinal: 1,
           sourceIngestRunStartedAt: null, sourceIngestRunCompletedAt: null },
       ])
-      // 3回目: 印を付けた行(RETURNING)、4回目: 印を外した行
+      .mockResolvedValueOnce([])
+      // 印を付けた行(RETURNING)、印を外した行
       .mockResolvedValueOnce([{ id: 'old' }])
       .mockResolvedValueOnce([{ id: 'stale' }]);
     const executeRaw = vi.fn().mockResolvedValue(1);
@@ -201,13 +202,13 @@ describe('refreshSupersededProductionScheduleRows', () => {
     const result = await refreshSupersededProductionScheduleRows({ $queryRaw: queryRaw, $executeRaw: executeRaw } as never);
 
     expect(result).toMatchObject({ marked: 1, cleared: 1, carriedOver: { targets: 1 } });
-    expect(queryRaw).toHaveBeenCalledTimes(4);
-    const mailQuery = queryRaw.mock.calls[1][0];
+    expect(queryRaw).toHaveBeenCalledTimes(5);
+    const mailQuery = executeRaw.mock.calls.find(([query]) => query[0]?.startsWith('DECLARE mail_rows'))![1];
     expect(mailQuery.sql).toContain(`BTRIM(r."rowData"->>'FSEZONO') = ANY(?::text[])`);
-    expect(mailQuery.values).toEqual([['1', '2']]);
+    expect(mailQuery.values).toContainEqual(['1', '2']);
     expect(lockSupersededOrderCarryOverPairs).toHaveBeenCalledWith(expect.anything(), ['old'], ['stale']);
     expect(vi.mocked(lockSupersededOrderCarryOverPairs).mock.invocationCallOrder.at(-1))
-      .toBeLessThan(queryRaw.mock.invocationCallOrder[2]);
+      .toBeLessThan(queryRaw.mock.invocationCallOrder[3]);
   });
 
   it('渡された工程状態をそのまま使い、メールを読み直さない', async () => {

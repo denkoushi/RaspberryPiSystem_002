@@ -20,4 +20,5 @@ PR本文の変更後、次の9行を実際の影響に合わせて記入して�
 
 - Commands and environments:
 - Evidence:
+- 確かめた場所（`10-quality-ci-and-tests.mdc`「確かめる場所」の番号）と、試した操作と結果（2・3 で検証場を使わないときは理由）:
 - Not run / reason:

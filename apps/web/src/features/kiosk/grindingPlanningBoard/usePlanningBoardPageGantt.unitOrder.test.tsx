@@ -57,7 +57,7 @@ function bandFixture() {
   return { ...input, testBars: [testBar()] };
 }
 function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanningBoardTestBar[]; laneRevisions?: GrindingPlanningBoardLaneRevisions;
-  arrivalFilterEnabled?: boolean; category?: Options['category']; alternatePartKeys?: string[]; scheduleSource?: Options['scheduleSource'] } = fixture(), pending = new Set<string>()) {
+  arrivalFilterEnabled?: boolean; category?: Options['category']; alternatePartKeys?: string[]; scheduleSource?: Options['scheduleSource']; sourceRevision?: string } = fixture(), pending = new Set<string>()) {
   const calls: { kind: 'order' | 'override' | 'move'; move?: GrindingPlanningBoardResourceMoveRequest['move']; sourceRevision: string; resourceCd?: string; laneRevisions?: GrindingPlanningBoardLaneRevisions;
     items: (GrindingPlanningBoardOverrideItemRequest | GrindingPlanningBoardResourceOrderBulkRequest['items'][number])[];
     resolve: (value: PlanningBoardWriteResult) => void; reject: (error: Error) => void }[] = [];
@@ -103,8 +103,8 @@ function setup(input: ReturnType<typeof fixture> & { testBars?: GrindingPlanning
     const page = usePlanningBoardPageGantt({
       focusedFseiban: null, sortedItemsBySeiban: new Map(), view: 'resource', visibleItems: queue.items, ganttItems: queue.items,
       arrivalFilterEnabled: input.arrivalFilterEnabled ?? true, nowMs: new Date('2026-11-11T08:00:00+09:00').getTime(), ganttEnabled: true, allocation: 'alternate', category: input.category ?? 'cutting',
-      data: { resources: input.resources, siteKey: 'test', sourceRevision: 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
-      alternatePartKeys: input.alternatePartKeys, bulkReady: true, rankMutationReady: true, writeBlocked: queue.blocked || Boolean(preview), writeQueue: queue, orderPreview: preview,
+      data: { resources: input.resources, siteKey: 'test', sourceRevision: input.sourceRevision ?? 'source-0', testBars: input.testBars, laneRevisions: input.laneRevisions } as Options['data'], registeredFseibans: input.seibans,
+      alternatePartKeys: input.alternatePartKeys, bulkReady: true, boardLoading: false, rankMutationReady: true, writeBlocked: queue.blocked || Boolean(preview), writeQueue: queue, orderPreview: preview,
       resourceOrderHistory: history, historyScope: 'unit', currentItemsRef,
       hasPendingSeiban: (seiban, wholeOnly) => pending.has(seiban) || queue.hasPendingSeiban(seiban, wholeOnly),
       enqueueWrite: write => { localRequests.push(write.localRequest); return queue.enqueue(write); },
@@ -560,6 +560,62 @@ describe('unit order preview and writes', () => {
     expect(h.result.current.page.gantt.testBarControls.bars).toEqual([]);
     expect(h.result.current.history).toEqual([]);
     expect(h.enqueueOverrides).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  it('undoes test completion before insertion so the bar stays on the board', async () => {
+    const input = bandFixture();
+    const made = input.testBars[0]!;
+    input.testBars = [];
+    api.create.mockResolvedValue({ sourceRevision: 'created', testBar: made, testBars: [made], items: [] });
+    api.mutate.mockImplementation(async (_id, action, request) => {
+      const item = { ...made, version: request.expectedVersion + 1, isCompleted: action === 'complete' };
+      return { sourceRevision: `test-${action}-${item.version}`, testBar: item, testBars: [item], items: [] };
+    });
+    const h = setup(input);
+    const controls = () => h.result.current.page.gantt.testBarControls;
+    await act(async () => { expect(await controls().create('021', 30)).toBe(true); });
+    await act(async () => controls().complete(controls().bars[0]!, 'complete'));
+    await act(async () => controls().complete(controls().bars[0]!, 'incomplete'));
+    expect(h.result.current.history.map(entry => entry.testBarUndo?.action)).toEqual(['delete', 'incomplete', 'complete']);
+    for (const [action, isCompleted] of [['complete', true], ['incomplete', false]] as const) {
+      await act(async () => h.result.current.page.undoResourceOrder());
+      expect(api.mutate).toHaveBeenLastCalledWith(made.itemId, action, expect.anything());
+      expect(controls().bars).toEqual([expect.objectContaining({ itemId: made.itemId, isCompleted })]);
+      expect(controls().selectedId).toBe(made.itemId);
+    }
+    expect(h.result.current.history.map(entry => entry.testBarUndo?.action)).toEqual(['delete']);
+    h.unmount();
+  });
+
+  it.each(['delete', 'restore'] as const)('drops the test %s undo without sending it when another terminal already did it', async action => {
+    const input: ReturnType<typeof bandFixture> & { sourceRevision?: string } = bandFixture();
+    const made = input.testBars[0]!;
+    input.testBars = [];
+    api.create.mockResolvedValue({ sourceRevision: 'created', testBar: made, testBars: [made], items: [] });
+    api.mutate.mockResolvedValue({ sourceRevision: 'removed', testBar: { ...made, version: 2, deletedAt: '2026-11-11' }, testBars: [], items: [] });
+    const h = setup(input);
+    const controls = () => h.result.current.page.gantt.testBarControls;
+    const history = () => h.result.current.history.map(entry => entry.testBarUndo?.action ?? 'order');
+    act(() => h.result.current.page.proposeResourceOrder());
+    act(() => h.result.current.page.applyResourceOrder());
+    await h.acknowledge(0);
+    await act(async () => { expect(await controls().create('021', 30)).toBe(true); });
+    if (action === 'restore') await act(async () => controls().remove(controls().bars[0]!));
+    const sent = api.mutate.mock.calls.length;
+    input.sourceRevision = 'other-terminal';
+    input.testBars = action === 'restore' ? [{ ...made, version: 3 }] : [];
+    h.rerender();
+    expect(controls().bars).toEqual(input.testBars);
+    await act(async () => h.result.current.page.undoResourceOrder());
+    expect(api.mutate).toHaveBeenCalledTimes(sent);
+    expect(history()).toEqual(action === 'restore' ? ['order', 'delete'] : ['order']);
+    if (action === 'delete') {
+      act(() => h.result.current.page.undoResourceOrder());
+      expect(h.calls[1]!.kind).toBe('order');
+      await h.acknowledge(1);
+      expect(history()).toEqual([]);
+    }
     h.unmount();
   });
 

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES } from '@raspi-system/shared-types';
 
 import { applyGrindingPlanningBoardScanArrival } from '../../services/production-schedule/grinding-planning-board/write-scan-arrival.js';
+import { bucketDiff } from '../../lib/bucket-diff.js';
 import { ApiError } from '../../lib/errors.js';
 import { requireClientDevice } from '../kiosk/shared.js';
 import { resolveCredentialIdentity, resolveSiteKey } from '../../lib/location-scope-resolver.js';
@@ -54,8 +55,12 @@ import {
 } from '../../services/mobile-placement/shelf-layout-read.service.js';
 import { TERMINAL_ROUTE_RATE_LIMIT } from '../../lib/terminal-route-rate-limit.js';
 
+const placementDeleteQuerySchema = z.object({
+  expectedUpdatedAt: z.string().datetime({ offset: true }).transform(value => new Date(value)).optional()
+});
+
 const haizenMaterialArrivalBodySchema = z.object({
-  parts: z.array(z.object({ fseiban: z.string().min(1).max(100), fhincd: z.string().min(1).max(100) })).max(6000)
+  parts: z.array(z.object({ fseiban: z.string().min(1).max(100), fhincd: z.string().min(1).max(100) })).max(50_000)
 });
 
 const haizenMaterialViewQuerySchema = z.object({ scheduleSource: z.enum(GRINDING_PLANNING_BOARD_SCHEDULE_SOURCES).default('both') });
@@ -312,6 +317,35 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
     return listHaizenUnplacedParts();
   });
 
+  app.post('/mobile-placement/haizen-overview/sync', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+    await requireClientDevice(request.headers['x-client-key']);
+    const body = z.object({ placed: z.unknown().optional(), unplaced: z.unknown().optional(), material: z.unknown().optional() }).parse(request.body);
+    const material = body.material !== undefined;
+    const [unplaced, overview] = await Promise.all([
+      material || body.unplaced !== undefined ? listHaizenUnplacedParts() : [],
+      material || body.placed !== undefined ? listHaizenOverview() : undefined
+    ]);
+    const lists = {
+      placed: overview && body.placed !== undefined
+        ? { ...bucketDiff(overview.rows, row => row.fseiban ?? '', { versions: body.placed }), truncated: overview.truncated }
+        : undefined,
+      unplaced: body.unplaced !== undefined ? bucketDiff(unplaced, part => part.fseiban, { versions: body.unplaced }) : undefined
+    };
+    if (!material || !overview) return lists;
+    const parts = new Map<string, { fseiban: string; fhincd: string }>();
+    for (const { fseiban, fhincd } of [...unplaced, ...overview.rows]) {
+      if (fseiban && fhincd) parts.set(`${fseiban}\t${fhincd}`, { fseiban, fhincd });
+    }
+    try {
+      const { items } = await listHaizenMaterialArrival([...parts.values()]);
+      items.sort((a, b) => a.fseiban.localeCompare(b.fseiban) || a.fhincd.localeCompare(b.fhincd));
+      return { ...lists, material: bucketDiff(items, item => item.fseiban, { versions: body.material }) };
+    } catch (err) {
+      request.log.warn({ err }, 'Haizen material arrival failed');
+      return { ...lists, material: { error: true } };
+    }
+  });
+
   app.get('/mobile-placement/haizen-material-view', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     const { clientDevice } = await requireClientDevice(request.headers['x-client-key']);
     const { scheduleSource } = haizenMaterialViewQuerySchema.parse(request.query);
@@ -319,7 +353,7 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
     return getHaizenMaterialView(siteKey, scheduleSource);
   });
 
-  app.post('/mobile-placement/haizen-material-arrival', { config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
+  app.post('/mobile-placement/haizen-material-arrival', { bodyLimit: 8 * 1024 * 1024, config: { rateLimit: TERMINAL_ROUTE_RATE_LIMIT } }, async (request) => {
     await requireClientDevice(request.headers['x-client-key']);
     const body = haizenMaterialArrivalBodySchema.parse(request.body);
     return listHaizenMaterialArrival(body.parts);
@@ -541,11 +575,8 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
       const params = request.params as { id?: string };
       const branchStateId = typeof params.id === 'string' ? params.id.trim() : '';
       if (branchStateId.length === 0) throw new ApiError(400, '分配枝IDが必要です');
-      const query = z.object({ expectedUpdatedAt: z.string().datetime({ offset: true }).optional() }).parse(request.query);
-      return { deleted: await deleteOrderPlacementBranch(
-        branchStateId,
-        query.expectedUpdatedAt === undefined ? undefined : new Date(query.expectedUpdatedAt)
-      ) };
+      const { expectedUpdatedAt } = placementDeleteQuerySchema.parse(request.query);
+      return { deleted: await deleteOrderPlacementBranch(branchStateId, expectedUpdatedAt) };
     }
   );
 
@@ -557,7 +588,8 @@ export async function registerMobilePlacementRoutes(app: FastifyInstance): Promi
       const params = request.params as { id?: string };
       const id = typeof params.id === 'string' ? params.id.trim() : '';
       if (id.length === 0) throw new ApiError(400, '配膳記録IDが必要です');
-      return { deleted: await deleteHaizenCurrentPlacement(id) };
+      const { expectedUpdatedAt } = placementDeleteQuerySchema.parse(request.query);
+      return { deleted: await deleteHaizenCurrentPlacement(id, expectedUpdatedAt) };
     }
   );
 

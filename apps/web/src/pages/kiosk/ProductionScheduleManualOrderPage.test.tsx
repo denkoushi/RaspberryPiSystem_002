@@ -12,6 +12,7 @@ import type {
   ProductionScheduleListResponse,
   ProductionScheduleRow
 } from '../../api/client';
+import type { MockInstance } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   devices: vi.fn<typeof import('../../api/client').getKioskProductionScheduleManualOrderSiteDevices>(),
@@ -120,7 +121,7 @@ async function settle() {
 
 let client: QueryClient;
 let rows: ProductionScheduleRow[];
-let consoleError: ReturnType<typeof vi.spyOn<typeof console, 'error'>>;
+let consoleError: MockInstance<typeof console.error>;
 const unexpectedRequests: string[] = [];
 const originalAdapter = api.defaults.adapter;
 const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
@@ -134,10 +135,7 @@ function renderPage() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter
-        initialEntries={['/kiosk/production-schedule/manual-order']}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-      >
+      <MemoryRouter initialEntries={['/kiosk/production-schedule/manual-order']}>
         <Routes>
           <Route path="/kiosk/production-schedule/manual-order" element={<ProductionScheduleManualOrderPage />} />
         </Routes>
@@ -156,7 +154,7 @@ async function selectDevice() {
 
 function chooseOrder(label: string) {
   fireEvent.click(screen.getByRole('button', { name: '資源内の順位 1、タップで変更' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: '順位を選択' })).getByRole('button', { name: label, exact: true }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: '順位を選択' })).getByRole('button', { name: label }));
 }
 
 async function openAssignment() {
@@ -278,11 +276,11 @@ describe('ProductionScheduleManualOrderPage', () => {
     renderPage();
     await selectDevice();
     expect(screen.getByText('読み込み中...')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '検索', exact: true })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '検索' })).toBeDisabled();
     request.resolve({ page: 1, pageSize: 400, total: 0, rows: [] });
     await settle();
     expect(screen.getByText('該当するデータはありません。')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '検索', exact: true })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '検索' })).toBeEnabled();
   });
 
   it('shows a schedule API error after selecting a device', async () => {
@@ -298,7 +296,7 @@ describe('ProductionScheduleManualOrderPage', () => {
     await selectDevice();
     const input = screen.getByPlaceholderText('製造order番号 / 製番で検索');
     fireEvent.change(input, { target: { value: '  S-100  ' } });
-    fireEvent.click(screen.getByRole('button', { name: '検索', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: '検索' }));
     await settle();
     expect(input).toHaveValue('S-100');
     expect(mocks.schedule).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'S-100', resourceCds: '305' }));
@@ -306,7 +304,7 @@ describe('ProductionScheduleManualOrderPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '備考あり' }));
     await settle();
     expect(mocks.schedule).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'S-100', hasNoteOnly: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'クリア', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'クリア' }));
     expect(input).toHaveValue('');
     expect(screen.getByText('検索してください。')).toBeInTheDocument();
   });
@@ -316,10 +314,10 @@ describe('ProductionScheduleManualOrderPage', () => {
     await selectDevice();
     fireEvent.click(screen.getByRole('button', { name: '資源内の順位 1、タップで変更' }));
     const picker = within(screen.getByRole('dialog', { name: '順位を選択' }));
-    expect(picker.getByRole('button', { name: '1', exact: true })).toBeInTheDocument();
-    expect(picker.queryByRole('button', { name: '2', exact: true })).not.toBeInTheDocument();
+    expect(picker.getByRole('button', { name: '1' })).toBeInTheDocument();
+    expect(picker.queryByRole('button', { name: '2' })).not.toBeInTheDocument();
     expect(mocks.saveOrder).not.toHaveBeenCalled();
-    fireEvent.click(picker.getByRole('button', { name: '3', exact: true }));
+    fireEvent.click(picker.getByRole('button', { name: '3' }));
     await settle();
     expect(mocks.saveOrder).toHaveBeenCalledExactlyOnceWith('100', {
       resourceCd: '305', orderNumber: 3, targetDeviceScopeKey: 'device-a'
@@ -351,6 +349,22 @@ describe('ProductionScheduleManualOrderPage', () => {
     expect(screen.getByText('保存に失敗しました。再度お試しください。')).toBeInTheDocument();
     expect(within(screen.getAllByRole('article')[0]!).getByText('保存に失敗しました')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '資源内の順位 1、タップで変更' })).toBeEnabled();
+  });
+
+  it('saves the highest rank after a failed edit without switching the target device', async () => {
+    mocks.saveOrder.mockRejectedValueOnce(new Error('conflict'));
+    renderPage();
+    await selectDevice();
+    chooseOrder('3');
+    await settle();
+    expect(screen.getByText('保存に失敗しました。再度お試しください。')).toBeInTheDocument();
+    chooseOrder('10');
+    await settle();
+    expect(mocks.saveOrder).toHaveBeenLastCalledWith('100', {
+      resourceCd: '305', orderNumber: 10, targetDeviceScopeKey: 'device-a'
+    });
+    expect(screen.getByRole('button', { name: '資源内の順位 10、タップで変更' })).toBeInTheDocument();
+    expect(screen.queryByText('保存に失敗しました。再度お試しください。')).not.toBeInTheDocument();
   });
 
   it('guards assigned resources, cancels a draft, then saves the chosen resource order', async () => {

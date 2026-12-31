@@ -313,7 +313,7 @@ export function PartMeasurementTemplatesPage() {
           <label className="grid gap-1 text-sm font-semibold text-slate-700">
             登録スコープ
             <select
-              className="rounded border border-slate-300 px-3 py-2 text-sm"
+              className="min-w-0 rounded border border-slate-300 px-3 py-2 text-sm"
               value={templateScope}
               disabled={Boolean(editingTemplateId)}
               onChange={(e) => setTemplateScope(e.target.value as PartMeasurementTemplateScope)}

@@ -130,6 +130,19 @@ describe('procedure-manuals', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it('audit: preserves the selected model and process in the workshop link after a detail failure', async () => {
+    mocks.detail.mockRejectedValueOnce({ response: { data: { message: '文書なし' } } });
+    localStorage.setItem('procedure-manuals-list-open', 'false');
+    render(<MemoryRouter initialEntries={['/kiosk/assembly/manuals?model=DFD1&process=assembly']}>
+      <ProcedureManualBrowser />
+    </MemoryRouter>);
+    await screen.findByRole('alert');
+    expect(screen.getByRole('link', { name: '作る・直す' })).toHaveAttribute(
+      'href', '/kiosk/assembly/manuals/workshop?model=DFD1&process=assembly'
+    );
+    expect(screen.queryByTestId('sequence-viewer')).not.toBeInTheDocument();
+  });
+
   it('places the mail action at the end of the rail for the current published revision', async () => {
     renderMailBrowser();
     const mail = await screen.findByRole('button', { name: 'メールで送る' });

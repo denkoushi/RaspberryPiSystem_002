@@ -206,6 +206,9 @@ export class AssemblyCheckSheetKioskService {
       const actor = await resolveActor(tx, input);
       // Check the entire condition before writing any stamp.
       items.forEach((item) => assertRole(item, sheet, actor));
+      if (sheet.stamps.some(stamp => stamp.result === 'NG' && items.some(item => item.id === stamp.itemId))) {
+        throw new ApiError(409, 'NGの項目を再確認してください', undefined, 'CHECK_SHEET_INCOMPLETE');
+      }
       for (const item of items) await putStamp(tx, sheet, item, { ...input, itemId: item.id, values: {}, result: 'NA', flagged: false }, actor);
     });
   }

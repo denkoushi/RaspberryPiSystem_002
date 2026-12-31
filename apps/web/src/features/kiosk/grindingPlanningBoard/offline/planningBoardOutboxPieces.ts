@@ -2,6 +2,7 @@ import { boardHeaders } from '@raspi-system/shared-types';
 
 import { api } from '../../../../api/http';
 import { withPieceOpResult } from '../planningBoardPieceOps';
+import { editRows } from '../planningBoardSeibanGroups';
 
 import type { Result } from './planningBoardOutbox';
 import type { GrindingPlanningBoardResponse as Board, GrindingPlanningBoardResourceMinutesResponse as Minutes,
@@ -115,15 +116,18 @@ export function projectPiece(board: Board, op: Operation): Board {
   }
   if (op.operationType !== 'piece/completion' && op.operationType !== 'piece/op-completion') return board;
   const p = op.payload;
-  return { ...board, items: board.items.map(i => {
-    if (i.itemId !== (p.itemId ?? 'piece:' + p.pieceId) &&
-        !(op.operationType === 'piece/completion' && p.pieceId && i.pieceId === p.pieceId)) return i;
+  const itemId = p.itemId ?? 'piece:' + p.pieceId;
+  const edit = (i: Board['items'][number]): Board['items'][number] => {
     const complete = p.intent === 'complete';
     const completedOpNos = (i.ops ?? []).map(o => o.opNo).filter(n => p.opNo == null || n === p.opNo ? complete : i.completedOpNos?.includes(n));
     const isCompleted = p.opNo == null ? complete : completedOpNos.length > 0 && completedOpNos.length === i.ops?.length;
     return { ...i, completedOpNos, isCompleted, manualIsCompleted: isCompleted, completionSource: isCompleted ? 'manual' : null,
       ...(isCompleted ? { mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null } : {}) };
-  }) };
+  };
+  // Split ranges share the pieceId under other item ids.
+  const ids = op.operationType === 'piece/completion' && p.pieceId
+    ? new Set([itemId, ...board.items.filter(i => i.pieceId === p.pieceId).map(i => i.itemId)]) : new Set([itemId]);
+  return { ...board, items: editRows(board.items, ids, edit) };
 }
 
 export function acceptPiece(board: Board, op: Operation, result: Result) {

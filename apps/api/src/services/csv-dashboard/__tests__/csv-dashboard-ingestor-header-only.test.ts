@@ -56,7 +56,7 @@ describe('CsvDashboardIngestor APPEND header-only CSV', () => {
     updateRun.mockResolvedValue({ id: 'run-1' });
     createMany.mockResolvedValue({ count: 0 });
     transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) =>
-      callback({ csvDashboardIngestRun: { update: updateRun } })
+      callback({ csvDashboardIngestRun: { update: updateRun }, csvDashboardRow: { createMany } })
     );
   });
 

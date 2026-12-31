@@ -4,6 +4,7 @@ import pkg from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import type { CsvImporter, ImportSummary } from '../csv-importer.types.js';
+import { codesReleasingNfcTags } from './nfc-tag-reassignment.js';
 import { buildUpdateDiff } from '../diff/master-data-diff.js';
 import { CsvImportConfigService } from '../csv-import-config.service.js';
 import { CsvRowMapper } from '../csv-row-mapper.js';
@@ -11,8 +12,10 @@ import { assertInventoryNfcUidAvailable } from '../../../lib/nfc-uid-availabilit
 
 const { ItemStatus } = pkg;
 
+export const itemCodeSchema = z.string().regex(/^TO\d{4}$/, '管理番号はTO + 数字4桁である必要があります（例: TO0001）');
+
 const itemCsvSchema = z.object({
-  itemCode: z.string().regex(/^TO\d{4}$/, '管理番号はTO + 数字4桁である必要があります（例: TO0001）'),
+  itemCode: itemCodeSchema,
   name: z.string().min(1, '工具名は必須です'),
   nfcTagUid: z.string().optional(),
   category: z.string().optional(),
@@ -21,7 +24,13 @@ const itemCsvSchema = z.object({
   notes: z.string().optional()
 });
 
-type ItemCsvRow = z.infer<typeof itemCsvSchema>;
+const backupRowSchema = itemCsvSchema.extend({
+  name: z.string().regex(/\S/, '工具名は必須です'),
+  description: z.string().optional()
+});
+export const itemBackupNameSchema = backupRowSchema.pick({ name: true });
+
+type ItemCsvRow = z.infer<typeof backupRowSchema> & { preserveDescription?: boolean };
 
 function normalizeItemStatus(value?: string) {
   if (!value || !value.trim()) return ItemStatus.AVAILABLE;
@@ -32,14 +41,14 @@ function normalizeItemStatus(value?: string) {
   return ItemStatus.AVAILABLE;
 }
 
-function parseCsvRows(buffer: Buffer): Record<string, string>[] {
+function parseCsvRows(buffer: Buffer, trim: boolean): Record<string, string>[] {
   if (!buffer.length) {
     return [];
   }
   return parse(buffer, {
     columns: true,
     skip_empty_lines: true,
-    trim: true,
+    trim,
     bom: true // UTF-8 BOMを自動的に処理
   }) as Record<string, string>[];
 }
@@ -60,8 +69,10 @@ export class ItemCsvImporter implements CsvImporter {
     this.rowMapper = rowMapper;
   }
 
-  async parse(buffer: Buffer): Promise<ItemCsvRow[]> {
-    const config = await this.configService.getEffectiveConfig(this.type);
+  async parse(buffer: Buffer, format?: 'backup'): Promise<ItemCsvRow[]> {
+    // バックアップの管理番号は外部CSVの列変換や空白除去を通さず、保存時の値で検証する。
+    const isRestore = format === 'backup';
+    const config = isRestore ? null : await this.configService.getEffectiveConfig(this.type);
     if (config?.columnDefinitions?.length) {
       const mappedRows = this.rowMapper.mapBuffer(buffer, config.columnDefinitions);
       return mappedRows.map((row, index) => {
@@ -73,10 +84,13 @@ export class ItemCsvImporter implements CsvImporter {
       });
     }
 
-    const parsedRows = parseCsvRows(buffer);
+    const parsedRows = parseCsvRows(buffer, !isRestore);
+    const schema = isRestore ? backupRowSchema : itemCsvSchema;
     return parsedRows.map((row, index) => {
       try {
-        return itemCsvSchema.parse(row);
+        const parsed = schema.parse(row);
+        // 旧バックアップには説明列がない。空欄を明示した新形式と区別する。
+        return isRestore && row.description === undefined ? { ...parsed, preserveDescription: true } : parsed;
       } catch (error) {
         throw new ApiError(400, `アイテムCSVの${index + 2}行目でエラー: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -122,34 +136,39 @@ export class ItemCsvImporter implements CsvImporter {
 
     // 各行をループ処理
     await prisma.$transaction(async (tx) => {
-      // replaceExisting=trueの場合: Loanレコードが存在しないアイテムを削除
+      let clearedTags = new Set<string>();
       if (replaceExisting) {
-        const loans = await tx.loan.findMany({
-          select: { itemId: true }
+        // 参照を切らない。旧バックアップの同一管理番号も残して、復元できない説明を維持する。
+        const keepDescriptions = itemRows.filter(row => row.preserveDescription).map(row => row.itemCode);
+        await tx.item.deleteMany({
+          where: {
+            loans: { none: {} },
+            mobilePlacementEvents: { none: {} },
+            ...(keepDescriptions.length ? { itemCode: { notIn: keepDescriptions } } : {})
+          }
         });
-        const itemIdsWithLoans = new Set(
-          loans
-            .map(l => l.itemId)
-            .filter((id): id is string => id !== null)
-        );
-
-        if (itemIdsWithLoans.size > 0) {
-          await tx.item.deleteMany({
-            where: {
-              id: {
-                notIn: Array.from(itemIdsWithLoans)
-              }
-            }
+        // CSV内で移動するタグだけ先に外し、交換も行順に依存させない。
+        // CSV外の工具のタグは外さず、競合時は下の重複検査で置換全体を取り消す。
+        if (itemNfcTagUidMap.size > 0) {
+          const tagged = await tx.item.findMany({
+            where: { itemCode: { in: itemRows.map(row => row.itemCode) }, nfcTagUid: { not: null } },
+            select: { itemCode: true, nfcTagUid: true }
           });
-        } else {
-          await tx.item.deleteMany();
+          clearedTags = codesReleasingNfcTags(tagged, itemNfcTagUidMap, row => row.itemCode);
+          if (clearedTags.size > 0) {
+            await tx.item.updateMany({
+              where: { itemCode: { in: [...clearedTags] } },
+              data: { nfcTagUid: null }
+            });
+          }
         }
       }
 
       for (const row of itemRows) {
         const updateData = {
           name: row.name,
-          description: row.notes || null,
+          // 通常取込は従来どおり備考を説明にも使う。復元時の空欄は消去する。
+          ...(row.preserveDescription ? {} : { description: (row.description ?? row.notes) || null }),
           category: row.category || null,
           storageLocation: row.storageLocation || null,
           nfcTagUid: row.nfcTagUid || null,
@@ -187,6 +206,7 @@ export class ItemCsvImporter implements CsvImporter {
             where: { itemCode: row.itemCode },
             data: diff.data
           });
+          clearedTags.delete(row.itemCode);
           result.updated += 1;
         } else {
           // 作成処理
@@ -209,6 +229,8 @@ export class ItemCsvImporter implements CsvImporter {
           result.created += 1;
         }
       }
+      // タグを外しただけの工具も、他の列を更新した工具と重複せずに数える。
+      result.updated += clearedTags.size;
     }, {
       timeout: 30000,
       isolationLevel: 'ReadCommitted'

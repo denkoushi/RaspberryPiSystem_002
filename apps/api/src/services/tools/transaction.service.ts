@@ -1,4 +1,5 @@
-import type { Loan, Prisma, Transaction } from '@prisma/client';
+import type { LoanResponseSource } from '../../lib/loan-response.js';
+import type { Prisma, Transaction } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 
 export interface TransactionQuery {
@@ -12,12 +13,7 @@ export interface TransactionQuery {
 }
 
 export interface TransactionWithRelations extends Transaction {
-  loan: Loan & {
-    id: string;
-    item: { id: string; itemCode: string; name: string; nfcTagUid: string | null };
-    employee: { id: string; employeeCode: string; displayName: string; nfcTagUid: string | null };
-    client?: { id: string; name: string; location: string | null } | null;
-  };
+  loan: LoanResponseSource | null;
   actorEmployee: { id: string; employeeCode: string; displayName: string } | null;
   performedByUser: { id: string; username: string } | null;
   client?: { id: string; name: string; location: string | null } | null;
@@ -67,7 +63,13 @@ export class TransactionService {
         take: pageSize,
         include: {
           loan: {
-            include: { item: true, employee: true, client: true }
+            include: {
+              item: true,
+              employee: true,
+              client: true,
+              measuringInstrument: { select: { id: true, managementNumber: true, name: true } },
+              riggingGear: { select: { id: true, managementNumber: true, name: true } }
+            }
           },
           actorEmployee: true,
           performedByUser: true,
@@ -77,7 +79,7 @@ export class TransactionService {
     ]);
 
     return {
-      transactions: transactions as TransactionWithRelations[],
+      transactions,
       total,
       page,
       pageSize

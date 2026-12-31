@@ -108,6 +108,7 @@ describe('RaspiInventoryPage response shapes', () => {
     try {
       render(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
 
+      expect(screen.getByText('在庫履歴').closest('section')?.parentElement).toHaveClass('grid-cols-1', 'xl:grid-cols-2');
       expect(screen.getByText('30007_KSJP-55 / 棚2 / 引出し3')).toBeInTheDocument();
       expect(screen.getByText('item-uid')).toBeInTheDocument();
       expect(screen.getByAltText('registered.jpg')).toBeInTheDocument();

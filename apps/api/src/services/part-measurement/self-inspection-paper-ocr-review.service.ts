@@ -5,7 +5,10 @@ import { prisma } from '../../lib/prisma.js';
 
 import type { SelfInspectionPaperOcrCandidateValue } from './self-inspection-paper-ocr.port.js';
 import { assertSelfInspectionSessionActive } from './self-inspection-invalidation-errors.js';
-import { SelfInspectionPaperReportResolver } from './self-inspection-paper-report-resolver.service.js';
+import {
+  assertPaperPageNotConfirmed,
+  SelfInspectionPaperReportResolver
+} from './self-inspection-paper-report-resolver.service.js';
 import { lockSessionRow } from './self-inspection/mutation-guards.js';
 import { toInputJson } from '../../lib/prisma-json.js';
 
@@ -35,13 +38,7 @@ export class SelfInspectionPaperOcrReviewService {
       if (currentReport.status !== 'ISSUED' && currentReport.status !== 'OCR_REVIEW') {
         throw new ApiError(409, 'この紙帳票はOCR確認を開始できません');
       }
-      const confirmed = await tx.selfInspectionPaperOcrReview.findFirst({
-        where: { pageId: page.id, status: 'CONFIRMED' },
-        select: { id: true }
-      });
-      if (confirmed) {
-        throw new ApiError(409, 'このページは既にOCR確認済みです');
-      }
+      await assertPaperPageNotConfirmed(tx, page.id);
       if (currentReport.status === 'ISSUED') {
         await tx.selfInspectionPaperReport.update({
           where: { id: page.reportId },

@@ -4,6 +4,8 @@ import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from './self-inspection-machine-board-cache-invalidation.js';
+import { listSelfInspectionPaperPageItemIds } from './self-inspection-paper-report-planner.js';
+import { assertPaperPageNotConfirmed } from './self-inspection-paper-report-resolver.service.js';
 import { resolveSelfInspectionNfcTagUid } from './self-inspection-nfc-tag-resolve.js';
 import {
   validateSelfInspectionPaperConfirmedValues,
@@ -79,13 +81,17 @@ export class SelfInspectionPaperImportService {
       if (review.report.status === 'CANCELLED') {
         throw new ApiError(409, '取消済みの紙帳票です');
       }
-      const { entryIndexFrom, entryIndexTo } = review.page ?? {};
+      if (!review.page) {
+        throw new ApiError(400, '紙帳票ページの入力件番号範囲がありません');
+      }
+      const { entryIndexFrom, entryIndexTo } = review.page;
       if (entryIndexFrom == null || entryIndexTo == null) {
         throw new ApiError(400, '紙帳票ページの入力件番号範囲がありません');
       }
       if (input.values.some(({ entryIndex }) => entryIndex < entryIndexFrom || entryIndex > entryIndexTo)) {
         throw new ApiError(400, '入力件番号が紙帳票ページの範囲外です');
       }
+      await assertPaperPageNotConfirmed(tx, review.page.id);
 
       const session = await tx.selfInspectionSession.findUnique({
         where: { id: review.report.sessionId },
@@ -105,6 +111,10 @@ export class SelfInspectionPaperImportService {
       const values = validateSelfInspectionPaperConfirmedValues(session.template.items, input.values);
       for (const value of values) {
         assertEntryIndexAllowed(templateConfig, session.plannedQuantity, value.entryIndex);
+      }
+      const pageItemIds = listSelfInspectionPaperPageItemIds(session.template.items, review.page.pageNumber);
+      if (values.some((value) => !pageItemIds.has(value.templateItemId))) {
+        throw new ApiError(400, '測定点が紙帳票ページの範囲外です');
       }
       const registrationPatch = await this.resolveRegistrationPatch(input);
       const valuesByEntry = groupBy(values, (value) => value.entryIndex);

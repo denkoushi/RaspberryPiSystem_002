@@ -6,6 +6,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import type { CsvImporter, ImportSummary } from '../csv-importer.types.js';
+import { codesReleasingNfcTags } from './nfc-tag-reassignment.js';
 import { buildUpdateDiff } from '../diff/master-data-diff.js';
 import { CsvImportConfigService } from '../csv-import-config.service.js';
 import { CsvRowMapper } from '../csv-row-mapper.js';
@@ -42,6 +43,9 @@ const unreferencedEmployeeWhere = {
   assemblyCheckSheetStampHistory: { none: {} }
 } satisfies Prisma.EmployeeWhereInput;
 
+const legacyBackupColumns = ['employeeCode', 'displayName', 'nfcTagUid', 'department', 'contact', 'status'];
+export const employeeBackupColumns = [...legacyBackupColumns, 'lastName', 'firstName', 'section', 'positionName', 'nameKana'];
+
 const employeeCsvSchema = z.object({
   employeeCode: employeeCodeSchema,
   lastName: z.string().min(1, '苗字は必須です'),
@@ -54,7 +58,14 @@ const employeeCsvSchema = z.object({
   status: z.string().optional()
 });
 
-type EmployeeCsvRow = z.infer<typeof employeeCsvSchema>;
+const backupRowSchema = employeeCsvSchema.extend({
+  lastName: z.string().regex(/\S/, '苗字は必須です'),
+  firstName: z.string().regex(/\S/, '名前は必須です'),
+  displayName: z.string().optional(),
+  contact: z.string().optional(),
+});
+export const employeeBackupNameSchema = backupRowSchema.pick({ lastName: true, firstName: true });
+type EmployeeCsvRow = z.infer<typeof backupRowSchema>;
 
 function normalizeNameKana(value: string): string | null {
   const normalized = hiraganaToKatakana(value.normalize('NFKC').trim().replace(/[\s\u3000]+/g, '\u3000'));
@@ -70,14 +81,14 @@ function normalizeEmployeeStatus(value?: string) {
   throw new ApiError(400, `無効な従業員ステータス: ${value}`);
 }
 
-function parseCsvRows(buffer: Buffer): Record<string, string>[] {
+function parseCsvRows(buffer: Buffer, trim: boolean): Record<string, string>[] {
   if (!buffer.length) {
     return [];
   }
   return parse(buffer, {
     columns: true,
     skip_empty_lines: true,
-    trim: true,
+    trim,
     bom: true // UTF-8 BOMを自動的に処理
   }) as Record<string, string>[];
 }
@@ -98,8 +109,17 @@ export class EmployeeCsvImporter implements CsvImporter {
     this.rowMapper = rowMapper;
   }
 
-  async parse(buffer: Buffer): Promise<EmployeeCsvRow[]> {
-    const config = await this.configService.getEffectiveConfig(this.type);
+  async parse(buffer: Buffer, format?: 'backup'): Promise<EmployeeCsvRow[]> {
+    // 自身が出力した形式は、外部CSV用に設定された列名の影響を受けない。
+    const end = buffer.indexOf(10);
+    const header = buffer.toString('utf8', 0, end < 0 ? buffer.length : end).trim();
+    if (header === legacyBackupColumns.join(',')) {
+      throw new ApiError(400, '従業員CSVに姓（lastName）と名（firstName）の列がありません。氏名を確認してください');
+    }
+    const isRestore = format === 'backup';
+    // 復元は列順に依存しない。通常取込でバックアップの列を使う場合も空白は除去する。
+    const useBackupSchema = isRestore || header === employeeBackupColumns.join(',');
+    const config = useBackupSchema ? null : await this.configService.getEffectiveConfig(this.type);
     if (config?.columnDefinitions?.length) {
       const definitions = [...config.columnDefinitions];
       // 列定義が保存済みの古い設定にも、後から足した任意列を補う
@@ -118,10 +138,11 @@ export class EmployeeCsvImporter implements CsvImporter {
       });
     }
 
-    const parsedRows = parseCsvRows(buffer).map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
+    const parsedRows = parseCsvRows(buffer, !isRestore).map(row => ({ ...row, ...(row.positionName === undefined && row['職位'] !== undefined ? { positionName: row['職位'] } : {}), ...(row.nameKana === undefined && row['フリガナ'] !== undefined ? { nameKana: row['フリガナ'] } : {}) }));
+    const schema = useBackupSchema ? backupRowSchema : employeeCsvSchema;
     return parsedRows.map((row, index) => {
       try {
-        return employeeCsvSchema.parse(row);
+        return schema.parse(row);
       } catch (error) {
         throw new ApiError(400, `従業員CSVの${index + 2}行目でエラー: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -179,6 +200,7 @@ export class EmployeeCsvImporter implements CsvImporter {
         where: { employeeCode: { in: missingKana } }, select: { employeeCode: true, nameKana: true },
       })).map(row => [row.employeeCode, row.nameKana]) : []);
 
+      let clearedTags = new Set<string>();
       if (replaceExisting) {
         try {
           await tx.employee.deleteMany({ where: unreferencedEmployeeWhere });
@@ -190,16 +212,31 @@ export class EmployeeCsvImporter implements CsvImporter {
           where: { employeeCode: { notIn: employeeRows.map(row => row.employeeCode) } },
           data: { status: EmployeeStatus.INACTIVE, nfcTagUid: null }
         });
+
+        // 履歴のある社員は削除されない。CSV内で持ち主が変わるタグだけ、割り当て直す前に外す。
+        if (nfcTagUidMap.size > 0) {
+          const tagged = await tx.employee.findMany({
+            where: { employeeCode: { in: employeeRows.map(row => row.employeeCode) }, nfcTagUid: { not: null } },
+            select: { employeeCode: true, nfcTagUid: true }
+          });
+          clearedTags = codesReleasingNfcTags(tagged, nfcTagUidMap, row => row.employeeCode);
+          if (clearedTags.size > 0) {
+            await tx.employee.updateMany({
+              where: { employeeCode: { in: [...clearedTags] } },
+              data: { nfcTagUid: null }
+            });
+          }
+        }
       }
 
       for (const [index, row] of employeeRows.entries()) {
-        // displayNameはlastName + firstNameから自動生成
-        const displayName = `${row.lastName}${row.firstName}`;
+        const displayName = row.displayName || `${row.lastName}${row.firstName}`;
         const updateData = {
           displayName,
           lastName: row.lastName,
           firstName: row.firstName,
           department: row.department || null,
+          ...(row.contact !== undefined ? { contact: row.contact || null } : {}),
           section: row.section || null,
           ...(row.positionName !== undefined ? { positionName: row.positionName.trim() || null }
             : preservedPositions.has(row.employeeCode) ? { positionName: preservedPositions.get(row.employeeCode)! } : {}),
@@ -246,6 +283,7 @@ export class EmployeeCsvImporter implements CsvImporter {
               where: { employeeCode: row.employeeCode },
               data: diff.data
             });
+            clearedTags.delete(row.employeeCode);
             result.updated += 1;
           } else {
             // 作成処理
@@ -314,6 +352,8 @@ export class EmployeeCsvImporter implements CsvImporter {
           throw error;
         }
       }
+      // タグを外しただけの社員も更新件数に含める。
+      result.updated += clearedTags.size;
     }, {
       timeout: 30000,
       isolationLevel: 'ReadCommitted'

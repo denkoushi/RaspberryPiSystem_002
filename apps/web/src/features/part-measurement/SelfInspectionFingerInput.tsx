@@ -15,10 +15,11 @@ type Props = {
   item?: PartMeasurementTemplateItemDto | null;
   scopeKey: string;
   blocked: boolean;
+  onOpen: () => void;
   onCommit: (value: string, confirmed: boolean) => void;
 };
 
-export function SelfInspectionFingerInput({ point, item, scopeKey, blocked, onCommit }: Props) {
+export function SelfInspectionFingerInput({ point, item, scopeKey, blocked, onOpen, onCommit }: Props) {
   const { board: listener } = useFingerInput()!;
   const root = useRef<HTMLDivElement>(null);
   const closeTimer = useRef(0);
@@ -74,7 +75,10 @@ export function SelfInspectionFingerInput({ point, item, scopeKey, blocked, onCo
         window.clearTimeout(closeTimer.current);
         closeTimer.current = window.setTimeout(() => setBoard(null), 4000);
         if (!board) {
-          if (hit.openBoard) setBoard({ openedAt: now });
+          if (hit.openBoard) {
+            onOpen();
+            setBoard({ openedAt: now });
+          }
           return;
         }
         if (hit.closeBoard) {

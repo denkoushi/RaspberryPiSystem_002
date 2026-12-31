@@ -10,6 +10,7 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 
+from scripts.ci import deploy_contract_python_tests
 from scripts.deploy import release_artifact_contract as release_contract
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -88,6 +89,24 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn('--base-sha "$BASE_SHA"', classifier)
         self.assertIn('--head-sha "$HEAD_SHA"', classifier)
         self.assertNotIn("collect_changed_files.py", classifier)
+
+    def test_pull_requests_are_compared_with_current_main(self) -> None:
+        for name, workflow, expected in (
+            ("ci", CI, 1),
+            ("codeql", CODEQL, 1),
+            ("deploy-impact", DEPLOY_IMPACT, 1),
+            ("torque-release", TORQUE_RELEASE, 2),
+        ):
+            with self.subTest(workflow=name):
+                self.assertNotIn("github.event.pull_request.base.sha", workflow)
+                bases = re.findall(r"(?m)^ +(?:EVENT_)?BASE_SHA: (.+)$", workflow)
+                self.assertEqual(len(bases), expected)
+                for base in bases:
+                    self.assertIn("origin/main", base)
+        # A plain two-tree diff would also count main's changes the PR lacks.
+        self.assertEqual(
+            TORQUE_RELEASE.count('git diff --quiet --merge-base "$EVENT_BASE_SHA" "$TARGET_SHA"'), 2
+        )
 
     def test_description_edits_recheck_only_the_deploy_impact_declaration(self) -> None:
         for name, workflow in (
@@ -212,7 +231,7 @@ class StagedCiWorkflowTests(unittest.TestCase):
     def test_api_shards_every_event_and_enforces_thresholds_on_merged_coverage(self) -> None:
         api = job_block(CI, "api")
         self.assertNotIn('shard: "all"', api)
-        for shard in ("1/3", "2/3", "3/3"):
+        for shard in ("1/5", "2/5", "3/5", "4/5", "5/5"):
             self.assertIn(f'shard: "{shard}"', api)
         self.assertIn("Run API tests (coverage shard)", api)
         self.assertIn("pnpm test:coverage --shard=${{ matrix.shard }}", api)
@@ -225,7 +244,7 @@ class StagedCiWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name != 'push'", coverage)
         self.assertIn("needs.change-classification.outputs.api == 'true'", coverage)
         self.assertIn("pattern: api-blob-*", coverage)
-        self.assertIn("-eq 3", coverage)
+        self.assertIn("-eq 5", coverage)
         self.assertIn("--merge-reports=vitest-blob --coverage", coverage)
         self.assertIn("COVERAGE_ENFORCE_THRESHOLDS: 'true'", coverage)
 
@@ -898,13 +917,24 @@ class StagedCiWorkflowTests(unittest.TestCase):
     def test_deploy_contract_uses_the_same_registry_driven_local_runner(self) -> None:
         deploy = job_block(CI, "deploy-contract")
         self.assertIn(
-            "bash scripts/ci/run-deploy-contracts-local.sh --install-collections",
+            "bash scripts/ci/run-deploy-contracts-local.sh --install-collections --part ${{ matrix.part }}",
             deploy,
         )
         self.assertNotIn("python3 -m unittest discover -s scripts/deploy/tests", deploy)
         self.assertNotIn(
             "ansible-playbook --syntax-check playbooks/deploy-staged.yml",
             DEPLOY_CONTRACT_RUNNER,
+        )
+
+    def test_deploy_contract_parts_agree_and_cover_every_python_test_once(self) -> None:
+        matrix = re.search(r"^        part: \[(.+)\]$", job_block(CI, "deploy-contract"), re.MULTILINE)
+        accepted = re.search(r'^PARTS="(.+)"$', DEPLOY_CONTRACT_RUNNER, re.MULTILINE)
+        parts = deploy_contract_python_tests.PARTS
+        self.assertEqual(matrix.group(1).split(", "), ["contracts", *parts])
+        self.assertEqual(accepted.group(1).split(), ["contracts", *parts])
+        self.assertEqual(
+            sorted(m for part in parts for m in deploy_contract_python_tests.modules_for(part)),
+            sorted(path.stem for path in (ROOT / "scripts/deploy/tests").glob("test_*.py")),
         )
 
     def test_kiosk_sop_failure_diagnostics_capture_the_actual_candidate(self) -> None:

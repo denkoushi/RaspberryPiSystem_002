@@ -10,7 +10,7 @@ import { useLatestCallback } from './gantt/useLatestCallback';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { dragDeferredInterval } from './offline/planningBoardOfflineQueries';
 import { planningBoardRefreshSlot } from './offline/planningBoardRefreshPhase';
-import { useItemPass } from './planningBoardItemChanges';
+import { useSeibanGroups, useStableRows } from './planningBoardSeibanGroups';
 import { planningBoardCompletedQueryParams, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 import { internPlanningBoard, sharePlanningBoard } from './usePlanningBoardQueryData';
 
@@ -49,9 +49,9 @@ export const PlanningBoardShelfCompletionContext = createContext<PlanningBoardSh
 /** Hold the previous selection while the board is still loading. */
 function useReadySeibans(scope: string, items: readonly GrindingPlanningBoardItem[], ready: boolean) {
   const [held, setHeld] = useState<{ scope: string; seibans: string[] }>();
-  const shown = useItemPass<string[]>(items, [], previous =>
-    previous?.changes.every(({ before, item }) => before.fseiban === item.fseiban)
-      ? previous.value : [...new Set(items.map(item => item.fseiban).filter(Boolean))].sort());
+  const groups = useSeibanGroups(items);
+  // A named group's key is its seiban; a row without one is a group of its own.
+  const shown = useMemo(() => [...groups].flatMap(([key, rows]) => rows[0]!.fseiban ? [key] : []).sort(), [groups]);
   if (ready && (held?.scope !== scope || held.seibans.join() !== shown.join())) setHeld({ scope, seibans: shown });
   return held?.scope === scope ? held.seibans : undefined;
 }
@@ -109,10 +109,20 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   // The placeholder answered for the seibans shown before, so it can miss a new one.
   const unanswered = enabled && (queried === undefined || query.isPlaceholderData);
   const last = useRef<{ scope: string; items: readonly GrindingPlanningBoardItem[] } | undefined>(undefined);
-  const items = useItemPass<GrindingPlanningBoardItem[]>(displayItems, [hiddenCompletedItems, queried, enabled, unanswered, scope], previous => {
-    if (previous?.changes.every(({ before, item }) => !before.isCompleted && !item.isCompleted)) return previous.value;
+  // An unfinished row matters only when a later source has the same id.
+  const picked = useMemo(() => {
+    const shelved = enabled ? queried ?? NO_ITEMS : NO_ITEMS;
+    const held = unanswered && last.current?.scope === scope ? last.current.items : NO_ITEMS;
+    const laterIds = new Set<string>();
+    for (const source of [hiddenCompletedItems, shelved, held]) for (const item of source) laterIds.add(item.itemId);
+    return displayItems.filter(item => item.isCompleted || laterIds.has(item.itemId));
+  }, [displayItems, hiddenCompletedItems, queried, enabled, unanswered, scope]);
+  const candidates = useStableRows(picked);
+  const merged = useMemo(() => {
+    const shelved = enabled ? queried ?? NO_ITEMS : NO_ITEMS;
+    const held = unanswered && last.current?.scope === scope ? last.current.items : NO_ITEMS;
     const merged = new Map<string, GrindingPlanningBoardItem>();
-    for (const source of [displayItems, hiddenCompletedItems, enabled ? queried ?? NO_ITEMS : NO_ITEMS]) {
+    for (const source of [candidates, hiddenCompletedItems, shelved]) {
       for (const item of source) {
         const previous = merged.get(item.itemId);
         if (!previous) merged.set(item.itemId, item);
@@ -132,11 +142,10 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
       }
     }
     // A board refresh can drop a completed row before the shelf read for these seibans arrives.
-    if (unanswered && last.current?.scope === scope) {
-      for (const item of last.current.items) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
-    }
+    for (const item of held) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
     return [...merged.values()].filter(item => item.isCompleted);
-  });
+  }, [candidates, hiddenCompletedItems, queried, enabled, unanswered, scope, cutting]);
+  const items = useStableRows(merged);
   // After a scope change the board still shows the old rows until it is ready.
   useLayoutEffect(() => { if (displayReady) last.current = { scope, items }; }, [scope, items, displayReady]);
   const blinking = useMemo(() => cutting ? items.filter(item => item.completionBlinking) : NO_ITEMS, [items, cutting]);

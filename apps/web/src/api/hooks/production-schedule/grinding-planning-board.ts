@@ -1,5 +1,5 @@
 import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
-import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient, type Query } from '@tanstack/react-query';
 import {
   useCallback,
   useEffect,
@@ -9,6 +9,7 @@ import {
   useState
 } from 'react';
 
+import { boardVersions, PlanningBoardChanges, StaleBoardRead, supportsBoardChanges } from '../../../features/kiosk/grindingPlanningBoard/offline/planningBoardChanges';
 import { internPlanningBoard, internPlanningBoardItem, sharePlanningBoard } from '../../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { normalizeLeaderboardContinueFailure } from '../../../features/kiosk/leaderOrderBoard/leaderboardContinueErrorPolicy';
 import { LEADER_BOARD_LEADER_PHASED_STALE_MS, LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../../../features/kiosk/leaderOrderBoard/performance/leaderBoardRefetchPolicy';
@@ -17,9 +18,11 @@ import {
   getKioskGrindingPlanningBoardProcessChips,
   getKioskGrindingPlanningBoardResourceCapacity,
   getKioskGrindingPlanningBoard,
+  getKioskGrindingPlanningBoardChanges,
   getKioskGrindingPlanningBoardLoad,
   getKioskGrindingPlanningBoardSnapshot,
   getKioskGrindingPlanningBoardSeibanCandidates,
+  getResolvedClientKey,
   type KioskGrindingPlanningBoardQuery
 } from '../../client';
 import { productionScheduleQueryKeys } from '../../queryKeys/productionSchedule';
@@ -57,6 +60,18 @@ export function useKioskGrindingPlanningBoardProcessChips(parts: GrindingPlannin
   return result.isError && data ? { ...result, data, isError: false as const } : result;
 }
 
+// Presence means the versions are known. Until then a refresh stays on GET, because a read without versions takes the server longer.
+const changesByQuery = new WeakMap<Query, PlanningBoardChanges>();
+const firstPageDevice = new WeakMap<GrindingPlanningBoardResponse, ReturnType<typeof getResolvedClientKey>>();
+const wantsVersions = (params: KioskGrindingPlanningBoardQuery) => params.view === 'resource' && supportsBoardChanges(params);
+
+async function readChanges(changes: PlanningBoardChanges, query: Query, params: KioskGrindingPlanningBoardQuery, signal: AbortSignal) {
+  const board = await changes.read(query.queryHash, body => getKioskGrindingPlanningBoardChanges(params, body, signal),
+    () => {}, () => !signal.aborted);
+  changes.commit(board);
+  return board;
+}
+
 export function useKioskGrindingPlanningBoard(
   params: KioskGrindingPlanningBoardQuery | undefined,
   options?: {
@@ -64,12 +79,42 @@ export function useKioskGrindingPlanningBoard(
     refetchIntervalMs?: number | false;
     refetchOnWindowFocus?: boolean;
     staleTime?: number;
+    progressive?: boolean;
   }
 ) {
   return useQuery({
     queryKey: productionScheduleQueryKeys.grindingPlanningBoard(params),
-    queryFn: async () => internPlanningBoard(await getKioskGrindingPlanningBoard(params!)),
-    structuralSharing: sharePlanningBoard,
+    queryFn: async context => {
+      const cached = options?.progressive && context.client.getQueryCache().get(hashKey(context.queryKey));
+      if (cached && !cached.state.data) changesByQuery.delete(cached);
+      if (!cached || !wantsVersions(params!)) return internPlanningBoard(await getKioskGrindingPlanningBoard(params!));
+      const changes = changesByQuery.get(cached);
+      if (!changes?.hasScope(cached.queryHash)) {
+        changesByQuery.delete(cached);
+        const identity = getResolvedClientKey();
+        const first = internPlanningBoard(await getKioskGrindingPlanningBoard({ ...params!, boardVersions: 1 }));
+        if (first.boardVersions && identity === getResolvedClientKey()) firstPageDevice.set(first, identity);
+        return first;
+      }
+      const { signal } = context;
+      for (let retry = false; ; retry = true) {
+        try {
+          const board = await readChanges(changes, cached, params!, signal);
+          return board;
+        } catch (error) {
+          if (signal.aborted) throw error;
+          if (!(error instanceof StaleBoardRead)) {
+            // A server without this route, or a slow one, must not leave the board old. The next read starts again from GET.
+            changesByQuery.delete(cached);
+            throw error;
+          }
+          // Only a device change can invalidate a still-active read. Restart once inside this fetch.
+          if (retry) throw new Error('一覧の取得が中断されました。');
+        }
+      }
+    },
+    structuralSharing: (before, next) => firstPageDevice.has(next as GrindingPlanningBoardResponse) ||
+      boardVersions(next as GrindingPlanningBoardResponse) ? next : sharePlanningBoard(before, next),
     enabled: (options?.enabled ?? true) && Boolean(params),
     refetchInterval: options?.refetchIntervalMs ?? 30000,
     staleTime: options?.staleTime,
@@ -129,6 +174,7 @@ export function useKioskGrindingPlanningBoardProgressive(
   const enabled = options?.enabled !== false;
   const query = useKioskGrindingPlanningBoard(params, {
     enabled,
+    progressive: true,
     refetchIntervalMs: options?.refetchIntervalMs ?? LEADER_BOARD_SCHEDULE_REFETCH_MS,
     refetchOnWindowFocus: false,
     staleTime: LEADER_BOARD_LEADER_PHASED_STALE_MS
@@ -153,7 +199,6 @@ export function useKioskGrindingPlanningBoardProgressive(
   const settledRef = useRef<Settlement | undefined>(undefined);
   const [settlement, setSettlement] = useState<Settlement>();
   const currentScopeRef = useRef<string | null>(paramsKey);
-  currentScopeRef.current = paramsKey;
   const waitersRef = useRef(new Set<(settlement: Settlement) => void>());
   useEffect(() => {
     if (!settlement) return;
@@ -216,7 +261,7 @@ export function useKioskGrindingPlanningBoardProgressive(
       if (unaffected && loadUnaffectedRevisionRef.current === unaffected) loadUnaffectedRevisionRef.current = null;
     }
   }, [paramsKey, refetch]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
     currentScopeRef.current = paramsKey;
     const waiters = waitersRef.current;
@@ -257,7 +302,10 @@ export function useKioskGrindingPlanningBoardProgressive(
     const runId = ++runIdRef.current;
     let cancelled = false;
     const initial = firstData;
-    let items = [...initial.items];
+    const versioned = boardVersions(initial);
+    const withVersions = stableParams && wantsVersions(stableParams);
+    let pages = withVersions && initial.boardVersions && firstPageDevice.has(initial) ? [initial.boardVersions] : undefined;
+    let items = versioned ? initial.items : [...initial.items];
     let cursor = initial.nextCursor;
     let previousCursor = -1;
     let hasUnpublishedItems = false;
@@ -274,9 +322,19 @@ export function useKioskGrindingPlanningBoardProgressive(
       setMerged({ data, plant: stableParams?.plant });
       setIsComplete(complete);
       if (complete) {
+        if (pages && currentScopeRef.current === paramsKey && firstPageDevice.get(initial) === getResolvedClientKey()) {
+          const key = productionScheduleQueryKeys.grindingPlanningBoard(stableParams);
+          const entry = queryClient.getQueryCache().get(hashKey(key));
+          if (entry?.state.data === initial && entry.state.fetchStatus === 'idle' && !changesByQuery.has(entry)) {
+            const changes = new PlanningBoardChanges();
+            if (changes.seedPages(entry.queryHash, data, pages)) {
+              changesByQuery.set(entry, changes);
+            }
+          }
+        }
         const cache = completeDataRef.current;
         cache.delete(paramsKey);
-        cache.set(paramsKey, { signature: firstSignature, data });
+        if (!versioned) cache.set(paramsKey, { signature: firstSignature, data });
         if (cache.size > 6) cache.delete(cache.keys().next().value!);
         setSettlement({ paramsKey, updatedAt: query.dataUpdatedAt, data, isError: false, error: null });
       }
@@ -289,7 +347,7 @@ export function useKioskGrindingPlanningBoardProgressive(
       setIsAppending(false);
       return;
     }
-    if (!keepComplete || cursor == null) publish();
+    if (!keepComplete || cursor == null) publish(versioned ? initial : undefined);
     setAppendError(null);
     if (cursor == null) {
       staleRefetchCountRef.current = 0;
@@ -308,6 +366,7 @@ export function useKioskGrindingPlanningBoardProgressive(
           }
           const page = await getKioskGrindingPlanningBoard({
             ...stableParams!,
+            ...(withVersions && { boardVersions: 1 as const }),
             cursor: nextCursor,
             pageSize: GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE,
             snapshotId: initial.snapshotId
@@ -316,6 +375,8 @@ export function useKioskGrindingPlanningBoardProgressive(
           if (page.snapshotId !== initial.snapshotId) {
             throw new Error('表示中の生産日程が更新されました。再読み込みしてください。');
           }
+          if (!page.boardVersions || firstPageDevice.get(initial) !== getResolvedClientKey()) pages = undefined;
+          else pages?.push(page.boardVersions);
           const seen = new Set(items.map((item) => item.itemId));
           const pageItems = page.items.map((item) => {
             if (seen.has(item.itemId)) throw new Error('生産日程のページに重複があります。再読み込みしてください。');
@@ -368,7 +429,7 @@ export function useKioskGrindingPlanningBoardProgressive(
       syncedSignatureRef.current = null;
       if (runId === runIdRef.current) setIsAppending(false);
     };
-  }, [firstData, firstDataIsFresh, firstSignature, query.isFetching, query.isError, refetch, stableParams, paramsKey, query.dataUpdatedAt]);
+  }, [firstData, firstDataIsFresh, firstSignature, query.isFetching, query.isError, refetch, stableParams, paramsKey, query.dataUpdatedAt, queryClient]);
 
   const displayData = mergedData ?? firstData;
   const hasStableData = Boolean(

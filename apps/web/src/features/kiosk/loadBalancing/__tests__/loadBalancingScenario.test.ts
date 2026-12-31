@@ -178,3 +178,26 @@ describe('summarizeScenarioActions', () => {
     ]);
   });
 });
+
+describe('transfer boundaries across months', () => {
+  it.each([0, -1, Number.NaN, Infinity])('excludes an invalid efficiency ratio %s', efficiencyRatio => {
+    expect(listTransferDestinations({
+      sourceResourceCd: '033', bucket: months[0]!, rowMinutes: 10, resources,
+      rules: [{ ...rules[0]!, efficiencyRatio }], matrix: new Map()
+    })).toEqual([]);
+  });
+
+  it.each([[100, true], [101, false]] as const)('sums split allocations before testing the next month (%i minutes already used)', (used, fits) => {
+    const candidate = row('a', '033', [
+      { bucket: '2026-10', minutes: 10 },
+      { bucket: '2026-11', minutes: 125 },
+      { bucket: '2026-11', minutes: 125 }
+    ]);
+    const matrix = buildLoadMatrix([row('b', '034', [{ bucket: '2026-11', minutes: used }])], [], months);
+    const destinations = listTransferDestinations({
+      sourceResourceCd: '033', bucket: '2026-10', rowMinutes: 10, row: candidate, resources,
+      rules: [{ ...rules[0]!, efficiencyRatio: 0.5 }], matrix
+    });
+    expect(destinations).toEqual([{ resourceCd: '034', efficiencyRatio: 0.5, burdenMinutes: 20, spareMinutes: 600, fits }]);
+  });
+});

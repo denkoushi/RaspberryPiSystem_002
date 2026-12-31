@@ -1,7 +1,16 @@
+import { jstDay } from './planningBoardJstDay';
+
 import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 
 /** A bar is ready for a cursor when its ready time is no later than the cursor plus this tolerance. */
 export const READY_EPSILON = 1e-10;
+
+/** The day a mounted head started counting on this machine. */
+export function forwardCountingStart(item: GrindingPlanningBoardBar, resource: string) {
+  if (item.mountedResourceCd !== resource || !item.countingStartedAt) return;
+  const start = jstDay(new Date(item.countingStartedAt));
+  if (Number.isFinite(start)) return start;
+}
 
 class MinHeap<T> {
   readonly items: T[] = [];

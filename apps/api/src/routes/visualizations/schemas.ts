@@ -3,7 +3,7 @@ import { parseCycle } from '../../services/visualization/data-sources/hydraulic-
 
 const uninspectedConfigSchema = z.object({
   csvDashboardId: z.string().guid(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  date: z.iso.date().optional(),
   maxRows: z.number().int().positive().optional(),
 });
 

@@ -8,24 +8,33 @@ type AlternateOrder = NonNullable<Checks['payload']['alternateOrder']>;
 
 export const NO_ALTERNATE_ROWS: AlternateRows = {};
 
-export function neighbour(ids: string[], wanted: string[], id: string, preferAfter = false) {
-  const at = wanted.indexOf(id);
+function nearest(present: ReadonlySet<string>, wanted: string[], at: number, preferAfter: boolean) {
   for (let step = 1; step < wanted.length; step++) {
     for (const delta of preferAfter ? [-step, step] : [step, -step]) {
       const target = wanted[at + delta];
-      if (ids.includes(target)) return { target, after: delta < 0 };
+      if (present.has(target)) return { target, after: delta < 0 };
     }
   }
+}
+
+export function neighbour(ids: string[], wanted: string[], id: string, preferAfter = false) {
+  return nearest(new Set(ids), wanted, wanted.indexOf(id), preferAfter);
 }
 
 export function reinsert(ids: string[], wanted: string[], moved: string[], before?: string[]) {
   const displaced = new Set(before ? movedBoardIds(before, ids) : []);
   const moving = new Set(moved);
   const result = ids.filter(id => !moving.has(id));
+  const present = new Set(result), anchors = new Set(result.filter(id => !displaced.has(id)));
+  const positions = new Map<string, number>();
+  wanted.forEach((id, i) => { if (!positions.has(id)) positions.set(id, i); });
   for (const id of wanted) {
     if (!moving.has(id)) continue;
-    const near = neighbour(result.filter(key => !displaced.has(key)), wanted, id, true) ?? neighbour(result, wanted, id, true);
+    const at = positions.get(id)!;
+    const near = nearest(anchors, wanted, at, true) ?? nearest(present, wanted, at, true);
     result.splice(near ? result.indexOf(near.target) + Number(near.after) : result.length, 0, id);
+    present.add(id);
+    if (!displaced.has(id)) anchors.add(id);
   }
   return result;
 }
@@ -33,24 +42,29 @@ export function reinsert(ids: string[], wanted: string[], moved: string[], befor
 /** The checks this edit changed. The lists sent with it also hold what the other seibans looked like. */
 export function checkChanges({ checkChanges, payload: p }: Checks, viewed: string[] = []) {
   const before = p.expectedUncheckedFseibans ?? viewed;
-  return checkChanges ?? { unchecked: p.uncheckedFseibans.filter(id => !before.includes(id)), checked: before.filter(id => !p.uncheckedFseibans.includes(id)) };
+  if (checkChanges) return checkChanges;
+  const had = new Set(before), has = new Set(p.uncheckedFseibans);
+  return { unchecked: p.uncheckedFseibans.filter(id => !had.has(id)), checked: before.filter(id => !has.has(id)) };
 }
 
 export function applyChecks(current: string[], { unchecked, checked }: ReturnType<typeof checkChanges>) {
-  return [...current.filter(id => !checked.includes(id)), ...unchecked.filter(id => !current.includes(id))];
+  const removed = new Set(checked), present = new Set(current);
+  return [...current.filter(id => !removed.has(id)), ...unchecked.filter(id => !present.has(id))];
 }
 
 /** Moves only the seibans this edit moved, so an earlier registration or move survives. */
 export function applySeibanOrder(current: string[], { fseibans, movedIds, addByDueDate, expectedSeibanOrder = [] }: Order) {
   if (addByDueDate) return [...new Set([...current, ...fseibans])];
   if (!movedIds?.length) return fseibans;
-  return reinsert(current.filter(id => !expectedSeibanOrder.includes(id) || fseibans.includes(id)), fseibans,
-    movedIds.filter(id => current.includes(id) || !expectedSeibanOrder.includes(id)));
+  const expected = new Set(expectedSeibanOrder), wanted = new Set(fseibans), present = new Set(current);
+  return reinsert(current.filter(id => !expected.has(id) || wanted.has(id)), fseibans,
+    movedIds.filter(id => present.has(id) || !expected.has(id)));
 }
 
 export function applyAlternateOrder(current: string[], { keys, movedIds }: AlternateOrder) {
   if (!movedIds?.length) return keys;
-  return reinsert(current.filter(key => keys.includes(key)), keys, movedIds.filter(key => current.includes(key)));
+  const wanted = new Set(keys), present = new Set(current);
+  return reinsert(current.filter(key => wanted.has(key)), keys, movedIds.filter(key => present.has(key)));
 }
 
 /** One alternate edit on the checks and part rows, the way the server applies it. */

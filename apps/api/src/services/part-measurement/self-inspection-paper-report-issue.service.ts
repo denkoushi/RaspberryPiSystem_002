@@ -2,10 +2,10 @@ import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../production-schedule/constants.js';
-import { isUnassignedProductionSeiban } from '../production-schedule/row-resolver/constants.js';
-import { resolveProductionSchedulePlannedQuantity } from '../production-schedule/self-inspection-schedule-eligibility.js';
-import { verifyProductionScheduleRowOrThrow } from '../production-schedule/verify-production-schedule-row.js';
+import {
+  assertScheduleRowNotSupersededOrThrow,
+  verifyProductionScheduleRowOrThrow
+} from '../production-schedule/verify-production-schedule-row.js';
 
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { resetSelfInspectionMachineBoardScheduleRowCaches } from './self-inspection-machine-board-cache-invalidation.js';
@@ -16,6 +16,7 @@ import {
 import { lockSelfInspectionItemBusinessKey } from './self-inspection-item-lock.repository.js';
 import { SelfInspectionPaperQrCodec } from './self-inspection-paper-qr-codec.js';
 import { initialSelfInspectionWorkflow } from './self-inspection/session-workflow-defaults.js';
+import { resolveSelfInspectionSessionPlannedQuantity } from './self-inspection/session-planned-quantity.js';
 import { buildSessionBusinessKey, normalizeText, usesMishimaInspectionDrawing } from './self-inspection/shared.js';
 import {
   buildSelfInspectionPaperReportPagePlans,
@@ -151,6 +152,9 @@ export class SelfInspectionPaperReportIssueService {
       const existingSession = await tx.selfInspectionSession.findUnique({
         where: { sessionBusinessKey }
       });
+      if (!existingSession) {
+        await assertScheduleRowNotSupersededOrThrow(tx, scheduleRowId);
+      }
       if (!sharedDrawing && scheduleResourceCd !== templateResourceCd && existingSession?.templateId !== template.id) {
         throw new ApiError(400, '日程行の資源CDが一致しません');
       }
@@ -167,16 +171,12 @@ export class SelfInspectionPaperReportIssueService {
         }
       }
 
-      const supplement = existingSession ? null : await tx.productionScheduleOrderSupplement.findFirst({
-        where: {
-          csvDashboardRowId: scheduleRowId,
-          csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-          ...(isUnassignedProductionSeiban(fseiban) ? { productNo } : {})
-        },
-        select: { plannedQuantity: true }
+      const plannedQuantity = await resolveSelfInspectionSessionPlannedQuantity(tx, {
+        existingSession,
+        scheduleRowId,
+        fseiban,
+        productNo
       });
-      const plannedQuantity = existingSession?.plannedQuantity
-        ?? resolveProductionSchedulePlannedQuantity(supplement?.plannedQuantity);
       if (plannedQuantity == null) {
         throw new ApiError(400, '指示数が補助データにないため紙帳票を発行できません');
       }

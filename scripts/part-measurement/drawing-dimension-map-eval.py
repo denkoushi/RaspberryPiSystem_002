@@ -14,7 +14,7 @@
   ssh raspi5-tailscale 'docker exec -i docker-db-1 sh -c "psql -U \$POSTGRES_USER -d \$POSTGRES_DB -q"' < "$OUT/items.sql" > "$OUT/items.tsv"
   python3 scripts/part-measurement/drawing-dimension-map-eval.py "$OUT"
 
-並べ方を変えたときは apps/api/src/services/part-measurement/part-measurement-drawing-dimension-map-candidates.ts
+並べ方を変えたときは packages/shared-types/src/part-measurement/inspection-drawing-dimension-map-candidates.ts
 と、このファイルの rank() / suggest() を同じに保つ。
 """
 
@@ -92,7 +92,7 @@ def load_items(path: Path, maps: dict) -> list:
     return items
 
 
-# --- same rules as part-measurement-drawing-dimension-map-candidates.ts ---
+# --- same rules as inspection-drawing-dimension-map-candidates.ts ---
 
 def wanted_kind(label: str, depth_mode: str) -> str:
     if not label:

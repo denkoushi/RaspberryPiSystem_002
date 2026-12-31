@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { getResolvedClientKey } from '../../../../api/client';
+import { reportKioskException } from '../../errorTelemetry';
 import { sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, scopeKey } from './planningBoardOutbox';
@@ -13,6 +14,7 @@ import { partition } from './planningBoardSnapshotStore';
 
 import type { RestoreDisplay } from '../planningBoardPageModel';
 import type { Confirmed, OutboxData } from './planningBoardOutbox';
+import type { Refusal } from './planningBoardResolution';
 import type { PlanningBoardWriteGate } from './planningBoardWriteGate';
 import type {
   GrindingPlanningBoardLaneRevisions, GrindingPlanningBoardResponse,
@@ -22,7 +24,7 @@ import type {
 type Store = ReturnType<typeof createPlanningBoardOutbox>;
 type Item = GrindingPlanningBoardResponse['items'][number];
 type PendingMove = { op: PlanningBoardOperation; followUp: boolean; save: Promise<void> };
-const UNDO_MOVES: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk'];
+const UNDO_MOVES: readonly string[] = ['placements', 'resource-move', 'overrides', 'resource-order', 'resource-order/bulk', 'test-bar/completion'];
 const undoMove = (move: PendingMove) => UNDO_MOVES.includes(move.op.operationType);
 export const RECENT_COMPLETIONS = 10;
 let followingUp = false;
@@ -44,6 +46,11 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     completionListeners.current.add(listener);
     return () => { completionListeners.current.delete(listener); };
   }, []);
+  const refusalListeners = useRef(new Set<(reason: Refusal) => void>());
+  const subscribeRefusal = useCallback((listener: (reason: Refusal) => void) => {
+    refusalListeners.current.add(listener);
+    return () => { refusalListeners.current.delete(listener); };
+  }, []);
   const completions = useRef<{ operationId: string; parentItemId?: string; before?: number; items: Item[] }[]>([]);
   /** The row as this terminal's own completions left it, from the given operation's reply or else from the given row. */
   const savedCompletion = useCallback((item: Item, operationId?: string) => {
@@ -57,12 +64,30 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     return row;
   }, []);
   const active = useRef<Store | undefined>(undefined);
+  const reload = useRef<(() => void) | undefined>(undefined);
+  // Causes already reported. Each side is forgotten only when that side works again.
+  const readCauses = useRef(new Set<string>());
+  const writeCauses = useRef(new Set<string>());
+  const markFailed = useCallback((error: unknown, write = false) => {
+    setFailed(true);
+    // Only the name and message leave this screen. A DOMException is not an Error everywhere.
+    const { name, message } = (error ?? {}) as Partial<Error>;
+    const cause = `${name ?? 'Error'}: ${message ?? 'Unknown exception'}`;
+    const known = readCauses.current.has(cause) || writeCauses.current.has(cause);
+    (write ? writeCauses : readCauses).current.add(cause);
+    if (known) return;
+    reportKioskException('window_error', new Error('Planning board outbox unavailable: ' + cause));
+  }, []);
+  const markWorking = useCallback(() => {
+    setFailed(false);
+    readCauses.current.clear();
+  }, []);
   const replay = useCallback(async () => {
     const store = active.current;
-    if (store && gate.canWrite()) await store.replay().then(() => false, () => true).then(result => {
-      if (store === active.current) setFailed(result);
-    });
-  }, [gate]);
+    if (store && gate.canWrite()) await store.replay().then(
+      () => { if (store === active.current) markWorking(); },
+      error => { if (store === active.current) markFailed(error); });
+  }, [gate, markFailed, markWorking]);
 
   useLayoutEffect(() => {
     if (!enabled || !site) return;
@@ -73,10 +98,10 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     const identity = getResolvedClientKey();
     let store: Store | undefined;
     const current = (op: PlanningBoardOperation) => !disposed && op.siteKey === site && identity === getResolvedClientKey() && gate.canWrite();
-    void partition(identity).then(async device => {
+    const load = () => void partition(identity).then(async device => {
       if (disposed || !device) return;
       const { devicePartition } = device;
-      store = createPlanningBoardOutbox(devicePartition, {
+      store ??= createPlanningBoardOutbox(devicePartition, {
         current, send, syncClock: true, generation: () => gate.generation(),
         async canSend(op, publish = apply => apply()) {
           const decision = (allowed: boolean) => {
@@ -104,6 +129,9 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
           const target = items.find(item => item.itemId === op.payload.itemId);
           if (target) for (const listener of completionListeners.current) listener(target, op.payload.intent);
         },
+        refused(_, reason) {
+          if (!disposed) for (const listener of refusalListeners.current) listener(reason);
+        },
         changed(data) {
           const source = store;
           if (!disposed && source) setState(old => old?.store === source && old.data === data
@@ -113,11 +141,18 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       const data = await store.read();
       if (disposed) return;
       active.current = store;
+      markWorking();
       setState({ data, devicePartition, store });
       void replay();
-    }).catch(() => { if (!disposed) setFailed(true); });
+    }).catch(error => {
+      if (disposed) return;
+      reload.current = load;
+      markFailed(error);
+    });
+    load();
     return () => {
       disposed = true;
+      reload.current = undefined;
       active.current = undefined;
       replies.length = 0;
       setPreviews([]);
@@ -125,7 +160,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       // The operator already sees these edits, so store them before closing.
       void Promise.allSettled(accepted).then(() => store?.close()).catch(() => undefined);
     };
-  }, [enabled, gate, site, replay]);
+  }, [enabled, gate, site, replay, markFailed, markWorking]);
 
   useLayoutEffect(() => {
     if (!enabled || !site) return;
@@ -135,20 +170,24 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     }
     let disposed = false;
     const timer = setInterval(() => {
-      if (gate.canWrite()) void replay();
+      if (reload.current) {
+        const load = reload.current;
+        reload.current = undefined;
+        load();
+      } else if (gate.canWrite()) void replay();
       else if (active.current) {
         const store = active.current;
         void store.read().then(data => {
           if (disposed || store !== active.current) return;
-          setFailed(false);
+          markWorking();
           setBlocked(online && data.operations.some(op => op.siteKey === site));
           setState(old =>
             old?.store === store && old.data !== data ? { ...old, data } : old);
-        }).catch(() => { if (!disposed && store === active.current) setFailed(true); });
+        }).catch(error => { if (!disposed && store === active.current) markFailed(error); });
       }
     }, interval);
     return () => { disposed = true; clearInterval(timer); };
-  }, [enabled, site, online, interval, replay, gate]);
+  }, [enabled, site, online, interval, replay, gate, markFailed, markWorking]);
 
   const enqueue = useCallback(async (input: Parameters<Store['enqueue']>[0]) => {
     if (!active.current || optedOut.current || !gate.canAcceptLocal() || failed || input.siteKey !== site) throw new Error('端末に保存できません');
@@ -176,9 +215,12 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
       moves.current = [...moves.current, move];
       if (undoMove(move)) lastMove.current = move;
     }
-    try { await save; }
+    try {
+      await save;
+      writeCauses.current.clear();
+    }
     catch (error) {
-      if (store === active.current && !(error instanceof PlanningBoardOutboxPreconditionError)) setFailed(true);
+      if (store === active.current && !(error instanceof PlanningBoardOutboxPreconditionError)) markFailed(error, true);
       throw error;
     } finally {
       saves.current.delete(save);
@@ -188,7 +230,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     }
     void replay();
     return operationId;
-  }, [gate, site, failed, replay, state]);
+  }, [gate, site, failed, replay, state, markFailed]);
   /** Undefined when no shown move is being saved. Otherwise tells whether the last one was saved, with the saves that follow it, and is still the last move. */
   const movesSaved = useCallback(() => !moves.current.some(undoMove) ? undefined : (async () => {
     let pending = moves.current.filter(undoMove), saved = false;
@@ -208,7 +250,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     if (!operations.length) setBlocked(false);
   }, [operations.length]);
   const blocked = operations.length > 0 && (sendBlocked || (online && !gate.canWrite()));
-  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, savedCompletion, subscribeCompletion, replay, failed, saving: saving > 0, movesSaved,
+  return useMemo(() => ({ site, setSite, blocked, operations, previews, issues, pendingCount: operations.length, supportedOperations, enqueue, savedCompletion, subscribeCompletion, subscribeRefusal, replay, failed, saving: saving > 0, movesSaved,
     resourceCapacity: state?.data.resourceCapacity, saveCapacity: state?.store.saveCapacity,
     sameModelResourceGroups: state?.data.sameModelResourceGroups, saveGroups: state?.store.saveGroups,
     resourceMinutes: state?.data.resourceMinutes, saveMinutes: state?.store.saveMinutes,
@@ -216,7 +258,7 @@ export function usePlanningBoardOutbox(enabled: boolean, gate: PlanningBoardWrit
     readPairParts: state?.store.readPairParts, savePairParts: state?.store.savePairParts,
     pairs: state?.data.pairs, savePairs: state?.store.savePairs, testBarIds: state?.data.testBarIds,
     restoreBase: state?.store.restoreBase, devicePartition: state?.devicePartition, bases: state?.data.bases, baseQueries: state?.data.baseQueries }),
-  [site, blocked, operations, previews, issues, supportedOperations, enqueue, savedCompletion, subscribeCompletion, replay, failed, saving, movesSaved, state]);
+  [site, blocked, operations, previews, issues, supportedOperations, enqueue, savedCompletion, subscribeCompletion, subscribeRefusal, replay, failed, saving, movesSaved, state]);
 }
 
 
@@ -347,13 +389,14 @@ export function enqueueLocalPlanningBoardWrite(params: {
   laneKey: (resource: string | null) => string;
   itemIds: readonly string[];
   staleError: () => unknown;
+  refuse?: (reason: 'blocked' | 'reported') => boolean;
   isCurrent: () => boolean;
   onSaved?: () => void;
   onFailed?: (error: unknown) => void;
   onError: (error: unknown) => void;
 }): boolean {
-  const { outbox, base, local, dueSource, laneResources, laneBaseline, laneKey, itemIds, staleError, isCurrent, onSaved, onFailed, onError } = params;
-  if (!base || !outbox) return false;
+  const { outbox, base, local, dueSource, laneResources, laneBaseline, laneKey, itemIds, staleError, refuse, isCurrent, onSaved, onFailed, onError } = params;
+  if (!base || !outbox) return refuse?.('blocked') ?? false;
   const request = structuredClone(local);
   if (!isSettings(request) && request.operationType !== 'seiban-order' && request.operationType !== 'seiban-checks' &&
       request.operationType !== 'mount-timing' && request.operationType !== 'pair/create' && request.operationType !== 'pair/delete' && request.operationType !== 'resource-minutes/value') request.payload.dueSource = dueSource;
@@ -362,7 +405,7 @@ export function enqueueLocalPlanningBoardWrite(params: {
     const lanes = (laneResources ?? []).map(laneKey);
     if (!lanes.length || lanes.some(key => !laneBaseline?.[key])) {
       onError(staleError());
-      return false;
+      return refuse?.('reported') ?? false;
     }
     Object.assign(request.payload, { laneCategory: base.category, laneRevisions: Object.fromEntries(lanes.map(key => [key, laneBaseline![key]])) });
   }

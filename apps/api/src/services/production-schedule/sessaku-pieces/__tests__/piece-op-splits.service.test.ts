@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
     productionScheduleGrindingPlanningBoardOverride: { findMany: vi.fn(), groupBy: vi.fn(), deleteMany: vi.fn() },
     productionScheduleGrindingPlanningBoardArrival: { deleteMany: vi.fn() },
     productionScheduleGrindingPlanningBoardFirstProcessArrival: { deleteMany: vi.fn() },
+    productionScheduleGrindingPlanningBoardMount: { findMany: vi.fn(), deleteMany: vi.fn() },
     site: { findMany: vi.fn() },
     productionScheduleOrderAssignment: { findMany: vi.fn() },
     productionScheduleGrindingPlanningBoardResourceCapacity: { findMany: vi.fn() },
@@ -32,7 +33,7 @@ const mocks = vi.hoisted(() => ({
   overrides: vi.fn(), logicalLocks: vi.fn(), boardLocks: vi.fn(), progress: vi.fn(), quantities: vi.fn()
 }));
 vi.mock('../../../../lib/prisma.js', () => ({ prisma: { ...mocks.tx, $transaction: mocks.transaction } }));
-vi.mock('../../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState: vi.fn(), stateOrder: () => ['S'] }));
+vi.mock('../../grinding-planning-board/state.js', () => ({ ensurePlanningBoardState: vi.fn(), stateOrder: () => ['S'], readState: vi.fn(async () => ({})), boardRevision: () => 'board' }));
 vi.mock('../../grinding-planning-board/source.js', () => ({ disableJit: vi.fn(),
   readWinnerRowsByLogicalKeyFseibans: mocks.rows, readWinnerRowsByFseibans: mocks.rows,
   readRowDetails: mocks.details, readOverrides: mocks.overrides, readRanks: async () => ({ rows: new Map() })
@@ -106,6 +107,7 @@ describe('piece operation boundary mutations', () => {
     vi.resetAllMocks(); vi.stubEnv('SESSAKU_PIECES_CREATE_ENABLED', 'true');
     mocks.tx.productionScheduleSameModelResourceGroup.findMany.mockResolvedValue([]);
     mocks.tx.productionScheduleSessakuPieceOpSplit.findMany.mockResolvedValue([]);
+    mocks.tx.productionScheduleGrindingPlanningBoardMount.findMany.mockResolvedValue([]);
     completed = new Set(); overrides = new Map();
     set = { ...key, id: 'set', csvDashboardId: 'dashboard', version: 1, nextPosition: 2, plannedQuantity: 1, quantityWarning: null,
       sourcePieceSetId: null, createdAt: now, updatedAt: now, pieces: [{ id: randomUUID(), pieceSetId: 'set', quantity: 1, position: 1,

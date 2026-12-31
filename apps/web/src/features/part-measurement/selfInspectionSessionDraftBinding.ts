@@ -1,4 +1,5 @@
-import { buildSelfInspectionEntryDraft, isSelfInspectionEntryDraftDirty } from './selfInspectionEntryDraft';
+import { buildSelfInspectionEntryDraft, findSelfInspectionEntry, isSelfInspectionEntryDraftDirty, selfInspectionEntryValues } from './selfInspectionEntryDraft';
+import { buildSelfInspectionOutOfToleranceAcknowledgements } from './selfInspectionOutOfToleranceUiState';
 
 import type { SelfInspectionSessionDetailDto } from './types';
 
@@ -14,11 +15,7 @@ export function resolveSelfInspectionEntryRevision(
   session: SelfInspectionSessionDetailDto,
   entryIndex: number
 ): string | null {
-  const focused = session.focusedEntry;
-  if (focused?.entryIndex === entryIndex) {
-    return focused.updatedAt;
-  }
-  return session.entries.find((row) => row.entryIndex === entryIndex)?.updatedAt ?? null;
+  return findSelfInspectionEntry(session, entryIndex)?.updatedAt ?? null;
 }
 
 export function isSelfInspectionEntryIndexSavedOnServer(
@@ -53,6 +50,7 @@ export function createSelfInspectionEntryDraftBinding(
 ): {
   draft: Record<string, string>;
   saved: Record<string, string>;
+  acknowledged: Record<string, boolean>;
   boundKey: string;
 } {
   const draft = buildSelfInspectionEntryDraft(session, entryIndex);
@@ -60,6 +58,9 @@ export function createSelfInspectionEntryDraftBinding(
   return {
     draft,
     saved: { ...draft },
+    acknowledged: buildSelfInspectionOutOfToleranceAcknowledgements(
+      selfInspectionEntryValues(session, entryIndex)
+    ),
     boundKey
   };
 }

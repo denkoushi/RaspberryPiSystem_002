@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { resetProductionScheduleResourceCdsCache } from '../production-schedule-query/resources.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -157,8 +158,8 @@ describe('production-schedule-query.service', () => {
     });
 
     expect(result.rows[0]?.updatedAt).toEqual(updatedAt);
-    const rawQueries = vi.mocked(prisma.$queryRaw).mock.calls.map(([query]) =>
-      (Array.isArray(query) ? query : (query as { strings?: readonly string[] }).strings ?? []).join(' '));
+    const rawQueries = vi.mocked(prisma.$queryRaw).mock.calls.map(([query, ...values]) =>
+      Prisma.sql(query as TemplateStringsArray, ...values).sql);
     expect(rawQueries.some((sql) => sql.includes('"supplement"."productNo" = BTRIM(COALESCE("CsvDashboardRow"."rowData"->>\'ProductNo\', \'\'))')))
       .toBe(true);
   });

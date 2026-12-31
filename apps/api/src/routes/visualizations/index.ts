@@ -40,6 +40,13 @@ export function registerVisualizationRoutes(app: FastifyInstance): void {
   app.put('/visualizations/:id', { preHandler: canManage }, async (request) => {
     const params = visualizationDashboardParamsSchema.parse(request.params);
     const body = visualizationDashboardUpdateSchema.parse(request.body);
+    if (body.dataSourceConfig !== undefined && body.dataSourceType === undefined) {
+      const { dataSourceType } = await visualizationService.findById(params.id);
+      body.dataSourceConfig = visualizationDashboardUpdateSchema.parse({
+        dataSourceType,
+        dataSourceConfig: body.dataSourceConfig,
+      }).dataSourceConfig;
+    }
     const dashboard = await visualizationService.update(params.id, body);
     return { dashboard };
   });

@@ -5,13 +5,17 @@ import { normalizeTemplateItemValueKind } from '../part-measurement-template.ser
 import { SelfInspectionPaperImportService } from '../self-inspection-paper-import.service.js';
 import { SelfInspectionPaperQrCodec } from '../self-inspection-paper-qr-codec.js';
 import { SelfInspectionPaperReportIssueService } from '../self-inspection-paper-report-issue.service.js';
-import { buildSelfInspectionPaperReportPagePlans } from '../self-inspection-paper-report-planner.js';
+import {
+  buildSelfInspectionPaperReportPagePlans,
+  listSelfInspectionPaperPageItemIds
+} from '../self-inspection-paper-report-planner.js';
 import { updateSelfInspectionEntry } from '../self-inspection/use-cases/operator-entry.js';
 
 const { tx, prisma } = vi.hoisted(() => {
   const tx = {
     $queryRaw: vi.fn(),
     selfInspectionItemInvalidation: { findUnique: vi.fn() },
+    csvDashboardRow: { findUnique: vi.fn() },
     selfInspectionSession: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     productionScheduleOrderSupplement: { findFirst: vi.fn() },
     selfInspectionLotEntry: {
@@ -24,7 +28,7 @@ const { tx, prisma } = vi.hoisted(() => {
     selfInspectionMeasurementActorAuthentication: { findUnique: vi.fn() },
     selfInspectionRegistrationPolicyConfig: { findUnique: vi.fn() },
     selfInspectionMeasurementOperation: { create: vi.fn() },
-    selfInspectionPaperOcrReview: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+    selfInspectionPaperOcrReview: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     selfInspectionPaperReport: { update: vi.fn(), updateMany: vi.fn(), create: vi.fn(), findUniqueOrThrow: vi.fn() },
     selfInspectionPaperReportPage: { count: vi.fn(), createMany: vi.fn() }
   };
@@ -106,6 +110,17 @@ describe('buildSelfInspectionPaperReportPagePlans', () => {
     };
 
     const pages = buildSelfInspectionPaperReportPagePlans(template, 6);
+
+    for (const page of pages) {
+      const ids = [...listSelfInspectionPaperPageItemIds(template.items, page.pageNumber)];
+      expect(ids.length).toBe((page.markerNoTo ?? 0) - (page.markerNoFrom ?? 0) + 1);
+      expect(ids).toContain(`item-${(page.markerNoFrom ?? 0) - 1}`);
+      expect(ids).toContain(`item-${(page.markerNoTo ?? 0) - 1}`);
+    }
+    expect([...listSelfInspectionPaperPageItemIds(template.items, 3)]).toEqual(['item-14']);
+    expect(listSelfInspectionPaperPageItemIds(template.items, 4)).toEqual(
+      new Set(template.items.slice(0, 14).map((item) => item.id))
+    );
 
     expect(pages).toEqual([
       {
@@ -398,8 +413,10 @@ describe('SelfInspectionPaperImportService', () => {
       reportId: 'report-1',
       status: 'OCR_REVIEW',
       report: { status: 'OCR_REVIEW', sessionId: session.id },
-      page: { entryIndexFrom: 0, entryIndexTo: 4 }
+      pageId: 'page-1',
+      page: { id: 'page-1', pageNumber: 2, entryIndexFrom: 0, entryIndexTo: 4 }
     });
+    tx.selfInspectionPaperOcrReview.findFirst.mockResolvedValue(null);
     tx.selfInspectionPaperReportPage.count.mockResolvedValue(2);
     tx.selfInspectionPaperOcrReview.findMany.mockResolvedValue([{ pageId: 'page-1' }]);
   });
@@ -522,6 +539,30 @@ describe('SelfInspectionPaperImportService', () => {
   it('rejects a valid session entry index from another page before writing', async () => {
     await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
       values: [confirmedValue(0), confirmedValue(5)]
+    })).rejects.toMatchObject({ statusCode: 400 });
+
+    expectNoImportWrites();
+  });
+
+  it('rejects a second confirmation of the same page before writing', async () => {
+    tx.selfInspectionPaperOcrReview.findFirst.mockResolvedValue({ id: 'review-0' });
+
+    await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
+      values: [confirmedValue(0)]
+    })).rejects.toMatchObject({ statusCode: 409 });
+
+    expectNoImportWrites();
+  });
+
+  it('rejects a point on another page even when marker numbers repeat across the page boundary', async () => {
+    const points = Array.from({ length: 15 }, (_, index) => ({
+      ...template.items[0], id: `p-${String(index).padStart(2, '0')}`,
+      displayMarker: String(Math.min(index + 1, 14)), sortOrder: index
+    }));
+    tx.selfInspectionSession.findUnique.mockResolvedValue({ ...session, template: { ...template, items: points } });
+
+    await expect(new SelfInspectionPaperImportService().confirmReview('review-1', {
+      values: [{ ...confirmedValue(0), templateItemId: 'p-14' }]
     })).rejects.toMatchObject({ statusCode: 400 });
 
     expectNoImportWrites();

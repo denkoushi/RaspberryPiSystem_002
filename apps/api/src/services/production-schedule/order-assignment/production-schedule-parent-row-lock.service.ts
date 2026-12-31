@@ -1,27 +1,21 @@
-import { createHash } from 'node:crypto';
-
 import type { Prisma } from '@prisma/client';
 
-function hashParentRowIdForAdvisoryLock(parentCsvDashboardRowId: string): bigint {
-  const digest = createHash('sha256').update(parentCsvDashboardRowId).digest();
-  return digest.readBigInt64BE(0);
-}
+const LOCK_SLOTS = 1024;
 
-/** 親行単位の order 更新を直列化する transaction-scoped advisory lock。 */
 export async function acquireProductionScheduleParentRowLockInTransaction(
   tx: Prisma.TransactionClient,
   parentCsvDashboardRowId: string
 ): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${hashParentRowIdForAdvisoryLock(parentCsvDashboardRowId)})`;
+  await acquireProductionScheduleParentRowLocksInTransaction(tx, [parentCsvDashboardRowId]);
 }
 
-/** Acquire the same advisory locks in the caller's row order with one round trip. */
+/** Lock all rows at once in slot order. Later calls may only repeat held slots. */
 export async function acquireProductionScheduleParentRowLocksInTransaction(
   tx: Prisma.TransactionClient,
   parentCsvDashboardRowIds: string[]
 ): Promise<void> {
   if (!parentCsvDashboardRowIds.length) return;
-  const lockIds = parentCsvDashboardRowIds.map(hashParentRowIdForAdvisoryLock);
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(lock_id)
-    FROM unnest(${lockIds}::bigint[]) WITH ORDINALITY AS locks(lock_id, position) ORDER BY position`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('production-schedule-parent-row'), slot)
+    FROM (SELECT DISTINCT (hashtextextended(id, 0) & ${LOCK_SLOTS - 1})::int AS slot
+      FROM unnest(${parentCsvDashboardRowIds}::text[]) AS id ORDER BY slot) AS row_locks`;
 }

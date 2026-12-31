@@ -2,8 +2,18 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 
 import { ApiError } from '../../lib/errors.js';
 import { getString, isRecord, toErrorInfo } from '../../lib/type-guards.js';
+import { assertUniqueMasterTargets } from './import-schedule-policy.js';
 import { CsvImporterFactory } from './csv-importer-factory.js';
-import type { CsvImportTarget, ImportSummary } from './csv-importer.types.js';
+import type { CsvImportTarget, CsvImportType, ImportSummary } from './csv-importer.types.js';
+
+export async function parseCsvImportRows(type: CsvImportType, buffer: Buffer, format?: 'backup') {
+  const rows = await CsvImporterFactory.create(type).parse(buffer, format);
+  // 通常取込の空ファイルはスキップするが、復元では何も書かずに成功としない。
+  if (format === 'backup' && rows.length === 0) {
+    throw new ApiError(400, '復元対象のCSVにデータ行がありません');
+  }
+  return rows;
+}
 
 /**
  * CSVインポート処理（新形式: targets配列ベース）
@@ -12,11 +22,14 @@ export async function processCsvImportFromTargets(
   targets: CsvImportTarget[],
   files: Map<string, Buffer>,
   replaceExisting: boolean,
-  log: { info: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void }
+  log: { info: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void },
+  format?: 'backup'
 ): Promise<{ summary: Record<string, ImportSummary> }> {
   if (targets.length === 0) {
     throw new ApiError(400, 'インポート対象が指定されていません');
   }
+
+  assertUniqueMasterTargets(targets);
 
   // すべてのタイプのタグUIDを収集して重複チェック
   const tagUidMap = new Map<string, { type: string; identifier: string }[]>();
@@ -41,8 +54,7 @@ export async function processCsvImportFromTargets(
       continue; // ファイルが存在しない場合はスキップ
     }
 
-    const importer = CsvImporterFactory.create(target.type);
-    const rows = await importer.parse(buffer);
+    const rows = await parseCsvImportRows(target.type, buffer, format);
     parsedData.set(target.type, rows);
 
     // タグUIDを収集
@@ -136,7 +148,8 @@ export async function processCsvImportFromTargets(
 export async function processCsvImport(
   files: { employees?: Buffer; items?: Buffer },
   replaceExisting: boolean,
-  log: { info: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void }
+  log: { info: (obj: unknown, msg: string) => void; error: (obj: unknown, msg: string) => void },
+  format?: 'backup'
 ) {
   // 旧形式を新形式に変換
   const targets: CsvImportTarget[] = [];
@@ -155,5 +168,5 @@ export async function processCsvImport(
     throw new ApiError(400, 'employees.csv もしくは items.csv をアップロードしてください');
   }
 
-  return processCsvImportFromTargets(targets, fileMap, replaceExisting, log);
+  return processCsvImportFromTargets(targets, fileMap, replaceExisting, log, format);
 }

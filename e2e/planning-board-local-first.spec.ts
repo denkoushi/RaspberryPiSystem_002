@@ -36,9 +36,12 @@ const withSmallPages = (req: IncomingMessage) => {
   url.searchParams.set('pageSize', '640');
   return url.pathname + url.search;
 };
+/** The same for the local terminal: one chunk per answer. */
+const withSmallChanges = (body: Buffer) => Buffer.from(JSON.stringify({ ...JSON.parse(body.toString()), maxItems: 1 }));
 
 /** Relays /api to the real API. `dropSuccess` makes the API commit a write but lose the success response; `betweenPages` runs once, before the next continuation page is read. */
 function forward(control: Control, reached: Reached[]) {
+  let unfinished = false;
   return (req: IncomingMessage, res: ServerResponse, pathname: string) => {
     if (control.maintenance && pathname === '/api/system/deploy-status') {
       control.maintenanceServed++;
@@ -52,13 +55,21 @@ function forward(control: Control, reached: Reached[]) {
     res.on('error', () => undefined);
     req.on('data', chunk => chunks.push(chunk));
     req.on('end', async () => {
-      const betweenPages = isContinuation(req) ? control.betweenPages : undefined;
+      const changes = pathname === boardApi + '/changes';
+      const betweenPages = isContinuation(req) || (changes && unfinished) ? control.betweenPages : undefined;
       if (betweenPages) {
         control.betweenPages = undefined;
         await betweenPages().catch(() => req.socket.destroy());
       }
-      const upstream = httpRequest({ host: '127.0.0.1', port: 8080, method: req.method, path: withSmallPages(req), headers: { ...req.headers, host: '127.0.0.1:8080' } }, answer => {
+      const body = changes ? withSmallChanges(Buffer.concat(chunks)) : Buffer.concat(chunks);
+      const headers = { ...req.headers, host: '127.0.0.1:8080', ...(changes ? { 'accept-encoding': 'identity', 'content-length': String(body.length) } : {}) };
+      const upstream = httpRequest({ host: '127.0.0.1', port: 8080, method: req.method, path: withSmallPages(req), headers }, answer => {
         entry.status = answer.statusCode;
+        if (changes) {
+          let tail = '';
+          answer.on('data', data => { tail = (tail + data).slice(-200); });
+          answer.on('end', () => { unfinished = tail.includes('"complete":false'); });
+        }
         if (entry.operationId && answer.statusCode! < 300 && control.dropSuccess > 0) {
           control.dropSuccess--;
           entry.dropped = true;
@@ -71,7 +82,7 @@ function forward(control: Control, reached: Reached[]) {
       });
       upstream.on('error', () => req.socket.destroy());
 
-      upstream.end(Buffer.concat(chunks));
+      upstream.end(body);
     });
   };
 }
@@ -90,9 +101,13 @@ async function startTerminal(clientKey: string) {
   return {
     clientKey, control, reached, errors, origin: server.origin,
     get context() { return context!; },
-    /** `clock` lets a test skip the wait for this page's periodic refresh. */
-    async open(path: string, { clock = false } = {}) {
+    /** `clock` lets a test skip the wait for this page's periodic refresh. `behindMs` runs the device clock slow. */
+    async open(path: string, { clock = false, behindMs = 0 } = {}) {
       context = await launch(dir);
+      if (behindMs) await context.addInitScript(behind => {
+        const now = Date.now;
+        Date.now = () => now() - behind;
+      }, behindMs);
       // Storage.overrideQuotaForOrigin does not make IndexedDB writes fail in this headless Chromium
       // (getUsageAndQuota reports the override, writes still succeed), so the quota error is injected instead.
       await context.addInitScript(() => {
@@ -156,8 +171,16 @@ function snapshotSaved(page: Page) {
     });
     try {
       return await new Promise<boolean>((resolve, reject) => {
-        const read = db.transaction('snapshots').objectStore('snapshots').getAll();
-        read.onsuccess = () => resolve(read.result.some(snapshot => snapshot.complete && snapshot.board.items.length > 0));
+        const tx = db.transaction(['snapshots', 'parts']);
+        const read = tx.objectStore('snapshots').getAll();
+        read.onsuccess = () => {
+          const head = read.result.at(-1);
+          const chunk = head?.chunks.find((part: { count: number }) => part.count > 0);
+          if (!head?.complete || !chunk) return resolve(false);
+          const part = tx.objectStore('parts').get(chunk.key);
+          part.onsuccess = () => resolve(part.result?.items.length > 0);
+          part.onerror = () => reject(part.error);
+        };
         read.onerror = () => reject(read.error);
       });
     } finally { db.close(); }
@@ -455,7 +478,10 @@ test('G: a reorder moves only its own seiban into the current order, and an impo
   expect(sendai.errors).toEqual([]);
 });
 
-test('H: an edit whose time is unknown leaves the other terminal\'s value and still applies where nobody else edited', async () => {
+for (const { title, behindMs, kept } of [
+  { title: 'H: an edit whose time is unknown leaves the other terminal\'s value and still applies where nobody else edited', behindMs: 3_600_000, kept: 5 },
+  { title: 'I: a later edit made on a page opened offline wins even after that page is killed', behindMs: 0, kept: 2 }
+]) test(title, async () => {
   const [a1, a4, b1] = ['A-P1', 'A-P4', 'B-P1'].map(part);
   const key = sendai.clientKey;
   let s = await openPrepared(sendai, a1);
@@ -467,8 +493,9 @@ test('H: an edit whose time is unknown leaves the other terminal\'s value and st
   await setRank(m, a4, 5);
   await expect.poll(async () => (await site.readTruth()).ranks[a4.fhincd]).toBe(5);
   // A browser started offline has never heard the server's clock, and a second kill loses its own clock too.
+  // Only the device clock is left, and it is no use when it disagrees with the server.
   await sendai.kill();
-  s = await sendai.open(board + '?clientKey=' + key);
+  s = await sendai.open(board + '?clientKey=' + key, { behindMs });
   await showTable(s, a1);
   await setRank(s, a4, 2);
   await setRank(s, b1, 3);
@@ -476,16 +503,18 @@ test('H: an edit whose time is unknown leaves the other terminal\'s value and st
   await sendai.kill();
 
   sendai.control.disconnected = false;
-  s = await sendai.open(board + '?clientKey=' + key);
+  s = await sendai.open(board + '?clientKey=' + key, { behindMs });
   await expect.poll(() => pending(s, key), { timeout: 120_000 }).toBe(0);
   await expect(band(s)).toHaveCount(0, { timeout: 30_000 });
   const truth = await site.readTruth();
-  // Sendai edited a4 last, so a known time would have kept its 2.
-  expect(truth.ranks).toMatchObject({ [a4.fhincd]: 5, [b1.fhincd]: 3 });
-  expectAcceptedOnce(sendai, truth, 1);
-  expect((await readOutbox(s, key)).decisions.map(decision => decision.action)).toEqual(['cancel']);
+  // Sendai edited a4 last, so a known time keeps its 2.
+  expect(truth.ranks).toMatchObject({ [a4.fhincd]: kept, [b1.fhincd]: 3 });
+  expectAcceptedOnce(sendai, truth, kept === 2 ? 2 : 1);
+  const actions = (await readOutbox(s, key)).decisions.map(decision => decision.action);
+  if (kept === 2) expect(actions).not.toContain('cancel');
+  else expect(actions).toEqual(['cancel']);
   await showTable(s, a1);
-  await expect(rankOf(s, a4)).toHaveText('5');
+  await expect(rankOf(s, a4)).toHaveText(String(kept));
   await expect(rankOf(s, b1)).toHaveText('3');
   expect(sendai.errors).toEqual([]);
 });

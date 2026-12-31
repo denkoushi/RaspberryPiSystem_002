@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-
 import { clearManualLists, fetchManualList, readManualList } from './procedure-manual-list-cache';
 import { ProcedureManualWorkshop } from './ProcedureManualWorkshop';
 
@@ -45,6 +44,17 @@ const items: ProcedureManualOverviewItemDto[] = [
 ];
 const overview: ProcedureManualModelOverviewDto = { modelCode: 'DFD1', modelCodeKey: 'DFD1', processes: [{ processId: 'assembly', count: items.length, items }, { processId: 'inspection', count: 0, items: [] }] };
 function Location() { const location = useLocation(); return <output data-testid="location">{JSON.stringify({ pathname: location.pathname, search: location.search, state: location.state })}</output>; }
+it('audit: carries the workshop selection to the photo process editor', async () => {
+  render(<MemoryRouter initialEntries={['/kiosk/assembly/manuals/workshop?model=DFD1&process=assembly']}>
+    <ProcedureManualWorkshop /><Location />
+  </MemoryRouter>);
+  fireEvent.click(await screen.findByRole('link', { name: '写真の工程バッジ' }));
+  await waitFor(() => expect(JSON.parse(screen.getByTestId('location').textContent!)).toMatchObject({
+    pathname: '/kiosk/assembly/manuals/photo-process-draft',
+    state: { workshopSearch: '?model=DFD1&process=assembly' }
+  }));
+});
+
 function show(query = '?model=DFD1&process=assembly') { return render(<MemoryRouter useTransitions={false} initialEntries={[`/kiosk/assembly/manuals/workshop${query}`]}><ProcedureManualWorkshop /><Location /></MemoryRouter>); }
 beforeEach(() => {
   clearManualLists();
@@ -560,7 +570,8 @@ describe('procedure-manuals workshop', () => {
 
   it('uses dense accessible rows, status colors and valid symbol actions without images', async () => {
     show();
-    expect(screen.getByTestId('procedure-manuals-workshop')).toHaveClass('grid-rows-[64px_minmax(0,1fr)]');
+    expect(screen.getByTestId('procedure-manuals-workshop')).toHaveClass('grid-rows-[64px_minmax(0,1fr)]', 'overflow-auto');
+    expect(screen.getByRole('table')).toHaveClass('relative');
     const modelColumn = screen.getByRole('region', { name: '機種一覧' });
     const split = modelColumn.parentElement;
     expect(split).toHaveClass('grid-cols-[460px_minmax(0,1fr)]');

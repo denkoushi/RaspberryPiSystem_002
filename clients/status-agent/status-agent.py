@@ -241,7 +241,7 @@ def get_ip_address() -> str:
     except OSError:
         # fallback to hostname -I
         try:
-            output = subprocess.check_output(["hostname", "-I"]).decode().strip()
+            output = subprocess.check_output(["hostname", "-I"], timeout=5).decode().strip()
             return output.split()[0]
         except Exception:
             return "127.0.0.1"

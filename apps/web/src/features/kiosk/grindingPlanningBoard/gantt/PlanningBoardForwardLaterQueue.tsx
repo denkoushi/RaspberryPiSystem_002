@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { forwardLaterQueue } from './forwardLaterQueue';
+import { firstLaterBar } from './forwardLaterQueue';
 
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { RefObject } from 'react';
@@ -37,12 +37,12 @@ export function PlanningBoardForwardLaterQueue({ viewport, lanes, start, dayWidt
     return () => { element.removeEventListener('scroll', schedule); if (frame !== null) cancelAnimationFrame(frame); };
   }, [viewport, lanes, start, dayWidth, labelWidth, viewportWidth]);
   return <>{lanes.map((lane, index) => {
-    const queue = forwardLaterQueue(lane.bars, right);
+    const first = firstLaterBar(lane, right);
     const host = hosts.find((element) => element.dataset.laterQueueHost === `column-${index}`);
-    if (!queue.count || !host) return null;
+    if (!first || !host) return null;
     return createPortal(<button type="button" aria-label={`${lane.resource}の先の待ち`}
       data-later-queue className="pointer-events-auto sticky right-0 z-20 flex shrink-0 items-center justify-center border-l-2 border-slate-700 bg-[#0b1222] text-slate-400"
-      style={{ width: LATER_QUEUE_EDGE_WIDTH }} onClick={(event) => onOpen(queue.bars[0]!, event.currentTarget)}>
+      style={{ width: LATER_QUEUE_EDGE_WIDTH }} onClick={(event) => onOpen(first, event.currentTarget)}>
       <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 3l5 5-5 5M9 3l5 5-5 5" /></svg>
     </button>, host, lane.resource);
   })}</>;

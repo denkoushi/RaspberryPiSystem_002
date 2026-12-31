@@ -688,6 +688,17 @@ describe('WorkInstructionEditService', () => {
       expect(fixture.editFiles.read).toHaveBeenCalledWith({ storageKey: active.storageKey });
     });
 
+    it('returns null only for a missing edit image and propagates other storage errors', async () => {
+      const fixture = makeService();
+      const active = editAsset();
+      fixture.repository.readEditAsset.mockResolvedValue(active);
+      const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
+      fixture.editFiles.read.mockRejectedValueOnce({ code: 'ENOENT' }).mockRejectedValueOnce(denied);
+
+      await expect(fixture.service.readEditAsset(active.id)).resolves.toBeNull();
+      await expect(fixture.service.readEditAsset(active.id)).rejects.toBe(denied);
+    });
+
     it('extracts and groups text candidates for a source step', async () => {
       const fixture = makeService();
       const sourceImage = {

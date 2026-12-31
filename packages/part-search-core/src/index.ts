@@ -6,6 +6,7 @@ export {
   PART_SEARCH_KANA_FOLD_DELETE,
   katakanaToHiragana,
   mapSokuonToTsuForComparable,
+  normalizeNfkcWithoutSpacingVoiceMarks,
   normalizeMachineNameForPartSearch,
   normalizePartSearchQuery,
   PART_SEARCH_SOKUON_COMPARABLE_REPLACEMENTS,

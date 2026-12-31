@@ -9,6 +9,8 @@ import { logger } from '../../lib/logger.js';
 import { ItemService } from './item.service.js';
 import { EmployeeService } from './employee.service.js';
 import { CameraService } from '../camera/index.js';
+import { MeasuringInstrumentLoanEventService } from '../measuring-instruments/measuring-instrument-loan-event.service.js';
+import { mirrorInstrumentReturnEvent } from '../measuring-instruments/mirror-instrument-return-event.js';
 import { resolveClientDeviceId } from '../clients/client-device-resolution.service.js';
 import { PhotoStorage } from '../../lib/photo-storage.js';
 import { preparePhotoAndThumbnailForStorage } from '../../lib/photo-loan-storage-image.js';
@@ -59,15 +61,22 @@ interface LoanWithRelations extends Loan {
   client?: { id: string; name: string; location: string | null } | null;
 }
 
+// キー付き写真は持出端末とキーの組で再送を判定する。操作端末は Transaction に記録する。
+function closingLoanClientId(loan: Loan, clientId?: string) {
+  return loan.photoBorrowIdempotencyKey ? loan.clientId : clientId ?? loan.clientId;
+}
+
 export class LoanService {
   private itemService: ItemService;
   private employeeService: EmployeeService;
   private cameraService: CameraService;
+  private loanEventService: MeasuringInstrumentLoanEventService;
 
   constructor() {
     this.itemService = new ItemService();
     this.employeeService = new EmployeeService();
     this.cameraService = new CameraService();
+    this.loanEventService = new MeasuringInstrumentLoanEventService();
   }
 
   /**
@@ -220,7 +229,7 @@ export class LoanService {
 
     const loan = await prisma.loan.findUnique({
       where: { id: input.loanId },
-      include: { item: true, employee: true }
+      include: { item: true, employee: true, measuringInstrument: true }
     });
     if (!loan) {
       logger.warn({ loanId: input.loanId }, 'Loan not found for return');
@@ -272,7 +281,7 @@ export class LoanService {
         data: {
           returnedAt,
           returnReceivedAt: timing.receivedAt,
-          clientId: resolvedClientId ?? loan.clientId,
+          clientId: closingLoanClientId(loan, resolvedClientId),
           notes: input.note ?? loan.notes ?? undefined
         }
       });
@@ -328,6 +337,14 @@ export class LoanService {
       },
       'Return completed successfully',
     );
+    // 持出一覧からの返却は計測機器もここを通る
+    if (loan.measuringInstrumentId) {
+      await mirrorInstrumentReturnEvent(
+        this.loanEventService,
+        { ...updatedLoan, measuringInstrument: loan.measuringInstrument },
+        resolvedClientId
+      );
+    }
 
     return updatedLoan as LoanWithRelations;
   }
@@ -576,7 +593,7 @@ export class LoanService {
         transition: 'CANCEL',
         data: {
           cancelledAt: new Date(),
-          clientId: resolvedClientId ?? loan.clientId,
+          clientId: closingLoanClientId(loan, resolvedClientId),
         }
       });
       const loanResult = await tx.loan.findUniqueOrThrow({

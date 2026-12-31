@@ -1,3 +1,4 @@
+import { planningBoardChunkKey } from '@raspi-system/shared-types';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -10,9 +11,9 @@ import { planningBoardCanMount } from './gantt/usePlanningBoardMountDoubleTap';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { PlanningBoardOutboxPreconditionError } from './offline/planningBoardOutbox';
 import { RECENT_COMPLETIONS } from './offline/usePlanningBoardOutbox';
-import { useItemPass } from './planningBoardItemChanges';
 import { planningBoardItemCategory } from './planningBoardPageModel';
 import { PieceOperationBlockedError } from './planningBoardPieceOps';
+import { ensurePlanningBoardGroups, grouped, inItemOrder, planningBoardSeibanRows, replacePlanningBoardRows, reuseGroup, sameRows, useGroupPass, useSeibanGroups, useStableIds, useStableRows, type SeibanGroups } from './planningBoardSeibanGroups';
 import { planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from './usePlanningBoardChainItems';
 import { usePlanningBoardQueryData } from './usePlanningBoardQueryData';
@@ -37,6 +38,8 @@ type Options = {
   writePending: boolean;
   queuedItems: readonly GrindingPlanningBoardItem[];
   applyArrival: (item: GrindingPlanningBoardItem) => GrindingPlanningBoardItem;
+  /** The rows applyArrival can change. */
+  arrivalOverlayIds: ReadonlySet<string>;
   status: PlanningBoardStatus;
   runItemWrite: ReturnType<typeof usePlanningBoardWriteQueue>['runItemWrite'];
   hasPendingItem: ReturnType<typeof usePlanningBoardWriteQueue>['hasPendingItem'];
@@ -52,7 +55,212 @@ type Options = {
 
 const sameVersion = (a: GrindingPlanningBoardItem, b: GrindingPlanningBoardItem) => a.itemRevision === b.itemRevision && a.version === b.version && a.pieceSetVersion === b.pieceSetVersion;
 
-export function usePlanningBoardCompletion({ data, boardQuery, category, plant, scheduleSource = 'both', queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending,
+type Item = GrindingPlanningBoardItem;
+
+/** Drops the overlays the board has caught up with, looking only at the seibans of the overlaid rows. */
+export function settledCompletionOverlay(current: ReadonlyMap<string, CompletionOverlay>, data: Pick<GrindingPlanningBoardResponse, 'items' | 'siteKey' | 'snapshotId'>,
+  pendingPieceParents: ReadonlyMap<string, number>, completionPendingItemIds: ReadonlySet<string>): ReadonlyMap<string, CompletionOverlay> {
+  if (!current.size) return current;
+  const next = new Map(current);
+  const rowsOf = planningBoardSeibanRows(ensurePlanningBoardGroups(data.items));
+  // A GET acknowledges or replaces a whole parent's piece set. Never retain
+  // revisions once that set is current, even if only the parent CSV changed.
+  let pieceParents: Map<string, { overlay: CompletionOverlay; ids: Set<string> }> | undefined;
+  for (const [id, overlay] of current) {
+    if (overlay.item.kind !== 'piece' || !overlay.item.parentItemId || overlay.siteKey !== data.siteKey) continue;
+    const parentId = overlay.item.parentItemId;
+    const group = (pieceParents ??= new Map()).get(parentId);
+    if (group) { group.overlay = overlay; group.ids.add(id); }
+    else pieceParents.set(parentId, { overlay, ids: new Set([id]) });
+  }
+  // Each overlaid seiban is read once, however many of its parents have overlays.
+  type Pieces = Map<string, { version: number; ids: Set<string> }>;
+  const piecesBySeiban = new Map<string, Pieces>();
+  const piecesOf = (fseiban: string) => {
+    let byParent = piecesBySeiban.get(fseiban);
+    if (byParent) return byParent;
+    piecesBySeiban.set(fseiban, byParent = new Map());
+    for (const item of rowsOf(fseiban)) {
+      if (item.kind !== 'piece' || !item.parentItemId) continue;
+      const group = byParent.get(item.parentItemId);
+      if (group) { group.version = Math.max(group.version, item.pieceSetVersion ?? 0); group.ids.add(item.itemId); }
+      else byParent.set(item.parentItemId, { version: item.pieceSetVersion ?? 0, ids: new Set([item.itemId]) });
+    }
+    return byParent;
+  };
+  for (const [parentId, { overlay, ids }] of pieceParents ?? []) {
+    if (pendingPieceParents.has(parentId)) continue;
+    const pieces = piecesOf(overlay.item.fseiban.trim()).get(parentId);
+    const replaced = pieces != null && pieces.version >= (overlay.item.pieceSetVersion ?? 0);
+    const disappeared = overlay.snapshotId !== data.snapshotId &&
+      (!pieces || [...ids].some((id) => !pieces.ids.has(id)));
+    if (replaced || disappeared) for (const id of ids) next.delete(id);
+  }
+  for (const [id, overlay] of next) {
+    if (overlay.siteKey !== data.siteKey || overlay.snapshotId === data.snapshotId || completionPendingItemIds.has(id)) continue;
+    const item = rowsOf(overlay.item.fseiban).find((row) => row.itemId === id && row.kind !== 'piece');
+    if (!item) continue;
+    if (item.completionSource === 'import' || (item.isCompleted === overlay.isCompleted &&
+      (item.completionSource ?? null) === overlay.completionSource)) next.delete(id);
+    // One disagreeing refresh after the save may have started before it; a second one is the truth
+    // (e.g. another kiosk changed the row again).
+    else if (overlay.saved && overlay.staleSnapshotId && overlay.staleSnapshotId !== data.snapshotId) next.delete(id);
+    else if (overlay.saved && !overlay.staleSnapshotId) next.set(id, { ...overlay, staleSnapshotId: data.snapshotId });
+  }
+  return next.size === current.size && [...next].every(([key, value]) => current.get(key) === value) ? current : next;
+}
+
+type MountOverlay = ReadonlyMap<string, { resourceCd: string | null; palletNo?: number | null; siteKey: string; itemRevision: string }>;
+type RowsInput = {
+  queuedItems: readonly Item[]; completionOverlay: ReadonlyMap<string, CompletionOverlay>; mountOverlay: MountOverlay;
+  applyArrival: (item: Item) => Item; arrivalOverlayIds: ReadonlySet<string>; siteKey: string | undefined; seibanOrder: readonly string[] | undefined;
+  category: GrindingPlanningBoardCategory; plant: CompletionOverlay['plant']; scheduleSource: GrindingPlanningBoardScheduleSource;
+  status: PlanningBoardStatus; isPlaceholderData: boolean; scopeReady: boolean | undefined;
+};
+
+// Built for a group only when an overlaid row is looked up, and kept while the group is the same array.
+const rowsById = new WeakMap<readonly Item[], ReadonlyMap<string, Item>>();
+
+function findRows(groups: SeibanGroups, ids: ReadonlySet<string>) {
+  const found = new Map<string, Item>();
+  if (ids.size) for (const rows of groups.values()) {
+    let index = rowsById.get(rows);
+    if (!index) rowsById.set(rows, index = new Map(rows.map(row => [row.itemId, row])));
+    for (const id of ids) {
+      const row = index.get(id);
+      if (row) found.set(id, row);
+    }
+  }
+  return found;
+}
+
+/** The rows to show. Only overlaid rows are looked at one by one; untouched seibans keep their group. */
+export function useCompletionRows({ queuedItems, completionOverlay, mountOverlay, applyArrival, arrivalOverlayIds, siteKey, seibanOrder, category, plant,
+  scheduleSource, status, isPlaceholderData, scopeReady }: RowsInput) {
+  const queuedGroups = useSeibanGroups(queuedItems);
+  const visible = (item: Item) => isPlaceholderData || status === 'all' ||
+    (status === 'incomplete' && item.quantityWarning) || item.isCompleted === (status === 'complete');
+  const answers = useGroupPass(queuedGroups, [status, isPlaceholderData], rows => {
+    const shown = rows.filter(visible);
+    return { shown: shown.length === rows.length ? rows : shown, unshown: shown.length === rows.length ? [] : rows.filter(row => !visible(row)) };
+  });
+  // An overlaid row keeps its identity while the overlays do not change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const applied = useMemo(() => new WeakMap<Item, Item>(), [completionOverlay, mountOverlay, applyArrival, siteKey]);
+  const last = useRef<{ displayItems: Item[]; groups: SeibanGroups }>(undefined);
+  const result = useMemo(() => {
+    const apply = (item: Item): Item => {
+      const mount = mountOverlay.get(item.itemId);
+      if (mount?.siteKey === siteKey && mount?.itemRevision === item.itemRevision && !item.isCompleted) {
+        item = { ...item, mountedResourceCd: mount.resourceCd, mountedPalletNo: mount.resourceCd ? mount.palletNo ?? null : null };
+      }
+      const overlay = completionOverlay.get(item.itemId);
+      if (!overlay || overlay.siteKey !== siteKey) return item;
+      const savedPiece = item.kind === 'piece' && overlay.saved;
+      if (savedPiece && (item.pieceSetVersion ?? 0) >= (overlay.item.pieceSetVersion ?? 0)) {
+        return overlay.clearMount && item.pieceSetVersion === overlay.item.pieceSetVersion && item.mountedResourceCd
+          ? { ...item, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null } : item;
+      }
+      if (item.completionSource === 'import' && !(savedPiece && (item.pieceSetVersion ?? 0) < (overlay.item.pieceSetVersion ?? 0))) return item;
+      return { ...item, ...(overlay.clearMount ? { mountedResourceCd: null } : {}), ...(item.kind === 'piece' && overlay.item.ops?.length ? { completedOpNos: overlay.item.completedOpNos } : {}), ...(savedPiece ? { itemRevision: overlay.item.itemRevision, pieceSetVersion: overlay.item.pieceSetVersion } : {}), isCompleted: overlay.isCompleted, completionSource: overlay.completionSource };
+    };
+    const rowFor = (source: Item) => {
+      let row = applied.get(source);
+      if (!row) applied.set(source, row = apply(applyArrival(source)));
+      return row;
+    };
+    const overlaid = findRows(queuedGroups, new Set([...completionOverlay.keys(), ...mountOverlay.keys(), ...arrivalOverlayIds]));
+    const changes = new Map<Item, Item>();
+    const unshown = new Set<Item>();
+    for (const group of answers.values()) for (const row of group.unshown) unshown.add(row);
+    for (const source of overlaid.values()) {
+      const row = rowFor(source);
+      if (row === source) continue;
+      changes.set(source, row);
+      unshown.delete(source);
+      if (!visible(row)) unshown.add(row);
+    }
+    // Keep the row available for instant undo even after the filtered GET omits it.
+    // While switching scheduleSource, require an exact source match until the new scope settles to avoid leaking out-of-scope rows.
+    const extras: Item[] = [], hiddenExtras: Item[] = [];
+    for (const [itemId, overlay] of completionOverlay) {
+      if (overlay.plant !== plant) continue;
+      const matchesSource = scheduleSource === 'both' || (isPlaceholderData || scopeReady === false
+        ? overlay.scheduleSource === scheduleSource
+        : seibanOrder?.includes(overlay.item.fseiban));
+      if (overlay.item.kind === 'piece' || overlaid.has(itemId) || overlay.siteKey !== siteKey ||
+        (category !== 'all' && overlay.category !== category) || !matchesSource) continue;
+      const row = rowFor(overlay.item);
+      if (visible(row)) extras.push(row);
+      else if (row.isCompleted) hiddenExtras.push(row);
+    }
+    const replaced = replacePlanningBoardRows(queuedItems as Item[], changes);
+    let displayItems = unshown.size ? replaced.filter(row => !unshown.has(row)) : replaced;
+    if (extras.length) displayItems = displayItems.concat(extras);
+    const hidden = [...unshown].filter(row => row.isCompleted);
+    const hiddenCompletedItems = hidden.length ? inItemOrder(replaced, hidden).concat(hiddenExtras) : hiddenExtras;
+    let groups = queuedGroups;
+    if (displayItems !== queuedItems) {
+      const touched = new Set([...changes.keys(), ...extras].map(planningBoardChunkKey));
+      const next = new Map<string, readonly Item[]>();
+      for (const [key, { shown }] of answers) if (shown.length) next.set(key, shown);
+      for (const key of touched) {
+        const rows = (queuedGroups.get(key) ?? []).map(row => changes.get(row) ?? row).filter(visible);
+        rows.push(...extras.filter(row => planningBoardChunkKey(row) === key));
+        if (rows.length) next.set(key, reuseGroup(last.current?.groups.get(key), rows));
+        else next.delete(key);
+      }
+      groups = next;
+      if (last.current && sameRows(last.current.displayItems, displayItems)) ({ displayItems, groups } = last.current);
+      else grouped.set(displayItems, { parts: [groups] });
+    }
+    return { displayItems, groups, hiddenCompletedItems };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedItems, queuedGroups, answers, applied, arrivalOverlayIds, seibanOrder, category, plant, scheduleSource, status, isPlaceholderData, scopeReady]);
+  useLayoutEffect(() => { last.current = result; }, [result]);
+  return { displayItems: result.displayItems, hiddenCompletedItems: useStableRows(result.hiddenCompletedItems), queuedGroups };
+}
+
+type BlockedInput = {
+  queuedGroups: SeibanGroups; writePending: boolean; bulkReady: boolean; exclusiveItemIds: ReadonlySet<string>;
+  completionPendingParentIds: ReadonlySet<string>; completionPendingItemIds: ReadonlySet<string>; mountPendingIds: ReadonlySet<string>;
+  localOperationEnabled: boolean; hasPendingItem: (item: Item) => boolean;
+};
+
+export function useBlockedCompletionIds({ queuedGroups, writePending, bulkReady, exclusiveItemIds, completionPendingParentIds,
+  completionPendingItemIds, mountPendingIds, localOperationEnabled, hasPendingItem }: BlockedInput) {
+  const pieces = useGroupPass(queuedGroups, [], rows => {
+    const all: Item[] = [], incomplete: Item[] = [], parents = new Map<string, Item[]>();
+    for (const item of rows) {
+      if (item.kind !== 'piece') continue;
+      all.push(item);
+      if (!item.pieceId || item.pieceSetVersion == null || !item.parentItemId) incomplete.push(item);
+      else if (parents.has(item.parentItemId)) parents.get(item.parentItemId)!.push(item);
+      else parents.set(item.parentItemId, [item]);
+    }
+    return { all, incomplete, parents };
+  });
+  const ids = useMemo(() => {
+    const groups = [...pieces.values()].filter(group => group.all.length);
+    if (!groups.length && !mountPendingIds.size && !exclusiveItemIds.size) return { disabledCompletionItemIds: completionPendingItemIds, completionBlockedItemIds: completionPendingItemIds };
+    const disabledIds = new Set([...completionPendingItemIds, ...mountPendingIds, ...exclusiveItemIds]);
+    // A sibling's completion still being saved does not block completing this piece; the write queue orders them.
+    const queueableIds = new Set<string>();
+    for (const group of groups) {
+      for (const item of writePending || !bulkReady ? group.all : group.incomplete) disabledIds.add(item.itemId);
+      if (writePending || !bulkReady) continue;
+      for (const parentId of completionPendingParentIds) for (const item of group.parents.get(parentId) ?? []) {
+        disabledIds.add(item.itemId);
+        if (!localOperationEnabled && !completionPendingItemIds.has(item.itemId) && !mountPendingIds.has(item.itemId) && !hasPendingItem(item)) queueableIds.add(item.itemId);
+      }
+    }
+    return { disabledCompletionItemIds: disabledIds, completionBlockedItemIds: queueableIds.size ? new Set([...disabledIds].filter((id) => !queueableIds.has(id))) : disabledIds };
+  }, [pieces, writePending, exclusiveItemIds, bulkReady, completionPendingParentIds, completionPendingItemIds, mountPendingIds, localOperationEnabled, hasPendingItem]);
+  // A change in a row that is not a piece gives equal sets; new ones would draw every bar again.
+  return { disabledCompletionItemIds: useStableIds(ids.disabledCompletionItemIds), completionBlockedItemIds: useStableIds(ids.completionBlockedItemIds) };
+}
+
+export function usePlanningBoardCompletion({ data, boardQuery, category, plant, scheduleSource = 'both', queuedItems, applyArrival, arrivalOverlayIds, status, interactionLocked, bulkReady, writePending,
   localBase, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef, completePiece, completePieceOp, saveMount, notify, onCompleted, onIncomplete }: Options) {
   const { gate, localOperationEnabled, outbox, snapshot, enabled } = usePlanningBoardOffline();
   const latestDataRef = useRef(data);
@@ -98,7 +306,6 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   const completionPendingRef = useRef(new Set<string>());
   const pendingPieceParentsRef = useRef(new Map<string, number>());
   const undoRef = useRef<{ before: GrindingPlanningBoardItem; operationId: string }[]>([]);
-  const savedPiecesRef = useRef(new Map<string, SessakuPiecesMutationResponse['pieces']>());
   const [completionPendingParentIds, setCompletionPendingParentIds] = useState<ReadonlySet<string>>(new Set());
   const [completionPendingItemIds, setCompletionPendingItemIds] = useState<ReadonlySet<string>>(new Set());
   const mountPending = useRef(new Set<string>());
@@ -143,10 +350,12 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         } });
         return;
       }
+      const pending = { resourceCd: mountedResourceCd, palletNo: palletNo ?? null, siteKey: data.siteKey, itemRevision: current.itemRevision };
+      setMountOverlay((previous) => new Map(previous).set(item.itemId, pending));
       const optimistic = await runItemWrite(current, async ({ sourceRevision, item: latestItem }) => {
         const target = latestItem(current);
         if (target.isCompleted || target.effectiveResourceCd !== resourceCd) throw new Error('Mount target changed');
-        const overlay = { resourceCd: mountedResourceCd, palletNo: palletNo ?? null, siteKey: data.siteKey, itemRevision: target.itemRevision };
+        const overlay = { ...pending, itemRevision: target.itemRevision };
         setMountOverlay((previous) => new Map(previous).set(item.itemId, overlay));
         await saveMount({ sourceRevision, items: [{ itemId: target.itemId, itemRevision: target.itemRevision, overrideVersion: target.version, mountedResourceCd,
           expectedMountedResourceCd: current.mountedResourceCd ?? null,
@@ -180,49 +389,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
   const mountActions = useMemo<PlanningBoardMountActions>(() => ({ toggle: toggleMount, setPallet: setMountPallet }), [toggleMount, setMountPallet]);
   useEffect(() => {
     if (!data || boardQuery.isPlaceholderData) return;
-    setCompletionOverlay((current) => {
-      const next = new Map(current);
-      // A GET acknowledges or replaces a whole parent's piece set. Never retain
-      // revisions once that set is current, even if only the parent CSV changed.
-      let pieceParents: Map<string, { overlay: CompletionOverlay; ids: Set<string> }> | undefined;
-      for (const [id, overlay] of current) {
-        if (overlay.item.kind !== 'piece' || !overlay.item.parentItemId || overlay.siteKey !== data.siteKey) continue;
-        const parentId = overlay.item.parentItemId;
-        const group = (pieceParents ??= new Map()).get(parentId);
-        if (group) { group.overlay = overlay; group.ids.add(id); }
-        else pieceParents.set(parentId, { overlay, ids: new Set([id]) });
-      }
-      if (pieceParents) {
-        const piecesByParent = new Map<string, { version: number; ids: Set<string> }>();
-        for (const item of data.items) {
-          if (item.kind !== 'piece' || !item.parentItemId || !pieceParents.has(item.parentItemId)) continue;
-          const group = piecesByParent.get(item.parentItemId);
-          if (group) { group.version = Math.max(group.version, item.pieceSetVersion ?? 0); group.ids.add(item.itemId); }
-          else piecesByParent.set(item.parentItemId, { version: item.pieceSetVersion ?? 0, ids: new Set([item.itemId]) });
-        }
-        for (const [parentId, { overlay, ids }] of pieceParents) {
-          if (pendingPieceParentsRef.current.has(parentId)) continue;
-          const pieces = piecesByParent.get(parentId);
-          const replaced = pieces != null && pieces.version >= (overlay.item.pieceSetVersion ?? 0);
-          const disappeared = overlay.snapshotId !== data.snapshotId &&
-            (!pieces || [...ids].some((id) => !pieces.ids.has(id)));
-          if (replaced || disappeared) for (const id of ids) next.delete(id);
-        }
-      }
-      for (const item of data.items) {
-        if (item.kind === 'piece') continue;
-        const overlay = next.get(item.itemId);
-        if (!overlay || overlay.siteKey !== data.siteKey || overlay.snapshotId === data.snapshotId ||
-          completionPendingItemIds.has(item.itemId)) continue;
-        if (item.completionSource === 'import' || (item.isCompleted === overlay.isCompleted &&
-          (item.completionSource ?? null) === overlay.completionSource)) next.delete(item.itemId);
-        // One disagreeing refresh after the save may have started before it; a second one is the truth
-        // (e.g. another kiosk changed the row again).
-        else if (overlay.saved && overlay.staleSnapshotId && overlay.staleSnapshotId !== data.snapshotId) next.delete(item.itemId);
-        else if (overlay.saved && !overlay.staleSnapshotId) next.set(item.itemId, { ...overlay, staleSnapshotId: data.snapshotId });
-      }
-      return next.size === current.size && [...next].every(([key, value]) => current.get(key) === value) ? current : next;
-    });
+    setCompletionOverlay((current) => settledCompletionOverlay(current, data, pendingPieceParentsRef.current, completionPendingItemIds));
   }, [data, boardQuery.isPlaceholderData, completionPendingItemIds]);
   const toggleCompletion = useLatestCallback(async (item: GrindingPlanningBoardItem, intent: 'complete' | 'incomplete', opNo?: number) => {
     if (!gate.attemptLocal()) return;
@@ -232,7 +399,9 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
     const currentItem = localUndo ? item : currentItemsRef.current.find((candidate) => candidate.itemId === item.itemId) ?? item;
     if (opNo != null && (currentItem.kind !== 'piece' || !completePieceOp || !currentItem.ops?.some((op) => op.opNo === opNo))) return;
     const parentId = currentItem.kind === 'piece' ? currentItem.parentItemId : undefined;
-    if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || hasPendingItem(currentItem) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
+    if (currentItem.kind !== 'piece' && writePendingRef.current && !completionPendingRef.current.has(item.itemId) && !mountPending.current.has(item.itemId))
+      return notify('完了状態を保存できませんでした。時間をおいて再試行してください。', 'error');
+    if (currentItem.standardHoursMissing || interactionLocked || writePendingRef.current || (localOperationEnabled && hasPendingItem(currentItem)) || (currentItem.kind === 'piece' && (!bulkReadyRef.current ||
       !currentItem.pieceId || currentItem.pieceSetVersion == null || !parentId)) || !data || currentItem.completionSource === 'import' ||
       completionPendingRef.current.has(item.itemId) || mountPending.current.has(item.itemId) || (localOperationEnabled && parentId && pendingPieceParentsRef.current.has(parentId))) return;
     const previousOverlay = completionOverlayRef.current.get(item.itemId);
@@ -305,9 +474,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       if (currentItem.kind === 'piece' && currentItem.pieceId && currentItem.pieceSetVersion != null) {
         const response = await runItemWrite(currentItem, ({ item: latestItem }) => {
           sent = true;
-          const latest = latestItem(currentItem);
-          const saved = savedPiecesRef.current.get(parentId!)?.find((piece) => piece.itemId === item.itemId);
-          const target = saved && (saved.pieceSetVersion ?? 0) > (latest.pieceSetVersion ?? 0) ? saved : latest;
+          const target = latestItem(currentItem);
           if (opNo != null && !target.ops?.some((op) => op.opNo === opNo)) throw new Error('Completion target changed');
           showPending(target);
           const payload = { pieceId: target.pieceId!, intent, laneCategory: category,
@@ -316,11 +483,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
           return opNo != null && completePieceOp ? completePieceOp({ ...payload, opNo }) : completePiece(payload);
         }, {
           pieceCompletion: true, refreshLanes: true, wait: true,
-          pieceSet: (saved) => {
-            // The queue starts the next save before runItemWrite resumes here.
-            savedPiecesRef.current.set(parentId!, saved.pieces);
-            return { ...saved, parentItemId: parentId! };
-          },
+          pieceSet: (saved) => ({ ...saved, parentItemId: parentId! }),
           refreshOnFailure: (error) => isAxiosError(error) && error.response?.status === 403
         });
         if (generation !== gate.generation()) return;
@@ -367,7 +530,7 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         else next.delete(item.itemId);
         return next;
       });
-      if (!(error instanceof PieceOperationBlockedError)) {
+      if (!(error instanceof PieceOperationBlockedError) || error.failure) {
         notify(planningBoardWriteErrorMessage(error, '完了状態を保存できませんでした。時間をおいて再試行してください。'), 'error');
       }
     } finally {
@@ -378,7 +541,6 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
         if (remaining) pendingPieceParentsRef.current.set(parentId, remaining);
         else {
           pendingPieceParentsRef.current.delete(parentId);
-          savedPiecesRef.current.delete(parentId);
           if (active) setCompletionPendingParentIds(new Set(pendingPieceParentsRef.current.keys()));
         }
       }
@@ -390,85 +552,9 @@ export function usePlanningBoardCompletion({ data, boardQuery, category, plant, 
       overlay.item.itemId !== parentItemId && (overlay.item.kind !== 'piece' || overlay.item.parentItemId !== parentItemId))));
   });
   const seibanOrder = usePlanningBoardQueryData(scheduleSource === 'both' ? undefined : data?.seibanOrder);
-  type Rows = { displayItems: GrindingPlanningBoardItem[]; hiddenCompletedItems: GrindingPlanningBoardItem[];
-    pieces?: GrindingPlanningBoardItem[]; positions: Int32Array; piecePositions: Int32Array };
-  const { displayItems, hiddenCompletedItems, pieces } = useItemPass<Rows>(queuedItems,
-    [completionOverlay, applyArrival, data?.siteKey, seibanOrder, category, plant, scheduleSource, status, boardQuery.isPlaceholderData, boardQuery.scopeReady, mountOverlay], previous => {
-    const apply = (item: GrindingPlanningBoardItem): GrindingPlanningBoardItem => {
-      const mount = mountOverlay.get(item.itemId);
-      if (mount?.siteKey === data?.siteKey && mount?.itemRevision === item.itemRevision && !item.isCompleted) {
-        item = { ...item, mountedResourceCd: mount.resourceCd, mountedPalletNo: mount.resourceCd ? mount.palletNo ?? null : null };
-      }
-      const overlay = completionOverlay.get(item.itemId);
-      if (!overlay || overlay.siteKey !== data?.siteKey) return item;
-      const savedPiece = item.kind === 'piece' && overlay.saved;
-      if (savedPiece && (item.pieceSetVersion ?? 0) >= (overlay.item.pieceSetVersion ?? 0)) {
-        return overlay.clearMount && item.pieceSetVersion === overlay.item.pieceSetVersion && item.mountedResourceCd
-          ? { ...item, mountedResourceCd: null, mountedPalletNo: null, countingStartedAt: null } : item;
-      }
-      if (item.completionSource === 'import' && !(savedPiece && (item.pieceSetVersion ?? 0) < (overlay.item.pieceSetVersion ?? 0))) return item;
-      return { ...item, ...(overlay.clearMount ? { mountedResourceCd: null } : {}), ...(item.kind === 'piece' && overlay.item.ops?.length ? { completedOpNos: overlay.item.completedOpNos } : {}), ...(savedPiece ? { itemRevision: overlay.item.itemRevision, pieceSetVersion: overlay.item.pieceSetVersion } : {}), isCompleted: overlay.isCompleted, completionSource: overlay.completionSource };
-    };
-    const visible = (item: GrindingPlanningBoardItem) => boardQuery.isPlaceholderData || status === 'all' ||
-      (status === 'incomplete' && item.quantityWarning) || item.isCompleted === (status === 'complete');
-    if (previous) {
-      const old = previous.value, next = { ...old };
-      let valid = true;
-      for (const { index, item } of previous.changes) {
-        const arrived = applyArrival(item), row = apply(arrived);
-        const position = old.positions[index]!, piece = old.piecePositions[index]!;
-        // Positive positions are visible, negative ones hidden completed, zero omitted.
-        if ((piece > 0) !== (arrived.kind === 'piece') || Math.sign(position) !== (visible(row) ? 1 : row.isCompleted ? -1 : 0)) {
-          valid = false;
-          break;
-        }
-        if (piece) {
-          if (next.pieces === old.pieces) next.pieces = old.pieces!.slice();
-          next.pieces![piece - 1] = arrived;
-        }
-        if (position) {
-          const key = position > 0 ? 'displayItems' : 'hiddenCompletedItems';
-          if (next[key] === old[key]) next[key] = old[key].slice();
-          next[key][Math.abs(position) - 1] = row;
-        }
-      }
-      if (valid) return next;
-    }
-    const items = [...queuedItems];
-    const itemIds = completionOverlay.size ? new Set(items.map(item => item.itemId)) : undefined;
-    // Keep the row available for instant undo even after the filtered GET omits it.
-    // While switching scheduleSource, require an exact source match until the new scope settles to avoid leaking out-of-scope rows.
-    for (const [itemId, overlay] of completionOverlay) {
-      if (overlay.plant !== plant) continue;
-      const matchesSource = scheduleSource === 'both' || (boardQuery.isPlaceholderData || boardQuery.scopeReady === false
-        ? overlay.scheduleSource === scheduleSource
-        : seibanOrder?.includes(overlay.item.fseiban));
-      if (overlay.item.kind !== 'piece' && !itemIds?.has(itemId) && overlay.siteKey === data?.siteKey &&
-        (category === 'all' || overlay.category === category) && matchesSource) items.push(overlay.item);
-    }
-    const result: Rows = { displayItems: [], hiddenCompletedItems: [], positions: new Int32Array(items.length),
-      piecePositions: new Int32Array(items.length) };
-    items.forEach((source, index) => {
-      const arrived = applyArrival(source), row = apply(arrived);
-      if (arrived.kind === 'piece') result.piecePositions[index] = (result.pieces ??= []).push(arrived);
-      if (visible(row)) result.positions[index] = result.displayItems.push(row);
-      else if (row.isCompleted) result.positions[index] = -result.hiddenCompletedItems.push(row);
-    });
-    return result;
-  });
-  const { disabledCompletionItemIds, completionBlockedItemIds } = useMemo(() => {
-    if (!pieces && !mountPendingIds.size && !exclusiveItemIds.size) return { disabledCompletionItemIds: completionPendingItemIds, completionBlockedItemIds: completionPendingItemIds };
-    const disabledIds = new Set([...completionPendingItemIds, ...mountPendingIds, ...exclusiveItemIds]);
-    // A sibling's completion still being saved does not block completing this piece; the write queue orders them.
-    const queueableIds = new Set<string>();
-    if (pieces) for (const item of pieces) {
-      if (writePending || !bulkReady || !item.pieceId || item.pieceSetVersion == null || !item.parentItemId) disabledIds.add(item.itemId);
-      else if (completionPendingParentIds.has(item.parentItemId)) {
-        disabledIds.add(item.itemId);
-        if (!localOperationEnabled && !completionPendingItemIds.has(item.itemId) && !mountPendingIds.has(item.itemId) && !hasPendingItem(item)) queueableIds.add(item.itemId);
-      }
-    }
-    return { disabledCompletionItemIds: disabledIds, completionBlockedItemIds: queueableIds.size ? new Set([...disabledIds].filter((id) => !queueableIds.has(id))) : disabledIds };
-  }, [pieces, writePending, exclusiveItemIds, bulkReady, completionPendingParentIds, completionPendingItemIds, mountPendingIds, localOperationEnabled, hasPendingItem]);
+  const { displayItems, hiddenCompletedItems, queuedGroups } = useCompletionRows({ queuedItems, completionOverlay, mountOverlay, applyArrival, arrivalOverlayIds,
+    siteKey: data?.siteKey, seibanOrder, category, plant, scheduleSource, status, isPlaceholderData: boardQuery.isPlaceholderData, scopeReady: boardQuery.scopeReady });
+  const { disabledCompletionItemIds, completionBlockedItemIds } = useBlockedCompletionIds({ queuedGroups, writePending, bulkReady, exclusiveItemIds,
+    completionPendingParentIds, completionPendingItemIds, mountPendingIds, localOperationEnabled, hasPendingItem });
   return { displayItems, hiddenCompletedItems, completionBlockedItemIds, completionOverlay, completionPendingRef, completionPendingParentIds, completionPendingItemIds: disabledCompletionItemIds, toggleCompletion, mountActions, clearPieceCompletion };
 }

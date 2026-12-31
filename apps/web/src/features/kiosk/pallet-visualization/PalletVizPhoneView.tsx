@@ -33,10 +33,8 @@ export function PalletVizPhoneView({ ctrl, onBack, embedded = false }: Props) {
   const confirm = (action: 'clear' | 'delete') => {
     if (armed !== action) { setArmed(action); return; }
     setArmed(null);
-    if (action === 'clear') {
-      ctrl.clearCurrentPallet();
-      ctrl.setSelectedItemId(null);
-    } else ctrl.deleteSelectedItem();
+    if (action === 'clear') ctrl.clearCurrentPallet();
+    else ctrl.deleteSelectedItem();
   };
   const error = ctrl.phoneMutationError || (ctrl.boardQuery.isError ? 'パレットを取得できませんでした' : null);
 

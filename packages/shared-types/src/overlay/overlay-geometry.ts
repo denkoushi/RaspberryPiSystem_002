@@ -33,7 +33,7 @@ export function normalizeOverlayCropRect(
   end: OverlayPoint,
   minimumRatio = OVERLAY_CROP_MIN_RATIO
 ): OverlayCropRect {
-  const minimum = Math.min(1, Math.max(0, minimumRatio));
+  const minimum = Number.isNaN(minimumRatio) ? OVERLAY_CROP_MIN_RATIO : Math.min(1, Math.max(0, minimumRatio));
   const left = clampOverlayRatio(Math.min(start.xRatio, end.xRatio));
   const top = clampOverlayRatio(Math.min(start.yRatio, end.yRatio));
   const right = clampOverlayRatio(Math.max(start.xRatio, end.xRatio));

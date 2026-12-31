@@ -657,8 +657,22 @@ describe('grinding planning board service orchestration', () => {
       const response = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'resource' });
       expect(response.items[0]?.arrived).toBe(expected);
       // What the kiosk shows the moment a manual arrival is cancelled.
-      expect(response.items[0]?.arrivedWithoutManual).toBe(first ? undefined : outsourced === 'pending' ? placed : processArrived);
+      const unmarkedFirst = outsourced === 'pending' ? placed || verified : outsourced === 'done' || placed || verified;
+      expect(response.items[0]?.arrivedWithoutManual).toBe(first ? response.items[0]?.firstProcessState ? unmarkedFirst : undefined : outsourced === 'pending' ? placed : processArrived);
     });
+
+  it('keeps an excluded first process absent when its order is still outsourced and was placed before', async () => {
+    mocks.findOutsourcedRoutingArrivalByItemId.mockResolvedValue(new Map([['row:item-a', 'pending']]));
+    vi.mocked(enrichRowsWithProcessArrival).mockImplementationOnce(async (rows) => rows.map((row) => ({ ...row, arrived: true, isFirstProcess: true })));
+    mocks.prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany.mockResolvedValue([
+      { itemKey: 'row:item-a', state: 'excluded', recordedAt: new Date('2026-11-03T00:00:00Z') }
+    ]);
+    mocks.prisma.orderPlacementBranchState.findMany.mockResolvedValue([
+      { manufacturingOrderBarcodeRaw: '1', shelfCodeRaw: 'A', updatedAt: new Date('2026-11-02T00:00:00Z') }
+    ]);
+    const response = await getGrindingPlanningBoard({ siteKey: 'site-a', category: 'grinding', view: 'resource' });
+    expect(response.items[0]).toMatchObject({ firstProcessState: 'excluded', arrived: false });
+  });
 
   it('refreshes outsourced routing on snapshot and warm reads without changing cached items or revisions', async () => {
     const snapshotStore = createStore();
@@ -1956,7 +1970,8 @@ describe('grinding planning board service orchestration', () => {
       const snapshotStore = createStore();
       const params = { ...request, snapshotStore, includeLoad: false };
       for (const category of categories) await getGrindingPlanningBoard({ ...params, category });
-      for (const entry of reusablePlanningPayloads.get(snapshotStore)!.values()) entry.lastUsedAtMs = Date.now() - categories.indexOf(entry.request.category);
+      const now = Date.now();
+      for (const entry of reusablePlanningPayloads.get(snapshotStore)!.values()) entry.lastUsedAtMs = now - categories.indexOf(entry.request.category);
       changeGeneration();
       mocks.projectGrindingPlanningBoard.mockClear();
       return params;
@@ -1996,7 +2011,8 @@ describe('grinding planning board service orchestration', () => {
       const lists = [{ category: 'grinding' as const, plant: 'mishima' as const }, { category: 'cutting' as const, plant: 'sendai' as const }, { category: 'cutting' as const, plant: 'mishima' as const }];
       const entries = () => [...reusablePlanningPayloads.get(snapshotStore)!.values()].map(entry => ({ entry, list: `${entry.request.plant} ${entry.request.category}` }));
       for (const list of lists) await getGrindingPlanningBoard({ ...params, ...list });
-      for (const { entry, list } of entries()) entry.lastUsedAtMs = Date.now() - lists.findIndex(({ category, plant }) => `${plant} ${category}` === list);
+      const now = Date.now();
+      for (const { entry, list } of entries()) entry.lastUsedAtMs = now - lists.findIndex(({ category, plant }) => `${plant} ${category}` === list);
       changeGeneration();
       useRewarmTimers();
       try {
@@ -2735,7 +2751,8 @@ describe('bulk grinding resource order service', () => {
     const { parent, target, payload, scope } = splitItems();
     const state = { state: 'excluded', recordedAt: new Date('2026-11-06') };
     const arrivals = mocks.prisma.productionScheduleGrindingPlanningBoardFirstProcessArrival;
-    arrivals.findFirst.mockResolvedValueOnce(state);
+    arrivals.findMany.mockResolvedValueOnce([{ itemKey: parent.itemId, ...state }]);
+    mocks.prisma.orderPlacementBranchState.findMany.mockResolvedValueOnce([]);
     arrivals.findUnique.mockResolvedValueOnce(state);
     vi.mocked(enrichRowsWithProcessArrival).mockImplementationOnce(async (rows) => rows.map((row) => ({ ...row, arrived: false, isFirstProcess: true })));
     expect(await updateGrindingPlanningBoardFirstProcessArrival({ ...payload, state: null }))

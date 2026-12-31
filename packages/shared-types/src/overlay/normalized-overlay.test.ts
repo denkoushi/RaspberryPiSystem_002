@@ -47,6 +47,11 @@ describe('domain-neutral normalized overlay contract', () => {
     expect(projectOverlayBBoxFromCrop(local!, crop).yRatio).toBeCloseTo(source.yRatio);
   });
 
+  it('uses the default minimum when a NaN would invalidate the entire crop', () => {
+    const point = { xRatio: 1, yRatio: 1 };
+    expect(normalizeOverlayCropRect(point, point, NaN)).toEqual(normalizeOverlayCropRect(point, point));
+  });
+
   it('normalizes and clips crop geometry in normalized coordinates', () => {
     const crop = normalizeOverlayCropRect(
       { xRatio: 0.8, yRatio: 0.8 },

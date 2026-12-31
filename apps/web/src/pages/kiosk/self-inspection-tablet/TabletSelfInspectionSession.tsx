@@ -52,6 +52,11 @@ function Session() {
   const committed = useRef<string | null>(null);
   const mounted = useMountedRef();
 
+  function selectPoint(pointId: string) {
+    ctx.markUserStarted();
+    ctx.setSelectedPointId(pointId);
+  }
+
   function selectSlot(next: number) {
     if (next !== index) ctx.flushAutosave();
     moveToSlot(next);
@@ -172,8 +177,8 @@ function Session() {
       </div>
       {actor && <SelfInspectionAutosaveBadge status={ctx.draftAutosaveStatus} savedAtLabel={ctx.draftAutosaveAtLabel} />}
       {!actor && !ctx.isSessionReadOnly && <s className="text-[13px] text-amber-200">自動保存</s>}
-      <button className="tsi-btn tsi-save" data-save-button disabled={!actor || !actions.saveActionState.enabled}
-        onClick={() => void actions.persistCurrentEntry()}>入力を保存</button>
+      <button className="tsi-btn tsi-save min-w-[102px]" data-save-button aria-label="入力を保存" disabled={!actor || !actions.saveActionState.enabled}
+        onClick={() => void actions.persistCurrentEntry()}>{actions.isPersistingEntry ? '保存中' : '入力を保存'}</button>
       <button className="tsi-btn !border-emerald-500 !bg-emerald-600 text-white"
         disabled={!actor || !actions.completeActionState.enabled} onClick={() => void actions.completeSession()}>自主検査を完了</button>
     </header>
@@ -181,7 +186,7 @@ function Session() {
       <div className="tsi-drawing">
         {ctx.drawingBlobUrl && <TabletSessionDrawing key={ctx.drawingBlobUrl} imageUrl={ctx.drawingBlobUrl}
           selected={point} points={activeDraft.points} statuses={activeDraft.inputStatusByPointId}
-          onSelect={ctx.setSelectedPointId} />}
+          onSelect={selectPoint} />}
         {!ctx.isSessionReadOnly && !actor && <WorkerPicker sessionId={session.id} onAuthenticated={({ id, employee }) => {
           ctx.setActiveMeasurementActorAuthentication({ id, employeeDisplayName: employee.displayName });
           ctx.setActionError(null);
@@ -189,10 +194,10 @@ function Session() {
         {(ctx.actionError || ctx.drawingLoadError) && <p role="alert">{ctx.actionError || ctx.drawingLoadError}</p>}
       </div>
       <TabletPointList entryIndex={index} points={points} statuses={activeDraft.inputStatusByPointId}
-        selectedId={point.id} onSelect={ctx.setSelectedPointId} />
+        selectedId={point.id} onSelect={selectPoint} />
     </div>
     <TabletMeasurementInput key={`${index}:${point.id}:${inputRevision}`} item={item} value={point.testValue}
-      disabled={disabled} onCommit={commit} slots={slotButtons} />
+      disabled={disabled} onCommit={commit} onStart={ctx.markUserStarted} slots={slotButtons} />
     <ConfirmDialog isOpen={ctx.resetPhase !== null} tone="danger"
       title={completedReset ? '完了済みの実績を削除します' : '自主検査を初期化しますか？'}
       description={completedReset ? '完了済みを含む本番の入力実績がすべて削除され、最新図面の新しいセッションで再開します。この操作は取り消せません。'

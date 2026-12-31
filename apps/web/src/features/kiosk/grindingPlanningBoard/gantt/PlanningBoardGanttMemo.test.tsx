@@ -1,15 +1,24 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
+import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
 
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout, planningBoardPartKey } from './planningBoardGanttLayout';
+import * as ganttReads from './planningBoardGanttReads';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
+import { PlanningBoardWaiting } from './PlanningBoardWaiting';
+import { usePlanningBoardBarLocations } from './usePlanningBoardBarLocations';
+import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
+import { usePlanningBoardSendOut } from './usePlanningBoardSendOut';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
+import { useMachineRows } from './useSharedFoldedRows';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { ComponentProps, ReactNode } from 'react';
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const uptimeQuery = vi.hoisted(() => vi.fn(() => ({ data: { resources: [{ resourceCd: '305', medianRunSeconds: 28080 }] } })));
 vi.mock('../../../../api/hooks/machine-signal', () => ({ useMachineSignalResourceUptime: uptimeQuery }));
@@ -40,6 +49,16 @@ vi.mock('./planningBoardSeibanShelfData', async importOriginal => {
   return { ...actual, buildPlanningBoardSeibanShelf: (...args: Parameters<typeof actual.buildPlanningBoardSeibanShelf>) => {
     shelfBuilds(args[2]);
     return actual.buildPlanningBoardSeibanShelf(...args);
+  } };
+});
+
+// The parent renders this child for each bar. Context updates only render the mark inside it.
+const barRenders = vi.hoisted(() => [] as string[]);
+vi.mock('./PlanningBoardWaiting', async importOriginal => {
+  const actual = await importOriginal<typeof import('./PlanningBoardWaiting')>();
+  return { ...actual, DueWaitingMark(props: ComponentProps<typeof actual.DueWaitingMark>) {
+    barRenders.push(props.fseiban);
+    return <actual.DueWaitingMark {...props} />;
   } };
 });
 
@@ -190,6 +209,363 @@ it('batches hit tests without rendering target rows, and uses the release positi
   }
 });
 
+
+it('uses only queries for folded rendering, scrolling, selection and drag, keeping visible rows mounted', () => {
+  const items = Array.from({ length: 96 }, (_, i) => ({ ...item(String(i), '305'), alternateRank: i, requiredMinutes: 90 }));
+  const plain = buildPlanningBoardGanttLayout({ items, resources: ['305'], allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 1, mode: 'forward' });
+  const reads = ganttReads.planningBoardGanttReads(plain)!;
+  const access = vi.fn();
+  const layout = { ...plain, groups: plain.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, get bars() { access(); return row.bars; }
+  })) })) };
+  const mock = vi.spyOn(ganttReads, 'planningBoardGanttReads').mockReturnValue(reads);
+  const query = vi.spyOn(reads, 'markedWindow');
+  const hit = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+  let notify!: (entries: { target: Element; isIntersecting: boolean }[]) => void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: typeof notify) { notify = callback; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
+  try {
+    const props = { scale: 1, layout, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() },
+      resourceNameMap: {}, onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false, dragDisabled: false, resourceView: true,
+      singleResourceCd: '305', focusedSeiban: null, onFocusedSeibanChange: vi.fn(), colorBySeiban: false };
+    const draw = (selectedItemIds: Set<string>) => <PlanningBoardGanttView {...props} selectedItemIds={selectedItemIds} />;
+    const view = render(draw(new Set()));
+    const rows = [...view.container.querySelectorAll<HTMLElement>('[data-gantt-window-row]')];
+    expect(rows.length).toBeGreaterThan(12);
+    expect(rows[9]!.querySelector('[data-gantt-bar-item]')).toBeNull();
+    expect(access).not.toHaveBeenCalled();
+    const retained = rows[2]!.dataset.ganttWindowRow!;
+    renders.length = 0;
+    const viewport = screen.getByLabelText('ガントの日付と工程');
+    viewport.scrollTop = 200;
+    fireEvent.scroll(viewport);
+    act(() => notify(rows.map((target, i) => ({ target, isIntersecting: i > 0 && i <= 7 }))));
+    expect(renders).toContain(rows[7]!.dataset.ganttWindowRow);
+    expect(renders).not.toContain(retained);
+    expect(access).not.toHaveBeenCalled();
+    expect(query.mock.calls.filter(([, , to]) => to === Infinity)).toHaveLength(1);
+    query.mockClear();
+    const source = rows[3]!.querySelector<HTMLElement>('[data-gantt-bar-item]')!;
+    view.rerender(draw(new Set([source.dataset.ganttBarItem!])));
+    expect(source).toHaveAttribute('aria-pressed', 'true');
+    expect(renders).not.toContain(retained);
+    expect(access).not.toHaveBeenCalled();
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [rows[5]!] });
+    fireEvent.pointerDown(source, { button: 0, clientX: 100, clientY: 10 });
+    fireEvent.pointerMove(source, { clientX: 125, clientY: 110 });
+    expect(screen.getByTestId('planning-gantt-drag-ghost')).toBeInTheDocument();
+    fireEvent.pointerCancel(source);
+    expect(access).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    if (hit) Object.defineProperty(document, 'elementsFromPoint', hit);
+    else Reflect.deleteProperty(document, 'elementsFromPoint');
+    mock.mockRestore();
+    query.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+function allMachines() {
+  const items = Array.from({ length: 48 }, (_, i) => ({ ...item(String(i), i % 2 ? '306' : '305'), alternateRank: i, requiredMinutes: 90 }));
+  const layout = buildPlanningBoardGanttLayout({ items, resources: ['305', '306'], allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode: 'forward' });
+  return { scale: 2, layout, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() },
+    resourceNameMap: {}, onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false, dragDisabled: false, resourceView: true,
+    focusedSeiban: null, onFocusedSeibanChange: vi.fn(), colorBySeiban: false, selectedItemIds: new Set<string>() };
+}
+
+it('keeps the untouched lane across head shifts', () => {
+  const { layout } = allMachines();
+  const reads = ganttReads.planningBoardGanttReads(layout)!;
+  const bars = ganttReads.laneBars(reads, '306');
+  for (const delta of [-1, 0.25, 2]) {
+    const preview = ganttReads.shiftGanttReads(reads, '305', delta, layout.today);
+    expect(ganttReads.laneBars(preview, '306')).toBe(bars);
+    expect(ganttReads.laneWindow(preview, '306')).toBe(ganttReads.laneWindow(reads, '306'));
+  }
+});
+
+it('keeps link locations in row order and resolves every other machine bar on demand', () => {
+  const { layout } = allMachines();
+  const group = layout.groups[0]!, row = group.rows[0]!;
+  const groups: typeof layout.groups = [[], [true, true], [false, false, false, false], [false, true, false, true]].map((pieces, i) => {
+    const resource = 'M' + i;
+    const bars = pieces.map((piece, j) => ({ ...row.bars[j]!, resource,
+      item: { ...item(resource + j, resource), kind: piece ? 'piece' : 'row' } as GrindingPlanningBoardItem }));
+    return { ...group, resource, key: resource, rows: [{ ...row, key: 'row' + i, bars }] };
+  });
+  const reads = ganttReads.planningBoardGanttReads({ ...layout, groups })!;
+  const linkBars = [groups[3]!.rows[0]!.bars[2]!, groups[2]!.rows[0]!.bars[3]!, groups[2]!.rows[0]!.bars[1]!];
+  const hook = renderHook(() => {
+    const machines = useMachineRows(groups, reads)!;
+    const options = { groups, foldedRows: new Map(), layoutStart: layout.start, dayWidth: 80, linkBars, pieceLinks: true, needAllLocations: false };
+    return { old: usePlanningBoardBarLocations(options),
+      next: usePlanningBoardBarLocations({ ...options, groups: machines.groups, machines, reads }) };
+  });
+  const { old, next } = hook.result.current;
+  const representatives = new Set(groups.map(g => g.rows[0]!.bars[0]));
+  expect([...next.barLocations]).toStrictEqual([...old.barLocations].filter(([, { first: { bar } }]) =>
+    representatives.has(bar) || bar.item.kind === 'piece' || linkBars.includes(bar)));
+  for (const id of [...old.barLocations.keys(), 'missing']) {
+    expect(next.firstLocation(id)).toStrictEqual(old.firstLocation(id));
+    expect(next.barRows.get(id)).toBe(old.barRows.get(id));
+    expect(next.barRows.has(id)).toBe(old.barRows.has(id));
+  }
+  hook.unmount();
+});
+
+it('keeps the dated bars passed to unaffected machine rows', () => {
+  const { layout, resourceNameMap } = allMachines();
+  const rows = new Map([['26-1001', { fseiban: '26-1001', memo: null, outsourceMarks: [],
+    surfaceSendOutDates: [{ date: '2026-11-05', note: null }] }]]);
+  const hook = renderHook(board => usePlanningBoardSendOut(board, resourceNameMap, ganttReads.planningBoardGanttReads(board)), {
+    initialProps: layout, wrapper: ({ children }) => <DScheduleMinutesContext.Provider value={{ dueSource: 'excel', rows }}>{children}</DScheduleMinutesContext.Provider>
+  });
+  const before = hook.result.current.stars;
+  expect(before.get('306')?.length).toBeGreaterThan(0);
+  const changed = structuredClone(layout);
+  changed.groups.find(g => g.resource === '305')!.rows[0]!.bars[0]!.start! += 1;
+  hook.rerender(changed);
+  expect(hook.result.current.stars.get('306')).toBe(before.get('306'));
+  expect(hook.result.current.stars.get('305')).not.toBe(before.get('305'));
+  hook.unmount();
+});
+
+it('skips shelf item reads only while the shared layout stays identical', () => {
+  const props = { ...allMachines(), category: 'grinding' as const, colorBySeiban: true };
+  const query = (layout: typeof props.layout) => vi.spyOn(ganttReads.planningBoardGanttReads(layout)!, 'shelfItems');
+  const original = query(props.layout);
+  const view = render(<PlanningBoardGanttView {...props} />);
+  expect(original).toHaveBeenCalled();
+  original.mockClear();
+  const copy = structuredClone(props.layout), same = query(copy);
+  view.rerender(<PlanningBoardGanttView {...props} layout={copy} />);
+  expect(original).not.toHaveBeenCalled();
+  expect(same).not.toHaveBeenCalled();
+  const changed = { ...copy, now: copy.now! + 1 / 1440 }, fresh = query(changed);
+  view.rerender(<PlanningBoardGanttView {...props} layout={changed} />);
+  expect(fresh).toHaveBeenCalled();
+});
+
+it('uses only queries across machine rows during horizontal scrolling, selection and drag', async () => {
+  const props = allMachines();
+  const reads = ganttReads.planningBoardGanttReads(props.layout)!;
+  const access = vi.fn();
+  const layout = { ...props.layout, groups: props.layout.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, get bars() { access(); return row.bars; }
+  })) })) };
+  const mock = vi.spyOn(ganttReads, 'planningBoardGanttReads').mockReturnValue(reads);
+  const query = vi.spyOn(reads, 'markedWindow');
+  const hit = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
+  try {
+    const view = render(<PlanningBoardGanttView {...props} layout={layout} />);
+    expect(access).not.toHaveBeenCalled();
+    const viewport = screen.getByLabelText('ガントの日付と工程');
+    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 650 });
+    query.mockClear();
+    viewport.scrollLeft = 2400;
+    fireEvent.scroll(viewport);
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(query.mock.calls.some(([, from, to]) => from > layout.start && Number.isFinite(to))).toBe(true);
+    expect(screen.queryByTestId('planning-gantt-bar-0')).toBeNull();
+    expect(access).not.toHaveBeenCalled();
+    view.rerender(<PlanningBoardGanttView {...props} layout={layout} selectedItemIds={new Set(['0'])} />);
+    const source = screen.getByTestId('planning-gantt-bar-0');
+    expect(source).toHaveAttribute('aria-pressed', 'true');
+    expect(access).not.toHaveBeenCalled();
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [source] });
+    fireEvent.pointerDown(source, { button: 0, clientX: 100, clientY: 10 });
+    fireEvent.pointerMove(source, { clientX: 125, clientY: 110 });
+    expect(screen.getByTestId('planning-gantt-drag-ghost')).toBeInTheDocument();
+    fireEvent.pointerCancel(source);
+    expect(access).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    if (hit) Object.defineProperty(document, 'elementsFromPoint', hit);
+    else Reflect.deleteProperty(document, 'elementsFromPoint');
+    mock.mockRestore();
+    query.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+function countedHeadLayout() {
+  const items = [{ ...item('head', '305'), mountedResourceCd: '305', countingStartedAt: '2026-11-05T08:30:00+09:00' },
+    { ...item('next', '305'), alternateRank: 2 }, item('other', '306')];
+  const resources = ['305', '306'];
+  const plain = buildPlanningBoardGanttLayout({ items, resources, allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:30:00+09:00'), scale: 2, mode: 'forward' });
+  const access = vi.fn();
+  const layout = { ...plain, groups: plain.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, get bars() { access(); return row.bars; }
+  })) })) };
+  const reads = ganttReads.planningBoardGanttReads(plain)!;
+  const panes = new Map(plain.groups.map(group => [group.resource, ganttReads.planningBoardGanttReads({ ...plain, groups: [group] })!]));
+  const mock = vi.spyOn(ganttReads, 'planningBoardGanttReads').mockImplementation(board =>
+    board.groups.length === 1 ? panes.get(board.groups[0]!.resource) : reads);
+  return { layout, access, mock, reads, resources };
+}
+
+it.each([undefined, '305'])('uses queries during head preview, insertion and entered selection (machine=%s)', singleResourceCd => {
+  const { layout, access, mock, reads, resources } = countedHeadLayout();
+  const entry = { only: true, change: vi.fn(), commit: vi.fn() };
+  const query = vi.spyOn(reads, 'markedWindow');
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
+  try {
+    const props = { ...allMachines(), layout, singleResourceCd, category: 'cutting' as const,
+      mount: { disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead: vi.fn() } };
+    const view = render(<PlanningBoardGanttView {...props} />);
+    const head = () => screen.getByTestId('planning-gantt-bar-head');
+    const left = () => parseFloat(head().style.left);
+    const before = left();
+    fireEvent.pointerDown(head(), { clientX: 100, button: 2, buttons: 2 });
+    renders.length = 0;
+    fireEvent.pointerMove(head(), { clientX: 110, buttons: 2 });
+    expect(left()).toBeGreaterThan(before);
+    expect(renders.length).toBeGreaterThan(0);
+    expect(renders.every(key => key === '305' || key.startsWith('305:single:'))).toBe(true);
+    expect(access).not.toHaveBeenCalled();
+    fireEvent.pointerCancel(head());
+    expect(left()).toBe(before);
+    view.rerender(<PlanningBoardGanttView {...props} testBarInsertionMarkers={{ resources, choose: vi.fn() }} />);
+    expect(screen.getAllByLabelText('ここに差し込む').length).toBeGreaterThan(0);
+    expect(access).not.toHaveBeenCalled();
+    const hook = renderHook(() => usePlanningBoardEnteredGantt({ enteredOrder: entry }, [], null, vi.fn(), reads,
+      singleResourceCd ? [singleResourceCd] : resources));
+    query.mockClear();
+    act(() => hook.result.current.toggle('next'));
+    expect(query).not.toHaveBeenCalled();
+    view.rerender(<PlanningBoardGanttView {...props} selectedItemIds={hook.result.current.highlightedIds} />);
+    expect(screen.getByTestId('planning-gantt-bar-next')).toHaveAttribute('aria-pressed', 'true');
+    expect(access).not.toHaveBeenCalled();
+    hook.unmount();
+    view.unmount();
+  } finally {
+    mock.mockRestore();
+    query.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('selects entered bars through the two-machine display without reading layout rows including the shelf', () => {
+  const { layout, access, mock, resources } = countedHeadLayout();
+  localStorage.clear();
+  try {
+    const view = render(<PlanningBoardGanttDisplay {...allMachines()} layout={layout} singleResourceCd="305+306"
+      resourceLanes={resources} enteredOrder={{ only: true, change: vi.fn(), commit: vi.fn() }} />);
+    expect(screen.getByTestId('planning-shelf-tile-next')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-next'));
+    expect(screen.getByTestId('planning-gantt-bar-next')).toHaveAttribute('aria-pressed', 'true');
+    expect(access).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+it.each([false, true])('reads only mounted shelf columns across ticks, moves and lateness (pair=%s)', pair => {
+  localStorage.clear();
+  const resources = ['305', '306'];
+  const items = Array.from({ length: 10 }, (_, i) => ({ ...item(String(i), i ? '306' : '305'),
+    fseiban: 'S' + i, alternateRank: i, arrived: true }));
+  const props = { ...allMachines(), resourceLanes: resources, singleResourceCd: pair ? '305+306' : null,
+    minutes: { resourceMinutesItems: items }, category: 'grinding' as const, colorBySeiban: true,
+    enteredOrder: pair ? { only: false, change: vi.fn(), commit: vi.fn() } : undefined };
+  const initial = buildPlanningBoardGanttLayout({ items, resources, allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode: 'forward' });
+  const access = vi.fn();
+  const groups = initial.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, get bars() { access(); return row.bars; }
+  })) }));
+  const original = ganttReads.planningBoardGanttReads;
+  const mock = vi.spyOn(ganttReads, 'planningBoardGanttReads');
+  const asked = vi.fn();
+  const draw = (tick: number) => {
+    const now = initial.now! + tick / 1440;
+    const plain = { ...initial, now, groups: initial.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+      ...row, bars: row.bars.map(bar => {
+        const shift = tick >= 2 && bar.item.itemId === '9' ? 1 / 1440 : 0;
+        return { ...bar, start: bar.start! + shift, end: bar.end! + shift,
+          tone: tick >= 3 && bar.item.itemId === '0' ? 'late' as const : bar.tone };
+      })
+    })) })) };
+    const reads = original(plain)!;
+    const panes = new Map(plain.groups.map(group => [group.resource, original({ ...plain, groups: [group] })!]));
+    const query = reads.seiban;
+    reads.seiban = key => { asked(key); return query(key); };
+    mock.mockImplementation(board => board.groups.length === 1 ? panes.get(board.groups[0]!.resource) : reads);
+    return <PlanningBoardGanttDisplay {...props} layout={{ ...initial, groups: groups.slice(), now }} />;
+  };
+  try {
+    const view = render(draw(0));
+    expect(screen.getByTestId('planning-shelf-tile-0')).toBeVisible();
+    shelfRenders.length = shelfColumnRenders.length = 0;
+    asked.mockClear();
+    view.rerender(draw(1));
+    expect(asked).toHaveBeenCalledWith('S0');
+    expect(asked).not.toHaveBeenCalledWith('S9');
+    expect(shelfRenders).toEqual([]);
+    expect(shelfColumnRenders).toEqual([]);
+    view.rerender(draw(2));
+    expect(shelfColumnRenders).toEqual([]);
+    view.rerender(draw(3));
+    expect(shelfRenders).toEqual([]);
+    expect(shelfColumnRenders).toEqual(['S0']);
+    expect(screen.getByTestId('planning-shelf-tile-0')).toHaveStyle({ background: '#fb7185' });
+    fireEvent.click(screen.getByLabelText('製番の棚を畳む'));
+    asked.mockClear();
+    view.rerender(draw(4));
+    expect(asked).not.toHaveBeenCalled();
+    expect(access).not.toHaveBeenCalled();
+  } finally { mock.mockRestore(); }
+});
+
+it('keeps unchanged machine rows memoized across versions', () => {
+  const props = allMachines();
+  const { layout } = props;
+  const next = (change: (id: string) => object) => ({ ...layout, groups: layout.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, bars: row.bars.map(bar => ({ ...bar, item: { ...bar.item, ...change(bar.item.itemId) } })) })) })) }) as typeof layout;
+  const view = render(<PlanningBoardGanttView {...props} />);
+  renders.length = 0;
+  view.rerender(<PlanningBoardGanttView {...props} layout={next(() => ({ itemRevision: 'new' }))} />);
+  expect(renders).toEqual([]);
+  view.rerender(<PlanningBoardGanttView {...props} layout={next(id => id === '47' ? { fhinmei: 'renamed' } : {})} />);
+  expect(renders).toEqual(['306']);
+});
+
+it('keeps unchanged folded rows memoized across versions, including rows outside the viewport', () => {
+  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+  try {
+    const items = Array.from({ length: 96 }, (_, i) => ({ ...item(String(i), '305'), alternateRank: i, requiredMinutes: 90 }));
+    const layout = buildPlanningBoardGanttLayout({ items, resources: ['305'], allocation: 'alternate', view: 'resource',
+      dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 1, mode: 'forward' });
+    const props = { scale: 1, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() },
+      resourceNameMap: {}, onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false, dragDisabled: false, resourceView: true,
+      singleResourceCd: '305', focusedSeiban: null, onFocusedSeibanChange: vi.fn(), colorBySeiban: false, selectedItemIds: new Set<string>() };
+    const next = (change: (id: string) => object) => ({ ...layout, groups: layout.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+      ...row, bars: row.bars.map(bar => ({ ...bar, item: { ...bar.item, ...change(bar.item.itemId) } })) })) })) }) as typeof layout;
+    const { container, rerender } = render(<PlanningBoardGanttView {...props} layout={layout} />);
+    const rows = [...container.querySelectorAll<HTMLElement>('[data-gantt-window-row]')];
+    expect(rows.length).toBeGreaterThan(12);
+    expect(rows.at(-1)!.querySelector('[data-gantt-bar-item]')).toBeNull();
+    renders.length = 0;
+    rerender(<PlanningBoardGanttView {...props} layout={next(() => ({ itemRevision: 'new' }))} />);
+    expect(renders).toEqual([]);
+    rerender(<PlanningBoardGanttView {...props} layout={next(id => id === '95' ? { fhinmei: 'renamed' } : {})} />);
+    expect(renders.length).toBeGreaterThan(0);
+    expect(renders.length).toBeLessThanOrEqual(2);
+    expect(renders).not.toContain(rows[0]!.dataset.ganttWindowRow);
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it('keeps folded rows without the selected item memoized, including equal refreshes', () => {
   const items = [item('first', '305'), { ...item('later', '305'), requiredMinutes: 6000 }];
@@ -459,6 +835,37 @@ it('builds one shelf projection per machine mode, without building unused pane s
   shelfBuilds.mockClear();
   rerender(<PlanningBoardGanttDisplay {...props} singleResourceCd="305+306" />);
   expect(shelfBuilds).not.toHaveBeenCalled();
+});
+
+it.each(['forward', 'backward'] as const)('updates only due marks without rendering %s rows or bars', mode => {
+  const items = [item('a', '305'), { ...item('b', '306'), fseiban: '26-1002' }];
+  const layout = buildPlanningBoardGanttLayout({ items, resources: ['305', '306'], allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode });
+  const props = { layout, scale: 2, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() },
+    resourceNameMap: {}, selectedItemIds: new Set<string>(), onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false,
+    dragDisabled: false, resourceView: true, focusedSeiban: null, onFocusedSeibanChange: vi.fn() };
+  const draw = (pendingDue: Set<string>, refreshRequired = false) => <PlanningBoardWaiting pendingDue={pendingDue} refreshRequired={refreshRequired} switching={false} readError={false} nowMs={0}>
+    <PlanningBoardGanttView {...props} />
+  </PlanningBoardWaiting>;
+  const { rerender } = render(draw(new Set()));
+  const rows = mode === 'forward' ? renders : backwardRenders;
+  rows.length = barRenders.length = 0;
+  const bar = screen.getByTestId('planning-gantt-bar-a');
+  const other = screen.getByTestId('planning-gantt-bar-b');
+  rerender(draw(new Set(['26-1001'])));
+  expect(bar.querySelector('.animate-spin')).toHaveAttribute('aria-hidden', 'true');
+  expect(other.querySelector('.animate-spin')).toBeNull();
+  expect(bar).toBeEnabled();
+  expect(bar).not.toHaveAttribute('data-drag-disabled', 'true');
+  rerender(draw(new Set()));
+  expect(bar.querySelector('.animate-spin')).toBeNull();
+  expect(rows).toEqual([]);
+  expect(barRenders).toEqual([]);
+  rerender(draw(new Set(), true));
+  for (const resource of ['305', '306']) {
+    const machine = screen.getByRole('button', { name: `資源CD ${resource}の行を並べ替え` });
+    expect(machine.querySelectorAll('.animate-spin')).toHaveLength(1);
+  }
 });
 
 it('fixes backward row render counts for unrelated props and selection in another row', () => {

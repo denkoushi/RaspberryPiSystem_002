@@ -45,6 +45,7 @@ describe('recovery rebase per page operation', () => {
     act(() => dirtyButEqual.result.current.deletePage(0, next, [text('a', 0)], false, [placement('a')]));
     expect(read()).toBeNull();
     dirtyButEqual.unmount();
+    expect(read()).toBeNull();
     const unsaved = renderRecovery({ dirty: false });
     act(() => unsaved.result.current.deletePage(0, next, [text('a', 0)], true, [placement('a')]));
     expect(read()).toMatchObject({ elements: [text('a', 0)], materialPlacements: [placement('a')] });
@@ -54,6 +55,7 @@ describe('recovery rebase per page operation', () => {
   it('move gates on the caller-computed unsaved flag, not the hook dirty flag, and stores the passed placements', () => {
     const dirtyButEqual = renderRecovery({ dirty: true });
     act(() => dirtyButEqual.result.current.rebasePages(next, moveToSecond, [text('a', 1)], false, [placement('a')]));
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
     expect(read()).toBeNull();
     act(() => dirtyButEqual.result.current.rebasePages(next, moveToSecond, [text('a', 1)], true, [placement('a')]));
     expect(read()).toMatchObject({ elements: [text('a', 1)], materialPlacements: [placement('a')] });

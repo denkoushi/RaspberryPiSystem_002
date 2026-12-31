@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   areSelfInspectionEntryDraftsEqual,
   buildSelfInspectionEntryDraft,
+  findSelfInspectionEntry,
   isSelfInspectionEntryDraftDirty,
   listDirtySelfInspectionEntryIndices,
   selfInspectionEntryPageCountForSession,
@@ -100,6 +101,14 @@ describe('selfInspectionEntryDraft', () => {
     expect(draft['item-1']).toBe('10.01');
     const empty = buildSelfInspectionEntryDraft(session, 0);
     expect(empty['item-1']).toBe('');
+  });
+
+  it('prefers focusedEntry over entries for the same entry index, then falls back to entries', () => {
+    const session = sessionFixture(200);
+    expect(findSelfInspectionEntry(session, 99)).toBe(session.focusedEntry);
+    session.focusedEntry = null;
+    expect(findSelfInspectionEntry(session, 99)).toBe(session.entries[0]);
+    expect(findSelfInspectionEntry(session, 0)).toBeUndefined();
   });
 
   it('restores a pipe-thread judgement result as the OK/NG draft value', () => {

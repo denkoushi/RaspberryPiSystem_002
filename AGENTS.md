@@ -11,6 +11,7 @@
 作業別の必須ルールは次のとおり。
 
 - コードを書く作業（機能の追加・変更、修正）、テスト、CI: `.cursor/rules/10-quality-ci-and-tests.mdc`
+- 動かして確かめる場所（手元、Ubuntu PC の検証場、DGX の夜の自動点検）の選び方: `.cursor/rules/10-quality-ci-and-tests.mdc` の「確かめる場所」
 - 不具合調査: `.cursor/rules/11-debugging-playbook.mdc`
 - 変更を伴う作業、commit、push、PR（本文、CIの待ち方と再実行を含む）、merge: `.cursor/rules/20-git-workflow.mdc`（ユーザーが依頼した段階だけ）
 - ドキュメント: `.cursor/rules/01-core-docs-and-knowledge.mdc` と `.cursor/rules/30-docs-maintenance.mdc`
@@ -55,6 +56,7 @@
 - ユーザーの「Deploy」「デプロイ」「本番反映」は、別方式が明示されない限り標準ローリング更新を指す。本番実行には明示承認が必要で、同じ作業中に承認済みなら再確認しない。
 - 実機へ接続する前に、対象branchまたは不変SHAと、その対象のCI成功を確認する。対象が一意でなければ推測せず質問する。
 - 通常更新は `scripts/update-all-clients.sh <branch> infrastructure/ansible/inventory.yml` を使う。最初に `--print-plan` で対象と順序を確認し、mutationには exact `--limit PATTERN` または明示的な `--full-fleet` を付ける。
+- Pi5 のサーバーか画面が変わる反映は、直前に、反映する版（SHA）を自宅の PC の検証場に載せ、基本の3本の台本を流す。新しい不合格が出たら反映しない。対象外と例外は `docs/guides/deployment.md` の「反映の直前の検証場」に従う。検証場の合格は、試す端末での確かめを省く理由にならない。
 - 現行の手順と端末別制約は `docs/guides/deployment.md` と `docs/guides/quick-start-deployment.md`、復旧は `docs/runbooks/deploy-status-recovery.md` を正本とする。
 - process killや、lock、run情報、migration台帳などの運用状態の手編集で標準経路を迂回しない。
 

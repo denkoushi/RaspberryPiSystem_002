@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/errors.js';
 import { resolveSiteKeyForScopeKey } from '../../lib/site-directory.js';
 import { COMPLETED_PROGRESS_VALUE, PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { dueManagementLearningEventRepository } from './due-management-learning-event.repository.js';
-import { acquireProductionScheduleParentRowLockInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
+import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 import {
   acquireUnifiedOrderSlotLockInTransaction,
   acquireUnifiedOrderSlotLocksInTransaction,
@@ -132,9 +132,7 @@ export async function autoRankProductionScheduleOrder(params: ProductionSchedule
   const assignments = [...params.assignments].sort((a, b) => a.rowId.localeCompare(b.rowId));
   await prisma.$transaction(async (tx) => {
     // Take every parent lock before slot locks, then every slot in a fixed order.
-    for (const { rowId } of assignments) {
-      await acquireProductionScheduleParentRowLockInTransaction(tx, rowId);
-    }
+    await acquireProductionScheduleParentRowLocksInTransaction(tx, assignments.map(({ rowId }) => rowId));
     await acquireUnifiedOrderSlotLocksInTransaction(tx, assignments.map(({ orderNumber }) => ({
       locationKey: params.locationKey, resourceCd: params.resourceCd, orderNumber
     })));

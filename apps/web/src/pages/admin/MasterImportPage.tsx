@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 
 import { getApiErrorMessage } from '../../api/errors';
 import { useImportMasterSingle } from '../../api/hooks';
@@ -20,6 +20,7 @@ interface ImportFormProps {
 }
 
 function ImportForm({ type, title, description, formatSpec }: ImportFormProps) {
+  const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const importMutation = useImportMasterSingle();
@@ -36,6 +37,7 @@ function ImportForm({ type, title, description, formatSpec }: ImportFormProps) {
         replaceExisting
       });
       // 成功時にファイル選択をリセット
+      if (fileInput.current) fileInput.current.value = '';
       setFile(null);
     } catch (error) {
       console.error('Import error:', error);
@@ -62,6 +64,8 @@ function ImportForm({ type, title, description, formatSpec }: ImportFormProps) {
             CSVファイル
           </label>
           <input
+            ref={fileInput}
+            disabled={importMutation.isPending}
             type="file"
             accept=".csv"
             className="block w-full rounded-md border-2 border-slate-500 bg-white p-2 text-sm font-semibold text-slate-900"
@@ -76,6 +80,7 @@ function ImportForm({ type, title, description, formatSpec }: ImportFormProps) {
             <input
               type="checkbox"
               checked={replaceExisting}
+              disabled={importMutation.isPending}
               onChange={(e) => setReplaceExisting(e.target.checked)}
               className="mt-0.5"
             />

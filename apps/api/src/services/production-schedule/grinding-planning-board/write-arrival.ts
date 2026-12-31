@@ -1,19 +1,29 @@
 import { boardTarget } from '@raspi-system/shared-types';
-import { recordChanges } from './target-changes.js';
+import { firstProcessArrivalResolver } from './arrival-lookups.js';
+import { boardOperatedAt, laterChanges, recordChanges } from './target-changes.js';
 import { lockArrivalSources } from './arrival-locks.js';
 import { BoardRevisionError } from './board-revision-error.js';
 import { boardTransaction, type BoardOperation } from './board-transaction.js';
 import type { GrindingPlanningBoardArrivalRequest, GrindingPlanningBoardArrivalResponse, GrindingPlanningBoardFirstProcessArrivalRequest, GrindingPlanningBoardFirstProcessArrivalResponse, GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { Prisma } from '@prisma/client';
 import { ApiError } from '../../../lib/errors.js';
 import { prisma } from '../../../lib/prisma.js';
 import { rethrowWriteConflict } from '../../../lib/serialization-failure.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../constants.js';
 import { getResourceCategoryPolicy } from '../policies/resource-category-policy.service.js';
 import { enrichRowsWithProcessArrival } from '../process-arrival.service.js';
-import { assertItemRevision, planningBoardArrivalDate, resolveFirstProcessState } from './shared.js';
+import { assertItemRevision, planningBoardArrivalDate } from './shared.js';
 import { ensurePlanningBoardState } from './state.js';
 import { readLivePieceKeys, resolveCurrentProjectionInTransaction } from './write.js';
 import { discoverSourceRows } from './write-source.js';
+
+/** Another terminal can press an arrival and take it back, so the expected state alone does not show its later edit. */
+async function assertNoLaterArrival(client: Prisma.TransactionClient, op: BoardOperation | undefined, siteKey: string,
+  kind: 'arrival' | 'first-process-arrival', itemId: string, state: string | null) {
+  if (op && (await laterChanges(client, siteKey, [boardTarget(kind, itemId)])).length) {
+    throw new BoardRevisionError('別の端末が後から到着状態を変更しています', 'STALE_PLANNING_BOARD', kind + ':' + itemId, JSON.stringify(state));
+  }
+}
 
 function siblingPieceKeys(items: Iterable<GrindingPlanningBoardItem>, item: GrindingPlanningBoardItem) {
   return [...items].filter((candidate) => candidate.parentItemId === item.parentItemId && candidate.itemId !== item.itemId)
@@ -47,7 +57,10 @@ export async function updateGrindingPlanningBoardArrival(params: GrindingPlannin
       if (params.expectedManualArrivalDate !== undefined && date !== params.expectedManualArrivalDate) {
         throw new BoardRevisionError('到着状態が更新されています', 'STALE_PLANNING_BOARD', 'arrival:' + item.itemId, JSON.stringify(date));
       }
-      if (Boolean(date) !== params.recorded) await recordChanges(client, params.siteKey, 'arrival', [boardTarget('arrival', item.itemId)]);
+      if (Boolean(date) !== params.recorded) {
+        await assertNoLaterArrival(client, op, params.siteKey, 'arrival', item.itemId, date);
+        await recordChanges(client, params.siteKey, 'arrival', [boardTarget('arrival', item.itemId)]);
+      }
       if (params.expectedManualArrivalDate !== undefined && params.recorded && date) return { itemId: item.itemId, manualArrivalDate: date };
     }
     if (params.recorded) {
@@ -103,25 +116,22 @@ export async function updateGrindingPlanningBoardFirstProcessArrival(params: Gri
     const key = { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, siteKey: params.siteKey,
       itemKey: item.itemId };
     {
-      const manual = await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findFirst({
+      const rows = await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.findMany({
         where: { ...key, itemKey: { in: item.parentItemId ? [item.itemId, item.parentItemId] : [item.itemId] } },
-        orderBy: { recordedAt: 'desc' }, select: { state: true, recordedAt: true }
+        select: { itemKey: true, state: true, recordedAt: true }
       });
-      const product = item.productNo.trim();
-      const [latestPlaced, latestVerified] = manual?.state === 'excluded' && product ? await Promise.all([
-        client.orderPlacementBranchState.findFirst({ where: { slipKind: 'manufacturing_order',
-          manufacturingOrderBarcodeRaw: product }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
-        client.mobileSlipVerifyRecord.findFirst({ where: { outcome: 'match', transferOrderBarcodeRaw: product },
-          orderBy: { verifiedAt: 'desc' }, select: { verifiedAt: true } })
-      ]) : [null, null];
-      const state = resolveFirstProcessState(manual, latestPlaced?.updatedAt, latestVerified?.verifiedAt);
-      if (state !== params.state) await recordChanges(client, params.siteKey, 'first-process-arrival', [boardTarget('first-process-arrival', item.itemId)]);
+      const resolveArrival = await firstProcessArrivalResolver([item], rows, client);
+      const { state } = resolveArrival(item);
+      if (state !== params.state) {
+        await assertNoLaterArrival(client, op, params.siteKey, 'first-process-arrival', item.itemId, state);
+        await recordChanges(client, params.siteKey, 'first-process-arrival', [boardTarget('first-process-arrival', item.itemId)]);
+      }
       if (params.expectedFirstProcessState !== undefined && state !== params.expectedFirstProcessState) {
         throw new BoardRevisionError('初工程到着状態が更新されています', 'STALE_PLANNING_BOARD', 'first-process-arrival:' + item.itemId, JSON.stringify(state));
       }
     }
     if (params.state !== null) {
-      const data = { state: params.state, recordedAt: new Date() };
+      const data = { state: params.state, recordedAt: boardOperatedAt() };
       await client.productionScheduleGrindingPlanningBoardFirstProcessArrival.upsert({
         where: { csvDashboardId_siteKey_itemKey: key }, create: { ...key, ...data }, update: data
       });

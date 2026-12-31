@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from torque_agent.binding import BindingStore
 from torque_agent.config import AgentConfig
@@ -295,11 +296,12 @@ def test_temporary_renew_loss_disarms_then_recovers_only_same_token(tmp_path: Pa
     }
 
 
-def test_recovery_discards_fenced_token_without_acquiring_a_successor(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.RemoteProtocolError])
+def test_recovery_discards_fenced_token_without_acquiring_a_successor(tmp_path: Path, failure) -> None:
     fake_api = FakeLeaseApi(
         [
             (200, {"lease": _lease_body()}),
-            httpx.ConnectError("Pi5 temporarily unavailable"),
+            failure("Pi5 temporarily unavailable"),
             (409, {"errorCode": "TORQUE_WRENCH_LEASE_FENCED"}),
         ]
     )

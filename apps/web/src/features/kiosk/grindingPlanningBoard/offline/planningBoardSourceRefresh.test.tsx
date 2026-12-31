@@ -8,6 +8,7 @@ import { api } from '../../../../api/http';
 import { productionScheduleQueryKeys } from '../../../../api/queryKeys/productionSchedule';
 import { usePlanningBoardGantt } from '../gantt/usePlanningBoardGantt';
 
+import { changesFixture } from './planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from './planningBoardOfflineConfig';
 import * as context from './planningBoardOfflineContext';
 import { PlanningBoardDeployConfirmed, usePlanningBoardOffline } from './planningBoardOfflineContext';
@@ -21,7 +22,11 @@ import type { ReactNode } from 'react';
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), save: vi.fn() }));
 vi.mock('../../../../api/client', async (original) => ({
   ...await original<typeof import('../../../../api/client')>(),
-  api: { get: mocks.get, post: mocks.post }, getResolvedClientKey: () => 'test-terminal',
+  api: { get: mocks.get, post: async (path: string, body: object, config: unknown) => {
+    if (!path.endsWith('/changes')) return mocks.post(path, body, config);
+    const reply = await mocks.get(path, config);
+    return { ...reply, data: changesFixture(reply.data, body) };
+  } }, getResolvedClientKey: () => 'test-terminal',
   updateKioskGrindingPlanningBoardResourceMinutesSource: mocks.save
 }));
 
@@ -51,6 +56,9 @@ function page(source: 'original' | 'own', snapshotId: string, cursor: number): G
     nextCursor: cursor === 0 ? '160' : cursor === 160 ? '800' : null
   };
 }
+const fullBoard = (source: 'original' | 'own') => ({
+  ...page(source, 'snapshot', 800), items: ['a', 'b', 'c'].map(id => item(id, source))
+});
 const config = { ...DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG, enabled: true };
 const params = { category: 'cutting', view: 'resource', scheduleSource: 'dCompany', includePieces: true } as const;
 async function flush() {
@@ -59,7 +67,9 @@ async function flush() {
     for (let i = 0; i < 30; i++) await Promise.resolve();
   });
 }
-beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.stubGlobal('CompressionStream', undefined); vi.clearAllMocks(); window.localStorage.clear(); });
+// The first read looks at the saved copy; a real digest would finish on another thread, whenever that gets its turn.
+beforeEach(() => { setPlanningBoardRefreshPhaseForTest(0); vi.useFakeTimers(); vi.stubGlobal('CompressionStream', undefined); vi.clearAllMocks(); window.localStorage.clear();
+  vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new ArrayBuffer(32)); });
 afterEach(() => { setPlanningBoardRefreshPhaseForTest(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // Real provider, offline reads, Gantt source-change callback and scoped mutation.
@@ -74,21 +84,20 @@ it.each([
   const nextDate = 'Wed, 11 Nov 2026 06:25:42 GMT';
   const firstPages: Array<ReturnType<typeof deferred<unknown>>> = [];
   const loads: Array<ReturnType<typeof deferred<unknown>>> = [];
-  const calls: Array<{ path: string; cursor?: number; signal?: AbortSignal }> = [];
+  const calls: Array<{ path: string; signal?: AbortSignal }> = [];
   const reply = (data: unknown, date = switching ? nextDate : initialDate) => ({ status: 200, headers: { date }, data });
-  mocks.get.mockImplementation((path: string, options: { params?: { cursor?: number; snapshotId?: string }; signal?: AbortSignal }) => {
-    calls.push({ path, cursor: options.params?.cursor, signal: options.signal });
+  mocks.get.mockImplementation((path: string, options: { signal?: AbortSignal }) => {
+    calls.push({ path, signal: options.signal });
     if (path.endsWith('/resource-capacity')) return Promise.resolve(reply({ dailyHoursByResource: {}, runsThroughBreaksResources: [] }));
     if (path.endsWith('/resource-minutes')) return Promise.resolve(reply({ ownSourceResourceCds: [...own], values: [] }));
     if (path.endsWith('/load')) {
       if (!switching) return Promise.resolve(reply({ load: [] }));
       const load = deferred<unknown>(); loads.push(load); return load.promise;
     }
-    const cursor = options.params?.cursor ?? 0;
-    if (switching && cursor === 0) {
+    if (switching) {
       const first = deferred<unknown>(); firstPages.push(first); return first.promise;
     }
-    return Promise.resolve(reply(page(switching ? to : from, options.params?.snapshotId ?? 'initial', cursor)));
+    return Promise.resolve(reply(fullBoard(from)));
   });
   mocks.save.mockImplementation(async ({ resourceCd, source }: GrindingPlanningBoardResourceMinutesSourceRequest) => {
     expect(firstPages).toHaveLength(0);
@@ -147,11 +156,10 @@ it.each([
     expect(hook.result.current.offline[key]).toBe(before[key]);
   }
   await act(async () => {
-    firstPages.forEach((first, i) => first.resolve(reply(page(to, `replacement-${i}`, 0))));
+    firstPages.forEach(first => first.resolve(reply(fullBoard(to))));
     for (let i = 0; i < 30; i++) await Promise.resolve();
   });
-  expect(calls.filter(({ cursor }) => cursor === 160)).toHaveLength(1);
-  expect(calls.filter(({ cursor }) => cursor === 800)).toHaveLength(1);
+  expect(calls.filter(({ path }) => path.endsWith('/changes'))).toHaveLength(1);
   expect(calls.every(({ signal }) => !signal?.aborted)).toBe(true);
   expect(hook.result.current.offline.gate.generation()).toBe(generation);
   expect(hook.result.current.offline.snapshot.phase).toBe('online');

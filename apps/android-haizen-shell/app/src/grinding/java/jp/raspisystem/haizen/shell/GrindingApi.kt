@@ -5,7 +5,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.OffsetDateTime
 import java.util.UUID
+
+internal fun GrindingOperation.completionHeaders() = mapOf(
+    "x-planning-board-operation-id" to id,
+    "x-planning-board-operated-at" to OffsetDateTime.parse(scannedAt).toInstant().toEpochMilli().toString()
+)
 
 internal data class GrindingSpeechAlternative(val text: String, val replacements: List<Pair<String, String>>)
 internal data class GrindingTranscript(val text: String, val alternatives: List<GrindingSpeechAlternative> = emptyList())
@@ -92,12 +98,14 @@ internal class GrindingApi(private val key: String) {
         }
         if (entry.action == GrindingAction.UNDO_ARRIVAL) {
             body.put("arrivalRecordId", entry.historyId)
-            postJson("mobile-placement/grinding-arrival-undos", body)
+            request("mobile-placement/grinding-arrival-undos", body.toString().toByteArray(Charsets.UTF_8),
+                headers = entry.completionHeaders())
             return ""
         }
         body.put("rowId", entry.rowId)
             .put("intent", if (entry.action == GrindingAction.COMPLETE) "complete" else "incomplete")
-        postJson("mobile-placement/grinding-completions", body)
+        request("mobile-placement/grinding-completions", body.toString().toByteArray(Charsets.UTF_8),
+            headers = entry.completionHeaders())
         return entry.resourceCd
     }
 

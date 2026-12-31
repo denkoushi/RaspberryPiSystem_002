@@ -163,3 +163,17 @@ it('allows retry and requires confirmation to remove a retained photo', async ()
   fireEvent.click(screen.getByText('削除確定'));
   expect(runner.remove).toHaveBeenCalledWith('id');
 });
+
+it('recovers from an upload error on reset and submits only the new employee scan', async () => {
+  enabled = false;
+  mutate.mockImplementationOnce((_, callbacks) => callbacks.onError(new Error('送信失敗')));
+  mutate.mockImplementationOnce((_, callbacks) => callbacks.onSuccess({ employee: { displayName: '次の担当者' } }));
+  const scan = await mount();
+  await scan('FIRST');
+  expect(screen.getByText('送信失敗')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('リセット'));
+  await scan('SECOND');
+  expect(mutate).toHaveBeenCalledTimes(2);
+  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({ employeeTagUid: 'SECOND' }), expect.anything());
+  expect(screen.queryByText('送信失敗')).toBeNull();
+});

@@ -5,8 +5,9 @@ import {
   listPartMeasurementDrawingOcrCandidates
 } from '../../../api/client';
 
+import { drawingCandidateInput, type DrawingOcrCandidateState } from './drawingOcrCandidateState';
+
 import type { PartMeasurementDrawingOcrStatusDto } from '../types';
-import type { DrawingOcrCandidateState } from './drawingOcrCandidateState';
 import type { InspectionDrawingPoint } from './types';
 
 export function useInspectionDrawingEditorOcr(
@@ -81,11 +82,19 @@ export function useInspectionDrawingEditorOcr(
   const candidateSourceReady =
     visualOcrStatus?.status === 'completed' || visualOcrStatus?.dimensionMap?.status === 'completed';
 
+  // 今の図面の寸法データが端末にあれば、候補は描画中に計算するので問い合わせない。
+  const dimensionMap = visualOcrStatus?.dimensionMap;
+  const localDimensionMap =
+    visualOcrStatus?.visualTemplateId === visualTemplateIdForOcr && dimensionMap?.image && dimensionMap.dimensions?.length
+      ? { image: dimensionMap.image, dimensions: dimensionMap.dimensions }
+      : null;
+  const hasLocalDimensionMap = localDimensionMap !== null;
+
   const requestOcrCandidatesForPoint = useCallback(
     (point: InspectionDrawingPoint) => {
       const visualId = visualTemplateIdForOcr;
       if (!visualId) return;
-      if (!candidateSourceReady) return;
+      if (!candidateSourceReady || hasLocalDimensionMap) return;
       const requestId = ++ocrCandidateRequestSeqRef.current;
       setOcrCandidatesByPointId((prev) => ({
         ...prev,
@@ -101,16 +110,7 @@ export function useInspectionDrawingEditorOcr(
         try {
           const result = await listPartMeasurementDrawingOcrCandidates(
             visualId,
-            {
-              xRatio: point.xRatio,
-              yRatio: point.yRatio,
-              markerNo: point.markerNo,
-              limit: 5,
-              measurementLabel: point.name.trim() || null,
-              depthMode: point.depthMode ?? 'measured',
-              calloutTipXRatio: point.calloutTipXRatio ?? null,
-              calloutTipYRatio: point.calloutTipYRatio ?? null
-            },
+            { ...drawingCandidateInput(point), markerNo: point.markerNo },
             clientKey
           );
           setOcrCandidatesByPointId((prev) => {
@@ -145,7 +145,7 @@ export function useInspectionDrawingEditorOcr(
         }
       })();
     },
-    [candidateSourceReady, clientKey, visualTemplateIdForOcr]
+    [candidateSourceReady, clientKey, hasLocalDimensionMap, visualTemplateIdForOcr]
   );
 
   return {
@@ -153,6 +153,8 @@ export function useInspectionDrawingEditorOcr(
     setOcrCandidatesByPointId,
     visualOcrNotice,
     candidateSourceReady,
+    localImage: localDimensionMap?.image,
+    localDimensions: localDimensionMap?.dimensions,
     invalidateOcrCandidatesForPoint,
     requestOcrCandidatesForPoint
   };

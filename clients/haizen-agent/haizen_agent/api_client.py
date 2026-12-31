@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import ssl
@@ -78,7 +79,11 @@ def post_haizen_scan(
                 body = None
             return HaizenScanResponse(status=resp.status, body=body if isinstance(body, dict) else None, error_text=None)
     except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="replace") if e.fp else ""
+        with e:
+            try:
+                err_body = e.read().decode("utf-8", errors="replace") if e.fp else ""
+            except (OSError, http.client.HTTPException) as exc:
+                return HaizenScanResponse(status=e.code, body=None, error_text=type(exc).__name__)
         LOG.warning("haizen-scans HTTP %s: %s", e.code, err_body[:500])
         parsed: dict[str, Any] | None = None
         try:

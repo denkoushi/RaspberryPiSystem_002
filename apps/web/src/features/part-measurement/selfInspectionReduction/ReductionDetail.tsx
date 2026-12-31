@@ -141,10 +141,11 @@ export function ReductionDetail({
   const decision = part.latestDecision;
   const target = judgement.target;
   const alreadyApproved = isSelfInspectionReductionAlreadyApproved(decision, judgement.verdict, metrics.level, target);
-  const canDecide = !alreadyApproved && target != null && (judgement.verdict === 'reduce' || judgement.verdict === 'restore');
+  const wouldDecide = !alreadyApproved && target != null && (judgement.verdict === 'reduce' || judgement.verdict === 'restore');
+  const canDecide = wouldDecide && Boolean(part.templateId);
 
   return (
-    <section aria-label="判定の中身" className="flex min-h-0 flex-col gap-3.5 overflow-hidden rounded-xl border border-[#243347] bg-[#141e2b] px-5 py-[18px]">
+    <section aria-label="判定の中身" className="flex min-h-0 flex-col gap-3.5 overflow-y-auto rounded-xl border border-[#243347] bg-[#141e2b] px-5 py-[18px]">
       <div className="flex items-start gap-3.5">
         <div className="grid min-w-0 gap-1">
           <b className="truncate font-mono text-[26px] font-semibold leading-tight">{part.key.fhincd}</b>
@@ -200,6 +201,11 @@ export function ReductionDetail({
           承認済み → {selfInspectionReductionLevelLabel(decision.toLevel)}（{decision.approverName}）・管理画面で改版待ち
         </p>
       ) : null}
+      {wouldDecide && !canDecide ? (
+        <p role="status" className="rounded-lg border border-[#2f4159] bg-[#101925] px-4 py-2 text-[15px] font-bold">
+          有効な検査テンプレートがないため承認できません
+        </p>
+      ) : null}
 
       <LevelLadder current={metrics.level} target={judgement.target} />
 
@@ -235,7 +241,7 @@ export function ReductionDetail({
             <div
               key={item.key}
               className={clsx(
-                'relative grid min-h-0 grid-rows-[auto_1fr] rounded-[10px] border bg-[#101925] px-3 pb-1.5 pt-2.5',
+                'relative grid min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] rounded-[10px] border bg-[#101925] px-3 pb-1.5 pt-2.5',
                 worst ? 'border-[#4a5a2a] ring-1 ring-inset ring-[#4a5a2a]' : 'border-[#1f2d3f]'
               )}
             >

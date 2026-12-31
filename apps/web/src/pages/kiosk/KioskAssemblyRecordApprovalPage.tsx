@@ -208,6 +208,7 @@ export function KioskAssemblyRecordApprovalPage() {
   const [filter, setFilter] = useState<ApprovalFilter>(initialSessionId ? 'all' : 'pending');
   const [search, setSearch] = useState('');
   const [sessions, setSessions] = useState<AssemblyWorkSessionSummaryDto[]>([]);
+  const [pendingSessions, setPendingSessions] = useState<AssemblyWorkSessionSummaryDto[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(initialSessionId);
@@ -221,7 +222,12 @@ export function KioskAssemblyRecordApprovalPage() {
     setListLoading(true);
     setListError(null);
     try {
-      const next = await listAssemblyWorkSessionSummaries({ status: 'completed', limit: 50 });
+      const limit = 50;
+      const next = await listAssemblyWorkSessionSummaries({ status: 'completed', limit });
+      const pending = next.length === limit
+        ? await listAssemblyWorkSessionSummaries({ status: 'completed', approval: 'pending', limit })
+        : next;
+      setPendingSessions(pending.filter(session => session.approval == null));
       setSessions(next);
     } catch {
       setListError('一覧の取得に失敗しました。');
@@ -235,18 +241,18 @@ export function KioskAssemblyRecordApprovalPage() {
     void reloadSessions();
   }, [accessGranted, reloadSessions]);
 
-  const pendingCount = sessions.filter((session) => session.approval == null).length;
+  const pendingCount = pendingSessions.length;
   const filteredSessions = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('ja-JP');
-    return sessions.filter((session) => {
-      if (filter === 'pending' && session.approval != null) return false;
+    return (filter === 'pending' ? pendingSessions : sessions).filter((session) => {
       if (filter === 'approved' && session.approval == null) return false;
       return !query || [session.productNo, session.operatorNameSnapshot].some((value) => value.toLocaleLowerCase('ja-JP').includes(query));
     });
-  }, [filter, search, sessions]);
+  }, [filter, search, sessions, pendingSessions]);
 
   useEffect(() => {
     if (!accessGranted || listLoading) return;
+    if (initialSessionId && selectedSessionId === initialSessionId && filter === 'all' && !search.trim()) return;
     if (filteredSessions.length === 0) {
       setSelectedSessionId(null);
       return;
@@ -254,7 +260,7 @@ export function KioskAssemblyRecordApprovalPage() {
     if (!selectedSessionId || !filteredSessions.some((session) => session.id === selectedSessionId)) {
       setSelectedSessionId(filteredSessions[0].id);
     }
-  }, [accessGranted, filteredSessions, listLoading, selectedSessionId]);
+  }, [accessGranted, filteredSessions, listLoading, selectedSessionId, initialSessionId, filter, search]);
 
   useEffect(() => {
     if (!accessGranted || !selectedSessionId) {
@@ -264,6 +270,8 @@ export function KioskAssemblyRecordApprovalPage() {
       return;
     }
     let cancelled = false;
+    setDetail(null);
+    setApprover(null);
     setDetailLoading(true);
     void getAssemblyWorkSession(selectedSessionId)
       .then((session) => {
@@ -288,14 +296,17 @@ export function KioskAssemblyRecordApprovalPage() {
   }, [accessGranted, selectedSessionId]);
 
   useEffect(() => {
-    if (!nfcEvent?.uid || detail?.approval) return;
+    if (!nfcEvent?.uid) return;
     const key = `${nfcEvent.uid}:${nfcEvent.timestamp ?? ''}`;
     if (lastProcessedNfcKeyRef.current === key) return;
     lastProcessedNfcKeyRef.current = key;
+    if (!accessGranted || !detail || detail.id !== selectedSessionId || detail.approval || approving) return;
+    let cancelled = false;
     setApprover(null);
     setStatusMessage('照合中…');
     void resolveAssemblyOperatorNfc(nfcEvent.uid)
       .then((result) => {
+        if (cancelled) return;
         setApprover({
           employeeId: result.employeeId,
           displayName: result.displayName,
@@ -304,13 +315,15 @@ export function KioskAssemblyRecordApprovalPage() {
         setStatusMessage(`承認者: ${result.displayName}`);
       })
       .catch(() => {
+        if (cancelled) return;
         setApprover(null);
         setStatusMessage('未登録のNFCタグです。');
       });
-  }, [detail?.approval, nfcEvent]);
+    return () => { cancelled = true; };
+  }, [accessGranted, approving, detail, nfcEvent?.uid, nfcEvent?.timestamp, selectedSessionId]);
 
   const approveSelectedSession = async () => {
-    if (!detail || !approver || detail.approval) return;
+    if (!detail || detail.id !== selectedSessionId || !approver || detail.approval) return;
     setApproving(true);
     setStatusMessage(null);
     try {
@@ -318,7 +331,7 @@ export function KioskAssemblyRecordApprovalPage() {
         approverEmployeeTagUid: approver.nfcTagUid,
         accessToken
       });
-      setDetail(updated);
+      setDetail(current => current?.id === updated.id ? updated : current);
       setApprover(null);
       setStatusMessage(null);
       await reloadSessions();
@@ -438,7 +451,7 @@ export function KioskAssemblyRecordApprovalPage() {
           <div className="flex min-h-0 items-center justify-center text-[17px] text-[#9fadb9]">
             詳細を読込中…
           </div>
-        ) : detail ? (
+        ) : detail && detail.id === selectedSessionId ? (
           <DetailPane
             session={detail}
             approver={approver}

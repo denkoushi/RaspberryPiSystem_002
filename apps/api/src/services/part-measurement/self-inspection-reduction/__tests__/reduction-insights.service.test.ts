@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
 
-const { findSessions, findTemplates, findChangePoints } = vi.hoisted(() => ({
-  findSessions: vi.fn(), findTemplates: vi.fn(), findChangePoints: vi.fn().mockResolvedValue([])
+const { findSessions, findTemplates, findChangePoints, groupNonconformities, findOperations } = vi.hoisted(() => ({
+  findSessions: vi.fn(), findTemplates: vi.fn(), findChangePoints: vi.fn().mockResolvedValue([]),
+  groupNonconformities: vi.fn().mockResolvedValue([]), findOperations: vi.fn().mockResolvedValue([])
 }));
 vi.mock('../../../../lib/prisma.js', () => ({
   prisma: {
@@ -9,11 +10,12 @@ vi.mock('../../../../lib/prisma.js', () => ({
     partMeasurementTemplate: { findMany: findTemplates },
     selfInspectionChangePoint: { findMany: findChangePoints },
     selfInspectionLevelDecision: { findMany: async () => [] },
-    scawStfutekigoCurrent: { groupBy: async () => [] }
+    scawStfutekigoCurrent: { groupBy: groupNonconformities },
+    selfInspectionMeasurementOperation: { findMany: findOperations }
   }
 }));
 
-import { loadReductionParts } from '../reduction-insights.service.js';
+import { getSelfInspectionReductionInsights, loadReductionParts } from '../reduction-insights.service.js';
 
 it('工順が異なる有効版を両方集計し、各ロットにその版の公差を使う', async () => {
   const key = { fhincd: 'MD1', processGroup: 'CUTTING', resourceCd: '581' } as const;
@@ -106,4 +108,48 @@ it.each([
     templateVersion: currentId ? 3 : null,
     metrics: { level: { mode: currentId ? 'fixed_count' : 'full', fixedCount } }
   });
+});
+
+it('最新の取り込みで消えた不適合を件数に数えない', async () => {
+  const key = { fhincd: 'MD1', processGroup: 'CUTTING', resourceCd: '581' } as const;
+  const template = { selfInspectionMode: 'FULL', selfInspectionFixedCount: null, selfInspectionSampleSize: null, fkojun: null };
+  findTemplates.mockResolvedValue([]);
+  findSessions.mockResolvedValue([{
+    ...key, id: 'lot', templateId: 'template', template, completedAt: new Date('2026-12-01'),
+    plannedQuantity: 40, fhinmei: 'シャフト', machineName: null, inspectorEntries: [], entries: []
+  }]);
+  const records = [true, false].map((isPresentInLatestSnapshot) => ({ isPresentInLatestSnapshot }));
+  groupNonconformities.mockImplementation(async ({ where }) => [{
+    partNumber: 'MD1',
+    _count: {
+      _all: records.filter((row) => where.isPresentInLatestSnapshot === undefined ||
+        row.isPresentInLatestSnapshot === where.isPresentInLatestSnapshot).length
+    }
+  }]);
+
+  const [part] = await loadReductionParts({ since: new Date('2026-11-01'), periodDays: 30, key });
+
+  expect(groupNonconformities).toHaveBeenLastCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ isPresentInLatestSnapshot: true })
+  }));
+  expect(part?.insight.metrics.nonconformityCount).toBe(1);
+});
+
+it('削除した自主検査の入力間隔を1個あたりの秒数に含めない', async () => {
+  findSessions.mockResolvedValue([]);
+  findTemplates.mockResolvedValue([]);
+  const operations = [
+    { sessionId: 'active', invalidatedAt: null, seconds: [0, 60] },
+    { sessionId: 'deleted', invalidatedAt: new Date('2026-12-02'), seconds: [0, 200, 400] }
+  ].flatMap(({ seconds, ...row }) =>
+    seconds.map((second) => ({ ...row, occurredAt: new Date(Date.UTC(2026, 11, 1, 0, 0, second)) })));
+  findOperations.mockImplementation(async ({ where }) =>
+    operations.filter((row) => where.session.invalidatedAt !== null || row.invalidatedAt === null));
+
+  const result = await getSelfInspectionReductionInsights({ periodDays: 30, now: new Date('2026-12-10') });
+
+  expect(findOperations).toHaveBeenLastCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ session: { invalidatedAt: null, supersededAt: null } })
+  }));
+  expect(result.secondsPerPiece).toBe(60);
 });

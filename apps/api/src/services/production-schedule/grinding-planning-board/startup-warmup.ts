@@ -36,9 +36,10 @@ export function createGrindingPlanningBoardStartupWarmup(options: {
         ) site
         ORDER BY "devices" DESC, site."siteKey"
       `);
-      // The switch waits for the early reads, so they cover only sites with devices, most first. Leader work reads the rest.
+      // Boards are read only through a device's own site, and only those sites are rewarmed after a change.
+      // A board warmed for a site without devices would just hold memory, so its first device reads it on demand.
       const deviceSites = allSites.filter(site => site.devices > 0);
-      const sites = priority && deviceSites.length > 0 ? deviceSites : allSites;
+      const sites = deviceSites.length > 0 ? deviceSites : allSites;
       const categories = [...GRINDING_PLANNING_BOARD_PROCESSES, 'all'] as const;
       for (const plant of PRODUCTION_SCHEDULE_PLANTS) {
         if (priority && plant !== 'mishima') continue;

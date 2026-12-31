@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+
 import { CHANGE_POINT_KIND_LABELS, formatLimit, type ReductionRow } from './selfInspectionReductionViewModel';
 
 import type { SelfInspectionReductionItem, SelfInspectionReductionPart } from '../../../api/client';
@@ -221,7 +223,16 @@ export function ReductionStairs({
   selectedId: string | null;
   onSelect: (id: string) => void;
 }) {
-  const W = 1356;
+  // 画面の幅で字と丸が縮まないよう、枠の幅をそのまま図の幅にする
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [W, setW] = useState(1356);
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => { if (entry && entry.contentRect.width > 0) setW(Math.round(entry.contentRect.width)); });
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, []);
   const H = 184;
   const stepW = W / 4 - 10;
   const base = H - 26;
@@ -231,7 +242,7 @@ export function ReductionStairs({
   const levelIndex = (mode: SelfInspectionReductionLevelMode) => STAIR_MODES.indexOf(mode);
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="block h-full w-full" role="group" aria-label="検査レベルごとの品番">
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="block h-full w-full" role="group" aria-label="検査レベルごとの品番">
       <defs>
         <marker id="reduction-arrow-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M0 0L10 5L0 10z" fill={VERDICT_COLORS.reduce} />

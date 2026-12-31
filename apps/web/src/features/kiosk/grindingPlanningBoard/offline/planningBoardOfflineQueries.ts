@@ -1,17 +1,19 @@
-import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
+import { planningBoardChunkKey, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE } from '@raspi-system/shared-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { isUnchanged, readPlanningBoardChipBatches, type PlanningBoardPlant } from '../../../../api/domains/production-schedule/grinding-planning-board';
 import { useKioskGrindingPlanningBoardProgressive, useKioskGrindingPlanningBoardLoad, useKioskProductionScheduleResources, useKioskGrindingPlanningBoardDueDetail, useKioskGrindingPlanningBoardProcessChips } from '../../../../api/hooks';
+import { isStalePlanningBoardSnapshotError } from '../../../../api/hooks/production-schedule/stalePlanningBoardSnapshotError';
 import { isForwardDragActive, subscribeForwardDragActivity } from '../gantt/planningBoardForwardDrop';
 import { useLatestCallback } from '../gantt/useLatestCallback';
 import { DEFAULT_PLANNING_BOARD_SCOPE } from '../types';
+import { internPlanningBoard } from '../usePlanningBoardQueryData';
 
+import { PlanningBoardChanges, StaleBoardRead, supportsBoardChanges } from './planningBoardChanges';
 import { isPlanningBoardFinalPath, PLANNING_BOARD_NO_CACHE_HEADERS } from './planningBoardHttp';
 import { useFrozenValue, usePlanningBoardOffline } from './planningBoardOfflineContext';
 import { projectDueDetail } from './planningBoardOutboxTestBars';
-import { BoardPageMismatch, PlanningBoardPageCache, StaleBoardRead } from './planningBoardPageCache';
 import { planningBoardRefreshSlot, schedulePlanningBoardRefresh } from './planningBoardRefreshPhase';
 import { normalizeScope, type BoardAuxiliary } from './planningBoardSnapshotStore';
 import { isChipKey } from './planningBoardSnapshotValidation';
@@ -20,7 +22,7 @@ import type { KioskGrindingPlanningBoardQuery } from '../../../../api/client';
 import type { MachineSignalResourceUptime } from '../../../../api/domains/machine-signal';
 import type { DScheduleMinutesData } from '../../../../api/hooks/production-schedule/d-schedule-minutes';
 import type {
-  GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse,
+  GrindingPlanningBoardChangesResponse, GrindingPlanningBoardResponse, GrindingPlanningBoardLoadResponse, GrindingPlanningBoardProcessChipsResponse, GrindingPlanningBoardProcessChipsUnchangedResponse,
   GrindingPlanningBoardSeibanCandidatesResponse, GrindingPlanningBoardDueScopeSnapshot,
   GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourceCapacityResponse,
   GrindingPlanningBoardCategory, GrindingPlanningBoardScheduleSource, GrindingPlanningBoardProcessChipsRequest
@@ -28,7 +30,7 @@ import type {
 
 const base = '/kiosk/production-schedule/grinding-planning-board';
 type Resources = { resources: string[]; resourceItems: { resourceCd: string; excluded: boolean }[]; resourceNameMap: Record<string, string[]> };
-type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant; source?: GrindingPlanningBoardScheduleSource };
+type Result<T> = { data: T | undefined; isError: boolean; error: unknown; scopeKey?: string; plant?: PlanningBoardPlant; source?: GrindingPlanningBoardScheduleSource; failedScopeKey?: string };
 
 export function dragDeferredInterval(run: () => void, intervalMs: number, immediate = false, options?: { phaseSlot?: number }) {
   let deferred = false;
@@ -57,7 +59,10 @@ export function dragDeferredInterval(run: () => void, intervalMs: number, immedi
 }
 
 const INITIAL_BOARD_PAGE_SIZE = 160;
-const PARTIAL_SAVE_PAGE_STRIDE = 4;
+// The server keeps computing after the device gives up, so asking again early only lengthens its queue.
+const CHANGES_TIMEOUT_MS = 60_000;
+const BOARD_RETRY_MS = 5_000;
+class BoardPageMismatch extends Error {}
 
 // Each participant has its own signal, including all pages/batches of that read.
 const responses = new WeakMap<AbortSignal, { fetchedAt: number | null }>();
@@ -83,13 +88,13 @@ function savedAuxiliary(auxiliary: BoardAuxiliary, key: string, scopeKey: string
 }
 
 /** This page's reads own their cancellation, generation and success reporting; no shared interceptors. */
-function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabledParam = true, refetchIntervalMs: number | false = 300_000, isolateScope = false) {
+function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortSignal) => Promise<T>, enabledParam = true, refetchIntervalMs: number | false = 300_000, isolateScope = false, changes?: PlanningBoardChanges) {
   const offline = usePlanningBoardOffline();
   const { gate, registerRead, publishRead, subscribeFreeze, persistence, restored } = offline;
   const chips = key === 'chips';
   const enabled = enabledParam && offline.enabled;
   const chipBoard = chips ? offline.chipBoard : undefined;
-  const latest = useRef({ fetcher, publishRead }); latest.current = { fetcher, publishRead };
+  const latest = useLatestBoard({ fetcher, publishRead });
   const [fetching, setFetching] = useState(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
   const scopeKey = useMemo(() => JSON.stringify(scope), [scope]);
@@ -100,31 +105,33 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     data: chips && restored ? savedAuxiliary(restored.auxiliary, key, scopeKey) as T : undefined,
     ...(chips ? { scopeKey, plant, source } : {}), isError: false, error: null
   }));
-  const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
+  const activeScope = useLatestBoard(scopeKey);
+  // The full refresh reads whichever scope was chosen when it ran, so compare with the scope that was committed.
+  const needsRead = !chips && (result.scopeKey !== scopeKey || (!result.data && !(isolateScope && result.isError)));
+  const stillNeedsRead = useLatestBoard(needsRead);
   const cancel = useLatestCallback(() => { clearTimeout(retry.current); inFlight.current?.abort(); });
+  // Choosing another scope forgets the failure, so coming back does not show it before a new read fails.
+  useLayoutEffect(() => setResult(previous => previous.failedScopeKey && previous.failedScopeKey !== scopeKey ? { ...previous, failedScopeKey: undefined } : previous), [scopeKey]);
   useLayoutEffect(() => cancel, [scopeKey, gate, enabled, chipBoard, cancel]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inFlight.current?.abort(); }; }, []);
+  const reading = useRef(0);
   const read = useCallback(async (signal: AbortSignal) => {
-    // The full refresh shares a cancellation signal. Keep response dates local to a participant.
-    const participant = new AbortController();
-    const abort = () => participant.abort();
-    if (signal.aborted) abort();
-    signal.addEventListener('abort', abort, { once: true });
-    const data = await latest.current.fetcher(participant.signal).finally(() => signal.removeEventListener('abort', abort));
-    const metadata = responses.get(participant.signal);
+    reading.current += 1;
+    const data = await latest.current.fetcher(signal).finally(() => { reading.current -= 1; });
+    const metadata = responses.get(signal);
     if (metadata && data && typeof data === 'object') adopted.set(data, metadata);
     return data;
-  }, []);
+  }, [latest]);
   const persist = useCallback((data: unknown) => {
+    changes?.commit(data as GrindingPlanningBoardResponse);
     const metadata = data && typeof data === 'object' ? adopted.get(data) : undefined;
     if (metadata) persistence?.adopt(key, scopeKey, data, metadata.fetchedAt);
-  }, [key, persistence, scopeKey]);
+  }, [key, persistence, scopeKey, changes]);
   const commits = useRef(0);
   const commit = useCallback((data: unknown) => {
-    commits.current += 1;
-    if (mounted.current) { persist(data); setResult({ data: data as T, isError: false, error: null, scopeKey, plant, source }); latest.current.publishRead(gate.generation()); }
-  }, [scopeKey, gate, plant, source, persist]);
+    if (mounted.current) { persist(data); commits.current += 1; setResult({ data: data as T, isError: false, error: null, scopeKey, plant, source }); latest.current.publishRead(gate.generation()); }
+  }, [scopeKey, gate, plant, source, persist, latest]);
   useLayoutEffect(() => {
     if (!enabled) return;
     return registerRead(key, { read, commit });
@@ -141,31 +148,37 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
     try {
       const data = await read(abort.signal);
       if (abort.signal.aborted || generation !== gate.generation() || scopeKey !== activeScope.current || commits.current !== commitsAtStart) return { data: undefined, isError: true, error: new Error('Stale read') };
-      commits.current += 1;
-      const next = { data, isError: false, error: null, scopeKey, plant, source }; if (mounted.current) { persist(data); setResult(next); latest.current.publishRead(generation); } return next;
+      const next = { data, isError: false, error: null, scopeKey, plant, source }; if (mounted.current) { persist(data); commits.current += 1; setResult(next); latest.current.publishRead(generation); } return next;
     } catch (error) {
       const next = { data: undefined, isError: true, error, scopeKey, plant, source };
-      if (mounted.current && !abort.signal.aborted && !(error instanceof StaleBoardRead) && generation === gate.generation() && scopeKey === activeScope.current) {
+      if (mounted.current && !abort.signal.aborted && generation === gate.generation() && scopeKey === activeScope.current) {
         const attempt = options?.attempt ?? 0;
-        if (chips && attempt < 3) {
-          retry.current = setTimeout(() => {
-            if (generation === gate.generation()) void refetch({ attempt: attempt + 1 });
-          }, 1000 * 2 ** attempt);
-        }
-        setResult((previous) => previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey) ? previous : next);
+        const replaced = error instanceof StaleBoardRead;
+        // Chips retry quickly; a board that is not on screen yet retries slowly and waits for any other read of it to end.
+        const delay = chips ? (attempt < 3 ? 1000 * 2 ** attempt : undefined)
+          : key === 'board' && stillNeedsRead.current ? Math.min(BOARD_RETRY_MS * 2 ** attempt, 30_000) : undefined;
+        const again = () => {
+          if (generation !== gate.generation() || !(chips || stillNeedsRead.current)) return;
+          if (!chips && reading.current > 0) retry.current = setTimeout(again, BOARD_RETRY_MS);
+          else void refetch({ attempt: attempt + 1 });
+        };
+        if (delay !== undefined) retry.current = setTimeout(again, delay);
+        // Keeping another scope's list: remember which scope failed. A failure of the shown scope changes nothing.
+        if (!replaced) setResult((previous) => !(previous.data && previous.plant === plant && previous.source === source && (!isolateScope || previous.scopeKey === scopeKey)) ? next
+          : previous.scopeKey === scopeKey || previous.failedScopeKey === scopeKey ? previous : { ...previous, failedScopeKey: scopeKey });
       }
       return next;
     } finally {
       if (inFlight.current === abort) { inFlight.current = undefined; if (mounted.current) setFetching(false); }
     }
-  }, [gate, read, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline]);
+  }, [gate, read, key, scopeKey, isolateScope, plant, source, persist, cancel, chips, chipsOnline, latest, activeScope, stillNeedsRead]);
   const previousScope = useRef(scopeKey);
-  const needsInitialRead = !chips && !result.data && !(isolateScope && result.isError && result.scopeKey === scopeKey);
+  const canRead = chips ? chipsOnline : offline.onlineConfirmed;
   useEffect(() => {
-    if (!enabled || offline.frozen || (chips && !chipsOnline)) return;
-    if (chips || previousScope.current !== scopeKey || needsInitialRead) void refetch();
+    if (!enabled) return;
+    if (canRead && (chips || previousScope.current !== scopeKey || needsRead)) void refetch();
     previousScope.current = scopeKey;
-  }, [scopeKey, enabled, offline.frozen, refetch, needsInitialRead, chips, chipsOnline, chipBoard]);
+  }, [scopeKey, enabled, canRead, refetch, needsRead, chips, chipBoard]);
   useEffect(() => {
     if (!enabled || offline.snapshot?.phase !== 'online' || refetchIntervalMs === false) return;
     return dragDeferredInterval(() => { void refetch({ cancelRefetch: false }); }, refetchIntervalMs, false, { phaseSlot: planningBoardRefreshSlot(key) });
@@ -179,7 +192,7 @@ function useOfflineRead<T>(key: string, scope: unknown, fetcher: (signal: AbortS
   const visible = frozenResult.plant !== plant || frozenResult.source !== source || (isolateScope && frozenResult.scopeKey !== scopeKey)
     ? { data: undefined, error: null, isError: false } : frozenResult;
   const isError = visible.isError || (offline.frozen && key === 'board' && !visible.data);
-  return { ...visible, isError, refetch, isFetching: visibleFetching, isLoading: !visible.data && !isError,
+  return { ...visible, isError, scopeReadFailed: visible.failedScopeKey === scopeKey, refetch, isFetching: visibleFetching, isLoading: !visible.data && !isError,
     isPending: !visible.data, isPlaceholderData: !!visible.data && frozenResult.scopeKey !== scopeKey };
 }
 
@@ -189,29 +202,23 @@ function useRequest() {
     params?: unknown, body?: unknown, options?: {
       background?: boolean;
       headers?: Record<string, string>;
+      timeoutMs?: number;
       isCurrent?: () => boolean;
       staleError?: () => Error;
-      onNotModified?: (headers: Record<string, unknown>) => T;
-      onResponse?: (headers: Record<string, unknown>, data: T, status: number) => void;
     }): Promise<T> => {
     const generation = gate.generation(); const identity = getResolvedClientKey();
     const current = () => !signal.aborted && identity === getResolvedClientKey() && generation === gate.generation() && (options?.isCurrent?.() ?? true);
     if (!current() && options?.staleError) throw options.staleError();
     const config = {
-      signal, timeout: 15_000, params,
+      signal, timeout: options?.timeoutMs ?? 15_000, params,
       headers: { ...PLANNING_BOARD_NO_CACHE_HEADERS, ...options?.headers },
-      ...(options?.onNotModified ? { validateStatus: (status: number) => (status >= 200 && status < 300) || status === 304 } : {}),
       ...(options?.background ? { kioskTelemetry: 'background' as const } : {})
     };
     const response = body === undefined ? await api.get<T>(path, config) : await api.post<T>(path, body, config);
     if (!current()) throw options?.staleError ? options.staleError() : new Error('Invalid board response');
     if (!isPlanningBoardFinalPath(response, path)) throw new Error('Redirected board response');
-    let data: T;
-    if (response.status === 304 && options?.onNotModified) {
-      data = options.onNotModified(response.headers);
-    } else if (response.status >= 200 && response.status < 300 && response.data && typeof response.data === 'object' && valid(response.data)) {
-      data = response.data;
-    } else {
+    const data = response.data;
+    if (!(response.status >= 200 && response.status < 300 && data && typeof data === 'object' && valid(data))) {
       throw new Error('Invalid board response');
     }
     if (!options?.background) {
@@ -219,41 +226,71 @@ function useRequest() {
       responses.set(signal, { fetchedAt: Number.isFinite(date) ? date : null });
     }
     if (!options?.background && (path.startsWith(base) || path === '/kiosk/production-schedule/resources' || path === '/kiosk/production-schedule/d-schedule-minutes')) reportRead(generation, response.headers.date);
-    options?.onResponse?.(response.headers, data, response.status);
     return data;
   };
 }
 
 export function useOfflineBoard(params: KioskGrindingPlanningBoardQuery, options?: { refetchIntervalMs?: number | false }) {
-  const { persistence, localOperationEnabled, setChipBoard } = usePlanningBoardOffline();
+  const { persistence, gate, setChipBoard } = usePlanningBoardOffline();
   const request = useRequest();
-  const cacheRef = useRef<PlanningBoardPageCache | null>(null);
-  const query = useOfflineRead('board', params, async (signal) => {
-    const cache = (cacheRef.current ??= new PlanningBoardPageCache());
-    return cache.read(params, (pageParams, pageOptions) => request<GrindingPlanningBoardResponse>(
-      base, signal, pageOptions.valid, pageParams, undefined, pageOptions
-    ), async (readPage) => {
-      const first = await readPage(0, INITIAL_BOARD_PAGE_SIZE);
-      persistence?.confirmSite(first.siteKey);
-      const items = [...first.items]; const seen = new Set(items.map((item) => item.itemId));
-      if (seen.size !== items.length) throw new BoardPageMismatch('Duplicate item');
-      let cursor = first.nextCursor; let previous = 0; let pageIndex = 0;
-      while (cursor != null) {
-        const next = Number(cursor);
-        if (!Number.isInteger(next) || next <= previous) throw new BoardPageMismatch('Invalid cursor');
-        const fetchedAt = responses.get(signal)?.fetchedAt;
-        if (fetchedAt !== undefined && pageIndex % PARTIAL_SAVE_PAGE_STRIDE === 0) {
-          void persistence?.store.save({ complete: false, board: { ...first, items: [...items], nextCursor: cursor },
-            scope: normalizeScope(params), fetchedAt, count: items.length, cursor: previous, pageSize: previous ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE });
-        }
-        const page = await readPage(next, GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, first.snapshotId);
-        if (page.snapshotId !== first.snapshotId) throw new BoardPageMismatch('Changed snapshot');
-        for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
-        previous = next; cursor = page.nextCursor; pageIndex += 1;
+  const [changes] = useState(() => new PlanningBoardChanges());
+  const { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces } = params;
+  const filters = { plant, scheduleSource, category, view, completionFilter, dueSource, includePieces, includeLoad: false };
+  const readPages = async (signal: AbortSignal, isCurrent?: () => boolean) => {
+    const queryParams = isCurrent ? { ...filters, boardVersions: 1 } : params;
+    const pageVersions = (page: GrindingPlanningBoardResponse) => {
+      const versions = page.boardVersions;
+      if (!isCurrent || !Array.isArray(versions?.parts)) return;
+      const keys = new Set(page.items.map(planningBoardChunkKey));
+      for (const part of versions.parts) {
+        if (!part.fseibans?.length || !part.fseibans.every(key => keys.delete(key))) return;
       }
-      return { ...first, items, nextCursor: null };
-    }, { conditional: localOperationEnabled === true });
-  }, true, options?.refetchIntervalMs);
+      if (!keys.size) return versions;
+    };
+    for (let retry = false; ; retry = true) {
+      try {
+        const readPage = async (cursor: number, snapshotId?: string) => internPlanningBoard(await request<GrindingPlanningBoardResponse>(
+          base, signal, data => Array.isArray(data.items) && (cursor > 0 || (typeof data.sourceRevision === 'string' && typeof data.siteKey === 'string')),
+          { ...queryParams, includeLoad: false, cursor, pageSize: cursor ? GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE : INITIAL_BOARD_PAGE_SIZE,
+            snapshotId, ...(cursor ? { boardFields: 'first' } : {}) }, undefined, { isCurrent, staleError: () => new StaleBoardRead(), timeoutMs: isCurrent && CHANGES_TIMEOUT_MS }
+        ), category);
+        const first = await readPage(0);
+        if (!isCurrent) persistence?.confirmSite(first.siteKey);
+        const pages = [pageVersions(first)];
+        // An older server sends no versions, so the remaining pages could not be used.
+        if (isCurrent && !pages[0]) return;
+        const items = [...first.items]; const seen = new Set(items.map(item => item.itemId));
+        if (seen.size !== items.length) throw new BoardPageMismatch('Duplicate item');
+        let cursor = first.nextCursor; let previous = 0;
+        while (cursor != null) {
+          const next = Number(cursor);
+          if (!Number.isInteger(next) || next <= previous) throw new BoardPageMismatch('Invalid cursor');
+          const page = await readPage(next, first.snapshotId);
+          pages.push(pageVersions(page));
+          if (isCurrent && !pages.at(-1)) return;
+          if (page.snapshotId !== first.snapshotId) throw new BoardPageMismatch('Changed snapshot');
+          for (const item of page.items) { if (seen.has(item.itemId)) throw new BoardPageMismatch('Duplicate item'); seen.add(item.itemId); items.push(item); }
+          previous = next; cursor = page.nextCursor;
+        }
+        return { board: { ...first, items, nextCursor: null }, pages };
+      } catch (error) {
+        if (retry || !(error instanceof BoardPageMismatch || isStalePlanningBoardSnapshotError(error))) throw error;
+      }
+    }
+  };
+  const query = useOfflineRead('board', params, async (signal) => {
+    if (supportsBoardChanges(params)) {
+      const generation = gate.generation();
+      const scope = JSON.stringify(persistence ? normalizeScope(params) : filters);
+      return changes.read(scope, (body, isCurrent) => request<GrindingPlanningBoardChangesResponse>(
+        `${base}/changes`, signal, data => Array.isArray(data.chunks) && typeof data.siteKey === 'string' &&
+          typeof data.complete === 'boolean' && Number.isInteger(data.chunkCount) && data.chunkCount > 0 && !!data.fieldVersions && !!data.fields,
+        filters, body, { isCurrent, staleError: () => new StaleBoardRead(), timeoutMs: CHANGES_TIMEOUT_MS }
+      ), site => persistence?.confirmSite(site), () => !signal.aborted && generation === gate.generation(),
+        persistence ? () => persistence.seed(scope) : undefined, current => readPages(signal, current));
+    }
+    return (await readPages(signal))!.board;
+  }, true, options?.refetchIntervalMs, false, changes);
   // A category switch can keep exactly the same part keys. Cancel chips while the new board loads.
   const chipBoard = query.data && !query.isPlaceholderData ? JSON.stringify([query.data.siteKey, params.category, params.plant, params.scheduleSource]) : undefined;
   useLayoutEffect(() => { setChipBoard?.(chipBoard); }, [chipBoard, setChipBoard]);

@@ -1,6 +1,6 @@
 import { isPlanningBoardUnitSplitEnabled } from '@raspi-system/shared-types';
 import { isAxiosError } from 'axios';
-import { Fragment, memo, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useKioskSameModelResourceGroups, useReplaceKioskSameModelResourceGroups } from '../../../../api/hooks/production-schedule';
 import { formatResourceJapaneseNames } from '../../leaderOrderBoard/formatResourceCdWithJapaneseNames';
@@ -13,6 +13,7 @@ import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoa
 import { LocalPieceBase } from '../usePlanningBoardPieceActions';
 
 import { setPlanningBoardMinutesFailure } from './planningBoardMinutesFailures';
+import { LockedMark, useLongWait } from './PlanningBoardWaiting';
 import { usePlanningBoardResourceMinutesWrite } from './usePlanningBoardResourceMinutesWrite';
 
 import type { KioskSameModelResourceGroupsRequest, ProductionScheduleSameModelMinutesConflictDetails, GrindingPlanningBoardItem, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardResourcePartMinutesRequest } from '@raspi-system/shared-types';
@@ -30,19 +31,26 @@ type SaveQueue = {
   failed: boolean;
   shown?: boolean;
   queued: (() => void) | null;
+  /** The sent value has no reply yet. The board re-reads that follow are not included, but a value queued behind them is still unsaved. */
+  awaiting: boolean;
+  awaitingListeners: Set<() => void>;
   listeners: Set<(next: Value, failed: boolean, discard: boolean) => void>;
 };
 const queues = new Map<string, SaveQueue>();
 function queueFor(key: string): SaveQueue {
   let queue = queues.get(key);
   if (!queue) {
-    queue = { failed: false, saving: false, queued: null, listeners: new Set() };
+    queue = { failed: false, saving: false, queued: null, awaiting: false, awaitingListeners: new Set(), listeners: new Set() };
     queues.set(key, queue);
   }
   return queue;
 }
 function releaseQueue(key: string, queue: SaveQueue) {
   if (queues.get(key) === queue && !queue.listeners.size && !queue.saving && !queue.queued && !queue.failed && !drafts.has(key)) queues.delete(key);
+}
+function setAwaiting(queue: SaveQueue, awaiting: boolean) {
+  queue.awaiting = awaiting;
+  queue.awaitingListeners.forEach((notify) => notify());
 }
 const half = (value: number) => Math.round(value * 2) / 2;
 const empty = (): Value => ({ baseMinutes: null, perUnitMinutes: null, setupMinutes: null, ops: [], baseOpIds: [], baseOpNos: [], usedOpNos: [] });
@@ -130,6 +138,8 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<Value | null>(null);
   const queue = useMemo(() => queueFor(key), [key]);
+  const subscribeAwaiting = useCallback((notify: () => void) => { queue.awaitingListeners.add(notify); return () => { queue.awaitingListeners.delete(notify); }; }, [queue]);
+  const slowSave = useLongWait(useSyncExternalStore(subscribeAwaiting, () => queue.awaiting || Boolean(queue.queued)));
   const syncFailure = useRef<() => void>(() => undefined);
   syncFailure.current = () => {
     const unsaved = drafts.get(key);
@@ -153,8 +163,9 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
     if (!gate.canAcceptLocal()) return;
     const generation = gate.generation();
     if (drafts.get(key) !== next || next.awaitingRead?.pending || next.saveBlocked || (!next.resetRow && !complete(next))) return;
-    if (queue.saving) { queue.queued = () => save.current(next); return; }
+    if (queue.saving) { queue.queued = () => save.current(next); setAwaiting(queue, queue.awaiting); return; }
     queue.saving = true;
+    setAwaiting(queue, true);
     syncFailure.current();
     const payload: GrindingPlanningBoardResourcePartMinutesRequest = {
       resourceCd, fhincd, perUnitMinutes: unitOf(next), setupMinutes: setupOf(next), expectedOpIds: next.baseOpIds, expectedMinutes: next.baseMinutes,
@@ -200,6 +211,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       attempted = payload;
       return mutation.mutateAsync(payload);
     }).then(async (response) => {
+      setAwaiting(queue, false);
       if (generation !== gate.generation()) return;
       persisted.current = payload.perUnitMinutes !== null;
       queue.failed = false;
@@ -238,6 +250,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
         });
       }
     }).catch((error: unknown) => {
+      setAwaiting(queue, false);
       if (generation !== gate.generation()) return;
       const discard = isAxiosError(error) && error.response?.status === 409 &&
         ['OPERATION_SET_CHANGED', 'RESOURCE_MINUTES_CHANGED'].includes(error.response.data?.errorCode);
@@ -258,6 +271,7 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
       const nextQueued = queue.queued;
       queue.queued = null;
       if (generation === gate.generation() && gate.canAcceptLocal()) nextQueued?.();
+      setAwaiting(queue, queue.awaiting);
       releaseQueue(key, queue);
       syncFailure.current();
     });
@@ -391,7 +405,8 @@ const PartRow = memo(function PartRow({ resourceCd, siteKey, shared = false, fhi
   const bg = selected ? 'bg-[#13213a]' : 'bg-slate-900';
   return <tr onClick={() => select(fhincd)} onFocus={() => select(fhincd)} className={bg}>
     <td className={`${cell} sticky left-0 z-10 w-[170px] min-w-[170px] max-w-[170px] ${bg}`}><div className="font-mono text-lg font-bold">{fhincd}</div><div className="truncate text-[13px] text-slate-400">{items[0]?.fhinmei}</div>
-      {error && <span role="alert" className="text-xs text-rose-200">保存できませんでした。</span>}</td>
+      {error && <span role="alert" className="text-xs text-rose-200">保存できませんでした。</span>}
+      {slowSave && <LockedMark className="right-2 top-2" />}</td>
     <td className={`${cell} text-right text-lg`}>{quantity}個{count > 1 && <small className="ml-1 text-xs text-slate-400">{count}件</small>}</td>
     <td className={`${cell} text-right text-lg text-slate-400`}>{original !== null && quantity > 0 ? `${half(original / quantity)}分` : '−'}</td>
     <td className={`${cell} text-right whitespace-nowrap`}>
@@ -448,6 +463,8 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
   const [error, setError] = useState<string | null>(null);
   const saving = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [pressed, setPressed] = useState({ machine: '', button: '' });
+  const longSave = useLongWait(isSaving);
   const visible = resourceCds?.length ? resourceCds : [props.resourceCd];
   const tables = new Map<string, string[]>();
   for (const cd of visible) {
@@ -460,10 +477,11 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
     const resourceName = query.data?.resources.find((row) => row.resourceCd === cd)?.resourceName ?? formatResourceJapaneseNames(resourceNameMap?.[cd]);
     return `${cd}${resourceName ? ` ${resourceName}` : ''}`;
   };
-  const saveGroups = async (heading: string, body: KioskSameModelResourceGroupsRequest) => {
+  const saveGroups = async (heading: string, body: KioskSameModelResourceGroupsRequest, button: string) => {
     if (saving.current || !(offline.localOperationEnabled ? offline.gate.attemptLocal() : offline.gate.attempt())) return;
     saving.current = true;
     setIsSaving(true);
+    setPressed({ machine: tables.get(heading)![0], button });
     setError(null);
     const generation = offline.gate.generation();
     try {
@@ -506,20 +524,23 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
       const group = groups.find((group) => group.resourceCds.includes(representative));
       const others = groups.filter((entry) => entry !== group);
       const conflict = pending?.heading === representative ? pending : null;
+      // 保存の途中で一覧が先に変わり、押したボタンが消えたら、残りの待ちは「＋機械」に出す。
+      const remains = pressed.button === 'dissolve' ? group : pressed.button === 'resolve' ? conflict : group?.resourceCds.includes(pressed.button);
+      const marked = longSave && members.includes(pressed.machine) && (remains ? pressed.button : 'add');
       return <div key={representative} className={`flex flex-1 flex-col border-slate-700 [&+&]:border-t-2 ${tables.size > 1 ? 'min-h-[360px]' : 'min-h-0'}`}>
         <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 font-bold">
           {group ? group.resourceCds.map((cd) => <span key={cd} className={`inline-flex h-11 items-center gap-1.5 rounded-full border-2 border-slate-700 pl-3.5 pr-1.5 ${visible.includes(cd) ? '' : 'text-slate-400'}`}>
-            {name(cd)}<button type="button" aria-label={`${cd}を組から外す`} disabled={blocked || !!pending} className="h-8 w-8 rounded-full text-xl text-slate-400 disabled:opacity-35" onClick={() => {
+            {name(cd)}<span className="relative flex"><button type="button" aria-label={`${cd}を組から外す`} disabled={blocked || !!pending} className="h-8 w-8 rounded-full text-xl text-slate-400 disabled:opacity-35" onClick={() => {
               const rest = group.resourceCds.filter((member) => member !== cd);
-              void saveGroups(representative, { groups: [...others, ...(rest.length > 1 ? [{ resourceCds: rest }] : [])] });
-            }}>×</button>
+              void saveGroups(representative, { groups: [...others, ...(rest.length > 1 ? [{ resourceCds: rest }] : [])] }, cd);
+            }}>×</button>{marked === cd && <LockedMark />}</span>
           </span>) : <span>{name(representative)}</span>}
-          <select aria-label="機械を足す" className={`${button} border-dashed bg-transparent`} value="" disabled={blocked || !!pending || !query.data} onChange={(event) => {
-            if (event.target.value) void saveGroups(representative, { groups: [...others, { resourceCds: [...(group?.resourceCds ?? [representative]), event.target.value] }] });
+          <span className="relative flex"><select aria-label="機械を足す" className={`${button} border-dashed bg-transparent`} value="" disabled={blocked || !!pending || !query.data} onChange={(event) => {
+            if (event.target.value) void saveGroups(representative, { groups: [...others, { resourceCds: [...(group?.resourceCds ?? [representative]), event.target.value] }] }, 'add');
           }}>
             <option value="">＋機械</option>{query.data?.resources.filter(({ resourceCd }) => resourceCd !== representative && !groups.some((group) => group.resourceCds.includes(resourceCd))).map(({ resourceCd }) => <option key={resourceCd} value={resourceCd} className="bg-slate-900 text-slate-100">{name(resourceCd)}</option>)}
-          </select>
-          {group && <button type="button" className={`${button} ml-auto`} disabled={blocked || !!pending} onClick={() => void saveGroups(representative, { groups: others })}>組を解く</button>}
+          </select>{marked === 'add' && <LockedMark />}</span>
+          {group && <span className="relative ml-auto flex"><button type="button" className={button} disabled={blocked || !!pending} onClick={() => void saveGroups(representative, { groups: others }, 'dissolve')}>組を解く</button>{marked === 'dissolve' && <LockedMark />}</span>}
           {error === representative && <span role="alert" className="text-xs text-rose-200">保存できませんでした。</span>}
         </div>
         {conflict && <div role="alert" className="mx-4 mb-3 grid shrink-0 gap-2.5 rounded-[10px] border-2 border-rose-400 p-3">
@@ -532,7 +553,7 @@ export function PlanningBoardResourceMinutesSheet({ picker, resourceCds, resourc
               <b className="font-mono">{name(cd)}</b><span className={`text-sm ${conflict.choices[fhincd] === cd ? 'text-amber-400' : 'text-slate-400'}`}>{(value.ops.length ? value.ops : [{ opNo: 1, setupMinutes: value.setupMinutes, minutes: value.perUnitMinutes }]).map((op) => `${op.opNo}工程 ${op.setupMinutes ?? 0}+${op.minutes}`).join('　')}</span>
             </button>)}
           </div>)}
-          <div className="flex flex-wrap gap-2"><button type="button" className={`${button} border-amber-400 bg-amber-400 font-bold text-slate-900`} disabled={blocked || conflict.details.fhincds.some((fhincd) => !conflict.choices[fhincd])} onClick={() => void saveGroups(representative, { ...conflict.body, resolutions: conflict.choices })}>組にする</button>
+          <div className="flex flex-wrap gap-2"><span className="relative flex"><button type="button" className={`${button} border-amber-400 bg-amber-400 font-bold text-slate-900`} disabled={blocked || conflict.details.fhincds.some((fhincd) => !conflict.choices[fhincd])} onClick={() => void saveGroups(representative, { ...conflict.body, resolutions: conflict.choices }, 'resolve')}>組にする</button>{marked === 'resolve' && <LockedMark dark />}</span>
             <button type="button" className={button} disabled={blocked} onClick={() => setPending(null)}>やめる</button></div>
         </div>}
         <ResourceMinutesTable {...props} disabled={props.disabled || groupsCacheMismatch || isSaving || mutation.isPending || !!pending} shared={!!group} resourceCd={representative} sameModelResourceGroups={groups} resourceCds={members} items={visible.length === 1 ? props.items : props.items.filter(item => isPlanningBoardItemOn(item, members))} />

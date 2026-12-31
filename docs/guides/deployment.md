@@ -220,6 +220,29 @@ scripts/update-all-clients.sh main infrastructure/ansible/inventory.yml --print-
 `--print-plan` はinventoryとAnsibleのlist-hosts/list-tasksを確認し、必要な場合は公開署名済みrelease-setをローカル検証するだけで、remote host、service、database、inventory、stateを変更しない。planに出たイメージ（API/Web、Pi4 agent、Pi3 Signage）がレジストリに存在するかも確認し、無ければ実行前にエラーで止まる。対象にPi4が含まれる場合は `pi4ReleaseFiles` を出力する。`skipped:` のときは、そのrelease setがPi4 agentを1つも含まないため、ランチャー、ブラウザunit、status-agentのファイルはPi4へ配られない（`release_kiosk` はagentと一緒の時だけこれらをstageする）。対象を限定する場合は `--limit PATTERN`、全fleetを明示する場合だけ `--full-fleet` を使う。
 Pi3を含む通常更新では、headのサイネージimageが未公開の場合に[運用手順の条件](../runbooks/deploy-status-recovery.md#docs-only-headでrelease-setがない場合)を満たす最寄りの祖先のimageを選び、planに使用するSHAと選択理由を表示する。
 
+### 反映の直前の検証場
+
+2026-12-28 にユーザーが決めた。
+
+- 対象: Pi5 のサーバーか画面が変わる反映の全部。文書だけの変更と、読み取り機など検証場で試せない物は外す。
+- 流す人と時期: 反映の担当が、反映の直前に、反映する版(SHA)で次を流す。新しい不合格が出たら反映を止める。
+
+```bash
+scripts/verification-site/site.sh up <SHA>
+scripts/verification-site/site.sh run three-screens
+scripts/verification-site/site.sh run offline-recovery
+scripts/verification-site/site.sh run two-terminals
+scripts/verification-site/site.sh status   # 版が <SHA> のままか
+```
+
+- 反映する SHA を取り出した、未コミットの変更が無い作業フォルダから流す。サーバーと画面は指定した版になるが、台本は手元の作業フォルダの物が使われる。
+- 3本の後の `status` で、版が反映する SHA のままで、立ち上げの時刻も変わっていないことを見る。途中でほかの人が載せ替えていたら、流し直す。
+- 分かっている不合格は、今は無い(2026-12-28)。落ちたときは、今の本番の版でも同じ台本を流し、そちらでも落ちるなら前からの物とみて、ここに書き足す。
+
+- 例外: 急ぎの復旧や、PC が使えないときは、理由を、反映する PR のコメントに残して進める。反映の道具に、自動で止める仕組みは入れていない。
+- 検証場の合格は、仙台01 か stonebase01 での確かめを省く理由にならない。速さと読み取り機は実機で見る。
+- 上の命令が使う1番の検証場は、`up` すると前の版と入れ替わる。使う前に `site.sh status` でだれの版かを見る。使い方は[検証場の使い方](pc-verification-site.md)にある。
+
 ## 標準実行
 
 ```bash

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
+  $executeRaw: vi.fn(),
   clientDevice: { update: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
   clientStatus: { upsert: vi.fn() },
   clientLog: { createMany: vi.fn(), findMany: vi.fn() },

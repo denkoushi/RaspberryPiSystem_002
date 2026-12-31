@@ -9,6 +9,7 @@ import { planningBoardChainCompletedKey, planningBoardShelfCompletedKey } from '
 import { usePlanningBoardCompletion } from '../usePlanningBoardCompletion';
 import { usePlanningBoardWriteQueue } from '../usePlanningBoardWriteQueue';
 
+import type { PlanningBoardWriteResult } from '../usePlanningBoardWriteQueue';
 import type { GrindingPlanningBoardItem, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 import type { ReactNode } from 'react';
 
@@ -42,10 +43,11 @@ function setup(items = initialPieces(), withLanes = false) {
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
   const refetch = vi.fn().mockResolvedValue({});
+  const onError = vi.fn();
   const laneRevisions = withLanes ? { '305': 'lane' } : undefined;
   const options: Options = {
     data: { ...board(items), laneRevisions }, boardQuery: { isPlaceholderData: false }, category: 'cutting',
-    queuedItems: items, applyArrival: (item) => item, status: 'incomplete',
+    queuedItems: items, applyArrival: (item) => item, arrivalOverlayIds: new Set<string>(), status: 'incomplete',
     interactionLocked: false, bulkReady: true, writePending: false, runItemWrite: vi.fn(), hasPendingItem: () => false, exclusiveItemIds: new Set(),
     currentItemsRef: { current: items }, completePiece: vi.fn().mockResolvedValue(response()),
     notify: vi.fn(), onCompleted: vi.fn(), onIncomplete: vi.fn()
@@ -53,17 +55,71 @@ function setup(items = initialPieces(), withLanes = false) {
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const hook = renderHook((props: Options) => {
     const queue = usePlanningBoardWriteQueue({ scope: 'board', items: props.queuedItems as GrindingPlanningBoardItem[],
-      order: [], laneRevisions, sourceRevision: 'board-revision', refresh: refetch, onStart: vi.fn(), onSuccess: vi.fn(), onError: vi.fn() });
-    return usePlanningBoardCompletion({ ...props, runItemWrite: queue.runItemWrite,
+      order: [], laneRevisions, sourceRevision: 'board-revision', refresh: refetch, onStart: vi.fn(), onSuccess: vi.fn(), onError });
+    const completion = usePlanningBoardCompletion({ ...props, runItemWrite: queue.runItemWrite,
       hasPendingItem: withLanes ? queue.hasPendingItem : props.hasPendingItem,
       exclusiveItemIds: withLanes ? queue.exclusiveItemIds : props.exclusiveItemIds });
+    return { ...completion, enqueue: queue.enqueue };
   }, { initialProps: options, wrapper });
-  return { ...hook, client, options, refetch, invalidate, wrapper };
+  return { ...hook, client, options, refetch, invalidate, wrapper, onError };
 }
 
 beforeEach(() => { mocks.rowCompletion.mockReset().mockResolvedValue({}); });
 
 describe('usePlanningBoardCompletion piece overlays', () => {
+  function pendingOrder(entry: GrindingPlanningBoardItem, wholeSeiban = false) {
+    const h = setup([entry], true);
+    const saveMount = vi.fn().mockResolvedValue(undefined);
+    h.rerender({ ...h.options, saveMount });
+    const saved = { ...entry, version: 2, itemRevision: 'ordered' };
+    h.refetch.mockResolvedValue({ isError: false, data: { ...board([saved]), laneRevisions: { '305': 'new' } } });
+    let finish!: (result: PlanningBoardWriteResult) => void, fail!: (error: Error) => void;
+    act(() => {
+      h.result.current.enqueue({ label: '順位', order: !wholeSeiban, wholeSeiban,
+        itemIds: wholeSeiban ? [] : [entry.itemId], seibans: [entry.fseiban], apply: display => display,
+        save: context => {
+          context.item(entry);
+          return new Promise((resolve, reject) => { finish = resolve; fail = reject; });
+        } });
+    });
+    return { ...h, finish, fail, saved, saveMount };
+  }
+
+  it.each([false, true])('queues piece completion behind a save and sends once (wholeSeiban=%s)', async whole => {
+    const entry = piece('a'), h = pendingOrder(entry, whole);
+    let completion!: Promise<void>;
+    act(() => { completion = h.result.current.toggleCompletion(entry, 'complete'); });
+    expect(h.result.current.hiddenCompletedItems.map(row => row.itemId)).toEqual([entry.itemId]);
+    expect(h.options.completePiece).not.toHaveBeenCalled();
+    await act(async () => { h.finish(whole ? { awaitItemRefresh: true } : { items: [h.saved] }); await completion; });
+    expect(h.options.completePiece).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemRevision: 'ordered', expectedPieceSetVersion: 1 }));
+  });
+
+  it.each([null, '305'])('shows a queued mount toggle immediately and sends the saved revision once (mounted=%s)', async mountedResourceCd => {
+    const entry = item('mount', { mountedResourceCd }), h = pendingOrder(entry);
+    let toggle!: Promise<void>;
+    act(() => { toggle = h.result.current.mountActions.toggle(entry, '305'); });
+    const next = mountedResourceCd ? null : '305';
+    expect(h.result.current.displayItems[0]?.mountedResourceCd).toBe(next);
+    expect(h.saveMount).not.toHaveBeenCalled();
+    await act(async () => { h.finish({ items: [h.saved] }); await toggle; });
+    expect(h.saveMount).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      items: [expect.objectContaining({ mountedResourceCd: next, itemRevision: 'ordered', overrideVersion: 2 })]
+    }));
+  });
+
+  it('restores a queued completion and reports only the failed order', async () => {
+    const entry = item('parent'), h = pendingOrder(entry);
+    let completion!: Promise<void>;
+    act(() => { completion = h.result.current.toggleCompletion(entry, 'complete'); });
+    expect(h.result.current.displayItems).toHaveLength(0);
+    await act(async () => { h.fail(new Error('order failed')); await completion; });
+    expect(mocks.rowCompletion).not.toHaveBeenCalled();
+    expect(h.result.current.displayItems.map(row => row.itemId)).toEqual([entry.itemId]);
+    expect(h.onError).toHaveBeenCalledOnce();
+    expect(h.options.notify).not.toHaveBeenCalled();
+  });
+
   it('restarts the first chain read after a piece completion', async () => {
     const h = setup();
     h.invalidate.mockRestore();
@@ -264,6 +320,15 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     expect(h.result.current.hiddenCompletedItems.map(row => row.itemId)).toEqual(['done']);
   });
 
+  it('reports a blocked ordinary completion only when tapped', async () => {
+    const row = item('ordinary'), h = setup([row]);
+    h.rerender({ ...h.options, writePending: true });
+    expect(h.options.notify).not.toHaveBeenCalled();
+    await act(async () => { await h.result.current.toggleCompletion(row, 'complete'); });
+    expect(h.options.notify).toHaveBeenCalledOnce();
+    expect(mocks.rowCompletion).not.toHaveBeenCalled();
+  });
+
   it('blocks piece completion from any surface until bulkReady while keeping ordinary completion available', async () => {
     const rows = [...initialPieces(), item('ordinary')];
     const h = setup(rows);
@@ -274,13 +339,14 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     expect(mocks.rowCompletion).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks only the changing ordinary parent during a write', async () => {
+  it('keeps the changing parent disabled but accepts its completion when invoked', async () => {
     const rows = [item('parent'), item('unrelated')];
     const h = setup(rows);
     h.rerender({ ...h.options, exclusiveItemIds: new Set(['parent']), hasPendingItem: (entry) => entry.itemId === 'parent' });
     expect([...h.result.current.completionPendingItemIds]).toEqual(['parent']);
     await act(async () => { await h.result.current.toggleCompletion(rows[0]!, 'complete'); });
-    expect(mocks.rowCompletion).not.toHaveBeenCalled();
+    expect(mocks.rowCompletion).toHaveBeenCalledOnce();
+    mocks.rowCompletion.mockClear();
     await act(async () => { await h.result.current.toggleCompletion(rows[1]!, 'complete'); });
     expect(mocks.rowCompletion).toHaveBeenCalledExactlyOnceWith({ rowId: rows[1]!.sourceRowId, intent: 'complete', laneCategory: 'cutting' });
     h.rerender(h.options);
@@ -391,13 +457,16 @@ describe('usePlanningBoardCompletion piece overlays', () => {
     }
   );
 
-  it.each(['success', 'first conflict', 'second conflict'])('shows sibling completions immediately and saves in order: %s', async outcome => {
+  it.each(['success', 'first conflict', 'second conflict', 'moved elsewhere', 'unread'])('shows sibling completions immediately and saves in order: %s', async outcome => {
     const h = setup(initialPieces(), true);
+    if (outcome === 'moved elsewhere') h.refetch.mockResolvedValue({ isError: false, data: { ...board([savedPieces()[0]!,
+      { ...savedPieces()[1]!, itemRevision: 'moved', effectiveResourceCd: '584' }]), laneRevisions: { '305': 'new', '584': 'new' } } });
     const save = vi.mocked(h.options.completePiece);
     const conflict = { isAxiosError: true, response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } };
     let finishFirst!: () => void, finishSecond!: () => void;
     save.mockImplementationOnce(() => new Promise((resolve, reject) => {
-      finishFirst = () => outcome === 'first conflict' ? reject(conflict) : resolve({ ...response(), pieceSetVersion: 2 });
+      finishFirst = () => outcome === 'first conflict' ? reject(conflict) : resolve({ ...response(), pieceSetVersion: 2,
+        previousItemRevisions: { 'piece:a': 'piece:a-revision', 'piece:b': outcome === 'moved elsewhere' || outcome === 'unread' ? 'remote' : 'piece:b-revision' } });
     })).mockImplementationOnce(() => new Promise((resolve, reject) => {
       const both = savedPieces().map(entry => ({ ...entry, pieceSetVersion: 3, isCompleted: true, completionSource: 'manual' as const }));
       finishSecond = () => outcome === 'second conflict' ? reject(conflict) : resolve({ ...response(both), pieceSetVersion: 3 });
@@ -416,6 +485,15 @@ describe('usePlanningBoardCompletion piece overlays', () => {
       await act(async () => { await second; });
       expect(save).toHaveBeenCalledTimes(1);
       expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
+    } else if (outcome === 'moved elsewhere' || outcome === 'unread') {
+      await act(async () => { await second; });
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(h.result.current.displayItems.map(entry => entry.itemId)).toEqual(['piece:b']);
+      const [reported, silent] = outcome === 'unread' ? [h.onError, h.options.notify] : [h.options.notify, h.onError];
+      expect(reported).toHaveBeenCalledOnce();
+      expect(silent).not.toHaveBeenCalled();
+      if (outcome === 'unread') expect(h.onError).toHaveBeenCalledWith(expect.objectContaining({ message: '最新状態を取得できなかったため保存しませんでした' }));
+      else expect(h.options.notify).toHaveBeenCalledWith('ほかの変更と重なったため保存しませんでした', 'error');
     } else {
       expect(h.result.current.completionPendingParentIds.has('parent')).toBe(true);
       expect(h.result.current.hiddenCompletedItems.map(entry => entry.itemId)).toEqual(['piece:a', 'piece:b']);
@@ -607,7 +685,7 @@ describe('piece operation completion', () => {
     expect(h.refetch).toHaveBeenCalledTimes(status === 500 ? 0 : 1);
     expect(h.options.notify).toHaveBeenCalledWith(status === 409 ? 'ほかの変更と重なったため保存しませんでした' : '完了状態を保存できませんでした。時間をおいて再試行してください。', 'error');
   });
-  it.each([{ writePending: true }, { bulkReady: false }, { interactionLocked: true }, { hasPendingItem: () => true }])('honors existing write gates: %j', async gates => {
+  it.each([{ writePending: true }, { bulkReady: false }, { interactionLocked: true }])('honors existing write gates: %j', async gates => {
     const entry = unit(); const h = setup([entry]); const completePieceOp = vi.fn();
     h.rerender({ ...h.options, completePieceOp, ...gates });
     await act(async () => { await h.result.current.toggleCompletion(entry, 'complete', 10); });

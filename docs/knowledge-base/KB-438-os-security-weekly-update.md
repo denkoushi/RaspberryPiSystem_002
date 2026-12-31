@@ -38,7 +38,7 @@
   - Debian-Security に対応する版が無い RPi だけの更新（例: vlc、pipewire の RPi 版）。安全更新ではない通常の更新なので入れない。
 - `^chromium` は以前の案では拒否リストにあったが、ブラウザがキオスクの外向き窓口で最も更新が必要なため許可リストへ移した。
 - 入れる前に `apt-get -s`（模擬実行）を行い、拒否リストのものが一緒に入る、または何かが削除される場合は入れずに失敗にする。
-- 自動再起動はしない。キオスクは chromium の版が変わったときだけ、夜間に `kiosk-browser.service` を再起動する。Pi3 サイネージはブラウザを使わず毎日再起動するので、再起動しない。
+- 自動再起動はしない。キオスクは chromium の版が変わったときだけ、夜間に `kiosk-browser.service` を再起動する。Pi3 サイネージはブラウザを使わないので、ブラウザの再起動はしない。
 - 実行時は `NEEDRESTART_MODE=l`、`NEEDRESTART_SUSPEND=1`（サービスを勝手に再起動しない）、`DPkg::Lock::Timeout=600`、設定ファイルは既存を残す（confdef/confold）。
 
 ## 時刻
@@ -49,16 +49,18 @@ systemd timer（`raspi-os-security-update.timer`、Persistent=true、FixedRandom
 |---|---|---|---|
 | Pi5 サーバー | 日曜 02:00 | なし | DR 23:00、保存領域の整理 03:00、rkhunter 日曜 04:30 を避ける |
 | Pi4 キオスク | 日曜 01:00 | 最大90分 | Pi4 の夜間保守 03:30 より前に終える |
-| Pi3 サイネージ | 日曜 01:30 | 最大30分 | 毎日 03:00 の再起動より前に終える |
+| Pi3 サイネージ | 火曜 01:30 | 最大30分 | 火曜 03:00 の再起動より前に終える |
 
 設定は `infrastructure/ansible/group_vars/all.yml`（既定と Pi5）、`group_vars/kiosk.yml`、`group_vars/signage.yml`。
+
+2026-12-31: Pi3 サイネージの再起動を毎日 03:00 から火曜 03:00 だけに変え、安全更新も日曜 01:30 から火曜 01:30 へ移した。
 
 ## 本番反映（update-all-clients.sh）とぶつからない仕組み
 
 - 反映は各端末で書き換えを始める前に `/run/raspi-release/active` を置き、`flock -w 1800 /run/lock/raspi-os-security-update.lock true` で更新中の処理が終わるのを最大30分待つ。待てなければその端末は何も変えずに失敗する。
 - 反映の終わりでは、成功でも失敗でも `always` で目印を消す。
 - 更新は同じロックを取ってから始め、目印があれば `skipped_release` で何もしない。目印が4時間より古ければ、消し忘れとみなして無視する。
-- `skipped_release` のときは終了コード 75 で終わり、systemd が30分おきにやり直す（`RestartForceExitStatus=75`、`RestartSec=30min`）。その夜の5時までに反映が終われば更新が入る。5時を過ぎると `skipped_window`（終了コード 0）で終わり、次の週まで動かない。更新の失敗（終了コード 1）はやり直さない。やり直しを待つ間に端末が再起動すると、その夜のやり直しは無くなる（Pi3 は毎日 03:00 に再起動する）。
+- `skipped_release` のときは終了コード 75 で終わり、systemd が30分おきにやり直す（`RestartForceExitStatus=75`、`RestartSec=30min`）。その夜の5時までに反映が終われば更新が入る。5時を過ぎると `skipped_window`（終了コード 0）で終わり、次の週まで動かない。更新の失敗（終了コード 1）はやり直さない。やり直しを待つ間に端末が再起動すると、その夜のやり直しは無くなる（Pi3 は火曜 03:00 に再起動する）。
 - Pi3 の 03:00 の再起動（`signage-daily-reboot.service`）は、更新と同じロックが空くのを待ってから行う。やり直しで更新の開始が遅れても、更新の途中では再起動せず、終わりしだい再起動する。
   - きっかけ: 2026-12-13 01:00 に `raspi4-sessaku-01` が反映中で見送られ、Chromium が1週間古いままになるところだった。
 - `/run` は再起動で消えるので、目印が残り続けることはない。

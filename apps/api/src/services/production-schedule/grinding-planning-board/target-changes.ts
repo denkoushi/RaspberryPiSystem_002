@@ -8,14 +8,22 @@ const actor = new AsyncLocalStorage<{ device?: string; operationType: string; op
 
 export function withBoardActor<T>(request: { headers: Record<string, unknown> }, device: string | undefined, operationType: string, run: () => T) {
   const time = Number(request.headers[BOARD_OPERATED_AT]);
-  const now = Date.now();
-  const operatedAt = new Date(time > 0 && Number.isSafeInteger(time) ? Math.min(time, now) : now);
-  return actor.run({ device, operationType, operatedAt }, run);
+  return runAsBoardActor(device, operationType, time > 0 && Number.isSafeInteger(time) ? time : Date.now(), run);
+}
+
+/** A device clock that runs ahead never dates an edit later than now. */
+export function runAsBoardActor<T>(device: string | undefined, operationType: string, time: number, run: () => T) {
+  return actor.run({ device, operationType, operatedAt: new Date(Math.min(time, Date.now())) }, run);
+}
+
+export function boardOperatedAt() {
+  return actor.getStore()?.operatedAt ?? new Date();
 }
 
 export async function recordChanges(tx: Prisma.TransactionClient, site: string, kind: string, keys: string[]) {
   if (!keys.length) return;
-  const { device, operationType, operatedAt } = actor.getStore() ?? { operationType: kind, operatedAt: new Date() };
+  const { device, operationType = kind } = actor.getStore() ?? {};
+  const operatedAt = boardOperatedAt();
   await tx.$executeRaw`
     INSERT INTO "PlanningBoardTargetChange" ("siteKey","targetKey","operatedAt","clientDeviceId","operationType")
     SELECT ${site}, k, ${operatedAt}, ${device ?? null}, ${operationType}

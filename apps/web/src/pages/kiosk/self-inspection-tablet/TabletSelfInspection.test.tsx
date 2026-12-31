@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
 }));
 
 const db = vi.hoisted(() => new Map<string, unknown>());
+const drawing = vi.hoisted(() => ({ url: 'blob:drawing' as string | null }));
 vi.mock('../../../features/mobile-placement/local-data/mobileLocalDataStore', () => ({
   mobileLocalDataStore: {
     readFeatureData: async (key: string) => structuredClone(db.get(key)),
@@ -70,7 +71,7 @@ vi.mock('../../../features/barcode-scan', async importOriginal => ({
 }));
 vi.mock('../../../features/part-measurement/usePartMeasurementDrawingBlobUrl', async importOriginal => ({
   ...await importOriginal<typeof import('../../../features/part-measurement/usePartMeasurementDrawingBlobUrl')>(),
-  usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: 'blob:drawing', error: null })
+  usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: drawing.url, error: null })
 }));
 
 const item: PartMeasurementTemplateItemDto = {
@@ -127,6 +128,7 @@ beforeEach(() => {
 
 afterEach(() => {
   scan.text = 'MO:２４１２２１０００９';
+  drawing.url = 'blob:drawing';
   cleanup();
   db.clear();
   localStorage.clear();
@@ -180,6 +182,35 @@ it.each([
   expect(api.detail).toHaveBeenCalledWith('one', expect.anything());
   expect(screen.queryByRole('button', { name: other })).toBeNull();
   expect(screen.queryByRole('button', { name: '鈴木' })).toBeNull();
+});
+
+it('検索と仕掛中の一覧で、0件と失敗を見分けられる', async () => {
+  api.schedule.mockResolvedValue({ rows: [], hasMore: false });
+  mount();
+  const field = screen.getByRole('textbox', { name: '資源CD' });
+  fireEvent.change(field, { target: { value: '999' } });
+  api.sessions.mockResolvedValue({ sessions: [] });
+  expect(await screen.findByText('自主検査対象の候補がありません。')).toBeInTheDocument();
+  api.schedule.mockRejectedValue(new AxiosError('Conflict', 'ERR_BAD_REQUEST'));
+  fireEvent.change(field, { target: { value: '998' } });
+  expect(await screen.findByText('検索できませんでした。')).toBeInTheDocument();
+  expect(screen.queryByText('自主検査対象の候補がありません。')).toBeNull();
+  cleanup();
+  mount();
+  expect(await screen.findByText('仕掛中の自主検査はありません。')).toBeInTheDocument();
+  cleanup();
+  api.sessions.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+  mount();
+  expect(await screen.findByText('仕掛中を読み込めませんでした。')).toBeInTheDocument();
+});
+
+it('資源CDの検索で仕掛中の取得だけ失敗して0件のときも、検索できませんでしたと出す', async () => {
+  api.schedule.mockResolvedValue({ rows: [], hasMore: false });
+  api.sessions.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+  mount();
+  fireEvent.change(screen.getByRole('textbox', { name: '資源CD' }), { target: { value: '999' } });
+  expect(await screen.findByText('検索できませんでした。')).toBeInTheDocument();
+  expect(screen.queryByText('自主検査対象の候補がありません。')).toBeNull();
 });
 
 it('資源ボタンで仕掛中の一覧を絞り、機種名は半角で出す', async () => {
@@ -386,6 +417,7 @@ it('「入力を保存」から保存が終わるまで移動と入力を止め�
   await autosave.finish(draft);
   await waitFor(() => expect(api.update).toHaveBeenCalled());
   expectHeld();
+  expect(button('入力を保存')).toHaveTextContent('保存中');
   await update.finish({ ...draft, persistenceStatus: 'confirmed' });
   await waitFor(() => expect(button('2件目')).toHaveAttribute('aria-pressed', 'true'));
   expect(button('一覧へ')).toBeEnabled();
@@ -481,6 +513,80 @@ it('返事が無い確定は、画面に居る間は3回で失敗を見せ、一
   expect(api.update.mock.lastCall).toEqual(api.update.mock.calls[0]);
 });
 
+it('ブラウザーが「つながっていない」と判断していても、保存が失敗すれば失敗を見せてまた押せる', async () => {
+  api.update.mockRejectedValue(new Error('offline'));
+  mount(`${tabletInspectionList}/sessions/one`);
+  await fillAllPoints();
+  onlineManager.setOnline(false);
+  try {
+    press('入力を保存');
+    expect(await screen.findByRole('alert')).toHaveTextContent('入力の保存に失敗しました。');
+    expect(button('入力を保存')).toBeEnabled();
+    expect(api.update).toHaveBeenCalledOnce();
+  } finally {
+    onlineManager.setOnline(true);
+  }
+});
+
+async function inputWhileOffline() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  api.autosave.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  await act(() => vi.advanceTimersByTimeAsync(8000));
+  expect(api.autosave).toHaveBeenCalledTimes(4);
+  expect(await screen.findByText('下書き 未同期')).toBeInTheDocument();
+}
+
+it('通信が切れて届かなかった自動保存は、入力を変えなくても、つながると15秒以内に届く', async () => {
+  await inputWhileOffline();
+  api.autosave.mockResolvedValue(draft);
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  expect(await screen.findByText(/^下書き 自動保存済/)).toBeInTheDocument();
+});
+
+it('通信が切れている間に別の件へ移っても、つながると前の件の下書きが届く', async () => {
+  api.detail.mockResolvedValue({ ...session, template: { ...session.template, items: [item, { ...item, id: 'p2', displayMarker: '2', sortOrder: 1 }] } });
+  await inputWhileOffline();
+  const sent = api.autosave.mock.lastCall;
+  press('2件目');
+  expect(button('2件目')).toHaveAttribute('aria-pressed', 'true');
+  await act(() => vi.advanceTimersByTimeAsync(8000));
+  api.autosave.mockClear();
+  api.autosave.mockResolvedValue(draft);
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  expect(api.autosave).toHaveBeenCalledExactlyOnceWith(...sent!);
+});
+
+it('送っている間に前の値へ戻したら、送信が失敗しても、戻す前の値を後から送らない', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  press('候補');
+  press('10.00');
+  expect(await screen.findByText(/^下書き 自動保存済/)).toBeInTheDocument();
+  api.autosave.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+  press('10.01');
+  await waitFor(() => expect(api.autosave).toHaveBeenCalledTimes(2));
+  press('10.00');
+  await act(() => vi.advanceTimersByTimeAsync(8000));
+  api.autosave.mockClear();
+  api.autosave.mockResolvedValue(draft);
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(api.autosave).not.toHaveBeenCalled();
+});
+
+it('自動保存が届かない間も、「入力を保存」は15秒を待たずに確定の要求を出す', async () => {
+  await inputWhileOffline();
+  api.create.mockResolvedValue({ ...draft, persistenceStatus: 'confirmed' });
+  press('入力を保存');
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+});
+
 it('サーバーが断った自動保存は送り直さない', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   api.autosave.mockRejectedValue(refused(409));
@@ -568,6 +674,22 @@ it('測定点の一覧で状況を見て点を選べ、飛ばした点に戻り�
   expect(list.getByRole('button', { name: 'No.1 10.00' })).toHaveAttribute('data-status', 'ok');
   expect(button('1件目')).toHaveAttribute('aria-pressed', 'true');
   expect(button('2件目')).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('入力欄に触れた後に図面の用意ができても、表示中の測定点が変わらない', async () => {
+  drawing.url = null;
+  const items = [item, { ...item, id: 'p2', displayMarker: '2', sortOrder: 1 }];
+  api.detail.mockResolvedValue({ ...session, template: { ...session.template, items }, entries: [draft], focusedEntry: draft });
+  mount(`${tabletInspectionList}/sessions/one`);
+  fireEvent.click(await screen.findByRole('button', { name: '田中' }));
+  await screen.findByText(/ · 田中/);
+  const list = within(screen.getByRole('group', { name: '測定点の一覧' }));
+  await waitFor(() => expect(list.getByRole('button', { pressed: true })).toHaveAccessibleName('No.1 10.00'));
+  fireEvent.pointerDown(screen.getByLabelText('測定値（直接入力）'));
+  drawing.url = 'blob:drawing';
+  press('その他'); // 画面を描き直して、図面の用意ができた状態にする。
+  expect(document.querySelector('.tsi-drawing img, .tsi-drawing image')).not.toBeNull();
+  expect(list.getByRole('button', { pressed: true })).toHaveAccessibleName('No.1 10.00');
 });
 
 it('「入力を保存」が失敗したらその件に留まり、成功したら次の件へ進む', async () => {

@@ -28,16 +28,29 @@ type BoardPayload = Exclude<Operation, { operationType: 'resource-capacity' | 'r
 export const MAX_REBUILDS = 10;
 const page = crypto.randomUUID();
 let offset: number | undefined;
+const CLOCK_TOLERANCE_MS = 60_000;
+/** Server time minus the device clock, kept only while the two roughly agree. */
+let clockOffset: number | undefined;
 export const stamp = () => ({ page, tick: performance.now() });
 export function operationTime(mark?: Operation['stamp']) {
   if (mark?.page === page && offset != null) return Math.round(offset + mark.tick);
 }
+/**
+ * When the operator made this edit. The elapsed-time clock ends with its page, so an edit from an earlier page
+ * falls back to the device clock. A clock that disagrees with the server leaves the time unknown.
+ */
+export function editTime({ stamp: mark, createdAt }: Pick<Operation, 'stamp' | 'createdAt'>) {
+  if (!mark || mark.page === page) return operationTime(mark);
+  if (clockOffset != null && createdAt <= Date.now()) return Math.round(createdAt + clockOffset);
+}
 
 export async function readTimes(site: string, keys: string[]) {
-  const start = performance.now();
+  const start = performance.now(), startedAt = Date.now();
   const { data } = await api.post<BoardTargetTimes>('/kiosk/production-schedule/grinding-planning-board/target-times', { keys });
   if (data.siteKey !== site || !Number.isFinite(data.serverTime) || !data.times) throw new Error('Invalid target times');
   offset = data.serverTime - (start + performance.now()) / 2;
+  const ahead = data.serverTime - (startedAt + Date.now()) / 2;
+  clockOffset = Math.abs(ahead) <= CLOCK_TOLERANCE_MS ? ahead : undefined;
   return data;
 }
 
@@ -45,6 +58,14 @@ export type Decision = Pick<Operation, 'operationId' | 'operationType' | 'operat
   originalOperationId: string; comparisons: NonNullable<Operation['comparisons']>;
   reason: string; action: 'reapply' | 'cancel' | 'unconfirmed';
 };
+/** Why the queue gave an edit up: lost to another change, or refused by the server with this error.
+ * 'partial' means part of it lost and the rest is sent again. */
+export type Refusal = 'conflict' | 'partial' | { error: unknown };
+
+/** The server turned the operation down, so it is given up instead of sent again. */
+export function refusedByServer(op: Operation) {
+  return op.state === 'failed' && !regroupable(op) && !['401','403','404','408','429','再送期限超過','未確認の応答'].includes(op.error ?? '');
+}
 export function reportDecision(context: Decision) {
   void postClientLogs({ clientId: 'kiosk-web', logs: [{ level: 'INFO', message: 'planning_board_resolution', context }] }).catch(() => undefined);
 }
@@ -84,6 +105,8 @@ export function removeTestAnchors(data: OutboxData, removed: Operation, id: stri
   }
 }
 
+const pieceTarget = (p: { itemId?: string; pieceId?: string }) => p.itemId ?? 'piece:' + p.pieceId;
+
 function targets(op: Operation, latest: LatestSettings) {
   if (isSettings(op)) return settingsTargets(op, latest);
   const p = op.payload as BoardPayload;
@@ -91,7 +114,7 @@ function targets(op: Operation, latest: LatestSettings) {
   if ('scopeRevision' in p) return [];
   if ('expectedVersion' in p) return ['name','minutes','mount','completion','deleted']
     .map(field => boardTarget('test-bar', 'test:' + p.id, field)).concat(boardTarget('order', 'test:' + p.id));
-  if ('parentItemId' in p && 'intent' in p) return [boardTarget('completion', p.itemId ?? 'piece:' + p.pieceId)];
+  if ('parentItemId' in p && 'intent' in p) return [boardTarget('completion', pieceTarget(p))];
   if ('fhincd' in p) return [...'parentItemId' in p ? [boardTarget('piece', p.parentItemId)] : [],
     ...'expectedOpIds' in p ? [boardTarget('minutes', p.fhincd, p.resourceCd)] : []];
   if ('fseibans' in p) return [...new Set([...p.fseibans, ...p.expectedSeibanOrder ?? []])].map(id => boardTarget('order', id, p.process));
@@ -143,15 +166,20 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     Object.assign(times, page.times);
     page.own?.forEach(key => own.add(key));
   }
-  op.operatedAt ??= operationTime(op.stamp);
+  op.operatedAt ??= editTime(op);
   const old = rows(base), now = rows(board);
-  const result: LatestSettings & { board: Board; retry: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, reason: op.error ?? 'version' };
+  const result: LatestSettings & { board: Board; retry: boolean; partial: boolean; conflicted: boolean; reason: string; pairs?: NonNullable<OutboxData['pairs']>[string] } = { ...latest, board, retry: false, partial: false, conflicted: false, reason: op.error ?? 'version' };
   const comparisons: NonNullable<Operation['comparisons']> = [];
   op.comparisons = comparisons;
+  let lost = false, already = false;
+  // Adding by due date: a seiban another terminal already registered is as wanted, so only the others can lose.
+  let lostAddition: boolean | undefined;
   const compare = (key: string, matches: boolean, needed = true) => {
     const serverTime = times[key] ?? null, operatedAt = op.operatedAt ?? null;
     // Edits leave this device in the order they were made, so its own change is always the earlier one.
     const accepted = needed && (serverTime == null ? matches : own.has(key) || (Number.isFinite(serverTime) && operatedAt != null && operatedAt > serverTime));
+    if (!needed) already = true;
+    else if (!accepted) lost = true;
     if (comparisons.length < 50) comparisons.push({ key, accepted, operatedAt, serverTime });
     return accepted;
   };
@@ -163,7 +191,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     canMoveUnless(id, new Set(movedBoardIds(before, current)), key);
   const expired = op.error === '再送期限超過';
   const invalid = op.error === '未確認の応答';
-  const stopped = invalid || (op.state === 'failed' && !expired && !regroupable(op) && !['401','403','404','408','429'].includes(op.error ?? ''));
+  const stopped = invalid || refusedByServer(op);
   if ('expectedMemberships' in p) result.pairs = (await getKioskGrindingPlanningBoardPairs()).pairs;
   if ('expectedOpIds' in p) result.minutes = await getKioskGrindingPlanningBoardResourceMinutes();
   if ('expectedMemberships' in p && !Array.isArray(result.pairs)) throw new Error('Invalid pairs');
@@ -171,8 +199,10 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
   if (stopped || (op.rebuildCount ?? 0) >= MAX_REBUILDS) {
     for (const key of keys.slice(0, 50)) compare(key, false, false);
     if (stopped) return result;
-    return { ...result, reason: 'rebuild limit' };
+    return { ...result, conflicted: true, reason: 'rebuild limit' };
   }
+  // Read only when the edit is given up.
+  result.conflicted = true;
   result.reason = 'unchanged or unavailable';
   if ('sourceRevision' in p) p.sourceRevision = board.sourceRevision;
   if ('laneRevisions' in p) {
@@ -193,6 +223,15 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     p.scopeDates = Object.fromEntries(dates);
     return result;
   }
+  // An unsent edit loses its anchor only to this terminal's own edits.
+  const ownAnchorLost = op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR';
+  // One item already as wanted does not speak for another that was dropped.
+  const left = (id: string) => !now.has(id) || (now.get(id)!.isCompleted && !old.get(id)?.isCompleted);
+  let dropped = 'placements' in p || ('items' in p && op.expected.items.some(({ itemId }) => left(itemId)));
+  // Only what the operator changed: a lane order or a move also carries every untouched row of its lane.
+  const movedIds = op.movedIds ?? ('movedIds' in p ? p.movedIds : undefined);
+  const edited = 'move' in p ? [p.move.itemId] : movedIds?.length ? movedIds : 'placements' in p || ('items' in p && !('resourceCd' in p)) ? op.targetIds : [];
+  const editedLeft = edited.some(id => old.has(id) && left(id));
   const decide = (): boolean => {
     if (isSettings(op)) return resolveSettings(op, saved, latest, times, comparisons, compare);
     if ('process' in p) {
@@ -202,19 +241,24 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
       p.expectedSeibanOrder = registered;
       p.expectedUncheckedFseibans = board.uncheckedFseibans;
       if ('fseibans' in p) {
-        const allowed = (id: string) => canMove(id, before, registered, boardTarget('order', id, p.process));
+        const refused: string[] = [];
+        const registeredSet = new Set(registered), beforeSet = new Set(before), wanted = new Set(p.fseibans);
+        const allowed = (id: string) => canMove(id, before, registered, boardTarget('order', id, p.process)) || !refused.push(id);
         // Several moved seibans keep a hidden one in its slot, so one whose number did not change was still moved.
         const moves = p.movedIds && p.movedIds.length > 1 ? p.movedIds : movedBoardIds(before, p.fseibans, p.movedIds);
-        const moved = moves.filter(id => allowed(id) && (registered.includes(id) || !before.includes(id)));
+        const moved = moves.filter(id => allowed(id) && (registeredSet.has(id) || !beforeSet.has(id)));
         if (p.movedIds) p.movedIds = moved;
-        if (p.addByDueDate) p.fseibans = moved.filter(id => !registered.includes(id));
-        else p.fseibans = reinsert(registered.filter(id => !before.includes(id) || p.fseibans.includes(id) || !allowed(id)), p.fseibans, moved, p.movedIds?.length ? before : undefined);
+        if (p.addByDueDate) lostAddition = refused.some(id => !registeredSet.has(id));
+        if (p.addByDueDate && moves.every(id => registeredSet.has(id))) { already = true; lost = false; }
+        if (p.addByDueDate) p.fseibans = moved.filter(id => !registeredSet.has(id));
+        else p.fseibans = reinsert(registered.filter(id => !beforeSet.has(id) || wanted.has(id) || !allowed(id)), p.fseibans, moved, p.movedIds?.length ? before : undefined);
         return p.addByDueDate ? !!p.fseibans.length : !equal(p.fseibans, registered);
       }
       const prior = p.expectedAlternatePartKeys ?? base.alternatePartKeys ?? [];
       p.expectedAlternatePartKeys = alternate;
       if (p.alternateOrder) {
-        const wanted = p.alternateOrder.keys.filter(k => alternate.includes(k));
+        const alternateSet = new Set(alternate);
+        const wanted = p.alternateOrder.keys.filter(k => alternateSet.has(k));
         const moved = movedBoardIds(prior, wanted, p.alternateOrder.movedIds).filter(k => canMove(k, prior, alternate, boardTarget('alternate', k, p.process)));
         p.alternateOrder = { keys: reinsert(alternate, wanted, moved, p.alternateOrder.movedIds?.length ? prior : undefined), expectedKeys: alternate, movedIds: moved.length ? moved : undefined };
         return !equal(p.alternateOrder.keys, alternate);
@@ -230,13 +274,15 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
       }
       if (p.alternateChange) {
         const change = p.alternateChange;
-        change.keys = change.keys.filter(k => keep(boardTarget('alternate', k, p.process), prior.includes(k), alternate.includes(k), change.checked));
+        const priorSet = new Set(prior), alternateSet = new Set(alternate);
+        change.keys = change.keys.filter(k => keep(boardTarget('alternate', k, p.process), priorSet.has(k), alternateSet.has(k), change.checked));
         return !!change.keys.length;
       }
       const next = new Set(board.uncheckedFseibans);
+      const unchecked = new Set(changes!.unchecked), checked = new Set(changes!.checked);
       for (const id of registered) {
-        const wanted = changes!.unchecked.includes(id);
-        if ((!wanted && !changes!.checked.includes(id)) || !keep(boardTarget('checks', id, p.process), !wanted, next.has(id), wanted)) continue;
+        const wanted = unchecked.has(id);
+        if ((!wanted && !checked.has(id)) || !keep(boardTarget('checks', id, p.process), !wanted, next.has(id), wanted)) continue;
         if (wanted) next.add(id); else next.delete(id);
       }
       p.uncheckedFseibans = [...next];
@@ -290,7 +336,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
       }
       if ('parentItemId' in p) {
         if ('intent' in p) {
-          const id = p.itemId ?? 'piece:' + p.pieceId;
+          const id = pieceTarget(p);
           const completed = (i?: Bar) => i && i.kind !== 'test' && p.opNo != null ? !!i.completedOpNos?.includes(p.opNo) : i?.isCompleted;
           if (!keep(boardTarget('completion', id), completed(old.get(id)), completed(now.get(id)), p.intent === 'complete')) return false;
         } else {
@@ -315,7 +361,7 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
         keep(boardTarget('pin', id), !!a.orderPinned, !!b.orderPinned, wanted);
     };
     if ('placements' in p) {
-      if (op.firstSentAt == null && op.error === 'STALE_PLANNING_BOARD_ANCHOR') return false;
+      if (ownAnchorLost) return false;
       for (const g of p.placements) {
         const before = lane(base, g.resourceCd), current = lane(board, g.resourceCd);
         const displaced = new Set(movedBoardIds(before, current));
@@ -347,7 +393,8 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
         // An override already placed arrivals in this lane. Count them as insertions, even at the visible end.
         const arriving = new Set(arrivals);
         const existing = arriving.size ? before.filter(id => !arriving.has(id)) : before;
-        const moved = (move ? [move.itemId] : movedBoardIds(existing, wanted, 'resourceCd' in p ? p.movedIds : undefined)).filter(id =>
+        const requested = move ? [move.itemId] : movedBoardIds(existing, wanted, 'resourceCd' in p ? p.movedIds : undefined);
+        const moved = requested.filter(id =>
           canMove(id, before, current) && (move || current.includes(id)));
         if (move) {
           const a = old.get(move.itemId), b = now.get(move.itemId);
@@ -360,6 +407,8 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
         if ('resourceCd' in p && p.movedIds) p.movedIds = moved;
         if ('resourceCd' in p && arrivals) p.arrivedIds = moved.filter(id => arriving.has(id));
         p.items = order.map(id => ({ ...ref(now.get(id)!), orderPinned: pins.get(id) }));
+        // Neither an unchanged pin nor another row of the lane says anything about the move.
+        if (requested.length) { already = moved.length === requested.length; dropped = false; }
         return order.length > 0 && (pins.size > 0 || ('resourceCd' in p && !!p.arrivedIds?.length) || !equal(order, current));
       }
       // Settle the machines first. A rank means nothing once the item stays on another machine.
@@ -495,7 +544,13 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
     p.expectedFirstProcessState = b.firstProcessState ?? null;
     return keep(boardTarget('first-process-arrival', id), before, p.expectedFirstProcessState, p.state);
   };
+  // The board already shows what the operator wanted. A missing row is no proof of a completion: a split or merge removes it too.
+  const reached = op.operationType === 'test-bar/delete' ? !now.has('test:' + op.payload.id)
+    : op.operationType === 'test-bar/restore' && now.has('test:' + op.payload.id);
   result.retry = decide();
+  result.partial = result.retry && !isSettings(op) && ((lostAddition ?? lost) || editedLeft);
+  const silent = (already && !dropped) || expired || isSettings(op) || ownAnchorLost;
+  result.conflicted = !reached && (lost || !silent);
   if (!result.retry) for (const c of comparisons) c.accepted = false;
   if (result.retry) result.reason = comparisons.some(c => !c.accepted) ? 'partial reapply' : 'reapply';
   else if (comparisons.length && result.reason === 'unchanged or unavailable') result.reason = 'no applicable changes';

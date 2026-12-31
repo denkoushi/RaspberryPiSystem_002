@@ -8,6 +8,15 @@ import org.junit.Test
 
 class GrindingRulesTest {
     @Test
+    fun completionAndUndoUseTheQueuedIdAndScanTimeOnRetry() {
+        for (action in listOf(GrindingAction.COMPLETE, GrindingAction.UNDO)) {
+            val entry = GrindingOperation("queued", action, "0012345678", "2026-01-01T09:00:00.123+09:00", historyId = "original")
+            assertEquals(mapOf("x-planning-board-operation-id" to "queued",
+                "x-planning-board-operated-at" to "1767225600123"), entry.completionHeaders())
+        }
+    }
+
+    @Test
     fun extractsExactlyTenAsciiDigitsAndPreservesLeadingZeroes() {
         assertEquals("0012345678", grindingOrderNumber(" 0012345678 "))
         for (invalid in listOf(null, "123456789", "00123456789", "AB0012345678", "００１２３４５６７８")) {

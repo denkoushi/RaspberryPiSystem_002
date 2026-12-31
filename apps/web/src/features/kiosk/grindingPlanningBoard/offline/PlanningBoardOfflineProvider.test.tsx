@@ -302,6 +302,33 @@ describe('PlanningBoardOfflineProvider', () => {
     await eventProbe(); await eventProbe();
     expect(current.snapshot.phase).toBe('offline');
   });
+  it('allows a 20s replacement read after 35s of successful probes', async () => {
+    mocks.board.mockReturnValue(new Promise(() => {}));
+    render(<PlanningBoardOfflineProvider config={config}><Harness /></PlanningBoardOfflineProvider>);
+    await flush();
+    await advance(35_000);
+    const commit = vi.fn();
+    current.registerRead('board', { read: () => new Promise(resolve => setTimeout(() => resolve('chosen'), 20_000)), commit });
+    await flush();
+    await advance(20_000);
+    expect(current.snapshot.phase).toBe('online');
+    expect(commit).toHaveBeenCalledWith('chosen');
+  });
+
+  it('goes offline after 15s without success despite a replacement read', async () => {
+    mocks.get.mockRejectedValue(new Error('offline'));
+    mocks.board.mockReturnValue(new Promise(() => {}));
+    mocks.aux.mockReturnValue(new Promise(() => {}));
+    render(<PlanningBoardOfflineProvider config={config}><Harness /></PlanningBoardOfflineProvider>);
+    await flush();
+    await advance(10_000);
+    current.registerRead('board', { read: mocks.board, commit: mocks.commit });
+    await flush();
+    expect(mocks.board).toHaveBeenCalledTimes(2);
+    await advance(5_000);
+    expect(current.snapshot.phase).toBe('offline');
+  });
+
   it('aborts a hanging refresh at forty-five seconds despite successful probes and ignores its later result', async () => {
     await offline(); mocks.get.mockResolvedValue(capacity);
     let finish!: (value: string) => void; let signal!: AbortSignal;

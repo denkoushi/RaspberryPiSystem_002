@@ -2,7 +2,7 @@ import { isAxiosError } from 'axios';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
-import { useDeleteHaizenPlacement, useHaizenOverview, useHaizenShelves, useHaizenUnplacedParts } from '../../api/hooks/haizen-overview';
+import { useDeleteHaizenPlacement, useHaizenOverview, useHaizenShelves } from '../../api/hooks/haizen-overview';
 import { buildHaizenDueRows, buildHaizenUnplacedRows, formatHaizenBranch, haizenNewest } from '../../features/kiosk/haizen/haizenDueRows';
 import { HaizenListTableRow } from '../../features/kiosk/haizen/HaizenListTableRow';
 import { formatHaizenClock, formatHaizenPlacedAt, haizenRowKey, isHaizenRowHit, matchesHaizenSearch, normalizeHaizenSearch, parseHaizenSpeech, searchKinds, timeSincePlaced } from '../../features/kiosk/haizen/haizenSearch';
@@ -32,7 +32,6 @@ const MemoHaizenListTableRow = memo(HaizenListTableRow);
 const UNREGISTERED_SHELF_LABEL = '棚マスタ未登録';
 
 export function KioskHaizenPage() {
-  const overview = useHaizenOverview();
   const master = useHaizenShelves();
   const [size, setSize] = useState<InventoryThumbnailSize>('medium');
   const [viewMode, setViewMode] = useState<'card' | 'list'>('card');
@@ -40,7 +39,7 @@ export function KioskHaizenPage() {
   const location = useLocation();
   const [selectedCode, setSelectedCode] = useState<string | null>((location.state as { shelf?: string } | null)?.shelf ?? null);
   const includeUnplaced = viewMode === 'list' && listOrder === 'due' && !selectedCode;
-  const unplaced = useHaizenUnplacedParts(includeUnplaced);
+  const overview = useHaizenOverview(includeUnplaced ? 'due' : 'placed');
   const [search, setSearch] = useState<HaizenSearch>({ kind: 'fseiban', text: '' });
   const query = normalizeHaizenSearch(search.text) ? search : null;
   const deletion = useDeleteHaizenPlacement();
@@ -51,7 +50,7 @@ export function KioskHaizenPage() {
   const hideTooltip = useCallback(() => { clearTimeout(tooltipTimer.current); setTooltip(null); }, []);
   const [toast, setToast] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
-  const rows = overview.data?.rows ?? emptyRows;
+  const rows = overview.data?.placed.items ?? emptyRows;
   useEffect(() => {
     hideTooltip();
     window.addEventListener('scroll', hideTooltip, true);
@@ -92,7 +91,7 @@ export function KioskHaizenPage() {
   const hitIds = useMemo(() => new Set(hits.map(row => haizenRowKey(row))), [hits]);
   const hitShelves = useMemo(() => new Set(hits.map(row => row.shelfCodeRaw)), [hits]);
   const visibleShelves = shelves.filter(shelf => !query || hitShelves.has(shelf.shelfCodeRaw));
-  const unplacedRows = useMemo<HaizenListRow[]>(() => (includeUnplaced ? buildHaizenUnplacedRows(unplaced.data ?? []) : []), [includeUnplaced, unplaced.data]);
+  const unplacedRows = useMemo<HaizenListRow[]>(() => (includeUnplaced ? buildHaizenUnplacedRows(overview.data?.unplaced?.items ?? []) : []), [includeUnplaced, overview.data?.unplaced?.items]);
   const orderedListRows = useMemo<HaizenListRow[]>(() => listOrder === 'shelf'
     ? shelves.flatMap(shelf => grouped.byShelf.get(shelf.shelfCodeRaw) ?? [])
     : listOrder === 'due'
@@ -115,6 +114,10 @@ export function KioskHaizenPage() {
       setConfirmId(null);
       setToast(`「${row.fhinmei || '品名未登録'}」を消しました`);
     } catch (error) {
+      if (isAxiosError(error) && error.response?.status === 409) {
+        setConfirmId(null);
+        void overview.refetch();
+      }
       const message = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
       setToast(message || (error instanceof Error ? error.message : '消せませんでした'));
     }
@@ -135,7 +138,7 @@ export function KioskHaizenPage() {
   }, [toast]);
   const updatedAt = Math.min(overview.dataUpdatedAt, master.dataUpdatedAt);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- データ更新時だけ現在時刻を取り直す
-  const now = useMemo(() => Date.now(), [overview.dataUpdatedAt, unplaced.dataUpdatedAt]);
+  const now = useMemo(() => Date.now(), [overview.dataUpdatedAt]);
   const unavailable = !overview.data || !master.data;
   return <section className={`${invSurface} [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-inv-cyan`}>
     <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
@@ -176,7 +179,7 @@ export function KioskHaizenPage() {
       <Link to="/kiosk/inventory/haizen/materials" className={invButtonGhost}>納期と材料</Link>
     </nav>
     {voice.error && <p role="alert" className="text-inv-red">{voice.error}。番号を入力してください。</p>}
-    {(overview.isError || master.isError || (includeUnplaced && unplaced.isError)) && <div role="alert" className="flex items-center gap-3 text-inv-red">配膳情報を更新できません。{!unavailable && '前回取得した情報を表示しています。'}<button type="button" className={invButton} onClick={() => { void overview.refetch(); void master.refetch(); if (includeUnplaced) void unplaced.refetch(); }}>再読込</button></div>}
+    {(overview.isError || master.isError) && <div role="alert" className="flex items-center gap-3 text-inv-red">配膳情報を更新できません。{!unavailable && '前回取得した情報を表示しています。'}<button type="button" className={invButton} onClick={() => { void overview.refetch(); void master.refetch(); }}>再読込</button></div>}
     {overview.data?.truncated && <p role="status" className="text-inv-muted">最新3,000件のみ表示しています。検索結果と空き表示は取得した範囲です。</p>}
     {query && <div role="status" className="flex shrink-0 flex-wrap items-center gap-3 rounded-[14px] border border-inv-cyan bg-inv-cyan/10 px-4 py-2">
       <span className="text-sm text-inv-muted">{searchKinds[query.kind]}</span><strong className="font-mono text-2xl text-inv-cyan">{query.kind === 'machineName' ? normalizeMachineName(query.text) : query.text}</strong><span>を含む {hits.length + unplacedHits.length} 件 ・ {hitShelves.size} 棚</span><button type="button" className={`${invButton} ml-auto`} onClick={clearSearch}>やめる</button>
@@ -192,16 +195,17 @@ export function KioskHaizenPage() {
           {items.length === 0 && <p className="py-12 text-center text-inv-muted">空き — この棚には何も置かれていません</p>}
           {items.map(row => {
             const siblings = [...new Set((grouped.byOrder.get(row.manufacturingOrderBarcodeRaw) ?? []).filter(other => other.branchNo !== row.branchNo && other.shelfCodeRaw !== row.shelfCodeRaw).map(other => other.shelfCodeRaw))];
+            const confirmationKey = haizenRowKey(row) + ':' + row.updatedAt;
             return <article key={haizenRowKey(row)} aria-label={`${row.fhinmei || '品名未登録'} 分配${formatHaizenBranch(row.branchNo)}`} className={`${invCard} grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-4 gap-y-2 bg-inv-s2 px-4 py-3 ${isHaizenRowHit(hitIds, row) ? 'border-2 border-inv-cyan' : ''}`}>
               <h3 className="break-words text-[22px] font-black">{row.fhinmei || '品名未登録'}</h3>
               <div className="text-right text-sm tabular-nums text-inv-muted"><strong className="text-2xl text-inv-text">{timeSincePlaced(row.updatedAt, now)}</strong><br /><time dateTime={row.updatedAt}>{formatHaizenPlacedAt(row.updatedAt)}</time></div>
               <Link className={`${invButton} h-12`} to={`/kiosk/inventory/haizen/trail?order=${encodeURIComponent(row.manufacturingOrderBarcodeRaw)}`}><TrailIcon />足取り</Link>
-              <button type="button" aria-label="消す" disabled={deletion.isPending} className="flex h-12 w-12 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s1 text-xl text-inv-muted hover:border-inv-red hover:text-inv-red disabled:opacity-40" onClick={() => setConfirmId(haizenRowKey(row))}>🗑</button>
+              <button type="button" aria-label="消す" disabled={deletion.isPending} className="flex h-12 w-12 items-center justify-center rounded-xl border border-inv-line2 bg-inv-s1 text-xl text-inv-muted hover:border-inv-red hover:text-inv-red disabled:opacity-40" onClick={() => setConfirmId(confirmationKey)}>🗑</button>
               <dl className="col-span-full flex flex-wrap gap-x-5 gap-y-2">
                 {([['fseiban', '製番', row.fseiban], ['fhincd', '品番', row.fhincd], ['machineName', '機種名', normalizeMachineName(row.machineName)], ['order', '製造オーダー', row.manufacturingOrderBarcodeRaw], ['branch', '分配', formatHaizenBranch(row.branchNo)]] as const).map(([kind, label, value]) => <div key={kind} className="flex items-baseline gap-2"><dt className="text-sm text-inv-muted">{label}</dt><dd className="break-all font-mono text-lg font-bold">{isHaizenRowHit(hitIds, row) && query?.kind === kind ? <mark className="rounded bg-inv-cyan px-1 text-inv-cyan-ink">{value || '—'}</mark> : value || '—'}</dd></div>)}
               </dl>
               {siblings.length > 0 && <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-inv-muted">分けて置いた残りは{siblings.map(code => <button type="button" key={code} className={invButtonGhost} onClick={() => openShelf(code)}>{haizenShelfName(shelfByCode.get(code) ?? { shelfCodeRaw: code })}</button>)}</div>}
-              {confirmId === haizenRowKey(row) && <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-inv-line pt-2">
+              {confirmId === confirmationKey && <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-inv-line pt-2">
                 <strong className="mr-auto text-inv-red">この品物を消しますか？</strong>
                 <button type="button" className={invButtonDanger} disabled={deletion.isPending} onClick={() => void deleteItem(row)}>🗑 消す</button>
                 <button type="button" className={invButton} disabled={deletion.isPending} onClick={() => setConfirmId(null)}>やめる</button>

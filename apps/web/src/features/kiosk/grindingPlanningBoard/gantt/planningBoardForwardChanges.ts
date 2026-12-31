@@ -4,10 +4,10 @@ import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import { planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortMixedPlanningBoardLane, sortPlanningBoardResources } from '../sortGrindingPlanningBoardItems';
 
-import { laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
+import { alternateMovable, laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
 import { replayForwardReadiness } from './planningBoardForwardFillers';
 import { changeMembership, linkPart, lowerBound, positionOf, sortLanes } from './planningBoardForwardMembership';
-import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, canUseLaneIndex, forwardCompletedOnly, jstDay, nextWorkingStart, planningBoardLaneHeader, scheduleForward } from './planningBoardGanttLayout';
 import { sameGanttValue } from './planningBoardGanttSharing';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
@@ -210,7 +210,7 @@ function alternateOrder(lane: Lane, change: Change, options: GanttLayoutOptions)
   if (!block.block.length) return mixed;
   const turns = known ? replace(block.block, before, item) : block.block;
   if (known) lane.block = { ...block, block: turns };
-  const movable = (bar: Bar) => movableAlternatePiece(bar, resource) && isVisibleByArrival(bar, !!options.arrivalFilterEnabled);
+  const movable = (bar: Bar) => alternateMovable(bar, resource, item => isVisibleByArrival(item, !!options.arrivalFilterEnabled));
   let order = mixed, checked = 0, unchecked = 0;
   for (let i = 0; i < mixed.length; i++) {
     if (!movable(mixed[i]!)) continue;
@@ -406,9 +406,8 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
       if (bar.tone === 'late') lateCount++;
       if (bar.waitFrom != null) connectors.push({ start: bar.waitFrom, end: bar.start! });
     }
-    groups.set(resource, { key: resource, label: resource, resource,
-      category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined,
-      rows: [{ key: resource, label: resource, detail: '', flagged: false, bars, connectors }] });
+    groups.set(resource, { ...planningBoardLaneHeader(resource, options),
+      rows: [{ key: resource, label: resource, detail: '', bars, flagged: false, connectors }] });
   }
   for (const [key, group] of groups) if (!lanes.has(key) && group.rows[0]!.bars.length) {
     const row = group.rows[0]!;
@@ -417,7 +416,7 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
     else groups.set(key, { ...group, rows: [{ ...row, bars: [], connectors: [] }] });
   }
   if (forwardQueue && forwardQueue.length !== offset) forwardQueue = forwardQueue.slice(0, offset);
-  const completedOnly = !!(options.items.length || options.testBars?.length) && !lanes.size;
+  const completedOnly = forwardCompletedOnly(options, lanes.size);
   return { ...previous, completedOnly, groups: [...groups.values()], start, end: Math.min(previous.today + 400, end), lateCount, forwardQueue };
 }
 
@@ -521,7 +520,7 @@ function refreshItems(state: PlanningBoardLayoutState & { index: Index }, update
 }
 
 export function planningBoardLayoutState(previous: PlanningBoardLayoutState | null, options: GanttLayoutOptions): PlanningBoardLayoutState {
-  const forward = options.mode === 'forward' && options.view === 'resource' && options.allocation === 'alternate' && !options.laneOrder && !!options.now;
+  const forward = canUseLaneIndex(options);
   if (previous?.index && forward) {
     let keys: ReturnType<typeof planningBoardSortKeys> | undefined;
     const order = (a: Item, b: Item) => {

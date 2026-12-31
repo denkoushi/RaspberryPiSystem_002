@@ -1,12 +1,12 @@
 import { ProjectionCache } from './projection-cache.js';
 import { isSourceUnchanged, readSourceSnapshot } from './planning-source-delta.js';
-import { surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
+import { firstProcessArrivalResolver, surfaceFields, findLslhSurface, findPlacementByProductNo, findLatestVerifyMatchByProductNo } from './arrival-lookups.js';
 import { boardLaneRevisions, resourceProcess, resourceSeibanOrder } from './lane-revisions.js';
 import { readScheduleRowPresence } from '../schedule-row-presence.service.js';
 import { readMissingStandardHoursBoardRows } from '../missing-standard-hours-process.js';
 import { readPlanningTestBars } from './test-bars.js';
 import { findDepartmentMasterEntries } from '../../department-master/department-master-lookup.js';
-import { findWaitingPlanningPairItemIds, planningPairPartners, readPlanningPairs } from './pairs.js';
+import { findWaitingPlanningPairItemIds, pairArrivalKey, planningPairPartners, readPlanningPairs } from './pairs.js';
 import { readScheduleSourceExcludedFseibans, withScheduleSourceWhere } from './schedule-source.js';
 import { getGrindingPlanningBoardResourceMinutes } from '../grinding-planning-board-resource-minutes.service.js';
 import { Prisma } from '@prisma/client';
@@ -28,7 +28,7 @@ import { resolveLeaderboardMaterializedWinnersWithGenerationCache } from '../lea
 import { buildProductionScheduleDashboardBaseWhereWithMaterializedMaxProductNoWinners } from '../row-resolver/max-product-no-winner-materialization.js';
 import { readGrindingPlanningBoardLoadSummary } from '../grinding-planning-board-load-summary.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../seiban-machine-display-names.service.js';
-import { planningPlantScope, resolveFirstProcessState, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningState, type ReusablePlanningPayload, uniqueFseibans, valueAsString } from './shared.js';
+import { planningPlantScope, type PlanningBoardPlant, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, asRowData, isCategoryResource, progressMapToRecord, type DbClient, type PlanningSnapshotPayload, type PlanningState, type ReusablePlanningPayload, uniqueFseibans, valueAsString } from './shared.js';
 import { attachPlanningBoardCompletionBlinks, readUndismissedMountSeibans } from './mount-write.js';
 import { readPlanningResourceCandidates } from './source.js';
 import { preparePlanningSource, readMovedSource } from './planning-source-cache.js';
@@ -38,6 +38,7 @@ import { MAX_REUSABLE_PLANNING_PAYLOADS, REUSABLE_PLANNING_PAYLOAD_TTL_MS, fallb
 import { readAsOf } from './read-as-of.js';
 import { includesCutting, projectCurrentBoard, type SavedLaneProjection } from './project-board.js';
 import { boardFields } from './board-fields.js';
+import { pageVersions } from './board-versions.js';
 
 export { getGrindingPlanningBoardLoad } from './read-load.js';
 
@@ -425,7 +426,7 @@ async function readArrivalFields(page: readonly GrindingPlanningBoardItem[], sit
       return { materialArrivalByPart, outsourcedByItemId, manualArrivals, firstProcessArrivals, lslhSurface, destinations };
     })()
   ]);
-  const firstProcessByKey = new Map(firstProcessArrivals.map((arrival) => [arrival.itemKey, arrival]));
+  const resolveArrival = await firstProcessArrivalResolver(page, firstProcessArrivals, prisma, verifyMatchByProductNo);
   const manualArrivalDates = new Map<string, string>();
   for (const arrival of manualArrivals) {
     const date = arrival.arrivalDate.toISOString().slice(0, 10);
@@ -436,32 +437,25 @@ async function readArrivalFields(page: readonly GrindingPlanningBoardItem[], sit
     const arrival = materialArrivalByPart.get(materialArrivalLookupKey(item.fseiban, item.fhincd));
     const placement = placementByProductNo.get(item.productNo.trim());
     const isFirstProcess = arrivalById.get(item.itemId)?.isFirstProcess ?? false;
-    const ownManual = isFirstProcess ? firstProcessByKey.get(item.itemId) : undefined;
-    const parentManual = isFirstProcess && item.parentItemId ? firstProcessByKey.get(item.parentItemId) : undefined;
-    const manual = ownManual && parentManual && parentManual.recordedAt > ownManual.recordedAt ? parentManual : ownManual ?? parentManual;
     const verifiedAt = verifyMatchByProductNo.get(item.productNo.trim());
-    const latestPlacedAt = placement?.shelves.reduce<Date | null>((latest, s) => { const d = new Date(s.placedAt); return !latest || d > latest ? d : latest; }, null);
-    const firstProcessState = resolveFirstProcessState(manual, latestPlacedAt, verifiedAt);
-    const firstProcessArrived = firstProcessState === 'arrived' ? true : firstProcessState === 'excluded' ? false
-      : Boolean(placement) || verifiedAt != null || (arrival?.status !== 'unordered' && arrival?.status !== 'ordered');
+    const firstProcessState = isFirstProcess ? resolveArrival(item).state : null;
     const outsourced = outsourcedByItemId.get(item.itemId) ?? 'none';
+    const unmarkedFirstArrived = outsourced === 'pending' ? Boolean(placement) || verifiedAt != null : outsourced === 'done' ||
+      Boolean(placement) || verifiedAt != null || (arrival?.status !== 'unordered' && arrival?.status !== 'ordered');
+    const firstProcessArrived = firstProcessState === 'arrived' ? true : firstProcessState === 'excluded' ? false : unmarkedFirstArrived;
     const ownArrivalDate = manualArrivalDates.get(item.itemId) ?? '';
     const parentArrivalDate = (item.parentItemId && manualArrivalDates.get(item.parentItemId)) || '';
     const manualArrivalDate = (ownArrivalDate > parentArrivalDate ? ownArrivalDate : parentArrivalDate) || null;
     const manuallyArrived = isFirstProcess ? firstProcessState === 'arrived' : manualArrivalDate !== null;
-    const arrivedWithoutManual = outsourced === 'pending' ? Boolean(placement) : (arrivalById.get(item.itemId)?.arrived ?? true);
-    let arrived = isFirstProcess ? firstProcessArrived : manuallyArrived || arrivedWithoutManual;
-    if (outsourced === 'pending') {
-      arrived = manuallyArrived || Boolean(placement) || (isFirstProcess && verifiedAt != null);
-    } else if (outsourced === 'done' && isFirstProcess) {
-      arrived = firstProcessState !== 'excluded';
-    }
+    const arrivedWithoutManual = isFirstProcess ? unmarkedFirstArrived
+      : outsourced === 'pending' ? Boolean(placement) : (arrivalById.get(item.itemId)?.arrived ?? true);
+    const arrived = isFirstProcess ? firstProcessArrived : manuallyArrived || arrivedWithoutManual;
     return {
       isFirstProcess,
       firstProcessState,
       lslhSurface: lslhSurface.productNos.has(item.productNo.trim()) || lslhSurface.fhincds.has(item.fhincd),
       ...surfaceFields(item.processOrder, lslhSurface.stepsByProductNo.get(item.productNo.trim()), destinations),
-      arrived, manualArrivalDate, ...(isFirstProcess ? {} : { arrivedWithoutManual }), // lets the kiosk show a cancel before the next read
+      arrived, manualArrivalDate, ...(isFirstProcess && firstProcessState === null ? {} : { arrivedWithoutManual }), // lets the kiosk show a cancel before the next read
       ...(arrival ? { materialArrivalStatus: arrival.status,
         ...(arrival.basis === 'part' ? { materialArrivalBasis: arrival.basis } : {}) } : {}),
       ...(placement ? { placement } : {})
@@ -496,11 +490,19 @@ async function preparePageFields(siteKey: string, items: GrindingPlanningBoardIt
     batch.forEach((item, i) => enriched.set(item.itemId, fields[i]!));
   }
   const withArrival = (item: GrindingPlanningBoardItem) => ({ ...item, ...enriched.get(item.itemId)! });
-  const waiting = findWaitingPlanningPairItemIds(pairItems.map(withArrival), counterpartItems.map(withArrival), partners);
+  const counterparts = counterpartItems.map(withArrival);
+  const waiting = findWaitingPlanningPairItemIds(pairItems.map(withArrival), counterparts, partners);
+  // The kiosk cannot see a completed counterpart that has arrived, so it must not recompute waiting for that pair.
+  const hiddenArrived = new Set(counterparts.filter(item => item.isCompleted && item.arrived !== false)
+    .map(item => pairArrivalKey(item, item.fhincd.trim())));
   return async (page: GrindingPlanningBoardItem[]) => {
     const remaining = await readArrivalFields(page.filter(item => !enriched.has(item.itemId)), siteKey, perf);
     let i = 0;
-    return page.map(item => ({ ...(enriched.get(item.itemId) ?? remaining[i++]!), waitingForPair: waiting.has(item.itemId) }));
+    return page.map(item => {
+      const pairPartCode = partners.size && isPairMember(item) ? partners.get(item.fhincd.trim()) : undefined;
+      return { ...(enriched.get(item.itemId) ?? remaining[i++]!), waitingForPair: waiting.has(item.itemId),
+        ...(pairPartCode && !hiddenArrived.has(pairArrivalKey(item, pairPartCode)) ? { pairPartCode } : {}) };
+    });
   };
 }
 
@@ -592,7 +594,7 @@ export const readBoardForChanges = (params: PlanningPayloadRequest, perf: Planni
   return { ...rows, fields: await boardFields(params, payload, context, undefined) };
 });
 
-type BoardPageRequest = PlanningPayloadRequest & { cursor?: number; pageSize?: number; snapshotId?: string };
+type BoardPageRequest = PlanningPayloadRequest & { boardVersions?: boolean; cursor?: number; pageSize?: number; snapshotId?: string };
 
 export const getGrindingPlanningBoard = (params: BoardPageRequest) => asTerminalRead(() => readBoardPage(params));
 
@@ -611,6 +613,7 @@ async function readBoardPage(params: BoardPageRequest): Promise<GrindingPlanning
   perf.flush({ snapshotReused: Boolean(params.snapshotId), itemCount: orderedItems.length, fseibanCount: selected.length });
   return {
     ...fields,
+    ...(params.boardVersions && { boardVersions: pageVersions(page, additions, cursor === 0 ? fields : undefined) }),
     snapshotId,
     nextCursor: cursor + page.length < orderedItems.length ? String(cursor + page.length) : null
   };

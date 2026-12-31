@@ -5,7 +5,6 @@ import { resetSelfInspectionMachineBoardScheduleRowCaches } from '../../self-ins
 import { activeSelfInspectionSessionWhere, assertSelfInspectionSessionActive } from '../../self-inspection-invalidation-errors.js';
 import { loadParticipantSummariesBySessionIds } from '../../self-inspection-participant-names.query.js';
 import { getSelfInspectionRegistrationPolicy } from '../../self-inspection-registration-policy.service.js';
-import { registrationPolicyForSession } from '../measurement-actor-authentication.js';
 import {
   entrySlotLabelFromKind,
   isSessionCompletionReady,
@@ -15,6 +14,7 @@ import {
 } from '../../self-inspection-config.js';
 import { partMeasurementTemplateFullInclude } from '../../part-measurement-template-include.js';
 import { confirmedEntriesCountSelect, confirmedWhere } from '../entry-persistence-status.js';
+import { growActiveFullSelfInspectionSessions } from '../full-count-growth.js';
 import {
   assertAllEntriesHaveRegistration,
   assertAllEntriesReviewReady,
@@ -224,6 +224,8 @@ export async function approveSelfInspectionOutOfToleranceReview(
     },
     _count: { select: confirmedEntriesCountSelect }
   } as const;
+  // 指示数の取り込みの途中でも、増えた分を検査せずに完了させない(session-completion.ts と同じ)
+  await growActiveFullSelfInspectionSessions(prisma, sessionId);
   const session = await prisma.$transaction(async (tx) => {
     await lockSessionRow(tx, sessionId);
     const existing = await tx.selfInspectionSession.findUnique({
@@ -240,11 +242,7 @@ export async function approveSelfInspectionOutOfToleranceReview(
     });
     if (pendingCount === 0) throw new ApiError(409, '承認待ちの公差外測定値がありません');
     assertSessionEntryCountWritable(existing);
-    const registrationPolicy = await registrationPolicyForSession(
-      tx,
-      await getSelfInspectionRegistrationPolicy(tx),
-      sessionId
-    );
+    const registrationPolicy = await getSelfInspectionRegistrationPolicy(tx);
     const templateConfig = templateConfigFromTemplate(existing.template);
     if (
       !isSessionCompletionReady(

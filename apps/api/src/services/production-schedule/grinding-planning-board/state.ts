@@ -24,7 +24,7 @@ export const fallbackPlanningSnapshotStore = createInMemoryLeaderboardShellSnaps
 });
 // Retain completed payloads independently of cursor TTL, isolated per store.
 export { REUSABLE_PLANNING_PAYLOAD_TTL_MS } from './planning-cache-snapshot.js';
-// Startup warms 3 categories × 2 plants per site; four sites in production (2026-12) need 24.
+// Startup warms 3 categories × 2 plants per site with devices (one site in production, 2026-12); the rest is for the lists terminals open.
 export const MAX_REUSABLE_PLANNING_PAYLOADS = 32;
 export const reusablePlanningPayloads = new WeakMap<LeaderboardShellSnapshotStore, Map<string, ReusablePlanningPayload>>();
 

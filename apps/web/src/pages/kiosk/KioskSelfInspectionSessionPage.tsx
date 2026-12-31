@@ -2,9 +2,10 @@ import clsx from 'clsx';
 
 import { useKioskConfig } from '../../api/hooks';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { DEFAULT_UNSAVED_NAVIGATION_MESSAGE } from '../../features/navigation/useUnsavedChangesGuard';
 import { InspectionDrawingCanvas, InspectionDrawingPointSummaryList, InspectionDrawingValuePanel, inspectionDrawingCanvasColumnClassName } from '../../features/part-measurement/inspection-drawing';
 import { SelfInspectionAutosaveBadge } from '../../features/part-measurement/SelfInspectionAutosaveBadge';
-import { buildSelfInspectionEntryDraft, selfInspectionEntryPageForEntryIndex } from '../../features/part-measurement/selfInspectionEntryDraft';
+import { buildSelfInspectionEntryDraft, listDirtySelfInspectionEntryIndices, selfInspectionEntryPageForEntryIndex } from '../../features/part-measurement/selfInspectionEntryDraft';
 import { SelfInspectionEntrySlotSelector } from '../../features/part-measurement/SelfInspectionEntrySlotSelector';
 import { SelfInspectionFingerInput } from '../../features/part-measurement/SelfInspectionFingerInput';
 import { SelfInspectionInspectorJudgementPanel } from '../../features/part-measurement/SelfInspectionInspectorJudgementPanel';
@@ -40,7 +41,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     handleSelectPointManual, zoom, fitGeneration, focusRequest, handleUserScroll, drawingPanelPhase,
     drawingLoadError, registration, requireMeasuringInstrumentTag, selectedEntryIndex,
     inspectorSlotStates, selectedInspectorSlotNotice, draftAutosaveStatus, draftAutosaveAtLabel,
-    entryIndexPage, setEntryIndexPage, consumeNextBlurGuideAdvance, flushAutosave,
+    entryIndexPage, setEntryIndexPage, markUserStarted, consumeNextBlurGuideAdvance, flushAutosave,
     handleUserEntrySelect, setSelectedEntryIndex, setActionError,
     setDraftValuesByEntryIndex,
     selectedInspectorSlotBlocked, setInspectorJudgementsByValueId, goToNextPointManual,
@@ -55,10 +56,21 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
     requestSelectedOutOfToleranceAcknowledgement, usesInspectorFinalJudgement,
     pendingInspectorJudgementValues, selectedInspectorDraft, selectedInspectorJudgements,
     isSavingEntry, inspectorActionsBlocked, saveInspectorJudgements, saveActionState,
-    persistCurrentEntry, completeActionState, completeActionHint, completeSession,
+    persistCurrentEntry, isPersistingEntry, completeActionState, completeActionHint, completeSession,
     measurementStatusOverrides,
   } = useSelfInspectionSessionActions(sessionContext, pathFor(KIOSK_SELF_INSPECTION_LIST_PATH));
   const isLeaveLocked = useSelfInspectionLeaveLock(isSavingEntry);
+  const backToList = () => {
+    if (session) {
+      const dirty = listDirtySelfInspectionEntryIndices(
+        session, sessionContext.draftValuesByEntryIndex, sessionContext.savedDraftByEntryIndex
+      );
+      if (session.entries.some(entry => entry.persistenceStatus === 'confirmed' && dirty.includes(entry.entryIndex)) &&
+          !window.confirm(DEFAULT_UNSAVED_NAVIGATION_MESSAGE)) return;
+    }
+    flushAutosave();
+    navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH));
+  };
 
   if (!resolvedSessionId && resolveMutation.isPending) {
     return <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-900 text-white">セッション作成中…</div>;
@@ -128,7 +140,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
           fitToView();
         }}
         onResumeGuide={resumeGuided}
-        onBackToList={() => navigate(pathFor(KIOSK_SELF_INSPECTION_LIST_PATH))}
+        onBackToList={backToList}
         backDisabled={isLeaveLocked}
         onReset={isInspectorMode ? undefined : () => setResetPhase('destructive')}
         resetDisabled={resetDisabled}
@@ -213,6 +225,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
               blocked={fingerInputBlocked}
               point={selectedPoint}
               item={selectedItem}
+              onOpen={markUserStarted}
               onCommit={onFingerCommit}
             />
           )}
@@ -304,7 +317,7 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
             }}
           />
 
-          <div className="shrink-0">
+          <div className="shrink-0" onPointerDownCapture={isSessionInputLocked ? undefined : markUserStarted} onInputCapture={markUserStarted}>
             <InspectionDrawingValuePanel
               point={selectedPoint}
               savedTemplateItem={selectedItem ?? undefined}
@@ -366,12 +379,13 @@ export function KioskSelfInspectionSessionPage(props: SelfInspectionSessionPageP
                   type="button"
                   size="actionCompact"
                   data-save-button
+                  aria-label="入力を保存"
                   disabled={!saveActionState.enabled}
                   highlighted={saveActionState.enabled}
                   onPointerDownCapture={consumeNextBlurGuideAdvance}
                   onClick={() => void persistCurrentEntry()}
                 >
-                  入力を保存
+                  {isPersistingEntry ? '保存中' : '入力を保存'}
                 </SelfInspectionKioskButton>
                 <SelfInspectionKioskButton
                   type="button"

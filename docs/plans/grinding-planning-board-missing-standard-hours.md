@@ -47,6 +47,14 @@ Schedule ingest currently recalculates external completion separately; missing-p
 
 Use a distinct `missing-standard-hours:` prefix for itemId and sourceRowId, and retain donor ID only internally. This prevents generic row completion from targeting the donor. Materialize the resource-existence part of condition 5 during sync to keep board reads bounded; category remains a read policy. Missing markers participate in unknown counts, never duration totals. Keep them out of the per-part own-minute editor too: borrowed quantities must not inflate its estimated lot time. Keep their seiban registered during automatic completion pruning while any eligible missing marker is incomplete.
 
+2026-12-30 — In forward machine lanes, place missing-hours markers before the first order with a later due date, or at the next working moment after the last order.
+Show them as narrow tags above the bars and combine overlapping tags.
+This display change preserves order sequence, scheduled times and saved data.
+Recount late markers using their displayed times.
+
+2026-12-31 — Later processes of the same part do not wait for a missing-hours marker in the forward schedule. They wait for the process before it, if any.
+A marker without a rank sits at the end of its machine lane, so waiting for it delayed the next process by the whole lane, and nobody can move a marker.
+
 ## Outcomes & Retrospective
 
 Local implementation and requested focused validation are complete. The initial worktree was clean; all final changes are this task. No commit, push, stash, reset, checkout, rebase, migration application or production access occurred. Known limit: deleting a process in SCAW without a subsequent mail status leaves its marker until schedule/status evidence changes. Integration, migration application and production deployment remain unperformed.

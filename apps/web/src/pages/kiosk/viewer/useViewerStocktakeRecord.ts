@@ -26,7 +26,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
   const saving = useRef(false);
   const target = targets.find(record => record.id === selectedId);
   const photoError = useStocktakePhotoUploads().error;
-  const countError = useStocktakeCountSave().error;
+  const countSave = useStocktakeCountSave();
   const mailError = useStocktakeMailSend().error;
 
   function open(id: string | null, nextPicker: typeof picker = null) {
@@ -148,7 +148,7 @@ export function useViewerStocktakeRecord(targets: StocktakeTargetDto[], onNotice
     });
   }
 
-  return { target, picker, setPicker, scan, setScan, scanSlip, busy, error: error ?? photoError ?? countError ?? mailError,
+  return { countsUnsaved: targets.some(row => countSave.unsaved(row.id)), target, picker, setPicker, scan, setScan, scanSlip, busy, error: error ?? photoError ?? countSave.error ?? mailError,
     clearError: () => { setError(undefined); clearStocktakePhotoError(); clearStocktakeCountError(); clearStocktakeMailError(); },
     open, beginRecord, pickShelf, pickPart, run, saveTarget, updateTargets, mergeCount, remove };
 }

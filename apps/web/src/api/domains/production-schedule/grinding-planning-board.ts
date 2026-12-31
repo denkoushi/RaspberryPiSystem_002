@@ -18,6 +18,7 @@ import { GRINDING_PLANNING_BOARD_MAX_PAGE_SIZE, boardHeaders, type BoardRequestI
   GrindingPlanningBoardOverridesResponse, GrindingPlanningBoardPlacementsRequest,
   GrindingPlanningBoardResponse,
   GrindingPlanningBoardLoadResponse,
+  GrindingPlanningBoardChangesRequest, GrindingPlanningBoardChangesResponse,
   GrindingPlanningBoardView,
   GrindingPlanningBoardOverridesRequest,
   GrindingPlanningBoardMountTimingRequest,
@@ -152,30 +153,45 @@ export type KioskGrindingPlanningBoardQuery = {
   category: GrindingPlanningBoardCategory;
   view: GrindingPlanningBoardView;
   fseibans?: readonly string[];
+  boardVersions?: 1;
   cursor?: number;
   pageSize?: number;
   snapshotId?: string;
   completionFilter?: 'all' | 'complete' | 'incomplete';
 };
 
+function boardFilters(params: KioskGrindingPlanningBoardQuery) {
+  return {
+    ...(params.plant == null ? {} : { plant: params.plant }),
+    ...(params.dueSource == null ? {} : { dueSource: params.dueSource }),
+    ...(params.scheduleSource == null ? {} : { scheduleSource: params.scheduleSource }),
+    category: params.category,
+    view: params.view,
+    includeLoad: false,
+    ...(params.includePieces == null ? {} : { includePieces: params.includePieces }),
+    ...(params.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
+    ...(params.fseibans && params.fseibans.length > 0 ? { fseibans: params.fseibans.join(',') } : {}),
+    ...(params.completionFilter == null ? {} : { completionFilter: params.completionFilter })
+  };
+}
+
+export async function getKioskGrindingPlanningBoardChanges(params: KioskGrindingPlanningBoardQuery, body: GrindingPlanningBoardChangesRequest, signal?: AbortSignal) {
+  const { data } = await api.post<GrindingPlanningBoardChangesResponse>(
+    '/kiosk/production-schedule/grinding-planning-board/changes', body, { params: boardFilters(params), signal }
+  );
+  return data;
+}
+
 export async function getKioskGrindingPlanningBoard(params: KioskGrindingPlanningBoardQuery) {
   const { data } = await api.get<GrindingPlanningBoardResponse>('/kiosk/production-schedule/grinding-planning-board', {
     params: {
-      ...(params.plant == null ? {} : { plant: params.plant }),
-      ...(params.dueSource == null ? {} : { dueSource: params.dueSource }),
-      ...(params.scheduleSource == null ? {} : { scheduleSource: params.scheduleSource }),
-      category: params.category,
-      view: params.view,
-      includeLoad: false,
-      ...(params.includePieces == null ? {} : { includePieces: params.includePieces }),
-      ...(params.includeMountedSeibans ? { includeMountedSeibans: true } : {}),
-      ...(params.fseibans && params.fseibans.length > 0 ? { fseibans: params.fseibans.join(',') } : {}),
+      ...boardFilters(params),
+      ...(params.boardVersions && { boardVersions: params.boardVersions }),
       ...(params.cursor == null ? {} : { cursor: params.cursor }),
       // Board-wide fields are read from the first page only.
       ...(params.cursor ? { boardFields: 'first' } : {}),
       ...(params.pageSize == null ? {} : { pageSize: params.pageSize }),
-      ...(params.snapshotId == null ? {} : { snapshotId: params.snapshotId }),
-      ...(params.completionFilter == null ? {} : { completionFilter: params.completionFilter })
+      ...(params.snapshotId == null ? {} : { snapshotId: params.snapshotId })
     }
   });
   return data;

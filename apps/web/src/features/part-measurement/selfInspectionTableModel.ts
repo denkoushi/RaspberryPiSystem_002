@@ -365,9 +365,7 @@ export function presentSelfInspectionCandidateRow(
 ): SelfInspectionTableRow {
   const resourceLabel = formatSelfInspectionResourceLabel(candidate.resourceCd, resourceNameMap);
   const resourceName = formatSelfInspectionResourceName(candidate.resourceCd, resourceNameMap);
-  const progressLabel = candidate.status === 'in_progress'
-    ? `進捗 入力中 / 指示数 ${candidate.plannedQuantity ?? '—'}`
-    : `進捗 未開始 / 指示数 ${candidate.plannedQuantity ?? '—'}`;
+  const progressLabel = `進捗 ${selfInspectionStatusLabel(candidate.status)} / 指示数 ${candidate.plannedQuantity ?? '—'}`;
   const metadata = formatSelfInspectionMetadata({
     productNo: candidate.productNo,
     resourceCd: candidate.resourceCd,

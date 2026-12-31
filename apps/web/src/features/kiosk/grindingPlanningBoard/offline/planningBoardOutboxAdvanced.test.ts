@@ -742,4 +742,110 @@ it('checks a later minutes edit even after the original values return', async ()
   expect(send).not.toHaveBeenCalled();
   expect(stored!.decisions![0].comparisons).toMatchObject([{ serverTime: 30, accepted: false }]);
 });
+
+it.each([['PIECE_LIMIT_EXCEEDED', 400], ['PIECE_QUANTITY_CONFLICT', 400], ['COMPLETED_PIECE', 409], [undefined, 400],
+  ['SESSAKU_PIECES_CREATE_DISABLED', 403]] as const)('tells once, before dropping it, that the server refused a split with %s (%i)', async (errorCode, status) => {
+  const refused = vi.fn(), error = { response: { status, data: { errorCode } } };
+  const store = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
+  await store().enqueue({ ...base, operationType: 'piece/split', payload: { ...piece, quantities: [1, 1] }, targetIds: ['i'] });
+  send.mockRejectedValueOnce(error);
+  await store().replay();
+  expect(refused.mock.calls.map(call => call[1])).toEqual([{ error }]);
+  await store().replay();
+  await store().replay();
+  expect(refused).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(stored?.operations).toEqual([]);
+});
+
+it.each([['401', { response: { status: 401 } }], ['429', { response: { status: 429 } }], ['500', { response: { status: 500 } }],
+  ['a lost connection', new Error('network')]] as const)('tells nothing and keeps the edit to send again after %s', async (_name, error) => {
+  const refused = vi.fn();
+  const store = createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
+  await store.enqueue({ ...base, operationType: 'piece/split', payload: { ...piece, quantities: [1, 1] }, targetIds: ['i'] });
+  send.mockRejectedValueOnce(error);
+  await store.replay();
+  expect(refused).not.toHaveBeenCalled();
+  expect(stored?.operations).toHaveLength(1);
+});
+
+it('tells nothing about a refused setting', async () => {
+  const refused = vi.fn();
+  const store = createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
+  await store.enqueue({ ...base, operationType: 'resource-capacity', payload: { expectedSettingsVersion: 1, dailyHoursByResource: {}, runsThroughBreaksResources: [] }, targetIds: [] });
+  send.mockRejectedValueOnce({ response: { status: 400, data: {} } });
+  await store.replay();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(refused).not.toHaveBeenCalled();
+});
+
+const stale = { response: { status: 409, data: { errorCode: 'STALE_SESSAKU_PIECES' } } };
+const unsplit = { ...piece, parentItemId: 'i' };
+const bar = { ...base.board.items[0], originalResourceCd: 'A', orderPinned: false, isCompleted: false };
+const three = ['i', 'j', 'k'].map(itemId => ({ ...bar, itemId }));
+const pins = { operationType: 'pins', payload: { ...guard, pinned: true, items: [{ itemId: 'i', itemRevision: 'v1', overrideVersion: 1 }, { itemId: 'j', itemRevision: 'v1', overrideVersion: 1 }] } };
+const reorder = { operationType: 'resource-order', payload: { ...guard, resourceCd: 'A', movedIds: ['k'],
+  items: ['k', 'i', 'j'].map(itemId => ({ itemId, itemRevision: 'v1', overrideVersion: 1, orderPinned: false })) } };
+const split: PlanningBoardOperationRequest = { operationType: 'piece/split', payload: { ...unsplit, quantities: [1, 1] } };
+it.each([
+  ['the row is gone', split, [], {}, stale, 1, 1],
+  ['the row is gone, though this edit is the later one', split, [], { [boardTarget('piece', 'i')]: 1 }, stale, 1, 1],
+  ['another terminal changed it later', split, base.board.items, { [boardTarget('piece', 'i')]: Number.MAX_SAFE_INTEGER }, stale, 1, 1],
+  ['the board already has the wanted value', { operationType: 'piece/completion', payload: done }, [{ ...base.board.items[0], isCompleted: true }], {}, stale, 0, 1],
+  ['the test bar is already deleted', { operationType: 'test-bar/delete', payload: { id: 'x', ...guard, expectedVersion: 1 } }, [], {}, { response: { status: 409, data: { errorCode: 'STALE_TEST_BAR' } } }, 0, 1],
+  ['the test bar is already restored', { operationType: 'test-bar/restore', payload: { id: 'x', ...guard, expectedVersion: 1 } }, [{ ...base.board.items[0], itemId: 'test:x', kind: 'test' }], {}, stale, 0, 1],
+  ['the piece left the board before its completion', { operationType: 'piece/completion', payload: done }, [], {}, stale, 1, 1],
+  ['the row was split before its completion', { operationType: 'completion', payload: { rowId: 'r', itemId: 'i', itemRevision: 'v1', overrideVersion: 1, intent: 'complete', expectedCompleted: false } }, [{ ...base.board.items[0], itemId: 'piece:a', parentItemId: 'i', quantity: 1 }], { [boardTarget('completion', 'i')]: 1 }, stale, 1, 1],
+  ['only a neighbour in the lane was completed', reorder, [2, 3, 1].map((alternateRank, i) => ({ ...three[i], alternateRank, isCompleted: i === 1 })), { [boardTarget('order', 'k')]: 1 }, stale, 0, 1],
+  ['the seiban is already added', { operationType: 'seiban-order', payload: { process: 'cutting', ...guard, fseibans: ['S'], expectedSeibanOrder: [], addByDueDate: true, movedIds: ['S'] } }, base.board.items, {}, stale, 0, 1],
+  ['the checked part left the board', { operationType: 'seiban-checks', payload: { process: 'cutting', ...guard, uncheckedFseibans: [], alternateMove: { key: '["S","gone"]', host: 'S', keys: ['["S","gone"]'] } } }, base.board.items, {}, stale, 1, 1],
+  ['every item is already pinned', pins, three.map(item => ({ ...item, orderPinned: true })), {}, stale, 0, 1],
+  ['one item is already pinned and the other is gone', pins, [{ ...three[0], orderPinned: true }], {}, stale, 1, 1],
+  ['the moved item went to another machine', reorder, three.map(item => item.itemId === 'k' ? { ...item, effectiveResourceCd: 'B' } : item), { [boardTarget('order', 'k')]: 1 }, stale, 1, 1],
+  ['the resend saves it', split, base.board.items, {}, stale, 0, 2],
+  ['the reply is unconfirmed', split, [], {}, undefined, 0, 0]
+] as const)('tells a conflict only when the edit lost to another change: %s', async (_name, request, items, times, error, told, sent) => {
+  const refused = vi.fn();
+  const store = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
+  const own = 'items' in request.payload ? { ...base, board: { ...base.board, items: three } } as unknown as Confirmed : base;
+  await store().enqueue({ ...own, ...request as PlanningBoardOperationRequest, targetIds: ['i'] });
+  vi.mocked(api.get).mockResolvedValue({ data: { ...base.board, category: 'cutting', items } });
+  vi.mocked(api.post).mockResolvedValue({ data: { siteKey: 's', serverTime: Date.now(), times } });
+  send.mockRejectedValueOnce(error).mockResolvedValue({ ...guard, items: [] });
+  if (!error) Object.assign(stored!.operations[0], { state: 'failed', error: '未確認の応答', unreadableCount: 10 });
+  for (let i = 0; i < 3; i++) await store().replay();
+  expect(refused.mock.calls.map(call => call[1])).toEqual(Array(told).fill('conflict'));
+  expect(stored?.operations).toEqual([]);
+  expect(send).toHaveBeenCalledTimes(sent);
+});
+
+const later = { [boardTarget('pin', 'j')]: Number.MAX_SAFE_INTEGER };
+const move = { operationType: 'resource-move', payload: { ...guard, move: { itemId: 'i', itemRevision: 'v1', overrideVersion: 1, resourceCd: 'A', expectedMountedResourceCd: null },
+  items: ['j', 'k', 'i'].map(itemId => ({ itemId, itemRevision: 'v1', overrideVersion: 1 })) } };
+const addByDueDate = { operationType: 'seiban-order', payload: { process: 'cutting', movedIds: ['S', 'T'], sourceRevision: 's0', expectedUncheckedFseibans: [], fseibans: ['S', 'T'], addByDueDate: true } };
+it.each([
+  ['one item lost and the rest is sent', pins, three, later, 1, ['partial']],
+  ['one item is already as wanted', pins, three.map(item => ({ ...item, orderPinned: item.itemId === 'j' })), {}, 1, []],
+  ['rebuilt twice without losing more', pins, three, later, 2, ['partial']],
+  ['one item was completed on another terminal', pins, three.map(item => ({ ...item, isCompleted: item.itemId === 'j' })), {}, 2, ['partial']],
+  ['one item left the board', pins, three.filter(item => item.itemId !== 'j'), {}, 2, ['partial']],
+  ['only a neighbour of the moved item was completed', reorder, three.map(item => ({ ...item, isCompleted: item.itemId === 'i' })), {}, 1, []],
+  ['only another row of the lane the item moved to was completed', move, three.map(item => ({ ...item, isCompleted: item.itemId === 'j' })), {}, 1, []],
+  ['one seiban to add is already registered', addByDueDate, base.board.items, { [boardTarget('order', 'S', 'cutting')]: Number.MAX_SAFE_INTEGER }, 1, []]
+] as const)('tells that only part was saved: %s', async (_name, request, items, times, rebuilds, told) => {
+  const refused = vi.fn();
+  const store = () => createPlanningBoardOutbox('d', { writeSplitRecord, send, changed: vi.fn(), canSend: async () => true, current: () => true, refused });
+  await store().enqueue({ ...base, board: { ...base.board, items: three } as unknown as Confirmed['board'], ...request as unknown as PlanningBoardOperationRequest, targetIds: ['i', 'j'] });
+  vi.mocked(api.get).mockResolvedValue({ data: { ...base.board, category: 'cutting', items } });
+  vi.mocked(api.post).mockResolvedValue({ data: { siteKey: 's', serverTime: Date.now(), times } });
+  for (let i = 0; i < rebuilds; i++) send.mockRejectedValueOnce(stale);
+  send.mockResolvedValue({ ...guard, items: [] });
+  for (let i = 0; i < 3; i++) {
+    for (const op of stored!.operations) op.retryAt = undefined; // skip the backoff between rebuilds
+    await store().replay();
+  }
+  expect(refused.mock.calls.map(call => call[1])).toEqual(told);
+  expect(stored?.operations).toEqual([]);
+  expect(send).toHaveBeenCalledTimes(rebuilds + 1);
+});
 });

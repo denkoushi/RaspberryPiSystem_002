@@ -49,6 +49,11 @@ describe('PartMeasurementTemplatesPage', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it('lets the scope selector shrink below the width of its longest option', () => {
+    renderPage();
+    expect(screen.getByRole('combobox', { name: /登録スコープ/ })).toHaveClass('min-w-0');
+  });
+
   it('blocks label saves after the initial request fails', async () => {
     vi.mocked(getInspectionDrawingMeasurementLabelSettings).mockRejectedValueOnce(new Error('network'));
     renderPage();

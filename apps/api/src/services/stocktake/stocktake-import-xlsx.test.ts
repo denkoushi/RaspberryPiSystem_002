@@ -19,7 +19,7 @@ vi.mock('../../lib/prisma.js', () => ({
   prisma: { $transaction: mocks.transaction }
 }));
 
-import { importStocktakeTargetsFromXlsx, parseStocktakeXlsx } from './stocktake-import.js';
+import { importStocktakeTargets, importStocktakeTargetsFromXlsx, parseStocktakeXlsx } from './stocktake-import.js';
 
 const header = ['機種名', '製番', '品目番号', '数量', '数量', '数量'];
 
@@ -72,6 +72,27 @@ describe('parseStocktakeXlsx', () => {
   });
 });
 
+describe('importStocktakeTargets', () => {
+  const row = { line: 2, fseiban: 'ab1', fhincd: 'p-1', quantity: '3', machineName: 'M', partName: 'Part' };
+
+  it('reports both the invalid quantity and the repeated key without writing', async () => {
+    mocks.transaction.mockClear();
+    const result = await importStocktakeTargets([{ ...row, quantity: '1.5' }, { ...row, line: 3, fseiban: 'AB1' }]);
+    expect(result).toEqual({ added: 0, updated: 0, errors: [
+      { line: 2, reason: '個数は整数で入力してください' },
+      { line: 3, reason: '同じ製番・品番の行がすでにあります' }
+    ] });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('maps a commit conflict to a retryable 409', async () => {
+    mocks.transaction.mockRejectedValueOnce(Object.assign(new Error(), {
+      name: 'DriverAdapterError', cause: { kind: 'TransactionWriteConflict' }
+    }));
+    await expect(importStocktakeTargets([row])).rejects.toMatchObject({ statusCode: 409 });
+  });
+});
+
 describe('importStocktakeTargetsFromXlsx', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -110,7 +131,7 @@ describe('importStocktakeTargetsFromXlsx', () => {
     ]);
     const result = await importStocktakeTargetsFromXlsx([{ line: 8, fseiban: 'AB1', fhincd, quantity: 8 }]);
     expect(result).toEqual({ added: ids.length ? 0 : 1, updated: ids.length ? 1 : 0, errors: [] });
-    expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'Serializable', timeout: 60_000 });
+    expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'ReadCommitted', timeout: 60_000 });
     if (ids.length) {
       expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
         where: { id: { in: ids } }, data: { listed: true, quantity: 8, partName: '部品', machineName: '機種A', sortOrder: 0 }

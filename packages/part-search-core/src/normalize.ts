@@ -98,8 +98,11 @@ export const PART_SEARCH_KANA_FOLD_TRANSLATION = {
   to: 'かきくけこさしすせそたちつてとはひふへほはひふへほうゝカキクケコサシスセソタチツテトハヒフヘホハヒフヘホウワヰヱヲヽ'
 } as const;
 
+const SPACING_VOICE_MARKS = '゛゜';
+const SPACING_VOICE_MARK_PATTERN = new RegExp(`[${SPACING_VOICE_MARKS}]`, 'g');
+
 /** 長音と、分離した濁点・半濁点（結合文字、全角、半角）。 */
-export const PART_SEARCH_KANA_FOLD_DELETE = 'ーｰ\u3099\u309a゛゜ﾞﾟ';
+export const PART_SEARCH_KANA_FOLD_DELETE = `ーｰ\u3099\u309a${SPACING_VOICE_MARKS}ﾞﾟ` as const;
 
 const KANA_FOLD_MAP = new Map([...PART_SEARCH_KANA_FOLD_TRANSLATION.from]
   .map((ch, i) => [ch, [...PART_SEARCH_KANA_FOLD_TRANSLATION.to][i]]));
@@ -156,6 +159,11 @@ export function toPartSearchComparable(value: string): string {
   return [...katakanaToHiragana(value.normalize('NFKC'))].map(toComparableChar).join('').toUpperCase();
 }
 
+/** 独立した濁点・半濁点を除いてから NFKC にする（NFKC はそれらを空白＋結合文字に変えるため）。 */
+export function normalizeNfkcWithoutSpacingVoiceMarks(input: string): string {
+  return input.replace(SPACING_VOICE_MARK_PATTERN, '').normalize('NFKC');
+}
+
 /**
  * 部品名検索用の正規化（表記ゆれ吸収の前処理）。
  * DB ILIKE とクライアント剪定で同一の前提にする。
@@ -168,7 +176,7 @@ export function toPartSearchComparable(value: string): string {
  * - 濁点・半濁点・長音を吸収（DB `translate` と対）
  */
 export function normalizePartSearchQuery(input: string): string {
-  let s = input.normalize('NFKC').trim();
+  let s = normalizeNfkcWithoutSpacingVoiceMarks(input).trim();
   s = replaceHiraganaYoonWithKatakana(s);
   s = mapSmallKanaToOrdinary(s);
   s = hiraganaToKatakana(s);

@@ -104,7 +104,7 @@ Web 側は `/signage`(表示)、`/signage-lite`(軽量表示)、`/admin/signage`
 - 画像表示は `feh` です。
 - `signage-lite-update.timer`(起動 1 分後から 30 秒ごと)が、端末のキーを付けて `/api/signage/current-image` を取得し、メモリ上の `/run/signage` に保存します。
 - `signage-lite-watchdog.timer`(1 分ごと)は、画像が 120 秒より古ければ更新を実行し、失敗すれば表示サービスを再起動します。
-- `signage-daily-reboot.timer` が毎日 3:00 に再起動します。
+- `signage-daily-reboot.timer` が毎週火曜 3:00 に再起動します。
 - 配備中は保守中の画面を表示します。サーバーの証明書の公開鍵を固定して接続します(`client_server_cert_pin` ロール)。
 
 根拠: `infrastructure/ansible/roles/signage/`、`infrastructure/ansible/group_vars/signage.yml`

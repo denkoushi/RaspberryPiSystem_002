@@ -42,6 +42,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 const nfc = vi.hoisted(() => ({ event: null as NfcEvent | null }));
 const handCamera = vi.hoisted(() => vi.fn());
+const drawing = vi.hoisted(() => ({ url: null as string | null }));
 vi.mock('../../features/part-measurement/useSelfInspectionHandCamera', () => ({
   useSelfInspectionHandCamera: handCamera
 }));
@@ -92,7 +93,7 @@ vi.mock('../../features/part-measurement/usePartMeasurementDrawingBlobUrl', asyn
   const actual = await vi.importActual<
     typeof import('../../features/part-measurement/usePartMeasurementDrawingBlobUrl')
   >('../../features/part-measurement/usePartMeasurementDrawingBlobUrl');
-  return { ...actual, usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: null, error: null }) };
+  return { ...actual, usePartMeasurementDrawingBlobUrl: () => ({ blobUrl: drawing.url, error: null }) };
 });
 
 const timestamp = '2026-10-01T00:00:00.000Z';
@@ -264,6 +265,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(timestamp));
     nfc.event = null;
+    drawing.url = null;
     serverSession = buildSession();
     queryClient = new QueryClient({
       defaultOptions: {
@@ -432,7 +434,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     it.each(['session', 'entry', 'point', 'blocked', 'missing'])('clears board and gesture on %s without remounting video', async (change) => {
       const point = templateItemToDrawingPoint(numericItem);
       const props = {
-        scopeKey: 's:0', blocked: false, point, item: numericItem, onCommit: vi.fn()
+        scopeKey: 's:0', blocked: false, point, item: numericItem, onOpen: vi.fn(), onCommit: vi.fn()
       };
       const changed = {
         ...props,
@@ -452,6 +454,7 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
       fireEvent.click(screen.getByText('ON'));
       const video = view.container.querySelector('video');
       fistThenPalm();
+      expect(props.onOpen).toHaveBeenCalledTimes(1);
       frame(document.querySelector('[data-finger-value="9.88"]'), 0.15);
       view.rerender(tree(changed));
       expect(view.container.querySelector('video')).toBe(video);
@@ -599,6 +602,28 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
     expect(apiMocks.resolveSession).toHaveBeenCalledWith(Object.fromEntries(params));
     expect(screen.getByText('開始できません')).toBeInTheDocument();
     expect(apiMocks.getSession).not.toHaveBeenCalled();
+  });
+
+  it('入力欄に触れた後に図面の用意ができても、表示中の測定点が変わらない', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const originalScrollTo = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = () => {};
+    serverSession.template.visualTemplate = {
+      drawingImageRelativePath: 'drawing.png'
+    } as SelfInspectionSessionDetailDto['template']['visualTemplate'];
+    nfc.event = { uid: 'employee-tag', timestamp };
+    const view = renderPage();
+    await settle();
+    const input = screen.getByRole('textbox', { name: /測定値/ });
+    fireEvent.pointerDown(input);
+    fireEvent.change(input, { target: { value: '10.05' } });
+    drawing.url = 'blob:drawing';
+    view.rerender(pageTree());
+    await settle();
+    expect(document.querySelector('img[src="blob:drawing"]')).not.toBeNull();
+    expect(screen.getByRole('textbox', { name: /測定値/ })).toHaveValue('10.05');
+    expect(screen.queryByRole('group', { name: '管用ネジの判定' })).toBeNull();
+    Element.prototype.scrollTo = originalScrollTo;
   });
 
   it('creates an entry with numeric text and a PASS judgement, then disables save', async () => {
@@ -794,6 +819,73 @@ describe('KioskSelfInspectionSessionPage characterization', () => {
         { templateItemId: 'thread', judgementResult: 'PASS' }
       ]
     });
+  });
+
+  it('audit: requires fresh acknowledgement for a changed NG value after switching slots', async () => {
+    const first = buildEntry('10.20');
+    first.values[0] = { ...first.values[0], reviewStatus: 'PENDING', outOfToleranceAcknowledgedAt: timestamp };
+    serverSession = {
+      ...buildSession(first), selfInspectionMode: 'full', plannedQuantity: 2,
+      expectedEntryCount: 2, requiredEntryCount: 2
+    };
+    apiMocks.getSession.mockImplementation(async (_, options) => ({
+      ...serverSession, focusedEntry: options?.entryIndex === 1 ? null : first
+    }));
+    await openAuthenticated();
+    expect(screen.getByText('公差外で確認済み')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: /測定値/ }), { target: { value: '10.30' } });
+    expect(screen.getByRole('button', { name: '入力を保存' })).toBeDisabled();
+    fireEvent.click(screen.getByTitle('2'));
+    await settle();
+    expect(screen.getByTitle('2')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTitle('1'));
+    await settle();
+    expect(screen.getByDisplayValue('10.30')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.updateEntry).not.toHaveBeenCalled();
+  });
+
+  it('audit: protects an unsaved correction when returning to the list', async () => {
+    serverSession = buildSession(buildEntry());
+    await openAuthenticated();
+    enterMeasurements('10.06');
+    expect(screen.getByText('下書き 未同期')).toBeInTheDocument();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '一覧へ' }));
+      await settle();
+      expect(apiMocks.updateEntry).not.toHaveBeenCalled();
+      expect(screen.queryByRole('heading', { name: '自主検査' })).not.toBeInTheDocument();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it('still confirms a pending correction after the five-second leave lock expires', async () => {
+    serverSession = buildSession(buildEntry());
+    let fail!: (reason: Error) => void;
+    apiMocks.updateEntry.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    await openAuthenticated();
+    enterMeasurements('10.06');
+    fireEvent.click(screen.getByRole('button', { name: '入力を保存' }));
+    await settle();
+    expect(apiMocks.updateEntry).toHaveBeenCalledOnce();
+    const back = screen.getByRole('button', { name: '一覧へ' });
+    expect(back).toBeDisabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5001); });
+    expect(back).toBeEnabled();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      fireEvent.click(back);
+      expect(confirm).toHaveBeenCalledOnce();
+      await act(async () => { fail(new Error('offline')); });
+      await settle();
+      expect(screen.getByRole('button', { name: '入力を保存' })).toBeEnabled();
+      expect(within(screen.getByRole('list', { name: '測定点一覧' })).getByRole('button', { name: /外径/ })).toHaveTextContent('10.06');
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
   it('autosaves acknowledgement on a reopened draft without changing its measurement', async () => {

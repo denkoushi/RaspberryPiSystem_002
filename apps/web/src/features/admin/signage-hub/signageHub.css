@@ -149,7 +149,7 @@
 /* ---- 3 列 ---- */
 .signage-hub .sh-body {
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr) 384px;
+  grid-template-columns: var(--sh-body-columns, 264px minmax(0, 1fr) 384px);
   gap: 20px;
   flex: 1;
   min-height: 0;
@@ -711,8 +711,8 @@
 }
 
 /* ---- データボード（/admin/data-boards） ---- */
-.signage-hub.sh-boards .sh-body {
-  grid-template-columns: 288px minmax(0, 1fr) 420px;
+.signage-hub.sh-boards {
+  --sh-body-columns: 288px minmax(0, 1fr) 420px;
 }
 .signage-hub .sh-board-item {
   display: flex;
@@ -1275,7 +1275,7 @@
 }
 .signage-hub .sh-playlist-rows {
   gap: 6px;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   margin: 0 -6px;

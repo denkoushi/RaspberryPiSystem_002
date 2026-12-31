@@ -5,7 +5,7 @@ import { normalizeDueDateInput } from '../productionSchedule/dueManagement';
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { projectedDate, protectedProcessingTypes } from './offline/planningBoardOutboxTestBars';
 import { planningBoardItemResource } from './planningBoardItemResource';
-import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardHeldBackMessage, planningBoardReadFailedMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { DuePickerState, FeedbackKind, PendingDueScopeUpdate } from './planningBoardPageModel';
 import type { PlanningBoardAllocation } from './types';
@@ -17,7 +17,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 function refreshedDueScopeItems(data: NonNullable<ReturnType<typeof useKioskGrindingPlanningBoardProgressive>['data']>, fseiban: string) {
   const items = data.items.filter((item) => item.fseiban === fseiban);
   const lanes = new Set(items.map((item) => planningBoardItemResource(item) ?? '未設定'));
-  return { items, laneRevisions: data.laneRevisions && Object.fromEntries(Object.entries(data.laneRevisions).filter(([cd]) => lanes.has(cd))) };
+  return { dueBoard: data, items, laneRevisions: data.laneRevisions && Object.fromEntries(Object.entries(data.laneRevisions).filter(([cd]) => lanes.has(cd))) };
 }
 
 type Options = {
@@ -103,8 +103,8 @@ export function usePlanningBoardDueActions({
       setDueError(null);
       notify('最新状態を取得しました。対象を選び直して再適用してください。', 'success');
     } catch {
-      setDueError('最新状態を取得できませんでした。再試行してください。');
-      notify('最新状態を取得できませんでした。再試行してください。', 'error');
+      setDueError(planningBoardReadFailedMessage);
+      notify(planningBoardReadFailedMessage, 'error');
     }
   // Preserve the original dependencies; the page supplies stable React setters and refs.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,7 +113,9 @@ export function usePlanningBoardDueActions({
   const commitDueDate = useCallback((nextDueDate: string) => {
     if (!(localOperationEnabled ? gate.attemptLocal() : gate.attempt())) return;
     const current = duePickerState;
-    if (!current || current.fseiban !== dueDetailIdentityRef.current || dueDetailQuery.data?.alternate.fseiban !== current.fseiban || allocation === 'original' || writeBlocked || hasPendingSeiban(current.fseiban)) return;
+    if (!current || current.fseiban !== dueDetailIdentityRef.current || dueDetailQuery.data?.alternate.fseiban !== current.fseiban || allocation === 'original') return;
+    if (writeBlocked) return notify(planningBoardReadFailedMessage, 'error');
+    if (localOperationEnabled && hasPendingSeiban(current.fseiban)) return;
     const pendingUpdate: PendingDueScopeUpdate = { fseiban: current.fseiban, scope: current.scope, dueDate: nextDueDate,
       baseScopeRevision: current.snapshot.scopeRevision, responseScopeRevision: null };
     const detail = dueDetailQuery.data.alternate;
@@ -136,16 +138,17 @@ export function usePlanningBoardDueActions({
         if (!mounted.current || generation !== gate.generation()) return {};
         setPendingDueScope((pending) => pending?.fseiban === current.fseiban
           ? { ...pending, responseScopeRevision: result.scopeRevision } : pending);
-        // Refresh both views before this seiban becomes editable again.
-        const [detail, board] = await Promise.allSettled([dueDetailQuery.refetch(), refetchBoard()]);
+        // Refresh both views before this seiban becomes editable again. A closed detail is read again when it opens.
+        const detailOpen = dueDetailIdentityRef.current === current.fseiban;
+        const [detail, board] = await Promise.allSettled([detailOpen ? dueDetailQuery.refetch() : undefined, refetchBoard()]);
         if (!mounted.current || generation !== gate.generation()) return {};
         const detailFailed = detail.status === 'rejected' || detail.value?.isError;
         const boardFailed = board.status === 'rejected' || board.value?.isError;
         if (mounted.current && dueDetailIdentityRef.current === current.fseiban) {
           setDueConflict(Boolean(detailFailed || boardFailed));
-          setDueError(detailFailed || boardFailed ? '最新状態を取得できませんでした。再試行してください。' : null);
+          setDueError(detailFailed || boardFailed ? planningBoardReadFailedMessage : null);
         }
-        return { awaitItemRefresh: Boolean(boardFailed),
+        return { dueItems: result.items, awaitItemRefresh: Boolean(boardFailed),
           ...(board.status === 'fulfilled' && !board.value?.isError && board.value?.data
             ? refreshedDueScopeItems(board.value.data, current.fseiban) : {}) };
       },
@@ -158,13 +161,13 @@ export function usePlanningBoardDueActions({
         setPendingDueScope((pending) => pending?.fseiban === current.fseiban ? null : pending);
         if (dueDetailIdentityRef.current !== current.fseiban) return;
         const message = planningBoardWriteErrorMessage(error, '納期を保存できませんでした。時間をおいて再試行してください。');
-        setDueError(message === planningBoardStaleWriteMessage ? null : message);
+        setDueError(isPlanningBoardHeldBackMessage(message) ? null : message);
       }
     });
     if (accepted) { setPendingDueScope(pendingUpdate); setDuePickerState(null); }
   // Preserve the original dependencies; the page supplies stable React setters and refs.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gate, localOperationEnabled, allocation, refetchBoard, dueDetailQuery, duePickerState, enqueueWrite, updateDueScope, writeBlocked, hasPendingSeiban]);
+  }, [gate, localOperationEnabled, allocation, refetchBoard, dueDetailQuery, duePickerState, enqueueWrite, updateDueScope, writeBlocked, hasPendingSeiban, notify]);
 
   return { openDueDetail, closeDueDetail, openDuePicker, refreshDueDetail, commitDueDate };
 }

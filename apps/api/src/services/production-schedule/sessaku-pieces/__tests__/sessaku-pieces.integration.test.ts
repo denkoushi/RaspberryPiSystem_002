@@ -1,4 +1,5 @@
 import { url } from './sessaku-pieces.test-database.js';
+import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from '../../order-assignment/production-schedule-parent-row-lock.service.js';
 import { replaceSameModelResourceGroups } from '../../same-model-resource-groups.service.js';
 import pg from 'pg';
 import * as laneWrites from '../piece-lane-writes.js';
@@ -11,7 +12,7 @@ import { getGrindingPlanningBoardResourceCapacity } from '../../grinding-plannin
 import { getResourceCategoryPolicy, isProductionScheduleCuttingResourceCd } from '../../policies/resource-category-policy.service.js';
 import { readScheduleRowPresence } from '../../schedule-row-presence.service.js';
 import { isSourceUnchanged, readSourceSnapshot } from '../../grinding-planning-board/planning-source-delta.js';
-import { readAutoSplitSites } from '../auto-unit-split.scheduler.js';
+import { readAutoSplitChanges, readAutoSplitSites } from '../auto-unit-split.scheduler.js';
 import { autoUnitSplitCandidates, autoSplitSessakuUnits, AUTO_UNIT_SPLIT_BUDGET_MS } from '../auto-unit-split.service.js';
 import { updateGrindingPlanningBoardResourcePartMinutes, getGrindingPlanningBoardResourceMinutes, updateGrindingPlanningBoardResourceMinutesSource } from '../../grinding-planning-board-resource-minutes.service.js';
 import Fastify from 'fastify';
@@ -29,7 +30,7 @@ import { getGrindingPlanningBoardDueScope, updateGrindingPlanningBoardDueScope }
 import { createPlanningTestBar } from '../../grinding-planning-board/test-bars.js';
 import { readPlanningSnapshotGenerationDetails, readPlanningSnapshotGenerationToken } from '../../grinding-planning-board/state.js';
 import { canReuseRows } from '../../grinding-planning-board/planning-source-cache.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../../lib/prisma.js';
@@ -52,6 +53,7 @@ import { CsvDashboardIngestor } from '../../../csv-dashboard/csv-dashboard-inges
 import { calculateProductionScheduleDataHash, PRODUCTION_SCHEDULE_LOGICAL_KEY_COLUMNS } from '../../row-resolver/index.js';
 import { readGrindingPlanningBoardLoadSummary } from '../../grinding-planning-board-load-summary.js';
 import { enrichRowsWithProcessArrival } from '../../process-arrival.service.js';
+import { boardTarget } from '@raspi-system/shared-types';
 import type { GrindingPlanningBoardItem, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 import { correctnessSplitLimits, describeDatabase, reader, state, store, key, board, parent, split, complete, quantity, external, setCuttingOrder, registerSessakuPieceHooks, productionLot } from './sessaku-pieces.fixture.js';
 
@@ -307,6 +309,36 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           orderPinned: true, alternateRank: index + 1 }))) });
       return { pieceId: set.pieces[0].id, ids };
     }
+    it.each(['merge', 'clear'] as const)('does not carry a removed operation mount into the next split: %s', async (kind) => {
+      const result = await units();
+      const head = result.pieces[0].itemId;
+      const later = `pieceops:${result.pieces[0].pieceId}:2`;
+      await configure(head, [10, 20]);
+      const bar = async (itemId: string) => (await board()).items.find((item) => item.itemId === itemId)!;
+      for (const [itemKey, palletNo] of [[head, 3], [later, 7]] as const) {
+        await prisma.productionScheduleGrindingPlanningBoardMount.create({ data: {
+          sourceRowId: (await bar(itemKey)).sourceRowId, itemKey, resourceCd: '1', palletNo, siteKey: site
+        } });
+      }
+      const item = await bar(later);
+      const request = { siteKey: site, itemId: later, itemRevision: item.itemRevision, expectedPieceSetVersion: item.pieceSetVersion! };
+      if (kind === 'merge') {
+        await pieceOperations.mergeSessakuPieceOps(request);
+        const merged = await bar(head);
+        await pieceOperations.splitSessakuPieceOps({ siteKey: site, itemId: head, itemRevision: merged.itemRevision,
+          expectedPieceSetVersion: merged.pieceSetVersion!, fromOpNo: 2 });
+      } else {
+        await pieceOperations.clearSessakuPieceOps({ ...request, scope: 'piece' });
+        await configure(head, [10, 20]);
+      }
+      expect(await bar(later)).toBeDefined();
+      expect(await prisma.productionScheduleGrindingPlanningBoardMount.findMany({
+        where: { itemKey: { in: [head, later] } }, select: { itemKey: true, palletNo: true }
+      })).toEqual([{ itemKey: head, palletNo: 3 }]);
+      expect(await prisma.$queryRaw`
+        SELECT "targetKey" FROM "PlanningBoardTargetChange"
+        WHERE "siteKey" = ${site} AND "targetKey" = ${boardTarget('mountedResourceCd', later)}`).toHaveLength(1);
+    });
     it.each(['order', 'arrival'] as const)('accepts a later bar alone while its leading bar has an override: %s', async (kind) => {
       const result = await units();
       await configure(result.pieces[0].itemId, [10, 20]);
@@ -621,9 +653,15 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       await prisma.productionScheduleResourceCategoryConfig.create({ data: {
         csvDashboardId: dashboardId, location: site, cuttingExcludedResourceCds: ['1'] } });
       await changed('category');
+      const { key: presenceKey } = await readScheduleRowPresence();
+      let snapshot = await readSourceSnapshot(prisma);
+      const sourceChanged = async (table: string) => {
+        expect(await isSourceUnchanged(prisma, snapshot, presenceKey, { tables: [table] }), table).toBe(false);
+        snapshot = await readSourceSnapshot(prisma);
+      };
       await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: {
         ...scope, itemKey: sessakuPieceParentItemId(key()), overrideResourceCd: '021' } });
-      await changed('override');
+      await sourceChanged('ProductionScheduleGrindingPlanningBoardOverride');
       await prisma.productionScheduleGrindingPlanningBoardResourceMinutesSource.create({ data: { ...scope, resourceCd: '1', source: 'own' } });
       await changed('minutes source');
       const part = await prisma.productionScheduleGrindingPlanningBoardResourcePartMinutes.create({ data: {
@@ -631,12 +669,6 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       await changed('part minutes');
       await prisma.productionScheduleGrindingPlanningBoardResourcePartOpMinutes.create({ data: { partMinutesId: part.id, opNo: 1, minutes: 10 } });
       await changed('op minutes');
-      const { key: presenceKey } = await readScheduleRowPresence();
-      let snapshot = await readSourceSnapshot(prisma);
-      const sourceChanged = async (table: string) => {
-        expect(await isSourceUnchanged(prisma, snapshot, presenceKey, { tables: [table] }), table).toBe(false);
-        snapshot = await readSourceSnapshot(prisma);
-      };
       await prisma.csvDashboardRow.update({ where: { id: nextRowId }, data: { rowData: { ...rowData, FKOJUN: '3' } } });
       await sourceChanged('CsvDashboardRow');
       const source = { csvDashboardId: dashboardId, csvDashboardRowId: rowId };
@@ -645,19 +677,94 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       await prisma.productionScheduleExternalCompletion.create({ data: { ...source, isExternallyCompleted: true } });
       await sourceChanged('ProductionScheduleExternalCompletion');
       const set = await prisma.productionScheduleSessakuPieceSet.create({ data: { ...key(), csvDashboardId: dashboardId, autoUnitSplitHeldAt: new Date() } });
-      await changed('set');
+      await sourceChanged('ProductionScheduleSessakuPieceSet');
       await prisma.productionScheduleSessakuPieceSet.update({ where: { id: set.id }, data: { autoUnitSplitHeldAt: null } });
-      await changed('release hold');
+      await sourceChanged('ProductionScheduleSessakuPieceSet');
       const piece = await prisma.productionScheduleSessakuPiece.create({ data: { pieceSetId: set.id, position: 1, quantity: 5 } });
-      await changed('piece');
+      await sourceChanged('ProductionScheduleSessakuPiece');
       await prisma.productionScheduleSessakuPieceOpCompletion.create({ data: { pieceId: piece.id, opNo: 1 } });
-      await changed('op completion');
+      await sourceChanged('ProductionScheduleSessakuPieceOpCompletion');
       await prisma.productionScheduleSessakuPieceOpSplit.create({ data: { pieceId: piece.id, fromOpNo: 2, sourceResourceCd: '1' } });
-      await changed('op split');
+      await sourceChanged('ProductionScheduleSessakuPieceOpSplit');
       await prisma.productionScheduleSameModelResourceGroup.create({ data: { siteKey: site, members: { create: [{ resourceCd: '1' }, { resourceCd: '2' }] } } });
       await changed('same model');
     } finally {
       await prisma.productionScheduleResourceCategoryConfig.deleteMany({ where: { location: site } });
+    }
+  });
+  it('includes a site with overrides alone', async () => {
+    const siteKey = site + '-override';
+    const override = await prisma.productionScheduleGrindingPlanningBoardOverride.create({ data: {
+      csvDashboardId: dashboardId, siteKey, itemKey: sessakuPieceParentItemId(key()), overrideResourceCd: '021' } });
+    try {
+      expect((await readAutoSplitSites()).filter(row => row.siteKey === siteKey)).toEqual([
+        expect.objectContaining({ siteKey, seibanOrder: null })]);
+    } finally {
+      await prisma.productionScheduleGrindingPlanningBoardOverride.delete({ where: { id: override.id } });
+    }
+  });
+  it.each(['row', 'quantity', 'progress', 'external', 'override', 'release hold', 'add piece', 'piece completion',
+    'linked set', 'linked piece'] as const)('matches full candidate order after a committed %s change', async change => {
+    const second = seiban + 'B';
+    const order = [second, 'unused-' + seiban, seiban];
+    await setCuttingOrder(site, order);
+    const source = { csvDashboardId: dashboardId, csvDashboardRowId: rowId };
+    const policy = await getResourceCategoryPolicy({ siteKey: site });
+    const candidates = (scope: string[]) => prisma.$queryRaw<{ fseiban: string }[]>(autoUnitSplitCandidateSql(site, scope, policy));
+    const check = async (write: () => Promise<unknown>) => {
+      expect(await candidates(order)).toEqual([]);
+      const presence = await readScheduleRowPresence();
+      const snapshot = await readSourceSnapshot(prisma);
+      await write();
+      const changes = await readAutoSplitChanges(snapshot, presence.key, new Set(order));
+      const full = await candidates(order);
+      expect(full.map(row => row.fseiban)).toEqual(change === 'row' ? [second, seiban] : [seiban]);
+      expect(changes).toContain(seiban);
+      expect(changes).not.toContain(order[1]);
+      expect(await candidates(order.filter(f => changes!.has(f)))).toEqual(full);
+    };
+    if (change === 'row') {
+      await prisma.productionScheduleOrderSupplement.create({ data: {
+        ...source, csvDashboardRowId: nextRowId, sourceCsvDashboardId: site, productNo: '123',
+        resourceCd: '021', processOrder: '1', plannedQuantity: 5 } });
+      return check(() => prisma.$transaction([rowId, nextRowId].map((id, i) =>
+        prisma.csvDashboardRow.update({ where: { id }, data: {
+          rowData: { ...rowData, FSEIBAN: i ? second : seiban, FSIGENCD: '021' } } }))));
+    }
+    if (change === 'override') return check(() => prisma.productionScheduleGrindingPlanningBoardOverride.create({
+      data: { csvDashboardId: dashboardId, siteKey: site, itemKey: sessakuPieceParentItemId(key()), overrideResourceCd: '021' } }));
+    await productionLot(seiban, change === 'quantity' ? 1 : 5);
+    if (change === 'quantity') return check(() => quantity(5));
+    if (change === 'progress') {
+      await prisma.productionScheduleProgress.create({ data: { ...source, isCompleted: true } });
+      return check(() => prisma.productionScheduleProgress.updateMany({ where: source, data: { isCompleted: false } }));
+    }
+    if (change === 'external') {
+      await prisma.productionScheduleExternalCompletion.create({ data: { ...source, isExternallyCompleted: true } });
+      return check(() => prisma.productionScheduleExternalCompletion.updateMany({ where: source, data: { isExternallyCompleted: false } }));
+    }
+    const set = await prisma.productionScheduleSessakuPieceSet.create({ data: { ...key(), csvDashboardId: dashboardId,
+      autoUnitSplitHeldAt: change === 'release hold' ? new Date() : null } });
+    if (change === 'release hold') return check(() => prisma.productionScheduleSessakuPieceSet.update({
+      where: { id: set.id }, data: { autoUnitSplitHeldAt: null } }));
+    const piece = await prisma.productionScheduleSessakuPiece.create({ data: {
+      pieceSetId: set.id, position: 1, quantity: change === 'add piece' ? 1 : 5,
+      ...(change === 'piece completion' && { isCompleted: true, completedAt: new Date() }) } });
+    if (change === 'add piece') return check(() => prisma.productionScheduleSessakuPiece.create({
+      data: { pieceSetId: set.id, position: 2, quantity: 4 } }));
+    const reopen = (id: string) => prisma.productionScheduleSessakuPiece.update({
+      where: { id }, data: { isCompleted: false, completedAt: null } });
+    if (change === 'piece completion') return check(() => reopen(piece.id));
+    const later = { ...rowData, FSEIBAN: second, FSIGENCD: '10', FKOJUN: '210' };
+    await prisma.csvDashboardRow.update({ where: { id: nextRowId }, data: { rowData: later } });
+    const downstream = await prisma.productionScheduleSessakuPieceSet.create({ data: {
+      ...sessakuPieceKeyFromRow(later), csvDashboardId: dashboardId, sourcePieceSetId: change === 'linked set' ? set.id : null } });
+    try {
+      const child = await prisma.productionScheduleSessakuPiece.create({ data: { pieceSetId: downstream.id,
+        position: 1, quantity: 5, isCompleted: true, completedAt: new Date(), sourcePieceId: change === 'linked piece' ? piece.id : null } });
+      await check(() => reopen(child.id));
+    } finally {
+      await prisma.productionScheduleSessakuPieceSet.delete({ where: { id: downstream.id } });
     }
   });
   it.each(['quantity', 'resource'] as const)('discovers an existing lot after its %s becomes eligible', async (change) => {
@@ -2057,6 +2164,19 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const cancellationAudit = await prisma.productionScheduleSessakuPieceAuditLog.findFirst({ where: { fseiban: seiban, action: 'uncomplete', siteKey: site }, orderBy: { createdAt: 'desc' } });
     expect(cancellationAudit).toMatchObject({ outcome: 'success', beforeJson: { completedPieceIds: result.pieces.map((piece) => piece.pieceId) }, afterJson: { completedPieceIds: [], operations: [] } });
   });
+  it('parent row completion keeps the completion time of pieces finished earlier', async () => {
+    const [first, second] = (await split()).pieces.map((piece) => piece.pieceId!);
+    const finishedAt = new Date('2026-01-05T01:00:00.000Z');
+    await prisma.productionScheduleSessakuPiece.update({ where: { id: first }, data: { isCompleted: true, completedAt: finishedAt } });
+    await setProductionScheduleRowCompletionIntent({ rowId, locationKey: site, intent: 'complete' });
+    const pieceOf = (id: string) => prisma.productionScheduleSessakuPiece.findUniqueOrThrow({ where: { id } });
+    expect(await pieceOf(first)).toMatchObject({ isCompleted: true, completedAt: finishedAt });
+    const later = await pieceOf(second);
+    expect(later.isCompleted).toBe(true);
+    expect(later.completedAt!.getTime()).toBeGreaterThan(finishedAt.getTime());
+    await setProductionScheduleRowCompletionIntent({ rowId, locationKey: site, intent: 'incomplete' });
+    for (const id of [first, second]) expect(await pieceOf(id)).toMatchObject({ isCompleted: false, completedAt: null });
+  });
   it.each(['target', 'later', 'winnerless-later'])('quantity correction preserves partial operation evidence on %s', async (scope) => {
     const result = await split();
     const later = (await board()).items.filter((item) => item.sourceRowId === nextRowId && item.kind === 'piece');
@@ -2075,7 +2195,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     await prisma.productionScheduleOrderSupplement.update({ where: { csvDashboardRowId: rowId }, data: { plannedQuantity: 52 } });
     const p = await parent();
     await expect(splitSessakuPieces({ siteKey: site, parentItemId: p.itemId, itemRevision: p.itemRevision, expectedPieceSetVersion: 0,
-      quantities: Array.from({ length: 52 }, () => 1) })).rejects.toMatchObject({ statusCode: 400, code: 'PIECE_QUANTITY_CONFLICT', message: '片は50までです' });
+      quantities: Array.from({ length: 52 }, () => 1) })).rejects.toMatchObject({ statusCode: 400, code: 'PIECE_LIMIT_EXCEEDED', message: '片は50までです' });
     expect(await readSessakuPieceSet(prisma, key())).toBeNull();
     expect(await prisma.productionScheduleSessakuPieceHistory.count({ where: { csvDashboardId: dashboardId, fseiban: seiban } })).toBe(0);
     const result = await splitSessakuPieces({ siteKey: site, parentItemId: p.itemId, itemRevision: p.itemRevision, expectedPieceSetVersion: 0,
@@ -2085,7 +2205,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     const tailId = (await readSessakuPieceSet(prisma, key()))!.pieces.find((piece) => piece.quantity === 3)!.id;
     const tail = result.pieces.find((piece) => piece.pieceId === tailId)!;
     await expect(splitSessakuPieces({ siteKey: site, parentItemId: p.itemId, targetPieceId: tail.pieceId!, itemRevision: tail.itemRevision,
-      expectedPieceSetVersion: tail.pieceSetVersion!, quantities: [1, 2] })).rejects.toMatchObject({ statusCode: 400, code: 'PIECE_QUANTITY_CONFLICT', message: '片は50までです' });
+      expectedPieceSetVersion: tail.pieceSetVersion!, quantities: [1, 2] })).rejects.toMatchObject({ statusCode: 400, code: 'PIECE_LIMIT_EXCEEDED', message: '片は50までです' });
     const after = await readSessakuPieceSet(prisma, key());
     expect(after?.pieces).toHaveLength(50);
     expect(after?.version).toBe(tail.pieceSetVersion);
@@ -2800,7 +2920,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
           if (index >= 2 && String(args[0]).includes('logical_locks')) csvReady();
           const result = await execute(...args);
           if (sql.includes('pg_advisory_xact_lock')) {
-            stages.push(sql.includes('sessaku-piece-board-states') ? 'board' : String(args[0]).includes('logical_locks') ? 'logical' : typeof args[1] === 'bigint' ? 'row' : 'critical');
+            stages.push(sql.includes('sessaku-piece-board-states') ? 'board' : String(args[0]).includes('logical_locks') ? 'logical' : sql.includes('production-schedule-parent-row') ? 'row' : 'critical');
           }
           if (index === 0 && stages.at(-1) === 'logical') { firstReady(); await firstUnlock; }
           return result;
@@ -2828,10 +2948,9 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
         expect(stages.slice(3).every((stage) => stage === 'row')).toBe(true);
       }
       const logicalLock = sessakuPieceLockName(laterKey);
-      const parentLock = createHash('sha256').update(row.id).digest().readBigInt64BE(0);
       await reader.$transaction(async (tx) => {
         expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext('sessaku-pieces'), (hashtextextended(${logicalLock}, 0) & 2047)::int) AS locked`).toEqual([{ locked: false }]);
-        expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(${parentLock}) AS locked`).toEqual([{ locked: false }]);
+        expect(await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext('production-schedule-parent-row'), (hashtextextended(${row.id}, 0) & 1023)::int) AS locked`).toEqual([{ locked: false }]);
       });
       await expect(reader.$transaction((tx) => tx.$queryRaw`SELECT "id" FROM "CsvDashboardRow" WHERE "id" = ${row.id} FOR UPDATE NOWAIT`)).rejects.toMatchObject({ code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '55P03' } } } });
       csvPending = new ProgressSyncFromCsvService().sync({ candidates: [{ rowId: row.id, rowData: row.rowData, occurredAt: row.occurredAt }] });
@@ -2931,6 +3050,28 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
     expect((await readSessakuPieceSet(prisma, key()))?.quantityWarning).toBeNull();
     expect((await prisma.productionScheduleProgress.findUnique({ where: { csvDashboardRowId: rowId } }))?.isCompleted ?? false).toBe(false);
   });
+  it('bounds 10000 parent rows to 1024 transaction slots', async () => {
+    await reader.$transaction(async tx => {
+      await acquireProductionScheduleParentRowLocksInTransaction(tx, Array.from({ length: 10000 }, (_, i) => String(i)));
+      const [row] = await tx.$queryRaw<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM pg_locks
+        WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted
+          AND classid = hashtext('production-schedule-parent-row')::oid AND objsubid = 2`;
+      expect(row.count).toBeGreaterThan(1000);
+      expect(row.count).toBeLessThanOrEqual(1024);
+    }, { timeout: 30000 });
+  });
+
+  it('blocks a single parent lock while a batch holds the same row', async () => {
+    await reader.$transaction(async tx => {
+      await acquireProductionScheduleParentRowLocksInTransaction(tx, ['other', rowId]);
+      await expect(prisma.$transaction(async waiter => {
+        await waiter.$executeRaw`SET LOCAL lock_timeout = '250ms'`;
+        await acquireProductionScheduleParentRowLockInTransaction(waiter, rowId);
+      })).rejects.toMatchObject({ code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '55P03' } } } });
+    });
+  });
+
   it('bounds 3000 part locks to 2048 transaction slots', async () => {
     await reader.$transaction(async tx => {
       const keys = Array.from({ length: 3000 }, (_, i) => ({ ...key(), fseiban: String(i), fhincd: 'lock-test' }));

@@ -27,7 +27,7 @@ const guard = { sourceRevision: 'v1', laneRevisions: lanes };
 const base = { siteKey: 's', devicePartition: 'd', category: 'grinding', plant: 'sendai', scheduleSource: 'both',
   board: { ...guard, siteKey: 's', registeredFseibans: ['1'], items: ['i', 'j', 'k'].map((id, index) => ({
     ...ref(id), version: 0, fseiban: '1', fhincd: 'P', productNo: '1', processOrder: '1', originalResourceCd: 'A', effectiveResourceCd: 'A', alternateRank: index + 1
-  })) }
+  })), testBars: [{ ...ref('test:t'), kind: 'test', version: 1, resourceCd: 'C', alternateRank: 1, isCompleted: false, deletedAt: null }] }
 } as unknown as Confirmed;
 const move = (id: string, order: string[]): PlanningBoardOperationRequest => ({ operationType: 'resource-move',
   payload: { ...guard, items: order.map(ref), move: { ...ref(id), expectedMountedResourceCd: null, resourceCd: 'B' } } });
@@ -142,6 +142,20 @@ it('cancels the moves made on top of a failed save', async () => {
   await h.finish();
   expect(h.current().order).toBe('ik|j');
   expect(h.stored()?.operations).toHaveLength(1);
+  h.view.unmount();
+});
+
+it('shows a test completion at once and undoes it, not the entry before it, while it is still being saved', async () => {
+  const h = await setup();
+  const completed = () => h.current().projected?.testBars?.map(bar => bar.isCompleted);
+  h.write({ operationType: 'test-bar/completion', payload: { sourceRevision: 'v1', id: 't', intent: 'complete', expectedVersion: 1 } }, ['test:t'], ['A']);
+  expect(completed()).toEqual([true]);
+  act(() => h.current().undo());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(h.undone).not.toHaveBeenCalled();
+  await h.drain();
+  expect(h.undone.mock.calls).toEqual([['y']]);
+  expect(completed()).toEqual([true]);
   h.view.unmount();
 });
 

@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
 
 import { PieceOperationBlockedError } from '../planningBoardPieceOps';
+import { planningBoardReadFailedMessage } from '../planningBoardWriteConflict';
 
 import type { PlanningBoardUnitOpMutation } from './PlanningBoardUnitOpEditor';
 import type { FeedbackKind } from '../planningBoardPageModel';
@@ -22,7 +23,7 @@ export function usePlanningBoardUnitOpMutation(options: Options): PlanningBoardU
     run: (item, save, configuresPart) => {
       const { blocked, refreshRequired, runItemWrite } = latest.current;
       if (blocked) throw new PieceOperationBlockedError(refreshRequired
-        ? '最新状態を取得できませんでした。再試行してください。' : '保存中…', refreshRequired);
+        ? planningBoardReadFailedMessage : '保存中…', refreshRequired);
       return runItemWrite(item, ({ item: current }) => save(current(item)), {
         pieceSet: (result) => ({ ...result, parentItemId: item.parentItemId ?? item.itemId }),
         refreshLanes: true, refreshPart: configuresPart

@@ -14,6 +14,7 @@ import { buildPlanningBoardGanttLayout, planningBoardVisibleBars, type GanttBar 
 import { PlanningBoardSingleResourceHead } from './gantt/PlanningBoardSingleResourceHead';
 import { usePlanningBoardEnteredGantt } from './gantt/usePlanningBoardEnteredGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
+import * as offline from './offline/planningBoardOfflineContext';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
 import { PlanningBoardPageView } from './PlanningBoardPageView';
 import { PlanningBoardTestBarDialog, PlanningBoardTestBarRenameDialog } from './PlanningBoardTestBarDialog';
@@ -555,6 +556,98 @@ describe('テスト加工の順番と選択', () => {
     await act(async () => result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: { ...made, version: 2 }, action: 'restore' } }, done));
     await waitFor(() => expect(done).toHaveBeenCalled()); expect(api.mutate).toHaveBeenLastCalledWith(made.itemId, 'restore', expect.objectContaining({ expectedVersion: 2 }));
   });
+  it('drops a completion undo without sending it when another terminal already put the bar back', () => {
+    const mounted = testBar({ mountedResourceCd: '300' });
+    const { data } = optimisticBoard([mounted]);
+    const enqueue = vi.fn(), done = vi.fn();
+    const { result } = renderHook(() => usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false }));
+    act(() => { result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: { ...mounted, isCompleted: true }, action: 'incomplete' } }, done); });
+    expect(done).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+  const renderUndo = (testBars: GrindingPlanningBoardTestBar[] | undefined, disabled = false) => {
+    const data = testBars && optimisticBoard(testBars).data;
+    const writes: PlanningBoardWrite[] = [];
+    const enqueue = vi.fn((write: PlanningBoardWrite) => { writes.push(write); return true; });
+    const done = vi.fn();
+    const { result } = renderHook(() => usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled }));
+    const undo = (action: 'delete' | 'complete' | 'incomplete') => act(() => {
+      result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: testBar(), action } }, done);
+    });
+    return { undo, writes, enqueue, done };
+  };
+  it.each(['complete', 'incomplete'] as const)('sends a %s undo for a bar that has gone and drops it', action => {
+    const h = renderUndo([]);
+    h.undo(action);
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    expect(h.done).toHaveBeenCalledOnce();
+  });
+  it('keeps the deletion undo while its own delete is still saving and then fails', () => {
+    const h = renderUndo([testBar()]);
+    h.undo('delete');
+    h.undo('delete');
+    expect(h.enqueue).toHaveBeenCalledTimes(2);
+    act(() => h.writes[0]!.onFailed?.(new Error('failed')));
+    expect(h.done).not.toHaveBeenCalled();
+  });
+  it.each(['delete', 'complete', 'incomplete'] as const)('keeps the %s undo when the bar is still there and saving fails', action => {
+    const h = renderUndo([testBar({ isCompleted: action === 'incomplete' })]);
+    h.undo(action);
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    act(() => h.writes[0]!.onFailed?.(new Error('failed')));
+    expect(h.done).not.toHaveBeenCalled();
+  });
+  it.each(['disabled', 'without data'] as const)('neither sends nor drops an undo while %s on a locally stored board', state => {
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({ ...useOffline(), localOperationEnabled: true }));
+    try {
+      const h = renderUndo(state === 'disabled' ? [] : undefined, state === 'disabled');
+      h.undo('delete');
+      expect(h.enqueue).not.toHaveBeenCalled();
+      expect(h.done).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+  it.each([
+    ['restore', testBar({ deletedAt: '2026-11-05' }), testBar()],
+    ['delete', testBar(), testBar({ itemId: 'test:local-1' })]
+  ] as const)('still queues the %s undo when a locally stored board holds the bar deleted or under its server id', (action, row, item) => {
+    const useOffline = offline.usePlanningBoardOffline;
+    const outbox = { testBarIds: { 'local-1': { serverItemId: testBar().itemId } } } as unknown as ReturnType<typeof useOffline>['outbox'];
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({ ...useOffline(), localOperationEnabled: true, outbox }));
+    try {
+      const enqueue = vi.fn((_write: PlanningBoardWrite) => true), done = vi.fn();
+      const { data } = optimisticBoard([row]);
+      const { result } = renderHook(() => usePlanningBoardTestBars({ data, enqueue, remember: vi.fn(), disabled: false }));
+      act(() => { result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item, action } }, done); });
+      expect(enqueue.mock.calls[0]![0].localRequest?.operationType).toBe(`test-bar/${action}`);
+      expect(done).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+  it('undoes completion and then insertion on a locally stored board', async () => {
+    const useOffline = offline.usePlanningBoardOffline;
+    const spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({ ...useOffline(), localOperationEnabled: true }));
+    try {
+      const { data } = optimisticBoard([]);
+      const history: NonNullable<Parameters<PlanningBoardTestBarControls['undo']>[0]['testBarUndo']>[] = [];
+      const enqueue = vi.fn((write: PlanningBoardWrite) => { write.onSaved?.({}, new Map()); return true; });
+      const { result, rerender } = renderHook(({ board }) => usePlanningBoardTestBars({ data: board, enqueue, disabled: false,
+        remember: (item, action) => { history.push({ item, action }); } }), { initialProps: { board: data } });
+      await act(async () => { await result.current.create('300', 30); });
+      const made = history[0]!.item;
+      const show = (isCompleted: boolean) => rerender({ board: { ...data, testBars: [{ ...made, isCompleted }] } });
+      show(false);
+      act(() => result.current.complete(result.current.bars[0]!, 'complete'));
+      show(true);
+      const undo = () => act(() => {
+        result.current.undo({ id: 1, scope: 'site', orders: [], testBarUndo: history.at(-1)! }, () => { history.pop(); });
+      });
+      undo();
+      show(false);
+      undo();
+      expect(enqueue.mock.calls.at(-1)![0].localRequest?.operationType).toBe('test-bar/delete');
+      expect(history).toEqual([]);
+    } finally { spy.mockRestore(); }
+  });
   it.each(['normal', 'head', 'test', 'band'] as const)('keeps the %s predecessor through queued delete and undo', async (scenario) => {
     const made = testBar({ alternateRank: scenario === 'head' || scenario === 'band' ? 1 : 2 });
     const { data } = optimisticBoard([made]);
@@ -636,9 +729,77 @@ function useTestBoard(data: GrindingPlanningBoardResponse, onError = vi.fn(), re
   const queue = usePlanningBoardWriteQueue({ scope: data.siteKey, items: data.items, order: data.seibanOrder, sourceRevision: data.sourceRevision, laneRevisions: data.laneRevisions,
     refresh, onStart: vi.fn(), onSuccess: vi.fn(), onError });
   const controls = usePlanningBoardTestBars({ data, items: queue.items, enqueue: queue.enqueue,
-    testBarTiming: queue.testBarTiming, remember: vi.fn(), disabled: queue.pending });
+    testBarTiming: queue.testBarTiming, remember: vi.fn(), disabled: queue.blocked });
   return { controls, queue };
 }
+
+describe.each([false, true])('保存中の操作と完了後の選び (localOperationEnabled=%s)', local => {
+  let spy: { mockRestore: () => void } | undefined;
+  afterEach(() => spy?.mockRestore());
+  const target = testBar();
+  const other = testBar({ itemId: 'test:33a2ef84-772f-4822-b4e3-bc1c930a9c83', sequence: 6, name: 'テスト6', alternateRank: 4 });
+  const tap = (itemId: string) => fireEvent.click(screen.getAllByTestId(`planning-gantt-bar-${itemId}`)[0]!);
+  function setup(initial: GrindingPlanningBoardTestBar[], resource = '300') {
+    if (local) {
+      const useOffline = offline.usePlanningBoardOffline;
+      spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({ ...useOffline(), localOperationEnabled: true }));
+    }
+    const { f, data } = optimisticBoard(initial);
+    const props = ganttProps('forward', resource), writes: PlanningBoardWrite[] = [];
+    const enqueue = (write: PlanningBoardWrite) => { writes.push(write); return true; };
+    let controls!: PlanningBoardTestBarControls, show!: (testBars: GrindingPlanningBoardTestBar[]) => void;
+    function Board() {
+      const [board, setBoard] = useState(data);
+      show = testBars => setBoard(previous => ({ ...previous, testBars }));
+      controls = usePlanningBoardTestBars({ data: board, enqueue, remember: vi.fn(), disabled: false });
+      return <TestGantt {...props} layout={buildPlanningBoardGanttLayout({ ...f.options, testBars: controls.bars })} testBarControls={controls} />;
+    }
+    render(<Board />);
+    const finish = async (bar: GrindingPlanningBoardTestBar, testBars: GrindingPlanningBoardTestBar[]) => {
+      const response = { sourceRevision: 'r2', testBar: bar, testBars, items: [], nextTestBarSequence: 7 };
+      api.create.mockResolvedValue(response); api.mutate.mockResolvedValue(response);
+      await act(async () => {
+        const saved = await writes[0]!.save({ sourceRevision: 'r1', item: (item) => item, laneGuard: () => ({}) });
+        writes[0]!.onSaved?.(saved, new Map());
+        if (local) show(testBars);
+      });
+    };
+    return { items: f.items, writes, finish, controls: () => controls };
+  }
+  it.each(['create', 'restore'].flatMap(action => [
+    [action, 'strip', '300'], [action, 'strip', '300+301'], [action, 'other', '300'],
+    [action, 'none', '300'], [action, 'closed', '300'], [action, 'before', '300']
+  ]))('%s: %s while saving (%s)', async (action, during, resource) => {
+    const h = setup(action === 'restore' && local ? [{ ...target, deletedAt: '2026-11-05' }, other] : [other], resource);
+    const open = () => tap(h.items[0]!.itemId);
+    if (during === 'before') open();
+    await act(async () => {
+      if (action === 'create') await h.controls().create('300', 30);
+      else h.controls().undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: { ...target, version: 2 }, action: 'restore' } }, vi.fn());
+    });
+    if (during === 'strip' || during === 'closed') open();
+    if (during === 'closed') fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
+    if (during === 'other') tap(other.itemId);
+    const tempId = (h.writes[0]!.localRequest?.payload as { tempId?: string } | undefined)?.tempId;
+    const made = action === 'restore' ? { ...target, version: 3 }
+      : testBar({ itemId: local ? `test:${tempId}` : 'test:44a2ef84-772f-4822-b4e3-bc1c930a9c83', sequence: 5, name: 'テスト5' });
+    await h.finish(made, [made, other]);
+    if (during === 'strip') expect(screen.getByTestId('planning-gantt-chain-strip')).toBeInTheDocument();
+    expect(h.controls().selectedId).toBe(during === 'strip' ? null : during === 'other' ? other.itemId : made.itemId);
+    if (during !== 'strip') expect(h.controls().selectedBar).not.toBeNull();
+  });
+  it.each(['remove', 'undo'].flatMap(action => [[action, 'other'], [action, 'none']]))('delete by %s: %s while saving', async (action, during) => {
+    const h = setup([target, other]);
+    act(() => h.controls().select(target, true));
+    act(() => {
+      if (action === 'remove') h.controls().remove(target);
+      else h.controls().undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: target, action: 'delete' } }, vi.fn());
+    });
+    if (during === 'other') tap(other.itemId);
+    await h.finish({ ...target, version: 2, deletedAt: '2026-11-05' }, [other]);
+    expect(h.controls().selectedId).toBe(during === 'other' ? other.itemId : null);
+  });
+});
 
 describe('切削の入れた分', () => {
   it('counts selected test bars, clears their strip, and copies them after the added normal bar', async () => {
@@ -765,6 +926,103 @@ describe('テスト加工の楽観表示', () => {
     await act(async () => reject(new Error('save failed')));
     expect(result.current.controls.bars).toEqual([original]);
     expect(result.current.controls.nextSequence).toBe(5); expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it.each(['unchanged', 'external', 'failed'])('checks a test deletion during the scissors reread (%s)', async mode => {
+    const original = testBar(), { data } = optimisticBoard([original]), onError = vi.fn();
+    data.laneRevisions = { '300': 'old' };
+    const target = { ...data.items[0]!, effectiveResourceCd: '300' };
+    let finish!: (value: unknown) => void;
+    const refresh = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue({});
+    const { result } = renderHook(() => useTestBoard(data, onError, refresh));
+    const set = { quantityWarning: null, parentItemId: target.itemId, parentIsCompleted: false, sourceRowId: target.sourceRowId,
+      pieces: [], previousItemRevisions: { [target.itemId]: target.itemRevision }, pieceSetVersion: 2 };
+    await act(async () => { await result.current.queue.runItemWrite(target, async () => set, { refreshLanes: true, pieceSet: value => value }); });
+    api.mutate.mockResolvedValue({ testBar: { ...original, deletedAt: '2026-12-29' }, testBars: [], items: [],
+      sourceRevision: 'r3', nextTestBarSequence: 5, laneRevisions: { '300': 'saved' } });
+    act(() => result.current.controls.remove(original));
+    expect(result.current.controls.bars).toEqual([]);
+    expect(api.mutate).not.toHaveBeenCalled();
+    const row = mode === 'external' ? testBar({ version: 2, itemRevision: 'remote' }) : original;
+    await act(async () => finish(mode === 'failed' ? { isError: true } : { isError: false,
+      data: { ...data, sourceRevision: 'r2', testBars: [row], laneRevisions: { '300': 'new' } } }));
+    if (mode === 'unchanged') {
+      expect(api.mutate).toHaveBeenCalledExactlyOnceWith(original.itemId, 'delete',
+        expect.objectContaining({ expectedVersion: 1, laneRevisions: { '300': 'new' } }));
+      expect(onError).not.toHaveBeenCalled();
+    } else {
+      expect(api.mutate).not.toHaveBeenCalled();
+      expect(result.current.controls.bars).toEqual([row]);
+      expect(onError).toHaveBeenCalledOnce();
+      expect(refresh).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each([false, true])('follows a bar renumbered by an insertion before it (changed elsewhere=%s)', async changed => {
+    const { data } = optimisticBoard(), onError = vi.fn(), inserted = testBar({ itemId: 'test:new' });
+    data.laneRevisions = { '300': 'old' };
+    const target = { ...data.items[0]!, effectiveResourceCd: '300' };
+    let finish!: (value: unknown) => void;
+    const refresh = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue({});
+    const { result } = renderHook(() => useTestBoard(data, onError, refresh));
+    const set = { quantityWarning: null, parentItemId: target.itemId, parentIsCompleted: false, sourceRowId: target.sourceRowId,
+      pieces: [], previousItemRevisions: { [target.itemId]: target.itemRevision }, pieceSetVersion: 2 };
+    await act(async () => { await result.current.queue.runItemWrite(target, async () => set, { refreshLanes: true, pieceSet: value => value }); });
+    const moved = testBar({ version: 2, itemRevision: 'renumbered', alternateRank: 2, ...(changed ? { minutes: 90 } : {}) });
+    api.create.mockResolvedValue({ testBar: inserted, testBars: [inserted, moved], items: [], sourceRevision: 'r3',
+      nextTestBarSequence: 6, laneRevisions: { '300': 'inserted' } });
+    api.mutate.mockResolvedValue({ testBar: moved, testBars: [inserted, moved], items: [], sourceRevision: 'r4', nextTestBarSequence: 6 });
+    act(() => { void result.current.controls.create('300', 30); });
+    act(() => result.current.controls.changeMinutes(testBar(), 45));
+    await act(async () => finish({ isError: false, data: { ...data, sourceRevision: 'r2', laneRevisions: { '300': 'new' } } }));
+    expect(api.mutate).toHaveBeenCalledExactlyOnceWith(testBar().itemId, 'minutes',
+      expect.objectContaining({ expectedVersion: changed ? 1 : 2, laneRevisions: { '300': 'inserted' } }));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('inserts after a process bar renumbered by the insertion before it', async () => {
+    const { data } = optimisticBoard([]), onError = vi.fn(), inserted = testBar({ itemId: 'test:new' });
+    data.laneRevisions = { '300': 'old' };
+    const target = data.items[0]!;
+    const { result } = renderHook(() => useTestBoard(data, onError));
+    api.create.mockResolvedValue({ testBar: inserted, testBars: [inserted], items: [{ ...target, version: target.version + 1, itemRevision: 'renumbered',
+      alternateRank: 2 }], sourceRevision: 'r3', nextTestBarSequence: 6, laneRevisions: { '300': 'inserted' } });
+    await act(async () => {
+      const first = result.current.controls.create('300', 30);
+      const second = result.current.controls.create('300', 30, target);
+      await Promise.all([first, second]);
+    });
+    expect(api.create).toHaveBeenCalledTimes(2);
+    expect(api.create).toHaveBeenLastCalledWith(expect.objectContaining({ laneRevisions: { '300': 'inserted' },
+      afterItem: { itemId: target.itemId, itemRevision: 'renumbered', overrideVersion: target.version + 1 } }));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('sends test minutes once with the lane read by the due scope save (changed elsewhere=%s)', async changed => {
+    const { data } = optimisticBoard(), onError = vi.fn();
+    data.laneRevisions = { '300': 'old' };
+    const { result } = renderHook(() => useTestBoard(data, onError));
+    const board = { ...data, sourceRevision: 'r2', laneRevisions: { '300': changed ? 'old' : 'new' },
+      ...(changed ? { testBars: [testBar({ version: 2, itemRevision: 'remote', minutes: 60 })] } : {}) };
+    let finish!: () => void;
+    api.mutate.mockResolvedValue({ testBar: testBar({ minutes: 45 }), testBars: [testBar({ minutes: 45 })],
+      items: [], sourceRevision: 'r3', nextTestBarSequence: 5, laneRevisions: { '300': 'saved' } });
+    act(() => {
+      result.current.queue.enqueue({ label: '納期', itemIds: [], seibans: ['S0'], wholeSeiban: true, apply: d => d,
+        save: () => new Promise(resolve => { finish = () => resolve({ items: board.items, laneRevisions: board.laneRevisions, dueBoard: board }); }) });
+      result.current.controls.changeMinutes(testBar(), 45);
+    });
+    expect(api.mutate).not.toHaveBeenCalled();
+    await act(async () => finish());
+    if (changed) {
+      expect(api.mutate).not.toHaveBeenCalled();
+      expect(result.current.controls.bars[0]?.minutes).toBe(60);
+      expect(onError).toHaveBeenCalledOnce();
+      return;
+    }
+    expect(api.mutate).toHaveBeenCalledExactlyOnceWith(testBar().itemId, 'minutes',
+      expect.objectContaining({ minutes: 45, expectedVersion: 1, laneRevisions: { '300': 'new' } }));
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it('差し込みを3回続け、変更前の版が応答になくても直前の保存後の版を送る', async () => {

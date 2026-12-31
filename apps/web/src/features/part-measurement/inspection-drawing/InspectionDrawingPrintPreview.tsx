@@ -505,8 +505,9 @@ export function InspectionDrawingPrintPreview({
   showToolbar = true,
   returnAction
 }: InspectionDrawingPrintPreviewProps) {
-  const [naturalSize, setNaturalSize] = useState({ w: 0, h: 0 });
-  const hasNaturalSize = naturalSize.w > 0 && naturalSize.h > 0;
+  const [naturalSize, setNaturalSize] = useState({ url: '', w: 0, h: 0 });
+  const hasNaturalSize = naturalSize.url === imageUrl && naturalSize.w > 0 && naturalSize.h > 0;
+  const imageError = naturalSize.url === imageUrl && !hasNaturalSize;
   const [qrLoadError, setQrLoadError] = useState(false);
   const [qrWriter, setQrWriter] = useState<QRCodeWriter | null>(null);
   useEffect(() => {
@@ -571,7 +572,7 @@ export function InspectionDrawingPrintPreview({
               onClick={() => window.print()}
               className="rounded bg-slate-900 px-4 py-2 text-sm font-bold text-white shadow disabled:cursor-not-allowed disabled:bg-slate-400"
             >
-              {qrLoadError ? '読み込みエラー' : printReady ? '印刷プレビュー' : '図面読込中…'}
+              {qrLoadError || imageError ? '読み込みエラー' : printReady ? '印刷プレビュー' : '図面読込中…'}
             </button>
           </div>
         </div>
@@ -579,13 +580,16 @@ export function InspectionDrawingPrintPreview({
 
       {qrLoadError && <p role="alert" className="mb-4 text-sm text-red-700">QRコード生成機能を読み込めません</p>}
 
+      {imageError && <p role="alert" className="mb-4 text-sm text-red-700">図面を読み込めません</p>}
       <img
+        key={imageUrl}
+        onError={() => setNaturalSize({ url: imageUrl, w: 0, h: 0 })}
         src={imageUrl}
         alt=""
         className="pointer-events-none absolute h-0 w-0 opacity-0 [image-orientation:none]"
         onLoad={(event) => {
           const img = event.currentTarget;
-          setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+          setNaturalSize({ url: imageUrl, w: img.naturalWidth, h: img.naturalHeight });
         }}
       />
 

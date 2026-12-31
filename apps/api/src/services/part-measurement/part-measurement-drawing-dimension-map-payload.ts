@@ -1,6 +1,12 @@
 import { gunzip, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 
+import {
+  PART_MEASUREMENT_DRAWING_DIMENSION_KINDS,
+  type PartMeasurementDrawingDimension,
+  type PartMeasurementDrawingDimensionKind
+} from '@raspi-system/shared-types';
+
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
 
@@ -8,33 +14,8 @@ export const PART_MEASUREMENT_DRAWING_DIMENSION_MAP_VERSION = 'pm-drawing-dimmap
 export const PART_MEASUREMENT_DRAWING_DIMENSION_MAP_PAYLOAD_SCHEMA_VERSION = 1;
 export const PART_MEASUREMENT_DRAWING_DIMENSION_MAP_PAYLOAD_ENCODING = 'gzip+json';
 
-export const PART_MEASUREMENT_DRAWING_DIMENSION_KINDS = [
-  'len',
-  'ref',
-  'basic',
-  'angle',
-  'radius',
-  'hole',
-  'thread',
-  'gdt',
-  'other'
-] as const;
-
-export type PartMeasurementDrawingDimensionKind = (typeof PART_MEASUREMENT_DRAWING_DIMENSION_KINDS)[number];
-
-export type PartMeasurementDrawingDimension = {
-  /** 図面のとおりの表記（例 "φ10.1+0.1/0深15"） */
-  text: string;
-  nominal: number;
-  upperTolerance: number | null;
-  lowerTolerance: number | null;
-  kind: PartMeasurementDrawingDimensionKind;
-  depth: number | null;
-  /** 図面画像全体に対する文字中心の位置（0〜1） */
-  xRatio: number;
-  yRatio: number;
-  tileId: string;
-};
+export { PART_MEASUREMENT_DRAWING_DIMENSION_KINDS };
+export type { PartMeasurementDrawingDimension, PartMeasurementDrawingDimensionKind };
 
 export type PartMeasurementDrawingDimensionMapTileStatus = 'ok' | 'failed' | 'parse_failed';
 

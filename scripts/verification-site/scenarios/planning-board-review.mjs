@@ -1,10 +1,10 @@
-// 製番ボードの総点検(B1〜B12)。見つけて証拠を残すだけで、アプリは直さない。
+// 製番ボードの総点検(B1〜B14)。見つけて証拠を残すだけで、アプリは直さない。
 // 使い方: site.sh run planning-board-review [B6 B8s …](番号を付けるとその番号だけ。末尾 s は stonebase01 で流す。どの番号も単独で流せる)。
-// 守っていること: DB は読むだけ。書き込みは必ず画面から。使う棒・製番・部品は DB と画面から条件で選び、値はこのファイルに書かない。
+// 守っていること: DB は読むだけ。書き込みは必ず画面から(例外は、写しに無いパレットを作る B14 の準備 planning-board-review.api.mjs だけ)。使う棒・製番・部品は DB と画面から条件で選び、値はこのファイルに書かない。
 // 注意: B1 と B1s は全部のチェックを外す(登録は残る)ので最後に流し、流した後は site.sh up で DB を戻す。1回の run は20分で切れるので、番号を分けて流す。
 // 記録: observations.jsonl(秒・画面・DB・台帳)、events.jsonl(4xx/5xx・pageerror)、PNG。「期待外:」で始まる失敗は不具合の候補、それ以外は台本側の問題の可能性が高い。
 import fs from 'node:fs';
-import { BOARD, closeAll, finish, ledgerCounts, openDevice, outboxIds, siteOf, sql, trackOps, until, waitLocalReady } from './lib.mjs';
+import { BOARD, OUT, closeAll, finish, ledgerCounts, openDevice, outboxIds, siteOf, sql, trackOps, until, waitLocalReady } from './lib.mjs';
 import { S, expect, note, obs, shot, softExpect, timed } from './review-lib.mjs';
 
 const DASH = '3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01'; // アプリの定数(製番ボードの CsvDashboard)
@@ -12,8 +12,10 @@ const LANE_BARS = '[data-gantt-bar-item]';
 const TILE = '[data-testid^="planning-shelf-tile-"]';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const J = JSON.stringify;
-/** 品目の識別子 'row:<b64>' から [製番, 品番, 資源CD, 工順, 製造order] */
-const dec = (id) => JSON.parse(Buffer.from(id.replace(/^.*row:/, ''), 'base64').toString());
+/** 品目の識別子 'row:<b64>' から [製番, 品番, 資源CD, 工順, 製造order]。行でない棒(片、「標準工数入力忘れ」の印)は空を返す */
+const dec = (id) => (/row:/.test(id) ? JSON.parse(Buffer.from(id.replace(/^.*row:/, ''), 'base64url').toString()) : ['', '', null, '', '']);
+/** 「標準工数入力忘れ」の印。読むだけの棒で、順位を持てない(動かした後は場所が変わる)。並びには数えず、本数を別に見る */
+const isMark = (key) => key.startsWith('missing-standard-hours');
 const keyOfTestId = (t) => t.replace(/^planning-(gantt-bar|shelf-tile)-/, '');
 
 // ---- 台帳(サーバーが受けた書き込みの記録。操作の種類と対象が全部ここに残る) ----
@@ -120,25 +122,56 @@ const laneBars = (p, lane) => p.evaluate((lane) => {
   const els = [...document.querySelectorAll(`[data-gantt-lane][data-resource-code="${lane}"] [data-gantt-bar-item]`)];
   return els.map((b) => { const r = b.getBoundingClientRect(); const t = b.getAttribute('data-testid'); return { key: b.getAttribute('data-gantt-bar-item'), seg: /-segment-/.test(t), x: r.x, y: r.y, w: r.width, h: r.height }; });
 }, lane);
+const uniqKeys = (bars) => [...new Set(bars.map((b) => b.key))].filter((k) => !isMark(k));
 /** 加工機の列の中の並び(左から右。同じ棒の続きは1つにまとめる) */
-const laneOrder = async (p, lane) => {
-  const seen = []; for (const b of (await laneBars(p, lane)).sort((a, c) => a.x - c.x)) if (!seen.includes(b.key)) seen.push(b.key); return seen;
-};
+const laneOrder = async (p, lane) => uniqKeys((await laneBars(p, lane)).sort((a, c) => a.x - c.x));
+/** 加工機の列に画面が並べた順(要素の順)。前の工程を待つ棒のすき間には後ろの棒が先に入る(#2563)ので、左からの順とは違うことがある */
+const laneQueue = async (p, lane) => uniqKeys(await laneBars(p, lane));
 const laneCodes = (p) => p.evaluate(() => [...document.querySelectorAll('[data-gantt-lane]')].map((l) => l.getAttribute('data-resource-code')));
 const allKeys = (p) => p.evaluate(() => [...new Set([...document.querySelectorAll('[data-gantt-bar-item]')].map((b) => b.getAttribute('data-gantt-bar-item')))]);
-/** DB の並び(個別の順位の小さい順)と画面の並びが食い違っている加工機。空なら全部合っている */
+/**
+ * DB の並び(個別の順位の小さい順)と画面の並びが食い違っている加工機。空なら全部合っている。
+ * 順位は、画面が並べた順と同じであること。左からの位置が順位と逆の2本は、先の棒が前の工程の終わりを待っていて、その終わりより前に後の棒が始まるときだけ認める。
+ * 同じ部品の後の工程が、前の工程より左で始まっているのも食い違いに数える
+ */
 async function dbOrderNg(dev, p) {
-  const rows = new Map((await overrides(dev.site, await allKeys(p))).map((r) => [r.k, r]));
-  const bad = [];
+  // 見えている所から遠い加工機の棒は、画面が作らない。前の工程の棒を見落とさないよう、列を順に見える所へ出して全部集める
+  const view = p.locator('[data-gantt-viewport]').first(), top = await view.evaluate((v) => v.scrollTop);
+  const lanes = [];
   for (const lane of await laneCodes(p)) {
-    const scr = await laneOrder(p, lane);
-    const ranked = scr.filter((k) => rows.get(k)?.rank != null && (rows.get(k).res ?? dec(k)[2]) === lane).sort((x, y) => rows.get(x).rank - rows.get(y).rank);
-    if (J(ranked) !== J(scr.filter((k) => ranked.includes(k)))) bad.push(lane);
+    await p.locator(`[data-gantt-lane][data-resource-code="${lane}"]`).evaluate((l) => { l.closest('[data-gantt-viewport]').scrollTop += l.getBoundingClientRect().top - l.closest('[data-gantt-viewport]').getBoundingClientRect().top - 100; });
+    await sleep(200);
+    lanes.push([lane, await laneBars(p, lane)]);
+  }
+  await view.evaluate((v, y) => { v.scrollTop = y; }, top);
+  await sleep(200);
+  const rows = new Map((await overrides(dev.site, [...new Set(lanes.flatMap(([, bars]) => bars.map((b) => b.key)))])).map((r) => [r.k, r]));
+  const span = new Map(); // 棒の始めと終わり(続きの棒も合わせる)
+  for (const [, bars] of lanes) for (const b of bars) { const o = span.get(b.key); span.set(b.key, { x: Math.min(o?.x ?? Infinity, b.x), end: Math.max(o?.end ?? -Infinity, b.x + b.w) }); }
+  const parts = new Map();
+  for (const k of span.keys()) { const [fseiban, fhincd, , , no] = dec(k); if (!fseiban) continue; const q = J([fseiban, fhincd, no]); parts.set(q, [...(parts.get(q) ?? []), k]); }
+  const before = new Map(); // 棒 → 1つ前の工程の棒
+  const bad = [];
+  for (const ks of parts.values()) {
+    ks.sort((x, y) => Number(dec(x)[3]) - Number(dec(y)[3]));
+    for (let i = 1; i < ks.length; i++) { before.set(ks[i], ks[i - 1]); if (Number(dec(ks[i])[3]) > Number(dec(ks[i - 1])[3]) && span.get(ks[i]).x < span.get(ks[i - 1]).x - 1) bad.push(`${dec(ks[i])[2]} 工程が逆`); }
+  }
+  for (const [lane, bars] of lanes) {
+    const scr = uniqKeys(bars).filter((k) => rows.get(k)?.rank != null && (rows.get(k).res ?? dec(k)[2]) === lane);
+    const ranked = [...scr].sort((x, y) => rows.get(x).rank - rows.get(y).rank);
+    if (J(ranked) !== J(scr)) { bad.push(lane); continue; }
+    const waits = (k, x) => before.has(k) && span.get(before.get(k)).end > x;
+    const odd = ranked.filter((k, i) => ranked.slice(i + 1).some((later) => span.get(later).x < span.get(k).x - 1 && !waits(k, span.get(later).x)));
+    if (odd.length) bad.push(`${lane} 左からの順(前の工程待ちで説明できない棒 ${odd.length} 本)`);
   }
   return bad;
 }
 /** 棒の DB 上の加工機(個別の指定が無ければ、元の加工機) */
 const dbLane = async (dev, key) => (await overrides(dev.site, [key]))[0]?.res ?? dec(key)[2];
+/** 加工機の列を、ガントの見えている所へ出す(下の列は棚の部品の裏に隠れていて、マウスではつかめない) */
+const showLane = async (p, lane) => { await p.locator(`[data-gantt-lane][data-resource-code="${lane}"]`).evaluate((l) => l.scrollIntoView({ block: 'center' })); await sleep(800); };
+/** その点に見えている加工機の列と棒 */
+const seenAt = (p, { x, y }) => p.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return { lane: e?.closest('[data-gantt-lane]')?.getAttribute('data-resource-code') ?? null, key: e?.closest('[data-gantt-bar-item]')?.getAttribute('data-gantt-bar-item') ?? null }; }, [x, y]);
 async function dragBar(p, from, to, { through } = {}) {
   await p.mouse.move(from.x, from.y); await p.mouse.down();
   await p.mouse.move(from.x - 6, from.y, { steps: 3 });
@@ -349,12 +382,12 @@ await only('B12', '工程のつながり、次にやる順、移動票の読み�
 //   開き直しても灰色。「戻す」(画面下の知らせ)と、灰色のチップを押して出る「未完了に戻す」のどちらでも、画面も DB も元に戻る(それぞれ台帳に1件)。
 const tileBox = (page, id) => page.getByTestId(id).evaluate((t) => { const r = t.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
 const isGrey = (page, id) => page.getByTestId(id).evaluate((t) => { const m = getComputedStyle(t).backgroundColor.match(/\d+(\.\d+)?/g)?.map(Number) ?? []; return m.length >= 3 && Math.max(m[0], m[1], m[2]) - Math.min(m[0], m[1], m[2]) < 40 && (m[3] ?? 1) > 0.3; });
-/** 画面に見えている資源CDのチップのうち、DB でまだ完了しておらず、同じ列に他のチップもあるもの(最後の1つを完了にすると列ごと消えるため) */
+/** 画面に見えている資源CDのチップのうち、DB でまだ完了しておらず、同じ列に他のチップもあるもの(最後の1つを完了にすると列ごと消えるため)。取込で完了したチップ(縞の模様)は DB の進捗に入らず、押せないので外す */
 async function pickTile(page, skip = []) {
   const tiles = await page.evaluate((sel) => {
-    const all = [...document.querySelectorAll(sel)].map((t) => { const r = t.getBoundingClientRect(); return { id: t.getAttribute('data-testid'), x: r.x, y: r.y, w: r.width, h: r.height }; });
+    const all = [...document.querySelectorAll(sel)].map((t) => { const r = t.getBoundingClientRect(); return { id: t.getAttribute('data-testid'), x: r.x, y: r.y, w: r.width, h: r.height, hatch: getComputedStyle(t).backgroundImage !== 'none' }; });
     const col = (t) => Math.floor((t.x - 34) / 232);
-    return all.filter((t) => t.w > 20 && t.x > 40 && t.x + t.w < 1850 && t.y > 480 && t.y + t.h < 1000 && all.filter((o) => col(o) === col(t)).length >= 3);
+    return all.filter((t) => !t.hatch && t.w > 20 && t.x > 40 && t.x + t.w < 1850 && t.y > 480 && t.y + t.h < 1000 && all.filter((o) => col(o) === col(t)).length >= 3);
   }, TILE);
   for (const t of tiles) {
     if (skip.includes(t.id)) continue;
@@ -446,7 +479,7 @@ await both('B8', '完了と、完了の取り消し(長押し、戻す、✓)', 
 await both('B6', 'ガント: 棒の並べ替え、別の加工機への移動、戻す(2回続けて)', async (id, name) => {
   const dev = await openBoard(id, name);
   let p = dev.page;
-  const movable = async (lane) => (await laneBars(p, lane)).filter((x) => !x.seg && x.w > 30 && x.x > 250 && x.x + x.w < 1850).sort((a, c) => a.x - c.x);
+  const movable = async (lane) => (await laneBars(p, lane)).filter((x) => !x.seg && !isMark(x.key) && x.w > 30 && x.x > 250 && x.x + x.w < 1850).sort((a, c) => a.x - c.x);
   let lane;
   for (const code of await laneCodes(p)) if ((await movable(code)).length >= 4) { lane = code; break; }
   expect(lane, '流せず: 動かせる棒が4つ以上見えている加工機が無い');
@@ -454,25 +487,27 @@ await both('B6', 'ガント: 棒の並べ替え、別の加工機への移動、
   note(id, `試す加工機の棒 ${(await laneOrder(p, lane)).length} 本、加工機 ${codes.length} 台`);
   // 同じ加工機の中で、idx 番目の棒を先頭の動かせる棒の前へ
   const reorder = async (label, idx) => {
+    await showLane(p, lane);
     const m = await mark(dev);
     const cur = await movable(lane);
-    const exp = (await laneOrder(p, lane)).filter((k) => k !== cur[idx].key); exp.splice(exp.indexOf(cur[0].key), 0, cur[idx].key);
+    for (const b of [cur[idx], cur[0]]) expect((await seenAt(p, center(b))).key === b.key, `流せず: ${label}の棒が画面に見えていない(加工機 ${lane})`);
+    const exp = (await laneQueue(p, lane)).filter((k) => k !== cur[idx].key); exp.splice(exp.indexOf(cur[0].key), 0, cur[idx].key);
     await dragBar(p, center(cur[idx]), { x: cur[0].x + 4, y: center(cur[0]).y });
     await p.mouse.up(); await p.mouse.move(5, 600);
-    await timed(id, `${label}: 離してから画面の順番が変わるまで`, () => until('画面の順番', () => laneOrder(p, lane), (o) => J(o) === J(exp)), 1);
+    await timed(id, `${label}: 離してから画面の順番が変わるまで`, () => until('画面の順番', () => laneQueue(p, lane), (o) => J(o) === J(exp)), 1);
     await settled(id, dev, m, 1);
     { const ng = await dbOrderNg(dev, p); softExpect(!ng.length, `${label}: DB の並びが画面と違う加工機がある(${ng.join(',')})`); };
     return { order: exp };
   };
   const a = await reorder('入れ替えA', 2);
   await reopenBoard(id, dev); p = dev.page;
-  softExpect(J(await laneOrder(p, lane)) === J(a.order), '入れ替えAの後に開き直したら、棒の順番が違う');
+  softExpect(J(await laneQueue(p, lane)) === J(a.order), '入れ替えAの後に開き直したら、棒の順番が違う');
   { const ng = await dbOrderNg(dev, p); softExpect(!ng.length, `開き直した後、DB の並びが画面と違う加工機がある(${ng.join(',')})`); };
   const b = await reorder('入れ替えB', 3);
   await reorder('入れ替えC', 2);
   const undo = async (label, want, moved, wantLane) => {
     const m = await mark(dev);
-    await timed(id, `${label}: 押してから画面が戻るまで`, async () => { await undoBtn(p).click(); await until('画面', moved ? moved.screen : () => laneOrder(p, lane), moved ? Boolean : (o) => J(o) === J(want)); }, 1);
+    await timed(id, `${label}: 押してから画面が戻るまで`, async () => { await undoBtn(p).click(); await until('画面', moved ? moved.screen : () => laneQueue(p, lane), moved ? Boolean : (o) => J(o) === J(want)); }, 1);
     const r = await settled(id, dev, m, 1, { fail: true });
     await sleep(800);
     softExpect(r.bad.length === 0, `${label}: 書き込みが断られた(${r.bad.map((w) => `${w.status}`)})`);
@@ -484,12 +519,14 @@ await both('B6', 'ガント: 棒の並べ替え、別の加工機への移動、
   // 別の加工機への移動: 先頭の動かせる棒を、差し込み位置の線が出る(=移せる)加工機へ
   const move = async (label) => {
     await until('盤面の操作可', () => btn(p, '納期順に並べる').isEnabled(), Boolean, 60_000);
-    await p.keyboard.press('Escape'); await p.mouse.move(5, 600); await sleep(1500);
+    await p.keyboard.press('Escape'); await p.mouse.move(5, 600); await sleep(1500); await showLane(p, lane);
     for (const src of (await movable(lane)).slice(0, 3)) for (const other of codes.filter((c) => c !== lane)) {
       const lb = await p.locator(`[data-gantt-lane][data-resource-code="${other}"]`).boundingBox();
       if (!lb) continue;
+      const to = { x: center(src).x, y: lb.y + lb.height / 2 };
+      if ((await seenAt(p, center(src))).key !== src.key || (await seenAt(p, to)).lane !== other) continue; // 棚の部品の裏に隠れている加工機へは落とせない
       const m = await mark(dev);
-      await dragBar(p, center(src), { x: center(src).x, y: lb.y + lb.height / 2 });
+      await dragBar(p, center(src), to);
       if (await p.getByTestId('planning-gantt-insertion').count()) {
         await p.mouse.up(); await p.mouse.move(5, 600);
         await timed(id, `${label}: 離してから棒が ${other} へ移るまで`, () => until('移動先', async () => (await laneBars(p, other)).some((x) => x.key === src.key), Boolean), 1);
@@ -541,6 +578,9 @@ await both('B7', 'ガント: 固定、並べ替えの案、納期順', async (id
   await p.locator('button[aria-label="固定"]').click().catch(() => {});
   // 並べ替え: やめる → 適用
   const sig0 = await boardSig(p);
+  const marks = async () => (await p.evaluate(() => [...new Set([...document.querySelectorAll('[data-gantt-bar-item]')].flatMap(b =>
+    b.dataset.missingHoursMarks ? JSON.parse(b.dataset.missingHoursMarks) : [b.dataset.ganttBarItem]))])).filter(isMark).length;
+  const marks0 = await marks();
   m = await mark(dev);
   await btn(p, '並べ替え').click();
   const cmp = p.locator('[role=status][aria-label="並べ替えの比較"]');
@@ -583,14 +623,25 @@ await both('B7', 'ガント: 固定、並べ替えの案、納期順', async (id
     softExpect(!r.bad?.length, `戻す${n}回目: 書き込みが断られた`);
     { const ng = await dbOrderNg(dev, p); softExpect(!ng.length, `戻す${n}回目: DB の並びが画面と違う加工機がある(${ng.join(',')})`); };
   }
+  note(id, `「標準工数入力忘れ」の印(並びの比べには入れていない): はじめ ${marks0} 本、終わり ${await marks()} 本`);
 });
 
 // ================= B3 =================
 // 期待: 一覧で2件にチェックを付けて「一括変更」→ 資源CD を選んで「適用」すると、その場で2件が別の資源へ移り、DB の資源が変わり、開き直しても同じ。
 //   「+暦日」(加える日数)と「指定日」でも、行の日付が変わり DB の納期が入る。「元に戻す」で資源も日付も元に戻る。
 const rowOf = (p, key) => p.locator(`[data-planning-board-item-id="${key}"]`);
-const rowLane = (p, key) => rowOf(p, key).evaluate((e) => e.closest('article[data-resource-code]')?.getAttribute('data-resource-code') ?? null).catch(() => null);
-const rowText = async (p, key) => ((await rowOf(p, key).innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+// 一覧は見えている行だけを描く。資源を変えた行は個別の順位が消えて列の下へ回るので、描かれていない行は、使う人と同じように列を送って出す
+const bring = async (p, key) => { if (!(await rowOf(p, key).count())) await p.evaluate(async (k) => {
+  const found = () => document.querySelector(`[data-planning-board-item-id="${CSS.escape(k)}"]`);
+  for (const pane of document.querySelectorAll('[data-resource-scroll]')) {
+    const top0 = pane.scrollTop;
+    for (let top = 0; top < pane.scrollHeight; top += Math.max(100, pane.clientHeight / 2)) { pane.scrollTop = top; await new Promise((r) => setTimeout(r, 50)); if (found()) return; }
+    pane.scrollTop = top0;
+  }
+}, key); };
+const rowLane = async (p, key) => { await bring(p, key); return rowOf(p, key).evaluate((e) => e.closest('article[data-resource-code]')?.getAttribute('data-resource-code') ?? null, undefined, { timeout: 2000 }).catch(() => null); };
+const lanesOf = async (p, keys) => { const out = []; for (const k of keys) out.push(await rowLane(p, k)); return out; }; // 列を送るので、1件ずつ順に見る
+const rowText = async (p, key) => { await bring(p, key); return ((await rowOf(p, key).innerText({ timeout: 2000 }).catch(() => '')) || '').replace(/\s+/g, ' '); };
 const jstDate = (plus) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(Date.now() + plus * 86400000));
 async function showList(p) {
   await until('一覧表示', async () => { if (!(await p.locator('[data-planning-board-item-id]').count())) { const g = btn(p, 'ガント'); if ((await g.getAttribute('aria-pressed')) === 'true') await g.click(); } return p.locator('[data-planning-board-item-id]').count(); }, (n) => n > 0, 60_000);
@@ -612,7 +663,9 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
   }
   expect(keys.length === 2, '流せず: 同じ資源の列に、一括変更できる行が2つ見つからない');
   const base = await overrides(dev.site, keys);
-  const select = async () => { for (const k of keys) { const c = rowOf(p, k).locator('input[type=checkbox]'); if (!(await c.isChecked())) await c.check(); } };
+  let dueOf = async (k) => (await rowText(p, k)).match(/\b(\d{2}\/\d{2})\b/g)?.pop();
+  const rowsNow = async () => { const out = []; for (const k of keys) out.push([await rowLane(p, k), await dueOf(k)]); return out; };
+  const select = async () => { for (const k of keys) { await bring(p, k); const c = rowOf(p, k).locator('input[type=checkbox]'); if (!(await c.isChecked())) await c.check(); } };
   const dlg = () => p.getByRole('dialog');
   const apply = async (label, setup, expectScreen) => {
     await select();
@@ -620,22 +673,28 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
     await dlg().getByText('対象 2件').waitFor({ timeout: 10_000 });
     await setup(dlg());
     const m = await mark(dev);
-    await timed(id, `${label}: 「適用」を押してから画面が変わるまで`, async () => { await dlg().getByRole('button', { name: '適用', exact: true }).click(); await dlg().waitFor({ state: 'detached', timeout: 15_000 }); await until('画面', expectScreen, Boolean, 15_000); }, 1);
+    await timed(id, `${label}: 「適用」を押してから画面が変わるまで`, async () => { await dlg().getByRole('button', { name: '適用', exact: true }).click(); await dlg().waitFor({ state: 'detached', timeout: 15_000 }); await until('画面', expectScreen, Boolean, 15_000); }, 1).catch(async (e) => { // 画面だけが古いのか、保存もされていないのかを残し、いつ直るかも見る
+      const say = async () => `画面 ${J(await rowsNow())} DB ${J((await dbNow()).map((r) => [r.res, r.due]))}`;
+      note(id, `${label}: 15秒たっても期待の画面にならない。${await say()}。送った書き込み ${J(dev.writes.slice(m.writes).map((w) => w.text ?? w))}`);
+      const t0 = Date.now(), later = await until('その後', expectScreen, Boolean, 60_000).then(() => true, () => false);
+      note(id, `${label}: ${later ? `さらに ${((Date.now() - t0) / 1000).toFixed(1)} 秒で期待の画面になった` : `さらに60秒たっても変わらない。${await say()}`}`); await shot(dev, id, 'late'); throw e;
+    });
     await settledAny(id, dev, m);
     await sleep(500);
   };
   const dbNow = () => overrides(dev.site, keys);
+  note(id, `始めの行: ${J(await rowsNow())}`);
   // 1) 資源
   const targets = await p.evaluate(() => [...document.querySelectorAll('button[aria-label$="へ変更"]')].map((b) => b.getAttribute('aria-label').match(/資源CD (\S+)へ変更/)?.[1]).filter(Boolean));
   await select(); await btn(p, '一括変更').click(); const cand = await dlg().locator('button[aria-label$="へ変更"]').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label').match(/資源CD (\S+)へ変更/)?.[1])); await p.keyboard.press('Escape'); await sleep(500);
   const target = cand.find((c) => c !== lane0);
   expect(target, '流せず: 変更先の資源が選べない');
-  await apply(`資源 ${lane0}→${target}`, (d) => d.getByRole('button', { name: `資源CD ${target}へ変更` }).click(), async () => (await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === target));
+  await apply(`資源 ${lane0}→${target}`, (d) => d.getByRole('button', { name: `資源CD ${target}へ変更` }).click(), async () => (await lanesOf(p, keys)).every((l) => l === target));
   softExpect((await dbNow()).every((r) => r.res === target), `資源: DB の資源が ${target} になっていない: ${J((await dbNow()).map((r) => r.res))}`);
   await reopenBoard(id, dev); p = dev.page; await showList(p);
-  softExpect((await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === target), '資源: 開き直したら、行が移動先の列に無い');
+  softExpect((await lanesOf(p, keys)).every((l) => l === target), '資源: 開き直したら、行が移動先の列に無い');
   // 2) +暦日(3日)
-  const dueOf = async (k) => (await rowText(p, k)).match(/\b(\d{2}\/\d{2})\b/g)?.pop();
+  dueOf = async (k) => (await rowText(p, k)).match(/\b(\d{2}\/\d{2})\b/g)?.pop();
   const due0 = await dueOf(keys[0]);
   let preview;
   await apply('+暦日 3日', async (d) => { await d.getByRole('button', { name: '+暦日', exact: true }).click(); await d.getByLabel('加算日数').fill('3'); preview = (await d.innerText()).match(/→ (\d{2}\/\d{2})/)?.[1]; }, async () => (await dueOf(keys[0])) !== due0);
@@ -647,12 +706,12 @@ await both('B3', '一括変更(資源、指定日、加える日数、元に戻�
   await apply(`指定日 ${day}`, async (d) => { await d.getByRole('button', { name: '指定日', exact: true }).click(); await d.locator('input[type=date]').fill(day); }, async () => (await dueOf(keys[0])) === `${day.slice(5, 7)}/${day.slice(8)}`);
   softExpect((await dbNow()).every((r) => r.due === day), `指定日: DB の納期が ${day} になっていない: ${J((await dbNow()).map((r) => r.due))}`);
   // 4) 元に戻す(資源と日付)
-  await apply('元に戻す(資源と日付)', async (d) => { for (const lg of ['資源CD', '日付']) await d.locator('fieldset', { has: p.locator(`legend:text-is("${lg}")`) }).getByRole('button', { name: '元に戻す', exact: true }).click(); }, async () => (await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === lane0) && (await dueOf(keys[0])) === due0);
+  await apply('元に戻す(資源と日付)', async (d) => { for (const lg of ['資源CD', '日付']) await d.locator('fieldset', { has: p.locator(`legend:text-is("${lg}")`) }).getByRole('button', { name: '元に戻す', exact: true }).click(); }, async () => (await lanesOf(p, keys)).every((l) => l === lane0) && (await dueOf(keys[0])) === due0);
   const end = await dbNow();
   const was = (k) => base.find((r) => r.k === k); // 変更を持たない品目は、初めは行が無い
   softExpect(end.every((r) => (r.res ?? null) === (was(r.k)?.res ?? null) && (r.due ?? null) === (was(r.k)?.due ?? null)), `元に戻す: DB が最初と違う: ${J(end.map((r) => [r.res, r.due]))}`);
   await reopenBoard(id, dev); p = dev.page; await showList(p);
-  softExpect((await Promise.all(keys.map((k) => rowLane(p, k)))).every((l) => l === lane0), '元に戻した後に開き直したら、行が元の列に無い');
+  softExpect((await lanesOf(p, keys)).every((l) => l === lane0), '元に戻した後に開き直したら、行が元の列に無い');
 });
 
 // ================= B9 =================
@@ -708,7 +767,7 @@ await both('B9', '組、1台表示、交互(1台ずつの分割・投入・計�
   await p.locator('button[aria-label="工程"]').click();
   await p.locator('button[aria-pressed]').filter({ hasText: /^切削$/ }).last().click();
   const cutLanes = await until('切削', () => laneCodes(p), (l) => l.length > 9, 60_000).catch(() => null);
-  if (!cutLanes) note(id, '流せず(交互): 60秒たっても切削の加工機が出ない');
+  if (!cutLanes) softExpect(false, '流せず: 交互。60秒たっても切削の加工機が出ない');
   else {
     await p.getByRole('button', { name: '製番登録ペインを開く' }).first().click();
     const alt = p.getByRole('dialog').getByRole('button', { name: '交互', exact: true });
@@ -722,18 +781,21 @@ await both('B9', '組、1台表示、交互(1台ずつの分割・投入・計�
     const checks = p.getByRole('dialog').locator('[role=checkbox][aria-label$="を交互"]');
     const got = await until('交互のチェック', () => checks.count(), (n) => n > 0, 15_000).then(() => true, () => false);
     await shot(dev, id, 'alt');
-    if (!got) note(id, '流せず(交互): 「交互」を押しても、チェックの列に使える製番が出ない');
+    if (!got) softExpect(false, '流せず: 交互。「交互」を押しても、チェックの列に使える製番が出ない');
     else {
       const altKeys = async () => (await sql(`select coalesce("alternatePartKeys", '[]'::jsonb) as k from "ProductionScheduleGrindingPlanningBoardProcessState" where "csvDashboardId" = $1 and "siteKey" = $2 and process = 'cutting'`, [DASH, dev.site]))[0]?.k.length ?? 0;
       const k0 = await altKeys();
+      const on = () => checks.evaluateAll((cs) => cs.map((c) => c.getAttribute('aria-checked') === 'true'));
+      const at = (await on()).indexOf(false); // 初めから印の付いている行もあるので、印の無い行で試す
+      expect(at >= 0, '流せず: 交互。印の無い製番の行が無い');
       m = await mark(dev);
-      await checks.first().click();
-      await settledAny(id, dev, m, 1);
-      softExpect((await altKeys()) > k0, '交互のチェックを付けたのに、DB の交互の指定が増えない');
+      await checks.nth(at).click();
+      await settledAny(id, dev, m);
+      softExpect((await on())[at] && (await altKeys()) > k0, '交互のチェックを付けたのに、画面の印か DB の交互の指定が増えない');
       m = await mark(dev);
-      await checks.first().click();
-      await settledAny(id, dev, m, 1);
-      softExpect((await altKeys()) === k0, '交互のチェックを外したのに、DB の交互の指定が元に戻らない');
+      await checks.nth(at).click();
+      await settledAny(id, dev, m);
+      softExpect(!(await on())[at] && (await altKeys()) === k0, '交互のチェックを外したのに、画面の印か DB の交互の指定が元に戻らない');
     }
   }
   note(id, '流せず: 投入・計時(写しに投入済みの棒が0件)、1台ずつの分割(分割の設定が無く、一覧に数量のボタンが出ない)');
@@ -854,6 +916,264 @@ await both('B11', 'テスト加工の棒(差し込む、5分長く・短く、�
   softExpect((await testBars(p).count()) === bars0, '消した後に開き直したら、テスト加工の棒が残っている');
 });
 
+// ================= B13(#4001) =================
+// 期待: 2台表示の「並べ替え」で案を出したまま「まとめる」「順に回す」「2台に均す」を切り替えると、押した物が選ばれ、案の並びが変わる(切り替えの間は書き込み無し)。
+//   「適用」で最後に選んだ案の並びになり、DB も同じ。「戻す」で元に戻る。
+await both('B13', '2台表示の並べ替え: 並べ方の切り替えと適用', async (id, name) => {
+  const dev = await openBoard(id, name);
+  const p = dev.page;
+  const cmp = p.locator('[role=status][aria-label="並べ替えの比較"]');
+  const picker = p.getByRole('group', { name: '1台の資源CD' });
+  const method = (label) => p.getByRole('group', { name: '並べ方' }).getByRole('button', { name: label, exact: true });
+  const METHODS = ['まとめる', '順に回す', '2台に均す'];
+  // 2台表示は「1台ずつの分割」が入っている資源どうしだけ。初めから入っている 021・022 は切削
+  await processPick(p, '切削');
+  await until('切削の加工機', () => laneCodes(p), (l) => l.length > 9 && l.includes('021'), 60_000);
+  await btn(p, '1台').click();
+  const resources = (await picker.locator('button b').allInnerTexts()).map((t) => t.trim()).filter((t) => t && !t.includes('+'))
+    .sort((a, b) => Number(!['021', '022'].includes(a)) - Number(!['021', '022'].includes(b)));
+  await p.keyboard.press('Escape');
+  // 棒の動きが止まった(続けて2回同じ)並び
+  const still = () => { let last; return until('並びが落ち着く', () => boardSig(p), (s) => { const same = s === last; last = s; return same; }, 15_000); };
+  /** 通常の表示から、その資源の2台表示を開く。できなければ null */
+  const leave = async () => { const x = p.getByRole('button', { name: /表示をやめる$/ }); if (await x.count()) await x.click(); };
+  const openPair = async (cd) => {
+    await leave();
+    if (!(await picker.isVisible())) await btn(p, '1台').click();
+    await picker.locator('button').filter({ has: p.locator('b', { hasText: new RegExp(`^${cd}$`) }) }).first().click();
+    const two = p.getByRole('group', { name: '表示台数' }).getByRole('button', { name: '2台' });
+    if (!(await until('2台', () => two.isEnabled().catch(() => false), Boolean, 5_000).catch(() => false))) return null;
+    await two.click();
+    return until('2台の列', async () => [...new Set(await laneCodes(p))], (l) => l.length === 2, 15_000).catch(() => null);
+  };
+  /** 棒の DB 上の加工機と順位。1台ずつの片は、自分の指定、無ければ親の行の指定、それも無ければ元の資源(API の projection と同じ) */
+  const placed = async (keys) => {
+    const sets = new Map((await sql(`select 'piece:' || p.id as k, s.fsigencd as home, s.fseiban, s.fhincd, s.fkojun, s."productNo" as no from "ProductionScheduleSessakuPiece" p join "ProductionScheduleSessakuPieceSet" s on s.id = p."pieceSetId" where 'piece:' || p.id = any($1)`, [keys]))
+      .map((x) => [x.k, { home: x.home, parent: `row:${Buffer.from(J([x.fseiban, x.fhincd, x.home, x.fkojun, x.no])).toString('base64url')}` }]));
+    const own = new Map((await overrides(dev.site, [...keys, ...[...sets.values()].map((x) => x.parent)])).map((x) => [x.k, x]));
+    return new Map(keys.map((k) => { const o = own.get(k) ?? own.get(sets.get(k)?.parent); return [k, { lane: o?.res ?? sets.get(k)?.home ?? dec(k)[2], rank: o?.rank ?? null }]; }));
+  };
+  /** 加工機の列の棒を、画面が並べた順(要素の順)に全部集める。見えていない行の棒は作られないので、上から下まで送りながら読む */
+  const collect = async (lane) => {
+    const keys = await p.locator(`[data-gantt-viewport]:has([data-resource-code="${lane}"])`).last().evaluate(async (v, lane) => {
+      const seen = new Set(), top = v.scrollTop, step = Math.max(100, v.clientHeight * 0.8), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      for (let y = 0; ; y += step) {
+        v.scrollTop = y;
+        await wait(60);
+        for (const b of v.querySelectorAll(`[data-gantt-lane][data-resource-code="${lane}"] [data-gantt-bar-item]`)) seen.add(b.getAttribute('data-gantt-bar-item'));
+        if (v.scrollTop < y - 1) break;
+      }
+      v.scrollTop = top;
+      await wait(300);
+      return [...seen];
+    }, lane);
+    return keys.filter((k) => !isMark(k) && !k.startsWith('pieceops:'));
+  };
+  /** 2台の棒の加工機と順位が、DB と画面で違う所。順位は画面が並べた順と比べる */
+  const pairNg = async (pair, label) => {
+    const ng = [], lanes = new Map(), order = new Map(), counts = [];
+    for (const lane of pair) {
+      const keys = await collect(lane), db = await placed(keys);
+      order.set(lane, keys);
+      for (const k of keys) lanes.set(k, db.get(k).lane);
+      const odd = keys.filter((k) => db.get(k).lane !== lane), ranks = keys.map((k) => db.get(k).rank).filter((r) => r != null);
+      counts.push(ranks.length);
+      if (odd.length) ng.push(`${lane} DB の加工機が違う棒 ${odd.length} 本`);
+      if (ranks.some((r, n) => n && r < ranks[n - 1])) ng.push(`${lane} 順位が画面の順と違う`);
+      obs(id, { kind: 'pair', label, lane, bars: keys.length, ranked: ranks.length, odd: odd.map((k) => [k, db.get(k)]), ranks });
+    }
+    note(id, `${label}: DB と比べた棒 ${pair.map((lane, n) => `${lane} ${order.get(lane).length} 本(うち順位あり ${counts[n]} 本)`).join('、')}`);
+    return { ng, counts, lanes, order };
+  };
+  let tried = 0, found = null, switchWrites = 0;
+  for (const cd of resources.slice(0, 10)) {
+    if (tried >= 4) break;
+    const pair = await openPair(cd);
+    if (!pair) continue;
+    tried++;
+    const before = await pairNg(pair, '適用の前');
+    const sig0 = await stableSig(id, `${cd} の2台表示`, p);
+    await btn(p, '並べ替え').click();
+    if (!(await cmp.waitFor({ timeout: 15_000 }).then(() => true, () => false))) continue;
+    const sigs = {}, orders = {};
+    const writes0 = dev.writes.length;
+    if (await method('まとめる').count()) {
+      for (const label of METHODS) {
+        await until(`「${label}」が押せる`, () => method(label).isEnabled(), Boolean, 15_000);
+        await method(label).click();
+        await until(`「${label}」が選ばれる`, () => method(label).getAttribute('aria-pressed'), (v) => v === 'true', 15_000);
+        for (const other of METHODS.filter((x) => x !== label)) softExpect((await method(other).getAttribute('aria-pressed')) === 'false', `「${label}」を押したのに「${other}」も選ばれている`);
+        sigs[label] = await still();
+        orders[label] = J([await collect(pair[0]), await collect(pair[1])]); // 見えている所だけでは同じに見える並べ方がある
+      }
+    }
+    switchWrites += dev.writes.length - writes0;
+    if (new Set(Object.values(orders)).size >= 2) { found = { cd, pair, before, sig0, sigs, orders }; break; }
+    note(id, `${cd}: 並べ方で案の並びが変わらないので別の資源を試す`);
+    await p.getByRole('button', { name: 'やめる', exact: true }).click();
+  }
+  if (!found) throw new Error(`流せず: 2台表示で並べ方による違いが出る資源が無い(2台にできた資源 ${tried} 件)`);
+  const { cd, pair, before, sig0, sigs, orders } = found;
+  softExpect(switchWrites === 0, `並べ方の切り替えの間に書き込みが ${switchWrites} 件送られた`);
+  if (dev.local) softExpect((await outboxIds(dev.page, dev.key)).length === 0, '並べ方の切り替えの間に送信待ちができた');
+  let last = '2台に均す';
+  const start = J(pair.map((lane) => before.order.get(lane)));
+  if (orders[last] === start) { last = METHODS.find((x) => orders[x] !== start); await method(last).click(); await until(`「${last}」の並び`, () => boardSig(p), (s) => s === sigs[last], 15_000); }
+  note(id, `${cd} の2台表示で「${last}」を適用`);
+  await shot(dev, id, 'preview');
+  const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? start : orders[last];
+  note(id, `3通りの案の並びは ${new Set(Object.values(orders)).size} 種類(全部の棒で比べた)`);
+  let m = await mark(dev);
+  await p.getByRole('button', { name: '適用', exact: true }).click();
+  await cmp.waitFor({ state: 'detached', timeout: 30_000 });
+  await settledAny(id, dev, m);
+  softExpect((await stableSig(id, '適用', p)) === sigs[last], '「適用」の後の並びが、最後に選んだ比較の並びと違う');
+  const applied = await pairNg(pair, '適用');
+  softExpect(J(pair.map((lane) => applied.order.get(lane))) === want, '「適用」の後の全部の棒の並びが、最後に選んだ案と違う');
+  { const { ng, counts, lanes } = applied; const moved = [...lanes].filter(([k, lane]) => before.lanes.has(k) && before.lanes.get(k) !== lane).length;
+    note(id, `「${last}」で加工機が変わった棒 ${moved} 本`);
+    const plan = JSON.parse(orders[last]).flatMap((keys, n) => keys.filter((k) => before.lanes.has(k) && before.lanes.get(k) !== pair[n])).length;
+    softExpect(moved === plan, `案で加工機が変わる棒は ${plan} 本なのに、適用の後の DB では ${moved} 本`);
+    expect(counts.some((n) => n > 1), '流せず: 適用の後、DB の順位と比べられる棒が無い'); softExpect(!ng.length, `適用の後、DB が画面と違う(${ng.join(',')})`); }
+  m = await mark(dev);
+  await undoBtn(p).click();
+  await settledAny(id, dev, m);
+  await until('戻った画面', () => boardSig(p), (s) => s === sig0, 60_000).catch(() => softExpect(false, '「戻す」で元の並びに戻らない'));
+  { const { ng, lanes, order } = await pairNg(pair, '戻す');
+    softExpect(J(pair.map((lane) => order.get(lane))) === start, '「戻す」の後の全部の棒の並びが、適用の前と違う');
+    softExpect(J([...lanes].sort()) === J([...before.lanes].sort()), '戻すの後、DB の加工機が適用の前と違う'); softExpect(!ng.length, `戻すの後、DB が画面と違う(${ng.join(',')})`); }
+});
+
+// ================= B14(#3737) =================
+// 期待: 棚の部品を何も無い所へ落としても何もしない。パレットの枠へ落とすと結び付けが DB に入り、札が絵と棚の上に出て、開き直しても残る。札の ✕ で外れる。
+/** canvas の枠と札は画素なので、直近の1回の描画の四角と文字を canvas ごとにためる */
+function recordCanvas() {
+  const drawn = new WeakMap();
+  window.__drawn = (canvas) => drawn.get(canvas) ?? drawn.set(canvas, { rects: [], texts: [] }).get(canvas);
+  for (const name of ['fillRect', 'clearRect', 'strokeRect', 'fillText']) {
+    const original = CanvasRenderingContext2D.prototype[name];
+    CanvasRenderingContext2D.prototype[name] = function (...args) {
+      const d = window.__drawn(this.canvas);
+      const [x, y, w, h] = args;
+      if (name === 'strokeRect') d.rects.push(args);
+      else if (name === 'fillText') d.texts.push(args);
+      else if (x === 0 && y === 0 && w === this.canvas.clientWidth && h === this.canvas.clientHeight) { d.rects = []; d.texts = []; } // 描き始め
+      return original.apply(this, args);
+    };
+  }
+}
+
+await only('B14', 'パレット追跡: 製番の棚から部品をドラッグして結び付ける', async (id, name) => {
+  const PAGE = '/kiosk/pallet-tracking';
+  const { objects } = JSON.parse(fs.readFileSync(`${OUT}/prepare/pallet.json`, 'utf8'));
+  const dev = await openDevice(name, PAGE);
+  await dev.terminal.context.addInitScript(recordCanvas);
+  const posts = [];
+  dev.terminal.context.on('request', (q) => { if (q.method() === 'POST' && q.url().includes('/pallet-tracking/part-links')) posts.push(q); });
+  await dev.reopen(PAGE);
+  let p = dev.page;
+  const site = await siteOf(dev.key);
+  const links = () => sql(`select "siteKey", "objectId", "partKey", seiban, "partName" from pallet_tracking_part_links where "siteKey" = $1`, [site]);
+  const start = (await links()).length;
+  const camera = () => p.getByLabel('カメラの静止画', { exact: true });
+  /** 2つの物の枠(画面の座標)。札の文字にいちばん近い四角を、その物の枠とする */
+  const boxes = () => camera().evaluate((c, labels) => labels.map((label) => {
+    const { rects, texts } = window.__drawn(c);
+    const text = texts.find((t) => t[0] === label);
+    if (!text || !rects.length) return null;
+    const far = (r) => Math.hypot(r[0] - text[1], r[1] - text[2]);
+    const [x, y, w, h] = rects.reduce((a, b) => (far(b) < far(a) ? b : a));
+    const r = c.getBoundingClientRect();
+    const sx = r.width / c.clientWidth, sy = r.height / c.clientHeight;
+    return { left: r.left + x * sx, right: r.left + (x + w) * sx, x: r.left + (x + w / 2) * sx, y: r.top + (y + h / 2) * sy };
+  }), objects.map((o) => o.label));
+  const readBoxes = async () => { await until('2つの枠', async () => (await boxes()).every(Boolean), Boolean, 60_000); return boxes(); };
+  /** 絵の上に「製番 部品名」の札があるか(長い札は末尾が … に切られる) */
+  const tagged = (parts) => camera().evaluate((c, wants) => wants.map((full) => window.__drawn(c).texts.some(([t]) =>
+    (t.endsWith('…') ? t.length > 1 && full.startsWith(t.slice(0, -1)) : t === full))), parts.map((x) => `${x.seiban} ${x.name}`));
+  const waitTags = (label, parts, want) => until(label, async () => J(await tagged(parts)) === J(want), Boolean, 15_000);
+
+  // 前の回の試験用の物が残っていると古い物が選ばれた状態で開くので、今回の物を選ぶ
+  const select = (i) => p.getByRole('group', { name: '対象' }).getByRole('button', { name: objects[i].label, exact: true }).click();
+  await select(0);
+  await readBoxes();
+  await btn(p, '製番').click();
+  const shelf = p.getByRole('group', { name: '製番の棚' });
+  /** 棚で今見えている部品 */
+  const shelfParts = () => shelf.evaluate((root) => [...root.querySelectorAll('button.cursor-grab')].flatMap((button) => {
+    const b = button.querySelector('b'), span = button.querySelector('span');
+    const seiban = button.parentElement?.parentElement?.parentElement?.querySelector(':scope > button[aria-label]')?.getAttribute('aria-label');
+    const r = button.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (!b || !span || !seiban || !button.contains(document.elementFromPoint(x, y))) return [];
+    const code = span.textContent.trim();
+    return [{ seiban, code, name: b.textContent.trim() || code, x, y }];
+  }));
+  await until('棚の部品', async () => (await shelfParts()).length >= 2, Boolean, 60_000).catch(() => { throw new Error('流せず: 棚に見えている部品が2つ無い'); });
+  // 棚は段階的に読み込まれて列が入れ替わるので、2秒変わらなくなってから選ぶ
+  let last = '', since = Date.now();
+  await until('棚の並びが落ち着く', async () => { const now = J(await shelfParts()); if (now !== last) { last = now; since = Date.now(); } return Date.now() - since > 2000; }, Boolean, 60_000);
+  const seen = await shelfParts();
+  const same = (a, b) => a.seiban === b.seiban && a.code === b.code && a.name === b.name;
+  const A = seen[0];
+  const B = seen.find((x) => x.seiban !== A.seiban) ?? seen.find((x) => x.name !== A.name); // 絵の上の札(製番と部品名)で見分けられる物
+  expect(B, '流せず: 棚に違う部品が2つ無い');
+  note(id, `部品A: 製番 ${A.seiban.length} 文字・部品名 ${A.name.length} 文字、部品B: 製番 ${B.seiban.length} 文字・部品名 ${B.name.length} 文字`);
+  const drag = async (part, to) => {
+    const from = (await shelfParts()).find((x) => same(x, part));
+    expect(from, '流せず: 選んだ部品が棚に見えなくなった');
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    await p.mouse.move(to.x, to.y, { steps: 8 });
+    await p.mouse.up();
+  };
+
+  // (1) 枠の間の空き
+  const [l, r] = await readBoxes();
+  expect(l.right < r.left, '流せず: 2つの枠の間に空きが無い');
+  await drag(A, { x: (l.right + r.left) / 2, y: l.y });
+  await sleep(1500);
+  expect(posts.length === 0 && (await links()).length === start, '何も無い所へ落としたのに結び付けが送られた');
+  // (2) 左へ A、右へ B
+  for (const [i, part] of [A, B].entries()) {
+    await drag(part, (await readBoxes())[i]);
+    await until('結び付けが DB に入る', async () => (await links()).length, (n) => n === start + i + 1, 15_000);
+  }
+  const rows = await links();
+  for (const [i, part] of [A, B].entries()) {
+    const mine = rows.filter((x) => x.objectId === objects[i].id);
+    const want = process.argv.includes(`EXPECT_FAIL=${id}`) ? `${part.name}×` : part.name;
+    expect(mine.length === 1 && mine[0].siteKey === site, `${i + 1}つ目の物の結び付けが1行でない`);
+    expect(mine[0].seiban === part.seiban && mine[0].partName === want && J(JSON.parse(mine[0].partKey).slice(0, 2)) === J([part.seiban, part.code]),
+      `${i + 1}つ目の物の結び付けの中身(製番・部品名・品番)が画面と違う`);
+  }
+  await waitTags('絵の上の2つの札', [A, B], [true, true]);
+  const chips = () => p.locator('button[aria-label$="を外す"]');
+  const chipIndex = async (part) => (await chips().evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')))).indexOf(`${part.seiban} ${part.name}を外す`);
+  for (const [i, part] of [A, B].entries()) {
+    await select(i);
+    await until('棚の上の札', async () => (await chipIndex(part)) >= 0, Boolean, 15_000);
+  }
+  await shot(dev, id, 'linked');
+  // (3) 開き直す
+  await dev.reopen(PAGE);
+  p = dev.page;
+  await select(0);
+  await readBoxes();
+  await waitTags('開き直した後の2つの札', [A, B], [true, true]);
+  // (4) ✕ で外す
+  await btn(p, '製番').click();
+  for (const [i, part] of [A, B].entries()) {
+    await select(i);
+    await until('棚の上の札', async () => (await chipIndex(part)) >= 0, Boolean, 15_000);
+    await chips().nth(await chipIndex(part)).click();
+    await until('DB から消える', async () => (await links()).length, (n) => n === start + 1 - i, 15_000);
+    expect(!(await links()).some((x) => x.objectId === objects[i].id), '外した物と違う結び付けが消えた');
+    await until('棚の上の札が消える', async () => (await chipIndex(part)) < 0, Boolean, 15_000);
+    await waitTags('絵の上の札', [A, B], [false, i === 0]);
+  }
+});
+
 // ================= B1 =================
 // 期待: 「製番」で登録欄が開く。行の✓で表示のチェックが付け外しでき、外した製番の棒は盤面から消える。↑↓で順番が変わる。「機種」に数字を入れると候補が出る。
 //   「全て解除」で全部のチェックが外れ、候補の「ボードに表示」と「登録」で表示・登録が戻る。どれも DB(製番の並びと未チェック)に入り、開き直しても同じ。
@@ -862,7 +1182,7 @@ const seibanState = async (dev) => (await sql(`select "seibanOrder" as ord, coal
 const paneOpen = (p) => p.getByRole('button', { name: '製番登録ペインを開く' }).first();
 const dialog = (p) => p.getByRole('dialog');
 const regRows = (p) => dialog(p).locator('ol[aria-label="登録製番"] > li');
-const seibanOnBoard = (p, f) => p.locator('[data-gantt-bar-item]').evaluateAll((bs, f) => new Set(bs.map((b) => b.getAttribute('data-gantt-bar-item')).filter((k) => JSON.parse(atob(k.slice(4)))[0] === f)).size, f);
+const seibanOnBoard = async (p, f) => (await allKeys(p)).filter((k) => dec(k)[0] === f).length;
 
 await both('B1', '製番の登録・解除・並べ替え・表示のチェック・機種での検索', async (id, name) => {
   const dev = await openBoard(id, name);

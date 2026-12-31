@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client';
+
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 
@@ -52,4 +54,18 @@ export async function verifyProductionScheduleRowOrThrow(
     }
   }
   return data;
+}
+
+/** 振り直しで古くなった日程行では、新しい自主検査を始めさせない */
+export async function assertScheduleRowNotSupersededOrThrow(
+  tx: Prisma.TransactionClient,
+  scheduleRowId: string
+): Promise<void> {
+  const row = await tx.csvDashboardRow.findUnique({
+    where: { id: scheduleRowId },
+    select: { supersededAt: true }
+  });
+  if (row?.supersededAt) {
+    throw new ApiError(409, 'この日程は振り直されています。検索し直してください');
+  }
 }

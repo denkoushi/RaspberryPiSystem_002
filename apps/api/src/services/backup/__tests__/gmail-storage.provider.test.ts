@@ -47,6 +47,22 @@ describe('GmailStorageProvider', () => {
   });
 
   describe('download', () => {
+    it('reproduces a repeated master download when an archived message remains unread', async () => {
+      const provider = new GmailStorageProvider({ oauth2Client, accessToken: 'test', oauthService: mockOAuthService, onTokenUpdate });
+      const labels = new Set(['INBOX', 'UNREAD']);
+      mockGmailApiClient.searchMessages.mockImplementation(async (query: string) => {
+        if (query.includes('in:inbox') && !labels.has('INBOX')) return [];
+        return query.includes('is:unread') && labels.has('UNREAD') ? ['same'] : [];
+      });
+      mockGmailApiClient.archiveMessage.mockImplementation(async () => { labels.delete('INBOX'); });
+      mockGmailApiClient.markAsRead = vi.fn(async () => { labels.delete('UNREAD'); });
+      mockGmailApiClient.getFirstAttachment.mockResolvedValue({ filename: 'items.csv', buffer: Buffer.from('csv') });
+      await provider.download('Items');
+      expect(labels.has('INBOX')).toBe(false);
+      await provider.download('Items');
+      expect(mockGmailApiClient.getFirstAttachment.mock.calls).toEqual([['same'], ['same']]);
+    });
+
     it('continues beyond reserved work-instruction messages before downloading CSV', async () => {
       const provider = new GmailStorageProvider({
         oauth2Client,

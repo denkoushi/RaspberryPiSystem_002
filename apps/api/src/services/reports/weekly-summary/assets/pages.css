@@ -78,7 +78,7 @@ h1{font-size:18pt;margin:0}
 .q-wip{background:#f7e7c4;color:#5f4100;border:1px solid var(--warn);border-bottom:1.1mm solid var(--warn)}
 .q-todo{border:1px solid #8b939c}.q-nd{background:#d5dade}.q-nt{border:1px dashed #a3abb4}
 .q-before{background:#fff;border:1px solid #c6ccd2;overflow:hidden}
-.q-none{background:linear-gradient(#9aa1a9,#9aa1a9) center/60% 1px no-repeat}
+.q-none::before{content:"";width:60%;height:1px;background:#9aa1a9}
 .lg{flex-wrap:wrap;gap:4px 12px!important}.lg span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.lg .q{display:inline-flex!important;margin:0!important;font-size:6.5pt}.lg .q{width:14px!important;height:14px!important;flex:none}.lg .q-wip{border-bottom-width:3px}
 .cm tr.dr th{font-size:7.5pt;height:6mm;vertical-align:middle;text-align:center;border-top:1px solid var(--ink)}.cm tr.dr th:first-child{text-align:left}.cm tr.dr th.no{color:#9aa1a9}.cm.nw th.pg{border-top:0}
 .cm.nw td.g{border-left:0}.cm.nw td.sp{padding:0}
@@ -150,4 +150,5 @@ table.t .n1{display:block}
 .covmap svg{display:block;width:100%;height:430px;margin-top:4px}
 .covmap .frame{fill:#f3f4f2;stroke:#dcdfdb}
 .covmap .model{font-size:13px;font-weight:700;fill:var(--ink)}
-.covmap .area{font-weight:900;text-anchor:middle;fill:white;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:3px;stroke-linejoin:round}
+.covmap .area{font-weight:900;text-anchor:middle;fill:white}
+.covmap .area .outline{fill:black;opacity:.55}

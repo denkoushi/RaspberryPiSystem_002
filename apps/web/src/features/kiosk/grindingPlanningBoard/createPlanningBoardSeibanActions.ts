@@ -1,7 +1,7 @@
 import { movedBoardIds, uniqueNonEmpty } from '@raspi-system/shared-types';
 
 import { reinsert } from './offline/planningBoardSeibanEdits';
-import { planningBoardStaleWriteMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
+import { isPlanningBoardHeldBackMessage, planningBoardReadFailedMessage, planningBoardWriteErrorMessage } from './planningBoardWriteConflict';
 
 import type { PlanningBoardWriteGate } from './offline/planningBoardWriteGate';
 import type { FeedbackKind } from './planningBoardPageModel';
@@ -85,7 +85,7 @@ export function createPlanningBoardSeibanActions({
           onRejected?.();
           resolve(false);
           const message = planningBoardWriteErrorMessage(error, '製番登録を保存できませんでした。通信状態と入力値を確認してください。');
-          setOrderRegistrationError(message === planningBoardStaleWriteMessage ? null : message);
+          setOrderRegistrationError(isPlanningBoardHeldBackMessage(message) ? null : message);
         }
       });
       if (accepted) onAccepted?.(); else resolve(false);
@@ -94,17 +94,19 @@ export function createPlanningBoardSeibanActions({
 
   const refreshAfterOrderConflict = async () => {
     notify('最新状態を取得しています…', 'processing');
-    if (!await acceptRefreshedState(() => boardQuery.refetch())) { notify('最新状態を取得できませんでした。再試行してください。', 'error'); return; }
+    if (!await acceptRefreshedState(() => boardQuery.refetch())) { notify(planningBoardReadFailedMessage, 'error'); return; }
     setOrderRegistrationError(null);
     notify('最新状態を取得しました。', 'success');
   };
   const addSeibans = async (fseibans: readonly string[]): Promise<boolean> => {
-    const additions = uniqueNonEmpty(fseibans).filter((value) => !registeredFseibans.includes(value));
+    const registered = new Set(registeredFseibans);
+    const additions = uniqueNonEmpty(fseibans).filter((value) => !registered.has(value));
     if (!additions.length) return true;
     const saved = await persistOrder((order) => [...new Set([...order, ...additions])], { additions }, () => {
       setOpenFseibans((current) => new Set([...additions, ...current]));
     }, () => {
-      setOpenFseibans((current) => new Set([...current].filter((value) => !additions.includes(value))));
+      const added = new Set(additions);
+      setOpenFseibans((current) => new Set([...current].filter((value) => !added.has(value))));
     });
     if (saved && data?.category === 'cutting') scheduleSplitRefresh(additions);
     return saved;

@@ -103,6 +103,7 @@ export function registerAssemblyWorkSessionStartRoutes(app: FastifyInstance, {
     const q = z
       .object({
         status: z.enum(['in_progress', 'completed', 'cancelled', 'all']).optional(),
+        approval: z.literal('pending').optional(),
         productNo: z.string().optional(),
         workId: z.string().optional(),
         /** 旧クライアント互換。 */
@@ -179,6 +180,8 @@ export function registerAssemblyWorkSessionRoutes(app: FastifyInstance, {
       sessionId: params.id,
       value: body.value,
       inputSource: toPrismaTorqueInputSource(body.source),
+      expectedBoltId: body.expectedBoltId,
+      expectedRecordCount: body.expectedRecordCount,
       rawPayload: body.rawPayload ?? { source: body.source, value: body.value }
     });
     if (result.outcome.kind === 'recorded_ng') {

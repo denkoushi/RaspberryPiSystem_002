@@ -55,21 +55,53 @@ export async function registrationPolicyForDevice(
   return (await isNameAuthDevice(db, clientDeviceId)) ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
 }
 
+/** 測定の確定履歴の読み方。registrationPolicyForLastMeasurement は新しい順を前提にする。 */
+export const measurementConfirmationQuery = {
+  where: { operationKind: 'ENTRY_CONFIRMED', entryIndex: { not: null } },
+  orderBy: { occurredAt: 'desc' },
+  select: {
+    mode: true,
+    entryIndex: true,
+    occurredAt: true,
+    authentication: { select: { employeeId: true, employeeNfcTagUidSnapshot: true } }
+  }
+} as const;
+
+type MeasurementConfirmation = Prisma.SelfInspectionMeasurementOperationGetPayload<{ select: typeof measurementConfirmationQuery.select }>;
+
+/** 確定履歴を役割と件ごとに分ける。並びは受け取った順のまま。 */
+export function groupMeasurementConfirmations(confirmations: MeasurementConfirmation[]) {
+  const groups = new Map<string, MeasurementConfirmation[]>();
+  for (const confirmation of confirmations) {
+    const key = `${confirmation.mode}:${confirmation.entryIndex}`;
+    const history = groups.get(key);
+    if (history) history.push(confirmation);
+    else groups.set(key, [confirmation]);
+  }
+  return (mode: SelfInspectionMeasurementActorMode, entryIndex: number) => groups.get(`${mode}:${entryIndex}`) ?? [];
+}
+
 /**
- * 完了・公差外承認では、そのセッションに名前確認(許可した端末でだけ作れる)の記録があるときだけ
- * 「計測機器の使用前点検」を求めない。入力時の判定(名前確認で入れた記録だけを外す)とそろえる。
+ * 最後に測定を確定した人が名前確認なら「計測機器の使用前点検」を求めない。同じ件・役割の確定履歴を新しい順に受け取る。
+ * 作業者は最後に確定した人で決める(件に残る測定者は最初の人のままなので照合しない)。
  */
-export async function registrationPolicyForSession(
-  db: Prisma.TransactionClient,
+export function registrationPolicyForLastMeasurement(
   policy: SelfInspectionRegistrationRequirementPolicy,
-  sessionId: string
-): Promise<SelfInspectionRegistrationRequirementPolicy> {
+  mode: SelfInspectionMeasurementActorMode,
+  history: MeasurementConfirmation[],
+  employeeId: string | null,
+  judged = false
+) {
   if (!policy.requireMeasuringInstrumentTag) return policy;
-  const nameAuth = await db.selfInspectionMeasurementActorAuthentication.findFirst({
-    where: { sessionId, employeeNfcTagUidSnapshot: null },
-    select: { id: true }
-  });
-  return nameAuth ? { ...policy, requireMeasuringInstrumentTag: false } : policy;
+  // 最終判定は一度だけで、判定後は再測定できない。判定分を除いて測定者と照合する。
+  const index = judged ? 1 : 0;
+  const measurement = history[index];
+  if (!employeeId || !measurement || measurement.authentication.employeeNfcTagUidSnapshot !== null) return policy;
+  if (mode === 'INSPECTOR' && measurement.authentication.employeeId !== employeeId) return policy;
+  // 確定の順序が分からないときは免除しない。
+  if (history[index + 1]?.occurredAt.getTime() === measurement.occurredAt.getTime() ||
+      (judged && history[0]?.occurredAt.getTime() === measurement.occurredAt.getTime())) return policy;
+  return { requireMeasuringInstrumentTag: false };
 }
 
 /** 確認時点の社員・端末・モードを不変に記録する。 */

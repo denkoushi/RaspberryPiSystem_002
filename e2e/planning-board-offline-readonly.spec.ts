@@ -4,6 +4,8 @@ import { join, resolve } from 'node:path';
 
 import { chromium, expect, test, type Page } from '@playwright/test';
 
+import { changesFixture } from '../apps/web/src/features/kiosk/grindingPlanningBoard/offline/planningBoardChangesFixture';
+
 import { board, prepareBoardShell, shellCache as shell, snapshotDb as dbName, startShellServer, workerSuffix } from './helpers/planningBoardShell';
 
 const root = resolve('apps/web/dist/e2e-planning-board-offline');
@@ -45,6 +47,7 @@ function apiData(path: string, revision: number) {
     case 'load': return { load: [], unknownRequiredMinutesCount: 0 };
     case 'arrival-revision': return { revision: '0' };
     case 'process-chips': return { chipsByPartKey: {} };
+    case 'changes': return changesFixture(fixture(revision));
     case 'grinding-planning-board': return fixture(revision);
     default: return { items: [], rows: [] };
   }
@@ -75,14 +78,15 @@ function savedRevision(page: Page, revision: number) {
     });
     try {
       return await new Promise<boolean>((resolve, reject) => {
-        const read = db.transaction('snapshots').objectStore('snapshots').getAll();
-        // A small change is stored as a difference next to the full copy.
-        read.onsuccess = () => resolve(read.result.some(s => {
-          const saved = s.delta ? { revision: s.delta.board.fields?.sourceRevision, items: s.delta.board.changed, display: s.delta.display }
-            : { revision: s.complete && s.board.sourceRevision, items: s.board.items, display: s.display };
-          return saved.revision === 'revision-' + revision && saved.items?.[0]?.itemId === 'a' &&
-            saved.display.displayedAt === Date.parse('2026-11-10T03:00:00Z');
-        }));
+        const tx = db.transaction(['snapshots', 'parts']);
+        const read = tx.objectStore('snapshots').getAll();
+        read.onsuccess = () => {
+          const head = read.result.at(-1);
+          if (!head?.complete || head.display.displayedAt !== Date.parse('2026-11-10T03:00:00Z')) return resolve(false);
+          const parts = tx.objectStore('parts'), field = parts.get(head.fields.sourceRevision), chunk = parts.get(head.chunks[0].key);
+          tx.oncomplete = () => resolve(field.result?.data === 'revision-' + revision && chunk.result?.items?.[0]?.itemId === 'a');
+          tx.onerror = () => reject(tx.error);
+        };
         read.onerror = () => reject(read.error);
       });
     } finally { db.close(); }
@@ -134,9 +138,9 @@ test('restores the same board after reload, tab and process restart, then refres
     if (await gantt(page).getAttribute('aria-pressed') === 'true') await gantt(page).click();
     await expect(row(page)).toContainText('部品1');
     const mutations = (start: number) => requests.slice(start).filter(r => /^(POST|PUT|DELETE|PATCH) /.test(r));
-    // Count both global telemetry endpoints separately. All other POSTs (including process-chips) fail the check.
+    // Count both global telemetry endpoints separately; changes only reads the board. All other POSTs (including process-chips) fail the check.
     const writesSince = (start: number) => mutations(start).filter(r =>
-      r !== 'POST /api/clients/logs' && r !== 'POST /api/telemetry/ui-events');
+      r !== 'POST /api/clients/logs' && r !== 'POST /api/telemetry/ui-events' && !r.endsWith('/grinding-planning-board/changes'));
     const start = requests.length;
     state.disconnected = true;
     await page.reload();

@@ -30,7 +30,7 @@ export function ProductionScheduleProgressOverviewPage() {
     return Array.from(dedupe.values());
   }, [scheduledItems, unscheduledItems]);
   const { items, selectedSet, selectedCount, totalCount, isAllOff, toggle, setAll } =
-    useProgressOverviewSeibanFilter(filterCandidates);
+    useProgressOverviewSeibanFilter(overview ? filterCandidates : undefined);
   const visibleScheduledItems = useMemo(
     () => scheduledItems.filter((item) => selectedSet.has(item.fseiban)),
     [scheduledItems, selectedSet]

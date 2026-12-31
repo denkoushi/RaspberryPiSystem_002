@@ -81,8 +81,15 @@ describe('DELETE /mobile-placement/haizen-current/:id', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ deleted });
     expect(requireClientDevice).toHaveBeenCalledExactlyOnceWith('test-key');
-    expect(deleteHaizenCurrentPlacement).toHaveBeenCalledExactlyOnceWith('current');
+    expect(deleteHaizenCurrentPlacement).toHaveBeenCalledExactlyOnceWith('current', undefined);
     expect(deleteOrderPlacementBranch).not.toHaveBeenCalled();
+  });
+  it('passes the displayed version to the Zero2W deletion and reports conflicts', async () => {
+    vi.mocked(deleteHaizenCurrentPlacement).mockRejectedValue(new ApiError(409, '配置が更新されています'));
+    const stamp = '2026-12-30T01:00:00Z';
+    const response = await app.inject({ method: 'DELETE', url: '/mobile-placement/haizen-current/current?expectedUpdatedAt=' + stamp });
+    expect(response.statusCode).toBe(409);
+    expect(deleteHaizenCurrentPlacement).toHaveBeenCalledExactlyOnceWith('current', new Date(stamp));
   });
   it('returns the existing 404 message for a missing placement', async () => {
     vi.mocked(deleteHaizenCurrentPlacement).mockRejectedValue(new ApiError(404, 'この品物はもうありません'));

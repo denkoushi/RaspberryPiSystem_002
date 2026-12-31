@@ -84,21 +84,36 @@ function paceOf(name) {
   return profiles[name];
 }
 
+// 端末の形(devices.json)。書いていない名前は 1920x1080 のマウス
+export function deviceOf(name) {
+  const { devices } = JSON.parse(fs.readFileSync(new URL('./devices.json', import.meta.url), 'utf8'));
+  return devices[name] ?? null;
+}
+
 export async function openTerminal({ name, clientKey, port, profileDir, path, clock = false, pace = process.env.PACE }) {
   const profile = paceOf(pace);
+  const form = deviceOf(name);
   const relay = await startRelay(port);
   const origin = `http://127.0.0.1:${port}`;
   const url = new URL(path, origin);
   url.searchParams.set('clientKey', clientKey);
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: true,
-    viewport: { width: 1920, height: 1080 },
+    viewport: form ? { width: form.width, height: form.height } : { width: 1920, height: 1080 },
+    ...(form?.touch ? { hasTouch: true, isMobile: true } : {}),
     locale: 'ja-JP',
     timezoneId: 'Asia/Tokyo',
     chromiumSandbox: false,
   });
   // 囲いの中は外への口が無く、Chromium はいつも「つながっていない」と答える。実機は通信断の間も true のままなので、それに合わせる
   await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => true }));
+  // 操作の番号(data-op)を埋めた版だけで働く: 人が触れた番号を /out/ops.tsv に残す(まだ試していない操作を数えるため)
+  await context.exposeBinding('__op', (_source, id, type) => { try { fs.appendFileSync(`${process.env.OUT_DIR ?? '/out'}/ops.tsv`, `${id}\t${type}\t${name}\n`); } catch { /* 記録だけなので止めない */ } });
+  await context.addInitScript(() => {
+    for (const type of ['click', 'change', 'input', 'pointerdown', 'dblclick', 'keydown', 'dragstart', 'drop', 'contextmenu', 'submit']) {
+      addEventListener(type, (e) => { for (let el = e.target?.closest?.('[data-op]'); el; el = el.parentElement?.closest('[data-op]')) window.__op?.(el.dataset.op, type); }, true);
+    }
+  });
   // 速さ: ページごとに CPU と通信を絞る(接続は開いたまま。ページの開き直しや新しい窓にも掛ける)
   const shaped = new WeakMap();
   const shape = (page) => {

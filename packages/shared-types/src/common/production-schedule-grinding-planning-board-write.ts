@@ -350,6 +350,10 @@ export interface GrindingPlanningBoardArrivalResponse {
   itemId: string;
   manualArrivalDate: string | null;
 }
+/** 1つの指示を分けられる片の数の上限。 */
+export const SESSAKU_PIECE_LIMIT = 50;
+export const sessakuPieceLimitMessage = `片は${SESSAKU_PIECE_LIMIT}までです`;
+
 export interface SessakuPiecesSplitRequest {
   laneCategory?: GrindingPlanningBoardCategory;
   /** Skips reading the lanes; the reply then has no lane revisions. */
@@ -418,6 +422,9 @@ export interface SessakuPiecesMutationResponse {
   pieces: GrindingPlanningBoardItem[];
   parentIsCompleted: boolean;
   sourceRowId: string;
+  /** 保存の直前と直後の盤面の版(GET の sourceRevision と同じ形) */
+  previousSourceRevision?: string;
+  sourceRevision?: string;
 }
 export interface KioskSameModelResourceGroupsRequest {
   expectedSettingsVersion?: number;

@@ -134,8 +134,7 @@
   {
     "product": "Docker Engine",
     "aliases": [
-      "Docker",
-      "Docker Engine"
+      "Docker"
     ],
     "evidence": [
       {
@@ -188,10 +187,7 @@
     "product": "Chromium",
     "aliases": [
       "Chromium",
-      "Google Chrome",
-      "Chromium-based",
-      "Chromiumエンジン",
-      "Chromium エンジン"
+      "Google Chrome"
     ],
     "evidence": [
       {

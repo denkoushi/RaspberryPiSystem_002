@@ -36,15 +36,15 @@ class OSUpdateUnitTests(unittest.TestCase):
 
     def test_all_groups_render_strict_service_timer_and_config(self):
         self.assertIs(self.variables['os_security_update_early_enabled'], False)
-        for group, time, delay, browser in [('server', '02:00:00', '0', ''),
-                                           ('kiosk', '01:00:00', '90min', 'kiosk-browser.service'),
-                                           ('signage', '01:30:00', '30min', '')]:
+        for group, day, time, delay, browser in [('server', 'Sun', '02:00:00', '0', ''),
+                                                 ('kiosk', 'Sun', '01:00:00', '90min', 'kiosk-browser.service'),
+                                                 ('signage', 'Tue', '01:30:00', '30min', '')]:
             with self.subTest(group=group):
                 variables = {**self.variables}
                 if group != 'server':
                     variables.update(tasks(f'group_vars/{group}.yml'))
                 timer = self.render('raspi-os-security-update.timer', variables)
-                for line in (f'OnCalendar=Sun *-*-* {time} Asia/Tokyo', f'RandomizedDelaySec={delay}',
+                for line in (f'OnCalendar={day} *-*-* {time} Asia/Tokyo', f'RandomizedDelaySec={delay}',
                              'FixedRandomDelay=true', 'Persistent=true', 'WantedBy=timers.target'):
                     self.assertIn(line, timer.splitlines())
                 service = self.render('raspi-os-security-update.service', variables)
@@ -72,11 +72,12 @@ class OSUpdateUnitTests(unittest.TestCase):
                 }))
                 self.assertEqual(timer, (
                     '[Unit]\nDescription=Run Raspberry Pi OS security updates weekly at night\n\n'
-                    f'[Timer]\nOnCalendar=Sun *-*-* {time} Asia/Tokyo\nRandomizedDelaySec={delay}\n'
+                    f'[Timer]\nOnCalendar={day} *-*-* {time} Asia/Tokyo\nRandomizedDelaySec={delay}\n'
                     'FixedRandomDelay=true\nPersistent=true\n\n[Install]\nWantedBy=timers.target'))
 
     def test_early_update_uses_daily_calendar_and_preserves_weekly_day_in_config(self):
-        for group, time in [('server', '02:00:00'), ('kiosk', '01:00:00'), ('signage', '01:30:00')]:
+        for group, day, weekday, time in [('server', 'Sun', 6, '02:00:00'), ('kiosk', 'Sun', 6, '01:00:00'),
+                                          ('signage', 'Tue', 1, '01:30:00')]:
             with self.subTest(group=group):
                 variables = {**self.variables}
                 if group != 'server':
@@ -85,11 +86,11 @@ class OSUpdateUnitTests(unittest.TestCase):
                 before_conf = json.loads(self.render('raspi-os-security-update.conf', variables))
                 variables['os_security_update_early_enabled'] = True
                 self.assertEqual(self.render('raspi-os-security-update.timer', variables),
-                                 before_timer.replace('OnCalendar=Sun ', 'OnCalendar='))
+                                 before_timer.replace(f'OnCalendar={day} ', 'OnCalendar='))
                 self.assertIn(f'OnCalendar=*-*-* {time} Asia/Tokyo',
                               self.render('raspi-os-security-update.timer', variables).splitlines())
                 self.assertEqual(json.loads(self.render('raspi-os-security-update.conf', variables)),
-                                 {**before_conf, 'earlyEnabled': True, 'weeklyWeekday': 6})
+                                 {**before_conf, 'earlyEnabled': True, 'weeklyWeekday': weekday})
 
     def test_every_host_is_enabled_and_applies(self):
         self.assertTrue(self.variables['os_security_update_enabled'])

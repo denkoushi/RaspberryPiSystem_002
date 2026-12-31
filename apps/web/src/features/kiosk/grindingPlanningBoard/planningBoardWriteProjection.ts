@@ -1,10 +1,12 @@
 import { placedTestBar } from './offline/planningBoardOutboxTestBars';
+import { withPieceOpResult } from './planningBoardPieceOps';
 import { projectPlacements, type PlacementOperation } from './planningBoardPlacements';
+import { replacePlanningBoardRows } from './planningBoardSeibanGroups';
 import { guardsLane, type RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
-import type { PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
-import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
+import type { PlanningBoardDisplayItem, PlanningBoardWrite, PlanningBoardWriteResult } from './usePlanningBoardWriteQueue';
+import type { GrindingPlanningBoardItem, GrindingPlanningBoardTestBar, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
 
 // A refresh still showing a superseded timing is older than the save.
 export type KeptMountTiming = { countingStartedAt: string; superseded: ReadonlySet<string> };
@@ -99,4 +101,19 @@ export function acceptSavedLaneRevisions(saved: Map<string, SavedLaneRevision>, 
   return new Set([...sent].filter(([key, revision]) =>
     result.laneRevisions?.[key] !== revision &&
     (!result.laneRevisions?.[key] || before(key) !== revision)).map(([key]) => key));
+}
+
+export function savedBoardRows(rows: GrindingPlanningBoardItem[], current: {
+  pieceSets: Map<string, SessakuPiecesMutationResponse>; confirmed: Map<string, ConfirmedPlanningBoardItem>; mountTimings: Map<string, KeptMountTiming>
+}) {
+  for (const saved of current.pieceSets.values()) rows = withPieceOpResult(rows, saved);
+  const changes = new Map<PlanningBoardDisplayItem, PlanningBoardDisplayItem>();
+  if (current.confirmed.size || current.mountTimings.size) for (const item of rows) {
+    const saved = current.confirmed.get(item.itemId), timing = current.mountTimings.get(item.itemId);
+    if (!saved && !timing) continue;
+    const base = !saved ? item : saved.fullFor ? saved.item : savedFields(item, saved.item);
+    const after = applySavedMountTiming(base, timing);
+    if (after !== item) changes.set(item, after);
+  }
+  return replacePlanningBoardRows<PlanningBoardDisplayItem>(rows, changes);
 }

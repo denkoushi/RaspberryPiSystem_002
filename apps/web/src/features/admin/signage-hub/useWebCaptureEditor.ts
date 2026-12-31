@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { previewSignageWebCapture } from '../../../api/client';
 import { getApiErrorMessage } from '../../../api/errors';
@@ -19,9 +19,8 @@ export const NEW_WEB_CAPTURE_DRAFT: SignageWebCaptureInput = {
   enabled: true,
 };
 
-function draftOf(capture: SignageWebCapture): SignageWebCaptureInput {
+function previewSettings(capture: SignageWebCaptureInput) {
   return {
-    name: capture.name,
     path: capture.path,
     viewportWidth: capture.viewportWidth,
     viewportHeight: capture.viewportHeight,
@@ -29,6 +28,13 @@ function draftOf(capture: SignageWebCapture): SignageWebCaptureInput {
     waitSeconds: capture.waitSeconds,
     hideSelectors: capture.hideSelectors,
     clipSelector: capture.clipSelector,
+  };
+}
+
+function draftOf(capture: SignageWebCapture): SignageWebCaptureInput {
+  return {
+    name: capture.name,
+    ...previewSettings(capture),
     refreshIntervalSeconds: capture.refreshIntervalSeconds,
     enabled: capture.enabled,
   };
@@ -41,33 +47,43 @@ export function useWebCaptureEditor() {
   const [draft, setDraft] = useState<SignageWebCaptureInput>(NEW_WEB_CAPTURE_DRAFT);
   const [preview, setPreview] = useState<SignageWebCapturePreview | null>(null);
   const [isPreviewing, setIsPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const previewRequest = useRef(0);
+  const resetPreview = useCallback(() => {
+    previewRequest.current += 1;
+    setPreview(null);
+    setPreviewError(null);
+    setIsPreviewing(false);
+  }, []);
 
   const start = useCallback((capture: SignageWebCapture | null) => {
     setEditingId(capture?.id ?? null);
     setDraft(capture ? draftOf(capture) : NEW_WEB_CAPTURE_DRAFT);
-    setPreview(null);
+    resetPreview();
     setError(null);
-  }, []);
+  }, [resetPreview]);
+
+  const changeDraft = (next: SignageWebCaptureInput) => {
+    if (JSON.stringify(previewSettings(next)) !== JSON.stringify(previewSettings(draft))) resetPreview();
+    setDraft(next);
+  };
 
   const runPreview = useCallback(async (settings: SignageWebCaptureInput) => {
+    const request = ++previewRequest.current;
     setIsPreviewing(true);
     setError(null);
+    setPreviewError(null);
     try {
-      const result = await previewSignageWebCapture({
-        path: settings.path,
-        viewportWidth: settings.viewportWidth,
-        viewportHeight: settings.viewportHeight,
-        waitMode: settings.waitMode,
-        waitSeconds: settings.waitSeconds,
-        hideSelectors: settings.hideSelectors,
-        clipSelector: settings.clipSelector,
-      });
-      setPreview(result);
+      const result = await previewSignageWebCapture(previewSettings(settings));
+      if (request === previewRequest.current) setPreview(result);
     } catch (err) {
-      setError(getApiErrorMessage(err, '撮影できませんでした'));
+      if (request !== previewRequest.current) return;
+      setPreview(null);
+      setPreviewError(getApiErrorMessage(err, '撮影できませんでした'));
     } finally {
-      setIsPreviewing(false);
+      if (request === previewRequest.current) setIsPreviewing(false);
     }
   }, []);
 
@@ -80,11 +96,13 @@ export function useWebCaptureEditor() {
       const nextDraft = { ...draft, hideSelectors: next };
       setDraft(nextDraft);
       if (preview) void runPreview(nextDraft);
+      else resetPreview();
     },
-    [draft, preview, runPreview],
+    [draft, preview, resetPreview, runPreview],
   );
 
   const save = useCallback(async (): Promise<SignageWebCapture | null> => {
+    setPreviewError(null);
     setError(null);
     if (draft.name.trim() === '') {
       setError('名前を入力してください');
@@ -116,11 +134,11 @@ export function useWebCaptureEditor() {
   return {
     editingId,
     draft,
-    setDraft,
+    setDraft: changeDraft,
     preview,
     isPreviewing,
     isSaving: create.isPending || update.isPending,
-    error,
+    error: error ?? previewError,
     start,
     runPreview: () => runPreview(draft),
     toggleHideSelector,

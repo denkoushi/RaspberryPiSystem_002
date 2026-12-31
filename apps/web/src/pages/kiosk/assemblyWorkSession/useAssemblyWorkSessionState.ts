@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { getAssemblyWorkSession, getBusinessHermesAssemblyGuide } from '../../../api/client';
@@ -52,6 +52,11 @@ export function useAssemblyWorkSessionState() {
   );
   const sessionActive = Boolean(operatorAuthorized && session?.status === 'in_progress');
   const traceabilityRequired = session?.template.traceabilityMode === 'REQUIRED';
+
+  useLayoutEffect(() => {
+    setTorqueValue('');
+  }, [session?.id, session?.currentBoltId, session?.torqueRecords.length]);
+
   const refreshAssemblySession = useCallback(async () => {
     if (!sessionId) return;
     try {

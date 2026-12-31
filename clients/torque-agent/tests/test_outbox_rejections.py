@@ -188,3 +188,33 @@ def test_failed_move_rolls_back_without_losing_event(tmp_path: Path) -> None:
 
     assert queue.pending() == [("event", envelope)]
     assert rejected_rows(queue.path) == []
+
+
+def test_queue_releases_connection_after_read(tmp_path: Path, monkeypatch) -> None:
+    queue = QueueStore(tmp_path / "queue.db")
+    connection = sqlite3.connect(queue.path)
+    monkeypatch.setattr(sqlite3, "connect", lambda path: connection)
+    assert queue.count() == 0
+    with pytest.raises(sqlite3.ProgrammingError):
+        connection.execute("SELECT 1")
+
+
+def test_incomplete_response_retries_same_event(tmp_path: Path) -> None:
+    queue = QueueStore(tmp_path / "outbox.db")
+    queue.enqueue("event-1", {"sessionId": "session", "payload": {"value": 11}})
+    calls = []
+
+    class Api:
+        async def post(self, session_id, event_id, payload):
+            calls.append(event_id)
+            if len(calls) == 1:
+                raise httpx.RemoteProtocolError("incomplete response")
+            return httpx.Response(200)
+
+    sender = OutboxSender("http://server", "client", queue)
+    api = Api()
+    assert not asyncio.run(sender._send_once(api))
+    assert queue.count() == 1
+    assert asyncio.run(sender._send_once(api))
+    assert calls == ["event-1", "event-1"]
+    assert queue.count() == 0

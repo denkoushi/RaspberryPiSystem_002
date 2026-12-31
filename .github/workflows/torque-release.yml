@@ -38,7 +38,9 @@ jobs:
         id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # pull_request.base.sha can stay at the main the PR was opened against,
+          # so a PR that later took main in was charged with main's own changes.
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/classify_event_changes.py \
@@ -108,15 +110,15 @@ jobs:
 
       - name: Reject mixed torque source and adoption identity changes
         env:
-          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          EVENT_BASE_SHA: ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.merge_group.base_sha || github.event.before }}
           SOURCE_CLOSURE_UNCHANGED: ${{ steps.source_closure.outputs.source_closure_unchanged }}
         run: |
           set +e
-          git diff --quiet "$EVENT_BASE_SHA" "$TARGET_SHA" -- \
+          git diff --quiet --merge-base "$EVENT_BASE_SHA" "$TARGET_SHA" -- \
             clients/torque-agent \
             infrastructure/docker/Dockerfile.torque-agent
           source_change_status=$?
-          git diff --quiet "$EVENT_BASE_SHA" "$TARGET_SHA" -- \
+          git diff --quiet --merge-base "$EVENT_BASE_SHA" "$TARGET_SHA" -- \
             scripts/deploy/release_artifact_contract.py \
             scripts/deploy/torque_component_adoption.py
           adoption_manifest_status=$?

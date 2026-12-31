@@ -41,3 +41,34 @@ describe('planning board write gate', () => {
     expect(isPlanningBoardWriteBlocked(false, ordinary)).toBe(false);
   });
 });
+
+it.each([false, true])('separates local acceptance from sending during an outage (local=%s)', async local => {
+  let online = false;
+  const rejected = vi.fn();
+  const send = vi.fn().mockResolvedValue('ok');
+  const gate = createPlanningBoardWriteGate(() => online, () => 0, rejected, () => local || online);
+  expect(gate.attemptLocal()).toBe(local);
+  await expect(gate.run(send)).rejects.toBeInstanceOf(PlanningBoardWriteBlockedError);
+  expect(rejected).toHaveBeenCalledTimes(local ? 1 : 2);
+  expect(send).not.toHaveBeenCalled();
+  online = true;
+  await expect(gate.run(send)).resolves.toBe('ok');
+  expect(send).toHaveBeenCalledOnce();
+  expect(gate.hasInFlight()).toBe(false);
+});
+
+it('keeps a second in-flight write tracked when the first save fails', async () => {
+  const gate = createPlanningBoardWriteGate(() => true, () => 0, vi.fn());
+  let release!: () => void;
+  const first = gate.run(async () => { throw new Error('conflict'); });
+  const second = gate.run(() => new Promise<void>(resolve => { release = resolve; }));
+  const idle = vi.fn();
+  const waiting = gate.waitForIdle(new AbortController().signal).then(idle);
+  await expect(first).rejects.toThrow('conflict');
+  expect(gate.hasInFlight()).toBe(true);
+  expect(idle).not.toHaveBeenCalled();
+  release();
+  await Promise.all([waiting, second]);
+  expect(idle).toHaveBeenCalledOnce();
+  expect(gate.hasInFlight()).toBe(false);
+});

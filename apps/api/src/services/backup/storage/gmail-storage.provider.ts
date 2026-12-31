@@ -288,57 +288,8 @@ export class GmailStorageProvider implements StorageProvider {
    * @returns ファイルのBuffer
    */
   async download(path: string): Promise<Buffer> {
-    return await this.handleAuthError(async (gmailClient) => {
-      // 検索クエリを構築
-      const query = this.buildSearchQuery(path);
-
-      logger?.info(
-        { path, query },
-        '[GmailStorageProvider] Searching for messages'
-      );
-
-      // メールを検索
-      const messageIds = await gmailClient.searchMessages(query);
-
-      if (messageIds.length === 0) {
-        throw new NoMatchingMessageError(query);
-      }
-
-      const [firstMessage] = await this.findEligibleCsvMessages(gmailClient, query, messageIds, 1);
-      if (!firstMessage) throw new NoMatchingMessageError(query);
-      logger?.info(
-        { messageId: firstMessage.messageId, query },
-        '[GmailStorageProvider] Found message, getting attachment'
-      );
-
-      const attachment = await gmailClient.getFirstAttachment(firstMessage.messageId);
-
-      if (!attachment) {
-        throw new Error(`No attachment found in message: ${firstMessage.messageId}`);
-      }
-
-      logger?.info(
-        { messageId: firstMessage.messageId, filename: attachment.filename, size: attachment.buffer.length },
-        '[GmailStorageProvider] Attachment downloaded successfully'
-      );
-
-      // メールをアーカイブ（処理済みとしてマーク）
-      try {
-        await gmailClient.archiveMessage(firstMessage.messageId);
-        logger?.info(
-          { messageId: firstMessage.messageId },
-          '[GmailStorageProvider] Message archived'
-        );
-      } catch (archiveError) {
-        // アーカイブ失敗はログに記録するが、ダウンロード成功は維持
-        logger?.warn(
-          { err: archiveError, messageId: firstMessage.messageId },
-          '[GmailStorageProvider] Failed to archive message'
-        );
-      }
-
-      return attachment.buffer;
-    });
+    const { buffer } = await this.downloadWithMetadata(path);
+    return buffer;
   }
 
   /**

@@ -43,6 +43,43 @@ async function resolvePreUseInspectionItemIds(
   return [...submittedIds];
 }
 
+/** 機器の有効な貸出。別の社員が持出中なら 409 */
+async function findActiveLoanForEmployee(tx: Prisma.TransactionClient, instrumentId: string, employeeId: string) {
+  const loan = await tx.loan.findFirst({
+    where: {
+      measuringInstrumentId: instrumentId,
+      returnedAt: null,
+      cancelledAt: null
+    },
+    include: {
+      measuringInstrument: true,
+      employee: true,
+      client: true
+    }
+  });
+  if (loan && loan.employeeId !== employeeId) {
+    throw new ApiError(409, 'この計測機器は別の社員が貸出中です');
+  }
+  return loan;
+}
+
+function buildBorrowLoanEvent(
+  loan: { id: string; borrowedAt: Date; dueAt: Date | null; clientId: string | null },
+  instrument: { managementNumber: string; name: string },
+  employee: { displayName: string; employeeCode: string }
+) {
+  return {
+    managementNumber: instrument.managementNumber,
+    eventAt: loan.borrowedAt,
+    borrowerName: employee.displayName,
+    employeeCode: employee.employeeCode,
+    instrumentName: instrument.name,
+    loanId: loan.id,
+    clientId: loan.clientId,
+    expectedReturnAt: loan.dueAt
+  };
+}
+
 export async function recordInspectorInstrumentPreUseInspection(
   loanEventService: MeasuringInstrumentLoanEventService,
   sessionId: string,
@@ -182,6 +219,8 @@ export async function recordInspectorInstrumentPreUseInspection(
       (usage) => usage.measuringInstrumentId === instrument.id
     );
     if (existingUsage) {
+      // 1回目で持出記録の書き込みだけ失敗していた場合に備え、本人の貸出は持出時刻のまま送り直す
+      const ownLoan = await findActiveLoanForEmployee(tx, instrument.id, employee.id);
       const serializedEntry = await loadInspectorEntryForSerialization(tx, entry.id);
       await appendMeasurementOperation(tx, {
         sessionId,
@@ -194,28 +233,17 @@ export async function recordInspectorInstrumentPreUseInspection(
         entry: serializeInspectorEntry(serializedEntry),
         usage: serializeInstrumentUsage(existingUsage),
         loan: null,
-        loanEvent: null,
+        loanEvent:
+          ownLoan && !(await loanEventService.hasNfcBorrowEvent(tx, ownLoan))
+            ? buildBorrowLoanEvent(ownLoan, instrument, employee)
+            : null,
         reusedExistingUsage: true
       };
     }
     // 同じトランザクション内なので、ここで 400 になれば上で作った件も巻き戻る
     const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
 
-    const existingLoan = await tx.loan.findFirst({
-      where: {
-        measuringInstrumentId: instrument.id,
-        returnedAt: null,
-        cancelledAt: null
-      },
-      include: {
-        measuringInstrument: true,
-        employee: true,
-        client: true
-      }
-    });
-    if (existingLoan && existingLoan.employeeId !== employee.id) {
-      throw new ApiError(409, 'この計測機器は別の社員が貸出中です');
-    }
+    const existingLoan = await findActiveLoanForEmployee(tx, instrument.id, employee.id);
 
     const instrumentSnapshot = {
       id: instrument.id,
@@ -320,33 +348,14 @@ export async function recordInspectorInstrumentPreUseInspection(
         id: loan.id,
         reused: Boolean(existingLoan)
       },
-      loanEvent: existingLoan
-        ? null
-        : {
-            managementNumber: instrument.managementNumber,
-            eventAt: loan.borrowedAt,
-            borrowerName: employee.displayName,
-            employeeCode: employee.employeeCode,
-            instrumentName: instrument.name,
-            loanId: loan.id,
-            clientId: input.clientDeviceId ?? null
-          },
+      loanEvent: existingLoan ? null : buildBorrowLoanEvent(loan, instrument, employee),
       reusedExistingUsage: false
     };
   });
 
   if (result.loanEvent) {
     try {
-      await loanEventService.recordNfcEvent({
-        managementNumber: result.loanEvent.managementNumber,
-        action: '持ち出し',
-        eventAt: result.loanEvent.eventAt,
-        borrowerName: result.loanEvent.borrowerName,
-        employeeCode: result.loanEvent.employeeCode,
-        instrumentName: result.loanEvent.instrumentName,
-        loanId: result.loanEvent.loanId,
-        clientId: result.loanEvent.clientId
-      });
+      await loanEventService.recordNfcEvent({ ...result.loanEvent, action: '持ち出し' });
     } catch (error) {
       logger.warn({ err: error, loanId: result.loanEvent.loanId }, 'Failed to mirror inspector self-inspection instrument loan event');
     }
@@ -461,6 +470,8 @@ export async function recordInstrumentPreUseInspection(
       (usage) => usage.measuringInstrumentId === instrument.id
     );
     if (existingUsage) {
+      // 1回目で持出記録の書き込みだけ失敗していた場合に備え、本人の貸出は持出時刻のまま送り直す
+      const ownLoan = await findActiveLoanForEmployee(tx, instrument.id, employee.id);
       const serializedEntry = await loadLotEntryForSerialization(tx, entry.id);
       await appendMeasurementOperation(tx, {
         sessionId,
@@ -473,28 +484,17 @@ export async function recordInstrumentPreUseInspection(
         entry: serializeLotEntry(serializedEntry),
         usage: serializeInstrumentUsage(existingUsage),
         loan: null,
-        loanEvent: null,
+        loanEvent:
+          ownLoan && !(await loanEventService.hasNfcBorrowEvent(tx, ownLoan))
+            ? buildBorrowLoanEvent(ownLoan, instrument, employee)
+            : null,
         reusedExistingUsage: true
       };
     }
     // 同じトランザクション内なので、ここで 400 になれば上で作った件も巻き戻る
     const inspectionItemIds = await resolvePreUseInspectionItemIds(tx, instrument.genreId, input.inspectionItemIds);
 
-    const existingLoan = await tx.loan.findFirst({
-      where: {
-        measuringInstrumentId: instrument.id,
-        returnedAt: null,
-        cancelledAt: null
-      },
-      include: {
-        measuringInstrument: true,
-        employee: true,
-        client: true
-      }
-    });
-    if (existingLoan && existingLoan.employeeId !== employee.id) {
-      throw new ApiError(409, 'この計測機器は別の社員が貸出中です');
-    }
+    const existingLoan = await findActiveLoanForEmployee(tx, instrument.id, employee.id);
 
     const instrumentSnapshot = {
       id: instrument.id,
@@ -595,33 +595,14 @@ export async function recordInstrumentPreUseInspection(
         id: loan.id,
         reused: Boolean(existingLoan)
       },
-      loanEvent: existingLoan
-        ? null
-        : {
-            managementNumber: instrument.managementNumber,
-            eventAt: loan.borrowedAt,
-            borrowerName: employee.displayName,
-            employeeCode: employee.employeeCode,
-            instrumentName: instrument.name,
-            loanId: loan.id,
-            clientId: input.clientDeviceId ?? null
-          },
+      loanEvent: existingLoan ? null : buildBorrowLoanEvent(loan, instrument, employee),
       reusedExistingUsage: false
     };
   });
 
   if (result.loanEvent) {
     try {
-      await loanEventService.recordNfcEvent({
-        managementNumber: result.loanEvent.managementNumber,
-        action: '持ち出し',
-        eventAt: result.loanEvent.eventAt,
-        borrowerName: result.loanEvent.borrowerName,
-        employeeCode: result.loanEvent.employeeCode,
-        instrumentName: result.loanEvent.instrumentName,
-        loanId: result.loanEvent.loanId,
-        clientId: result.loanEvent.clientId
-      });
+      await loanEventService.recordNfcEvent({ ...result.loanEvent, action: '持ち出し' });
     } catch (error) {
       logger.warn({ err: error, loanId: result.loanEvent.loanId }, 'Failed to mirror self-inspection instrument loan event');
     }

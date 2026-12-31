@@ -8,10 +8,14 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PNPM="${ROOT_DIR}/scripts/ci/pnpm-exact.sh"
 INSTALL_COLLECTIONS=0
+PART=""
+PARTS="contracts python-release python-pi4 python-rest"
+# Both sources below install this exact version.
+COMMUNITY_GENERAL_VERSION="14.1.0"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/ci/run-deploy-contracts-local.sh [--install-collections]
+Usage: scripts/ci/run-deploy-contracts-local.sh [--install-collections] [--part PART]
 
 Runs the same deployment contract, safety, inventory, and Ansible validation
 used by the GitHub deploy-contract job. It never contacts managed hosts.
@@ -19,6 +23,9 @@ used by the GitHub deploy-contract job. It never contacts managed hosts.
 Options:
   --install-collections  Install the repository-required community.general
                          Ansible collection before validation.
+  --part PART            Run one CI job part: contracts (all but the deploy
+                         Python tests), python-release, python-pi4, or
+                         python-rest. Without it, everything runs.
 EOF
 }
 
@@ -26,6 +33,14 @@ while (($#)); do
   case "$1" in
     --install-collections)
       INSTALL_COLLECTIONS=1
+      ;;
+    --part)
+      if (($# < 2)) || [[ " $PARTS " != *" $2 "* ]] || [[ "$2" == *" "* || -z "$2" ]]; then
+        echo "[ERROR] --part must be one of: $PARTS" >&2
+        exit 2
+      fi
+      PART="$2"
+      shift
       ;;
     -h|--help)
       usage
@@ -52,7 +67,14 @@ echo "[deploy-contract] resolve repository pnpm toolchain before side effects"
 "$PNPM" --version
 
 if ((INSTALL_COLLECTIONS)); then
-  ansible-galaxy collection install community.general
+  # --no-deps: the only dependency serves inventory plugins this repository does
+  # not use, and resolving it needs Galaxy even when installing from GitHub.
+  if ! ansible-galaxy collection install --no-deps \
+    "community.general:${COMMUNITY_GENERAL_VERSION}"; then
+    echo "[deploy-contract] Galaxy is unavailable; install the same version from GitHub" >&2
+    ansible-galaxy collection install --no-deps \
+      "git+https://github.com/ansible-collections/community.general.git,${COMMUNITY_GENERAL_VERSION}"
+  fi
 elif ! ansible-galaxy collection list community.general 2>/dev/null \
   | grep -Eq '^community\.general[[:space:]]'; then
   echo "[ERROR] required Ansible collection is missing: community.general" >&2
@@ -69,6 +91,12 @@ trap cleanup EXIT HUP INT TERM
 cd "$ROOT_DIR"
 export ADMIN_ALLOW_NETS="${ADMIN_ALLOW_NETS:-127.0.0.1/32}"
 
+if [[ "$PART" == python-* ]]; then
+  echo "[deploy-contract] deploy Python tests: $PART"
+  python3 scripts/ci/deploy_contract_python_tests.py "$PART"
+  exit 0
+fi
+
 echo "[deploy-contract] parse all Ansible Jinja templates"
 python3 scripts/ci/ansible_template_contracts.py
 
@@ -79,7 +107,9 @@ bash -n scripts/server/deploy-detached.sh
 bash scripts/deploy/tests/test-single-deploy-entrypoint.sh
 bash scripts/deploy/tests/test-terminal-runtime-manifest-docker.sh
 bash scripts/deploy/tests/test-web-static-routing.sh
-python3 -m unittest discover -s scripts/deploy/tests -p 'test_*.py'
+if [[ -z "$PART" ]]; then
+  python3 -m unittest discover -s scripts/deploy/tests -p 'test_*.py'
+fi
 bash scripts/server/tests/test_storage_maintenance_retention.sh
 bash scripts/client/tests/test_pi4_storage_maintenance.sh
 bash scripts/client/tests/test_setup_signage_lite_tls.sh

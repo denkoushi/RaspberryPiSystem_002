@@ -122,7 +122,8 @@ export function KioskSelfInspectionReductionPage() {
     if (rows.length === 0) return;
     if (!selectedId || !rows.some((row) => row.id === selectedId)) setSelectedId(rows[0]!.id);
   }, [rows, selectedId]);
-  const selectedRow = allRows.find((row) => row.id === selectedId) ?? null;
+  const selectedRow = rows.find((row) => row.id === selectedId) ?? null;
+  const selectedTemplateId = selectedRow?.part.templateId;
 
   // ---------- NFC (承認・変化点・承認者追加で共用) ----------
   const [nfcPurpose, setNfcPurpose] = useState<NfcPurpose | null>(null);
@@ -156,11 +157,16 @@ export function KioskSelfInspectionReductionPage() {
   const nfcEvent = useNfcStream(!byName && isActiveRoute && nfcPurpose != null && !nfcBusy);
 
   useEffect(() => {
+    if (!selectedRow && changePointOpen) {
+      setChangePointOpen(false);
+      setChangePointKind(null);
+      if (nfcPurpose === 'changePoint') disarm();
+    }
     const approval = approvalRequestRef.current?.request;
-    if (approval && (approval.periodDays !== periodDays || approval.cpkThreshold !== policy.cpkThreshold)) {
+    if (approval && (approval.periodDays !== periodDays || approval.cpkThreshold !== policy.cpkThreshold || !selectedTemplateId || approvalRequestRef.current?.rowId !== selectedRow?.id)) {
       disarm();
     }
-  }, [disarm, periodDays, policy.cpkThreshold]);
+  }, [changePointOpen, disarm, nfcPurpose, periodDays, policy.cpkThreshold, selectedRow, selectedTemplateId]);
 
   const submitEmployee = useCallback((identity: { employeeId: string } | { employeeTagUid: string }) => {
     if (!nfcPurpose || nfcBusy) return;
@@ -274,7 +280,7 @@ export function KioskSelfInspectionReductionPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 bg-[#0e1621] p-4 text-[#e8eef6]">
-      <div className="flex h-[52px] shrink-0 items-center gap-3">
+      <div className="flex h-[52px] shrink-0 items-center gap-3 max-[1023px]:h-auto max-[1023px]:flex-wrap">
         <Link to={pathFor(KIOSK_SELF_INSPECTION_RECORD_APPROVALS_PATH)} className={kioskButtonClass}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
@@ -282,15 +288,17 @@ export function KioskSelfInspectionReductionPage() {
           記録確認
         </Link>
         <h1 className="mx-1 whitespace-nowrap text-[28px] font-black tracking-[0.04em]">減らせる検査</h1>
-        <Segmented label="期間" value={periodDays} options={PERIOD_OPTIONS} onChange={setPeriodDays} />
-        <Segmented label="工程" value={process} options={PROCESS_OPTIONS} onChange={setProcess} />
-        <Segmented
-          label="工程能力の基準"
-          prefix="基準 Cpk"
-          value={policy.cpkThreshold}
-          options={SELF_INSPECTION_REDUCTION_CPK_THRESHOLDS.map((value) => ({ value, label: value.toFixed(2) }))}
-          onChange={setViewCpk}
-        />
+        <div className="contents max-[1023px]:order-last max-[1023px]:flex max-[1023px]:w-full max-[1023px]:gap-3">
+          <Segmented label="期間" value={periodDays} options={PERIOD_OPTIONS} onChange={setPeriodDays} />
+          <Segmented label="工程" value={process} options={PROCESS_OPTIONS} onChange={setProcess} />
+          <Segmented
+            label="工程能力の基準"
+            prefix="基準 Cpk"
+            value={policy.cpkThreshold}
+            options={SELF_INSPECTION_REDUCTION_CPK_THRESHOLDS.map((value) => ({ value, label: value.toFixed(2) }))}
+            onChange={setViewCpk}
+          />
+        </div>
         <ReductionFindings findings={findings} picked={findingActive ? pickedFinding : null} onPick={pickFinding} />
         {/* 幅の狭いキオスクでは所見の場所を空けるため、検索欄と判定設定をアイコンだけにする。 */}
         <button
@@ -317,7 +325,7 @@ export function KioskSelfInspectionReductionPage() {
           type="button"
           aria-label="判定設定"
           className={clsx(kioskButtonClass, 'shrink-0 max-[1799px]:w-11 max-[1799px]:justify-center max-[1799px]:px-0')}
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => { disarm(); setSettingsOpen(true); }}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
             <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
@@ -334,7 +342,7 @@ export function KioskSelfInspectionReductionPage() {
         </p>
       ) : null}
 
-      <div className="grid h-[184px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(420px,520px)] gap-3">
+      <div className="grid h-[184px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(420px,520px)] gap-3 max-[1023px]:h-auto max-[1023px]:grid-cols-1 max-[1023px]:grid-rows-[184px_auto]">
         <div className="relative overflow-hidden rounded-xl border border-[#243347] bg-[#141e2b]">
           <ReductionStairs rows={scopedRows} selectedId={selectedId} onSelect={selectRow} />
           <div className="absolute right-[18px] top-3.5 flex items-center gap-4 text-[15px] font-bold text-[#aab8ca]">
@@ -349,9 +357,9 @@ export function KioskSelfInspectionReductionPage() {
             </span>
           </div>
         </div>
-        <div className="grid grid-cols-[auto_1fr] grid-rows-[auto_1fr_auto] gap-x-9 gap-y-1.5 rounded-xl border border-[#23503f] bg-gradient-to-br from-[#0f2a26] to-[#12202f] px-6 py-[18px]">
-          <span className="col-span-2 text-[15px] font-bold text-[#9fe3c6]">「減らせる」{counts.reduce}品番を1段減らすと</span>
-          <span className="self-center font-mono text-[52px] font-semibold leading-none text-emerald-400">
+        <div className="grid grid-cols-[auto_1fr] grid-rows-[auto_1fr_auto] gap-x-9 gap-y-1.5 max-[1023px]:grid-cols-[auto_auto_auto_1fr] max-[1023px]:grid-rows-1 max-[1023px]:items-center max-[1023px]:gap-x-6 max-[1023px]:py-3 rounded-xl border border-[#23503f] bg-gradient-to-br from-[#0f2a26] to-[#12202f] px-6 py-[18px]">
+          <span className="col-span-2 max-[1023px]:col-span-1 text-[15px] font-bold text-[#9fe3c6]">「減らせる」{counts.reduce}品番を1段減らすと</span>
+          <span className="self-center font-mono text-[52px] font-semibold leading-none text-emerald-400 max-[1023px]:whitespace-nowrap max-[1023px]:text-[40px]">
             {savings.hours == null ? '—' : `−${savings.hours.toFixed(1)}`}
             <small className="ml-1.5 font-sans text-[17px] font-medium text-[#bfeedd]">時間 / 月</small>
           </span>
@@ -362,13 +370,13 @@ export function KioskSelfInspectionReductionPage() {
               <small className="ml-1 font-sans text-sm text-[#8fc9b3]">個 / 月</small>
             </span>
           </span>
-          <span className="col-span-2 text-[13px] text-[#7fae9d]">
+          <span className="col-span-2 max-[1023px]:col-span-1 text-[13px] text-[#7fae9d]">
             1個 {insightsQuery.data?.secondsPerPiece != null ? Math.round(insightsQuery.data.secondsPerPiece) : '—'}秒（入力記録の中央値）で計算した目安
           </span>
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3.5">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3.5 max-[1399px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] max-[1023px]:grid-cols-1 max-[1023px]:grid-rows-[minmax(0,2fr)_minmax(0,3fr)]">
         <ReductionList
           rows={rows}
           counts={counts}

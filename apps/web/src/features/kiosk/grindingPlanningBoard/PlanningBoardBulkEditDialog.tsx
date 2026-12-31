@@ -94,7 +94,7 @@ export function PlanningBoardBulkEditDialog({
           <p className="text-sm font-semibold text-slate-800">対象 {editorItems.length}件</p>
           {editorError ? <p className="rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{editorError}</p> : null}
           {allocation === 'original' ? <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">元データ表示中は変更できません。別割当に切り替えてください。</p> : null}
-          <fieldset disabled={allocation === 'original' || writeBlocked}>
+          <fieldset disabled={allocation === 'original' || writeBlocked || editorPending}>
             <legend className="text-sm font-semibold text-slate-800">資源CD</legend>
             {editorMixedCategories && <p className="mt-2 text-sm text-slate-600">研削と切削が混ざっているため変更できません</p>}
             <div className="mt-2 flex flex-wrap gap-2">
@@ -124,7 +124,7 @@ export function PlanningBoardBulkEditDialog({
               </p>
             ) : null}
           </fieldset>
-          <fieldset disabled={allocation === 'original' || writeBlocked}>
+          <fieldset disabled={allocation === 'original' || writeBlocked || editorPending}>
             <legend className="text-sm font-semibold text-slate-800">日付</legend>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
               <button type="button" className={`min-h-11 rounded-md border px-3 ${dueMode === 'none' ? 'border-emerald-600 bg-emerald-100 text-emerald-950' : 'border-slate-300'}`} onClick={() => setDueMode('none')}>変更なし</button>
