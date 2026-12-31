@@ -3,6 +3,7 @@ import { laneHasEnteredPiece } from '@raspi-system/shared-types';
 import { comparePlanningBoardBarOrder, sortMixedPlanningBoardLane } from '../../sortGrindingPlanningBoardItems';
 import { alternateSlot } from '../planningBoardAlternateOrder';
 
+import { lower } from './search';
 import { build, edit, entries, locate, select } from './tree';
 
 import type { Entry, Machine, Stats, Tree } from './tree';
@@ -19,13 +20,7 @@ export const changes = (): Change => ({ remove: [], add: [] });
 export const bulk = (size: number, edits: number) => edits >= size || (edits > 2 && edits * 4 >= size);
 
 function lowerBound(rows: Entry[], entry: Entry, compare: Compare) {
-  let lo = 0, hi = rows.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (compare(rows[mid]!, entry) < 0) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
+  return lower(0, rows.length, i => compare(rows[i]!, entry) < 0);
 }
 
 export function rankOf(lane: Lane, entry: Entry, stats: Stats) {

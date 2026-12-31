@@ -1,5 +1,6 @@
 import { buildForwardBar, dateToDay, nextWorkingStart, placeForward } from '../planningBoardGanttLayout';
 
+import { lower } from './search';
 import { duration, tailOf } from './tree';
 
 import type { Entry, Machine, Stats, Tree } from './tree';
@@ -13,12 +14,7 @@ export type Query = { from: number; to: number } | { offset: number; end: number
 
 function requested(query: Extract<Query, { ranks: Set<number> }>, rank: number, size: number) {
   const rows = query.sorted ??= [...query.ranks].sort((a, b) => a - b);
-  let lo = 0, hi = rows.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (rows[mid]! < rank) lo = mid + 1;
-    else hi = mid;
-  }
+  const lo = lower(0, rows.length, i => rows[i]! < rank);
   return lo < rows.length && rows[lo]! < rank + size;
 }
 
