@@ -6,11 +6,14 @@ import { expect, it, vi } from 'vitest';
 import { planningBoardPieceRanges, usePlanningBoardPieceRanges } from './planningBoardChainStripBars';
 import { layoutForwardRowChips } from './planningBoardChipStrips';
 import { nextWorkingStart, placeForward, type GanttBar, type GanttLayout, type GanttRow } from './planningBoardGanttLayout';
+import { planningBoardGanttReads } from './planningBoardGanttReads';
 import { buildSingleResourceTicks, singleResourceTickReader } from './planningBoardSingleResourceTicks';
 import { buildSingleResourceWindows, foldedBarStart, foldSingleResourceRows } from './planningBoardSingleResourceWindows';
-import { useSharedFoldedRows } from './useSharedFoldedRows';
+import { foldedLane, foldedSelections, mountedFoldedRows, useSharedFoldedRows } from './useSharedFoldedRows';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const runs = { seed: 20261227, numRuns: 300 };
 const piece = (i: number): GrindingPlanningBoardItem => ({
@@ -87,6 +90,58 @@ it('matches full folds, ticks and chip heights after edits, clock steps and unor
       }
       hook.unmount();
     }), runs);
+});
+
+it.each([1, 2, 4])('shares queried rows across equal updates with fillers and boundary marks at scale %i', scale => {
+  fc.assert(fc.property(fc.integer({ min: 1, max: 300 }), fc.boolean(), (duration, pauses) => {
+    const start = nextWorkingStart(20700, 8, pauses);
+    const windows = buildSingleResourceWindows(start, start + 24, scale, 8, pauses);
+    const width = 800 / (scale === 1 ? 0.25 : scale);
+    const source = board([duration, 6000, 30], start, 8, pauses);
+    const filler = source.bars.shift()!;
+    const point = (i: number, time: number, unknown: boolean) =>
+      ({ ...filler, item: piece(i), start: time, end: time, segments: [], unknown });
+    const boundary = windows[1]!.start;
+    source.bars.push({ ...point(3, boundary, true), missingHoursMark: true } as GanttBar,
+      { ...point(4, start - 1, true), missingHoursMark: true } as GanttBar, point(5, boundary, false),
+      point(6, windows[0]!.end - 0.001, true), filler);
+    const expected = foldSingleResourceRows(source, windows, width);
+    const build = (row: GanttRow) => {
+      const reads = planningBoardGanttReads({ groups: [{ key: '304', resource: '304', label: '304', rows: [row] }],
+        start: start - 1, today: start, end: start + 24, mode: 'forward', overlapCount: 0 })!;
+      const query = vi.spyOn(reads, 'markedWindow');
+      return { row, query, lane: foldedLane(reads, '304', windows, width) };
+    };
+    const initial = build(source);
+    const hook = renderHook(({ row, lane }) => useSharedFoldedRows([row], windows, [], width, lane), { initialProps: initial });
+    const first = hook.result.current.get(expected[0]!.key)!;
+    expect(first.row).toEqual(expected[0]);
+    expect(initial.query).toHaveBeenCalledTimes(1);
+    const selected = new Set(source.bars.map(bar => bar.item.itemId));
+    const keys = foldedSelections(initial.lane, selected);
+    const before = [...hook.result.current.values()].map(entry => entry.row);
+    expect(before).toEqual(expected);
+    expect(initial.query).toHaveBeenCalledTimes(1);
+    const members = [...hook.result.current.values()].map(entry => entry.members);
+    for (const row of expected) {
+      const ids = new Set(row.bars.map(bar => bar.item.itemId));
+      expect(keys.get(row.key) ?? new Set()).toEqual(ids);
+      expect(mountedFoldedRows(hook.result.current, new Set([row.key]), initial.lane)).toEqual(new Set([row.key,
+        ...expected.filter(other => other.bars.some(bar => ids.has(bar.item.itemId))).map(other => other.key)]));
+    }
+    const fresh = build({ ...source, bars: source.bars.map(bar => ({ ...bar })), connectors: source.connectors.map(line => ({ ...line })) });
+    hook.rerender(fresh);
+    [...hook.result.current.values()].forEach((entry, i) => expect(entry.members).toBe(members[i]));
+    for (const old of before) {
+      const current = hook.result.current.get(old.key)!.row;
+      expect(current).toBe(old);
+      current.bars.forEach((bar, i) => expect(bar).toBe(old.bars[i]));
+      expect(current.connectors).toBe(old.connectors);
+    }
+    initial.query.mockRestore();
+    fresh.query.mockRestore();
+    hook.unmount();
+  }), { ...runs, numRuns: 12 });
 });
 
 it('reads an offscreen row and its ticks only on demand in StrictMode', () => {

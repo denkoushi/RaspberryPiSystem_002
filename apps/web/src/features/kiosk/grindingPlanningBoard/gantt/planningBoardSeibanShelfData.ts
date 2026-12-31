@@ -6,6 +6,7 @@ import { comparePlanningBoardDueThenProduct, comparePlanningBoardOpStart, compar
 import { planningBoardPartKey } from './planningBoardGanttLayout';
 
 import type { GanttBar } from './planningBoardGanttLayout';
+import type { GanttReads } from './planningBoardGanttReads';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 export type SeibanShelfTile = {
@@ -15,6 +16,7 @@ export type SeibanShelfTile = {
   late: boolean;
   arrivalPending: boolean;
   laneIndex?: number;
+  added?: boolean;
   blinking?: boolean;
 };
 export type SeibanShelfPart = {
@@ -61,6 +63,18 @@ function placeCompletedParts(
   return ordered;
 }
 
+function shelfBarValues(bars: readonly GanttBar[]) {
+  const pendingIds = new Set<string>();
+  const laneIndex = new Map<string, number>();
+  const lateIds = new Set<string>();
+  for (const bar of bars) {
+    if (bar.arrivalPending) pendingIds.add(bar.item.itemId);
+    if (bar.alternateIndex != null) laneIndex.set(bar.item.itemId, bar.alternateIndex);
+    if (bar.tone === 'late') lateIds.add(bar.item.itemId);
+  }
+  return (id: string) => ({ laneIndex: laneIndex.get(id), late: lateIds.has(id), arrivalPending: pendingIds.has(id) });
+}
+
 /** Keeps the projection's item identities: operation ranges share a physical piece, never a new saved state. */
 export function buildPlanningBoardSeibanShelf(
   items: readonly GrindingPlanningBoardItem[], bars: readonly GanttBar[],
@@ -79,14 +93,7 @@ export function buildPlanningBoardSeibanShelf(
     return rank;
   };
   const byRank = (a: readonly [unknown, number], b: readonly [unknown, number]) => a[1] === b[1] ? 0 : a[1] < b[1] ? -1 : 1;
-  const pendingIds = new Set<string>();
-  const laneIndex = new Map<string, number>();
-  const lateIds = new Set<string>();
-  for (const bar of bars) {
-    if (bar.arrivalPending) pendingIds.add(bar.item.itemId);
-    if (bar.alternateIndex != null) laneIndex.set(bar.item.itemId, bar.alternateIndex);
-    if (bar.tone === 'late') lateIds.add(bar.item.itemId);
-  }
+  const values = shelfBarValues(bars);
   const bySeiban = new Map<string, Map<string, GrindingPlanningBoardItem[]>>();
   const completedDates = completedItems.length ? new Map(completedItems.map(item => [item.itemId, item.completedAt])) : undefined;
   const members = new Map<string, GrindingPlanningBoardItem>();
@@ -136,8 +143,7 @@ export function buildPlanningBoardSeibanShelf(
         }
         const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
         const placedOnMachine = planningBoardMachineIndex(item, resources) >= 0;
-        const tile = { item, resource, laneIndex: laneIndex.get(item.itemId), placed: enteredOnly ? isEnteredPlanningBoardBar(item) : category === 'grinding' ? item.arrived !== false : placedOnMachine,
-          late: lateIds.has(item.itemId), arrivalPending: pendingIds.has(item.itemId),
+        const tile = { item, resource, ...(added && { added }), ...values(item.itemId), placed: enteredOnly ? isEnteredPlanningBoardBar(item) : category === 'grinding' ? item.arrived !== false : placedOnMachine,
           blinking: item.isCompleted && blinkingIds?.has(item.itemId) };
         if (!added) { placed += Number(tile.placed); total++; late ||= tile.late; }
         const unitKey = item.kind === 'piece' && item.opRange && item.pieceId ? item.pieceId : item.itemId;
@@ -162,20 +168,31 @@ export const sameShelfBar = (a: GanttBar, b: GanttBar) => a.item === b.item && a
 
 export function updateShelfLanes(column: SeibanShelfColumn, before: readonly GanttBar[], after: readonly GanttBar[]) {
   if (before.length !== after.length) return;
-  const lanes = new Map<string, number>();
-  for (let i = 0; i < after.length; i++) {
-    const bar = after[i]!;
-    if (!sameShelfBar(before[i]!, bar)) return;
-    if (bar.alternateIndex != null) lanes.set(bar.item.itemId, bar.alternateIndex);
-  }
-  let changed = false;
+  if (!after.every((bar, i) => sameShelfBar(before[i]!, bar))) return;
+  return applyShelfBars(column, after);
+}
+
+export const matchesSeiban = (bar: GanttBar, key: string) => bar.item.kind !== 'test' && bar.item.fseiban === key;
+
+export function readShelfColumn(column: SeibanShelfColumn, reads: Pick<GanttReads, 'seiban'>) {
+  const { bars, forwardQueue } = reads.seiban(column.seiban.trim());
+  // The query groups trimmed names, while the shelf keeps the original spelling.
+  return applyShelfBars(column, [...bars, ...(forwardQueue ?? [])].filter(bar =>
+    matchesSeiban(bar, column.seiban)));
+}
+
+function applyShelfBars(column: SeibanShelfColumn, bars: readonly GanttBar[]) {
+  const values = shelfBarValues(bars);
+  let changed = false, late = false;
   const parts = column.parts.map(part => {
     let units: SeibanShelfTile[][] | undefined;
     part.units.forEach((unit, i) => {
       let tiles: SeibanShelfTile[] | undefined;
       unit.forEach((tile, j) => {
-        const laneIndex = lanes.get(tile.item.itemId);
-        if (laneIndex !== tile.laneIndex) (tiles ??= unit.slice())[j] = { ...tile, laneIndex };
+        const next = values(tile.item.itemId);
+        if (!tile.added) late ||= next.late;
+        if (next.laneIndex !== tile.laneIndex || next.late !== tile.late || next.arrivalPending !== tile.arrivalPending)
+          (tiles ??= unit.slice())[j] = { ...tile, ...next };
       });
       if (tiles) (units ??= part.units.slice())[i] = tiles;
     });
@@ -183,5 +200,5 @@ export function updateShelfLanes(column: SeibanShelfColumn, before: readonly Gan
     changed = true;
     return { ...part, units };
   });
-  return changed ? { ...column, parts } : column;
+  return changed ? { ...column, late, parts } : column;
 }

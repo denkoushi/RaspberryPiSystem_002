@@ -265,8 +265,7 @@ export function buildPlanningBoardGanttLayout(options: GanttLayoutOptions, captu
         const byItem = new Map(members.map(bar => [bar.item.itemId, bar]));
         members = alternate(members.map(bar => bar.item), resource).map(item => byItem.get(item.itemId)!);
       }
-      groups.push({ key: resource, label: resource, resource,
-        category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined,
+      groups.push({ ...planningBoardLaneHeader(resource, options),
         rows: members.map((bar) => ({ key: bar.item.itemId, label: bar.item.fhinmei || bar.item.fhincd,
           detail: `${bar.item.fseiban} · ${bar.item.processOrder}`, bars: [bar], flagged: bar.flagged, connectors: [] })) });
     }
@@ -394,6 +393,11 @@ export function pendingForwardBar(item: GrindingPlanningBoardBar, resource: stri
   };
 }
 
+export function planningBoardLaneHeader(resource: string, options: Pick<GanttLayoutOptions, 'category' | 'resourceCategories'>) {
+  return { key: resource, label: resource, resource,
+    category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined };
+}
+
 export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions, capture?: ForwardCapture): GanttLayout {
   const { allocation, view, seibanOrder, resources, scale } = options;
   const now = jstDay(options.now ?? new Date());
@@ -503,8 +507,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   });
   const groups: GanttGroup[] = view === 'resource'
     ? sortPlanningBoardResources([...new Set([...resources, ...bars.map((bar) => bar.resource)])], options.category, options.resourceCategories).map((resource) => ({
-      key: resource, label: resource, resource,
-        category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined,
+      ...planningBoardLaneHeader(resource, options),
       rows: [row(resource, resource, '', byResource.get(resource) ?? [])]
     }))
     : [...new Set([...seibanOrder, ...sorted.map((item) => item.fseiban)])].flatMap((seiban) => {

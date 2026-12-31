@@ -5,7 +5,8 @@ import { isVisibleByArrival } from '../isVisibleByArrival';
 
 import { laneAlternation } from './gantt/planningBoardAlternateOrder';
 import { planningBoardAutoOrder, planningBoardLaneOrder, planningBoardOrderMetrics } from './gantt/planningBoardAutoOrder';
-import { buildForwardPlanningBoardGanttLayout, isNormalGanttBar, planningBoardGanttResourceGroup, planningBoardVisibleBars } from './gantt/planningBoardGanttLayout';
+import { buildForwardPlanningBoardGanttLayout, planningBoardGanttResourceGroup } from './gantt/planningBoardGanttLayout';
+import { planningBoardGanttReads, scanGanttOrder } from './gantt/planningBoardGanttReads';
 import { mergeUnitOrderLane, planningBoardUnitOrder } from './gantt/planningBoardUnitOrder';
 import { usePlanningBoardGantt } from './gantt/usePlanningBoardGantt';
 import { mergeVisibleResourceOrder } from './mergeVisibleResourceOrder';
@@ -237,12 +238,10 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       const singleGroup = ganttLayout.mode === 'forward' ? planningBoardGanttResourceGroup(ganttLayout, gantt.singleResourceCd) : undefined;
       const groups = pair ? ganttLayout.groups.filter((group) => group.resource != null && pair.includes(group.resource))
         : singleGroup ? [singleGroup] : ganttLayout.groups;
-      item = planningBoardVisibleBars({ ...ganttLayout, groups }).filter(isNormalGanttBar)
-        .find((bar) => bar.item.productNo === productNo)?.item;
+      const reads = planningBoardGanttReads(ganttLayout, allocation, !!orderPreview);
+      const { shown, hiddenBar } = scanGanttOrder(ganttLayout, groups, reads, ganttItems, productNo);
+      item = shown?.item;
       if (!item) {
-        const hiddenBar = groups !== ganttLayout.groups
-          ? planningBoardVisibleBars(ganttLayout).find((bar) => isNormalGanttBar(bar) && bar.item.productNo === productNo)
-          : undefined;
         return hiddenBar
           ? `${productNo} の棒は現在の表示にありません（資源CD ${hiddenBar.resource}）。`
           : `${productNo} の棒はこのガントにありません。`;

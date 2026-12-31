@@ -3,6 +3,7 @@ import { planningBoardRankBand, planningBoardTestBarBand } from '@raspi-system/s
 import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
 
 import { FOLDED_BAR_TOP, NORMAL_BAR_TOP, ganttBarGeometry } from './planningBoardGanttGeometry';
+import { laneBars, type GanttReads } from './planningBoardGanttReads';
 import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
 
 import type { GanttBar, GanttGroup } from './planningBoardGanttLayout';
@@ -12,6 +13,7 @@ import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 export type TestBarInsertionSlot = { left: number; after?: GrindingPlanningBoardBar };
 
 type SlotOptions = {
+  reads?: GanttReads;
   groups: readonly GanttGroup[];
   singleGroup?: GanttGroup;
   resources: readonly string[];
@@ -21,12 +23,12 @@ type SlotOptions = {
   nowLeft: number;
 };
 
-export function planningBoardTestBarInsertionSlots({ groups, singleGroup, resources, barLocations, insertionLane, dayWidth, nowLeft }: SlotOptions) {
+export function planningBoardTestBarInsertionSlots({ reads, groups, singleGroup, resources, barLocations, insertionLane, dayWidth, nowLeft }: SlotOptions) {
   const slotsByRow = new Map<string, TestBarInsertionSlot[]>();
   for (const group of groups) {
     const resource = group.resource;
     if (!resource || !resources.includes(resource)) continue;
-    const bars = (singleGroup ?? group).rows.flatMap(row => row.bars)
+    const bars = (reads ? laneBars(reads, resource) : (singleGroup ?? group).rows.flatMap(row => row.bars))
       .filter(bar => barLocations.has(bar.item.itemId)).sort((a, b) => a.start! - b.start!);
     const hidden = new Set(bars.filter(isMissingHoursMark).map(bar => bar.item.itemId));
     if (hidden.size === bars.length) hidden.clear();

@@ -1,7 +1,7 @@
 import { planningBoardSeibanRows } from '../../planningBoardSeibanGroups';
 import { planningBoardResourceMatches } from '../../planningBoardTwoMachine';
 import { sortPlanningBoardResources } from '../../sortGrindingPlanningBoardItems';
-import { forwardCompletedOnly, forwardLayoutEnd, pendingForwardBar } from '../planningBoardGanttLayout';
+import { forwardCompletedOnly, forwardLayoutEnd, pendingForwardBar, planningBoardLaneHeader } from '../planningBoardGanttLayout';
 import { mergeSeibanStarts, planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
 import { column } from './columns';
@@ -85,6 +85,7 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
     return sortPlanningBoardResources([...new Set([...options.resources, ...keys])], options.category, options.resourceCategories);
   }
   return {
+    lanes: () => displayed(resources().filter(key => lanes.get(key)?.tree)).map(key => planningBoardLaneHeader(key, options)),
     bounds: () => measure(() => {
       const today = Math.floor(now);
       let start = today, lastEnd = -Infinity;

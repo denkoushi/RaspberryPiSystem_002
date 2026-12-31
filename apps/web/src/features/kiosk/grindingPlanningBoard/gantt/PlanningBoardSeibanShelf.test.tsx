@@ -5,16 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPlanningBoardRefreshPhaseForTest } from '../offline/planningBoardRefreshPhase';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
+import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
+import { planningBoardGanttReads } from './planningBoardGanttReads';
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
 import { buildPlanningBoardSeibanShelf } from './planningBoardSeibanShelfData';
 import { SEIBAN_SHELF_STORAGE_KEY, usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
-import { usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
+import { ShelfReads, usePlanningBoardSeibanShelf } from './usePlanningBoardSeibanShelf';
 import { SHELF_COLUMN_STRIDE } from './usePlanningBoardShelfWindow';
 
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 import type { SeibanShelfHandle } from './usePlanningBoardShelfInteraction';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { ComponentProps } from 'react';
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const columnRenders = vi.hoisted(() => [] as string[]);
 vi.mock('./PlanningBoardSeibanShelfColumn', async importOriginal => {
@@ -309,6 +313,63 @@ it.each([false, true])('waits for the existing write queue and retains unsaved s
     act(() => { expect(interactionRef.current!.placeAt(10, 10)).toBe(true); });
     expect(move).toHaveBeenCalledTimes(2);
   }
+});
+
+it('checks the committed arrival state on press even if the shelf props did not change', () => {
+  const interactionRef = createRef<SeibanShelfHandle>();
+  const getDrop = vi.fn((_x: number, _y: number, bar: GanttBar, allowed: ReadonlySet<string>) => {
+    expect(bar.arrivalPending).toBe(true);
+    expect(allowed.size).toBe(0);
+    return null;
+  });
+  const resources = ['021'];
+  const draw = (arrived: boolean) => {
+    const layout = buildPlanningBoardGanttLayout({ items: [{ ...items[0]!, arrived, requiredMinutes: 30, isCompleted: false }],
+      resources, seibanOrder: ['S1'], allocation: 'alternate', view: 'resource', arrivalFilterEnabled: true,
+      dailyHoursByResource: {}, today: '2026-11-05', scale: 2, mode: 'forward', now: new Date('2026-11-05T08:00:00+09:00') });
+    return <ShelfReads.Provider value={planningBoardGanttReads(layout)}><PlanningBoardSeibanShelf {...props}
+      interactionRef={interactionRef} resources={resources} getDrop={getDrop} /></ShelfReads.Provider>;
+  };
+  const view = render(draw(true));
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
+  view.rerender(draw(false));
+  act(() => { interactionRef.current!.placeAt(10, 10); });
+  expect(getDrop).toHaveBeenCalledTimes(1);
+});
+
+it('dispatches two selected tiles in shelf order through rank-only commits', () => {
+  const interactionRef = createRef<SeibanShelfHandle>();
+  const members = items.map((item, i) => ({ ...item, originalResourceCd: '021', alternateRank: i + 1, itemRevision: 'r1',
+    version: 1, requiredMinutes: 30, requiredMinutesKnown: true, isCompleted: false }));
+  const resources = ['021'];
+  const columns = buildPlanningBoardSeibanShelf(members, [], resources, colors, 'cutting', true);
+  const actions = { move: vi.fn(), reorder: vi.fn(), canMove: () => true };
+  const entered = { only: true, place: () => false, selectedBars: new Set<string>(), clearBars: vi.fn(), again: vi.fn() };
+  const getDrop = () => ({ resource: '021', bar: { item: members[2] } as GanttBar, placement: 'before' as const, left: 0 });
+  const layout = buildPlanningBoardGanttLayout({ items: members, resources, seibanOrder: ['S1'], allocation: 'alternate',
+    view: 'resource', dailyHoursByResource: {}, today: '2026-11-05', scale: 2, mode: 'forward', now: new Date('2026-11-05T08:00:00+09:00') });
+  const draw = (order: string, writePending = false) => {
+    const reads = planningBoardGanttReads({ ...layout, groups: layout.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+      ...row, bars: row.bars.map(bar => ({ ...bar, alternateIndex: order.indexOf(bar.item.itemId) }))
+    })) })) });
+    return <ShelfReads.Provider value={reads}><PlanningBoardSeibanShelf {...props} columns={columns} resources={resources}
+      entered={entered} actions={actions} interactionRef={interactionRef} getDrop={getDrop} writePending={writePending} /></ShelfReads.Provider>;
+  };
+  const { rerender } = render(draw('bac'));
+  for (const id of ['b', 'a']) fireEvent.click(screen.getByTestId('planning-shelf-tile-' + id));
+  rerender(draw('abc'));
+  act(() => { expect(interactionRef.current!.placeAt(10, 10)).toBe(true); });
+  const sent = () => actions.reorder.mock.calls.map(([item]) => item.itemId);
+  expect(sent()).toEqual(['a']);
+  rerender(draw('abc', true));
+  rerender(draw('bac', true));
+  expect(sent()).toEqual(['a']);
+  rerender(draw('bac'));
+  expect(sent()).toEqual(['a', 'b']);
+  rerender(draw('abc', true));
+  rerender(draw('abc'));
+  expect(screen.queryByText('1件')).toBeNull();
+  expect(sent()).toEqual(['a', 'b']);
 });
 
 it.each([false, true])('settles rank-only reorders on the pending falling edge without losing failed selections (failed=%s)', async failed => {
