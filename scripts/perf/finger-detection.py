@@ -30,6 +30,7 @@ def open_hand():
 
 
 def sequence(condition):
+    # Pin the Lite model and two threads across runs, independent of device settings.
     tracker = Tracker(Path(os.environ['HAND_AGENT_MODEL_DIR']), 'lite', 2)
     source = open_hand()
     rows = []

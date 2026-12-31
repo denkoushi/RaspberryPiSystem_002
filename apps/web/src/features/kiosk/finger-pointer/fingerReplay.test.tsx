@@ -2,13 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { handLandmarks } from '../../part-measurement/__tests__/handLandmarksFixture';
+import { cleanupFingerPointer, EnableFingerInput, setupFingerPointer } from '../../../test/fingerPointerFixture';
+import { pinchLandmarks } from '../../part-measurement/__tests__/handLandmarksFixture';
 
-import { FingerPointerProvider, useFingerInput } from './FingerPointer';
+import { FingerPointerProvider } from './FingerPointer';
 
 type Point = number[];
 // stage5 の撮影・受信時計は同じ timeOrigin からの ms。生の点やファイル名は出力しない。
@@ -42,35 +43,17 @@ function inputStats(rows: Row[]) {
   };
 }
 
-function Enable() {
-  const finger = useFingerInput()!;
-  return finger.camera && <button onClick={() => finger.setEnabled(true)}>ON</button>;
-}
-
-const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
-  if (original) Object.defineProperty(document, 'elementFromPoint', original);
-  else Reflect.deleteProperty(document, 'elementFromPoint');
-});
+beforeEach(setupFingerPointer);
+afterEach(cleanupFingerPointer);
 
 async function replay(rows: Row[], rects: Rect[], paintTimes?: number[]) {
-  vi.useFakeTimers();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   vi.stubGlobal('innerWidth', 1920);
   vi.stubGlobal('innerHeight', 1080);
-  vi.stubGlobal('navigator', Object.create(navigator, {
-    mediaDevices: { value: Object.assign(new EventTarget(), {
-      enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'usb' }]
-    }) }
-  }));
   const ws = { onopen: () => {}, onmessage: (_e: { data: string }) => {}, close() {} };
   vi.stubGlobal('WebSocket', vi.fn(function () { return ws; }));
   await act(async () => {
-    render(<MemoryRouter><FingerPointerProvider><Enable />
+    render(<MemoryRouter><FingerPointerProvider><EnableFingerInput />
       {rects.map((_, i) => <button key={i} data-aim={i} />)}
     </FingerPointerProvider></MemoryRouter>);
   });
@@ -216,15 +199,18 @@ if (process.env.FINGER_DETECT === '1') {
     encoding: 'utf8', env: { ...process.env, PYTHONPATH: resolve('../../clients/hand-agent') }
   });
   const cases: Record<string, Row[]> = JSON.parse(data);
-  for (const [condition, rows] of Object.entries(cases)) {
+  for (const condition of ['normal', 'tilt', 'dark', 'covered']) {
+    const rows = cases[condition];
     it(`runs the Lite tracker on a moving open hand (${condition})`, async () => {
       const result = await replay(rows, [center]);
       console.log(JSON.stringify({
         condition, ...inputStats(rows), inferenceP90: percentile(rows.map(r => r[2])), falseDowns: result.downs.length
       }));
       expect(result.draws.length).toBeGreaterThan(0);
-      const visible = condition === 'covered' ? rows.slice(19) : rows.slice(8, 28);
-      expect(visible.some(r => r[4].length === 21)).toBe(true);
+      expect(rows).toHaveLength(36);
+      // 遮蔽した5コマを除き、検出漏れは各条件で1コマまで。
+      const visible = condition === 'covered' ? [...rows.slice(0, 14), ...rows.slice(19)] : rows;
+      expect(visible.filter(r => r[4].length !== 21).length).toBeLessThanOrEqual(1);
       expect(result.downs).toHaveLength(0);
     });
   }
@@ -233,13 +219,8 @@ if (process.env.FINGER_DETECT === '1') {
 // Camera-space coordinates and world-space distances vary independently.
 // No user landmarks, traces or UI content in these cases.
 function sampleHand(offset: number, ratio: number) {
-  const x = 0.5 + offset;
-  return handLandmarks({ x, y: 0.8, z: 0 }, {
-    4: { x: x + 0.2 * ratio, y: 0.4 }, 5: { x: x - 0.08, y: 0.6 },
-    9: { y: 0.6 }, 13: { x: x + 0.04, y: 0.6 }, 17: { x: x + 0.08, y: 0.6 },
-    6: { y: 0.55 }, 10: { y: 0.55 }, 14: { y: 0.55 }, 18: { y: 0.55 },
-    8: { y: 0.4 }, 12: { y: 0.4 }, 16: { y: 0.4 }, 20: { y: 0.4 }
-  }).map(p => [p.x, p.y, p.z]);
+  return pinchLandmarks(0.5 + offset, ratio, { halfWidth: 0.08, ringOffset: 0.04, pipY: 0.55, tipY: 0.4 })
+    .map(p => [p.x, p.y, p.z]);
 }
 
 const scenarios = ['click', 'brief', 'open', 'pass', 'drag', 'lost', 'hover'] as const;

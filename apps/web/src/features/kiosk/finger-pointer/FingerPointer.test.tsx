@@ -1,8 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { handLandmarks } from '../../part-measurement/__tests__/handLandmarksFixture';
+import { cleanupFingerPointer, EnableFingerInput, setupFingerPointer } from '../../../test/fingerPointerFixture';
+import { pinchLandmarks } from '../../part-measurement/__tests__/handLandmarksFixture';
 
 import { FingerPointerProvider, useFingerInput } from './FingerPointer';
 import { magneticCursorPosition } from './fingerTarget';
@@ -10,7 +11,6 @@ import { magneticCursorPosition } from './fingerTarget';
 const camera = vi.hoisted(() => vi.fn());
 vi.mock('../../part-measurement/useSelfInspectionHandCamera', () => ({ useSelfInspectionHandCamera: camera }));
 
-const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
 const click = vi.fn();
 const commit = vi.fn();
 const onFrame = vi.fn();
@@ -19,7 +19,7 @@ const at = vi.fn((_x: number, _y: number): HTMLElement | null => target);
 function Controls() {
   const finger = useFingerInput()!;
   return <>
-    {finger.camera && <button onClick={() => finger.setEnabled(true)}>ON</button>}
+    <EnableFingerInput />
     <button onClick={() => { finger.board.current = { scope: 'inspection', root: null, onFrame }; }}>盤</button>
     <button onClick={() => { finger.board.current = { scope: 'tiles', root: target.parentElement, onFrame }; }}>候補</button>
     <Link to="/next">次</Link>
@@ -28,13 +28,8 @@ function Controls() {
 }
 
 beforeEach(async () => {
-  vi.useFakeTimers();
+  setupFingerPointer();
   vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
-  vi.stubGlobal('navigator', Object.create(navigator, {
-    mediaDevices: { value: Object.assign(new EventTarget(), {
-      enumerateDevices: vi.fn().mockResolvedValue([{ kind: 'videoinput', deviceId: 'usb' }])
-    }) }
-  }));
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
     constructor(type: string, init: PointerEventInit) {
       super(type, init);
@@ -55,28 +50,14 @@ beforeEach(async () => {
   fireEvent.click(screen.getByText('ON'));
 });
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
-  if (original) Object.defineProperty(document, 'elementFromPoint', original);
-  else Reflect.deleteProperty(document, 'elementFromPoint');
-});
+afterEach(cleanupFingerPointer);
 
 function wait(ms: number) {
   act(() => { vi.advanceTimersByTime(ms); });
 }
 
 function frame(ratio: number, x = 0.5, folded = false, capturedAt?: number) {
-  const dx = x - 0.5;
-  const joints: Record<number, { x?: number; y: number }> = { 5: { x: 0.4 + dx, y: 0.6 }, 17: { x: 0.6 + dx, y: 0.6 }, 9: { y: 0.6 } };
-  for (const i of [8, 12, 16, 20]) {
-    joints[i - 2] = { y: 0.6 };
-    joints[i] = { y: folded ? 0.7 : 0.4 };
-  }
-  joints[4] = { x: x + 0.2 * ratio, y: joints[8].y };
-  const hand = handLandmarks({ x: 0.5 + dx, y: 0.8 }, joints);
+  const hand = pinchLandmarks(x, ratio, { halfWidth: 0.1, ringOffset: 0, pipY: 0.6, tipY: folded ? 0.7 : 0.4 });
   act(() => { camera.mock.lastCall![0]({ landmarks: [hand], capturedAt }); });
 }
 
