@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Dropbox } from 'dropbox';
-import { DropboxStorageProvider } from '../storage/dropbox-storage.provider.js';
+import { DropboxFileNotFoundError, DropboxStorageProvider } from '../storage/dropbox-storage.provider.js';
 import { DropboxOAuthService } from '../dropbox-oauth.service.js';
 import { promises as fs } from 'fs';
 import path from 'path';
@@ -229,6 +229,16 @@ describe('DropboxStorageProvider - Refresh Token Auto-Refresh', () => {
       });
 
       await expect(storageProvider.upload(mockFile, mockPath)).rejects.toThrow('path/insufficient_space');
+    });
+
+    it('distinguishes a missing download from other Dropbox path errors', async () => {
+      for (const tag of ['not_found', 'restricted_content']) {
+        mockDbx.filesDownload.mockRejectedValueOnce({
+          status: 409, error: { error: { '.tag': 'path', path: { '.tag': tag } } }
+        });
+      }
+      await expect(storageProvider.download('db')).rejects.toBeInstanceOf(DropboxFileNotFoundError);
+      await expect(storageProvider.download('db')).rejects.not.toBeInstanceOf(DropboxFileNotFoundError);
     });
 
     it('should read fileBinary from response.result.fileBinary', async () => {

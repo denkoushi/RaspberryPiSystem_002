@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import { resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { recordRestoreFailure, recordRestoreSuccess, resolveRestoreSource, restoreReplacesHistory, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -9,6 +9,8 @@ import { z } from 'zod';
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
+import { DATABASE_BACKUP_EXTENSION } from '../../services/backup/backup-source-match.js';
+import { DropboxFileNotFoundError } from '../../services/backup/storage/dropbox-storage.provider.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
 import { BackupHistoryService } from '../../services/backup/backup-history.service.js';
 import { BackupTargetFactory } from '../../services/backup/backup-target-factory.js';
@@ -96,28 +98,12 @@ export async function registerBackupRestoreDropboxRoutes(
 
     const backupPathParts = normalizedBackupPath.split('/');
     const targetKind = body.targetKind || backupPathParts[0] || 'file';
-    let targetSource = resolveRestoreSource(targetKind, backupPathParts[backupPathParts.length - 1] || normalizedBackupPath);
+    const filename = backupPathParts[backupPathParts.length - 1] || normalizedBackupPath;
+    const targetSource = resolveRestoreSource(targetKind, filename);
 
     logger?.info({ targetKind, targetSource, backupPathParts }, '[BackupRoute] Extracted targetKind and targetSource');
 
-    // データベースバックアップの場合は拡張子を削除（borrow_return.sql.gz -> borrow_return）
-    if (targetKind === 'database') {
-      if (targetSource.endsWith('.sql.gz')) {
-        targetSource = targetSource.replace(/\.sql\.gz$/, '');
-        logger?.info({ original: backupPathParts[backupPathParts.length - 1], cleaned: targetSource }, '[BackupRoute] Removed .sql.gz extension from targetSource');
-      } else if (targetSource.endsWith('.sql')) {
-        targetSource = targetSource.replace(/\.sql$/, '');
-        logger?.info({ original: backupPathParts[backupPathParts.length - 1], cleaned: targetSource }, '[BackupRoute] Removed .sql extension from targetSource');
-      }
-    }
-
-    // データベースバックアップの場合は拡張子を処理
-    // 既存のバックアップファイル（拡張子なし）との互換性のため、拡張子がない場合は.sql.gzを追加
     let actualBackupPath = normalizedBackupPath;
-    if (targetKind === 'database' && !normalizedBackupPath.endsWith('.sql.gz') && !normalizedBackupPath.endsWith('.sql')) {
-      // 拡張子がない場合は.sql.gzを追加（新しいバックアップファイル形式）
-      actualBackupPath = `${normalizedBackupPath}.sql.gz`;
-    }
 
     // リストア履歴を作成（NOTE: databaseリストアはDB自体を上書きするため、後段で履歴が消える可能性がある）
     logger?.info(
@@ -142,29 +128,18 @@ export async function registerBackupRestoreDropboxRoutes(
       logger?.error({ historyId: preHistoryId, err: msg }, '[BackupRoute] Restore history NOT FOUND right after create (from-dropbox)');
     }
 
-    // databaseリストアはDBを再構築するため、途中で履歴レコードが消える（P2025）ことがある
-    let databaseRestoreStarted = false;
+    // 復元に成功して開始時の履歴が置き換わった場合だけ、履歴記録の失敗を区別する。
+    let databaseRestored = false;
 
     try {
-      // Dropboxからバックアップファイルをダウンロード
-      // データベースバックアップの場合、拡張子がない場合は.sql.gzを試す
+      // ドライランで選んだファイルを優先し、拡張子なしの旧パスが無いときだけ新形式を試す。
       let backupData: Buffer;
       try {
-        logger?.info({ backupPath: actualBackupPath, originalPath: body.backupPath }, '[BackupRoute] Downloading backup from Dropbox');
         backupData = await dropboxProvider.download(actualBackupPath);
       } catch (error) {
-        // データベースバックアップで拡張子付きで失敗した場合、拡張子なしで再試行（既存バックアップとの互換性）
-        if (targetKind === 'database' && actualBackupPath.endsWith('.sql.gz') && normalizedBackupPath !== actualBackupPath) {
-          logger?.info({ backupPath: normalizedBackupPath, originalPath: body.backupPath }, '[BackupRoute] Retrying download without extension for compatibility');
-          try {
-            backupData = await dropboxProvider.download(normalizedBackupPath);
-            actualBackupPath = normalizedBackupPath; // 実際に使用したパスを更新
-          } catch (_retryError) {
-            throw error; // 元のエラーをスロー
-          }
-        } else {
-          throw error;
-        }
+        if (targetKind !== 'database' || targetSource !== filename || !(error instanceof DropboxFileNotFoundError)) throw error;
+        actualBackupPath = normalizedBackupPath + DATABASE_BACKUP_EXTENSION;
+        backupData = await dropboxProvider.download(actualBackupPath);
       }
 
       backupData = await validateBackupForRestore(backupData, { backupPath: actualBackupPath });
@@ -208,53 +183,19 @@ export async function registerBackupRestoreDropboxRoutes(
       // ターゲットがrestoreメソッドを実装している場合はそれを使用
       if (target.restore) {
         logger?.info({ targetKind, targetSource, backupPath: actualBackupPath, originalPath: body.backupPath }, '[BackupRoute] Restoring using target restore method');
-        if (targetKind === 'database') {
-          databaseRestoreStarted = true;
-          logger?.info({ preHistoryId }, '[BackupRoute] Database restore started; preHistory may be overwritten');
-        }
         const result = await target.restore(backupData, {
           overwrite: true,
         });
 
-        // リストア履歴を完了として更新
-        // databaseリストアの場合、リストア処理でDBが上書きされるため、preHistoryIdが消えてupdateでP2025になり得る
-        // -> リストア完了後に新しい履歴を作成して完了として記録する
-        if (targetKind === 'database') {
-          const postHistoryId = await historyService.createHistory({
-            operationType: BackupOperationType.RESTORE,
-            targetKind,
-            targetSource,
-            backupPath: normalizedBackupPath,
-            storageProvider: 'dropbox',
-          });
-          await historyService.completeHistory(postHistoryId, {
-            targetKind,
-            targetSource,
-            sizeBytes: backupData.length,
-            hash: body.verifyIntegrity ? (await import('../../services/backup/backup-verifier.js')).BackupVerifier.calculateHash(backupData) : undefined,
-            path: actualBackupPath,
-          });
-
-          return reply.status(200).send({
-            success: result.success,
-            timestamp: result.timestamp,
-            historyId: postHistoryId,
-          });
-        } else {
-          await historyService.completeHistory(preHistoryId, {
-            targetKind,
-            targetSource,
-            sizeBytes: backupData.length,
-            hash: body.verifyIntegrity ? (await import('../../services/backup/backup-verifier.js')).BackupVerifier.calculateHash(backupData) : undefined,
-            path: actualBackupPath,
-          });
-        }
-
-        return reply.status(200).send({
-          success: result.success,
-          timestamp: result.timestamp,
-          historyId: preHistoryId,
+        databaseRestored = restoreReplacesHistory(targetKind);
+        const historyId = await recordRestoreSuccess(historyService, preHistoryId, 'dropbox', {
+          targetKind,
+          targetSource,
+          sizeBytes: backupData.length,
+          hash: body.verifyIntegrity ? (await import('../../services/backup/backup-verifier.js')).BackupVerifier.calculateHash(backupData) : undefined,
+          path: actualBackupPath,
         });
+        return reply.status(200).send({ success: result.success, timestamp: result.timestamp, historyId });
       } else {
         // restoreメソッドが実装されていない場合は汎用的なリストア（ファイルとして保存）
         const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'restored-'));
@@ -287,33 +228,15 @@ export async function registerBackupRestoreDropboxRoutes(
         '[BackupRoute] Failed to restore backup from Dropbox'
       );
 
-      // リストア履歴を失敗として更新
+      await recordRestoreFailure(historyService, preHistoryId, error, databaseRestored);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      // databaseリストアが開始された後はDBが上書きされてpreHistoryIdが消える可能性が高い
-      if (targetKind === 'database' && databaseRestoreStarted) {
-        try {
-          const postFailHistoryId = await historyService.createHistory({
-            operationType: BackupOperationType.RESTORE,
-            targetKind,
-            targetSource,
-            backupPath: normalizedBackupPath,
-            storageProvider: 'dropbox',
-          });
-          await historyService.failHistory(postFailHistoryId, errorMessage);
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          logger?.error({ err: msg }, '[BackupRoute] Failed to record post-restore failure history (database)');
-        }
-      } else {
-        await historyService.failHistory(preHistoryId, errorMessage);
-      }
 
       if (error instanceof ApiError) {
         throw error;
       }
 
       // ファイルが見つからない場合のエラーメッセージを改善
-      if (errorMessage.includes('not found') || errorMessage.includes('Backup file not found')) {
+      if (error instanceof DropboxFileNotFoundError) {
         throw new ApiError(
           404,
           `Backup file not found: ${body.backupPath}. Please check the backup path and ensure the file exists in Dropbox.`
