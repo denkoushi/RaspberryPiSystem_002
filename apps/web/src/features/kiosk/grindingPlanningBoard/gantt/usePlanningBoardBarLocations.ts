@@ -1,19 +1,27 @@
 import { useCallback, useMemo } from 'react';
 
-import { foldedLinkBar, type FoldedLane, type FoldedRow } from './useSharedFoldedRows';
+import { foldedLinkBar, type FoldedLane, type FoldedRow, type MachineRows } from './useSharedFoldedRows';
 
 import type { GanttBar, GanttGroup } from './planningBoardGanttLayout';
 import type { GanttBarLocation } from './planningBoardSingleResourceWindows';
 
 /** Which row each bar is first drawn in, and where the bars that carry links are. */
-export function usePlanningBoardBarLocations({ groups, foldedRows, lane, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations }: {
-  lane?: FoldedLane; groups: readonly GanttGroup[]; foldedRows: ReadonlyMap<string, FoldedRow>; layoutStart: number; dayWidth: number;
+export function usePlanningBoardBarLocations({ groups, foldedRows, lane, machines, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations }: {
+  machines?: MachineRows; lane?: FoldedLane; groups: readonly GanttGroup[]; foldedRows: ReadonlyMap<string, FoldedRow>; layoutStart: number; dayWidth: number;
   linkBars: readonly GanttBar[]; pieceLinks: boolean; needAllLocations: boolean;
 }) {
   const { barRows, barLocations } = useMemo(() => {
     const rows = new Map<string, string>();
     const locations = new Map<string, { first: GanttBarLocation; last: GanttBarLocation }>();
     const linked = new Set(linkBars.map(bar => bar.item.itemId));
+    if (machines && !needAllLocations && !pieceLinks) {
+      const get = machines.keyFor;
+      for (const id of linked) {
+        const first = machines.locate(id);
+        if (first) locations.set(id, { first, last: first });
+      }
+      return { barRows: { get, has: (id: string) => get(id) !== undefined }, barLocations: locations };
+    }
     if (lane && !needAllLocations) {
       const first = (id: string) => {
         const index = lane.item(id).indices[0];
@@ -50,17 +58,18 @@ export function usePlanningBoardBarLocations({ groups, foldedRows, lane, layoutS
       }
     }
     return { barRows: rows, barLocations: locations };
-  }, [groups, foldedRows, lane, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations]);
+  }, [groups, foldedRows, lane, machines, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations]);
   const firstLocation = useCallback((id: string) => {
     if (lane && !needAllLocations) {
       const { bar, indices } = lane.item(id);
       return bar && indices.length ? lane.location(bar, indices[0]!) : undefined;
     }
+    if (machines && !needAllLocations && !pieceLinks) return machines.locate(id);
     const rowKey = barRows.get(id);
     const folded = rowKey && foldedRows.get(rowKey);
     if (!folded) return barLocations.get(id)?.first;
     const bar = folded.row.bars.find(candidate => candidate.item.itemId === id);
     return bar && { rowKey, bar, start: folded.display.window.start };
-  }, [barRows, barLocations, foldedRows, lane, needAllLocations]);
+  }, [barRows, barLocations, foldedRows, lane, machines, pieceLinks, needAllLocations]);
   return { barRows, barLocations, firstLocation };
 }

@@ -151,11 +151,13 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
   return reads;
 }
 
+export function laneItem(reads: GanttReads, id: string, resource?: string) {
+  const bar = reads.item(id).bar;
+  return bar && !bar.arrivalPending && (resource === undefined || resource === bar.resource) ? bar : undefined;
+}
+
 export function currentBarLookup(groups: GanttLayout['groups'], reads?: GanttReads) {
-  if (reads) return { get(id: string) {
-    const bar = reads.item(id).bar;
-    return bar?.arrivalPending ? undefined : bar;
-  } };
+  if (reads) return { get: (id: string) => laneItem(reads, id) };
   const bars = new Map<string, GanttBar>();
   for (const group of groups) for (const row of group.rows) for (const bar of row.bars) bars.set(bar.item.itemId, bar);
   return bars;

@@ -1,10 +1,12 @@
 import { pageZoom } from '../pageZoom';
 
 import { canReorderForwardBars } from './planningBoardForwardQueue';
+import { unknownBarSpan } from './planningBoardSingleResourceWindows';
 
 import type { ForwardDragPreview, ForwardMove, ForwardReorder } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
+import type { MachineLane } from './useSharedFoldedRows';
 import type { GrabbedMount } from '../planningBoardPageModel';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
@@ -238,11 +240,24 @@ export function findForwardDrop(clientX: number, clientY: number, source: GanttB
   return forwardDropInLane((clientX - trackLeft) / forwardDropZoom(), source, targetLane, lanes, start, dayWidth, moving, entryMode);
 }
 
+export const dragCandidate = (bar: GanttBar) => bar.item.kind === 'test' || !bar.item.standardHoursMissing;
+
+const ends = new WeakMap<MachineLane, number>();
+export function machineEnd(machine: MachineLane) {
+  if (!ends.has(machine)) ends.set(machine, machine.reads.lastEnd(machine.resource).end ?? -Infinity);
+  return ends.get(machine)!;
+}
+
+export function machineDragLane(machine: MachineLane) {
+  let bars: GanttBar[] | undefined;
+  return { resource: machine.resource, machine, get bars() { return bars ??= machine.row.bars.filter(dragCandidate); } };
+}
+
 const sortedBars = new Map<ForwardDragLane, {
   source: GanttBar; start: number; dayWidth: number; moving?: ReadonlySet<string>; laneBars: readonly GanttBar[]; bars: GanttBar[];
 }>();
 
-export function forwardDropInLane(x: number, source: GanttBar, targetLane: ForwardDragLane,
+export function forwardDropInLane(x: number, source: GanttBar, targetLane: ForwardDragLane & { machine?: MachineLane },
   lanes: readonly ForwardDragLane[], start: number, dayWidth: number, moving?: ReadonlySet<string>, entryMode?: 'all' | 'only'
 ): ForwardDragPreview['drop'] {
   const { resource: targetResource, rowKey } = targetLane;
@@ -258,12 +273,27 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
     return entryMode === 'only' || Boolean(source.item.entered) || bar.item.kind === 'test' || Boolean(bar.item.entered);
   };
   const eligible = (bar: GanttBar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId);
+  function nearby(machine: MachineLane) {
+    const end = machineEnd(machine);
+    if (end === -Infinity) return [];
+    const point = Math.min(end, start + x / dayWidth);
+    const padding = unknownBarSpan(dayWidth);
+    for (let span = 1; ; span *= 4) {
+      const from = point - span - padding, to = point + span;
+      const bars = machine.reads.markedWindow(targetResource, from, to).bars.filter(bar => dragCandidate(bar) && eligible(bar));
+      // A later window cannot beat a centre inside this one. Beyond the last centre we need a proven predecessor.
+      if (bars.some(bar => x < centre(bar) && centre(bar) < (to - start) * dayWidth) ||
+        (to > end && (from <= start || bars.some(bar => centre(bar) >= (from + padding - start) * dayWidth)))) {
+        return bars.sort((a, b) => centre(a) - centre(b));
+      }
+    }
+  }
   const cached = cacheActive ? sortedBars.get(targetLane) : undefined;
-  const others = cached && cached.source === source && cached.start === start && cached.dayWidth === dayWidth && cached.moving === moving
+  const others = targetLane.machine ? nearby(targetLane.machine) : cached && cached.source === source && cached.start === start && cached.dayWidth === dayWidth && cached.moving === moving
     && cached.laneBars === targetLane.bars
     ? cached.bars
     : targetLane.bars.filter(eligible).sort((a, b) => centre(a) - centre(b));
-  if (cacheActive && others !== cached?.bars) sortedBars.set(targetLane, { source, start, dayWidth, moving, laneBars: targetLane.bars, bars: others });
+  if (!targetLane.machine && cacheActive && others !== cached?.bars) sortedBars.set(targetLane, { source, start, dayWidth, moving, laneBars: targetLane.bars, bars: others });
   if (!others.length) {
     if (rowKey) {
       const index = lanes.indexOf(targetLane);

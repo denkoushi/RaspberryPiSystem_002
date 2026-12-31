@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
-import { laneWindow, type GanttReads } from './planningBoardGanttReads';
+import { dragCandidate } from './planningBoardForwardDrop';
+import { laneItem, laneWindow, type GanttReads, type LayoutReads } from './planningBoardGanttReads';
 import { sameGanttValue } from './planningBoardGanttSharing';
 import { canIndexFoldedBars, clipSingleResourceBar, foldedBarBounds, foldedBarStart, foldedSourceBar, unknownBarSpan, foldSingleResourceConnectors, foldSingleResourceRows, type SingleResourceWindow } from './planningBoardSingleResourceWindows';
 
@@ -51,9 +52,21 @@ function indexedRow(source: GanttRow, members: GanttRow, display: Display, dayWi
 /** The previous row when nothing changed; otherwise the new row, keeping the previous bar objects whose content is unchanged. */
 function shareRow(before: GanttRow | undefined, row: GanttRow): GanttRow {
   if (!before) return row;
-  const earlier = new Map(before.bars.map((bar) => [bar.item.itemId, bar]));
-  const shared = { ...row, bars: row.bars.map((bar) => { const old = earlier.get(bar.item.itemId); return old && sameGanttValue(old, bar) ? old : bar; }) };
+  const shared = { ...row, bars: shareById(before.bars, row.bars, bar => bar.item.itemId) };
   return sameGanttValue(before, shared) ? before : shared;
+}
+
+function shareById<T>(before: T[], next: T[], id: (value: T) => string) {
+  const earlier = new Map(before.map(value => [id(value), value]));
+  return next.map(value => { const old = earlier.get(id(value)); return old && sameGanttValue(old, value) ? old : value; });
+}
+
+export function useSharedLabels<T extends { bar: GanttBar } | { marks: GanttBar[] }>(machine: MachineLane | undefined, next: T[]) {
+  const previous = useRef<T[]>([]);
+  const shared = useMemo(() => machine && previous.current.length ? shareById(previous.current, next,
+    label => ('bar' in label ? label.bar : label.marks[0]!).item.itemId) : next, [machine, next]);
+  useLayoutEffect(() => { previous.current = shared; }, [shared]);
+  return shared;
 }
 
 const keepMembers = (before: GanttRow | undefined, next: GanttRow) =>
@@ -140,24 +153,68 @@ export function foldedLane(reads: GanttReads, resource: string, windows: SingleR
   };
 }
 
+export type MachineLane = { resource: string; row: GanttRow; reads: LayoutReads; members?: Map<string, GanttBar> };
+
+export function useMachineRows(groups: GanttGroup[], reads?: LayoutReads) {
+  const previous = useRef(new Map<string, MachineLane>());
+  const result = useMemo(() => {
+    if (!reads) return;
+    const lanes = new Map<string, MachineLane>();
+    const rendered = groups.map(group => {
+      const resource = group.resource!;
+      const rows = group.rows.map(({ key, label, detail, flagged }) => {
+        const old = previous.current.get(resource);
+        const before = old?.row.key === key ? old.row : undefined;
+        // Tags can merge back across the entire lane. Chips and links share these same members.
+        const members = keepMembers(before, { key, label, detail, flagged, ...laneWindow(reads, resource) });
+        const row = before === members ? before : shareRow(before, members);
+        lanes.set(resource, old?.row === row ? old : { resource, row, reads });
+        return row;
+      });
+      return { ...group, rows };
+    });
+    const locate = (id: string) => {
+      const bar = laneItem(reads, id);
+      const rowKey = bar && lanes.get(bar.resource)?.row.key;
+      return bar && rowKey !== undefined ? { bar, rowKey, start: reads.bounds().start } : undefined;
+    };
+    const focusedKeys = (seiban: string) => new Set(reads.seiban(seiban).bars.flatMap(bar => {
+      const lane = lanes.get(bar.resource);
+      return lane && bar.item.kind !== 'test' && bar.item.fseiban === seiban ? [lane.row.key] : [];
+    }));
+    return { groups: rendered, lanes, locate, keyFor: (id: string) => locate(id)?.rowKey, focusedKeys, reads };
+  }, [groups, reads]);
+  useLayoutEffect(() => {
+    previous.current = result?.lanes ?? new Map();
+    // Release the previous board even when a memoized lane keeps its identity.
+    if (result) for (const lane of result.lanes.values()) lane.reads = result.reads;
+  }, [result]);
+  return result;
+}
+
+export type MachineRows = ReturnType<typeof useMachineRows>;
 export function foldedDragLane(resource: string, folded: FoldedRow) {
   const { start, end } = folded.display.window;
   let bars: GanttBar[] | undefined;
   return { resource, rowKey: folded.members.key, start, end,
-    get bars() { return bars ??= folded.row.bars.filter(bar => bar.item.kind === 'test' || !bar.item.standardHoursMissing); } };
+    get bars() { return bars ??= folded.row.bars.filter(dragCandidate); } };
 }
 
 export function foldedSelections(lane: FoldedLane, selected: ReadonlySet<string>) {
+  return selections(selected, id => lane.item(id).indices.map(lane.key));
+}
+
+function selections(selected: ReadonlySet<string>, keys: (id: string) => (string | undefined)[]) {
   const sets = new Map<string, Set<string>>();
-  for (const id of selected) for (const index of lane.item(id).indices) {
-    const key = lane.key(index);
+  for (const id of selected) for (const key of keys(id)) {
+    if (key === undefined) continue;
     if (!sets.has(key)) sets.set(key, new Set());
     sets.get(key)!.add(id);
   }
   return sets;
 }
 
-export function useRowSelections(renderedGroups: readonly GanttGroup[], selectedItemIds: ReadonlySet<string>, lane?: FoldedLane) {
+export function useRowSelections(renderedGroups: readonly GanttGroup[], selectedItemIds: ReadonlySet<string>, lane?: FoldedLane, machines?: MachineRows) {
   const previousRowSelections = useRef(new Map<string, ReadonlySet<string>>());
   const rowSelections = useMemo(() => {
     const result = new Map<string, ReadonlySet<string>>();
@@ -166,7 +223,9 @@ export function useRowSelections(renderedGroups: readonly GanttGroup[], selected
       const previous = previousRowSelections.current.get(key);
       result.set(key, previous && next.size === previous.size && [...next].every(id => previous.has(id)) ? previous : next);
     };
-    if (lane) {
+    if (machines) {
+      for (const [key, next] of selections(selectedItemIds, id => [machines.keyFor(id)])) keep(key, next);
+    } else if (lane) {
       for (const [key, next] of foldedSelections(lane, selectedItemIds)) keep(key, next);
     } else for (const group of renderedGroups) for (const row of group.rows) {
       let next: Set<string> | undefined;
@@ -174,7 +233,7 @@ export function useRowSelections(renderedGroups: readonly GanttGroup[], selected
       if (next) keep(row.key, next);
     }
     return result;
-  }, [renderedGroups, selectedItemIds, lane]);
+  }, [renderedGroups, selectedItemIds, lane, machines]);
   useLayoutEffect(() => { previousRowSelections.current = rowSelections; }, [rowSelections]);
   return rowSelections;
 }

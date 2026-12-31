@@ -15,9 +15,10 @@ import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragConte
 import { allowedForwardDropResources, findForwardDrop, forwardDropBoard, forwardDropViewportRect, invalidateForwardDropCache, placeForwardBar, resolveForwardDrop, scheduleForwardDrop, subscribeForwardDropGeometry } from './planningBoardForwardDrop';
 import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, forwardBarVerticalGeometry, operationSplitGap } from './planningBoardGanttGeometry';
 import { dateToDay, workingPeriods } from './planningBoardGanttLayout';
+import { laneItem } from './planningBoardGanttReads';
 import { GANTT_FORWARD_LABEL_WIDTH } from './PlanningBoardGanttRow';
 import { PlanningBoardGanttSendOutStars } from './PlanningBoardGanttSendOutStars';
-import { PlanningBoardLateStar, usePlanningBoardLateStars } from './planningBoardLateStars';
+import { PlanningBoardLateStar, useDatedBars, usePlanningBoardLateStars } from './planningBoardLateStars';
 import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
 import { MISSING_HOURS_ICON_WIDTH, missingHoursTags } from './planningBoardMissingHoursTags';
 import { PlanningBoardMountMark } from './PlanningBoardMountMark';
@@ -27,13 +28,13 @@ import { PIECE_NOTCH_MIN_WIDTH, pieceNotchClipPath } from './planningBoardPieceN
 import { PlanningBoardPinIcon } from './PlanningBoardPinIcon';
 import { ganttBarBackground, operationSplitColor } from './planningBoardSeibanColor';
 import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
-import { singleResourceWindowTime } from './planningBoardSingleResourceWindows';
+import { singleResourceWindowTime, unknownBarSpan } from './planningBoardSingleResourceWindows';
 import { PlanningBoardUnitBarSections } from './PlanningBoardUnitBarSections';
 import { DueWaitingMark } from './PlanningBoardWaiting';
 import { GANTT_FONT_DEFAULT } from './usePersistedPlanningBoardGanttFontStep';
 import { isSecondaryPress } from './usePlanningBoardHeadShift';
 import { MovedBarContext, snapshotMovedBar } from './usePlanningBoardMovedBar';
-import { readFoldedRow } from './useSharedFoldedRows';
+import { readFoldedRow, useSharedLabels, type MachineLane } from './useSharedFoldedRows';
 
 import type { PlanningBoardPlacementByPart, PlanningBoardProcessChipsByPart } from '../planningBoardProcessChips';
 import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
@@ -63,6 +64,7 @@ type Props = {
   foldedRowDisplay?: FoldedRowDisplay;
   insertionMarkers?: ReactNode;
   row: GanttRow;
+  machine?: MachineLane;
   window?: GanttWindow;
   registerRow?: (key: string, element: HTMLDivElement | null) => void;
   chipsByPart: PlanningBoardProcessChipsByPart;
@@ -168,7 +170,32 @@ function ForwardBarLayer({ itemId, children, ...props }: RowDragOverlay & {
   });
 }
 
-export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, offscreenWindow, chipLines, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, row: members, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
+function machineWindow(machine: MachineLane, window: GanttWindow, start: number, dayWidth: number,
+  pinned: ReadonlySet<string>) {
+  const { reads, resource, row } = machine;
+  if (!window) return row;
+  // Pixel tests include both edges. Unknown bars extend beyond their zero-length intervals.
+  const from = start + window.left / dayWidth, to = start + window.right / dayWidth;
+  const epsilon = 1 / 86_400_000;
+  const range = reads.markedWindow(resource, from - unknownBarSpan(dayWidth) - epsilon, to + epsilon);
+  const bars = range.bars.slice();
+  if (pinned.size) {
+    const present = new Set(bars.map(bar => bar.item.itemId));
+    for (const id of pinned) if (!present.has(id)) {
+      const bar = laneItem(reads, id, resource);
+      if (bar) bars.push(bar);
+    }
+    if (bars.length > present.size) bars.sort(reads.compare);
+  }
+  if (bars.length) {
+    const members = machine.members ??= new Map(row.bars.map(bar => [bar.item.itemId, bar]));
+    for (let i = 0; i < bars.length; i++) bars[i] = members.get(bars[i]!.item.itemId)!;
+  }
+  return { bars, connectors: range.connectors.filter(link => (link.start - start) * dayWidth <= window.right &&
+    (link.end - start) * dayWidth >= window.left) };
+}
+
+export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGanttRow({ nearViewport = true, offscreenWindow, chipLines, fillRowHeight, showResourceChips, foldedRowDisplay, insertionMarkers, machine, row: members, window = null, registerRow, chipsByPart, placementByPart, seibanColors, focusedSeiban = null, sendOutFocusId, label, start, today, now, width, dayWidth, hours, pausesForBreaks = true, scale, fontStep = GANTT_FONT_DEFAULT, onShowQueue, onLeaveQueue, onCloseQueue,
   selectedItemIds, disabled, dragDisabled, pinMode = false, onTogglePin, resourceView, onToggleItem, onResourceReorder, onResourceMove, canMoveResource,
   lanes, draggedItemId, dragStore, selectionPreview, laneResource, onDragPreview, focusedPartKey, chainPositions, pieceRanges, onFocusChain, onBarTap, onHeadShiftStart }: Props) {
   const { window: foldedWindow, sendOutButton } = foldedRowDisplay ?? {};
@@ -184,7 +211,8 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const overlay = { store: dragStore, fallback: selectionPreview, rowKey: foldedWindow ? row.key : undefined, resource: laneResource };
   const rowRef = useCallback((element: HTMLDivElement | null) => registerRow?.(row.key, element), [registerRow, row.key]);
   const currentDay = today ?? Math.floor(now);
-  const lateStars = usePlanningBoardLateStars(showContents ? row.bars : NO_BARS, currentDay);
+  const dated = useDatedBars(machine, showContents ? row.bars : NO_BARS);
+  const lateStars = usePlanningBoardLateStars(dated, currentDay);
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const dragPointer = useRef({ x: 0, y: 0 });
@@ -246,7 +274,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   useEffect(() => {
     const pending = drag.current;
     if (!pending) return;
-    const bar = row.bars.find((candidate) => candidate.item.itemId === pending.bar.item.itemId);
+    const bar = machine ? laneItem(machine.reads, pending.bar.item.itemId, machine.resource) : row.bars.find((candidate) => candidate.item.itemId === pending.bar.item.itemId);
     if (!bar || bar.arrivalPending !== pending.bar.arrivalPending || bar.item.isCompleted !== pending.bar.item.isCompleted || bar.resource !== pending.bar.resource) {
       cancelLongPress();
       suppressClick.current = true;
@@ -254,7 +282,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
       setHeldItemId(null);
       onDragPreview(null);
     } else pending.bar = bar;
-  }, [row, onDragPreview]);
+  }, [row, machine, onDragPreview]);
   const findDrop = useCallback((clientX: number, clientY: number, pending: Drag): Drop | null =>
     findForwardDrop(clientX, clientY, pending.bar, pending.allowed,
       forwardDropBoard(track.current), lanes.current, start, dayWidth, pending.ids, entryDrag && (entryDrag.only ? 'only' : 'all')), [lanes, start, dayWidth, entryDrag]);
@@ -348,14 +376,17 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
   const chipLayout = useMemo(() => showContents && showResourceChips
     ? layoutForwardRowChips(row.bars, chipsByPart, placementByPart, start, dayWidth) : null,
   [showContents, showResourceChips, row.bars, chipsByPart, placementByPart, start, dayWidth]);
-  const visibleBars = useMemo(() => showContents ? row.bars.filter((bar) => {
+  const range = useMemo(() => machine ? machineWindow(machine, window, start, dayWidth,
+    new Set([...selectedItemIds, heldItemId, draggedItemId].filter((id): id is string => id != null))) : row,
+  [machine, row, window, start, dayWidth, selectedItemIds, heldItemId, draggedItemId]);
+  const visibleBars = useMemo(() => showContents ? range.bars.filter((bar) => {
     if (isMissingHoursMark(bar)) return false;
     // A selected bar's due mark sits on its due day, which can be on screen while the bar itself is not.
     if (!window || bar.item.itemId === heldItemId || bar.item.itemId === draggedItemId || selectedItemIds.has(bar.item.itemId)) return true;
-    const segments = bar.unknown ? [{ start: bar.start!, end: bar.start! + 70 / dayWidth }] : bar.segments ?? [];
+    const segments = bar.unknown ? [{ start: bar.start!, end: bar.start! + unknownBarSpan(dayWidth) }] : bar.segments ?? [];
     return segments.some((segment) => (segment.start - start) * dayWidth <= window.right
       && (segment.end - start) * dayWidth >= window.left);
-  }) : [], [showContents, row.bars, window, heldItemId, draggedItemId, selectedItemIds, start, dayWidth]);
+  }) : [], [showContents, range.bars, window, heldItemId, draggedItemId, selectedItemIds, start, dayWidth]);
   const visibleIds = new Set(visibleBars.map((bar) => bar.item.itemId));
   const rowBaseHeight = foldedWindow ? FOLDED_ROW_BASE_HEIGHT : NORMAL_ROW_BASE_HEIGHT;
   const originalHeight = rowBaseHeight + (chipLayout?.lines ?? (showResourceChips ? chipLines : 0) ?? 0) * CHIP_LINE_HEIGHT;
@@ -367,12 +398,13 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     id => nonconformityMarks.has(planningBoardNonconformityMarkKey(row.key, id)), lateStars) : [],
   [showContents, row.bars, row.key, start, dayWidth, width, textScale, foldedWindow, nonconformityMarks, lateStars]);
   const tagTop = forwardBarVerticalGeometry(Boolean(foldedWindow), verticalScale).top - 11 * textScale;
-  const visibleTags = tags.filter(tag => !window || (tag.left - MISSING_HOURS_ICON_WIDTH * tag.icons.length <= window.right && tag.left + tag.width >= window.left));
+  const visibleTags = useSharedLabels(machine, tags).filter(tag => !window || (tag.left - MISSING_HOURS_ICON_WIDTH * tag.icons.length <= window.right && tag.left + tag.width >= window.left));
   for (const tag of visibleTags) for (const bar of tag.marks) visibleIds.add(bar.item.itemId);
   const barFont = barTextMetrics(fontStep * textScale);
   const scaledChips = useMemo(() => !chipLayout || verticalScale === 1 ? chipLayout : layoutChipStrips(chipLayout.strips.map((strip) => ({
     ...strip, left: strip.left / verticalScale
   })), { ...CHIP_STRIP_FIT, maxLines: chipLayout.lines }), [chipLayout, verticalScale]);
+  const strips = useSharedLabels(machine, scaledChips?.strips ?? []);
   return <div ref={rowRef} data-planning-day-goal-row={row.key} data-gantt-vertical-scale={verticalScale} data-gantt-window-row={foldedWindow ? row.key : undefined}
     data-gantt-lane={foldedWindow ? '' : undefined} data-resource-code={foldedWindow ? row.label : undefined} className="relative flex border-b border-slate-600" style={{ minHeight: rowHeight }} data-testid={`planning-forward-lane-${row.key}`}>
     {showContents && !foldedWindow && <div data-gantt-lane-label className="sticky left-0 z-20 flex shrink-0 flex-col border-r border-slate-700 px-2 py-0.5 text-xs bg-slate-900 justify-evenly" style={{ width: GANTT_FORWARD_LABEL_WIDTH, fontSize: 12 * textScale, lineHeight: `${16 * textScale}px` }}>
@@ -381,7 +413,7 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
     <div ref={track} data-gantt-track className="relative shrink-0 overflow-hidden" style={{ width }}>
       {showContents && <>
       {insertionMarkers}
-      <PlanningBoardGanttSendOutStars bars={row.bars} window={window} start={start} dayWidth={dayWidth} foldedWindow={foldedWindow} />
+      <PlanningBoardGanttSendOutStars bars={dated} window={window} start={start} dayWidth={dayWidth} foldedWindow={foldedWindow} />
       {(!foldedWindow || !foldedWindow.working) && calendarBands}
       {foldedWindow && sendOutButton && <div className="absolute right-0.5 top-0.5 z-[4]">{sendOutButton}</div>}
       {ticks?.weekends.map((band, index) => <span key={`weekend:${index}`} className="pointer-events-none absolute inset-y-0 bg-slate-800/60" style={band} />)}
@@ -393,8 +425,8 @@ export const PlanningBoardForwardGanttRow = memo(function PlanningBoardForwardGa
         </span>)}
       {ticks?.dates.map((date) => <span key={`date:${date.x}`} data-testid="planning-single-date" className="pointer-events-none absolute top-0.5 whitespace-nowrap text-xs font-bold text-slate-400" style={{ left: date.x }}>{date.label}</span>)}
       {Number.isFinite(now) && <span data-testid="planning-gantt-now" className="pointer-events-none absolute inset-y-0 z-[3] border-l-2 border-yellow-400" style={{ left: (now - start) * dayWidth }} />}
-      {row.connectors.map((link, i) => <span key={i} className="pointer-events-none absolute border-t-2 border-dotted border-amber-400" style={{ top: (foldedWindow ? 36 : NORMAL_BAR_TOP + 33) * verticalScale, left: (link.start - start) * dayWidth, width: (link.end - link.start) * dayWidth }} />)}
-      {scaledChips?.strips.filter(({ bar }) => visibleIds.has(bar.item.itemId)).map(({ bar, left, line, done, shown, hidden, placement, badgeWidth }) => <div key={`chips:${bar.item.itemId}`} data-testid={`planning-gantt-chips-${bar.item.itemId}`}
+      {range.connectors.map((link, i) => <span key={i} className="pointer-events-none absolute border-t-2 border-dotted border-amber-400" style={{ top: (foldedWindow ? 36 : NORMAL_BAR_TOP + 33) * verticalScale, left: (link.start - start) * dayWidth, width: (link.end - link.start) * dayWidth }} />)}
+      {strips.filter(({ bar }) => visibleIds.has(bar.item.itemId)).map(({ bar, left, line, done, shown, hidden, placement, badgeWidth }) => <div key={`chips:${bar.item.itemId}`} data-testid={`planning-gantt-chips-${bar.item.itemId}`}
         className="pointer-events-none absolute flex flex-nowrap gap-0.5" style={{ left: left * verticalScale, top: (rowBaseHeight + line * CHIP_LINE_HEIGHT) * verticalScale, transform: verticalScale === 1 ? undefined : `scale(${verticalScale})`, transformOrigin: 'top left' }}>
         {placement && <span className="inline-flex shrink-0" style={{ width: badgeWidth }}>
           <PlacementLocationBadge placement={placement} />

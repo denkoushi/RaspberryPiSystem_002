@@ -268,6 +268,71 @@ it('uses only queries for folded rendering, scrolling, selection and drag, keepi
   }
 });
 
+function allMachines() {
+  const items = Array.from({ length: 48 }, (_, i) => ({ ...item(String(i), i % 2 ? '306' : '305'), alternateRank: i, requiredMinutes: 90 }));
+  const layout = buildPlanningBoardGanttLayout({ items, resources: ['305', '306'], allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode: 'forward' });
+  return { scale: 2, layout, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() },
+    resourceNameMap: {}, onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false, dragDisabled: false, resourceView: true,
+    focusedSeiban: null, onFocusedSeibanChange: vi.fn(), colorBySeiban: false, selectedItemIds: new Set<string>() };
+}
+
+it('uses only queries across machine rows during horizontal scrolling, selection and drag', async () => {
+  const props = allMachines();
+  const reads = ganttReads.planningBoardGanttReads(props.layout)!;
+  const access = vi.fn();
+  const layout = { ...props.layout, groups: props.layout.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, get bars() { access(); return row.bars; }
+  })) })) };
+  const mock = vi.spyOn(ganttReads, 'planningBoardGanttReads').mockReturnValue(reads);
+  const query = vi.spyOn(reads, 'markedWindow');
+  const hit = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
+  try {
+    const view = render(<PlanningBoardGanttView {...props} layout={layout} />);
+    expect(access).not.toHaveBeenCalled();
+    const viewport = screen.getByLabelText('ガントの日付と工程');
+    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 650 });
+    query.mockClear();
+    viewport.scrollLeft = 2400;
+    fireEvent.scroll(viewport);
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(query.mock.calls.some(([, from, to]) => from > layout.start && Number.isFinite(to))).toBe(true);
+    expect(screen.queryByTestId('planning-gantt-bar-0')).toBeNull();
+    expect(access).not.toHaveBeenCalled();
+    view.rerender(<PlanningBoardGanttView {...props} layout={layout} selectedItemIds={new Set(['0'])} />);
+    const source = screen.getByTestId('planning-gantt-bar-0');
+    expect(source).toHaveAttribute('aria-pressed', 'true');
+    expect(access).not.toHaveBeenCalled();
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [source] });
+    fireEvent.pointerDown(source, { button: 0, clientX: 100, clientY: 10 });
+    fireEvent.pointerMove(source, { clientX: 125, clientY: 110 });
+    expect(screen.getByTestId('planning-gantt-drag-ghost')).toBeInTheDocument();
+    fireEvent.pointerCancel(source);
+    expect(access).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    if (hit) Object.defineProperty(document, 'elementsFromPoint', hit);
+    else Reflect.deleteProperty(document, 'elementsFromPoint');
+    mock.mockRestore();
+    query.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps unchanged machine rows memoized across versions', () => {
+  const props = allMachines();
+  const { layout } = props;
+  const next = (change: (id: string) => object) => ({ ...layout, groups: layout.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, bars: row.bars.map(bar => ({ ...bar, item: { ...bar.item, ...change(bar.item.itemId) } })) })) })) }) as typeof layout;
+  const view = render(<PlanningBoardGanttView {...props} />);
+  renders.length = 0;
+  view.rerender(<PlanningBoardGanttView {...props} layout={next(() => ({ itemRevision: 'new' }))} />);
+  expect(renders).toEqual([]);
+  view.rerender(<PlanningBoardGanttView {...props} layout={next(id => id === '47' ? { fhinmei: 'renamed' } : {})} />);
+  expect(renders).toEqual(['306']);
+});
+
 it('keeps unchanged folded rows memoized across versions, including rows outside the viewport', () => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
   try {

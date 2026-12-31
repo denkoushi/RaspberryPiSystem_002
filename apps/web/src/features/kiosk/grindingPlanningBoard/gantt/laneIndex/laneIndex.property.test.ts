@@ -1,18 +1,24 @@
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import * as fc from 'fast-check';
+import { createElement } from 'react';
 import { expect, it, vi } from 'vitest';
 
+import { DScheduleMinutesContext } from '../../../productionSchedule/DScheduleMinutesContext';
+import { PlanningBoardNonconformitiesContext } from '../../planningBoardNonconformities';
 import { group } from '../../planningBoardSeibanGroups';
+import { firstLaterBar, forwardLaterQueue } from '../forwardLaterQueue';
 import { alternatePartKey } from '../planningBoardAlternateOrder';
-import { countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
+import { CHIP_LINE_HEIGHT, countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
 import { attachDayGoal, resolveDayGoal } from '../planningBoardDayGoal';
-import { forwardDropInLane } from '../planningBoardForwardDrop';
+import { forwardDropInLane, machineDragLane } from '../planningBoardForwardDrop';
+import { PlanningBoardForwardGanttRow } from '../PlanningBoardForwardGanttRow';
 import { canReorderForwardBars, forwardQueueWindow } from '../planningBoardForwardQueue';
 import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
 import { nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoardLateCount, sameSchedule, scanGanttOrder, visitNextLate, type GanttReads } from '../planningBoardGanttReads';
 import { planningBoardSendOutRows } from '../planningBoardLateStars';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
+import { PlanningBoardNonconformityMarksProvider } from '../planningBoardNonconformityMarks';
 import { buildSingleResourceWindows, foldSingleResourceRows } from '../planningBoardSingleResourceWindows';
 import { usePlanningBoardBarLocations } from '../usePlanningBoardBarLocations';
 import { usePlanningBoardEnteredGantt } from '../usePlanningBoardEnteredGantt';
@@ -20,7 +26,8 @@ import { previewHeadShift } from '../usePlanningBoardHeadShift';
 import { usePlanningBoardRemovedChipHeight } from '../usePlanningBoardRemovedChipHeight';
 import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 import { sendOutBars } from '../usePlanningBoardSendOut';
-import { foldedDragLane, foldedLane, foldedSelections, mountedFoldedRows, useSharedFoldedRows } from '../useSharedFoldedRows';
+import { usePlanningBoardDragPreview } from '../usePlanningBoardSharedDrag';
+import { foldedDragLane, foldedLane, foldedSelections, mountedFoldedRows, useMachineRows, useRowSelections, useSharedFoldedRows } from '../useSharedFoldedRows';
 
 import { workClock } from './clock';
 
@@ -505,6 +512,104 @@ it.each([1, 2, 4])('matches full rows, heights, selection, continuations, links 
     }
     hook.unmount();
   }), { seed: 20261231, numRuns: 30 });
+});
+
+it('matches full machine rows, tags, stars, triangles, chip heights, selections, locations, drops and later queues', () => {
+  fc.assert(fc.property(fc.nat(), fc.integer({ min: 40, max: 1200 }), (seed, dayWidth) => {
+    const first = { ...row(100, '305'), requiredMinutes: 3000, lslhSurface: true };
+    const missing = (i: number) => ({ ...row(i, '407'), requiredMinutesKnown: false, requiredMinutes: null,
+      standardHoursMissing: true, lslhSurface: true });
+    const options = board([...seeded(seed, 'cutting', 2).items, first,
+      { ...row(101, '407'), fhincd: first.fhincd, processOrder: '20', lslhSurface: true },
+      row(102, '407'), missing(103), missing(104), { ...row(105, '305'), requiredMinutesKnown: false, requiredMinutes: null }]);
+    const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options),
+      (key, time) => nextWorkingStart(time, options.dailyHoursByResource[key] ?? 8, true));
+    const start = layout.start;
+    const filler = layout.groups.find(group => group.resource === '407')!.rows[0]!;
+    const early = filler.bars.find(bar => bar.item.itemId === 'i102')!;
+    const later = filler.bars.find(bar => bar.item.itemId === 'i101')!;
+    expect(early.start!).toBeLessThan(later.start!);
+    filler.bars = [...filler.bars.filter(bar => bar !== early), early];
+    expect(filler.bars.slice(-3, -1).map(bar => bar.item.itemId)).toEqual(['i103', 'i104']);
+    for (const group of layout.groups) group.rows[0]!.key = 'row-' + group.resource;
+    const reads = planningBoardGanttReads(layout)!;
+    const all = layout.groups.flatMap(group => group.rows[0]!.bars);
+    const chipsByPart = new Map(all.map(bar => [bar.partKey, [{ resourceCd: bar.resource, rowId: 'r', isCompleted: false }]]));
+    const placementByPart = new Map();
+    const linkBars = all.filter((_, i) => i % 3 === 0);
+    const selected = new Set([...linkBars.map(bar => bar.item.itemId), 'absent', 'i101']);
+    const hook = renderHook(() => {
+      const machines = useMachineRows(layout.groups, reads)!;
+      const common = { groups: machines.groups, foldedRows: new Map(), layoutStart: start, dayWidth };
+      const heights = usePlanningBoardRemovedChipHeight({ ...common, forward: true, chipsByPart, placementByPart, shelfShown: true });
+      const locations = (pieceLinks: boolean) => ({ ...common, machines, linkBars, needAllLocations: false, pieceLinks });
+      return { machines, heights, selections: useRowSelections(machines.groups, selected, undefined, machines),
+        links: usePlanningBoardBarLocations(locations(false)), pieces: usePlanningBoardBarLocations(locations(true)),
+        dragStore: usePlanningBoardDragPreview().store };
+    });
+    const { machines, heights, selections, links, pieces, dragStore } = hook.result.current;
+    const dates = new Map([['A', { fseiban: 'A', outsourceMarks: [], memo: null,
+      surfaceSendOutDates: [{ date: '2026-12-25', note: null }, { date: '2026-12-26', note: null }] }]]);
+    const nc = { id: 'n', discoveredOn: null, originDepartmentName: null, remarks: null, nonconformityContent: null,
+      dispositionContent: null, correctiveContent1: null, correctiveContent2: null, partName: null, machineName: null };
+    const marks = new Map(['P0', 'P100', 'P103'].map(key => [key, [nc]] as const));
+    const pixel = (time: number) => (time - start) * dayWidth;
+    let total = 0;
+    for (const group of layout.groups) {
+      const resource = group.resource!, source = group.rows[0]!, machine = machines.lanes.get(resource)!;
+      expect(machine.row).toEqual(source);
+      const bars = source.bars, selectedItemIds = new Set(bars.map(b => b.item.itemId).filter(id => selected.has(id)));
+      expect(selections.get(source.key) ?? new Set()).toEqual(selectedItemIds);
+      const lines = layoutForwardRowChips(bars, chipsByPart, placementByPart, start, dayWidth).lines;
+      if (!heights.showResourceChips) expect(heights.lines.get(machine.row)).toBe(lines);
+      total += lines;
+      for (const bar of bars) {
+        const id = bar.item.itemId, first = { rowKey: source.key, start, bar };
+        for (const result of [links, pieces]) {
+          expect(result.barRows.get(id)).toBe(source.key);
+          expect(result.firstLocation(id)).toEqual(first);
+          if (linkBars.includes(bar)) expect(result.barLocations.get(id)).toEqual({ first, last: first });
+        }
+      }
+      const drag = machineDragLane(machine);
+      const old = { resource, bars: bars.filter(bar => bar.item.kind === 'test' || !bar.item.standardHoursMissing) };
+      const moving = seed % 2 ? new Set([early.item.itemId, ...selectedItemIds]) : undefined;
+      const edge = bars[seed % bars.length];
+      for (const time of [start, early.end!, later.start!, edge?.start ?? start, edge?.end ?? start, start + 100]) {
+        expect(firstLaterBar(drag, time)).toEqual(forwardLaterQueue(old.bars, time).bars[0]);
+        for (const mode of [undefined, 'only', 'all'] as const) for (const x of [pixel(time), Infinity]) {
+          expect(forwardDropInLane(x, early, drag, [drag], start, dayWidth, moving, mode))
+            .toEqual(forwardDropInLane(x, early, old, [old], start, dayWidth, moving, mode));
+        }
+      }
+      const long = all.find(bar => bar.item.itemId === 'i100')!;
+      for (const left of [pixel(early.end!), pixel(later.start!) - 70, pixel(long.start!) + 1, pixel(edge?.start ?? start)]) {
+        const window = { left, right: left + 70 };
+        const connectors = source.connectors.filter(c => pixel(c.start) <= window.right && pixel(c.end) >= window.left);
+        const draw = (indexed: boolean) => {
+          const child = createElement(PlanningBoardForwardGanttRow, {
+            row: indexed ? machine.row : { ...source, connectors }, machine: indexed ? machine : undefined, window,
+            showResourceChips: true, chipsByPart, placementByPart, start, end: layout.end, now: layout.now!, dayWidth,
+            width: pixel(layout.end), scale: 1, hours: options.dailyHoursByResource[resource] ?? 8,
+            onShowQueue: vi.fn(), onLeaveQueue: vi.fn(), onCloseQueue: vi.fn(), selectedItemIds, disabled: false,
+            dragDisabled: false, resourceView: true, onToggleItem: vi.fn(), lanes: { current: [] }, draggedItemId: edge?.item.itemId ?? null,
+            dragStore, selectionPreview: null, laneResource: resource, onDragPreview: vi.fn(), focusedPartKey: null,
+            chainPositions: new Map(), pieceRanges: new Map(), onFocusChain: vi.fn()
+          });
+          const provider = { groups: indexed ? machines.groups : layout.groups, machines: indexed ? machines : undefined, children: child };
+          const view = render(createElement(DScheduleMinutesContext.Provider, { value: { dueSource: 'excel', rows: dates } },
+            createElement(PlanningBoardNonconformitiesContext.Provider, { value: marks },
+              createElement(PlanningBoardNonconformityMarksProvider, provider))));
+          const html = view.container.innerHTML;
+          view.unmount();
+          return html;
+        };
+        expect(draw(true)).toBe(draw(false));
+      }
+    }
+    expect(heights.removedChipHeight).toBe(heights.showResourceChips ? 0 : total * CHIP_LINE_HEIGHT);
+    hook.unmount();
+  }), { seed: 20261231, numRuns: 12 });
 });
 
 function compareQueries({ index, options }: ReturnType<typeof create>) {
