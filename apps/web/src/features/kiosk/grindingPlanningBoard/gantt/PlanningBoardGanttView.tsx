@@ -55,7 +55,7 @@ import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
 import { usePlanningBoardBarLocations } from './usePlanningBoardBarLocations';
-import { usePlanningBoardChainPartChange, usePlanningBoardChainVisibility } from './usePlanningBoardChainPartChange';
+import { usePlanningBoardChainPartChange, usePlanningBoardChainVisibility, usePlanningBoardOpened } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardGanttBlankTap } from './usePlanningBoardGanttBlankTap';
 import { usePlanningBoardCurrentPieceActions, usePlanningBoardLaneAt, usePlanningBoardResourceLabel } from './usePlanningBoardGanttCallbacks';
 import { usePlanningBoardGanttPan } from './usePlanningBoardGanttPan';
@@ -340,7 +340,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     if (interaction.selectedItemIds.size) onClearSelection?.(); setFocusedPartKey(null); setCurrentItemId(null); onClearChain?.(); onTestBarAnchorChange?.(null); if (testBarControls?.selectedBar) testBarControls.select(testBarControls.selectedBar, false); } });
   const showChain = (stripChain.length > 0 || selectedTest !== null) && !interaction.pinMode && (chainOwner === undefined || chainOwner === singleResourceCd);
   usePlanningBoardChainPartChange(showChain && !selectedTest ? chain[0]?.item.fseiban ?? null : null, onChainPartChange);
-  usePlanningBoardChainVisibility(showChain, setFocusedPartKey, setCurrentItemId);
+  usePlanningBoardChainVisibility(showChain, setFocusedPartKey, setCurrentItemId); usePlanningBoardOpened(testBarControls?.opened, showChain && !selectedTest ? `${focusedPartKey}/${enteredPressedItemId ?? pressedItemId}` : null);
   const measureChainStrip = useLatestCallback(() => { if (chainStrip.current) setChainStripHeight(chainStrip.current.offsetHeight); });
   useLayoutEffect(() => {
     const element = chainStrip.current;
@@ -375,7 +375,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     const next = keepOpen || focusedPartKey !== bar.partKey || (sharedChain && chainOwner !== singleResourceCd) ? bar.partKey : null;
     onTestBarAnchorChange?.(next ? bar.item : null);
     if (bar.item.kind === 'test') { sharedChain?.focus(null, bar.resource); setFocusedPartKey(null); setCurrentItemId(null); setPressedItemId(null); testBarControls?.select(bar.item, true); onChainFocus?.(bar.resource); return; }
-    if (testBarControls?.selectedBar) testBarControls.select(testBarControls.selectedBar, false);
+    if (testBarControls?.selectedId) testBarControls.select(bar.item, false);
     if (singleResourceCd) onChainFocus?.(singleResourceCd);
     if (sharedChain) sharedChain.focus(next, singleResourceCd); else setFocusedPartKey(next);
     setCurrentItemId(null); setPressedItemId(bar.item.itemId);

@@ -24,6 +24,8 @@ export type PlanningBoardTestBarControls = {
   nextSequence: number;
   selectedId: string | null;
   selectedBar: GrindingPlanningBoardTestBar | null;
+  /** Marks for what the user has open besides test bars; each opening adds a new object. */
+  opened?: Set<object>;
   select: (item: GrindingPlanningBoardBar, selected: boolean) => void;
   create: (resource: string, minutes: number, after?: GrindingPlanningBoardBar, partName?: string | null) => Promise<boolean>;
   copyAfter?: (copies: readonly { source: GrindingPlanningBoardTestBar; after: GrindingPlanningBoardBar }[]) => void;
@@ -68,7 +70,10 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
   const sourceRevision = read?.board.sourceRevision ?? data?.sourceRevision;
   const activeOverlay = overlay && data && sourceRevision && overlay.siteKey === data.siteKey && overlay.scope === scope && (!read || overlay.read === read) &&
     (overlay.stale.has(sourceRevision) || overlay.revision === sourceRevision || isOlderPlanningBoardRevision(sourceRevision, overlay.revision)) ? overlay : null;
-  const latest = useRef({ data, activeOverlay, read }); latest.current = { data, activeOverlay, read };
+  const latest = useRef({ data, activeOverlay, read, outbox }); latest.current = { data, activeOverlay, read, outbox };
+  const [opened] = useState(() => new Set<object>());
+  const picked = useRef<{ itemId: string } | null>(null);
+  const shown = useRef<GrindingPlanningBoardTestBar | null>(null);
   const acknowledged = useRef<{ siteKey: string | undefined; result: PlanningBoardWriteResult; read: typeof read } | null>(null);
   const pendingHere = pending.filter((write) => write.siteKey === data?.siteKey);
   // Once the board read has caught up, it can include clock changes with no board revision change.
@@ -91,7 +96,18 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       revision: result.sourceRevision ?? '', bars, read: latest.current.read,
       next: result.nextTestBarSequence ?? latest.current.activeOverlay?.next ?? nextSequence }));
   };
-  const savedItemId = (itemId: string) => outbox?.testBarIds?.[itemId.slice(5)]?.serverItemId ?? itemId;
+  const savedItemId = (itemId: string) => latest.current.outbox?.testBarIds?.[itemId.slice(5)]?.serverItemId ?? itemId;
+  /** Call when a save starts; the returned function selects the saved bar unless the user has opened something else since. */
+  const keepSelection = () => {
+    const openedBefore = new Set(opened), pickedBefore = picked.current;
+    return (itemId: string) => {
+      const user = picked.current;
+      if ([...opened].some(mark => !openedBefore.has(mark))) return;
+      if (user && user !== pickedBefore && shown.current && savedItemId(user.itemId) === savedItemId(shown.current.itemId)) return;
+      setSelectedId(itemId);
+    };
+  };
+  const deselect = (itemId: string) => setSelectedId(current => current && savedItemId(current) === savedItemId(itemId) ? null : current);
   const mutate = (item: GrindingPlanningBoardTestBar, action: GrindingPlanningBoardTestBarAction, onSaved?: (result: GrindingPlanningBoardTestBar) => void, changes: Pick<GrindingPlanningBoardTestBarMutationRequest, 'restoreAfterItemId' | 'minutes' | 'partName' | 'mountedPalletNo'> = {}) => {
     if (disabled || isPendingPlanningTestBar(item)) return false;
     if (localOperationEnabled) {
@@ -164,11 +180,12 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     const itemId = 'test:' + tempId;
     const bar: GrindingPlanningBoardTestBar = { kind: 'test', itemId, itemRevision: itemId + ':1', version: 1, sequence: nextSequence,
       partName, name: partName || 'テスト' + nextSequence, resourceCd, minutes, alternateRank: 1, isCompleted: false, completedAt: null, deletedAt: null };
+    const choose = keepSelection();
     const accepted = enqueue({ label: 'テスト加工', laneResources: [resourceCd], itemIds: [itemId, ...after ? [after.itemId] : []],
       localRequest: { operationType: 'test-bar/create', payload: { tempId, resourceCd, minutes, partName, sourceRevision: data.sourceRevision,
         afterItem: after && { itemId: after.itemId, itemRevision: after.itemRevision, overrideVersion: after.version } } },
       seibans: [], order: true, apply: display => display, save: async () => ({}),
-      onSaved: () => { setSelectedId(itemId); remember(bar, 'delete'); } });
+      onSaved: () => { choose(itemId); remember(bar, 'delete'); } });
     return accepted ? bar : undefined;
   };
   const selected = selectedId && savedItemId(selectedId);
@@ -183,14 +200,21 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       }) }]);
     return () => clearPending(id);
   };
-  return { bars, currentTestBar, insertionLane, selectedId: selected, selectedBar: bars.find((item) => item.itemId === selected) ?? null,
+  const selectedBar = bars.find((item) => item.itemId === selected) ?? null;
+  shown.current = selectedBar;
+  return { bars, currentTestBar, insertionLane, selectedId: selected, selectedBar, opened,
     nextSequence, disabled,
     previewRanks,
     previewOrder: ranks => {
       const moved = bars.flatMap(({ itemId }) => ranks.has(itemId) ? [[itemId, { alternateRank: ranks.get(itemId)! }] as const] : []);
       return moved.length ? previewRanks(new Map(moved)) : undefined;
     },
-    select: (item, selected) => { if (!isPendingPlanningTestBar(item)) setSelectedId(item.kind === 'test' && selected ? item.itemId : null); }, accept,
+    select: (item, selected) => {
+      if (isPendingPlanningTestBar(item)) return;
+      const itemId = item.kind === 'test' && selected ? item.itemId : null;
+      picked.current = itemId ? { itemId } : null;
+      setSelectedId(itemId);
+    }, accept,
     create: async (resourceCd, minutes, after, partName = null) => {
       if (disabled || after?.kind !== 'test' && after?.standardHoursMissing || (after && isPendingPlanningTestBar(after))) return false;
       const id = ++pendingId.current;
@@ -213,10 +237,11 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
         apply: (bars) => [...bars.map((bar) => ranks.has(bar.itemId) ? { ...bar, alternateRank: ranks.get(bar.itemId)! } : bar), temporary] }]);
       let saved: GrindingPlanningBoardTestBarMutationResponse | undefined;
       const save = prepareCreate(resourceCd, minutes, partName, () => after);
+      const choose = keepSelection();
       const queued = enqueue({ label: 'テスト加工', targets: after ? [after] : [], laneResources: [resourceCd], itemIds: after ? [after.itemId] : [], seibans: [], order: true, apply: (display) => ({ ...display, items: display.items.map((item) => ranks.has(item.itemId) ? { ...item, alternateRank: ranks.get(item.itemId)! } : item) }),
         save: async (context) => {
           saved = await save(context); return saved;
-        }, onSaved: (result) => { clearPending(id); accept(result); if (saved) { refreshCandidates(); setSelectedId(saved.testBar.itemId); remember(saved.testBar, 'delete'); } },
+        }, onSaved: (result) => { clearPending(id); accept(result); if (saved) { refreshCandidates(); choose(saved.testBar.itemId); remember(saved.testBar, 'delete'); } },
         onFailed: () => clearPending(id), onDiscarded: () => clearPending(id)
       });
       if (!queued) clearPending(id);
@@ -261,7 +286,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
       const at = unbanded.findIndex((bar) => bar.itemId === item.itemId);
       const restoreAfterItemId = at < 0 ? undefined : unbanded[at - 1]?.itemId ?? null;
-      mutate(item, 'delete', (result) => { remember(result, 'restore', restoreAfterItemId); setSelectedId(null); });
+      mutate(item, 'delete', (result) => { remember(result, 'restore', restoreAfterItemId); deselect(item.itemId); });
     },
     complete: (item, intent) => { mutate(item, intent, saved => remember(saved, intent === 'complete' ? 'incomplete' : 'complete')); },
     setMount: (item, mounted, mountedPalletNo) => !item.isCompleted &&
@@ -284,9 +309,10 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
         done();
         return true;
       }
+      const choose = keepSelection();
       const sent = mutate(item, action, () => {
-        if (action === 'restore') setSelectedId(item.itemId);
-        else if (action === 'delete') setSelectedId(null);
+        if (action === 'restore') choose(item.itemId);
+        else if (action === 'delete') deselect(item.itemId);
         done();
       }, { restoreAfterItemId });
       if (sent && gone && (action === 'complete' || action === 'incomplete')) done();

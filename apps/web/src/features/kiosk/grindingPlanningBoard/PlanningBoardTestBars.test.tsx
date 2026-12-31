@@ -733,6 +733,74 @@ function useTestBoard(data: GrindingPlanningBoardResponse, onError = vi.fn(), re
   return { controls, queue };
 }
 
+describe.each([false, true])('保存中の操作と完了後の選び (localOperationEnabled=%s)', local => {
+  let spy: { mockRestore: () => void } | undefined;
+  afterEach(() => spy?.mockRestore());
+  const target = testBar();
+  const other = testBar({ itemId: 'test:33a2ef84-772f-4822-b4e3-bc1c930a9c83', sequence: 6, name: 'テスト6', alternateRank: 4 });
+  const tap = (itemId: string) => fireEvent.click(screen.getAllByTestId(`planning-gantt-bar-${itemId}`)[0]!);
+  function setup(initial: GrindingPlanningBoardTestBar[], resource = '300') {
+    if (local) {
+      const useOffline = offline.usePlanningBoardOffline;
+      spy = vi.spyOn(offline, 'usePlanningBoardOffline').mockImplementation(() => ({ ...useOffline(), localOperationEnabled: true }));
+    }
+    const { f, data } = optimisticBoard(initial);
+    const props = ganttProps('forward', resource), writes: PlanningBoardWrite[] = [];
+    const enqueue = (write: PlanningBoardWrite) => { writes.push(write); return true; };
+    let controls!: PlanningBoardTestBarControls, show!: (testBars: GrindingPlanningBoardTestBar[]) => void;
+    function Board() {
+      const [board, setBoard] = useState(data);
+      show = testBars => setBoard(previous => ({ ...previous, testBars }));
+      controls = usePlanningBoardTestBars({ data: board, enqueue, remember: vi.fn(), disabled: false });
+      return <TestGantt {...props} layout={buildPlanningBoardGanttLayout({ ...f.options, testBars: controls.bars })} testBarControls={controls} />;
+    }
+    render(<Board />);
+    const finish = async (bar: GrindingPlanningBoardTestBar, testBars: GrindingPlanningBoardTestBar[]) => {
+      const response = { sourceRevision: 'r2', testBar: bar, testBars, items: [], nextTestBarSequence: 7 };
+      api.create.mockResolvedValue(response); api.mutate.mockResolvedValue(response);
+      await act(async () => {
+        const saved = await writes[0]!.save({ sourceRevision: 'r1', item: (item) => item, laneGuard: () => ({}) });
+        writes[0]!.onSaved?.(saved, new Map());
+        if (local) show(testBars);
+      });
+    };
+    return { items: f.items, writes, finish, controls: () => controls };
+  }
+  it.each(['create', 'restore'].flatMap(action => [
+    [action, 'strip', '300'], [action, 'strip', '300+301'], [action, 'other', '300'],
+    [action, 'none', '300'], [action, 'closed', '300'], [action, 'before', '300']
+  ]))('%s: %s while saving (%s)', async (action, during, resource) => {
+    const h = setup(action === 'restore' && local ? [{ ...target, deletedAt: '2026-11-05' }, other] : [other], resource);
+    const open = () => tap(h.items[0]!.itemId);
+    if (during === 'before') open();
+    await act(async () => {
+      if (action === 'create') await h.controls().create('300', 30);
+      else h.controls().undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: { ...target, version: 2 }, action: 'restore' } }, vi.fn());
+    });
+    if (during === 'strip' || during === 'closed') open();
+    if (during === 'closed') fireEvent.click(screen.getByRole('button', { name: '工程のつながりを閉じる' }));
+    if (during === 'other') tap(other.itemId);
+    const tempId = (h.writes[0]!.localRequest?.payload as { tempId?: string } | undefined)?.tempId;
+    const made = action === 'restore' ? { ...target, version: 3 }
+      : testBar({ itemId: local ? `test:${tempId}` : 'test:44a2ef84-772f-4822-b4e3-bc1c930a9c83', sequence: 5, name: 'テスト5' });
+    await h.finish(made, [made, other]);
+    if (during === 'strip') expect(screen.getByTestId('planning-gantt-chain-strip')).toBeInTheDocument();
+    expect(h.controls().selectedId).toBe(during === 'strip' ? null : during === 'other' ? other.itemId : made.itemId);
+    if (during !== 'strip') expect(h.controls().selectedBar).not.toBeNull();
+  });
+  it.each(['remove', 'undo'].flatMap(action => [[action, 'other'], [action, 'none']]))('delete by %s: %s while saving', async (action, during) => {
+    const h = setup([target, other]);
+    act(() => h.controls().select(target, true));
+    act(() => {
+      if (action === 'remove') h.controls().remove(target);
+      else h.controls().undo({ id: 1, scope: 'site', orders: [], testBarUndo: { item: target, action: 'delete' } }, vi.fn());
+    });
+    if (during === 'other') tap(other.itemId);
+    await h.finish({ ...target, version: 2, deletedAt: '2026-11-05' }, [other]);
+    expect(h.controls().selectedId).toBe(during === 'other' ? other.itemId : null);
+  });
+});
+
 describe('切削の入れた分', () => {
   it('counts selected test bars, clears their strip, and copies them after the added normal bar', async () => {
     const resourceCd = '021';
