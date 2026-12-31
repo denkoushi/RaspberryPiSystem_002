@@ -498,7 +498,8 @@ async function pinOnce(key) {
   await P().mouse.click(c.x, c.y); await sleep(100);
   if ((await pinBtn().getAttribute('aria-pressed')) === 'true') await pinBtn().click();
 }
-const tbConfirm = () => press(P().getByRole('dialog').getByRole('button', { name: '差し込む', exact: true }), '差し込む');
+const tbConfirmBtn = () => P().getByRole('dialog').getByRole('button', { name: '差し込む', exact: true });
+const tbConfirm = () => press(tbConfirmBtn(), '差し込む');
 async function tbCreate(again = false) { // ＋ → 差し込む位置 → 「差し込む」(again: 押し直し。位置の印が出ていれば「＋」は押さない=押すと印が消える)
   const marks = P().getByRole('button', { name: 'ここに差し込む' });
   if (!again || !(await marks.count())) await press(P().locator('button[aria-label="棒を差し込む"]'), '＋');
@@ -732,7 +733,7 @@ const OPS = [
     await press(P().getByRole('button', { name: `${fh} 1台を増やす` }), '1台を増やす');
     await sleep(400); await btn(/^品番の値/).click().catch(() => {});
   }, done: async (t) => t.fh && ((await sql(`select "perUnitMinutes" as u from "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" where "csvDashboardId" = $1 and "siteKey" = $2 and "resourceCd" = $3 and fhincd = $4`, [DASH, C.site, t.lane, t.fh]))[0]?.u ?? null) !== t.was },
-  { name: 'テスト棒作る', cat: 'KG', view: 'gantt', pick: async () => ({ ids: new Set((await tbRows()).map((r) => r.id)) }), run: () => tbCreate(), retry: async () => ((await P().getByRole('dialog').getByRole('button', { name: '差し込む', exact: true }).count()) ? tbConfirm() : tbCreate(true)), done: async (t) => { const row = (await tbRows()).find((r) => !t.ids.has(r.id) && !C.tbTaken.has(r.id)); if (row) { t.id = row.id; C.tbTaken.add(row.id); } return Boolean(row); }, after: async (t) => { await settle(); if (t.id) await tbClear(t.id); } },
+  { name: 'テスト棒作る', cat: 'KG', view: 'gantt', pick: async () => ({ ids: new Set((await tbRows()).map((r) => r.id)) }), run: () => tbCreate(), retry: async () => ((await tbConfirmBtn().count()) ? tbConfirm() : tbCreate(true)), done: async (t) => { const row = (await tbRows()).find((r) => !t.ids.has(r.id) && !C.tbTaken.has(r.id)); if (row) { t.id = row.id; C.tbTaken.add(row.id); } return Boolean(row); }, after: async (t) => { await settle(); if (t.id) await tbClear(t.id); } },
   { name: 'テスト棒の名前', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).name; }, run: async (t) => {
     await press((await tbStrip(t.id)).getByRole('button', { name: '名前を書き換える' }), '名前を書き換える');
     const dlg = P().getByRole('dialog', { name: '名前を書き換える' });
@@ -907,8 +908,8 @@ async function pairMake(opened = false) { // 「組」の窓で、まだ組で�
   // 保存中は「閉じる」を押せない。待った秒と、その間の印を記録に残す
   const close = dlg.getByRole('button', { name: '閉じる' }), from = Date.now(), indicator = await indicatorNow();
   try {
-    await until('「組」の窓の「閉じる」が押せる', () => close.isEnabled(), Boolean, 60_000);
-    if (C.rec) (C.rec.pairClose ??= []).push({ seconds: toSec(Date.now() - from), indicator });
+    try { await until('「組」の窓の「閉じる」が押せる', () => close.isEnabled(), Boolean, 60_000); }
+    finally { if (C.rec) (C.rec.pairClose ??= []).push({ seconds: toSec(Date.now() - from), indicator }); }
     await press(close, '閉じる'); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
   } catch (e) { throw new Lost(`「組にする」の後、「組」の窓を閉じられない(${scrub(e.message)})`); }
 }
@@ -1117,7 +1118,7 @@ const CANCEL = { 個別番号: '納期順', 固定: '固定の解除' };
 function classify(rec) {
   const one = (r) => {
     const mark = r.mark.slice(-1), saved = r.db2 || r.d2;
-    if (r.http || /盤面を読めない\(5\d\d\)/.test(r.text) || r.second === 'refused' || r.refused || r.why === '準備の操作が断られた') return ['不具合候補', r.http ? 'HTTP ' + r.http : '操作を断られた'];
+    if (r.http || /盤面を読めない\(5\d\d\)/.test(r.text) || r.second === 'refused' || r.refused || /^(準備|1つ目)の操作が断られた$/.test(r.why)) return ['不具合候補', r.http ? 'HTTP ' + r.http : '操作を断られた'];
     if (r.stuck) return ['不具合候補', '前の保存が終わらない'];
     if (r.miss || r.script || /Timeout|秒たっても|待ち切れ/.test(r.text)) return ['台本不備', r.miss ? '別の物に覆われた' : '台本のエラーか待ち不足'];
     if (mark === '▲' && r.second === 'silent' && r.db2 && r.b !== '納期順' && r.b !== '案の適用') return ['台本不備', '観測内に送信なし。画面の反応は未判定'];
@@ -1141,6 +1142,7 @@ function classify(rec) {
 /** 続けて(C)を1通り: op1 を押し終えたら 0.3 秒後に op2。表示が違う組は、人と同じく2つ目の前に表示を切り替える。結果の記録を返す(投げない) */
 async function runPairOnce(i, j) {
   const A = OPS[i], B = OPS[j], rec = { a: A.name, b: B.name }, t00 = Date.now();
+  let t1, t2;
   C.rec = rec;
   if ([2438,2440,729,760].includes(cid(i,j))) rec.lanes = [];
   if ([675,246,651,729,760].includes(cid(i,j))) { rec.input = true; C.net.begin(); }
@@ -1149,7 +1151,7 @@ async function runPairOnce(i, j) {
     await tbLeftGone(); reset();
     const tk = new Set(), lp = (w) => { if (VERBOSE) console.log(`     [lap] ${w} +${toSec(Date.now() - t00)}s`); };
     // 表示が違う組は、2つ目(後で押す方)の準備を先にして、1つ目の表示へ移ってから準備し、そのまま1つ目を押す(戻りの表示替えで一覧の行などが外れるのを避ける。人もこの順で準備できる)
-    let t1, t2, laneA, laneB;
+    let laneA, laneB;
     const prepA = async () => { await enter(cA, A.view, prefLane(A, B)); laneA = C.lane; lp('1つ目の表示'); t1 = await prepare(A, tk); };
     const prepB = async () => { if (!same) { await enter(cB, B.view, prefLane(A, B)); } laneB = C.lane; t2 = await prepare(B, tk); };
     if (same) { if (A.undoLike) { await prepB(); await prepA(); } else { await prepA(); await prepB(); } } else { await prepB(); await prepA(); rec.switched = `${cA}/${A.view}→${cB}/${B.view}`; }
@@ -1230,7 +1232,7 @@ async function runPairOnce(i, j) {
     C.net.finishAttempt?.();
     await after2(A, t1, B, t2);
   } catch (e) {
-    if (e instanceof Lost) { rec.mark = '×'; rec.text = scrub(e.message); rec.why = '準備の操作が断られた'; await settle().catch(() => {}); rec.total = toSec(Date.now() - t00); return rec; }
+    if (e instanceof Lost) { rec.mark = '×'; rec.text = scrub(e.message); rec.why = rec.aAt ? '1つ目の操作が断られた' : '準備の操作が断られた'; C.rec = null; await (rec.aAt ? after2(A, t1, B, t2) : settle()).catch(() => {}); rec.total = toSec(Date.now() - t00); return rec; }
     const known = e instanceof NG || e instanceof Gone || e instanceof Locked;
     rec.noTarget = e instanceof NG && !/ボタンが出ない|選択肢が出ない|秒たっても|盤面を読めない/.test(e.message);
     rec.mark = '―'; rec.script = !known; rec.text = `${known ? '流せず: ' : '台本のエラー: '}${scrub(e.message)}`;
