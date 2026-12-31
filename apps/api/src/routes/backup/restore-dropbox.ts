@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { authorizeRoles } from '../../lib/auth.js';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
-import { DATABASE_BACKUP_EXTENSION } from '../../services/backup/backup-source-match.js';
+import { dropboxRestoreFallbackPath } from '../../services/backup/backup-source-match.js';
 import { DropboxFileNotFoundError } from '../../services/backup/storage/dropbox-storage.provider.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
 import { BackupHistoryService } from '../../services/backup/backup-history.service.js';
@@ -137,8 +137,10 @@ export async function registerBackupRestoreDropboxRoutes(
       try {
         backupData = await dropboxProvider.download(actualBackupPath);
       } catch (error) {
-        if (targetKind !== 'database' || targetSource !== filename || !(error instanceof DropboxFileNotFoundError)) throw error;
-        actualBackupPath = normalizedBackupPath + DATABASE_BACKUP_EXTENSION;
+        if (!(error instanceof DropboxFileNotFoundError)) throw error;
+        const fallback = dropboxRestoreFallbackPath(targetKind, normalizedBackupPath);
+        if (!fallback) throw error;
+        actualBackupPath = fallback;
         backupData = await dropboxProvider.download(actualBackupPath);
       }
 

@@ -7,11 +7,13 @@ import { ApiError } from '../../lib/errors.js';
 import { CsvBackupTarget } from '../../services/backup/targets/csv-backup.target.js';
 import { parseCsvImportRows } from '../../services/imports/csv-import-process.service.js';
 import { authorizeRoles } from '../../lib/auth.js';
+import { dropboxRestoreFallbackPath } from '../../services/backup/backup-source-match.js';
 import { BackupService } from '../../services/backup/backup.service.js';
 import { LocalStorageProvider } from '../../services/backup/storage/local-storage.provider.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
 import { BackupTargetFactory } from '../../services/backup/backup-target-factory.js';
-import { StorageProviderFactory } from '../../services/backup/storage-provider-factory.js';
+import { DropboxStorageProvider } from '../../services/backup/storage/dropbox-storage.provider.js';
+import { resolveDropboxBasePath, StorageProviderFactory } from '../../services/backup/storage-provider-factory.js';
 import type { BackupKind } from '../../services/backup/backup-types.js';
 import { BackupHistoryService } from '../../services/backup/backup-history.service.js';
 import { logger } from '../../lib/logger.js';
@@ -224,12 +226,24 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
     const targetSource = resolveRestoreSource(targetKind, pathParts[pathParts.length - 1] || normalizedBackupPath);
 
     const list = await backupService.listBackups({ prefix: targetKind });
-    const exists = list.find((entry) => {
-      if (!entry.path) return false;
-      if (entry.path === body.backupPath || entry.path === normalizedBackupPath) return true;
-      if (entry.path.endsWith(`/${normalizedBackupPath}`)) return true;
-      return false;
-    });
+    let exists;
+    if (configured?.provider === 'dropbox' && targetKind === 'database') {
+      // 再帰一覧には別階層の同名ファイルもあるため、ダウンロードと同じ完全パスで照合する。
+      const findBackup = (path: string) => {
+        const fullPath = DropboxStorageProvider.normalizePath(path, resolveDropboxBasePath(basePath));
+        return list.find(entry => entry.path === fullPath || (!path.startsWith('/') && entry.path === path));
+      };
+      exists = findBackup(normalizedBackupPath);
+      const fallback = dropboxRestoreFallbackPath(targetKind, normalizedBackupPath);
+      if (!exists && fallback) {
+        exists = findBackup(fallback);
+        if (exists) normalizedBackupPath = fallback;
+      }
+    } else {
+      exists = list.find(entry => entry.path && (
+        entry.path === body.backupPath || entry.path === normalizedBackupPath || entry.path.endsWith(`/${normalizedBackupPath}`)
+      ));
+    }
 
     if (exists?.path && targetKind === 'csv') {
       const target = BackupTargetFactory.createFromConfig(config, targetKind, targetSource);

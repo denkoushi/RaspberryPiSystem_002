@@ -20,10 +20,17 @@ vi.mock('../../../services/backup/backup-config.loader.js', () => ({
 vi.mock('../../../services/backup/dropbox-oauth.service.js', () => ({
   DropboxOAuthService: class { refreshAccessToken = mocks.refresh; }
 }));
-vi.mock('../../../services/backup/storage/dropbox-storage.provider.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../services/backup/storage/dropbox-storage.provider.js')>(),
-  DropboxStorageProvider: class { list = mocks.list; download = mocks.download; }
-}));
+vi.mock('../../../services/backup/storage/dropbox-storage.provider.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../../services/backup/storage/dropbox-storage.provider.js')>();
+  return {
+    ...actual,
+    DropboxStorageProvider: class {
+      static normalizePath = actual.DropboxStorageProvider.normalizePath;
+      list = mocks.list;
+      download = mocks.download;
+    }
+  };
+});
 vi.mock('../../../services/backup/storage/local-storage.provider.js', async importOriginal => ({
   ...await importOriginal<typeof import('../../../services/backup/storage/local-storage.provider.js')>(),
   LocalStorageProvider: class { list = mocks.localRead; download = mocks.localRead; }
@@ -304,6 +311,59 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
   });
 
   if (url.endsWith('from-dropbox')) {
+    it.each([false, true])('previews the same Dropbox database as restore (original exists: %s)', async originalExists => {
+      const backupPath = 'database/snapshot/db';
+      const compressed = backupPath + '.sql.gz';
+      const requested = '/backups/' + backupPath;
+      mocks.load.mockResolvedValue({ storage: { provider: 'dropbox', options: { accessToken: 'test', basePath: '/backups' } } });
+      const modifiedAt = new Date('2026-12-01T00:00:00Z');
+      mocks.list.mockResolvedValue([
+        { path: '/backups/' + compressed, sizeBytes: 42, modifiedAt },
+        ...(originalExists ? [{ path: '/backups/' + backupPath, sizeBytes: 100, modifiedAt }] : [])
+      ]);
+      const preview = await app.inject({
+        method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath: requested, storage: { provider: 'dropbox' } }
+      });
+      expect(preview.json()).toMatchObject({
+        backupPath: requested, normalizedBackupPath: originalExists ? backupPath : compressed,
+        exists: true, targetSource: 'db', sizeBytes: originalExists ? 100 : 42, modifiedAt: modifiedAt.toISOString()
+      });
+      expect(mocks.download).not.toHaveBeenCalled();
+      expect(mocks.createHistory).not.toHaveBeenCalled();
+      if (!originalExists) mocks.download.mockRejectedValueOnce(new DropboxFileNotFoundError('missing'));
+      mocks.download.mockResolvedValue(encryptBackup(key, data));
+      expect((await restore({ backupPath: requested })).statusCode).toBe(200);
+      expect(mocks.download).toHaveBeenLastCalledWith(originalExists ? backupPath : compressed);
+    });
+
+    it('ignores matching suffixes in nested folders under the Dropbox database directory', async () => {
+      vi.stubEnv('DROPBOX_BASE_PATH', '/site/backups');
+      const backupPath = 'database/snapshot/db';
+      const nested = '/site/backups/database/old/' + backupPath;
+      mocks.list.mockResolvedValue([{ path: nested, sizeBytes: 1 }, { path: nested + '.sql.gz', sizeBytes: 2 }]);
+      const preview = () => app.inject({
+        method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath, storage: { provider: 'dropbox' } }
+      });
+      expect((await preview()).json()).toMatchObject({ exists: false, sizeBytes: null });
+      mocks.list.mockResolvedValue([{ path: nested, sizeBytes: 1 }, { path: '/site/backups/' + backupPath + '.sql.gz', sizeBytes: 42 }]);
+      expect((await preview()).json()).toMatchObject({ exists: true, sizeBytes: 42 });
+    });
+
+    it.each([
+      ['database/snapshot/db', { provider: 'local' }],
+      ['database/snapshot/db', { provider: 'dropbox', options: { accessToken: 'test' } }],
+      ['database/snapshot/db.sql', { provider: 'dropbox' }],
+      ['database/snapshot/db.sql.gz', { provider: 'dropbox' }],
+      ['csv/snapshot/items', { provider: 'dropbox' }]
+    ] as const)('does not infer a compressed backup for %s with %j', async (backupPath, storage) => {
+      const list = storage.provider === 'local' ? mocks.localRead : mocks.list;
+      list.mockResolvedValue([{ path: backupPath + '.sql.gz' }]);
+      const preview = await app.inject({
+        method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath, storage }
+      });
+      expect(preview.json()).toMatchObject({ exists: false, sizeBytes: null });
+    });
+
     it('only tries the compressed name when the specified extensionless backup is missing', async () => {
       const backupPath = 'database/snapshot/db';
       mocks.download.mockRejectedValueOnce(new DropboxFileNotFoundError('missing'))
