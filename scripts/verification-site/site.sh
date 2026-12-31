@@ -266,7 +266,7 @@ cmd_follow() {
 
 cmd_release() { sync_bin; remote release; }
 
-# ---- 本番の写しへ替える(週1回、夜) ----
+# ---- 本番の写しへ替える(毎晩 21:30 JST) ----
 # 送り元の命令。VERIFICATION_DUMP_SOURCE があればそれ(試し用)。本番の pg_dump は、$1 秒で止め、$2 を application_name にする
 dump_source() {
   if [[ -n ${VERIFICATION_DUMP_SOURCE:-} ]]; then
