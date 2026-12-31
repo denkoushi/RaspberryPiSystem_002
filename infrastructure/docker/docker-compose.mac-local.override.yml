@@ -9,6 +9,8 @@ services:
       POSTGRES_DB: borrow_return
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      # ローカル開発のDBは空から作る。
+      POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB: "1"
     volumes:
       - mac-local-db-data-pg18:/var/lib/postgresql
     ports:

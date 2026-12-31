@@ -88,7 +88,7 @@ import json, os, pathlib, subprocess, sys
 p = pathlib.Path(sys.argv[1])
 db = json.loads((p/'replication.json').read_text())['services']['db']
 env = dict(os.environ, PGDATA=str(p/'empty-data'),
-    DB_START_GUARD_LEGACY_PGDATA=str(p/'empty-legacy'),
+    POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB='1',
     DB_START_GUARD_ENTRYPOINT=str(p/'entrypoint'))
 r = subprocess.run(['sh', str(p/'infrastructure/docker/postgres/db-start-guard.sh'),
     *db['command']], env=env, capture_output=True, text=True, check=True)

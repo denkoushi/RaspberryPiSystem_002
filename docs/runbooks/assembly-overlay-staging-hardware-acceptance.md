@@ -178,7 +178,7 @@ ANSIBLE_REPO_VERSION="$STAGING_RELEASE_SHA" ansible-playbook \
   -e release_orchestrated=true
 ```
 
-次はstaging Pi5上で実行する。`--project-name`、`--env-file`、Compose file、DB名、backup rootをすべて専用値へ固定する。`config --quiet`が通る前に起動せず、`db` serviceだけを起動する。初回backupは空DBでもrole/owner変更前の復旧点として作り、pathとSHA-256を受入証跡へ記録する。
+次はstaging Pi5上で実行する。`--project-name`、`--env-file`、Compose file、DB名、backup rootをすべて専用値へ固定する。`config --quiet`が通る前に起動せず、`db` serviceだけを起動する。DBを空から作る初回に限り、`up -d db` の行の先頭に `POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB=1` を付ける（付けないと起動ガードが拒否する）。初回backupは空DBでもrole/owner変更前の復旧点として作り、pathとSHA-256を受入証跡へ記録する。
 
 ```bash
 set -euo pipefail

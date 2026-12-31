@@ -8,6 +8,8 @@ last_verified: 2026-10-30
 # PostgreSQL 15→18 移行・切戻しRunbook
 
 > **状態（2026-10-30 移行完了）**: 本番の PostgreSQL 15→18 移行と、2026-10-31 の DR スナップショット・Google Drive 復元検証は完了した。本書は切戻しと旧 `db-data` 後片付けの参照用であり、新しい移行には使わない。旧 `db-data` の削除は 2026-11-13 以降にユーザーの明示承認を得て別作業で行う（[更新計画](../plans/software-support-upgrade-execplan.md)）。
+> 2026-12-31 にユーザーが削除を承認し、compose から旧 `db-data` の接続と宣言を外した。ボリュームはまだ消していない（[後片付け](#後片付け)）。
+> この compose では `postgres-major-upgrade.sh` は使えない（`volumes.db-data` を読むため）。以下の当日の手順と切戻しは移行当時の記録。
 
 ## 目的
 
@@ -33,9 +35,9 @@ last_verified: 2026-10-30
   旧 `db-data` の宣言を残す。
 - **Dockerfile.apiの `postgresql-client-15`（APIバックアップのpg_dump）は切替PRまでに18へ更新する。**
   pg_dump 18はpg15サーバーも扱えるため、先行更新してよい。
-- pg18のPGDATAはイメージの環境変数を使う。ガードは新PGDATAに `PG_VERSION` がなく、
-  旧PGDATAにある場合に初期化を拒否する。`POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB=1` は
-  意図した新規初期化だけの明示的な例外であり、移行時は設定しない。
+- pg18のPGDATAはイメージの環境変数を使う。ガードはPGDATAに `PG_VERSION` がなければ
+  起動を拒否する（旧データの有無は見ない）。`POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB=1` は
+  意図した新規作成だけで実行時に付ける例外であり、`.env` には書かず、移行時は設定しない。
 - DBサイズの2倍＋ダンプ見積り分（スクリプトでは保守的にDBサイズ1個分）を、
   作業ディレクトリとDocker rootの両方に確保する。既存データのある移行先は使用できない。
 - globalsダンプはロールのパスワードハッシュを含む。作業ディレクトリは0700、ファイルは0600。
@@ -185,6 +187,37 @@ pg15でglobalsから `CREATE ROLE postgres;` だけを除外して `psql -X -v O
 
 旧 `db-data` は**少なくとも2週間**保持する。その間にpg18のDRスナップショットとGoogle Driveからの
 復元検証を行う。旧ボリュームの削除はユーザーの明示承認を得た別作業とする。
+削除した後は、旧ボリュームを使う pg15 への切戻しはできない。
+また、起動ガードは旧データが無いと素通りするため、接続を外した後は新 PGDATA が空でも起動を止めない。
 Macに置いた本番データの試し移行用コピーは、必要な保全期間を確認してから削除する。
 切替PRは本番composeのpg18・新旧mount・起動ガードと、Dockerfile.apiのPGDGクライアント18への更新を含む。
 マージは移行当日のみ（上記「当日の手順」2）。本番移行は別途明示承認後に行う。
+
+### 接続を外した compose を反映した後の手順
+
+標準の反映は `db` を作り直さないので、反映だけでは旧ボリュームはつながったままになる。
+作り直すまでは、ほかの手順で `db` を `up` しない（例: `scripts/server/pi5-replication.sh apply` は予定外の時間に作り直す）。
+
+1. 業務外の時間に、Pi5 の `/opt/RaspberryPiSystem_002` で作り直す前に確かめる。新データのボリューム名が
+   `docker_db-data-pg18` であること（違うと空のボリュームになり、起動ガードが拒否して `db` が起動しない）と、複製の印 `config/pi5-replication-primary`
+   が無いこと（あれば複製用の重ね書きも使う手順に変える）。
+
+   ```bash
+   docker compose -f infrastructure/docker/docker-compose.server.yml config --format json |
+     python3 -c 'import json,sys; print(json.load(sys.stdin)["volumes"]["db-data-pg18"]["name"])'
+   ls config/pi5-replication-primary
+   ```
+
+2. `db` だけを作り直す（その間 DB が短く止まる）。
+
+   ```bash
+   docker compose -f infrastructure/docker/docker-compose.server.yml up -d --no-deps --pull never --wait --wait-timeout 120 db
+   ```
+
+3. `docker-db-1` が healthy、名前付きボリュームが `docker_db-data-pg18` だけ、API の health が ok であることを確かめる。
+
+   ```bash
+   docker inspect docker-db-1 --format '{{.State.Health.Status}} {{range .Mounts}}{{.Name}} {{end}}'
+   ```
+
+4. この時点では `docker_db-data` を消さない。確認結果を受けて、別作業で削除する。
