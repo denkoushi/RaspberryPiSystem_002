@@ -17,6 +17,8 @@ export type GanttReads = {
     ReturnType<Queries[K]> extends number | unknown[] ? ReturnType<Queries[K]> : Omit<ReturnType<Queries[K]>, 'stats'>;
 };
 
+const seibanKey = (bar: GanttBar) => bar.item.kind === 'test' ? undefined : bar.item.fseiban.trim();
+
 export type LayoutReads = GanttReads & { compare: (a: GanttBar, b: GanttBar) => number };
 const cache = new WeakMap<GanttLayout, LayoutReads>();
 
@@ -30,21 +32,27 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
   const lane = (resource: string) => row(resource)?.bars ?? [];
   let headers: ReturnType<GanttReads['lanes']> | undefined;
   let saved: Map<string, GanttBar> | undefined;
-  let index: ReturnType<typeof indexRows> | undefined;
-  function indexRows() {
-    const items = new Map<string, { bar: GanttBar; position: number }>();
-    const seibans = new Map<string, GanttBar[]>();
+  let seibans: Map<string, GanttBar[]> | undefined;
+  let positions: Map<string, number> | undefined;
+  function bySeiban() {
+    if (seibans) return seibans;
+    seibans = new Map();
     for (const group of layout.groups) for (const bar of lane(group.resource!)) {
-      items.set(bar.item.itemId, { bar, position: items.size });
-      if (bar.item.kind === 'test') continue;
-      const key = bar.item.fseiban.trim();
-      if (!seibans.has(key)) seibans.set(key, []);
-      seibans.get(key)!.push(bar);
+      const key = seibanKey(bar);
+      if (key === undefined) continue;
+      const bars = seibans.get(key);
+      if (bars) bars.push(bar);
+      else seibans.set(key, [bar]);
     }
-    return { items, seibans };
+    return seibans;
   }
-  const indexed = () => index ??= indexRows();
-  const position = (bar: GanttBar) => indexed().items.get(bar.item.itemId)!.position;
+  function position(bar: GanttBar) {
+    if (!positions) {
+      positions = new Map();
+      for (const group of layout.groups) for (const entry of lane(group.resource!)) positions.set(entry.item.itemId, positions.size);
+    }
+    return positions.get(bar.item.itemId)!;
+  }
   let queues: Map<string, ReturnType<typeof forwardQueueWindow>> | undefined;
   const starts = new Map<string, PlanningBoardSeibanStarts>();
   function queue(resource: string) {
@@ -81,16 +89,16 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
     queuePosition: (resource, id) => ({ position: queue(resource).find(entry => entry.bar.item.itemId === id)?.position }),
     queueSlice: (resource, offset, count) => ({ entries: offset < 0 || count <= 0 ? [] : queue(resource).slice(offset, offset + count) }),
     item(id) {
-      if (!layout.forwardQueue) return { bar: indexed().items.get(id)?.bar };
       if (!saved) {
         saved = new Map();
-        for (const bar of layout.forwardQueue) saved.set(bar.item.itemId, bar);
+        if (layout.forwardQueue) for (const bar of layout.forwardQueue) saved.set(bar.item.itemId, bar);
+        else for (const group of layout.groups) for (const bar of lane(group.resource!)) saved.set(bar.item.itemId, bar);
       }
       return { bar: saved.get(id) };
     },
     seiban(key) {
-      return { bars: indexed().seibans.get(key.trim())?.slice() ?? [],
-        get forwardQueue() { return layout.forwardQueue?.filter(bar => bar.item.kind !== 'test' && bar.item.fseiban.trim() === key.trim()); } };
+      return { bars: bySeiban().get(key.trim())?.slice() ?? [],
+        get forwardQueue() { return layout.forwardQueue?.filter(bar => seibanKey(bar) === key.trim()); } };
     },
     seibanStarts(resource) {
       const key = resource ?? '';

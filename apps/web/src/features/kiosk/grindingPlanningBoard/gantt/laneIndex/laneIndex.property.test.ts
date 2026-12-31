@@ -13,6 +13,7 @@ import { nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoard
 import { planningBoardSendOutRows } from '../planningBoardLateStars';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
 import { usePlanningBoardEnteredGantt } from '../usePlanningBoardEnteredGantt';
+import { previewHeadShift } from '../usePlanningBoardHeadShift';
 import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 import { sendOutBars } from '../usePlanningBoardSendOut';
 
@@ -683,6 +684,9 @@ it('matches the visible rows for late navigation, entry, send-out, day goals, sc
         const goal = attachDayGoal(row, time);
         expect(attachDayGoal(row, time, reads)).toEqual(goal);
         expect(resolveDayGoal(goal, rows, [reads])).toEqual(resolveDayGoal(goal, rows));
+        const preview = previewHeadShift(layout, row.key, 0.5);
+        const previewRows = preview.groups.flatMap(group => group.rows);
+        expect(resolveDayGoal(goal, previewRows, [planningBoardGanttReads(preview)!])).toEqual(resolveDayGoal(goal, previewRows));
         expect(resolveDayGoal(goal, [rows[0]!], [reads])).toEqual(resolveDayGoal(goal, [rows[0]!]));
       }
     }

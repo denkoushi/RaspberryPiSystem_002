@@ -16,10 +16,11 @@ export function initialDayGoal(today: number): DayGoal {
 }
 
 function goalWindow(reads: GanttReads, resource: string, time: number) {
+  if (!Number.isFinite(time)) return [];
   const { start } = reads.bounds();
   // Windows are half-open, but the goal includes both endpoints and zero-length marks.
   const to = time + 1 / 86_400_000;
-  for (let span = 1; ; span *= 2) {
+  for (let span = 1; ; span *= 8) {
     const bars = reads.markedWindow(resource, time - span, to).bars;
     if (time - span <= start || bars.some(bar => bar.start != null && bar.start <= time && (bar.start >= time - span || bar.end! >= time))) return bars;
   }

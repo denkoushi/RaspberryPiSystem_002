@@ -30,8 +30,6 @@ import { usePlanningBoardGantt } from './usePlanningBoardGantt';
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
-vi.setConfig({ testTimeout: 60_000 });
-
 vi.mock('../../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts', () => ({ usePlanningBoardTestBarPartCandidates: () => ({ data: { parts: [] } }) }));
 vi.mock('../../../../api/hooks/machine-signal', () => ({ useMachineSignalResourceUptime: () => ({ data: undefined }) }));
 const capacityState = vi.hoisted(() => ({
@@ -69,7 +67,7 @@ function props(mode: 'forward' | 'backward', empty = false): PlanningBoardGanttP
     focusedSeiban: null, onFocusedSeibanChange: vi.fn() };
 }
 
-it.each(['021+022', '021', null])('defers late, send-out and entered bar reads on layout replacement in %s', singleResourceCd => {
+it.each(['021+022', '021', null])('defers late and entered bar reads on layout replacement in %s', singleResourceCd => {
   const values = props('forward');
   const ref = createRef<PlanningBoardGanttHandle>();
   const visible = vi.spyOn(ganttLayout, 'planningBoardVisibleBars');
@@ -99,7 +97,7 @@ it.each(['021+022', '021', null])('defers late, send-out and entered bar reads o
   }
   act(() => ref.current!.scrollToNextLate());
   expect([...seen].reduce((n, reads) => n + vi.mocked(reads.nextLate).mock.calls.length, 0)).toBe(1);
-});
+}, 60_000);
 
 describe('resource chip preference', () => {
   afterEach(() => {

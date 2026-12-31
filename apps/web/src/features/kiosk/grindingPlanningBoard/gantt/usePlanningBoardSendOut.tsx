@@ -18,7 +18,8 @@ export function sendOutBars(reads: LayoutReads, minutes: Parameters<typeof plann
     if (!lanes.has(bar.resource)) lanes.set(bar.resource, []);
     lanes.get(bar.resource)!.push(bar);
   }
-  for (const bars of lanes.values()) bars.sort(reads.compare);
+  // The rows are sorted by start later, so the lane order matters only for bars that start together.
+  for (const bars of lanes.values()) bars.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity) || reads.compare(a, b));
   return lanes;
 }
 
