@@ -1,7 +1,7 @@
 import { laneHasEnteredPiece } from '@raspi-system/shared-types';
 
 import { comparePlanningBoardBarOrder, sortMixedPlanningBoardLane } from '../../sortGrindingPlanningBoardItems';
-import { alternatePartKey } from '../planningBoardAlternateOrder';
+import { alternateSlot } from '../planningBoardAlternateOrder';
 
 import { build, edit, entries, locate, select } from './tree';
 
@@ -56,10 +56,11 @@ function links(map: Map<string, number>, row: Entry, delta: number) {
 }
 
 export function updateLane(old: Lane | undefined, machine: Machine, change: Change, stored: Compare,
-  selected: ReadonlySet<string>, alternate: Alternate, settingsChanged: boolean, stats: Stats): Lane {
+  alternate: Alternate, settingsChanged: boolean, stats: Stats): Lane {
   const { resource } = machine;
   const { remove, add } = change;
-  const chosen = (row: Entry) => row.movable && row.item.kind !== 'test' && selected.has(alternatePartKey(row.item, resource));
+  const selected = alternate?.selected(resource);
+  const chosen = (row: Entry) => !!selected?.size && !!alternateSlot(row.item, resource, selected, () => row.visible)?.checked;
   const entered = (old?.raw?.entered ?? 0) + add.filter(e => laneHasEnteredPiece([e.item])).length
     - remove.filter(e => laneHasEnteredPiece([e.item])).length;
   const tests = (old?.raw?.tests ?? 0) + add.filter(e => e.item.kind === 'test').length - remove.filter(e => e.item.kind === 'test').length;

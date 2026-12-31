@@ -322,14 +322,16 @@ function computeWorkingPeriods(hours: number, pausesForBreaks: boolean): { start
   return periods.map((period) => ({ start: period.start / 1440, end: period.end / 1440 }));
 }
 
+export const WORK_EPSILON = 1e-10;
+
 /** The working period that contains `time`, or the next one after it. */
 function workingPeriodFrom(time: number, hours: number, pausesForBreaks: boolean): { start: number; end: number } {
-  const day = Math.floor(time + 1e-10);
+  const day = Math.floor(time + WORK_EPSILON);
   for (const offset of [0, 1]) {
     for (const period of workingPeriods(hours, pausesForBreaks)) {
       const start = day + offset + period.start;
       const end = day + offset + period.end;
-      if (time < end - 1e-10) return { start: Math.max(time, start), end };
+      if (time < end - WORK_EPSILON) return { start: Math.max(time, start), end };
     }
   }
   return { start: day + 1, end: day + 1 };
@@ -344,7 +346,7 @@ export function placeForward(time: number, minutes: number, hours: number, pause
   let cursor = start;
   let remaining = minutes / 1440;
   const segments: { start: number; end: number }[] = [];
-  while (remaining > 1e-10) {
+  while (remaining > WORK_EPSILON) {
     const period = workingPeriodFrom(cursor, hours, pausesForBreaks);
     const take = Math.min(remaining, period.end - period.start);
     segments.push({ start: period.start, end: period.start + take });

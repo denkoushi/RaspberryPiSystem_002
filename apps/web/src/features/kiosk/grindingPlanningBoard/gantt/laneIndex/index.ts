@@ -4,9 +4,9 @@ import {
 
 import { isVisibleByArrival } from '../../../isVisibleByArrival';
 import {
-  activePlanningBoardItem, planningBoardResourceState, planningBoardSortKeys, resolveGrindingPlanningBoardResource
+  activePlanningBoardItem, planningBoardSortKeys, resolveGrindingPlanningBoardResource
 } from '../../sortGrindingPlanningBoardItems';
-import { alternatePartKey, laneAlternation, movableAlternatePiece } from '../planningBoardAlternateOrder';
+import { alternateMovable, alternatePartKey, laneAlternation } from '../planningBoardAlternateOrder';
 import {
   forwardPlanningBoardPredecessors, jstDay, markOperationSplitBars, pendingForwardBar, planningBoardPartKey
 } from '../planningBoardGanttLayout';
@@ -91,7 +91,7 @@ function indexEntries(options: Options) {
   function entry(item: Bar, testOrder?: number): Entry {
     const resource = resolveGrindingPlanningBoardResource(item, options.allocation) ?? '未設定';
     const visible = item.kind === 'test' || isVisibleByArrival(item, !!options.arrivalFilterEnabled);
-    return { item, resource, visible, movable: visible && movableAlternatePiece(item, resource),
+    return { item, resource, visible, movable: alternateMovable(item, resource, () => visible),
       key: item.kind === 'test' ? undefined : sort.key(item), testOrder };
   }
   function group(rows: readonly Item[]) {
@@ -242,9 +242,8 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
         [...values ?? []].every(([part, minutes]) => prior.setup?.get(part) === minutes)));
     if (same && !edits.has(resource) && !settingsChanged) continue;
     const machine = same && prior ? prior : { ...workClock(hours, pauses), resource, setup: values };
-    const state = planningBoardResourceState(options, resource);
     const next = updateLane(lane, machine, edits.get(resource) ?? changes(), stored,
-      state ? new Set(state.alternatePartKeys) : selected, alternate, settingsChanged, stats);
+      alternate, settingsChanged, stats);
     if (next.raw) lanes.set(resource, next);
     else lanes.delete(resource);
   }
