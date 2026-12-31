@@ -3,6 +3,12 @@ export const PORTS = { 完了: 'PUT :rowId/completion', チップ完了: 'PUT :r
 export const REFUSAL = /できません|置けません|しませんでした|再読み込み|確認してください|失敗|重なった/;
 export const MAX_SELECTABLE_RANK = 10;
 
+/** 記録に残す文。番号らしい並びを伏せ、長い文は max 文字で切る */
+export const scrub = (s, max = 160) => String(s ?? '').replace(/[A-Za-z0-9-]{7,}/g, '…').replace(/\s+/g, ' ').slice(0, max);
+
+/** 「組の登録」「組の解除」を2つ続けたときの、件数の元の値。n は両方の準備が済んだ後の件数で、もう片方の1組分を足し引きする。ほかの操作は null */
+export const pairCountBase = (a, b, n) => (a !== b ? null : a === '組の登録' ? n + 1 : a === '組の解除' ? n - 1 : null);
+
 const placesItem = (body, id) => Array.isArray(body.placements) && body.placements.some(p => Array.isArray(p.items) && p.items.some(i => i.itemId === id));
 
 export function isOwnRequest(name, t, { method, path, body = {} }) {

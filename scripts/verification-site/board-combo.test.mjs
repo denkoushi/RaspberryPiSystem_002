@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, reorderDropPoint, selectReachableRankCandidate, selectReorderPair, undidFirst } from './scenarios/board-combo-helpers.mjs';
+import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, undidFirst } from './scenarios/board-combo-helpers.mjs';
 
 test('個別番号の拒否通知と既存の拒否を保存成功と区別する', () => {
   const source = readFileSync(new URL('../../apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx', import.meta.url), 'utf8');
@@ -120,4 +120,21 @@ test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた
   assert.equal(undid('テスト棒の完了', { ...done, end: 111 }, undone), false);
   assert.equal(undid('テスト棒の完了', done, { ...undone, status: 409 }), false);
   assert.equal(undid('テスト棒の時間', done, undone), false);
+});
+
+test('組の登録・解除を2つ続けたときは、2組とも保存された件数だけを合格にする', () => {
+  const start = 10;
+  const made = pairCountBase('組の登録', '組の登録', start) + 1; // 台本の done: 件数 === n + 1
+  assert.equal(made, start + 2);
+  assert.notEqual(made, start + 1);
+  const removed = pairCountBase('組の解除', '組の解除', start) - 1; // 台本の done: 件数 === n - 1
+  assert.equal(removed, start - 2);
+  for (const [a, b] of [['組の登録', '組の解除'], ['個別番号', '個別番号']]) assert.equal(pairCountBase(a, b, start), null);
+});
+
+test('記録の文は番号らしい並びを伏せ、上限を外すと機械ごとの結果を全部残す', () => {
+  const tried = Array.from({ length: 40 }, (_, i) => `${String(i).padStart(3, '0')}:線なし`).join(' ');
+  assert.equal(scrub(tried).length, 160);
+  assert.equal(scrub(tried, Infinity), tried);
+  assert.equal(scrub(`品番 ABC-12345 ${tried}`, Infinity), `品番 … ${tried}`);
 });
