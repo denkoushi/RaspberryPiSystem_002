@@ -249,6 +249,7 @@ apps/web/src/
 1. **定期実行と設定**
    - API 起動後の `LoanPhotoRetentionScheduler` が毎日 03:50（Asia/Tokyo）に実行する。外部 cron、compose の単発実行、tsx は不要。
    - `LOAN_PHOTO_RETENTION_MODE`: `report`（既定、写真・DB は変更しない）/ `delete` / `disabled`。
+   - 本番の Pi5 だけは `infrastructure/ansible/inventory.yml` の `loan_photo_retention_mode` で `delete` にする。数えるだけに戻すには、この値を `report` にして標準の反映をする。消した写真は戻せない。
    - `LOAN_PHOTO_RETENTION_DAYS`: 既定 `365` は暦の1年前の同日時を期限とする（うるう日の前年対応日は2月28日）。別の値を指定した場合はその日数を引く。
    - `LOAN_PHOTO_RETENTION_BATCH_LIMIT`: 1回の削除試行上限、既定 `500`。古い順に処理し、残りは翌日以降に回す。
 

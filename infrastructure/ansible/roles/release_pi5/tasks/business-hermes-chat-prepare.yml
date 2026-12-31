@@ -184,6 +184,8 @@
     - { key: WEEKLY_SUMMARY_ENABLED, value: "{{ weekly_summary_enabled | default('') | string | lower }}" }
     - { key: WEEKLY_SUMMARY_CRON, value: "{{ weekly_summary_cron | default('') }}" }
     - { key: WEEKLY_SUMMARY_RECIPIENTS, value: "{{ weekly_summary_recipients | default('') }}" }
+    # 返却済みで1年を過ぎた持出写真の扱い(既定 report=数えるだけ)。inventory の値はここで渡さないと API に届かない
+    - { key: LOAN_PHOTO_RETENTION_MODE, value: "{{ loan_photo_retention_mode | default('report') }}" }
     - { key: TYPESAFE_API_KEY, value: "{{ hermes_search_typesafe_api_key | default('') }}" }
   no_log: true
 
