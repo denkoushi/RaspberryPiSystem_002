@@ -4,6 +4,7 @@ import pkg from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import type { CsvImporter, ImportSummary } from '../csv-importer.types.js';
+import { codesReleasingNfcTags } from './nfc-tag-reassignment.js';
 import { buildUpdateDiff } from '../diff/master-data-diff.js';
 import { CsvImportConfigService } from '../csv-import-config.service.js';
 import { CsvRowMapper } from '../csv-row-mapper.js';
@@ -135,7 +136,7 @@ export class ItemCsvImporter implements CsvImporter {
 
     // 各行をループ処理
     await prisma.$transaction(async (tx) => {
-      const clearedTags = new Set<string>();
+      let clearedTags = new Set<string>();
       if (replaceExisting) {
         // 参照を切らない。旧バックアップの同一管理番号も残して、復元できない説明を維持する。
         const keepDescriptions = itemRows.filter(row => row.preserveDescription).map(row => row.itemCode);
@@ -153,10 +154,7 @@ export class ItemCsvImporter implements CsvImporter {
             where: { itemCode: { in: itemRows.map(row => row.itemCode) }, nfcTagUid: { not: null } },
             select: { itemCode: true, nfcTagUid: true }
           });
-          for (const item of tagged) {
-            const owner = itemNfcTagUidMap.get(item.nfcTagUid?.trim() ?? '')?.[0];
-            if (owner !== undefined && owner !== item.itemCode) clearedTags.add(item.itemCode);
-          }
+          clearedTags = codesReleasingNfcTags(tagged, itemNfcTagUidMap, row => row.itemCode);
           if (clearedTags.size > 0) {
             await tx.item.updateMany({
               where: { itemCode: { in: [...clearedTags] } },
