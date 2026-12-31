@@ -281,8 +281,21 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
   return read;
 }
 
+type Walk = { lanes: Lane[]; now: number; complete: Map<string, Read>; read: Read };
+// Holds lanes and no board, so that versions do not chain up.
+const walks = new WeakMap<Lane, Walk>();
+function walk(lanes: Lane[], now: number, stats: Stats) {
+  const saved = walks.get(lanes[0]!);
+  if (saved && saved.now === now && saved.lanes.length === lanes.length &&
+      lanes.every((lane, i) => saved.lanes[i] === lane)) return saved;
+  const complete = new Map<string, Read>();
+  const next = { lanes, now, complete, read: traversal(lanes, now, stats, complete) };
+  walks.set(lanes[0]!, next);
+  return next;
+}
+
 export function reader(board: Board) {
-  const cache = new Map<string, Read>(), complete = new Map<string, Read>();
+  const opened = new Map<string, Walk>();
   let groups: Map<string, Lane[]> | undefined;
   return (resource: string, request: Request, stats: Stats) => {
     const target = board.lanes.get(resource);
@@ -290,7 +303,7 @@ export function reader(board: Board) {
     if (!target?.tree) return bars;
     if ('from' in request ? request.from >= request.to : 'offset' in request && (request.offset < 0 ||
         request.offset >= target.tree.size || request.end <= request.offset)) return bars;
-    const saved = complete.get(resource);
+    const saved = opened.get(resource)?.complete.get(resource);
     if (saved) saved(resource, request, stats, bars);
     else if (!target.tree.waits && !mounted(target)) {
       const run = { tree: target.tree, rank: 0, start: working(target.machine, board.now) };
@@ -298,9 +311,12 @@ export function reader(board: Board) {
       else expand(target.machine, target.raw?.counting, run, 0, request, stats, bars);
     } else {
       const lanes = (groups ??= components(board)).get(resource)!;
-      const key = lanes[0]!.machine.resource;
-      if (!cache.has(key)) cache.set(key, traversal(lanes, board.now, stats, complete));
-      cache.get(key)!(resource, request, stats, bars);
+      let current = opened.get(resource);
+      if (!current) {
+        current = walk(lanes, board.now, stats);
+        for (const lane of lanes) opened.set(lane.machine.resource, current);
+      }
+      current.read(resource, request, stats, bars);
     }
     return bars;
   };

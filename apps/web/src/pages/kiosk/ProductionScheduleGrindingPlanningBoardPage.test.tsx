@@ -3,7 +3,7 @@ import vm from 'node:vm';
 
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
 import { act, fireEvent, render as renderComponent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { api, getResolvedClientKey } from '../../api/client';
 import * as machineSignalApi from '../../api/domains/machine-signal';
@@ -13,6 +13,7 @@ import * as dialog from '../../components/ui/Dialog';
 import * as errorTelemetry from '../../features/kiosk/errorTelemetry';
 import * as chipStrips from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardChipStrips';
 import * as ganttLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
+import * as indexedLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardIndexedLayout';
 import { changesFixture } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardChangesFixture';
 import { setPlanningBoardRefreshPhaseForTest } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardRefreshPhase';
 import * as pageView from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
@@ -1680,8 +1681,11 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
   });
 
   it('keeps no board between the first and the preceding one after three rounds of five different page refreshes', async () => {
-    // React's development build keeps the closures that created each element (_debugStack). When the
-    // clock reads about 16:00-16:15 JST, that record of one button holds an old board. The production build has no such record.
+    // React's development build keeps the closures that created each element (_debugStack), and they hold old boards.
+    // The production build has no such record, so record no frames here.
+    const limit = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit')!;
+    Object.defineProperty(Error, 'stackTraceLimit', { configurable: true, get: () => 0, set: () => {} });
+    onTestFinished(() => { Object.defineProperty(Error, 'stackTraceLimit', limit); });
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T02:00:00Z') });
     v8.setFlagsFromString('--expose_gc');
     const collect = vm.runInNewContext('gc') as () => void;
@@ -1987,7 +1991,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const gantt = vi.spyOn(pageGanttHook, 'usePlanningBoardPageGantt');
     const queue = vi.spyOn(writeQueueHook, 'usePlanningBoardWriteQueue');
     const strips = vi.spyOn(chipStrips, 'layoutForwardRowChips');
-    const layouts = vi.spyOn(ganttLayout, 'buildPlanningBoardGanttLayout');
+    const layouts = vi.spyOn(indexedLayout, 'planningBoardIndexedLayout');
     const chips = vi.spyOn(chipData, 'buildPlanningBoardProcessChipsByPart');
     let board = fixture();
     let processChips = { chipsByPartKey: { ['26-1041\0PRODUCT-a\0PART-a']: [{ rowId: 'chip-a', resourceCd: '305', isCompleted: false }] } };
@@ -2027,6 +2031,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(layouts).toHaveBeenCalled(); expect(chips).toHaveBeenCalled();
     board = { ...board, items: original };
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
+    const shown = layouts.mock.results.at(-1)!.value.layout;
     layouts.mockClear(); chips.mockClear(); strips.mockClear();
     processChips = { chipsByPartKey: { ...processChips.chipsByPartKey,
       ['26-1041\0PRODUCT-a\0PART-a']: [{ rowId: 'chip-a', resourceCd: 'CHANGED', isCompleted: false }] } };
@@ -2035,11 +2040,12 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(strips).toHaveBeenCalled();
     expect(chips.mock.calls[0]![1]).toBe(processChips.chipsByPartKey);
     expect(layouts).not.toHaveBeenCalled();
-    layouts.mockClear(); chips.mockClear();
+    chips.mockClear();
     board = { ...board, items: [...board.items].reverse() };
     page.rerender(<ProductionScheduleGrindingPlanningBoardPage />);
     // The bars keep their own order, and the chips only depend on which parts are shown.
-    expect(layouts).not.toHaveBeenCalled(); expect(chips).not.toHaveBeenCalled();
+    for (const { value } of layouts.mock.results) expect(value.layout).toBe(shown);
+    expect(chips).not.toHaveBeenCalled();
   });
 
   it('provides loaded part chips and hides them after a chip fetch error without breaking the board', () => {

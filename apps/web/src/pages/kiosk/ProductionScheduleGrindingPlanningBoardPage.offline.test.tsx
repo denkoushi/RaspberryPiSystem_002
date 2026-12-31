@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import * as telemetry from '../../features/kiosk/errorTelemetry';
 import * as ganttLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardGanttLayout';
+import * as indexedLayout from '../../features/kiosk/grindingPlanningBoard/gantt/planningBoardIndexedLayout';
 import { changesFixture } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardChangesFixture';
 import { DEFAULT_PLANNING_BOARD_OFFLINE_CONFIG } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineConfig';
 import { usePlanningBoardOffline } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardOfflineContext';
@@ -341,7 +342,8 @@ describe('planning board offline page', () => {
     await advance(1000);
     const sampled = sampledClock();
     const build = vi.spyOn(ganttLayout, 'buildPlanningBoardGanttLayout');
-    const schedule = vi.spyOn(ganttLayout, 'scheduleForward');
+    const indexed = vi.spyOn(indexedLayout, 'planningBoardIndexedLayout');
+    const layouts = () => new Set(indexed.mock.results.map(result => result.value.layout)).size;
     const { outbox } = control;
     let saved!: Promise<void>;
     act(() => {
@@ -353,16 +355,15 @@ describe('planning board offline page', () => {
         } });
     });
     expect(control.outbox!.previews).toHaveLength(1);
-    // Only the changed machines are placed again, once.
     expect(build).not.toHaveBeenCalled();
-    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(layouts()).toBe(1);
     await advance(1000);
     await act(async () => { await saved; });
     await advance(1000);
     expect(api.put).toHaveBeenCalledTimes(1);
     expect(control.outbox!.operations).toEqual([expect.objectContaining({ operationType: 'resource-move', state: 'sending' })]);
     expect(build).not.toHaveBeenCalled();
-    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(layouts()).toBe(1);
     expect(sampledClock()).toBe(sampled);
   });
   it('keeps the sampled time frozen through clock ticks and samples again on recovery', async () => {

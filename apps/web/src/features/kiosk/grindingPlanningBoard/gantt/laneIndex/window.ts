@@ -1,4 +1,4 @@
-import { buildForwardBar, nextWorkingStart, placeForward } from '../planningBoardGanttLayout';
+import { buildForwardBar, dateToDay, nextWorkingStart, placeForward } from '../planningBoardGanttLayout';
 
 import { duration } from './tree';
 
@@ -7,7 +7,8 @@ import type { GanttBar } from '../planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar as Bar } from '@raspi-system/shared-types';
 
 export type Run = { tree: Tree; rank: number; start: number; prev?: Bar; placed?: GanttBar };
-export type IndexedBar = Omit<GanttBar, 'alternateIndex'> & { position: number };
+// The bar stays outside, so that a reused one reaches the screen as the same object.
+export type IndexedBar = { bar: GanttBar; position: number };
 export type Query = { from: number; to: number } | { offset: number; end: number } | { ranks: Set<number>; sorted?: number[] };
 
 function requested(query: Extract<Query, { ranks: Set<number> }>, rank: number, size: number) {
@@ -42,11 +43,21 @@ export function skip(machine: Machine, tree: Tree, start: number, prev: Bar | un
   return working(machine, placeForward(start, initial, machine.hours, machine.pauses).end);
 }
 
+const dueDays = new Map<string, number>();
+function dueDay(due: string) {
+  let day = dueDays.get(due);
+  if (day === undefined) {
+    if (dueDays.size >= 1000) dueDays.clear();
+    dueDays.set(due, day = dateToDay(due));
+  }
+  return day;
+}
+
 export function place(machine: Machine, entry: Entry, cursor: number, prev: Bar | undefined, head?: Entry,
   ready = cursor, counting?: number): GanttBar {
   const { item, resource } = entry;
   const bar = buildForwardBar(item, resource, prev, entry === head ? item : undefined, machine.setup,
-    machine.hours, machine.pauses, cursor, ready, counting, 'alternate');
+    machine.hours, machine.pauses, cursor, ready, counting, 'alternate', dueDay);
   return entry.split ? Object.assign(bar, entry.split) : bar;
 }
 
@@ -78,7 +89,7 @@ export function expand(machine: Machine, head: Entry | undefined, run: Run, offs
       return;
     }
     const bar = run.placed ?? place(machine, tree.first, start, prev, head);
-    if (!('from' in query) || intersects(bar, query.from, query.to)) output.push({ ...bar, position });
+    if (!('from' in query) || intersects(bar, query.from, query.to)) output.push({ bar, position });
     if ('ranks' in query) query.ranks.delete(rank);
     prev = tree.first.item;
     start = working(machine, bar.end!);

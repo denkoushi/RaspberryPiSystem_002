@@ -3,7 +3,7 @@ import { sameRows } from '../planningBoardSeibanGroups';
 import { buildLaneIndex } from './laneIndex';
 import { jstDay } from './planningBoardGanttLayout';
 import { indexedWindows, layoutReads, shelfItemsInOrder } from './planningBoardGanttReads';
-import { indexedLayouts, sameGanttValue } from './planningBoardGanttSharing';
+import { indexedLayouts, sameGanttValue, withAlternateIndex } from './planningBoardGanttSharing';
 
 import type { LaneIndex, Options } from './laneIndex';
 import type { GanttBar, GanttGroup, GanttLayout, GanttRow } from './planningBoardGanttLayout';
@@ -20,6 +20,9 @@ type Answers = {
 type LaneAnswers = { current: Answers; display: Answers; offset: number };
 type Snapshot = Map<string, LaneAnswers>;
 type IndexedLayout = { index: LaneIndex; layout: GanttLayout; snapshot: Snapshot; groups: SeibanGroups; options: Options };
+
+// Rows of an unchanged machine outlive their layout. They read the newest one, so that no older board stays behind them.
+const rowSources = new WeakMap<GanttRow[], { window: (key: string) => Window }>();
 
 function answers(): Answers {
   return { bars: new Map() };
@@ -59,10 +62,20 @@ export function planningBoardIndexedLayout(options: Options, groups: SeibanGroup
     const old = new Map(previous.layout.groups.map(group => [group.key, group]));
     for (const group of layout.groups) {
       const before = old.get(group.key);
-      if (before && previous.snapshot.get(group.key) === snapshot.get(group.key)) group.rows = before.rows;
+      if (!before || previous.snapshot.get(group.key) !== snapshot.get(group.key)) continue;
+      const source = rowSources.get(before.rows);
+      if (source) source.window = rowSources.get(group.rows)!.window;
+      group.rows = before.rows;
     }
   }
   return { index, layout, snapshot, groups, options };
+}
+
+function indexedRows(resource: string, source: { window: (key: string) => Window }): GanttRow[] {
+  return [{ key: resource, label: resource, detail: '', flagged: false,
+    get bars() { return source.window(resource).bars; },
+    get connectors() { return source.window(resource).connectors; }
+  }];
 }
 
 // Snapshots contain values only. A getter in the snapshot would retain the previous index recursively.
@@ -85,8 +98,8 @@ function frame(index: LaneIndex, now: number, snapshot: Snapshot, prior: Snapsho
       if (cached) return cached;
       let current = lane.current.bars.get(id);
       if (!current) {
-        const next = bar.alternateIndex == null ? bar : { ...bar, alternateIndex:
-          queue ? lane.offset + bar.alternateIndex : index.globalPosition(key, bar.alternateIndex) };
+        const next = bar.alternateIndex == null ? bar : withAlternateIndex(bar,
+          queue ? lane.offset + bar.alternateIndex : index.globalPosition(key, bar.alternateIndex));
         const old = prior?.get(key);
         const before = old?.current.bars.get(id);
         current = before && sameGanttValue(before, next) ? before : next;
@@ -160,11 +173,10 @@ function frame(index: LaneIndex, now: number, snapshot: Snapshot, prior: Snapsho
     const layout: GanttLayout = {
       ...bounds, now, today, mode: 'forward', overlapCount: 0,
       groups: headers.map(header => {
-        const { resource } = header;
-        return { ...header, rows: [{ key: resource, label: resource, detail: '', flagged: false,
-          get bars() { return window(resource).bars; },
-          get connectors() { return window(resource).connectors; }
-        }] };
+        const { resource } = header, source = { window };
+        const rows = indexedRows(resource, source);
+        rowSources.set(rows, source);
+        return { ...header, rows };
       }),
       get lateCount() { return lateCount ??= reads.lateCount().count; },
       get forwardQueue() { return queueKeys && (forwardQueue ??= queueKeys.flatMap(saved)); }

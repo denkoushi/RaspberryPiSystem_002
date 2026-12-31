@@ -3,6 +3,7 @@ import { planningBoardResourceMatches } from '../../planningBoardTwoMachine';
 import { sortPlanningBoardResources } from '../../sortGrindingPlanningBoardItems';
 import { forwardCompletedOnly, forwardLayoutEnd, pendingForwardBar, planningBoardLaneHeader } from '../planningBoardGanttLayout';
 import { shelfItemsInOrder } from '../planningBoardGanttReads';
+import { withAlternateIndex } from '../planningBoardGanttSharing';
 import { mergeSeibanStarts, planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
 import { column } from './columns';
@@ -45,13 +46,13 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
     const raw = lanes.get(resource)!.raw!;
     return raw.visible === raw.size ? at : select(raw, at, stats, 'visible').rank;
   };
-  function original(bar: IndexedBar) {
-    return visibleSlot(bar.resource, get(bar.resource).originalIndex(bar.position));
+  function original({ bar, position }: IndexedBar) {
+    return visibleSlot(bar.resource, get(bar.resource).originalIndex(position));
   }
   function show(indexed: IndexedBar): GanttBar {
-    const { position, ...bar } = indexed;
+    const { bar, position } = indexed;
     if (!get(bar.resource).alternate) return bar;
-    return { ...bar, alternateIndex: options.arrivalFilterEnabled ? original(indexed) : position };
+    return withAlternateIndex(bar, options.arrivalFilterEnabled ? original(indexed) : position);
   }
   function pending(entry: Entry, position: number) {
     stats.bars++;
@@ -68,7 +69,7 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
   function last(resource: string) {
     const size = lanes.get(resource)?.tree?.size;
     if (size) stats.bars++;
-    return size ? read(resource, { offset: size - 1, end: size }, stats)[0]!.end! : undefined;
+    return size ? read(resource, { offset: size - 1, end: size }, stats)[0]!.bar.end! : undefined;
   }
   function laneStarts(key: string) {
     const lane = lanes.get(key)!;
@@ -115,6 +116,7 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
     const raw = lanes.get(key)?.raw;
     const bars: GanttBar[] = [];
     if (raw && options.arrivalFilterEnabled) {
+      if (raw.visible) get(key).fill();
       for (let i = 0; i < raw.visible; i++) {
         const bar = get(key).marked.at(i);
         bars[original(bar)] = show(bar);
@@ -147,7 +149,7 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
         let edges = boundsByLane.get(lane);
         if (edges?.now !== now) {
           stats.bars++;
-          edges = { now, start: Math.floor(read(key, { offset: 0, end: 1 }, stats)[0]!.start!), end: last(key)! };
+          edges = { now, start: Math.floor(read(key, { offset: 0, end: 1 }, stats)[0]!.bar.start!), end: last(key)! };
           if (!lane.tree.waits) boundsByLane.set(lane, edges);
         }
         start = Math.min(start, edges.start);

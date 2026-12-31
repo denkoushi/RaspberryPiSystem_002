@@ -50,6 +50,11 @@ function links(map: Map<string, number>, row: Entry, delta: number) {
   }
 }
 
+// Made outside updateLane: a function made there would keep the previous lane, and through it every lane before.
+function mixed(stored: Compare, enteredFirst: boolean): Compare {
+  return (a, b) => comparePlanningBoardBarOrder(a.item, b.item, enteredFirst) || stored(a, b);
+}
+
 export function updateLane(old: Lane | undefined, machine: Machine, change: Change, stored: Compare,
   alternate: Alternate, settingsChanged: boolean, stats: Stats): Lane {
   const { resource } = machine;
@@ -59,7 +64,7 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
   const entered = (old?.raw?.entered ?? 0) + add.filter(e => laneHasEnteredPiece([e.item])).length
     - remove.filter(e => laneHasEnteredPiece([e.item])).length;
   const tests = (old?.raw?.tests ?? 0) + add.filter(e => e.item.kind === 'test').length - remove.filter(e => e.item.kind === 'test').length;
-  const compare: Compare = tests ? (a, b) => comparePlanningBoardBarOrder(a.item, b.item, entered > 0) || stored(a, b) : stored;
+  const compare = tests ? mixed(stored, entered > 0) : stored;
   // The first and the last test bar switch the comparison, so the old order cannot be searched with the new one.
   if (!old || machine !== old.machine || !!tests !== !!old.raw?.tests || (tests && !!entered !== !!old.raw?.entered) ||
       bulk(old.raw!.size, remove.length + add.length)) {
@@ -70,8 +75,7 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
     const slots = tests ? build(rows, stats) : undefined;
     if (tests) {
       const byItem = new Map(rows.map(row => [row.item, row]));
-      const mixed = sortMixedPlanningBoardLane([...byItem.keys()]);
-      mixed.forEach((item, i) => { rows[i] = byItem.get(item)!; });
+      sortMixedPlanningBoardLane([...byItem.keys()]).forEach((item, i) => { rows[i] = byItem.get(item)!; });
     }
     const raw = build(rows, stats);
     const checked = rows.filter(chosen);

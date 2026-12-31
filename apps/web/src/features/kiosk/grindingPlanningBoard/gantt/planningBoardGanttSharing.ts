@@ -35,6 +35,15 @@ function ignored(value: Record<string, unknown>, key: string, item: boolean) {
   return value[key] === undefined || (item && (key === 'version' || key === 'itemRevision'));
 }
 
+const numbered = new WeakMap<GanttBar, GanttBar>();
+/** The same bar under the same number is the same object, so that nothing has to be compared again. */
+export function withAlternateIndex(bar: GanttBar, alternateIndex: number) {
+  if (bar.alternateIndex === alternateIndex) return bar;
+  let next = numbered.get(bar);
+  if (next?.alternateIndex !== alternateIndex) numbered.set(bar, next = { ...bar, alternateIndex });
+  return next;
+}
+
 export const indexedLayouts = new WeakMap<GanttLayout, {
   index: LaneIndex;
   token: (key: string) => object | undefined;
@@ -60,7 +69,8 @@ function sameIndexedLayout(previous: GanttLayout, next: GanttLayout) {
     if (unchanged(key)) continue;
     if (a.index.size(key) !== b.index.size(key)) return false;
     const id = b.index.changedItem(key);
-    if (id && !sameGanttValue({ item: a.index.input(id) }, { item: b.index.input(id) }, true)) return false;
+    // The saved queue is compared exactly, so its lanes may be ruled out as strictly.
+    if (id && !sameGanttValue({ item: a.index.input(id) }, { item: b.index.input(id) }, !b.queueKeys?.includes(key))) return false;
   }
   for (const [i, group] of next.groups.entries()) {
     const old = previous.groups[i]!;

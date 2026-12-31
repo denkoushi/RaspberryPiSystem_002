@@ -20,14 +20,14 @@ import { reader } from './wait';
 import type { Compare, Lane } from './lane';
 import type { Entry, Link, Stats, Tree } from './tree';
 import type { Board } from './wait';
-import type { IndexedBar, Query } from './window';
+import type { Query } from './window';
 import type { SeibanGroups } from '../../planningBoardSeibanGroups';
-import type { GanttLayoutOptions } from '../planningBoardGanttLayout';
+import type { GanttBar, GanttLayoutOptions } from '../planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar as Bar, GrindingPlanningBoardItem as Item } from '@raspi-system/shared-types';
 
 export type Options = GanttLayoutOptions & { activeFseibans?: ReadonlySet<string> };
 type Version = Board & { groups: SeibanGroups; ids?: Tree; options: Options; setup: ReturnType<typeof unitSetupMinutesByResource> };
-type Result = { bars: IndexedBar[]; stats: Stats };
+type Result = { bars: (Omit<GanttBar, 'alternateIndex'> & { position: number })[]; stats: Stats };
 export type LaneIndex = ReturnType<typeof queries> & {
   lane(resource: string): Lane | undefined;
   changedItem(resource: string): string | undefined;
@@ -45,7 +45,7 @@ function expose(board: Version, stats: Stats, changed = new Map<string, string>(
   const read = reader(board);
   function query(resource: string, request: Query) {
     const cost = counts();
-    return { bars: read(resource, request, cost), stats: cost };
+    return { bars: read(resource, request, cost).map(({ bar, position }) => ({ ...bar, position })), stats: cost };
   }
   return {
     ...queries(board, read),
@@ -76,7 +76,7 @@ function expose(board: Version, stats: Stats, changed = new Map<string, string>(
         byLane.get(resource)!.add(rankOf(board.lanes.get(resource)!, entry, cost));
       }
       let start: number | undefined;
-      for (const [resource, ranks] of byLane) for (const bar of read(resource, { ranks }, cost)) {
+      for (const [resource, ranks] of byLane) for (const { bar } of read(resource, { ranks }, cost)) {
         start = Math.min(start ?? Infinity, bar.start!);
       }
       return { start, stats: cost };
@@ -150,7 +150,8 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
       old.dailyHoursByResource === options.dailyHoursByResource && old.resourceMinutes === options.resourceMinutes &&
       old.runsThroughBreaks === options.runsThroughBreaks) return expose({ ...base, now, options }, stats);
 
-  const { stored, entry, group } = indexEntries(options);
+  // An unchanged lane keeps this order, so it must not keep the board's items.
+  const { stored, entry, group } = indexEntries({ ...options, items: [] });
   const edits = new Map<string, ReturnType<typeof changes>>();
   const change = (key: string) => {
     if (!edits.has(key)) edits.set(key, changes());
@@ -269,7 +270,8 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
   // One changed item can rule out an equal layout before opening any off-screen lane.
   const changed = new Map<string, string>();
   if (base) for (const row of added) {
-    if (row.visible && !changed.has(row.resource)) {
+    // A regrouped row whose item is the same object cannot show a difference.
+    if (row.visible && !changed.has(row.resource) && base.lookup(row.item.itemId, stats)?.item !== row.item) {
       changed.set(row.resource, row.item.itemId);
     }
   }

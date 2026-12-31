@@ -2,8 +2,10 @@ import { requiredMinutesUnknown } from '@raspi-system/shared-types';
 
 import { resolveGrindingPlanningBoardDueDate } from '../../sortGrindingPlanningBoardItems';
 import { dateToDay, drawnForwardBar, forwardLateness, placeForward } from '../planningBoardGanttLayout';
+import { sameGanttValue } from '../planningBoardGanttSharing';
 import { laterOrder } from '../planningBoardMissingHoursMarks';
 
+import { rankOf } from './lane';
 import { duration, entries } from './tree';
 import { expand, skip, working } from './window';
 
@@ -12,6 +14,8 @@ import type { Lane } from './lane';
 import type { Entry, Machine, Stats, Tree } from './tree';
 import type { Scheduled } from './wait';
 import type { IndexedBar } from './window';
+import type { GanttBar } from '../planningBoardGanttLayout';
+import type { GrindingPlanningBoardBar as Bar } from '@raspi-system/shared-types';
 
 export function lower(lo: number, hi: number, before: (i: number) => boolean) {
   while (lo < hi) {
@@ -49,6 +53,45 @@ function metadata(tree: Tree, stats: Cost) {
 }
 type Meta = ReturnType<typeof metadata>;
 const summaries = new WeakMap<Tree, Meta>();
+type Drawing = {
+  machine: Machine; start: number; prev?: Bar; head?: Entry; bars: (GanttBar | undefined)[]; full?: boolean; late?: number;
+};
+// Only the last drawing of a tree is kept, for the next version to take over.
+const drawings = new WeakMap<Tree, Drawing>();
+const TICK = 2 ** -38;
+
+// The last time on the clock's grid from which the work still ends by its due day.
+function lastOnTime(endFrom: (time: number) => number | undefined, day: number) {
+  const late = (time: number) => {
+    const end = endFrom(time);
+    return end === undefined || forwardLateness(end, day).tone === 'late';
+  };
+  let lo = 16384 - TICK, hi = 32768, guess = false;
+  const top = day + 1;
+  if (Number.isInteger(top) && top > 16384 && top < 32768 && late(top)) {
+    hi = top;
+    for (let step = 1; ; step *= 2) {
+      const at = Math.max(16384, top - step);
+      if (!late(at)) { lo = at; break; }
+      hi = at;
+      if (at === 16384) return lo;
+    }
+    guess = true;
+  }
+  while (hi - lo > TICK) {
+    if (guess && hi - lo < 1 / 2048) {
+      guess = false;
+      const end = endFrom(hi);
+      // Away from a break the end moves with the start, so the overrun leads straight to the edge.
+      const candidate = end === undefined ? NaN : hi - (end - day - 1 - 1e-10);
+      if (candidate >= lo && candidate < hi && !late(candidate) && late(candidate + TICK)) return candidate;
+    }
+    const mid = (lo + hi) / 2;
+    if (late(mid)) hi = mid;
+    else lo = mid;
+  }
+  return lo;
+}
 
 // The working clock is monotone but not a translation at a break. Find the last
 // on-time input on its exact floating-point grid, including the final unsnapped end.
@@ -62,15 +105,10 @@ function deadlines(machine: Machine, meta: Meta, initial: number, stats: Cost) {
     const minutes = i ? duration(machine, row.item, meta.rows[i - 1]!.item) : initial;
     const due = dueOf(row);
     if (due && row.item.kind !== 'test' && !row.item.standardHoursMissing) {
-      const day = dateToDay(due);
-      let lo = 16384 - 2 ** -38, hi = 32768;
-      while (hi - lo > 2 ** -38) {
-        const mid = (lo + hi) / 2;
-        const start = machine.advance(working(machine, mid), prefix);
-        if (start === undefined || forwardLateness(placeForward(start, minutes, machine.hours, machine.pauses).end, day).tone === 'late') hi = mid;
-        else lo = mid;
-      }
-      limits.push(lo);
+      limits.push(lastOnTime(time => {
+        const start = machine.advance(working(machine, time), prefix);
+        return start === undefined ? undefined : placeForward(start, minutes, machine.hours, machine.pauses).end;
+      }, dateToDay(due)));
     }
     prefix = machine.compose(prefix, machine.single(minutes)!);
   });
@@ -83,30 +121,58 @@ export function blocks(lane: Lane, runs: Scheduled[], cost: () => Cost) {
   const { machine } = lane;
   const limit = 2 ** Math.ceil(Math.log2(lane.tree?.size ?? 1) / 2);
   const result: ReturnType<typeof block>[] = [];
+  const counting = lane.raw?.counting;
+  const countingRank = counting?.visible ? rankOf(lane, counting, cost()) : -1;
   function block(run: Scheduled, initial: number) {
     const { tree, offset, start, placed } = run;
     let summary = summaries.get(tree);
     if (!summary) summaries.set(tree, summary = metadata(tree, cost()));
     const meta = summary;
+    const head = countingRank >= run.rank && countingRank < run.rank + tree.size ? counting : undefined;
     const cache = new Map<number, IndexedBar>();
+    let drawn: Drawing | undefined;
+    function drawing() {
+      if (drawn) return drawn;
+      const saved = drawings.get(tree);
+      if (saved && (placed ? sameGanttValue(saved.bars[0], placed)
+        : saved.machine === machine && saved.start === start && saved.prev === run.prev && saved.head === head)) return drawn = saved;
+      // A placed bar is compared by value only; NaN keeps its drawing from matching an unplaced run.
+      drawn = { machine, start: placed ? NaN : start, prev: run.prev, head, bars: placed ? [placed] : [] };
+      drawings.set(tree, drawn);
+      return drawn;
+    }
+    function draw(from: number, to: number) {
+      const output: IndexedBar[] = [];
+      cost().bars += to - from;
+      expand(machine, counting, run, offset, { offset: offset + from, end: offset + to }, cost(), output);
+      return output;
+    }
     function at(i: number) {
       const saved = cache.get(i);
       if (saved) return saved;
-      const bars: IndexedBar[] = [];
-      cost().bars++;
-      expand(machine, lane.raw?.counting, run, offset, { offset: offset + i, end: offset + i + 1 }, cost(), bars);
-      cache.set(i, bars[0]!);
-      return bars[0]!;
+      const bar = drawing().bars[i] ??= draw(i, i + 1)[0]!.bar;
+      const indexed = { bar, position: offset + i };
+      cache.set(i, indexed);
+      return indexed;
     }
-    function late() {
-      if (!meta.kept.length) return 0;
-      if (placed || !tree.left) return Number(at(0).tone === 'late');
-      if (start < 16384 || at(tree.size - 1).end! >= 32768) {
-        return meta.kept.reduce((n, i) => n + Number(at(i).tone === 'late'), 0);
+    function fill() {
+      const record = drawing();
+      if (record.full) return;
+      if (Array.from({ length: tree.size }, (_, i) => record.bars[i]).some(bar => !bar)) {
+        draw(0, tree.size).forEach(({ bar }, i) => record.bars[i] ??= bar);
+      }
+      record.full = true;
+    }
+    function countLate() {
+      if (placed || !tree.left) return Number(at(0).bar.tone === 'late');
+      if (start < 16384 || at(tree.size - 1).bar.end! >= 32768) {
+        fill();
+        return meta.kept.reduce((n, i) => n + Number(at(i).bar.tone === 'late'), 0);
       }
       const limits = deadlines(machine, meta, initial, cost());
       return lower(0, limits.length, i => limits[i]! < start);
     }
+    const late = () => meta.kept.length ? drawing().late ??= countLate() : 0;
     function first() {
       const saved = meta.first.get(initial);
       if (saved && !placed) return saved;
@@ -115,8 +181,7 @@ export function blocks(lane: Lane, runs: Scheduled[], cost: () => Cost) {
         cost().nodes++;
         const item = meta.rows[i]!.item;
         if (item.kind === 'test' || seen.has(item.fseiban)) continue;
-        const bar = at(i);
-        if (!drawnForwardBar(bar)) continue;
+        if (!drawnForwardBar(at(i).bar)) continue;
         seen.add(item.fseiban);
         indices.push(i);
       }
@@ -133,7 +198,7 @@ export function blocks(lane: Lane, runs: Scheduled[], cost: () => Cost) {
       if (!placed) meta.first.set(initial, indices);
       return indices;
     }
-    return { run, meta, at, late, first };
+    return { run, meta, at, fill, late, first };
   }
   function visit(run: Scheduled) {
     cost().nodes++;

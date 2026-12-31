@@ -1096,3 +1096,23 @@ it('rechecks an unchanged waiting lane, keeps pane lookups local and respects re
   expect(ordered.seiban('A').bars.map(bar => bar.resource)).toEqual(['305', '022', '021', '021']);
   expect(ordered.compare(ordered.item('i3').bar!, ordered.item('i0').bar!)).toBe(-3);
 });
+
+it('hands unchanged bars to the next version', () => {
+  const rows = (length: number, from: number, machine: string) => Array.from({ length }, (_, i) => row(from + i, machine));
+  const free = [...rows(40, 0, '021'), ...rows(4, 100, '305')];
+  const waiting = [...rows(20, 0, '021'),
+    ...rows(20, 40, '022').map((item, i) => ({ ...item, fhincd: 'P' + i, processOrder: '20' })), ...rows(4, 100, '305')];
+  for (const [items, moved, untouched, kept] of [
+    [free, 'i39', ['305'], '021'], [waiting, 'i59', ['305'], '022'], [waiting, 'i103', ['021', '022'], '305']
+  ] as const) {
+    const before = create(board([...items]));
+    const read = (index: LaneIndex, key: string) => index.markedWindow(key, -Infinity, Infinity).bars;
+    const old = new Map(['021', '022', '305'].map(key => [key, read(before.index, key)]));
+    const next = items.map(item => item.itemId === moved ? { ...item, requiredMinutes: 45 } : item);
+    const after = create(board(next), before);
+    const fresh = create(board(next));
+    for (const key of old.keys()) expect(read(after.index, key)).toStrictEqual(read(fresh.index, key));
+    for (const key of untouched) read(after.index, key).forEach((bar, i) => expect(bar).toBe(old.get(key)![i]));
+    read(after.index, kept).slice(0, 2).forEach((bar, i) => expect(bar).toBe(old.get(kept)![i]));
+  }
+});

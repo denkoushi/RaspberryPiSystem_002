@@ -1,15 +1,20 @@
+import v8 from 'node:v8';
+import vm from 'node:vm';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { Suspense } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { productionFixture } from '../__perf__/fixture';
+import { group } from '../planningBoardSeibanGroups';
 
 import * as changes from './planningBoardForwardChanges';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout } from './planningBoardGanttLayout';
 import { planningBoardGanttReads, planningBoardLateCount } from './planningBoardGanttReads';
 import { indexedLayouts, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
+import { planningBoardIndexedLayout } from './planningBoardIndexedLayout';
 import * as marks from './planningBoardMissingHoursMarks';
 import { usePlanningBoardGantt } from './usePlanningBoardGantt';
 
@@ -148,4 +153,26 @@ it('filters entered work on the pair and keeps the latest acknowledgement separa
   expect(sharePlanningBoardGanttLayout(first, current)).toBe(first);
   expect(planningBoardGanttReads(current)!.item(items[0]!.itemId).bar!.item.version).toBe(7);
   expect(planningBoardGanttReads(first)!.item(items[0]!.itemId).bar!.item.version).toBe(1);
+});
+
+it.each([false, true])('keeps no older board behind an unchanged machine (test bars: %s)', async withTests => {
+  v8.setFlagsFromString('--expose_gc');
+  const collect = vm.runInNewContext('gc') as () => void;
+  const testBars = withTests ? [{ itemId: 'test:a', kind: 'test' as const, resourceCd: '021', alternateRank: 3, itemRevision: '1', version: 1,
+    sequence: 1, name: 'テスト', partName: null, minutes: 30, completedAt: null, isCompleted: false, deletedAt: null }] : undefined;
+  const boards: WeakRef<object>[] = [], lanes: WeakRef<object>[] = [];
+  let rows = items, current: ReturnType<typeof planningBoardIndexedLayout> | undefined;
+  for (let round = 0; round < 8; round++) {
+    const next = round ? rows.map(item => item === rows[0] ? { ...item, requiredMinutes: 40 + round } : item) : rows.slice();
+    current = planningBoardIndexedLayout({ ...initial, items: next, testBars }, group(next), current);
+    for (const lane of current.layout.groups) for (const row of lane.rows) expect(row.bars.length).toBeGreaterThan(0);
+    boards.push(new WeakRef(next));
+    lanes.push(new WeakRef(current.index.lane('021')!));
+    rows = next;
+  }
+  for (let pass = 0; pass < 3; pass++) { await new Promise(resolve => setTimeout(resolve, 0)); collect(); }
+  const alive = (refs: WeakRef<object>[]) => refs.flatMap((ref, i) => ref.deref() ? [i] : []);
+  expect(alive(boards)).toEqual([7]);
+  expect(alive(lanes)).toEqual([7]);
+  expect(current!.layout.groups).toHaveLength(3);
 });
