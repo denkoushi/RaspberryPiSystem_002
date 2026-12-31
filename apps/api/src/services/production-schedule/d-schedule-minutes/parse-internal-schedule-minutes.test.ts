@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 
+import { summarizeMinutes } from './import-summary.js';
 import { parseInternalScheduleMinutesXlsx } from './parse-internal-schedule-minutes.js';
 import { makeOverDefaultBudgetZip } from '../../../lib/__tests__/zip-test-helpers.js';
 
@@ -30,6 +31,133 @@ describe('internal schedule minutes parser', () => {
       { seiban: 'BA1SB203', aliasSeibans: ['BA1SB202'], partsCompleteDate: '2026-11-12', sourceRow: 4, assignees: [], outsourceMarks: [], surfaceSendOutDates: [], memo: null, rawPartsCompleteText: '46338' },
       { seiban: 'BA1SB204', partsCompleteDate: '2026-11-13', sourceRow: 7 }
     ], warnings: [] });
+  });
+
+  it('reads outsourced assembly between matching headers with the same date and alias rules', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【 外注 組立 】']);
+    sheet.addRow(['ZX000001(YY000001)', null, null, null, '12/28', '11/17', '12/29']);
+    sheet.addRow(['ZX000002', null, null, null, null, '11/20完']);
+    sheet.addRow(['ZX000003', null, null, null, null, '11月']);
+    sheet.addRow(['ZX000004', null, null, null, null, '11/19']).hidden = true;
+    sheet.addRow([]);
+    sheet.addRow(['製番', null, null, null, null, '部 品']);
+    sheet.addRow(['ZX000005', null, null, null, null, '11/18']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.slice(1)).toMatchObject([
+      { seiban: 'ZX000001', aliasSeibans: ['YY000001'], partsCompleteDate: '2026-11-17', sourceRow: 6 },
+      { seiban: 'ZX000002', partsCompleteDate: null },
+      { seiban: 'ZX000003', partsCompleteDate: null },
+      { seiban: 'ZX000005', partsCompleteDate: '2026-11-18' }
+    ]);
+    expect(result.warnings).toEqual([{ code: 'UNREADABLE_DATE', seiban: 'ZX000003', cell: 'F8', rawText: '11月' }]);
+  });
+
+  it.each(['other', 'moved', 'missing', 'hidden', 'interrupted', 'partial', 'partial before', 'hidden before',
+    'duplicate before', 'duplicate after', 'hidden first key', 'no first key', 'no prior header'])(
+    'does not borrow uncertain columns for a section (%s)', async (kind) => {
+      const { workbook, sheet } = fixture();
+      if (kind === 'no prior header') sheet.getRow(3).hidden = true;
+      if (kind === 'partial before') sheet.addRow([null, null, null, null, null, null, '部品']);
+      if (kind === 'hidden before') sheet.addRow(['製番', '部品']).hidden = true;
+      if (kind === 'duplicate before') sheet.getCell('E3').value = '部品';
+      const section = sheet.addRow([kind === 'other' ? '【別区分】' : '【外注組立】']);
+      if (kind === 'no first key') sheet.addRow([null, '見出しのない行']);
+      if (kind === 'hidden first key') sheet.addRow(['ZX000003']).hidden = true;
+      sheet.addRow(['ZX000001', null, null, null, null, '11/17', '11/27']);
+      if (kind === 'interrupted') sheet.addRow(['【別区分】']);
+      if (kind === 'partial') sheet.addRow(['製番']);
+      if (kind !== 'missing') {
+        const header = sheet.addRow(kind === 'moved' ? ['製番', '部品'] : ['製番', null, null, null, null, '部品']);
+        header.hidden = kind === 'hidden';
+        if (kind === 'duplicate after') header.getCell(5).value = '部品';
+        sheet.addRow(['ZX000002', '11/18', null, null, null, '11/18']);
+      }
+      const result = await parse(workbook);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.blocks.map((block) => block.seiban)).not.toContain('ZX000001');
+      expect(result.warnings).toEqual(kind === 'other' ? [] : [
+        { code: 'UNREADABLE_SECTION', seiban: null, cell: section.getCell(1).address, rawText: '【外注組立】' }
+      ]);
+      expect(summarizeMinutes(undefined, result.warnings).skipped).toBe(kind === 'other' ? 0 : 1);
+    }
+  );
+
+  it.each(['', '注記', '製番', '部品', '２０２６１１１７', 'REMARKS', '1234567', '20261117 納入', '20231106', '20291106'])(
+    'does not count a preamble before the actual headers as skipped data (%s)', async (preamble) => {
+      const { workbook, sheet } = fixture();
+      sheet.addRow(['【外注組立】']);
+      const note = sheet.addRow(preamble ? [preamble] : []);
+      // A seven-letter word must still be ignored when the row has a second value.
+      if (preamble === 'REMARKS') note.getCell(2).value = '注記';
+      sheet.addRow(['製番', '部品']);
+      sheet.addRow(['ZX000001', '11/17']);
+      const result = await parse(workbook);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.blocks[1]).toMatchObject({ seiban: 'ZX000001', partsCompleteDate: '2026-11-17' });
+      expect(result.warnings).toEqual([]);
+    }
+  );
+
+  it.each(['1234567', 'ＺＸ００００１', '20260230', '12345678', '20261117'])('warns without importing a possible skipped key (%s)', async (key) => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow([key, null, null, null, null, '11/16']);
+    sheet.addRow(key.length === 7 ? ['製番', null, null, null, null, '部品'] : ['製番', '部品']);
+    sheet.addRow(['ZX000002', '11/17', null, null, null, '11/17']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.slice(1).map((block) => block.seiban)).toEqual(['ZX000002']);
+    expect(result.warnings).toEqual([{ code: 'UNREADABLE_SECTION', seiban: null, cell: 'A5', rawText: '【外注組立】' }]);
+  });
+
+  it.each(['20231105', '20291107'])('does not treat an isolated number outside the meeting date window as a note (%s)', async (key) => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow([key]);
+    sheet.addRow(['製番', '部品']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.warnings.map((warning) => warning.code)).toEqual(['UNREADABLE_SECTION']);
+  });
+
+  it('still warns once for skipped keys before a new table with different columns', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow(['注意事項']);
+    sheet.addRow([null, 'ＺＸ０００００１', '11/16']);
+    sheet.addRow([null, 'ZX000002', '11/17']);
+    sheet.addRow(['製番', '部品']);
+    sheet.addRow(['ZX000003', '11/18']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.slice(1).map((block) => block.seiban)).toEqual(['ZX000003']);
+    expect(result.warnings).toEqual([{ code: 'UNREADABLE_SECTION', seiban: null, cell: 'A5', rawText: '【外注組立】' }]);
+  });
+
+  it('does not infer a layout from a key merged into the first row from above', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['区分', '製番', '部品']);
+    sheet.addRow(['【外注組立】', 'ZX000001']);
+    sheet.addRow([null, null, '11/16']);
+    sheet.mergeCells('B6:B7');
+    sheet.addRow([null, 'ZX000002', '11/17']);
+    sheet.addRow(['区分', '製番', '部品']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.map((block) => block.seiban)).toEqual(['BA1SB203']);
+  });
+
+  it('retains the conflict warnings when outsourced assembly disagrees with another section', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow(['BA1SB203', null, null, null, null, '11/19']);
+    sheet.addRow(['製番', null, null, null, null, '部品']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.map((block) => block.seiban)).toEqual(['BA1SB202']);
+    expect(result.warnings.map((warning) => warning.code)).toEqual(['DUPLICATE_SEIBAN', 'DUPLICATE_SEIBAN']);
   });
 
   it('selects only the latest normalized result sheet, even with a newer preliminary sheet', async () => {

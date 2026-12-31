@@ -125,6 +125,7 @@ const minutesWarningExplanations: Record<string, string> = {
   AMBIGUOUS_YEAR: '日付の年を一意に決められません', MERGED_ACROSS_BLOCKS: '製番をまたぐ結合セルです',
   FORMULA_NO_RESULT: '数式の計算結果がありません', BLOCK_SHAPE: '製番の4行構成が想定と異なります',
   MISSING_BLOCK_NUMBER: '先頭の番号1が無い行を読み取りました',
+  UNREADABLE_SECTION: '製番と部品の列を特定できず、この区分で読み飛ばした行があります',
 };
 
 export async function deliverDScheduleMinutesNotice(
