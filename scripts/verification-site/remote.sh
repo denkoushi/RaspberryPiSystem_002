@@ -837,6 +837,7 @@ cmd_run() {
   stamp=$(date +%Y%m%d-%H%M%S)
   out=$SK/log/run-$base-$stamp
   mkdir -p "$out" "$SK/profiles" # profiles: 端末役のブラウザのフォルダの置き場所(up をまたいで残す。控えが次の版でも読めるかを見る台本が使う)
+  cp "$SK/state.json" "$out/site.json" # どの版(sha)で試したかを残す。up で版が入れ替わると後から分からないため
   cp -r "$BIN" "$out/bin" # 流している間に別の命令(10分おきの follow など)が bin を入れ替えても、変わらないように
   before=$(run_health '')
   since=$(date -Iseconds)
