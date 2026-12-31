@@ -9,7 +9,6 @@ import * as ganttReads from './planningBoardGanttReads';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardWaiting } from './PlanningBoardWaiting';
 import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
-import * as shelf from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -380,20 +379,77 @@ it.each([undefined, '305'])('uses queries during head preview, insertion and ent
   }
 });
 
-it('selects entered bars through the two-machine display without reading layout rows outside usePlanningBoardSeibanShelf', () => {
+it('selects entered bars through the two-machine display without reading layout rows including the shelf', () => {
   const { layout, access, mock, resources } = countedHeadLayout();
-  const columns = vi.spyOn(shelf, 'usePlanningBoardSeibanShelf').mockReturnValue([]);
+  localStorage.clear();
   try {
     const view = render(<PlanningBoardGanttDisplay {...allMachines()} layout={layout} singleResourceCd="305+306"
       resourceLanes={resources} enteredOrder={{ only: true, change: vi.fn(), commit: vi.fn() }} />);
+    expect(screen.getByTestId('planning-shelf-tile-next')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('planning-gantt-bar-next'));
     expect(screen.getByTestId('planning-gantt-bar-next')).toHaveAttribute('aria-pressed', 'true');
     expect(access).not.toHaveBeenCalled();
     view.unmount();
   } finally {
-    columns.mockRestore();
     mock.mockRestore();
   }
+});
+
+it.each([false, true])('reads only mounted shelf columns across ticks, moves and lateness (pair=%s)', pair => {
+  localStorage.clear();
+  const resources = ['305', '306'];
+  const items = Array.from({ length: 10 }, (_, i) => ({ ...item(String(i), i ? '306' : '305'),
+    fseiban: 'S' + i, alternateRank: i, arrived: true }));
+  const props = { ...allMachines(), resourceLanes: resources, singleResourceCd: pair ? '305+306' : null,
+    minutes: { resourceMinutesItems: items }, category: 'grinding' as const, colorBySeiban: true,
+    enteredOrder: pair ? { only: false, change: vi.fn(), commit: vi.fn() } : undefined };
+  const initial = buildPlanningBoardGanttLayout({ items, resources, allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode: 'forward' });
+  const access = vi.fn();
+  const groups = initial.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, get bars() { access(); return row.bars; }
+  })) }));
+  const original = ganttReads.planningBoardGanttReads;
+  const mock = vi.spyOn(ganttReads, 'planningBoardGanttReads');
+  const asked = vi.fn();
+  const draw = (tick: number) => {
+    const now = initial.now! + tick / 1440;
+    const plain = { ...initial, now, groups: initial.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+      ...row, bars: row.bars.map(bar => {
+        const shift = tick >= 2 && bar.item.itemId === '9' ? 1 / 1440 : 0;
+        return { ...bar, start: bar.start! + shift, end: bar.end! + shift,
+          tone: tick >= 3 && bar.item.itemId === '0' ? 'late' as const : bar.tone };
+      })
+    })) })) };
+    const reads = original(plain)!;
+    const panes = new Map(plain.groups.map(group => [group.resource, original({ ...plain, groups: [group] })!]));
+    const query = reads.seiban;
+    reads.seiban = key => { asked(key); return query(key); };
+    mock.mockImplementation(board => board.groups.length === 1 ? panes.get(board.groups[0]!.resource) : reads);
+    return <PlanningBoardGanttDisplay {...props} layout={{ ...initial, groups: groups.slice(), now }} />;
+  };
+  try {
+    const view = render(draw(0));
+    expect(screen.getByTestId('planning-shelf-tile-0')).toBeVisible();
+    shelfRenders.length = shelfColumnRenders.length = 0;
+    asked.mockClear();
+    view.rerender(draw(1));
+    expect(asked).toHaveBeenCalledWith('S0');
+    expect(asked).not.toHaveBeenCalledWith('S9');
+    expect(shelfRenders).toEqual([]);
+    expect(shelfColumnRenders).toEqual([]);
+    view.rerender(draw(2));
+    expect(shelfColumnRenders).toEqual([]);
+    view.rerender(draw(3));
+    expect(shelfRenders).toEqual([]);
+    expect(shelfColumnRenders).toEqual(['S0']);
+    expect(screen.getByTestId('planning-shelf-tile-0')).toHaveStyle({ background: '#fb7185' });
+    fireEvent.click(screen.getByLabelText('製番の棚を畳む'));
+    asked.mockClear();
+    view.rerender(draw(4));
+    expect(asked).not.toHaveBeenCalled();
+    expect(access).not.toHaveBeenCalled();
+  } finally { mock.mockRestore(); }
 });
 
 it('keeps unchanged machine rows memoized across versions', () => {

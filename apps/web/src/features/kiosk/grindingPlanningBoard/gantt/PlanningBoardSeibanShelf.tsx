@@ -16,19 +16,22 @@ import { LONG_PRESS_MS } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
+import { readShelfColumn } from './planningBoardSeibanShelfData';
 import { GANTT_FONT_STEPS, usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
 import { usePersistedPlanningBoardResourceChips } from './usePersistedPlanningBoardResourceChips';
 import { usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
 import { clampShelfVisualHeight, DEFAULT_MAX_WINDOW_RATIO, SHELF_BORDER, SHELF_TOOLBAR_HEIGHT, usePersistedPlanningBoardShelfHeight } from './usePersistedPlanningBoardShelfHeight';
+import { ShelfPlacement, ShelfReads } from './usePlanningBoardSeibanShelf';
 import { SHELF_COLUMN_STRIDE, usePlanningBoardShelfWindow } from './usePlanningBoardShelfWindow';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
+import type { GanttReads } from './planningBoardGanttReads';
 import type { PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
 import type { ShelfDropResolver, SeibanShelfHandle, ShelfPlacementActions, ShelfSelection } from './usePlanningBoardShelfInteraction';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
-import type { CSSProperties, PointerEvent, Ref, RefObject } from 'react';
+import type { ComponentProps, CSSProperties, PointerEvent, Ref, RefObject } from 'react';
 
 export const EMPTY_SELECTED: ReadonlySet<string> = new Set();
 const SEARCH_MODES = ['製番', '機種名'] as const;
@@ -126,36 +129,58 @@ type Props = Pick<PlanningBoardGanttProps, 'category' | 'onArrivalChange' | 'onF
 const QUEUED_RELEASE_MS = 50;
 
 // These outlive a render, so they stay outside the component: a closure there would keep that render's whole board.
-type ShelfBars = { entries: Map<string, GanttBar & { laneIndex?: number }>; placed: Set<string> };
+type ShelfVersion = GanttReads | null;
+type ShelfBar = GanttBar & { laneIndex?: number };
+type ShelfBars = Map<string, { resource: string; item: GrindingPlanningBoardItem; placed: boolean; read: (reads?: ShelfVersion) => ShelfBar }>;
 function shelfColumnBars(category: Props['category'], canRecordArrival: boolean, canRecordFirstProcessArrival: boolean) {
   const cache = new WeakMap<SeibanShelfColumn, ShelfBars>();
   return (column: SeibanShelfColumn) => {
     const cached = cache.get(column);
     if (cached) return cached;
-    const result: ShelfBars = { entries: new Map(), placed: new Set() };
+    const result: ShelfBars = new Map();
     for (const part of column.parts) for (const unit of part.units) for (const tile of unit) {
       const canRecord = !tile.item.standardHoursMissing && (tile.item.isFirstProcess ? canRecordFirstProcessArrival : canRecordArrival);
-      // Shelf drops use the arrived bar's placement rules when the shelf can record arrival first.
-      const arrivalPending = !canRecord && (tile.arrivalPending || (category === 'grinding' && !tile.placed));
-      result.entries.set(tile.item.itemId, { item: tile.item, resource: tile.resource ?? '未設定', partKey: part.key,
-        arrivalPending, due: column.due, start: null, end: null, unknown: true, tone: tile.late ? 'late' : 'planned',
-        overlaps: [], flagged: false, laneIndex: tile.laneIndex });
-      if (tile.placed) result.placed.add(tile.item.itemId);
+      const resource = tile.resource ?? '未設定';
+      result.set(tile.item.itemId, { resource, item: tile.item, placed: tile.placed, read(reads) {
+        const found = reads?.item(tile.item.itemId).bar;
+        const bar = found && found.item.kind !== 'test' && found.item.fseiban === column.seiban ? found : undefined;
+        // Shelf drops use the arrived bar's placement rules when the shelf can record arrival first.
+        const arrivalPending = !canRecord && (bar?.arrivalPending || tile.arrivalPending || (category === 'grinding' && !tile.placed));
+        return { item: tile.item, resource, partKey: part.key, arrivalPending, due: column.due, start: null, end: null,
+          unknown: true, tone: bar?.tone === 'late' || tile.late ? 'late' : 'planned',
+          overlaps: [], flagged: false, laneIndex: bar?.alternateIndex ?? tile.laneIndex };
+      } });
     }
     cache.set(column, result);
     return result;
   };
 }
 
-function shelfBars(columns: readonly SeibanShelfColumn[], columnBars: ReturnType<typeof shelfColumnBars>) {
+function shelfBars(columns: readonly SeibanShelfColumn[], columnBars: ReturnType<typeof shelfColumnBars>, latest: RefObject<GanttReads | undefined>) {
   const groups = columns.map(columnBars);
   // Most renders never look a bar up, so the index of every column waits for the first one that does.
-  let index: ShelfBars['entries'] | undefined;
-  const get = (id: string) => (index ??= new Map(groups.flatMap(group => [...group.entries]))).get(id);
-  return { get, has: (id: string) => Boolean(get(id)),
-    placed: (id: string) => groups.some(group => group.placed.has(id)),
-    *keys() { for (const group of groups) yield* group.entries.keys(); },
-    *values() { for (const group of groups) yield* group.entries.values(); } };
+  let index: ShelfBars | undefined;
+  const find = (id: string) => (index ??= new Map(groups.flatMap(group => [...group]))).get(id);
+  return { get: (id: string, reads: ShelfVersion | undefined = latest.current) => find(id)?.read(reads),
+    item: (id: string) => find(id)?.item, has: (id: string) => Boolean(find(id)),
+    placed: (id: string) => find(id)?.placed ?? false,
+    *keys() { for (const group of groups) yield* group.keys(); },
+    *values(resource: string, reads: ShelfVersion | undefined = latest.current) {
+      for (const group of groups) for (const entry of group.values())
+        if (entry.resource === resource && !entry.item.isCompleted) yield entry.read(reads);
+    } };
+}
+
+function ShelfColumn({ canPlace, ...props }: Omit<ComponentProps<typeof PlanningBoardSeibanShelfColumn>, 'showPlaceButton'> & {
+  canPlace?: (reads?: ShelfVersion) => boolean;
+}) {
+  const reads = useContext(ShelfReads);
+  const base = props.column, seiban = reads?.seiban;
+  const previous = useRef({ base, column: base });
+  const column = useMemo(() => seiban ? readShelfColumn(previous.current.base === base ? previous.current.column : base, { seiban }) : base,
+    [base, seiban]);
+  useLayoutEffect(() => { previous.current = { base, column }; }, [base, column]);
+  return <PlanningBoardSeibanShelfColumn {...props} column={column} showPlaceButton={canPlace?.(reads ?? null) ?? false} />;
 }
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
@@ -202,7 +227,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const { gate, frozen: offline } = usePlanningBoardOffline();
   const frozen = isPlanningBoardWriteBlocked(offline, gate);
   const columnBars = useMemo(() => shelfColumnBars(category, canRecordArrival, canRecordFirstProcessArrival), [category, canRecordArrival, canRecordFirstProcessArrival]);
-  const bars = useMemo(() => shelfBars(columns, columnBars), [columns, columnBars]);
+  const latestReads = useRef<GanttReads | undefined>(undefined);
+  const bars = useMemo(() => shelfBars(columns, columnBars, latestReads), [columns, columnBars]);
   const signature = (bar: GanttBar) => JSON.stringify([bar.item.itemRevision, bar.item.version]);
   useEffect(() => {
     if (enteredOnly && entered?.selectedBars.size) { setSelected(current => current.size ? new Set() : current); setCompletedSelected(null); }
@@ -211,8 +237,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useEffect(() => {
     if (enteredOnly && !searching) setSelected(current => [...current].every(id => bars.has(id)) ? current : new Set([...current].filter(id => bars.has(id))));
   }, [enteredOnly, searching, bars]);
-  const activeSelected = useMemo(() => new Set([...selected].filter(id => bars.has(id) && !bars.get(id)!.item.isCompleted)), [selected, bars]);
-  const completedId = completedSelected && bars.get(completedSelected)?.item.isCompleted
+  const activeSelected = useMemo(() => new Set([...selected].filter(id => bars.has(id) && !bars.item(id)!.isCompleted)), [selected, bars]);
+  const completedId = completedSelected && bars.item(completedSelected)?.isCompleted
     && !completion.beacons?.ids.has(completedSelected) ? completedSelected : null;
   const activeOrEntered = enteredOnly && entered?.selectedBars.size ? entered.selectedBars : activeSelected;
   const highlightedSelection = useMemo(() => completedId ? new Set([...activeOrEntered, completedId]) : activeOrEntered, [activeOrEntered, completedId]);
@@ -221,8 +247,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const selectedBySeiban = useMemo(() => {
     const next = new Map<string, ReadonlySet<string>>();
     for (const id of highlightedSelection) {
-      const item = bars.get(id)?.item;
-      if (!item || item.kind === 'test') continue;
+      const item = bars.item(id);
+      if (!item) continue;
       const seiban = item.fseiban;
       const ids = next.get(seiban) as Set<string> | undefined;
       if (ids) ids.add(id); else next.set(seiban, new Set([id]));
@@ -234,8 +260,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     return next;
   }, [highlightedSelection, bars]);
   useLayoutEffect(() => { previousSelection.current = selectedBySeiban; }, [selectedBySeiban]);
-  const highlightedBar = highlightedItemId ? bars.get(highlightedItemId) : undefined;
-  const highlightedSeiban = highlightedBar && highlightedBar.item.kind !== 'test' ? highlightedBar.item.fseiban : null;
+  const highlightedSeiban = highlightedItemId ? bars.item(highlightedItemId)?.fseiban : null;
   const visibleColumns = useMemo(() => filterShelfColumns(columns, remaining, searchMode, searchValue, enteredOnly), [columns, remaining, searchMode, searchValue, enteredOnly]);
   const { viewport: shelfViewport, range: shelfWindow, reveal: revealSeiban, scrollPage } = usePlanningBoardShelfWindow(visibleColumns, open, focusedSeiban, highlightedSeiban ?? null, highlightedItemId);
   // Filtering can shorten the strip before the window measures the new content.
@@ -254,9 +279,9 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   useEffect(() => gate.subscribeReadOnly(cancelPlacement), [gate, cancelPlacement]);
   // A single existing write is issued at a time. The next uses the refreshed resource order/revisions,
   // after the write controls unlock; this preserves the write queue's acknowledgement and failure paths.
-  const atDestination = (bar: GanttBar, batch: Placement) => {
+  const atDestination = (bar: GanttBar, batch: Placement, reads?: ShelfVersion) => {
     if (bar.resource !== batch.resource) return false;
-    const order = [...bars.values()].filter(value => value.resource === batch.resource && !value.item.isCompleted).sort((a, b) =>
+    const order = [...bars.values(batch.resource, reads)].sort((a, b) =>
       (a.laneIndex ?? Infinity) - (b.laneIndex ?? Infinity) || comparePlanningBoardBarOrder(a.item, b.item) ||
       (a.item.kind !== 'test' && b.item.kind !== 'test' ? comparePlanningBoardItemPosition(a.item, b.item) : 0));
     const index = order.findIndex(value => value.item.itemId === bar.item.itemId);
@@ -315,7 +340,6 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     }
     cancelPlacement();
   };
-  useEffect(() => { advance(); });
   const place = (ids: readonly string[], drop: ReturnType<ShelfDropResolver>) => {
     if (!drop || disabled || frozen || savingArrival || pending.current || !actions) return false;
     const moving = new Set(ids);
@@ -349,17 +373,16 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     } else advance();
     return true;
   };
-  const allowedFor = useCallback((ids: readonly string[]) => new Set(resources?.filter(resource => ids.every(id => {
-    const bar = bars.get(id);
+  const allowedFor = useCallback((ids: readonly string[], reads?: ShelfVersion) => new Set(resources?.filter(resource => ids.every(id => {
+    const bar = bars.get(id, reads);
     return bar && !bar.arrivalPending && !bar.item.isCompleted && bar.item.kind !== 'test' && (bar.resource === resource || actions?.canMove(bar.item, resource));
   }))), [resources, bars, actions]);
-  const selectionPreview = useMemo(() => {
+  const selectionPreview = useCallback(() => {
     if (enteredOnly || !open || disabled || frozen || !activeSelected.size) return null;
     const ids = [...activeSelected];
     const bar = bars.get(ids[0]!)!;
     return { bar, allowed: allowedFor(ids), moving: activeSelected };
   }, [enteredOnly, open, disabled, frozen, activeSelected, bars, allowedFor]);
-  useLayoutEffect(() => { onSelectionPreview?.(selectionPreview); }, [onSelectionPreview, selectionPreview]);
   useLayoutEffect(() => () => onSelectionPreview?.(null), [onSelectionPreview]);
   useImperativeHandle(interactionRef, () => ({ placeAt: (x, y) => {
     if (!open || !activeSelected.size || !getDrop || disabled || pending.current) return false;
@@ -368,11 +391,11 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     return source ? place(ids, getDrop(x, y, source, allowedFor(ids), new Set(ids), entryMode)) : false;
   } }));
   const lastSelectedSeiban = useMemo(() => [...visibleColumns].reverse().find(column => selectedBySeiban.has(column.seiban))?.seiban ?? null, [visibleColumns, selectedBySeiban]);
-  const canPlaceSelected = Boolean(open && actions && selectionDrop && !disabled && !frozen && !savingArrival && activeSelected.size > 0 && [...activeSelected].some(id => {
-    const bar = bars.get(id)!;
+  const canPlaceSelected = (reads?: ShelfVersion) => Boolean(open && actions && selectionDrop && !disabled && !frozen && !savingArrival && activeSelected.size > 0 && [...activeSelected].some(id => {
+    const bar = bars.get(id, reads)!;
     return bar.item.kind !== 'test' && !bar.item.isCompleted && !bar.arrivalPending &&
       ((category === 'grinding' && bar.item.arrived === false) || !atDestination(bar, { ids: [], resource: selectionDrop!.resource,
-        targetId: selectionDrop!.bar?.item.itemId ?? null, placement: selectionDrop!.placement }));
+        targetId: selectionDrop!.bar?.item.itemId ?? null, placement: selectionDrop!.placement }, reads));
   }));
   const drag = useRef<{ pointerId: number; x: number; y: number; ids: string[]; source: GanttBar; allowed: ReadonlySet<string>; moving: ReadonlySet<string>; active: boolean; element: HTMLButtonElement; pressedAt: number; longPress?: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
@@ -515,7 +538,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   const barCount = enteredOnly ? entered!.selectedBars.size : 0;
   const selectionCount = barCount || activeSelected.size;
   const unavailable = disabled || frozen;
-  const completableSelected = [...activeSelected].map(id => bars.get(id)!.item)
+  const completableSelected = [...activeSelected].map(id => bars.item(id)!)
     .filter(completable);
   const defaultShelfHeight = `min(calc(min(420px, 39dvh) + var(--shelf-extra-chip-height)), ${DEFAULT_MAX_WINDOW_RATIO * 100}dvh, ${maxShelfHeightPx}px)`;
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
@@ -545,6 +568,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     else if (shelfViewport.current) shelfViewport.current.style.height = savedHeightPx === null ? defaultShelfHeight : `${savedHeightPx}px`;
   };
   return <div ref={ref} data-testid="planning-seiban-shelf" style={{ borderTopWidth: SHELF_BORDER }} className={clsx('shrink-0 border-t border-slate-600 bg-slate-900', open && 'relative [&[data-resizing]]:border-slate-200')}>
+    <ShelfPlacement latest={latestReads} advance={advance} preview={selectionPreview} onPreview={onSelectionPreview} />
     {open && <div role="separator" aria-orientation="horizontal" aria-label="製番の棚の高さ" className="absolute inset-x-0 -top-0.5 z-10 h-2 cursor-ns-resize touch-none"
       onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={event => endResize(event, true)} onPointerCancel={event => endResize(event, false)} onLostPointerCapture={event => endResize(event, true)} />}
     {!open ? <div className="flex items-start">
@@ -565,9 +589,9 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         </span>}
         {barCount > 0 && <button type="button" disabled={unavailable || entered!.againDisabled} onClick={entered!.again}
           className="h-[30px] shrink-0 rounded border border-emerald-300 bg-emerald-400 px-3 text-sm font-bold text-emerald-950 disabled:opacity-40">もう1回</button>}
-        {enteredOnly && !barCount && activeSelected.size > 0 && resources?.map(resource => <button key={resource} type="button"
-          className={SCROLL_BUTTON_CLASS} disabled={unavailable || completion.pendingIds.size > 0 || !allowedFor([...activeSelected]).has(resource)}
-          onClick={() => place([...activeSelected], { resource, bar: null, placement: 'after', left: 0 })}>{resource}</button>)}
+        {enteredOnly && !barCount && activeSelected.size > 0 && <ShelfReads.Consumer>{reads => resources?.map(resource => <button key={resource} type="button"
+          className={SCROLL_BUTTON_CLASS} disabled={unavailable || completion.pendingIds.size > 0 || !allowedFor([...activeSelected], reads ?? null).has(resource)}
+          onClick={() => place([...activeSelected], { resource, bar: null, placement: 'after', left: 0 })}>{resource}</button>)}</ShelfReads.Consumer>}
         {enteredOnly && !barCount && activeSelected.size > 0 && completion.onComplete && <button type="button" aria-label="選んだ片を完了にする"
           data-planning-board-piece-write="completion"
           disabled={unavailable || completion.disabled || completableSelected.length === 0}
@@ -601,11 +625,11 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
         style={{ '--shelf-extra-chip-height': `${extraChipHeight}px`, height: savedHeightPx ?? defaultShelfHeight } as CSSProperties} data-shelf-focus={focusedSeiban !== null ? '' : undefined}
         className="[&[data-shelf-focus]_[data-shelf-unfocused]]:opacity-[.35] flex min-h-0 gap-1 overflow-x-auto overflow-y-hidden p-1">
         {windowStart > 0 && <div aria-hidden="true" className="shrink-0" style={{ width: windowStart * SHELF_COLUMN_STRIDE - 4 }} />}
-        {visibleColumns.slice(windowStart, shelfWindow.end).map(column => <PlanningBoardSeibanShelfColumn key={column.seiban}
+        {visibleColumns.slice(windowStart, shelfWindow.end).map(column => <ShelfColumn key={column.seiban}
           column={column} enteredOnly={enteredOnly} remaining={remaining} focused={focusedSeiban === column.seiban}
           highlightedItemId={highlightedSeiban === column.seiban ? highlightedItemId : null}
           selected={selectedBySeiban.get(column.seiban) ?? EMPTY_SELECTED}
-          completionDisabled={completedId !== null && selectedBySeiban.get(column.seiban)?.has(completedId) === true && (completion.disabled || completion.pendingIds.has(completedId))} showPlaceButton={canPlaceSelected && lastSelectedSeiban === column.seiban} {...columnActions} />)}
+          completionDisabled={completedId !== null && selectedBySeiban.get(column.seiban)?.has(completedId) === true && (completion.disabled || completion.pendingIds.has(completedId))} canPlace={lastSelectedSeiban === column.seiban ? canPlaceSelected : undefined} {...columnActions} />)}
         {shelfWindow.end < visibleColumns.length && <div aria-hidden="true" className="shrink-0" style={{ width: (visibleColumns.length - shelfWindow.end) * SHELF_COLUMN_STRIDE - 4 }} />}
       </div>
     </>}

@@ -2,7 +2,7 @@ import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
 
 import { intersects } from './laneIndex/window';
 import { forwardQueueWindow } from './planningBoardForwardQueue';
-import { drawnForwardBar, isNormalGanttBar, planningBoardVisibleBars } from './planningBoardGanttLayout';
+import { drawnForwardBar, isNormalGanttBar, planningBoardNormalItems, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { mergeSeibanStarts, planningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 
 import type { queries } from './laneIndex/queries';
@@ -60,7 +60,7 @@ export const laneBars = (reads: GanttReads, resource: string) => laneWindow(read
 
 const seibanKey = (bar: GanttBar) => bar.item.kind === 'test' ? undefined : bar.item.fseiban.trim();
 
-export type LayoutReads = GanttReads & { compare: (a: GanttBar, b: GanttBar) => number };
+export type LayoutReads = GanttReads & { shelfItems: () => GrindingPlanningBoardItem[]; compare: (a: GanttBar, b: GanttBar) => number };
 const cache = new WeakMap<GanttLayout, LayoutReads>();
 
 export function planningBoardGanttReads(layout: GanttLayout, allocation: PlanningBoardAllocation = 'alternate', preview = false) {
@@ -106,6 +106,9 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
   }
   const reads: LayoutReads = {
     lanes: () => headers ??= layout.groups.map(({ key, label, resource, category }) => ({ key, label, resource: resource!, category })),
+    // Standalone views without an item list used lane order followed by the saved queue, including pending items.
+    shelfItems: () => reads.lanes().flatMap(({ resource }) => planningBoardNormalItems(laneBars(reads, resource)))
+      .concat(planningBoardNormalItems(layout.forwardQueue ?? [])),
     compare: (a, b) => position(a) - position(b),
     bounds: () => ({ start: layout.start, end: layout.end, completedOnly: !!layout.completedOnly }),
     lastEnd(resource) {

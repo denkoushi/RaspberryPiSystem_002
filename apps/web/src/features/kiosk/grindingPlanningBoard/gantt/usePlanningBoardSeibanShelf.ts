@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 
 import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { planningBoardMachineIndex } from '../sortGrindingPlanningBoardItems';
@@ -9,8 +9,30 @@ import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planning
 import { buildPlanningBoardSeibanShelf, sameShelfBar, updateShelfLanes } from './planningBoardSeibanShelfData';
 
 import type { GanttBar, GanttLayout, NormalGanttBar } from './planningBoardGanttLayout';
+import type { GanttReads, LayoutReads } from './planningBoardGanttReads';
 import type { SeibanShelfColumn } from './planningBoardSeibanShelfData';
+import type { ShelfSelection } from './usePlanningBoardShelfInteraction';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+export const ShelfReads = createContext<GanttReads | undefined>(undefined);
+
+// A rank-only commit must wake a waiting placement even when the memoized shelf did not render.
+export function ShelfPlacement({ latest, advance, preview, onPreview }: {
+  latest: RefObject<GanttReads | undefined>; advance: () => void; preview: () => ShelfSelection | null;
+  onPreview?: (selection: ShelfSelection | null) => void;
+}) {
+  const reads = useContext(ShelfReads);
+  const previous = useRef<{ preview: typeof preview; value: ShelfSelection | null; onPreview: typeof onPreview } | undefined>(undefined);
+  useLayoutEffect(() => {
+    latest.current = reads;
+    const value = preview(), old = previous.current;
+    if (old?.preview === preview && old.onPreview === onPreview && (!value || (old.value && sameShelfBar(old.value.bar, value.bar)))) return;
+    previous.current = { preview, value, onPreview };
+    onPreview?.(value);
+  }, [latest, reads, preview, onPreview]);
+  useEffect(() => { advance(); });
+  return null;
+}
 
 const EMPTY_COLUMNS: SeibanShelfColumn[] = [];
 
@@ -53,13 +75,13 @@ export function sortPlanningBoardSeibans(seibans: readonly string[], seibanOrder
 }
 
 export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly GrindingPlanningBoardItem[] | undefined,
-  resources: readonly string[], seibanOrder: readonly string[], visibleSeibans: VisibleSeibans, enabled = true, category?: 'grinding' | 'cutting' | 'all', includeAllSeibans = false, enteredOnly = false) {
+  resources: readonly string[], seibanOrder: readonly string[], visibleSeibans: VisibleSeibans, enabled = true, category?: 'grinding' | 'cutting' | 'all', includeAllSeibans = false, enteredOnly = false, reads?: LayoutReads) {
   const { items: completedAll, beacons } = useContext(PlanningBoardShelfCompletionContext);
   const previous = useRef<ShelfSnapshot | undefined>(undefined);
   const snapshot = useMemo(() => enabled ? updateSeibanShelf({
-    layout, items, resources, seibanOrder, visibleSeibans, category, includeAllSeibans, enteredOnly,
+    layout, reads, items: items ?? reads?.shelfItems(), resources, seibanOrder, visibleSeibans, category, includeAllSeibans, enteredOnly,
     completedAll, blinking: beacons?.ids, promoted: beacons?.promoted
-  }, previous.current) : undefined, [layout, items, resources, seibanOrder, visibleSeibans, category, includeAllSeibans,
+  }, previous.current) : undefined, [layout, reads, items, resources, seibanOrder, visibleSeibans, category, includeAllSeibans,
     enteredOnly, completedAll, beacons?.ids, beacons?.promoted, enabled]);
   useLayoutEffect(() => { previous.current = snapshot; }, [snapshot]);
   return snapshot?.columns ?? EMPTY_COLUMNS;
@@ -87,7 +109,7 @@ export function useStableSeibanColors(incomingColors: Map<string, string> | unde
 
 type Item = GrindingPlanningBoardItem;
 type ShelfInput = {
-  layout: GanttLayout; items?: readonly Item[]; resources: readonly string[]; seibanOrder: readonly string[];
+  layout: GanttLayout; reads?: GanttReads; items?: readonly Item[]; resources: readonly string[]; seibanOrder: readonly string[];
   visibleSeibans: VisibleSeibans; category?: 'grinding' | 'cutting' | 'all'; includeAllSeibans: boolean; enteredOnly: boolean;
   completedAll: readonly Item[]; blinking?: ReadonlySet<string>; promoted?: readonly string[];
 };
@@ -149,7 +171,7 @@ export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): 
   const barBuckets = shelfBuckets(previous?.bars, sameBar);
   const sameBars = (a?: GanttBar[], b?: GanttBar[]) => a === b || Boolean(a && b && a.length === b.length &&
     a.every((bar, i) => bar === b[i] || sameBar(bar, b[i]!)));
-  const sameLayout = old && sameBars(old.layout.forwardQueue, layout.forwardQueue) && (old.layout.groups === layout.groups ||
+  const sameLayout = input.reads ? !!old?.reads : old && !old.reads && sameBars(old.layout.forwardQueue, layout.forwardQueue) && (old.layout.groups === layout.groups ||
     (old.layout.groups.length === layout.groups.length && layout.groups.every((group, i) => {
       const prior = old.layout.groups[i]!;
       return group.rows === prior.rows || (group.rows.length === prior.rows.length && group.rows.every((row, j) => sameBars(row.bars, prior.rows[j]!.bars)));
@@ -162,7 +184,7 @@ export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): 
       if (!items && !reuseMembers) memberBuckets.add(bar.item.fseiban, bar.item);
     }
   }
-  if (!sameLayout || (!items && !reuseMembers)) {
+  if (!input.reads && (!sameLayout || (!items && !reuseMembers))) {
     for (const group of layout.groups) for (const row of group.rows) visit(row.bars);
     if (layout.forwardQueue) visit(layout.forwardQueue);
   }
@@ -208,7 +230,7 @@ export function updateSeibanShelf(input: ShelfInput, previous?: ShelfSnapshot): 
       if (!sameLeads(ids, blinking, promoted, old?.blinking, old?.promoted)) dirty.add(key);
     }
   }
-  const rebuild = !sameConditions || dirty.size > Math.max(32, positions.size / 2);
+  const rebuild = !sameConditions || !!old?.reads !== !!input.reads || dirty.size > Math.max(32, positions.size / 2);
   const next = new Map<string, SeibanShelfColumn>();
   for (const key of positions.keys()) {
     let column = rebuild || dirty.has(key) ? undefined : prior.get(key);
