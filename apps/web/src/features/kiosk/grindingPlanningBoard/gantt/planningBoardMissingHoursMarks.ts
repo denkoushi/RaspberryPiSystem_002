@@ -12,6 +12,18 @@ type WorkingStart = (resource: string, time: number) => number;
 type Placement = { row: GanttRow; marks: MissingHoursMark[]; delta: number; lastEnd: number; tail?: number };
 const cache = new WeakMap<GanttBar[], Placement>();
 
+export const laterOrder = (due: string | null, orderDue: string | null) => !!due && (!orderDue || orderDue > due);
+
+export function missingHoursMark(bar: NormalGanttBar, hasOrders: boolean, anchor: number | null | undefined, tail: () => number): MissingHoursMark {
+  // A lane without orders has nothing to line up with: keep the place, only draw it as a tag.
+  const end = !hasOrders ? bar.start! : anchor ?? tail();
+  const mark: MissingHoursMark = { ...bar, missingHoursMark: true, start: end, end, segments: [],
+    ...forwardLateness(end, bar.due ? dateToDay(bar.due) : null) };
+  delete mark.waitFrom;
+  delete mark.predecessorEnd;
+  return mark;
+}
+
 function placeRow(row: GanttRow, resource: string, workingStart: WorkingStart): Placement | undefined {
   const cached = cache.get(row.bars);
   if (cached && (cached.tail === undefined || cached.tail === workingStart(resource, cached.lastEnd))) return cached;
@@ -25,15 +37,10 @@ function placeRow(row: GanttRow, resource: string, workingStart: WorkingStart): 
   const marks = missing.map((bar): MissingHoursMark => {
     let anchor: GanttBar | undefined;
     if (bar.due) for (const order of orders) {
-      if ((!order.due || order.due > bar.due) && (!anchor || order.start! < anchor.start!)) anchor = order;
+      if (laterOrder(bar.due, order.due) && (!anchor || order.start! < anchor.start!)) anchor = order;
     }
-    // A lane without orders has nothing to line up with: keep the place, only draw it as a tag.
-    const end = !orders.length ? bar.start! : anchor?.start ?? (tail ??= workingStart(resource, lastEnd));
-    const lateness = forwardLateness(end, bar.due ? dateToDay(bar.due) : null);
-    delta += Number(lateness.tone === 'late') - Number(bar.tone === 'late');
-    const mark: MissingHoursMark = { ...bar, missingHoursMark: true, start: end, end, segments: [], ...lateness };
-    delete mark.waitFrom;
-    delete mark.predecessorEnd;
+    const mark = missingHoursMark(bar, !!orders.length, anchor?.start, () => tail ??= workingStart(resource, lastEnd));
+    delta += Number(mark.tone === 'late') - Number(bar.tone === 'late');
     const bucket = before.get(anchor) ?? [];
     bucket.push(mark);
     before.set(anchor, bucket);

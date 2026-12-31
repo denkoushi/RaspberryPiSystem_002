@@ -140,9 +140,14 @@ export function planningBoardGanttResourceGroup(layout: GanttLayout, resource?: 
 export function planningBoardLaneResources(layout: GanttLayout): string[] {
   return layout.groups.flatMap((group) => group.resource ? [group.resource] : []);
 }
+export const forwardLayoutEnd = (today: number, scale: number, lastEnd: number) =>
+  Math.min(today + 400, Math.max(today + scale + 2, Math.ceil(lastEnd) + 1));
+export const forwardCompletedOnly = (options: Pick<GanttLayoutOptions, 'items' | 'testBars'>, scheduled: number) =>
+  (options.items.length > 0 || (options.testBars?.length ?? 0) > 0) && scheduled === 0;
+export const drawnForwardBar = (bar: GanttBar) => bar.unknown || Boolean(bar.segments?.length);
 export function planningBoardVisibleBars(layout: GanttLayout): GanttBar[] {
   return layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars
-    .filter((bar) => layout.mode === 'forward' ? bar.unknown || Boolean(bar.segments?.length) : bar.end != null)));
+    .filter((bar) => layout.mode === 'forward' ? drawnForwardBar(bar) : bar.end != null)));
 }
 
 export type GanttLayoutOptions = {
@@ -518,9 +523,9 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   markOperationSplitBars([...bars, ...(forwardQueue ?? [])], options.items);
   capture?.({ stored, mixedLanes, blocks, allLanes, lanes, predecessors, scheduled, bars, parts, countingHeads });
   return { groups, start: bars.reduce((start, bar) => bar.start == null ? start : Math.min(start, Math.floor(bar.start)), today), today, now, mode: 'forward', overlapCount: 0, forwardQueue,
-    end: Math.min(today + 400, Math.max(today + scale + 2, ...bars.map((bar) => Math.ceil(bar.end!) + 1))),
+    end: forwardLayoutEnd(today, scale, Math.max(...bars.map((bar) => bar.end!))),
     lateCount: bars.filter((bar) => bar.tone === 'late').length,
-    completedOnly: (options.items.length > 0 || (options.testBars?.length ?? 0) > 0) && mixed.length === 0 };
+    completedOnly: forwardCompletedOnly(options, mixed.length) };
 }
 
 export function scheduleForward(

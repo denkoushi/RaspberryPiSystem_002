@@ -5,10 +5,12 @@ import { WEEKDAYS } from './planningBoardGanttLayout';
 
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
 
+export const compareForwardStarts = (a: number, b: number) => a - b;
+
 export function forwardQueueWindow(layout: GanttLayout, hovered: GanttBar) {
   const scheduled = layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))
     .filter((bar) => bar.resource === hovered.resource && !bar.item.isCompleted && bar.start != null)
-    .sort((a, b) => a.start! - b.start!);
+    .sort((a, b) => compareForwardStarts(a.start!, b.start!));
   const saved = layout.forwardQueue?.filter((bar) => bar.resource === hovered.resource && !bar.item.isCompleted);
   const byId = new Map(saved?.map((bar) => [bar.item.itemId, bar]));
   const queue = saved ? mergeVisibleResourceOrder(saved.map((bar) => bar.item.itemId), scheduled.map((bar) => bar.item.itemId))

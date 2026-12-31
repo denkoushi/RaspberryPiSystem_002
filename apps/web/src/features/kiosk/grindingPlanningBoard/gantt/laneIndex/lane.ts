@@ -12,7 +12,7 @@ export type Compare = (a: Entry, b: Entry) => number;
 type Alternate = ReturnType<typeof laneAlternation>;
 export type Lane = {
   machine: Machine; raw?: Tree; tree?: Tree; first?: Entry; compare: Compare;
-  checked: Entry[]; turns: Map<Entry, number>; upstream: Map<string, number>;
+  checked: Entry[]; turns: ReturnType<typeof turnsFor>; upstream: Map<string, number>;
 };
 type Change = { remove: Entry[]; add: Entry[] };
 export const changes = (): Change => ({ remove: [], add: [] });
@@ -43,8 +43,9 @@ export function rankOf(lane: Lane, entry: Entry, stats: Stats) {
 
 function turnsFor(checked: Entry[], resource: string, alternate: Alternate) {
   const byItem = new Map(checked.map(row => [row.item, row]));
-  const order = alternate?.([...byItem.keys()], resource) ?? [];
-  return new Map(order.map((item, i) => [byItem.get(item)!, i]));
+  const items = [...byItem.keys()];
+  const order = alternate?.(items, resource) ?? items;
+  return Object.assign(new Map(order.map((item, i) => [byItem.get(item)!, i] as const)), { reordered: order !== items });
 }
 
 function links(map: Map<string, number>, row: Entry, delta: number) {

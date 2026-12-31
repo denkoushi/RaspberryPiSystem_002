@@ -14,6 +14,7 @@ import { sameGanttValue } from '../planningBoardGanttSharing';
 
 import { workClock } from './clock';
 import { bulk, changes, rankOf, updateLane } from './lane';
+import { queries } from './queries';
 import { build, counts, edit, entries, locate } from './tree';
 import { reader } from './wait';
 
@@ -28,7 +29,7 @@ import type { GrindingPlanningBoardBar as Bar, GrindingPlanningBoardItem as Item
 export type Options = GanttLayoutOptions & { activeFseibans?: ReadonlySet<string> };
 type Version = Board & { groups: SeibanGroups; ids?: Tree; options: Options; setup: ReturnType<typeof unitSetupMinutesByResource> };
 type Result = { bars: IndexedBar[]; stats: Stats };
-export type LaneIndex = {
+export type LaneIndex = ReturnType<typeof queries> & {
   stats: Stats;
   update(options: Options, groups: SeibanGroups): LaneIndex;
   size(resource: string): number;
@@ -45,6 +46,7 @@ function expose(board: Version, stats: Stats): LaneIndex {
     return { bars: read(resource, request, cost), stats: cost };
   }
   return {
+    ...queries(board, read),
     stats,
     update: (options, groups) => version(options, groups, board),
     size: resource => board.lanes.get(resource)?.tree?.size ?? 0,

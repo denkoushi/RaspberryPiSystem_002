@@ -4,10 +4,10 @@ import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import { planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortMixedPlanningBoardLane, sortPlanningBoardResources } from '../sortGrindingPlanningBoardItems';
 
-import { laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
+import { alternateMovable, laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
 import { replayForwardReadiness } from './planningBoardForwardFillers';
 import { changeMembership, linkPart, lowerBound, positionOf, sortLanes } from './planningBoardForwardMembership';
-import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, forwardCompletedOnly, jstDay, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
 import { sameGanttValue } from './planningBoardGanttSharing';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
@@ -210,7 +210,7 @@ function alternateOrder(lane: Lane, change: Change, options: GanttLayoutOptions)
   if (!block.block.length) return mixed;
   const turns = known ? replace(block.block, before, item) : block.block;
   if (known) lane.block = { ...block, block: turns };
-  const movable = (bar: Bar) => movableAlternatePiece(bar, resource) && isVisibleByArrival(bar, !!options.arrivalFilterEnabled);
+  const movable = (bar: Bar) => alternateMovable(bar, resource, item => isVisibleByArrival(item, !!options.arrivalFilterEnabled));
   let order = mixed, checked = 0, unchecked = 0;
   for (let i = 0; i < mixed.length; i++) {
     if (!movable(mixed[i]!)) continue;
@@ -417,7 +417,7 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
     else groups.set(key, { ...group, rows: [{ ...row, bars: [], connectors: [] }] });
   }
   if (forwardQueue && forwardQueue.length !== offset) forwardQueue = forwardQueue.slice(0, offset);
-  const completedOnly = !!(options.items.length || options.testBars?.length) && !lanes.size;
+  const completedOnly = forwardCompletedOnly(options, lanes.size);
   return { ...previous, completedOnly, groups: [...groups.values()], start, end: Math.min(previous.today + 400, end), lateCount, forwardQueue };
 }
 
