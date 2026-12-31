@@ -6,6 +6,7 @@ import { isPlanningBoardItemOn, planningBoardItemResource } from '../planningBoa
 import { PlanningBoardSingleResourcePicker } from '../PlanningBoardSingleResourcePicker';
 import { PlanningBoardTestBarDialog } from '../PlanningBoardTestBarDialog';
 import { planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
+import { planningBoardPartKeySeiban } from '../sortGrindingPlanningBoardItems';
 import { usePersistedPlanningBoardPieceLinks } from '../usePersistedPlanningBoardPieceLinks';
 import { isPendingPlanningTestBar } from '../usePlanningBoardTestBars';
 
@@ -25,7 +26,7 @@ import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePlanningBoardChainPartChange } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
-import { planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf, useStableSeibanColors } from './usePlanningBoardSeibanShelf';
+import { mergeSeibanStarts, planningBoardSeibanStarts, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf, useStableSeibanColors } from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 import { shelfSelectionPreview } from './usePlanningBoardShelfInteraction';
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
@@ -155,7 +156,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const shelfMembers = useMemo(() => enteredOnly ? resourceMinutesItems.filter(item => !item.isCompleted &&
     isPlanningBoardItemOn(item, resources)) : resourceMinutesItems, [enteredOnly, resourceMinutesItems, resources]);
   const chainBars = useMemo(() => props.layout.mode === 'forward' && partKey && !props.pinMode && !selectedTestResource
-    ? (paneReads ? paneReads.flatMap(pane => pane.seiban(partKey.split('\0')[0]!).bars.filter(placedForwardBar)) : paneBars.flat())
+    ? (paneReads ? paneReads.flatMap(pane => pane.seiban(planningBoardPartKeySeiban(partKey)).bars.filter(placedForwardBar)) : paneBars.flat())
       .filter(isNormalGanttBar).filter(bar => bar.partKey === partKey)
       .sort((a, b) => comparePlanningBoardChainOrder(a.item, b.item)) : [],
   [paneBars, paneReads, partKey, props.layout.mode, props.pinMode, selectedTestResource]);
@@ -198,9 +199,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     [chainBars, partKey, focus, enteredPressedItemId, effectiveView, changeView, register]);
   const visibleSeibans = useMemo(() => {
     if (!paneReads) return planningBoardSeibanStarts(paneBars[0]!, null, paneBars[1]);
-    const starts = new Map<string, number>();
-    for (const pane of paneReads) for (const [id, start] of pane.seibanStarts().starts) starts.set(id, Math.min(starts.get(id) ?? Infinity, start));
-    return starts;
+    return mergeSeibanStarts(paneReads.map(pane => pane.seibanStarts().starts));
   }, [paneBars, paneReads]);
   const seibanColors = useStableSeibanColors(useMemo(() => {
     if (!props.colorBySeiban && !enteredOnly) return undefined;

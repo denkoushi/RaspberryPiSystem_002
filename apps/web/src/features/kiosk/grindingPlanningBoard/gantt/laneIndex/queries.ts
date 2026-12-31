@@ -2,7 +2,7 @@ import { planningBoardSeibanRows } from '../../planningBoardSeibanGroups';
 import { planningBoardResourceMatches } from '../../planningBoardTwoMachine';
 import { sortPlanningBoardResources } from '../../sortGrindingPlanningBoardItems';
 import { forwardCompletedOnly, forwardLayoutEnd, pendingForwardBar } from '../planningBoardGanttLayout';
-import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
+import { mergeSeibanStarts, planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
 import { column } from './columns';
 import { rankOf } from './lane';
@@ -154,12 +154,9 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
       return { bars: sorted(visible, order), forwardQueue: options.arrivalFilterEnabled ? sorted(saved, keys) : undefined };
     }),
     seibanStarts: (resource?: string | null) => measure((): { starts: PlanningBoardSeibanStarts } => {
-      const starts = new Map<string, number>();
-      for (const key of displayed(resources())) {
-        if (!lanes.has(key) || (resource && key !== resource && !planningBoardResourceMatches(resource, key))) continue;
-        for (const [id, time] of laneStarts(key)) starts.set(id, Math.min(starts.get(id) ?? Infinity, time));
-      }
-      return { starts };
+      const keys = displayed(resources()).filter(key =>
+        lanes.has(key) && (!resource || key === resource || planningBoardResourceMatches(resource, key)));
+      return { starts: mergeSeibanStarts(keys.map(laneStarts)) };
     })
   };
 }

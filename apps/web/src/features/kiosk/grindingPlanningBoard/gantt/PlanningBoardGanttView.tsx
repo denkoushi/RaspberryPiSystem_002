@@ -13,6 +13,7 @@ import { grabbedMountOf } from '../planningBoardPageModel';
 import { PlanningBoardPiecesContext } from '../PlanningBoardPiecePopover';
 import { usePlanningBoardPlacementByPart, usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 import { PlanningBoardTestBarStrip } from '../PlanningBoardTestBarStrip';
+import { planningBoardPartKeySeiban } from '../sortGrindingPlanningBoardItems';
 import { usePlanningBoardFillRowHeight } from '../usePersistedPlanningBoardFillHeight';
 import { usePersistedPlanningBoardPieceLinks } from '../usePersistedPlanningBoardPieceLinks';
 import { usePlanningBoardPaneOrder } from '../usePlanningBoardPaneOrder';
@@ -28,7 +29,7 @@ import { PlanningBoardForwardLaterQueue } from './PlanningBoardForwardLaterQueue
 import { PlanningBoardForwardQueuePopover, type ForwardQueueHandle } from './PlanningBoardForwardQueuePopover';
 import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
-import { isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
+import { forwardLayoutEnd, isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { currentBarLookup, lateLaneBars, placedForwardBar, planningBoardGanttReads } from './planningBoardGanttReads';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sameGanttDetails, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
@@ -227,10 +228,9 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const dayWidth = Math.max(1, viewportWidth - labelWidth) / (scale === 1 ? ONE_DAY_VISIBLE_DAYS : scale); const origin = nextWorkingStart(layout.now ?? layout.today, singleHours, singlePauses);
   const foldedEnd = useMemo(() => {
     if (!singleGroup) return null;
-    if (reads) return Math.min(axis.end, Math.max(layout.today + 3, Math.ceil(reads.lastEnd(singleGroup.resource!).end ?? layout.today) + 1));
-    let end = layout.today + 3;
-    for (const row of singleGroup.rows) for (const bar of row.bars) end = Math.max(end, Math.ceil(bar.end ?? layout.today) + 1);
-    return Math.min(axis.end, end);
+    let last = reads?.lastEnd(singleGroup.resource!).end ?? layout.today;
+    if (!reads) for (const row of singleGroup.rows) for (const bar of row.bars) last = Math.max(last, bar.end ?? layout.today);
+    return Math.min(axis.end, forwardLayoutEnd(layout.today, 1, last));
   }, [singleGroup, layout.today, axis.end, reads]);
   const foldedWindows = useMemo(() => foldedEnd == null ? [] : buildSingleResourceWindows(origin, foldedEnd, scale, singleHours, singlePauses),
     [foldedEnd, origin, scale, singleHours, singlePauses]);
@@ -310,7 +310,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const enteredPressedItemId = sharedChain?.enteredPressedItemId ?? null;
   useLayoutEffect(() => setCurrentItemId(null), [enteredPressedItemId]);
   const pieceRanges = usePlanningBoardPieceRanges(chainItems ?? resourceMinutesItems, sourceLayout);
-  const chain = useMemo(() => forward && focusedPartKey ? (reads?.seiban(focusedPartKey.split('\0')[0]!).bars ??
+  const chain = useMemo(() => forward && focusedPartKey ? (reads?.seiban(planningBoardPartKeySeiban(focusedPartKey)).bars ??
     layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars)))
     .filter(isNormalGanttBar).filter((bar) => !bar.item.standardHoursMissing && bar.partKey === focusedPartKey).sort(compareChainStripBars) : EMPTY_CHAIN, [forward, layout, focusedPartKey, reads]);
   const stripChain = useMemo(() => forward && focusedPartKey ? planningBoardChainStripBars(chain, chainItems, focusedPartKey, chainAllocation) : EMPTY_CHAIN, [forward, focusedPartKey, chain, chainItems, chainAllocation]);
