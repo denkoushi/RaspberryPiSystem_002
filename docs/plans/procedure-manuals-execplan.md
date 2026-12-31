@@ -346,8 +346,8 @@ This ExecPlan is a living document and must be maintained according to `.agent/P
   Rationale: オーナー決定。将来の変換先変更を現行の取込・保存・紐づけから分離する。
 - Decision: Webは既存AxiosのBearer/端末キーヘッダーでMP4をBlob取得し、再生終了でObject URLを解放する。APIは単一bytes Rangeの206/416を提供する。
   Rationale: ネイティブvideoのsrcは認証ヘッダーを送れない。V1の短いSD動画ではBlob取得が既存の保護画像と同じ認証を保ち、シークは取得済みBlob内で動作する。
-- Decision: 原本を共有する全取込・削除を保存キーのPostgreSQL advisory lockで直列化し、最後の原本参照がなくなってから削除する。READYを先にcommitし、原本後処理の失敗では利用可能な動画を再試行へ戻さない。
-  Rationale: 同じ動画を複数メールで受け取ったときの欠落を防ぐ。変換全体にも共通排他を置き、リーダースケジューラーと取込直後の起動を含め同時1件にする。
+- Decision: 新規の動画原本はメールの添付ごとに保存先を分け、同じ添付の再試行だけで再利用する。旧版の共有原本は最後の参照がなくなってから削除する。READYを先にcommitし、原本後処理の失敗では利用可能な動画を再試行へ戻さない。
+  Rationale: 参照解除の確定後に削除が遅れても、別メールで受け取った同じ動画の原本を消さない。変換全体にも共通排他を置き、リーダースケジューラーと取込直後の起動を含め同時1件にする。
 - Decision: 改版下書きへページ動画リンクを複製し、下書き破棄ではその下書きのリンクだけを同じ文書transactionで除去する。1秒以下の動画のposterは中間フレームを使う。
   Rationale: 公開版のリンクを保持しつつ従来の改版・破棄を継続する。短い動画でもposter生成が空出力にならないようにする。
   Date/Author: 2026-10-05 / Codex。
@@ -525,7 +525,7 @@ The API files above (except the untouched existing integration-test WIP), `apps/
 
 映像から場面の区切りと字幕の案を自動で作る機能は、別の計画 [作業動画の自動編集](./procedure-video-auto-edit-execplan.md) で扱う。
 
-V1は専用素材メールからMP4/MOV/3GP/M4V(非inline、25 MB以下)を取り込み、独立したProcedureVideoとしてPENDINGへ保存する。既存素材と同じ添付名・part IDのハッシュによる重複キー、送信元ドメイン、未読再試行を維持する。動画だけ保存できたメールもゴミ箱へ移す。原本はprocedure-videos/incoming/<sha256>/originalを共有する。
+V1は専用素材メールからMP4/MOV/3GP/M4V(非inline、25 MB以下)を取り込み、独立したProcedureVideoとしてPENDINGへ保存する。既存素材と同じ添付名・part IDのハッシュによる重複キー、送信元ドメイン、未読再試行を維持する。動画だけ保存できたメールもゴミ箱へ移す。新規原本は `procedure-videos/incoming/<sha256>/<gmailDedupeKeyのSHA-256>/original` に保存する。既存原本は記録済みのパスで読み出す。
 
 Pi5のffprobeで60秒以下を確認し、音声なし・長辺640・縦横比維持・H.264 MP4(30fps、CRF28、faststart)とJPEG posterへ変換する。既定autorotationを維持する。procedure-video-transcoder.port.tsのprobe/transcodeを将来の差し替え口にするが、DGX接続は実装しない。1分間隔の共通リーダースケジューラーと取込直後の起動から最古のPENDINGを1件処理する。条件付きclaimと全worker排他で同時1件、停止したPROCESSINGは排他取得後に回復する。一般失敗は3回までPENDINGへ戻し、4回目にFAILED。TOO_LONGとFFMPEG_UNAVAILABLEは即FAILED、手動retryはattemptsを0へ戻す。出力とposterは変換MP4のsha256ディレクトリへ保存し、最後の参照を終えた原本を削除する。
 

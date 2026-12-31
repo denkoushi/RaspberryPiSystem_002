@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { sha256Hex } from '../../lib/sha256.js';
 import { logger } from '../../lib/logger.js';
 import { FfmpegProcedureVideoTranscoderAdapter } from './ffmpeg-procedure-video-transcoder.adapter.js';
 import type { ProcedureVideoTranscoderPort } from './procedure-video-transcoder.port.js';
@@ -73,7 +74,9 @@ export class ProcedureVideoService {
   ) {}
 
   async ingest(video: ProcedureMaterialVideo, common: { gmailMessageId: string; fromEmail: string | null; subjectHint: string | null; receivedAt: Date }): Promise<boolean> {
-    const sourceStorageKey = `procedure-videos/incoming/${video.sha256}/original`;
+    // A previous message may still be deleting its original after commit. Only retries of this attachment share a path.
+    const attachment = sha256Hex(video.gmailDedupeKey);
+    const sourceStorageKey = `procedure-videos/incoming/${video.sha256}/${attachment}/original`;
     try {
       return await runAssemblyTransaction(async (tx) => {
         await lockByTextKey(tx, sourceStorageKey);
