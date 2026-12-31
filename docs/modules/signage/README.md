@@ -592,7 +592,7 @@ model SignageEmergency {
 - **watchdog**: `signage-lite-watchdog.timer`が1分間隔で画像更新を監視
   - 2分以上更新されていない場合、`signage-lite-update.service`を実行
   - 復旧しない場合は`signage-lite.service`を再起動
-- **日次再起動**: `signage-daily-reboot.timer`が毎日深夜3時に自動再起動
+- **週次再起動**: `signage-daily-reboot.timer`が毎週火曜の深夜3時に自動再起動
   - メモリリークや累積エラーのリセット
   - 再起動後は`signage-lite.service`が自動起動（`enabled=true`保証）
 
@@ -612,7 +612,7 @@ model SignageEmergency {
 
 - **再起動後の画像**: tmpfsのため再起動後は画像が消える。初回起動時にサーバーから取得する（ネットワーク未接続時は表示できない）
 - **watchdogの確認**: `systemctl status signage-lite-watchdog.timer`で動作確認
-- **日次再起動の確認**: `systemctl status signage-daily-reboot.timer`で動作確認
+- **週次再起動の確認**: `systemctl status signage-daily-reboot.timer`で動作確認
 
 ### デプロイ時の注意事項
 

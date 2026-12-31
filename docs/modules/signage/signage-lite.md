@@ -43,7 +43,7 @@ signage-lite-update.timer(30 秒ごと)
 signage-lite.service
    └ signage-display.sh が feh で current.jpg を全画面表示(ファイルの更新を検知して自動で再読込)
 signage-lite-watchdog.timer(1 分ごと)  … 更新の停止を検知して自動復旧
-signage-daily-reboot.timer(毎日 3:00)  … 日次の再起動
+signage-daily-reboot.timer(火曜 3:00)  … 週次の再起動
 ```
 
 ### 3.1 画像の取得(signage-update.sh)
