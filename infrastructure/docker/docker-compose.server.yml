@@ -25,6 +25,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-borrow_return}
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres-superuser-password
+      # db-start-guard.sh 用。空から作るときだけ実行時に 1 を渡す(.env には書かない)。
+      POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB: ${POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB:-0}
     volumes:
       - db-data-pg18:/var/lib/postgresql
       - type: bind

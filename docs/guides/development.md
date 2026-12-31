@@ -85,8 +85,8 @@ cp clients/nfc-agent/.env.example clients/nfc-agent/.env
 ### 4. データベースのセットアップ
 
 ```bash
-# Docker Composeでデータベースを起動
-docker compose -f infrastructure/docker/docker-compose.server.yml up -d db
+# Docker Composeでデータベースを起動(初回はDBが空なので許可を付ける)
+POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB=1 docker compose -f infrastructure/docker/docker-compose.server.yml up -d db
 
 # マイグレーションを実行
 cd apps/api
@@ -203,6 +203,7 @@ Webアプリケーションは`http://localhost:5173`で起動します。
    # 1. データベースを起動（ローカル開発用にポートを公開）
    cd /path/to/RaspberryPiSystem_002
    # docker-compose.server.ymlでdbのportsを有効化（ローカル開発時のみ）
+   # DBを空から作るときだけ、次の行の先頭に POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB=1 を付ける
    docker compose -f infrastructure/docker/docker-compose.server.yml up -d db
    
    # 2. 環境変数を設定（必要に応じて）

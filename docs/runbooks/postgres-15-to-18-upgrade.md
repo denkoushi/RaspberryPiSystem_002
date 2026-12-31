@@ -35,9 +35,9 @@ last_verified: 2026-10-30
   旧 `db-data` の宣言を残す。
 - **Dockerfile.apiの `postgresql-client-15`（APIバックアップのpg_dump）は切替PRまでに18へ更新する。**
   pg_dump 18はpg15サーバーも扱えるため、先行更新してよい。
-- pg18のPGDATAはイメージの環境変数を使う。ガードは新PGDATAに `PG_VERSION` がなく、
-  旧PGDATAにある場合に初期化を拒否する。`POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB=1` は
-  意図した新規初期化だけの明示的な例外であり、移行時は設定しない。
+- pg18のPGDATAはイメージの環境変数を使う。ガードはPGDATAに `PG_VERSION` がなければ
+  起動を拒否する（旧データの有無は見ない）。`POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB=1` は
+  意図した新規作成だけで実行時に付ける例外であり、`.env` には書かず、移行時は設定しない。
 - DBサイズの2倍＋ダンプ見積り分（スクリプトでは保守的にDBサイズ1個分）を、
   作業ディレクトリとDocker rootの両方に確保する。既存データのある移行先は使用できない。
 - globalsダンプはロールのパスワードハッシュを含む。作業ディレクトリは0700、ファイルは0600。
@@ -199,7 +199,7 @@ Macに置いた本番データの試し移行用コピーは、必要な保全�
 作り直すまでは、ほかの手順で `db` を `up` しない（例: `scripts/server/pi5-replication.sh apply` は予定外の時間に作り直す）。
 
 1. 業務外の時間に、Pi5 の `/opt/RaspberryPiSystem_002` で作り直す前に確かめる。新データのボリューム名が
-   `docker_db-data-pg18` であること（違うと空のボリュームで起動し得る）と、複製の印 `config/pi5-replication-primary`
+   `docker_db-data-pg18` であること（違うと空のボリュームになり、起動ガードが拒否して `db` が起動しない）と、複製の印 `config/pi5-replication-primary`
    が無いこと（あれば複製用の重ね書きも使う手順に変える）。
 
    ```bash
