@@ -1,6 +1,8 @@
 import { enrichLocalPurchaseRows, snapNativeSlip, unpackBasePurchase, unpackPlacement, unpackPurchase, unpackSchedule, verifySlipMatch } from '@raspi-system/slip-match-core';
 import { openDB } from 'idb';
 
+import { createReopeningDb, isClosedConnection } from '../../../lib/reopeningIndexedDb';
+
 import type { DatasetVersion, LocalPlacementRow, LocalPurchaseRow, MobileDataVersions, ProductionScheduleLookupRow,
   BasePurchaseTuple, PlacementTuple, ScheduleTuple, PlacementsSnapshot, MobilePurchaseSnapshot, PurchaseEnrichmentSnapshot, ScheduleSnapshot, SlipPairMatchInput } from '@raspi-system/slip-match-core';
 import type { DBSchema, IDBPDatabase, IDBPObjectStore } from 'idb';
@@ -37,7 +39,6 @@ const writeRowsLimit = () => (globalThis.navigator?.locks ? 250 : 0xffffffff);
 const ordered = <T extends { ordinal: number }>(rows: T[]) => rows.sort((a, b) => a.ordinal - b.ordinal);
 
 export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
-  let dbPromise: Promise<IDBPDatabase<LocalDb> | null> | undefined;
   const versions: Versions = {};
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((listener) => listener());
@@ -105,8 +106,9 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       });
     }
   }
-  function openLocalDb() {
-    dbPromise ??= typeof indexedDB === 'undefined' ? Promise.resolve(null) : openDB<LocalDb>(name, 5, {
+  let hasOpened = false;
+  const withDb = createReopeningDb<LocalDb>(async (release) => {
+    const opening = openDB<LocalDb>(name, 5, {
       upgrade(database, oldVersion, _newVersion, tx) {
         if (oldVersion < 1) {
           database.createObjectStore('metadata');
@@ -140,22 +142,33 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
           tx.objectStore('stagingPlacements').createIndex('manufacturingOrderBarcodeRaw', 'manufacturingOrderBarcodeRaw');
         }
       },
+      terminated: release,
       // A newer build upgrading the schema must not wait on this tab; reopen on the next read.
-      blocking() { const current = dbPromise; dbPromise = undefined; void current?.then((database) => database?.close()); }
-    }).then(async (database) => {
-      try { await refreshPointers(database); } catch {
-        for (const kind of ['purchase', 'schedule', 'placements'] as const) setLiveStore(kind, kind);
-      }
-      return database;
-    }).catch(() => null);
-    return dbPromise;
-  }
-  async function db(waitForPointer = true) {
-    const database = await openLocalDb();
-    if (waitForPointer) await pointerUpdate;
-    // Another tab or store instance may have flipped a buffer since this one cached its pointers.
-    if (database) await refreshPointers(database).catch(() => undefined);
+      blocking() { release(); void opening.then((database) => database.close()); }
+    });
+    const database = await opening;
+    hasOpened = true;
+    try { await refreshPointers(database); } catch {
+      for (const kind of ['purchase', 'schedule', 'placements'] as const) setLiveStore(kind, kind);
+    }
     return database;
+  });
+  async function db(waitForPointer = true) {
+    if (typeof indexedDB === 'undefined') return null;
+    try {
+      return await withDb(async (database) => {
+        if (waitForPointer) await pointerUpdate;
+        // Another tab or store instance may have flipped a buffer since this one cached its pointers.
+        try { await refreshPointers(database); } catch (error) {
+          if (isClosedConnection(error)) throw error;
+        }
+        return database;
+      });
+    } catch (error) {
+      // Memory only stands in for storage that never opened; otherwise an edit made there would miss the stored rows.
+      if (hasOpened) throw error;
+      return null;
+    }
   }
   function index<T>(rows: T[], key: (row: T) => string) {
     const map = new Map<string, T[]>();
@@ -164,22 +177,22 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
   }
   const store = {
     async readFeatureData<T>(key: string): Promise<T | undefined> {
-      const entry = await (await openLocalDb())?.get('metadata', `feature:${key}`);
+      const entry = await (await db(false))?.get('metadata', `feature:${key}`);
       return entry && 'featureData' in entry ? entry.featureData as T : undefined;
     },
     async writeFeatureData(key: string, value: unknown) {
-      const database = await openLocalDb();
+      const database = await db(false);
       if (!database) throw new Error('端末の保存領域を使えません。');
       await database.put('metadata', { featureData: value }, `feature:${key}`);
     },
     async listFeatureDataKeys(prefix: string): Promise<string[]> {
-      const database = await openLocalDb();
+      const database = await db(false);
       if (!database) return [];
       const keys = await database.getAllKeys('metadata', IDBKeyRange.bound(`feature:${prefix}`, `feature:${prefix}￿`));
       return keys.map((key) => String(key).slice('feature:'.length));
     },
     async removeFeatureData(key: string, matches: (value: unknown) => boolean) {
-      const database = await openLocalDb();
+      const database = await db(false);
       if (!database) return;
       const tx = database.transaction('metadata', 'readwrite');
       const storageKey = `feature:${key}` as const;
