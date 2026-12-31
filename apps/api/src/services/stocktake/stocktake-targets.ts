@@ -16,7 +16,6 @@ import {
 
 import { Prisma } from '@prisma/client';
 
-import { lockByTextKey } from '../../lib/advisory-lock.js';
 import { ApiError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { findHaizenStocktakePart } from '../mobile-placement/haizen-overview.service.js';
@@ -136,7 +135,7 @@ export async function setStocktakeShelf(targetId: string, shelfCodeRaw: string |
     return toTargetDto(target, shelfName);
   }
   const target = await prisma.$transaction(async tx => {
-    await lockByTextKey(tx, stocktakePartLockKey(current));
+    await lockStocktakeParts(tx, [current]);
     const merged = await mergeSamePartRows(tx, targetId, current, shelfCodeRaw);
     return tx.stocktakeTarget.update({ where: { id: targetId }, data: { ...data, ...merged }, include: { photos: photoMetadata } });
   }, { isolationLevel: 'ReadCommitted' });
@@ -343,7 +342,7 @@ async function stocktakeSlipData(target: Pick<StocktakeTargetDto, 'fseiban' | 'f
 }
 
 // 取り込み済みの同じ部品があれば、その一覧の値と並び順を引き継いで隣に並べる
-async function listFieldsForPart(part: PartPair, db: Pick<Prisma.TransactionClient, 'stocktakeTarget'> = prisma) {
+async function listFieldsForPart(part: PartPair, db: Pick<Prisma.TransactionClient, 'stocktakeTarget'>) {
   const rows = await db.stocktakeTarget.findMany({
     where: { listed: true, fseiban: partPairWhere(part).fseiban },
     select: { fseiban: true, fhincd: true, machineName: true, partName: true, quantity: true, sortOrder: true }, orderBy: targetOrder
@@ -354,8 +353,15 @@ async function listFieldsForPart(part: PartPair, db: Pick<Prisma.TransactionClie
   return { machineName, partName, quantity, sortOrder, listed: true };
 }
 
-export const stocktakePartLockKey = (pair: PartPair) =>
-  'stocktake-target:' + JSON.stringify(stocktakePartMatchKey(pair));
+const PART_LOCK_SLOTS = 1024;
+
+// 棚付き登録と取り込みで同じ鍵を使う。件数にかかわらず全ての鍵を番号順に一度で取る。
+export async function lockStocktakeParts(tx: Prisma.TransactionClient, parts: readonly PartPair[]) {
+  const keys = parts.map(part => JSON.stringify(stocktakePartMatchKey(part)));
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('stocktake-target'), slot)
+    FROM (SELECT DISTINCT (hashtextextended(k, 0) & ${PART_LOCK_SLOTS - 1})::int AS slot
+      FROM unnest(${keys}::text[]) AS k ORDER BY slot) AS part_locks`;
+}
 
 export function findMatchingStocktakeTarget<T extends Pick<StocktakeTargetDto, 'fseiban' | 'fhincd'>>(targets: T[], part: PartPair) {
   return stocktakeSamePartTargets(targets, part)[0];
@@ -392,7 +398,7 @@ async function mergeSamePartRows(tx: Prisma.TransactionClient, targetId: string,
 async function newStocktakeTargetData(scheduled: (StocktakePart & { quantity?: number | null }) | null, slip: Slip | undefined, clientDeviceId: string) {
   const part = scheduled ?? { fseiban: null, fhincd: null };
   return {
-    sortOrder: 1_000_000, ...part, ...(scheduled ? await listFieldsForPart(scheduled) : {}), ...(slip ? await stocktakeSlipData(part, slip) : {}),
+    sortOrder: 1_000_000, ...part, ...(slip ? await stocktakeSlipData(part, slip) : {}),
     updatedByClientDeviceId: clientDeviceId
   };
 }
@@ -410,9 +416,8 @@ export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | 
     const part = await findSchedulePart(pair) ?? await findHaizenStocktakePart(shelfCodeRaw, pair);
     const data = part && await newStocktakeTargetData(part, slip, clientDeviceId);
     // 棚なしの行は別の棚からも選ばれるため、部品単位で直列化する。
-    const lockKey = stocktakePartLockKey(pair);
     return prisma.$transaction(async tx => {
-      await lockByTextKey(tx, lockKey);
+      await lockStocktakeParts(tx, [pair]);
       const existing = findMatchingStocktakeTarget(await tx.stocktakeTarget.findMany(lookup), pair);
       if (existing) return { target: toTargetDto(existing, shelfName), created: false };
       const unlinked = findMatchingStocktakeTarget(await tx.stocktakeTarget.findMany({
@@ -428,19 +433,22 @@ export async function createStocktakeTarget(pair: PartPair | null, slip: Slip | 
           return { target: toTargetDto(target, shelfName), created: false };
         }
       }
-      if (!data) throw partNotFound();
+      if (!part || !data) throw partNotFound();
       const target = await tx.stocktakeTarget.create({
-        data: { ...data, listed: false, shelfCodeRaw, shelfLinkedAt: new Date() },
+        data: { ...data, ...await listFieldsForPart(part, tx), listed: false, shelfCodeRaw, shelfLinkedAt: new Date() },
         include: { photos: photoMetadata }
       });
       return { target: toTargetDto(target, shelfName), created: true };
     }, { isolationLevel: 'ReadCommitted' });
   }
 
-  const target = await prisma.stocktakeTarget.create({
-    data: await newStocktakeTargetData(pair ? await requireSchedulePart(pair) : null, slip, clientDeviceId),
-    include: { photos: photoMetadata }
-  });
+  const part = pair ? await requireSchedulePart(pair) : null;
+  const data = await newStocktakeTargetData(part, slip, clientDeviceId);
+  const include = { photos: photoMetadata };
+  const target = part ? await prisma.$transaction(async tx => {
+    await lockStocktakeParts(tx, [part]);
+    return tx.stocktakeTarget.create({ data: { ...data, ...await listFieldsForPart(part, tx) }, include });
+  }, { isolationLevel: 'ReadCommitted' }) : await prisma.stocktakeTarget.create({ data, include });
   return { target: toTargetDto(target, null), created: true };
 }
 
@@ -461,7 +469,7 @@ export async function setStocktakePart(targetId: string, pair: PartPair, clientD
     actualSlipRaw ? resolveSlipPairs(actualSlipRaw, 'actual').then(pairs => matchesSlip(part, pairs)) : null
   ]);
   const updated = await prisma.$transaction(async tx => {
-    await lockByTextKey(tx, stocktakePartLockKey(part));
+    await lockStocktakeParts(tx, [part]);
     const { shelfCodeRaw } = await tx.stocktakeTarget.findUniqueOrThrow({ where: { id: targetId }, select: { shelfCodeRaw: true } });
     const fields = await mergeSamePartRows(tx, targetId, part, shelfCodeRaw) ?? await listFieldsForPart(part, tx);
     const { count } = await tx.stocktakeTarget.updateMany({

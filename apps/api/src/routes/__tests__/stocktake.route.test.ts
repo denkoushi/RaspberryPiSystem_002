@@ -265,6 +265,7 @@ describe('stocktake routes', () => {
     ];
     targets.push(...preserved);
     photos.push({ targetId: preserved[4].id, slot: 2, contentType: 'image/jpeg', bytes: jpeg, byteSize: jpeg.length, updatedAt: now });
+    mock.targetRowLock.mockResolvedValueOnce([{ acquired: true }]);
     expect((await app.inject({ method: 'DELETE', url: adminPath + '/targets', headers: admin })).json()).toEqual({ deleted: 1, unlisted: 5 });
     expect(targets.map(target => target.id)).toEqual(preserved.map(target => target.id));
     expect(targets.every(target => !target.listed)).toBe(true);
@@ -371,9 +372,9 @@ describe('stocktake routes', () => {
     const reply = await postShelfTarget();
     expect(reply.statusCode).toBe(200);
     expect(reply.json().id).toBe(targetId);
-    const [sql, key] = mock.executeRaw.mock.calls[0];
+    const [sql, , keys] = mock.executeRaw.mock.calls[0];
     expect(sql.join('')).toContain('pg_advisory_xact_lock');
-    expect(key).toBe('stocktake-target:' + JSON.stringify('A123456\0SG'));
+    expect(keys).toEqual([JSON.stringify('A123456\0SG')]);
     expect(mock.target.create).not.toHaveBeenCalled();
   });
 
