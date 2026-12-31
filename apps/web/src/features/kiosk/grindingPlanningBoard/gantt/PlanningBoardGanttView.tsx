@@ -30,7 +30,7 @@ import { PlanningBoardForwardQueuePopover, type ForwardQueueHandle } from './Pla
 import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
 import { forwardLayoutEnd, isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
-import { currentBarLookup, lateLaneBars, placedForwardBar, planningBoardGanttReads } from './planningBoardGanttReads';
+import { currentBarLookup, nextCountedLate, nextLayoutLate, placedForwardBar, planningBoardGanttReads, sameSchedule } from './planningBoardGanttReads';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sameGanttDetails, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
 import { PlanningBoardMountKeypadHost } from './PlanningBoardMountKeypadHost'; import { PlanningBoardNonconformityLongPress } from './PlanningBoardNonconformityLongPress';
@@ -159,8 +159,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   useEffect(() => {
     const pending = pendingMove.current;
     if (!pending || currentLayout === pending.layout) return;
-    const signature = (value: GanttLayout) => JSON.stringify([value.forwardQueue?.map((bar) => bar.item.itemId), value.groups.flatMap((group) => group.rows.flatMap((row) => row.bars.map((bar) => [bar.item.itemId, bar.resource, bar.start, bar.end])))]);
-    if (signature(currentLayout) === signature(pending.layout)) return;
+    if (sameSchedule(pending.layout, currentLayout)) return;
     pendingMove.current = null;
     for (const element of document.querySelectorAll<HTMLElement>(`[data-testid="planning-gantt-bar-${pending.id}"], [data-testid^="planning-gantt-bar-${pending.id}-segment-"], [data-testid="planning-forward-queue-card-${pending.id}"]`)) {
       element.animate?.([{ outline: '4px solid rgb(52 211 153)', outlineOffset: '2px' }, { outline: '4px solid transparent', outlineOffset: '6px' }], { duration: 850 });
@@ -176,7 +175,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   useLayoutEffect(() => { latestLayout.current = currentLayout; }, [currentLayout]);
   const [rowActions] = useState(() => planningBoardRowActions(latest, markMoved));
   // Dragging a machine name up or down reorders the lanes; the order is kept on this kiosk only.
-  const nextResources = sourceLayout.groups.every((group) => group.resource) ? sourceLayout.groups.map((group) => group.resource!) : [];
+  const nextResources = currentReads?.lanes().map(lane => lane.resource) ?? (sourceLayout.groups.every(group => group.resource) ? sourceLayout.groups.map(group => group.resource!) : []);
   const previousResources = useRef(nextResources);
   const laneResources = nextResources.length === previousResources.current.length && nextResources.every((resource, index) => resource === previousResources.current[index])
     ? previousResources.current : nextResources;
@@ -385,7 +384,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const leaveQueue = useLatestCallback(() => queuePopover.current?.hideSoon()); const closeQueue = useLatestCallback(() => queuePopover.current?.closeUnlessPinned());
   const headShift = usePlanningBoardHeadShiftDrag(headShiftState, { available: category !== 'grinding' && interaction.resourceView && Boolean(mount?.shiftHead), enabled: !interaction.disabled && !interaction.pinMode && !isPlanningBoardWriteBlocked(frozen, gate) && !(mount?.shiftDisabled ?? mount?.disabled), dayWidth, nowDay: layout.now ?? layout.today, viewport, itemOf: (bar) => currentBars.get(bar.item.itemId)?.item, onShift: mount?.shiftHead, canStart: (item) => !dragStore.get() && !completionPendingItemIds?.has(item.itemId) && gate.attemptLocal() }); const { palletRequest, tapBar } = usePlanningBoardMountDoubleTap({ mount, testBarControls, selectedTestId: showChain ? selectedTest?.itemId : undefined, completionPendingItemIds, category, resourceCategories, mode: layout.mode, latest, focusChain: forward ? focusChain : undefined, closed: forward && (!showChain || selectedTest !== null) });
   const flaggedIndex = useRef(-1); const previousSingleKey = useRef<string | null>(null); const previousAxis = useRef<{ start: number; dayWidth: number; scale: number; forward: boolean; homeKey: number; step: number; today: number } | null>(null);
-  const width = singleGroup ? Math.max(1, viewportWidth - labelWidth) : (axis.end - axis.start) * dayWidth; const insertionSlots = testBarInsertionMarkers ? planningBoardTestBarInsertionSlots({ groups: renderedGroups, singleGroup, resources: testBarInsertionMarkers.resources, barLocations, insertionLane: testBarControls?.insertionLane, dayWidth, nowLeft: ((layout.now ?? axis.start) - axis.start) * dayWidth }) : null; usePlanningBoardDayGoalPane({ groups: renderedGroups, foldedRows, elements: rowElements, viewport, dayWidth, labelWidth, width, start: axis.start, forward }, rowGeometryKey);
+  const width = singleGroup ? Math.max(1, viewportWidth - labelWidth) : (axis.end - axis.start) * dayWidth; const insertionSlots = testBarInsertionMarkers ? planningBoardTestBarInsertionSlots({ groups: renderedGroups, singleGroup, resources: testBarInsertionMarkers.resources, barLocations, insertionLane: testBarControls?.insertionLane, dayWidth, nowLeft: ((layout.now ?? axis.start) - axis.start) * dayWidth }) : null; usePlanningBoardDayGoalPane({ reads, groups: renderedGroups, foldedRows, elements: rowElements, viewport, dayWidth, labelWidth, width, start: axis.start, forward }, rowGeometryKey);
   const { window: ganttWindow, onScroll: updateWindow, measure: measureWindow } = usePlanningBoardGanttWindow(viewport, labelWidth, `${scale}:${dayWidth}:${width}`);
   const showHours = dayWidth >= HOUR_TICK_MIN_DAY_WIDTH;
   const hourTicks = scale === 1 ? EVERY_HOUR : HOUR_TICKS;
@@ -479,11 +478,10 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     measureWindow();
   }, scrollToNextLate: () => {
     const element = viewport.current;
-    const bars = reads ? (singleGroup ? lateLaneBars(reads, singleGroup.resource!).filter(bar => barRows.has(bar.item.itemId)) : layout.groups.flatMap(group => lateLaneBars(reads, group.resource!)))
-      : forward ? planningBoardVisibleBars(layout).filter((bar) => bar.tone === 'late' && (!singleGroup || barRows.has(bar.item.itemId))) : [];
-    if (!element || !bars.length) return;
-    flaggedIndex.current = (flaggedIndex.current + 1) % bars.length;
-    const bar = bars[flaggedIndex.current]!;
+    const visible = (candidate: GanttBar) => !singleGroup || barRows.has(candidate.item.itemId);
+    const bar = element && (reads ? nextCountedLate(reads, singleGroup ? [singleGroup.resource!] : reads.lanes().map(lane => lane.resource), flaggedIndex, visible)
+      : nextLayoutLate(layout, flaggedIndex, visible));
+    if (!element || !bar) return;
     const location = firstLocation(bar.item.itemId);
     const rowElement = rowElements.current.get(barRows.get(bar.item.itemId)!);
     const rect = ganttBarGeometry(location?.bar ?? bar, location?.start ?? axis.start, dayWidth, forward, false, singleMode, Number(rowElement?.dataset.ganttVerticalScale ?? 1));

@@ -5,6 +5,7 @@ import { updateKioskGrindingPlanningBoardMountTiming } from '../../../api/domain
 
 import { PlanningBoardGanttDisplay } from './gantt/PlanningBoardGanttDisplay';
 import { planningBoardLaneResources } from './gantt/planningBoardGanttLayout';
+import { planningBoardGanttReads } from './gantt/planningBoardGanttReads';
 import { PlanningBoardSeibanDrawerContext } from './gantt/planningBoardSeibanDrawer';
 import { PlanningBoardWaiting } from './gantt/PlanningBoardWaiting';
 import { useLatestCallback } from './gantt/useLatestCallback';
@@ -140,7 +141,8 @@ export function PlanningBoardPageView({
     onCapacityChange: gantt.changeCapacity,
     onBreaksChange: gantt.changeBreaks
   }), [dailyHoursByResource, runsThroughBreaks, gantt.capacityPending, gantt.capacityError, gantt.changeCapacity, gantt.changeBreaks]);
-  const layoutLanes = planningBoardLaneResources(ganttLayout);
+  const layoutLanes = planningBoardGanttReads(ganttLayout, allocation, !!orderPreview)?.lanes().map(lane => lane.resource)
+    ?? planningBoardLaneResources(ganttLayout);
   const laneResources = layoutLanes.length ? layoutLanes : gantt.singleResourceLanes;
   const testBarResources = laneResources.filter((resource) => resource !== '未設定'
     && (category === 'cutting' ? data?.resources.includes(resource)

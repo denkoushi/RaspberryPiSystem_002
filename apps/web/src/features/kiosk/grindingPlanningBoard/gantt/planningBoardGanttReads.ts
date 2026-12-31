@@ -2,21 +2,23 @@ import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
 
 import { intersects } from './laneIndex/window';
 import { forwardQueueWindow } from './planningBoardForwardQueue';
-import { drawnForwardBar } from './planningBoardGanttLayout';
+import { drawnForwardBar, isNormalGanttBar, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { planningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 
 import type { queries } from './laneIndex/queries';
 import type { GanttBar, GanttLayout, GanttRow } from './planningBoardGanttLayout';
 import type { PlanningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 import type { PlanningBoardAllocation } from '../types';
+import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
 type Queries = ReturnType<typeof queries>;
 export type GanttReads = {
   [K in keyof Queries]: (...args: Parameters<Queries[K]>) =>
-    ReturnType<Queries[K]> extends number ? number : Omit<ReturnType<Queries[K]>, 'stats'>;
+    ReturnType<Queries[K]> extends number | unknown[] ? ReturnType<Queries[K]> : Omit<ReturnType<Queries[K]>, 'stats'>;
 };
 
-const cache = new WeakMap<GanttLayout, GanttReads>();
+export type LayoutReads = GanttReads & { compare: (a: GanttBar, b: GanttBar) => number };
+const cache = new WeakMap<GanttLayout, LayoutReads>();
 
 export function planningBoardGanttReads(layout: GanttLayout, allocation: PlanningBoardAllocation = 'alternate', preview = false) {
   // Readers rely on this: every bar is on the lane of its own machine, one row per lane.
@@ -26,7 +28,23 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
   let rows: Map<string, GanttRow | undefined> | undefined;
   const row = (resource: string) => (rows ??= new Map(layout.groups.map(group => [group.resource!, group.rows[0]]))).get(resource);
   const lane = (resource: string) => row(resource)?.bars ?? [];
-  let items: Map<string, GanttBar> | undefined;
+  let headers: ReturnType<GanttReads['lanes']> | undefined;
+  let saved: Map<string, GanttBar> | undefined;
+  let index: ReturnType<typeof indexRows> | undefined;
+  function indexRows() {
+    const items = new Map<string, { bar: GanttBar; position: number }>();
+    const seibans = new Map<string, GanttBar[]>();
+    for (const group of layout.groups) for (const bar of lane(group.resource!)) {
+      items.set(bar.item.itemId, { bar, position: items.size });
+      if (bar.item.kind === 'test') continue;
+      const key = bar.item.fseiban.trim();
+      if (!seibans.has(key)) seibans.set(key, []);
+      seibans.get(key)!.push(bar);
+    }
+    return { items, seibans };
+  }
+  const indexed = () => index ??= indexRows();
+  const position = (bar: GanttBar) => indexed().items.get(bar.item.itemId)!.position;
   let queues: Map<string, ReturnType<typeof forwardQueueWindow>> | undefined;
   const starts = new Map<string, PlanningBoardSeibanStarts>();
   function queue(resource: string) {
@@ -37,7 +55,9 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
     }
     return queues.get(resource)!;
   }
-  const reads: GanttReads = {
+  const reads: LayoutReads = {
+    lanes: () => headers ??= layout.groups.map(({ key, label, resource, category }) => ({ key, label, resource: resource!, category })),
+    compare: (a, b) => position(a) - position(b),
     bounds: () => ({ start: layout.start, end: layout.end, completedOnly: !!layout.completedOnly }),
     lastEnd(resource) {
       let end: number | undefined;
@@ -61,17 +81,16 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
     queuePosition: (resource, id) => ({ position: queue(resource).find(entry => entry.bar.item.itemId === id)?.position }),
     queueSlice: (resource, offset, count) => ({ entries: offset < 0 || count <= 0 ? [] : queue(resource).slice(offset, offset + count) }),
     item(id) {
-      if (!items) {
-        items = new Map();
-        if (layout.forwardQueue) for (const bar of layout.forwardQueue) items.set(bar.item.itemId, bar);
-        else for (const group of layout.groups) for (const bar of lane(group.resource!)) items.set(bar.item.itemId, bar);
+      if (!layout.forwardQueue) return { bar: indexed().items.get(id)?.bar };
+      if (!saved) {
+        saved = new Map();
+        for (const bar of layout.forwardQueue) saved.set(bar.item.itemId, bar);
       }
-      return { bar: items.get(id) };
+      return { bar: saved.get(id) };
     },
     seiban(key) {
-      const match = (bar: GanttBar) => bar.item.kind !== 'test' && bar.item.fseiban.trim() === key.trim();
-      return { bars: layout.groups.flatMap(group => lane(group.resource!).filter(match)),
-        get forwardQueue() { return layout.forwardQueue?.filter(match); } };
+      return { bars: indexed().seibans.get(key.trim())?.slice() ?? [],
+        get forwardQueue() { return layout.forwardQueue?.filter(bar => bar.item.kind !== 'test' && bar.item.fseiban.trim() === key.trim()); } };
     },
     seibanStarts(resource) {
       const key = resource ?? '';
@@ -97,12 +116,94 @@ export function currentBarLookup(groups: GanttLayout['groups'], reads?: GanttRea
 /** A drawn bar that is not waiting for arrival (those are only in the saved order). */
 export const placedForwardBar = (bar?: GanttBar) => !!bar && !bar.arrivalPending && drawnForwardBar(bar);
 
-export function lateLaneBars(reads: GanttReads, resource: string) {
-  const bars: GanttBar[] = [];
-  for (let next = reads.nextLate(resource); next.bar; next = reads.nextLate(resource, next.position)) {
-    if (placedForwardBar(next.bar)) bars.push(next.bar);
+export function visitNextLate(reads: GanttReads, resources: string[], cursor: { lane: number; after: number },
+  visit: (bar: GanttBar) => boolean) {
+  for (let step = 0; step < resources.length + Number(cursor.after >= 0); step++) {
+    const lane = (cursor.lane + step) % resources.length;
+    let after = step === 0 ? cursor.after : -1;
+    for (;;) {
+      const { bar, position } = reads.nextLate(resources[lane]!, after);
+      if (!bar || position == null || (step === resources.length && position > cursor.after)) break;
+      if (placedForwardBar(bar) && visit(bar)) {
+        cursor.lane = lane;
+        cursor.after = position;
+        return bar;
+      }
+      after = position;
+      if (step === resources.length && after === cursor.after) break;
+    }
   }
-  return bars;
+}
+
+/** Counts from the first late bar, so the next press goes on to the same place in a newer layout. */
+export function nextCountedLate(reads: GanttReads, resources: readonly string[], index: { current: number }, visible: (bar: GanttBar) => boolean) {
+  const walk = (target: number) => {
+    let count = 0;
+    for (const resource of resources) {
+      for (let next = reads.nextLate(resource); next.bar; next = reads.nextLate(resource, next.position)) {
+        if (placedForwardBar(next.bar) && visible(next.bar) && count++ === target) return { bar: next.bar, count };
+      }
+    }
+    return { bar: undefined, count };
+  };
+  let target = index.current + 1;
+  let found = walk(target);
+  if (!found.bar && found.count) found = walk(target %= found.count);
+  if (found.bar) index.current = target;
+  return found.bar;
+}
+
+export function nextLayoutLate(layout: GanttLayout, index: { current: number }, visible: (bar: GanttBar) => boolean) {
+  if (layout.mode !== 'forward') return;
+  const bars = planningBoardVisibleBars(layout).filter(bar => bar.tone === 'late' && visible(bar));
+  if (!bars.length) return;
+  index.current = (index.current + 1) % bars.length;
+  return bars[index.current];
+}
+
+export function scanGanttOrder(layout: GanttLayout, groups: GanttLayout['groups'], reads: LayoutReads | undefined,
+  items: readonly GrindingPlanningBoardItem[], productNo: string) {
+  const matches = reads && items.flatMap(item => {
+    if (item.productNo !== productNo) return [];
+    const bar = reads.item(item.itemId).bar;
+    return bar && placedForwardBar(bar) && isNormalGanttBar(bar) ? [bar] : [];
+  }).sort(reads.compare);
+  const find = (subset: typeof groups) => matches ? matches.find(bar => subset.some(group => group.resource === bar.resource))
+    : planningBoardVisibleBars({ ...layout, groups: subset }).filter(isNormalGanttBar).find(bar => bar.item.productNo === productNo);
+  const shown = find(groups);
+  return { shown, hiddenBar: !shown && groups !== layout.groups ? find(layout.groups) : undefined };
+}
+
+function* scheduleRows(layout: GanttLayout) {
+  for (const group of layout.groups) for (const row of group.rows) yield row;
+}
+
+export function sameSchedule(previous: GanttLayout, current: GanttLayout) {
+  const a = previous.forwardQueue, b = current.forwardQueue;
+  if (a !== b) {
+    if (a?.length !== b?.length) return false;
+    if (a && b && a.some((bar, i) => bar.item.itemId !== b[i]!.item.itemId)) return false;
+  }
+  if (previous.groups === current.groups) return true;
+  // The old signature flattened row boundaries, including empty lanes.
+  const left = scheduleRows(previous), right = scheduleRows(current);
+  let x = left.next().value, y = right.next().value, i = 0, j = 0;
+  const time = (value: number | null) => Number.isFinite(value) ? value : null;
+  while (x || y) {
+    if (x && y && i === j && (x === y || x.bars === y.bars)) {
+      x = left.next().value; y = right.next().value; i = j = 0;
+    } else if (x && i === x.bars.length) {
+      x = left.next().value; i = 0;
+    } else if (y && j === y.bars.length) {
+      y = right.next().value; j = 0;
+    } else {
+      if (!x || !y) return false;
+      const p = x.bars[i++]!, q = y.bars[j++]!;
+      if (p !== q && (p.item.itemId !== q.item.itemId || p.resource !== q.resource ||
+        time(p.start) !== time(q.start) || time(p.end) !== time(q.end))) return false;
+    }
+  }
+  return true;
 }
 
 export function planningBoardLateCount(layout: GanttLayout, reads: GanttReads | undefined, selection: string | null, lanes?: readonly string[]) {

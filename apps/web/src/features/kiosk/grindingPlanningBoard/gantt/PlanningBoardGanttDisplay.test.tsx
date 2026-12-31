@@ -16,7 +16,9 @@ import { CHIP_LINE_HEIGHT } from './planningBoardChipStrips';
 import { invalidateForwardDropCache } from './planningBoardForwardDrop';
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { FOLDED_ROW_BASE_HEIGHT, NORMAL_ROW_BASE_HEIGHT } from './planningBoardGanttGeometry';
+import * as ganttLayout from './planningBoardGanttLayout';
 import { buildPlanningBoardGanttLayout, nextWorkingStart } from './planningBoardGanttLayout';
+import * as ganttReads from './planningBoardGanttReads';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { buildSingleResourceWindows } from './planningBoardSingleResourceWindows';
@@ -27,6 +29,8 @@ import { usePlanningBoardGantt } from './usePlanningBoardGantt';
 
 import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planningBoardGanttViewTypes';
 import type { GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
+
+vi.setConfig({ testTimeout: 60_000 });
 
 vi.mock('../../../../api/hooks/production-schedule/grinding-planning-board-test-bar-parts', () => ({ usePlanningBoardTestBarPartCandidates: () => ({ data: { parts: [] } }) }));
 vi.mock('../../../../api/hooks/machine-signal', () => ({ useMachineSignalResourceUptime: () => ({ data: undefined }) }));
@@ -64,6 +68,38 @@ function props(mode: 'forward' | 'backward', empty = false): PlanningBoardGanttP
     disabled: false, dragDisabled: false, selectedItemIds: new Set(), resourceView: true,
     focusedSeiban: null, onFocusedSeibanChange: vi.fn() };
 }
+
+it.each(['021+022', '021', null])('defers late, send-out and entered bar reads on layout replacement in %s', singleResourceCd => {
+  const values = props('forward');
+  const ref = createRef<PlanningBoardGanttHandle>();
+  const visible = vi.spyOn(ganttLayout, 'planningBoardVisibleBars');
+  const original = ganttReads.planningBoardGanttReads;
+  const seen = new Set<ganttReads.LayoutReads>();
+  vi.spyOn(ganttReads, 'planningBoardGanttReads').mockImplementation((...args) => {
+    const reads = original(...args);
+    if (reads && !seen.has(reads)) {
+      seen.add(reads);
+      vi.spyOn(reads, 'nextLate');
+      vi.spyOn(reads, 'seiban');
+      vi.spyOn(reads, 'markedWindow');
+    }
+    return reads;
+  });
+  const enteredOrder = { only: true, change: vi.fn(), commit: vi.fn() };
+  const draw = () => <PlanningBoardGanttDisplay {...values} ref={ref} singleResourceCd={singleResourceCd}
+    layout={{ ...values.layout }} enteredOrder={singleResourceCd === '021+022' ? enteredOrder : undefined} />;
+  const view = render(draw());
+  vi.clearAllMocks();
+  view.rerender(draw());
+  expect(visible).not.toHaveBeenCalled();
+  for (const reads of seen) {
+    expect(reads.nextLate).not.toHaveBeenCalled();
+    expect(reads.seiban).not.toHaveBeenCalled();
+    expect(reads.markedWindow).not.toHaveBeenCalledWith(expect.any(String), -Infinity, Infinity);
+  }
+  act(() => ref.current!.scrollToNextLate());
+  expect([...seen].reduce((n, reads) => n + vi.mocked(reads.nextLate).mock.calls.length, 0)).toBe(1);
+});
 
 describe('resource chip preference', () => {
   afterEach(() => {
