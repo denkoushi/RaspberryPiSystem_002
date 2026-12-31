@@ -54,12 +54,21 @@ export function PlaylistPanel({
   const confirm = useConfirm();
   const { update, remove } = useSignageScheduleMutations();
   const [edit, setEdit] = useState<{ id: string; draft: QuickWhen | null } | null>(null);
-  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+
+  const clearRowError = (id: string) => {
+    setRowErrors(current => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  };
 
   const open = (schedule: SignageSchedule) => {
     setError(null);
-    setRowError(current => current?.id === schedule.id ? null : current);
+    clearRowError(schedule.id);
     setEdit(edit?.id === schedule.id ? null : { id: schedule.id, draft: null });
   };
 
@@ -67,7 +76,7 @@ export function PlaylistPanel({
     if (!edit) return;
     const { id } = edit;
     const draft = edit.draft ?? whenOf(schedule);
-    setRowError(current => current?.id === id ? null : current);
+    clearRowError(id);
     const problem = validateQuickWhen(draft);
     setError(problem);
     if (problem) return;
@@ -82,7 +91,7 @@ export function PlaylistPanel({
       });
       setEdit(current => current === edit ? null : current);
     } catch (err) {
-      setRowError({ id, message: getApiErrorMessage(err, '保存できませんでした') });
+      setRowErrors(current => ({ ...current, [id]: getApiErrorMessage(err, '保存できませんでした') }));
     }
   };
 
@@ -99,12 +108,12 @@ export function PlaylistPanel({
       tone: 'danger',
     });
     if (!ok) return;
-    setRowError(current => current?.id === schedule.id ? null : current);
+    clearRowError(schedule.id);
     try {
       if (plan.action === 'delete') await remove.mutateAsync(schedule.id);
       else await update.mutateAsync({ id: schedule.id, payload: { targetClientDeviceIds: plan.targetClientDeviceIds } });
     } catch (err) {
-      setRowError({ id: schedule.id, message: getApiErrorMessage(err, '外せませんでした') });
+      setRowErrors(current => ({ ...current, [schedule.id]: getApiErrorMessage(err, '外せませんでした') }));
     }
   };
 
@@ -154,8 +163,8 @@ export function PlaylistPanel({
                   ×
                 </button>
               </div>
-              {rowError?.id === item.scheduleId && (
-                <p className="sh-error" role="alert" style={{ margin: 0 }}>{rowError.message}</p>
+              {rowErrors[item.scheduleId] && (
+                <p className="sh-error" role="alert" style={{ margin: 0 }}>{rowErrors[item.scheduleId]}</p>
               )}
               {isOpen && edit && (
                 <div className="sh-pl-edit">
@@ -179,11 +188,6 @@ export function PlaylistPanel({
           );
         })}
       </div>
-      {!edit && error && (
-        <p className="sh-error" role="alert" style={{ margin: 0 }}>
-          {error}
-        </p>
-      )}
       <button type="button" className="sh-pl-add" onClick={onAdd}>
         ＋ 映すものを追加
       </button>

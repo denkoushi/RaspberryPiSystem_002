@@ -160,6 +160,34 @@ describe('PlaylistPanel', () => {
     expect(screen.getByRole('button', { name: /持出一覧.*いつも/ })).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it.each(['save', 'remove'])('keeps both row errors when %s fails first', async (first) => {
+    const saving = Promise.withResolvers<void>();
+    const removing = Promise.withResolvers<void>();
+    update.mockReturnValueOnce(saving.promise);
+    remove.mockReturnValueOnce(removing.promise);
+    renderPanel([schedule({}), schedule({ id: 's2', name: '持出一覧' })]);
+    const row = screen.getByRole('button', { name: /持出一覧.*いつも/ });
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const removeButton = screen.getByRole('button', { name: '自主検査KPI を外す' });
+    fireEvent.click(removeButton);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('s1'));
+    const failSave = () => act(async () => saving.reject(new Error('保存失敗')));
+    const failRemove = () => act(async () => removing.reject(new Error('取り外し失敗')));
+    if (first === 'save') {
+      await failSave();
+      await failRemove();
+    } else {
+      await failRemove();
+      await failSave();
+    }
+    expect(row.closest('.sh-pl-row')).toHaveTextContent('保存失敗');
+    expect(removeButton.closest('.sh-pl-row')).toHaveTextContent('取り外し失敗');
+    fireEvent.click(row);
+    expect(screen.queryByText('保存失敗')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('取り外し失敗');
+  });
+
   it('deletes an all-screens item after warning that every screen is affected', async () => {
     renderPanel([schedule({})]);
     fireEvent.click(screen.getByRole('button', { name: '自主検査KPI を外す' }));
