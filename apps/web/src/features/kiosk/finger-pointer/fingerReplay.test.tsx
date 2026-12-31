@@ -198,9 +198,9 @@ if (process.env.FINGER_DETECT === '1') {
   const data = execFileSync('python3', ['../../scripts/perf/finger-detection.py'], {
     encoding: 'utf8', env: { ...process.env, PYTHONPATH: resolve('../../clients/hand-agent') }
   });
-  const cases: Record<string, Row[]> = JSON.parse(data);
+  const cases: Record<string, { rows: Row[]; covered: number[] }> = JSON.parse(data);
   for (const condition of ['normal', 'tilt', 'dark', 'covered']) {
-    const rows = cases[condition];
+    const { rows, covered } = cases[condition];
     it(`runs the Lite tracker on a moving open hand (${condition})`, async () => {
       const result = await replay(rows, [center]);
       console.log(JSON.stringify({
@@ -209,7 +209,8 @@ if (process.env.FINGER_DETECT === '1') {
       expect(result.draws.length).toBeGreaterThan(0);
       expect(rows).toHaveLength(36);
       // 遮蔽した5コマを除き、検出漏れは各条件で1コマまで。
-      const visible = condition === 'covered' ? [...rows.slice(0, 14), ...rows.slice(19)] : rows;
+      const visible = rows.filter((_, i) => !covered.includes(i));
+      expect(visible).toHaveLength(condition === 'covered' ? 31 : 36);
       expect(visible.filter(r => r[4].length !== 21).length).toBeLessThanOrEqual(1);
       expect(result.downs).toHaveLength(0);
     });

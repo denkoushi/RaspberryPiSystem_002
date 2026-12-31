@@ -34,6 +34,7 @@ def sequence(condition):
     tracker = Tracker(Path(os.environ['HAND_AGENT_MODEL_DIR']), 'lite', 2)
     source = open_hand()
     rows = []
+    covered = []
     clock = 0
     for i in range(36):
         # All cases share the same trajectory and irregular camera clock.
@@ -48,11 +49,12 @@ def sequence(condition):
             image = cv2.convertScaleAbs(image, alpha=0.22)
         if 14 <= i < 19 and condition == 'covered':
             image[45:145, 75:235] = 85
+            covered.append(i)
         start = perf_counter()
         points = tracker.process(image)
         elapsed = (perf_counter() - start) * 1000
         rows.append([clock, clock, elapsed, 0, points, tracker.world if points else []])
-    return rows
+    return {'rows': rows, 'covered': covered}
 
 
 if __name__ == '__main__':
