@@ -1,6 +1,6 @@
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, firstCountingPlanningBoardBar, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardRankBand, planningBoardTestBarBand, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
-import { DAY_MS, JST_OFFSET_MS } from '../../../../lib/time-constants';
+import { DAY_MS } from '../../../../lib/time-constants';
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
@@ -17,7 +17,8 @@ import {
 } from '../sortGrindingPlanningBoardItems';
 
 import { laneAlternation } from './planningBoardAlternateOrder';
-import { READY_EPSILON, createForwardReadiness } from './planningBoardForwardFillers';
+import { READY_EPSILON, createForwardReadiness, forwardCountingStart } from './planningBoardForwardFillers';
+import { jstDay, jstDayToMs } from './planningBoardJstDay';
 import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
@@ -26,7 +27,7 @@ import type { OpSegment } from './planningBoardUnitSegments';
 import type { PlanningBoardAllocation } from '../types';
 import type { AlternateRows, GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
-export { DAY_MS };
+export { DAY_MS, jstDay, jstDayToMs };
 export const NO_PREDECESSORS: readonly string[] = [];
 /** How late a forward bar ending at `end` is against its due day. */
 export function forwardLateness(end: number, dueDay: number | null): { tone: 'late' | 'planned'; lateDays: number } {
@@ -289,11 +290,6 @@ export function shiftedDueDate(due: string, delta: number, today: string): strin
   return dayToDate(delta < 0 ? Math.max(shifted, Math.min(original, dateToDay(today))) : shifted);
 }
 
-// The axis is a JST wall-clock day number, independent of the browser time zone.
-export const jstDay = (now: Date): number => (now.getTime() + JST_OFFSET_MS) / DAY_MS;
-/** Inverse of {@link jstDay}: epoch milliseconds of a JST day number. */
-export const jstDayToMs = (day: number): number => Math.round(day * DAY_MS - JST_OFFSET_MS);
-
 // 8H/10H count working time only: the shift starts at 8:00 and pauses for these breaks (minutes after midnight).
 const SHIFT_START_MINUTES = 8 * 60;
 const BREAKS_MINUTES: readonly (readonly [number, number])[] = [[10 * 60, 10 * 60 + 10], [12 * 60 + 10, 12 * 60 + 50], [14 * 60 + 50, 15 * 60]];
@@ -407,7 +403,7 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
   const active = activePlanningBoardItem(options);
   const sorted = sortGrindingPlanningBoardItems(options.items.filter((item) => !item.isCompleted && active(item)), seibanOrder, 'resource', allocation, options);
   const mixed: GrindingPlanningBoardBar[] = [...sorted, ...(view === 'resource' ? (options.testBars ?? []).filter((item) => !item.isCompleted && !item.deletedAt) : [])];
-  const visible = (item: GrindingPlanningBoardBar) => item.kind === 'test' || isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
+  const visible = (item: GrindingPlanningBoardBar) => forwardVisible(item, options);
   const schedulingItems = mixed.filter(visible);
   const { parts, predecessors, processCounts } = forwardPlanningBoardPredecessors(schedulingItems.filter((item): item is GrindingPlanningBoardItem => item.kind !== 'test'));
   const allLanes = new Map<string, GrindingPlanningBoardBar[]>();
@@ -528,6 +524,40 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     completedOnly: forwardCompletedOnly(options, mixed.length) };
 }
 
+export const forwardVisible = (item: GrindingPlanningBoardBar, options: GanttLayoutOptions) =>
+  item.kind === 'test' || isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
+
+export const forwardHours = (options: GanttLayoutOptions, resource: string) => options.dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
+
+export function forwardSetup(item: GrindingPlanningBoardBar, previous: GrindingPlanningBoardBar | undefined, values?: ReadonlyMap<string, number>) {
+  return planningBoardUnitSetupMinutes(item, previous?.kind === 'test' ? undefined : previous?.fhincd, previous?.kind === 'piece' ? previous.pieceId : undefined, values);
+}
+
+export const forwardDuration = (item: GrindingPlanningBoardBar, setup: number, unknown = requiredMinutesUnknown(item)) =>
+  unknown ? 0 : ganttRequiredMinutes(item)! + setup;
+
+export function buildForwardBar(item: GrindingPlanningBoardBar, resource: string, previous: GrindingPlanningBoardBar | undefined,
+  head: GrindingPlanningBoardBar | undefined, values: ReadonlyMap<string, number> | undefined, hours: number, pausesForBreaks: boolean,
+  cursor: number, ready: number, countingStart: number | undefined, allocation: PlanningBoardAllocation, dueDay = dateToDay) {
+  const countingMinutes = countingStart === undefined ? undefined : item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, values);
+  const unknown = countingMinutes === null || requiredMinutesUnknown(item);
+  const setup = forwardSetup(item, previous, values);
+  // The physical machine runs on wall-clock time, including breaks. Until the server completes it,
+  // the head stays visible up to the next working moment instead of falling behind "now".
+  const wallClock = countingStart !== undefined && countingMinutes != null;
+  const mountedHead = head === item && item.mountedResourceCd === resource;
+  const end = wallClock ? Math.max(countingStart + countingMinutes / 1440, cursor) : cursor;
+  const timing = wallClock ? { start: countingStart, end, segments: [{ start: countingStart, end }] }
+    : placeForward(Math.max(cursor, ready), forwardDuration(item, setup, unknown), hours, pausesForBreaks);
+  const due = resolveGrindingPlanningBoardDueDate(item, allocation);
+  return { item, resource, due, unknown, ...timing, partKey: planningBoardPartKey(item),
+    ...forwardLateness(timing.end, due ? dueDay(due) : null), overlaps: [], flagged: false,
+    ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
+    ...(mountedHead ? { mountedHead: true } : {}),
+    ...(wallClock && (item.kind !== 'test' || mountedHead) ? { mountedHeadMinutes: countingMinutes } : {}),
+    ...(!wallClock && ready > cursor + READY_EPSILON ? { waitFrom: cursor, predecessorEnd: ready } : {}) };
+}
+
 export function scheduleForward(
   options: GanttLayoutOptions, now: number, lanes: Map<string, GrindingPlanningBoardBar[]>,
   countingHeads: Map<string, GrindingPlanningBoardBar | undefined>, readiness: ReturnType<typeof createForwardReadiness>,
@@ -536,10 +566,8 @@ export function scheduleForward(
 ) {
   const heads = new Map<string, number>();
   const cursors = new Map<string, number>();
-  const previousParts = new Map<string, string>();
-  const previousPieceIds = new Map<string, string | undefined>();
+  const previous = new Map<string, GrindingPlanningBoardBar>();
   const setupByResource = unitSetupMinutesByResource(options.resourceMinutes);
-  const { dailyHoursByResource, allocation } = options;
   const { isReady, readyAt } = readiness;
   const dueDays = new Map<string, number>();
   const dueDay = (due: string) => {
@@ -550,49 +578,25 @@ export function scheduleForward(
   let remaining = 0;
   for (const queue of lanes.values()) remaining += queue.length;
   const advance = (resource: string, item: GrindingPlanningBoardBar, end: number) => {
-    if (item.kind === 'test') previousParts.delete(resource);
-    else previousParts.set(resource, item.fhincd);
-    previousPieceIds.set(resource, item.kind === 'piece' ? item.pieceId : undefined);
+    previous.set(resource, item);
     cursors.set(resource, Math.max(now, end));
   };
   const place = (item: GrindingPlanningBoardBar, resource: string, ahead = false, countingStart?: number) => {
-    const hours = dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
+    const hours = forwardHours(options, resource);
     const pausesForBreaks = !options.runsThroughBreaks?.has(resource);
     const cursor = nextWorkingStart(cursors.get(resource) ?? now, hours, pausesForBreaks);
-    const ready = readyAt(item);
-    const countingMinutes = countingStart !== undefined
-      ? (item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, setupByResource.get(resource))) : undefined;
-    const unknown = countingMinutes === null || requiredMinutesUnknown(item);
-    const setup = planningBoardUnitSetupMinutes(item, previousParts.get(resource), previousPieceIds.get(resource), setupByResource.get(resource));
-    // The physical machine runs on wall-clock time, including breaks. Until the server completes it,
-    // the head stays visible up to the next working moment instead of falling behind "now".
-    const wallClock = countingStart !== undefined && countingMinutes != null;
-    const mountedHead = countingHeads.get(resource) === item && item.mountedResourceCd === resource;
-    let timing;
-    if (wallClock) {
-      const end = Math.max(countingStart + countingMinutes / 1440, cursor);
-      timing = { start: countingStart, end, segments: [{ start: countingStart, end }] };
-    } else {
-      timing = placeForward(Math.max(cursor, ready), unknown ? 0 : ganttRequiredMinutes(item)! + setup, hours, pausesForBreaks);
-    }
-    const due = resolveGrindingPlanningBoardDueDate(item, allocation);
-    readiness.placed(item, timing.end);
-    const lateness = forwardLateness(timing.end, due ? dueDay(due) : null);
-    put({ item, resource, due, unknown, ...timing,
-      partKey: planningBoardPartKey(item), ...lateness,
-      overlaps: [], flagged: false,
-      ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup) : {}),
-      ...(mountedHead ? { mountedHead: true } : {}),
-      ...(wallClock && (item.kind !== 'test' || mountedHead) ? { mountedHeadMinutes: countingMinutes } : {}),
-      ...(!wallClock && ready > cursor + READY_EPSILON ? { waitFrom: cursor, predecessorEnd: ready } : {}) }, ahead);
-    advance(resource, item, timing.end);
+    const bar = buildForwardBar(item, resource, previous.get(resource), countingHeads.get(resource), setupByResource.get(resource),
+      hours, pausesForBreaks, cursor, readyAt(item), countingStart, options.allocation, dueDay);
+    readiness.placed(item, bar.end);
+    put(bar, ahead);
+    advance(resource, item, bar.end);
     remaining--;
   };
   for (const [resource, queue] of lanes) {
     const head = countingHeads.get(resource);
-    if (!head || !queue.includes(head) || head.mountedResourceCd !== resource || !head.countingStartedAt) continue;
-    const start = jstDay(new Date(head.countingStartedAt));
-    if (Number.isFinite(start)) place(head, resource, true, start);
+    if (!head || !queue.includes(head)) continue;
+    const start = forwardCountingStart(head, resource);
+    if (start !== undefined) place(head, resource, true, start);
   }
   // Resolve resource heads only after their predecessors. Each pass schedules work, so it is bounded.
   while (remaining > 0) {
@@ -600,7 +604,9 @@ export function scheduleForward(
     for (const [resource, queue] of lanes) {
       let head = heads.get(resource) ?? 0;
       while (head < queue.length) {
-        const last = skip?.(resource, head, cursors.get(resource) ?? now, previousParts.get(resource), previousPieceIds.get(resource));
+        const prev = skip && previous.get(resource);
+        const last = skip?.(resource, head, cursors.get(resource) ?? now, prev?.kind === 'test' ? undefined : prev?.fhincd,
+          prev?.kind === 'piece' ? prev.pieceId : undefined);
         if (last) {
           head += last.count;
           remaining -= last.count;
@@ -613,7 +619,7 @@ export function scheduleForward(
           if (!isReady(item)) break;
           const ready = readyAt(item);
           // A bar not waiting on predecessors is ready at "now", which never exceeds the cursor.
-          const cursor = ready > now ? nextWorkingStart(cursors.get(resource) ?? now, dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(resource)) : now;
+          const cursor = ready > now ? nextWorkingStart(cursors.get(resource) ?? now, forwardHours(options, resource), !options.runsThroughBreaks?.has(resource)) : now;
           if (ready > cursor + READY_EPSILON) {
             const filler = readiness.filler(resource, head, cursor);
             if (filler) {

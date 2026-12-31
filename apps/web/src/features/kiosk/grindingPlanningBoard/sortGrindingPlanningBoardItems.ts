@@ -81,6 +81,9 @@ export function planningBoardPartFieldsKey(part: Parameters<typeof planningBoard
   return planningBoardPartFields(part).join('\0');
 }
 
+/** The seiban inside a key made by planningBoardPartFieldsKey. */
+export const planningBoardPartKeySeiban = (key: string): string => key.split('\0')[0]!;
+
 export function comparePlanningBoardDueThenProduct(left: GrindingPlanningBoardItem, right: GrindingPlanningBoardItem): number {
   return resolveGrindingPlanningBoardSortDueDate(left, 'alternate').localeCompare(resolveGrindingPlanningBoardSortDueDate(right, 'alternate')) ||
     (left.productNo ?? '').localeCompare(right.productNo ?? '');

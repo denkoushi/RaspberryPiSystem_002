@@ -19,7 +19,7 @@ type Params = {
   category?: string;
   resourceCategories?: GrindingPlanningBoardResponse['resourceCategories'];
   mode?: string;
-  latest: RefObject<{ interaction: { disabled?: boolean }; currentBars: ReadonlyMap<string, GanttBar> }>;
+  latest: RefObject<{ interaction: { disabled?: boolean }; currentBars: Pick<ReadonlyMap<string, GanttBar>, 'get'> }>;
   /** Absent where no chain strip is shown (納期から). */
   focusChain?: (bar: GanttBar, keepOpen?: boolean) => void;
   closed: boolean;

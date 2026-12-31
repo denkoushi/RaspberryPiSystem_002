@@ -24,6 +24,12 @@ export function planningBoardBarsOnResource(bars: readonly GanttBar[], resource?
 export type PlanningBoardSeibanStarts = ReadonlyMap<string, number>;
 type VisibleSeibans = ReadonlySet<string> | PlanningBoardSeibanStarts;
 
+export function mergeSeibanStarts(all: Iterable<PlanningBoardSeibanStarts>): Map<string, number> {
+  const starts = new Map<string, number>();
+  for (const part of all) for (const [seiban, start] of part) starts.set(seiban, Math.min(starts.get(seiban) ?? Infinity, start));
+  return starts;
+}
+
 /** Earliest bar start per seiban among the bars shown on the gantt (Infinity when a shown bar has no start). */
 export function planningBoardSeibanStarts(bars: readonly GanttBar[], resource?: string | null, second?: readonly GanttBar[]): PlanningBoardSeibanStarts {
   const starts = new Map<string, number>();
