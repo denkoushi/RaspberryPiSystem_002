@@ -1,24 +1,34 @@
+import { env } from '../../../config/env.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../production-schedule/constants.js';
 import { buildLeaderboardPartFooterChipLookupKey } from '../../production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
 import { buildLeaderboardFooterChipsByPartKeyForScheduleRows } from '../../production-schedule/leaderboard/leaderboard-part-footer-processes.service.js';
-import { listProductionScheduleRows } from '../../production-schedule/production-schedule-query.service.js';
-import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
+import { materializeProcessChangeResidualStrongEvidence } from '../../production-schedule/leaderboard/leaderboard-process-change-residual.materialization.js';
+import { createInMemoryLeaderboardShellSnapshotStore } from '../../production-schedule/leaderboard/leaderboard-shell-snapshot.store.js';
+import { resolveLeaderboardBoardShellResourceTotalFromShell } from '../../production-schedule/leaderboard/resolve-leaderboard-board-shell-resource-total.js';
+import { enrichProductionScheduleRowsWithCustomerName } from '../../production-schedule/production-schedule-customer-name-enrichment.service.js';
+import { enrichProductionScheduleRowsWithResolvedMachineName } from '../../production-schedule/production-schedule-machine-name-enrichment.service.js';
 import {
-  filterLeaderBoardRowsIncompleteForSignage,
+  countProductionScheduleDashboardVisibleRowsFromListFilters,
+  listLeaderboardShellProductionScheduleRows,
+  type ProductionScheduleRow,
+} from '../../production-schedule/production-schedule-query.service.js';
+import { getResourceNameMapByResourceCds } from '../../production-schedule/resource-master.service.js';
+import { buildProductionScheduleDashboardBaseWhereWithCorrelatedMaxProductNoWinner } from '../../production-schedule/row-resolver/index.js';
+import {
   normalizeConfiguredResourceCds,
   normalizeLeaderBoardRowsForSignage,
-  sortLeaderBoardRowsForDisplaySignage,
   toLeaderOrderRowSvgModels,
   type SignageLeaderBoardRow,
 } from './leader-board-pure.js';
+import { maxLeaderOrderCardRows } from './leader-order-cards-svg-card.js';
 import { resolveSignageLeaderOrderQueryKeys } from './resolve-signage-leader-order-location.js';
 
 export type LeaderOrderCardViewModel = {
   resourceCd: string;
   resourceJapaneseNames: string;
+  total: number;
   rows: ReturnType<typeof toLeaderOrderRowSvgModels>;
 };
-
-const MAX_PAGE_SIZE = 2000;
 
 function buildPartKeyForFooter(row: SignageLeaderBoardRow): string {
   return buildLeaderboardPartFooterChipLookupKey({
@@ -42,33 +52,46 @@ export async function buildLeaderOrderCardViewModels(options: {
 
   const { locationKey, siteKey } = await resolveSignageLeaderOrderQueryKeys(options.deviceScopeKey);
 
-  const { rows: rawRows } = await listProductionScheduleRows({
-    page: 1,
-    pageSize: MAX_PAGE_SIZE,
-    queryText: '',
-    productNos: [],
-    assignedOnlyCds: [],
-    resourceCds: ordered,
-    resourceCategory: undefined,
-    hasNoteOnly: false,
-    hasDueDateOnly: false,
-    allowResourceOnly: true,
-    locationKey,
-    siteKey,
-  });
+  const pageSize = maxLeaderOrderCardRows(env.SIGNAGE_RENDER_WIDTH, env.SIGNAGE_RENDER_HEIGHT);
+  const { keys } = await materializeProcessChangeResidualStrongEvidence({});
+  const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
+  const leaderboardMaterializedBaseWhere =
+    buildProductionScheduleDashboardBaseWhereWithCorrelatedMaxProductNoWinner(PRODUCTION_SCHEDULE_DASHBOARD_ID);
+  const totals = new Map<string, number>();
+  const rawRows: ProductionScheduleRow[] = [];
 
-  const normalized = normalizeLeaderBoardRowsForSignage(rawRows);
-  const incompleteRows = filterLeaderBoardRowsIncompleteForSignage(normalized);
+  // 通常の leaderboard 一覧は手動順位の全件を返すため、上限のある初回 shell を資源ごとに直列で読む。
+  for (const cd of ordered) {
+    const filters = {
+      queryText: '',
+      productNos: [],
+      assignedOnlyCds: [],
+      resourceCds: [cd],
+      hasNoteOnly: false,
+      hasDueDateOnly: false,
+      allowResourceOnly: true,
+      locationKey,
+      siteKey,
+      completionFilter: 'incomplete' as const,
+      processChangeResidualMode: 'normal' as const,
+      processChangeResidualStrongEvidenceKeys: keys,
+    };
+    const shell = await listLeaderboardShellProductionScheduleRows(
+      { ...filters, page: 1, pageSize },
+      { snapshotStore, leaderboardWinnerBaseStrategy: 'correlated' }
+    );
+    const total = resolveLeaderboardBoardShellResourceTotalFromShell(shell) ??
+      await countProductionScheduleDashboardVisibleRowsFromListFilters(filters, { leaderboardMaterializedBaseWhere });
+    totals.set(cd, total);
+    rawRows.push(...shell.rows);
+  }
+
+  const enriched = await enrichProductionScheduleRowsWithCustomerName(
+    await enrichProductionScheduleRowsWithResolvedMachineName(rawRows)
+  );
+  const incompleteRows = normalizeLeaderBoardRowsForSignage(enriched);
   const footerChipsByPartKey = await buildLeaderboardFooterChipsByPartKeyForScheduleRows({
-    rows: normalized.map((row) => ({
-      id: row.id,
-      seibanJoinKey: row.seibanJoinKey,
-      rowData: {
-        FSEIBAN: row.fseiban,
-        ProductNo: row.productNo,
-        FHINCD: row.fhincd,
-      },
-    })),
+    rows: enriched,
     locationKey,
     siteKey,
     preferredDisplayRowIds: incompleteRows.map((r) => r.id),
@@ -88,7 +111,6 @@ export async function buildLeaderOrderCardViewModels(options: {
 
   return ordered.map((cd) => {
     const list = byCd.get(cd) ?? [];
-    const sorted = sortLeaderBoardRowsForDisplaySignage(list);
     const names = nameMap[cd];
     const resourceJapaneseNames = Array.isArray(names)
       ? names.map((n) => String(n).trim()).filter((n) => n.length > 0).join(' · ')
@@ -96,7 +118,8 @@ export async function buildLeaderOrderCardViewModels(options: {
     return {
       resourceCd: cd,
       resourceJapaneseNames,
-      rows: toLeaderOrderRowSvgModels(sorted, footerChipsByPartKey, buildPartKeyForFooter),
+      total: totals.get(cd) ?? 0,
+      rows: toLeaderOrderRowSvgModels(list, footerChipsByPartKey, buildPartKeyForFooter),
     };
   });
 }
