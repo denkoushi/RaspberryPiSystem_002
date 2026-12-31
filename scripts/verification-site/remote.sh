@@ -15,13 +15,17 @@ if [[ ${1:-} == --site ]]; then
   SITE=${2:-}
   shift 2 || true
 fi
-[[ $SITE =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "[kenshoba] --site は 1〜20 です" >&2; exit 1; }
+MAX_SITE=20
+[[ $SITE =~ ^[1-9][0-9]?$ ]] && ((SITE <= MAX_SITE)) || { echo "[kenshoba] --site は 1〜$MAX_SITE です" >&2; exit 1; }
 K=$HOME/kenshoba
-if [[ $SITE == 1 ]]; then # 1 は今までの名前と置き場所のまま。2 以上は名前の頭が kenshobaN(次の文字は - か終わり)で、置き場所は sites/N
-  P=kenshoba SK=$K LOADED=$K/dump/loaded
-else
-  P=kenshoba$SITE SK=$K/sites/$SITE LOADED=$K/sites/$SITE/dump-loaded
-fi
+site_vars() { # 番号の名前の頭 P・置き場所 SK・写しの印 LOADED を決める。1 は今までの名前と置き場所のまま。2 以上は名前の頭が kenshobaN(次の文字は - か終わり)で、置き場所は sites/N
+  if [[ $1 == 1 ]]; then
+    P=kenshoba SK=$K LOADED=$K/dump/loaded
+  else
+    P=kenshoba$1 SK=$K/sites/$1 LOADED=$K/sites/$1/dump-loaded
+  fi
+}
+site_vars "$SITE"
 BIN=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) # 台本の置き場所。番号ごとに分かれる(1 は ~/kenshoba/bin)
 SELF=$BIN/remote.sh
 POD=$P
@@ -47,7 +51,7 @@ STORAGE_DIRS=(photos voice-eval knowledge-assets procedure-materials procedure-v
   hermes-search security-review procedure-meeting-spool .integrity)
 
 # 常駐する箱へ lock の fd(9)が引き継がれると、箱が生きている間 lock が解けない。子には渡さない
-podman() { command podman "$@" 9>&- 7>&-; }
+podman() { command podman "$@" 9>&- 8>&- 7>&-; }
 junban() { command junban "$@" 9>&- 7>&-; }
 
 die() { echo "[kenshoba] $*" >&2; exit 1; }
@@ -283,22 +287,30 @@ prune_images() { # 新しい3世代だけ残す(kenshoba-api と kenshoba-web �
   done
 }
 
-# 止めてある番号の DB は、最後に使った KEEP_DOWN_DBS 個だけ残す。消した番号の次の up は、写しから作り直す。
-# 1 番と、pod がある番号と、lock を取られている番号(立てている途中など)は消さない。箱が使っている volume は podman も断る
+# 止めてある番号(2 以上)の DB は、最後に使った KEEP_DOWN_DBS 個だけ残す。消した番号の次の up は、写しから作り直す。
+# pod がある番号と、lock を取られている番号(立てている途中など)は、数えも消しもしない。箱が使っている volume は podman も断る
 prune_volumes() {
-  local n sk kept=0
-  for n in $(podman volume ls -q | sed -nE 's/^kenshoba([2-9]|1[0-9]|20)-pg$/\1/p' |
-    while read -r n; do
-      podman pod exists "kenshoba$n" || echo "$(stat -c %Y "$K/sites/$n/lock" 2>/dev/null || echo 0) $n" # lock の時刻 = 最後に up・run・data・down をした時刻
-    done | sort -rn | cut -d' ' -f2); do
-    ((++kept > KEEP_DOWN_DBS)) || continue
-    sk=$K/sites/$n
-    mkdir -p "$sk"
-    (
-      flock -n 8 && ! podman pod exists "kenshoba$n" && podman volume rm "kenshoba$n-pg" >/dev/null &&
-        rm -f "$sk/dump-loaded" && echo "[kenshoba] 使っていない $n 番の DB を消しました(次の up で写しから作り直します)"
-    ) 8>>"$sk/lock" || true
-  done
+  local n t vols kept=0 P SK LOADED
+  vols=$(podman volume ls -q)
+  while read -r t n; do
+    site_vars "$n"
+    mkdir -p "$SK"
+    exec 8>>"$SK/lock"
+    # 自分の番号の lock は、呼び出し元の down が持っている
+    if { [[ $n == "$SITE" ]] || flock -n 8; } && ! podman pod exists "$P" && ((++kept > KEEP_DOWN_DBS)); then
+      if podman volume rm "$P-pg" >/dev/null; then
+        rm -f "$LOADED"
+        echo "[kenshoba] 使っていない $n 番の DB を消しました(次の up で写しから作り直します)"
+      fi
+    fi
+    exec 8>&-
+  done < <(
+    for n in $(seq 2 $MAX_SITE); do
+      site_vars "$n"
+      grep -qx "$P-pg" <<<"$vols" || continue
+      echo "$(stat -c %Y "$SK/lock" 2>/dev/null || echo 0) $n" # lock の時刻 = 最後に up・run・data・down をした時刻
+    done | sort -rn
+  )
 }
 
 # ---- pod と DB ----
@@ -450,6 +462,7 @@ prepare_database() { # borrow_return を写し(genpon)から作り直し、役�
   if [[ $keep == 1 ]] && pg -d borrow_return -Atc 'select 1 from "ClientDevice" limit 1' >/dev/null 2>&1; then
     echo "[kenshoba] 今の DB を残します(--keep-data)"
   else
+    [[ $keep == 0 ]] || echo "[kenshoba] !!!! 残す DB がありません。写しから作り直します(前に試したデータは入っていません)"
     [[ -n $(pg -d postgres -Atc "select 1 from pg_database where datname='genpon'") ]] || restore_data
     pg -d postgres -c 'drop database if exists borrow_return with (force)' \
       -c 'create database borrow_return template genpon strategy file_copy'
