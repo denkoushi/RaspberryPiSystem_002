@@ -13,7 +13,7 @@ import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
 import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardLaneResources, planningBoardNormalItems, planningBoardVisibleBars } from './planningBoardGanttLayout';
-import { drawnForwardBar, lateLaneBars, planningBoardGanttReads } from './planningBoardGanttReads';
+import { lateLaneBars, placedForwardBar, planningBoardGanttReads } from './planningBoardGanttReads';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
@@ -155,7 +155,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const shelfMembers = useMemo(() => enteredOnly ? resourceMinutesItems.filter(item => !item.isCompleted &&
     isPlanningBoardItemOn(item, resources)) : resourceMinutesItems, [enteredOnly, resourceMinutesItems, resources]);
   const chainBars = useMemo(() => props.layout.mode === 'forward' && partKey && !props.pinMode && !selectedTestResource
-    ? (paneReads ? paneReads.flatMap(pane => pane.seiban(partKey.split('\0')[0]!).bars.filter(drawnForwardBar)) : paneBars.flat())
+    ? (paneReads ? paneReads.flatMap(pane => pane.seiban(partKey.split('\0')[0]!).bars.filter(placedForwardBar)) : paneBars.flat())
       .filter(isNormalGanttBar).filter(bar => bar.partKey === partKey)
       .sort((a, b) => comparePlanningBoardChainOrder(a.item, b.item)) : [],
   [paneBars, paneReads, partKey, props.layout.mode, props.pinMode, selectedTestResource]);
@@ -174,7 +174,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     const id = enteredPressedItemId;
     const previous = enteredChainBar.current;
     const find = (key: string) => paneReads ? paneReads.map(pane => pane.item(key).bar)
-      .find(bar => bar && !bar.arrivalPending && drawnForwardBar(bar)) : paneBars.flat().find(bar => bar.item.itemId === key);
+      .find(placedForwardBar) : paneBars.flat().find(bar => bar.item.itemId === key);
     const bar = id && find(id);
     if (bar) {
       enteredChainBar.current = bar;
@@ -221,7 +221,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const focusSeiban = useCallback((seiban: string) => {
     onFocusedSeibanChange(seiban);
     paneBars.forEach((bars, index) => {
-      const first = (paneReads?.[index]?.seiban(seiban).bars.filter(drawnForwardBar) ?? bars).filter(bar => bar.item.kind !== 'test' && bar.item.fseiban === seiban).reduce<GanttBar | undefined>(
+      const first = (paneReads?.[index]?.seiban(seiban).bars.filter(placedForwardBar) ?? bars).filter(bar => bar.item.kind !== 'test' && bar.item.fseiban === seiban).reduce<GanttBar | undefined>(
         (earliest, bar) => !earliest || planningBoardBarStart(bar) < planningBoardBarStart(earliest) ? bar : earliest, undefined);
       if (first) handles.current.get(resources[index]!)?.scrollToItem(first.item.itemId);
     });
@@ -406,7 +406,7 @@ export const PlanningBoardGanttDisplay = forwardRef<PlanningBoardGanttHandle, Pr
     const firstSelected = () => {
       if (!reads || props.selectedItemIds.size > 1) return planningBoardVisibleBars(props.layout).find(bar => props.selectedItemIds.has(bar.item.itemId))?.item;
       const bar = props.selectedItemIds.size ? reads.item([...props.selectedItemIds][0]!).bar : undefined;
-      return bar && !bar.arrivalPending && drawnForwardBar(bar) ? bar.item : undefined;
+      return bar && placedForwardBar(bar) ? bar.item : undefined;
     };
     const selected = props.testBarControls?.selectedBar ?? testAnchor.current ?? firstSelected();
     const resource = selected?.kind === 'test' ? selected.resourceCd : selected && planningBoardItemResource(selected);

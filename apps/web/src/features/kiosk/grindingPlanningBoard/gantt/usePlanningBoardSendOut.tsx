@@ -5,7 +5,7 @@ import { normalizeMachineName } from '../../productionSchedule/machineName';
 
 import { ganttResourceLabel } from './ganttResourceLabel';
 import { planningBoardVisibleBars, type GanttLayout } from './planningBoardGanttLayout';
-import { drawnForwardBar, type GanttReads } from './planningBoardGanttReads';
+import { placedForwardBar, type GanttReads } from './planningBoardGanttReads';
 import { planningBoardSendOutRows } from './planningBoardLateStars';
 import { PlanningBoardSendOutButton, type SendOutPopupPosition } from './PlanningBoardSendOutPopup';
 
@@ -16,7 +16,7 @@ export function usePlanningBoardSendOut(layout: GanttLayout, resourceNameMap: Re
     const visible = reads ? undefined : new Set(planningBoardVisibleBars(layout));
     return new Map(layout.groups.flatMap((group) => group.resource === null ? [] : [
       [group.resource, { label: ganttResourceLabel(normalizeMachineName(group.label), resourceNameMap[group.resource]),
-        rows: planningBoardSendOutRows(reads ? reads.markedWindow(group.resource, -Infinity, Infinity).bars.filter(drawnForwardBar)
+        rows: planningBoardSendOutRows(reads ? reads.markedWindow(group.resource, -Infinity, Infinity).bars.filter(placedForwardBar)
           : group.rows.flatMap((row) => row.bars).filter((bar) => visible!.has(bar)), minutesRows) }] as const
     ]));
   }, [layout, minutesRows, resourceNameMap, reads]);

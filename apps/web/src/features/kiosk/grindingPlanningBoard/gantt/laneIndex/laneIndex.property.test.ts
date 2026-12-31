@@ -7,7 +7,7 @@ import { alternatePartKey } from '../planningBoardAlternateOrder';
 import { countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
 import { forwardQueueWindow } from '../planningBoardForwardQueue';
 import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
-import { planningBoardGanttReads, type GanttReads } from '../planningBoardGanttReads';
+import { planningBoardGanttReads, planningBoardLateCount, type GanttReads } from '../planningBoardGanttReads';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
 import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
@@ -497,6 +497,9 @@ it('reads the same marked layout and counts chip lines like the full strip layou
       const reads = planningBoardGanttReads(layout)!;
       expect(planningBoardGanttReads(layout)).toBe(reads);
       checkReads(reads, options, layout, false);
+      for (const selection of [null, '021+022', ...machines]) {
+        expect(planningBoardLateCount(layout, reads, selection)).toBe(planningBoardLateCount(layout, undefined, selection));
+      }
       for (const group of layout.groups) for (const { bars } of group.rows) {
         const chips = new Map(bars.map(({ partKey }, i) => [partKey, machines.slice(0, i % 5).map((resourceCd, j) =>
           ({ rowId: String(j), resourceCd, isCompleted: j < i % 3 }))] as const));

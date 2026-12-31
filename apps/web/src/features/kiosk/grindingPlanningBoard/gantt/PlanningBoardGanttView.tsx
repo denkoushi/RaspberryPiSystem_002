@@ -29,7 +29,7 @@ import { PlanningBoardForwardQueuePopover, type ForwardQueueHandle } from './Pla
 import { PlanningBoardGanttAlerts } from './PlanningBoardGanttAlerts';
 import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeometry';
 import { isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
-import { currentBarLookup, drawnForwardBar, lateLaneBars, planningBoardGanttReads } from './planningBoardGanttReads';
+import { currentBarLookup, lateLaneBars, placedForwardBar, planningBoardGanttReads } from './planningBoardGanttReads';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
 import { sameGanttDetails, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
 import { PlanningBoardMountKeypadHost } from './PlanningBoardMountKeypadHost'; import { PlanningBoardNonconformityLongPress } from './PlanningBoardNonconformityLongPress';
@@ -196,7 +196,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onKeyDown });
   const [completionTargetId, setCompletionTargetId] = useState<string | null>(null);
   useEffect(() => {
-    if (completionTargetId && !(reads ? drawnForwardBar(reads.item(completionTargetId).bar) :
+    if (completionTargetId && !(reads ? placedForwardBar(reads.item(completionTargetId).bar) :
       planningBoardVisibleBars(layout).some(bar => bar.item.itemId === completionTargetId))) setCompletionTargetId(null);
   }, [completionTargetId, layout, reads]);
   const toggleCompletionTarget = useLatestCallback((itemId: string) => {
@@ -506,7 +506,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   };
   const jumpToSeiban = (seiban: string) => {
     setFocusedSeiban(seiban);
-    const first = planningBoardBarsOnResource(reads?.seiban(seiban).bars.filter(drawnForwardBar) ?? planningBoardVisibleBars(layout), singleGroup ? singleResourceCd : null).filter((bar) => bar.item.fseiban === seiban).reduce<GanttBar | undefined>((earliest, bar) => !earliest || planningBoardBarStart(bar) < planningBoardBarStart(earliest) ? bar : earliest, undefined);
+    const first = planningBoardBarsOnResource(reads?.seiban(seiban).bars.filter(placedForwardBar) ?? planningBoardVisibleBars(layout), singleGroup ? singleResourceCd : null).filter((bar) => bar.item.fseiban === seiban).reduce<GanttBar | undefined>((earliest, bar) => !earliest || planningBoardBarStart(bar) < planningBoardBarStart(earliest) ? bar : earliest, undefined);
     if (first) scrollToBar(first);
   };
   const focusSeiban = useLatestCallback(jumpToSeiban);

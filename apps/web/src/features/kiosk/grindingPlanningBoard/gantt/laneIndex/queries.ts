@@ -154,7 +154,7 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
         names.indexOf(a.bar.resource) - names.indexOf(b.bar.resource) || a.index - b.index).map(value => value.bar);
       return { bars: sorted(visible, order), forwardQueue: options.arrivalFilterEnabled ? sorted(saved, keys) : undefined };
     }),
-    seibanStarts: (resource?: string | null) => measure(() => {
+    seibanStarts: (resource?: string | null) => measure((): { starts: PlanningBoardSeibanStarts } => {
       const starts = new Map<string, number>();
       for (const key of displayed(resources())) {
         if (!lanes.has(key) || (resource && key !== resource && !planningBoardResourceMatches(resource, key))) continue;
