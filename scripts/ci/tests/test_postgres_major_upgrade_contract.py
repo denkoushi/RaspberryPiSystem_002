@@ -26,10 +26,6 @@ class PostgresMajorUpgradeContractTest(unittest.TestCase):
         compose = yaml.safe_load((ROOT / "infrastructure/docker/docker-compose.server.yml").read_text())
         db = compose["services"]["db"]
         mounts = [mount(value) for value in db["volumes"]]
-        if re.search(r":pg15(?:[.\-][^@]*)?(?:@sha256:[a-f0-9]+)?$", db["image"]):
-            self.assertIn({"source": "db-data", "target": "/var/lib/postgresql/data",
-                           "read_only": False}, mounts)
-            return
         self.assertEqual(argv(db.get("entrypoint")), [GUARD])
         command = argv(db.get("command"))
         self.assertEqual(command[0], "postgres")
