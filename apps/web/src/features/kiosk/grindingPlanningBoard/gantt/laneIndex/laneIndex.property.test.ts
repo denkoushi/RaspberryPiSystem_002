@@ -15,11 +15,12 @@ import { forwardDropInLane, machineDragLane } from '../planningBoardForwardDrop'
 import { PlanningBoardForwardGanttRow } from '../PlanningBoardForwardGanttRow';
 import { canReorderForwardBars, forwardQueueWindow } from '../planningBoardForwardQueue';
 import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
-import { nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoardLateCount, sameSchedule, scanGanttOrder, visitNextLate, type GanttReads } from '../planningBoardGanttReads';
+import { laneBars, nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoardLateCount, sameSchedule, scanGanttOrder, shiftGanttReads, visitNextLate, type GanttReads } from '../planningBoardGanttReads';
 import { planningBoardSendOutRows } from '../planningBoardLateStars';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
 import { PlanningBoardNonconformityMarksProvider } from '../planningBoardNonconformityMarks';
 import { buildSingleResourceWindows, foldSingleResourceRows } from '../planningBoardSingleResourceWindows';
+import { planningBoardTestBarInsertionSlots } from '../planningBoardTestBarInsertion';
 import { usePlanningBoardBarLocations } from '../usePlanningBoardBarLocations';
 import { usePlanningBoardEnteredGantt } from '../usePlanningBoardEnteredGantt';
 import { previewHeadShift } from '../usePlanningBoardHeadShift';
@@ -677,6 +678,77 @@ function checkReads(index: GanttReads, options: Options, layout: ReturnType<type
     expect(index.seibanStarts(resource).starts).toEqual(planningBoardSeibanStarts(shown, resource));
   }
 }
+
+it.each([false, true])('matches copied head previews at exact window edges (arrival=%s)', arrivalFilterEnabled => {
+  fc.assert(fc.property(fc.integer(), seed => {
+    const options = seeded(seed, 'all', 4);
+    options.arrivalFilterEnabled = arrivalFilterEnabled;
+    options.items = options.items.map((item, i) => i % 4 ? item :
+      { ...item, standardHoursMissing: true, requiredMinutesKnown: false, requiredMinutes: null });
+    const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) =>
+      nextWorkingStart(time, options.dailyHoursByResource[key] ?? 8, !options.runsThroughBreaks?.has(key)));
+    const reads = planningBoardGanttReads(layout)!;
+    const resource = layout.groups[Math.abs(seed) % layout.groups.length]!.resource!;
+    for (const delta of [0, 2, -3, 5 / 1440, -0.1, 401]) {
+      const preview = previewHeadShift(layout, resource, delta);
+      const expected = planningBoardGanttReads(preview)!;
+      const actual = shiftGanttReads(reads, resource, delta, layout.today);
+      if (!delta) expect(actual).toBe(reads);
+      checkReads(actual, options, preview, false);
+      expect(actual.bounds()).toStrictEqual(expected.bounds());
+      for (const selection of [null, '021+022', resource]) {
+        expect([...actual.seibanStarts(selection).starts]).toStrictEqual([...expected.seibanStarts(selection).starts]);
+      }
+      for (const key of ['A', 'B', 'absent']) expect(actual.seiban(key)).toStrictEqual(expected.seiban(key));
+      for (const { resource: key } of reads.lanes()) {
+        const bars = laneBars(actual, key);
+        expect(bars).toStrictEqual(laneBars(expected, key));
+        expect(actual.lastEnd(key)).toStrictEqual(expected.lastEnd(key));
+        expect(actual.queueSlice(key, 0, 100)).toStrictEqual(expected.queueSlice(key, 0, 100));
+        for (const bar of bars) {
+          const id = bar.item.itemId;
+          expect(actual.item(id).bar).toBe(bar);
+          expect(actual.compare(bars[0]!, bar)).toBe(expected.compare(bars[0]!, bar));
+          for (const edge of [bar.start!, bar.end!]) {
+            expect(actual.markedWindow(key, edge - 1e-8, edge)).toStrictEqual(expected.markedWindow(key, edge - 1e-8, edge));
+            expect(actual.markedWindow(key, edge, edge + 1e-8)).toStrictEqual(expected.markedWindow(key, edge, edge + 1e-8));
+          }
+        }
+      }
+    }
+  }), { numRuns: 8 });
+});
+
+it('matches row-based insertion markers and first/last locations across folds and machines', () => {
+  fc.assert(fc.property(fc.nat(), fc.integer({ min: 200, max: 1200 }), (seed, dayWidth) => {
+    const options = seeded(seed, 'cutting', 2);
+    const layout = buildPlanningBoardGanttLayout(options);
+    const reads = planningBoardGanttReads(layout)!;
+    const group = layout.groups[seed % 2]!, resource = group.resource!;
+    const windows = buildSingleResourceWindows(layout.now!, layout.now! + 10, 1, 8, true);
+    const lane = foldedLane(reads, resource, windows, dayWidth, group.rows[0]!.key);
+    const hook = renderHook(() => {
+      const foldedRows = useSharedFoldedRows(group.rows, windows, [], dayWidth, lane);
+      const machines = useMachineRows(layout.groups, reads)!;
+      const common = { layoutStart: layout.start, dayWidth, linkBars: [], pieceLinks: true, needAllLocations: true };
+      const folded = { ...common, foldedRows, groups: [{ ...group, rows: [...foldedRows.values()].map(entry => entry.members) }] };
+      const all = { ...common, foldedRows: new Map(), groups: layout.groups };
+      return [
+        { groups: folded.groups, singleGroup: group, old: usePlanningBoardBarLocations(folded),
+          next: usePlanningBoardBarLocations({ ...folded, reads, lane }) },
+        { groups: all.groups, singleGroup: undefined, old: usePlanningBoardBarLocations(all),
+          next: usePlanningBoardBarLocations({ ...all, reads, machines, groups: machines.groups }) }
+      ];
+    });
+    for (const { groups, singleGroup, old, next } of hook.result.current) {
+      const args = { groups, singleGroup, resources: options.resources, dayWidth, nowLeft: 100 };
+      expect([...next.barLocations]).toEqual([...old.barLocations]);
+      expect(planningBoardTestBarInsertionSlots({ ...args, reads, barLocations: next.barLocations }))
+        .toStrictEqual(planningBoardTestBarInsertionSlots({ ...args, barLocations: old.barLocations }));
+    }
+    hook.unmount();
+  }), { numRuns: 30 });
+});
 
 it('reads the same marked layout and counts chip lines like the full strip layout', () => {
   fc.assert(fc.property(fc.integer(), fc.constantFrom('cutting' as const, 'grinding' as const, 'all' as const), fc.constantFrom(1, 2, 4),

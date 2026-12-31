@@ -1,13 +1,14 @@
 import { useCallback, useMemo } from 'react';
 
+import { laneBars, type GanttReads } from './planningBoardGanttReads';
 import { foldedLinkBar, type FoldedLane, type FoldedRow, type MachineRows } from './useSharedFoldedRows';
 
 import type { GanttBar, GanttGroup } from './planningBoardGanttLayout';
 import type { GanttBarLocation } from './planningBoardSingleResourceWindows';
 
 /** Which row each bar is first drawn in, and where the bars that carry links are. */
-export function usePlanningBoardBarLocations({ groups, foldedRows, lane, machines, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations }: {
-  machines?: MachineRows; lane?: FoldedLane; groups: readonly GanttGroup[]; foldedRows: ReadonlyMap<string, FoldedRow>; layoutStart: number; dayWidth: number;
+export function usePlanningBoardBarLocations({ reads, groups, foldedRows, lane, machines, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations }: {
+  reads?: GanttReads; machines?: MachineRows; lane?: FoldedLane; groups: readonly GanttGroup[]; foldedRows: ReadonlyMap<string, FoldedRow>; layoutStart: number; dayWidth: number;
   linkBars: readonly GanttBar[]; pieceLinks: boolean; needAllLocations: boolean;
 }) {
   const { barRows, barLocations } = useMemo(() => {
@@ -22,7 +23,7 @@ export function usePlanningBoardBarLocations({ groups, foldedRows, lane, machine
       }
       return { barRows: { get, has: (id: string) => get(id) !== undefined }, barLocations: locations };
     }
-    if (lane && !needAllLocations) {
+    if (lane && (!needAllLocations || reads)) {
       const first = (id: string) => {
         const index = lane.item(id).indices[0];
         return index === undefined ? undefined : lane.key(index);
@@ -34,15 +35,26 @@ export function usePlanningBoardBarLocations({ groups, foldedRows, lane, machine
         const start = lane.location(bar, indices[0]!);
         locations.set(id, { first: start, last: indices.length === 1 ? start : lane.location(bar, indices.at(-1)!) });
       };
-      // The first arrival represents even a row with no pieces; continuations do not number a row.
-      if (pieceLinks) for (const bucket of lane.buckets) for (const id of bucket.links) add(id);
-      linked.forEach(add);
+      if (needAllLocations && reads) {
+        // Piece links number rows by first appearance, with scheduler order inside each row.
+        const byRow = lane.buckets.map(() => [] as string[]);
+        for (const { item } of laneBars(reads, groups[0]!.resource!)) {
+          const index = lane.item(item.itemId).indices[0];
+          if (index !== undefined) byRow[index]!.push(item.itemId);
+        }
+        for (const ids of byRow) ids.forEach(add);
+      } else {
+        // The first arrival represents even a row with no pieces; continuations do not number a row.
+        if (pieceLinks) for (const bucket of lane.buckets) for (const id of bucket.links) add(id);
+        linked.forEach(add);
+      }
       return { barRows: { get: first, has: (id: string) => first(id) !== undefined }, barLocations: locations };
     }
     for (const group of groups) for (const row of group.rows) {
       const folded = foldedRows.get(row.key);
       let represented = false;
-      for (const bar of row.bars) {
+      const bars = machines && needAllLocations ? laneBars(machines.reads, group.resource!) : row.bars;
+      for (const bar of bars) {
         const id = bar.item.itemId;
         const first = !rows.has(id);
         if (first) rows.set(id, row.key);
@@ -58,9 +70,9 @@ export function usePlanningBoardBarLocations({ groups, foldedRows, lane, machine
       }
     }
     return { barRows: rows, barLocations: locations };
-  }, [groups, foldedRows, lane, machines, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations]);
+  }, [reads, groups, foldedRows, lane, machines, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations]);
   const firstLocation = useCallback((id: string) => {
-    if (lane && !needAllLocations) {
+    if (lane && (!needAllLocations || reads)) {
       const { bar, indices } = lane.item(id);
       return bar && indices.length ? lane.location(bar, indices[0]!) : undefined;
     }
@@ -70,6 +82,6 @@ export function usePlanningBoardBarLocations({ groups, foldedRows, lane, machine
     if (!folded) return barLocations.get(id)?.first;
     const bar = folded.row.bars.find(candidate => candidate.item.itemId === id);
     return bar && { rowKey, bar, start: folded.display.window.start };
-  }, [barRows, barLocations, foldedRows, lane, machines, pieceLinks, needAllLocations]);
+  }, [reads, barRows, barLocations, foldedRows, lane, machines, pieceLinks, needAllLocations]);
   return { barRows, barLocations, firstLocation };
 }

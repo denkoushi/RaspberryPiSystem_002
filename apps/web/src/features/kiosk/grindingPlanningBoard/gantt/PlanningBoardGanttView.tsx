@@ -157,24 +157,24 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   useLayoutEffect(() => { latest.current = { interaction, currentBars, onSelectedBarResource, onResourceReorder, onResourceMove, canMoveResource }; });
   const parentPieceActions = useContext(PlanningBoardPiecesContext);
   const pieceActions = usePlanningBoardCurrentPieceActions(parentPieceActions, latest);
-  const pendingMove = useRef<{ id: string; layout: GanttLayout } | null>(null);
+  const latestLayout = useRef({ layout: currentLayout, reads: currentReads });
+  useLayoutEffect(() => { latestLayout.current = { layout: currentLayout, reads: currentReads }; }, [currentLayout, currentReads]);
+  const pendingMove = useRef<({ id: string } & typeof latestLayout.current) | null>(null);
   useEffect(() => {
     const pending = pendingMove.current;
     if (!pending || currentLayout === pending.layout) return;
-    if (sameSchedule(pending.layout, currentLayout)) return;
+    if (sameSchedule(pending.layout, currentLayout, pending.reads, latestLayout.current.reads)) return;
     pendingMove.current = null;
     for (const element of document.querySelectorAll<HTMLElement>(`[data-testid="planning-gantt-bar-${pending.id}"], [data-testid^="planning-gantt-bar-${pending.id}-segment-"], [data-testid="planning-forward-queue-card-${pending.id}"]`)) {
       element.animate?.([{ outline: '4px solid rgb(52 211 153)', outlineOffset: '2px' }, { outline: '4px solid transparent', outlineOffset: '6px' }], { duration: 850 });
     }
   }, [currentLayout]);
   const markMoved = useLatestCallback((id: string) => {
-    const pending = { id, layout: latestLayout.current };
+    const pending = { id, ...latestLayout.current };
     pendingMove.current = pending;
     // A save that never changes the layout must not flash on a later refresh.
     setTimeout(() => { if (pendingMove.current === pending) pendingMove.current = null; }, 10_000);
   });
-  const latestLayout = useRef(currentLayout);
-  useLayoutEffect(() => { latestLayout.current = currentLayout; }, [currentLayout]);
   const [rowActions] = useState(() => planningBoardRowActions(latest, markMoved));
   // Dragging a machine name up or down reorders the lanes; the order is kept on this kiosk only.
   const nextResources = currentReads?.lanes().map(lane => lane.resource) ?? (sourceLayout.groups.every(group => group.resource) ? sourceLayout.groups.map(group => group.resource!) : []);
@@ -183,13 +183,13 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
     ? previousResources.current : nextResources;
   useLayoutEffect(() => { previousResources.current = laneResources; }, [laneResources]);
   const laneAt = usePlanningBoardLaneAt(laneResources);
-  const laneOrder = usePlanningBoardPaneOrder(laneResources, preferenceScope, laneAt, Boolean(interaction.disabled), { startOnMove: true }); const headShiftState = usePlanningBoardHeadShiftPreview(sourceLayout), previewLayout = headShiftState.layout;
-  const layout = useMemo(() => laneResources.length < 2 ? previewLayout : { ...previewLayout,
+  const laneOrder = usePlanningBoardPaneOrder(laneResources, preferenceScope, laneAt, Boolean(interaction.disabled), { startOnMove: true });
+  const ordered = useMemo(() => laneResources.length < 2 ? sourceLayout : { ...sourceLayout,
     // With both 研削 and 切削 shown, lanes move only within their own heading.
-    groups: [...previewLayout.groups].sort((a, b) => (a.category === 'cutting' ? 1 : 0) - (b.category === 'cutting' ? 1 : 0)
+    groups: [...sourceLayout.groups].sort((a, b) => (a.category === 'cutting' ? 1 : 0) - (b.category === 'cutting' ? 1 : 0)
       || laneOrder.order.indexOf(a.resource!) - laneOrder.order.indexOf(b.resource!)) },
-  [previewLayout, laneResources, laneOrder.order]);
-  const reads = planningBoardGanttReads(layout, chainAllocation, machineSelectionLocked);
+  [sourceLayout, laneResources, laneOrder.order]);
+  const headShiftState = usePlanningBoardHeadShiftPreview(ordered, planningBoardGanttReads(ordered, chainAllocation, machineSelectionLocked)), { layout, reads } = headShiftState;
   const axis = reads?.bounds() ?? layout;
   const sendOut = usePlanningBoardSendOut(layout, resourceNameMap, reads), toggleSendOut = sendOut.toggle;
   const { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onKeyDown } = laneOrder;
@@ -363,7 +363,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const { fillRowHeight, rowGeometryKey, setViewportClientHeight } = usePlanningBoardFillRowHeight(fillHeightEligible && forward && Boolean(interaction.resourceView), viewportHeight, renderedGroups, Boolean(singleGroup), bottomInset, chipsByPart, placementByPart, showResourceChips);
   const { pieceLinks } = usePersistedPlanningBoardPieceLinks(); const pieceLayer = useRef<HTMLDivElement>(null);
   const needAllLocations = Boolean(testBarInsertionMarkers);
-  const { barRows, barLocations, firstLocation } = usePlanningBoardBarLocations({ groups: renderedGroups, foldedRows, lane, machines, layoutStart: axis.start, dayWidth, linkBars, pieceLinks, needAllLocations });
+  const { barRows, barLocations, firstLocation } = usePlanningBoardBarLocations({ reads, groups: renderedGroups, foldedRows, lane, machines, layoutStart: axis.start, dayWidth, linkBars, pieceLinks, needAllLocations });
   const linkGeometry = useMemo(() => ({ content, barLocations, rowElements, barRows, labelWidth, layout, dayWidth, viewportWidth, viewportHeight, rowGeometryKey, pieceLayer }), [barLocations, barRows, rowElements, labelWidth, layout, dayWidth, viewportWidth, viewportHeight, rowGeometryKey]);
   const localPiecePanes = useMemo(() => [{ ...linkGeometry, bars: [], viewport: null }], [linkGeometry]);
   useTwoMachineChainPane(sharedChain?.register, singleResourceCd, viewport, { ...linkGeometry, bars: linkBars, headerHeight: singleGroup ? 0 : GANTT_HEADER_HEIGHT });
@@ -386,7 +386,7 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   const leaveQueue = useLatestCallback(() => queuePopover.current?.hideSoon()); const closeQueue = useLatestCallback(() => queuePopover.current?.closeUnlessPinned());
   const headShift = usePlanningBoardHeadShiftDrag(headShiftState, { available: category !== 'grinding' && interaction.resourceView && Boolean(mount?.shiftHead), enabled: !interaction.disabled && !interaction.pinMode && !isPlanningBoardWriteBlocked(frozen, gate) && !(mount?.shiftDisabled ?? mount?.disabled), dayWidth, nowDay: layout.now ?? layout.today, viewport, itemOf: (bar) => currentBars.get(bar.item.itemId)?.item, onShift: mount?.shiftHead, canStart: (item) => !dragStore.get() && !completionPendingItemIds?.has(item.itemId) && gate.attemptLocal() }); const { palletRequest, tapBar } = usePlanningBoardMountDoubleTap({ mount, testBarControls, selectedTestId: showChain ? selectedTest?.itemId : undefined, completionPendingItemIds, category, resourceCategories, mode: layout.mode, latest, focusChain: forward ? focusChain : undefined, closed: forward && (!showChain || selectedTest !== null) });
   const flaggedIndex = useRef(-1); const previousSingleKey = useRef<string | null>(null); const previousAxis = useRef<{ start: number; dayWidth: number; scale: number; forward: boolean; homeKey: number; step: number; today: number } | null>(null);
-  const width = singleGroup ? Math.max(1, viewportWidth - labelWidth) : (axis.end - axis.start) * dayWidth; const insertionSlots = testBarInsertionMarkers ? planningBoardTestBarInsertionSlots({ groups: renderedGroups, singleGroup, resources: testBarInsertionMarkers.resources, barLocations, insertionLane: testBarControls?.insertionLane, dayWidth, nowLeft: ((layout.now ?? axis.start) - axis.start) * dayWidth }) : null; usePlanningBoardDayGoalPane({ reads, groups: renderedGroups, foldedRows, elements: rowElements, viewport, dayWidth, labelWidth, width, start: axis.start, forward }, rowGeometryKey);
+  const width = singleGroup ? Math.max(1, viewportWidth - labelWidth) : (axis.end - axis.start) * dayWidth; const insertionSlots = testBarInsertionMarkers ? planningBoardTestBarInsertionSlots({ reads, groups: renderedGroups, singleGroup, resources: testBarInsertionMarkers.resources, barLocations, insertionLane: testBarControls?.insertionLane, dayWidth, nowLeft: ((layout.now ?? axis.start) - axis.start) * dayWidth }) : null; usePlanningBoardDayGoalPane({ reads, groups: renderedGroups, foldedRows, elements: rowElements, viewport, dayWidth, labelWidth, width, start: axis.start, forward }, rowGeometryKey);
   const { window: ganttWindow, onScroll: updateWindow, measure: measureWindow } = usePlanningBoardGanttWindow(viewport, labelWidth, `${scale}:${dayWidth}:${width}`);
   const showHours = dayWidth >= HOUR_TICK_MIN_DAY_WIDTH;
   const hourTicks = scale === 1 ? EVERY_HOUR : HOUR_TICKS;

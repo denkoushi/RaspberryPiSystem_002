@@ -8,6 +8,8 @@ import { buildPlanningBoardGanttLayout, planningBoardPartKey } from './planningB
 import * as ganttReads from './planningBoardGanttReads';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardWaiting } from './PlanningBoardWaiting';
+import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
+import * as shelf from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
@@ -317,6 +319,80 @@ it('uses only queries across machine rows during horizontal scrolling, selection
     mock.mockRestore();
     query.mockRestore();
     vi.unstubAllGlobals();
+  }
+});
+
+function countedHeadLayout() {
+  const items = [{ ...item('head', '305'), mountedResourceCd: '305', countingStartedAt: '2026-11-05T08:30:00+09:00' },
+    { ...item('next', '305'), alternateRank: 2 }, item('other', '306')];
+  const resources = ['305', '306'];
+  const plain = buildPlanningBoardGanttLayout({ items, resources, allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:30:00+09:00'), scale: 2, mode: 'forward' });
+  const access = vi.fn();
+  const layout = { ...plain, groups: plain.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, get bars() { access(); return row.bars; }
+  })) })) };
+  const reads = ganttReads.planningBoardGanttReads(plain)!;
+  const panes = new Map(plain.groups.map(group => [group.resource, ganttReads.planningBoardGanttReads({ ...plain, groups: [group] })!]));
+  const mock = vi.spyOn(ganttReads, 'planningBoardGanttReads').mockImplementation(board =>
+    board.groups.length === 1 ? panes.get(board.groups[0]!.resource) : reads);
+  return { layout, access, mock, reads, resources };
+}
+
+it.each([undefined, '305'])('uses queries during head preview, insertion and entered selection (machine=%s)', singleResourceCd => {
+  const { layout, access, mock, reads, resources } = countedHeadLayout();
+  const entry = { only: true, change: vi.fn(), commit: vi.fn() };
+  const query = vi.spyOn(reads, 'markedWindow');
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
+  try {
+    const props = { ...allMachines(), layout, singleResourceCd, category: 'cutting' as const,
+      mount: { disabled: false, toggle: vi.fn(), setPallet: vi.fn(), shiftHead: vi.fn() } };
+    const view = render(<PlanningBoardGanttView {...props} />);
+    const head = () => screen.getByTestId('planning-gantt-bar-head');
+    const left = () => parseFloat(head().style.left);
+    const before = left();
+    fireEvent.pointerDown(head(), { clientX: 100, button: 2, buttons: 2 });
+    renders.length = 0;
+    fireEvent.pointerMove(head(), { clientX: 110, buttons: 2 });
+    expect(left()).toBeGreaterThan(before);
+    expect(renders.length).toBeGreaterThan(0);
+    expect(renders.every(key => key === '305' || key.startsWith('305:single:'))).toBe(true);
+    expect(access).not.toHaveBeenCalled();
+    fireEvent.pointerCancel(head());
+    expect(left()).toBe(before);
+    view.rerender(<PlanningBoardGanttView {...props} testBarInsertionMarkers={{ resources, choose: vi.fn() }} />);
+    expect(screen.getAllByLabelText('ここに差し込む').length).toBeGreaterThan(0);
+    expect(access).not.toHaveBeenCalled();
+    const hook = renderHook(() => usePlanningBoardEnteredGantt({ enteredOrder: entry }, [], null, vi.fn(), reads,
+      singleResourceCd ? [singleResourceCd] : resources));
+    query.mockClear();
+    act(() => hook.result.current.toggle('next'));
+    expect(query).not.toHaveBeenCalled();
+    view.rerender(<PlanningBoardGanttView {...props} selectedItemIds={hook.result.current.highlightedIds} />);
+    expect(screen.getByTestId('planning-gantt-bar-next')).toHaveAttribute('aria-pressed', 'true');
+    expect(access).not.toHaveBeenCalled();
+    hook.unmount();
+    view.unmount();
+  } finally {
+    mock.mockRestore();
+    query.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('selects entered bars through the two-machine display without reading layout rows outside usePlanningBoardSeibanShelf', () => {
+  const { layout, access, mock, resources } = countedHeadLayout();
+  const columns = vi.spyOn(shelf, 'usePlanningBoardSeibanShelf').mockReturnValue([]);
+  try {
+    const view = render(<PlanningBoardGanttDisplay {...allMachines()} layout={layout} singleResourceCd="305+306"
+      resourceLanes={resources} enteredOrder={{ only: true, change: vi.fn(), commit: vi.fn() }} />);
+    fireEvent.click(screen.getByTestId('planning-gantt-bar-next'));
+    expect(screen.getByTestId('planning-gantt-bar-next')).toHaveAttribute('aria-pressed', 'true');
+    expect(access).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    columns.mockRestore();
+    mock.mockRestore();
   }
 });
 

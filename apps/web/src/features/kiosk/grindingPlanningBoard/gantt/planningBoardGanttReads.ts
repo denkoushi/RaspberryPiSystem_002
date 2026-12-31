@@ -3,7 +3,7 @@ import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { intersects } from './laneIndex/window';
 import { forwardQueueWindow } from './planningBoardForwardQueue';
 import { drawnForwardBar, isNormalGanttBar, planningBoardVisibleBars } from './planningBoardGanttLayout';
-import { planningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
+import { mergeSeibanStarts, planningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 
 import type { queries } from './laneIndex/queries';
 import type { GanttBar, GanttLayout, GanttRow } from './planningBoardGanttLayout';
@@ -39,9 +39,11 @@ function windowReader<T extends { start: number | null; end: number | null }>(va
   };
 }
 
+const connectorInWindow = (c: GanttRow['connectors'][number], from: number, to: number) => c.start < to && c.end > from;
+
 function laneWindows(source: GanttRow) {
   const bars = windowReader(source.bars, intersects);
-  const connectors = windowReader(source.connectors, (c, from, to) => c.start < to && c.end > from);
+  const connectors = windowReader(source.connectors, connectorInWindow);
   return (from: number, to: number) => ({ bars: bars(from, to), connectors: connectors(from, to) });
 }
 const windows = new WeakMap<GanttRow, ReturnType<typeof laneWindows>>();
@@ -151,6 +153,85 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
   return reads;
 }
 
+export function headShift(delta: number) {
+  const time = (value: number) => value + delta;
+  const move = <T extends { start: number; end: number }>(span: T): T => ({ ...span, start: time(span.start), end: time(span.end) });
+  const moved = new Map<string, GanttBar>();
+  const movable = (bar: GanttBar): bar is GanttBar & { start: number; end: number } =>
+    bar.start != null && bar.end != null && !bar.arrivalPending;
+  function moveBar(bar: GanttBar) {
+    if (!movable(bar)) return bar;
+    const cached = moved.get(bar.item.itemId);
+    if (cached) return cached;
+    const next = move(bar);
+    next.segments = bar.segments?.map(move);
+    next.setupSegments = bar.setupSegments?.map(move);
+    next.opSegments = bar.opSegments?.map(move);
+    moved.set(bar.item.itemId, next);
+    return next;
+  }
+  function bounds({ start, end }: Pick<GanttLayout, 'start' | 'end'>, bars: Iterable<GanttBar>, today: number) {
+    for (const bar of bars) {
+      if (!movable(bar)) continue;
+      start = Math.min(start, Math.floor(time(bar.start)));
+      end = Math.max(end, Math.ceil(time(bar.end)));
+    }
+    return { start, end: Math.min(today + 400, end) };
+  }
+  return { move, moveBar, moved, bounds, time };
+}
+
+export function shiftGanttReads(reads: LayoutReads, resource: string, delta: number, today: number): LayoutReads {
+  if (!delta) return reads;
+  const shift = headShift(delta);
+  const move = (bar: GanttBar) => bar.resource === resource ? shift.moveBar(bar) : bar;
+  const bounds = reads.bounds();
+  let range: typeof bounds | undefined;
+  const starts = new Map<string, PlanningBoardSeibanStarts>();
+  const shifted: LayoutReads = {
+    ...reads,
+    bounds: () => range ??= { ...bounds, ...shift.bounds(bounds, laneBars(reads, resource), today) },
+    lastEnd(key) {
+      const result = reads.lastEnd(key);
+      return key === resource && result.end != null ? { end: shift.time(result.end) } : result;
+    },
+    markedWindow(key, from, to) {
+      if (key !== resource || from >= to) return reads.markedWindow(key, from, to);
+      // Widen the inverse query for rounding, then test the exact displayed endpoints.
+      const margin = (edge: number) => Number.EPSILON * 4 * Math.max(1, Math.abs(edge), Math.abs(delta));
+      const window = reads.markedWindow(key, from - delta - margin(from), to - delta + margin(to));
+      return { bars: window.bars.map(move).filter(bar => intersects(bar, from, to)),
+        connectors: window.connectors.map(shift.move).filter(c => connectorInWindow(c, from, to)) };
+    },
+    item(id) {
+      const { bar } = reads.item(id);
+      return { bar: bar && move(bar) };
+    },
+    nextLate(key, after) {
+      const result = reads.nextLate(key, after);
+      return result.bar ? { ...result, bar: move(result.bar) } : result;
+    },
+    queueSlice(key, offset, count) {
+      const result = reads.queueSlice(key, offset, count);
+      return key === resource ? { entries: result.entries.map(entry => ({ ...entry, bar: move(entry.bar) })) } : result;
+    },
+    seiban(key) {
+      const result = reads.seiban(key);
+      return { bars: result.bars.map(move), get forwardQueue() { return result.forwardQueue?.map(move); } };
+    },
+    seibanStarts(selection) {
+      const key = selection ?? '';
+      if (!starts.has(key)) starts.set(key, mergeSeibanStarts(reads.lanes()
+        .filter(lane => !selection || selection === lane.resource || planningBoardResourceMatches(selection, lane.resource))
+        .map(lane => lane.resource === resource || lane.resource.includes('+')
+          ? planningBoardSeibanStarts(laneBars(shifted, lane.resource).filter(placedForwardBar))
+          : reads.seibanStarts(lane.resource).starts)));
+      return { starts: starts.get(key)! };
+    }
+  };
+  return shifted;
+}
+
 export function laneItem(reads: GanttReads, id: string, resource?: string) {
   const bar = reads.item(id).bar;
   return bar && !bar.arrivalPending && (resource === undefined || resource === bar.resource) ? bar : undefined;
@@ -224,11 +305,15 @@ export function scanGanttOrder(layout: GanttLayout, groups: GanttLayout['groups'
   return { shown, hiddenBar: !shown && groups !== layout.groups ? find(layout.groups) : undefined };
 }
 
-function* scheduleRows(layout: GanttLayout) {
+function* scheduleRows(layout: GanttLayout, reads?: GanttReads) {
+  if (reads) {
+    for (const { resource } of reads.lanes()) yield { bars: laneBars(reads, resource) };
+    return;
+  }
   for (const group of layout.groups) for (const row of group.rows) yield row;
 }
 
-export function sameSchedule(previous: GanttLayout, current: GanttLayout) {
+export function sameSchedule(previous: GanttLayout, current: GanttLayout, before?: GanttReads, after?: GanttReads) {
   const a = previous.forwardQueue, b = current.forwardQueue;
   if (a !== b) {
     if (a?.length !== b?.length) return false;
@@ -236,7 +321,7 @@ export function sameSchedule(previous: GanttLayout, current: GanttLayout) {
   }
   if (previous.groups === current.groups) return true;
   // The old signature flattened row boundaries, including empty lanes.
-  const left = scheduleRows(previous), right = scheduleRows(current);
+  const left = scheduleRows(previous, before), right = scheduleRows(current, after);
   let x = left.next().value, y = right.next().value, i = 0, j = 0;
   const time = (value: number | null) => Number.isFinite(value) ? value : null;
   while (x || y) {
