@@ -455,7 +455,7 @@ export class DropboxStorageProvider implements StorageProvider, LargeFileUploadP
   /**
    * パスを正規化する（basePathをプレフィックスとして追加）
    */
-  private normalizePath(path: string): string {
+  normalizePath(path: string): string {
     const normalizedBasePath = this.basePath.replace(/\/+$/g, '') || '/backups';
     const baseNoLeadingSlash = normalizedBasePath.replace(/^\/+/g, '');
 

@@ -42,6 +42,10 @@ export class EncryptedStorageProvider implements StorageProvider, LargeFileUploa
     }
   }
 
+  normalizePath(filePath: string): string {
+    return this.inner.normalizePath?.(filePath) ?? filePath;
+  }
+
   download(filePath: string): Promise<Buffer> {
     return this.inner.download(filePath);
   }

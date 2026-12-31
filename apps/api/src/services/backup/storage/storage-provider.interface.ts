@@ -14,6 +14,8 @@ export interface FileInfo {
 }
 
 export interface StorageProvider {
+  /** 一覧と照合するため、ダウンロード先の完全パスを返す。 */
+  normalizePath?(path: string): string;
   upload(file: Buffer, path: string, options?: UploadOptions): Promise<void>;
   download(path: string): Promise<Buffer>;
   delete(path: string): Promise<void>;

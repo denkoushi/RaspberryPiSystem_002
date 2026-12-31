@@ -6,6 +6,11 @@ export function stripDatabaseBackupExtension(filename: string): string {
   return extension ? filename.slice(0, -extension.length) : filename;
 }
 
+export function dropboxRestoreFallbackPath(kind: string, path: string): string | undefined {
+  if (kind !== 'database' || stripDatabaseBackupExtension(path) !== path) return undefined;
+  return path + DATABASE_BACKUP_EXTENSION;
+}
+
 /** パスの末尾で、バックアップが対象のソースのものかを見分ける（DB/CSVは拡張子まで含めて一致させる） */
 export function matchesBackupSource(
   path: string | null | undefined,
