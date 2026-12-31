@@ -1,4 +1,4 @@
-import { openDB, type IDBPDatabase } from 'idb';
+import { createOfflineRecordStore } from '../../offline/offlineRecordStore';
 
 export type ShelfQueueRecord = {
   id: string;
@@ -17,38 +17,8 @@ export interface ShelfOfflineQueueStore {
   remove(id: string): Promise<void>;
 }
 
-type QueueDb = IDBPDatabase<{ records: { key: string; value: ShelfQueueRecord } }>;
-
 export function createShelfOfflineQueueStore(): ShelfOfflineQueueStore {
-  const memory = new Map<string, ShelfQueueRecord>();
-  let dbPromise: Promise<QueueDb> | null = null;
-  let memoryOnly = false;
-  function getDb(): Promise<QueueDb> {
-    if (memoryOnly || typeof indexedDB === 'undefined') return Promise.reject(new Error('indexedDB unavailable'));
-    dbPromise ??= openDB('shelf-offline-queue', 1, {
-      upgrade(db) { db.createObjectStore('records', { keyPath: 'id' }); }
-    });
-    return dbPromise;
-  }
-  return {
-    async list() {
-      try {
-        const db = await getDb();
-        const records = await db.getAll('records');
-        memory.clear();
-        records.forEach((record) => memory.set(record.id, record));
-      } catch { memoryOnly = true; }
-      return [...memory.values()].map((record) => ({ ...record })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    },
-    async put(record) {
-      memory.set(record.id, { ...record });
-      try { const db = await getDb(); await db.put('records', record); } catch { memoryOnly = true; }
-    },
-    async remove(id) {
-      memory.delete(id);
-      try { const db = await getDb(); await db.delete('records', id); } catch { memoryOnly = true; }
-    }
-  };
+  return createOfflineRecordStore<ShelfQueueRecord>({ name: 'shelf-offline-queue', keyPath: 'id', orderBy: 'createdAt' });
 }
 
 export function createShelfClientRecordId(): string {
