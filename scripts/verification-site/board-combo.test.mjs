@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, reorderDropPoint, selectReachableRankCandidate, selectReorderPair, undidFirst } from './scenarios/board-combo-helpers.mjs';
+import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, shownReaction, undidFirst } from './scenarios/board-combo-helpers.mjs';
 
 test('個別番号の拒否通知と既存の拒否を保存成功と区別する', () => {
   const source = readFileSync(new URL('../../apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx', import.meta.url), 'utf8');
@@ -105,7 +105,7 @@ test('別帯、順位未設定の相手、ドラッグ不可を外し、同じ�
 test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた時だけ意味が変わる組とする', () => {
   const w = (at, method, path, body = {}, status = 200) => ({ at, end: at + 5, method, path, body, status });
   const undid = (name, ...writes) => undidFirst(name, { id: 'a', key: 'row:a' }, { id: 'b', undoAt: 100 }, writes);
-  const place = (itemId, restore) => ({ restore, placements: [{ items: [{ itemId }] }] });
+  const place = (itemId, restore, resourceCd = 'M') => ({ restore, placements: [{ resourceCd, items: [{ itemId }] }] });
   const done = w(10, 'PUT', '/test-bars/a/completion', { intent: 'complete' }), undone = w(110, 'PUT', '/test-bars/a/completion', { intent: 'incomplete' });
   const gone = w(10, 'DELETE', '/test-bars/a'), back = w(110, 'POST', '/test-bars/a/restore');
   assert.equal(undid('テスト棒の完了', done, undone), true);
@@ -120,4 +120,55 @@ test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた
   assert.equal(undid('テスト棒の完了', { ...done, end: 111 }, undone), false);
   assert.equal(undid('テスト棒の完了', done, { ...undone, status: 409 }), false);
   assert.equal(undid('テスト棒の時間', done, undone), false);
+  const save = w(10, 'PUT', '/placements', place('row:a')), revert = w(110, 'PUT', '/placements', place('row:a', true));
+  assert.equal(undid('並べ替え', save, revert), true);
+  assert.equal(undid('並べ替え', save, { ...revert, at: 5000, end: 5005 }), true); // ローカル運用は後から送る
+  for (const writes of [[save], [save, { ...revert, status: 409 }], [save, w(110, 'PUT', '/placements', place('row:x', true))], [save, w(110, 'PUT', '/placements', place('row:a', true, 'L'))], [revert]]) {
+    assert.equal(undid('並べ替え', ...writes), false);
+  }
+  // 押し直した後(undoAt が進み、戻す要求はその前)
+  assert.equal(undidFirst('並べ替え', { id: 'a', key: 'row:a' }, { id: 'b', undoAt: 200 }, [save, revert]), false);
+});
+
+test('並べ替えが元の順に戻ったかを個別順位で見る', () => {
+  assert.equal(reorderUndone(false, 200, 100), true);
+  assert.equal(reorderUndone(false, null, 100), true);
+  assert.equal(reorderUndone(false, 100, 200), false);
+  assert.equal(reorderUndone(false, 100, null), false);
+  assert.equal(reorderUndone(true, 100, 200), true);
+  assert.equal(reorderUndone(true, 100, undefined), true);
+  assert.equal(reorderUndone(true, 200, 100), false);
+  assert.equal(reorderUndone(true, undefined, 100), false);
+});
+
+test('組の登録・解除を2つ続けたときは、2組とも保存された件数だけを合格にする', () => {
+  const start = 10;
+  for (const [name, sign] of [['組の登録', 1], ['組の解除', -1]]) {
+    const both = pairCountBase(name, name, start);
+    for (const moved of [0, 1, 2, 3]) assert.equal(pairSaved(name, both, start + sign * moved), moved === 2);
+    assert.equal(pairSaved(name, start, start + sign), true); // 2つ目が受け付けられないときは1組分
+  }
+  for (const [a, b] of [['組の登録', '組の解除'], ['個別番号', '個別番号']]) assert.equal(pairCountBase(a, b, start), null);
+});
+
+test('記録の文は番号らしい並びを伏せ、上限を外すと機械ごとの結果を全部残す', () => {
+  const tried = Array.from({ length: 40 }, (_, i) => `${String(i).padStart(3, '0')}:線なし`).join(' ');
+  assert.equal(scrub(tried).length, 160);
+  assert.equal(scrub(tried, Infinity), tried);
+  assert.equal(scrub(`品番 ABC-12345 ${tried}`, Infinity), `品番 … ${tried}`);
+});
+
+test('押した行の表示がねらいの値に変わったときだけ、反応として数える', () => {
+  const row = (rank = '', special = '', id = 'row:a') => ({ id, rank, special });
+  const react = (name, before, after) => shownReaction(name, { id: 'row:a', n: 5 }, before, after);
+  assert.equal(react('個別番号', [row('2')], [row('5')]), '押した行の表示「2」→「5」');
+  assert.equal(react('特別納期の今日中', [row()], [row('', '今日中')]), '押した行の表示「なし」→「今日中」');
+  assert.equal(react('特別納期の朝まで', [row()], [row('', '朝まで')]), '押した行の表示「なし」→「朝まで」');
+  assert.equal(react('特別納期の解除', [row('', '今日中')], [row()]), '押した行の表示「今日中」→「なし」');
+  assert.equal(react('個別番号', [row('2')], [row('2')]), null);
+  assert.equal(react('個別番号', [row('2'), row('3', '', 'row:b')], [row('2'), row('5', '', 'row:b')]), null);
+  assert.equal(react('個別番号', [row('2')], [row('4')]), null);
+  assert.equal(react('個別番号', [row('5')], [row('5')]), null);
+  assert.equal(react('特別納期の解除', [row('', '今日中')], []), null);
+  assert.equal(react('固定', [row('2')], [row('5')]), null);
 });

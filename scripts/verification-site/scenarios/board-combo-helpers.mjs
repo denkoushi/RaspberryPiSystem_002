@@ -3,7 +3,28 @@ export const PORTS = { 完了: 'PUT :rowId/completion', チップ完了: 'PUT :r
 export const REFUSAL = /できません|置けません|しませんでした|再読み込み|確認してください|失敗|重なった/;
 export const MAX_SELECTABLE_RANK = 10;
 
-const placesItem = (body, id) => Array.isArray(body.placements) && body.placements.some(p => Array.isArray(p.items) && p.items.some(i => i.itemId === id));
+/** 記録に残す文。番号らしい並びを伏せ、長い文は max 文字で切る */
+export const scrub = (s, max = 160) => String(s ?? '').replace(/[A-Za-z0-9-]{7,}/g, '…').replace(/\s+/g, ' ').slice(0, max);
+
+/** 「組の登録」「組の解除」を2つ続けたときの、件数の元の値。n は両方の準備が済んだ後の件数で、もう片方の1組分を足し引きする。ほかの操作は null */
+export const pairCountBase = (a, b, n) => (a !== b ? null : a === '組の登録' ? n + 1 : a === '組の解除' ? n - 1 : null);
+
+/** 組の件数が、基準の n からちょうど1組分だけ動いたか(「組の登録」は増え、「組の解除」は減る) */
+export const pairSaved = (name, n, count) => count === (name === '組の登録' ? n + 1 : n - 1);
+
+/** 押した行の表示が変わるはずの操作の、ねらいの欄と値(解除は表示なし='')。ほかの操作は null */
+export const shownAim = (name, t) => (name === '個別番号' ? { field: 'rank', value: String(t.n) } : Object.hasOwn(SPECIAL_AIM, name) ? { field: 'special', value: SPECIAL_AIM[name] } : null);
+const SPECIAL_AIM = { 特別納期の今日中: '今日中', 特別納期の朝まで: '朝まで', 特別納期の解除: '' };
+
+/** 押した行の表示が、ねらいと違う値からねらいの値に変わったときだけ、その文を返す。before / after は行の一覧 [{ id, rank, special }] */
+export function shownReaction(name, t, before, after) {
+  const aim = shownAim(name, t), was = before.find(r => r.id === t.id), now = after.find(r => r.id === t.id);
+  if (!aim || !was || !now || was[aim.field] === aim.value || now[aim.field] !== aim.value) return null;
+  return `押した行の表示「${was[aim.field] || 'なし'}」→「${now[aim.field] || 'なし'}」`;
+}
+
+const placementOf = (body, id) => (Array.isArray(body.placements) ? body.placements.find(p => Array.isArray(p.items) && p.items.some(i => i.itemId === id)) : undefined);
+const placesItem = (body, id) => Boolean(placementOf(body, id));
 
 export function isOwnRequest(name, t, { method, path, body = {} }) {
   const [verb, port] = (PORTS[name] ?? '').split('(')[0].split(' ');
@@ -24,16 +45,26 @@ export function isOwnRequest(name, t, { method, path, body = {} }) {
 export function undidFirst(name, t1, t2, writes) {
   const own = (op, intent) => w => isOwnRequest(op, t1, w) && (!intent || w.body.intent === intent);
   const moves = w => isOwnRequest('機械の移動', t1, w) && placesItem(w.body, t1.key);
+  const placed = [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true]; // どちらも PUT placements で、戻す要求は restore:true
   const [saves, undoes] = {
     テスト棒の完了: [own('テスト棒の完了', 'complete'), own('テスト棒の完了取消', 'incomplete')],
     テスト棒の消去: [own('テスト棒の消去'), own('テスト棒の復元')],
     テスト棒の復元: [own('テスト棒の復元'), own('テスト棒の消去')],
-    機械の移動: [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true],
+    機械の移動: placed,
+    並べ替え: placed,
   }[name] ?? [];
   if (!saves) return false;
   const ok = writes.filter(w => w.status >= 200 && w.status < 300);
   const undo = ok.find(w => w.at >= t2.undoAt && undoes(w));
-  return Boolean(undo) && ok.some(w => w.end <= undo.at && saves(w)) && !writes.some(w => w.at >= t2.undoAt && isOwnRequest('テスト棒の復元', t2, w));
+  // 並べ替えは同じ機械への戻し(機械の移動は戻す先の機械が違う)
+  const lane = w => placementOf(w.body, t1.key)?.resourceCd;
+  return Boolean(undo) && ok.some(w => w.end <= undo.at && saves(w) && (name !== '並べ替え' || lane(w) === lane(undo))) && !writes.some(w => w.at >= t2.undoAt && isOwnRequest('テスト棒の復元', t2, w));
+}
+
+/** DB の個別順位で、並べ替え(after=false は相手の前へ置いた)が元の順に戻っているか */
+export function reorderUndone(after, rank, refRank) {
+  const [first, second] = after ? [rank, refRank] : [refRank, rank];
+  return first != null && (second == null || second > first);
 }
 
 // row: のみ。投入済みの行があれば、その機械では必ず投入済み帯が有効。
