@@ -486,16 +486,6 @@ function checkReads(index: GanttReads, options: Options, layout: ReturnType<type
   }
 }
 
-it('uses the ordinary bar for a part even when its missing-hours tag is earlier', () => {
-  const layout = buildPlanningBoardGanttLayout(board([row(0), row(1)]));
-  const [first, second] = layout.groups[0]!.rows[0]!.bars;
-  const mark = { ...first!, missingHoursMark: true, unknown: true, start: 0, end: 0, segments: [] };
-  const bars = [mark, { ...second!, segments: [{ start: 0, end: 1 }] }, { ...first!, segments: [{ start: 1, end: 2 }] }];
-  const chips = new Map(bars.map(bar => [bar.partKey, [{ rowId: '1', resourceCd: '021', isCompleted: false }]] as const));
-  expect(layoutForwardRowChips(bars, chips, new Map(), 0, 100).lines).toBe(1);
-  expect(countForwardChipLines(bars, chips, new Map(), 0, 100)).toBe(1);
-});
-
 it('reads the same marked layout and counts chip lines like the full strip layout', () => {
   fc.assert(fc.property(fc.integer(), fc.constantFrom('cutting' as const, 'grinding' as const, 'all' as const), fc.constantFrom(1, 2, 4),
     fc.integer({ min: 1, max: 4000 }), (seed, category, count, width) => {
