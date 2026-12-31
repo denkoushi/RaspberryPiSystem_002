@@ -717,3 +717,75 @@ it('searches for the target again when a slow agent pinch starts without one', (
   expect(hit.pinchStart).toBe(true);
   expect(hit.target).toBe(button);
 });
+
+// 手首から中指の付け根まで0.15。画像と立体で距離の比を別々に動かす。
+function depthFrame(image: number, world: number) {
+  const hand = approachingPalm(0, image * 0.15);
+  hand.worldLandmarks = approachingPalm(0, world * 0.15).landmarks;
+  return hand;
+}
+
+it.each([33, 53, 67])('confirms one short button pinch despite depth noise at %i ms intervals', (interval) => {
+  const { a, frame } = agentButtons(20);
+  const count = interval === 33 ? 3 : 2;
+  for (let i = 0; i < count; i++) {
+    expect(frame(depthFrame(0.17, 0.24), 230 + interval * i).pinchStart).toBe(false);
+  }
+  const at = 230 + interval * count;
+  expect(frame(depthFrame(0.24, 0.33), at)).toMatchObject({ target: a, pinchStart: true });
+  expect(frame(palm, at + 50).pinchStart).toBe(false);
+  expect(frame(palm, at + 130).pinchEnd).toBe(true);
+});
+
+it.each([[150, true], [151, false]] as const)('limits depth-noise confirmation to 150 ms (elapsed %i ms)', (elapsed, expected) => {
+  const { frame } = agentButtons(20);
+  expect(frame(depthFrame(0.17, 0.24), 230).pinchStart).toBe(false);
+  expect(frame(depthFrame(0.17, 0.24), 305).pinchStart).toBe(false);
+  expect(frame(depthFrame(0.24, 0.33), 230 + elapsed).pinchStart).toBe(expected);
+});
+
+it.each(['single', 'lost', 'wide', 'above release', 'early', 'late', 'empty', 'board', 'interrupted'])(
+  'keeps the strict start requirement on %s evidence', (reason) => {
+    const gesture = createSelfInspectionFingerGesture();
+    const target = reason === 'empty' ? null : document.createElement('button');
+    const frame = (input: HandLandmarkerResult, at: number) =>
+      gesture({ ...input, capturedAt: at }, at, reason === 'board', () => target);
+    for (let i = 0; i < 6; i++) frame(palm, 50 * i);
+    frame(depthFrame(0.2, 0.22), 300);
+    if (reason === 'lost') frame({ ...palm, landmarks: [] }, 325);
+    if (reason === 'interrupted') frame(palm, 325);
+    if (reason !== 'single') frame(depthFrame(0.18, 0.23), 353);
+    const end = reason === 'early' ? 379 : reason === 'late' ? 480 : 406;
+    expect(frame(depthFrame(reason === 'wide' ? 0.28 : 0.22, reason === 'above release' ? 0.38 : 0.33), end)?.pinchStart).toBe(false);
+    expect(frame(palm, end + 90)?.pinchStart).toBe(false);
+  }
+);
+
+it.each(['miss', 'open'])('does not count time before a brief %s as continuous depth evidence', (reason) => {
+  const { frame } = agentButtons(20);
+  const strict = depthFrame(0.2, 0.23);
+  frame(strict, 300);
+  frame(reason === 'miss' ? { ...palm, landmarks: [] } : palm, 325);
+  frame(strict, 350);
+  frame(strict, 375);
+  expect(frame(depthFrame(0.22, 0.33), 400).pinchStart).toBe(false);
+});
+
+it.each(['turn', 'link', 'folded', 'steady'])('confirms only a steady button pinch (%s)', (kind) => {
+  const gesture = createSelfInspectionFingerGesture();
+  const target = document.createElement(kind === 'link' ? 'a' : 'button');
+  const frame = (input: HandLandmarkerResult, at: number) =>
+    gesture({ ...input, capturedAt: at }, at, false, () => target)!;
+  for (let i = 0; i < 6; i++) frame(palm, i * 50);
+  frame(depthFrame(0.20, 0.24), 300);
+  frame(depthFrame(0.18, 0.23), 353);
+  const last = depthFrame(0.22, 0.33);
+  const shape = last.worldLandmarks[0];
+  if (kind === 'turn') {
+    // 106msで20度。従来の300度/秒より遅いひねり。
+    for (const p of shape) p.z = (p.x - shape[0].x) * Math.tan(20 * Math.PI / 180);
+  }
+  if (kind === 'folded') for (const i of [12, 16, 20]) shape[i] = { ...shape[0] };
+  expect(frame(last, 406).pinchStart).toBe(kind === 'steady');
+  if (kind === 'steady') expect(frame(depthFrame(0.18, 0.23), 450).pinchStart).toBe(false);
+});
