@@ -1238,6 +1238,7 @@ async function runPairOnce(i, j) {
           if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = toSec(Date.now() - tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; break; }
           if (x.kind === 'refused' || x.kind === 'gone') { rec.second = x.kind; rec.text = x.text; break; }
         }
+        if (pairBase !== null && rec.d2 && !d1) rec.db1 = d1 = await confirmed(A, t1); // 2組分の件数は、2つ目が押し直しで保存されて初めてそろう
       }
       rec.mark = (d2 || rec.d2) && d1 ? (rb.ind ? '△' : '▲') : '×';
       if (rec.mark === '×' && stuck) { rec.stuck = true; rec.text = '前の保存が120秒たっても終わらない'; }
