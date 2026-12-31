@@ -546,7 +546,7 @@ export function forwardSetup(item: GrindingPlanningBoardBar, previous: GrindingP
 export const forwardDuration = (item: GrindingPlanningBoardBar, setup: number, unknown = requiredMinutesUnknown(item)) =>
   unknown ? 0 : ganttRequiredMinutes(item)! + setup;
 
-export function placeForwardBar(item: GrindingPlanningBoardBar, resource: string, previous: GrindingPlanningBoardBar | undefined,
+export function buildForwardBar(item: GrindingPlanningBoardBar, resource: string, previous: GrindingPlanningBoardBar | undefined,
   head: GrindingPlanningBoardBar | undefined, values: ReadonlyMap<string, number> | undefined, hours: number, pausesForBreaks: boolean,
   cursor: number, ready: number, countingStart: number | undefined, allocation: PlanningBoardAllocation, dueDay = dateToDay) {
   const countingMinutes = countingStart === undefined ? undefined : item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, values);
@@ -595,7 +595,7 @@ export function scheduleForward(
     const hours = forwardHours(options, resource);
     const pausesForBreaks = !options.runsThroughBreaks?.has(resource);
     const cursor = nextWorkingStart(cursors.get(resource) ?? now, hours, pausesForBreaks);
-    const bar = placeForwardBar(item, resource, previous.get(resource), countingHeads.get(resource), setupByResource.get(resource),
+    const bar = buildForwardBar(item, resource, previous.get(resource), countingHeads.get(resource), setupByResource.get(resource),
       hours, pausesForBreaks, cursor, readyAt(item), countingStart, options.allocation, dueDay);
     readiness.placed(item, bar.end);
     put(bar, ahead);

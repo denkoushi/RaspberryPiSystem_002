@@ -1,11 +1,13 @@
 import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
 
+import { intersects } from './laneIndex/window';
 import { forwardQueueWindow } from './planningBoardForwardQueue';
 import { drawnForwardBar } from './planningBoardGanttLayout';
 import { planningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 
 import type { queries } from './laneIndex/queries';
 import type { GanttBar, GanttLayout, GanttRow } from './planningBoardGanttLayout';
+import type { PlanningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 import type { PlanningBoardAllocation } from '../types';
 
 type Queries = ReturnType<typeof queries>;
@@ -17,6 +19,7 @@ export type GanttReads = {
 const cache = new WeakMap<GanttLayout, GanttReads>();
 
 export function planningBoardGanttReads(layout: GanttLayout, allocation: PlanningBoardAllocation = 'alternate', preview = false) {
+  // Readers rely on this: every bar is on the lane of its own machine, one row per lane.
   if (layout.mode !== 'forward' || layout.groups[0]?.resource === null || allocation !== 'alternate' || preview) return;
   const cached = cache.get(layout);
   if (cached) return cached;
@@ -25,6 +28,7 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
   const lane = (resource: string) => row(resource)?.bars ?? [];
   let items: Map<string, GanttBar> | undefined;
   let queues: Map<string, ReturnType<typeof forwardQueueWindow>> | undefined;
+  const starts = new Map<string, PlanningBoardSeibanStarts>();
   function queue(resource: string) {
     queues ??= new Map();
     if (!queues.has(resource)) {
@@ -50,7 +54,7 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
     markedWindow(resource, from, to) {
       const source = row(resource);
       if (!source || from >= to) return { bars: [], connectors: [] };
-      return { bars: source.bars.filter(b => b.start! < to && (b.end! > from || b.start! >= from)),
+      return { bars: source.bars.filter(b => intersects(b, from, to)),
         connectors: source.connectors.filter(c => c.start < to && c.end > from) };
     },
     queueSize: resource => queue(resource).length,
@@ -65,12 +69,16 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
       return { bar: items.get(id) };
     },
     seiban(key) {
-      const match = (bar: GanttBar) => bar.item.kind !== 'test' && bar.item.fseiban === key;
+      const match = (bar: GanttBar) => bar.item.kind !== 'test' && bar.item.fseiban.trim() === key.trim();
       return { bars: layout.groups.flatMap(group => lane(group.resource!).filter(match)),
         get forwardQueue() { return layout.forwardQueue?.filter(match); } };
     },
-    seibanStarts: resource => ({ starts: planningBoardSeibanStarts(
-      layout.groups.flatMap(group => lane(group.resource!).filter(placedForwardBar)), resource) })
+    seibanStarts(resource) {
+      const key = resource ?? '';
+      if (!starts.has(key)) starts.set(key, planningBoardSeibanStarts(
+        layout.groups.flatMap(group => lane(group.resource!).filter(placedForwardBar)), resource));
+      return { starts: starts.get(key)! };
+    }
   };
   cache.set(layout, reads);
   return reads;

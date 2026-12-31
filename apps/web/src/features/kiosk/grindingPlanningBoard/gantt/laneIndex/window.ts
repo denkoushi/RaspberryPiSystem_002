@@ -1,4 +1,4 @@
-import { nextWorkingStart, placeForward, placeForwardBar } from '../planningBoardGanttLayout';
+import { buildForwardBar, nextWorkingStart, placeForward } from '../planningBoardGanttLayout';
 
 import { duration } from './tree';
 
@@ -45,7 +45,7 @@ export function skip(machine: Machine, tree: Tree, start: number, prev: Bar | un
 export function place(machine: Machine, entry: Entry, cursor: number, prev: Bar | undefined, head?: Entry,
   ready = cursor, counting?: number): GanttBar {
   const { item, resource } = entry;
-  const bar = placeForwardBar(item, resource, prev, entry === head ? item : undefined, machine.setup,
+  const bar = buildForwardBar(item, resource, prev, entry === head ? item : undefined, machine.setup,
     machine.hours, machine.pauses, cursor, ready, counting, 'alternate');
   return entry.split ? Object.assign(bar, entry.split) : bar;
 }

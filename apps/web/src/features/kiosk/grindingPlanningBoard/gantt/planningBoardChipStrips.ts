@@ -67,6 +67,8 @@ export function fitChips(chips: readonly KioskResourceProgressProcessChip[], roo
   return { done: kept.some((token) => !token.chip) ? doneChips : [], shown: kept.flatMap((token) => token.chip ? [token.chip] : []), hidden, width: width + prefixWidth };
 }
 
+const stripsCollide = (last: { left: number; width: number }, left: number) => last.left + last.width + STRIP_GAP > left;
+
 /**
  * Lays chip strips out left to right without overlaps: a strip takes the first free line; when every allowed line is busy it goes
  * on the line whose last strip started earliest, and that strip is cut back with 「+N」 to make room.
@@ -77,7 +79,7 @@ export function layoutChipStrips<T extends { left: number; chips: readonly Kiosk
   const placed: FittedChipStrip<T>[] = [];
   const lastOnLine: FittedChipStrip<T>[] = [];
   for (const strip of [...strips].sort((a, b) => a.left - b.left)) {
-    let line = lastOnLine.findIndex((last) => last.left + last.width + STRIP_GAP <= strip.left);
+    let line = lastOnLine.findIndex((last) => !stripsCollide(last, strip.left));
     if (line < 0 && lastOnLine.length < fit.maxLines) line = lastOnLine.length;
     if (line < 0) {
       line = lastOnLine.reduce((best, last, index) => last.left < lastOnLine[best]!.left ? index : best, 0);
@@ -123,7 +125,7 @@ export function countForwardChipLines(...args: Parameters<typeof forwardChipStri
   for (let i = 1; i < strips.length; i++) {
     const prev = strips[i - 1]!;
     const { width } = fitChips(prev.chips, Infinity, CHIP_STRIP_FIT.collapseDone, prev.badgeWidth);
-    if (prev.left + width + STRIP_GAP > strips[i]!.left) return 2;
+    if (stripsCollide({ left: prev.left, width }, strips[i]!.left)) return CHIP_STRIP_FIT.maxLines;
   }
   return strips.length ? 1 : 0;
 }

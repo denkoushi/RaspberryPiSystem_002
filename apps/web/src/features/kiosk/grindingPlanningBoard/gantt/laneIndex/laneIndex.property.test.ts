@@ -467,7 +467,7 @@ function checkReads(index: GanttReads, options: Options, layout: ReturnType<type
   expect(index.lateCount().count).toBe(layout.lateCount);
   for (const key of new Set([...options.items.map(item => item.fseiban), 'absent'])) {
     const seiban = index.seiban(key);
-    const match = (bar: GanttBar) => bar.item.kind !== 'test' && bar.item.fseiban === key;
+    const match = (bar: GanttBar) => bar.item.kind !== 'test' && bar.item.fseiban.trim() === key.trim();
     expect(seiban.bars).toStrictEqual(all.filter(match).map(local));
     expect(seiban.forwardQueue).toStrictEqual(layout.forwardQueue?.filter(match).map(local));
   }
@@ -550,6 +550,9 @@ it('handles mark-only rows, pending slots, mounted heads, exact breaks and empty
     { ...missing, itemId: 'missing' + i, fhincd: 'M' + i, alternateRank: i, originalDueDate: i % 2 ? '2026-12-21' : '2027-01-03' });
   compareQueries(create(board(mixed)));
   compareQueries(create(board([])));
+  const spaced = board([{ ...row(0), fseiban: ' S ' }, { ...row(1), fseiban: 'S' }]);
+  compareQueries(create(spaced));
+  expect(planningBoardGanttReads(buildPlanningBoardGanttLayout(spaced))!.seiban('S').bars).toHaveLength(2);
   compareQueries(create({ ...board([pending, { ...row(4, '022'), arrived: false }, row(5, '305')]), arrivalFilterEnabled: true }));
   compareQueries(create(board([{ ...row(0), isCompleted: true }])));
   const items = Array.from({ length: 128 }, (_, i) => ({ ...row(i), requiredMinutes: 15 + i % 3,

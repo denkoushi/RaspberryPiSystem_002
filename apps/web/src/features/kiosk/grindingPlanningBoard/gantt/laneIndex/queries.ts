@@ -138,7 +138,6 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
       const keys = resources(), order = displayed(keys);
       const visible: { bar: GanttBar; index: number }[] = [], saved: { bar: GanttBar; index: number }[] = [];
       for (const item of rows(key)) {
-        if (item.fseiban !== key) continue;
         const entry = board.lookup(item.itemId, stats);
         if (!entry) continue;
         if (entry.visible) {
