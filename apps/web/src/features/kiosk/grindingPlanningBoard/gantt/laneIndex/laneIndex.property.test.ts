@@ -1,0 +1,406 @@
+import * as fc from 'fast-check';
+import { expect, it, vi } from 'vitest';
+
+import { group } from '../../planningBoardSeibanGroups';
+import { alternatePartKey } from '../planningBoardAlternateOrder';
+import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward } from '../planningBoardGanttLayout';
+
+import { workClock } from './clock';
+
+import { buildLaneIndex } from './index';
+
+import type { LaneIndex, Options } from './index';
+import type { SeibanGroups } from '../../planningBoardSeibanGroups';
+import type { GanttBar } from '../planningBoardGanttLayout';
+import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
+
+vi.setConfig({ testTimeout: 60_000 });
+
+const now = new Date('2026-12-26T09:55:00+09:00');
+const machines = ['021', '022', '305', '407'];
+const testBar = (resourceCd: string, id = 'test'): GrindingPlanningBoardTestBar => ({
+  itemId: id, kind: 'test', resourceCd, alternateRank: 3, itemRevision: '1', version: 1, sequence: 1,
+  name: 'test', partName: null, minutes: 23, completedAt: null, isCompleted: false, deletedAt: null
+});
+
+const row = (i: number, machine = '021'): Item => ({
+  itemId: 'i' + i, kind: 'row', itemRevision: '1', version: 1, sourceRowId: 's' + i,
+  fseiban: 'A', fhincd: 'P' + i, productNo: 'N', processOrder: '10', machineName: null, fhinmei: null,
+  originalResourceCd: machine, effectiveResourceCd: null, originalDueDate: '2026-12-27', effectiveDueDate: null,
+  originalRank: null, alternateRank: i + 1, plannedQuantity: 1, requiredMinutes: 30, requiredMinutesKnown: true,
+  originalRequiredMinutes: null, ownRequiredMinutes: null, requiredMinutesSource: 'original', lslhSurface: false,
+  isCompleted: false, progress: { completed: 0, total: 1, quantityKnown: true }
+});
+const piece = (i: number, machine = '021'): Item => ({
+  ...row(i, machine), kind: 'piece', parentItemId: 'lot' + i, pieceId: 'u' + i, piecePosition: i + 1,
+  unitRequiredMinutes: 31, ops: [{ opNo: 1, minutes: 10 }, { opNo: 2, minutes: 21 }], completedOpNos: [1]
+});
+const board = (items: Item[]): Options => ({
+  items, resources: machines, seibanOrder: ['A', 'B', 'C'], allocation: 'alternate', view: 'resource', mode: 'forward',
+  now, today: '2026-12-26', scale: 1, dailyHoursByResource: { '021': 8, '022': 10, '305': 24 }
+});
+
+function create(options: Options, previous?: { index: LaneIndex; groups: SeibanGroups }) {
+  const groups = group([...options.items], previous?.groups);
+  const index = previous ? previous.index.update(options, groups) : buildLaneIndex(options, groups);
+  return { options, groups, index };
+}
+
+function check({ options, index }: ReturnType<typeof create>, n = 0) {
+  const placed: GanttBar[] = [];
+  const layout = buildPlanningBoardGanttLayout(options, capture => placed.push(...capture.scheduled.values()));
+  const start = jstDay(options.now!);
+  function first(key: string) {
+    const starts = placed.flatMap(bar => bar.item.kind !== 'test' && bar.item.fseiban === key ? [bar.start!] : []);
+    expect(index.firstStart(key).start).toBe(starts.length ? Math.min(...starts) : undefined);
+  }
+  for (const { key, rows } of layout.groups) {
+    const lane = placed.filter(bar => bar.resource === key);
+    const expected = lane.map(({ alternateIndex: _alternate, ...bar }, position) => ({ ...bar, position }));
+    expect(index.size(key)).toBe(expected.length);
+    const i = n % Math.max(1, expected.length);
+    const from = n % 2 && lane[i] ? lane[i]!.start! : start + n % 8 / 4;
+    const to = from + 0.375;
+    const screen = () => expect(index.window(key, from, to).bars).toStrictEqual(expected.filter(bar =>
+      bar.start! < to && (bar.end! > from || bar.start! >= from)));
+    const tail = () => expect(index.slice(key, Math.max(0, expected.length - 1), 1).bars).toStrictEqual(expected.slice(-1));
+    if (n % 2) tail();
+    screen();
+    tail();
+    const item = lane[i]?.item;
+    if (item && item.kind !== 'test') first(item.fseiban);
+    expect(index.slice(key, 0, 1).bars).toStrictEqual(expected.slice(0, 1));
+    screen();
+    expect(index.slice(key, i, 3).bars).toStrictEqual(expected.slice(i, i + 3));
+    const actual = index.slice(key, 0, expected.length + 1).bars;
+    expect(actual).toStrictEqual(expected);
+    expect(actual.map(bar => bar.item.itemId).sort()).toEqual(rows[0]!.bars.map(bar => bar.item.itemId).sort());
+    if (lane[i]) expect(index.position(key, lane[i]!.item.itemId).position).toBe(i);
+  }
+  for (const key of [...options.seibanOrder, 'missing']) first(key);
+}
+
+function seeded(seed: number, category: Options['category'], count: number): Options {
+  const pick = (n: number) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+  const resources = (category === 'grinding' ? [...machines].reverse() : machines).slice(0, count);
+  const items = Array.from({ length: 18 + pick(16) }, (_, i): Item => {
+    const machine = resources[pick(count)]!;
+    const unit = machine.startsWith('02') && !!pick(4);
+    const part = 'P' + pick(4), processOrder = String(10 + pick(3));
+    const known = !!pick(6);
+    return {
+      ...(unit ? piece(i, machine) : row(i, machine)), fhincd: part, fseiban: pick(3) ? 'A' : 'B', processOrder,
+      alternateRank: pick(5) ? pick(20) : null, orderPinned: !pick(7), entered: !pick(7), arrived: !!pick(4),
+      requiredMinutesKnown: known, requiredMinutes: known ? pick(2) ? 1 + pick(600) : pick(3000) + 0.125 : null,
+      ...(unit ? { parentItemId: part + processOrder, unitRequiredMinutes: 1 + pick(90) } : {}),
+      ...(!pick(11) ? { mountedResourceCd: machine, countingStartedAt: '2026-12-26T09:33:00+09:00' } : {})
+    };
+  });
+  const keys = resources.flatMap(cd => ['P0', 'P1'].map(part => JSON.stringify(['A', part, 'N', cd])));
+  const alternatePartKeys = pick(2) ? keys : [];
+  const options: Options = {
+    ...board(items), resources, category, alternatePartKeys, arrivalFilterEnabled: !!pick(2),
+    testBars: pick(2) ? resources.map(cd => testBar(cd, 'test' + cd)) : [],
+    runsThroughBreaks: new Set([resources[pick(count)]!]),
+    resourceMinutes: { ownSourceResourceCds: resources, values: resources.map(resourceCd =>
+      ({ resourceCd, fhincd: 'P0', perUnitMinutes: 10, setupMinutes: 25 })) }
+  };
+  if (category === 'all') {
+    options.resourceCategories = { '021': 'cutting', '022': 'cutting', '305': 'grinding', '407': 'grinding' };
+    options.processStates = {
+      cutting: { registeredFseibans: ['A', 'B', 'C'], uncheckedFseibans: [], alternatePartKeys },
+      grinding: { registeredFseibans: ['B', 'A', 'C'], uncheckedFseibans: ['B'], alternatePartKeys: [] }
+    };
+  }
+  return options;
+}
+
+function modify(options: Options, action: number, n: number): Options {
+  const { items, resources, alternatePartKeys: keys = [], testBars = [] } = options;
+  const i = n % items.length, item = items[i]!;
+  const resource = item.effectiveResourceCd ?? item.originalResourceCd!;
+  const next = resources[(resources.indexOf(resource) + 1) % resources.length]!;
+  const change = (patch: Partial<Item>) => ({ ...options, items: items.map(value => value === item ? { ...value, ...patch } : value) });
+  const key = alternatePartKey(item, resource);
+  switch (action) {
+    case 0: return change({ isCompleted: !item.isCompleted });
+    case 1: return change({ alternateRank: n % 23 - 2 });
+    case 2: return change({ effectiveResourceCd: next, alternateRank: n % 7 });
+    case 3: return change({ orderPinned: !item.orderPinned });
+    case 4: return change({ effectiveDueDate: n % 2 ? '2026-12-20' : '2027-01-01' });
+    case 5: return change({ arrived: !item.arrived });
+    case 6: return change({ entered: !item.entered });
+    case 7: return change({ mountedResourceCd: resource, countingStartedAt: options.now!.toISOString() });
+    case 8: return change({ mountedResourceCd: null, countingStartedAt: null });
+    case 9: return { ...options, items: [...items].reverse().map(value => ({ ...value })) };
+    case 10: return { ...options, alternatePartKeys: keys.includes(key) ? keys.filter(k => k !== key) : [key, ...keys] };
+    case 11: return { ...options, alternateRows: { B: [...keys].reverse() } };
+    case 12: return { ...options, arrivalFilterEnabled: !options.arrivalFilterEnabled };
+    case 13: return { ...options, seibanOrder: [...options.seibanOrder].reverse() };
+    case 14: return { ...options, activeFseibans: options.activeFseibans ? undefined : new Set(['A', 'C']) };
+    case 15: return { ...options, testBars: [...testBars.filter(bar => bar.itemId !== 'test'), testBar(resource)] };
+    case 16: return { ...options, testBars: testBars.map(bar => ({ ...bar, minutes: 17, alternateRank: n % 20 })) };
+    case 17: return { ...options, testBars: testBars.slice(1) };
+    case 18: return { ...options, now: new Date(options.now!.getTime() + [30000, 1200000, 86400000][n % 3]!) };
+    case 19: return { ...options, items: [...items.filter(value => value.fseiban !== 'C'), { ...piece(90, next), fseiban: 'C' }] };
+    case 20: return { ...options, items: items.filter(value => value.fseiban !== 'C') };
+    case 21: return { ...options, runsThroughBreaks: new Set([next]), dailyHoursByResource: { ...options.dailyHoursByResource, [resource]: 24 } };
+    case 22: return { ...options, resourceMinutes: { ownSourceResourceCds: [resource],
+      values: [{ resourceCd: resource, fhincd: item.fhincd, setupMinutes: n % 60, perUnitMinutes: 10 }] } };
+    case 23: return change({ requiredMinutes: n % 2000 + 0.25, unitRequiredMinutes: n % 300 + 1, setupMinutes: n % 10 });
+    case 24: return { ...options, items: [...items.slice(2), { ...row(75, resource), itemId: 'replacement-' + items[0]!.itemId }] };
+    case 25: return change({ specialDue: { kind: 'today', expiresAt: '2026-12-28' } });
+    case 29: {
+      const unit = piece(100, resource);
+      const halves = [1, 2].map(opNo => ({ ...unit, itemId: 'pieceops:random' + opNo,
+        opRange: { fromOpNo: opNo, toOpNo: opNo }, effectiveResourceCd: opNo === 1 ? resource : next }));
+      return { ...options, items: [...items.filter(value => value.pieceId !== unit.pieceId), ...halves] };
+    }
+    case 30: return { ...options, items: [...items.filter(value => value.pieceId !== 'u100'), piece(100, resource)] };
+    default: return options.processStates ? { ...options, processStates: { ...options.processStates,
+      cutting: { ...options.processStates.cutting, uncheckedFseibans: ['A'] } } } : change({ orderPinned: false });
+  }
+}
+
+it.each(['cutting', 'grinding', 'all'] as const)('matches all placements after successive edits in %s', category => {
+  fc.assert(fc.property(fc.integer(), fc.constantFrom(1, 2, 4),
+    fc.array(fc.nat(100000), { minLength: 32, maxLength: 32 }), (seed, count, edits) => {
+      let state = create(seeded(seed, category, count));
+      check(state);
+      const history = [state];
+      for (const [step, n] of edits.entries()) {
+        const previous = state;
+        const action = seed % 2 ? n % 31 : (step + (seed >>> 0)) % 31;
+        if (action === 27) state = history[n % history.length]!;
+        else state = create(action === 28 ? history[n % history.length]!.options : modify(state.options, action, n), state);
+        check(state, n);
+        history.push(previous);
+      }
+    }), { seed: 476, numRuns: 14 });
+});
+
+it('keeps hidden counting heads ahead of alternation and follows split flags through merge and undo', () => {
+  const hidden = { ...piece(0), arrived: false, entered: true, mountedResourceCd: '021', countingStartedAt: now.toISOString() };
+  const mounted = { ...piece(1), entered: true, mountedResourceCd: '021', countingStartedAt: now.toISOString() };
+  const unit = piece(3);
+  const keys = [alternatePartKey(unit, '021'), alternatePartKey(piece(2), '021')];
+  const options = { ...board([hidden, mounted, piece(2), unit, piece(4)]), alternatePartKeys: keys, arrivalFilterEnabled: true };
+  const initial = create(options);
+  check(initial);
+  expect(initial.index.slice('021', 0, 1).bars[0]!.mountedHead).toBeUndefined();
+  const halves = [1, 2].map(opNo => ({ ...unit, itemId: 'pieceops:' + opNo, opRange: { fromOpNo: opNo, toOpNo: opNo },
+    setupMinutes: 11, effectiveResourceCd: opNo === 2 ? '022' : '021' }));
+  let state = create({ ...options, items: [mounted, piece(2), ...halves, piece(4)] }, initial);
+  check(state);
+  expect(state.index.slice('021', 0, 1).bars[0]!.mountedHeadMinutes).toBe(31);
+  for (const ms of [30000, 1200000, 86400000]) {
+    state = create({ ...state.options, now: new Date(now.getTime() + ms) }, state);
+    expect(state.index.stats.rebuilt).toBe(0);
+    check(state);
+  }
+  check(create(options, state));
+  check(initial);
+});
+
+it('fills waiting gaps only before the next test slot and reads a single upstream signal', () => {
+  const first = { ...row(0), requiredMinutes: 180 };
+  const successor = { ...row(1, '022'), processOrder: '20', fhincd: first.fhincd };
+  const trailing = Array.from({ length: 30 }, (_, i) => {
+    const source = row(i + 10);
+    return [source, { ...source, itemId: 'next' + i, processOrder: '20', effectiveResourceCd: '022' }];
+  });
+  const state = create({ ...board([first, successor, row(2, '022'), row(3, '022'), ...trailing.flat()]),
+    testBars: [{ ...testBar('022'), alternateRank: 3.5 }] });
+  const fill = state.index.slice('022', 0, 1);
+  expect(fill.bars[0]!.item.itemId).toBe('i2');
+  expect(fill.stats.dependencies).toBeLessThan(5);
+  expect(fill.stats.candidates).toBeGreaterThan(0);
+  check(state);
+});
+
+it('isolates a stalled component and escapes reversed processes on a single machine', () => {
+  const a = { ...row(0), processOrder: '20' }, b = { ...row(1, '022'), processOrder: '20' };
+  const beforeA = { ...row(2, '022'), fhincd: a.fhincd }, beforeB = { ...row(3), fhincd: b.fhincd };
+  const state = create(board([a, b, beforeA, beforeB, row(4, '305')]));
+  check(state);
+  const reversed = create(board([a, { ...beforeA, effectiveResourceCd: '021' }]));
+  check(reversed);
+  expect(reversed.index.slice('021', 0, 2).bars[0]!.item.itemId).toBe(beforeA.itemId);
+});
+
+it('escapes three stalled lanes in stored order even with an earlier downstream escape', () => {
+  const a = { ...row(1), processOrder: '20' };
+  const b = { ...row(2, '022'), processOrder: '20' };
+  const c = { ...row(3, '305'), processOrder: '20' };
+  const downstream = { ...row(0, '407'), fhincd: a.fhincd, processOrder: '30' };
+  const cycle = [a, b, c, { ...row(4, '022'), fhincd: a.fhincd },
+    { ...row(5, '305'), fhincd: b.fhincd }, { ...row(6), fhincd: c.fhincd }];
+  for (const extra of [[], [downstream, row(7, '407')]]) {
+    const state = create(board([...cycle, ...extra]));
+    const first = state.index.slice('305', 0, 1);
+    expect(first.bars[0]!.item.itemId).toBe('i5');
+    expect(state.index.slice('021', 0, 1).bars[0]!.item.itemId).toBe('i6');
+    if (extra.length) expect(state.index.slice('407', 0, 1).bars[0]!.item.itemId).toBe('i7');
+    check(state);
+  }
+});
+
+it('rejects unsupported layout modes at construction', () => {
+  const options = board([]);
+  for (const patch of [{ mode: 'backward' }, { allocation: 'original' }, { view: 'seiban' }, { laneOrder: {} }] as const) {
+    expect(() => buildLaneIndex({ ...options, ...patch }, new Map())).toThrow(RangeError);
+  }
+});
+
+it('composes long and fractional durations with the exact working clock', () => {
+  fc.assert(fc.property(fc.constantFrom(8, 10, 24), fc.boolean(), fc.integer({ min: 0, max: 86399999 }),
+    fc.array(fc.integer({ min: 0, max: 50000 }), { minLength: 2, maxLength: 30 }), (hours, pauses, offset, values) => {
+      const clock = workClock(hours, pauses);
+      const start = nextWorkingStart(20700 + offset / 86400000, hours, pauses);
+      const durations = values.map(n => n / 10);
+      const jumps = durations.map(minutes => clock.single(minutes));
+      if (jumps.some(jump => !jump)) return;
+      const jump = jumps.reduce((left, right) => clock.compose(left!, right!))!;
+      const expected = durations.reduce((at, minutes) =>
+        nextWorkingStart(placeForward(at, minutes, hours, pauses).end, hours, pauses), start);
+      expect(clock.advance(start, jump)).toBe(expected);
+    }), { seed: 348, numRuns: 500 });
+});
+
+it('only steps over the half-tick tie sequentially', () => {
+  const durations = [3000, 12.75, (2 ** 34 + 0.5) * 1440 / 2 ** 38, 5.5, 20];
+  const state = create(board(durations.map((requiredMinutes, i) => ({ ...row(i), requiredMinutes }))));
+  expect(state.index.slice('021', 4, 1).stats.sequential).toBe(1);
+  check(state);
+});
+
+function measure(length: number, alternate: boolean) {
+  const items = Array.from({ length }, (_, i): Item => ({
+    ...piece(i), fseiban: 'S' + i, unitRequiredMinutes: 15, orderPinned: alternate && i % 17 === 0
+  }));
+  const second = row(length, '022');
+  const options: Options = {
+    ...board([...items, second]), dailyHoursByResource: { '021': 24, '022': 10 },
+    alternatePartKeys: alternate ? [1, 2, 3, 4].map(i => alternatePartKey(items[length - i]!, '021')) : []
+  };
+  let state = create(options);
+  const samples: number[][] = [];
+  function move(i: number, patch: Partial<Item>, sample = true) {
+    const before = state.options.items[i]!;
+    const rows = state.options.items.slice();
+    rows[i] = { ...before, ...patch };
+    const groups = new Map(state.groups);
+    groups.set(before.fseiban, [rows[i]!]);
+    const options = { ...state.options, items: rows };
+    state = { options, groups, index: state.index.update(options, groups) };
+    if (sample) record();
+  }
+  function record() {
+    const { index } = state;
+    const from = jstDay(state.options.now!) + (length / 2 + 0.5) / 96;
+    const screen = index.window('021', from, from + 0.25);
+    const tail = index.slice('021', index.size('021') - 1, 1);
+    expect(screen.bars).toHaveLength(25);
+    expect(tail.bars).toHaveLength(1);
+    const costs = [index.stats, screen.stats, tail.stats];
+    for (const cost of costs) {
+      expect(cost).toMatchObject({ sequential: 0, dependencies: 0, candidates: 0 });
+    }
+    samples.push([index.stats.nodes, index.stats.rebuilt, index.stats.stops, screen.stats.nodes, screen.stats.stops,
+      screen.bars.length, tail.stats.nodes, tail.stats.stops]);
+  }
+  move(40, { alternateRank: 100.5 });
+  move(80, { alternateRank: -1 });
+  move(120, { effectiveResourceCd: '022' });
+  move(160, { isCompleted: true });
+  const tick = { ...state.options, now: new Date(now.getTime() + 30000) };
+  state = { ...state, options: tick, index: state.index.update(tick, state.groups) };
+  record();
+  expect(state.index.stats.nodes).toBe(0);
+  for (let i = 0; i < 500; i++) {
+    const index = (i * 137 + 200) % (length - 8);
+    move(index, { alternateRank: -i - 2 }, false);
+  }
+  move(170, { alternateRank: -1000 });
+  const last = state.index.slice('021', state.index.size('021') - 1, 1).bars[0]!;
+  const pos = state.index.position('021', last.item.itemId);
+  expect(pos.position).toBe(state.index.size('021') - 1);
+  samples.push([pos.stats.nodes, state.index.firstStart(last.item.kind === 'test' ? '' : last.item.fseiban).stats.nodes]);
+  return samples;
+}
+
+it.each([false, true])('bounds edits and reads after 500 moves (alternation and pins %s)', alternate => {
+  const small = measure(2000, alternate);
+  const large = measure(8000, alternate);
+  large.forEach((sample, i) => sample.forEach((value, j) => {
+    const baseline = small[i]![j]!;
+    if (baseline === 0) expect(value).toBe(0);
+    else expect(value).toBeLessThan(2 * baseline);
+  }));
+});
+
+function waitingBoard(length: number) {
+  const items = Array.from({ length }, (_, i) => {
+    const source = { ...row(i), fseiban: 'S' + i, requiredMinutes: 61 + i % 13 };
+    return [source, { ...source, itemId: 'next' + i, processOrder: '20', effectiveResourceCd: '022',
+      requiredMinutes: 15 + i % 7 }];
+  }).flat();
+  return board(items);
+}
+
+function waitingCosts(length: number) {
+  const initial = create(waitingBoard(length));
+  const items = initial.options.items.slice();
+  items[81] = { ...items[81]!, alternateRank: 70.5 };
+  const { index } = create({ ...initial.options, items }, initial);
+  const from = jstDay(now);
+  const screen = index.window('022', from, from + 2);
+  expect(screen.bars.length).toBeGreaterThan(0);
+  expect(screen.stats.candidates).toBeGreaterThan(0);
+  expect(index.stats.stops).toBeGreaterThan(0);
+  let nodes = screen.stats.nodes, stops = screen.stats.stops;
+  for (let offset = screen.bars.length; offset < length; offset += 100) {
+    const page = index.slice('022', offset, 100);
+    expect(page.bars).toHaveLength(Math.min(100, length - offset));
+    nodes += page.stats.nodes;
+    stops += page.stats.stops;
+  }
+  const tail = index.slice('022', length - 1, 1);
+  const first = index.firstStart('S' + (length - 1));
+  const again = index.window('022', from, from + 2);
+  expect(again.bars).toStrictEqual(screen.bars);
+  expect(first.start).toBeDefined();
+  for (const read of [tail, first, again]) expect(read.stats).toMatchObject({ dependencies: 0, candidates: 0 });
+  return {
+    local: [index.stats.nodes, index.stats.rebuilt, index.stats.stops, screen.stats.nodes, screen.stats.stops,
+      screen.stats.dependencies, screen.stats.candidates, screen.bars.length, tail.stats.nodes, first.stats.nodes],
+    full: [nodes, stops]
+  };
+}
+
+it('bounds a waiting lane edit, two-day window and traversal through the tail', () => {
+  const small = waitingCosts(2000), large = waitingCosts(8000);
+  for (const key of ['local', 'full'] as const) {
+    large[key].forEach((value, i) => {
+      const baseline = small[key][i]!;
+      if (!baseline) expect(value).toBe(0);
+      else expect(value).toBeLessThan((key === 'local' ? 2 : 5) * baseline);
+    });
+  }
+});
+
+it('rebuilds replaced lanes and ids within twice the node count of a fresh index', () => {
+  const initial = create(waitingBoard(2000));
+  const options = { ...initial.options, items: initial.options.items.map(item => ({ ...item })) };
+  const replaced = create(options, initial);
+  expect(replaced.index.stats.nodes).toBeLessThanOrEqual(initial.index.stats.nodes * 2);
+  expect(replaced.index.stats.stops).toBeLessThanOrEqual(initial.index.stats.stops * 2);
+  const first = replaced.index.slice('021', 0, 1).bars[0]!;
+  expect(first.item).toBe(options.items[0]);
+  expect(initial.index.slice('021', 0, 1).bars[0]!.item).toBe(initial.options.items[0]);
+  const small = create(waitingBoard(24));
+  const items = small.options.items.map(item => ({ ...item }));
+  items[3]!.alternateRank = 0;
+  items[12]!.effectiveResourceCd = '305';
+  check(create({ ...small.options, items }, small));
+});

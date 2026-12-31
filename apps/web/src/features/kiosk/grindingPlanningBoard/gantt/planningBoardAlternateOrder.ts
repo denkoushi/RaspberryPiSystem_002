@@ -29,7 +29,7 @@ export type AlternatePart = {
   units: Map<string, GrindingPlanningBoardItem[]>;
 };
 
-function alternatePartKey(item: GrindingPlanningBoardItem, resource: string) {
+export function alternatePartKey(item: GrindingPlanningBoardItem, resource: string) {
   return JSON.stringify([...planningBoardPartFields(item), resource]);
 }
 
