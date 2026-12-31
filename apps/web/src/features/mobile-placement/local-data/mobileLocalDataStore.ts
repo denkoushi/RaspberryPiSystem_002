@@ -170,6 +170,9 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       return null;
     }
   }
+  // Datasets accepted in memory stay there until reload: switching to storage that opens later would show older rows.
+  let datasetsInMemory = false;
+  const datasetDb = async (waitForPointer = true) => (datasetsInMemory ? null : db(waitForPointer));
   function index<T>(rows: T[], key: (row: T) => string) {
     const map = new Map<string, T[]>();
     rows.forEach((row) => { const k = key(row); const group = map.get(k); if (group) group.push(row); else map.set(k, [row]); });
@@ -203,27 +206,27 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async listPlacements(): Promise<LocalPlacementRow[]> {
       if (readDisabled) return [];
-      const database = await db();
+      const database = await datasetDb();
       return database ? database.getAll(liveStores.placements) : [...placements.values()].map((row) => ({ ...row }));
     },
     async listPlacementsByManufacturingOrder(order: string): Promise<LocalPlacementRow[]> {
       if (readDisabled) return [];
-      const database = await db();
+      const database = await datasetDb();
       return database ? database.getAllFromIndex(liveStores.placements, 'manufacturingOrderBarcodeRaw', order)
         : [...placements.values()].filter((row) => row.manufacturingOrderBarcodeRaw === order).map((row) => ({ ...row }));
     },
     async listScheduleByProductNo(order: string): Promise<ProductionScheduleLookupRow[]> {
       if (readDisabled) return [];
-      const database = await db();
+      const database = await datasetDb();
       return database ? ordered(await database.getAllFromIndex(liveStores.schedule, 'productNo', order)) : productNo.get(order) ?? [];
     },
     async removePlacement(id: string) {
-      const database = await db();
+      const database = await datasetDb();
       if (database) await database.delete(liveStores.placements, id); else placements.delete(id);
       notify();
     },
     async restorePlacement(row: LocalPlacementRow) {
-      const database = await db();
+      const database = await datasetDb();
       if (database) {
         const tx = database.transaction(liveStores.placements, 'readwrite');
         if (!await tx.store.get(row.id)) await tx.store.put(row);
@@ -232,18 +235,18 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       notify();
     },
     async versions(): Promise<Versions> {
-      const database = await db();
+      const database = await datasetDb();
       if (!database) return { ...versions };
       const tx = database.transaction('metadata');
       const [p, s, b, e] = await Promise.all([tx.store.get('purchase') as Promise<PurchaseVersion | undefined>, tx.store.get('schedule') as Promise<PurchaseVersion | undefined>, tx.store.get('placements') as Promise<PurchaseVersion | undefined>, tx.store.get('purchaseEnrichment') as Promise<PurchaseVersion | undefined>]);
       return { ...(p ? { purchase: p } : {}), ...(s ? { schedule: s } : {}), ...(b ? { placements: b } : {}), ...(e ? { purchaseEnrichment: e } : {}) };
     },
     async stagingState(kind: PagedDataset): Promise<StagingState | undefined> {
-      const database = await db();
+      const database = await datasetDb();
       return database ? await database.get('metadata', `staging:${kind}`) as StagingState | undefined : staging.get(kind)?.state;
     },
     async discardStaging(kind: PagedDataset) {
-      const database = await db();
+      const database = await datasetDb();
       if (!database) { staging.delete(kind); return; }
       const target = inactiveStore(kind);
       const stateTx = database.transaction('metadata', 'readwrite');
@@ -267,7 +270,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
           pageCount, pageSize, nextPage: Math.max(same ? previous.nextPage : 1, page + 1),
           ...(kind === 'schedule' ? { knownFseibans: page === 1 ? known : previous?.knownFseibans } : {}) };
       };
-      const database = await db();
+      const database = await datasetDb();
       const offset = (page - 1) * pageSize;
       if (!database) {
         const previous = staging.get(kind);
@@ -301,7 +304,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       pointerUpdate = new Promise<void>((resolve) => { releasePointer = resolve; });
       try {
         await previousUpdate;
-        const database = await db(false);
+        const database = await datasetDb(false);
         if (!database) {
           const staged = staging.get(kind);
           if (!staged || staged.state.nextPage !== staged.state.pageCount + 1) throw new Error('Mobile staging incomplete');
@@ -317,6 +320,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
           const { version, dataUpdatedAt, format } = staged.state;
           versions[kind] = { version, dataUpdatedAt, ...(format === 2 ? { format } : {}) };
           staging.delete(kind);
+          datasetsInMemory = true;
         } else {
           const target = inactiveStore(kind);
           const tx = database.transaction(kind === 'schedule' ? ['metadata', 'known'] : ['metadata'], 'readwrite');
@@ -346,7 +350,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       } finally { releasePointer(); }
     },
     async replace(next: Replacement) {
-      const database = await db();
+      const database = await datasetDb();
       if (database) {
         const targets = { ...liveStores };
         function setTarget<K extends PagedDataset>(kind: K, target: typeof liveStores[K]) { targets[kind] = target; }
@@ -433,6 +437,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
         delete versions.purchaseEnrichment;
         Object.assign(versions, nextVersions);
         for (const kind of ['purchase', 'schedule', 'placements'] as const) if (next[kind]) staging.delete(kind);
+        datasetsInMemory = true;
       }
       readDisabled = false;
       notify();
@@ -440,7 +445,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     async lookupPurchase(order: string) {
       if (readDisabled) return null;
       try {
-        const database = await db();
+        const database = await datasetDb();
         if (!database) {
           if (!versions.purchase || versions.purchase.format === 2 && !purchaseEnrichment) return null;
           const rows = purchase.get(order) ?? [];
@@ -462,7 +467,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     async snapNative(tokens: string[], text: string) {
       if (readDisabled) return null;
       try {
-        const database = await db();
+        const database = await datasetDb();
         if (!database) return versions.schedule ? snapNativeSlip(tokens, text, knownFseibans) : null;
         const known = await database.get('known', 'fseibans');
         return known ? snapNativeSlip(tokens, text, known) : null;
@@ -471,7 +476,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     async verify(input: SlipPairMatchInput) {
       if (readDisabled) return null;
       try {
-        const database = await db();
+        const database = await datasetDb();
         const transfer = input.transferOrderBarcodeRaw.trim();
         const actual = input.actualOrderBarcodeRaw.trim();
         const seiban = input.actualFseibanRaw.trim();

@@ -129,3 +129,14 @@ it('fails a placement edit instead of making it in memory when the local data ca
   await data.removePlacement(row.id);
   expect(await data.listPlacements()).toEqual([]);
 });
+
+it('keeps a dataset accepted in memory when storage opens later, while feature data uses storage', async () => {
+  const row = ['p1', '0001', 1, 'A-1', at, 'F', 'H', 'N', 'P', 'M'];
+  vi.mocked(openDB).mockRejectedValueOnce(new DOMException('cannot open', 'UnknownError'));
+  const data = createMobileLocalDataStore();
+  await data.replace({ placements: { version: 'v1', dataUpdatedAt: at, rows: [row] } as never });
+  await data.writeFeatureData('draft', { id: 'draft' });
+  expect(fake.rows('mobile-local-data-v1', 'metadata')).toHaveLength(1);
+  expect(await data.listPlacements()).toHaveLength(1);
+  expect(await data.versions()).toMatchObject({ placements: { version: 'v1' } });
+});
