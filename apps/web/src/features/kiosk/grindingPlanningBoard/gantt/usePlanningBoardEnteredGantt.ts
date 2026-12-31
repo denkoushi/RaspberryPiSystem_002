@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { laneBars, placedForwardBar, type LayoutReads } from './planningBoardGanttReads';
 import { isOverSeibanShelf } from './planningBoardShelfReturnContext';
 import { useLatestCallback } from './useLatestCallback';
+import { usePlanningBoardOpened } from './usePlanningBoardChainPartChange';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { GanttBar } from './planningBoardGanttLayout';
@@ -37,6 +38,7 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
     return { selectedIds: new Set(bars.map(bar => bar.item.itemId)),
       dragIds: new Set(bars.filter(bar => bar.item.kind !== 'test').map(bar => bar.item.itemId)) };
   }, [lanes, selected, reads, resources, available]);
+  usePlanningBoardOpened(testBarControls?.opened, only && dragIds.size ? [...dragIds].sort().join() : null);
   const testSelectedId = testBarControls?.selectedId;
   // A bar inserted from the dialog becomes the selected test bar; count it like a tapped one,
   // also when the entered-only view opens with a test bar already selected.
