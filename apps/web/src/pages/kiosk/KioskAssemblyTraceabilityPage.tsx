@@ -72,7 +72,8 @@ export function KioskAssemblyTraceabilityPage() {
   const listRequest = useRef(0);
   const [completedUnits, setCompletedUnits] = useState<Array<AssemblyTraceabilityWorkUnitDto & { formalIdentifier: { id: string; formalId: string } | null }>>([]);
   const [message, setMessage] = useState<string | null>(null);
-  const [previousSaveError, setPreviousSaveError] = useState<string | null>(null);
+  const [previousSaveErrors, setPreviousSaveErrors] = useState(() => new Map<string, string>());
+  const statusMessage = [...previousSaveErrors.values(), message].filter(Boolean).join(' / ');
   const [busy, setBusy] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -199,7 +200,12 @@ export function KioskAssemblyTraceabilityPage() {
     const version = selection.current;
     if (version.saving) return;
     version.saving = true;
-    setPreviousSaveError(null);
+    setPreviousSaveErrors(current => {
+      if (!current.has(version.workId)) return current;
+      const next = new Map(current);
+      next.delete(version.workId);
+      return next;
+    });
     setBusy(true);
     try {
       await save();
@@ -215,7 +221,7 @@ export function KioskAssemblyTraceabilityPage() {
     } catch (error: unknown) {
       const reason = readAssemblyApiErrorMessage(error, failure);
       if (version === selection.current) setMessage(reason);
-      else setPreviousSaveError(`${version.workId} ${reason}`);
+      else setPreviousSaveErrors(current => new Map(current).set(version.workId, `${version.workId} ${reason}`));
     } finally {
       version.saving = false;
       if (version === selection.current) setBusy(false);
@@ -294,7 +300,7 @@ export function KioskAssemblyTraceabilityPage() {
         <Link to={KIOSK_ASSEMBLY_HOME_PATH} className={buttonClassName('ghostOnDark', 'inline-flex min-h-11 items-center')}>組立状況へ戻る</Link>
       </header>
 
-      {previousSaveError || message ? <p className="rounded border border-amber-300/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100" role="status">{[previousSaveError, message].filter(Boolean).join(' / ')}</p> : null}
+      {statusMessage ? <p className="rounded border border-amber-300/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100" role="status">{statusMessage}</p> : null}
 
       <main className="grid gap-3 xl:grid-cols-[minmax(21rem,0.8fr)_minmax(0,1.2fr)]">
         <section className="grid content-start gap-3 rounded border border-white/15 bg-slate-900/70 p-3">

@@ -145,6 +145,36 @@ describe('KioskAssemblyTraceabilityPage', () => {
     expect(screen.getByRole('status')).toHaveTextContent('FINAL-001');
   });
 
+  it.each(['FINAL-001', 'FINAL-002'])('keeps both previous save failures when %s fails first', async (first) => {
+    const a = Promise.withResolvers<void>();
+    const b = Promise.withResolvers<void>();
+    mockList.mockResolvedValue([detail.workUnit, second]);
+    mockLink.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+    mockResolve.mockResolvedValueOnce(detail).mockResolvedValueOnce(secondDetail);
+    renderPage('?workId=FINAL-001');
+    const link = async (childId: string) => {
+      fireEvent.change(await screen.findByPlaceholderText('完了済み子の作業用ID'), { target: { value: childId } });
+      fireEvent.click(screen.getByRole('button', { name: '紐付け' }));
+    };
+    await link('SUB-1');
+    fireEvent.click(screen.getByRole('button', { name: /FINAL-002/ }));
+    await link('SUB-2');
+    const parent = screen.getByPlaceholderText('作業用IDをスキャンまたは入力');
+    fireEvent.change(parent, { target: { value: 'FINAL-003' } });
+    for (const pending of first === 'FINAL-001' ? [a, b] : [b, a]) {
+      await act(async () => pending.reject(new Error()));
+    }
+    expect(parent).toHaveValue('FINAL-003');
+    expect(screen.getByRole('status')).toHaveTextContent('FINAL-001');
+    expect(screen.getByRole('status')).toHaveTextContent('FINAL-002');
+
+    fireEvent.click(screen.getByRole('button', { name: /FINAL-001/ }));
+    await link('SUB-1');
+    await waitFor(() => expect(mockResolve).toHaveBeenCalledTimes(4));
+    expect(screen.getByRole('status')).not.toHaveTextContent('FINAL-001');
+    expect(screen.getByRole('status')).toHaveTextContent('FINAL-002');
+  });
+
   it('reloads the parent when a save finishes after switching away and back', async () => {
     const link = Promise.withResolvers<void>();
     mockLink.mockReturnValueOnce(link.promise);
