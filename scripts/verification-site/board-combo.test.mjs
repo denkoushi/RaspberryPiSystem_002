@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, undidFirst } from './scenarios/board-combo-helpers.mjs';
+import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, undidFirst } from './scenarios/board-combo-helpers.mjs';
 
 test('個別番号の拒否通知と既存の拒否を保存成功と区別する', () => {
   const source = readFileSync(new URL('../../apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx', import.meta.url), 'utf8');
@@ -124,11 +124,11 @@ test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた
 
 test('組の登録・解除を2つ続けたときは、2組とも保存された件数だけを合格にする', () => {
   const start = 10;
-  const made = pairCountBase('組の登録', '組の登録', start) + 1; // 台本の done: 件数 === n + 1
-  assert.equal(made, start + 2);
-  assert.notEqual(made, start + 1);
-  const removed = pairCountBase('組の解除', '組の解除', start) - 1; // 台本の done: 件数 === n - 1
-  assert.equal(removed, start - 2);
+  for (const [name, sign] of [['組の登録', 1], ['組の解除', -1]]) {
+    const both = pairCountBase(name, name, start);
+    for (const moved of [0, 1, 2, 3]) assert.equal(pairSaved(name, both, start + sign * moved), moved === 2);
+    assert.equal(pairSaved(name, start, start + sign), true); // 2つ目が受け付けられないときは1組分
+  }
   for (const [a, b] of [['組の登録', '組の解除'], ['個別番号', '個別番号']]) assert.equal(pairCountBase(a, b, start), null);
 });
 

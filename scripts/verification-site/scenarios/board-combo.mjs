@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { PORTS, REFUSAL, isOwnRequest, pairCountBase, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, undidFirst } from './board-combo-helpers.mjs';
+import { PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, undidFirst } from './board-combo-helpers.mjs';
 import { BOARD, OUT, closeAll, closeOpen, finish, openDevice, outboxIds, overrideOf, pickRanked, showBoardList, siteOf, sql, step, until, waitLocalReady } from './lib.mjs';
 import { shot } from './review-lib.mjs';
 
@@ -222,7 +222,7 @@ async function grab(key) {
 }
 const TOOLBAR = new Set(['納期順', '並べ替え', '適用', '固定', '＋', '組', '品番の値', '一括変更', '製番登録ペイン']);
 const lanes = () => P().evaluate(() => [...document.querySelectorAll('[data-gantt-lane]')].map((l) => l.getAttribute('data-resource-code')));
-const laneBars = (lane) => P().evaluate((lane) => [...document.querySelectorAll(`[data-gantt-lane][data-resource-code="${lane}"] [data-gantt-bar-item]`)].map((b) => { const r = b.getBoundingClientRect(); return { key: b.getAttribute('data-gantt-bar-item'), label: b.getAttribute('aria-label'), dragDisabled: !b.matches('button:enabled') || b.dataset.dragDisabled === 'true', pinned: b.getAttribute('data-gantt-pinned') === 'true', seg: /-segment-/.test(b.getAttribute('data-testid')), x: r.x, y: r.y, w: r.width, h: r.height, vis: (document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-gantt-bar-item]') === b) }; }), lane);
+const laneBars = (lane) => P().evaluate((lane) => [...document.querySelectorAll(`[data-gantt-lane][data-resource-code="${lane}"] [data-gantt-bar-item]`)].map((b) => { const r = b.getBoundingClientRect(); return { key: b.getAttribute('data-gantt-bar-item'), label: b.getAttribute('aria-label'), dragDisabled: !b.matches('button:enabled') || b.dataset.dragDisabled === 'true', pinned: b.getAttribute('data-gantt-pinned') === 'true', seg: /-segment-/.test(b.getAttribute('data-testid')), x: r.x, y: r.y, w: r.width, h: r.height, vis: (document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-gantt-bar-item]') === b), noHours: b.title.endsWith('標準工数入力忘れ') }; }), lane);
 /** 動かせる棒: 横は画面の中、縦も実際に見えていて(別の物が重なっていない)押せるもの。seen=false なら縦は見ない(機械を選ぶ数え用) */
 const movable = async (lane, kind = C.kind, seen = true) => (await laneBars(lane)).filter((x) => !x.seg && x.key.startsWith(`${kind}:`) && !x.pinned && x.w > 12 && x.x > 205 && x.x + x.w < 1850 && (!seen || x.vis)).sort((a, c) => a.x - c.x);
 const box = (key) => P().evaluate((k) => { const e = [...document.querySelectorAll('[data-gantt-bar-item]')].find((x) => x.getAttribute('data-gantt-bar-item') === k); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }, key); // 待たずに読む
@@ -354,7 +354,8 @@ async function visibleMovableBars() {
   return movable(C.lane);
 }
 async function pickBars(n, taken) {
-  const all = await visibleMovableBars(), first = all[0]?.key, out = [];
+  // 標準工数の無い棒は製品がいつも押せなくしているので対象にしない
+  const all = (await visibleMovableBars()).filter((b) => !b.noHours), first = all[0]?.key, out = [];
   for (const distinct of [true, false]) { // まず別の部品の棒、足りなければ同じ部品の棒も使う
     for (const b of all) {
       if (out.length === n) break;
@@ -787,8 +788,8 @@ const OPS = [
   { name: '初工程の着', cat: 'G', view: 'gantt', pick: (tk) => pickItem((i) => i.isFirstProcess && i.firstProcessState == null, tk), run: (t) => pressInQueue(t.key, '着'), done: async (t) => (await arrivalOf(t.key)).first === 'arrived', after: (t) => C.burn.add(t.key) },
   { name: '初工程の外', cat: 'G', view: 'gantt', pick: (tk) => pickItem((i) => i.isFirstProcess && i.firstProcessState == null, tk), run: (t) => pressInQueue(t.key, '外'), done: async (t) => (await arrivalOf(t.key)).first === 'excluded', after: (t) => C.burn.add(t.key) },
   { name: '初工程の取消', cat: 'G', view: 'gantt', pick: (tk) => pickItem((i) => i.isFirstProcess && i.firstProcessState == null, tk), prep: async (t) => { await pressInQueue(t.key, '外'); await settle(); await until('外', async () => (await arrivalOf(t.key)).first, Boolean, 20_000); await P().keyboard.press('Escape'); }, run: (t) => pressInQueue(t.key, '外'), done: async (t) => (await arrivalOf(t.key)).first === null, after: (t) => C.burn.add(t.key) },
-  { name: '組の登録', cat: 'G', view: 'gantt', pick: async () => ({ n: await pairCount() }), run: () => pairMake(), retry: () => pairMake(true), done: async (t) => (await pairCount()) === t.n + 1 },
-  { name: '組の解除', cat: 'G', view: 'gantt', pick: async () => ({ n: await pairCount() }), prep: async (t) => { await pairMake(); await settle(); await until('組', pairCount, (n) => n === t.n + 1, 20_000); t.n++; }, run: async () => { await press(btn('組'), '組'); const dlg = P().getByRole('dialog', { name: '組' }); const del = dlg.getByRole('button', { name: /を削除$/ }); await del.last().waitFor({ timeout: 15_000 }).catch(() => { throw new Gone('組が出ない'); }); await press(del.last(), '✕'); await sleep(300); await pairClose(dlg, '✕'); }, done: async (t) => (await pairCount()) === t.n - 1 },
+  { name: '組の登録', cat: 'G', view: 'gantt', pick: async () => ({ n: await pairCount() }), run: () => pairMake(), retry: () => pairMake(true), done: async (t) => pairSaved('組の登録', t.n, await pairCount()) },
+  { name: '組の解除', cat: 'G', view: 'gantt', pick: async () => ({ n: await pairCount() }), prep: async (t) => { await pairMake(); await settle(); await until('組', pairCount, (n) => n === t.n + 1, 20_000); t.n++; }, run: async () => { await press(btn('組'), '組'); const dlg = P().getByRole('dialog', { name: '組' }); const del = dlg.getByRole('button', { name: /を削除$/ }); await del.last().waitFor({ timeout: 15_000 }).catch(() => { throw new Gone('組が出ない'); }); await press(del.last(), '✕'); await sleep(300); await pairClose(dlg, '✕'); }, done: async (t) => pairSaved('組の解除', t.n, await pairCount()) },
   // ---- 追加: 人が画面でする、残りの操作 ----
   { name: '同型機の追加', cat: 'KG', view: 'gantt', pick: async () => ({ n: (await groupMembers()).length }), run: async (t) => { await sheetOpen(); const sel = P().locator('select[aria-label="機械を足す"]').first(); const opts = await until('機械の選択肢', () => sel.locator('option').evaluateAll((os) => os.map((o) => o.value).filter(Boolean)), (o) => o.length > 0, 10_000).catch(() => []); if (!opts.length) throw new Gone('足せる機械が選択肢に無い'); if (!(await sel.isEnabled())) throw new Locked('機械を足すが押せない'); const members = await groupMembers(); t.cd = opts.find((cd) => !members.some((m) => m.cd === cd)); if (!t.cd) throw new NG('足せる機械が無い'); await topIn(sel, '機械を足す'); await sel.selectOption(t.cd, { timeout: 2000 }); await sheetClose(); }, done: async (t) => (await groupMembers()).some((m) => m.cd === t.cd), after: async (t) => { if (!t.dissolved) { await settle(); await groupDissolve(); } } },
   { name: '同型機の解除', cat: 'KG', view: 'gantt', pick: async () => ({ n: (await groupMembers()).length }), prep: async (t) => { await sheetOpen(); const sel = P().locator('select[aria-label="機械を足す"]').first(); const opts = await until('機械の選択肢', () => sel.locator('option').evaluateAll((os) => os.map((o) => o.value).filter(Boolean)), (o) => o.length > 0, 10_000).catch(() => []); if (!opts.length) throw new NG('足せる機械が選択肢に無い(解除の準備ができない)'); await topIn(sel, '機械を足す'); await sel.selectOption(opts[0]); await sheetClose(); await settle(); await until('組', async () => (await groupMembers()).length, (n) => n > t.n, 20_000); }, run: async (t) => {
@@ -1211,8 +1212,8 @@ async function runPairOnce(i, j) {
     await settle(); lp('落ち着く');
     rec.refused ||= (await texts()).some((x) => !notices.includes(x) && REFUSAL.test(x));
     if (t2.added) rec.addedBeforeDissolve = !!t2.sawAdded;
-    const pairBase = ['ok', 'silent', 'wait'].includes(rb.kind) ? pairCountBase(A.name, B.name, t2.n) : null;
-    if (pairBase !== null) t1.n = t2.n = pairBase; // 件数は2つとも押した後に見るので、2組分の増減を期待する
+    const pairBase = pairCountBase(A.name, B.name, t2.n);
+    if (pairBase !== null) t1.n = t2.n = ['ok', 'silent', 'wait'].includes(rb.kind) ? pairBase : t2.n; // 件数は2つとも押した後に見る。2つ目も受け付けられたら2組分、だめなら1組分の増減を期待する
     let d1 = t2.added ? rec.addedBeforeDissolve : await confirmed(A, t1), stuck = false; const d2 = ['ok', 'silent', 'wait'].includes(rb.kind) ? await confirmed(B, t2) : null;
     if (t1.why) rec.orderCheck = t1.why;
     if (t2.why) rec.orderCheckB = t2.why;

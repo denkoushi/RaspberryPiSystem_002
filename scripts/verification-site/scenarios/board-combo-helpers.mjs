@@ -9,6 +9,9 @@ export const scrub = (s, max = 160) => String(s ?? '').replace(/[A-Za-z0-9-]{7,}
 /** 「組の登録」「組の解除」を2つ続けたときの、件数の元の値。n は両方の準備が済んだ後の件数で、もう片方の1組分を足し引きする。ほかの操作は null */
 export const pairCountBase = (a, b, n) => (a !== b ? null : a === '組の登録' ? n + 1 : a === '組の解除' ? n - 1 : null);
 
+/** 組の件数が、基準の n からちょうど1組分だけ動いたか(「組の登録」は増え、「組の解除」は減る) */
+export const pairSaved = (name, n, count) => count === (name === '組の登録' ? n + 1 : n - 1);
+
 const placesItem = (body, id) => Array.isArray(body.placements) && body.placements.some(p => Array.isArray(p.items) && p.items.some(i => i.itemId === id));
 
 export function isOwnRequest(name, t, { method, path, body = {} }) {
