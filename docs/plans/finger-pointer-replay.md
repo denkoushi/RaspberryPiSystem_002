@@ -38,7 +38,13 @@ related: ["../knowledge-base/KB-470-finger-pointer-smooth-motion.md"]
 
 [検証場の台本](../../scripts/verification-site/scenarios/finger-gesture.mjs) は、仙台01役の製番ボードを開き、カメラ一覧と手検出の通信を差し替える。46pxの「着」と左右の隣のボタン、下の空白がある試験面を重ねる。ボタンは保存処理を持たない。画面とボタンの位置、狙いが最初から分かっている。端末の元のボタン配置を復元する試験ではない。
 
-使える検証場に試す版を載せた後、リポジトリ直下から実行する。Nは検証場の番号。変更前を調べる場合だけ末尾に `before` を付ける。
+試す版を検証場に載せた後、リポジトリ直下から実行する。Nは検証場の番号に置き換える。検証場の版に合わせて次のどちらかを選ぶ。
+
+#4292 の変更を含まない版（短いクリックの期待値は5回中1回）
+
+    KENSHOBA_ROUTE=pc scripts/verification-site/site.sh --site N run --pace=factory finger-gesture before
+
+#4292 の変更を含む版（短いクリックの期待値は5回中5回）
 
     KENSHOBA_ROUTE=pc scripts/verification-site/site.sh --site N run --pace=factory finger-gesture
 

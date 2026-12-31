@@ -157,11 +157,15 @@ function readLocal<T>(path: string, parse: (text: string) => T): T {
   }
 }
 
+function readRecording(path: string) {
+  const chunks = readLocal(path, raw => raw.trim().split('\n').map(line => JSON.parse(line) as Chunk));
+  return { chunks, rows: chunks.flatMap(chunk => chunk.h) };
+}
+
 if (process.env.FINGER_VERIFY === '1' && !process.env.FINGER_RECORD) throw new Error('FINGER_RECORD required');
 if (process.env.FINGER_RECORD) {
   it('reports recorded and replayed results separately', async () => {
-    const chunks = readLocal(process.env.FINGER_RECORD!, raw => raw.trim().split('\n').map(line => JSON.parse(line) as Chunk));
-    const rows = chunks.flatMap(chunk => chunk.h);
+    const { chunks, rows } = readRecording(process.env.FINGER_RECORD!);
     const draws = chunks.flatMap(chunk => chunk.c);
     const events = chunks.flatMap(chunk => chunk.e ?? []).filter(e => e[0] >= rows[0][0]);
     const rects = process.env.FINGER_RECTS ? readLocal<Rect[]>(process.env.FINGER_RECTS, JSON.parse) : [];
@@ -226,8 +230,7 @@ function sampleHand(offset: number, ratio: number) {
 
 // 手の形は合成し、撮影・受信の時計だけを実測値にする。合図を撮影時刻に同期させない。
 if (process.env.FINGER_TIMING) {
-  const chunks = readLocal(process.env.FINGER_TIMING, raw => raw.trim().split('\n').map(line => JSON.parse(line) as Chunk));
-  const source = chunks.flatMap(c => c.h);
+  const { rows: source } = readRecording(process.env.FINGER_TIMING);
   const first = source.findIndex(r => r[4].length === 21);
   if (first < 0) throw new Error('No hand clock in recording');
   const start = source[first][1];
