@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { getKioskGrindingPlanningBoardSnapshot } from '../../../api/domains/production-schedule/grinding-planning-board';
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 
-import { useItemPass } from './planningBoardItemChanges';
+import { ensurePlanningBoardGroups, planningBoardSeibanRows, useStableRows } from './planningBoardSeibanGroups';
 import { internPlanningBoard, sharePlanningBoard } from './usePlanningBoardQueryData';
 
 import type { KioskGrindingPlanningBoardQuery } from '../../../api/domains/production-schedule/grinding-planning-board';
@@ -15,6 +15,8 @@ export const planningBoardChainCompletedKey = [...productionScheduleQueryKeys.gr
 
 // Outside grindingPlanningBoardAll: saving an order or due date must not reload the whole completed list.
 export const planningBoardShelfCompletedKey = ['kiosk-grinding-planning-board-shelf-completed'] as const;
+
+const NO_ITEMS: readonly GrindingPlanningBoardItem[] = [];
 
 export function planningBoardCompletedQueryParams(params: KioskGrindingPlanningBoardQuery, fseibans: string[]): KioskGrindingPlanningBoardQuery {
   return { plant: params.plant, scheduleSource: params.scheduleSource, category: params.category, view: 'resource', dueSource: params.dueSource,
@@ -53,17 +55,17 @@ export function usePlanningBoardChainItems(params: KioskGrindingPlanningBoardQue
   });
   // The refetch keeps an unchanged list as the same array, so the strip is not drawn twice.
   const completedItems = query.data?.items;
-  const rows = items ?? [];
-  return useItemPass<GrindingPlanningBoardItem[]>(rows, [enabled && completedItems], previous => {
-    if (previous) {
-      const result = previous.value.slice();
-      for (const { index, item } of previous.changes) result[index] = item;
-      return result;
+  const rows = (items ?? NO_ITEMS) as GrindingPlanningBoardItem[];
+  const merged = useMemo(() => {
+    if (!enabled || !completedItems?.length) return rows;
+    const rowsOf = planningBoardSeibanRows(ensurePlanningBoardGroups(rows));
+    const added = new Map<string, GrindingPlanningBoardItem>();
+    for (const item of completedItems) {
+      if (!added.has(item.itemId) && !rowsOf(item.fseiban).some(row => row.itemId === item.itemId)) added.set(item.itemId, item);
     }
-    const merged = new Map(rows.map(item => [item.itemId, item]));
-    if (enabled) for (const item of completedItems ?? []) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
-    return [...merged.values()];
-  });
+    return added.size ? [...rows, ...added.values()] : rows;
+  }, [rows, enabled, completedItems]);
+  return useStableRows(merged);
 }
 
 export function usePlanningBoardPageChainItems(params: KioskGrindingPlanningBoardQuery, items: readonly GrindingPlanningBoardItem[] | undefined) {

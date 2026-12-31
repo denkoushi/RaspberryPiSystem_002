@@ -2,7 +2,7 @@ import { replaceEqualDeep } from '@tanstack/react-query';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { planningBoardItemChanges } from './planningBoardItemChanges';
-import { changedGroupRows, group, grouped, planningBoardItemGroups, reuseGroup, type SeibanGroups } from './planningBoardSeibanGroups';
+import { FEW_ROWS, changedGroupRows, group, grouped, planningBoardItemGroups, reuseGroup, type SeibanGroups } from './planningBoardSeibanGroups';
 
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
 
@@ -118,7 +118,12 @@ function shareGroups(previous: Row[], incoming: Row[], before: SeibanGroups, aft
       return shared;
     })));
   }
-  const items = incoming.map(row => replaced.get(row) ?? row);
+  let items = incoming;
+  if (replaced.size > FEW_ROWS) items = incoming.map(row => replaced.get(row) ?? row);
+  else if (replaced.size) {
+    items = incoming.slice();
+    for (const [row, shared] of replaced) items[incoming.indexOf(row)] = shared;
+  }
   // Equal groups can still come in another order.
   if (previous.length === items.length && items.every((row, i) => row === previous[i])) return previous;
   grouped.set(items, { parts: [groups] });
