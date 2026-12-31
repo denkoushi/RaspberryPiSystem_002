@@ -547,8 +547,8 @@ remove_old_boxes() {
     left=''
     for box in $API_BOX $WEB_BOX $TERM_BOX $MIG_BOX; do
       rc=0
-      podman container exists "$box" 2>/dev/null || rc=$?
-      ((rc == 1)) || left+=" $box" # 1 だけが「無い」。ほかの失敗は、消えたと決めない
+      podman container exists --external "$box" 2>/dev/null || rc=$?
+      ((rc == 1)) || left+=" $box" # 1 だけが「無い」。--external は、podman の一覧に出ず保存領域にだけ残った箱も数える
     done
     [[ -n $left ]] || return 0
     echo "[kenshoba] 前の箱が残っています(${try} 回目):${left}" >&2
