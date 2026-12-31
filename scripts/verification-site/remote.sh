@@ -837,7 +837,14 @@ cmd_run() {
   stamp=$(date +%Y%m%d-%H%M%S)
   out=$SK/log/run-$base-$stamp
   mkdir -p "$out" "$SK/profiles" # profiles: 端末役のブラウザのフォルダの置き場所(up をまたいで残す。控えが次の版でも読めるかを見る台本が使う)
-  cp "$SK/state.json" "$out/site.json" # どの版(sha)で試したかを残す。up で版が入れ替わると後から分からないため
+  # どの版(sha)で試したかを残す。up で版が入れ替わると後から分からないため。
+  # up が途中で落ちると state.json は前の版のまま残るので、動いている箱と違うときは残さない
+  eval "$(state_vars)"
+  if [[ $(podman inspect -f '{{.ImageName}}' $API_BOX 2>/dev/null) == *":$S_SHA" ]]; then
+    cp "$SK/state.json" "$out/site.json"
+  else
+    echo "[kenshoba] !!!! 動いている版が state.json と違うため、site.json を残しません(up をやり直してください)"
+  fi
   cp -r "$BIN" "$out/bin" # 流している間に別の命令(10分おきの follow など)が bin を入れ替えても、変わらないように
   before=$(run_health '')
   since=$(date -Iseconds)
