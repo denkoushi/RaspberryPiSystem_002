@@ -40,7 +40,7 @@ function windowReader<T extends { start: number | null; end: number | null }>(va
   };
 }
 
-const connectorInWindow = (c: GanttRow['connectors'][number], from: number, to: number) => c.start < to && c.end > from;
+export const connectorInWindow = (c: GanttRow['connectors'][number], from: number, to: number) => c.start < to && c.end > from;
 
 function laneWindows(source: GanttRow) {
   const bars = windowReader(source.bars, intersects);

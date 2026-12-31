@@ -40,6 +40,7 @@ import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { PlanningBoardResourceMinutesSheet } from './PlanningBoardResourceMinutesSheet';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
+import { hasSeiban } from './planningBoardSeibanShelfData';
 import { PlanningBoardSendOutPopup } from './PlanningBoardSendOutPopup';
 import { planningBoardSharedBottomInset, planningBoardSheetGeometry } from './planningBoardSheetGeometry';
 import { PlanningBoardShelfResourceActions, planningBoardMinutesSourceChanges, planningBoardValueCount } from './PlanningBoardShelfResourceActions';
@@ -76,7 +77,6 @@ import type { PlanningBoardGanttHandle, PlanningBoardGanttProps } from './planni
 import type { GrindingPlanningBoardBar , GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 export type { PlanningBoardGanttHandle } from './planningBoardGanttViewTypes';
 const EMPTY_SEIBAN_ORDER: readonly string[] = []; const EMPTY_CHAIN: NormalGanttBar[] = [];
-const hasSeiban = (bars: GanttBar[], seiban: string) => bars.some(bar => bar.item.kind !== 'test' && bar.item.fseiban === seiban);
 const EMPTY_SELECTION: ReadonlySet<string> = new Set<string>();
 const GANTT_BOTTOM_GAP = 10;
 // With a 2- or 4-day span a day is wide enough to show where the hours fall.

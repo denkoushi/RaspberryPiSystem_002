@@ -20,6 +20,7 @@ import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
 import { PlanningBoardSeibanShelf } from './PlanningBoardSeibanShelf';
+import { matchesSeiban } from './planningBoardSeibanShelfData';
 import { PlanningBoardShelfReturnContext } from './planningBoardShelfReturnContext';
 import { PlanningBoardTwoMachineChainLinks, TwoMachineChainContext, type ChainPane } from './PlanningBoardTwoMachineChainLinks';
 import { MachineWaitingMark } from './PlanningBoardWaiting';
@@ -230,7 +231,7 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const focusSeiban = useLatestCallback((seiban: string) => {
     onFocusedSeibanChange(seiban);
     resources.forEach((resource, index) => {
-      const first = (paneReads?.[index]?.seiban(seiban).bars.filter(placedForwardBar) ?? paneBars[index]!).filter(bar => bar.item.kind !== 'test' && bar.item.fseiban === seiban).reduce<GanttBar | undefined>(
+      const first = (paneReads?.[index]?.seiban(seiban).bars.filter(placedForwardBar) ?? paneBars[index]!).filter(bar => matchesSeiban(bar, seiban)).reduce<GanttBar | undefined>(
         (earliest, bar) => !earliest || planningBoardBarStart(bar) < planningBoardBarStart(earliest) ? bar : earliest, undefined);
       if (first) handles.current.get(resource)?.scrollToItem(first.item.itemId);
     });

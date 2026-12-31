@@ -11,6 +11,7 @@ import { barTextMetrics, layoutBarText } from './planningBoardBarTextLayout';
 import { planningBoardPieceQuantity } from './planningBoardChainStripBars';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { CHIP_LINE_HEIGHT, CHIP_STRIP_FIT, layoutChipStrips, layoutForwardRowChips } from './planningBoardChipStrips';
+import { ONE_MS_IN_DAYS } from './planningBoardDayGoal';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
 import { allowedForwardDropResources, findForwardDrop, forwardDropBoard, forwardDropViewportRect, invalidateForwardDropCache, placeForwardBar, resolveForwardDrop, scheduleForwardDrop, subscribeForwardDropGeometry } from './planningBoardForwardDrop';
 import { FOLDED_BAR_TOP, FOLDED_ROW_BASE_HEIGHT, NORMAL_BAR_TOP, NORMAL_ROW_BASE_HEIGHT, UNKNOWN_FORWARD_BAR_WIDTH, forwardBarVerticalGeometry, operationSplitGap } from './planningBoardGanttGeometry';
@@ -177,7 +178,7 @@ function machineWindow(machine: MachineLane, window: GanttWindow, start: number,
   if (!window) return row;
   // Pixel tests include both edges. Unknown bars extend beyond their zero-length intervals.
   const from = start + window.left / dayWidth, to = start + window.right / dayWidth;
-  const epsilon = 1 / 86_400_000;
+  const epsilon = ONE_MS_IN_DAYS;
   const range = reads.markedWindow(resource, from - unknownBarSpan(dayWidth) - epsilon, to + epsilon);
   const bars = range.bars.slice();
   if (pinned.size) {
