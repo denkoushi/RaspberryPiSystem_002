@@ -213,8 +213,8 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
       advance(main, pass, stop);
       if (progress !== before || catchingUp) { idle = 0; continue; }
       if (++idle < states.length) continue;
-      // Drain the entire upstream closure through the same pass. Outside lanes
-      // can delay an escape but cannot change which lane wins inside it.
+      // Drain every lane joined by waits through the same pass. Lanes of another
+      // component can delay an escape but cannot change which lane wins inside it.
       for (const state of states) advance(state, pass, () => false);
       idle = 0;
       if (progress !== before) continue;
