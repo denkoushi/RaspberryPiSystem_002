@@ -1,5 +1,7 @@
 import { WORK_EPSILON, workingPeriods } from '../planningBoardGanttLayout';
 
+import { lower } from './search';
+
 // One ULP of a JST day between 16384 and 32768. Keep the rounding of each
 // addition in placeForward, including its tolerance at the end of a period.
 const TICKS = 2 ** 38;
@@ -9,13 +11,7 @@ type Stop = { lo: number; hi: number; out: number };
 export type Jump = { ticks: number; stops: Stop[] };
 
 function upperBound<T>(rows: T[], value: number, key: (row: T) => number) {
-  let lo = 0, hi = rows.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (key(rows[mid]!) <= value) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
+  return lower(0, rows.length, i => key(rows[i]!) <= value);
 }
 
 export function workClock(hours: number, pauses: boolean) {

@@ -2,7 +2,8 @@ import { compareForwardStarts } from '../planningBoardForwardQueue';
 import { waitConnectors } from '../planningBoardGanttLayout';
 import { laterOrder, missingHoursMark } from '../planningBoardMissingHoursMarks';
 
-import { blocks, lower } from './blocks';
+import { blocks } from './blocks';
+import { lower } from './search';
 import { locate } from './tree';
 import { intersects, working } from './window';
 
