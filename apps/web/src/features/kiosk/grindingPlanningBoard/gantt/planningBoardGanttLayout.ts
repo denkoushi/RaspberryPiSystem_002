@@ -1,6 +1,6 @@
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, firstCountingPlanningBoardBar, ganttRequiredMinutes, isUnitPiece, planningBoardMountMinutes, planningBoardRankBand, planningBoardTestBarBand, planningBoardUnitSetupMinutes, requiredMinutesUnknown, unitSetupMinutesByResource } from '@raspi-system/shared-types';
 
-import { DAY_MS, JST_OFFSET_MS } from '../../../../lib/time-constants';
+import { DAY_MS } from '../../../../lib/time-constants';
 import { isVisibleByArrival } from '../../isVisibleByArrival';
 import { mergeVisibleResourceOrder } from '../mergeVisibleResourceOrder';
 import {
@@ -18,6 +18,7 @@ import {
 
 import { laneAlternation } from './planningBoardAlternateOrder';
 import { READY_EPSILON, createForwardReadiness, forwardCountingStart } from './planningBoardForwardFillers';
+import { jstDay, jstDayToMs } from './planningBoardJstDay';
 import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
@@ -26,7 +27,7 @@ import type { OpSegment } from './planningBoardUnitSegments';
 import type { PlanningBoardAllocation } from '../types';
 import type { AlternateRows, GrindingPlanningBoardCategory, GrindingPlanningBoardResponse, GrindingPlanningBoardTestBar, GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardResourceDailyHours, GrindingPlanningBoardResourceMinutesResponse, GrindingPlanningBoardView } from '@raspi-system/shared-types';
 
-export { DAY_MS };
+export { DAY_MS, jstDay, jstDayToMs };
 export const NO_PREDECESSORS: readonly string[] = [];
 /** How late a forward bar ending at `end` is against its due day. */
 export function forwardLateness(end: number, dueDay: number | null): { tone: 'late' | 'planned'; lateDays: number } {
@@ -288,11 +289,6 @@ export function shiftedDueDate(due: string, delta: number, today: string): strin
   // An already overdue bar cannot jump forward merely because it was dragged left.
   return dayToDate(delta < 0 ? Math.max(shifted, Math.min(original, dateToDay(today))) : shifted);
 }
-
-// The axis is a JST wall-clock day number, independent of the browser time zone.
-export const jstDay = (now: Date): number => (now.getTime() + JST_OFFSET_MS) / DAY_MS;
-/** Inverse of {@link jstDay}: epoch milliseconds of a JST day number. */
-export const jstDayToMs = (day: number): number => Math.round(day * DAY_MS - JST_OFFSET_MS);
 
 // 8H/10H count working time only: the shift starts at 8:00 and pauses for these breaks (minutes after midnight).
 const SHIFT_START_MINUTES = 8 * 60;

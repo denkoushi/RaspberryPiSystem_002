@@ -1,4 +1,4 @@
-import { jstDay } from './planningBoardGanttLayout';
+import { jstDay } from './planningBoardJstDay';
 
 import type { GrindingPlanningBoardBar } from '@raspi-system/shared-types';
 
