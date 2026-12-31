@@ -1053,7 +1053,10 @@ const rowsShown = () => P().locator('[data-planning-board-item-id]').evaluateAll
   id: r.dataset.planningBoardItemId, rank: r.querySelector('button[aria-label$="の個別指定"]')?.textContent.trim() ?? '',
   special: [...r.querySelectorAll('span')].map((s) => s.textContent.trim()).find((x) => x === '今日中' || x === '朝まで') ?? '',
 }))).catch(() => []);
+/** from から、最後に試した操作を押せた時までの秒(押した後に保存が静まるのを待つ時間は入れない)。押せずに終わったときは今まで */
+const pressWait = (from) => toSec((C.pressedAt ?? Date.now()) - from);
 async function pressOnce(op, t, retry) {
+  C.pressedAt = null;
   C.net.finishAttempt?.();
   const nb = await texts(), wb = C.net.writes.length, rec = C.rec;
   const evidence = rec && { retry, at: Date.now(), ownRequest: false };
@@ -1077,7 +1080,8 @@ async function pressOnce(op, t, retry) {
     if (e instanceof Gone || /Timeout|Target|closed/.test(String(e.message))) return { kind: 'gone', text: reason(e) };
     throw e;
   } finally { C.watch = null; }
-  if (C.rec) (C.rec.presses ??= []).push({ at: Date.now(), retry, waiting: (await texts()).some(x => WAITING.test(x)), busy: !!(await busy()) });
+  C.pressedAt = Date.now();
+  if (C.rec) (C.rec.presses ??= []).push({ at: C.pressedAt, retry, waiting: (await texts()).some(x => WAITING.test(x)), busy: !!(await busy()) });
   const [, after] = await Promise.all([quietAfter(wb), aim ? sleep(700).then(rowsShown) : []]);
   const na = (await texts()).filter((x) => !nb.includes(x)), sent = C.net.writes.slice(wb), bad = sent.filter((w) => w.status >= 400);
   if (rec) evidence.countAtDecision = sent.length;
@@ -1107,7 +1111,7 @@ async function runOne(i) {
     let r = await lap('押す+返事', () => attempt(op, t));
     if (r.kind === 'wait' && !r.executed) { // 押せない=待たせた: 2秒おきに最大30秒やり直す(待った秒を残す)
       rec.wait = r.how; const w0 = Date.now();
-      await lap('待ち', async () => { while (Date.now() - w0 < 30_000) { await sleep(2000); const x = await attempt(op, t, true); if (x.kind !== 'wait') { r = x; rec.waitSeconds = toSec(Date.now() - w0); return; } } r = { kind: 'wait-forever', text: `${rec.wait}。30秒待っても押せるようにならない` }; });
+      await lap('待ち', async () => { while (Date.now() - w0 < 30_000) { await sleep(2000); const x = await attempt(op, t, true); if (x.kind !== 'wait') { r = x; rec.waitSeconds = pressWait(w0); return; } } r = { kind: 'wait-forever', text: `${rec.wait}。30秒待っても押せるようにならない` }; });
     }
     rec.sent = C.net.writes.slice(wb).map((w) => `${w.method} ${w.status}`).join(',');
     if (r.indicator) rec.indicator = r.indicator;
@@ -1210,7 +1214,7 @@ async function runPairOnce(i, j) {
     const waitMax = Number(ARG.WAITMAX ?? ([A, B].some((x) => x.name.startsWith('テスト棒')) ? 120 : 60)); // テスト加工の棒は、前の保存が終わるまで押せない時間が長い
     if (rb.kind === 'wait' && !rb.executed) { // 押せない: 2秒おきに同じ操作を試す(最大 waitMax 秒)
       part = rb.part; lockInd = rb.ind;
-      while (Date.now() - tb < waitMax * 1000) { await sleep(2000); const x = await attempt(B, t2, true); if (x.kind !== 'wait' || x.executed) { rb = x; waited = toSec(Date.now() - tb); break; } }
+      while (Date.now() - tb < waitMax * 1000) { await sleep(2000); const x = await attempt(B, t2, true); if (x.kind !== 'wait' || x.executed) { rb = x; waited = pressWait(tb); break; } }
       if (waited === null) rb = { kind: 'wait-forever' };
     }
     rec.attempts.at(-1).primary = true;
@@ -1247,7 +1251,7 @@ async function runPairOnce(i, j) {
         for (const from = Date.now(); !stuck && !rec.d2 && !undone && Date.now() - from < 30_000;) {
           await sleep(2000);
           const x = await attempt(B, t2, true);
-          if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = toSec(Date.now() - tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; rec.lockIndicator = mark = rb.ind ?? null; break; } // 押し直しで保存できたときは、最初の表示の変化を受け付けの証拠にしない
+          if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = pressWait(tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; rec.lockIndicator = mark = rb.ind ?? null; break; } // 押し直しで保存できたときは、最初の表示の変化を受け付けの証拠にしない
           if (x.kind === 'refused' || x.kind === 'gone') { rec.second = x.kind; rec.text = x.text; break; }
         }
         if (pairBase !== null && rec.d2 && !d1) rec.db1 = d1 = await confirmed(A, t1); // 2組分の件数は、2つ目が押し直しで保存されて初めてそろう
