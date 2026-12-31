@@ -737,6 +737,13 @@ it.each([33, 53, 67])('confirms one short button pinch despite depth noise at %i
   expect(frame(palm, at + 130).pinchEnd).toBe(true);
 });
 
+it.each([[150, true], [151, false]] as const)('limits depth-noise confirmation to 150 ms (elapsed %i ms)', (elapsed, expected) => {
+  const { frame } = agentButtons(20);
+  expect(frame(depthFrame(0.17, 0.24), 230).pinchStart).toBe(false);
+  expect(frame(depthFrame(0.17, 0.24), 305).pinchStart).toBe(false);
+  expect(frame(depthFrame(0.24, 0.33), 230 + elapsed).pinchStart).toBe(expected);
+});
+
 it.each(['single', 'lost', 'wide', 'above release', 'early', 'late', 'empty', 'board', 'interrupted'])(
   'keeps the strict start requirement on %s evidence', (reason) => {
     const gesture = createSelfInspectionFingerGesture();
