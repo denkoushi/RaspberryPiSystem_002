@@ -410,7 +410,7 @@ class ConnectionLeaseManager:
                     f"/api/torque-wrenches/{profile_id}/{lease_prefix}/{endpoint}",
                     payload,
                 )
-            except (httpx.TimeoutException, httpx.NetworkError) as error:
+            except httpx.RequestError as error:
                 self._last_error = f"LEASE_API_UNAVAILABLE: {error}"
                 self._communication_lost = True
                 return self.snapshot()
@@ -524,7 +524,7 @@ class ConnectionLeaseManager:
             self._recovering = False
             result = remote_result.get("result", body.get("result"))
             return result if result in {"released", "already_absent", "stale_noop"} else None
-        except (TimeoutError, httpx.TimeoutException, httpx.NetworkError, OSError) as error:
+        except (TimeoutError, httpx.RequestError, OSError) as error:
             self._last_error = f"LEASE_RELEASE_UNCONFIRMED: {error}"
             self._communication_lost = True
             return None
@@ -613,7 +613,7 @@ class ConnectionLeaseManager:
                         "generation": lease.generation,
                     },
                 )
-            except (TimeoutError, httpx.TimeoutException, httpx.NetworkError, OSError) as error:
+            except (TimeoutError, httpx.RequestError, OSError) as error:
                 self._retain_for_recovery(f"LEASE_RENEW_FAILED: {error}")
                 return
             lease_body = body.get("lease")
