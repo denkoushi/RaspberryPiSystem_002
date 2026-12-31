@@ -3,12 +3,14 @@ export const PORTS = { 完了: 'PUT :rowId/completion', チップ完了: 'PUT :r
 export const REFUSAL = /できません|置けません|しませんでした|再読み込み|確認してください|失敗|重なった/;
 export const MAX_SELECTABLE_RANK = 10;
 
+const placesItem = (body, id) => Array.isArray(body.placements) && body.placements.some(p => Array.isArray(p.items) && p.items.some(i => i.itemId === id));
+
 export function isOwnRequest(name, t, { method, path, body = {} }) {
   const [verb, port] = (PORTS[name] ?? '').split('(')[0].split(' ');
   if (!port || method !== verb) return false;
   if (!port.split('|').some(route => new RegExp('/' + route.replace(/:\w+/g, '[^/]+') + '$').test(path))) return false;
   if (name === '個別番号') {
-    if (path.endsWith('/placements')) return Array.isArray(body.placements) && body.placements.some(p => Array.isArray(p.items) && p.items.some(i => i.itemId === t.id));
+    if (path.endsWith('/placements')) return placesItem(body, t.id);
     return !path.includes('/test-bars/') && body.itemId === t.id;
   }
   if (name === 'チップ完了') return path.endsWith('/' + t.rowId + '/completion') && body.intent === 'complete';
@@ -16,6 +18,22 @@ export function isOwnRequest(name, t, { method, path, body = {} }) {
   if (name === '取り外し') return Array.isArray(body.items) && body.items.some(i => i.itemId === t.key && i.mountedResourceCd === null);
   if (name.startsWith('テスト棒') && port.includes(':id') && t.id && !path.includes('/test-bars/' + t.id)) return false;
   return !port.endsWith('/mount') || body.intent === (name === 'テスト棒の投入' ? 'mount' : 'unmount');
+}
+
+/** 「↶ 戻す」(t2.undoAt)が、保存の済んだ1つ目を戻したと通信で確かめられたか。準備で消した棒(t2.id)への復元が出ていれば false */
+export function undidFirst(name, t1, t2, writes) {
+  const own = (op, intent) => w => isOwnRequest(op, t1, w) && (!intent || w.body.intent === intent);
+  const moves = w => isOwnRequest('機械の移動', t1, w) && placesItem(w.body, t1.key);
+  const [saves, undoes] = {
+    テスト棒の完了: [own('テスト棒の完了', 'complete'), own('テスト棒の完了取消', 'incomplete')],
+    テスト棒の消去: [own('テスト棒の消去'), own('テスト棒の復元')],
+    テスト棒の復元: [own('テスト棒の復元'), own('テスト棒の消去')],
+    機械の移動: [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true],
+  }[name] ?? [];
+  if (!saves) return false;
+  const ok = writes.filter(w => w.status >= 200 && w.status < 300);
+  const undo = ok.find(w => w.at >= t2.undoAt && undoes(w));
+  return Boolean(undo) && ok.some(w => w.end <= undo.at && saves(w)) && !writes.some(w => w.at >= t2.undoAt && isOwnRequest('テスト棒の復元', t2, w));
 }
 
 // row: のみ。投入済みの行があれば、その機械では必ず投入済み帯が有効。
