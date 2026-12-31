@@ -11,7 +11,7 @@ import type { laneAlternation } from '../planningBoardAlternateOrder';
 export type Compare = (a: Entry, b: Entry) => number;
 type Alternate = ReturnType<typeof laneAlternation>;
 export type Lane = {
-  machine: Machine; raw?: Tree; tree?: Tree; first?: Entry; compare: Compare;
+  machine: Machine; stored?: Tree; raw?: Tree; tree?: Tree; first?: Entry; compare: Compare;
   checked: Entry[]; turns: ReturnType<typeof turnsFor>; upstream: Map<string, number>;
 };
 type Change = { remove: Entry[]; add: Entry[] };
@@ -26,12 +26,6 @@ function lowerBound(rows: Entry[], entry: Entry, compare: Compare) {
     else hi = mid;
   }
   return lo;
-}
-
-function firstStored(raw: Tree | undefined, stats: Stats): Entry | undefined {
-  if (!raw || !raw.tests || raw.tests === raw.size) return raw?.first;
-  stats.nodes++;
-  return firstStored(raw.left!.tests === raw.left!.size ? raw.right : raw.left, stats);
 }
 
 export function rankOf(lane: Lane, entry: Entry, stats: Stats) {
@@ -73,6 +67,7 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
     const kept = remove.length === old?.raw?.size ? [] : entries(old?.raw, stats).filter(row => !gone.has(row));
     const rows = [...kept, ...add].sort(stored);
     const first = rows[0];
+    const slots = tests ? build(rows, stats) : undefined;
     if (tests) {
       const byItem = new Map(rows.map(row => [row.item, row]));
       const mixed = sortMixedPlanningBoardLane([...byItem.keys()]);
@@ -88,10 +83,10 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
       links(upstream, row, 1);
       return row.movable ? stream[i++]! : row;
     }), stats, machine);
-    return { raw, tree, first, compare, machine, checked, turns, upstream };
+    return { raw, stored: slots, tree, first, compare, machine, checked, turns, upstream };
   }
 
-  let { raw, tree, checked, turns } = old;
+  let { raw, tree, checked, turns, stored: slots } = old;
   const upstream = new Map(old.upstream);
   const splice = (at: number, row?: Entry) => { tree = edit(tree, at, row, stats, machine); };
   // A movable edit changes one slot and one payload, possibly at different ranks.
@@ -105,6 +100,7 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
     }
   }
   function apply(row: Entry, insert: boolean) {
+    if (tests) slots = edit(slots, locate(slots, other => stored(other, row) < 0, stats).size, insert ? row : undefined, stats);
     const slot = locate(raw, other => compare(other, row) < 0, stats);
     raw = edit(raw, slot.size, insert ? row : undefined, stats);
     links(upstream, row, insert ? 1 : -1);
@@ -138,6 +134,6 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
       if (slot.tree.first !== row) { splice(slot.rank); splice(slot.rank, row); }
     }
   }
-  const first = raw?.tests === raw?.size && raw ? entries(raw, stats).sort(stored)[0] : firstStored(raw, stats);
-  return { raw, tree, first, compare, machine, checked, turns, upstream };
+  const first = (slots ?? raw)?.first;
+  return { raw, stored: slots, tree, first, compare, machine, checked, turns, upstream };
 }

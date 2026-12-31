@@ -2,6 +2,7 @@ import { planningBoardSeibanRows } from '../../planningBoardSeibanGroups';
 import { planningBoardResourceMatches } from '../../planningBoardTwoMachine';
 import { sortPlanningBoardResources } from '../../sortGrindingPlanningBoardItems';
 import { forwardCompletedOnly, forwardLayoutEnd, pendingForwardBar, planningBoardLaneHeader } from '../planningBoardGanttLayout';
+import { shelfItemsInOrder } from '../planningBoardGanttReads';
 import { mergeSeibanStarts, planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
 import { column } from './columns';
@@ -17,6 +18,7 @@ import type { SeibanGroups } from '../../planningBoardSeibanGroups';
 import type { GanttBar } from '../planningBoardGanttLayout';
 import type { PlanningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
+const boundsByLane = new WeakMap<Lane, { now: number; start: number; end: number }>();
 const startsByLane = new WeakMap<Lane, { now: number; starts: PlanningBoardSeibanStarts }>();
 
 export function queries(board: Board & { options: Options; groups: SeibanGroups }, read: ReturnType<typeof reader>) {
@@ -78,21 +80,78 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
     else startsByLane.set(lane, { now, starts });
     return starts;
   }
+  let ordered: string[] | undefined;
   function resources() {
-    return [...lanes.values()].sort((a, b) => board.stored(a.first!, b.first!)).map(lane => lane.machine.resource);
+    return ordered ??= [...lanes.values()].sort((a, b) => board.stored(a.first!, b.first!)).map(lane => lane.machine.resource);
   }
   function displayed(keys: string[]) {
     return sortPlanningBoardResources([...new Set([...options.resources, ...keys])], options.category, options.resourceCategories);
   }
-  return {
-    lanes: () => displayed(resources().filter(key => lanes.get(key)?.tree)).map(key => planningBoardLaneHeader(key, options)),
+  let headers: ReturnType<typeof planningBoardLaneHeader>[] | undefined;
+  function laneHeaders() {
+    if (headers) return headers;
+    const listed = new Set(options.resources);
+    const extra: Entry[] = [];
+    for (const [key, lane] of lanes) if (lane.tree && !listed.has(key)) {
+      const stored = lane.stored ?? lane.raw!;
+      extra.push(select(stored, 0, stats, 'visible').tree.first);
+    }
+    return headers = displayed(extra.sort(board.stored).map(row => row.resource)).map(key => planningBoardLaneHeader(key, options));
+  }
+  let names: string[] | undefined;
+  const displayedKeys = () => names ??= laneHeaders().map(lane => lane.resource);
+  function position(bar: GanttBar, order: string[]) {
+    const entry = board.lookup(bar.item.itemId, stats);
+    if (!entry?.visible) return NaN;
+    let offset = 0;
+    for (const key of order) {
+      if (key === entry.resource) return offset + placed(entry).index;
+      offset += lanes.get(key)?.tree?.size ?? 0;
+    }
+    return NaN;
+  }
+  // The saved queue uses starts before missing-hours marks move. The popover sorts after the move.
+  function savedQueue(key: string) {
+    const raw = lanes.get(key)?.raw;
+    const bars: GanttBar[] = [];
+    if (raw && options.arrivalFilterEnabled) {
+      for (let i = 0; i < raw.visible; i++) {
+        const bar = get(key).marked.at(i);
+        bars[original(bar)] = show(bar);
+      }
+      if (raw.size !== raw.visible) for (let i = 0; i < raw.size; i++) {
+        if (!bars[i]) bars[i] = pending(select(raw, i, stats).tree.first, i);
+      }
+    }
+    return bars;
+  }
+  const result = {
+    resources, savedQueue,
+    globalPosition(resource: string, index: number) {
+      const lane = lanes.get(resource)!;
+      const entry = select(lane.stored ?? lane.raw!, index, stats).tree.first;
+      let position = index;
+      for (const other of lanes.values()) if (other !== lane) {
+        position += locate(other.stored ?? other.raw, row => board.stored(row, entry) < 0, stats).size;
+      }
+      return position;
+    },
+    lanes: laneHeaders,
+    compare: (a: GanttBar, b: GanttBar, order = displayedKeys()) => position(a, order) - position(b, order),
+    shelfItems: (): ReturnType<typeof shelfItemsInOrder> => shelfItemsInOrder(displayedKeys(),
+      key => result.markedWindow(key, -Infinity, Infinity).bars, options.arrivalFilterEnabled ? resources().flatMap(savedQueue) : undefined),
     bounds: () => measure(() => {
       const today = Math.floor(now);
       let start = today, lastEnd = -Infinity;
       for (const [key, lane] of lanes) if (lane.tree) {
-        stats.bars++;
-        start = Math.min(start, Math.floor(read(key, { offset: 0, end: 1 }, stats)[0]!.start!));
-        lastEnd = Math.max(lastEnd, last(key)!);
+        let edges = boundsByLane.get(lane);
+        if (edges?.now !== now) {
+          stats.bars++;
+          edges = { now, start: Math.floor(read(key, { offset: 0, end: 1 }, stats)[0]!.start!), end: last(key)! };
+          if (!lane.tree.waits) boundsByLane.set(lane, edges);
+        }
+        start = Math.min(start, edges.start);
+        lastEnd = Math.max(lastEnd, edges.end);
       }
       return { start, end: forwardLayoutEnd(today, options.scale, lastEnd), completedOnly: forwardCompletedOnly(options, lanes.size) };
     }),
@@ -131,16 +190,16 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
       }
       return { entries };
     }),
-    item: (id: string) => measure(() => {
+    item: (id: string, scope?: readonly string[]) => measure(() => {
       const entry = board.lookup(id, stats);
-      return { bar: !entry ? undefined : entry.visible ? show(placed(entry).bar) : pending(entry, rawSlot(entry).size) };
+      return { bar: !entry || (scope && !scope.includes(entry.resource)) ? undefined : entry.visible ? show(placed(entry).bar) : pending(entry, rawSlot(entry).size) };
     }),
-    seiban: (key: string) => measure(() => {
-      const keys = resources(), order = displayed(keys);
+    seiban: (key: string, order = displayedKeys(), scope?: readonly string[]) => measure(() => {
+      const keys = resources();
       const visible: { bar: GanttBar; index: number }[] = [], saved: { bar: GanttBar; index: number }[] = [];
       for (const item of rows(key)) {
         const entry = board.lookup(item.itemId, stats);
-        if (!entry) continue;
+        if (!entry || (scope && !scope.includes(entry.resource))) continue;
         if (entry.visible) {
           const found = placed(entry), bar = show(found.bar);
           visible.push({ bar, index: found.index });
@@ -154,10 +213,11 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
         names.indexOf(a.bar.resource) - names.indexOf(b.bar.resource) || a.index - b.index).map(value => value.bar);
       return { bars: sorted(visible, order), forwardQueue: options.arrivalFilterEnabled ? sorted(saved, keys) : undefined };
     }),
-    seibanStarts: (resource?: string | null) => measure((): { starts: PlanningBoardSeibanStarts } => {
-      const keys = displayed(resources()).filter(key =>
+    seibanStarts: (resource?: string | null, order = displayedKeys()) => measure((): { starts: PlanningBoardSeibanStarts } => {
+      const keys = order.filter(key =>
         lanes.has(key) && (!resource || key === resource || planningBoardResourceMatches(resource, key)));
       return { starts: mergeSeibanStarts(keys.map(laneStarts)) };
     })
   };
+  return result;
 }

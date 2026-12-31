@@ -54,6 +54,10 @@ function placeRow(row: GanttRow, resource: string, workingStart: WorkingStart): 
   return result;
 }
 
+export function replaceForwardQueue(queue: GanttLayout['forwardQueue'], replacements: ReadonlyMap<string, GanttBar>) {
+  return queue?.map(bar => bar.arrivalPending ? bar : replacements.get(bar.item.itemId) ?? bar);
+}
+
 export function placeMissingHoursMarks(layout: GanttLayout, workingStart: WorkingStart): GanttLayout {
   if (layout.mode !== 'forward') return layout;
   const replacements = new Map<string, MissingHoursMark>();
@@ -71,6 +75,6 @@ export function placeMissingHoursMarks(layout: GanttLayout, workingStart: Workin
     return rows.some((row, i) => row !== group.rows[i]) ? { ...group, rows } : group;
   });
   if (!replacements.size) return layout;
-  const forwardQueue = layout.forwardQueue?.map(bar => bar.arrivalPending ? bar : replacements.get(bar.item.itemId) ?? bar);
+  const forwardQueue = replaceForwardQueue(layout.forwardQueue, replacements);
   return { ...layout, groups, lateCount, forwardQueue };
 }

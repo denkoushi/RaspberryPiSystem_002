@@ -7,7 +7,7 @@ import {
 } from '../../sortGrindingPlanningBoardItems';
 import { alternateMovable, alternatePartKey, laneAlternation } from '../planningBoardAlternateOrder';
 import {
-  forwardHours, forwardPlanningBoardPredecessors, forwardVisible, jstDay, markOperationSplitBars, pendingForwardBar, planningBoardPartKey
+  canUseLaneIndex, forwardHours, forwardPlanningBoardPredecessors, forwardVisible, jstDay, markOperationSplitBars, pendingForwardBar, planningBoardPartKey
 } from '../planningBoardGanttLayout';
 import { sameGanttValue } from '../planningBoardGanttSharing';
 
@@ -29,6 +29,9 @@ export type Options = GanttLayoutOptions & { activeFseibans?: ReadonlySet<string
 type Version = Board & { groups: SeibanGroups; ids?: Tree; options: Options; setup: ReturnType<typeof unitSetupMinutesByResource> };
 type Result = { bars: IndexedBar[]; stats: Stats };
 export type LaneIndex = ReturnType<typeof queries> & {
+  lane(resource: string): Lane | undefined;
+  changedItem(resource: string): string | undefined;
+  input(id: string): Bar | undefined;
   stats: Stats;
   update(options: Options, groups: SeibanGroups): LaneIndex;
   size(resource: string): number;
@@ -38,7 +41,7 @@ export type LaneIndex = ReturnType<typeof queries> & {
   firstStart(fseiban: string): { start?: number; stats: Stats };
 };
 
-function expose(board: Version, stats: Stats): LaneIndex {
+function expose(board: Version, stats: Stats, changed = new Map<string, string>()): LaneIndex {
   const read = reader(board);
   function query(resource: string, request: Query) {
     const cost = counts();
@@ -46,6 +49,9 @@ function expose(board: Version, stats: Stats): LaneIndex {
   }
   return {
     ...queries(board, read),
+    lane: key => board.lanes.get(key),
+    changedItem: key => changed.get(key),
+    input: id => board.lookup(id, counts())?.item,
     stats,
     update: (options, groups) => version(options, groups, board),
     size: resource => board.lanes.get(resource)?.tree?.size ?? 0,
@@ -134,11 +140,8 @@ function lookupIn(ids?: Tree) {
 }
 
 function version(options: Options, groups: SeibanGroups, previous?: Version): LaneIndex {
-  if (options.mode !== 'forward' || options.view !== 'resource' || options.allocation !== 'alternate' || options.laneOrder) {
-    throw new RangeError('Lane index requires forward resource view, alternate allocation and no laneOrder');
-  }
-  const stats = counts(), now = jstDay(options.now ?? new Date());
-  if (!Number.isFinite(now)) throw new RangeError('Invalid clock');
+  if (!canUseLaneIndex(options)) throw new RangeError('Unsupported lane index options');
+  const stats = counts(), now = jstDay(options.now!);
   const base = previous && compatible(previous.options, options) ? previous : undefined;
   const old = base?.options;
   const settingsChanged = !sameGanttValue(old?.alternatePartKeys, options.alternatePartKeys) ||
@@ -241,14 +244,36 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
     const same = prior && prior.hours === hours && prior.pauses === pauses &&
       (prior.setup === values || ((prior.setup?.size ?? 0) === (values?.size ?? 0) &&
         [...values ?? []].every(([part, minutes]) => prior.setup?.get(part) === minutes)));
-    if (same && !edits.has(resource) && !settingsChanged) continue;
+    if (same && !edits.has(resource) && (!settingsChanged || !lane?.checked.length)) continue;
     const machine = same && prior ? prior : { ...workClock(hours, pauses), resource, setup: values };
     const next = updateLane(lane, machine, edits.get(resource) ?? changes(), stored,
       alternate, settingsChanged, stats);
     if (next.raw) lanes.set(resource, next);
     else lanes.delete(resource);
   }
-  return expose({ options, groups, now, lanes, ids, lookup, stored, setup }, stats);
+  // Interleaved alternate numbers can change even when no bar moved on this machine.
+  if (base && !options.arrivalFilterEnabled && (removed.size || added.length)) {
+    for (const [key, lane] of lanes) {
+      if (!lane.checked.length || lane !== base.lanes.get(key)) continue;
+      const slots = lane.stored ?? lane.raw!;
+      const changes = new Map<number, number>();
+      function shift(row: Entry, delta: number) {
+        const at = locate(slots, other => stored(other, row) < 0, stats).size;
+        if (at < slots.size) changes.set(at, (changes.get(at) ?? 0) + delta);
+      }
+      for (const row of removed) shift(row, -1);
+      for (const row of added) shift(row, 1);
+      if ([...changes.values()].some(Boolean)) lanes.set(key, { ...lane });
+    }
+  }
+  // One changed item can rule out an equal layout before opening any off-screen lane.
+  const changed = new Map<string, string>();
+  if (base) for (const row of added) {
+    if (row.visible && !changed.has(row.resource)) {
+      changed.set(row.resource, row.item.itemId);
+    }
+  }
+  return expose({ options, groups, now, lanes, ids, lookup, stored, setup }, stats, changed);
 }
 
 export function buildLaneIndex(options: Options, groups: SeibanGroups): LaneIndex {

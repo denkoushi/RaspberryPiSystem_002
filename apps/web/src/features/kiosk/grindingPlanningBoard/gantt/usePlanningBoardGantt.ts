@@ -6,13 +6,15 @@ import { useFrozenValue, usePlanningBoardOffline, useRestoredOverride } from '..
 import { useOfflineResourceMinutes, useOfflineResourceCapacity, useOfflineSameModelGroups } from '../offline/planningBoardOfflineQueries';
 import { projectCapacity } from '../offline/planningBoardOutbox';
 import { projectMinutes } from '../offline/planningBoardOutboxPieces';
+import { useSeibanGroups, useStableRows } from '../planningBoardSeibanGroups';
 import { PLANNING_BOARD_TWO_MACHINE, planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
 import { resolveGrindingPlanningBoardResource } from '../sortGrindingPlanningBoardItems';
 import { usePlanningBoardQueryData } from '../usePlanningBoardQueryData';
 
 import { isPlanningBoardEscape } from './planningBoardEscape';
 import { planningBoardLayoutState } from './planningBoardForwardChanges';
-import { nextWorkingStart } from './planningBoardGanttLayout';
+import { canUseLaneIndex, nextWorkingStart } from './planningBoardGanttLayout';
+import { planningBoardIndexedLayout } from './planningBoardIndexedLayout';
 import { placeMissingHoursMarks } from './planningBoardMissingHoursMarks';
 import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardEnteredView } from './usePersistedPlanningBoardEnteredView';
@@ -103,7 +105,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const paneResources = useMemo(() => [...new Set([...resources,
     ...items.map((item) => resolveGrindingPlanningBoardResource(item, allocation) ?? '未設定')
   ])], [allocation, items, resources]);
-  const resourceOrder = useMemo(() => {
+  const resourceOrder = useStableRows(useMemo(() => {
     if (!enabled) return paneResources;
     // Use the normal resource panes' device-local order, including filtered resources.
     try {
@@ -114,7 +116,7 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
       }
     } catch { /* Storage is optional. */ }
     return paneResources;
-  }, [enabled, preferenceScope, paneResources]);
+  }, [enabled, preferenceScope, paneResources]));
   const { resourceCd: singleResourceCd, changeResource } = usePersistedPlanningBoardSingleResource(preferenceScope, paneResources, options.plant);
   const [singleResourcePickerAnchor, setSingleResourcePickerAnchor] = useState<HTMLElement | null>(null);
   const closeSingleResourcePicker = useLatestCallback(() => setSingleResourcePickerAnchor(null));
@@ -148,22 +150,28 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   const layoutTests = useMemo(() => only ? options.testBars?.filter(test => pair!.includes(test.resourceCd)) : options.testBars, [only, options.testBars, pair]);
   const effectiveMode = singleResourceCd ? 'forward' : mode;
   const effectiveView = singleResourceCd ? 'resource' : view;
-  const previous = useRef<ReturnType<typeof planningBoardLayoutState> | null>(null);
-  const computed = useMemo(() => {
+  const inputs = useMemo<GanttLayoutOptions>(() => {
     // Cheap values first: a changed setting must not walk every item before it rebuilds.
-    const inputs: GanttLayoutOptions = {
+    return {
       now, today, scale, mode: effectiveMode, view: effectiveView, allocation, category,
       arrivalFilterEnabled: only ? false : arrivalFilterEnabled,
       dailyHoursByResource, runsThroughBreaks, resources: resourceOrder, seibanOrder, resourceCategories, processStates,
       laneOrder, alternatePartKeys, alternateRows, resourceMinutes: layoutMinutes,
       testBars: enabled ? layoutTests : undefined, items: enabled ? layoutItems : EMPTY_ITEMS
     };
-    return planningBoardLayoutState(previous.current, inputs);
   }, [layoutTests, enabled, layoutItems, allocation, effectiveView, seibanOrder, resourceOrder, layoutMinutes, dailyHoursByResource, runsThroughBreaks, today, scale, effectiveMode, now, category, resourceCategories, processStates, laneOrder, alternatePartKeys, alternateRows, arrivalFilterEnabled, only]);
+  const indexed = canUseLaneIndex(inputs);
+  const groups = useSeibanGroups(indexed ? inputs.items : EMPTY_ITEMS);
+  const previous = useRef<ReturnType<typeof planningBoardIndexedLayout> | ReturnType<typeof planningBoardLayoutState> | null>(null);
+  const computed = useMemo(() => {
+    const last = previous.current;
+    return indexed ? planningBoardIndexedLayout(inputs, groups, last && 'snapshot' in last ? last : undefined)
+      : planningBoardLayoutState(last && 'snapshot' in last ? null : last, inputs);
+  }, [indexed, inputs, groups]);
   useLayoutEffect(() => { previous.current = computed; }, [computed]);
-  const layout = useMemo(() => placeMissingHoursMarks(computed.layout, (resource, time) =>
+  const layout = useMemo(() => indexed ? computed.layout : placeMissingHoursMarks(computed.layout, (resource, time) =>
     nextWorkingStart(time, dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !runsThroughBreaks.has(resource))
-  ), [computed.layout, dailyHoursByResource, runsThroughBreaks]);
+  ), [indexed, computed.layout, dailyHoursByResource, runsThroughBreaks]);
   const [selectingTestBarPosition, setSelectingTestBarPosition] = useState(false);
   useEffect(() => { setSelectingTestBarPosition(false); }, [enabled, effectiveMode, effectiveView, singleResourceCd, allocation, preferenceScope]);
   const testBarInsertion = { active: selectingTestBarPosition, setActive: setSelectingTestBarPosition };

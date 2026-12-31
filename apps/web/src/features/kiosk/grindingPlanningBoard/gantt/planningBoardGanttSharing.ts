@@ -1,4 +1,5 @@
-import type { GanttLayout } from './planningBoardGanttLayout';
+import type { LaneIndex } from './laneIndex';
+import type { GanttBar, GanttLayout, GanttRow } from './planningBoardGanttLayout';
 
 // Only the view reuses these rows. Write actions receive the current item via the view's event bridge.
 // Acknowledgement metadata does not change any pixels or hit targets.
@@ -34,8 +35,53 @@ function ignored(value: Record<string, unknown>, key: string, item: boolean) {
   return value[key] === undefined || (item && (key === 'version' || key === 'itemRevision'));
 }
 
+export const indexedLayouts = new WeakMap<GanttLayout, {
+  index: LaneIndex;
+  token: (key: string) => object | undefined;
+  window: (key: string) => Pick<GanttRow, 'bars' | 'connectors'>;
+  queueKeys?: string[];
+  saved: (key: string) => GanttBar[];
+  project: (groups: GanttLayout['groups'], pane?: boolean, shared?: boolean) => GanttLayout;
+}>();
+
+export function projectGanttLayout(layout: GanttLayout, groups: GanttLayout['groups'], pane = false) {
+  const indexed = indexedLayouts.get(layout);
+  if (indexed) return indexed.project(groups, pane);
+  if (!pane) return { ...layout, groups };
+  return { ...layout, groups, forwardQueue: layout.forwardQueue?.filter(bar => bar.resource === groups[0]!.resource) };
+}
+
+function sameIndexedLayout(previous: GanttLayout, next: GanttLayout) {
+  const a = indexedLayouts.get(previous), b = indexedLayouts.get(next)!;
+  if (previous.now !== next.now || previous.start !== next.start || previous.end !== next.end ||
+    previous.completedOnly !== next.completedOnly || previous.mode !== next.mode || previous.groups.length !== next.groups.length) return false;
+  const unchanged = (key: string) => a && a.token(key) === b.token(key);
+  if (a) for (const { key } of next.groups) {
+    if (unchanged(key)) continue;
+    if (a.index.size(key) !== b.index.size(key)) return false;
+    const id = b.index.changedItem(key);
+    if (id && !sameGanttValue({ item: a.index.input(id) }, { item: b.index.input(id) }, true)) return false;
+  }
+  for (const [i, group] of next.groups.entries()) {
+    const old = previous.groups[i]!;
+    const key = group.resource!;
+    if (key !== old.resource || group.category !== old.category || group.label !== old.label || old.rows.length !== 1) return false;
+    if (!unchanged(key)) {
+      const row = a ? a.window(key) : old.rows[0]!;
+      const current = b.window(key);
+      if (!sameGanttValue(row.bars, current.bars, true) || !sameGanttValue(row.connectors, current.connectors)) return false;
+    }
+  }
+  if (!a) return sameGanttValue(previous.forwardQueue, b.queueKeys?.flatMap(b.saved));
+  return sameGanttValue(a.queueKeys, b.queueKeys) &&
+    !b.queueKeys?.some(key => !unchanged(key) && !sameGanttValue(a.saved(key), b.saved(key)));
+}
+
 export function sharePlanningBoardGanttLayout(previous: GanttLayout | null, next: GanttLayout): GanttLayout {
   if (!previous || previous === next) return next;
+  const indexed = indexedLayouts.get(next);
+  if (indexed) return sameIndexedLayout(previous, next) ? previous : indexed.project(next.groups, false, true);
+  const prior = indexedLayouts.get(previous);
   const oldGroups = new Map(previous.groups.map((group) => [group.key, group]));
   const groups = next.groups.map((group) => {
     const old = oldGroups.get(group.key);
@@ -43,6 +89,10 @@ export function sharePlanningBoardGanttLayout(previous: GanttLayout | null, next
     const oldRows = new Map(old.rows.map((row) => [row.key, row]));
     const rows = group.rows.map((row) => {
       const before = oldRows.get(row.key);
+      if (prior && before) {
+        const data = prior.window(row.key);
+        return sameGanttValue(data.bars, row.bars, true) && sameGanttValue(data.connectors, row.connectors) ? before : row;
+      }
       return before && sameGanttValue(before, row, true) ? before : row;
     });
     return old.label === group.label && old.resource === group.resource && old.category === group.category &&
@@ -51,7 +101,7 @@ export function sharePlanningBoardGanttLayout(previous: GanttLayout | null, next
   return previous.start === next.start && previous.end === next.end && previous.today === next.today &&
     previous.now === next.now && previous.mode === next.mode && previous.overlapCount === next.overlapCount &&
     previous.lateCount === next.lateCount && previous.completedOnly === next.completedOnly &&
-    sameGanttValue(previous.forwardQueue, next.forwardQueue) &&
+    sameGanttValue(prior ? prior.queueKeys?.flatMap(prior.saved) : previous.forwardQueue, next.forwardQueue) &&
     groups.length === previous.groups.length && groups.every((group, index) => group === previous.groups[index])
     ? previous : { ...next, groups };
 }

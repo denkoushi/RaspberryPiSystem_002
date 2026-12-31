@@ -98,6 +98,9 @@ const foldedKey = (source: string, window: SingleResourceWindow) => `${source}:s
 export const foldedMemberStart = (bar: GanttBar, window: SingleResourceWindow) =>
   bar.unknown ? bar.start : foldedBarStart(bar, window);
 
+type Bucket = { bars: GanttBar[]; links: string[]; connectors: GanttRow['connectors'] };
+const partitions = new WeakMap<GanttBar[], { windows: SingleResourceWindow[]; dayWidth: number; buckets: Bucket[] }>();
+
 export function foldedLane(reads: GanttReads, resource: string, windows: SingleResourceWindow[], dayWidth: number, sourceKey = resource) {
   const first = windows[0]?.start ?? -Infinity;
   const span = unknownBarSpan(dayWidth);
@@ -132,6 +135,8 @@ export function foldedLane(reads: GanttReads, resource: string, windows: SingleR
   }
   function partition() {
     const source = laneWindow(reads, resource);
+    const cached = partitions.get(source.bars);
+    if (cached?.windows === windows && cached.dayWidth === dayWidth) return cached.buckets;
     const buckets = windows.map(window => ({ bars: [] as GanttBar[], links: [] as string[], connectors: overlapping(source, window) }));
     for (const bar of source.bars) {
       let initial = true;
@@ -142,6 +147,7 @@ export function foldedLane(reads: GanttReads, resource: string, windows: SingleR
         initial = false;
       });
     }
+    partitions.set(source.bars, { windows, dayWidth, buckets });
     return buckets;
   }
   let buckets: ReturnType<typeof partition> | undefined;
@@ -181,8 +187,7 @@ export function useMachineRows(groups: GanttGroup[], reads?: LayoutReads) {
         const before = old?.row.key === key ? old.row : undefined;
         // Tags can merge back across the entire lane. Chips and links share these same members.
         const window = laneWindow(reads, resource);
-        const source = before && window === laneWindow(old!.reads, resource) ? before : window;
-        const members = keepMembers(before, { key, label, detail, flagged, bars: source.bars, connectors: source.connectors });
+        const members = keepMembers(before, { key, label, detail, flagged, ...window });
         const row = before === members ? before : shareRow(before, members);
         lanes.set(resource, old?.row === row ? old : { resource, row, reads });
         return row;
