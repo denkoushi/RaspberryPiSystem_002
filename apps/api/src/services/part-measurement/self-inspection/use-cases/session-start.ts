@@ -121,26 +121,6 @@ export async function resolveOrCreateSelfInspectionSession(
   }
   const { machineNames } = await resolveSeibanMachineDisplayNamesBatched([fseiban]);
   const canonicalMachineName = normalizeSeibanMachineNameForPersistence(machineNames[fseiban]);
-  const supplement = await prisma.productionScheduleOrderSupplement.findFirst({
-    where: {
-      csvDashboardRowId: scheduleRowId,
-      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      ...(isUnassignedProductionSeiban(fseiban) ? { productNo } : {})
-    },
-    select: { plannedQuantity: true }
-  });
-  const plannedQuantity = resolveProductionSchedulePlannedQuantity(
-    supplement?.plannedQuantity ?? null
-  );
-  if (plannedQuantity == null) {
-    // 振り直しで指示数も消えた行では、検索し直す案内を先に出す
-    await assertScheduleRowNotSupersededOrThrow(prisma, scheduleRowId);
-    throw new ApiError(400, '指示数が補助データにないため自主検査を開始できません');
-  }
-  const expectedEntryCount = resolveExpectedEntryCount(
-    templateConfigFromTemplate(actualResourceTemplate),
-    plannedQuantity
-  );
   const sessionBusinessKey = buildSessionBusinessKey({
     productNo,
     processGroup: input.processGroup,
@@ -165,11 +145,28 @@ export async function resolveOrCreateSelfInspectionSession(
     }
     const existingSession = await tx.selfInspectionSession.findUnique({
       where: { sessionBusinessKey },
-      select: { id: true }
+      select: { id: true, plannedQuantity: true }
     });
     if (!existingSession) {
       await assertScheduleRowNotSupersededOrThrow(tx, scheduleRowId);
     }
+    const supplement = existingSession ? null : await tx.productionScheduleOrderSupplement.findFirst({
+      where: {
+        csvDashboardRowId: scheduleRowId,
+        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+        ...(isUnassignedProductionSeiban(fseiban) ? { productNo } : {})
+      },
+      select: { plannedQuantity: true }
+    });
+    const plannedQuantity = existingSession?.plannedQuantity
+      ?? resolveProductionSchedulePlannedQuantity(supplement?.plannedQuantity ?? null);
+    if (plannedQuantity == null) {
+      throw new ApiError(400, '指示数が補助データにないため自主検査を開始できません');
+    }
+    const expectedEntryCount = resolveExpectedEntryCount(
+      templateConfigFromTemplate(actualResourceTemplate),
+      plannedQuantity
+    );
     const startedSession = await tx.selfInspectionSession.upsert({
       where: { sessionBusinessKey },
       create: {
