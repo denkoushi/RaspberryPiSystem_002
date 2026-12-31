@@ -2976,6 +2976,26 @@ describe('forward PlanningBoardGanttView', () => {
     expect(onArrivalChange).toHaveBeenLastCalledWith(items[2], false);
   });
 
+  it.each([true, false])('cancels a manual arrival while its pair partner has not arrived (arrival filter %s)', (arrivalFilterEnabled) => {
+    const items = [item({ requiredMinutes: 60, alternateRank: 1 }),
+      item({ itemId: 'manual', fhincd: 'P2', requiredMinutes: 60, alternateRank: 2, arrived: true, waitingForPair: true, manualArrivalDate: '2026-10-14' }),
+      item({ itemId: 'automatic', fhincd: 'P3', requiredMinutes: 60, alternateRank: 3, arrived: true, waitingForPair: true, manualArrivalDate: null })];
+    const values = forwardProps(items);
+    values.layout = buildPlanningBoardGanttLayout({ items, mode: 'forward', arrivalFilterEnabled,
+      allocation: 'alternate', view: 'resource', seibanOrder: [], resources: ['305'], dailyHoursByResource: {},
+      today: '2026-10-14', now: new Date('2026-10-14T09:00:00+09:00'), scale: 2 });
+    const onArrivalChange = vi.fn();
+    render(<PlanningBoardGanttView {...values} onArrivalChange={onArrivalChange} />);
+    expect(screen.queryAllByTestId('planning-gantt-bar-manual')).toHaveLength(arrivalFilterEnabled ? 0 : 1);
+    hoverBarAndWaitForQueue(screen.getByTestId('planning-gantt-bar-a'));
+    const manual = within(screen.getByTestId('planning-forward-queue-card-manual'));
+    expect(manual.queryByRole('button', { name: '着', exact: true })).not.toBeInTheDocument();
+    fireEvent.click(manual.getByRole('button', { name: '取消・手押1014' }));
+    expect(onArrivalChange).toHaveBeenCalledWith(items[1], false);
+    expect(within(screen.getByTestId('planning-forward-queue-card-automatic')).queryAllByRole('button', { name: '着', exact: true }))
+      .toHaveLength(arrivalFilterEnabled ? 1 : 0);
+  });
+
   it('shows first-process 着/外 on both waiting and arrived cards and toggles the selected state', () => {
     const onFirstProcessArrivalChange = vi.fn();
     const items = [item({ requiredMinutes: 60, alternateRank: 1 }),

@@ -367,7 +367,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
               {state === 'arrived' ? '着' : '外'}
             </button>)}
           </div>
-        ) : bar.arrivalPending ? (
+        ) : bar.arrivalPending && !item.manualArrivalDate ? (
           <button type="button" className="mt-0.5 h-5 leading-none w-full rounded border border-slate-500 text-slate-100 disabled:opacity-50"
             disabled={item.standardHoursMissing || disabled || arrivalPending} onClick={() => onArrivalChange?.(item, true)}>着</button>
         ) : <>
