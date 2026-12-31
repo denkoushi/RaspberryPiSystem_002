@@ -15,11 +15,11 @@ describe('SignageRenderer leader order cards', () => {
     const render = () => renderer['renderKioskLeaderOrderCardsFull']('SignageTest', ['A', ' a ', 'B', ' c '], 5, 2);
 
     await render();
-    expect(build).toHaveBeenCalledWith({ deviceScopeKey: 'SignageTest', resourceCds: ['A', 'B'] });
+    expect(build).toHaveBeenCalledWith(expect.objectContaining({ deviceScopeKey: 'SignageTest', resourceCds: ['A', 'B'] }));
     build.mockClear();
     now.mockReturnValue(6000);
     await render();
     expect(build).toHaveBeenCalledOnce();
-    expect(build).toHaveBeenCalledWith({ deviceScopeKey: 'SignageTest', resourceCds: ['C'] });
+    expect(build).toHaveBeenCalledWith(expect.objectContaining({ deviceScopeKey: 'SignageTest', resourceCds: ['C'] }));
   });
 });

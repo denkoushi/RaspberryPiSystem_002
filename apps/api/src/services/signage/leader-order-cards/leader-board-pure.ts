@@ -104,18 +104,6 @@ export function isManualDueDateSet(dueDate: string | null | undefined): boolean 
   return typeof dueDate === 'string' && dueDate.trim().length > 0;
 }
 
-const MAX_SORT = 8640000000000000;
-
-function displayDueDateSortKey(isoOrNull: string | null): number {
-  if (isoOrNull == null || String(isoOrNull).trim().length === 0) return MAX_SORT;
-  const t = new Date(isoOrNull).getTime();
-  return Number.isNaN(t) ? MAX_SORT : t;
-}
-
-function compareDisplayDueDateForSort(a: string | null, b: string | null): number {
-  return displayDueDateSortKey(a) - displayDueDateSortKey(b);
-}
-
 const MACHINE_TYPE_CODE_KEYS = [
   'FKISYU',
   'FKISHU',
@@ -290,42 +278,6 @@ export function normalizeLeaderBoardRowsForSignage(rows: SignageScheduleRowInput
     }
   }
   return out;
-}
-
-function toStableNumber(value: string): number {
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return Number.MAX_SAFE_INTEGER;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
-}
-
-function compareLeaderBoardRowsByDueThenStable(left: SignageLeaderBoardRow, right: SignageLeaderBoardRow): number {
-  const dueDiff = compareDisplayDueDateForSort(left.displayDue, right.displayDue);
-  if (dueDiff !== 0) return dueDiff;
-  const fs = left.fseiban.localeCompare(right.fseiban, 'ja');
-  if (fs !== 0) return fs;
-  const pn = toStableNumber(left.productNo) - toStableNumber(right.productNo);
-  if (pn !== 0) return pn;
-  const kj = toStableNumber(left.fkojun) - toStableNumber(right.fkojun);
-  if (kj !== 0) return kj;
-  return left.id.localeCompare(right.id, 'ja');
-}
-
-function compareLeaderBoardRowsForDisplay(left: SignageLeaderBoardRow, right: SignageLeaderBoardRow): number {
-  const oa = left.processingOrder;
-  const ob = right.processingOrder;
-  const hasA = oa != null;
-  const hasB = ob != null;
-  if (hasA && hasB) {
-    if (oa !== ob) return oa! - ob!;
-    return compareLeaderBoardRowsByDueThenStable(left, right);
-  }
-  if (hasA !== hasB) return hasA ? -1 : 1;
-  return compareLeaderBoardRowsByDueThenStable(left, right);
-}
-
-export function sortLeaderBoardRowsForDisplaySignage(rows: readonly SignageLeaderBoardRow[]): SignageLeaderBoardRow[] {
-  return [...rows].sort(compareLeaderBoardRowsForDisplay);
 }
 
 /** キオスク順位ボードの「未完」フィルタ（`filterLeaderBoardRowsByCompletion` の incomplete と同義） */

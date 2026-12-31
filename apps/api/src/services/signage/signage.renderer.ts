@@ -1037,7 +1037,12 @@ export class SignageRenderer {
     });
 
     const pageCds = sliceLeaderOrderCardPage(ordered, pageIndex, cardsPerPage);
-    const pageCards = await buildLeaderOrderCardViewModels({ deviceScopeKey, resourceCds: pageCds });
+    const pageCards = await buildLeaderOrderCardViewModels({
+      deviceScopeKey,
+      resourceCds: pageCds,
+      width: WIDTH,
+      height: HEIGHT,
+    });
     const svg = buildLeaderOrderCardsSvg(pageCards, WIDTH, HEIGHT);
 
     return await drawRaster({ svg, density: 220, resize: fillScreen, ...screenJpeg });

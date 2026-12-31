@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
-import { env } from '../../../config/env.js';
 import { prisma } from '../../../lib/prisma.js';
 import {
   PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId,
@@ -11,6 +10,8 @@ import {
 import { buildLeaderOrderCardViewModels } from './leader-order-cards-data.service.js';
 import { maxLeaderOrderCardRows } from './leader-order-cards-svg-card.js';
 import { resolveSignageLeaderOrderQueryKeys } from './resolve-signage-leader-order-location.js';
+
+const size = { width: 1920, height: 1080 };
 
 async function ensureDashboard() {
   const dashboard = await prisma.csvDashboard.findUnique({ where: { id: csvDashboardId } });
@@ -24,7 +25,7 @@ async function ensureDashboard() {
 
 describe('buildLeaderOrderCardViewModels', () => {
   it('製番順で表示上限を超える順位1番を先頭にし、資源別に未完だけを数える', async () => {
-    const limit = maxLeaderOrderCardRows(env.SIGNAGE_RENDER_WIDTH, env.SIGNAGE_RENDER_HEIGHT);
+    const limit = maxLeaderOrderCardRows(size.width, size.height);
     const deviceScopeKey = 'SignageTest';
     const { locationKey } = await resolveSignageLeaderOrderQueryKeys(deviceScopeKey);
     const prefix = randomUUID().slice(0, 6).toUpperCase();
@@ -63,7 +64,7 @@ describe('buildLeaderOrderCardViewModels', () => {
         },
       });
 
-      const [a, b] = await buildLeaderOrderCardViewModels({ deviceScopeKey, resourceCds });
+      const [a, b] = await buildLeaderOrderCardViewModels({ deviceScopeKey, resourceCds, ...size });
       expect(a.total).toBe(limit + 1);
       expect(a.rows).toHaveLength(limit);
       expect(a.rows[0]).toMatchObject({ fseiban: first.rowData.FSEIBAN, hasManualOrder: true });
@@ -118,7 +119,7 @@ describe('buildLeaderOrderCardViewModels', () => {
         } },
       } });
 
-      const [card] = await buildLeaderOrderCardViewModels({ deviceScopeKey: 'SignageTest', resourceCds: [resourceCd] });
+      const [card] = await buildLeaderOrderCardViewModels({ deviceScopeKey: 'SignageTest', resourceCds: [resourceCd], ...size });
       expect(card.rows).toMatchObject([
         { fseiban: manual.rowData.FSEIBAN, dueLabel: '1/10(日)', manualDue: true },
         { fseiban: planned.rowData.FSEIBAN, dueLabel: '1/20(水)', manualDue: false },

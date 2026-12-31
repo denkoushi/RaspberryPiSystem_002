@@ -1,9 +1,10 @@
-import { env } from '../../../config/env.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../production-schedule/constants.js';
+import {
+  KIOSK_LEADERBOARD_PROCESS_CHANGE_RESIDUAL_MODE,
+  resolveLeaderboardBoardProcessChangeResidualContext,
+} from '../../production-schedule/leaderboard/leaderboard-composite-board.service.js';
 import { buildLeaderboardPartFooterChipLookupKey } from '../../production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
 import { buildLeaderboardFooterChipsByPartKeyForScheduleRows } from '../../production-schedule/leaderboard/leaderboard-part-footer-processes.service.js';
-import { materializeProcessChangeResidualStrongEvidence } from '../../production-schedule/leaderboard/leaderboard-process-change-residual.materialization.js';
-import { readLeaderboardShellSnapshotGenerationTokenDetails } from '../../production-schedule/leaderboard/leaderboard-shell-snapshot-generation.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../../production-schedule/leaderboard/leaderboard-shell-snapshot.store.js';
 import { resolveLeaderboardBoardShellResourceTotalFromShell } from '../../production-schedule/leaderboard/resolve-leaderboard-board-shell-resource-total.js';
 import { enrichProductionScheduleRowsWithResolvedMachineName } from '../../production-schedule/production-schedule-machine-name-enrichment.service.js';
@@ -44,6 +45,9 @@ function buildPartKeyForFooter(row: SignageLeaderBoardRow): string {
 export async function buildLeaderOrderCardViewModels(options: {
   deviceScopeKey: string;
   resourceCds: string[];
+  /** 描画する画面の大きさ。読む行数を描ける行数に合わせる。 */
+  width: number;
+  height: number;
 }): Promise<LeaderOrderCardViewModel[]> {
   const ordered = normalizeConfiguredResourceCds(options.resourceCds);
   if (ordered.length === 0) {
@@ -52,14 +56,12 @@ export async function buildLeaderOrderCardViewModels(options: {
 
   const { locationKey, siteKey } = await resolveSignageLeaderOrderQueryKeys(options.deviceScopeKey);
 
-  const pageSize = maxLeaderOrderCardRows(env.SIGNAGE_RENDER_WIDTH, env.SIGNAGE_RENDER_HEIGHT);
-  const initial = await readLeaderboardShellSnapshotGenerationTokenDetails();
-  const { keys, rawMailRowsRevision } = await materializeProcessChangeResidualStrongEvidence({
-    fkojunstStatusMailRowsRevision: initial.fkojunstStatusMailRowsRevision,
-  });
-  const { generationToken } = rawMailRowsRevision === initial.fkojunstStatusMailRowsRevision
-    ? initial
-    : await readLeaderboardShellSnapshotGenerationTokenDetails({ fkojunstStatusMailRowsRevision: rawMailRowsRevision });
+  const pageSize = maxLeaderOrderCardRows(options.width, options.height);
+  const { generationToken, processChangeResidualMaterialization } =
+    await resolveLeaderboardBoardProcessChangeResidualContext(undefined, 'shell', {
+      resourceCount: ordered.length,
+      chunkSize: pageSize,
+    });
   const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
   const leaderboardMaterializedBaseWhere =
     buildProductionScheduleDashboardBaseWhereWithCorrelatedMaxProductNoWinner(PRODUCTION_SCHEDULE_DASHBOARD_ID);
@@ -80,8 +82,8 @@ export async function buildLeaderOrderCardViewModels(options: {
       siteKey,
       dueSource: 'scaw' as const,
       completionFilter: 'incomplete' as const,
-      processChangeResidualMode: 'normal' as const,
-      processChangeResidualStrongEvidenceKeys: keys,
+      processChangeResidualMode: KIOSK_LEADERBOARD_PROCESS_CHANGE_RESIDUAL_MODE,
+      processChangeResidualStrongEvidenceKeys: processChangeResidualMaterialization.keys,
     };
     const shell = await listLeaderboardShellProductionScheduleRows(
       { ...filters, page: 1, pageSize },

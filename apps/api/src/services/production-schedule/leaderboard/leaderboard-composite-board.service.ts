@@ -52,10 +52,10 @@ import {
   type LeaderboardLaborMinutesLookupContext
 } from './leaderboard-labor-minutes.service.js';
 
-/** キオスク順位ボード通常表示: 強い工程変更残骸疑いを通常候補から除外する。 */
-const KIOSK_LEADERBOARD_PROCESS_CHANGE_RESIDUAL_MODE = 'normal' as const;
+/** 順位ボード（キオスク・サイネージ）通常表示: 強い工程変更残骸疑いを通常候補から除外する。 */
+export const KIOSK_LEADERBOARD_PROCESS_CHANGE_RESIDUAL_MODE = 'normal' as const;
 
-async function resolveLeaderboardBoardProcessChangeResidualContext(
+export async function resolveLeaderboardBoardProcessChangeResidualContext(
   sink: LeaderboardBoardPerformanceSink | undefined,
   endpoint: 'shell' | 'continue',
   eventBase: Pick<LeaderboardBoardPerformanceEvent, 'resourceCount' | 'chunkSize'>
