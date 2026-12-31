@@ -538,6 +538,24 @@ keep_api_log() {
   find "$SK/log" -maxdepth 1 -name 'api-*.log' | sort -r | tail -n +11 | xargs -r rm -f
 }
 
+# 前の箱を消す。PC が混んでいると消し切れないことがあり、残ると同じ名前の箱を作れない(終了コード125)ので、消えるまで3回試す
+remove_old_boxes() {
+  local try box rc left out=''
+  for try in 1 2 3; do
+    ((try == 1)) || sleep 10
+    out=$(podman rm -f --ignore -t 10 $API_BOX $WEB_BOX $TERM_BOX $MIG_BOX 2>&1 >/dev/null) || true
+    left=''
+    for box in $API_BOX $WEB_BOX $TERM_BOX $MIG_BOX; do
+      rc=0
+      podman container exists "$box" 2>/dev/null || rc=$?
+      ((rc == 1)) || left+=" $box" # 1 だけが「無い」。ほかの失敗は、消えたと決めない
+    done
+    [[ -n $left ]] || return 0
+    echo "[kenshoba] 前の箱が残っています(${try} 回目):${left}" >&2
+  done
+  die "前の箱を消せないので、立てられません:${left}。podman の答え: ${out:-なし}"
+}
+
 cmd_up() {
   local sha=${1:-} name=${2:-} keep=0 mode=manual arg rc=0 sig
   shift 2 || true
@@ -562,7 +580,7 @@ cmd_up() {
   lap "イメージ"
   ensure_pod
   keep_api_log
-  podman rm -f --ignore -t 10 $API_BOX $WEB_BOX $TERM_BOX $MIG_BOX >/dev/null 2>&1 || true
+  remove_old_boxes
   ensure_pg
   assert_isolated
   write_env_files
