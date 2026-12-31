@@ -615,6 +615,12 @@ describe('self-inspection item invalidation API', () => {
     const where = { scheduleRowId: started.scheduleRow.id };
     const first = await start(started);
     expect(first.statusCode, first.body).toBe(200);
+    // 始まった後に指示数が全数検査の上限を超えた検査も、保存済みの件数のまま開ける
+    await prisma.partMeasurementTemplate.update({
+      where: { id: (await prisma.selfInspectionSession.findFirstOrThrow({ where })).templateId },
+      data: { selfInspectionMode: 'FULL' }
+    });
+    await prisma.selfInspectionSession.updateMany({ where, data: { plannedQuantity: 2001 } });
     const before = await prisma.selfInspectionSession.findFirstOrThrow({ where });
     await prisma.productionScheduleOrderSupplement.deleteMany({
       where: { csvDashboardRowId: { in: [unstarted.scheduleRow.id, started.scheduleRow.id] } }

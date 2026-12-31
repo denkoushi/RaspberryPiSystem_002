@@ -145,7 +145,7 @@ export async function resolveOrCreateSelfInspectionSession(
     }
     const existingSession = await tx.selfInspectionSession.findUnique({
       where: { sessionBusinessKey },
-      select: { id: true, plannedQuantity: true }
+      select: { plannedQuantity: true, expectedEntryCount: true }
     });
     if (!existingSession) {
       await assertScheduleRowNotSupersededOrThrow(tx, scheduleRowId);
@@ -163,10 +163,8 @@ export async function resolveOrCreateSelfInspectionSession(
     if (plannedQuantity == null) {
       throw new ApiError(400, '指示数が補助データにないため自主検査を開始できません');
     }
-    const expectedEntryCount = resolveExpectedEntryCount(
-      templateConfigFromTemplate(actualResourceTemplate),
-      plannedQuantity
-    );
+    const expectedEntryCount = existingSession?.expectedEntryCount
+      ?? resolveExpectedEntryCount(templateConfigFromTemplate(actualResourceTemplate), plannedQuantity);
     const startedSession = await tx.selfInspectionSession.upsert({
       where: { sessionBusinessKey },
       create: {
