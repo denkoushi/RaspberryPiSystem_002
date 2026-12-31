@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, reorderDropPoint, selectReachableRankCandidate, selectReorderPair } from './scenarios/board-combo-helpers.mjs';
+import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, reorderDropPoint, selectReachableRankCandidate, selectReorderPair, undidFirst } from './scenarios/board-combo-helpers.mjs';
 
 test('個別番号の拒否通知と既存の拒否を保存成功と区別する', () => {
   const source = readFileSync(new URL('../../apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx', import.meta.url), 'utf8');
@@ -100,4 +100,24 @@ test('別帯、順位未設定の相手、ドラッグ不可を外し、同じ�
   assert.ok(point.x > left.x && point.x < centre(left));
   assert.equal([left, next].find(b => point.x < centre(b)), left);
   assert.deepEqual(reorderDropPoint(left, right), { after: true, x: 60, y: 65 });
+});
+
+test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた時だけ意味が変わる組とする', () => {
+  const w = (at, method, path, body = {}, status = 200) => ({ at, end: at + 5, method, path, body, status });
+  const undid = (name, ...writes) => undidFirst(name, { id: 'a', key: 'row:a' }, { id: 'b', undoAt: 100 }, writes);
+  const place = (itemId, restore) => ({ restore, placements: [{ items: [{ itemId }] }] });
+  const done = w(10, 'PUT', '/test-bars/a/completion', { intent: 'complete' }), undone = w(110, 'PUT', '/test-bars/a/completion', { intent: 'incomplete' });
+  const gone = w(10, 'DELETE', '/test-bars/a'), back = w(110, 'POST', '/test-bars/a/restore');
+  assert.equal(undid('テスト棒の完了', done, undone), true);
+  assert.equal(undid('テスト棒の消去', gone, back), true);
+  assert.equal(undid('テスト棒の復元', w(10, 'POST', '/test-bars/a/restore'), w(110, 'DELETE', '/test-bars/a')), true);
+  assert.equal(undid('機械の移動', w(10, 'PUT', '/placements', place('row:a')), w(110, 'PUT', '/placements', place('row:a', true))), true);
+  assert.equal(undid('機械の移動', w(10, 'PUT', '/placements', place('row:a')), w(110, 'PUT', '/placements', place('row:x', true))), false);
+  assert.equal(undid('テスト棒の消去', gone, w(110, 'POST', '/test-bars/b/restore')), false);
+  assert.equal(undid('テスト棒の消去', gone, back, w(120, 'POST', '/test-bars/b/restore')), false);
+  assert.equal(undid('テスト棒の完了', done), false);
+  assert.equal(undid('テスト棒の完了', undone), false);
+  assert.equal(undid('テスト棒の完了', { ...done, end: 111 }, undone), false);
+  assert.equal(undid('テスト棒の完了', done, { ...undone, status: 409 }), false);
+  assert.equal(undid('テスト棒の時間', done, undone), false);
 });

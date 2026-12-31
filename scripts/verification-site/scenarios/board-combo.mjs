@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { PORTS, REFUSAL, isOwnRequest, reorderDropPoint, selectReachableRankCandidate, selectReorderPair } from './board-combo-helpers.mjs';
+import { PORTS, REFUSAL, isOwnRequest, reorderDropPoint, selectReachableRankCandidate, selectReorderPair, undidFirst } from './board-combo-helpers.mjs';
 import { BOARD, OUT, closeAll, closeOpen, finish, openDevice, outboxIds, overrideOf, pickRanked, showBoardList, siteOf, sql, step, until, waitLocalReady } from './lib.mjs';
 import { shot } from './review-lib.mjs';
 
@@ -96,7 +96,7 @@ function track(p) {
   });
   p.on('request', (r) => { if (!api(r)) return; n.open.set(r, Date.now()); n.seen++; n.last = Date.now(); if (r.method() !== 'GET') { n.lastWrite = Date.now(); n.writes.push({ r, at: n.open.get(r), method: r.method(), status: null }); } });
   p.on('response', (r) => { if (C.rec && r.url().includes('/api/') && (r.status() >= 500 || (api(r.request()) && r.status() >= 400 && r.request().method() !== 'GET'))) C.rec.http = r.status(); });
-  p.on('response', (r) => { const w = n.writes.find((x) => x.r === r.request()); if (w) { w.status = r.status(); n.lastWrite = Date.now(); if (VERBOSE && w.status >= 400) r.text().then((t) => console.log(`     [断られた ${w.status}] ${new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ':id').slice(-60)} ${t.replace(/[A-Za-z0-9+/=_-]{16,}/g, '…').slice(0, 420)}`)).catch(() => {}); } if (VERBOSE && r.request().method() !== 'GET' && r.url().includes('/api/') && !/process-chips|telemetry|clients\/logs/.test(r.url())) console.log(`     [${new Date().toISOString().slice(14, 23)}] ${r.request().method()} ${new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ':id').replace(/row:[^/]+/, 'row:…')} → ${r.status()} 送った中身 ${String(r.request().postData() ?? '').replace(/row:[A-Za-z0-9_-]+/g, 'row:…').replace(/piece:[0-9a-f-]{36}/g, 'piece:…').replace(/[0-9a-f-]{36}/g, '<id>').replace(/"(sourceRevision|itemRevision|overrideVersion|operationId)":"?[^,}"]*"?,?/g, '').slice(0, 260)}`); });
+  p.on('response', (r) => { const w = n.writes.find((x) => x.r === r.request()); if (w) { w.status = r.status(); w.end = n.lastWrite = Date.now(); if (VERBOSE && w.status >= 400) r.text().then((t) => console.log(`     [断られた ${w.status}] ${new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ':id').slice(-60)} ${t.replace(/[A-Za-z0-9+/=_-]{16,}/g, '…').slice(0, 420)}`)).catch(() => {}); } if (VERBOSE && r.request().method() !== 'GET' && r.url().includes('/api/') && !/process-chips|telemetry|clients\/logs/.test(r.url())) console.log(`     [${new Date().toISOString().slice(14, 23)}] ${r.request().method()} ${new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ':id').replace(/row:[^/]+/, 'row:…')} → ${r.status()} 送った中身 ${String(r.request().postData() ?? '').replace(/row:[A-Za-z0-9_-]+/g, 'row:…').replace(/piece:[0-9a-f-]{36}/g, 'piece:…').replace(/[0-9a-f-]{36}/g, '<id>').replace(/"(sourceRevision|itemRevision|overrideVersion|operationId)":"?[^,}"]*"?,?/g, '').slice(0, 260)}`); });
   for (const e of ['requestfinished', 'requestfailed']) p.on(e, (r) => { n.open.delete(r); n.last = Date.now(); if (e === 'requestfailed') { const w = n.writes.find((x) => x.r === r); if (w) w.failed = true; } });
   return n;
 }
@@ -499,9 +499,9 @@ async function pinOnce(key) {
   if ((await pinBtn().getAttribute('aria-pressed')) === 'true') await pinBtn().click();
 }
 const tbConfirm = () => press(P().getByRole('dialog').getByRole('button', { name: '差し込む', exact: true }), '差し込む');
-async function tbCreate() { // ＋ → 差し込む位置 → 「差し込む」
-  await press(P().locator('button[aria-label="棒を差し込む"]'), '＋');
+async function tbCreate(again = false) { // ＋ → 差し込む位置 → 「差し込む」(again: 押し直し。位置の印が出ていれば「＋」は押さない=押すと印が消える)
   const marks = P().getByRole('button', { name: 'ここに差し込む' });
+  if (!again || !(await marks.count())) await press(P().locator('button[aria-label="棒を差し込む"]'), '＋');
   await marks.first().waitFor({ timeout: 10_000 }).catch(() => { throw new Gone('「ここに差し込む」が出ない'); });
   await press(marks.nth(1), 'ここに差し込む');
   await tbConfirm();
@@ -665,12 +665,15 @@ const pickRow = async (taken) => { // 一覧の行の棒で、チェックが押
   const id = ids.find((x) => /^row:/.test(x) && !taken.has(x) && !C.burn.has(x)); if (!id) throw new NG('一覧に、押せる行が無い'); taken.add(id); return { id };
 };
 
+/** 棚のチップの「未完了に戻す」(テスト加工の帯にも同じ名前のボタンがある)。チップをもう一度押すと選択が外れてボタンも消える */
+const chipUndo = () => P().getByTestId('planning-seiban-shelf').getByRole('button', { name: '未完了に戻す', exact: true });
+
 // ---- 操作の表 ----
 // 各操作: name / cat(K=切削 G=研削) / view / pick(taken)→対象 / prep(t)=測らない準備 / run(t)=押す(返事は待たない) / done(t)=保存の確認 / after(t)=戻す・使い切り
 const OPS = [
   { name: '完了', cat: 'KG', catPref: 'K', view: 'gantt', pick: async (tk) => ({ key: (await pickBars(1, tk))[0] }), run: (t) => complete(t.key), done: async (t) => (await doneOf(t.key)) === true, after: async (t) => { await undoDone(t.key); C.burn.add(t.key); } },
   { name: 'チップ完了', cat: 'KG', catPref: 'K', view: 'gantt', pick: pickChip, run: chipHold, done: async (t) => (await doneOf(t.key)) === true, after: async (t) => { await undoDone(t.key); C.burn.add(t.id); } },
-  { name: 'チップ取消', cat: 'KG', catPref: 'K', view: 'gantt', pick: pickChip, prep: async (t) => { await chipHold(t, true); await settle(); await until('完了', () => doneOf(t.key), Boolean, 20_000); }, run: async (t) => { await press(P().getByTestId(t.id), 'チップ'); await press(btn('未完了に戻す'), '未完了に戻す'); }, done: async (t) => (await doneOf(t.key)) === false, after: (t) => C.burn.add(t.id) },
+  { name: 'チップ取消', cat: 'KG', catPref: 'K', view: 'gantt', pick: pickChip, prep: async (t) => { await chipHold(t, true); await settle(); await until('完了', () => doneOf(t.key), Boolean, 20_000); }, run: async (t) => { await press(P().getByTestId(t.id), 'チップ'); await press(chipUndo(), '未完了に戻す'); }, retry: async (t) => { if (!(await chipUndo().count())) await press(P().getByTestId(t.id), 'チップ'); await press(chipUndo(), '未完了に戻す'); }, done: async (t) => (await doneOf(t.key)) === false, after: (t) => C.burn.add(t.id) },
   { name: '知らせの戻す', cat: 'KG', catPref: 'K', view: 'gantt', pick: pickChip, retry: async (t) => { if ((t.verifyChip && !t.completed) || !(await toastUndo().count())) { if (t.locked) throw new Lost('「戻す」が押せないまま、知らせが消えた(取り消せなかった)'); if (!(await chipHold1(t))) throw new Locked('チップの長押し(完了の知らせが出ない)', 'チップの長押し'); } await pressToast(t); }, run: async (t) => { if (!(await chipHold1(t))) throw new Locked('チップの長押し(完了の知らせが出ない=前の保存中は無視される)', 'チップの長押し'); if (VERBOSE) for (let k = 0; k < 14; k++) { console.log(`     [+${k * 300}ms] 戻すボタン ${J(await P().evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === '↶ 戻す').map((b) => [b.disabled, b.getAttribute('aria-disabled'), Math.round(b.getBoundingClientRect().top)])))} 知らせ ${J(await texts())}`); await sleep(300); } await pressToast(t); }, done: async (t) => (await doneOf(t.key)) === false, after: (t) => { C.burn.add(t.id); C.dirty++; } },
   { name: '並べ替え', cat: 'KG', view: 'gantt', pick: pickReorderPair, run: async (t) => {
     const c = await hit(t.key), r = await box(t.ref);
@@ -729,7 +732,7 @@ const OPS = [
     await press(P().getByRole('button', { name: `${fh} 1台を増やす` }), '1台を増やす');
     await sleep(400); await btn(/^品番の値/).click().catch(() => {});
   }, done: async (t) => t.fh && ((await sql(`select "perUnitMinutes" as u from "ProductionScheduleGrindingPlanningBoardResourcePartMinutes" where "csvDashboardId" = $1 and "siteKey" = $2 and "resourceCd" = $3 and fhincd = $4`, [DASH, C.site, t.lane, t.fh]))[0]?.u ?? null) !== t.was },
-  { name: 'テスト棒作る', cat: 'KG', view: 'gantt', pick: async () => ({ ids: new Set((await tbRows()).map((r) => r.id)) }), run: () => tbCreate(), retry: () => tbConfirm(), done: async (t) => { const row = (await tbRows()).find((r) => !t.ids.has(r.id) && !C.tbTaken.has(r.id)); if (row) { t.id = row.id; C.tbTaken.add(row.id); } return Boolean(row); }, after: async (t) => { await settle(); if (t.id) await tbClear(t.id); } },
+  { name: 'テスト棒作る', cat: 'KG', view: 'gantt', pick: async () => ({ ids: new Set((await tbRows()).map((r) => r.id)) }), run: () => tbCreate(), retry: async () => ((await P().getByRole('dialog').getByRole('button', { name: '差し込む', exact: true }).count()) ? tbConfirm() : tbCreate(true)), done: async (t) => { const row = (await tbRows()).find((r) => !t.ids.has(r.id) && !C.tbTaken.has(r.id)); if (row) { t.id = row.id; C.tbTaken.add(row.id); } return Boolean(row); }, after: async (t) => { await settle(); if (t.id) await tbClear(t.id); } },
   { name: 'テスト棒の名前', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).name; }, run: async (t) => {
     await press((await tbStrip(t.id)).getByRole('button', { name: '名前を書き換える' }), '名前を書き換える');
     const dlg = P().getByRole('dialog', { name: '名前を書き換える' });
@@ -901,7 +904,13 @@ async function pairMake(opened = false) { // 「組」の窓で、まだ組で�
   const [i2] = (await free()).filter((i) => i !== i1);
   if (i2 === undefined) throw new Gone('組にできる2つ目の品番が出ない');
   await press(opts.nth(i2), '組の候補'); await press(dlg.getByRole('button', { name: '組にする' }), '組にする'); await sleep(300);
-  await dlg.getByRole('button', { name: '閉じる' }).click({ timeout: 2000 }).catch(() => {});
+  // 保存中は「閉じる」を押せない。待った秒と、その間の印を記録に残す
+  const close = dlg.getByRole('button', { name: '閉じる' }), from = Date.now(), indicator = await indicatorNow();
+  try {
+    await until('「組」の窓の「閉じる」が押せる', () => close.isEnabled(), Boolean, 60_000);
+    if (C.rec) (C.rec.pairClose ??= []).push({ seconds: toSec(Date.now() - from), indicator });
+    await press(close, '閉じる'); await dlg.waitFor({ state: 'hidden', timeout: 5000 });
+  } catch (e) { throw new Lost(`「組にする」の後、「組」の窓を閉じられない(${scrub(e.message)})`); }
 }
 const DOC = { // [対象の選び方, 画面での押し方, 保存の確かめ方(DB), 元に戻すか]
   完了: ['機械の別の部品の棒', '棒を押す→「工程のつながり」の「完了にする」', '完了の印(CsvDashboardRow の進捗)', '要(完了を取り消す要求。棒は開き直しで戻す)'],
@@ -1214,6 +1223,7 @@ async function runPairOnce(i, j) {
     C.rec = null;
     if (t2.added && (d2 || rec.d2)) t1.dissolved = true;
     if (rec.mark === '×' && B.name === 'テスト棒の復元' && ['納期順', '案の適用', 'テスト棒作る'].includes(A.name) && d1 && !rec.http && !rec.refused && rb.kind === 'ok' && !d2 && rec.requests?.some(r => r.start >= t2.undoAt && r.method !== 'GET' && r.status >= 200 && r.status < 300 && (/\/resource-order(\/bulk)?$/.test(r.path) || (r.method === 'DELETE' && r.path.includes('/test-bars/')))) && !rec.requests.some(r => r.start >= t2.undoAt && r.path.endsWith('/restore'))) { rec.mark = '―'; rec.text = `流せず: 2つ目の「↶ 戻す」は直前の操作(1つ目)を戻す物なので、復元要求が出ず別の履歴を操作(意味が変わる組)`; }
+    if (rec.mark === '×' && B.name === 'テスト棒の復元' && !d1 && !d2 && !rec.http && !rec.refused && rb.kind === 'ok' && undidFirst(A.name, t1, t2, C.net.writes.filter((w) => w.at >= ta).map(({ r, at, end, method, status }) => ({ at, end, method, status, path: new URL(r.url()).pathname, body: payload(r) })))) { rec.mark = '―'; rec.text = '流せず: 2つ目の「↶ 戻す」は、保存済みの1つ目を戻した(1つ目を戻す要求の成功と DB で確認。意味が変わる組)'; }
     if (rec.mark === '×') { rec.why = `1つ目 ${d1 ? '保存された' : '保存されず'}・2つ目 ${rb.kind}${rec.d2 ? '・再試行後に保存確認' : d2 === null ? '' : d2 ? '・保存された' : '・保存されず'}`; }
     if (rec.mark === '×' || rec.mark === '▲') await shot(C.dev, `${A.name}-${B.name}`, rec.mark === '×' ? 'x' : 'lock');
     if (rec.input && !('observation' in rec)) await collectInput(rec);

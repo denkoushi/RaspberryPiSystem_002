@@ -18,6 +18,22 @@ export function isOwnRequest(name, t, { method, path, body = {} }) {
   return !port.endsWith('/mount') || body.intent === (name === 'テスト棒の投入' ? 'mount' : 'unmount');
 }
 
+/** 「↶ 戻す」(t2.undoAt)が、保存の済んだ1つ目を戻したと通信で確かめられたか。準備で消した棒(t2.id)への復元が出ていれば false */
+export function undidFirst(name, t1, t2, writes) {
+  const bar = (w, id, method, tail = '') => w.method === method && w.path.endsWith(`/test-bars/${id}${tail}`);
+  const moves = w => w.method === 'PUT' && w.path.endsWith('/placements') && w.body.placements?.some(p => p.items?.some(i => i.itemId === t1.key));
+  const [saves, undoes] = {
+    テスト棒の完了: [w => bar(w, t1.id, 'PUT', '/completion') && w.body.intent === 'complete', w => bar(w, t1.id, 'PUT', '/completion') && w.body.intent === 'incomplete'],
+    テスト棒の消去: [w => bar(w, t1.id, 'DELETE'), w => bar(w, t1.id, 'POST', '/restore')],
+    テスト棒の復元: [w => bar(w, t1.id, 'POST', '/restore'), w => bar(w, t1.id, 'DELETE')],
+    機械の移動: [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true],
+  }[name] ?? [];
+  if (!saves) return false;
+  const ok = writes.filter(w => w.status >= 200 && w.status < 300);
+  const undo = ok.find(w => w.at >= t2.undoAt && undoes(w));
+  return Boolean(undo) && ok.some(w => w.end <= undo.at && saves(w)) && !writes.some(w => w.at >= t2.undoAt && bar(w, t2.id, 'POST', '/restore'));
+}
+
 // row: のみ。投入済みの行があれば、その機械では必ず投入済み帯が有効。
 const band = row => row.entered === true
   ? ''
