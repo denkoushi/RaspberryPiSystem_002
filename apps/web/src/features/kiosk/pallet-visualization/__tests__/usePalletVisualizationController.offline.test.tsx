@@ -47,6 +47,17 @@ it('blocks destructive actions only for a pallet with pending requests', async (
   expect(result.current.hasPendingRequests).toBe(false);
 });
 
+it('adds, not replaces, on the next scan after clearing a pallet with a selected item', async () => {
+  const { result } = mount();
+  await waitFor(() => expect(result.current.selectedMachineCd).toBe('MC'));
+  act(() => result.current.setSelectedItemId('item'));
+  act(() => result.current.clearCurrentPallet());
+  await waitFor(() => expect(mocks.clear).toHaveBeenCalled());
+  await waitFor(() => expect(result.current.busy).toBe(false));
+  act(() => result.current.applyBarcode('ORDER'));
+  await waitFor(() => expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({ route: 'add' })));
+});
+
 it('keeps a pending scan attached to the override pallet while switching', async () => {
   const { result } = mount();
   await waitFor(() => expect(result.current.selectedMachineCd).toBe('MC'));
