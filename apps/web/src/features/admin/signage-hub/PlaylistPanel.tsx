@@ -53,39 +53,45 @@ export function PlaylistPanel({
     .map(({ displaySeconds }) => displaySeconds ?? switchSeconds));
   const confirm = useConfirm();
   const { update, remove } = useSignageScheduleMutations();
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<QuickWhen | null>(null);
+  const [edit, setEdit] = useState<{ id: string; draft: QuickWhen | null } | null>(null);
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+
+  const clearRowError = (id: string) => {
+    setRowErrors(current => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  };
 
   const open = (schedule: SignageSchedule) => {
     setError(null);
-    if (openId === schedule.id) {
-      setOpenId(null);
-      setDraft(null);
-      return;
-    }
-    setOpenId(schedule.id);
-    setDraft(whenOf(schedule));
+    clearRowError(schedule.id);
+    setEdit(edit?.id === schedule.id ? null : { id: schedule.id, draft: null });
   };
 
   const saveWhen = async (schedule: SignageSchedule) => {
-    if (!draft) return;
+    if (!edit) return;
+    const { id } = edit;
+    const draft = edit.draft ?? whenOf(schedule);
+    clearRowError(id);
     const problem = validateQuickWhen(draft);
     setError(problem);
     if (problem) return;
     try {
       await update.mutateAsync({
-        id: schedule.id,
+        id,
         payload: {
           dayOfWeek: draft.always ? ALL_DAYS : [...draft.dayOfWeek].sort((a, b) => a - b),
           startTime: draft.always ? ALWAYS_START : draft.startTime,
           endTime: draft.always ? ALWAYS_END : draft.endTime,
         },
       });
-      setOpenId(null);
-      setDraft(null);
+      setEdit(current => current === edit ? null : current);
     } catch (err) {
-      setError(getApiErrorMessage(err, '保存できませんでした'));
+      setRowErrors(current => ({ ...current, [id]: getApiErrorMessage(err, '保存できませんでした') }));
     }
   };
 
@@ -102,12 +108,12 @@ export function PlaylistPanel({
       tone: 'danger',
     });
     if (!ok) return;
-    setError(null);
+    clearRowError(schedule.id);
     try {
       if (plan.action === 'delete') await remove.mutateAsync(schedule.id);
       else await update.mutateAsync({ id: schedule.id, payload: { targetClientDeviceIds: plan.targetClientDeviceIds } });
     } catch (err) {
-      setError(getApiErrorMessage(err, '外せませんでした'));
+      setRowErrors(current => ({ ...current, [schedule.id]: getApiErrorMessage(err, '外せませんでした') }));
     }
   };
 
@@ -129,7 +135,7 @@ export function PlaylistPanel({
         {items.map((item) => {
           const schedule = schedules.find((entry) => entry.id === item.scheduleId);
           if (!schedule) return null;
-          const isOpen = openId === item.scheduleId;
+          const isOpen = edit?.id === item.scheduleId;
           return (
             <div key={item.scheduleId} className="sh-pl-row" data-onair={item.isOnAir} data-new={justAddedId === item.scheduleId} data-open={isOpen}>
               <div className="sh-pl-main">
@@ -157,9 +163,12 @@ export function PlaylistPanel({
                   ×
                 </button>
               </div>
-              {isOpen && draft && (
+              {rowErrors[item.scheduleId] && (
+                <p className="sh-error" role="alert" style={{ margin: 0 }}>{rowErrors[item.scheduleId]}</p>
+              )}
+              {isOpen && edit && (
                 <div className="sh-pl-edit">
-                  <WhenEditor value={draft} onChange={setDraft} idPrefix={`sh-pl-${item.scheduleId}`} />
+                  <WhenEditor value={edit.draft ?? whenOf(schedule)} onChange={draft => setEdit({ id: edit.id, draft })} idPrefix={`sh-pl-${item.scheduleId}`} />
                   {error && (
                     <p className="sh-error" role="alert" style={{ margin: 0 }}>
                       {error}
@@ -179,11 +188,6 @@ export function PlaylistPanel({
           );
         })}
       </div>
-      {!openId && error && (
-        <p className="sh-error" role="alert" style={{ margin: 0 }}>
-          {error}
-        </p>
-      )}
       <button type="button" className="sh-pl-add" onClick={onAdd}>
         ＋ 映すものを追加
       </button>

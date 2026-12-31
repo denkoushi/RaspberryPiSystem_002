@@ -1,4 +1,4 @@
-import { resolveRestoreSource, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
+import { recordRestoreFailure, recordRestoreSuccess, resolveRestoreSource, restoreReplacesHistory, validateBackupForRestore } from '../../services/backup/backup-restore-validation.js';
 import { BackupOperationType } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -7,6 +7,7 @@ import { ApiError } from '../../lib/errors.js';
 import { CsvBackupTarget } from '../../services/backup/targets/csv-backup.target.js';
 import { parseCsvImportRows } from '../../services/imports/csv-import-process.service.js';
 import { authorizeRoles } from '../../lib/auth.js';
+import { dropboxRestoreFallbackPath } from '../../services/backup/backup-source-match.js';
 import { BackupService } from '../../services/backup/backup.service.js';
 import { LocalStorageProvider } from '../../services/backup/storage/local-storage.provider.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
@@ -86,13 +87,15 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
     const historyService = new BackupHistoryService();
 
     // リストア履歴を作成
-    const historyId = await historyService.createHistory({
+    const historyParams = {
       operationType: BackupOperationType.RESTORE,
       targetKind,
       targetSource,
       backupPath: body.backupPath,
       storageProvider: body.storage?.provider || 'local',
-    });
+    };
+    const historyId = await historyService.createHistory(historyParams);
+    let databaseRestored = false;
 
     try {
       // バックアップデータをダウンロードし、復元してよいものかを先に確かめる(事前バックアップより前)
@@ -123,17 +126,14 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
           overwrite: true,
         });
 
-        // リストア履歴を完了として更新
-        await historyService.completeHistory(historyId, {
-          targetKind,
-          targetSource,
-          path: body.backupPath,
+        databaseRestored = restoreReplacesHistory(targetKind);
+        const completedId = await recordRestoreSuccess(historyService, historyId, historyParams.storageProvider, {
+          targetKind, targetSource, path: body.backupPath
         });
-
         return reply.status(200).send({
           success: result.success,
           timestamp: result.timestamp,
-          historyId,
+          historyId: completedId,
         });
       } else {
         // restoreメソッドが実装されていない場合は通常の処理を実行
@@ -154,9 +154,7 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
         });
       }
     } catch (error) {
-      // リストア履歴を失敗として更新
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      await historyService.failHistory(historyId, errorMessage);
+      await recordRestoreFailure(historyService, historyId, error, databaseRestored);
       throw error;
     }
   });
@@ -224,22 +222,31 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
 
     const pathParts = normalizedBackupPath.split('/');
     const targetKind = body.targetKind || (pathParts[0] as BackupKind) || 'file';
-    let targetSource = resolveRestoreSource(targetKind, pathParts[pathParts.length - 1] || normalizedBackupPath);
-    if (targetKind === 'database') {
-      if (targetSource.endsWith('.sql.gz')) {
-        targetSource = targetSource.replace(/\.sql\.gz$/, '');
-      } else if (targetSource.endsWith('.sql')) {
-        targetSource = targetSource.replace(/\.sql$/, '');
-      }
-    }
+    const targetSource = resolveRestoreSource(targetKind, pathParts[pathParts.length - 1] || normalizedBackupPath);
 
     const list = await backupService.listBackups({ prefix: targetKind });
-    const exists = list.find((entry) => {
-      if (!entry.path) return false;
-      if (entry.path === body.backupPath || entry.path === normalizedBackupPath) return true;
-      if (entry.path.endsWith(`/${normalizedBackupPath}`)) return true;
-      return false;
-    });
+    let exists;
+    if (configured?.provider === 'dropbox' && targetKind === 'database') {
+      // 再帰一覧には別階層の同名ファイルもあるため、ダウンロードと同じ完全パスで照合する。
+      const findBackup = (path: string) => {
+        const fullPath = configured.storageProvider.normalizePath?.(path).toLowerCase();
+        const relativePath = path.startsWith('/') ? undefined : path.toLowerCase();
+        return list.find(entry => {
+          const listedPath = entry.path?.toLowerCase();
+          return listedPath && (listedPath === fullPath || listedPath === relativePath);
+        });
+      };
+      exists = findBackup(normalizedBackupPath);
+      const fallback = dropboxRestoreFallbackPath(targetKind, normalizedBackupPath);
+      if (!exists && fallback) {
+        exists = findBackup(fallback);
+        if (exists) normalizedBackupPath = fallback;
+      }
+    } else {
+      exists = list.find(entry => entry.path && (
+        entry.path === body.backupPath || entry.path === normalizedBackupPath || entry.path.endsWith(`/${normalizedBackupPath}`)
+      ));
+    }
 
     if (exists?.path && targetKind === 'csv') {
       const target = BackupTargetFactory.createFromConfig(config, targetKind, targetSource);

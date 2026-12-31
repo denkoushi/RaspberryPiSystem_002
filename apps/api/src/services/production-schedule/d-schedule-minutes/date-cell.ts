@@ -18,6 +18,7 @@ export function displayText(cell: ExcelJS.Cell): string {
 }
 
 export const normalize = (text: string): string => text.normalize('NFKC').trim();
+export const seibanText = (cell: ExcelJS.Cell): string => normalize(cellText(cell)).toUpperCase();
 
 export function calendarDate(year: number, month: number, day: number): string | null {
   const date = new Date(Date.UTC(year, month - 1, day));

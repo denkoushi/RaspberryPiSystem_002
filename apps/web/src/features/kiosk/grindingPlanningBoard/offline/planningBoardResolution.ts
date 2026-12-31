@@ -242,21 +242,23 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
       p.expectedUncheckedFseibans = board.uncheckedFseibans;
       if ('fseibans' in p) {
         const refused: string[] = [];
+        const registeredSet = new Set(registered), beforeSet = new Set(before), wanted = new Set(p.fseibans);
         const allowed = (id: string) => canMove(id, before, registered, boardTarget('order', id, p.process)) || !refused.push(id);
         // Several moved seibans keep a hidden one in its slot, so one whose number did not change was still moved.
         const moves = p.movedIds && p.movedIds.length > 1 ? p.movedIds : movedBoardIds(before, p.fseibans, p.movedIds);
-        const moved = moves.filter(id => allowed(id) && (registered.includes(id) || !before.includes(id)));
+        const moved = moves.filter(id => allowed(id) && (registeredSet.has(id) || !beforeSet.has(id)));
         if (p.movedIds) p.movedIds = moved;
-        if (p.addByDueDate) lostAddition = refused.some(id => !registered.includes(id));
-        if (p.addByDueDate && moves.every(id => registered.includes(id))) { already = true; lost = false; }
-        if (p.addByDueDate) p.fseibans = moved.filter(id => !registered.includes(id));
-        else p.fseibans = reinsert(registered.filter(id => !before.includes(id) || p.fseibans.includes(id) || !allowed(id)), p.fseibans, moved, p.movedIds?.length ? before : undefined);
+        if (p.addByDueDate) lostAddition = refused.some(id => !registeredSet.has(id));
+        if (p.addByDueDate && moves.every(id => registeredSet.has(id))) { already = true; lost = false; }
+        if (p.addByDueDate) p.fseibans = moved.filter(id => !registeredSet.has(id));
+        else p.fseibans = reinsert(registered.filter(id => !beforeSet.has(id) || wanted.has(id) || !allowed(id)), p.fseibans, moved, p.movedIds?.length ? before : undefined);
         return p.addByDueDate ? !!p.fseibans.length : !equal(p.fseibans, registered);
       }
       const prior = p.expectedAlternatePartKeys ?? base.alternatePartKeys ?? [];
       p.expectedAlternatePartKeys = alternate;
       if (p.alternateOrder) {
-        const wanted = p.alternateOrder.keys.filter(k => alternate.includes(k));
+        const alternateSet = new Set(alternate);
+        const wanted = p.alternateOrder.keys.filter(k => alternateSet.has(k));
         const moved = movedBoardIds(prior, wanted, p.alternateOrder.movedIds).filter(k => canMove(k, prior, alternate, boardTarget('alternate', k, p.process)));
         p.alternateOrder = { keys: reinsert(alternate, wanted, moved, p.alternateOrder.movedIds?.length ? prior : undefined), expectedKeys: alternate, movedIds: moved.length ? moved : undefined };
         return !equal(p.alternateOrder.keys, alternate);
@@ -272,13 +274,15 @@ export async function resolveBoardOperation(op: Operation & RestoreDisplay, base
       }
       if (p.alternateChange) {
         const change = p.alternateChange;
-        change.keys = change.keys.filter(k => keep(boardTarget('alternate', k, p.process), prior.includes(k), alternate.includes(k), change.checked));
+        const priorSet = new Set(prior), alternateSet = new Set(alternate);
+        change.keys = change.keys.filter(k => keep(boardTarget('alternate', k, p.process), priorSet.has(k), alternateSet.has(k), change.checked));
         return !!change.keys.length;
       }
       const next = new Set(board.uncheckedFseibans);
+      const unchecked = new Set(changes!.unchecked), checked = new Set(changes!.checked);
       for (const id of registered) {
-        const wanted = changes!.unchecked.includes(id);
-        if ((!wanted && !changes!.checked.includes(id)) || !keep(boardTarget('checks', id, p.process), !wanted, next.has(id), wanted)) continue;
+        const wanted = unchecked.has(id);
+        if ((!wanted && !checked.has(id)) || !keep(boardTarget('checks', id, p.process), !wanted, next.has(id), wanted)) continue;
         if (wanted) next.add(id); else next.delete(id);
       }
       p.uncheckedFseibans = [...next];

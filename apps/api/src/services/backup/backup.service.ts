@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { createReadStream, promises as fs } from 'fs';
+import { DATABASE_BACKUP_EXTENSION } from './backup-source-match.js';
 import { validateBackupForRestore } from './backup-restore-validation.js';
 import { requireBackupEncryptionKey } from './storage/backup-encryption.js';
 import { resolveRestoreDestination, writeRestoredFile } from './restore-destination.js';
@@ -153,7 +154,7 @@ export class BackupService implements BackupProvider {
     if (info.type === 'csv') {
       extension = '.csv';
     } else if (info.type === 'database') {
-      extension = '.sql.gz';
+      extension = DATABASE_BACKUP_EXTENSION;
     }
     return `${info.type}/${now}${label}/${info.source}${extension}`;
   }

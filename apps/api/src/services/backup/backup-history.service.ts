@@ -12,6 +12,17 @@ export interface BackupSummary {
   provider?: string;
 }
 
+function completedHistoryData(summary?: BackupSummary, completedAt = new Date()) {
+  return {
+    status: BackupStatus.COMPLETED,
+    completedAt,
+    summary: summary as Prisma.JsonObject | undefined,
+    ...(summary?.path !== undefined ? { backupPath: summary.path } : {}),
+    ...(summary?.sizeBytes !== undefined ? { sizeBytes: summary.sizeBytes } : {}),
+    ...(summary?.hash !== undefined ? { hash: summary.hash } : {})
+  };
+}
+
 /**
  * バックアップ・リストア履歴サービス
  */
@@ -26,19 +37,23 @@ export class BackupHistoryService {
     backupPath?: string;
     storageProvider?: string;
     sizeBytes?: number;
+    completedSummary?: BackupSummary;
     hash?: string;
   }): Promise<string> {
+    const now = new Date();
     const history = await prisma.backupHistory.create({
       data: {
         operationType: params.operationType,
         targetKind: params.targetKind,
         targetSource: params.targetSource,
-        backupPath: params.backupPath,
         storageProvider: params.storageProvider || 'local',
+        startedAt: now,
+        backupPath: params.backupPath,
         sizeBytes: params.sizeBytes,
         hash: params.hash,
-        status: BackupStatus.PROCESSING,
-        startedAt: new Date()
+        ...(params.completedSummary
+          ? completedHistoryData(params.completedSummary, now)
+          : { status: BackupStatus.PROCESSING })
       }
     });
     return history.id;
@@ -53,14 +68,7 @@ export class BackupHistoryService {
   ): Promise<void> {
     await prisma.backupHistory.update({
       where: { id: historyId },
-      data: {
-        status: BackupStatus.COMPLETED,
-        backupPath: summary?.path,
-        completedAt: new Date(),
-        summary: summary ? (summary as Prisma.JsonObject) : undefined,
-        sizeBytes: summary?.sizeBytes,
-        hash: summary?.hash
-      }
+      data: completedHistoryData(summary)
     });
   }
 

@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { assertZipExpansionWithinBudget } from '../../../lib/zip-expansion-budget.js';
 
-import { calendarDate, cellText, displayText, formulaWithoutResult, inferDate, normalize, readDate } from './date-cell.js';
+import { calendarDate, cellText, displayText, formulaWithoutResult, inferDate, normalize, readDate, seibanText } from './date-cell.js';
 
 export type DScheduleMinutesBlock = {
   seiban: string;
@@ -64,9 +64,8 @@ export async function parseDScheduleMinutesXlsx(input: {
     && Math.abs(Date.parse(meetingDate) - receivedAt.getTime()) > 45 * 86400000) {
     warnings.push({ code: 'FILENAME_DATE_MISMATCH', seiban: null, cell: null, rawText: null });
   }
-  const seibanText = (cell: ExcelJS.Cell) => normalize(cellText(cell)).toUpperCase();
-  // The first A cell is sometimes left blank or overwritten with ★ instead of 1.
-  const isMissingFirstNumber = (cell: ExcelJS.Cell) => ['', '★'].includes(normalize(cellText(cell)).trim());
+  // The first A cell is sometimes left blank or marked with a star or circle instead of 1.
+  const isMissingFirstNumber = (cell: ExcelJS.Cell) => ['', '★', '●', '〇', '○', '◯'].includes(normalize(cellText(cell)));
   const seibanPattern = /^([A-Z0-9]{8})(?=$|[\s(/])(.*)$/s;
   const aliasPattern = /^\s*\(([A-Z0-9]{8})\)$/;
   const shapeValid = (sheet: ExcelJS.Worksheet, row: number, col: number) => {

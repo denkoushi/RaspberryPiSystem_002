@@ -61,13 +61,19 @@ export function KioskAssemblyTraceabilityPage() {
   const [verifyingPassword, setVerifyingPassword] = useState(false);
   const [parentWorkId, setParentWorkId] = useState(initialWorkId);
   const [childWorkId, setChildWorkId] = useState('');
-  const [formalId, setFormalId] = useState('');
+  const [formalDraft, setFormalDraft] = useState<string | null>(null);
   const [reassignParentWorkId, setReassignParentWorkId] = useState('');
   const [reason, setReason] = useState('');
   const [scanTarget, setScanTarget] = useState<ScanTarget>('parent');
   const [detail, setDetail] = useState<AssemblyTraceabilityDetailDto | null>(null);
+  const formalId = formalDraft ?? detail?.root.formalIdentifier?.formalId ?? '';
+  // 同じIDに戻った場合も、以前の照会・保存の応答は適用しない。
+  const selection = useRef({ workId: '', saving: false, requested: false });
+  const listRequest = useRef(0);
   const [completedUnits, setCompletedUnits] = useState<Array<AssemblyTraceabilityWorkUnitDto & { formalIdentifier: { id: string; formalId: string } | null }>>([]);
   const [message, setMessage] = useState<string | null>(null);
+  const [previousSaveErrors, setPreviousSaveErrors] = useState(() => new Map<string, string>());
+  const statusMessage = [...previousSaveErrors.values(), message].filter(Boolean).join(' / ');
   const [busy, setBusy] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -101,33 +107,63 @@ export function KioskAssemblyTraceabilityPage() {
 
   const reloadCompletedUnits = useCallback(async () => {
     if (!accessPassword) return;
+    const request = ++listRequest.current;
     try {
-      setCompletedUnits(await listAssemblyTraceabilityWorkUnits({ limit: 50 }));
+      const units = await listAssemblyTraceabilityWorkUnits({ limit: 50 });
+      if (request === listRequest.current) setCompletedUnits(units);
     } catch (error: unknown) {
-      setMessage(readAssemblyApiErrorMessage(error, '完成品一覧を取得できませんでした。'));
+      if (request === listRequest.current) setMessage(readAssemblyApiErrorMessage(error, '完成品一覧を取得できませんでした。'));
     }
   }, [accessPassword]);
 
-  const resolveParent = useCallback(async (workId = parentWorkId) => {
+  const closePendingAction = useCallback(() => {
+    setPendingAction(null);
+    setReason('');
+    setReassignParentWorkId('');
+  }, []);
+
+  const changeParent = useCallback((workId: string, requested = false) => {
     const normalized = normalizeAssemblyUpperIdentifier(workId);
-    if (!normalized) {
+    const changed = selection.current.workId !== normalized;
+    setParentWorkId(workId);
+    if (!changed && selection.current.saving) return false;
+    selection.current = { workId: normalized, saving: false, requested };
+    setMessage(null);
+    setBusy(false);
+    if (!changed) return true;
+    setDetail(null);
+    setFormalDraft(null);
+    setChildWorkId('');
+    setScanTarget('parent');
+    closePendingAction();
+    return true;
+  }, [closePendingAction]);
+
+  const loadParent = useCallback(async (version: { workId: string }, savedFormalId?: string) => {
+    if (!version.workId) {
       setMessage('親（完成品）の作業用IDを入力してください。');
       return;
     }
     setBusy(true);
     try {
-      const next = await resolveAssemblyTraceabilityWorkUnit(normalized);
+      const next = await resolveAssemblyTraceabilityWorkUnit(version.workId);
+      if (version !== selection.current) return;
       setDetail(next);
+      if (savedFormalId !== undefined) setFormalDraft(current => current === savedFormalId ? null : current);
       setParentWorkId(next.workUnit.workId);
-      setFormalId(next.root.formalIdentifier?.formalId ?? '');
       setMessage(null);
     } catch (error: unknown) {
+      if (version !== selection.current) return;
       setDetail(null);
       setMessage(readAssemblyApiErrorMessage(error, '作業用IDを確認できませんでした。'));
     } finally {
-      setBusy(false);
+      if (version === selection.current) setBusy(false);
     }
-  }, [parentWorkId]);
+  }, []);
+
+  const resolveParent = useCallback((workId: string) => {
+    if (changeParent(workId, true)) return loadParent(selection.current);
+  }, [changeParent, loadParent]);
 
   useEffect(() => {
     if (!accessPassword || !initialWorkId) return;
@@ -142,12 +178,11 @@ export function KioskAssemblyTraceabilityPage() {
     const normalized = normalizeAssemblyUpperIdentifier(scanned);
     if (!normalized) return;
     if (scanTarget === 'parent') {
-      setParentWorkId(normalized);
       void resolveParent(normalized);
     } else if (scanTarget === 'child') {
       setChildWorkId(normalized);
     } else {
-      setFormalId(normalized);
+      setFormalDraft(normalized);
     }
   });
 
@@ -156,48 +191,65 @@ export function KioskAssemblyTraceabilityPage() {
     [detail]
   );
 
-  const refresh = async () => {
-    await Promise.all([resolveParent(), reloadCompletedUnits()]);
+  const saveForParent = async (
+    save: () => Promise<unknown>,
+    onSaved: () => void,
+    failure: string,
+    savedFormalId?: string
+  ) => {
+    const version = selection.current;
+    if (version.saving) return;
+    version.saving = true;
+    setPreviousSaveErrors(current => {
+      if (!current.has(version.workId)) return current;
+      const next = new Map(current);
+      next.delete(version.workId);
+      return next;
+    });
+    setBusy(true);
+    try {
+      await save();
+      void reloadCompletedUnits();
+      const current = selection.current;
+      if (version !== current) {
+        // A → B → A と戻った場合、保存より先に読み終わった A を更新する。
+        if (current.requested && current.workId === version.workId && !current.saving) void resolveParent(current.workId);
+        return;
+      }
+      onSaved();
+      await loadParent(version, savedFormalId);
+    } catch (error: unknown) {
+      const reason = readAssemblyApiErrorMessage(error, failure);
+      if (version === selection.current) setMessage(reason);
+      else setPreviousSaveErrors(current => new Map(current).set(version.workId, `${version.workId} ${reason}`));
+    } finally {
+      version.saving = false;
+      if (version === selection.current) setBusy(false);
+    }
   };
 
   const linkChild = async () => {
     if (!accessPassword || !detail) return;
-    setBusy(true);
-    try {
-      await linkAssemblyWorkUnits({
-        parentWorkId: detail.workUnit.workId,
-        childWorkId,
-        accessPassword
-      });
-      setChildWorkId('');
-      setMessage('子アセンブリを紐付けました。');
-      await refresh();
-    } catch (error: unknown) {
-      setMessage(readAssemblyApiErrorMessage(error, '子アセンブリを紐付けできませんでした。'));
-    } finally {
-      setBusy(false);
-    }
+    await saveForParent(
+      () => linkAssemblyWorkUnits({ parentWorkId: detail.workUnit.workId, childWorkId, accessPassword }),
+      () => {
+        setChildWorkId(current => current === childWorkId ? '' : current);
+        setMessage('子アセンブリを紐付けました。');
+      },
+      '子アセンブリを紐付けできませんでした。'
+    );
   };
 
   const assignFormalId = async () => {
     if (!accessPassword || !detail) return;
-    setBusy(true);
-    try {
-      await assignAssemblyFormalIdentifier({ workId: detail.root.workUnit.workId, formalId, accessPassword });
-      setMessage('正式IDを付与しました。');
-      await refresh();
-    } catch (error: unknown) {
-      setMessage(readAssemblyApiErrorMessage(error, '正式IDを付与できませんでした。'));
-    } finally {
-      setBusy(false);
-    }
+    await saveForParent(
+      () => assignAssemblyFormalIdentifier({ workId: detail.root.workUnit.workId, formalId, accessPassword }),
+      () => setMessage('正式IDを付与しました。'),
+      '正式IDを付与できませんでした。',
+      formalId
+    );
   };
 
-  const closePendingAction = () => {
-    setPendingAction(null);
-    setReason('');
-    setReassignParentWorkId('');
-  };
   const missingActionFields = [
     pendingAction?.kind === 'reassign' && !reassignParentWorkId.trim() ? '変更先を入力' : null,
     !reason.trim() ? '理由を入力' : null
@@ -205,25 +257,22 @@ export function KioskAssemblyTraceabilityPage() {
 
   const confirmPendingAction = async () => {
     if (!accessPassword || !pendingAction || busy || missingActionFields) return;
-    setBusy(true);
-    try {
-      if (pendingAction.kind === 'unlink') {
-        await unlinkAssemblyWorkUnits(pendingAction.linkId, { accessPassword, reason });
-        setMessage(`${pendingAction.workId} の構成を解除しました。`);
-      } else if (pendingAction.kind === 'reassign') {
-        await reassignAssemblyWorkUnit(pendingAction.linkId, { parentWorkId: reassignParentWorkId, accessPassword, reason });
-        setMessage(`${pendingAction.workId} の親を変更しました。`);
-      } else {
-        await correctAssemblyFormalIdentifier(pendingAction.assignmentId, { formalId, accessPassword, reason });
-        setMessage(`正式ID ${pendingAction.formalId} を訂正しました。`);
-      }
-      closePendingAction();
-      await refresh();
-    } catch (error: unknown) {
-      setMessage(readAssemblyApiErrorMessage(error, '変更を保存できませんでした。'));
-    } finally {
-      setBusy(false);
-    }
+    const action = pendingAction;
+    await saveForParent(
+      () => {
+        if (action.kind === 'unlink') return unlinkAssemblyWorkUnits(action.linkId, { accessPassword, reason });
+        if (action.kind === 'reassign') return reassignAssemblyWorkUnit(action.linkId, { parentWorkId: reassignParentWorkId, accessPassword, reason });
+        return correctAssemblyFormalIdentifier(action.assignmentId, { formalId, accessPassword, reason });
+      },
+      () => {
+        if (action.kind === 'unlink') setMessage(`${action.workId} の構成を解除しました。`);
+        else if (action.kind === 'reassign') setMessage(`${action.workId} の親を変更しました。`);
+        else setMessage(`正式ID ${action.formalId} を訂正しました。`);
+        closePendingAction();
+      },
+      '変更を保存できませんでした。',
+      action.kind === 'correct' ? formalId : undefined
+    );
   };
 
   if (!accessPassword) {
@@ -251,14 +300,14 @@ export function KioskAssemblyTraceabilityPage() {
         <Link to={KIOSK_ASSEMBLY_HOME_PATH} className={buttonClassName('ghostOnDark', 'inline-flex min-h-11 items-center')}>組立状況へ戻る</Link>
       </header>
 
-      {message ? <p className="rounded border border-amber-300/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100" role="status">{message}</p> : null}
+      {statusMessage ? <p className="rounded border border-amber-300/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100" role="status">{statusMessage}</p> : null}
 
       <main className="grid gap-3 xl:grid-cols-[minmax(21rem,0.8fr)_minmax(0,1.2fr)]">
         <section className="grid content-start gap-3 rounded border border-white/15 bg-slate-900/70 p-3">
           <h2 className="text-lg font-bold">完成品の作業用ID</h2>
           <div className="flex gap-2">
-            <Input value={parentWorkId} onFocus={() => setScanTarget('parent')} onChange={(event) => setParentWorkId(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void resolveParent(); }} placeholder="作業用IDをスキャンまたは入力" className="min-h-11" />
-            <Button type="button" disabled={busy} onClick={() => void resolveParent()}>確認</Button>
+            <Input value={parentWorkId} onFocus={() => setScanTarget('parent')} onChange={(event) => changeParent(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void resolveParent(parentWorkId); }} placeholder="作業用IDをスキャンまたは入力" className="min-h-11" />
+            <Button type="button" disabled={busy} onClick={() => void resolveParent(parentWorkId)}>確認</Button>
           </div>
           <p className="text-xs text-white/55">スキャナ入力先: 親（完成品）</p>
           <div className="grid gap-1 rounded border border-white/10 bg-slate-950/45 p-2">
@@ -318,7 +367,7 @@ export function KioskAssemblyTraceabilityPage() {
             <section className="grid gap-2 rounded border border-white/10 p-2">
               <h3 className="font-bold">正式ID</h3>
               <div className="flex gap-2">
-                <Input value={formalId} onFocus={() => setScanTarget('formal')} onChange={(event) => setFormalId(event.target.value)} placeholder="正式IDをスキャンまたは入力" className="min-h-11" />
+                <Input value={formalId} onFocus={() => setScanTarget('formal')} onChange={(event) => setFormalDraft(event.target.value)} placeholder="正式IDをスキャンまたは入力" className="min-h-11" />
                 {activeFormalAssignment ? (
                   <Button type="button" disabled={busy || !formalId.trim()} onClick={() => setPendingAction({ kind: 'correct', assignmentId: activeFormalAssignment.id, formalId: activeFormalAssignment.formalId })}>訂正</Button>
                 ) : (

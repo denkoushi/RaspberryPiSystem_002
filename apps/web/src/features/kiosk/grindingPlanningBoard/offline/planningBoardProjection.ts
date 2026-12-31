@@ -75,10 +75,10 @@ function applyEdits(base: Board, edits: Edit[]): Board {
     if ('fhincd' in op.payload || op.operationType === 'resource-minutes/source') board = projectPiece(board, op);
     else if ('expectedSettingsVersion' in op.payload) continue;
     else if (op.operationType === 'seiban-order') {
-      const order = applySeibanOrder(board.registeredFseibans, op.payload);
+      const order = applySeibanOrder(board.registeredFseibans, op.payload), ordered = new Set(order);
       board = { ...board, registeredFseibans: order, seibanOrder: order,
-        uncheckedFseibans: (board.uncheckedFseibans ?? op.payload.expectedUncheckedFseibans ?? []).filter(id => order.includes(id)),
-        ...(board.alternateRows ? { alternateRows: pruneAlternateRows(board.alternateRows, new Set(order)) } : {}) };
+        uncheckedFseibans: (board.uncheckedFseibans ?? op.payload.expectedUncheckedFseibans ?? []).filter(id => ordered.has(id)),
+        ...(board.alternateRows ? { alternateRows: pruneAlternateRows(board.alternateRows, ordered) } : {}) };
     } else if (op.operationType === 'seiban-checks') {
       const { alternateChange, alternateOrder, alternateMove } = op.payload;
       if (alternateChange || alternateOrder || alternateMove) {

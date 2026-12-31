@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
+import { isMissingFileError } from '../../lib/fs-errors.js';
 import { logger } from '../../lib/logger.js';
 import type {
   WorkInstructionCopyResult,
@@ -471,7 +472,13 @@ export class WorkInstructionEditService {
   async readEditAsset(assetId: string): Promise<{ asset: WorkInstructionEditAssetView; bytes: Buffer } | null> {
     const asset = await this.repository.readEditAsset(assetId);
     if (!asset || asset.status !== 'ACTIVE') return null;
-    return { asset, bytes: await this.editFiles.read({ storageKey: asset.storageKey }) };
+    try {
+      return { asset, bytes: await this.editFiles.read({ storageKey: asset.storageKey }) };
+    } catch (error) {
+      if (!isMissingFileError(error)) throw error;
+      logger.error({ assetId }, 'work_instruction_edit_asset_file_missing');
+      return null;
+    }
   }
 
   private stepNumberFromKey(stepKey: string): number {

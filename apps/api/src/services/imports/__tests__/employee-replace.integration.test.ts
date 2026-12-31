@@ -10,6 +10,41 @@ const transaction = vi.hoisted(() => vi.fn());
 vi.mock('../../../lib/prisma.js', () => ({ prisma: { $transaction: transaction } }));
 
 describe('従業員CSVの置き換え', () => {
+  it('貸出履歴のある社員同士でタグを交換・移動した後も、バックアップの割り当てに戻せる', async () => {
+    const { prisma } = await vi.importActual<typeof import('../../../lib/prisma.js')>('../../../lib/prisma.js');
+    const rollback = new Error('rollback test data');
+    await prisma.$transaction(async tx => {
+      transaction.mockImplementationOnce(run => run(tx));
+      const key = randomUUID();
+      const codes = ['89411', '89412', '89413', '89414', '89415'];
+      const before = [key + 'B', key + 'A', null, key + 'C', key + 'D'];
+      const after = [key + 'A', key + 'B', key + 'C', null, key + 'D'];
+      const employees = [];
+      for (const [index, employeeCode] of codes.entries()) {
+        const employee = await tx.employee.create({ data: {
+          employeeCode, displayName: '試験' + index, lastName: '試験', firstName: String(index), nfcTagUid: before[index]
+        } });
+        await tx.loan.create({ data: { employeeId: employee.id, returnedAt: new Date() } });
+        employees.push(employee);
+      }
+
+      const importer = new EmployeeCsvImporter();
+      const csv = ['employeeCode,lastName,firstName,nfcTagUid',
+        ...codes.map((code, index) => [code, '試験', index, after[index]].join(','))].join('\n');
+      const rows = await importer.parse(Buffer.from(csv), 'backup');
+      expect(await importer.import(rows, true)).toEqual({ processed: 5, created: 0, updated: 4 });
+      const restored = await tx.employee.findMany({
+        where: { employeeCode: { in: codes } }, orderBy: { employeeCode: 'asc' }, include: { loans: true }
+      });
+      expect(restored).toMatchObject(employees.map(({ id }, index) => ({
+        id, nfcTagUid: after[index], loans: [{ employeeId: id }]
+      })));
+      throw rollback;
+    }, { timeout: 30000 }).catch(error => {
+      if (error !== rollback) throw error;
+    });
+  }, 35000);
+
   it('未参照者だけ削除し、参照者の記録を保ってCSV外の人を無効化しタグを再割り当てする', async () => {
     const { prisma } = await vi.importActual<typeof import('../../../lib/prisma.js')>('../../../lib/prisma.js');
     const rollback = new Error('rollback test data');

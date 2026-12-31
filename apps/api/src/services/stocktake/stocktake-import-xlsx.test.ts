@@ -131,7 +131,7 @@ describe('importStocktakeTargetsFromXlsx', () => {
     ]);
     const result = await importStocktakeTargetsFromXlsx([{ line: 8, fseiban: 'AB1', fhincd, quantity: 8 }]);
     expect(result).toEqual({ added: ids.length ? 0 : 1, updated: ids.length ? 1 : 0, errors: [] });
-    expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'Serializable', timeout: 60_000 });
+    expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'ReadCommitted', timeout: 60_000 });
     if (ids.length) {
       expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
         where: { id: { in: ids } }, data: { listed: true, quantity: 8, partName: '部品', machineName: '機種A', sortOrder: 0 }

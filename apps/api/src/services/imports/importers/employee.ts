@@ -6,6 +6,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { prisma } from '../../../lib/prisma.js';
 import { ApiError } from '../../../lib/errors.js';
 import type { CsvImporter, ImportSummary } from '../csv-importer.types.js';
+import { codesReleasingNfcTags } from './nfc-tag-reassignment.js';
 import { buildUpdateDiff } from '../diff/master-data-diff.js';
 import { CsvImportConfigService } from '../csv-import-config.service.js';
 import { CsvRowMapper } from '../csv-row-mapper.js';
@@ -199,6 +200,7 @@ export class EmployeeCsvImporter implements CsvImporter {
         where: { employeeCode: { in: missingKana } }, select: { employeeCode: true, nameKana: true },
       })).map(row => [row.employeeCode, row.nameKana]) : []);
 
+      let clearedTags = new Set<string>();
       if (replaceExisting) {
         try {
           await tx.employee.deleteMany({ where: unreferencedEmployeeWhere });
@@ -210,6 +212,21 @@ export class EmployeeCsvImporter implements CsvImporter {
           where: { employeeCode: { notIn: employeeRows.map(row => row.employeeCode) } },
           data: { status: EmployeeStatus.INACTIVE, nfcTagUid: null }
         });
+
+        // 履歴のある社員は削除されない。CSV内で持ち主が変わるタグだけ、割り当て直す前に外す。
+        if (nfcTagUidMap.size > 0) {
+          const tagged = await tx.employee.findMany({
+            where: { employeeCode: { in: employeeRows.map(row => row.employeeCode) }, nfcTagUid: { not: null } },
+            select: { employeeCode: true, nfcTagUid: true }
+          });
+          clearedTags = codesReleasingNfcTags(tagged, nfcTagUidMap, row => row.employeeCode);
+          if (clearedTags.size > 0) {
+            await tx.employee.updateMany({
+              where: { employeeCode: { in: [...clearedTags] } },
+              data: { nfcTagUid: null }
+            });
+          }
+        }
       }
 
       for (const [index, row] of employeeRows.entries()) {
@@ -266,6 +283,7 @@ export class EmployeeCsvImporter implements CsvImporter {
               where: { employeeCode: row.employeeCode },
               data: diff.data
             });
+            clearedTags.delete(row.employeeCode);
             result.updated += 1;
           } else {
             // 作成処理
@@ -334,6 +352,8 @@ export class EmployeeCsvImporter implements CsvImporter {
           throw error;
         }
       }
+      // タグを外しただけの社員も更新件数に含める。
+      result.updated += clearedTags.size;
     }, {
       timeout: 30000,
       isolationLevel: 'ReadCommitted'

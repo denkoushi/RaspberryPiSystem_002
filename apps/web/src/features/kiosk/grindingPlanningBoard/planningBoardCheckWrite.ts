@@ -19,7 +19,8 @@ export function planningBoardCheckWrite(options: {
 }): PlanningBoardWrite {
   const { nextUncheckedFseibans, alternateChange, alternateOrder, alternateMove } = options;
   const alternate = alternateChange || alternateOrder || alternateMove;
-  const checked = options.uncheckedFseibans.filter((value) => !nextUncheckedFseibans.includes(value));
+  const nextUnchecked = new Set(nextUncheckedFseibans);
+  const checked = options.uncheckedFseibans.filter((value) => !nextUnchecked.has(value));
   return {
     localRequest: { operationType: 'seiban-checks', payload: { process: options.process, sourceRevision: options.sourceRevision ?? '',
       expectedUncheckedFseibans: [...options.uncheckedFseibans], uncheckedFseibans: nextUncheckedFseibans,

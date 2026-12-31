@@ -27,8 +27,11 @@ function JigSettings() {
   const [cameraId, setCameraId] = useState('');
   const save = useMutation({
     mutationFn: saveJigType,
-    onSuccess: async () => {
-      setForm(empty);
+    onSuccess: async (_, submitted) => {
+      setForm(current =>
+        current.id === submitted.id && current.code === submitted.code &&
+        current.name === submitted.name && current.enabled === submitted.enabled ? empty : current
+      );
       await client.invalidateQueries({ queryKey: ['jig-types'] });
       await client.invalidateQueries({ queryKey: ['jig-placement'] });
     }
@@ -51,7 +54,7 @@ function JigSettings() {
           <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={form.enabled}
             onChange={e => setForm({ ...form, enabled: e.target.checked })} />有効</label>
           <Button type="submit" disabled={!form.name.trim() || !form.code.trim() || save.isPending}>{form.id ? '保存' : '追加'}</Button>
-          {form.id && <Button type="button" variant="ghost" onClick={() => { setForm(empty); save.reset(); }}>キャンセル</Button>}
+          {form.id && <Button type="button" variant="ghost" onClick={() => { setForm(empty); if (!save.isPending) save.reset(); }}>キャンセル</Button>}
         </form>
         {save.isError && <p role="alert">{getApiErrorMessage(save.error, '保存できませんでした')}</p>}
         {types.isError && <p role="alert">治具を取得できません</p>}

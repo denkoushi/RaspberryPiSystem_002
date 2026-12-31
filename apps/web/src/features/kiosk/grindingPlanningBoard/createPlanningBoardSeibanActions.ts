@@ -99,12 +99,14 @@ export function createPlanningBoardSeibanActions({
     notify('最新状態を取得しました。', 'success');
   };
   const addSeibans = async (fseibans: readonly string[]): Promise<boolean> => {
-    const additions = uniqueNonEmpty(fseibans).filter((value) => !registeredFseibans.includes(value));
+    const registered = new Set(registeredFseibans);
+    const additions = uniqueNonEmpty(fseibans).filter((value) => !registered.has(value));
     if (!additions.length) return true;
     const saved = await persistOrder((order) => [...new Set([...order, ...additions])], { additions }, () => {
       setOpenFseibans((current) => new Set([...additions, ...current]));
     }, () => {
-      setOpenFseibans((current) => new Set([...current].filter((value) => !additions.includes(value))));
+      const added = new Set(additions);
+      setOpenFseibans((current) => new Set([...current].filter((value) => !added.has(value))));
     });
     if (saved && data?.category === 'cutting') scheduleSplitRefresh(additions);
     return saved;

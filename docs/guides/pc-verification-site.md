@@ -24,7 +24,7 @@ scripts/verification-site/site.sh up --keep-data     # 前に試した DB を残
 scripts/verification-site/site.sh status             # 動いている版、本番と同じか、写しのデータの日付、箱の状態、外へつながらないこと
 scripts/verification-site/site.sh release            # 手で載せた版の使い終わり(次の follow がすぐ本番に追いつく)
 scripts/verification-site/site.sh follow             # 本番の版・設定に追いつく(普段は自動で流れる)
-scripts/verification-site/site.sh refresh-data       # 本番の新しい写しへ替える(週1回、夜。手で流すときも同じ制限)
+scripts/verification-site/site.sh refresh-data       # 本番の新しい写しへ替える(毎晩 21:30 JST。手で流すときも同じ制限)
 scripts/verification-site/site.sh run three-screens  # 3機能を開いて保存する
 scripts/verification-site/site.sh run offline-recovery
 scripts/verification-site/site.sh run two-terminals
@@ -48,6 +48,7 @@ scripts/verification-site/site.sh down               # 止める
 - 同じ検証場を最大20組並べられる。命令の前に `--site N`(1〜20。無ければ 1)を付ける(例: `site.sh --site 3 up <コミット>`、`site.sh --site 3 run <台本>`)。`site.sh sites` で、立っている番号・版・始めた時刻・流している台本を1行ずつ見る。2 以上は pod・箱・volume が `kenshobaN` で始まり、状態と記録は PC の `~/kenshoba/sites/N/` に置く。`view`・`follow`・`refresh-data`・`import` は 1 番だけ。イメージ・写し・図面の画像は共有で、イメージ作りは番号が違っても同時に1つだけ。2 以上の最初の `up` は、写し(`latest.dump`)から DB を作る。
 - 1 番では、`up` は前の版と入れ替わる。使う前に `status` で、だれの版が動いているかを見る。手で `up` した版は、`up` か最後の `run` から2時間は本番への追いつきが待つ。使い終わったら `release` を流す。試しの実行中は `up`、`down` と、ほかの台本が断られる。
 - `up` は DB を元の写しから作り直す。試しで変えたデータは残らない。
+- PC の空きを守るため、置いておく量に上限がある。イメージ作りの作業データは、組み立てのたびに 20GB まで減らす。止めてある番号(2〜20)の DB は、`down` のときに最後に使った3つだけ残す。消えた番号でも `up` はそのまま使え、写しから作り直す分だけ長くかかる。`down` の後に `up --keep-data` で続きを試すときは、間に2〜20番のほかの番号を3つ以上 `down` すると DB が消えるので、`down` せずに置く(消えていたら `up` がそう表示して、写しから作り直す)。値は `remote.sh` の `KEEP_CACHE_MB` と `KEEP_DOWN_DBS`。
 - `up` は、製番ボードの変更の記録(`ProductionSchedulePlanningSourceChange` と `ProductionSchedulePlanningSourceCleanup`)を毎回空にする。写しに残る本番の取引番号は写しの DB の番号より大きく、残すと API が控えを使わず毎回全部読み直すため。2026-12-29 より前に測った製番ボードの秒は、この状態の値なので使わない。
 - 試しの記録(手順ごとの合否と秒、落ちた時点の画面、通信の失敗、流していた間のサーバーの記録 `api.log.gz`)は PC の `~/kenshoba/log/run-<台本>-<時刻>/` に残る。
 - 台本の間にサーバー・画面・DB の箱が始め直した、メモリの上限で落とされた、止まったまま、台本の箱が残った、数を読めない、のどれかがあれば、台本が合格でも不合格にし、数を `health.json` に残す。
@@ -153,7 +154,7 @@ KENSHOBA_ROUTE=pc scripts/verification-site/site.sh --site 12 up --here   # PC �
 
 - 版(`site.sh follow`): 本番で動いているサーバーの版を読み、違えば同じ版で立て直す。反映の途中(サーバーが2つ見える、メンテナンス中、起動から10分たっていない)は何もしない。
 - 設定: 3機能に関わる名前(`KIOSK_` `GRINDING_` `LEADERBOARD_` `SESSAKU_` `ACTUAL_HOURS_` `PART_MEASUREMENT_` `INSPECTION_DRAWING_` `WEBRTC_` で始まる物)を本番の版のコードから拾い、値が `true`・`false`・数の物だけを読んで合わせる。秘密らしい名前は読まない。
-- データ(`site.sh refresh-data`): 週1回、本番の DB の写しを PC へ直接流す。Mac と Pi5 にはファイルを置かない。22:40 JST より後には始めず、40分で打ち切る。最後まで読めない写しと、主な表の行が前の7割より少ない写しは使わず、前の写しで動き続ける。続けて、検査図面の画像を増えた分だけ送る。
+- データ(`site.sh refresh-data`): 毎晩 21:30 JST に、本番の DB の写しを PC へ直接流す。Mac と Pi5 にはファイルを置かない。22:40 JST より後には始めず、40分で打ち切る。最後まで読めない写しと、主な表の行が前の7割より少ない写しは使わず、前の写しで動き続ける。続けて、検査図面の画像を増えた分だけ送る。
 - 写しの状態: PC の `~/kenshoba/dump/refresh-status.json` に残る。DGX の検証場が、写しを同期してよいか(`status` が `ok`)と古さ(`dumpCommittedAt`)を見る。`status` は今ある写しの状態(`ok` = 番号 1 に入った、`pending` = まだ入れていない、`rejected` = 断った、`none` = 写しが無い)、`lastAttempt` は最後の取り直しの結果。取り直しに失敗しても、前の写しの `status` は変わらない。
 - 待つとき: 台本を流している間と、手で `up` した版を使っている間(最後に使ってから2時間)は、必ず待つ。使い終わったら `site.sh release` を流すと、次の回で追いつく。PC で秒数を比べる測定が動いているときは、3時間まで待つ。
 - 立て直しの始まりと終わりの時刻は、PC の `~/kenshoba/log/tatenaoshi.log` に残る。
@@ -164,7 +165,7 @@ KENSHOBA_ROUTE=pc scripts/verification-site/site.sh --site 12 up --here   # PC �
 
 ## 写しを新しくする
 
-通常は `refresh-data` が週1回行う。手で入れるときは、PC に控え(`pg_dump -Fc`)を置き、`site.sh data <PC 上のパス>` を流してから `up` する(`data` は行の数の比べをしない)。控えを本番から取るときは Pi5 に負荷がかかるので、進捗追跡の会話と時間を決める。`~/kenshoba/dump/latest.dump` があれば、`data` の既定の控えはそれになる。
+通常は `refresh-data` が毎晩 21:30 JST に行う。手で入れるときは、PC に控え(`pg_dump -Fc`)を置き、`site.sh data <PC 上のパス>` を流してから `up` する(`data` は行の数の比べをしない)。控えを本番から取るときは Pi5 に負荷がかかるので、進捗追跡の会話と時間を決める。`~/kenshoba/dump/latest.dump` があれば、`data` の既定の控えはそれになる。
 
 ## 入っていない物
 
