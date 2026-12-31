@@ -88,7 +88,9 @@ describe('internal schedule minutes parser', () => {
     'does not count a preamble before the actual headers as skipped data (%s)', async (preamble) => {
       const { workbook, sheet } = fixture();
       sheet.addRow(['【外注組立】']);
-      sheet.addRow(preamble ? [preamble] : []);
+      const note = sheet.addRow(preamble ? [preamble] : []);
+      // A seven-letter word must still be ignored when the row has a second value.
+      if (preamble === 'REMARKS') note.getCell(2).value = '注記';
       sheet.addRow(['製番', '部品']);
       sheet.addRow(['ZX000001', '11/17']);
       const result = await parse(workbook);
