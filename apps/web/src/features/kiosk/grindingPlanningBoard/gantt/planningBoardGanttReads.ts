@@ -17,6 +17,45 @@ export type GanttReads = {
     ReturnType<Queries[K]> extends number | unknown[] ? ReturnType<Queries[K]> : Omit<ReturnType<Queries[K]>, 'stats'>;
 };
 
+// Prefix maxima retain long intervals even when a filler comes later in scheduler order.
+function windowReader<T extends { start: number | null; end: number | null }>(values: T[], matches: (v: T, from: number, to: number) => boolean) {
+  const sorted = values.map((value, order) => ({ value, order, limit: 0 })).sort((a, b) => a.value.start! - b.value.start!);
+  let limit = -Infinity;
+  for (const entry of sorted) entry.limit = limit = Math.max(limit, entry.value.start!, entry.value.end!);
+  return (from: number, to: number) => {
+    if (from <= (sorted[0]?.value.start ?? Infinity) && to === Infinity) return values.filter(value => matches(value, from, to));
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sorted[mid]!.limit < from) lo = mid + 1;
+      else hi = mid;
+    }
+    const found = [];
+    for (; lo < sorted.length && sorted[lo]!.value.start! < to; lo++) {
+      const entry = sorted[lo]!;
+      if (matches(entry.value, from, to)) found.push(entry);
+    }
+    return found.sort((a, b) => a.order - b.order).map(entry => entry.value);
+  };
+}
+
+function laneWindows(source: GanttRow) {
+  const bars = windowReader(source.bars, intersects);
+  const connectors = windowReader(source.connectors, (c, from, to) => c.start < to && c.end > from);
+  return (from: number, to: number) => ({ bars: bars(from, to), connectors: connectors(from, to) });
+}
+const windows = new WeakMap<GanttRow, ReturnType<typeof laneWindows>>();
+const lanes = new WeakMap<GanttReads, Map<string, Pick<GanttRow, 'bars' | 'connectors'>>>();
+
+/** One read of the whole lane per version. */
+export function laneWindow(reads: GanttReads, resource: string) {
+  let cached = lanes.get(reads);
+  if (!cached) lanes.set(reads, cached = new Map());
+  if (!cached.has(resource)) cached.set(resource, reads.markedWindow(resource, reads.bounds().start, Infinity));
+  return cached.get(resource)!;
+}
+export const laneBars = (reads: GanttReads, resource: string) => laneWindow(reads, resource).bars;
+
 const seibanKey = (bar: GanttBar) => bar.item.kind === 'test' ? undefined : bar.item.fseiban.trim();
 
 export type LayoutReads = GanttReads & { compare: (a: GanttBar, b: GanttBar) => number };
@@ -82,8 +121,9 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
     markedWindow(resource, from, to) {
       const source = row(resource);
       if (!source || from >= to) return { bars: [], connectors: [] };
-      return { bars: source.bars.filter(b => intersects(b, from, to)),
-        connectors: source.connectors.filter(c => c.start < to && c.end > from) };
+      let read = windows.get(source);
+      if (!read) windows.set(source, read = laneWindows(source));
+      return read(from, to);
     },
     queueSize: resource => queue(resource).length,
     queuePosition: (resource, id) => ({ position: queue(resource).find(entry => entry.bar.item.itemId === id)?.position }),

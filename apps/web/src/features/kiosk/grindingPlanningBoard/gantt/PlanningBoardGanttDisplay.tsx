@@ -14,7 +14,7 @@ import { planningBoardHasPieceLinks } from './PlanningBoardChainLinks';
 import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
 import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardLaneResources, planningBoardNormalItems, planningBoardVisibleBars } from './planningBoardGanttLayout';
-import { placedForwardBar, planningBoardGanttReads, visitNextLate } from './planningBoardGanttReads';
+import { laneBars, placedForwardBar, planningBoardGanttReads, visitNextLate } from './planningBoardGanttReads';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
@@ -146,7 +146,8 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
     };
   }), [props.layout, resources]);
   const resourceMinutesItems = useMemo(() => props.minutes?.resourceMinutesItems ?? props.layout.groups.flatMap(group =>
-    group.rows.flatMap(row => planningBoardNormalItems(row.bars))), [props.minutes?.resourceMinutesItems, props.layout]);
+    reads ? planningBoardNormalItems(laneBars(reads, group.resource!)) : group.rows.flatMap(row => planningBoardNormalItems(row.bars))),
+  [props.minutes?.resourceMinutesItems, props.layout, reads]);
   const minutes = useMemo(() => ({ ...props.minutes, resourceMinutesItems }), [props.minutes, resourceMinutesItems]);
   const paneBars = useMemo(() => reads ? [] : resourceLayouts.map(planningBoardVisibleBars), [resourceLayouts, reads]);
   const paneReads = useMemo(() => reads && resourceLayouts.map(layout => planningBoardGanttReads(layout)!), [reads, resourceLayouts]);

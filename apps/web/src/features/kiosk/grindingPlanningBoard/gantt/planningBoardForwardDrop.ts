@@ -257,18 +257,28 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
     if (source.item.kind === 'test') return true;
     return entryMode === 'only' || Boolean(source.item.entered) || bar.item.kind === 'test' || Boolean(bar.item.entered);
   };
+  const eligible = (bar: GanttBar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId);
   const cached = cacheActive ? sortedBars.get(targetLane) : undefined;
   const others = cached && cached.source === source && cached.start === start && cached.dayWidth === dayWidth && cached.moving === moving
     && cached.laneBars === targetLane.bars
     ? cached.bars
-    : targetLane.bars.filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).sort((a, b) => centre(a) - centre(b));
+    : targetLane.bars.filter(eligible).sort((a, b) => centre(a) - centre(b));
   if (cacheActive && others !== cached?.bars) sortedBars.set(targetLane, { source, start, dayWidth, moving, laneBars: targetLane.bars, bars: others });
   if (!others.length) {
     if (rowKey) {
       const index = lanes.indexOf(targetLane);
-      const next = lanes.slice(index + 1).filter((candidate) => candidate.resource === targetResource).flatMap((candidate) => candidate.bars).find((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId));
-      const previous = lanes.slice(0, index).filter((candidate) => candidate.resource === targetResource).flatMap((candidate) => candidate.bars).filter((bar) => bar.item.itemId !== source.item.itemId && !moving?.has(bar.item.itemId)).at(-1);
-      const bar = next ?? previous;
+      const nearest = (step: 1 | -1) => {
+        for (let i = index + step; i >= 0 && i < lanes.length; i += step) {
+          const lane = lanes[i]!;
+          if (lane.resource !== targetResource) continue;
+          const bars = lane.bars;
+          for (let j = step > 0 ? 0 : bars.length - 1; j >= 0 && j < bars.length; j += step) {
+            if (eligible(bars[j]!)) return bars[j];
+          }
+        }
+      };
+      const next = nearest(1);
+      const bar = next ?? nearest(-1);
       if (bar && canTarget(bar)) return { rowKey, resource: targetResource, bar, placement: next ? 'before' : 'after', left: 0, otherRow: true };
     }
     return targetResource === source.resource && (entryMode !== 'only' || source.item.kind !== 'test' && source.item.entered) ? null : { rowKey, resource: targetResource, bar: null, placement: 'after', left: 0 };

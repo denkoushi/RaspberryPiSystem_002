@@ -1,19 +1,36 @@
 import { useCallback, useMemo } from 'react';
 
-import { foldedLinkBar, type FoldedRow } from './useSharedFoldedRows';
+import { foldedLinkBar, type FoldedLane, type FoldedRow } from './useSharedFoldedRows';
 
 import type { GanttBar, GanttGroup } from './planningBoardGanttLayout';
 import type { GanttBarLocation } from './planningBoardSingleResourceWindows';
 
 /** Which row each bar is first drawn in, and where the bars that carry links are. */
-export function usePlanningBoardBarLocations({ groups, foldedRows, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations }: {
-  groups: readonly GanttGroup[]; foldedRows: ReadonlyMap<string, FoldedRow>; layoutStart: number; dayWidth: number;
+export function usePlanningBoardBarLocations({ groups, foldedRows, lane, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations }: {
+  lane?: FoldedLane; groups: readonly GanttGroup[]; foldedRows: ReadonlyMap<string, FoldedRow>; layoutStart: number; dayWidth: number;
   linkBars: readonly GanttBar[]; pieceLinks: boolean; needAllLocations: boolean;
 }) {
   const { barRows, barLocations } = useMemo(() => {
     const rows = new Map<string, string>();
     const locations = new Map<string, { first: GanttBarLocation; last: GanttBarLocation }>();
     const linked = new Set(linkBars.map(bar => bar.item.itemId));
+    if (lane && !needAllLocations) {
+      const first = (id: string) => {
+        const index = lane.item(id).indices[0];
+        return index === undefined ? undefined : lane.key(index);
+      };
+      const add = (id: string) => {
+        if (locations.has(id)) return;
+        const { bar, indices } = lane.item(id);
+        if (!bar || !indices.length) return;
+        const start = lane.location(bar, indices[0]!);
+        locations.set(id, { first: start, last: indices.length === 1 ? start : lane.location(bar, indices.at(-1)!) });
+      };
+      // The first arrival represents even a row with no pieces; continuations do not number a row.
+      if (pieceLinks) for (const bucket of lane.buckets) for (const id of bucket.links) add(id);
+      linked.forEach(add);
+      return { barRows: { get: first, has: (id: string) => first(id) !== undefined }, barLocations: locations };
+    }
     for (const group of groups) for (const row of group.rows) {
       const folded = foldedRows.get(row.key);
       let represented = false;
@@ -33,13 +50,17 @@ export function usePlanningBoardBarLocations({ groups, foldedRows, layoutStart, 
       }
     }
     return { barRows: rows, barLocations: locations };
-  }, [groups, foldedRows, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations]);
+  }, [groups, foldedRows, lane, layoutStart, dayWidth, linkBars, pieceLinks, needAllLocations]);
   const firstLocation = useCallback((id: string) => {
+    if (lane && !needAllLocations) {
+      const { bar, indices } = lane.item(id);
+      return bar && indices.length ? lane.location(bar, indices[0]!) : undefined;
+    }
     const rowKey = barRows.get(id);
     const folded = rowKey && foldedRows.get(rowKey);
     if (!folded) return barLocations.get(id)?.first;
     const bar = folded.row.bars.find(candidate => candidate.item.itemId === id);
     return bar && { rowKey, bar, start: folded.display.window.start };
-  }, [barRows, barLocations, foldedRows]);
+  }, [barRows, barLocations, foldedRows, lane, needAllLocations]);
   return { barRows, barLocations, firstLocation };
 }

@@ -104,6 +104,12 @@ export function foldedBarBounds(bars: readonly GanttBar[], window: SingleResourc
   return { first, limit: low };
 }
 
+export const unknownBarSpan = (dayWidth: number) => 70 / dayWidth;
+
+// A running head's tag stays at the left edge even if it started before the first window.
+export const foldedSourceBar = (bar: GanttBar, first: number) =>
+  isMissingHoursMark(bar) && bar.start < first ? { ...bar, start: first, end: first } : bar;
+
 export function clipSingleResourceBar(bar: GanttBar, window: SingleResourceWindow, dayWidth: number): GanttBar | null {
   if (isMissingHoursMark(bar)) {
     if (bar.start < window.start - EPSILON || bar.start >= window.end - EPSILON) return null;
@@ -119,10 +125,10 @@ export function clipSingleResourceBar(bar: GanttBar, window: SingleResourceWindo
     }
     return result;
   };
-  const segments = clip(bar.unknown && bar.start != null ? [{ start: bar.start, end: bar.start + 70 / dayWidth }] : bar.segments ?? []);
+  const segments = clip(bar.unknown && bar.start != null ? [{ start: bar.start, end: bar.start + unknownBarSpan(dayWidth) }] : bar.segments ?? []);
   if (!segments.length) return null;
   return { ...bar,
-    continuesInNextWindow: (bar.unknown ? bar.start! + 70 / dayWidth : bar.segments?.at(-1)?.end ?? bar.end!) > window.end + EPSILON,
+    continuesInNextWindow: (bar.unknown ? bar.start! + unknownBarSpan(dayWidth) : bar.segments?.at(-1)?.end ?? bar.end!) > window.end + EPSILON,
     ...(bar.item.kind === 'piece' && bar.item.opRange ? {
       opSplitLast: bar.opSplitLast !== false && bar.end! <= window.end + EPSILON,
       opSplitContinuation: bar.start! < window.start - EPSILON
@@ -149,9 +155,8 @@ export function foldSingleResourceRow(row: GanttRow, window: SingleResourceWindo
 export function foldSingleResourceRows(row: GanttRow, windows: readonly SingleResourceWindow[], dayWidth: number): GanttRow[] {
   const first = windows[0]?.start ?? -Infinity;
   const byStart = row.bars.flatMap((source, order) => {
-    // A running head starts before the first row; its tag stays at the left edge instead of falling off.
-    const bar = isMissingHoursMark(source) && source.start < first ? { ...source, start: first, end: first } : source;
-    const segments = bar.unknown && bar.start != null ? [{ start: bar.start, end: bar.start + 70 / dayWidth }] : bar.segments ?? [];
+    const bar = foldedSourceBar(source, first);
+    const segments = bar.unknown && bar.start != null ? [{ start: bar.start, end: bar.start + unknownBarSpan(dayWidth) }] : bar.segments ?? [];
     const start = segments.reduce((value, segment) => Math.min(value, segment.start), Infinity);
     const end = segments.reduce((value, segment) => Math.max(value, segment.end), -Infinity);
     return start < end ? [{ bar, order, start, end }] : [];

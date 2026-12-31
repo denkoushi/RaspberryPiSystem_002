@@ -5,9 +5,7 @@ import { PlanningBoardNonconformitiesContext, planningBoardNonconformities } fro
 
 import { isNormalGanttBar, planningBoardBarStart, type GanttGroup, type GanttRow } from './planningBoardGanttLayout';
 import { isMissingHoursMark, precedesAsPartBar } from './planningBoardMissingHoursMarks';
-import { foldedBarStart } from './planningBoardSingleResourceWindows';
-
-import type { FoldedRow } from './useSharedFoldedRows';
+import { foldedMemberStart, type FoldedRow } from './useSharedFoldedRows';
 
 type Mark = { missing: boolean; part: string; key: string; start: number };
 const NONE: ReadonlySet<string> = new Set();
@@ -32,7 +30,7 @@ export function PlanningBoardNonconformityMarksProvider({ groups, foldedRows, ch
       for (const bar of row.bars) {
         if (!isNormalGanttBar(bar) || bar.item.isCompleted || (!bar.unknown && bar.segments?.length === 0)) continue;
         if (!planningBoardNonconformities(nonconformities, bar.item.fhincd, bar.resource).length) continue;
-        const start = window ? foldedBarStart(bar, window)! : planningBoardBarStart(bar);
+        const start = window ? foldedMemberStart(bar, window)! : planningBoardBarStart(bar);
         if (!Number.isFinite(start)) continue;
         const part = `${bar.resource}\n${normalizeWorkInstructionPartNumber(bar.item.fhincd)}`;
         result.push({ missing: isMissingHoursMark(bar), part, key: planningBoardNonconformityMarkKey(row.key, bar.item.itemId), start });

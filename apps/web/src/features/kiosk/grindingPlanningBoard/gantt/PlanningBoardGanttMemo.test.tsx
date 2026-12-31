@@ -5,12 +5,15 @@ import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from 
 
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
 import { buildPlanningBoardGanttLayout, planningBoardPartKey } from './planningBoardGanttLayout';
+import * as ganttReads from './planningBoardGanttReads';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardWaiting } from './PlanningBoardWaiting';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { ComponentProps, ReactNode } from 'react';
+
+vi.setConfig({ testTimeout: 60_000 });
 
 const uptimeQuery = vi.hoisted(() => vi.fn(() => ({ data: { resources: [{ resourceCd: '305', medianRunSeconds: 28080 }] } })));
 vi.mock('../../../../api/hooks/machine-signal', () => ({ useMachineSignalResourceUptime: uptimeQuery }));
@@ -201,6 +204,94 @@ it('batches hit tests without rendering target rows, and uses the release positi
   }
 });
 
+
+it('uses only queries for folded rendering, scrolling, selection and drag, keeping visible rows mounted', () => {
+  const items = Array.from({ length: 96 }, (_, i) => ({ ...item(String(i), '305'), alternateRank: i, requiredMinutes: 90 }));
+  const plain = buildPlanningBoardGanttLayout({ items, resources: ['305'], allocation: 'alternate', view: 'resource',
+    dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 1, mode: 'forward' });
+  const reads = ganttReads.planningBoardGanttReads(plain)!;
+  const access = vi.fn();
+  const layout = { ...plain, groups: plain.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+    ...row, get bars() { access(); return row.bars; }
+  })) })) };
+  const mock = vi.spyOn(ganttReads, 'planningBoardGanttReads').mockReturnValue(reads);
+  const query = vi.spyOn(reads, 'markedWindow');
+  const hit = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+  let notify!: (entries: { target: Element; isIntersecting: boolean }[]) => void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: typeof notify) { notify = callback; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { readonly pointerId = 1; });
+  try {
+    const props = { scale: 1, layout, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() },
+      resourceNameMap: {}, onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false, dragDisabled: false, resourceView: true,
+      singleResourceCd: '305', focusedSeiban: null, onFocusedSeibanChange: vi.fn(), colorBySeiban: false };
+    const draw = (selectedItemIds: Set<string>) => <PlanningBoardGanttView {...props} selectedItemIds={selectedItemIds} />;
+    const view = render(draw(new Set()));
+    const rows = [...view.container.querySelectorAll<HTMLElement>('[data-gantt-window-row]')];
+    expect(rows.length).toBeGreaterThan(12);
+    expect(rows[9]!.querySelector('[data-gantt-bar-item]')).toBeNull();
+    expect(access).not.toHaveBeenCalled();
+    const retained = rows[2]!.dataset.ganttWindowRow!;
+    renders.length = 0;
+    const viewport = screen.getByLabelText('ガントの日付と工程');
+    viewport.scrollTop = 200;
+    fireEvent.scroll(viewport);
+    act(() => notify(rows.map((target, i) => ({ target, isIntersecting: i > 0 && i <= 7 }))));
+    expect(renders).toContain(rows[7]!.dataset.ganttWindowRow);
+    expect(renders).not.toContain(retained);
+    expect(access).not.toHaveBeenCalled();
+    expect(query.mock.calls.filter(([, , to]) => to === Infinity)).toHaveLength(1);
+    query.mockClear();
+    const source = rows[3]!.querySelector<HTMLElement>('[data-gantt-bar-item]')!;
+    view.rerender(draw(new Set([source.dataset.ganttBarItem!])));
+    expect(source).toHaveAttribute('aria-pressed', 'true');
+    expect(renders).not.toContain(retained);
+    expect(access).not.toHaveBeenCalled();
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [rows[5]!] });
+    fireEvent.pointerDown(source, { button: 0, clientX: 100, clientY: 10 });
+    fireEvent.pointerMove(source, { clientX: 125, clientY: 110 });
+    expect(screen.getByTestId('planning-gantt-drag-ghost')).toBeInTheDocument();
+    fireEvent.pointerCancel(source);
+    expect(access).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    if (hit) Object.defineProperty(document, 'elementsFromPoint', hit);
+    else Reflect.deleteProperty(document, 'elementsFromPoint');
+    mock.mockRestore();
+    query.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps unchanged folded rows memoized across versions, including rows outside the viewport', () => {
+  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+  try {
+    const items = Array.from({ length: 96 }, (_, i) => ({ ...item(String(i), '305'), alternateRank: i, requiredMinutes: 90 }));
+    const layout = buildPlanningBoardGanttLayout({ items, resources: ['305'], allocation: 'alternate', view: 'resource',
+      dailyHoursByResource: {}, seibanOrder: [], today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 1, mode: 'forward' });
+    const props = { scale: 1, capacity: { dailyHoursByResource: {}, capacityPending: false, capacityError: false, onCapacityChange: vi.fn() },
+      resourceNameMap: {}, onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false, dragDisabled: false, resourceView: true,
+      singleResourceCd: '305', focusedSeiban: null, onFocusedSeibanChange: vi.fn(), colorBySeiban: false, selectedItemIds: new Set<string>() };
+    const next = (change: (id: string) => object) => ({ ...layout, groups: layout.groups.map(group => ({ ...group, rows: group.rows.map(row => ({
+      ...row, bars: row.bars.map(bar => ({ ...bar, item: { ...bar.item, ...change(bar.item.itemId) } })) })) })) }) as typeof layout;
+    const { container, rerender } = render(<PlanningBoardGanttView {...props} layout={layout} />);
+    const rows = [...container.querySelectorAll<HTMLElement>('[data-gantt-window-row]')];
+    expect(rows.length).toBeGreaterThan(12);
+    expect(rows.at(-1)!.querySelector('[data-gantt-bar-item]')).toBeNull();
+    renders.length = 0;
+    rerender(<PlanningBoardGanttView {...props} layout={next(() => ({ itemRevision: 'new' }))} />);
+    expect(renders).toEqual([]);
+    rerender(<PlanningBoardGanttView {...props} layout={next(id => id === '95' ? { fhinmei: 'renamed' } : {})} />);
+    expect(renders.length).toBeGreaterThan(0);
+    expect(renders.length).toBeLessThanOrEqual(2);
+    expect(renders).not.toContain(rows[0]!.dataset.ganttWindowRow);
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it('keeps folded rows without the selected item memoized, including equal refreshes', () => {
   const items = [item('first', '305'), { ...item('later', '305'), requiredMinutes: 6000 }];

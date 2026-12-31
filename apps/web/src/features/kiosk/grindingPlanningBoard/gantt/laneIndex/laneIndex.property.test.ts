@@ -7,15 +7,20 @@ import { group } from '../../planningBoardSeibanGroups';
 import { alternatePartKey } from '../planningBoardAlternateOrder';
 import { countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
 import { attachDayGoal, resolveDayGoal } from '../planningBoardDayGoal';
-import { forwardQueueWindow } from '../planningBoardForwardQueue';
+import { forwardDropInLane } from '../planningBoardForwardDrop';
+import { canReorderForwardBars, forwardQueueWindow } from '../planningBoardForwardQueue';
 import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
 import { nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoardLateCount, sameSchedule, scanGanttOrder, visitNextLate, type GanttReads } from '../planningBoardGanttReads';
 import { planningBoardSendOutRows } from '../planningBoardLateStars';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
+import { buildSingleResourceWindows, foldSingleResourceRows } from '../planningBoardSingleResourceWindows';
+import { usePlanningBoardBarLocations } from '../usePlanningBoardBarLocations';
 import { usePlanningBoardEnteredGantt } from '../usePlanningBoardEnteredGantt';
 import { previewHeadShift } from '../usePlanningBoardHeadShift';
+import { usePlanningBoardRemovedChipHeight } from '../usePlanningBoardRemovedChipHeight';
 import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 import { sendOutBars } from '../usePlanningBoardSendOut';
+import { foldedDragLane, foldedLane, foldedSelections, mountedFoldedRows, useSharedFoldedRows } from '../useSharedFoldedRows';
 
 import { workClock } from './clock';
 
@@ -425,6 +430,81 @@ it('rebuilds replaced lanes and ids within twice the node count of a fresh index
   items[3]!.alternateRank = 0;
   items[12]!.effectiveResourceCd = '305';
   check(create({ ...small.options, items }, small));
+});
+
+it.each([1, 2, 4])('matches full rows, heights, selection, continuations, links and drop targets at scale %i', scale => {
+  fc.assert(fc.property(fc.nat(), fc.integer({ min: 200, max: 1350 }), (seed, width) => {
+    const options = seeded(seed, 'cutting', 2);
+    const pauses = (key: string) => !options.runsThroughBreaks?.has(key);
+    const hours = (key: string) => options.dailyHoursByResource[key] ?? 8;
+    const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time, hours(key), pauses(key)));
+    const reads = planningBoardGanttReads(layout)!;
+    const group = layout.groups[seed % 2]!, resource = group.resource!, source = group.rows[0]!;
+    const start = nextWorkingStart(layout.now!, hours(resource), pauses(resource));
+    const windows = buildSingleResourceWindows(start, start + 12, scale, hours(resource), pauses(resource));
+    const dayWidth = width / (scale === 1 ? 0.25 : scale);
+    const expected = foldSingleResourceRows(source, windows, dayWidth);
+    const lane = foldedLane(reads, resource, windows, dayWidth);
+    const chipsByPart = new Map(source.bars.map(bar => [bar.partKey, [{ resourceCd: resource, rowId: 'r', isCompleted: false }]]));
+    const placementByPart = new Map();
+    const linkBars = source.bars.filter((_, i) => i % 4 === 0);
+    const selected = new Set([...linkBars.map(bar => bar.item.itemId), 'absent']);
+    const hook = renderHook(() => {
+      const foldedRows = useSharedFoldedRows(group.rows, windows, [], dayWidth, lane);
+      const groups = [{ ...group, rows: [...foldedRows.values()].map(entry => entry.members) }];
+      const common = { groups, foldedRows, layoutStart: start, dayWidth };
+      const { lines } = usePlanningBoardRemovedChipHeight({ ...common, forward: true, chipsByPart, placementByPart, shelfShown: false });
+      const links = usePlanningBoardBarLocations({ ...common, lane, linkBars, needAllLocations: false, pieceLinks: true });
+      return { foldedRows, lines, ...links };
+    });
+    const { foldedRows, lines, barRows, barLocations, firstLocation } = hook.result.current;
+    const keys = foldedSelections(lane, selected);
+    const nearby = new Set([expected[seed % expected.length]!.key]);
+    const ids = new Set(expected.filter(row => nearby.has(row.key)).flatMap(row => row.bars.map(bar => bar.item.itemId)));
+    expect(mountedFoldedRows(foldedRows, nearby, lane)).toEqual(new Set([...nearby,
+      ...expected.filter(row => row.bars.some(bar => ids.has(bar.item.itemId))).map(row => row.key)]));
+    const drag = [...foldedRows.values()].map(entry => foldedDragLane(resource, entry));
+    const old = expected.map(row => row.bars.filter(bar => bar.item.kind === 'test' || !bar.item.standardHoursMissing));
+    const moving = new Set(selected);
+    const from = source.bars[0];
+    const firstRows = new Map<string, string>();
+    const arrivals = new Set<string>();
+    for (const [i, row] of expected.entries()) {
+      const entry = foldedRows.get(row.key)!;
+      expect(entry.row).toEqual(row);
+      expect(lines.get(entry.members)).toBe(layoutForwardRowChips(row.bars, chipsByPart, placementByPart, windows[i]!.start, dayWidth).lines);
+      expect(keys.get(row.key) ?? new Set()).toEqual(new Set(row.bars.map(b => b.item.itemId).filter(id => selected.has(id))));
+      for (const { item } of row.bars) if (!firstRows.has(item.itemId)) {
+        firstRows.set(item.itemId, row.key);
+        arrivals.add(row.key);
+      }
+      expect(drag[i]!.bars).toEqual(old[i]);
+      if (!from) continue;
+      const eligible = (bar: GanttBar) => bar !== from && bar.item.itemId !== from.item.itemId && !moving.has(bar.item.itemId);
+      const drop = forwardDropInLane(0, from, drag[i]!, drag, start, dayWidth, moving);
+      if (old[i]!.some(eligible)) {
+        const lanes = old.map((bars, j) => ({ ...drag[j]!, bars }));
+        expect(drop).toEqual(forwardDropInLane(0, from, lanes[i]!, lanes, start, dayWidth, moving));
+      } else {
+        const next = old.slice(i + 1).flat().find(eligible);
+        const target = next ?? old.slice(0, i).flat().filter(eligible).at(-1);
+        expect(drop).toEqual(target && canReorderForwardBars(from, target) ? { rowKey: row.key, resource, bar: target,
+          placement: next ? 'before' : 'after', left: 0, otherRow: true } : null);
+      }
+    }
+    expect([...new Set([...barLocations.values()].map(value => value.first.rowKey))]).toEqual([...arrivals]);
+    for (const bar of source.bars) {
+      const id = bar.item.itemId;
+      const locations = expected.flatMap((row, i) => row.bars.filter(b => b.item.itemId === id)
+        .map(b => ({ rowKey: row.key, start: windows[i]!.start, bar: b })));
+      expect(barRows.get(id)).toBe(firstRows.get(id));
+      expect(firstLocation(id)).toEqual(locations[0]);
+      if (locations.length && (bar.item.kind === 'piece' || selected.has(id))) {
+        expect(barLocations.get(id)).toEqual({ first: locations[0], last: locations.at(-1) });
+      }
+    }
+    hook.unmount();
+  }), { seed: 20261231, numRuns: 30 });
 });
 
 function compareQueries({ index, options }: ReturnType<typeof create>) {
