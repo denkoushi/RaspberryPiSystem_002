@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { assertZipExpansionWithinBudget } from '../../../lib/zip-expansion-budget.js';
 
-import { calendarDate, cellText, formulaWithoutResult, inferDate, normalize, plausibleDate, readDate } from './date-cell.js';
+import { calendarDate, cellText, formulaWithoutResult, inferDate, normalize, plausibleDate, readDate, seibanText } from './date-cell.js';
 import type { DScheduleMinutesBlock, DScheduleMinutesParseResult, DScheduleMinutesWarning } from './parse-d-schedule-minutes.js';
 
 function readPartsDate(cell: ExcelJS.Cell, meetingDate: string, date1904: boolean | undefined, onAmbiguous: () => void) {
@@ -51,7 +51,6 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   if (!selected) return fatal('MISSING_HEADERS');
   const { sheet } = selected;
   const compact = (cell: ExcelJS.Cell) => normalize(cellText(cell)).replace(/\s+/g, '');
-  const seibanText = (cell: ExcelJS.Cell) => normalize(cellText(cell)).toUpperCase();
   const seibanPattern = /^([A-Z0-9]{8})(?=$|[\s(])(.*)$/s;
   const sectionPattern = /^【.*】$/;
   const headersAt = (row: ExcelJS.Row) => {
@@ -94,13 +93,20 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   const meetingDate = b1 instanceof Date && Number.isFinite(b1.getTime()) ? b1.toISOString().slice(0, 10)
     : receivedAt ? (filenameMMDD ? dateFromMMDD(filenameMMDD, receivedAt) : null) ?? selected.date : null;
   let headerFound = false;
-  let pendingSection: ExcelJS.Cell | undefined;
+  let pendingSection: { cell: ExcelJS.Cell; hasContent: boolean; hasKey: boolean } | undefined;
+  const finishSection = (beforeHeader: boolean) => {
+    // Notes can precede a section's own header. A skipped key still matters even if a new table follows.
+    if (pendingSection && (beforeHeader ? pendingSection.hasKey : pendingSection.hasContent)) {
+      warn('UNREADABLE_SECTION', null, pendingSection.cell);
+    }
+    pendingSection = undefined;
+  };
   for (let row = 1; row <= sheet.rowCount; row++) {
     const current = sheet.getRow(row);
     if (current.hidden) continue;
     const { seiban, parts } = headersAt(current);
     if (seiban && parts) {
-      pendingSection = undefined;
+      finishSection(true);
       columns = { seiban, parts };
       headerFound = true;
       continue;
@@ -108,15 +114,19 @@ export async function parseInternalScheduleMinutesXlsx(input: {
     const sectionCell = sheet.getCell(row, 1);
     const section = compact(sectionCell);
     if (sectionPattern.test(section)) {
+      finishSection(false);
       const outsourced = section === '【外注組立】';
       if (!outsourced || !columns || !continuesTable(row, columns)) columns = undefined;
-      pendingSection = outsourced && !columns ? sectionCell : undefined;
+      if (outsourced && !columns) pendingSection = { cell: sectionCell, hasContent: false, hasKey: false };
       continue;
     }
-    // Wait for a skipped row: a section may be empty or provide its own headers.
     if (pendingSection && current.hasValues) {
-      warn('UNREADABLE_SECTION', null, pendingSection);
-      pendingSection = undefined;
+      pendingSection.hasContent = true;
+      // Recognize a possible data row for the warning only. Never infer column positions from it.
+      const sectionState = pendingSection;
+      current.eachCell((cell) => {
+        if (cell.master.address === cell.address && seibanPattern.test(seibanText(cell))) sectionState.hasKey = true;
+      });
     }
     if (!columns || !meetingDate) continue;
     const seibanCell = sheet.getCell(row, columns.seiban);
@@ -152,6 +162,7 @@ export async function parseInternalScheduleMinutesXlsx(input: {
     }
     blocks.push(block);
   }
+  finishSection(false);
   if (!headerFound) return fatal('MISSING_HEADERS');
   if (!meetingDate) return fatal('NO_BASE_DATE');
   if (!blocks.length) return fatal('ZERO_BLOCKS');

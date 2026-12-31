@@ -185,7 +185,7 @@ describe('minutes notices by kind', () => {
     await deliverDScheduleMinutesNotice('internal-section', [
       { code: 'UNREADABLE_SECTION', seiban: null, cell: 'A5', rawText: '【外注組立】' }
     ], 'INTERNAL');
-    expect(mocks.deliver.mock.calls[0][0].body).toContain('A5 / 「【外注組立】」: 製番と部品の列を特定できず、この区分を読み飛ばしました');
+    expect(mocks.deliver.mock.calls[0][0].body).toContain('A5 / 「【外注組立】」: 製番と部品の列を特定できず、この区分で読み飛ばした行があります');
   });
 
   it('leaves production numbers outside the schedule out of the internal notice only', async () => {

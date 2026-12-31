@@ -84,16 +84,30 @@ describe('internal schedule minutes parser', () => {
     }
   );
 
-  it('does not warn when outsourced assembly supplies its own headers after a blank row', async () => {
+  it.each(['', '注記', '製番', '部品'])('does not count a preamble before the actual headers as skipped data (%s)', async (preamble) => {
     const { workbook, sheet } = fixture();
     sheet.addRow(['【外注組立】']);
-    sheet.addRow([]);
+    sheet.addRow(preamble ? [preamble] : []);
     sheet.addRow(['製番', '部品']);
     sheet.addRow(['ZX000001', '11/17']);
     const result = await parse(workbook);
     if (!result.ok) throw new Error(result.reason);
     expect(result.blocks[1]).toMatchObject({ seiban: 'ZX000001', partsCompleteDate: '2026-11-17' });
     expect(result.warnings).toEqual([]);
+  });
+
+  it('still warns once for skipped keys before a new table with different columns', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow(['注意事項']);
+    sheet.addRow([null, 'ＺＸ０００００１', '11/16']);
+    sheet.addRow([null, 'ZX000002', '11/17']);
+    sheet.addRow(['製番', '部品']);
+    sheet.addRow(['ZX000003', '11/18']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.slice(1).map((block) => block.seiban)).toEqual(['ZX000003']);
+    expect(result.warnings).toEqual([{ code: 'UNREADABLE_SECTION', seiban: null, cell: 'A5', rawText: '【外注組立】' }]);
   });
 
   it('does not infer a layout from a key merged into the first row from above', async () => {
