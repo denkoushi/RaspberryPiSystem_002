@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 
+import { summarizeMinutes } from './import-summary.js';
 import { parseInternalScheduleMinutesXlsx } from './parse-internal-schedule-minutes.js';
 import { makeOverDefaultBudgetZip } from '../../../lib/__tests__/zip-test-helpers.js';
 
@@ -61,7 +62,7 @@ describe('internal schedule minutes parser', () => {
       if (kind === 'partial before') sheet.addRow([null, null, null, null, null, null, '部品']);
       if (kind === 'hidden before') sheet.addRow(['製番', '部品']).hidden = true;
       if (kind === 'duplicate before') sheet.getCell('E3').value = '部品';
-      sheet.addRow([kind === 'other' ? '【別区分】' : '【外注組立】']);
+      const section = sheet.addRow([kind === 'other' ? '【別区分】' : '【外注組立】']);
       if (kind === 'no first key') sheet.addRow([null, '見出しのない行']);
       if (kind === 'hidden first key') sheet.addRow(['ZX000003']).hidden = true;
       sheet.addRow(['ZX000001', null, null, null, null, '11/17', '11/27']);
@@ -76,8 +77,24 @@ describe('internal schedule minutes parser', () => {
       const result = await parse(workbook);
       if (!result.ok) throw new Error(result.reason);
       expect(result.blocks.map((block) => block.seiban)).not.toContain('ZX000001');
+      expect(result.warnings).toEqual(kind === 'other' ? [] : [
+        { code: 'UNREADABLE_SECTION', seiban: null, cell: section.getCell(1).address, rawText: '【外注組立】' }
+      ]);
+      expect(summarizeMinutes(undefined, result.warnings).skipped).toBe(kind === 'other' ? 0 : 1);
     }
   );
+
+  it('does not warn when outsourced assembly supplies its own headers after a blank row', async () => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow([]);
+    sheet.addRow(['製番', '部品']);
+    sheet.addRow(['ZX000001', '11/17']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks[1]).toMatchObject({ seiban: 'ZX000001', partsCompleteDate: '2026-11-17' });
+    expect(result.warnings).toEqual([]);
+  });
 
   it('does not infer a layout from a key merged into the first row from above', async () => {
     const { workbook, sheet } = fixture();

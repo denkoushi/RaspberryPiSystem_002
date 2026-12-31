@@ -351,6 +351,8 @@
 
 検証場で同じ12冊を再解析し、既存3,012行の全項目が一致。追加58行は製番と日付を原本のセルと照合し、日付あり49行、完了・空欄9行が一致した。変更後は3,070行、日付一致2,667行、完了・空欄379行、未確定24行、誤読0行。4行構成の警告3件が先頭番号なしに変わり、警告は計71件。通知条件・登録規則・手入力の優先順位は変更せず、過去分の再取り込みは行わない。
 
+原本照合後のレビューで、外注組立の列を特定できずデータを読み飛ばすときは区分ごとに1件警告し、白丸の別表記（○・◯）も同じ条件で読むようにした。この追加分は合成ファイルで検証した。
+
 ## Context and Orientation
 
 このリポジトリは工場の Raspberry Pi 群を動かすシステムで、API は `apps/api`（Fastify と Prisma、DB は PostgreSQL）、画面は `apps/web`（React）にある。本番の API と DB は Pi5 上の Docker（`infrastructure/docker/docker-compose.server.yml`）で動く。生産日程は「CSV ダッシュボード」という仕組みで取り込まれ、ダッシュボード ID は `PRODUCTION_SCHEDULE_DASHBOARD_ID`（`apps/api/src/services/production-schedule/constants.ts`、値は `3f2f6b0e-6a1e-4c0b-9d0b-1a4f3f0d2a01`）。生産日程の 1 行は `CsvDashboardRow` で、製番は `rowData->>'FSEIBAN'` に入る。

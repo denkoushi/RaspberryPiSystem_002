@@ -66,7 +66,7 @@ export async function parseDScheduleMinutesXlsx(input: {
   }
   const seibanText = (cell: ExcelJS.Cell) => normalize(cellText(cell)).toUpperCase();
   // The first A cell is sometimes left blank or marked with a star or circle instead of 1.
-  const isMissingFirstNumber = (cell: ExcelJS.Cell) => ['', '★', '●', '〇'].includes(normalize(cellText(cell)));
+  const isMissingFirstNumber = (cell: ExcelJS.Cell) => ['', '★', '●', '〇', '○', '◯'].includes(normalize(cellText(cell)));
   const seibanPattern = /^([A-Z0-9]{8})(?=$|[\s(/])(.*)$/s;
   const aliasPattern = /^\s*\(([A-Z0-9]{8})\)$/;
   const shapeValid = (sheet: ExcelJS.Worksheet, row: number, col: number) => {

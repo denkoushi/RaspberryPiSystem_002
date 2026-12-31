@@ -51,6 +51,7 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   if (!selected) return fatal('MISSING_HEADERS');
   const { sheet } = selected;
   const compact = (cell: ExcelJS.Cell) => normalize(cellText(cell)).replace(/\s+/g, '');
+  const seibanText = (cell: ExcelJS.Cell) => normalize(cellText(cell)).toUpperCase();
   const seibanPattern = /^([A-Z0-9]{8})(?=$|[\s(])(.*)$/s;
   const sectionPattern = /^【.*】$/;
   const headersAt = (row: ExcelJS.Row) => {
@@ -70,7 +71,7 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   const continuesTable = (row: number, previous: Columns) => {
     if (row >= sheet.rowCount || sheet.getRow(row + 1).hidden) return false;
     const firstKey = sheet.getCell(row + 1, previous.seiban);
-    if (firstKey.master.address !== firstKey.address || !seibanPattern.test(normalize(cellText(firstKey)).toUpperCase())) return false;
+    if (firstKey.master.address !== firstKey.address || !seibanPattern.test(seibanText(firstKey))) return false;
     const matchesNearestHeader = (step: -1 | 1) => {
       for (let index = row + step; index >= 1 && index <= sheet.rowCount; index += step) {
         if (sectionPattern.test(compact(sheet.getCell(index, 1)))) return false;
@@ -93,23 +94,33 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   const meetingDate = b1 instanceof Date && Number.isFinite(b1.getTime()) ? b1.toISOString().slice(0, 10)
     : receivedAt ? (filenameMMDD ? dateFromMMDD(filenameMMDD, receivedAt) : null) ?? selected.date : null;
   let headerFound = false;
+  let pendingSection: ExcelJS.Cell | undefined;
   for (let row = 1; row <= sheet.rowCount; row++) {
     const current = sheet.getRow(row);
     if (current.hidden) continue;
     const { seiban, parts } = headersAt(current);
     if (seiban && parts) {
+      pendingSection = undefined;
       columns = { seiban, parts };
       headerFound = true;
       continue;
     }
-    const section = compact(sheet.getCell(row, 1));
+    const sectionCell = sheet.getCell(row, 1);
+    const section = compact(sectionCell);
     if (sectionPattern.test(section)) {
-      if (section !== '【外注組立】' || !columns || !continuesTable(row, columns)) columns = undefined;
+      const outsourced = section === '【外注組立】';
+      if (!outsourced || !columns || !continuesTable(row, columns)) columns = undefined;
+      pendingSection = outsourced && !columns ? sectionCell : undefined;
       continue;
+    }
+    // Wait for a skipped row: a section may be empty or provide its own headers.
+    if (pendingSection && current.hasValues) {
+      warn('UNREADABLE_SECTION', null, pendingSection);
+      pendingSection = undefined;
     }
     if (!columns || !meetingDate) continue;
     const seibanCell = sheet.getCell(row, columns.seiban);
-    const text = normalize(cellText(seibanCell)).toUpperCase();
+    const text = seibanText(seibanCell);
     if (!text) continue;
     if (formulaWithoutResult(seibanCell)) { warn('FORMULA_NO_RESULT', null, seibanCell); continue; }
     const match = text.match(seibanPattern);

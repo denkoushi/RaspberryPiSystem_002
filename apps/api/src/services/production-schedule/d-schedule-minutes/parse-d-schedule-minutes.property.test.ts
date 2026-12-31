@@ -6,7 +6,7 @@ import { parseDScheduleMinutesXlsx } from './parse-d-schedule-minutes.js';
 
 it('reads a circle as the first row only when the other three numbers and all four keys agree', async () => {
   await fc.assert(fc.asyncProperty(
-    fc.constantFrom('●', '〇'), fc.integer({ min: 0, max: 3 }), fc.integer({ min: 0, max: 3 }),
+    fc.constantFrom('●', '〇', '○', '◯'), fc.integer({ min: 0, max: 3 }), fc.integer({ min: 0, max: 3 }),
     async (mark, wrongNumber, wrongKey) => {
       const { workbook, sheet, start } = buildWorkbook();
       sheet.getCell(start, 1).value = mark;
