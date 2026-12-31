@@ -1,9 +1,13 @@
+import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
 import * as fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 
 import { group } from '../../planningBoardSeibanGroups';
 import { alternatePartKey } from '../planningBoardAlternateOrder';
-import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward } from '../planningBoardGanttLayout';
+import { forwardQueueWindow } from '../planningBoardForwardQueue';
+import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
+import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
+import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
 import { workClock } from './clock';
 
@@ -403,4 +407,143 @@ it('rebuilds replaced lanes and ids within twice the node count of a fresh index
   items[3]!.alternateRank = 0;
   items[12]!.effectiveResourceCd = '305';
   check(create({ ...small.options, items }, small));
+});
+
+function compareQueries({ index, options }: ReturnType<typeof create>) {
+  const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time,
+    options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(key)));
+  const { start, end, completedOnly } = layout;
+  expect(index.bounds()).toMatchObject({ start, end, completedOnly });
+  const shown = planningBoardVisibleBars(layout);
+  const all = layout.groups.flatMap(group => group.rows.flatMap(row => row.bars));
+  const saved = layout.forwardQueue ?? all;
+  const local = (bar: GanttBar) => bar.alternateIndex == null ? bar : { ...bar, alternateIndex:
+    saved.filter(other => other.resource === bar.resource && other.alternateIndex! < bar.alternateIndex!).length };
+  for (const resource of new Set([...options.resources, ...saved.map(bar => bar.resource)])) {
+    const row = layout.groups.find(g => g.resource === resource)?.rows[0];
+    const bars = row?.bars ?? [], members = saved.filter(bar => bar.resource === resource);
+    const late = bars.filter(bar => bar.tone === 'late');
+    expect(index.lastEnd(resource).end).toBe(bars.length ? Math.max(...bars.map(bar => bar.end!)) : undefined);
+    expect(index.lateCount(resource).count).toBe(late.length);
+    let after = -1;
+    for (const expected of late) {
+      const result = index.nextLate(resource, after);
+      after = bars.indexOf(expected);
+      expect(result.position).toBe(after);
+      expect(result.bar).toStrictEqual(local(expected));
+    }
+    expect(index.nextLate(resource, after).bar).toBeUndefined();
+    const window = (from: number, to: number) => {
+      const result = index.markedWindow(resource, from, to);
+      expect(result.bars).toStrictEqual(bars.filter(b => from < to && b.start! < to && (b.end! > from || b.start! >= from)).map(local));
+      expect(result.connectors).toStrictEqual((row?.connectors ?? []).filter(c => from < to && c.start < to && c.end > from));
+    };
+    window(-Infinity, Infinity);
+    window(start, start);
+    for (const b of bars) {
+      window(b.start!, b.start! + 1e-6);
+      window(b.end! - 1e-6, b.end!);
+      window(b.end!, b.end! + 1e-6);
+      window(b.start!, b.start!);
+    }
+    for (const c of row?.connectors ?? []) window(c.start, c.end);
+    const queue = members.length ? forwardQueueWindow(layout, members[0]!).map(({ bar, position }) => ({ bar: local(bar), position })) : [];
+    expect(index.queueSize(resource)).toBe(queue.length);
+    expect(index.queueSlice(resource, 0, queue.length + 1).entries).toStrictEqual(queue);
+    expect(index.queueSlice(resource, 1, 3).entries).toStrictEqual(queue.slice(1, 4));
+    for (const { bar, position } of queue) {
+      expect(index.queuePosition(resource, bar.item.itemId).position).toBe(position);
+      expect(index.item(bar.item.itemId).bar).toStrictEqual(bar);
+    }
+    expect(index.queuePosition(resource, 'absent').position).toBeUndefined();
+  }
+  expect(index.item('absent').bar).toBeUndefined();
+  expect(index.lateCount().count).toBe(layout.lateCount);
+  for (const key of new Set([...options.items.map(item => item.fseiban), 'absent'])) {
+    const seiban = index.seiban(key);
+    const match = (bar: GanttBar) => bar.item.kind !== 'test' && bar.item.fseiban === key;
+    expect(seiban.bars).toStrictEqual(all.filter(match).map(local));
+    expect(seiban.forwardQueue).toStrictEqual(layout.forwardQueue?.filter(match).map(local));
+  }
+  for (const resource of [undefined, '021+022', ...machines]) {
+    expect(index.seibanStarts(resource).starts).toEqual(planningBoardSeibanStarts(shown, resource));
+  }
+}
+
+it.each(['cutting', 'grinding', 'all'] as const)('matches marked rows and queries through edits and undo in %s', category => {
+  fc.assert(fc.property(fc.integer(), fc.constantFrom(1, 2, 4), fc.array(fc.nat(100000), { minLength: 16, maxLength: 16 }),
+    (seed, count, edits) => {
+      const options = seeded(seed, category, count);
+      const items = options.items.map((item, i) => ({
+        ...item, originalDueDate: i % 4 ? item.originalDueDate : null,
+        ...(i % 5 === 0 ? { standardHoursMissing: true, requiredMinutesKnown: false, requiredMinutes: null } : {})
+      }));
+      let state = create({ ...options, items, now: new Date('2026-12-26T23:59:45+09:00') });
+      const first = state;
+      compareQueries(first);
+      state = create(modify(state.options, 18, 0), state);
+      compareQueries(state);
+      for (const n of edits) {
+        state = create(modify(state.options, n % 31, n), state);
+        compareQueries(state);
+      }
+      compareQueries(first);
+    }), { seed: 621, numRuns: 8 });
+});
+
+it('handles mark-only rows, pending slots, mounted heads, exact breaks and empty boards', () => {
+  const missing = { ...row(0), requiredMinutesKnown: false, requiredMinutes: null, standardHoursMissing: true };
+  const mounted = { ...piece(1), mountedResourceCd: '021', entered: true, countingStartedAt: '2026-12-25T17:50:00+09:00' };
+  const waiting = { ...row(2, '022'), fhincd: mounted.fhincd, processOrder: '20', originalDueDate: null };
+  const pending = { ...row(3), arrived: false };
+  for (const arrivalFilterEnabled of [false, true]) {
+    for (const items of [[missing, { ...missing, itemId: 'other', originalDueDate: null }], [missing, mounted, waiting, pending], [pending]]) {
+      compareQueries(create({ ...board(items), arrivalFilterEnabled, testBars: [testBar('021')] }));
+    }
+  }
+  const mixed = Array.from({ length: 50 }, (_, i) => i % 7 === 6 ? { ...row(i), originalDueDate: null } :
+    { ...missing, itemId: 'missing' + i, fhincd: 'M' + i, alternateRank: i, originalDueDate: i % 2 ? '2026-12-21' : '2027-01-03' });
+  compareQueries(create(board(mixed)));
+  compareQueries(create(board([])));
+  compareQueries(create(board([{ ...row(0), isCompleted: true }])));
+  const items = Array.from({ length: 128 }, (_, i) => ({ ...row(i), requiredMinutes: 15 + i % 3,
+    originalDueDate: i % 3 ? '2026-12-27' : '2026-12-26' }));
+  compareQueries(create({ ...board(items), now: new Date('2026-12-26T08:00:00+09:00') }));
+});
+
+function queryCosts(length: number) {
+  const items = Array.from({ length }, (_, i) => ({
+    ...piece(i), fseiban: 'S' + i, unitRequiredMinutes: 15, orderPinned: i % 17 === 0,
+    originalDueDate: i % 2 ? '2026-12-26' : '2027-01-10'
+  }));
+  const options = { ...board([...items, row(length, '022')]), dailyHoursByResource: { '021': 24 as const },
+    alternatePartKeys: [1, 2, 3, 4].map(i => alternatePartKey(items[length - i]!, '021')) };
+  let state = create(options);
+  function sample() {
+    const { index } = state;
+    const from = jstDay(state.options.now!) + (length / 2 + 0.5) / 96;
+    const key = '021', id = items[length / 2]!.itemId;
+    const costs = [index.lateCount(key), index.lateCount(), index.nextLate(key, length / 2), index.bounds(),
+      index.lastEnd(key), index.markedWindow(key, from, from + 0.25), index.queuePosition(key, id),
+      index.queueSlice(key, length / 2, 6), index.item(id)];
+    expect(index.queueSize(key)).toBe(index.size(key));
+    return costs.reduce(([nodes, bars], { stats }) => [nodes + stats.nodes, bars + stats.bars], [0, 0]);
+  }
+  sample();
+  const samples = [];
+  for (const [i, patch] of [[40, { alternateRank: 100.5 }], [80, { alternateRank: -1 }],
+    [120, { effectiveResourceCd: '022' }], [160, { isCompleted: true }]] as const) {
+    const next = state.options.items.slice();
+    next[i] = { ...next[i]!, ...patch };
+    state = create({ ...state.options, items: next }, state);
+    samples.push(sample());
+  }
+  state = create(modify(state.options, 18, 0), state);
+  samples.push(sample());
+  return samples;
+}
+
+it('keeps query node and bar costs below 2.5x after each edit and clock tick at 4x length', () => {
+  const small = queryCosts(2000), large = queryCosts(8000);
+  large.forEach((sample, i) => sample.forEach((value, j) => expect(value).toBeLessThan(2.5 * small[i]![j]!)));
 });

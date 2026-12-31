@@ -15,7 +15,9 @@ export type Board = {
   stored: Compare; now: number;
 };
 type Picked = { tree: Tree; rank: number };
-type Recorded = Run & { offset: number; through: number };
+export type Scheduled = Run & { offset: number };
+type Recorded = Scheduled & { through: number };
+type Request = Query | { runs: Scheduled[] };
 
 function mounted(lane: Lane) {
   const head = lane.raw?.counting;
@@ -89,7 +91,7 @@ type State = {
   runs: Recorded[]; recorded: Map<Tree, Recorded>;
 };
 type Gate = { end: number; turn: number; remaining: number; index: number };
-type Read = (resource: string, query: Query, cost: Stats, bars: IndexedBar[]) => void;
+type Read = (resource: string, query: Request, cost: Stats, bars: IndexedBar[]) => void;
 
 function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<string, Read>): Read {
   let stats = initial, progress = 0;
@@ -219,12 +221,17 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
       }
     }
   }
-  function read(resource: string, query: Query, cost: Stats, bars: IndexedBar[]) {
+  function read(resource: string, query: Request, cost: Stats, bars: IndexedBar[]) {
     stats = cost;
     const state = byResource.get(resource)!;
     const { lane, runs, recorded } = state;
     const emit = (run: Recorded, request: Query) =>
       expand(lane.machine, lane.raw?.counting, run, run.offset, request, stats, bars);
+    if ('runs' in query) {
+      ensure(state, () => false);
+      for (const run of runs) query.runs.push(run);
+      return;
+    }
     if ('ranks' in query) {
       const requested = new Map<Recorded, Set<number>>();
       for (const rank of query.ranks) {
@@ -266,7 +273,7 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
 
 export function reader(board: Board) {
   const cache = new Map<string, Read>(), complete = new Map<string, Read>();
-  return (resource: string, request: Query, stats: Stats) => {
+  return (resource: string, request: Request, stats: Stats) => {
     const target = board.lanes.get(resource);
     const bars: IndexedBar[] = [];
     if (!target?.tree) return bars;
@@ -276,7 +283,8 @@ export function reader(board: Board) {
     if (saved) saved(resource, request, stats, bars);
     else if (!target.tree.waits && !mounted(target)) {
       const run = { tree: target.tree, rank: 0, start: working(target.machine, board.now) };
-      expand(target.machine, target.raw?.counting, run, 0, request, stats, bars);
+      if ('runs' in request) request.runs.push({ ...run, offset: 0 });
+      else expand(target.machine, target.raw?.counting, run, 0, request, stats, bars);
     } else {
       const lanes = sources(board, resource);
       const key = JSON.stringify(lanes.map(lane => lane.machine.resource));
