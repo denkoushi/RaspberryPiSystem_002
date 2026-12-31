@@ -84,19 +84,21 @@ describe('internal schedule minutes parser', () => {
     }
   );
 
-  it.each(['', '注記', '製番', '部品', '２０２６１１１７'])('does not count a preamble before the actual headers as skipped data (%s)', async (preamble) => {
-    const { workbook, sheet } = fixture();
-    sheet.addRow(['【外注組立】']);
-    sheet.addRow(preamble ? [preamble] : []);
-    sheet.addRow(['製番', '部品']);
-    sheet.addRow(['ZX000001', '11/17']);
-    const result = await parse(workbook);
-    if (!result.ok) throw new Error(result.reason);
-    expect(result.blocks[1]).toMatchObject({ seiban: 'ZX000001', partsCompleteDate: '2026-11-17' });
-    expect(result.warnings).toEqual([]);
-  });
+  it.each(['', '注記', '製番', '部品', '２０２６１１１７', 'REMARKS', '1234567', '20261117 納入', '20231106', '20291106'])(
+    'does not count a preamble before the actual headers as skipped data (%s)', async (preamble) => {
+      const { workbook, sheet } = fixture();
+      sheet.addRow(['【外注組立】']);
+      sheet.addRow(preamble ? [preamble] : []);
+      sheet.addRow(['製番', '部品']);
+      sheet.addRow(['ZX000001', '11/17']);
+      const result = await parse(workbook);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.blocks[1]).toMatchObject({ seiban: 'ZX000001', partsCompleteDate: '2026-11-17' });
+      expect(result.warnings).toEqual([]);
+    }
+  );
 
-  it.each(['1234567', 'ＺＸ００００１', '20260230', '12345678'])('warns without importing a possible skipped key (%s)', async (key) => {
+  it.each(['1234567', 'ＺＸ００００１', '20260230', '12345678', '20261117'])('warns without importing a possible skipped key (%s)', async (key) => {
     const { workbook, sheet } = fixture();
     sheet.addRow(['【外注組立】']);
     sheet.addRow([key, null, null, null, null, '11/16']);
@@ -106,6 +108,16 @@ describe('internal schedule minutes parser', () => {
     if (!result.ok) throw new Error(result.reason);
     expect(result.blocks.slice(1).map((block) => block.seiban)).toEqual(['ZX000002']);
     expect(result.warnings).toEqual([{ code: 'UNREADABLE_SECTION', seiban: null, cell: 'A5', rawText: '【外注組立】' }]);
+  });
+
+  it.each(['20231105', '20291107'])('does not treat an isolated number outside the meeting date window as a note (%s)', async (key) => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow([key]);
+    sheet.addRow(['製番', '部品']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.warnings.map((warning) => warning.code)).toEqual(['UNREADABLE_SECTION']);
   });
 
   it('still warns once for skipped keys before a new table with different columns', async () => {

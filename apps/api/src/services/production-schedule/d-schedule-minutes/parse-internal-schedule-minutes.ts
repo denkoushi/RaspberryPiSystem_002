@@ -52,20 +52,18 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   const { sheet } = selected;
   const compact = (cell: ExcelJS.Cell) => normalize(cellText(cell)).replace(/\s+/g, '');
   const seibanPattern = /^([A-Z0-9]{8})(?=$|[\s(])(.*)$/s;
-  const isSectionKey = (cell: ExcelJS.Cell, purpose: 'inherit' | 'warn') => {
-    if (cell.master.address !== cell.address) return false;
-    const text = seibanText(cell);
-    if (purpose === 'warn') {
-      // A short key can signal a skipped row, but never proves the column layout.
-      if (/^[A-Z0-9]{7}$/.test(text)) return true;
-      // A calendar date in a note is not evidence that a product row was skipped.
-      const ymd = text.match(/^(\d{4})(\d{2})(\d{2})$/);
-      if (ymd && meetingDate) {
-        const date = calendarDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
-        if (date && plausibleDate(date, meetingDate)) return false;
-      }
+  const sectionCellText = (cell: ExcelJS.Cell) => cell.master.address === cell.address ? seibanText(cell) : '';
+  const isSectionKey = (text: string, purpose: 'inherit' | 'warn', hasOtherValue = false) => {
+    const key = seibanPattern.exec(text)?.[1];
+    if (purpose === 'inherit') return Boolean(key);
+    // A short identifier or a date-like number needs a second value to suggest a skipped data row.
+    if (!key) return hasOtherValue && /^[A-Z0-9]{7}$/.test(text) && /\d/.test(text);
+    const ymd = key.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (ymd && meetingDate) {
+      const date = calendarDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+      if (date && plausibleDate(date, meetingDate)) return hasOtherValue;
     }
-    return seibanPattern.test(text);
+    return true;
   };
   const sectionPattern = /^【.*】$/;
   const headersAt = (row: ExcelJS.Row) => {
@@ -85,7 +83,7 @@ export async function parseInternalScheduleMinutesXlsx(input: {
   const continuesTable = (row: number, previous: Columns) => {
     if (row >= sheet.rowCount || sheet.getRow(row + 1).hidden) return false;
     const firstKey = sheet.getCell(row + 1, previous.seiban);
-    if (!isSectionKey(firstKey, 'inherit')) return false;
+    if (!isSectionKey(sectionCellText(firstKey), 'inherit')) return false;
     const matchesNearestHeader = (step: -1 | 1) => {
       for (let index = row + step; index >= 1 && index <= sheet.rowCount; index += step) {
         if (sectionPattern.test(compact(sheet.getCell(index, 1)))) return false;
@@ -135,13 +133,15 @@ export async function parseInternalScheduleMinutesXlsx(input: {
       if (outsourced && !columns) pendingSection = { cell: sectionCell, hasContent: false, hasKey: false };
       continue;
     }
-    if (pendingSection && current.hasValues) {
-      pendingSection.hasContent = true;
+    if (pendingSection && !pendingSection.hasKey && current.hasValues) {
       // Recognize a possible data row for the warning only. Never infer column positions from it.
-      const sectionState = pendingSection;
+      const values: string[] = [];
       current.eachCell((cell) => {
-        if (isSectionKey(cell, 'warn')) sectionState.hasKey = true;
+        const text = sectionCellText(cell);
+        if (text) values.push(text);
       });
+      pendingSection.hasContent ||= values.length > 0;
+      pendingSection.hasKey = values.some((text) => isSectionKey(text, 'warn', values.length > 1));
     }
     if (!columns || !meetingDate) continue;
     const seibanCell = sheet.getCell(row, columns.seiban);
