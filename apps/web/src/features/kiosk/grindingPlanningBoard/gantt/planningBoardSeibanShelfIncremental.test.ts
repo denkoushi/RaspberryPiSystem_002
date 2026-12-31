@@ -1,14 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { planningBoardMachineIndex } from '../sortGrindingPlanningBoardItems';
 
-import { isNormalGanttBar } from './planningBoardGanttLayout';
+import { alternatePartKey } from './planningBoardAlternateOrder';
+import { buildPlanningBoardGanttLayout, drawnForwardBar, isNormalGanttBar } from './planningBoardGanttLayout';
+import { planningBoardGanttReads } from './planningBoardGanttReads';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
-import { buildPlanningBoardSeibanShelf } from './planningBoardSeibanShelfData';
+import { buildPlanningBoardSeibanShelf, readShelfColumn } from './planningBoardSeibanShelfData';
 import { planningBoardSeibanStarts, sortPlanningBoardSeibans, updateSeibanShelf } from './usePlanningBoardSeibanShelf';
 
 import type { GanttBar, GanttLayout, GanttRow } from './planningBoardGanttLayout';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+
+vi.setConfig({ testTimeout: 60_000 });
 
 type Input = Parameters<typeof updateSeibanShelf>[0];
 const item = (id: number, seiban: number): GrindingPlanningBoardItem => ({
@@ -36,6 +40,52 @@ function full(input: Input) {
 }
 
 describe('updateSeibanShelf', () => {
+  it('matches the layout projection for seeded shelves with split units, completions and padded names', () => {
+    const resources = ['021', '022', '305'], seibanOrder = ['A', ' A ', 'B'];
+    let seed = 1701;
+    const pick = (n: number) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+    for (let board = 0; board < 30; board++) {
+      const pieces = Array.from({ length: 18 + pick(16) }, (_, i): GrindingPlanningBoardItem => ({
+        ...item(i, 1), fseiban: seibanOrder[i < 3 ? i : pick(3)]!, productNo: 'N', fhincd: 'P' + pick(4),
+        originalResourceCd: resources[i < 3 ? 0 : pick(3)]!, originalDueDate: pick(2) ? '2026-11-02' : '2026-11-15',
+        pieceId: 'u' + i, piecePosition: i + 1, parentItemId: 'lot' + i, sourceRowId: 's' + i, itemRevision: 'r1',
+        requiredMinutesKnown: true, requiredMinutes: 1 + pick(600), unitRequiredMinutes: 31, alternateRank: pick(20),
+        ops: [{ opNo: 1, minutes: 10 }, { opNo: 2, minutes: 21 }], arrived: i !== 1 && (i < 3 || !!pick(4)), entered: i > 2 && !pick(4)
+      }));
+      const halves = [1, 2].map(op => ({ ...pieces[0]!, itemId: 'split' + op, opRange: { fromOpNo: op, toOpNo: op },
+        effectiveResourceCd: resources[op - 1]! }));
+      const done = { ...pieces.pop()!, isCompleted: true };
+      const items = [...halves, ...pieces.slice(1)], completedAll = [done];
+      for (const arrivalFilterEnabled of [false, true]) {
+        const layout = buildPlanningBoardGanttLayout({ items, resources, seibanOrder, allocation: 'alternate', view: 'resource',
+          dailyHoursByResource: {}, today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode: 'forward',
+          arrivalFilterEnabled, alternatePartKeys: items.map(value => alternatePartKey(value, '021')) });
+        const reads = planningBoardGanttReads(layout)!;
+        const visible = layout.groups.flatMap(group => group.rows[0]!.bars.filter(b => !b.arrivalPending && drawnForwardBar(b)));
+        for (const resource of [...resources, '021+022', undefined]) {
+          expect([...reads.seibanStarts(resource).starts]).toEqual([...planningBoardSeibanStarts(visible, resource)]);
+        }
+        for (const key of [...seibanOrder, 'absent']) {
+          const expected = layout.forwardQueue?.filter(b => b.item.kind !== 'test' && b.item.fseiban.trim() === key.trim());
+          const result = reads.seiban(key).forwardQueue;
+          expect(result).toStrictEqual(expected);
+          result?.pop();
+          expect(reads.seiban(key).forwardQueue).toStrictEqual(expected);
+        }
+        for (const enteredOnly of [false, true]) {
+          const input: Input = { layout, items, resources, seibanOrder, visibleSeibans: reads.seibanStarts().starts,
+            category: 'grinding', enteredOnly, includeAllSeibans: true, completedAll, blinking: new Set([done.itemId]) };
+          const base = updateSeibanShelf({ ...input, reads });
+          const columns = base.columns.map(column => readShelfColumn(column, reads));
+          expect(columns).toStrictEqual(updateSeibanShelf(input).columns);
+          for (const column of columns) expect(readShelfColumn(column, reads)).toBe(column);
+          const tick = { ...layout, now: layout.now! + 1 / 1440 };
+          expect(updateSeibanShelf({ ...input, layout: tick, reads: planningBoardGanttReads(tick) }, base).columns).toBe(base.columns);
+        }
+      }
+    }
+  });
+
   it('matches a full shelf across 400 seeded board changes', () => {
     let seed = 1701;
     const random = (limit: number) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % limit;

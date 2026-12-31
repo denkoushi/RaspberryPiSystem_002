@@ -4,6 +4,8 @@ import type { GanttBar, GanttRow } from './planningBoardGanttLayout';
 import type { GanttReads } from './planningBoardGanttReads';
 
 export const MINUTES_PER_DAY = 1440;
+/** Day values are fractions of a day; this is one millisecond. */
+export const ONE_MS_IN_DAYS = 1 / 86_400_000;
 
 export type DayGoal = {
   time: number;
@@ -19,7 +21,7 @@ function goalWindow(reads: GanttReads, resource: string, time: number) {
   if (!Number.isFinite(time)) return [];
   const { start } = reads.bounds();
   // Windows are half-open, but the goal includes both endpoints and zero-length marks.
-  const to = time + 1 / 86_400_000;
+  const to = time + ONE_MS_IN_DAYS;
   for (let span = 1; ; span *= 8) {
     const bars = reads.markedWindow(resource, time - span, to).bars;
     if (time - span <= start || bars.some(bar => bar.start != null && bar.start <= time && (bar.start >= time - span || bar.end! >= time))) return bars;

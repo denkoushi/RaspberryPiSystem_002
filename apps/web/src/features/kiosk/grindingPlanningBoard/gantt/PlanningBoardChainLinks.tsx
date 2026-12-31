@@ -18,7 +18,7 @@ export type ChainLinkGeometry = {
   content: RefObject<HTMLDivElement | null>;
   layout: GanttLayout;
   rowElements: RefObject<Map<string, HTMLDivElement>>;
-  barRows: ReadonlyMap<string, string>;
+  barRows: Pick<ReadonlyMap<string, string>, 'get'>;
   labelWidth: number;
   dayWidth: number;
   viewportWidth: number;

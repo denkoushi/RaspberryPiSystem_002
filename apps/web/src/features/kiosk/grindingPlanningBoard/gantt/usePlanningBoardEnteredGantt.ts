@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { placedForwardBar, type LayoutReads } from './planningBoardGanttReads';
+import { laneBars, placedForwardBar, type LayoutReads } from './planningBoardGanttReads';
 import { isOverSeibanShelf } from './planningBoardShelfReturnContext';
 import { useLatestCallback } from './useLatestCallback';
 
@@ -21,7 +21,7 @@ function enteredSelection(reads: LayoutReads, resources: readonly string[], sele
 }
 
 function enteredVisibleIds(reads: LayoutReads, resource: string) {
-  const bars = reads.markedWindow(resource, -Infinity, Infinity).bars.filter(bar => placedForwardBar(bar) && eligible(bar)).sort(byStart);
+  const bars = laneBars(reads, resource).filter(bar => placedForwardBar(bar) && eligible(bar)).sort(byStart);
   return bars.length ? bars.map(bar => bar.item.itemId) : undefined;
 }
 

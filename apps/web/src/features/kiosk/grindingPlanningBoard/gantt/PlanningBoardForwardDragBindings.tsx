@@ -1,6 +1,7 @@
 import { memo, useMemo, useSyncExternalStore } from 'react';
 
 import { PlanningBoardForwardGanttRow } from './PlanningBoardForwardGanttRow';
+import { laneItem } from './planningBoardGanttReads';
 
 import type { ForwardDragPreview } from './PlanningBoardForwardGanttRow';
 import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
@@ -47,8 +48,9 @@ export const PlanningBoardForwardRowBinding = memo(function PlanningBoardForward
     resource: string | null | undefined;
     folded: boolean;
   }) {
-  const { row } = rowProps;
-  const barIds = useMemo(() => new Set(row.bars.map((bar) => bar.item.itemId)), [row.bars]);
+  const { row, machine } = rowProps;
+  const barIds = useMemo(() => machine ? { has: (id: string) => !!laneItem(machine.reads, id, machine.resource) }
+    : new Set(row.bars.map(bar => bar.item.itemId)), [row, machine]);
   const draggedItemId = useSyncExternalStore(store.subscribeOrigin, () => {
     const id = effectivePreview(store, fallback)?.bar.item.itemId;
     return id != null && barIds.has(id) ? id : null;

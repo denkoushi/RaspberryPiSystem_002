@@ -5,6 +5,7 @@ import { isMacEnvironment } from '../../../../lib/client-key/resolver';
 import { pageZoom } from '../pageZoom';
 
 import { DAY_MS, jstDayToMs } from './planningBoardGanttLayout';
+import { headShift, shiftGanttReads, type LayoutReads } from './planningBoardGanttReads';
 import { useLatestCallback } from './useLatestCallback';
 
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
@@ -18,23 +19,15 @@ type Preview = { resource: string; delta: number };
 /** Moves every bar of one machine's lane by `delta` days while the mounted head is being right-dragged. */
 export function previewHeadShift(layout: GanttLayout, resource: string, delta: number): GanttLayout {
   if (!delta) return layout;
-  const move = <T extends { start: number; end: number }>(span: T): T => ({ ...span, start: span.start + delta, end: span.end + delta });
-  let start = layout.start, end = layout.end;
-  const moved = new Map<string, GanttBar>();
-  const groups = layout.groups.map((group) => group.resource !== resource ? group : {
-    ...group, rows: group.rows.map((row) => ({
-      ...row, connectors: row.connectors.map(move), bars: row.bars.map((bar) => {
-        if (bar.start == null || bar.end == null) return bar;
-        start = Math.min(start, Math.floor(bar.start + delta));
-        end = Math.max(end, Math.ceil(bar.end + delta));
-        const next = { ...bar, start: bar.start + delta, end: bar.end + delta, segments: bar.segments?.map(move),
-          setupSegments: bar.setupSegments?.map(move), opSegments: bar.opSegments?.map(move) };
-        moved.set(bar.item.itemId, next);
-        return next;
-      })
-    }))
+  const { move, moveBar, moved, bounds } = headShift(delta);
+  let range = { start: layout.start, end: layout.end };
+  const groups = layout.groups.map(group => group.resource !== resource ? group : {
+    ...group, rows: group.rows.map(row => {
+      range = bounds(range, row.bars, layout.today);
+      return { ...row, connectors: row.connectors.map(move), bars: row.bars.map(moveBar) };
+    })
   });
-  return { ...layout, groups, start, end: Math.min(layout.today + 400, end),
+  return { ...layout, groups, ...range,
     forwardQueue: layout.forwardQueue?.map(bar => bar.arrivalPending ? bar : moved.get(bar.item.itemId) ?? bar) };
 }
 
@@ -45,16 +38,25 @@ function cancelOnBlur(cancel: () => void) {
 }
 
 /** The layout with the dragged lane moved; call before the layout is used for sizes. */
-export function usePlanningBoardHeadShiftPreview(sourceLayout: GanttLayout) {
+export function usePlanningBoardHeadShiftPreview(sourceLayout: GanttLayout, sourceReads?: LayoutReads) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const drag = useRef<HeadShift | null>(null);
-  const layout = useMemo(() => preview ? previewHeadShift(sourceLayout, preview.resource, preview.delta) : sourceLayout, [sourceLayout, preview]);
+  const resource = preview?.resource, delta = preview?.delta;
+  const reads = useMemo(() => sourceReads && resource != null && delta
+    ? shiftGanttReads(sourceReads, resource, delta, sourceLayout.today) : sourceReads,
+  [sourceReads, resource, delta, sourceLayout.today]);
+  const layout = useMemo(() => {
+    if (!preview?.delta) return sourceLayout;
+    if (!reads) return previewHeadShift(sourceLayout, preview.resource, preview.delta);
+    const { start, end } = reads.bounds();
+    return { ...sourceLayout, start, end };
+  }, [sourceLayout, preview, reads]);
   const cancel = useLatestCallback(() => {
     drag.current = null;
     setPreview(null);
   });
   useEffect(() => cancelOnBlur(cancel), [cancel]);
-  return { layout, drag, setPreview, cancel };
+  return { layout, reads, drag, setPreview, cancel };
 }
 
 /** Right button, or control+click, which macOS treats as a right click. */

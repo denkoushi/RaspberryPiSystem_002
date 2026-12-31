@@ -1,21 +1,34 @@
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import * as fc from 'fast-check';
+import { createElement } from 'react';
 import { expect, it, vi } from 'vitest';
 
+import { DScheduleMinutesContext } from '../../../productionSchedule/DScheduleMinutesContext';
+import { PlanningBoardNonconformitiesContext } from '../../planningBoardNonconformities';
 import { group } from '../../planningBoardSeibanGroups';
+import { firstLaterBar, forwardLaterQueue } from '../forwardLaterQueue';
 import { alternatePartKey } from '../planningBoardAlternateOrder';
-import { countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
+import { CHIP_LINE_HEIGHT, countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
 import { attachDayGoal, resolveDayGoal } from '../planningBoardDayGoal';
-import { forwardQueueWindow } from '../planningBoardForwardQueue';
+import { forwardDropInLane, machineDragLane } from '../planningBoardForwardDrop';
+import { PlanningBoardForwardGanttRow } from '../PlanningBoardForwardGanttRow';
+import { canReorderForwardBars, forwardQueueWindow } from '../planningBoardForwardQueue';
 import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
-import { nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoardLateCount, sameSchedule, scanGanttOrder, visitNextLate, type GanttReads } from '../planningBoardGanttReads';
+import { laneBars, nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoardLateCount, sameSchedule, scanGanttOrder, shiftGanttReads, visitNextLate, type GanttReads } from '../planningBoardGanttReads';
 import { planningBoardSendOutRows } from '../planningBoardLateStars';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
+import { PlanningBoardNonconformityMarksProvider } from '../planningBoardNonconformityMarks';
+import { buildSingleResourceWindows, foldSingleResourceRows } from '../planningBoardSingleResourceWindows';
+import { planningBoardTestBarInsertionSlots } from '../planningBoardTestBarInsertion';
+import { usePlanningBoardBarLocations } from '../usePlanningBoardBarLocations';
 import { usePlanningBoardEnteredGantt } from '../usePlanningBoardEnteredGantt';
 import { previewHeadShift } from '../usePlanningBoardHeadShift';
+import { usePlanningBoardRemovedChipHeight } from '../usePlanningBoardRemovedChipHeight';
 import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 import { sendOutBars } from '../usePlanningBoardSendOut';
+import { usePlanningBoardDragPreview } from '../usePlanningBoardSharedDrag';
+import { foldedDragLane, foldedLane, foldedSelections, mountedFoldedRows, useMachineRows, useRowSelections, useSharedFoldedRows } from '../useSharedFoldedRows';
 
 import { workClock } from './clock';
 
@@ -427,6 +440,179 @@ it('rebuilds replaced lanes and ids within twice the node count of a fresh index
   check(create({ ...small.options, items }, small));
 });
 
+it.each([1, 2, 4])('matches full rows, heights, selection, continuations, links and drop targets at scale %i', scale => {
+  fc.assert(fc.property(fc.nat(), fc.integer({ min: 200, max: 1350 }), (seed, width) => {
+    const options = seeded(seed, 'cutting', 2);
+    const pauses = (key: string) => !options.runsThroughBreaks?.has(key);
+    const hours = (key: string) => options.dailyHoursByResource[key] ?? 8;
+    const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time, hours(key), pauses(key)));
+    const reads = planningBoardGanttReads(layout)!;
+    const group = layout.groups[seed % 2]!, resource = group.resource!, source = group.rows[0]!;
+    const start = nextWorkingStart(layout.now!, hours(resource), pauses(resource));
+    const windows = buildSingleResourceWindows(start, start + 12, scale, hours(resource), pauses(resource));
+    const dayWidth = width / (scale === 1 ? 0.25 : scale);
+    const expected = foldSingleResourceRows(source, windows, dayWidth);
+    const lane = foldedLane(reads, resource, windows, dayWidth);
+    const chipsByPart = new Map(source.bars.map(bar => [bar.partKey, [{ resourceCd: resource, rowId: 'r', isCompleted: false }]]));
+    const placementByPart = new Map();
+    const linkBars = source.bars.filter((_, i) => i % 4 === 0);
+    const selected = new Set([...linkBars.map(bar => bar.item.itemId), 'absent']);
+    const hook = renderHook(() => {
+      const foldedRows = useSharedFoldedRows(group.rows, windows, [], dayWidth, lane);
+      const groups = [{ ...group, rows: [...foldedRows.values()].map(entry => entry.members) }];
+      const common = { groups, foldedRows, layoutStart: start, dayWidth };
+      const { lines } = usePlanningBoardRemovedChipHeight({ ...common, forward: true, chipsByPart, placementByPart, shelfShown: false });
+      const links = usePlanningBoardBarLocations({ ...common, lane, linkBars, needAllLocations: false, pieceLinks: true });
+      return { foldedRows, lines, ...links };
+    });
+    const { foldedRows, lines, barRows, barLocations, firstLocation } = hook.result.current;
+    const keys = foldedSelections(lane, selected);
+    const nearby = new Set([expected[seed % expected.length]!.key]);
+    const ids = new Set(expected.filter(row => nearby.has(row.key)).flatMap(row => row.bars.map(bar => bar.item.itemId)));
+    expect(mountedFoldedRows(foldedRows, nearby, lane)).toEqual(new Set([...nearby,
+      ...expected.filter(row => row.bars.some(bar => ids.has(bar.item.itemId))).map(row => row.key)]));
+    const drag = [...foldedRows.values()].map(entry => foldedDragLane(resource, entry));
+    const old = expected.map(row => row.bars.filter(bar => bar.item.kind === 'test' || !bar.item.standardHoursMissing));
+    const moving = new Set(selected);
+    const from = source.bars[0];
+    const firstRows = new Map<string, string>();
+    const arrivals = new Set<string>();
+    for (const [i, row] of expected.entries()) {
+      const entry = foldedRows.get(row.key)!;
+      expect(entry.row).toEqual(row);
+      expect(lines.get(entry.members)).toBe(layoutForwardRowChips(row.bars, chipsByPart, placementByPart, windows[i]!.start, dayWidth).lines);
+      expect(keys.get(row.key) ?? new Set()).toEqual(new Set(row.bars.map(b => b.item.itemId).filter(id => selected.has(id))));
+      for (const { item } of row.bars) if (!firstRows.has(item.itemId)) {
+        firstRows.set(item.itemId, row.key);
+        arrivals.add(row.key);
+      }
+      expect(drag[i]!.bars).toEqual(old[i]);
+      if (!from) continue;
+      const eligible = (bar: GanttBar) => bar !== from && bar.item.itemId !== from.item.itemId && !moving.has(bar.item.itemId);
+      const drop = forwardDropInLane(0, from, drag[i]!, drag, start, dayWidth, moving);
+      if (old[i]!.some(eligible)) {
+        const lanes = old.map((bars, j) => ({ ...drag[j]!, bars }));
+        expect(drop).toEqual(forwardDropInLane(0, from, lanes[i]!, lanes, start, dayWidth, moving));
+      } else {
+        const next = old.slice(i + 1).flat().find(eligible);
+        const target = next ?? old.slice(0, i).flat().filter(eligible).at(-1);
+        expect(drop).toEqual(target && canReorderForwardBars(from, target) ? { rowKey: row.key, resource, bar: target,
+          placement: next ? 'before' : 'after', left: 0, otherRow: true } : null);
+      }
+    }
+    expect([...new Set([...barLocations.values()].map(value => value.first.rowKey))]).toEqual([...arrivals]);
+    for (const bar of source.bars) {
+      const id = bar.item.itemId;
+      const locations = expected.flatMap((row, i) => row.bars.filter(b => b.item.itemId === id)
+        .map(b => ({ rowKey: row.key, start: windows[i]!.start, bar: b })));
+      expect(barRows.get(id)).toBe(firstRows.get(id));
+      expect(firstLocation(id)).toEqual(locations[0]);
+      if (locations.length && (bar.item.kind === 'piece' || selected.has(id))) {
+        expect(barLocations.get(id)).toEqual({ first: locations[0], last: locations.at(-1) });
+      }
+    }
+    hook.unmount();
+  }), { seed: 20261231, numRuns: 30 });
+});
+
+it('matches full machine rows, tags, stars, triangles, chip heights, selections, locations, drops and later queues', () => {
+  fc.assert(fc.property(fc.nat(), fc.integer({ min: 40, max: 1200 }), (seed, dayWidth) => {
+    const first = { ...row(100, '305'), requiredMinutes: 3000, lslhSurface: true };
+    const missing = (i: number) => ({ ...row(i, '407'), requiredMinutesKnown: false, requiredMinutes: null,
+      standardHoursMissing: true, lslhSurface: true });
+    const options = board([...seeded(seed, 'cutting', 2).items, first,
+      { ...row(101, '407'), fhincd: first.fhincd, processOrder: '20', lslhSurface: true },
+      row(102, '407'), missing(103), missing(104), { ...row(105, '305'), requiredMinutesKnown: false, requiredMinutes: null }]);
+    const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options),
+      (key, time) => nextWorkingStart(time, options.dailyHoursByResource[key] ?? 8, true));
+    const start = layout.start;
+    const filler = layout.groups.find(group => group.resource === '407')!.rows[0]!;
+    const early = filler.bars.find(bar => bar.item.itemId === 'i102')!;
+    const later = filler.bars.find(bar => bar.item.itemId === 'i101')!;
+    expect(early.start!).toBeLessThan(later.start!);
+    filler.bars = [...filler.bars.filter(bar => bar !== early), early];
+    expect(filler.bars.slice(-3, -1).map(bar => bar.item.itemId)).toEqual(['i103', 'i104']);
+    for (const group of layout.groups) group.rows[0]!.key = 'row-' + group.resource;
+    const reads = planningBoardGanttReads(layout)!;
+    const all = layout.groups.flatMap(group => group.rows[0]!.bars);
+    const chipsByPart = new Map(all.map(bar => [bar.partKey, [{ resourceCd: bar.resource, rowId: 'r', isCompleted: false }]]));
+    const placementByPart = new Map();
+    const linkBars = all.filter((_, i) => i % 3 === 0);
+    const selected = new Set([...linkBars.map(bar => bar.item.itemId), 'absent', 'i101']);
+    const hook = renderHook(() => {
+      const machines = useMachineRows(layout.groups, reads)!;
+      const common = { groups: machines.groups, foldedRows: new Map(), layoutStart: start, dayWidth };
+      const heights = usePlanningBoardRemovedChipHeight({ ...common, forward: true, chipsByPart, placementByPart, shelfShown: true });
+      const locations = (pieceLinks: boolean) => ({ ...common, machines, linkBars, needAllLocations: false, pieceLinks });
+      return { machines, heights, selections: useRowSelections(machines.groups, selected, undefined, machines),
+        links: usePlanningBoardBarLocations(locations(false)), pieces: usePlanningBoardBarLocations(locations(true)),
+        dragStore: usePlanningBoardDragPreview().store };
+    });
+    const { machines, heights, selections, links, pieces, dragStore } = hook.result.current;
+    const dates = new Map([['A', { fseiban: 'A', outsourceMarks: [], memo: null,
+      surfaceSendOutDates: [{ date: '2026-12-25', note: null }, { date: '2026-12-26', note: null }] }]]);
+    const nc = { id: 'n', discoveredOn: null, originDepartmentName: null, remarks: null, nonconformityContent: null,
+      dispositionContent: null, correctiveContent1: null, correctiveContent2: null, partName: null, machineName: null };
+    const marks = new Map(['P0', 'P100', 'P103'].map(key => [key, [nc]] as const));
+    const pixel = (time: number) => (time - start) * dayWidth;
+    let total = 0;
+    for (const group of layout.groups) {
+      const resource = group.resource!, source = group.rows[0]!, machine = machines.lanes.get(resource)!;
+      expect(machine.row).toEqual(source);
+      const bars = source.bars, selectedItemIds = new Set(bars.map(b => b.item.itemId).filter(id => selected.has(id)));
+      expect(selections.get(source.key) ?? new Set()).toEqual(selectedItemIds);
+      const lines = layoutForwardRowChips(bars, chipsByPart, placementByPart, start, dayWidth).lines;
+      if (!heights.showResourceChips) expect(heights.lines.get(machine.row)).toBe(lines);
+      total += lines;
+      for (const bar of bars) {
+        const id = bar.item.itemId, first = { rowKey: source.key, start, bar };
+        for (const result of [links, pieces]) {
+          expect(result.barRows.get(id)).toBe(source.key);
+          expect(result.firstLocation(id)).toEqual(first);
+          if (linkBars.includes(bar)) expect(result.barLocations.get(id)).toEqual({ first, last: first });
+        }
+      }
+      const drag = machineDragLane(machine);
+      const old = { resource, bars: bars.filter(bar => bar.item.kind === 'test' || !bar.item.standardHoursMissing) };
+      const moving = seed % 2 ? new Set([early.item.itemId, ...selectedItemIds]) : undefined;
+      const edge = bars[seed % bars.length];
+      for (const time of [start, early.end!, later.start!, edge?.start ?? start, edge?.end ?? start, start + 100]) {
+        expect(firstLaterBar(drag, time)).toEqual(forwardLaterQueue(old.bars, time).bars[0]);
+        for (const mode of [undefined, 'only', 'all'] as const) for (const x of [pixel(time), Infinity]) {
+          expect(forwardDropInLane(x, early, drag, [drag], start, dayWidth, moving, mode))
+            .toEqual(forwardDropInLane(x, early, old, [old], start, dayWidth, moving, mode));
+        }
+      }
+      const long = all.find(bar => bar.item.itemId === 'i100')!;
+      for (const left of [pixel(early.end!), pixel(later.start!) - 70, pixel(long.start!) + 1, pixel(edge?.start ?? start)]) {
+        const window = { left, right: left + 70 };
+        const connectors = source.connectors.filter(c => pixel(c.start) <= window.right && pixel(c.end) >= window.left);
+        const draw = (indexed: boolean) => {
+          const child = createElement(PlanningBoardForwardGanttRow, {
+            row: indexed ? machine.row : { ...source, connectors }, machine: indexed ? machine : undefined, window,
+            showResourceChips: true, chipsByPart, placementByPart, start, end: layout.end, now: layout.now!, dayWidth,
+            width: pixel(layout.end), scale: 1, hours: options.dailyHoursByResource[resource] ?? 8,
+            onShowQueue: vi.fn(), onLeaveQueue: vi.fn(), onCloseQueue: vi.fn(), selectedItemIds, disabled: false,
+            dragDisabled: false, resourceView: true, onToggleItem: vi.fn(), lanes: { current: [] }, draggedItemId: edge?.item.itemId ?? null,
+            dragStore, selectionPreview: null, laneResource: resource, onDragPreview: vi.fn(), focusedPartKey: null,
+            chainPositions: new Map(), pieceRanges: new Map(), onFocusChain: vi.fn()
+          });
+          const provider = { groups: indexed ? machines.groups : layout.groups, machines: indexed ? machines : undefined, children: child };
+          const view = render(createElement(DScheduleMinutesContext.Provider, { value: { dueSource: 'excel', rows: dates } },
+            createElement(PlanningBoardNonconformitiesContext.Provider, { value: marks },
+              createElement(PlanningBoardNonconformityMarksProvider, provider))));
+          const html = view.container.innerHTML;
+          view.unmount();
+          return html;
+        };
+        expect(draw(true)).toBe(draw(false));
+      }
+    }
+    expect(heights.removedChipHeight).toBe(heights.showResourceChips ? 0 : total * CHIP_LINE_HEIGHT);
+    hook.unmount();
+  }), { seed: 20261231, numRuns: 12 });
+});
+
 function compareQueries({ index, options }: ReturnType<typeof create>) {
   const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time,
     options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(key)));
@@ -492,6 +678,77 @@ function checkReads(index: GanttReads, options: Options, layout: ReturnType<type
     expect(index.seibanStarts(resource).starts).toEqual(planningBoardSeibanStarts(shown, resource));
   }
 }
+
+it.each([false, true])('matches copied head previews at exact window edges (arrival=%s)', arrivalFilterEnabled => {
+  fc.assert(fc.property(fc.integer(), seed => {
+    const options = seeded(seed, 'all', 4);
+    options.arrivalFilterEnabled = arrivalFilterEnabled;
+    options.items = options.items.map((item, i) => i % 4 ? item :
+      { ...item, standardHoursMissing: true, requiredMinutesKnown: false, requiredMinutes: null });
+    const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) =>
+      nextWorkingStart(time, options.dailyHoursByResource[key] ?? 8, !options.runsThroughBreaks?.has(key)));
+    const reads = planningBoardGanttReads(layout)!;
+    const resource = layout.groups[Math.abs(seed) % layout.groups.length]!.resource!;
+    for (const delta of [0, 2, -3, 5 / 1440, -0.1, 401]) {
+      const preview = previewHeadShift(layout, resource, delta);
+      const expected = planningBoardGanttReads(preview)!;
+      const actual = shiftGanttReads(reads, resource, delta, layout.today);
+      if (!delta) expect(actual).toBe(reads);
+      checkReads(actual, options, preview, false);
+      expect(actual.bounds()).toStrictEqual(expected.bounds());
+      for (const selection of [null, '021+022', resource]) {
+        expect([...actual.seibanStarts(selection).starts]).toStrictEqual([...expected.seibanStarts(selection).starts]);
+      }
+      for (const key of ['A', 'B', 'absent']) expect(actual.seiban(key)).toStrictEqual(expected.seiban(key));
+      for (const { resource: key } of reads.lanes()) {
+        const bars = laneBars(actual, key);
+        expect(bars).toStrictEqual(laneBars(expected, key));
+        expect(actual.lastEnd(key)).toStrictEqual(expected.lastEnd(key));
+        expect(actual.queueSlice(key, 0, 100)).toStrictEqual(expected.queueSlice(key, 0, 100));
+        for (const bar of bars) {
+          const id = bar.item.itemId;
+          expect(actual.item(id).bar).toBe(bar);
+          expect(actual.compare(bars[0]!, bar)).toBe(expected.compare(bars[0]!, bar));
+          for (const edge of [bar.start!, bar.end!]) {
+            expect(actual.markedWindow(key, edge - 1e-8, edge)).toStrictEqual(expected.markedWindow(key, edge - 1e-8, edge));
+            expect(actual.markedWindow(key, edge, edge + 1e-8)).toStrictEqual(expected.markedWindow(key, edge, edge + 1e-8));
+          }
+        }
+      }
+    }
+  }), { numRuns: 8 });
+});
+
+it('matches row-based insertion markers and first/last locations across folds and machines', () => {
+  fc.assert(fc.property(fc.nat(), fc.integer({ min: 200, max: 1200 }), (seed, dayWidth) => {
+    const options = seeded(seed, 'cutting', 2);
+    const layout = buildPlanningBoardGanttLayout(options);
+    const reads = planningBoardGanttReads(layout)!;
+    const group = layout.groups[seed % 2]!, resource = group.resource!;
+    const windows = buildSingleResourceWindows(layout.now!, layout.now! + 10, 1, 8, true);
+    const lane = foldedLane(reads, resource, windows, dayWidth, group.rows[0]!.key);
+    const hook = renderHook(() => {
+      const foldedRows = useSharedFoldedRows(group.rows, windows, [], dayWidth, lane);
+      const machines = useMachineRows(layout.groups, reads)!;
+      const common = { layoutStart: layout.start, dayWidth, linkBars: [], pieceLinks: true, needAllLocations: true };
+      const folded = { ...common, foldedRows, groups: [{ ...group, rows: [...foldedRows.values()].map(entry => entry.members) }] };
+      const all = { ...common, foldedRows: new Map(), groups: layout.groups };
+      return [
+        { groups: folded.groups, singleGroup: group, old: usePlanningBoardBarLocations(folded),
+          next: usePlanningBoardBarLocations({ ...folded, reads, lane }) },
+        { groups: all.groups, singleGroup: undefined, old: usePlanningBoardBarLocations(all),
+          next: usePlanningBoardBarLocations({ ...all, reads, machines, groups: machines.groups }) }
+      ];
+    });
+    for (const { groups, singleGroup, old, next } of hook.result.current) {
+      const args = { groups, singleGroup, resources: options.resources, dayWidth, nowLeft: 100 };
+      expect([...next.barLocations]).toEqual([...old.barLocations]);
+      expect(planningBoardTestBarInsertionSlots({ ...args, reads, barLocations: next.barLocations }))
+        .toStrictEqual(planningBoardTestBarInsertionSlots({ ...args, barLocations: old.barLocations }));
+    }
+    hook.unmount();
+  }), { numRuns: 30 });
+});
 
 it('reads the same marked layout and counts chip lines like the full strip layout', () => {
   fc.assert(fc.property(fc.integer(), fc.constantFrom('cutting' as const, 'grinding' as const, 'all' as const), fc.constantFrom(1, 2, 4),
