@@ -189,15 +189,35 @@ pg15でglobalsから `CREATE ROLE postgres;` だけを除外して `psql -X -v O
 復元検証を行う。旧ボリュームの削除はユーザーの明示承認を得た別作業とする。
 削除した後は、旧ボリュームを使う pg15 への切戻しはできない。
 また、起動ガードは旧データが無いと素通りするため、接続を外した後は新 PGDATA が空でも起動を止めない。
+Macに置いた本番データの試し移行用コピーは、必要な保全期間を確認してから削除する。
+切替PRは本番composeのpg18・新旧mount・起動ガードと、Dockerfile.apiのPGDGクライアント18への更新を含む。
+マージは移行当日のみ（上記「当日の手順」2）。本番移行は別途明示承認後に行う。
 
 ### 接続を外した compose を反映した後の手順
 
 標準の反映は `db` を作り直さないので、反映だけでは旧ボリュームはつながったままになる。
+作り直すまでは、ほかの手順で `db` を `up` しない（例: `scripts/server/pi5-replication.sh apply` は予定外の時間に作り直す）。
 
-1. 業務外の時間に、Pi5 の `/opt/RaspberryPiSystem_002` で `db` だけを作り直す（その間 DB が短く止まる）。コマンドは
-   [KB-459](../knowledge-base/KB-459-postgres-memory-settings.md) の `up -d --no-deps ... db` と同じ。
-2. `docker-db-1` が healthy、ボリュームが `docker_db-data-pg18` だけ、API の health が ok であることを確かめる。
-3. この時点では `docker_db-data` を消さない。確認結果を受けて、別作業で削除する。
-Macに置いた本番データの試し移行用コピーは、必要な保全期間を確認してから削除する。
-切替PRは本番composeのpg18・新旧mount・起動ガードと、Dockerfile.apiのPGDGクライアント18への更新を含む。
-マージは移行当日のみ（上記「当日の手順」2）。本番移行は別途明示承認後に行う。
+1. 業務外の時間に、Pi5 の `/opt/RaspberryPiSystem_002` で作り直す前に確かめる。新データのボリューム名が
+   `docker_db-data-pg18` であること（違うと空のボリュームで起動し得る）と、複製の印 `config/pi5-replication-primary`
+   が無いこと（あれば複製用の重ね書きも使う手順に変える）。
+
+   ```bash
+   docker compose -f infrastructure/docker/docker-compose.server.yml config --format json |
+     python3 -c 'import json,sys; print(json.load(sys.stdin)["volumes"]["db-data-pg18"]["name"])'
+   ls config/pi5-replication-primary
+   ```
+
+2. `db` だけを作り直す（その間 DB が短く止まる）。
+
+   ```bash
+   docker compose -f infrastructure/docker/docker-compose.server.yml up -d --no-deps --pull never --wait --wait-timeout 120 db
+   ```
+
+3. `docker-db-1` が healthy、名前付きボリュームが `docker_db-data-pg18` だけ、API の health が ok であることを確かめる。
+
+   ```bash
+   docker inspect docker-db-1 --format '{{.State.Health.Status}} {{range .Mounts}}{{.Name}} {{end}}'
+   ```
+
+4. この時点では `docker_db-data` を消さない。確認結果を受けて、別作業で削除する。
