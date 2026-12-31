@@ -932,6 +932,7 @@ async function pairMake(opened = false) { // 「組」の窓で、まだ組で�
 /** 「組」の窓を閉じる。保存中は「閉じる」を押せないので待ち、待った秒と、その間の印を記録に残す */
 async function pairClose(dlg, what) {
   const close = dlg.getByRole('button', { name: '閉じる' }), from = Date.now(), indicator = await indicatorNow();
+  C.pressedAt = from; // 押せたのはここ。この先の保存待ちは「押せなかった秒」に入れない
   try {
     try { await until('「組」の窓の「閉じる」が押せる', () => close.isEnabled(), Boolean, 60_000); }
     finally { if (C.rec) (C.rec.pairClose ??= []).push({ seconds: toSec(Date.now() - from), indicator }); }
@@ -1053,7 +1054,10 @@ const rowsShown = () => P().locator('[data-planning-board-item-id]').evaluateAll
   id: r.dataset.planningBoardItemId, rank: r.querySelector('button[aria-label$="の個別指定"]')?.textContent.trim() ?? '',
   special: [...r.querySelectorAll('span')].map((s) => s.textContent.trim()).find((x) => x === '今日中' || x === '朝まで') ?? '',
 }))).catch(() => []);
+/** from から、最後に試した操作を押せた時までの秒(押した後に保存が静まるのを待つ時間は入れない)。押せずに終わったときは今まで */
+const pressWait = (from) => toSec((C.pressedAt ?? Date.now()) - from);
 async function pressOnce(op, t, retry) {
+  C.pressedAt = null;
   C.net.finishAttempt?.();
   const nb = await texts(), wb = C.net.writes.length, rec = C.rec;
   const evidence = rec && { retry, at: Date.now(), ownRequest: false };
@@ -1077,6 +1081,7 @@ async function pressOnce(op, t, retry) {
     if (e instanceof Gone || /Timeout|Target|closed/.test(String(e.message))) return { kind: 'gone', text: reason(e) };
     throw e;
   } finally { C.watch = null; }
+  C.pressedAt ??= Date.now();
   if (C.rec) (C.rec.presses ??= []).push({ at: Date.now(), retry, waiting: (await texts()).some(x => WAITING.test(x)), busy: !!(await busy()) });
   const [, after] = await Promise.all([quietAfter(wb), aim ? sleep(700).then(rowsShown) : []]);
   const na = (await texts()).filter((x) => !nb.includes(x)), sent = C.net.writes.slice(wb), bad = sent.filter((w) => w.status >= 400);
@@ -1107,7 +1112,7 @@ async function runOne(i) {
     let r = await lap('押す+返事', () => attempt(op, t));
     if (r.kind === 'wait' && !r.executed) { // 押せない=待たせた: 2秒おきに最大30秒やり直す(待った秒を残す)
       rec.wait = r.how; const w0 = Date.now();
-      await lap('待ち', async () => { while (Date.now() - w0 < 30_000) { await sleep(2000); const x = await attempt(op, t, true); if (x.kind !== 'wait') { r = x; rec.waitSeconds = toSec(Date.now() - w0); return; } } r = { kind: 'wait-forever', text: `${rec.wait}。30秒待っても押せるようにならない` }; });
+      await lap('待ち', async () => { while (Date.now() - w0 < 30_000) { await sleep(2000); const x = await attempt(op, t, true); if (x.kind !== 'wait') { r = x; rec.waitSeconds = pressWait(w0); return; } } r = { kind: 'wait-forever', text: `${rec.wait}。30秒待っても押せるようにならない` }; });
     }
     rec.sent = C.net.writes.slice(wb).map((w) => `${w.method} ${w.status}`).join(',');
     if (r.indicator) rec.indicator = r.indicator;
@@ -1210,7 +1215,7 @@ async function runPairOnce(i, j) {
     const waitMax = Number(ARG.WAITMAX ?? ([A, B].some((x) => x.name.startsWith('テスト棒')) ? 120 : 60)); // テスト加工の棒は、前の保存が終わるまで押せない時間が長い
     if (rb.kind === 'wait' && !rb.executed) { // 押せない: 2秒おきに同じ操作を試す(最大 waitMax 秒)
       part = rb.part; lockInd = rb.ind;
-      while (Date.now() - tb < waitMax * 1000) { await sleep(2000); const x = await attempt(B, t2, true); if (x.kind !== 'wait' || x.executed) { rb = x; waited = toSec(Date.now() - tb); break; } }
+      while (Date.now() - tb < waitMax * 1000) { await sleep(2000); const x = await attempt(B, t2, true); if (x.kind !== 'wait' || x.executed) { rb = x; waited = pressWait(tb); break; } }
       if (waited === null) rb = { kind: 'wait-forever' };
     }
     rec.attempts.at(-1).primary = true;
@@ -1237,17 +1242,17 @@ async function runPairOnce(i, j) {
     if (rb.kind === 'ok') rec.mark = d1 && d2 ? (waited === null ? '○' : lockInd ? '△' : '▲') : '×';
     else if (rb.kind === 'silent') {
       let mark = rb.ind ?? rb.shown ?? null; // 待っている印か、押した行の表示がねらいの値に変わったこと
-      rec.waitSeconds = d2 ? toSec(Date.now() - tb) : null; rec.lockedPart = mark ? `(観測内に送信なし。印: ${mark})` : '(観測内に送信なし)'; rec.lockIndicator = mark;
+      rec.waitSeconds = d2 ? waited ?? toSec(Date.now() - tb) : null; rec.lockedPart = mark ? `(観測内に送信なし。印: ${mark})` : '(観測内に送信なし)'; rec.lockIndicator = mark;
       if (!d2) { // 最初の確認では保存を確認できなかった。前の保存が続いている間は順番を待っているので、全部終わるまで待って見直す(途中で押し直すと、入れる・外すが裏返る)
         await until('前の保存の終わり', async () => Date.now() - C.net.last >= 2000 && writesDone(), Boolean, 120_000).catch(() => { stuck = true; });
         if (!d1 && !t2.added) rec.db1 = d1 = await confirmed(A, t1); // 待つ間に1つ目も保存されていることがある
-        if (await confirmed(B, t2)) { rec.waitSeconds = toSec(Date.now() - tb); rec.d2 = true; }
+        if (await confirmed(B, t2)) { rec.waitSeconds = waited ?? toSec(Date.now() - tb); rec.d2 = true; }
         undone = !stuck && !rec.d2 && await undidA();
         // それでも保存されていなければ、使う人と同じく2秒おきに押し直して、受け付けられるまでの秒を測る(最大30秒)
         for (const from = Date.now(); !stuck && !rec.d2 && !undone && Date.now() - from < 30_000;) {
           await sleep(2000);
           const x = await attempt(B, t2, true);
-          if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = toSec(Date.now() - tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; rec.lockIndicator = mark = rb.ind ?? null; break; } // 押し直しで保存できたときは、最初の表示の変化を受け付けの証拠にしない
+          if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = pressWait(tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; rec.lockIndicator = mark = rb.ind ?? null; break; } // 押し直しで保存できたときは、最初の表示の変化を受け付けの証拠にしない
           if (x.kind === 'refused' || x.kind === 'gone') { rec.second = x.kind; rec.text = x.text; break; }
         }
         if (pairBase !== null && rec.d2 && !d1) rec.db1 = d1 = await confirmed(A, t1); // 2組分の件数は、2つ目が押し直しで保存されて初めてそろう
