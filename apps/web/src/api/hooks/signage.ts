@@ -54,7 +54,16 @@ export function useSignageScheduleMutations() {
   });
   const update = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: Partial<SignageSchedule> }) => updateSignageSchedule(id, payload),
-    onSuccess: invalidateSchedules
+    onSuccess: (saved, { payload }) => {
+      // 一覧の再取得中に開き直しても、保存前の時刻を再送させない。
+      if (payload.startTime !== undefined) {
+        const { dayOfWeek, startTime, endTime } = saved;
+        queryClient.setQueryData<SignageSchedule[]>(signageQueryKeys.schedulesManagementAll, rows =>
+          rows?.map(row => row.id === saved.id ? { ...row, dayOfWeek, startTime, endTime } : row)
+        );
+      }
+      invalidateSchedules();
+    }
   });
   const remove = useMutation({
     mutationFn: (id: string) => deleteSignageSchedule(id),
