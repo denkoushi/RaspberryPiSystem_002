@@ -1,9 +1,9 @@
-import { workingPeriods } from '../planningBoardGanttLayout';
+import { WORK_EPSILON, workingPeriods } from '../planningBoardGanttLayout';
 
 // One ULP of a JST day between 16384 and 32768. Keep the rounding of each
 // addition in placeForward, including its tolerance at the end of a period.
 const TICKS = 2 ** 38;
-const EPS = 1e-10 * TICKS;
+const EPS = WORK_EPSILON * TICKS;
 const MAX_STOPS = 512;
 type Stop = { lo: number; hi: number; out: number };
 export type Jump = { ticks: number; stops: Stop[] };
@@ -50,7 +50,7 @@ export function workClock(hours: number, pauses: boolean) {
 
   function single(minutes: number): Jump | undefined {
     if (!Number.isFinite(minutes) || minutes < 0) return;
-    if (minutes / 1440 <= 1e-10) return { ticks: 0, stops: [] };
+    if (minutes / 1440 <= WORK_EPSILON) return { ticks: 0, stops: [] };
     const exact = minutes / 1440 * TICKS;
     const ticks = Math.round(exact);
     // Subtracting whole ticks stays exact. Half ties depend on the incoming cursor parity.

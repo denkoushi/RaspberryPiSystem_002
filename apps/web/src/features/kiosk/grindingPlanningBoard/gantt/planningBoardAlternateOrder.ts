@@ -87,12 +87,16 @@ export function stepAlternatePart(
   return placeRow(keys, key, host, step < 0 ? keys.length : 0);
 }
 
+export function alternateMovable(item: GrindingPlanningBoardBar, resource: string, visible: (item: GrindingPlanningBoardItem) => boolean): item is GrindingPlanningBoardItem {
+  return movableAlternatePiece(item, resource) && visible(item);
+}
+
 /** Undefined for bars alternation leaves in place. `checked` pieces form the alternating block. */
-function alternateSlot(
+export function alternateSlot(
   item: GrindingPlanningBoardBar, resource: string,
-  selected: ReadonlyMap<string, number>, visible: (item: GrindingPlanningBoardItem) => boolean
+  selected: { has(key: string): boolean }, visible: (item: GrindingPlanningBoardItem) => boolean
 ) {
-  if (!movableAlternatePiece(item, resource) || !visible(item)) return;
+  if (!alternateMovable(item, resource, visible)) return;
   const key = alternatePartKey(item, resource);
   return { piece: item, key, checked: selected.has(key) };
 }
@@ -187,5 +191,5 @@ export function laneAlternation(options: LaneSelection) {
     const result = order(candidate, resource);
     return result[index] === released ? result : undefined;
   };
-  return Object.assign(order, { unpinned });
+  return Object.assign(order, { unpinned, selected: (resource: string) => prepared(resource).selected });
 }
