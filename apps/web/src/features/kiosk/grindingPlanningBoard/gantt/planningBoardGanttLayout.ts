@@ -374,15 +374,13 @@ export function forwardPlanningBoardPredecessors(items: readonly GrindingPlannin
   for (const [key, chain] of parts) {
     chain.sort(comparePlanningBoardChainOrder);
     const processes = processCounts?.has(key) ? planningBoardProcessGroups(chain, (item) => item) : undefined;
-    if (processes) {
-      (processCounts ??= new Map()).set(key, processes.length);
-      for (let i = 1; i < processes.length; i++) {
-        const previous: string[] = [];
-        for (const item of processes[i - 1]!) if (!item.opRange || item.opRange.toOpNo >= lastOpNo(processes[i - 1]!, item.pieceId)) previous.push(item.itemId);
-        for (const item of processes[i]!) predecessors.set(item.itemId, previous);
-      }
-    } else {
-      for (let i = 1; i < chain.length; i++) predecessors.set(chain[i]!.itemId, [chain[i - 1]!.itemId]);
+    if (processes) (processCounts ??= new Map()).set(key, processes.length);
+    // A process without standard hours has no real end, so it passes its own wait on. Bars waiting on the same process share one list.
+    let wait: string[] | undefined;
+    for (const process of processes ?? chain.map((item) => [item])) {
+      if (wait) for (const item of process) predecessors.set(item.itemId, wait);
+      const ends = process.filter((item) => !item.standardHoursMissing && (!item.opRange || item.opRange.toOpNo >= lastOpNo(process, item.pieceId)));
+      if (ends.length) wait = ends.map((item) => item.itemId);
     }
   }
   return { parts, predecessors, processCounts };

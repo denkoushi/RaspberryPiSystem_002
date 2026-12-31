@@ -52,6 +52,9 @@ Show them as narrow tags above the bars and combine overlapping tags.
 This display change preserves order sequence, scheduled times and saved data.
 Recount late markers using their displayed times.
 
+2026-12-31 — Later processes of the same part do not wait for a missing-hours marker in the forward schedule. They wait for the process before it, if any.
+A marker without a rank sits at the end of its machine lane, so waiting for it delayed the next process by the whole lane, and nobody can move a marker.
+
 ## Outcomes & Retrospective
 
 Local implementation and requested focused validation are complete. The initial worktree was clean; all final changes are this task. No commit, push, stash, reset, checkout, rebase, migration application or production access occurred. Known limit: deleting a process in SCAW without a subsequent mail status leaves its marker until schedule/status evidence changes. Integration, migration application and production deployment remain unperformed.
