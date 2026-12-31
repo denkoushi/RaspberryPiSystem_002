@@ -146,6 +146,8 @@ export async function putStocktakePhoto(targetId: string, slot: number, input: {
   const bytes = decodeShelfPhoto(input);
   const data = { contentType: input.contentType, bytes, byteSize: bytes.length };
   return prisma.$transaction(async tx => {
+    // 写真は別テーブルなので、一覧消去が空の記録と判定してから保存が割り込まないようにする。
+    await lockStocktakeListShared(tx);
     const target = await tx.stocktakeTarget.update({
       where: { id: targetId }, data: { updatedByClientDeviceId: clientDeviceId }
     });
@@ -353,10 +355,16 @@ async function listFieldsForPart(part: PartPair, db: Pick<Prisma.TransactionClie
   return { machineName, partName, quantity, sortOrder, listed: true };
 }
 
+export const stocktakeListLock = 'stocktake-list';
 const PART_LOCK_SLOTS = 1024;
 
-// 棚付き登録と取り込みで同じ鍵を使う。件数にかかわらず全ての鍵を番号順に一度で取る。
+async function lockStocktakeListShared(tx: Prisma.TransactionClient) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${stocktakeListLock}))`;
+}
+
+// 一覧の印を引き継ぐ途中の消去を防ぐ。登録・取り込みとも一覧の共有鍵、部品の鍵の順で取る。
 export async function lockStocktakeParts(tx: Prisma.TransactionClient, parts: readonly PartPair[]) {
+  await lockStocktakeListShared(tx);
   const keys = parts.map(part => JSON.stringify(stocktakePartMatchKey(part)));
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('stocktake-target'), slot)
     FROM (SELECT DISTINCT (hashtextextended(k, 0) & ${PART_LOCK_SLOTS - 1})::int AS slot

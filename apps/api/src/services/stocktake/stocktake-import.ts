@@ -14,7 +14,7 @@ import { isSerializationFailure } from '../../lib/serialization-failure.js';
 import { assertZipExpansionWithinBudget } from '../../lib/zip-expansion-budget.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../production-schedule/seiban-machine-display-names.service.js';
 
-import { findStocktakeSchedulePairs, lockStocktakeParts, stocktakeMachineName } from './stocktake-targets.js';
+import { findStocktakeSchedulePairs, lockStocktakeParts, stocktakeListLock, stocktakeMachineName } from './stocktake-targets.js';
 
 const headers = ['機種名', '製番', '品名', '個数', '品番'] as const;
 
@@ -106,15 +106,12 @@ type TargetWrite = {
   fseiban: string; fhincd: string; machineName: string | null; partName: string | null; quantity: number | null; sortOrder: number;
 };
 
-const listLock = 'stocktake-list';
 const importConflict = () => new ApiError(409, '別の更新と重なりました。もう一度取り込んでください');
 
 async function writeStocktakeTargets(valid: TargetWrite[], errors: { line: number; reason: string }[]) {
   if (!valid.length) return { added: 0, updated: 0, errors };
   try {
     return await prisma.$transaction(async tx => {
-      // 一覧消去が部品と逆順に行を変更しないよう、部品の鍵より先に取る。
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${listLock}))`;
       // Serializable だと鍵待ち前の一覧を読んでしまう。待ち終えてから確定済みの棚付き登録を読む。
       await lockStocktakeParts(tx, valid);
       // 製番ごとの既存の記録は1回だけ読み、作った記録も手元の一覧に足す。
@@ -268,8 +265,9 @@ const clearConflict = () => new ApiError(409, '別の更新と重なりました
 export async function clearStocktakeList() {
   try {
     return await prisma.$transaction(async tx => {
-      const [lock] = await tx.$queryRaw<{ acquired: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext(${listLock})) AS acquired`;
+      const [lock] = await tx.$queryRaw<{ acquired: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext(${stocktakeListLock})) AS acquired`;
       if (!lock.acquired) throw clearConflict();
+      // 鍵を取る直前に確定した登録も消せるよう、取得後の状態を ReadCommitted で読む。
       const { count: deleted } = await tx.stocktakeTarget.deleteMany({
         where: {
           shelfCodeRaw: null, countedQuantity: null, transferOrderBarcodeRaw: null, actualSlipRaw: null,
@@ -278,7 +276,7 @@ export async function clearStocktakeList() {
       });
       const { count: unlisted } = await tx.stocktakeTarget.updateMany({ where: { listed: true }, data: { listed: false } });
       return { deleted, unlisted };
-    }, { isolationLevel: 'Serializable' });
+    }, { isolationLevel: 'ReadCommitted' });
   } catch (error) {
     if (isSerializationFailure(error)) {
       throw clearConflict();

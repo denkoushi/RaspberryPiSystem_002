@@ -368,12 +368,13 @@ describe('stocktake routes', () => {
 
   it('rechecks for a record created while waiting for the part lock', async () => {
     targets[0].fhincd = 'SG';
-    mock.executeRaw.mockImplementationOnce(() => { targets[0].shelfCodeRaw = shelf.shelfCodeRaw; });
+    mock.executeRaw.mockResolvedValueOnce(1).mockImplementationOnce(() => { targets[0].shelfCodeRaw = shelf.shelfCodeRaw; });
     const reply = await postShelfTarget();
     expect(reply.statusCode).toBe(200);
     expect(reply.json().id).toBe(targetId);
-    const [sql, , keys] = mock.executeRaw.mock.calls[0];
-    expect(sql.join('')).toContain('pg_advisory_xact_lock');
+    expect(mock.executeRaw.mock.calls[0][0].join('')).toContain('pg_advisory_xact_lock_shared');
+    const [sql, , keys] = mock.executeRaw.mock.calls[1];
+    expect(sql.join('')).toContain('pg_advisory_xact_lock(');
     expect(keys).toEqual([JSON.stringify('A123456\0SG')]);
     expect(mock.target.create).not.toHaveBeenCalled();
   });

@@ -4,7 +4,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { clearStocktakeList, importStocktakeTargets } from './stocktake-import.js';
-import { createStocktakeTarget, lockStocktakeParts } from './stocktake-targets.js';
+import { createStocktakeTarget, lockStocktakeParts, putStocktakePhoto } from './stocktake-targets.js';
 
 const dedicated = await vi.hoisted(async () => {
   const { ciWorkerDatabaseUrl } = await import('../../test/ci-worker-database.js');
@@ -12,6 +12,17 @@ const dedicated = await vi.hoisted(async () => {
   if (!url || ['/', '/borrow_return', '/postgres', '/template0', '/template1'].includes(new URL(url).pathname)) return false;
   vi.stubEnv('DATABASE_URL', url);
   return true;
+});
+
+const beforeWrite = vi.hoisted(() => vi.fn<() => Promise<void>>());
+vi.mock('../../lib/prisma.js', async importOriginal => {
+  const db = await importOriginal<typeof import('../../lib/prisma.js')>();
+  return { prisma: db.prisma.$extends({ query: { stocktakeTarget: {
+    async $allOperations({ operation, args, query }) {
+      if (operation === 'create' || operation === 'update') await beforeWrite();
+      return query(args);
+    }
+  } } }) };
 });
 
 afterAll(() => { vi.unstubAllEnvs(); });
@@ -22,6 +33,7 @@ describe.skipIf(!dedicated)('stocktake import locks', () => {
 
   const started: Promise<unknown>[] = [];
   afterEach(async () => {
+    beforeWrite.mockReset();
     await Promise.allSettled(started.splice(0));
     await prisma.mobilePlacementShelf.deleteMany({ where: { shelfCodeRaw: fseiban } });
     await prisma.stocktakeTarget.deleteMany({ where: { fseiban } });
@@ -64,6 +76,54 @@ describe.skipIf(!dedicated)('stocktake import locks', () => {
     expect(await Promise.all(started)).toMatchObject([{ created: true, target: { quantity: 7, listed: true } }]);
   });
 
+  it('does not restore a cleared list when a new record inherits a part without a shelf', async () => {
+    const part = { fseiban, fhincd: row.fhincd };
+    expect(await prisma.stocktakeTarget.count()).toBe(0);
+    await prisma.stocktakeTarget.create({ data: { ...part, listed: true, sortOrder: 0, quantity: 7 } });
+    // Read the list fields first, then run a real clear on a second connection before the INSERT.
+    let clearStatus: number | undefined;
+    beforeWrite.mockImplementationOnce(async () => {
+      clearStatus = await clearStocktakeList().then(() => 200, error => error.statusCode);
+    });
+    await createStocktakeTarget(part, undefined, 'test');
+    const listed = () => prisma.stocktakeTarget.count({ where: { ...part, listed: true } });
+    expect({ clearStatus, listed: await listed() }).toEqual({ clearStatus: 409, listed: 2 });
+    await clearStocktakeList();
+    expect(await listed()).toBe(0);
+  });
+
+  it('clears records committed between taking a snapshot and acquiring the list lock', async () => {
+    const part = { fseiban, fhincd: row.fhincd };
+    expect(await prisma.stocktakeTarget.count()).toBe(0);
+    await prisma.stocktakeTarget.create({ data: { ...part, listed: true, sortOrder: 0 } });
+    const transaction = prisma.$transaction.bind(prisma);
+    const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce((work, options) =>
+      transaction(async tx => {
+        // Force the snapshot that PostgreSQL takes before evaluating pg_try_advisory_xact_lock.
+        await tx.$queryRaw`SELECT 1`;
+        await createStocktakeTarget(part, undefined, 'test');
+        return work(tx);
+      }, options));
+    try {
+      await clearStocktakeList();
+      expect(await prisma.stocktakeTarget.count({ where: { fseiban, listed: true } })).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('refuses a clear while a photo is being saved and preserves the photo on retry', async () => {
+    expect(await prisma.stocktakeTarget.count()).toBe(0);
+    const target = await prisma.stocktakeTarget.create({ data: { fseiban, listed: true, sortOrder: 0 } });
+    beforeWrite.mockClear().mockImplementationOnce(async () => {
+      await expect(clearStocktakeList()).rejects.toMatchObject({ statusCode: 409 });
+    });
+    await putStocktakePhoto(target.id, 1, { contentType: 'image/png', dataBase64: 'iVBORw0KGgo=' }, 'test');
+    expect(beforeWrite).toHaveBeenCalledTimes(1);
+    await expect(clearStocktakeList()).resolves.toEqual({ deleted: 0, unlisted: 1 });
+    expect(await prisma.stocktakeTargetPhoto.count({ where: { targetId: target.id } })).toBe(1);
+  });
+
   it('serializes imports of the same parts in opposite orders', async () => {
     const other = { ...row, fhincd: 'BX', line: 3 };
     const results = await Promise.all([importStocktakeTargets([row, other]), importStocktakeTargets([other, row])]);
@@ -73,8 +133,12 @@ describe.skipIf(!dedicated)('stocktake import locks', () => {
 
   it('refuses a list clear during an import before touching any rows', async () => {
     expect(await prisma.stocktakeTarget.count()).toBe(0);
+    const target = await prisma.stocktakeTarget.create({
+      data: { fseiban, fhincd: row.fhincd, sortOrder: 0, shelfCodeRaw: 'A-1', listed: false }
+    });
     await prisma.$transaction(async tx => {
-      await lockStocktakeParts(tx, [row]);
+      // Block the import without taking the list lock on the test connection.
+      await tx.$queryRaw`SELECT "id" FROM "StocktakeTarget" WHERE "id" = ${target.id} FOR UPDATE`;
       started.push(importStocktakeTargets([row]));
       await waitForQueue(tx);
       await expect(clearStocktakeList()).rejects.toMatchObject({ statusCode: 409 });
