@@ -84,7 +84,7 @@ describe('internal schedule minutes parser', () => {
     }
   );
 
-  it.each(['', '注記', '製番', '部品'])('does not count a preamble before the actual headers as skipped data (%s)', async (preamble) => {
+  it.each(['', '注記', '製番', '部品', '２０２６１１１７'])('does not count a preamble before the actual headers as skipped data (%s)', async (preamble) => {
     const { workbook, sheet } = fixture();
     sheet.addRow(['【外注組立】']);
     sheet.addRow(preamble ? [preamble] : []);
@@ -94,6 +94,18 @@ describe('internal schedule minutes parser', () => {
     if (!result.ok) throw new Error(result.reason);
     expect(result.blocks[1]).toMatchObject({ seiban: 'ZX000001', partsCompleteDate: '2026-11-17' });
     expect(result.warnings).toEqual([]);
+  });
+
+  it.each(['1234567', 'ＺＸ００００１', '20260230', '12345678'])('warns without importing a possible skipped key (%s)', async (key) => {
+    const { workbook, sheet } = fixture();
+    sheet.addRow(['【外注組立】']);
+    sheet.addRow([key, null, null, null, null, '11/16']);
+    sheet.addRow(key.length === 7 ? ['製番', null, null, null, null, '部品'] : ['製番', '部品']);
+    sheet.addRow(['ZX000002', '11/17', null, null, null, '11/17']);
+    const result = await parse(workbook);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.blocks.slice(1).map((block) => block.seiban)).toEqual(['ZX000002']);
+    expect(result.warnings).toEqual([{ code: 'UNREADABLE_SECTION', seiban: null, cell: 'A5', rawText: '【外注組立】' }]);
   });
 
   it('still warns once for skipped keys before a new table with different columns', async () => {
