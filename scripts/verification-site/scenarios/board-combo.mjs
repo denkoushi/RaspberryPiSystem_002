@@ -932,6 +932,7 @@ async function pairMake(opened = false) { // 「組」の窓で、まだ組で�
 /** 「組」の窓を閉じる。保存中は「閉じる」を押せないので待ち、待った秒と、その間の印を記録に残す */
 async function pairClose(dlg, what) {
   const close = dlg.getByRole('button', { name: '閉じる' }), from = Date.now(), indicator = await indicatorNow();
+  C.pressedAt = from; // 押せたのはここ。この先の保存待ちは「押せなかった秒」に入れない
   try {
     try { await until('「組」の窓の「閉じる」が押せる', () => close.isEnabled(), Boolean, 60_000); }
     finally { if (C.rec) (C.rec.pairClose ??= []).push({ seconds: toSec(Date.now() - from), indicator }); }
@@ -1080,8 +1081,8 @@ async function pressOnce(op, t, retry) {
     if (e instanceof Gone || /Timeout|Target|closed/.test(String(e.message))) return { kind: 'gone', text: reason(e) };
     throw e;
   } finally { C.watch = null; }
-  C.pressedAt = Date.now();
-  if (C.rec) (C.rec.presses ??= []).push({ at: C.pressedAt, retry, waiting: (await texts()).some(x => WAITING.test(x)), busy: !!(await busy()) });
+  C.pressedAt ??= Date.now();
+  if (C.rec) (C.rec.presses ??= []).push({ at: Date.now(), retry, waiting: (await texts()).some(x => WAITING.test(x)), busy: !!(await busy()) });
   const [, after] = await Promise.all([quietAfter(wb), aim ? sleep(700).then(rowsShown) : []]);
   const na = (await texts()).filter((x) => !nb.includes(x)), sent = C.net.writes.slice(wb), bad = sent.filter((w) => w.status >= 400);
   if (rec) evidence.countAtDecision = sent.length;
@@ -1241,11 +1242,11 @@ async function runPairOnce(i, j) {
     if (rb.kind === 'ok') rec.mark = d1 && d2 ? (waited === null ? '○' : lockInd ? '△' : '▲') : '×';
     else if (rb.kind === 'silent') {
       let mark = rb.ind ?? rb.shown ?? null; // 待っている印か、押した行の表示がねらいの値に変わったこと
-      rec.waitSeconds = d2 ? toSec(Date.now() - tb) : null; rec.lockedPart = mark ? `(観測内に送信なし。印: ${mark})` : '(観測内に送信なし)'; rec.lockIndicator = mark;
+      rec.waitSeconds = d2 ? waited ?? toSec(Date.now() - tb) : null; rec.lockedPart = mark ? `(観測内に送信なし。印: ${mark})` : '(観測内に送信なし)'; rec.lockIndicator = mark;
       if (!d2) { // 最初の確認では保存を確認できなかった。前の保存が続いている間は順番を待っているので、全部終わるまで待って見直す(途中で押し直すと、入れる・外すが裏返る)
         await until('前の保存の終わり', async () => Date.now() - C.net.last >= 2000 && writesDone(), Boolean, 120_000).catch(() => { stuck = true; });
         if (!d1 && !t2.added) rec.db1 = d1 = await confirmed(A, t1); // 待つ間に1つ目も保存されていることがある
-        if (await confirmed(B, t2)) { rec.waitSeconds = toSec(Date.now() - tb); rec.d2 = true; }
+        if (await confirmed(B, t2)) { rec.waitSeconds = waited ?? toSec(Date.now() - tb); rec.d2 = true; }
         undone = !stuck && !rec.d2 && await undidA();
         // それでも保存されていなければ、使う人と同じく2秒おきに押し直して、受け付けられるまでの秒を測る(最大30秒)
         for (const from = Date.now(); !stuck && !rec.d2 && !undone && Date.now() - from < 30_000;) {
