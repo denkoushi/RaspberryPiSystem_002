@@ -1,7 +1,8 @@
 import { planningBoardSeibanRows } from '../../planningBoardSeibanGroups';
 import { planningBoardResourceMatches } from '../../planningBoardTwoMachine';
 import { sortPlanningBoardResources } from '../../sortGrindingPlanningBoardItems';
-import { pendingForwardBar, planningBoardBarStart } from '../planningBoardGanttLayout';
+import { forwardCompletedOnly, forwardLayoutEnd, pendingForwardBar } from '../planningBoardGanttLayout';
+import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
 import { column } from './columns';
 import { rankOf } from './lane';
@@ -14,14 +15,15 @@ import type { Board, reader } from './wait';
 import type { IndexedBar } from './window';
 import type { SeibanGroups } from '../../planningBoardSeibanGroups';
 import type { GanttBar } from '../planningBoardGanttLayout';
+import type { PlanningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
-const startsByLane = new WeakMap<Lane, { now: number; starts: Map<string, number> }>();
+const startsByLane = new WeakMap<Lane, { now: number; starts: PlanningBoardSeibanStarts }>();
 
 export function queries(board: Board & { options: Options; groups: SeibanGroups }, read: ReturnType<typeof reader>) {
   const { options, lanes, now } = board;
   const columns = new Map<string, ReturnType<typeof column>>();
   // A lane with waits also depends on its upstream lanes, so its starts belong to this version only.
-  const waitingStarts = new Map<string, Map<string, number>>();
+  const waitingStarts = new Map<string, PlanningBoardSeibanStarts>();
   const rows = planningBoardSeibanRows(board.groups);
   const counters = () => ({ ...counts(), bars: 0 });
   let stats = counters();
@@ -71,11 +73,7 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
     const cached = startsByLane.get(lane);
     if (cached?.now === now) return cached.starts;
     if (waitingStarts.has(key)) return waitingStarts.get(key)!;
-    const starts = new Map<string, number>();
-    for (const bar of get(key).starts()) if (bar.item.kind !== 'test') {
-      const id = bar.item.fseiban;
-      starts.set(id, Math.min(starts.get(id) ?? Infinity, planningBoardBarStart(bar)));
-    }
+    const starts = planningBoardSeibanStarts(get(key).starts());
     if (lane.tree?.waits) waitingStarts.set(key, starts);
     else startsByLane.set(lane, { now, starts });
     return starts;
@@ -89,14 +87,13 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
   return {
     bounds: () => measure(() => {
       const today = Math.floor(now);
-      let start = today, end = today + options.scale + 2;
+      let start = today, lastEnd = -Infinity;
       for (const [key, lane] of lanes) if (lane.tree) {
         stats.bars++;
         start = Math.min(start, Math.floor(read(key, { offset: 0, end: 1 }, stats)[0]!.start!));
-        end = Math.max(end, Math.ceil(last(key)!) + 1);
+        lastEnd = Math.max(lastEnd, last(key)!);
       }
-      return { start, end: Math.min(today + 400, end),
-        completedOnly: !lanes.size && !!(options.items.length || options.testBars?.length) };
+      return { start, end: forwardLayoutEnd(today, options.scale, lastEnd), completedOnly: forwardCompletedOnly(options, lanes.size) };
     }),
     lastEnd: (resource: string) => measure(() => {
       const col = lanes.has(resource) && get(resource);

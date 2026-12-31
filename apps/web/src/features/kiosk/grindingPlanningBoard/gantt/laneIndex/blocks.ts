@@ -1,7 +1,8 @@
 import { requiredMinutesUnknown } from '@raspi-system/shared-types';
 
 import { resolveGrindingPlanningBoardDueDate } from '../../sortGrindingPlanningBoardItems';
-import { dateToDay, forwardLateness, placeForward } from '../planningBoardGanttLayout';
+import { dateToDay, drawnForwardBar, forwardLateness, placeForward } from '../planningBoardGanttLayout';
+import { laterOrder } from '../planningBoardMissingHoursMarks';
 
 import { duration, entries } from './tree';
 import { expand, skip, working } from './window';
@@ -27,7 +28,7 @@ function metadata(tree: Tree, stats: Cost) {
   stats.bars += tree.size;
   const rows = entries(tree, stats), all: number[] = [], kept: number[] = [], records: number[] = [];
   const tags = new Map<string | null, number[]>();
-  let latest: string | null = '';
+  let latest: string | null = null;
   rows.forEach((row, i) => {
     all.push(i);
     if (row.item.kind !== 'test') {
@@ -37,9 +38,9 @@ function metadata(tree: Tree, stats: Cost) {
         tags.get(due)!.push(i);
         return;
       }
-      if (latest !== null && (!due || due > latest)) {
+      if (!records.length || laterOrder(latest, due)) {
         records.push(i);
-        latest = due || null;
+        latest = due;
       }
     }
     kept.push(i);
@@ -115,7 +116,7 @@ export function blocks(lane: Lane, runs: Scheduled[], cost: () => Cost) {
         const item = meta.rows[i]!.item;
         if (item.kind === 'test' || seen.has(item.fseiban)) continue;
         const bar = at(i);
-        if (!bar.unknown && !bar.segments?.length) continue;
+        if (!drawnForwardBar(bar)) continue;
         seen.add(item.fseiban);
         indices.push(i);
       }
