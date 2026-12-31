@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   const transaction = {
+    productionScheduleOrderSupplement: { findFirst: vi.fn() },
     selfInspectionItemInvalidation: { findUnique: vi.fn() },
     selfInspectionSession: { findUnique: vi.fn(), upsert: vi.fn() }
   };
@@ -10,7 +11,6 @@ const mocks = vi.hoisted(() => {
     prisma: {
       $transaction: vi.fn(async (callback: (tx: typeof transaction) => unknown) => callback(transaction)),
       partMeasurementTemplate: { findFirst: vi.fn() },
-      productionScheduleOrderSupplement: { findFirst: vi.fn() },
       productionScheduleResourceMaster: { findMany: vi.fn(async () => []) },
       selfInspectionSession: { findMany: vi.fn() },
       selfInspectionMeasurementValue: { findMany: vi.fn() }
@@ -85,7 +85,7 @@ describe('self-inspection machine-name API wiring', () => {
     mocks.buildSessionBusinessKey.mockImplementation((input: {
       productNo: string; processGroup: string; resourceCd: string; scheduleRowId: string;
     }) => [input.productNo, input.processGroup, input.resourceCd, input.scheduleRowId].join('::'));
-    mocks.prisma.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 5 });
+    mocks.transaction.productionScheduleOrderSupplement.findFirst.mockResolvedValue({ plannedQuantity: 5 });
     mocks.transaction.selfInspectionItemInvalidation.findUnique.mockResolvedValue(null);
     mocks.transaction.selfInspectionSession.upsert.mockResolvedValue({
       id: 'session-1', resourceCd: 'R1', machineName: '正本機種名'
@@ -118,7 +118,7 @@ describe('self-inspection machine-name API wiring', () => {
     });
 
     expect(mocks.verifyScheduleRow).toHaveBeenCalled();
-    expect(mocks.prisma.productionScheduleOrderSupplement.findFirst).toHaveBeenCalledWith({
+    expect(mocks.transaction.productionScheduleOrderSupplement.findFirst).toHaveBeenCalledWith({
       where: {
         csvDashboardRowId: 'row-1',
         csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID
@@ -236,7 +236,7 @@ describe('self-inspection machine-name API wiring', () => {
       await vi.importActual<typeof import('../self-inspection/serialization.js')>('../self-inspection/serialization.js');
     mocks.serializeSession.mockImplementationOnce(serializeSessionSummaryWithAggregatedParticipantNames);
     mocks.prisma.selfInspectionMeasurementValue.findMany.mockResolvedValueOnce([]);
-    mocks.prisma.productionScheduleOrderSupplement.findFirst.mockResolvedValueOnce({ plannedQuantity: 1 });
+    mocks.transaction.productionScheduleOrderSupplement.findFirst.mockResolvedValueOnce({ plannedQuantity: 1 });
     mocks.transaction.selfInspectionSession.upsert.mockImplementationOnce(async ({ create, include }) => {
       expect(include.entries).toEqual({ select: { entryIndex: true, persistenceStatus: true } });
       expect(include._count.select.entries).toEqual({ where: { persistenceStatus: 'CONFIRMED' } });
@@ -283,7 +283,7 @@ describe('self-inspection machine-name API wiring', () => {
       fhinmei: '品名'
     });
 
-    expect(mocks.prisma.productionScheduleOrderSupplement.findFirst).toHaveBeenCalledWith({
+    expect(mocks.transaction.productionScheduleOrderSupplement.findFirst).toHaveBeenCalledWith({
       where: {
         csvDashboardRowId: 'row-1',
         csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
