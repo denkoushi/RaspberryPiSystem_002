@@ -23,7 +23,8 @@ export function shownReaction(name, t, before, after) {
   return `押した行の表示「${was[aim.field] || 'なし'}」→「${now[aim.field] || 'なし'}」`;
 }
 
-const placesItem = (body, id) => Array.isArray(body.placements) && body.placements.some(p => Array.isArray(p.items) && p.items.some(i => i.itemId === id));
+const placementOf = (body, id) => (Array.isArray(body.placements) ? body.placements.find(p => Array.isArray(p.items) && p.items.some(i => i.itemId === id)) : undefined);
+const placesItem = (body, id) => Boolean(placementOf(body, id));
 
 export function isOwnRequest(name, t, { method, path, body = {} }) {
   const [verb, port] = (PORTS[name] ?? '').split('(')[0].split(' ');
@@ -44,18 +45,19 @@ export function isOwnRequest(name, t, { method, path, body = {} }) {
 export function undidFirst(name, t1, t2, writes) {
   const own = (op, intent) => w => isOwnRequest(op, t1, w) && (!intent || w.body.intent === intent);
   const moves = w => isOwnRequest('機械の移動', t1, w) && placesItem(w.body, t1.key);
+  const placed = [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true]; // どちらも PUT placements で、戻す要求は restore:true
   const [saves, undoes] = {
     テスト棒の完了: [own('テスト棒の完了', 'complete'), own('テスト棒の完了取消', 'incomplete')],
     テスト棒の消去: [own('テスト棒の消去'), own('テスト棒の復元')],
     テスト棒の復元: [own('テスト棒の復元'), own('テスト棒の消去')],
-    機械の移動: [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true],
-    並べ替え: [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true],
+    機械の移動: placed,
+    並べ替え: placed,
   }[name] ?? [];
   if (!saves) return false;
   const ok = writes.filter(w => w.status >= 200 && w.status < 300);
   const undo = ok.find(w => w.at >= t2.undoAt && undoes(w));
   // 並べ替えは同じ機械への戻し(機械の移動は戻す先の機械が違う)
-  const lane = w => w.body.placements.find(p => p.items?.some(i => i.itemId === t1.key))?.resourceCd;
+  const lane = w => placementOf(w.body, t1.key)?.resourceCd;
   return Boolean(undo) && ok.some(w => w.end <= undo.at && saves(w) && (name !== '並べ替え' || lane(w) === lane(undo))) && !writes.some(w => w.at >= t2.undoAt && isOwnRequest('テスト棒の復元', t2, w));
 }
 

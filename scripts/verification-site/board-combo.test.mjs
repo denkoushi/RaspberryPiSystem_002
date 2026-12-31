@@ -127,7 +127,7 @@ test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた
     assert.equal(undid('並べ替え', ...writes), false);
   }
   // 押し直した後(undoAt が進み、戻す要求はその前)
-  assert.equal(undidFirst('並べ替え', { id: 'a', key: 'row:a' }, { id: 'b', undoAt: 200 }, [save, revert, w(210, 'POST', '/test-bars/b/restore')]), false);
+  assert.equal(undidFirst('並べ替え', { id: 'a', key: 'row:a' }, { id: 'b', undoAt: 200 }, [save, revert]), false);
 });
 
 test('並べ替えが元の順に戻ったかを個別順位で見る', () => {
