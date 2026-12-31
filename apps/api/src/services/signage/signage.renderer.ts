@@ -46,6 +46,7 @@ import {
   sliceProgressOverviewItems,
 } from './kiosk-progress-overview/pagination.js';
 import { buildLeaderOrderCardsSvg } from './leader-order-cards/build-leader-order-cards-svg.js';
+import { normalizeConfiguredResourceCds } from './leader-order-cards/leader-board-pure.js';
 import { buildLeaderOrderCardViewModels } from './leader-order-cards/leader-order-cards-data.service.js';
 import {
   leaderOrderCardsPageCount,
@@ -1015,15 +1016,12 @@ export class SignageRenderer {
     slideIntervalSeconds: number,
     cardsPerPage: number
   ): Promise<Buffer> {
-    const cards = await buildLeaderOrderCardViewModels({
-      deviceScopeKey,
-      resourceCds,
-    });
-    if (cards.length === 0) {
+    const ordered = normalizeConfiguredResourceCds(resourceCds);
+    if (ordered.length === 0) {
       return await this.renderMessage('順位ボード: 資源CDが解決できません');
     }
 
-    const totalPages = leaderOrderCardsPageCount(cards.length, cardsPerPage);
+    const totalPages = leaderOrderCardsPageCount(ordered.length, cardsPerPage);
     if (totalPages < 1) {
       return await this.renderMessage('順位ボード: ページ計算エラー');
     }
@@ -1038,7 +1036,8 @@ export class SignageRenderer {
       logContext: { kind: 'kiosk_leader_order_cards', deviceScopeKey },
     });
 
-    const pageCards = sliceLeaderOrderCardPage(cards, pageIndex, cardsPerPage);
+    const pageCds = sliceLeaderOrderCardPage(ordered, pageIndex, cardsPerPage);
+    const pageCards = await buildLeaderOrderCardViewModels({ deviceScopeKey, resourceCds: pageCds });
     const svg = buildLeaderOrderCardsSvg(pageCards, WIDTH, HEIGHT);
 
     return await drawRaster({ svg, density: 220, resize: fillScreen, ...screenJpeg });

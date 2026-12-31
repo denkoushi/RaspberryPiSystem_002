@@ -3,9 +3,9 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../production-schedule/cons
 import { buildLeaderboardPartFooterChipLookupKey } from '../../production-schedule/leaderboard/leaderboard-part-footer-chip-key.js';
 import { buildLeaderboardFooterChipsByPartKeyForScheduleRows } from '../../production-schedule/leaderboard/leaderboard-part-footer-processes.service.js';
 import { materializeProcessChangeResidualStrongEvidence } from '../../production-schedule/leaderboard/leaderboard-process-change-residual.materialization.js';
+import { readLeaderboardShellSnapshotGenerationTokenDetails } from '../../production-schedule/leaderboard/leaderboard-shell-snapshot-generation.js';
 import { createInMemoryLeaderboardShellSnapshotStore } from '../../production-schedule/leaderboard/leaderboard-shell-snapshot.store.js';
 import { resolveLeaderboardBoardShellResourceTotalFromShell } from '../../production-schedule/leaderboard/resolve-leaderboard-board-shell-resource-total.js';
-import { enrichProductionScheduleRowsWithCustomerName } from '../../production-schedule/production-schedule-customer-name-enrichment.service.js';
 import { enrichProductionScheduleRowsWithResolvedMachineName } from '../../production-schedule/production-schedule-machine-name-enrichment.service.js';
 import {
   countProductionScheduleDashboardVisibleRowsFromListFilters,
@@ -53,7 +53,13 @@ export async function buildLeaderOrderCardViewModels(options: {
   const { locationKey, siteKey } = await resolveSignageLeaderOrderQueryKeys(options.deviceScopeKey);
 
   const pageSize = maxLeaderOrderCardRows(env.SIGNAGE_RENDER_WIDTH, env.SIGNAGE_RENDER_HEIGHT);
-  const { keys } = await materializeProcessChangeResidualStrongEvidence({});
+  const initial = await readLeaderboardShellSnapshotGenerationTokenDetails();
+  const { keys, rawMailRowsRevision } = await materializeProcessChangeResidualStrongEvidence({
+    fkojunstStatusMailRowsRevision: initial.fkojunstStatusMailRowsRevision,
+  });
+  const { generationToken } = rawMailRowsRevision === initial.fkojunstStatusMailRowsRevision
+    ? initial
+    : await readLeaderboardShellSnapshotGenerationTokenDetails({ fkojunstStatusMailRowsRevision: rawMailRowsRevision });
   const snapshotStore = createInMemoryLeaderboardShellSnapshotStore({ defaultTtlMs: 60_000 });
   const leaderboardMaterializedBaseWhere =
     buildProductionScheduleDashboardBaseWhereWithCorrelatedMaxProductNoWinner(PRODUCTION_SCHEDULE_DASHBOARD_ID);
@@ -72,13 +78,14 @@ export async function buildLeaderOrderCardViewModels(options: {
       allowResourceOnly: true,
       locationKey,
       siteKey,
+      dueSource: 'scaw' as const,
       completionFilter: 'incomplete' as const,
       processChangeResidualMode: 'normal' as const,
       processChangeResidualStrongEvidenceKeys: keys,
     };
     const shell = await listLeaderboardShellProductionScheduleRows(
       { ...filters, page: 1, pageSize },
-      { snapshotStore, leaderboardWinnerBaseStrategy: 'correlated' }
+      { snapshotStore, generationToken, leaderboardWinnerBaseStrategy: 'correlated' }
     );
     const total = resolveLeaderboardBoardShellResourceTotalFromShell(shell) ??
       await countProductionScheduleDashboardVisibleRowsFromListFilters(filters, { leaderboardMaterializedBaseWhere });
@@ -86,9 +93,7 @@ export async function buildLeaderOrderCardViewModels(options: {
     rawRows.push(...shell.rows);
   }
 
-  const enriched = await enrichProductionScheduleRowsWithCustomerName(
-    await enrichProductionScheduleRowsWithResolvedMachineName(rawRows)
-  );
+  const enriched = await enrichProductionScheduleRowsWithResolvedMachineName(rawRows);
   const incompleteRows = normalizeLeaderBoardRowsForSignage(enriched);
   const footerChipsByPartKey = await buildLeaderboardFooterChipsByPartKeyForScheduleRows({
     rows: enriched,
