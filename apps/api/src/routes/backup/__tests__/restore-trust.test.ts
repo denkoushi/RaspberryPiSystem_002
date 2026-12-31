@@ -24,10 +24,9 @@ vi.mock('../../../services/backup/storage/dropbox-storage.provider.js', async im
   const actual = await importOriginal<typeof import('../../../services/backup/storage/dropbox-storage.provider.js')>();
   return {
     ...actual,
-    DropboxStorageProvider: class {
-      static normalizePath = actual.DropboxStorageProvider.normalizePath;
-      list = mocks.list;
-      download = mocks.download;
+    DropboxStorageProvider: class extends actual.DropboxStorageProvider {
+      override list = mocks.list;
+      override download = mocks.download;
     }
   };
 });
@@ -334,6 +333,22 @@ describe.each(['/backup/restore', '/backup/restore/from-dropbox'])('%s restore v
       mocks.download.mockResolvedValue(encryptBackup(key, data));
       expect((await restore({ backupPath: requested })).statusCode).toBe(200);
       expect(mocks.download).toHaveBeenLastCalledWith(originalExists ? backupPath : compressed);
+    });
+
+    it.each([
+      ['db.sql.gz', '/Backups/database/snapshot/db.sql.gz'],
+      ['db', '/BACKUPS/Database/Snapshot/DB.SQL.GZ'],
+      ['db', 'Database/Snapshot/DB']
+    ])('matches Dropbox casing for %s listed as %s', async (filename, listedPath) => {
+      const backupPath = 'database/snapshot/' + filename;
+      mocks.list.mockResolvedValue([
+        { path: '/Backups/database/old/' + backupPath, sizeBytes: 1 },
+        { path: listedPath, sizeBytes: 42 }
+      ]);
+      const preview = await app.inject({
+        method: 'POST', url: '/backup/restore/dry-run', payload: { backupPath, storage: { provider: 'dropbox' } }
+      });
+      expect(preview.json()).toMatchObject({ exists: true, sizeBytes: 42, targetSource: 'db' });
     });
 
     it('ignores matching suffixes in nested folders under the Dropbox database directory', async () => {

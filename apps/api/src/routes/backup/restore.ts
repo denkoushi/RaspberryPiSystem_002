@@ -12,8 +12,7 @@ import { BackupService } from '../../services/backup/backup.service.js';
 import { LocalStorageProvider } from '../../services/backup/storage/local-storage.provider.js';
 import { BackupConfigLoader } from '../../services/backup/backup-config.loader.js';
 import { BackupTargetFactory } from '../../services/backup/backup-target-factory.js';
-import { DropboxStorageProvider } from '../../services/backup/storage/dropbox-storage.provider.js';
-import { resolveDropboxBasePath, StorageProviderFactory } from '../../services/backup/storage-provider-factory.js';
+import { StorageProviderFactory } from '../../services/backup/storage-provider-factory.js';
 import type { BackupKind } from '../../services/backup/backup-types.js';
 import { BackupHistoryService } from '../../services/backup/backup-history.service.js';
 import { logger } from '../../lib/logger.js';
@@ -230,8 +229,12 @@ export async function registerBackupRestoreRoutes(app: FastifyInstance): Promise
     if (configured?.provider === 'dropbox' && targetKind === 'database') {
       // 再帰一覧には別階層の同名ファイルもあるため、ダウンロードと同じ完全パスで照合する。
       const findBackup = (path: string) => {
-        const fullPath = DropboxStorageProvider.normalizePath(path, resolveDropboxBasePath(basePath));
-        return list.find(entry => entry.path === fullPath || (!path.startsWith('/') && entry.path === path));
+        const fullPath = configured.storageProvider.normalizePath?.(path).toLowerCase();
+        const relativePath = path.startsWith('/') ? undefined : path.toLowerCase();
+        return list.find(entry => {
+          const listedPath = entry.path?.toLowerCase();
+          return listedPath && (listedPath === fullPath || listedPath === relativePath);
+        });
       };
       exists = findBackup(normalizedBackupPath);
       const fallback = dropboxRestoreFallbackPath(targetKind, normalizedBackupPath);

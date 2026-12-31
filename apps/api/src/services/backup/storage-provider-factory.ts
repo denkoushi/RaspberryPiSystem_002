@@ -38,11 +38,6 @@ type StorageProviderCreateOptions = {
   gmailAllowWait?: boolean;
 };
 
-// 拠点別の保存先を指定する環境変数を優先する。
-export function resolveDropboxBasePath(basePath?: string): string | undefined {
-  return process.env.DROPBOX_BASE_PATH?.trim() || basePath;
-}
-
 /**
  * ストレージプロバイダーファクトリー
  * レジストリパターンを使用してストレージプロバイダーを作成する
@@ -77,9 +72,13 @@ export class StorageProviderFactory {
           });
         }
 
+        const envBasePathRaw = process.env.DROPBOX_BASE_PATH;
+        const envBasePath = typeof envBasePathRaw === 'string' ? envBasePathRaw.trim() : undefined;
+
         const dropbox = new DropboxStorageProvider({
           accessToken: options.accessToken,
-          basePath: resolveDropboxBasePath(options.basePath),
+          // 運用上の上書き手段（拠点別にDropbox保存先を分離する用途）
+          basePath: envBasePath ? envBasePath : options.basePath,
           refreshToken: options.refreshToken,
           oauthService,
           onTokenUpdate: options.onTokenUpdate
