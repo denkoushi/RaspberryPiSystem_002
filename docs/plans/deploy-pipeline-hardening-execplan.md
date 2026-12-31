@@ -278,7 +278,7 @@ CI(`.github/workflows/ci.yml`、約1900行)は main への push で、`release-a
 
 ## Plan of Work と Concrete Steps(第1段)
 
-各 PR は専用の worktree(`python3 -m scripts.git_lifecycle.cli start --branch <name>`)で行い、対象テストだけを流す。PR 本文の Deploy impact 表は `scripts/ci/validate_deploy_impact.py` で手元検証してから作る。反映の仕組みの変更なので、各 PR を Codex と Fable でレビューし、重大・中が0件になるまで直す。
+各 PR は専用の worktree(`python3 -m scripts.git_lifecycle.cli start --branch <name>`)で行い、対象テストだけを流す。PR 本文の Deploy impact 表は `scripts/ci/validate_deploy_impact.py` で手元検証してから作る。反映の仕組みの変更なので、各 PR のレビューは `.cursor/rules/10-quality-ci-and-tests.mdc` の「PRレビューの深さ」に従う。
 
 PR2(並行制御): 3つのワークフローのグループを `<名前>-${{ github.event.pull_request.number || github.sha }}` の形にする(`merge_group` と定期実行も SHA ごとになる)。`cancel-in-progress` は pull_request だけのまま。`test_staged_ci_workflow.py` に「main push のグループは SHA を含み、PR は PR 番号で取り消す」を3ファイル分固定するテストを足す。デプロイ不要。戻し: revert。影響: main の run が並行に走り、ARM64 ビルドの runner 使用が一時的に増える。
 
