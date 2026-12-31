@@ -8,10 +8,9 @@ import { mergeSeibanStarts, planningBoardSeibanStarts } from '../usePlanningBoar
 
 import { column } from './columns';
 import { rankOf } from './lane';
-import { counts, locate, select } from './tree';
+import { countBefore, counts, locate, select } from './tree';
 
 import type { Options } from './index';
-import type { Lane } from './lane';
 import type { Entry } from './tree';
 import type { Board, reader } from './wait';
 import type { IndexedBar } from './window';
@@ -19,14 +18,14 @@ import type { SeibanGroups } from '../../planningBoardSeibanGroups';
 import type { GanttBar } from '../planningBoardGanttLayout';
 import type { PlanningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
-const boundsByLane = new WeakMap<Lane, { now: number; start: number; end: number }>();
-const startsByLane = new WeakMap<Lane, { now: number; starts: PlanningBoardSeibanStarts }>();
+// Kept by the source of the bars, so a lane with waits is kept while no lane joined to it changes.
+// Joined lanes share one source, so each lane has its own answers under it.
+type Saved = { now: number; bounds?: { start: number; end: number }; starts?: PlanningBoardSeibanStarts };
+const savedBySource = new WeakMap<object, Map<string, Saved>>();
 
 export function queries(board: Board & { options: Options; groups: SeibanGroups }, read: ReturnType<typeof reader>) {
   const { options, lanes, now } = board;
   const columns = new Map<string, ReturnType<typeof column>>();
-  // A lane with waits also depends on its upstream lanes, so its starts belong to this version only.
-  const waitingStarts = new Map<string, PlanningBoardSeibanStarts>();
   const rows = planningBoardSeibanRows(board.groups);
   const counters = () => ({ ...counts(), bars: 0 });
   let stats = counters();
@@ -71,16 +70,15 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
     if (size) stats.bars++;
     return size ? read(resource, { offset: size - 1, end: size }, stats)[0]!.bar.end! : undefined;
   }
-  function laneStarts(key: string) {
-    const lane = lanes.get(key)!;
-    const cached = startsByLane.get(lane);
-    if (cached?.now === now) return cached.starts;
-    if (waitingStarts.has(key)) return waitingStarts.get(key)!;
-    const starts = planningBoardSeibanStarts(get(key).starts());
-    if (lane.tree?.waits) waitingStarts.set(key, starts);
-    else startsByLane.set(lane, { now, starts });
-    return starts;
+  function savedFor(key: string) {
+    const source = read.source(key, stats)!;
+    if (!savedBySource.has(source)) savedBySource.set(source, new Map());
+    const lanesOfSource = savedBySource.get(source)!;
+    let saved = lanesOfSource.get(key);
+    if (saved?.now !== now) lanesOfSource.set(key, saved = { now });
+    return saved;
   }
+  const laneStarts = (key: string) => savedFor(key).starts ??= planningBoardSeibanStarts(get(key).starts());
   let ordered: string[] | undefined;
   function resources() {
     return ordered ??= [...lanes.values()].sort((a, b) => board.stored(a.first!, b.first!)).map(lane => lane.machine.resource);
@@ -129,14 +127,16 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
   }
   const result = {
     resources, savedQueue,
-    globalPosition(resource: string, index: number) {
+    // Indexes ascend, so the rows do too and each other lane is walked once for all of them.
+    globalPositions(resource: string, indexes: number[]) {
       const lane = lanes.get(resource)!;
-      const entry = select(lane.stored ?? lane.raw!, index, stats).tree.first;
-      let position = index;
+      const slots = lane.stored ?? lane.raw!;
+      const picked = indexes.map(index => select(slots, index, stats).tree.first);
+      const positions = indexes.slice();
       for (const other of lanes.values()) if (other !== lane) {
-        position += locate(other.stored ?? other.raw, row => board.stored(row, entry) < 0, stats).size;
+        countBefore(other.stored ?? other.raw, picked, (row, entry) => board.stored(row, entry) < 0, positions, stats);
       }
-      return position;
+      return new Map(indexes.map((index, i) => [index, positions[i]!]));
     },
     lanes: laneHeaders,
     compare: (a: GanttBar, b: GanttBar, order = displayedKeys()) => position(a, order) - position(b, order),
@@ -146,11 +146,11 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
       const today = Math.floor(now);
       let start = today, lastEnd = -Infinity;
       for (const [key, lane] of lanes) if (lane.tree) {
-        let edges = boundsByLane.get(lane);
-        if (edges?.now !== now) {
+        const saved = savedFor(key);
+        let edges = saved.bounds;
+        if (!edges) {
           stats.bars++;
-          edges = { now, start: Math.floor(read(key, { offset: 0, end: 1 }, stats)[0]!.bar.start!), end: last(key)! };
-          if (!lane.tree.waits) boundsByLane.set(lane, edges);
+          edges = saved.bounds = { start: Math.floor(read(key, { offset: 0, end: 1 }, stats)[0]!.bar.start!), end: last(key)! };
         }
         start = Math.min(start, edges.start);
         lastEnd = Math.max(lastEnd, edges.end);

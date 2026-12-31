@@ -30,6 +30,7 @@ type Version = Board & { groups: SeibanGroups; ids?: Tree; options: Options; set
 type Result = { bars: (Omit<GanttBar, 'alternateIndex'> & { position: number })[]; stats: Stats };
 export type LaneIndex = ReturnType<typeof queries> & {
   lane(resource: string): Lane | undefined;
+  source(resource: string): object | undefined;
   changedItem(resource: string): string | undefined;
   input(id: string): Bar | undefined;
   stats: Stats;
@@ -50,6 +51,7 @@ function expose(board: Version, stats: Stats, changed = new Map<string, string>(
   return {
     ...queries(board, read),
     lane: key => board.lanes.get(key),
+    source: key => read.source(key, counts()),
     changedItem: key => changed.get(key),
     input: id => board.lookup(id, counts())?.item,
     stats,
@@ -183,6 +185,7 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
     }
     for (const key of touched) {
       const prior = members(before, key), next = members(groups, key);
+      if (!prior.length) { added.push(...group(next)); continue; }
       const was = new Set(prior), current = new Set(next), parts = new Set<string>();
       for (const item of prior) if (!current.has(item)) parts.add(planningBoardPartKey(item));
       for (const item of next) if (!was.has(item)) parts.add(planningBoardPartKey(item));
@@ -214,7 +217,11 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
   }
   for (const row of removed) change(row.resource).remove.push(row);
   for (const row of added) change(row.resource).add.push(row);
-  if (rebuild) ids = build([...kept, ...added].sort((a, b) => a.item.itemId < b.item.itemId ? -1 : 1), stats);
+  if (rebuild) {
+    // Plain strings sort several times faster than rows with a comparison function.
+    const byId = new Map([...kept, ...added].map(row => [row.item.itemId, row]));
+    ids = build([...byId.keys()].sort().map(id => byId.get(id)!), stats);
+  }
   else {
     for (const row of removed) ids = edit(ids, idSlot(ids, row.item.itemId, stats).size, undefined, stats);
     for (const row of added) ids = edit(ids, idSlot(ids, row.item.itemId, stats).size, row, stats);
@@ -271,7 +278,8 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
   const changed = new Map<string, string>();
   if (base) for (const row of added) {
     // A regrouped row whose item is the same object cannot show a difference.
-    if (row.visible && !changed.has(row.resource) && base.lookup(row.item.itemId, stats)?.item !== row.item) {
+    // The saved queue shows hidden rows too.
+    if ((row.visible || options.arrivalFilterEnabled) && !changed.has(row.resource) && base.lookup(row.item.itemId, stats)?.item !== row.item) {
       changed.set(row.resource, row.item.itemId);
     }
   }

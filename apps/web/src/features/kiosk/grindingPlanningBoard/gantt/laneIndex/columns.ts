@@ -11,7 +11,7 @@ import type { Lane } from './lane';
 import type { Stats } from './tree';
 import type { reader, Scheduled } from './wait';
 import type { IndexedBar } from './window';
-import type { NormalGanttBar } from '../planningBoardGanttLayout';
+import type { GanttBar, NormalGanttBar } from '../planningBoardGanttLayout';
 
 type Span = {
   block: Block; slots: number[]; lo: number; hi: number;
@@ -214,10 +214,18 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
     }
     return { bars, connectors };
   }
+  // In no particular order. Only a missing-hours mark is drawn elsewhere than in its block.
   function starts() {
-    const bars: { index: number; bar: IndexedBar }[] = [];
-    for (const b of chunks) for (const i of b.first()) bars.push(marked.find(b.run.offset + i));
-    return bars.sort((a, b) => a.index - b.index).map(value => value.bar.bar);
+    const bars: GanttBar[] = [];
+    for (const b of chunks) {
+      const rows = b.first();
+      if (rows.length > 1) b.fill();
+      for (const i of rows) {
+        const { bar } = b.at(i);
+        bars.push(bar.item.kind !== 'test' && bar.item.standardHoursMissing ? marked.find(b.run.offset + i).bar.bar : bar);
+      }
+    }
+    return bars;
   }
   const lastEnd = () => row.length ? row.reduce((max, s) => Math.max(max, last(s).end!), -Infinity) : undefined;
   const fill = () => chunks.forEach(b => b.fill());

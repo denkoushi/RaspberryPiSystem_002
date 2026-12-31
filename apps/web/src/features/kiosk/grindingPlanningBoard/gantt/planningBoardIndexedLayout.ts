@@ -12,21 +12,17 @@ import type { SeibanGroups } from '../planningBoardSeibanGroups';
 
 type Window = Pick<GanttRow, 'bars' | 'connectors'>;
 type Answers = {
-  bars: Map<string, GanttBar>;
   window?: Window;
   saved?: GanttBar[];
   late?: number;
 };
-type LaneAnswers = { current: Answers; display: Answers; offset: number };
+type Kept = { current: GanttBar; display: GanttBar };
+type LaneAnswers = { bars: Map<string, Kept>; current: Answers; display: Answers; offset: number };
 type Snapshot = Map<string, LaneAnswers>;
 type IndexedLayout = { index: LaneIndex; layout: GanttLayout; snapshot: Snapshot; groups: SeibanGroups; options: Options };
 
 // Rows of an unchanged machine outlive their layout. They read the newest one, so that no older board stays behind them.
 const rowSources = new WeakMap<GanttRow[], { window: (key: string) => Window }>();
-
-function answers(): Answers {
-  return { bars: new Map() };
-}
 
 function sameInputs(previous: IndexedLayout, options: Options, groups: SeibanGroups) {
   const { items, ...settings } = options;
@@ -53,8 +49,8 @@ export function planningBoardIndexedLayout(options: Options, groups: SeibanGroup
     const start = options.arrivalFilterEnabled && lane?.checked.length ? offset : 0;
     const prior = previous?.snapshot.get(key);
     const reuse = prior && prior.offset === start && previous?.layout.now === now &&
-      previous.index.lane(key) === lane && !lane?.tree?.waits;
-    snapshot.set(key, reuse ? prior : { current: answers(), display: answers(), offset: start });
+      previous.index.lane(key) === lane && previous.index.source(key) === index.source(key);
+    snapshot.set(key, reuse ? prior : { bars: new Map(), current: {}, display: {}, offset: start });
     offset += index.queueSize(key);
   }
   const layout = frame(index, now, snapshot, previous?.snapshot, options.arrivalFilterEnabled ? keys : undefined);
@@ -91,39 +87,47 @@ function frame(index: LaneIndex, now: number, snapshot: Snapshot, prior: Snapsho
     const queueKeys = queue?.filter(allowed);
     const version = shared ? 'display' : 'current';
     const data = (key: string) => snapshot.get(key)![version];
-    function keep(bar: GanttBar) {
+    function keep(bar: GanttBar, positions: Map<string, Map<number, number>>) {
       const key = bar.resource, id = bar.item.itemId;
       const lane = snapshot.get(key)!;
-      const cached = lane[version].bars.get(id);
-      if (cached) return cached;
-      let current = lane.current.bars.get(id);
-      if (!current) {
+      let kept = lane.bars.get(id);
+      if (!kept) {
         const next = bar.alternateIndex == null ? bar : withAlternateIndex(bar,
-          queue ? lane.offset + bar.alternateIndex : index.globalPosition(key, bar.alternateIndex));
-        const old = prior?.get(key);
-        const before = old?.current.bars.get(id);
-        current = before && sameGanttValue(before, next) ? before : next;
-        lane.current.bars.set(id, current);
-        const shown = old?.display.bars.get(id) ?? before;
-        lane.display.bars.set(id, shown && sameGanttValue(shown, current, true) ? shown : current);
+          queue ? lane.offset + bar.alternateIndex : positions.get(key)!.get(bar.alternateIndex)!);
+        const before = prior?.get(key)?.bars.get(id);
+        kept = before && sameGanttValue(before.current, next) ? before
+          : { current: next, display: before && sameGanttValue(before.display, next, true) ? before.display : next };
+        lane.bars.set(id, kept);
       }
-      return lane[version].bars.get(id)!;
+      return kept[version];
     }
+    // Bars not kept yet get their global numbers with one call per machine.
+    function keepAll(bars: GanttBar[]) {
+      const wanted = new Map<string, number[]>(), positions = new Map<string, Map<number, number>>();
+      if (!queue) bars.forEach(bar => {
+        if (bar.alternateIndex == null || snapshot.get(bar.resource)!.bars.has(bar.item.itemId)) return;
+        if (!wanted.has(bar.resource)) wanted.set(bar.resource, []);
+        wanted.get(bar.resource)!.push(bar.alternateIndex);
+      });
+      for (const [key, indexes] of wanted) positions.set(key, index.globalPositions(key, indexes.sort((a, b) => a - b)));
+      return bars.map(bar => keep(bar, positions));
+    }
+    const keepOne = (bar: GanttBar) => keepAll([bar])[0]!;
     function markedWindow(key: string, from: number, to: number): Window {
       if (!allowed(key) || !snapshot.has(key)) return { bars: [], connectors: [] };
       const { bars, connectors } = index.markedWindow(key, from, to);
-      return { bars: bars.map(keep), connectors };
+      return { bars: keepAll(bars), connectors };
     }
     function window(key: string): Window {
       if (!allowed(key) || !snapshot.has(key)) return { bars: [], connectors: [] };
       const lane = data(key);
       if (!lane.window) {
         const result = shared ? currentWindow(key) : markedWindow(key, start, Infinity);
-        const next = shared ? { bars: result.bars.map(keep), connectors: result.connectors } : result;
+        const next = shared ? { bars: keepAll(result.bars), connectors: result.connectors } : result;
         const old = prior?.get(key);
         const before = old?.[version].window ?? old?.current.window;
         lane.window = before && sameRows(before.bars, next.bars) && sameGanttValue(before.connectors, next.connectors) ? before : next;
-        if (!shared && lane.window.bars.every(bar => snapshot.get(key)!.display.bars.get(bar.item.itemId) === bar)) {
+        if (!shared && lane.window.bars.every(bar => snapshot.get(key)!.bars.get(bar.item.itemId)?.display === bar)) {
           snapshot.get(key)!.display.window = lane.window;
         }
       }
@@ -131,7 +135,7 @@ function frame(index: LaneIndex, now: number, snapshot: Snapshot, prior: Snapsho
     }
     function saved(key: string): GanttBar[] {
       if (shared) return currentSaved(key);
-      return data(key).saved ??= index.savedQueue(key).map(keep);
+      return data(key).saved ??= keepAll(index.savedQueue(key));
     }
     function late(key: string) {
       const lane = snapshot.get(key);
@@ -146,20 +150,23 @@ function frame(index: LaneIndex, now: number, snapshot: Snapshot, prior: Snapsho
       lateCount: key => ({ count: key === undefined ? order.reduce((n, k) => n + late(k), 0) : late(key) }),
       nextLate(key, after) {
         const result = allowed(key) ? index.nextLate(key, after) : undefined;
-        return { bar: result?.bar && keep(result.bar), position: result?.position };
+        return { bar: result?.bar && keepOne(result.bar), position: result?.position };
       },
       markedWindow,
       queueSize: key => allowed(key) ? index.queueSize(key) : 0,
       queuePosition: (key, id) => ({ position: allowed(key) ? index.queuePosition(key, id).position : undefined }),
-      queueSlice: (key, offset, count) => ({ entries: allowed(key) ? index.queueSlice(key, offset, count).entries
-        .map(({ bar, position }) => ({ bar: keep(bar), position })) : [] }),
+      queueSlice(key, offset, count) {
+        const entries = allowed(key) ? index.queueSlice(key, offset, count).entries : [];
+        const bars = keepAll(entries.map(entry => entry.bar));
+        return { entries: entries.map(({ position }, i) => ({ bar: bars[i]!, position })) };
+      },
       item(id) {
         const bar = index.item(id, scope).bar;
-        return { bar: bar && keep(bar) };
+        return { bar: bar && keepOne(bar) };
       },
       seiban(key) {
         const { bars, forwardQueue } = index.seiban(key, order, scope);
-        return { bars: bars.map(keep), forwardQueue: forwardQueue?.map(keep) };
+        return { bars: keepAll(bars), forwardQueue: forwardQueue && keepAll(forwardQueue) };
       },
       seibanStarts(resource) {
         const key = resource ?? '';

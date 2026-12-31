@@ -77,16 +77,19 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
       const byItem = new Map(rows.map(row => [row.item, row]));
       sortMixedPlanningBoardLane([...byItem.keys()]).forEach((item, i) => { rows[i] = byItem.get(item)!; });
     }
-    const raw = build(rows, stats);
+    const raw = build(rows, stats, machine);
     const checked = rows.filter(chosen);
     const turns = turnsFor(checked, resource, alternate);
     const stream = [...turns.keys(), ...rows.filter(row => row.movable && !turns.has(row))];
     const upstream = new Map<string, number>();
     let i = 0;
-    const tree = build(rows.filter(row => row.visible).map(row => {
+    const visible = rows.filter(row => row.visible).map(row => {
       links(upstream, row, 1);
       return row.movable ? stream[i++]! : row;
-    }), stats, machine);
+    });
+    // Most lanes run in stored order, where one tree serves both.
+    const tree = visible.length === rows.length && visible.every((row, k) => row === rows[k]) ? raw
+      : build(visible, stats, machine);
     return { raw, stored: slots, tree, first, compare, machine, checked, turns, upstream };
   }
 

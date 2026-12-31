@@ -7,7 +7,7 @@ import { planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortMixedP
 import { alternateMovable, laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
 import { replayForwardReadiness } from './planningBoardForwardFillers';
 import { changeMembership, linkPart, lowerBound, positionOf, sortLanes } from './planningBoardForwardMembership';
-import { buildPlanningBoardGanttLayout, canUseLaneIndex, forwardCompletedOnly, jstDay, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, canUseLaneIndex, forwardCompletedOnly, jstDay, nextWorkingStart, planningBoardLaneHeader, scheduleForward } from './planningBoardGanttLayout';
 import { sameGanttValue } from './planningBoardGanttSharing';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
@@ -406,8 +406,7 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
       if (bar.tone === 'late') lateCount++;
       if (bar.waitFrom != null) connectors.push({ start: bar.waitFrom, end: bar.start! });
     }
-    groups.set(resource, { key: resource, label: resource, resource,
-      category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined,
+    groups.set(resource, { ...planningBoardLaneHeader(resource, options),
       rows: [{ key: resource, label: resource, detail: '', bars, flagged: false, connectors }] });
   }
   for (const [key, group] of groups) if (!lanes.has(key) && group.rows[0]!.bars.length) {

@@ -1,6 +1,6 @@
 import { buildForwardBar, dateToDay, nextWorkingStart, placeForward } from '../planningBoardGanttLayout';
 
-import { duration } from './tree';
+import { duration, tailOf } from './tree';
 
 import type { Entry, Machine, Stats, Tree } from './tree';
 import type { GanttBar } from '../planningBoardGanttLayout';
@@ -29,22 +29,31 @@ export function working(machine: Machine, time: number) {
 export function skip(machine: Machine, tree: Tree, start: number, prev: Bar | undefined, stats: Stats): number {
   stats.nodes++;
   const initial = duration(machine, tree.first.item, prev);
-  if (tree.tail) {
-    const jump = machine.single(initial);
-    const mid = jump && machine.advance(start, jump);
-    const next = mid === undefined ? undefined : machine.advance(mid, tree.tail);
-    if (next !== undefined) return next;
+  const seen = tree.jumped;
+  if (seen && seen.start === start && seen.initial === initial) return seen.next;
+  let next: number | undefined;
+  // A first pass only descends: a summary pays off when the same tree is stepped over again.
+  if (seen) {
+    const tail = tailOf(machine, tree, stats);
+    const jump = tail && machine.single(initial);
+    const mid = jump ? machine.advance(start, jump) : undefined;
+    if (mid !== undefined) next = machine.advance(mid, tail!);
   }
-  if (tree.left) {
-    const mid = skip(machine, tree.left, start, prev, stats);
-    return skip(machine, tree.right!, mid, tree.left.last.item, stats);
+  if (next === undefined) {
+    if (tree.left) {
+      const mid = skip(machine, tree.left, start, prev, stats);
+      next = skip(machine, tree.right!, mid, tree.left.last.item, stats);
+    } else {
+      stats.sequential++;
+      next = working(machine, placeForward(start, initial, machine.hours, machine.pauses).end);
+    }
   }
-  stats.sequential++;
-  return working(machine, placeForward(start, initial, machine.hours, machine.pauses).end);
+  tree.jumped = { start, initial, next };
+  return next;
 }
 
 const dueDays = new Map<string, number>();
-function dueDay(due: string) {
+export function dueDay(due: string) {
   let day = dueDays.get(due);
   if (day === undefined) {
     if (dueDays.size >= 1000) dueDays.clear();
@@ -75,7 +84,7 @@ export function expand(machine: Machine, head: Entry | undefined, run: Run, offs
     if ('ranks' in query && !query.ranks.size) return;
     const before = 'ranks' in query ? !requested(query, rank, tree.size)
       : 'offset' in query && position + tree.size <= query.offset;
-    if (!run.placed && (before || ('from' in query && start < query.from && (tree.tail || !tree.left)))) {
+    if (!run.placed && (before || ('from' in query && start < query.from))) {
       const next = skip(machine, tree, start, prev, stats);
       if (before || ('from' in query && next < query.from)) {
         start = next; prev = tree.last.item;

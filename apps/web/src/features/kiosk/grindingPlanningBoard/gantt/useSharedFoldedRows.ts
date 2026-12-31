@@ -128,7 +128,7 @@ export function foldedLane(reads: GanttReads, resource: string, windows: SingleR
     if (cached) return cached;
     const bar = reads.item(id).bar;
     const indices: number[] = [];
-    if (bar && !bar.arrivalPending && bar.resource === resource) visit(bar, index => indices.push(index));
+    if (laneItem(reads, id, resource)) visit(bar!, index => indices.push(index));
     const result = { bar, indices };
     items.set(id, result);
     return result;

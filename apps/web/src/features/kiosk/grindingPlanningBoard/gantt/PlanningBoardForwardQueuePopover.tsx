@@ -13,7 +13,7 @@ import { usePlanningBoardProcessChips } from '../planningBoardProcessChips';
 import { ganttResourceLabel } from './ganttResourceLabel';
 import { PlanningBoardChipLine } from './PlanningBoardChipLine';
 import { fitChips } from './planningBoardChipStrips';
-import { findForwardDrop, forwardDropBoard, invalidateForwardDropCache, notifyForwardDropGeometry, resolveForwardDrop } from './planningBoardForwardDrop';
+import { dragCandidate, findForwardDrop, forwardDropBoard, invalidateForwardDropCache, notifyForwardDropGeometry, resolveForwardDrop } from './planningBoardForwardDrop';
 import { canReorderForwardBars, forwardDueLabel, forwardQueueWindow, forwardStartLabel } from './planningBoardForwardQueue';
 import { planningBoardPartKey } from './planningBoardGanttLayout';
 import { QUEUE_CARD_STRIDE, QUEUE_CARD_WIDTH, usePlanningBoardForwardQueueWindow } from './usePlanningBoardForwardQueueWindow';
@@ -135,7 +135,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   const closeUnlessPinned = useCallback(() => { if (!pinned.current && !mouseOverPanel.current && !drag.current) closeVisibleQueue(); }, [closeVisibleQueue]);
   const show = useCallback((bar: GanttBar, anchor: HTMLButtonElement, fixed = false) => {
     cancelHover();
-    if (bar.item.kind !== 'test' && bar.item.standardHoursMissing) return;
+    if (!dragCandidate(bar)) return;
     if (pinned.current && !fixed) return;
     cancelHide(); cancelPin(); mouseOverPanel.current = false; clearDrag(); pinned.current = fixed; setPinned(fixed); setOpen({ itemId: bar.item.itemId, anchor });
   }, [cancelHover, cancelHide, cancelPin, clearDrag]);
@@ -232,7 +232,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
       const rect = element.getBoundingClientRect();
       return clientX < rect.left + rect.width / 2;
     });
-    const eligible = ({ bar }: (typeof cards)[number]) => (bar.item.kind === 'test' || !bar.item.standardHoursMissing) && bar.item.itemId !== source.item.itemId;
+    const eligible = ({ bar }: (typeof cards)[number]) => dragCandidate(bar) && bar.item.itemId !== source.item.itemId;
     let target: (typeof cards)[number] | undefined;
     if (hit) for (let i = Number(hit.dataset.queuePosition) - 1; i < cards.length && !target; i++) if (eligible(cards[i]!)) target = cards[i];
     const before = Boolean(target);
@@ -325,7 +325,7 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
           item.itemId === openBar.item.itemId && clsx('outline outline-2 outline-amber-400', focusedSeiban !== null && item.kind !== 'test' && item.fseiban === focusedSeiban && 'outline-offset-[-3px]'),
           draggedItemId === item.itemId && 'outline outline-2 outline-dashed outline-amber-400 [&>*]:opacity-30')}
         onPointerDown={(event) => {
-          if ((item.kind !== 'test' && item.standardHoursMissing) || event.button !== 0 || event.isPrimary === false || drag.current || disabled || dragDisabled || !resourceView || item.isCompleted || bar.arrivalPending || (event.target instanceof Element && event.target.closest('button'))) return;
+          if (!dragCandidate(bar) || event.button !== 0 || event.isPrimary === false || drag.current || disabled || dragDisabled || !resourceView || item.isCompleted || bar.arrivalPending || (event.target instanceof Element && event.target.closest('button'))) return;
           if (!gate.attemptLocal()) return;
           cancelHide();
           const element = event.currentTarget;

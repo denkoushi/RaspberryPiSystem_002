@@ -5,8 +5,9 @@ import { select } from './tree';
 import { expand, place, skip, working } from './window';
 
 import type { Compare, Lane } from './lane';
-import type { Entry, Link, Stats, Tree } from './tree';
+import type { Entry, Link, Machine, Stats, Tree } from './tree';
 import type { IndexedBar, Query, Run } from './window';
+import type { GanttBar } from '../planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar as Bar } from '@raspi-system/shared-types';
 
 export type Board = {
@@ -25,34 +26,62 @@ function mounted(lane: Lane) {
   if (start !== undefined) return { head, start };
 }
 
-// Unvisited subtrees need no allocation. Opening a gate or removing a run
-// changes the minimum ready time only along its path to the root.
+// A leaf is numbered by its rank and a branch by the boundary between its halves, so a tree of n rows uses 2n slots.
+const slot = (tree: Tree, rank: number) => tree.left ? 2 * (rank + tree.left.size) - 1 : 2 * rank;
+const TIMED = 1, DONE = 2, SPLIT = 4;
+
+// Opening a gate or removing a run changes the minimum ready time only along its path to the root.
 function pending(root: Tree, now: number) {
-  const done = new Set<Tree>(), split = new Set<Tree>(), times = new Map<Tree, number>();
-  const earliest = (tree: Tree) => times.get(tree) ?? (tree.free ? now : Infinity);
-  function mark(pick: { rank: number; tree?: Tree }, time: number, stats: Stats, node = root, at = pick.rank) {
-    stats.nodes++;
-    if (done.has(node)) return;
-    if (node === pick.tree || !node.left) {
-      if (time === Infinity) done.add(node);
-      times.set(node, time);
-      return;
-    }
-    const l = node.left, r = node.right!;
-    if (at < l.size) mark(pick, time, stats, l, at);
-    else mark(pick, time, stats, r, at - l.size);
-    if (time === Infinity) {
-      split.add(node);
-      if (done.has(l) && done.has(r)) done.add(node);
-    }
-    times.set(node, Math.min(earliest(l), earliest(r)));
+  const times = new Float64Array(2 * root.size), flags = new Uint8Array(2 * root.size);
+  const path: Tree[] = [], ranks: number[] = [];
+  function earliest(tree: Tree, rank: number) {
+    const i = slot(tree, rank);
+    return flags[i]! & TIMED ? times[i]! : tree.free ? now : Infinity;
   }
-  function head(stats: Stats, tree = root, rank = 0): Picked | undefined {
-    stats.nodes++;
-    if (done.has(tree)) return;
-    if (!tree.left || (!tree.event && !split.has(tree))) return { tree, rank };
-    if (done.has(tree.left)) return head(stats, tree.right!, rank + tree.left.size);
-    return head(stats, tree.left, rank);
+  const isDone = (tree: Tree, rank: number) => flags[slot(tree, rank)]! & DONE;
+  function open(at: number, time: number, stats: Stats) {
+    if (flags[2 * at]! & DONE) return;
+    for (let node = root, rank = 0; ;) {
+      stats.nodes++;
+      const i = slot(node, rank);
+      times[i] = Math.min(earliest(node, rank), time);
+      flags[i]! |= TIMED;
+      if (!node.left) return;
+      if (at < rank + node.left.size) node = node.left;
+      else { rank += node.left.size; node = node.right!; }
+    }
+  }
+  function remove(pick: Picked, stats: Stats) {
+    let node = root, rank = 0, depth = 0;
+    while (node !== pick.tree) {
+      stats.nodes++;
+      path[depth] = node;
+      ranks[depth++] = rank;
+      if (pick.rank < rank + node.left!.size) node = node.left!;
+      else { rank += node.left!.size; node = node.right!; }
+    }
+    const i = slot(node, rank);
+    flags[i] = TIMED | DONE;
+    times[i] = Infinity;
+    while (depth--) {
+      const parent = path[depth]!, from = ranks[depth]!, left = parent.left!, right = parent.right!;
+      const middle = from + left.size, j = 2 * middle - 1, before = flags[j]!;
+      const time = Math.min(earliest(left, from), earliest(right, middle));
+      const done = isDone(left, from) && isDone(right, middle);
+      // Nothing above changes either.
+      if (!done && before & SPLIT && times[j] === time) return;
+      times[j] = time;
+      flags[j] = done ? TIMED | SPLIT | DONE : TIMED | SPLIT;
+    }
+  }
+  function head(stats: Stats): Picked | undefined {
+    if (isDone(root, 0)) return;
+    for (let tree = root, rank = 0; ;) {
+      stats.nodes++;
+      if (!tree.left || (!tree.event && !(flags[slot(tree, rank)]! & SPLIT))) return { tree, rank };
+      if (isDone(tree.left, rank)) { rank += tree.left.size; tree = tree.right!; }
+      else tree = tree.left;
+    }
   }
   function nextTest(node: Tree, after: number, stats: Stats, rank = 0): number {
     stats.nodes++;
@@ -67,14 +96,57 @@ function pending(root: Tree, now: number) {
     const fence = limit === Infinity ? root.size : nextTest(root, after, stats);
     function search(tree: Tree, rank: number): Picked | undefined {
       stats.nodes++;
-      const at = earliest(tree);
+      const at = earliest(tree, rank);
       if (rank >= fence || at === Infinity || at > limit) return;
       if (!tree.left) return { tree, rank };
       return search(tree.left, rank) ?? search(tree.right!, rank + tree.left.size);
     }
     return search(root, 0);
   }
-  return { head, candidate, mark, earliest };
+  return { head, candidate, open, remove, earliest };
+}
+
+// Kept with the tree, so only an edited lane is looked through again.
+const ranksByTree = new WeakMap<Tree, Map<Entry, number>>();
+function waitingRanks(root: Tree, stats: Stats) {
+  const found = new Map<Entry, number>();
+  ranksByTree.set(root, found);
+  function visit(tree: Tree, rank: number) {
+    if (!tree.waits) return;
+    stats.nodes++;
+    if (!tree.left) { found.set(tree.first, rank); return; }
+    visit(tree.left, rank);
+    visit(tree.right!, rank + tree.left.size);
+  }
+  visit(root, 0);
+  return found;
+}
+// A window needs few ranks and searches for them. A walk to the tail soon costs more than listing the lane once.
+function waitingRank(state: State, row: Entry, stats: Stats) {
+  const tree = state.lane.tree!;
+  let ranks = ranksByTree.get(tree);
+  if (!ranks) {
+    const before = stats.nodes;
+    if (state.searched < tree.size) {
+      const rank = rankOf(state.lane, row, stats);
+      state.searched += 1 + stats.nodes - before;
+      return rank;
+    }
+    ranks = waitingRanks(tree, stats);
+  }
+  return ranks.get(row)!;
+}
+
+type Placing = { machine: Machine; cursor: number; prev?: Bar; head: boolean; ready: number; counting?: number; bar: GanttBar };
+// The last bar of each row. Most rows start as before when another row moves.
+const placings = new WeakMap<Entry, Placing>();
+function placeOnce(machine: Machine, row: Entry, cursor: number, prev: Bar | undefined, head: Entry | undefined, ready: number, counting?: number) {
+  const last = placings.get(row);
+  if (last && last.cursor === cursor && last.prev === prev && last.ready === ready && last.machine === machine &&
+      last.head === (row === head) && last.counting === counting) return last.bar;
+  const bar = place(machine, row, cursor, prev, head, ready, counting);
+  placings.set(row, { machine, cursor, prev, head: row === head, ready, counting, bar });
+  return bar;
 }
 
 // Waits join lanes in both directions, so that a shared upstream is walked only once.
@@ -97,8 +169,8 @@ function components(board: Board) {
 
 type State = {
   lane: Lane; order: number; pass: number; offset: number; cursor: number; prev?: Bar;
-  queue: ReturnType<typeof pending>; later: Map<number, Entry[]>;
-  runs: Recorded[]; recorded: Map<Tree, Recorded>;
+  queue: ReturnType<typeof pending>; searched: number; later: Map<number, Entry[]>;
+  runs: Recorded[]; recorded: (Recorded | undefined)[];
 };
 type Gate = { end: number; turn: number; remaining: number; index: number };
 type Read = (resource: string, query: Request, cost: Stats, bars: IndexedBar[]) => void;
@@ -108,7 +180,7 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
   const signals = new Set<Entry>(), gates = new Map<Link, Gate>();
   const states = lanes.map((lane, order): State => ({
     lane, order, pass: 0, offset: 0, cursor: working(lane.machine, now),
-    queue: pending(lane.tree!, now), later: new Map(), runs: [], recorded: new Map()
+    queue: pending(lane.tree!, now), searched: 0, later: new Map(), runs: [], recorded: new Array(2 * lane.tree!.size)
   }));
   const byResource = new Map(states.map(state => [state.lane.machine.resource, state]));
   function gate(link: Link) {
@@ -116,8 +188,7 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
     return gates.get(link)!;
   }
   function open(state: State, row: Entry) {
-    const rank = rankOf(state.lane, row, stats);
-    state.queue.mark({ rank }, gate(row.wait!).end, stats);
+    state.queue.open(waitingRank(state, row, stats), gate(row.wait!).end, stats);
   }
   function signal(row: Entry, end: number, turn: number) {
     const link = row.signal!;
@@ -145,15 +216,15 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
     const { tree } = pick;
     const row = tree.first;
     const time = row.wait ? gate(row.wait).end : now;
-    const placed = tree.left ? undefined : place(machine, row, cursor, prev, lane.raw?.counting, time, counting);
+    const placed = tree.left ? undefined : placeOnce(machine, row, cursor, prev, lane.raw?.counting, time, counting);
     state.offset += tree.size;
     state.cursor = placed ? working(machine, Math.max(now, placed.end!)) : skip(machine, tree, cursor, prev, stats);
     state.prev = tree.last.item;
     const run = { ...pick, start: placed?.start ?? cursor, prev, placed, offset, through: state.cursor };
     state.runs.push(run);
-    state.recorded.set(tree, run);
+    state.recorded[slot(tree, pick.rank)] = run;
     if (state.offset === lane.tree!.size) complete.set(machine.resource, read);
-    state.queue.mark(pick, Infinity, stats);
+    state.queue.remove(pick, stats);
     if (row.signal) signal(row, placed!.end!, turn);
     progress++;
   }
@@ -183,8 +254,8 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
     while (state.pass <= limit && state.offset < lane.tree!.size && !stop()) {
       const head = queue.head(stats)!;
       const wait = head.tree.first.wait;
-      if (wait && queue.earliest(head.tree) === Infinity) resolve(state, wait);
-      const time = queue.earliest(head.tree);
+      if (wait && queue.earliest(head.tree, head.rank) === Infinity) resolve(state, wait);
+      const time = queue.earliest(head.tree, head.rank);
       if (time === Infinity) {
         state.pass++;
         for (const row of state.later.get(state.pass) ?? []) open(state, row);
@@ -245,13 +316,14 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
     if ('ranks' in query) {
       const requested = new Map<Recorded, Set<number>>();
       for (const rank of query.ranks) {
-        function find(tree: Tree, at: number): Recorded | undefined {
+        function find(tree: Tree, from: number): Recorded | undefined {
           stats.nodes++;
-          const run = recorded.get(tree);
+          const run = recorded[slot(tree, from)];
           if (run || !tree.left) return run;
-          return at < tree.left.size ? find(tree.left, at) : find(tree.right!, at - tree.left.size);
+          const middle = from + tree.left.size;
+          return rank < middle ? find(tree.left, from) : find(tree.right!, middle);
         }
-        let run = find(lane.tree!, rank);
+        let run = find(lane.tree!, 0);
         if (!run) {
           ensure(state, () => {
             const last = runs.at(-1);
@@ -297,7 +369,21 @@ function walk(lanes: Lane[], now: number, stats: Stats) {
 export function reader(board: Board) {
   const opened = new Map<string, Walk>();
   let groups: Map<string, Lane[]> | undefined;
-  return (resource: string, request: Request, stats: Stats) => {
+  function walked(resource: string, stats: Stats) {
+    let current = opened.get(resource);
+    if (!current) {
+      const lanes = (groups ??= components(board)).get(resource)!;
+      current = walk(lanes, board.now, stats);
+      for (const lane of lanes) opened.set(lane.machine.resource, current);
+    }
+    return current;
+  }
+  // The same object in two versions means the same bars, as long as the clock stands still.
+  function source(resource: string, stats: Stats): object | undefined {
+    const lane = board.lanes.get(resource);
+    return lane?.tree?.waits ? walked(resource, stats) : lane;
+  }
+  function read(resource: string, request: Request, stats: Stats) {
     const target = board.lanes.get(resource);
     const bars: IndexedBar[] = [];
     if (!target?.tree) return bars;
@@ -309,15 +395,8 @@ export function reader(board: Board) {
       const run = { tree: target.tree, rank: 0, start: working(target.machine, board.now) };
       if ('runs' in request) request.runs.push({ ...run, offset: 0 });
       else expand(target.machine, target.raw?.counting, run, 0, request, stats, bars);
-    } else {
-      const lanes = (groups ??= components(board)).get(resource)!;
-      let current = opened.get(resource);
-      if (!current) {
-        current = walk(lanes, board.now, stats);
-        for (const lane of lanes) opened.set(lane.machine.resource, current);
-      }
-      current.read(resource, request, stats, bars);
-    }
+    } else walked(resource, stats).read(resource, request, stats, bars);
     return bars;
-  };
+  }
+  return Object.assign(read, { source });
 }

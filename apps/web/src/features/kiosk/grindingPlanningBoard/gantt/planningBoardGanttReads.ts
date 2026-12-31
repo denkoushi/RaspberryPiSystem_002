@@ -12,7 +12,7 @@ import type { PlanningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
-type Queries = Omit<ReturnType<typeof queries>, 'resources' | 'savedQueue' | 'globalPosition' | 'compare' | 'shelfItems'>;
+type Queries = Omit<ReturnType<typeof queries>, 'resources' | 'savedQueue' | 'globalPositions' | 'compare' | 'shelfItems'>;
 export type GanttReads = {
   [K in keyof Queries]: (...args: Parameters<Queries[K]>) =>
     ReturnType<Queries[K]> extends number | unknown[] ? ReturnType<Queries[K]> : Omit<ReturnType<Queries[K]>, 'stats'>;
