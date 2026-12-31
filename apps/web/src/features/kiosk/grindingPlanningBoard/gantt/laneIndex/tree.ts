@@ -1,6 +1,8 @@
 import {
-  firstCountingPlanningBoardBar, ganttRequiredMinutes, laneHasEnteredPiece, planningBoardUnitSetupMinutes, requiredMinutesUnknown
+  firstCountingPlanningBoardBar, laneHasEnteredPiece
 } from '@raspi-system/shared-types';
+
+import { forwardDuration, forwardSetup } from '../planningBoardGanttLayout';
 
 import type { Jump, workClock } from './clock';
 import type { planningBoardSortKeys } from '../../sortGrindingPlanningBoardItems';
@@ -20,12 +22,8 @@ export const counts = () => ({
 });
 export type Stats = ReturnType<typeof counts>;
 
-export function setup(machine: Machine, item: Bar, prev?: Bar) {
-  return planningBoardUnitSetupMinutes(item, prev?.kind === 'test' ? undefined : prev?.fhincd,
-    prev?.kind === 'piece' ? prev.pieceId : undefined, machine.setup);
-}
 export function duration(machine: Machine, item: Bar, prev?: Bar) {
-  return requiredMinutesUnknown(item) ? 0 : ganttRequiredMinutes(item)! + setup(machine, item, prev);
+  return forwardDuration(item, forwardSetup(item, prev, machine.setup));
 }
 
 export type Tree = {

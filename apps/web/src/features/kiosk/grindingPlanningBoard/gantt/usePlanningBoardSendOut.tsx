@@ -5,19 +5,21 @@ import { normalizeMachineName } from '../../productionSchedule/machineName';
 
 import { ganttResourceLabel } from './ganttResourceLabel';
 import { planningBoardVisibleBars, type GanttLayout } from './planningBoardGanttLayout';
+import { drawnForwardBar, type GanttReads } from './planningBoardGanttReads';
 import { planningBoardSendOutRows } from './planningBoardLateStars';
 import { PlanningBoardSendOutButton, type SendOutPopupPosition } from './PlanningBoardSendOutPopup';
 
 /** Per-machine send-out rows, the open popup, and the brief highlight of a bar picked from it. */
-export function usePlanningBoardSendOut(layout: GanttLayout, resourceNameMap: Readonly<Record<string, readonly string[]>>) {
+export function usePlanningBoardSendOut(layout: GanttLayout, resourceNameMap: Readonly<Record<string, readonly string[]>>, reads?: GanttReads) {
   const { rows: minutesRows } = useContext(DScheduleMinutesContext);
   const byResource = useMemo(() => {
-    const visible = new Set(planningBoardVisibleBars(layout));
+    const visible = reads ? undefined : new Set(planningBoardVisibleBars(layout));
     return new Map(layout.groups.flatMap((group) => group.resource === null ? [] : [
       [group.resource, { label: ganttResourceLabel(normalizeMachineName(group.label), resourceNameMap[group.resource]),
-        rows: planningBoardSendOutRows(group.rows.flatMap((row) => row.bars).filter((bar) => visible.has(bar)), minutesRows) }] as const
+        rows: planningBoardSendOutRows(reads ? reads.markedWindow(group.resource, -Infinity, Infinity).bars.filter(drawnForwardBar)
+          : group.rows.flatMap((row) => row.bars).filter((bar) => visible!.has(bar)), minutesRows) }] as const
     ]));
-  }, [layout, minutesRows, resourceNameMap]);
+  }, [layout, minutesRows, resourceNameMap, reads]);
   const position = useRef<SendOutPopupPosition | undefined>(undefined);
   const [opened, setOpened] = useState<{ resource: string; trigger: HTMLButtonElement } | null>(null);
   const toggle = useCallback((resource: string, trigger: HTMLButtonElement) => {

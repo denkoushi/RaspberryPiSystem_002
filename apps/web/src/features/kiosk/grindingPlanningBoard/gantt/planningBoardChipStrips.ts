@@ -95,7 +95,7 @@ export function layoutChipStrips<T extends { left: number; chips: readonly Kiosk
 }
 
 // One chip strip per part under its first bar: completed chips fold into 「済N」, at most two lines, and what still does not fit becomes 「+N」.
-export function layoutForwardRowChips(bars: readonly GanttBar[], chipsByPart: PlanningBoardProcessChipsByPart,
+function forwardChipStrips(bars: readonly GanttBar[], chipsByPart: PlanningBoardProcessChipsByPart,
   placementByPart: PlanningBoardPlacementByPart, start: number, dayWidth: number,
   barStart = (bar: GanttBar) => bar.unknown ? bar.start : bar.segments?.[0]?.start) {
   const placementOf = (bar: GanttBar) => placementByPart.get(bar.partKey) ?? (bar.item.kind !== 'test' ? bar.item.placement : null) ?? null;
@@ -106,9 +106,24 @@ export function layoutForwardRowChips(bars: readonly GanttBar[], chipsByPart: Pl
     const current = firstBars.get(bar.partKey);
     if (left != null && (chipsByPart.get(bar.partKey)?.length || planningBoardBadgeWidth(placementOf(bar))) && (!current || precedesAsPartBar({ missing: isMissingHoursMark(bar), start: left }, { missing: isMissingHoursMark(current), start: current.start }))) firstBars.set(bar.partKey, { ...bar, start: left });
   }
-  return layoutChipStrips([...firstBars.values()].map((bar) => {
+  return [...firstBars.values()].map((bar) => {
     const chips = chipsByPart.get(bar.partKey) ?? [];
     const placement = placementOf(bar);
     return { bar, chips, placement, badgeWidth: planningBoardBadgeWidth(placement), left: (bar.start - start) * dayWidth };
-  }), CHIP_STRIP_FIT);
+  });
+}
+
+export function layoutForwardRowChips(...args: Parameters<typeof forwardChipStrips>) {
+  return layoutChipStrips(forwardChipStrips(...args), CHIP_STRIP_FIT);
+}
+
+export function countForwardChipLines(...args: Parameters<typeof forwardChipStrips>) {
+  const strips = forwardChipStrips(...args).sort((a, b) => a.left - b.left);
+  // Up to the first collision every strip fits at full width. Two lines is the cap.
+  for (let i = 1; i < strips.length; i++) {
+    const prev = strips[i - 1]!;
+    const { width } = fitChips(prev.chips, Infinity, CHIP_STRIP_FIT.collapseDone, prev.badgeWidth);
+    if (prev.left + width + STRIP_GAP > strips[i]!.left) return 2;
+  }
+  return strips.length ? 1 : 0;
 }

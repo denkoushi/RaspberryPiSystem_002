@@ -1,5 +1,5 @@
 import { READY_EPSILON } from '../planningBoardForwardFillers';
-import { jstDay } from '../planningBoardGanttLayout';
+import { forwardCountingStart } from '../planningBoardGanttLayout';
 
 import { rankOf } from './lane';
 import { select } from './tree';
@@ -21,10 +21,9 @@ type Request = Query | { runs: Scheduled[] };
 
 function mounted(lane: Lane) {
   const head = lane.raw?.counting;
-  const item = head?.item;
-  if (!head?.visible || !item || item.mountedResourceCd !== lane.machine.resource || !item.countingStartedAt) return;
-  const start = jstDay(new Date(item.countingStartedAt));
-  if (Number.isFinite(start)) return { head, start };
+  if (!head?.visible) return;
+  const start = forwardCountingStart(head.item, lane.machine.resource);
+  if (start !== undefined) return { head, start };
 }
 
 // Unvisited subtrees need no allocation. Opening a gate or removing a run

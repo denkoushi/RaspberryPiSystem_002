@@ -10,7 +10,7 @@ import type { PlanningBoardMount } from './planningBoardGanttViewTypes';
 /** Hosts the pallet keypad when the chain strip has no mount button. */
 export function PlanningBoardMountKeypadHost({ request, bars, mount, testBarControls, disabled, pendingItemIds, bottom }: {
   request: { itemId: string; seq: number } | null;
-  bars: ReadonlyMap<string, GanttBar>;
+  bars: Pick<ReadonlyMap<string, GanttBar>, 'get'>;
   mount?: PlanningBoardMount; testBarControls?: PlanningBoardTestBarControls;
   disabled?: boolean; pendingItemIds?: ReadonlySet<string>; bottom?: number;
 }) {

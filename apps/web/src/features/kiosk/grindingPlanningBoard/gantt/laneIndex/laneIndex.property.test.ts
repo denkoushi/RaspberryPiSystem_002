@@ -4,8 +4,10 @@ import { expect, it, vi } from 'vitest';
 
 import { group } from '../../planningBoardSeibanGroups';
 import { alternatePartKey } from '../planningBoardAlternateOrder';
+import { countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
 import { forwardQueueWindow } from '../planningBoardForwardQueue';
 import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
+import { planningBoardGanttReads, type GanttReads } from '../planningBoardGanttReads';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
 import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
 
@@ -412,12 +414,16 @@ it('rebuilds replaced lanes and ids within twice the node count of a fresh index
 function compareQueries({ index, options }: ReturnType<typeof create>) {
   const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time,
     options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(key)));
+  checkReads(index, options, layout, true);
+}
+
+function checkReads(index: GanttReads, options: Options, layout: ReturnType<typeof buildPlanningBoardGanttLayout>, laneLocal: boolean) {
   const { start, end, completedOnly } = layout;
   expect(index.bounds()).toMatchObject({ start, end, completedOnly });
   const shown = planningBoardVisibleBars(layout);
   const all = layout.groups.flatMap(group => group.rows.flatMap(row => row.bars));
   const saved = layout.forwardQueue ?? all;
-  const local = (bar: GanttBar) => bar.alternateIndex == null ? bar : { ...bar, alternateIndex:
+  const local = (bar: GanttBar) => !laneLocal || bar.alternateIndex == null ? bar : { ...bar, alternateIndex:
     saved.filter(other => other.resource === bar.resource && other.alternateIndex! < bar.alternateIndex!).length };
   for (const resource of new Set([...options.resources, ...saved.map(bar => bar.resource)])) {
     const row = layout.groups.find(g => g.resource === resource)?.rows[0];
@@ -469,6 +475,42 @@ function compareQueries({ index, options }: ReturnType<typeof create>) {
     expect(index.seibanStarts(resource).starts).toEqual(planningBoardSeibanStarts(shown, resource));
   }
 }
+
+it('uses the ordinary bar for a part even when its missing-hours tag is earlier', () => {
+  const layout = buildPlanningBoardGanttLayout(board([row(0), row(1)]));
+  const [first, second] = layout.groups[0]!.rows[0]!.bars;
+  const mark = { ...first!, missingHoursMark: true, unknown: true, start: 0, end: 0, segments: [] };
+  const bars = [mark, { ...second!, segments: [{ start: 0, end: 1 }] }, { ...first!, segments: [{ start: 1, end: 2 }] }];
+  const chips = new Map(bars.map(bar => [bar.partKey, [{ rowId: '1', resourceCd: '021', isCompleted: false }]] as const));
+  expect(layoutForwardRowChips(bars, chips, new Map(), 0, 100).lines).toBe(1);
+  expect(countForwardChipLines(bars, chips, new Map(), 0, 100)).toBe(1);
+});
+
+it('reads the same marked layout and counts chip lines like the full strip layout', () => {
+  fc.assert(fc.property(fc.integer(), fc.constantFrom('cutting' as const, 'grinding' as const, 'all' as const), fc.constantFrom(1, 2, 4),
+    fc.integer({ min: 1, max: 4000 }), (seed, category, count, width) => {
+      const options = seeded(seed, category, count);
+      options.items = options.items.map((item, i) => i % 4 ? item :
+        { ...item, standardHoursMissing: true, requiredMinutesKnown: false, requiredMinutes: null });
+      const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time,
+        options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(key)));
+      const reads = planningBoardGanttReads(layout)!;
+      expect(planningBoardGanttReads(layout)).toBe(reads);
+      checkReads(reads, options, layout, false);
+      for (const group of layout.groups) for (const { bars } of group.rows) {
+        const chips = new Map(bars.map(({ partKey }, i) => [partKey, machines.slice(0, i % 5).map((resourceCd, j) =>
+          ({ rowId: String(j), resourceCd, isCompleted: j < i % 3 }))] as const));
+        const placements = new Map<string, NonNullable<Item['placement']>>();
+        for (const [i, bar] of bars.entries()) if (i % 3 === 0) placements.set(bar.partKey, {
+          shelves: [{ shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-24T06:20:00Z' }]
+        });
+        for (const start of [undefined, (bar: GanttBar) => bar.end == null || bar.end < layout.today + 1 ? null : Math.max(layout.today + 1, bar.start!)]) {
+          expect(countForwardChipLines(bars, chips, placements, layout.start, width, start))
+            .toBe(layoutForwardRowChips(bars, chips, placements, layout.start, width, start).lines);
+        }
+      }
+    }), { seed: 507, numRuns: 60 });
+});
 
 it.each(['cutting', 'grinding', 'all'] as const)('matches marked rows and queries through edits and undo in %s', category => {
   fc.assert(fc.property(fc.integer(), fc.constantFrom(1, 2, 4), fc.array(fc.nat(100000), { minLength: 16, maxLength: 16 }),
