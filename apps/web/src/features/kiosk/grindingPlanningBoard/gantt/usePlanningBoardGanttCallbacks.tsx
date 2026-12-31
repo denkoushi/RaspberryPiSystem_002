@@ -24,7 +24,7 @@ export function usePlanningBoardLaneAt(laneResources: readonly string[]) {
 
 /** Piece split/merge actions that act on the current copy of each bar. */
 export function usePlanningBoardCurrentPieceActions(parent: ContextType<typeof PlanningBoardPiecesContext>,
-  latest: { readonly current: { currentBars: ReadonlyMap<string, GanttBar> } }) {
+  latest: { readonly current: { currentBars: Pick<ReadonlyMap<string, GanttBar>, 'get'> } }) {
   return useMemo(() => {
     if (!parent) return null;
     const item = (original: GrindingPlanningBoardItem) => { const current = latest.current.currentBars.get(original.itemId)?.item; return current?.kind !== 'test' && current ? current : original; };

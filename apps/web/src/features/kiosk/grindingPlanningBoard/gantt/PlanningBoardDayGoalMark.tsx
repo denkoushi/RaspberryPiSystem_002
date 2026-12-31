@@ -7,13 +7,16 @@ import { usePersistedPlanningBoardDayGoal } from '../usePersistedPlanningBoardDa
 import { attachDayGoal, dayGoalAxisTime, dayGoalClockTime, dayGoalDuration, initialDayGoal, MINUTES_PER_DAY, resolveDayGoal, type DayGoal } from './planningBoardDayGoal';
 import { isForwardDragActive, subscribeForwardDragActivity } from './planningBoardForwardDrop';
 import { FOLDED_BAR_TOP, NORMAL_BAR_TOP } from './planningBoardGanttGeometry';
+import { useLatestCallback } from './useLatestCallback';
 
 import type { GanttRow } from './planningBoardGanttLayout';
+import type { GanttReads } from './planningBoardGanttReads';
 import type { SingleResourceWindow } from './planningBoardSingleResourceWindows';
 import type { ProductionSchedulePlant } from '@raspi-system/shared-types';
 
 type GoalRow = { key: string; source: GanttRow; window?: SingleResourceWindow };
 type GoalPane = {
+  getReads: () => GanttReads | undefined;
   rows: GoalRow[];
   elements: RefObject<Map<string, HTMLDivElement>>;
   viewport: RefObject<HTMLDivElement | null>;
@@ -28,20 +31,22 @@ type Destination = { pane: GoalPane; row: GoalRow; time: number };
 const RegisterPane = createContext<((pane: GoalPane) => () => void) | null>(null);
 const ROW_SELECTOR = '[data-planning-day-goal-row]';
 
-type PaneInput = Omit<GoalPane, 'rows'> & {
+type PaneInput = Omit<GoalPane, 'rows' | 'getReads'> & {
+  reads?: GanttReads;
   groups: readonly { rows: readonly GanttRow[] }[];
   foldedRows: ReadonlyMap<string, { source: GanttRow; display: { window: SingleResourceWindow } }>;
 };
 
-export function usePlanningBoardDayGoalPane({ groups, foldedRows, elements, viewport, dayWidth, labelWidth, width, start, forward }: PaneInput, rowGeometryKey: object | undefined) {
+export function usePlanningBoardDayGoalPane({ reads, groups, foldedRows, elements, viewport, dayWidth, labelWidth, width, start, forward }: PaneInput, rowGeometryKey: object | undefined) {
   const register = useContext(RegisterPane);
+  const getReads = useLatestCallback(() => reads);
   const pane = useMemo(() => ({
     rows: groups.flatMap((group) => group.rows.map((row) => {
       const folded = foldedRows.get(row.key);
       return { key: row.key, source: folded?.source ?? row, window: folded?.display.window };
     })),
-    elements, viewport, dayWidth, labelWidth, width, start, forward
-  }), [groups, foldedRows, elements, viewport, dayWidth, labelWidth, width, start, forward]);
+    getReads, elements, viewport, dayWidth, labelWidth, width, start, forward
+  }), [getReads, groups, foldedRows, elements, viewport, dayWidth, labelWidth, width, start, forward]);
   useLayoutEffect(() => register?.(pane), [register, pane, rowGeometryKey]);
 }
 
@@ -103,7 +108,10 @@ export function PlanningBoardDayGoalProvider({ plant = 'mishima', category, toda
     (a.viewport.current?.compareDocumentPosition(b.viewport.current!) ?? 0) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1), [panes]);
   const rows = useMemo(() => orderedPanes.flatMap((pane) => pane.rows.map((row) => ({ pane, row }))), [orderedPanes]);
   const sources = useMemo(() => [...new Set(rows.map(({ row }) => row.source))], [rows]);
-  const resolved = useMemo(() => resolveDayGoal(goal, sources), [goal, sources]);
+  const resolved = useMemo(() => {
+    const reads = orderedPanes.map(pane => pane.getReads());
+    return resolveDayGoal(goal, sources, reads.every((entry): entry is GanttReads => !!entry) ? reads : undefined);
+  }, [goal, sources, orderedPanes]);
   const resting = useMemo(() => {
     // A mark that belongs to a machine not on screen stays hidden instead of borrowing another row.
     const candidates = resolved.rowKey === null
@@ -127,7 +135,7 @@ export function PlanningBoardDayGoalProvider({ plant = 'mishima', category, toda
     if (!enabled) return;
     if (!saved && resting) {
       // The first 17:00 placement rides on its bar too, so it shifts right with the queue like a moved mark.
-      const first = attachDayGoal(resting.row.source, goal.time);
+      const first = attachDayGoal(resting.row.source, goal.time, resting.pane.getReads());
       setSaved(first);
       saveGoal(storageKey, first);
     } else if (saved?.anchor && Math.abs(resolved.time - saved.time) * MINUTES_PER_DAY >= 1) {
@@ -164,7 +172,7 @@ export function PlanningBoardDayGoalProvider({ plant = 'mishima', category, toda
       if (!held || !commit) return;
       const pane = latestPanes.current.find((entry) => entry.viewport === destination.pane.viewport);
       const row = pane?.rows.find((entry) => entry.key === destination.row.key);
-      const next = attachDayGoal(row?.source ?? destination.row.source, destination.time);
+      const next = attachDayGoal(row?.source ?? destination.row.source, destination.time, (row ? pane! : destination.pane).getReads());
       setSaved(next);
       saveGoal(storageKey, next);
     };

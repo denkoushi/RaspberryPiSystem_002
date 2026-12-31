@@ -1,11 +1,6 @@
-import { isUnitPiece, planningBoardMountMinutes, requiredMinutesUnknown } from '@raspi-system/shared-types';
+import { buildForwardBar, nextWorkingStart, placeForward } from '../planningBoardGanttLayout';
 
-import { resolveGrindingPlanningBoardDueDate } from '../../sortGrindingPlanningBoardItems';
-import { READY_EPSILON } from '../planningBoardForwardFillers';
-import { dateToDay, forwardLateness, nextWorkingStart, placeForward, planningBoardPartKey } from '../planningBoardGanttLayout';
-import { buildUnitSegments } from '../planningBoardUnitSegments';
-
-import { duration, setup } from './tree';
+import { duration } from './tree';
 
 import type { Entry, Machine, Stats, Tree } from './tree';
 import type { GanttBar } from '../planningBoardGanttLayout';
@@ -50,23 +45,9 @@ export function skip(machine: Machine, tree: Tree, start: number, prev: Bar | un
 export function place(machine: Machine, entry: Entry, cursor: number, prev: Bar | undefined, head?: Entry,
   ready = cursor, counting?: number): GanttBar {
   const { item, resource } = entry;
-  const minutes = counting === undefined ? undefined :
-    item.kind === 'test' ? item.minutes : planningBoardMountMinutes(item, machine.setup);
-  const wall = counting !== undefined && minutes != null;
-  const unknown = minutes === null || requiredMinutesUnknown(item);
-  const mountedHead = entry === head && item.mountedResourceCd === resource;
-  const end = wall ? Math.max(counting + minutes / 1440, cursor) : cursor;
-  const timing = wall ? { start: counting, end, segments: [{ start: counting, end }] }
-    : placeForward(Math.max(cursor, ready), unknown ? 0 : duration(machine, item, prev), machine.hours, machine.pauses);
-  const due = resolveGrindingPlanningBoardDueDate(item, 'alternate');
-  return {
-    item, resource, due, unknown, ...timing, partKey: planningBoardPartKey(item),
-    ...forwardLateness(timing.end, due ? dateToDay(due) : null), overlaps: [], flagged: false, ...entry.split,
-    ...(isUnitPiece(item) ? buildUnitSegments(item, timing.segments, setup(machine, item, prev)) : {}),
-    ...(mountedHead ? { mountedHead: true } : {}),
-    ...(wall ? { mountedHeadMinutes: minutes } : {}),
-    ...(!wall && ready > cursor + READY_EPSILON ? { waitFrom: cursor, predecessorEnd: ready } : {})
-  };
+  const bar = buildForwardBar(item, resource, prev, entry === head ? item : undefined, machine.setup,
+    machine.hours, machine.pauses, cursor, ready, counting, 'alternate');
+  return entry.split ? Object.assign(bar, entry.split) : bar;
 }
 
 export function intersects(bar: GanttBar, from: number, to: number) {

@@ -1,5 +1,4 @@
-import { READY_EPSILON } from '../planningBoardForwardFillers';
-import { jstDay } from '../planningBoardGanttLayout';
+import { READY_EPSILON, forwardCountingStart } from '../planningBoardForwardFillers';
 
 import { rankOf } from './lane';
 import { select } from './tree';
@@ -21,10 +20,9 @@ type Request = Query | { runs: Scheduled[] };
 
 function mounted(lane: Lane) {
   const head = lane.raw?.counting;
-  const item = head?.item;
-  if (!head?.visible || !item || item.mountedResourceCd !== lane.machine.resource || !item.countingStartedAt) return;
-  const start = jstDay(new Date(item.countingStartedAt));
-  if (Number.isFinite(start)) return { head, start };
+  if (!head?.visible) return;
+  const start = forwardCountingStart(head.item, lane.machine.resource);
+  if (start !== undefined) return { head, start };
 }
 
 // Unvisited subtrees need no allocation. Opening a gate or removing a run
@@ -214,8 +212,8 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
       advance(main, pass, stop);
       if (progress !== before || catchingUp) { idle = 0; continue; }
       if (++idle < states.length) continue;
-      // Drain the entire upstream closure through the same pass. Outside lanes
-      // can delay an escape but cannot change which lane wins inside it.
+      // Drain every lane joined by waits through the same pass. Lanes of another
+      // component can delay an escape but cannot change which lane wins inside it.
       for (const state of states) advance(state, pass, () => false);
       idle = 0;
       if (progress !== before) continue;

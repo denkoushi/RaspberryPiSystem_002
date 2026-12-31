@@ -1,13 +1,21 @@
 import { GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS } from '@raspi-system/shared-types';
+import { act, renderHook } from '@testing-library/react';
 import * as fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
 
 import { group } from '../../planningBoardSeibanGroups';
 import { alternatePartKey } from '../planningBoardAlternateOrder';
+import { countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
+import { attachDayGoal, resolveDayGoal } from '../planningBoardDayGoal';
 import { forwardQueueWindow } from '../planningBoardForwardQueue';
 import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
+import { nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoardLateCount, sameSchedule, scanGanttOrder, visitNextLate, type GanttReads } from '../planningBoardGanttReads';
+import { planningBoardSendOutRows } from '../planningBoardLateStars';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
+import { usePlanningBoardEnteredGantt } from '../usePlanningBoardEnteredGantt';
+import { previewHeadShift } from '../usePlanningBoardHeadShift';
 import { planningBoardSeibanStarts } from '../usePlanningBoardSeibanShelf';
+import { sendOutBars } from '../usePlanningBoardSendOut';
 
 import { workClock } from './clock';
 
@@ -15,7 +23,7 @@ import { buildLaneIndex } from './index';
 
 import type { LaneIndex, Options } from './index';
 import type { SeibanGroups } from '../../planningBoardSeibanGroups';
-import type { GanttBar } from '../planningBoardGanttLayout';
+import type { GanttBar, GanttLayout } from '../planningBoardGanttLayout';
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -422,12 +430,17 @@ it('rebuilds replaced lanes and ids within twice the node count of a fresh index
 function compareQueries({ index, options }: ReturnType<typeof create>) {
   const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time,
     options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(key)));
+  checkReads(index, options, layout, true);
+}
+
+function checkReads(index: GanttReads, options: Options, layout: ReturnType<typeof buildPlanningBoardGanttLayout>, laneLocal: boolean) {
   const { start, end, completedOnly } = layout;
+  expect(index.lanes()).toStrictEqual(layout.groups.map(({ key, label, resource, category }) => ({ key, label, resource, category })));
   expect(index.bounds()).toMatchObject({ start, end, completedOnly });
   const shown = planningBoardVisibleBars(layout);
   const all = layout.groups.flatMap(group => group.rows.flatMap(row => row.bars));
   const saved = layout.forwardQueue ?? all;
-  const local = (bar: GanttBar) => bar.alternateIndex == null ? bar : { ...bar, alternateIndex:
+  const local = (bar: GanttBar) => !laneLocal || bar.alternateIndex == null ? bar : { ...bar, alternateIndex:
     saved.filter(other => other.resource === bar.resource && other.alternateIndex! < bar.alternateIndex!).length };
   for (const resource of new Set([...options.resources, ...saved.map(bar => bar.resource)])) {
     const row = layout.groups.find(g => g.resource === resource)?.rows[0];
@@ -471,7 +484,7 @@ function compareQueries({ index, options }: ReturnType<typeof create>) {
   expect(index.lateCount().count).toBe(layout.lateCount);
   for (const key of new Set([...options.items.map(item => item.fseiban), 'absent'])) {
     const seiban = index.seiban(key);
-    const match = (bar: GanttBar) => bar.item.kind !== 'test' && bar.item.fseiban === key;
+    const match = (bar: GanttBar) => bar.item.kind !== 'test' && bar.item.fseiban.trim() === key.trim();
     expect(seiban.bars).toStrictEqual(all.filter(match).map(local));
     expect(seiban.forwardQueue).toStrictEqual(layout.forwardQueue?.filter(match).map(local));
   }
@@ -479,6 +492,35 @@ function compareQueries({ index, options }: ReturnType<typeof create>) {
     expect(index.seibanStarts(resource).starts).toEqual(planningBoardSeibanStarts(shown, resource));
   }
 }
+
+it('reads the same marked layout and counts chip lines like the full strip layout', () => {
+  fc.assert(fc.property(fc.integer(), fc.constantFrom('cutting' as const, 'grinding' as const, 'all' as const), fc.constantFrom(1, 2, 4),
+    fc.integer({ min: 1, max: 4000 }), (seed, category, count, width) => {
+      const options = seeded(seed, category, count);
+      options.items = options.items.map((item, i) => i % 4 ? item :
+        { ...item, standardHoursMissing: true, requiredMinutesKnown: false, requiredMinutes: null });
+      const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time,
+        options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(key)));
+      const reads = planningBoardGanttReads(layout)!;
+      expect(planningBoardGanttReads(layout)).toBe(reads);
+      checkReads(reads, options, layout, false);
+      for (const selection of [null, '021+022', ...machines]) {
+        expect(planningBoardLateCount(layout, reads, selection)).toBe(planningBoardLateCount(layout, undefined, selection));
+      }
+      for (const group of layout.groups) for (const { bars } of group.rows) {
+        const chips = new Map(bars.map(({ partKey }, i) => [partKey, machines.slice(0, i % 5).map((resourceCd, j) =>
+          ({ rowId: String(j), resourceCd, isCompleted: j < i % 3 }))] as const));
+        const placements = new Map<string, NonNullable<Item['placement']>>();
+        for (const [i, bar] of bars.entries()) if (i % 3 === 0) placements.set(bar.partKey, {
+          shelves: [{ shelfCodeRaw: 'A', label: '棚A', placedAt: '2026-10-24T06:20:00Z' }]
+        });
+        for (const start of [undefined, (bar: GanttBar) => bar.end == null || bar.end < layout.today + 1 ? null : Math.max(layout.today + 1, bar.start!)]) {
+          expect(countForwardChipLines(bars, chips, placements, layout.start, width, start))
+            .toBe(layoutForwardRowChips(bars, chips, placements, layout.start, width, start).lines);
+        }
+      }
+    }), { seed: 507, numRuns: 60 });
+});
 
 it.each(['cutting', 'grinding', 'all'] as const)('matches marked rows and queries through edits and undo in %s', category => {
   fc.assert(fc.property(fc.integer(), fc.constantFrom(1, 2, 4), fc.array(fc.nat(100000), { minLength: 16, maxLength: 16 }),
@@ -515,6 +557,9 @@ it('handles mark-only rows, pending slots, mounted heads, exact breaks and empty
     { ...missing, itemId: 'missing' + i, fhincd: 'M' + i, alternateRank: i, originalDueDate: i % 2 ? '2026-12-21' : '2027-01-03' });
   compareQueries(create(board(mixed)));
   compareQueries(create(board([])));
+  const spaced = board([{ ...row(0), fseiban: ' S ' }, { ...row(1), fseiban: 'S' }]);
+  compareQueries(create(spaced));
+  expect(planningBoardGanttReads(buildPlanningBoardGanttLayout(spaced))!.seiban('S').bars).toHaveLength(2);
   compareQueries(create({ ...board([pending, { ...row(4, '022'), arrived: false }, row(5, '305')]), arrivalFilterEnabled: true }));
   compareQueries(create(board([{ ...row(0), isCompleted: true }])));
   const items = Array.from({ length: 128 }, (_, i) => ({ ...row(i), requiredMinutes: 15 + i % 3,
@@ -557,4 +602,122 @@ function queryCosts(length: number) {
 it('keeps query node and bar costs below 2.5x after each edit and clock tick at 4x length', () => {
   const small = queryCosts(2000), large = queryCosts(8000);
   large.forEach((sample, i) => sample.forEach((value, j) => expect(value).toBeLessThan(2.5 * small[i]![j]!)));
+});
+
+function signature(layout: GanttLayout) {
+  return JSON.stringify([layout.forwardQueue?.map(bar => bar.item.itemId), layout.groups.flatMap(group =>
+    group.rows.flatMap(row => row.bars.map(bar => [bar.item.itemId, bar.resource, bar.start, bar.end])))]);
+}
+
+it('matches the visible rows for late navigation, entry, send-out, day goals, scans and move flashes', () => {
+  fc.assert(fc.property(fc.integer(), fc.boolean(), (seed, arrivalFilterEnabled) => {
+    const options = seeded(seed, 'all', 4);
+    options.arrivalFilterEnabled = arrivalFilterEnabled;
+    options.items = options.items.map((item, i) => ({ ...item, lslhSurface: true,
+      productNo: i % 3 ? 'N' : 'split', originalDueDate: '2026-12-20',
+      ...(i % 4 ? {} : { standardHoursMissing: true, requiredMinutesKnown: false, requiredMinutes: null }) }));
+    const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time,
+      options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(key)));
+    const reads = planningBoardGanttReads(layout)!;
+    const shown = planningBoardVisibleBars(layout);
+    const resources = layout.groups.map(group => group.resource!);
+    const late = shown.filter(bar => bar.tone === 'late');
+    const cursor = { lane: 0, after: -1 };
+    const visible = late.filter((_, i) => i % 3 === 1);
+    for (const expected of [...visible, ...visible]) {
+      let found;
+      visitNextLate(reads, resources, cursor, bar => {
+        if (!visible.includes(bar)) return false;
+        found = bar;
+        return true;
+      });
+      expect(found).toBe(expected);
+    }
+    const counted = { current: -1 }, listed = { current: -1 };
+    const other = planningBoardGanttReads({ ...layout, groups: layout.groups.slice(1) })!;
+    for (const [from, source] of [[reads, layout], [other, { ...layout, groups: layout.groups.slice(1) }], [reads, layout]] as const) {
+      for (let press = 0; press < 3; press++) {
+        expect(nextCountedLate(from, from.lanes().map(lane => lane.resource), counted, bar => visible.includes(bar)))
+          .toBe(nextLayoutLate(source, listed, bar => visible.includes(bar)));
+        expect(counted).toEqual(listed);
+      }
+    }
+    const skipped = vi.fn(() => false);
+    visitNextLate(reads, resources, cursor, skipped);
+    expect(skipped).toHaveBeenCalledTimes(late.length);
+
+    const pair = resources.slice(0, 2).reverse();
+    const panes = pair.map(resource => shown.filter(bar => bar.resource === resource));
+    const ids = shown.filter((_, i) => i % 3 !== 0).map(bar => bar.item.itemId).reverse().concat('absent');
+    const entry = (point: boolean) => {
+      const window = vi.spyOn(reads, 'markedWindow');
+      const item = vi.spyOn(reads, 'item');
+      const commit = vi.fn((_action: unknown) => true);
+      const hook = renderHook(() => usePlanningBoardEnteredGantt({ enteredOrder: { only: true, change: vi.fn(), commit } },
+        point ? [] : panes, null, vi.fn(), point ? reads : undefined, pair));
+      expect(item).not.toHaveBeenCalled();
+      act(() => ids.forEach(id => hook.result.current.toggle(id)));
+      expect(item).toHaveBeenCalledTimes(point ? ids.length : 0);
+      const result = hook.result.current;
+      result.again();
+      expect(window).not.toHaveBeenCalled();
+      for (const resource of pair) result.place(ids, { resource, bar: null, placement: 'after', left: 0 });
+      expect(window).toHaveBeenCalledTimes(point ? pair.length : 0);
+      window.mockRestore();
+      item.mockRestore();
+      const drag = ids.map(id => [...(result.drag!.idsFor(id) ?? [])]);
+      hook.unmount();
+      return { selected: [...result.selectedIds], drag, actions: commit.mock.calls.map(([action]) => action) };
+    };
+    expect(entry(true)).toStrictEqual(entry(false));
+
+    const dates = new Map(['B', 'A', 'C'].map(key => [key, { surfaceSendOutDates: key === 'C' ? [] : [{ date: '2026-12-26' }] }]));
+    const seiban = vi.spyOn(reads, 'seiban');
+    const dated = sendOutBars(reads, dates);
+    expect(seiban.mock.calls).toEqual([['B'], ['A']]);
+    seiban.mockRestore();
+    const rows = layout.groups.flatMap(group => group.rows);
+    for (const row of rows) {
+      expect(planningBoardSendOutRows(dated.get(row.key) ?? [], dates))
+        .toStrictEqual(planningBoardSendOutRows(shown.filter(bar => bar.resource === row.key), dates));
+      for (const time of [layout.start - 1, layout.end + 10, ...row.bars.flatMap(b => [b.start!, b.end!, b.end! + 0.05])]) {
+        const goal = attachDayGoal(row, time);
+        expect(attachDayGoal(row, time, reads)).toEqual(goal);
+        expect(resolveDayGoal(goal, rows, [reads])).toEqual(resolveDayGoal(goal, rows));
+        const preview = previewHeadShift(layout, row.key, 0.5);
+        const previewRows = preview.groups.flatMap(group => group.rows);
+        expect(resolveDayGoal(goal, previewRows, [planningBoardGanttReads(preview)!])).toEqual(resolveDayGoal(goal, previewRows));
+        expect(resolveDayGoal(goal, [rows[0]!], [reads])).toEqual(resolveDayGoal(goal, [rows[0]!]));
+      }
+    }
+    for (const number of ['split', 'N', 'absent']) {
+      for (const groups of [layout.groups, layout.groups.filter(group => pair.includes(group.resource!)), layout.groups.slice(-1), []]) {
+        expect(scanGanttOrder(layout, groups, reads, options.items, number))
+          .toStrictEqual(scanGanttOrder(layout, groups, undefined, options.items, number));
+      }
+    }
+
+    const copy = structuredClone(layout);
+    const check = (other: GanttLayout) => expect(sameSchedule(layout, other)).toBe(signature(layout) === signature(other));
+    check(copy);
+    check({ ...layout, groups: [...layout.groups].reverse() });
+    check({ ...layout, forwardQueue: layout.forwardQueue?.slice().reverse() ?? [] });
+    check({ ...layout, groups: [{ ...layout.groups[0]!, rows }] });
+    const last = copy.groups.flatMap(group => group.rows.flatMap(row => row.bars)).at(-1);
+    if (last) { last.end = null; check(copy); }
+  }), { seed: 707, numRuns: 40 });
+});
+
+it('skips shared rows and stops before touching a later bar', () => {
+  const layout = buildPlanningBoardGanttLayout(board([row(1), row(2)]));
+  const source = layout.groups[0]!.rows[0]!;
+  const copy = structuredClone(layout);
+  const changed = copy.groups[0]!.rows[0]!;
+  changed.bars[0]!.start = null;
+  Object.defineProperty(source.bars[1]!, 'start', { get() { throw Error('unneeded bar'); } });
+  expect(sameSchedule(layout, { ...layout, groups: [...layout.groups] })).toBe(true);
+  expect(sameSchedule(layout, copy)).toBe(false);
+  Object.defineProperty(source.bars[0]!, 'start', { value: undefined });
+  changed.bars[1] = source.bars[1]!;
+  expect(sameSchedule(layout, copy)).toBe(true);
 });

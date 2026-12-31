@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { placedForwardBar, type LayoutReads } from './planningBoardGanttReads';
 import { isOverSeibanShelf } from './planningBoardShelfReturnContext';
 import { useLatestCallback } from './useLatestCallback';
 
@@ -9,18 +10,33 @@ import type { EnteredGanttDrag, PlanningBoardGanttProps } from './planningBoardG
 
 type Props = Pick<PlanningBoardGanttProps, 'enteredOrder' | 'testBarControls'>;
 
+const NO_RESOURCES: readonly string[] = [];
+const eligible = (bar: GanttBar) => bar.start != null && !bar.item.isCompleted;
+const byStart = (a: GanttBar, b: GanttBar) => a.start! - b.start!;
+
+function enteredSelection(reads: LayoutReads, resources: readonly string[], selected: ReadonlySet<string>) {
+  return [...selected].map(id => reads.item(id).bar)
+    .filter((bar): bar is GanttBar => !!bar && resources.includes(bar.resource) && placedForwardBar(bar) && eligible(bar))
+    .sort((a, b) => resources.indexOf(a.resource) - resources.indexOf(b.resource) || byStart(a, b) || reads.compare(a, b));
+}
+
+function enteredVisibleIds(reads: LayoutReads, resource: string) {
+  const bars = reads.markedWindow(resource, -Infinity, Infinity).bars.filter(bar => placedForwardBar(bar) && eligible(bar)).sort(byStart);
+  return bars.length ? bars.map(bar => bar.item.itemId) : undefined;
+}
+
 export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarControls }: Props,
-  panes: readonly (readonly GanttBar[])[], container: HTMLElement | null, reveal: (ids: string[]) => void) {
+  panes: readonly (readonly GanttBar[])[], container: HTMLElement | null, reveal: (ids: string[]) => void,
+  reads?: LayoutReads, resources: readonly string[] = NO_RESOURCES) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const available = Boolean(mode);
   const only = Boolean(mode?.only);
-  const lanes = useMemo(() => available ? panes.map(bars => bars.filter(bar => bar.start != null && !bar.item.isCompleted)
-    .sort((a, b) => a.start! - b.start!)) : [], [available, panes]);
+  const lanes = useMemo(() => available && !reads ? panes.map(bars => bars.filter(eligible).sort(byStart)) : [], [available, panes, reads]);
   const { selectedIds, dragIds } = useMemo(() => {
-    const bars = lanes.flat().filter(bar => selected.has(bar.item.itemId));
+    const bars = reads && available ? enteredSelection(reads, resources, selected) : lanes.flat().filter(bar => selected.has(bar.item.itemId));
     return { selectedIds: new Set(bars.map(bar => bar.item.itemId)),
       dragIds: new Set(bars.filter(bar => bar.item.kind !== 'test').map(bar => bar.item.itemId)) };
-  }, [lanes, selected]);
+  }, [lanes, selected, reads, resources, available]);
   const testSelectedId = testBarControls?.selectedId;
   // A bar inserted from the dialog becomes the selected test bar; count it like a tapped one,
   // also when the entered-only view opens with a test bar already selected.
@@ -45,7 +61,8 @@ export function usePlanningBoardEnteredGantt({ enteredOrder: mode, testBarContro
   const place = useLatestCallback((ids: readonly string[], drop: NonNullable<ForwardDragPreview['drop']>) => mode?.commit({
     kind: 'drop', ids, drop: { resource: drop.resource, targetId: drop.bar?.item.itemId ?? null,
       placement: drop.placement, replace: drop.replace,
-      visibleIds: lanes.find(bars => bars[0]?.resource === drop.resource)?.map(bar => bar.item.itemId) }
+      visibleIds: reads ? resources.includes(drop.resource) ? enteredVisibleIds(reads, drop.resource) : undefined
+        : lanes.find(bars => bars[0]?.resource === drop.resource)?.map(bar => bar.item.itemId) }
   }, reveal) ?? false);
   const idsFor = useLatestCallback((id: string) => only && dragIds.has(id) ? dragIds : undefined);
   const finish = useLatestCallback((id: string, ids: ReadonlySet<string> | undefined, drop: ForwardDragPreview['drop'], x: number, y: number) => {
