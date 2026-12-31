@@ -32,7 +32,7 @@ Google Drive DRの実装は既存のTypeScriptバックアップAPI、UI、Prism
 ### 必須バックアップ（失うと復旧困難）
 
 1. **PostgreSQLデータベース**: すべてのデータ（従業員、アイテム、貸出履歴、トランザクション等）
-   - **場所**: Dockerボリューム `db-data-pg18`（旧 `db-data` は legacy read-only。ただし、Google Drive DRでは生volumeをコピーしない）
+   - **場所**: Dockerボリューム `db-data-pg18`（移行前の `db-data` は compose から外した。Google Drive DRでは生volumeをコピーしない）
    - **バックアップ方法**: 日常の個別復元は`scripts/server/backup.sh`、全損DRは`pg_dump -Fc --no-owner --no-acl`による専用スナップショット
    - **頻度**: 日次（推奨）
    - **保存先**: `/opt/backups/`

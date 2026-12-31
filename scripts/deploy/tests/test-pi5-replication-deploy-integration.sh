@@ -36,6 +36,7 @@ env_file = compose / '.env'
 env_file.write_text(f'''POSTGRES_SUPERUSER_PASSWORD_FILE={secret}
 APP_DATABASE_URL=postgresql://fixture:fixture@db/borrow_return
 ADMIN_ALLOW_NETS=127.0.0.1/32
+POSTGRES_MAJOR_UPGRADE_ALLOW_INITDB=1
 PI5_PROJECT_DIR={work}
 PI5_VOLUME_PREFIX={project}
 PI5_BASE_COMPOSE_PROJECT={project}
