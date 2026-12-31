@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, shownAim, shownReaction, undidFirst } from './board-combo-helpers.mjs';
+import { PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, shownAim, shownReaction, undidFirst } from './board-combo-helpers.mjs';
 import { BOARD, OUT, closeAll, closeOpen, finish, openDevice, outboxIds, overrideOf, pickRanked, showBoardList, siteOf, sql, step, until, waitLocalReady } from './lib.mjs';
 import { shot } from './review-lib.mjs';
 
@@ -704,7 +704,7 @@ const OPS = [
   { name: 'チップ完了', cat: 'KG', catPref: 'K', view: 'gantt', pick: pickChip, run: chipHold, done: async (t) => (await doneOf(t.key)) === true, after: async (t) => { await undoDone(t.key); C.burn.add(t.id); } },
   { name: 'チップ取消', cat: 'KG', catPref: 'K', view: 'gantt', pick: pickChip, prep: async (t) => { await chipHold(t, true); await settle(); await until('完了', () => doneOf(t.key), Boolean, 20_000); }, run: async (t) => { await press(P().getByTestId(t.id), 'チップ'); await press(chipUndo(), '未完了に戻す'); }, retry: async (t) => { if (!(await chipUndo().count())) await press(P().getByTestId(t.id), 'チップ'); await press(chipUndo(), '未完了に戻す'); }, done: async (t) => (await doneOf(t.key)) === false, after: (t) => C.burn.add(t.id) },
   { name: '知らせの戻す', cat: 'KG', catPref: 'K', view: 'gantt', pick: pickChip, retry: async (t) => { if ((t.verifyChip && !t.completed) || !(await toastUndo().count())) { if (t.locked) throw new Lost('「戻す」が押せないまま、知らせが消えた(取り消せなかった)'); if (!(await chipHold1(t))) throw new Locked('チップの長押し(完了の知らせが出ない)', 'チップの長押し'); } await pressToast(t); }, run: async (t) => { if (!(await chipHold1(t))) throw new Locked('チップの長押し(完了の知らせが出ない=前の保存中は無視される)', 'チップの長押し'); if (VERBOSE) for (let k = 0; k < 14; k++) { console.log(`     [+${k * 300}ms] 戻すボタン ${J(await P().evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === '↶ 戻す').map((b) => [b.disabled, b.getAttribute('aria-disabled'), Math.round(b.getBoundingClientRect().top)])))} 知らせ ${J(await texts())}`); await sleep(300); } await pressToast(t); }, done: async (t) => (await doneOf(t.key)) === false, after: (t) => { C.burn.add(t.id); C.dirty++; } },
-  { name: '並べ替え', cat: 'KG', view: 'gantt', pick: pickReorderPair, run: reorderDrag, done: async (t) => { const [a, b] = await Promise.all([ovr(t.key), ovr(t.ref)]), ok = t.after ? before({ [t.key]: a.rank, [t.ref]: b.rank }, t.ref, t.key) : before({ [t.key]: a.rank, [t.ref]: b.rank }, t.key, t.ref), ord = await orderOk(C.lane); t.why = `DB順位 動かした棒=${a.rank ?? 'なし'} 相手=${b.rank ?? 'なし'}、画面と DB の並び${ord ? '一致' : '不一致'}、画面の並び ${(await laneBars(C.lane)).sort((x, y) => x.x - y.x).map((z) => z.key === t.key ? 'A' : z.key === t.ref ? 'R' : '.').join('')}`; return ok && (ord || !t.base); } },
+  { name: '並べ替え', cat: 'KG', view: 'gantt', pick: pickReorderPair, run: reorderDrag, done: async (t) => { const [a, b] = await Promise.all([ovr(t.key), ovr(t.ref)]), ok = t.after ? before({ [t.key]: a.rank, [t.ref]: b.rank }, t.ref, t.key) : before({ [t.key]: a.rank, [t.ref]: b.rank }, t.key, t.ref), ord = await orderOk(C.lane); t.why = `DB順位 動かした棒=${a.rank ?? 'なし'} 相手=${b.rank ?? 'なし'}、画面と DB の並び${ord ? '一致' : '不一致'}、画面の並び ${(await laneBars(C.lane)).sort((x, y) => x.x - y.x).map((z) => z.key === t.key ? 'A' : z.key === t.ref ? 'R' : '.').join('')}`; return ok && (ord || !t.base); }, undone: async (t) => { const [a, b] = await Promise.all([ovr(t.key), ovr(t.ref)]); return reorderUndone(t.after, a.rank, b.rank); } },
   { name: '機械の移動', cat: 'KG', view: 'gantt', pick: async (tk) => ({ key: (await pickBars(1, tk))[0] }), run: async (t) => {
     const tried = [];
     const current = (await ovr(t.key)).res ?? dec(t.key)[2];
@@ -1231,6 +1231,9 @@ async function runPairOnce(i, j) {
       C.net.finishAttempt?.();
     }
     Object.assign(rec, { second: rb.kind, db1: d1, db2: d2, waitSeconds: waited, lockedPart: part, lockIndicator: lockInd });
+    // 2つ目の「↶ 戻す」が、保存済みの1つ目を戻したか(通信と DB の両方で見る)
+    const undidA = async () => B.name === 'テスト棒の復元' && !rec.http && !rec.refused && undidFirst(A.name, t1, t2, C.net.writes.filter((w) => w.at >= ta).map(({ r, at, end, method, status }) => ({ at, end, method, status, path: new URL(r.url()).pathname, body: payload(r) }))) && (A.undone ? await A.undone(t1) : !(await A.done(t1))) && !(await B.done(t2));
+    let undone = false; // 押し直す前に戻っていた(押し直しで出た要求は証拠にしない)
     if (rb.kind === 'ok') rec.mark = d1 && d2 ? (waited === null ? '○' : lockInd ? '△' : '▲') : '×';
     else if (rb.kind === 'silent') {
       let mark = rb.ind ?? rb.shown ?? null; // 待っている印か、押した行の表示がねらいの値に変わったこと
@@ -1239,8 +1242,9 @@ async function runPairOnce(i, j) {
         await until('前の保存の終わり', async () => Date.now() - C.net.last >= 2000 && writesDone(), Boolean, 120_000).catch(() => { stuck = true; });
         if (!d1 && !t2.added) rec.db1 = d1 = await confirmed(A, t1); // 待つ間に1つ目も保存されていることがある
         if (await confirmed(B, t2)) { rec.waitSeconds = toSec(Date.now() - tb); rec.d2 = true; }
+        undone = !stuck && !rec.d2 && await undidA();
         // それでも保存されていなければ、使う人と同じく2秒おきに押し直して、受け付けられるまでの秒を測る(最大30秒)
-        for (const from = Date.now(); !stuck && !rec.d2 && Date.now() - from < 30_000;) {
+        for (const from = Date.now(); !stuck && !rec.d2 && !undone && Date.now() - from < 30_000;) {
           await sleep(2000);
           const x = await attempt(B, t2, true);
           if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = toSec(Date.now() - tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; rec.lockIndicator = mark = rb.ind ?? null; break; } // 押し直しで保存できたときは、最初の表示の変化を受け付けの証拠にしない
@@ -1261,7 +1265,7 @@ async function runPairOnce(i, j) {
     C.rec = null;
     if (t2.added && (d2 || rec.d2)) t1.dissolved = true;
     if (rec.mark === '×' && B.name === 'テスト棒の復元' && ['納期順', '案の適用', 'テスト棒作る'].includes(A.name) && d1 && !rec.http && !rec.refused && rb.kind === 'ok' && !d2 && rec.requests?.some(r => r.start >= t2.undoAt && r.method !== 'GET' && r.status >= 200 && r.status < 300 && (/\/resource-order(\/bulk)?$/.test(r.path) || (r.method === 'DELETE' && r.path.includes('/test-bars/')))) && !rec.requests.some(r => r.start >= t2.undoAt && r.path.endsWith('/restore'))) { rec.mark = '―'; rec.text = `流せず: 2つ目の「↶ 戻す」は直前の操作(1つ目)を戻す物なので、復元要求が出ず別の履歴を操作(意味が変わる組)`; }
-    if (rec.mark === '×' && B.name === 'テスト棒の復元' && !d1 && !d2 && !rec.http && !rec.refused && rb.kind === 'ok' && undidFirst(A.name, t1, t2, C.net.writes.filter((w) => w.at >= ta).map(({ r, at, end, method, status }) => ({ at, end, method, status, path: new URL(r.url()).pathname, body: payload(r) })))) { rec.mark = '―'; rec.text = '流せず: 2つ目の「↶ 戻す」は、保存済みの1つ目を戻した(1つ目を戻す要求の成功と DB で確認。意味が変わる組)'; }
+    if (rec.mark === '×' && (undone || (rb.kind === 'ok' && await undidA()))) { rec.mark = '―'; rec.text = '流せず: 2つ目の「↶ 戻す」は、保存済みの1つ目を戻した(1つ目を戻す要求の成功と DB で確認。意味が変わる組)'; }
     if (rec.mark === '×') { rec.why = `1つ目 ${d1 ? '保存された' : '保存されず'}・2つ目 ${rb.kind}${rec.d2 ? '・再試行後に保存確認' : d2 === null ? '' : d2 ? '・保存された' : '・保存されず'}`; }
     if (rec.mark === '×' || rec.mark === '▲') await shot(C.dev, `${A.name}-${B.name}`, rec.mark === '×' ? 'x' : 'lock');
     if (rec.input && !('observation' in rec)) await collectInput(rec);

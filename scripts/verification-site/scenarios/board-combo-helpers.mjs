@@ -49,11 +49,20 @@ export function undidFirst(name, t1, t2, writes) {
     テスト棒の消去: [own('テスト棒の消去'), own('テスト棒の復元')],
     テスト棒の復元: [own('テスト棒の復元'), own('テスト棒の消去')],
     機械の移動: [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true],
+    並べ替え: [w => moves(w) && !w.body.restore, w => moves(w) && w.body.restore === true],
   }[name] ?? [];
   if (!saves) return false;
   const ok = writes.filter(w => w.status >= 200 && w.status < 300);
   const undo = ok.find(w => w.at >= t2.undoAt && undoes(w));
-  return Boolean(undo) && ok.some(w => w.end <= undo.at && saves(w)) && !writes.some(w => w.at >= t2.undoAt && isOwnRequest('テスト棒の復元', t2, w));
+  // 並べ替えは同じ機械への戻し(機械の移動は戻す先の機械が違う)
+  const lane = w => w.body.placements.find(p => p.items?.some(i => i.itemId === t1.key))?.resourceCd;
+  return Boolean(undo) && ok.some(w => w.end <= undo.at && saves(w) && (name !== '並べ替え' || lane(w) === lane(undo))) && !writes.some(w => w.at >= t2.undoAt && isOwnRequest('テスト棒の復元', t2, w));
+}
+
+/** DB の個別順位で、並べ替え(after=false は相手の前へ置いた)が元の順に戻っているか */
+export function reorderUndone(after, rank, refRank) {
+  const [first, second] = after ? [rank, refRank] : [refRank, rank];
+  return first != null && (second == null || second > first);
 }
 
 // row: のみ。投入済みの行があれば、その機械では必ず投入済み帯が有効。

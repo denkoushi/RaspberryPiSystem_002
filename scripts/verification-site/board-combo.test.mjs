@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, shownReaction, undidFirst } from './scenarios/board-combo-helpers.mjs';
+import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, shownReaction, undidFirst } from './scenarios/board-combo-helpers.mjs';
 
 test('個別番号の拒否通知と既存の拒否を保存成功と区別する', () => {
   const source = readFileSync(new URL('../../apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx', import.meta.url), 'utf8');
@@ -105,7 +105,7 @@ test('別帯、順位未設定の相手、ドラッグ不可を外し、同じ�
 test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた時だけ意味が変わる組とする', () => {
   const w = (at, method, path, body = {}, status = 200) => ({ at, end: at + 5, method, path, body, status });
   const undid = (name, ...writes) => undidFirst(name, { id: 'a', key: 'row:a' }, { id: 'b', undoAt: 100 }, writes);
-  const place = (itemId, restore) => ({ restore, placements: [{ items: [{ itemId }] }] });
+  const place = (itemId, restore, resourceCd = 'M') => ({ restore, placements: [{ resourceCd, items: [{ itemId }] }] });
   const done = w(10, 'PUT', '/test-bars/a/completion', { intent: 'complete' }), undone = w(110, 'PUT', '/test-bars/a/completion', { intent: 'incomplete' });
   const gone = w(10, 'DELETE', '/test-bars/a'), back = w(110, 'POST', '/test-bars/a/restore');
   assert.equal(undid('テスト棒の完了', done, undone), true);
@@ -120,6 +120,25 @@ test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた
   assert.equal(undid('テスト棒の完了', { ...done, end: 111 }, undone), false);
   assert.equal(undid('テスト棒の完了', done, { ...undone, status: 409 }), false);
   assert.equal(undid('テスト棒の時間', done, undone), false);
+  const save = w(10, 'PUT', '/placements', place('row:a')), revert = w(110, 'PUT', '/placements', place('row:a', true));
+  assert.equal(undid('並べ替え', save, revert), true);
+  assert.equal(undid('並べ替え', save, { ...revert, at: 5000, end: 5005 }), true); // ローカル運用は後から送る
+  for (const writes of [[save], [save, { ...revert, status: 409 }], [save, w(110, 'PUT', '/placements', place('row:x', true))], [save, w(110, 'PUT', '/placements', place('row:a', true, 'L'))], [revert]]) {
+    assert.equal(undid('並べ替え', ...writes), false);
+  }
+  // 押し直した後(undoAt が進み、戻す要求はその前)
+  assert.equal(undidFirst('並べ替え', { id: 'a', key: 'row:a' }, { id: 'b', undoAt: 200 }, [save, revert, w(210, 'POST', '/test-bars/b/restore')]), false);
+});
+
+test('並べ替えが元の順に戻ったかを個別順位で見る', () => {
+  assert.equal(reorderUndone(false, 200, 100), true);
+  assert.equal(reorderUndone(false, null, 100), true);
+  assert.equal(reorderUndone(false, 100, 200), false);
+  assert.equal(reorderUndone(false, 100, null), false);
+  assert.equal(reorderUndone(true, 100, 200), true);
+  assert.equal(reorderUndone(true, 100, undefined), true);
+  assert.equal(reorderUndone(true, 200, 100), false);
+  assert.equal(reorderUndone(true, undefined, 100), false);
 });
 
 test('組の登録・解除を2つ続けたときは、2組とも保存された件数だけを合格にする', () => {
