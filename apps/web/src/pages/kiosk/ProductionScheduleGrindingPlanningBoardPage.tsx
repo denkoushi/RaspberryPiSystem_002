@@ -27,7 +27,6 @@ import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanni
 import { PlanningBoardCompletionBlockedContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardCompletionBlocked';
 import { planningBoardDisplayRanks, PlanningBoardDisplayRanksContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardDisplayRanks';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
-import { useItemPass } from '../../features/kiosk/grindingPlanningBoard/planningBoardItemChanges';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
 import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, restoreDisplayRanks, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
@@ -41,7 +40,7 @@ import { PlanningBoardToolbar } from '../../features/kiosk/grindingPlanningBoard
 import { ganttShowsMachines, planningBoardResourceMatches } from '../../features/kiosk/grindingPlanningBoard/planningBoardTwoMachine';
 import { isPlanningBoardHeldBackMessage, isPlanningBoardWriteConflict, planningBoardLoadingOrderMessage, planningBoardReadFailedMessage, planningBoardReflectingWriteMessage, planningBoardWriteErrorMessage } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteConflict';
 import { type OrderRefusal, useEditorTargets } from '../../features/kiosk/grindingPlanningBoard/planningBoardWriteRecovery';
-import { planningBoardPartFieldsKey, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
+import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from '../../features/kiosk/grindingPlanningBoard/sortGrindingPlanningBoardItems';
 import { usePlanningBoardArrival } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardArrival';
 import { usePlanningBoardGanttWaiting } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardAutoReread';
 import { usePlanningBoardPageChainItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardChainItems';
@@ -53,6 +52,7 @@ import { usePlanningBoardPageData } from '../../features/kiosk/grindingPlanningB
 import { usePlanningBoardPageGantt } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageGantt';
 import { usePlanningBoardItemFilters, usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
 import { usePlanningBoardPagePreferences } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPagePreferences';
+import { usePartStableItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPartItems';
 import { LocalPieceBase, usePieceChanges } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPieceActions';
 import { usePlanningBoardQueryData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { PlanningBoardShelfCompletionContext, usePlanningBoardShelfCompletion } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardShelfCompletion';
@@ -68,26 +68,6 @@ import type { PlanningBoardDisplayItem, PlanningBoardWrite } from '../../feature
 import type {
   GrindingPlanningBoardResponse, GrindingPlanningBoardItem, GrindingPlanningBoardOverrideItemRequest, GrindingPlanningBoardResourceOrderPlacement, GrindingPlanningBoardDueRequest, GrindingPlanningBoardSpecialDueKind
 } from '@raspi-system/shared-types';
-
-/** Chip requests are sorted by the server key, so only part membership matters here. */
-function usePartStableItems(items: GrindingPlanningBoardItem[]) {
-  type Part = Pick<GrindingPlanningBoardItem, 'fseiban' | 'fhincd' | 'productNo'>;
-  const last = useRef<Map<string, Part> | undefined>(undefined);
-  const parts = useItemPass<Map<string, Part>>(items, [], previous => {
-    if (previous?.changes.every(({ before, item }) => planningBoardPartFieldsKey(before) === planningBoardPartFieldsKey(item))) return previous.value;
-    const found = new Map<string, Part>();
-    for (const item of items) {
-      const key = planningBoardPartFieldsKey(item);
-      if (!found.has(key)) found.set(key, { fseiban: item.fseiban, fhincd: item.fhincd, productNo: item.productNo });
-    }
-    const old = last.current;
-    if (!old || old.size !== found.size) return found;
-    for (const key of found.keys()) if (!old.has(key)) return found;
-    return old;
-  });
-  useLayoutEffect(() => { last.current = parts; }, [parts]);
-  return useMemo(() => [...parts.values()], [parts]);
-}
 
 function useBoardFocus() {
   const [focusedSeiban, setFocusedSeiban] = useState<string | null>(null);
@@ -265,7 +245,7 @@ export function PlanningBoardPage() {
     scopeChanges.current.clear();
     if (!offline.frozen) changes.forEach((change) => change());
   }, [writeQueue.pending, offline.frozen]);
-  const { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, changeArrival, changeFirstProcessArrival, arrivalPending, arrivalError } = usePlanningBoardArrival(response, nowMs, dueSource, useLatestCallback(async (message: string) => { notify(message, 'error'); await recoverConflict(); }), localBase);
+  const { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, arrivalOverlayIds, changeArrival, changeFirstProcessArrival, arrivalPending, arrivalError } = usePlanningBoardArrival(response, nowMs, dueSource, useLatestCallback(async (message: string) => { notify(message, 'error'); await recoverConflict(); }), localBase);
   const queuedItems = useFrozenValue(writeQueue.items); const heldOrder = useFrozenValue(writeQueue.order); const heldUnchecked = useFrozenValue(writeQueue.uncheckedFseibans);
   const registeredFseibans = restored?.frozenDisplay?.order ?? heldOrder;
   const uncheckedFseibans = restored?.frozenDisplay?.uncheckedFseibans ?? heldUnchecked;
@@ -281,15 +261,15 @@ export function PlanningBoardPage() {
   });
   const onIncomplete = useLatestCallback(() => setCompletionNotice(null));
   const { displayItems: liveDisplayItems, hiddenCompletedItems, completionBlockedItemIds, completionPendingParentIds, completionPendingItemIds, toggleCompletion, mountActions, clearPieceCompletion } = usePlanningBoardCompletion({
-    localBase, data: response, boardQuery, category, plant, scheduleSource, queuedItems, applyArrival, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
+    localBase, data: response, boardQuery, category, plant, scheduleSource, queuedItems, applyArrival, arrivalOverlayIds, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, saveMount: updateOverridesAsync, notify, onCompleted, onIncomplete
   });
   const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionBlockedItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
   const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
 
-  const partItems = usePartStableItems(displayItems);
-  const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(partItems), [partItems]);
+  const { partItems, queryPartItems } = usePartStableItems(displayItems, `${plant}:${category}:${scheduleSource}:${boardQuery.isPlaceholderData}`);
+  const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(queryPartItems), [queryPartItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);
   const chipData = usePlanningBoardQueryData(chipsQuery.data);
   const chipsByPart = useMemo(() => buildPlanningBoardProcessChipsByPart(partItems, chipsQuery.isError ? undefined : chipData?.chipsByPartKey), [partItems, chipsQuery.isError, chipData]);

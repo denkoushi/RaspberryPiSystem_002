@@ -312,7 +312,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     beforeEach(() => {
       vi.spyOn(machineSignalApi, 'getMachineSignalResourceUptime').mockResolvedValue({ endDate: null, days: 30, resources: [] });
     });
-    it('keeps chip parts and skips a request until the last piece leaves, then tracks new and replaced parts', async () => {
+    it('does not request chips again when parts only leave, then tracks new and replaced parts', async () => {
       const { useKioskGrindingPlanningBoardProcessChips } = await import('../../api/hooks/production-schedule/grinding-planning-board');
       mocks.processChips.mockImplementation(useKioskGrindingPlanningBoardProcessChips);
       const post = vi.spyOn(api, 'post').mockResolvedValue({ status: 200, data: { chipsByPartKey: {} } });
@@ -338,10 +338,10 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       expect(parts()).toBe(initial);
       expect(requests()).toHaveLength(1);
       await update([other]);
-      expect(parts()).toEqual([b]);
-      await waitFor(() => expect(requests()).toHaveLength(2));
+      expect(parts()).toBe(initial);
+      expect(requests()).toHaveLength(1);
       await update([other, first]);
-      expect(parts()).toEqual([a, b]);
+      expect(parts()).toBe(initial);
       await update([{ ...other, fhincd: 'PART-new' }, first]);
       expect(parts()).toEqual([a, { ...b, fhincd: 'PART-new' }]);
     });

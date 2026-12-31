@@ -47,7 +47,7 @@ function setup(items = initialPieces(), withLanes = false) {
   const laneRevisions = withLanes ? { '305': 'lane' } : undefined;
   const options: Options = {
     data: { ...board(items), laneRevisions }, boardQuery: { isPlaceholderData: false }, category: 'cutting',
-    queuedItems: items, applyArrival: (item) => item, status: 'incomplete',
+    queuedItems: items, applyArrival: (item) => item, arrivalOverlayIds: new Set<string>(), status: 'incomplete',
     interactionLocked: false, bulkReady: true, writePending: false, runItemWrite: vi.fn(), hasPendingItem: () => false, exclusiveItemIds: new Set(),
     currentItemsRef: { current: items }, completePiece: vi.fn().mockResolvedValue(response()),
     notify: vi.fn(), onCompleted: vi.fn(), onIncomplete: vi.fn()
