@@ -212,11 +212,12 @@ export function PlanningBoardSeibanDrawer({
     return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b, 'ja'));
   }, [visibleCandidates]);
 
+  const registeredSet = useMemo(() => new Set(registeredFseibans), [registeredFseibans]);
   const selectedCandidatesForRegistration = useMemo(() => candidates.filter((candidate) =>
     selectedCandidates.has(candidate.fseiban) &&
     (!candidate.isCompleted || showCompletedCandidates) &&
-    !registeredFseibans.includes(candidate.fseiban)
-  ), [candidates, registeredFseibans, selectedCandidates, showCompletedCandidates]);
+    !registeredSet.has(candidate.fseiban)
+  ), [candidates, registeredSet, selectedCandidates, showCompletedCandidates]);
   const selectedCandidateCount = selectedCandidatesForRegistration.length;
 
   const toggleCandidate = useCallback((fseiban: string, selected: boolean) => {
@@ -264,7 +265,7 @@ export function PlanningBoardSeibanDrawer({
             {!collapsed ? (
               <div className="grid grid-cols-2 gap-1 border-t border-slate-800 p-1.5">
                 {group.map((candidate) => {
-                  const registered = registeredFseibans.includes(candidate.fseiban);
+                  const registered = registeredSet.has(candidate.fseiban);
                   const selected = registered ? selectedFseibans.has(candidate.fseiban) : selectedCandidates.has(candidate.fseiban);
                   const overdue = candidatesToday ? isCandidateOverdue(candidate, candidatesToday) : false;
                   return (
@@ -300,7 +301,7 @@ export function PlanningBoardSeibanDrawer({
         );
       })}
     </div>
-  ), [candidateGroups, candidatesToday, collapsedMachineNames, orderDisabled, registeredFseibans, selectedCandidates, selectedFseibans, toggleCandidate, toggleRegisteredSeiban]);
+  ), [candidateGroups, candidatesToday, collapsedMachineNames, orderDisabled, registeredSet, selectedCandidates, selectedFseibans, toggleCandidate, toggleRegisteredSeiban]);
 
   const selection = useMemo(() => {
     const cd = cutting?.resourceCd;
@@ -338,6 +339,7 @@ export function PlanningBoardSeibanDrawer({
   const shown = useMemo(() => selection.length
     ? registeredFseibans.filter(value => lists.ownSeibans.has(value) || lists.rows.get(value)?.length)
     : registeredFseibans, [selection, registeredFseibans, lists]);
+  const shownSet = useMemo(() => new Set(shown), [shown]);
   const moveRegisteredSeiban = useLatestCallback((fseiban: string, direction: 'up' | 'down') => {
     if (selection.length) listCallbacks.current.onMove(fseiban, direction, shown);
     else listCallbacks.current.onMove(fseiban, direction);
@@ -363,7 +365,7 @@ export function PlanningBoardSeibanDrawer({
     <ol className="mt-2 overflow-hidden rounded-md border border-slate-800" aria-label="登録製番">
       {registeredFseibans.map((fseiban, index) => {
         const highlighted = moved === fseiban && index === 0;
-        const filteredOut = selection.length > 0 && !shown.includes(fseiban);
+        const filteredOut = selection.length > 0 && !shownSet.has(fseiban);
         if (filteredOut && !highlighted) return null;
         return <PlanningBoardRegisteredSeibanRow key={fseiban} fseiban={fseiban} index={index} highlighted={highlighted} movedRow={movedRow}
           selected={selectedFseibans.has(fseiban)} machineName={machineNameBySeiban?.get(fseiban)} orderDisabled={orderDisabled}
@@ -371,7 +373,7 @@ export function PlanningBoardSeibanDrawer({
           toggleRegisteredSeiban={toggleRegisteredSeiban} moveRegisteredSeiban={moveRegisteredSeiban} captureRows={captureRows} />;
       })}
     </ol>
-  ) : null, [isOpen, moved, partRows, selection, shown, registeredFseibans, selectedFseibans, machineNameBySeiban, orderDisabled, toggleRegisteredSeiban, moveRegisteredSeiban, captureRows]);
+  ) : null, [isOpen, moved, partRows, selection, shown, shownSet, registeredFseibans, selectedFseibans, machineNameBySeiban, orderDisabled, toggleRegisteredSeiban, moveRegisteredSeiban, captureRows]);
 
   if (!isOpen) return null;
 

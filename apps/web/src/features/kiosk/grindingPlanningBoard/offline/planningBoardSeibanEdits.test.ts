@@ -1,10 +1,11 @@
-import { boardTarget, checkAlternateRows, moveAlternateRow } from '@raspi-system/shared-types';
+import { boardTarget, checkAlternateRows, moveAlternateRow, movedBoardIds } from '@raspi-system/shared-types';
 import { openDB } from 'idb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../../../../api/http';
 
 import { createPlanningBoardOutbox, project } from './planningBoardOutbox';
+import { applyAlternateOrder, applyChecks, applySeibanOrder, checkChanges, neighbour, reinsert } from './planningBoardSeibanEdits';
 
 import type { Confirmed, OutboxData, Result } from './planningBoardOutbox';
 import type { AlternateRows, PlanningBoardOperation, PlanningBoardOperationRequest } from '@raspi-system/shared-types';
@@ -178,4 +179,50 @@ it('sends a move above a borrowed row again after another terminal changed the b
   for (let i = 0; i < 6 && stored!.operations.length; i++) await open().replay();
   expect(server.rows).toEqual({ A: [a, other, b, c] });
 });
+});
+
+/** The expressions used before the lookups moved to Set / Map. */
+const slow = {
+  neighbour(ids: string[], wanted: string[], id: string, preferAfter = false) {
+    const at = wanted.indexOf(id);
+    for (let step = 1; step < wanted.length; step++) {
+      for (const delta of preferAfter ? [-step, step] : [step, -step]) {
+        const target = wanted[at + delta];
+        if (ids.includes(target)) return { target, after: delta < 0 };
+      }
+    }
+  },
+  reinsert(ids: string[], wanted: string[], moved: string[], before?: string[]) {
+    const displaced = new Set(before ? movedBoardIds(before, ids) : []);
+    const result = ids.filter(id => !moved.includes(id));
+    for (const id of wanted) {
+      if (!moved.includes(id)) continue;
+      const near = slow.neighbour(result.filter(key => !displaced.has(key)), wanted, id, true) ?? slow.neighbour(result, wanted, id, true);
+      result.splice(near ? result.indexOf(near.target) + Number(near.after) : result.length, 0, id);
+    }
+    return result;
+  }
+};
+
+it('answers as the array lookups did, with repeated and unknown ids', () => {
+  let seed = 1;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const list = () => Array.from({ length: random(8) }, () => 'ABCDEFG'[random(7)]);
+  for (let run = 0; run < 2000; run++) {
+    const current = list(), next = list(), moved = list(), expected = list(), id = 'ABCDEFGH'[random(8)];
+    for (const after of [false, true]) expect(neighbour(current, next, id, after)).toEqual(slow.neighbour(current, next, id, after));
+    for (const before of [undefined, expected]) {
+      expect(reinsert(current, next, moved, before)).toEqual(slow.reinsert(current, next, moved, before));
+    }
+    const op = { payload: { expectedUncheckedFseibans: expected, uncheckedFseibans: next } } as unknown as Parameters<typeof checkChanges>[0];
+    expect(checkChanges(op)).toEqual({ unchecked: next.filter(key => !expected.includes(key)), checked: expected.filter(key => !next.includes(key)) });
+    expect(applyChecks(current, { unchecked: next, checked: moved }))
+      .toEqual([...current.filter(key => !moved.includes(key)), ...next.filter(key => !current.includes(key))]);
+    const order = { fseibans: next, movedIds: moved, expectedSeibanOrder: expected } as Parameters<typeof applySeibanOrder>[1];
+    expect(applySeibanOrder(current, order)).toEqual(!moved.length ? next : slow.reinsert(
+      current.filter(key => !expected.includes(key) || next.includes(key)), next,
+      moved.filter(key => current.includes(key) || !expected.includes(key))));
+    expect(applyAlternateOrder(current, { keys: next, movedIds: moved, expectedKeys: expected })).toEqual(!moved.length ? next : slow.reinsert(
+      current.filter(key => next.includes(key)), next, moved.filter(key => current.includes(key))));
+  }
 });

@@ -61,7 +61,8 @@ export function usePlanningBoardChecks(options: Pick<CheckWrite, 'sourceRevision
     },
     clear: (shown: readonly string[]) => {
       const { unchecked } = accepted.current;
-      persist(registeredFseibans.filter(value => unchecked.includes(value) || shown.includes(value)));
+      const hidden = new Set(unchecked), visible = new Set(shown);
+      persist(registeredFseibans.filter(value => hidden.has(value) || visible.has(value)));
     },
     changeAlternate: (keys: string[], checked: boolean, rows: AlternateRows) =>
       persist(accepted.current.unchecked, { alternateChange: { keys, checked, rows } }),
