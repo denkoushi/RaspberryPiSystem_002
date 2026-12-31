@@ -38,6 +38,8 @@ React の `useMemo` は、入力の参照が1つ変わると全部を計算し�
 
 共通の形: 前回の入力と結果を1世代だけ持ち、変わった件を見つけ、そこだけ直す。**決めきれないときは、今までの全体の計算に落とす。**
 
+この節は 2026-12-27 の直しの記録である。その後、#4107 の `useItemPass` は製番の組ごとの `useGroupPass` に替わった(#4302)。#4103 と #4108 の計算は、前詰め・機械別・交互の表示では機械の列の索引に替わり(#4322)、ほかの表示でだけ使う。
+
 - [#4103](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4103) 棒の位置: 変わった棒を列から抜いて差し込み、並びか時刻が変わる所から先だけ置き直す(`gantt/planningBoardForwardChanges.ts`)
 - [#4108](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4108) 完了と機械をまたぐ移動: 元の列、行き先の列、前工程でつながる列だけ直す(`gantt/planningBoardForwardMembership.ts`)
 - [#4104](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4104) 下の棚: 変わった製番の列だけ作り直す。色の表が毎回新しい物になり、棚の全体が描き直されていたのも直した
@@ -170,9 +172,11 @@ stonebase01 の実機、2026-12-27 18:33〜18:44 JST。本番から控えた盤�
 
 ## Open Items
 
-- 工程ごとの完了と、納期・工数・入荷の変更は、今も全体の計算に落ちる。
-- 時計が進むたびの全体の計算そのものは残っている。列ごとに作業時間の積み上げで持ち、描く時に今の時刻へ直す形なら無くせる見込み(未着手)。
-- 列の先頭の棒を完了にすると、その列の後ろが全部ずれるので、列の長さに比例した計算が残る。
+前詰め・機械別・交互の表示(`canUseLaneIndex`)は、#4322 で索引に替わった。残るのは次のとおり。
+
+- 工程ごとの完了と、行に入っている納期・工数・入荷の変更は、索引では変わった部品だけを差し替える。機械の稼働時間、休憩の扱い、段取り時間を変えると、その機械の列を作り直す。製番の並びか絞り込みを変えると、索引を全部作り直す。
+- 時計が進んでも索引は作り直さない。ただし、画面に渡す棒は列の全部を読み出すので(`planningBoardIndexedLayout.ts` の `window`)、読み出しは列の長さに比例する。列の先頭の棒を完了にしたときも同じ。
+- 上の条件に合わない表示は、今までの計算のまま。棒の時刻が動く変更では、全体か列の長さに比例した計算になる。
 - 本番の画面で棒を動かした秒数は測っていない(上の仙台01 の値は、同じ端末の中の練習用サーバーのもの)。
 - 通常の端末の長押し完了で、1回だけ1.31秒が出た。同じ条件の24回では0.55〜0.85秒で、原因は分かっていない。
 
@@ -181,3 +185,5 @@ stonebase01 の実機、2026-12-27 18:33〜18:44 JST。本番から控えた盤�
 - `apps/web/src/features/kiosk/grindingPlanningBoard/gantt/planningBoardForwardChanges.property.test.ts`
 - `apps/web/src/features/kiosk/grindingPlanningBoard/planningBoardItemChanges.differential.test.ts`
 - `apps/web/src/features/kiosk/grindingPlanningBoard/gantt/useSharedFoldedRows.property.test.ts`
+- `apps/web/src/features/kiosk/grindingPlanningBoard/gantt/laneIndex/laneIndex.property.test.ts`
+- `apps/web/src/features/kiosk/grindingPlanningBoard/gantt/planningBoardIndexedLayout.test.tsx`
