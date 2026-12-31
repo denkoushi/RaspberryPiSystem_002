@@ -1,5 +1,4 @@
-import { READY_EPSILON } from '../planningBoardForwardFillers';
-import { forwardCountingStart } from '../planningBoardGanttLayout';
+import { READY_EPSILON, forwardCountingStart } from '../planningBoardForwardFillers';
 
 import { rankOf } from './lane';
 import { select } from './tree';

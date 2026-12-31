@@ -17,7 +17,7 @@ import {
 } from '../sortGrindingPlanningBoardItems';
 
 import { laneAlternation } from './planningBoardAlternateOrder';
-import { READY_EPSILON, createForwardReadiness } from './planningBoardForwardFillers';
+import { READY_EPSILON, createForwardReadiness, forwardCountingStart } from './planningBoardForwardFillers';
 import { buildUnitSegments } from './planningBoardUnitSegments';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
@@ -532,12 +532,6 @@ export const forwardVisible = (item: GrindingPlanningBoardBar, options: GanttLay
   item.kind === 'test' || isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
 
 export const forwardHours = (options: GanttLayoutOptions, resource: string) => options.dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
-
-export function forwardCountingStart(item: GrindingPlanningBoardBar, resource: string) {
-  if (item.mountedResourceCd !== resource || !item.countingStartedAt) return;
-  const start = jstDay(new Date(item.countingStartedAt));
-  if (Number.isFinite(start)) return start;
-}
 
 export function forwardSetup(item: GrindingPlanningBoardBar, previous: GrindingPlanningBoardBar | undefined, values?: ReadonlyMap<string, number>) {
   return planningBoardUnitSetupMinutes(item, previous?.kind === 'test' ? undefined : previous?.fhincd, previous?.kind === 'piece' ? previous.pieceId : undefined, values);
