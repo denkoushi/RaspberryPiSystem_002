@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { api, getResolvedClientKey } from '../../../../api/client';
 import { getMobilePlacementClientCapabilities } from '../../../../api/domains/mobile-placement';
+import { reportKioskException } from '../../errorTelemetry';
 
 import { createPlanningBoardOutbox, PlanningBoardOutboxPreconditionError, project, scopeKey } from './planningBoardOutbox';
 import { createPlanningBoardWriteGate } from './planningBoardWriteGate';
@@ -18,6 +19,9 @@ vi.mock('../../../../api/client', async importOriginal => ({
   getResolvedClientKey: vi.fn(() => 'device')
 }));
 vi.mock('../../../../api/domains/mobile-placement', () => ({ getMobilePlacementClientCapabilities: vi.fn() }));
+vi.mock('../../errorTelemetry', async importOriginal => ({
+  ...await importOriginal<typeof import('../../errorTelemetry')>(), reportKioskException: vi.fn()
+}));
 vi.mock('./planningBoardSnapshotStore', () => ({ partition: async () => ({ devicePartition: 'd' }) }));
 vi.mock('./planningBoardOutbox', async importOriginal => ({
   ...await importOriginal<typeof import('./planningBoardOutbox')>(), createPlanningBoardOutbox: vi.fn()
@@ -183,6 +187,70 @@ it.each([['readable offline', false], ['replayed online', true]])('accepts write
   await waitFor(() => expect(view.result.current.failed).toBe(false));
   await view.result.current.enqueue(input);
   expect(enqueue).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it('reads again by itself when the first read fails', async () => {
+  const gate = createPlanningBoardWriteGate(() => false, () => 1, vi.fn(), () => true);
+  let broken = true;
+  const read = async () => {
+    if (broken) throw new DOMException('cannot open', 'UnknownError');
+    return { bases: {}, sequence: 0, operations: [] };
+  };
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({ read, close: async () => undefined, enqueue: vi.fn(), replay: vi.fn() });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, false, 50));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.failed).toBe(true));
+  broken = false;
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  expect(view.result.current.failed).toBe(false);
+  expect(createPlanningBoardOutbox).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
+it('reports why the terminal cannot store edits once while the same failure lasts', async () => {
+  const gate = createPlanningBoardWriteGate(() => true, () => 1, vi.fn(), () => true);
+  const closing = () => new DOMException('The database connection is closing.', 'InvalidStateError');
+  const replay = vi.fn(async () => { throw closing(); });
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, enqueue: vi.fn(), replay
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, true, 60_000));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.failed).toBe(true));
+  const again = () => act(() => view.result.current.replay());
+  await again();
+  expect(reportKioskException).toHaveBeenCalledExactlyOnceWith('window_error',
+    new Error('Planning board outbox unavailable: InvalidStateError: The database connection is closing.'));
+  replay.mockResolvedValueOnce(undefined as never);
+  await again();
+  expect(view.result.current.failed).toBe(false);
+  await again();
+  expect(reportKioskException).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it('reports a write that keeps failing once, although replays succeed in between', async () => {
+  const gate = createPlanningBoardWriteGate(() => true, () => 1, vi.fn(), () => true);
+  const enqueue = vi.fn(async () => { throw new DOMException('full', 'QuotaExceededError'); });
+  vi.mocked(createPlanningBoardOutbox).mockReturnValue({
+    read: async () => ({ bases: {}, sequence: 0, operations: [] }), close: async () => undefined, enqueue, replay: vi.fn(async () => undefined)
+  });
+  const view = renderHook(() => usePlanningBoardOutbox(true, gate, true, 60_000));
+  act(() => view.result.current.setSite('s'));
+  await waitFor(() => expect(view.result.current.devicePartition).toBe('d'));
+  const write = () => act(() => view.result.current.enqueue({ siteKey: 's' } as never).then(() => undefined, () => undefined));
+  const replay = () => act(() => view.result.current.replay());
+  await write();
+  await replay();
+  expect(view.result.current.failed).toBe(false);
+  await write();
+  expect(reportKioskException).toHaveBeenCalledOnce();
+  await replay();
+  enqueue.mockResolvedValueOnce(undefined as never);
+  await write();
+  await write();
+  expect(reportKioskException).toHaveBeenCalledTimes(2);
   view.unmount();
 });
 

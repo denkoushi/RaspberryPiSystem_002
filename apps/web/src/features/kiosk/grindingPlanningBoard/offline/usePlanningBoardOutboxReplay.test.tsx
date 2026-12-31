@@ -127,13 +127,13 @@ it('finishes a send that was cut off when the board screen closed its database, 
   await box().enqueue(rank('a'));
   let release: () => void = () => undefined;
   send.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(result as never); }));
-  const screen = box().replay();
+  const board = box();
+  const screen = board.replay();
   await waitFor(() => expect(send).toHaveBeenCalledOnce());
   renderHook(() => usePlanningBoardOutboxReplay(true, true));
-  const database = await vi.mocked(openDB).mock.results.at(-1)!.value;
-  vi.spyOn(database, 'transaction').mockImplementationOnce(() => { throw new DOMException('closing', 'InvalidStateError'); });
+  await board.close();
   release();
-  await expect(screen).rejects.toThrow('closing');
+  await expect(screen).rejects.toMatchObject({ name: 'InvalidStateError' });
   await waitFor(() => expect(hasStoredPlanningBoardOutboxRecords()).toBe(false));
   expect(send.mock.calls.map(([op]) => op.operationId)).toEqual([send.mock.calls[0]![0].operationId, send.mock.calls[0]![0].operationId]);
   expect(stored?.operations).toEqual([]);
