@@ -1,4 +1,4 @@
-# KB-453: 機能ごとの変更の広さ(週1回)と AI が読む量(月1回)の測定記録
+# KB-453: 機能ごとの変更の広さ(月1回)と AI が読む量(月1回)の測定記録
 
 - Status: active
 - Scope: `scripts/analysis/feature-reach/` による画面・API・定期処理の測定。以後の測定記録の正本はこの KB。
@@ -11,7 +11,7 @@
 
 ## Symptoms Or Trigger
 
-週1回、直近4週間の変更の多さと広さを数え、同じ型の不具合のくり返しを見る。月1回、機能の入口から読む範囲を測り直す。fix の件数や割合は危険の指標にしない。
+月1回、直近4週間の変更の多さと広さを数え、同じ型の不具合のくり返しを見る。同じ回に、機能の入口から読む範囲を測り直す。fix の件数や割合は危険の指標にしない。
 保存の流れの区切り直しの効き目は、計画書の段階2完了後90日の間に、下記12件と同じ型の保存の消失・上書きの不具合が再発するかで見て、件数や割合は比べない。
 
 ## Investigation
@@ -121,7 +121,7 @@ head -10 /tmp/fr/o-api.txt /tmp/fr/o-sched.txt
 
 cycles は輪のファイル数の降順であり、トークン量の順ではない。
 
-変更の多さと広さは、上の量の測定とは別に週1回数える(2026-11-16 追加、2026-11-23 に月1回から週1回へ。読むだけで5秒前後で、`pnpm install` も要らない)。起点は測る日の4週間前にし、その日の 00:00 から数える。`REV` に測る時点の main の SHA を渡す(省くと手元の `origin/main` を数え、後で同じ数を再現できない)。結果は下の「変更の多さと広さ」の表に1行足す。
+変更の多さと広さは、上の量の測定と同じ回に月1回数える(2026-11-16 追加、2026-11-23 に月1回から週1回へ、2026-12-31 に月1回へ。読むだけで5秒前後で、`pnpm install` も要らない)。起点は測る日の4週間前にし、その日の 00:00 から数える。`REV` に測る時点の main の SHA を渡す(省くと手元の `origin/main` を数え、後で同じ数を再現できない)。結果は下の「変更の多さと広さ」の表に1行足す。
 
 ```sh
 REV=$(git rev-parse origin/main) sh scripts/analysis/feature-reach/change-width.sh <4週間前の日付> apps/web/src/features/kiosk/grindingPlanningBoard apps/api/src/services/production-schedule/grinding-planning-board apps/web/src/features/assembly apps/api/src/services/assembly apps/api/src/services/imports apps/api/src/services/signage apps/api/src/services/business-hermes apps/web/src/features/kiosk/grindingPlanningBoard/gantt/PlanningBoardGanttView.tsx apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx scripts/deploy infrastructure/ansible apps/api/src/services/part-measurement apps/api/src/routes/part-measurement apps/web/src/features/part-measurement apps/api/src/routes/assembly apps/web/src/features/assembly/document-editor apps/web/src/features/mobile-placement apps/api/src/routes/mobile-placement
@@ -247,8 +247,8 @@ ADR-20261116 の決定12(修正の前に散らばりを直す)は「気づいた
 
 ## Open Items
 
-- 担当: 予約タスク(毎週火曜9時)。マージは進捗追跡の会話。週1回の変更の広さを流し、月1回の量の測定もあわせて行う(2026-11-23 決定)。
-- 次の週1回の測定は 2027-01-05、月1回の量の測定は 2027-01-19(2027-01-16 以降の最初の火曜)。
+- 担当: PC の朝の定期の会話(月の最後の火曜)。マージは進捗追跡の会話。変更の広さ(4週間分)と量の測定を同じ回に行う(2026-12-31 決定)。
+- 次の測定は 2027-01-26。
 - 数えるパスの一覧は上の手順で保つ。新しい機能ができたら、その機能のパスを足す。
 - 段階2〜4の残りは計画書を正本とし、ここに複製しない。
 
