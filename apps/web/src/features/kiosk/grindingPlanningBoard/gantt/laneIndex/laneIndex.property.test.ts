@@ -11,11 +11,14 @@ import { firstLaterBar, forwardLaterQueue } from '../forwardLaterQueue';
 import { alternatePartKey } from '../planningBoardAlternateOrder';
 import { CHIP_LINE_HEIGHT, countForwardChipLines, layoutForwardRowChips } from '../planningBoardChipStrips';
 import { attachDayGoal, resolveDayGoal } from '../planningBoardDayGoal';
+import { planningBoardLayoutState } from '../planningBoardForwardChanges';
 import { forwardDropInLane, machineDragLane } from '../planningBoardForwardDrop';
 import { PlanningBoardForwardGanttRow } from '../PlanningBoardForwardGanttRow';
 import { canReorderForwardBars, forwardQueueWindow } from '../planningBoardForwardQueue';
 import { buildPlanningBoardGanttLayout, jstDay, nextWorkingStart, placeForward, planningBoardVisibleBars } from '../planningBoardGanttLayout';
 import { laneBars, nextCountedLate, nextLayoutLate, planningBoardGanttReads, planningBoardLateCount, sameSchedule, scanGanttOrder, shiftGanttReads, visitNextLate, type GanttReads } from '../planningBoardGanttReads';
+import { projectGanttLayout, sharePlanningBoardGanttLayout } from '../planningBoardGanttSharing';
+import { planningBoardIndexedLayout } from '../planningBoardIndexedLayout';
 import { planningBoardSendOutRows } from '../planningBoardLateStars';
 import { placeMissingHoursMarks } from '../planningBoardMissingHoursMarks';
 import { PlanningBoardNonconformityMarksProvider } from '../planningBoardNonconformityMarks';
@@ -295,8 +298,29 @@ it('composes long and fractional durations with the exact working clock', () => 
 it('only steps over the half-tick tie sequentially', () => {
   const durations = [3000, 12.75, (2 ** 34 + 0.5) * 1440 / 2 ** 38, 5.5, 20];
   const state = create(board(durations.map((requiredMinutes, i) => ({ ...row(i), requiredMinutes }))));
-  expect(state.index.slice('021', 4, 1).stats.sequential).toBe(1);
+  // The first pass steps over every row. A later start can jump all but the tie.
+  state.index.slice('021', 4, 1);
+  const later = create({ ...state.options, now: new Date(now.getTime() + 30000) }, state);
+  expect(later.index.slice('021', 4, 1).stats.sequential).toBe(1);
   check(state);
+});
+
+it.each([
+  ['breaks and the end of a shift', '021', false, [90, 150, 30, 0, 135, 105, 0, 510, 15, 0]],
+  ['no breaks', '021', true, [90, 150, 30, 0, 135, 105, 0, 510, 15, 0]],
+  ['the end of a due day around the clock', '305', false, [720, 0, 720, 1440, 0, 30, 0, 690, 1440, 0]]
+] as const)('counts late bars as drawn at %s', (_name, resource, runsThrough, minutes) => {
+  const items = Array.from({ length: 120 }, (_, i) => ({ ...row(i, resource), requiredMinutes: minutes[i % minutes.length]!,
+    originalDueDate: `2026-12-${26 + Math.floor(i / 24)}` }));
+  const counts = new Set<number>();
+  for (let quarter = 0; quarter < 96; quarter++) {
+    const { index } = create({ ...board(items), now: new Date(now.getTime() + quarter * 900000),
+      runsThroughBreaks: new Set(runsThrough ? [resource] : []) });
+    const { count } = index.lateCount(resource);
+    expect(count).toBe(index.slice(resource, 0, items.length).bars.filter(bar => bar.tone === 'late').length);
+    counts.add(count);
+  }
+  expect(counts.size).toBeGreaterThan(1);
 });
 
 function measure(length: number, alternate: boolean) {
@@ -329,11 +353,19 @@ function measure(length: number, alternate: boolean) {
     expect(tail.bars).toHaveLength(1);
     const costs = [index.stats, screen.stats, tail.stats];
     for (const cost of costs) {
-      expect(cost).toMatchObject({ sequential: 0, dependencies: 0, candidates: 0 });
+      expect(cost).toMatchObject({ dependencies: 0, candidates: 0 });
+      // Only a row that was just put in has no record to jump from.
+      expect(cost.sequential).toBeLessThanOrEqual(2);
     }
     samples.push([index.stats.nodes, index.stats.rebuilt, index.stats.stops, screen.stats.nodes, screen.stats.stops,
       screen.bars.length, tail.stats.nodes, tail.stats.stops]);
   }
+  // The first read and the operation after it warm the index.
+  state.index.window('021', jstDay(now) + (length / 2 + 0.5) / 96, jstDay(now) + (length / 2 + 0.5) / 96 + 0.25);
+  state.index.slice('021', length - 1, 1);
+  move(20, { effectiveResourceCd: '022' }, false);
+  state.index.window('021', jstDay(now) + (length / 2 + 0.5) / 96, jstDay(now) + (length / 2 + 0.5) / 96 + 0.25);
+  state.index.slice('021', state.index.size('021') - 1, 1);
   move(40, { alternateRank: 100.5 });
   move(80, { alternateRank: -1 });
   move(120, { effectiveResourceCd: '022' });
@@ -346,6 +378,9 @@ function measure(length: number, alternate: boolean) {
     const index = (i * 137 + 200) % (length - 8);
     move(index, { alternateRank: -i - 2 }, false);
   }
+  // The read after the unread moves steps over their new rows once.
+  state.index.window('021', jstDay(now) + (length / 2 + 0.5) / 96, jstDay(now) + (length / 2 + 0.5) / 96 + 0.25);
+  state.index.slice('021', state.index.size('021') - 1, 1);
   move(170, { alternateRank: -1000 });
   const last = state.index.slice('021', state.index.size('021') - 1, 1).bars[0]!;
   const pos = state.index.position('021', last.item.itemId);
@@ -377,12 +412,20 @@ function waitingCosts(length: number) {
   const initial = create(waitingBoard(length));
   const items = initial.options.items.slice();
   items[81] = { ...items[81]!, alternateRank: 70.5 };
-  const { index } = create({ ...initial.options, items }, initial);
   const from = jstDay(now);
+  // The first read and the operation after it warm the index.
+  initial.index.slice('022', 0, length);
+  const warmed = initial.options.items.slice();
+  warmed[41] = { ...warmed[41]!, alternateRank: 30.5 };
+  const before = create({ ...initial.options, items: warmed }, initial);
+  before.index.slice('022', 0, length);
+  items[41] = warmed[41]!;
+  const { index } = create({ ...initial.options, items }, before);
   const screen = index.window('022', from, from + 2);
   expect(screen.bars.length).toBeGreaterThan(0);
   expect(screen.stats.candidates).toBeGreaterThan(0);
-  expect(index.stats.stops).toBeGreaterThan(0);
+  // An edit builds no summaries. Reads make them.
+  expect(index.stats.stops).toBe(0);
   let nodes = screen.stats.nodes, stops = screen.stats.stops;
   for (let offset = screen.bars.length; offset < length; offset += 100) {
     const page = index.slice('022', offset, 100);
@@ -429,7 +472,6 @@ it('rebuilds replaced lanes and ids within twice the node count of a fresh index
   const options = { ...initial.options, items: initial.options.items.map(item => ({ ...item })) };
   const replaced = create(options, initial);
   expect(replaced.index.stats.nodes).toBeLessThanOrEqual(initial.index.stats.nodes * 2);
-  expect(replaced.index.stats.stops).toBeLessThanOrEqual(initial.index.stats.stops * 2);
   const first = replaced.index.slice('021', 0, 1).bars[0]!;
   expect(first.item).toBe(options.items[0]);
   expect(initial.index.slice('021', 0, 1).bars[0]!.item).toBe(initial.options.items[0]);
@@ -617,6 +659,14 @@ function compareQueries({ index, options }: ReturnType<typeof create>) {
   const layout = placeMissingHoursMarks(buildPlanningBoardGanttLayout(options), (key, time) => nextWorkingStart(time,
     options.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !options.runsThroughBreaks?.has(key)));
   checkReads(index, options, layout, true);
+  const original = planningBoardGanttReads(layout)!;
+  expect(index.lanes()).toBe(index.lanes());
+  expect(index.shelfItems()).toStrictEqual(original.shelfItems());
+  const bars = layout.groups.flatMap(group => group.rows[0]!.bars);
+  for (const [i, bar] of bars.entries()) {
+    const other = bars[bars.length - 1 - i]!;
+    expect(index.compare(bar, other)).toBe(original.compare(bar, other));
+  }
 }
 
 function checkReads(index: GanttReads, options: Options, layout: ReturnType<typeof buildPlanningBoardGanttLayout>, laneLocal: boolean) {
@@ -814,6 +864,8 @@ it('handles mark-only rows, pending slots, mounted heads, exact breaks and empty
     { ...missing, itemId: 'missing' + i, fhincd: 'M' + i, alternateRank: i, originalDueDate: i % 2 ? '2026-12-21' : '2027-01-03' });
   compareQueries(create(board(mixed)));
   compareQueries(create(board([])));
+  compareQueries(create({ ...board([{ ...row(0, '305'), arrived: false }, row(1, '407'), row(2, '305')]),
+    resources: [], arrivalFilterEnabled: true }));
   const spaced = board([{ ...row(0), fseiban: ' S ' }, { ...row(1), fseiban: 'S' }]);
   compareQueries(create(spaced));
   expect(planningBoardGanttReads(buildPlanningBoardGanttLayout(spaced))!.seiban('S').bars).toHaveLength(2);
@@ -842,6 +894,11 @@ function queryCosts(length: number) {
     expect(index.queueSize(key)).toBe(index.size(key));
     return costs.reduce(([nodes, bars], { stats }) => [nodes + stats.nodes, bars + stats.bars], [0, 0]);
   }
+  sample();
+  // The first read and the operation after it warm the index.
+  const warmed = state.options.items.slice();
+  warmed[20] = { ...warmed[20]!, alternateRank: 50.5 };
+  state = create({ ...state.options, items: warmed }, state);
   sample();
   const samples = [];
   for (const [i, patch] of [[40, { alternateRank: 100.5 }], [80, { alternateRank: -1 }],
@@ -977,4 +1034,129 @@ it('skips shared rows and stops before touching a later bar', () => {
   Object.defineProperty(source.bars[0]!, 'start', { value: undefined });
   changed.bars[1] = source.bars[1]!;
   expect(sameSchedule(layout, copy)).toBe(true);
+});
+
+it('matches the marked layout, global slots and sharing decisions after edits and discarded renders', () => {
+  fc.assert(fc.property(fc.integer(), fc.array(fc.nat(5000), { minLength: 8, maxLength: 8 }), (seed, edits) => {
+    const base = seeded(seed, 'cutting', 4);
+    const alternate = piece(92, '022');
+    const missing = { ...row(93, '305'), standardHoursMissing: true, requiredMinutesKnown: false, requiredMinutes: null };
+    let options: Options = { ...base, arrivalFilterEnabled: false,
+      alternatePartKeys: [alternatePartKey(alternate, '022'), ...base.alternatePartKeys!],
+      items: [...base.items, piece(91, '022'), alternate, missing, { ...row(94, '407'), entered: true }],
+      testBars: [testBar('022'), testBar('305', 'another')] };
+    let state: ReturnType<typeof planningBoardIndexedLayout> | undefined;
+    let old: ReturnType<typeof planningBoardLayoutState> | null = null;
+    let shown: GanttLayout | null = null, original: GanttLayout | null = null;
+    function check(next: Options) {
+      const prior = state, previous = old;
+      old = planningBoardLayoutState(old, next);
+      const expected = placeMissingHoursMarks(old.layout, (key, time) => nextWorkingStart(time,
+        next.dailyHoursByResource[key] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, !next.runsThroughBreaks?.has(key)));
+      state = planningBoardIndexedLayout(next, group([...next.items], state?.groups), state);
+      const { layout } = state;
+      const shared = sharePlanningBoardGanttLayout(shown, layout);
+      const baseline = sharePlanningBoardGanttLayout(original, expected);
+      expect(shared === shown).toBe(baseline === original);
+      if (prior && previous) expect(sameSchedule(prior.layout, layout)).toBe(signature(prior.layout) === signature(expected));
+      expect(layout).toStrictEqual(expected);
+      expect(layout.forwardQueue).toBe(layout.forwardQueue);
+      const reads = planningBoardGanttReads(layout)!;
+      for (const group of expected.groups) {
+        const key = group.resource!, row = group.rows[0]!;
+        expect(laneBars(reads, key)).toStrictEqual(row.bars);
+        for (const bar of row.bars) expect(reads.item(bar.item.itemId).bar).toStrictEqual(bar);
+      }
+      shown = shared;
+      original = baseline;
+      options = next;
+    }
+    check(options);
+    check({ ...options, items: options.items.map(item => ({ ...item, version: 2, itemRevision: 'ack' })) });
+    check(modify(options, 29, 1));
+    check({ ...options, arrivalFilterEnabled: true });
+    check({ ...options, resources: [...machines].reverse(), now: new Date(now.getTime() + 60_000) });
+    check(modify(options, 17, 0));
+    check(modify(options, 15, 1));
+    check(modify(options, 21, 1));
+    const abandoned = modify(options, 2, 1);
+    const draft = planningBoardIndexedLayout(abandoned, group([...abandoned.items], state!.groups), state);
+    const before = signature(draft.layout);
+    for (const n of edits) check(modify(options, n % 31, n));
+    expect(signature(draft.layout)).toBe(before);
+    const pair = ['021', '022'];
+    check({ ...options, arrivalFilterEnabled: false, items: options.items.filter(item => item.entered && !item.isCompleted &&
+      pair.includes(item.effectiveResourceCd ?? item.originalResourceCd ?? '')), testBars: options.testBars?.filter(test => pair.includes(test.resourceCd)) });
+  }), { seed: 264, numRuns: 8 });
+});
+
+it('shares unchanged lanes, chip counts and bars without another full read', () => {
+  const options = board([row(0), row(1), row(2, '022'), row(3, '305')]);
+  const initial = planningBoardIndexedLayout(options, group([...options.items]));
+  const chipsByPart = new Map(), placementByPart = new Map(), foldedRows = new Map();
+  const hook = renderHook((layout: GanttLayout) => {
+    const reads = planningBoardGanttReads(layout)!;
+    const machines = useMachineRows(layout.groups, reads)!;
+    const { lines } = usePlanningBoardRemovedChipHeight({ groups: machines.groups, forward: true, foldedRows,
+      layoutStart: layout.start, dayWidth: 400, chipsByPart, placementByPart, shelfShown: true });
+    return { machines, lines, reads };
+  }, { initialProps: initial.layout });
+  const before = hook.result.current;
+  const items = options.items.map((item, i) => i === 1 ? { ...item, requiredMinutes: 90 } : item);
+  const next = planningBoardIndexedLayout({ ...options, items }, group(items, initial.groups), initial);
+  const read = vi.spyOn(next.index, 'markedWindow');
+  const shared = sharePlanningBoardGanttLayout(initial.layout, next.layout);
+  hook.rerender(shared);
+  const after = hook.result.current;
+  expect(sameSchedule(initial.layout, next.layout)).toBe(false);
+  for (const key of machines.slice(1)) {
+    const row = before.machines.lanes.get(key)!.row;
+    expect(next.layout.groups.find(group => group.key === key)!.rows[0]).toBe(initial.layout.groups.find(group => group.key === key)!.rows[0]);
+    expect(after.machines.lanes.get(key)!.row).toBe(row);
+    expect(laneBars(after.reads, key)).toBe(laneBars(before.reads, key));
+    expect(after.lines.get(row)).toBeDefined();
+    expect(after.lines.get(row)).toBe(before.lines.get(row));
+  }
+  expect(after.reads.item('i0').bar).toBe(before.reads.item('i0').bar);
+  expect(after.reads.item('i1').bar).not.toBe(before.reads.item('i1').bar);
+  expect(read.mock.calls.map(([key]) => key)).toEqual(['021']);
+  hook.unmount();
+});
+
+it('rechecks an unchanged waiting lane, keeps pane lookups local and respects reordered headers', () => {
+  const first = row(0), upstream = row(1);
+  const items = [first, upstream, { ...row(2, '022'), fhincd: first.fhincd, processOrder: '20' }, row(3, '305')];
+  const base = planningBoardIndexedLayout(board(items), group(items));
+  const start = laneBars(planningBoardGanttReads(base.layout)!, '022')[0]!.start;
+  const changed = items.map(item => item === upstream ? { ...item, alternateRank: 0 } : item);
+  const next = planningBoardIndexedLayout(board(changed), group(changed, base.groups), base);
+  expect(next.index.lane('022')).toBe(base.index.lane('022'));
+  const { layout } = next;
+  const pane = planningBoardGanttReads(projectGanttLayout(layout, [layout.groups[1]!], true))!;
+  expect(pane.item('i3').bar).toBeUndefined();
+  expect(pane.seiban('A').bars.map(bar => bar.resource)).toEqual(['022']);
+  expect(laneBars(pane, '022')[0]!.start).not.toBe(start);
+  const ordered = planningBoardGanttReads(projectGanttLayout(layout, [...layout.groups].reverse()))!;
+  expect(ordered.seiban('A').bars.map(bar => bar.resource)).toEqual(['305', '022', '021', '021']);
+  expect(ordered.compare(ordered.item('i3').bar!, ordered.item('i0').bar!)).toBe(-3);
+});
+
+it('hands unchanged bars to the next version', () => {
+  const rows = (length: number, from: number, machine: string) => Array.from({ length }, (_, i) => row(from + i, machine));
+  const free = [...rows(40, 0, '021'), ...rows(4, 100, '305')];
+  const waiting = [...rows(20, 0, '021'),
+    ...rows(20, 40, '022').map((item, i) => ({ ...item, fhincd: 'P' + i, processOrder: '20' })), ...rows(4, 100, '305')];
+  for (const [items, moved, untouched, kept] of [
+    [free, 'i39', ['305'], '021'], [waiting, 'i59', ['305'], '022'], [waiting, 'i103', ['021', '022'], '305']
+  ] as const) {
+    const before = create(board([...items]));
+    const read = (index: LaneIndex, key: string) => index.markedWindow(key, -Infinity, Infinity).bars;
+    const old = new Map(['021', '022', '305'].map(key => [key, read(before.index, key)]));
+    const next = items.map(item => item.itemId === moved ? { ...item, requiredMinutes: 45 } : item);
+    const after = create(board(next), before);
+    const fresh = create(board(next));
+    for (const key of old.keys()) expect(read(after.index, key)).toStrictEqual(read(fresh.index, key));
+    for (const key of untouched) read(after.index, key).forEach((bar, i) => expect(bar).toBe(old.get(key)![i]));
+    read(after.index, kept).slice(0, 2).forEach((bar, i) => expect(bar).toBe(old.get(kept)![i]));
+  }
 });

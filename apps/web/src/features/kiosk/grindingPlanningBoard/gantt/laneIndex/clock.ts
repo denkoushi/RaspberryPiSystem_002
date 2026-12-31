@@ -110,5 +110,12 @@ export function workClock(hours: number, pauses: boolean) {
     const result = date + Math.floor(next / day) + (to.start + phase - to.offset) / TICKS;
     return result < 32768 ? result : undefined;
   }
-  return { hours, pauses, single, compose, summary, advance };
+  // Calendar days to days of working time only.
+  const spans = workingPeriods(hours, pauses);
+  const length = spans.reduce((sum, p) => sum + p.end - p.start, 0);
+  function work(time: number) {
+    const date = Math.floor(time), phase = time - date;
+    return spans.reduce((sum, p) => sum + Math.max(0, Math.min(phase, p.end) - p.start), date * length);
+  }
+  return { hours, pauses, single, compose, summary, advance, work };
 }

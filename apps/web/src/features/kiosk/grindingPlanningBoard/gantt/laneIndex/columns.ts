@@ -24,8 +24,8 @@ function barAt(s: Span, i: number) {
   const bar = s.block.at(s.slots[i]!);
   return s.mark ? s.mark(bar) : bar;
 }
-const first = (s: Span) => barAt(s, s.lo).start!;
-const last = (s: Span) => barAt(s, s.hi - 1);
+const first = (s: Span) => barAt(s, s.lo).bar.start!;
+const last = (s: Span) => barAt(s, s.hi - 1).bar;
 function slot(s: Span, position: number) {
   const at = position - s.block.run.offset;
   const i = lower(s.lo, s.hi, j => s.slots[j]! < at);
@@ -66,7 +66,7 @@ function chronological(row: Span[]) {
   const pieces = row.flatMap(s => {
     const time = last(s).start!;
     if (first(s) === time || !starts.has(time)) return [s];
-    const cut = lower(s.lo, s.hi, i => barAt(s, i).start! < time);
+    const cut = lower(s.lo, s.hi, i => barAt(s, i).bar.start! < time);
     return [{ ...s, hi: cut }, { ...s, lo: cut }];
   });
   return order(pieces.sort((a, b) => compareForwardStarts(first(a), first(b))));
@@ -97,12 +97,12 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
     if (anchors.has(due)) return anchors.get(due);
     let best: IndexedBar | undefined, priority = Infinity;
     if (due) for (const b of orders) {
-      if (best && b.run.start > best.start!) break;
+      if (best && b.run.start > best.bar.start!) break;
       const { records } = b.meta;
-      const i = lower(0, records.length, j => !laterOrder(due, b.at(records[j]!).due));
+      const i = lower(0, records.length, j => !laterOrder(due, b.at(records[j]!).bar.due));
       if (i === records.length) continue;
       const bar = b.at(records[i]!);
-      if (!best || bar.start! < best.start! || (bar.start === best.start && owners.get(b)! < priority)) {
+      if (!best || bar.bar.start! < best.bar.start! || (bar.bar.start === best.bar.start && owners.get(b)! < priority)) {
         best = bar;
         priority = owners.get(b)!;
       }
@@ -116,7 +116,7 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
       let j = b.meta.kept.length - 1;
       while (b.meta.rows[b.meta.kept[j]!]!.item.kind === 'test') j--;
       const i = b.meta.kept[j]!;
-      tailTime = working(machine, b.at(i).end!);
+      tailTime = working(machine, b.at(i).bar.end!);
     }
     return tailTime;
   }
@@ -129,13 +129,13 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
       merged.set(key, sorted);
     }
     const s = span(b, groups.length === 1 ? groups[0]! : merged.get(key)!);
-    s.mark = bar => {
+    s.mark = ({ bar, position }) => {
       cost().bars++;
-      return { ...missingHoursMark(bar as NormalGanttBar, !!orders.length, target?.start, end), position: bar.position };
+      return { bar: missingHoursMark(bar as NormalGanttBar, !!orders.length, target?.bar.start, end), position };
     };
     let lateMarks: number | undefined;
     s.late = () => lateMarks ??= groups.reduce((n, slots) => {
-      const onTime = (i: number) => s.mark!(b.at(slots[i]!)).tone !== 'late';
+      const onTime = (i: number) => s.mark!(b.at(slots[i]!)).bar.tone !== 'late';
       return n + (orders.length ? Number(!onTime(0)) * slots.length : slots.length - lower(0, slots.length, onTime));
     }, 0);
     tags.push(s);
@@ -193,7 +193,7 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
       if (offset <= after + 1 || !possible(s)) continue;
       for (let i = Math.max(s.lo, after + 1 - base); i < s.hi; i++) {
         const bar = barAt(s, i);
-        if (bar.tone === 'late') return { bar, position: base + i };
+        if (bar.bar.tone === 'late') return { bar, position: base + i };
       }
     }
   }
@@ -203,20 +203,31 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
       const placed = s.block.run.placed;
       if (!s.mark && placed?.waitFrom != null && placed.waitFrom < to && placed.start! > from) connectors.push(...waitConnectors([placed]));
       if (first(s) >= to || last(s).end! < from) continue;
-      const start = lower(s.lo, s.hi, i => barAt(s, i).end! < from);
+      // One call draws a block that is read whole anyway. A single bar is not worth its block.
+      if (size(s) > 1 && first(s) >= from && last(s).start! < to) s.block.fill();
+      const start = lower(s.lo, s.hi, i => barAt(s, i).bar.end! < from);
       for (let i = start; i < s.hi; i++) {
         const bar = barAt(s, i);
-        if (bar.start! >= to) break;
-        if (intersects(bar, from, to)) bars.push(bar);
+        if (bar.bar.start! >= to) break;
+        if (intersects(bar.bar, from, to)) bars.push(bar);
       }
     }
     return { bars, connectors };
   }
+  // In no particular order. Only a missing-hours mark is drawn elsewhere than in its block.
   function starts() {
-    const bars: { index: number; bar: GanttBar }[] = [];
-    for (const b of chunks) for (const i of b.first()) bars.push(marked.find(b.run.offset + i));
-    return bars.sort((a, b) => a.index - b.index).map(value => value.bar);
+    const bars: GanttBar[] = [];
+    for (const b of chunks) {
+      const rows = b.first();
+      if (rows.length > 1) b.fill();
+      for (const i of rows) {
+        const { bar } = b.at(i);
+        bars.push(bar.item.kind !== 'test' && bar.item.standardHoursMissing ? marked.find(b.run.offset + i).bar.bar : bar);
+      }
+    }
+    return bars;
   }
   const lastEnd = () => row.length ? row.reduce((max, s) => Math.max(max, last(s).end!), -Infinity) : undefined;
-  return { lastEnd, alternate, originalIndex, marked, scheduled, lateCount, nextLate, window, starts };
+  const fill = () => chunks.forEach(b => b.fill());
+  return { fill, lastEnd, alternate, originalIndex, marked, scheduled, lateCount, nextLate, window, starts };
 }

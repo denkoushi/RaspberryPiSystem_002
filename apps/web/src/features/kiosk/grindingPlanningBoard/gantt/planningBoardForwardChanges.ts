@@ -7,7 +7,7 @@ import { planningBoardSortKeys, resolveGrindingPlanningBoardResource, sortMixedP
 import { alternateMovable, laneAlternation, movableAlternatePiece } from './planningBoardAlternateOrder';
 import { replayForwardReadiness } from './planningBoardForwardFillers';
 import { changeMembership, linkPart, lowerBound, positionOf, sortLanes } from './planningBoardForwardMembership';
-import { buildPlanningBoardGanttLayout, forwardCompletedOnly, jstDay, nextWorkingStart, scheduleForward } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, canUseLaneIndex, forwardCompletedOnly, jstDay, nextWorkingStart, planningBoardLaneHeader, scheduleForward } from './planningBoardGanttLayout';
 import { sameGanttValue } from './planningBoardGanttSharing';
 
 import type { AlternateBlock } from './planningBoardAlternateOrder';
@@ -406,9 +406,8 @@ function updateLayout(previous: GanttLayout, old: Map<string, Lane>, index: Inde
       if (bar.tone === 'late') lateCount++;
       if (bar.waitFrom != null) connectors.push({ start: bar.waitFrom, end: bar.start! });
     }
-    groups.set(resource, { key: resource, label: resource, resource,
-      category: options.category === 'all' ? options.resourceCategories?.[resource] : undefined,
-      rows: [{ key: resource, label: resource, detail: '', flagged: false, bars, connectors }] });
+    groups.set(resource, { ...planningBoardLaneHeader(resource, options),
+      rows: [{ key: resource, label: resource, detail: '', bars, flagged: false, connectors }] });
   }
   for (const [key, group] of groups) if (!lanes.has(key) && group.rows[0]!.bars.length) {
     const row = group.rows[0]!;
@@ -521,7 +520,7 @@ function refreshItems(state: PlanningBoardLayoutState & { index: Index }, update
 }
 
 export function planningBoardLayoutState(previous: PlanningBoardLayoutState | null, options: GanttLayoutOptions): PlanningBoardLayoutState {
-  const forward = options.mode === 'forward' && options.view === 'resource' && options.allocation === 'alternate' && !options.laneOrder && !!options.now;
+  const forward = canUseLaneIndex(options);
   if (previous?.index && forward) {
     let keys: ReturnType<typeof planningBoardSortKeys> | undefined;
     const order = (a: Item, b: Item) => {

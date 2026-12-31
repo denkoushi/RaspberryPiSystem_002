@@ -15,6 +15,7 @@ import { PlanningBoardDayGoalProvider } from './PlanningBoardDayGoalMark';
 import { PlanningBoardEnteredDragContext } from './planningBoardEnteredDragContext';
 import { comparePlanningBoardChainOrder, isNormalGanttBar, jstDay, planningBoardBarStart, planningBoardLaneResources, planningBoardNormalItems, planningBoardVisibleBars } from './planningBoardGanttLayout';
 import { laneBars, placedForwardBar, planningBoardGanttReads, visitNextLate } from './planningBoardGanttReads';
+import { projectGanttLayout } from './planningBoardGanttSharing';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
 import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
@@ -140,11 +141,8 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const nextOverlap = useRef(0);
   const resourceLayouts = useMemo(() => resources.map((resource) => {
     const groups = props.layout.groups.filter((group) => group.resource === resource);
-    return { ...props.layout,
-      groups: groups.length ? groups : [{ key: resource, label: resource, resource,
-        rows: [{ key: resource, label: resource, detail: '', bars: [], flagged: false, connectors: [] }] }],
-      forwardQueue: props.layout.forwardQueue?.filter((bar) => bar.resource === resource)
-    };
+    return projectGanttLayout(props.layout, groups.length ? groups : [{ key: resource, label: resource, resource,
+      rows: [{ key: resource, label: resource, detail: '', bars: [], flagged: false, connectors: [] }] }], true);
   }), [props.layout, resources]);
   const resourceMinutesItems = useMemo(() => props.minutes?.resourceMinutesItems ?? props.layout.groups.flatMap(group =>
     reads ? planningBoardNormalItems(laneBars(reads, group.resource!)) : group.rows.flatMap(row => planningBoardNormalItems(row.bars))),

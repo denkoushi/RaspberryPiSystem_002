@@ -33,7 +33,7 @@ import { GANTT_HEADER_HEIGHT, ganttBarGeometry } from './planningBoardGanttGeome
 import { forwardLayoutEnd, isNormalGanttBar, planningBoardBarStart, planningBoardNormalItems, WEEKDAYS, dayLabel, isWeekend, weekdayOf, dayToDate, jstDay, nextWorkingStart, planningBoardGanttResourceGroup, planningBoardVisibleBars, type NormalGanttBar, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
 import { currentBarLookup, laneBars, nextCountedLate, nextLayoutLate, placedForwardBar, planningBoardGanttReads, sameSchedule } from './planningBoardGanttReads';
 import { GANTT_FORWARD_LABEL_WIDTH, GANTT_LABEL_WIDTH, PlanningBoardGanttRow } from './PlanningBoardGanttRow';
-import { sameGanttDetails, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
+import { projectGanttLayout, sameGanttDetails, sharePlanningBoardGanttLayout } from './planningBoardGanttSharing';
 import { PlanningBoardMountKeypadHost } from './PlanningBoardMountKeypadHost'; import { PlanningBoardNonconformityLongPress } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardNonconformityMarksProvider } from './planningBoardNonconformityMarks';
 import { PlanningBoardPieceLinks } from './PlanningBoardPieceLinks';
@@ -184,10 +184,10 @@ export const PlanningBoardGanttView = forwardRef<PlanningBoardGanttHandle, Plann
   useLayoutEffect(() => { previousResources.current = laneResources; }, [laneResources]);
   const laneAt = usePlanningBoardLaneAt(laneResources);
   const laneOrder = usePlanningBoardPaneOrder(laneResources, preferenceScope, laneAt, Boolean(interaction.disabled), { startOnMove: true });
-  const ordered = useMemo(() => laneResources.length < 2 ? sourceLayout : { ...sourceLayout,
+  const ordered = useMemo(() => laneResources.length < 2 ? sourceLayout : projectGanttLayout(sourceLayout,
     // With both 研削 and 切削 shown, lanes move only within their own heading.
-    groups: [...sourceLayout.groups].sort((a, b) => (a.category === 'cutting' ? 1 : 0) - (b.category === 'cutting' ? 1 : 0)
-      || laneOrder.order.indexOf(a.resource!) - laneOrder.order.indexOf(b.resource!)) },
+    [...sourceLayout.groups].sort((a, b) => (a.category === 'cutting' ? 1 : 0) - (b.category === 'cutting' ? 1 : 0)
+      || laneOrder.order.indexOf(a.resource!) - laneOrder.order.indexOf(b.resource!))),
   [sourceLayout, laneResources, laneOrder.order]);
   const headShiftState = usePlanningBoardHeadShiftPreview(ordered, planningBoardGanttReads(ordered, chainAllocation, machineSelectionLocked)), { layout, reads } = headShiftState;
   const axis = reads?.bounds() ?? layout;

@@ -11,7 +11,7 @@ import type { laneAlternation } from '../planningBoardAlternateOrder';
 export type Compare = (a: Entry, b: Entry) => number;
 type Alternate = ReturnType<typeof laneAlternation>;
 export type Lane = {
-  machine: Machine; raw?: Tree; tree?: Tree; first?: Entry; compare: Compare;
+  machine: Machine; stored?: Tree; raw?: Tree; tree?: Tree; first?: Entry; compare: Compare;
   checked: Entry[]; turns: ReturnType<typeof turnsFor>; upstream: Map<string, number>;
 };
 type Change = { remove: Entry[]; add: Entry[] };
@@ -26,12 +26,6 @@ function lowerBound(rows: Entry[], entry: Entry, compare: Compare) {
     else hi = mid;
   }
   return lo;
-}
-
-function firstStored(raw: Tree | undefined, stats: Stats): Entry | undefined {
-  if (!raw || !raw.tests || raw.tests === raw.size) return raw?.first;
-  stats.nodes++;
-  return firstStored(raw.left!.tests === raw.left!.size ? raw.right : raw.left, stats);
 }
 
 export function rankOf(lane: Lane, entry: Entry, stats: Stats) {
@@ -56,6 +50,11 @@ function links(map: Map<string, number>, row: Entry, delta: number) {
   }
 }
 
+// Made outside updateLane: a function made there would keep the previous lane, and through it every lane before.
+function mixed(stored: Compare, enteredFirst: boolean): Compare {
+  return (a, b) => comparePlanningBoardBarOrder(a.item, b.item, enteredFirst) || stored(a, b);
+}
+
 export function updateLane(old: Lane | undefined, machine: Machine, change: Change, stored: Compare,
   alternate: Alternate, settingsChanged: boolean, stats: Stats): Lane {
   const { resource } = machine;
@@ -65,7 +64,7 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
   const entered = (old?.raw?.entered ?? 0) + add.filter(e => laneHasEnteredPiece([e.item])).length
     - remove.filter(e => laneHasEnteredPiece([e.item])).length;
   const tests = (old?.raw?.tests ?? 0) + add.filter(e => e.item.kind === 'test').length - remove.filter(e => e.item.kind === 'test').length;
-  const compare: Compare = tests ? (a, b) => comparePlanningBoardBarOrder(a.item, b.item, entered > 0) || stored(a, b) : stored;
+  const compare = tests ? mixed(stored, entered > 0) : stored;
   // The first and the last test bar switch the comparison, so the old order cannot be searched with the new one.
   if (!old || machine !== old.machine || !!tests !== !!old.raw?.tests || (tests && !!entered !== !!old.raw?.entered) ||
       bulk(old.raw!.size, remove.length + add.length)) {
@@ -73,25 +72,28 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
     const kept = remove.length === old?.raw?.size ? [] : entries(old?.raw, stats).filter(row => !gone.has(row));
     const rows = [...kept, ...add].sort(stored);
     const first = rows[0];
+    const slots = tests ? build(rows, stats) : undefined;
     if (tests) {
       const byItem = new Map(rows.map(row => [row.item, row]));
-      const mixed = sortMixedPlanningBoardLane([...byItem.keys()]);
-      mixed.forEach((item, i) => { rows[i] = byItem.get(item)!; });
+      sortMixedPlanningBoardLane([...byItem.keys()]).forEach((item, i) => { rows[i] = byItem.get(item)!; });
     }
-    const raw = build(rows, stats);
+    const raw = build(rows, stats, machine);
     const checked = rows.filter(chosen);
     const turns = turnsFor(checked, resource, alternate);
     const stream = [...turns.keys(), ...rows.filter(row => row.movable && !turns.has(row))];
     const upstream = new Map<string, number>();
     let i = 0;
-    const tree = build(rows.filter(row => row.visible).map(row => {
+    const visible = rows.filter(row => row.visible).map(row => {
       links(upstream, row, 1);
       return row.movable ? stream[i++]! : row;
-    }), stats, machine);
-    return { raw, tree, first, compare, machine, checked, turns, upstream };
+    });
+    // Most lanes run in stored order, where one tree serves both.
+    const tree = visible.length === rows.length && visible.every((row, k) => row === rows[k]) ? raw
+      : build(visible, stats, machine);
+    return { raw, stored: slots, tree, first, compare, machine, checked, turns, upstream };
   }
 
-  let { raw, tree, checked, turns } = old;
+  let { raw, tree, checked, turns, stored: slots } = old;
   const upstream = new Map(old.upstream);
   const splice = (at: number, row?: Entry) => { tree = edit(tree, at, row, stats, machine); };
   // A movable edit changes one slot and one payload, possibly at different ranks.
@@ -105,6 +107,7 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
     }
   }
   function apply(row: Entry, insert: boolean) {
+    if (tests) slots = edit(slots, locate(slots, other => stored(other, row) < 0, stats).size, insert ? row : undefined, stats);
     const slot = locate(raw, other => compare(other, row) < 0, stats);
     raw = edit(raw, slot.size, insert ? row : undefined, stats);
     links(upstream, row, insert ? 1 : -1);
@@ -138,6 +141,6 @@ export function updateLane(old: Lane | undefined, machine: Machine, change: Chan
       if (slot.tree.first !== row) { splice(slot.rank); splice(slot.rank, row); }
     }
   }
-  const first = raw?.tests === raw?.size && raw ? entries(raw, stats).sort(stored)[0] : firstStored(raw, stats);
-  return { raw, tree, first, compare, machine, checked, turns, upstream };
+  const first = (slots ?? raw)?.first;
+  return { raw, stored: slots, tree, first, compare, machine, checked, turns, upstream };
 }

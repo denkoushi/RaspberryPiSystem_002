@@ -3,6 +3,7 @@ import { planningBoardPair, planningBoardResourceMatches } from '../planningBoar
 import { intersects } from './laneIndex/window';
 import { forwardQueueWindow } from './planningBoardForwardQueue';
 import { drawnForwardBar, isNormalGanttBar, planningBoardNormalItems, planningBoardVisibleBars } from './planningBoardGanttLayout';
+import { indexedLayouts } from './planningBoardGanttSharing';
 import { mergeSeibanStarts, planningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 
 import type { queries } from './laneIndex/queries';
@@ -11,7 +12,7 @@ import type { PlanningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
-type Queries = ReturnType<typeof queries>;
+type Queries = Omit<ReturnType<typeof queries>, 'resources' | 'savedQueue' | 'globalPositions' | 'compare' | 'shelfItems'>;
 export type GanttReads = {
   [K in keyof Queries]: (...args: Parameters<Queries[K]>) =>
     ReturnType<Queries[K]> extends number | unknown[] ? ReturnType<Queries[K]> : Omit<ReturnType<Queries[K]>, 'stats'>;
@@ -48,11 +49,14 @@ function laneWindows(source: GanttRow) {
 }
 const windows = new WeakMap<GanttRow, ReturnType<typeof laneWindows>>();
 const previews = new WeakMap<GanttReads, { reads: LayoutReads; resource: string }>();
+export const indexedWindows = new WeakMap<GanttReads, (key: string) => Pick<GanttRow, 'bars' | 'connectors'>>();
 const lanes = new WeakMap<GanttReads, Map<string, Pick<GanttRow, 'bars' | 'connectors'>>>();
 
 /** One read of the whole lane per version. */
 export function laneWindow(reads: GanttReads, resource: string) {
   for (let preview = previews.get(reads); preview && resource !== preview.resource; preview = previews.get(reads)) reads = preview.reads;
+  const indexed = indexedWindows.get(reads);
+  if (indexed) return indexed(resource);
   let cached = lanes.get(reads);
   if (!cached) lanes.set(reads, cached = new Map());
   if (!cached.has(resource)) cached.set(resource, reads.markedWindow(resource, reads.bounds().start, Infinity));
@@ -60,15 +64,19 @@ export function laneWindow(reads: GanttReads, resource: string) {
 }
 export const laneBars = (reads: GanttReads, resource: string) => laneWindow(reads, resource).bars;
 
+export function shelfItemsInOrder(resources: readonly string[], bars: (resource: string) => GanttBar[], saved?: GanttBar[]) {
+  return resources.flatMap(key => planningBoardNormalItems(bars(key))).concat(planningBoardNormalItems(saved ?? []));
+}
+
 const seibanKey = (bar: GanttBar) => bar.item.kind === 'test' ? undefined : bar.item.fseiban.trim();
 
 export type LayoutReads = GanttReads & { shelfItems: () => GrindingPlanningBoardItem[]; compare: (a: GanttBar, b: GanttBar) => number };
-const cache = new WeakMap<GanttLayout, LayoutReads>();
+export const layoutReads = new WeakMap<GanttLayout, LayoutReads>();
 
 export function planningBoardGanttReads(layout: GanttLayout, allocation: PlanningBoardAllocation = 'alternate', preview = false) {
   // Readers rely on this: every bar is on the lane of its own machine, one row per lane.
-  if (layout.mode !== 'forward' || layout.groups[0]?.resource === null || allocation !== 'alternate' || preview) return;
-  const cached = cache.get(layout);
+  if (layout.mode !== 'forward' || layout.groups[0]?.resource === null || allocation !== 'alternate' || (preview && !indexedLayouts.has(layout))) return;
+  const cached = layoutReads.get(layout);
   if (cached) return cached;
   let rows: Map<string, GanttRow | undefined> | undefined;
   const row = (resource: string) => (rows ??= new Map(layout.groups.map(group => [group.resource!, group.rows[0]]))).get(resource);
@@ -109,8 +117,7 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
   const reads: LayoutReads = {
     lanes: () => headers ??= layout.groups.map(({ key, label, resource, category }) => ({ key, label, resource: resource!, category })),
     // Standalone views without an item list used lane order followed by the saved queue, including pending items.
-    shelfItems: () => reads.lanes().flatMap(({ resource }) => planningBoardNormalItems(laneBars(reads, resource)))
-      .concat(planningBoardNormalItems(layout.forwardQueue ?? [])),
+    shelfItems: () => shelfItemsInOrder(reads.lanes().map(lane => lane.resource), key => laneBars(reads, key), layout.forwardQueue),
     compare: (a, b) => position(a) - position(b),
     bounds: () => ({ start: layout.start, end: layout.end, completedOnly: !!layout.completedOnly }),
     lastEnd(resource) {
@@ -160,7 +167,7 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
       return { starts: starts.get(key)! };
     }
   };
-  cache.set(layout, reads);
+  layoutReads.set(layout, reads);
   return reads;
 }
 
@@ -317,27 +324,40 @@ export function scanGanttOrder(layout: GanttLayout, groups: GanttLayout['groups'
   return { shown, hiddenBar: !shown && groups !== layout.groups ? find(layout.groups) : undefined };
 }
 
-function* scheduleRows(layout: GanttLayout, reads?: GanttReads) {
-  if (reads) {
-    for (const { resource } of reads.lanes()) yield { bars: laneBars(reads, resource) };
-    return;
-  }
-  for (const group of layout.groups) for (const row of group.rows) yield row;
+type ScheduleRow = { token: object; readonly bars: GanttBar[] };
+
+function* scheduleRows(layout: GanttLayout, queue: boolean, reads?: GanttReads): Generator<ScheduleRow, undefined> {
+  const indexed = indexedLayouts.get(layout);
+  if (indexed) {
+    const keys = queue ? indexed.queueKeys ?? [] : layout.groups.map(group => group.resource!);
+    for (const key of keys) yield { token: indexed.token(key) ?? {}, get bars() {
+      return queue ? indexed.saved(key) : indexed.window(key).bars;
+    } };
+  } else if (queue) {
+    const bars = layout.forwardQueue;
+    if (bars) yield { token: bars, bars };
+  } else if (reads) {
+    for (const { resource } of reads.lanes()) {
+      const bars = laneBars(reads, resource);
+      yield { token: bars, bars };
+    }
+  } else for (const group of layout.groups) for (const row of group.rows) yield { token: row, bars: row.bars };
 }
 
+const hasQueue = (layout: GanttLayout) => indexedLayouts.has(layout) ? !!indexedLayouts.get(layout)!.queueKeys : !!layout.forwardQueue;
+
 export function sameSchedule(previous: GanttLayout, current: GanttLayout, before?: GanttReads, after?: GanttReads) {
-  const a = previous.forwardQueue, b = current.forwardQueue;
-  if (a !== b) {
-    if (a?.length !== b?.length) return false;
-    if (a && b && a.some((bar, i) => bar.item.itemId !== b[i]!.item.itemId)) return false;
-  }
-  if (previous.groups === current.groups) return true;
-  // The old signature flattened row boundaries, including empty lanes.
-  const left = scheduleRows(previous, before), right = scheduleRows(current, after);
+  if (hasQueue(previous) !== hasQueue(current)) return false;
+  if (hasQueue(previous) && !sameRowsInSchedule(scheduleRows(previous, true), scheduleRows(current, true), true)) return false;
+  return previous.groups === current.groups ||
+    sameRowsInSchedule(scheduleRows(previous, false, before), scheduleRows(current, false, after), false);
+}
+
+function sameRowsInSchedule(left: ReturnType<typeof scheduleRows>, right: ReturnType<typeof scheduleRows>, queue: boolean) {
   let x = left.next().value, y = right.next().value, i = 0, j = 0;
   const time = (value: number | null) => Number.isFinite(value) ? value : null;
   while (x || y) {
-    if (x && y && i === j && (x === y || x.bars === y.bars)) {
+    if (x && y && i === j && (x.token === y.token || x.bars === y.bars)) {
       x = left.next().value; y = right.next().value; i = j = 0;
     } else if (x && i === x.bars.length) {
       x = left.next().value; i = 0;
@@ -346,8 +366,8 @@ export function sameSchedule(previous: GanttLayout, current: GanttLayout, before
     } else {
       if (!x || !y) return false;
       const p = x.bars[i++]!, q = y.bars[j++]!;
-      if (p !== q && (p.item.itemId !== q.item.itemId || p.resource !== q.resource ||
-        time(p.start) !== time(q.start) || time(p.end) !== time(q.end))) return false;
+      if (p !== q && (p.item.itemId !== q.item.itemId || (!queue && (p.resource !== q.resource ||
+        time(p.start) !== time(q.start) || time(p.end) !== time(q.end))))) return false;
     }
   }
   return true;

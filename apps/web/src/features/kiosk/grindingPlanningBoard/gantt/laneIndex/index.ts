@@ -7,7 +7,7 @@ import {
 } from '../../sortGrindingPlanningBoardItems';
 import { alternateMovable, alternatePartKey, laneAlternation } from '../planningBoardAlternateOrder';
 import {
-  forwardHours, forwardPlanningBoardPredecessors, forwardVisible, jstDay, markOperationSplitBars, pendingForwardBar, planningBoardPartKey
+  canUseLaneIndex, forwardHours, forwardPlanningBoardPredecessors, forwardVisible, jstDay, markOperationSplitBars, pendingForwardBar, planningBoardPartKey
 } from '../planningBoardGanttLayout';
 import { sameGanttValue } from '../planningBoardGanttSharing';
 
@@ -20,15 +20,19 @@ import { reader } from './wait';
 import type { Compare, Lane } from './lane';
 import type { Entry, Link, Stats, Tree } from './tree';
 import type { Board } from './wait';
-import type { IndexedBar, Query } from './window';
+import type { Query } from './window';
 import type { SeibanGroups } from '../../planningBoardSeibanGroups';
-import type { GanttLayoutOptions } from '../planningBoardGanttLayout';
+import type { GanttBar, GanttLayoutOptions } from '../planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar as Bar, GrindingPlanningBoardItem as Item } from '@raspi-system/shared-types';
 
 export type Options = GanttLayoutOptions & { activeFseibans?: ReadonlySet<string> };
 type Version = Board & { groups: SeibanGroups; ids?: Tree; options: Options; setup: ReturnType<typeof unitSetupMinutesByResource> };
-type Result = { bars: IndexedBar[]; stats: Stats };
+type Result = { bars: (Omit<GanttBar, 'alternateIndex'> & { position: number })[]; stats: Stats };
 export type LaneIndex = ReturnType<typeof queries> & {
+  lane(resource: string): Lane | undefined;
+  source(resource: string): object | undefined;
+  changedItem(resource: string): string | undefined;
+  input(id: string): Bar | undefined;
   stats: Stats;
   update(options: Options, groups: SeibanGroups): LaneIndex;
   size(resource: string): number;
@@ -38,14 +42,18 @@ export type LaneIndex = ReturnType<typeof queries> & {
   firstStart(fseiban: string): { start?: number; stats: Stats };
 };
 
-function expose(board: Version, stats: Stats): LaneIndex {
+function expose(board: Version, stats: Stats, changed = new Map<string, string>()): LaneIndex {
   const read = reader(board);
   function query(resource: string, request: Query) {
     const cost = counts();
-    return { bars: read(resource, request, cost), stats: cost };
+    return { bars: read(resource, request, cost).map(({ bar, position }) => ({ ...bar, position })), stats: cost };
   }
   return {
     ...queries(board, read),
+    lane: key => board.lanes.get(key),
+    source: key => read.source(key, counts()),
+    changedItem: key => changed.get(key),
+    input: id => board.lookup(id, counts())?.item,
     stats,
     update: (options, groups) => version(options, groups, board),
     size: resource => board.lanes.get(resource)?.tree?.size ?? 0,
@@ -70,7 +78,7 @@ function expose(board: Version, stats: Stats): LaneIndex {
         byLane.get(resource)!.add(rankOf(board.lanes.get(resource)!, entry, cost));
       }
       let start: number | undefined;
-      for (const [resource, ranks] of byLane) for (const bar of read(resource, { ranks }, cost)) {
+      for (const [resource, ranks] of byLane) for (const { bar } of read(resource, { ranks }, cost)) {
         start = Math.min(start ?? Infinity, bar.start!);
       }
       return { start, stats: cost };
@@ -134,11 +142,8 @@ function lookupIn(ids?: Tree) {
 }
 
 function version(options: Options, groups: SeibanGroups, previous?: Version): LaneIndex {
-  if (options.mode !== 'forward' || options.view !== 'resource' || options.allocation !== 'alternate' || options.laneOrder) {
-    throw new RangeError('Lane index requires forward resource view, alternate allocation and no laneOrder');
-  }
-  const stats = counts(), now = jstDay(options.now ?? new Date());
-  if (!Number.isFinite(now)) throw new RangeError('Invalid clock');
+  if (!canUseLaneIndex(options)) throw new RangeError('Unsupported lane index options');
+  const stats = counts(), now = jstDay(options.now!);
   const base = previous && compatible(previous.options, options) ? previous : undefined;
   const old = base?.options;
   const settingsChanged = !sameGanttValue(old?.alternatePartKeys, options.alternatePartKeys) ||
@@ -147,7 +152,8 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
       old.dailyHoursByResource === options.dailyHoursByResource && old.resourceMinutes === options.resourceMinutes &&
       old.runsThroughBreaks === options.runsThroughBreaks) return expose({ ...base, now, options }, stats);
 
-  const { stored, entry, group } = indexEntries(options);
+  // An unchanged lane keeps this order, so it must not keep the board's items.
+  const { stored, entry, group } = indexEntries({ ...options, items: [] });
   const edits = new Map<string, ReturnType<typeof changes>>();
   const change = (key: string) => {
     if (!edits.has(key)) edits.set(key, changes());
@@ -179,6 +185,7 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
     }
     for (const key of touched) {
       const prior = members(before, key), next = members(groups, key);
+      if (!prior.length) { added.push(...group(next)); continue; }
       const was = new Set(prior), current = new Set(next), parts = new Set<string>();
       for (const item of prior) if (!current.has(item)) parts.add(planningBoardPartKey(item));
       for (const item of next) if (!was.has(item)) parts.add(planningBoardPartKey(item));
@@ -210,7 +217,11 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
   }
   for (const row of removed) change(row.resource).remove.push(row);
   for (const row of added) change(row.resource).add.push(row);
-  if (rebuild) ids = build([...kept, ...added].sort((a, b) => a.item.itemId < b.item.itemId ? -1 : 1), stats);
+  if (rebuild) {
+    // Plain strings sort several times faster than rows with a comparison function.
+    const byId = new Map([...kept, ...added].map(row => [row.item.itemId, row]));
+    ids = build([...byId.keys()].sort().map(id => byId.get(id)!), stats);
+  }
   else {
     for (const row of removed) ids = edit(ids, idSlot(ids, row.item.itemId, stats).size, undefined, stats);
     for (const row of added) ids = edit(ids, idSlot(ids, row.item.itemId, stats).size, row, stats);
@@ -241,14 +252,38 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
     const same = prior && prior.hours === hours && prior.pauses === pauses &&
       (prior.setup === values || ((prior.setup?.size ?? 0) === (values?.size ?? 0) &&
         [...values ?? []].every(([part, minutes]) => prior.setup?.get(part) === minutes)));
-    if (same && !edits.has(resource) && !settingsChanged) continue;
+    if (same && !edits.has(resource) && (!settingsChanged || !lane?.checked.length)) continue;
     const machine = same && prior ? prior : { ...workClock(hours, pauses), resource, setup: values };
     const next = updateLane(lane, machine, edits.get(resource) ?? changes(), stored,
       alternate, settingsChanged, stats);
     if (next.raw) lanes.set(resource, next);
     else lanes.delete(resource);
   }
-  return expose({ options, groups, now, lanes, ids, lookup, stored, setup }, stats);
+  // Interleaved alternate numbers can change even when no bar moved on this machine.
+  if (base && !options.arrivalFilterEnabled && (removed.size || added.length)) {
+    for (const [key, lane] of lanes) {
+      if (!lane.checked.length || lane !== base.lanes.get(key)) continue;
+      const slots = lane.stored ?? lane.raw!;
+      const changes = new Map<number, number>();
+      function shift(row: Entry, delta: number) {
+        const at = locate(slots, other => stored(other, row) < 0, stats).size;
+        if (at < slots.size) changes.set(at, (changes.get(at) ?? 0) + delta);
+      }
+      for (const row of removed) shift(row, -1);
+      for (const row of added) shift(row, 1);
+      if ([...changes.values()].some(Boolean)) lanes.set(key, { ...lane });
+    }
+  }
+  // One changed item can rule out an equal layout before opening any off-screen lane.
+  const changed = new Map<string, string>();
+  if (base) for (const row of added) {
+    // A regrouped row whose item is the same object cannot show a difference.
+    // The saved queue shows hidden rows too.
+    if ((row.visible || options.arrivalFilterEnabled) && !changed.has(row.resource) && base.lookup(row.item.itemId, stats)?.item !== row.item) {
+      changed.set(row.resource, row.item.itemId);
+    }
+  }
+  return expose({ options, groups, now, lanes, ids, lookup, stored, setup }, stats, changed);
 }
 
 export function buildLaneIndex(options: Options, groups: SeibanGroups): LaneIndex {

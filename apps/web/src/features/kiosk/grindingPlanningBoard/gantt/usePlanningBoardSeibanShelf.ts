@@ -5,6 +5,7 @@ import { planningBoardMachineIndex } from '../sortGrindingPlanningBoardItems';
 import { PlanningBoardShelfCompletionContext } from '../usePlanningBoardShelfCompletion';
 
 import { isNormalGanttBar, planningBoardBarStart } from './planningBoardGanttLayout';
+import { indexedLayouts } from './planningBoardGanttSharing';
 import { planningBoardSeibanColor, planningBoardSeibanIndexes } from './planningBoardSeibanColor';
 import { buildPlanningBoardSeibanShelf, sameShelfBar, updateShelfLanes } from './planningBoardSeibanShelfData';
 
@@ -81,7 +82,7 @@ export function useShelfReads(layout: GanttLayout, reads?: LayoutReads) {
     if (!reads || !last.reads) return reads;
     if (layout === last.layout) return last.reads;
     // A new wrapper can share the column query, but placements need the current item lookup.
-    return layout.groups === last.layout.groups && layout.forwardQueue === last.layout.forwardQueue
+    return !indexedLayouts.has(layout) && layout.groups === last.layout.groups && layout.forwardQueue === last.layout.forwardQueue
       ? { ...reads, seiban: last.reads.seiban } : reads;
   }, [layout, reads]);
   useLayoutEffect(() => { prior.current = { layout, reads: shared }; }, [layout, shared]);

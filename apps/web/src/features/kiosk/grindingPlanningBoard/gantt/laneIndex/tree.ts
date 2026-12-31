@@ -29,35 +29,40 @@ export function duration(machine: Machine, item: Bar, prev?: Bar) {
 export type Tree = {
   left?: Tree; right?: Tree; first: Entry; last: Entry; counting?: Entry;
   size: number; height: number; visible: number; movable: number; fixed: number; entered: number; tests: number;
-  waits: boolean; free: boolean; event: boolean; tail?: Jump;
+  waits: boolean; free: boolean; event: boolean;
+  // Built on demand: null when the clock cannot be summarised. Numbers only, so no old board stays behind.
+  tail?: Jump | null; jumped?: { start: number; initial: number; next: number };
 };
 type Measure = 'size' | 'visible' | 'movable' | 'fixed';
 type Root = Tree | undefined;
 const identity: Jump = { ticks: 0, stops: [] };
 
-function leaf(entry: Entry, machine?: Machine): Tree {
+function leaf(entry: Entry): Tree {
   const { item, visible, movable, resource } = entry;
   return {
     first: entry, last: entry, size: 1, height: 1, visible: +visible, movable: +movable, fixed: +(visible && !movable),
     entered: +laneHasEnteredPiece([item]), tests: +(item.kind === 'test'),
     counting: firstCountingPlanningBoardBar([item], bar => bar.mountedResourceCd === resource) ? entry : undefined,
-    waits: !!entry.wait, free: !entry.wait, event: !!(entry.wait || entry.signal), tail: machine ? identity : undefined
+    waits: !!entry.wait, free: !entry.wait, event: !!(entry.wait || entry.signal)
   };
 }
 
 // Exclude the first setup from the summary. Its neighbour can change on a rotation or a gap fill.
-function pair(left: Tree, right: Tree, stats: Stats, machine?: Machine): Tree {
-  let tail: Jump | undefined;
-  if (machine && left.tail && right.tail) {
-    const join = machine.single(duration(machine, right.first.item, left.last.item));
-    if (join) tail = machine.summary(left.tail, join, right.tail, stats);
-  }
+export function tailOf(machine: Machine, tree: Tree, stats: Stats): Jump | null {
+  if (tree.tail !== undefined) return tree.tail;
+  if (!tree.left) return tree.tail = identity;
+  const left = tailOf(machine, tree.left, stats), right = left && tailOf(machine, tree.right!, stats);
+  const join = right && machine.single(duration(machine, tree.right!.first.item, tree.left.last.item));
+  return tree.tail = (join && machine.summary(left!, join, right!, stats)) || null;
+}
+
+function pair(left: Tree, right: Tree): Tree {
   return {
     left, right, first: left.first, last: right.last, counting: left.counting ?? right.counting,
     size: left.size + right.size, height: 1 + Math.max(left.height, right.height),
     visible: left.visible + right.visible, movable: left.movable + right.movable, fixed: left.fixed + right.fixed,
     entered: left.entered + right.entered, tests: left.tests + right.tests, waits: left.waits || right.waits,
-    free: left.free || right.free, event: left.event || right.event, tail
+    free: left.free || right.free, event: left.event || right.event
   };
 }
 
@@ -66,19 +71,19 @@ export function build(rows: Entry[], stats: Stats, machine?: Machine, lo = 0, hi
   stats.nodes++;
   if (hi - lo === 1) {
     if (machine) stats.rebuilt++;
-    return leaf(rows[lo]!, machine);
+    return leaf(rows[lo]!);
   }
   const mid = (lo + hi) >>> 1;
-  return pair(build(rows, stats, machine, lo, mid)!, build(rows, stats, machine, mid, hi)!, stats, machine);
+  return pair(build(rows, stats, machine, lo, mid)!, build(rows, stats, machine, mid, hi)!);
 }
 
 export function edit(root: Root, at: number, add: Entry | undefined, stats: Stats, machine?: Machine): Root {
   stats.nodes++;
-  const join = (a: Tree, b: Tree) => pair(a, b, stats, machine);
+  const join = pair;
   if (!root?.left) {
     if (!add) return;
     if (machine) stats.rebuilt++;
-    const next = leaf(add, machine);
+    const next = leaf(add);
     return !root ? next : at === 0 ? join(next, root) : join(root, next);
   }
   let a: Root = root.left, b: Root = root.right!;
@@ -108,6 +113,25 @@ export function locate(root: Root, before: (entry: Entry) => boolean, stats: Sta
     else break;
   }
   return { size, visible, movable, entry: root?.first };
+}
+
+// Adds to each row, given in stored order, the number of rows of this tree before it.
+export function countBefore(root: Root, rows: Entry[], before: (other: Entry, row: Entry) => boolean, counts: number[],
+  stats: Stats, lo = 0, hi = rows.length, offset = 0) {
+  if (!root || lo === hi) return;
+  stats.nodes++;
+  if (!root.left) {
+    for (let i = lo; i < hi; i++) counts[i]! += offset + Number(before(root.first, rows[i]!));
+    return;
+  }
+  let mid = lo, end = hi;
+  while (mid < end) {
+    const i = (mid + end) >>> 1;
+    if (before(root.left.last, rows[i]!)) end = i;
+    else mid = i + 1;
+  }
+  countBefore(root.left, rows, before, counts, stats, lo, mid, offset);
+  countBefore(root.right, rows, before, counts, stats, mid, hi, offset + root.left.size);
 }
 
 export function select(root: Tree, at: number, stats: Stats, by: Measure = 'size') {

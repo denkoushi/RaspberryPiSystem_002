@@ -525,6 +525,9 @@ export function buildForwardPlanningBoardGanttLayout(options: GanttLayoutOptions
     completedOnly: forwardCompletedOnly(options, mixed.length) };
 }
 
+export const canUseLaneIndex = (options: GanttLayoutOptions) =>
+  options.mode === 'forward' && options.view === 'resource' && options.allocation === 'alternate' && !options.laneOrder && !!options.now && Number.isFinite(options.now.getTime());
+
 export const forwardVisible = (item: GrindingPlanningBoardBar, options: GanttLayoutOptions) =>
   item.kind === 'test' || isVisibleByArrival(item, Boolean(options.arrivalFilterEnabled));
 

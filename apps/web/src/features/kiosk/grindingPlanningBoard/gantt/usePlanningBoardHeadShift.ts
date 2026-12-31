@@ -6,6 +6,7 @@ import { pageZoom } from '../pageZoom';
 
 import { DAY_MS, jstDayToMs } from './planningBoardGanttLayout';
 import { headShift, shiftGanttReads, type LayoutReads } from './planningBoardGanttReads';
+import { replaceForwardQueue } from './planningBoardMissingHoursMarks';
 import { useLatestCallback } from './useLatestCallback';
 
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
@@ -28,7 +29,7 @@ export function previewHeadShift(layout: GanttLayout, resource: string, delta: n
     })
   });
   return { ...layout, groups, ...range,
-    forwardQueue: layout.forwardQueue?.map(bar => bar.arrivalPending ? bar : moved.get(bar.item.itemId) ?? bar) };
+    forwardQueue: replaceForwardQueue(layout.forwardQueue, moved) };
 }
 
 // Built outside the hook so the listener that stays registered does not keep the render's variables alive.
@@ -49,7 +50,7 @@ export function usePlanningBoardHeadShiftPreview(sourceLayout: GanttLayout, sour
     if (!preview?.delta) return sourceLayout;
     if (!reads) return previewHeadShift(sourceLayout, preview.resource, preview.delta);
     const { start, end } = reads.bounds();
-    return { ...sourceLayout, start, end };
+    return Object.assign(Object.create(Object.getPrototypeOf(sourceLayout), Object.getOwnPropertyDescriptors(sourceLayout)) as GanttLayout, { start, end });
   }, [sourceLayout, preview, reads]);
   const cancel = useLatestCallback(() => {
     drag.current = null;
