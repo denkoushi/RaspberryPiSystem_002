@@ -26,7 +26,6 @@ class PostgresMajorUpgradeContractTest(unittest.TestCase):
         compose = yaml.safe_load((ROOT / "infrastructure/docker/docker-compose.server.yml").read_text())
         db = compose["services"]["db"]
         mounts = [mount(value) for value in db["volumes"]]
-        self.assertIn("db-data", compose["volumes"])
         if re.search(r":pg15(?:[.\-][^@]*)?(?:@sha256:[a-f0-9]+)?$", db["image"]):
             self.assertIn({"source": "db-data", "target": "/var/lib/postgresql/data",
                            "read_only": False}, mounts)
@@ -41,12 +40,10 @@ class PostgresMajorUpgradeContractTest(unittest.TestCase):
         self.assertTrue(any(m["source"] == "db-data-pg18" and
                             m["target"] == "/var/lib/postgresql" and
                             not m.get("read_only", False) for m in mounts))
-        environment = db.get("environment", {})
-        if isinstance(environment, list):
-            environment = dict(item.split("=", 1) for item in environment)
-        legacy = environment.get("DB_START_GUARD_LEGACY_PGDATA", "/mnt/legacy-pgdata")
-        self.assertTrue(any(m["source"] == "db-data" and m["target"] == legacy and
-                            m.get("read_only", False) for m in mounts))
+        # 移行前の pg15 データへのつなぎは外してある
+        self.assertNotIn("db-data", compose["volumes"])
+        self.assertFalse(any(m["source"] == "db-data" or m["target"] == "/mnt/legacy-pgdata"
+                             for m in mounts))
         guard_mount = next(m for m in mounts if m["target"] == GUARD)
         self.assertTrue(guard_mount.get("read_only", False))
         self.assertTrue(guard_mount["source"].endswith("postgres/db-start-guard.sh"))
