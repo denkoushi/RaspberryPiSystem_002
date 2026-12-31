@@ -2,9 +2,6 @@ import type { PartMeasurementProcessGroup } from '@prisma/client';
 
 import { ApiError } from '../../../../lib/errors.js';
 import { prisma } from '../../../../lib/prisma.js';
-import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from '../../../production-schedule/constants.js';
-import { isUnassignedProductionSeiban } from '../../../production-schedule/row-resolver/constants.js';
-import { resolveProductionSchedulePlannedQuantity } from '../../../production-schedule/self-inspection-schedule-eligibility.js';
 import { resolveSeibanMachineDisplayNamesBatched } from '../../../production-schedule/seiban-machine-display-names.service.js';
 import { normalizeSeibanMachineNameForPersistence } from '../../../production-schedule/seiban-machine-name-state.js';
 import {
@@ -27,6 +24,7 @@ import {
   serializeSessionSummaryWithAggregatedParticipantNames
 } from '../serialization.js';
 import { initialSelfInspectionWorkflow } from '../session-workflow-defaults.js';
+import { resolveSelfInspectionSessionPlannedQuantity } from '../session-planned-quantity.js';
 import { isTemplateFkojunUsableForSchedule } from '../../template-fkojun-preference.js';
 import { readProductionScheduleRowKeyFields } from '../../../production-schedule/production-schedule-snapshot-fields.js';
 
@@ -121,26 +119,6 @@ export async function resolveOrCreateSelfInspectionSession(
   }
   const { machineNames } = await resolveSeibanMachineDisplayNamesBatched([fseiban]);
   const canonicalMachineName = normalizeSeibanMachineNameForPersistence(machineNames[fseiban]);
-  const supplement = await prisma.productionScheduleOrderSupplement.findFirst({
-    where: {
-      csvDashboardRowId: scheduleRowId,
-      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-      ...(isUnassignedProductionSeiban(fseiban) ? { productNo } : {})
-    },
-    select: { plannedQuantity: true }
-  });
-  const plannedQuantity = resolveProductionSchedulePlannedQuantity(
-    supplement?.plannedQuantity ?? null
-  );
-  if (plannedQuantity == null) {
-    // 振り直しで指示数も消えた行では、検索し直す案内を先に出す
-    await assertScheduleRowNotSupersededOrThrow(prisma, scheduleRowId);
-    throw new ApiError(400, '指示数が補助データにないため自主検査を開始できません');
-  }
-  const expectedEntryCount = resolveExpectedEntryCount(
-    templateConfigFromTemplate(actualResourceTemplate),
-    plannedQuantity
-  );
   const sessionBusinessKey = buildSessionBusinessKey({
     productNo,
     processGroup: input.processGroup,
@@ -165,11 +143,22 @@ export async function resolveOrCreateSelfInspectionSession(
     }
     const existingSession = await tx.selfInspectionSession.findUnique({
       where: { sessionBusinessKey },
-      select: { id: true }
+      select: { plannedQuantity: true, expectedEntryCount: true }
     });
     if (!existingSession) {
       await assertScheduleRowNotSupersededOrThrow(tx, scheduleRowId);
     }
+    const plannedQuantity = await resolveSelfInspectionSessionPlannedQuantity(tx, {
+      existingSession,
+      scheduleRowId,
+      fseiban,
+      productNo
+    });
+    if (plannedQuantity == null) {
+      throw new ApiError(400, '指示数が補助データにないため自主検査を開始できません');
+    }
+    const expectedEntryCount = existingSession?.expectedEntryCount
+      ?? resolveExpectedEntryCount(templateConfigFromTemplate(actualResourceTemplate), plannedQuantity);
     const startedSession = await tx.selfInspectionSession.upsert({
       where: { sessionBusinessKey },
       create: {

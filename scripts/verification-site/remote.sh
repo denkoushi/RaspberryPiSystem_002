@@ -275,9 +275,9 @@ ensure_images() {
   exec 7>&-
 }
 
-prune_images() { # 新しい3世代だけ残す(kenshoba-api と kenshoba-web だけが対象)。どの番号の検証場が使っている版(state.json の sha と、箱の元のイメージ)も、立てている途中の版(want.json)も消さない
+prune_images() { # 新しい3世代だけ残す(kenshoba-api と kenshoba-web だけが対象)。どの番号の検証場が使っている版(state.json の sha と、箱の元のイメージ)も、立てている途中の版(6時間以内の want.json。止めた番号の古い物は数えない)も消さない
   local sha=$1 repo tag used
-  used=$(cat "$K/state.json" "$K"/sites/*/state.json "$K/want.json" "$K"/sites/*/want.json 2>/dev/null | grep -o '"sha": "[0-9a-f]*"' | grep -o '[0-9a-f]\{40\}' || true)
+  used=$({ cat "$K/state.json" "$K"/sites/*/state.json; find "$K/want.json" "$K"/sites/*/want.json -mmin -360 -exec cat {} +; } 2>/dev/null | grep -o '"sha": "[0-9a-f]*"' | grep -o '[0-9a-f]\{40\}' || true)
   used="$sha $used $(podman ps -a --format '{{.Image}}' 2>/dev/null | grep -o '^localhost/kenshoba-[a-z]*:[0-9a-f]\{40\}$' | cut -d: -f2 || true)"
   for repo in api web; do
     podman images --format '{{.CreatedAt}} {{.Tag}}' "localhost/kenshoba-$repo" | sort -r | awk 'NR>3{print $NF}' |
@@ -393,13 +393,15 @@ restore_data() { # restore_data [dump] [check]: check のとき、入れ替え�
   fi
   pg -d genpon_new -c analyze
   pg -d postgres -c 'drop database if exists genpon with (force)' -c 'alter database genpon_new rename to genpon'
-  [[ $dump != "$DUMP_DIR/latest.dump" ]] || {
+  if [[ $dump != "$DUMP_DIR/latest.dump" ]]; then
+    [[ $SITE == 1 ]] || echo 手 >"$LOADED" # data で選んだ写し。次の up で新しい写しに替えない
+  else
     echo "$sig" >"$LOADED"
     if [[ $SITE == 1 ]]; then
       [[ $sig != "$(cat "$DUMP_DIR/rejected" 2>/dev/null)" ]] || rm -f "$DUMP_DIR/rejected" # 断った写しを、手の data で入れた
       refresh_status
     fi
-  }
+  fi
 }
 
 cmd_data() {
@@ -574,6 +576,9 @@ cmd_up() {
       echo "[kenshoba] !!!! 新しい写しは使えませんでした。前の写しのまま動かします(次の新しい写しが届くまで試しません)" >&2
       rc=4
     fi
+  elif ((SITE >= 2 && keep == 0)) && [[ -s $LOADED && $(<"$LOADED") != 手 ]] && data_pending; then # 前に立てたときより新しい写しがある
+    echo "[kenshoba] !!!! 前より新しい写しがあるので、元のデータを入れ替えます(前の up とは中身が変わります)"
+    bash "$SELF" --site "$SITE" _restore "$DUMP_DIR/latest.dump" check || echo "[kenshoba] !!!! 新しい写しは使えませんでした。前の写しのまま立てます" >&2
   fi
   prepare_database "$sha" "$keep"
   lap "DB(作り直し・役割・migration)"
