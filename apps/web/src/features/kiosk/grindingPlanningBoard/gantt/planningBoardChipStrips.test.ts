@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { CHIP_STRIP_FIT, chipCodes, layoutChipStrips } from './planningBoardChipStrips';
+import { CHIP_STRIP_FIT, chipCodes, countForwardChipLines, layoutChipStrips, layoutForwardRowChips } from './planningBoardChipStrips';
+
+import type { GanttBar } from './planningBoardGanttLayout';
 
 const chip = (resourceCd: string, isCompleted = false) => ({ rowId: `${resourceCd}-${isCompleted}`, resourceCd, isCompleted });
 const route = [chip('011', true), chip('102', true), chip('305'), chip('581'), chip('701')];
@@ -68,4 +70,14 @@ describe('layoutChipStrips', () => {
   it('returns no lines when there are no strips', () => {
     expect(layoutChipStrips([], { maxLines: 1, collapseDone: false })).toEqual({ strips: [], lines: 0 });
   });
+});
+
+it('uses the ordinary bar for a part even when its missing-hours tag is earlier', () => {
+  const bar = (partKey: string, start: number, mark = {}) =>
+    ({ partKey, item: { kind: 'row' }, start, segments: [{ start, end: start + 1 }], ...mark }) as unknown as GanttBar;
+  const bars = [bar('a', 0, { missingHoursMark: true, unknown: true, segments: [] }), bar('b', 0), bar('a', 1)];
+  const chips = new Map(['a', 'b'].map(part => [part, [chip('021')]] as const));
+  expect(layoutForwardRowChips(bars, chips, new Map(), 0, 100).lines).toBe(1);
+  expect(countForwardChipLines(bars, chips, new Map(), 0, 100)).toBe(1);
+  expect(countForwardChipLines([bar('a', 0), bar('b', 0)], chips, new Map(), 0, 100)).toBe(2);
 });

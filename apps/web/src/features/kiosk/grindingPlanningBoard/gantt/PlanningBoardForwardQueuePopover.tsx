@@ -21,6 +21,7 @@ import { useDraggedItemId } from './usePlanningBoardSharedDrag';
 
 import type { ForwardDragPreview, ForwardMove, ForwardReorder } from './PlanningBoardForwardGanttRow';
 import type { GanttBar, GanttLayout } from './planningBoardGanttLayout';
+import type { GanttReads } from './planningBoardGanttReads';
 import type { ForwardDragLane } from './planningBoardSingleResourceWindows';
 import type { ForwardDragStore } from './usePlanningBoardSharedDrag';
 import type { GrabbedMount } from '../planningBoardPageModel';
@@ -66,6 +67,7 @@ type Props = {
   onResourceMove?: ForwardMove;
   canMoveResource?: (item: GrindingPlanningBoardItem, resource: string) => boolean;
   layout: GanttLayout;
+  reads?: GanttReads;
   scale: number;
   resourceNameMap: Record<string, string[]>;
   disabled: boolean;
@@ -80,7 +82,7 @@ type Props = {
 
 export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, Props>(function PlanningBoardForwardQueuePopover({
   viewport, lanes, start, dayWidth, focusedSeiban = null, onDragPreview, draggedItemId: fallbackDraggedId, dragStore, onResourceMove, canMoveResource,
-  layout, scale, resourceNameMap, disabled, dragDisabled, resourceView, onResourceReorder, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError
+  layout, reads, scale, resourceNameMap, disabled, dragDisabled, resourceView, onResourceReorder, onArrivalChange, onFirstProcessArrivalChange, arrivalPending, arrivalError
 }, ref) {
   const { gate, frozen } = usePlanningBoardOffline();
   const chipsByPart = usePlanningBoardProcessChips();
@@ -154,10 +156,19 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   useImperativeHandle(ref, () => ({
     show, showAfterHover, hideSoon, close, closeUnlessPinned: () => { cancelHover(); closeUnlessPinned(); }, isPinned: () => pinned.current
   }), [show, showAfterHover, hideSoon, close, closeUnlessPinned, cancelHover]);
-  const openBar = useMemo(() => open ? [...(layout.forwardQueue ?? []), ...layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))]
-    .find((bar) => bar.item.itemId === open.itemId) : undefined, [layout, open]);
-  const cards = useMemo(() => openBar ? forwardQueueWindow(layout, openBar) : [], [layout, openBar]);
-  const focusIndex = useMemo(() => open ? cards.findIndex(({ bar }) => bar.item.itemId === open.itemId) : -1, [cards, open]);
+  const lookup = useCallback((id: string) => reads ? reads.item(id).bar :
+    [...(layout.forwardQueue ?? []), ...layout.groups.flatMap(group => group.rows.flatMap(row => row.bars))]
+      .find(bar => bar.item.itemId === id), [layout, reads]);
+  const openBar = useMemo(() => open ? lookup(open.itemId) : undefined, [lookup, open]);
+  const { cards, focusIndex } = useMemo(() => {
+    if (reads && openBar) {
+      const { resource, item } = openBar;
+      const position = reads.queuePosition(resource, item.itemId).position;
+      return { cards: position ? reads.queueSlice(resource, 0, reads.queueSize(resource)).entries : [], focusIndex: (position ?? 0) - 1 };
+    }
+    const cards = openBar ? forwardQueueWindow(layout, openBar) : [];
+    return { cards, focusIndex: openBar ? cards.findIndex(({ bar }) => bar.item.itemId === openBar.item.itemId) : -1 };
+  }, [layout, reads, openBar]);
   const grabbedIndex = useMemo(() => grabbedId === null ? -1 : cards.findIndex(({ bar }) => bar.item.itemId === grabbedId), [cards, grabbedId]);
   // The cards stretch to the tallest one, so it stays mounted too: the panel keeps one height however far it scrolls.
   const tallestIndex = useMemo(() => cards.reduce((tallest, { bar }, index) => {
@@ -178,11 +189,10 @@ export const PlanningBoardForwardQueuePopover = forwardRef<ForwardQueueHandle, P
   useEffect(() => {
     const pending = drag.current;
     if (!pending) return;
-    const bar = [...(layout.forwardQueue ?? []), ...layout.groups.flatMap((group) => group.rows.flatMap((row) => row.bars))]
-      .find((candidate) => candidate.item.itemId === pending.bar.item.itemId);
+    const bar = lookup(pending.bar.item.itemId);
     if (!bar || bar.arrivalPending !== pending.bar.arrivalPending || bar.item.isCompleted !== pending.bar.item.isCompleted || bar.resource !== pending.bar.resource) clearDrag();
     else pending.bar = bar;
-  }, [layout, clearDrag]);
+  }, [lookup, clearDrag]);
   useEffect(() => () => { clearTimeout(timer.current); cancelPin(); cancelHover(); clearDrag(); }, [cancelPin, cancelHover, clearDrag]);
   useEffect(() => {
     if (!open) return;

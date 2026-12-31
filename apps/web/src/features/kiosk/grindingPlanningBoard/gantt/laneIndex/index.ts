@@ -1,14 +1,13 @@
 import {
-  GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS, alternatePartSeiban, unitSetupMinutesByResource
+  alternatePartSeiban, unitSetupMinutesByResource
 } from '@raspi-system/shared-types';
 
-import { isVisibleByArrival } from '../../../isVisibleByArrival';
 import {
   activePlanningBoardItem, planningBoardSortKeys, resolveGrindingPlanningBoardResource
 } from '../../sortGrindingPlanningBoardItems';
 import { alternateMovable, alternatePartKey, laneAlternation } from '../planningBoardAlternateOrder';
 import {
-  forwardPlanningBoardPredecessors, jstDay, markOperationSplitBars, pendingForwardBar, planningBoardPartKey
+  forwardHours, forwardPlanningBoardPredecessors, forwardVisible, jstDay, markOperationSplitBars, pendingForwardBar, planningBoardPartKey
 } from '../planningBoardGanttLayout';
 import { sameGanttValue } from '../planningBoardGanttSharing';
 
@@ -92,7 +91,7 @@ function indexEntries(options: Options) {
     : a.key ? -1 : b.key ? 1 : a.testOrder! - b.testOrder!;
   function entry(item: Bar, testOrder?: number): Entry {
     const resource = resolveGrindingPlanningBoardResource(item, options.allocation) ?? '未設定';
-    const visible = item.kind === 'test' || isVisibleByArrival(item, !!options.arrivalFilterEnabled);
+    const visible = forwardVisible(item, options);
     return { item, resource, visible, movable: alternateMovable(item, resource, () => visible),
       key: item.kind === 'test' ? undefined : sort.key(item), testOrder };
   }
@@ -237,7 +236,7 @@ function version(options: Options, groups: SeibanGroups, previous?: Version): La
   const lanes = new Map<string, Lane>(base?.lanes);
   for (const resource of new Set([...lanes.keys(), ...edits.keys()])) {
     const lane = lanes.get(resource), prior = lane?.machine;
-    const hours = options.dailyHoursByResource[resource] ?? GRINDING_PLANNING_BOARD_DEFAULT_RESOURCE_DAILY_HOURS;
+    const hours = forwardHours(options, resource);
     const pauses = !options.runsThroughBreaks?.has(resource), values = setup.get(resource);
     const same = prior && prior.hours === hours && prior.pauses === pauses &&
       (prior.setup === values || ((prior.setup?.size ?? 0) === (values?.size ?? 0) &&
