@@ -2,7 +2,7 @@ import { replaceEqualDeep } from '@tanstack/react-query';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { planningBoardItemChanges } from './planningBoardItemChanges';
-import { changedGroupRows, grouped, planningBoardItemGroups, reuseGroup, type SeibanGroups } from './planningBoardSeibanGroups';
+import { changedGroupRows, group, grouped, planningBoardItemGroups, reuseGroup, type SeibanGroups } from './planningBoardSeibanGroups';
 
 import type { GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
 
@@ -131,6 +131,14 @@ export function sharePlanningBoardItems<A extends readonly { itemId: string }[]>
   const rows = [previous, incoming] as unknown as [Row[], Row[]];
   const before = planningBoardItemGroups(rows[0]), after = planningBoardItemGroups(rows[1]);
   if (before && after) return shareGroups(...rows, before, after) as unknown as A;
+  const result = shareAllRows(previous, incoming), known = before ?? after;
+  // Rows can come from `previous`, so group the result itself instead of reusing the known groups.
+  const items = result as unknown as Row[];
+  if (known && !grouped.has(items)) grouped.set(items, { parts: [group(items, known)] });
+  return result;
+}
+
+function shareAllRows<A extends readonly { itemId: string }[]>(previous: A, incoming: A): A {
   const changes = planningBoardItemChanges(previous, incoming);
   if (changes) {
     let result: A[number][] | undefined;

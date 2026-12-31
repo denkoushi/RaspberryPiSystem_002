@@ -1,5 +1,5 @@
 import { planningBoardItemCategory } from '../planningBoardPageModel';
-import { planningBoardItemGroups, planningBoardRow, replacePlanningBoardRows } from '../planningBoardSeibanGroups';
+import { planningBoardItemGroups, replacePlanningBoardRows } from '../planningBoardSeibanGroups';
 
 import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardResponse as Board, PlanningBoardOperation } from '@raspi-system/shared-types';
 
@@ -9,7 +9,7 @@ const groupKey = (i: Item) => JSON.stringify([i.fseiban.trim(), i.processOrder.t
 export function refreshPairWaiting<T extends Item>(items: T[], changedItemId: string, categories: Board['resourceCategories']): T[] {
   const groups = planningBoardItemGroups(items);
   if (!groups && !items.some(i => i.pairPartCode !== undefined)) return items;
-  const changed = groups ? planningBoardRow(groups, changedItemId) as T | undefined : items.find(i => i.itemId === changedItemId);
+  const changed = items.find(i => i.itemId === changedItemId);
   if (!changed) return items;
   const changedKey = groupKey(changed);
   const changedCode = changed.fhincd.trim();

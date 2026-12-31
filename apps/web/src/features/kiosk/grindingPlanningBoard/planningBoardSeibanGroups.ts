@@ -36,15 +36,17 @@ export function group(items: Item[], previous?: SeibanGroups): SeibanGroups {
 export const changedGroupRows = (groups: SeibanGroups, other: SeibanGroups) =>
   [...groups].flatMap(([key, rows]) => other.get(key) === rows ? [] : rows);
 
-const rowsById = new WeakMap<readonly Item[], Map<string, Item>>();
-
-export function planningBoardRow(groups: SeibanGroups, itemId: string) {
-  for (const rows of groups.values()) {
-    let byId = rowsById.get(rows);
-    if (!byId) rowsById.set(rows, byId = new Map(rows.map(row => [row.itemId, row])));
-    const row = byId.get(itemId);
-    if (row) return row;
+/** Gives `next` the groups of `items`, rebuilding only those of the removed and added rows. */
+export function regroup<T extends Item>(items: T[], next: T[], removed: readonly T[], added: readonly T[]) {
+  const groups = planningBoardItemGroups(items);
+  if (!groups) return;
+  const gone = new Set<Item>(removed), result = new Map(groups);
+  for (const key of new Set([...removed, ...added].map(planningBoardChunkKey))) {
+    const rows = [...(groups.get(key) ?? []).filter(row => !gone.has(row)), ...added.filter(row => planningBoardChunkKey(row) === key)];
+    if (rows.length) result.set(key, rows);
+    else result.delete(key);
   }
+  grouped.set(next, { parts: [result] });
 }
 
 /** The rows in the order of the items. A group's own order can differ. */
@@ -73,23 +75,12 @@ export function replacePlanningBoardRows<T extends Item>(items: T[], changes: Re
   return next;
 }
 
-/** Edits the rows with these ids. Without groups, every row is visited. */
+/** Edits the rows with these ids in item order. One pass is cheaper than indexing every group by ID. */
 export function editRows<T extends Item>(items: T[], ids: ReadonlySet<string> | ReadonlyMap<string, unknown>,
   edit: (row: T) => T): T[] {
-  const groups = planningBoardItemGroups(items);
-  if (!groups) {
-    let touched = false;
-    const next = items.map(row => {
-      if (!ids.has(row.itemId)) return row;
-      const after = edit(row);
-      touched ||= after !== row;
-      return after;
-    });
-    return touched ? next : items;
-  }
-  const found = [...ids.keys()].flatMap(id => (planningBoardRow(groups, id) as T | undefined) ?? []);
   const changes = new Map<T, T>();
-  for (const row of inItemOrder(items, found)) {
+  for (const row of items) {
+    if (!ids.has(row.itemId)) continue;
     const after = edit(row);
     if (after !== row) changes.set(row, after);
   }

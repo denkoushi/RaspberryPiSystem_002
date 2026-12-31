@@ -2,10 +2,11 @@ import fc from 'fast-check';
 import { expect, it } from 'vitest';
 
 import { difference, restore } from './offline/planningBoardDifference';
+import { withPieceOpResult } from './planningBoardPieceOps';
 import { editRows, group, grouped, planningBoardItemGroups } from './planningBoardSeibanGroups';
 import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
-import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardResponse as Board } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardItem as Item, GrindingPlanningBoardResponse as Board, SessakuPiecesMutationResponse as Result } from '@raspi-system/shared-types';
 
 const seibans = ['S1', 'S2', 'S3', ' S1', ''];
 const row = (i: number, fseiban: string, value = 0) =>
@@ -65,6 +66,32 @@ it('shares and describes grouped boards like the whole-board paths', () => {
     expect(actual.map(item => previous.indexOf(item))).toEqual(expected.map(item => plain.indexOf(item)));
     expectGroups(actual);
   }), { seed: 721, numRuns: 500 });
+});
+
+it('groups the result when only one side has groups', () => {
+  fc.assert(fc.property(rows, edits, fc.array(fc.nat(), { maxLength: 3 }), fc.boolean(), (items, list, order, previousHasGroups) => {
+    const changed = next(items, list, order), plain = items.slice();
+    const previous = items.slice(), incoming = changed.slice();
+    attach(previousHasGroups ? previous : incoming);
+    const actual = sharePlanningBoardItems(previous, incoming), expected = sharePlanningBoardItems(plain, changed.slice());
+    expect(actual === previous).toBe(expected === plain);
+    expect(actual).toEqual(expected);
+    expect(actual.map(item => previous.indexOf(item))).toEqual(expected.map(item => plain.indexOf(item)));
+    expectGroups(actual);
+  }), { seed: 721, numRuns: 500 });
+});
+
+it.each(['', ' S1'])('regroups a piece result of seiban "%s"', fseiban => {
+  const piece = (itemId: string) => ({ ...row(0, fseiban), itemId, parentItemId: 'p' }) as Item;
+  const parent = { ...row(0, fseiban), itemId: 'p' };
+  const board = [row(1, 'S1'), piece('p1'), row(2, fseiban), piece('p2')];
+  for (const [pieces, parentItem] of [[['p1', 'p2', 'p3']], [['p2']], [[], parent]] as [string[], Item?][]) {
+    const saved = { parentItemId: 'p', pieceSetVersion: 2, pieces: pieces.map(piece), parentItem } as unknown as Result;
+    const items = attach(board.slice()), result = withPieceOpResult(items, saved);
+    expect(result).toEqual(withPieceOpResult(board.slice(), saved));
+    expectGroups(result);
+    expect(planningBoardItemGroups(result)!.get('S1')).toBe(planningBoardItemGroups(items)!.get('S1'));
+  }
 });
 
 it('keeps the 500 row limit of a delta', () => {

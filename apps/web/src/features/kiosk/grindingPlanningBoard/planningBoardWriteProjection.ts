@@ -1,6 +1,7 @@
 import { placedTestBar } from './offline/planningBoardOutboxTestBars';
 import { withPieceOpResult } from './planningBoardPieceOps';
 import { projectPlacements, type PlacementOperation } from './planningBoardPlacements';
+import { replacePlanningBoardRows } from './planningBoardSeibanGroups';
 import { guardsLane, type RefreshedPlanningBoard } from './planningBoardWriteRecovery';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
 
@@ -106,12 +107,13 @@ export function savedBoardRows(rows: GrindingPlanningBoardItem[], current: {
   pieceSets: Map<string, SessakuPiecesMutationResponse>; confirmed: Map<string, ConfirmedPlanningBoardItem>; mountTimings: Map<string, KeptMountTiming>
 }) {
   for (const saved of current.pieceSets.values()) rows = withPieceOpResult(rows, saved);
-  let items: PlanningBoardDisplayItem[] | undefined;
-  if (current.confirmed.size || current.mountTimings.size) rows.forEach((item, index) => {
+  const changes = new Map<PlanningBoardDisplayItem, PlanningBoardDisplayItem>();
+  if (current.confirmed.size || current.mountTimings.size) for (const item of rows) {
     const saved = current.confirmed.get(item.itemId), timing = current.mountTimings.get(item.itemId);
-    if (!saved && !timing) return;
+    if (!saved && !timing) continue;
     const base = !saved ? item : saved.fullFor ? saved.item : savedFields(item, saved.item);
-    (items ??= rows.slice())[index] = applySavedMountTiming(base, timing);
-  });
-  return items ?? rows;
+    const after = applySavedMountTiming(base, timing);
+    if (after !== item) changes.set(item, after);
+  }
+  return replacePlanningBoardRows<PlanningBoardDisplayItem>(rows, changes);
 }
