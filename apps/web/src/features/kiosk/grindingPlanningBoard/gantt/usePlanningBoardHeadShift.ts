@@ -16,22 +16,26 @@ type HeadShift = { item: GrindingPlanningBoardBar; resource: string; x: number; 
 type Preview = { resource: string; delta: number };
 
 /** Moves every bar of one machine's lane by `delta` days while the mounted head is being right-dragged. */
-function previewHeadShift(layout: GanttLayout, resource: string, delta: number): GanttLayout {
+export function previewHeadShift(layout: GanttLayout, resource: string, delta: number): GanttLayout {
   if (!delta) return layout;
   const move = <T extends { start: number; end: number }>(span: T): T => ({ ...span, start: span.start + delta, end: span.end + delta });
   let start = layout.start, end = layout.end;
+  const moved = new Map<string, GanttBar>();
   const groups = layout.groups.map((group) => group.resource !== resource ? group : {
     ...group, rows: group.rows.map((row) => ({
       ...row, connectors: row.connectors.map(move), bars: row.bars.map((bar) => {
         if (bar.start == null || bar.end == null) return bar;
         start = Math.min(start, Math.floor(bar.start + delta));
         end = Math.max(end, Math.ceil(bar.end + delta));
-        return { ...bar, start: bar.start + delta, end: bar.end + delta, segments: bar.segments?.map(move),
+        const next = { ...bar, start: bar.start + delta, end: bar.end + delta, segments: bar.segments?.map(move),
           setupSegments: bar.setupSegments?.map(move), opSegments: bar.opSegments?.map(move) };
+        moved.set(bar.item.itemId, next);
+        return next;
       })
     }))
   });
-  return { ...layout, groups, start, end: Math.min(layout.today + 400, end) };
+  return { ...layout, groups, start, end: Math.min(layout.today + 400, end),
+    forwardQueue: layout.forwardQueue?.map(bar => bar.arrivalPending ? bar : moved.get(bar.item.itemId) ?? bar) };
 }
 
 // Built outside the hook so the listener that stays registered does not keep the render's variables alive.

@@ -4,19 +4,34 @@ import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinut
 import { normalizeMachineName } from '../../productionSchedule/machineName';
 
 import { ganttResourceLabel } from './ganttResourceLabel';
-import { planningBoardVisibleBars, type GanttLayout } from './planningBoardGanttLayout';
-import { placedForwardBar, type GanttReads } from './planningBoardGanttReads';
+import { planningBoardVisibleBars, type GanttBar, type GanttLayout } from './planningBoardGanttLayout';
+import { placedForwardBar, type LayoutReads } from './planningBoardGanttReads';
 import { planningBoardSendOutRows } from './planningBoardLateStars';
 import { PlanningBoardSendOutButton, type SendOutPopupPosition } from './PlanningBoardSendOutPopup';
 
+export function sendOutBars(reads: LayoutReads, minutes: Parameters<typeof planningBoardSendOutRows>[1]) {
+  const lanes = new Map<string, GanttBar[]>();
+  const dated = new Set<string>();
+  for (const [key, row] of minutes) if (row.surfaceSendOutDates.length) dated.add(key.trim());
+  for (const key of dated) for (const bar of reads.seiban(key).bars) {
+    if (!placedForwardBar(bar)) continue;
+    if (!lanes.has(bar.resource)) lanes.set(bar.resource, []);
+    lanes.get(bar.resource)!.push(bar);
+  }
+  // The rows are sorted by start later, so the lane order matters only for bars that start together.
+  for (const bars of lanes.values()) bars.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity) || reads.compare(a, b));
+  return lanes;
+}
+
 /** Per-machine send-out rows, the open popup, and the brief highlight of a bar picked from it. */
-export function usePlanningBoardSendOut(layout: GanttLayout, resourceNameMap: Readonly<Record<string, readonly string[]>>, reads?: GanttReads) {
+export function usePlanningBoardSendOut(layout: GanttLayout, resourceNameMap: Readonly<Record<string, readonly string[]>>, reads?: LayoutReads) {
   const { rows: minutesRows } = useContext(DScheduleMinutesContext);
   const byResource = useMemo(() => {
+    const dated = reads && sendOutBars(reads, minutesRows);
     const visible = reads ? undefined : new Set(planningBoardVisibleBars(layout));
     return new Map(layout.groups.flatMap((group) => group.resource === null ? [] : [
       [group.resource, { label: ganttResourceLabel(normalizeMachineName(group.label), resourceNameMap[group.resource]),
-        rows: planningBoardSendOutRows(reads ? reads.markedWindow(group.resource, -Infinity, Infinity).bars.filter(placedForwardBar)
+        rows: planningBoardSendOutRows(dated ? dated.get(group.resource) ?? []
           : group.rows.flatMap((row) => row.bars).filter((bar) => visible!.has(bar)), minutesRows) }] as const
     ]));
   }, [layout, minutesRows, resourceNameMap, reads]);
