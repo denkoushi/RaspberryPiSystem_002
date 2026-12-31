@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, undidFirst } from './board-combo-helpers.mjs';
+import { PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, shownAim, shownReaction, undidFirst } from './board-combo-helpers.mjs';
 import { BOARD, OUT, closeAll, closeOpen, finish, openDevice, outboxIds, overrideOf, pickRanked, showBoardList, siteOf, sql, step, until, waitLocalReady } from './lib.mjs';
 import { shot } from './review-lib.mjs';
 
@@ -1048,6 +1048,11 @@ const closeWindow = async (op) => { if (op.closeAfter) await P().keyboard.press(
 async function attempt(op, t, retry = false) {
   try { return await pressOnce(op, t, retry); } finally { await closeWindow(op); }
 }
+/** 一覧の全行の、個別指定の番号と特別納期の表示を1回で読む */
+const rowsShown = () => P().locator('[data-planning-board-item-id]').evaluateAll((rs) => rs.map((r) => ({
+  id: r.dataset.planningBoardItemId, rank: r.querySelector('button[aria-label$="の個別指定"]')?.textContent.trim() ?? '',
+  special: [...r.querySelectorAll('span')].map((s) => s.textContent.trim()).find((x) => x === '今日中' || x === '朝まで') ?? '',
+}))).catch(() => []);
 async function pressOnce(op, t, retry) {
   C.net.finishAttempt?.();
   const nb = await texts(), wb = C.net.writes.length, rec = C.rec;
@@ -1064,6 +1069,7 @@ async function pressOnce(op, t, retry) {
     if (evidence.primary) rec.ownRequest = evidence.ownRequest;
   };
   if (rec?.input) C.watch = { index: rec.attempts.length - 1, t };
+  const aim = shownAim(op.name, t), before = aim ? await rowsShown() : [];
   try { await (retry && op.retry ? op.retry(t) : op.run(t)); } catch (e) {
     if (e instanceof Locked) return { kind: 'wait', how: `押せない(${e.message})`, part: e.what, ind: await indicatorNow() };
     if (/Timeout/.test(String(e.message)) && /element is not enabled|waiting for element to be visible, enabled/.test(String(e.message))) return { kind: 'wait', how: '押せない(ボタンが有効にならない)', part: 'ボタン(有効にならない)', ind: await indicatorNow() };
@@ -1072,13 +1078,13 @@ async function pressOnce(op, t, retry) {
     throw e;
   } finally { C.watch = null; }
   if (C.rec) (C.rec.presses ??= []).push({ at: Date.now(), retry, waiting: (await texts()).some(x => WAITING.test(x)), busy: !!(await busy()) });
-  await quietAfter(wb);
+  const [, after] = await Promise.all([quietAfter(wb), aim ? sleep(700).then(rowsShown) : []]);
   const na = (await texts()).filter((x) => !nb.includes(x)), sent = C.net.writes.slice(wb), bad = sent.filter((w) => w.status >= 400);
   if (rec) evidence.countAtDecision = sent.length;
   if (na.some((x) => REFUSAL.test(x)) || bad.length) return { kind: 'refused', text: scrub(na.join(' / ')) || `HTTP ${bad.map((w) => w.status)}` };
   const b = await busy(), ind = na.find((x) => WAITING.test(x)) ? `文言「${scrub(na.filter((x) => WAITING.test(x)).join(' / '))}」` : b ? `くるくる等の印(${scrub(b)})` : null;
   if (sent.length) { if (rec) evidence.ok = true; return { kind: 'ok', indicator: ind }; } // 押せて、自分の保存中の表示が出た=受け付けた(待たされたのではない)
-  return { kind: 'silent', ind }; // 書き込みが出なかった。印(ind)があっても、実際に保存されるまでは待ちとは決めない(別の所の aria-busy を拾うことがある)
+  return { kind: 'silent', ind, shown: shownReaction(op.name, t, before, after) }; // 書き込みが出なかった。印(ind)があっても、実際に保存されるまでは待ちとは決めない(別の所の aria-busy を拾うことがある)
 }
 /** 今、画面に「待っている」と分かる印(くるくる・保存中の文言)が出ているか */
 const indicatorNow = async () => { const dlg = await P().getByRole('dialog').count(); const b = (await busy()) ?? (dlg ? '窓が開いている(後ろの操作は受けない)' : null), tx = (await texts()).filter((x) => WAITING.test(x)); return tx.length ? `文言「${scrub(tx.join(' / '))}」` : b ? `くるくる等の印(${scrub(b)})` : null; };
@@ -1227,7 +1233,8 @@ async function runPairOnce(i, j) {
     Object.assign(rec, { second: rb.kind, db1: d1, db2: d2, waitSeconds: waited, lockedPart: part, lockIndicator: lockInd });
     if (rb.kind === 'ok') rec.mark = d1 && d2 ? (waited === null ? '○' : lockInd ? '△' : '▲') : '×';
     else if (rb.kind === 'silent') {
-      rec.waitSeconds = d2 ? toSec(Date.now() - tb) : null; rec.lockedPart = rb.ind ? `(観測内に送信なし。印: ${rb.ind})` : '(観測内に送信なし)'; rec.lockIndicator = rb.ind ?? null;
+      let mark = rb.ind ?? rb.shown ?? null; // 待っている印か、押した行の表示がねらいの値に変わったこと
+      rec.waitSeconds = d2 ? toSec(Date.now() - tb) : null; rec.lockedPart = mark ? `(観測内に送信なし。印: ${mark})` : '(観測内に送信なし)'; rec.lockIndicator = mark;
       if (!d2) { // 最初の確認では保存を確認できなかった。前の保存が続いている間は順番を待っているので、全部終わるまで待って見直す(途中で押し直すと、入れる・外すが裏返る)
         await until('前の保存の終わり', async () => Date.now() - C.net.last >= 2000 && writesDone(), Boolean, 120_000).catch(() => { stuck = true; });
         if (!d1 && !t2.added) rec.db1 = d1 = await confirmed(A, t1); // 待つ間に1つ目も保存されていることがある
@@ -1236,12 +1243,12 @@ async function runPairOnce(i, j) {
         for (const from = Date.now(); !stuck && !rec.d2 && Date.now() - from < 30_000;) {
           await sleep(2000);
           const x = await attempt(B, t2, true);
-          if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = toSec(Date.now() - tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; break; }
+          if (x.kind === 'ok' && (await confirmed(B, t2))) { rec.waitSeconds = toSec(Date.now() - tb); rec.lockedPart = '(初回の観測内に送信なし・再試行後に保存確認)' + (rb.ind ? `印: ${rb.ind}` : ''); rec.d2 = true; rec.lockIndicator = mark = rb.ind ?? null; break; } // 押し直しで保存できたときは、最初の表示の変化を受け付けの証拠にしない
           if (x.kind === 'refused' || x.kind === 'gone') { rec.second = x.kind; rec.text = x.text; break; }
         }
         if (pairBase !== null && rec.d2 && !d1) rec.db1 = d1 = await confirmed(A, t1); // 2組分の件数は、2つ目が押し直しで保存されて初めてそろう
       }
-      rec.mark = (d2 || rec.d2) && d1 ? (rb.ind ? '△' : '▲') : '×';
+      rec.mark = (d2 || rec.d2) && d1 ? (mark ? '△' : '▲') : '×';
       if (rec.mark === '×' && stuck) { rec.stuck = true; rec.text = '前の保存が120秒たっても終わらない'; }
     }
     else if (rb.kind === 'gone' && /すでに最善/.test(rb.text ?? '')) { rec.mark = '―'; rec.text = `流せず: 並べ替えの案が出ない(前の操作で、もう最善の並びになっている)`; }

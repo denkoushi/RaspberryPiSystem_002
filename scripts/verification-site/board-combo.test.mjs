@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, undidFirst } from './scenarios/board-combo-helpers.mjs';
+import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, scrub, selectReachableRankCandidate, selectReorderPair, shownReaction, undidFirst } from './scenarios/board-combo-helpers.mjs';
 
 test('個別番号の拒否通知と既存の拒否を保存成功と区別する', () => {
   const source = readFileSync(new URL('../../apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx', import.meta.url), 'utf8');
@@ -137,4 +137,19 @@ test('記録の文は番号らしい並びを伏せ、上限を外すと機械�
   assert.equal(scrub(tried).length, 160);
   assert.equal(scrub(tried, Infinity), tried);
   assert.equal(scrub(`品番 ABC-12345 ${tried}`, Infinity), `品番 … ${tried}`);
+});
+
+test('押した行の表示がねらいの値に変わったときだけ、反応として数える', () => {
+  const row = (rank = '', special = '', id = 'row:a') => ({ id, rank, special });
+  const react = (name, before, after) => shownReaction(name, { id: 'row:a', n: 5 }, before, after);
+  assert.equal(react('個別番号', [row('2')], [row('5')]), '押した行の表示「2」→「5」');
+  assert.equal(react('特別納期の今日中', [row()], [row('', '今日中')]), '押した行の表示「なし」→「今日中」');
+  assert.equal(react('特別納期の朝まで', [row()], [row('', '朝まで')]), '押した行の表示「なし」→「朝まで」');
+  assert.equal(react('特別納期の解除', [row('', '今日中')], [row()]), '押した行の表示「今日中」→「なし」');
+  assert.equal(react('個別番号', [row('2')], [row('2')]), null);
+  assert.equal(react('個別番号', [row('2'), row('3', '', 'row:b')], [row('2'), row('5', '', 'row:b')]), null);
+  assert.equal(react('個別番号', [row('2')], [row('4')]), null);
+  assert.equal(react('個別番号', [row('5')], [row('5')]), null);
+  assert.equal(react('特別納期の解除', [row('', '今日中')], []), null);
+  assert.equal(react('固定', [row('2')], [row('5')]), null);
 });

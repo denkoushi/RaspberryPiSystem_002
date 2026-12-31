@@ -12,6 +12,17 @@ export const pairCountBase = (a, b, n) => (a !== b ? null : a === '組の登録'
 /** 組の件数が、基準の n からちょうど1組分だけ動いたか(「組の登録」は増え、「組の解除」は減る) */
 export const pairSaved = (name, n, count) => count === (name === '組の登録' ? n + 1 : n - 1);
 
+/** 押した行の表示が変わるはずの操作の、ねらいの欄と値(解除は表示なし='')。ほかの操作は null */
+export const shownAim = (name, t) => (name === '個別番号' ? { field: 'rank', value: String(t.n) } : Object.hasOwn(SPECIAL_AIM, name) ? { field: 'special', value: SPECIAL_AIM[name] } : null);
+const SPECIAL_AIM = { 特別納期の今日中: '今日中', 特別納期の朝まで: '朝まで', 特別納期の解除: '' };
+
+/** 押した行の表示が、ねらいと違う値からねらいの値に変わったときだけ、その文を返す。before / after は行の一覧 [{ id, rank, special }] */
+export function shownReaction(name, t, before, after) {
+  const aim = shownAim(name, t), was = before.find(r => r.id === t.id), now = after.find(r => r.id === t.id);
+  if (!aim || !was || !now || was[aim.field] === aim.value || now[aim.field] !== aim.value) return null;
+  return `押した行の表示「${was[aim.field] || 'なし'}」→「${now[aim.field] || 'なし'}」`;
+}
+
 const placesItem = (body, id) => Array.isArray(body.placements) && body.placements.some(p => Array.isArray(p.items) && p.items.some(i => i.itemId === id));
 
 export function isOwnRequest(name, t, { method, path, body = {} }) {
