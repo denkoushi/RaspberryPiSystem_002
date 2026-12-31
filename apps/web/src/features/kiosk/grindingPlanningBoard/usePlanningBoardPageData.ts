@@ -5,9 +5,6 @@ import { sharePlanningBoardItems } from './usePlanningBoardQueryData';
 
 import type { GrindingPlanningBoardResponse } from '@raspi-system/shared-types';
 
-// View switches copy the response but keep the array that identifies its seiban groups.
-export const progressiveChangesItems = new WeakSet<GrindingPlanningBoardResponse['items']>();
-
 function selectContent({ boardVersions: _versions, snapshotId: _snapshotId, nextCursor: _nextCursor, items: _items, ...content }: GrindingPlanningBoardResponse) {
   return content;
 }
@@ -23,7 +20,7 @@ export function usePlanningBoardPageData(response: GrindingPlanningBoardResponse
     const before = previous.current;
     if (before?.scope !== scope || before.content.siteKey !== content.siteKey) return { scope, source: items, content, items };
     return { scope, source: items, content: replaceEqualDeep(before.content, content),
-      items: progressiveChangesItems.has(items) ? items : before.source === items ? before.items : sharePlanningBoardItems(before.items, items) };
+      items: before.source === items ? before.items : sharePlanningBoardItems(before.items, items) };
   }, [response, scope]);
   useLayoutEffect(() => { previous.current = stable; }, [stable]);
   const content = stable?.content;

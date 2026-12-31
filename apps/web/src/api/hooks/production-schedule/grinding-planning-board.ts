@@ -10,7 +10,6 @@ import {
 } from 'react';
 
 import { boardVersions, PlanningBoardChanges, StaleBoardRead, supportsBoardChanges } from '../../../features/kiosk/grindingPlanningBoard/offline/planningBoardChanges';
-import { progressiveChangesItems } from '../../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageData';
 import { internPlanningBoard, internPlanningBoardItem, sharePlanningBoard } from '../../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
 import { normalizeLeaderboardContinueFailure } from '../../../features/kiosk/leaderOrderBoard/leaderboardContinueErrorPolicy';
 import { LEADER_BOARD_LEADER_PHASED_STALE_MS, LEADER_BOARD_SCHEDULE_REFETCH_MS } from '../../../features/kiosk/leaderOrderBoard/performance/leaderBoardRefetchPolicy';
@@ -101,7 +100,6 @@ export function useKioskGrindingPlanningBoard(
       for (let retry = false; ; retry = true) {
         try {
           const board = await readChanges(changes, cached, params!, signal);
-          progressiveChangesItems.add(board.items);
           return board;
         } catch (error) {
           if (signal.aborted) throw error;
@@ -331,7 +329,6 @@ export function useKioskGrindingPlanningBoardProgressive(
             const changes = new PlanningBoardChanges();
             if (changes.seedPages(entry.queryHash, data, pages)) {
               changesByQuery.set(entry, changes);
-              progressiveChangesItems.add(data.items);
             }
           }
         }

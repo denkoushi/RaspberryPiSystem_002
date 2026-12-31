@@ -31,7 +31,9 @@ function useArrivalOverlays(siteKey: string | undefined) {
     return arrival && arrival.siteKey === siteKey
       ? { ...item, arrived: true, manualArrivalDate: arrival.date } : item;
   }, [overlay, firstProcessOverlay, cancelOverlay, siteKey]);
-  return { setFirstProcessOverlay, setOverlay, setCancelOverlay, applyArrival };
+  const overlayIds = useMemo<ReadonlySet<string>>(() => new Set([...overlay.keys(), ...firstProcessOverlay.keys(), ...cancelOverlay.keys()]),
+    [overlay, firstProcessOverlay, cancelOverlay]);
+  return { setFirstProcessOverlay, setOverlay, setCancelOverlay, applyArrival, overlayIds };
 }
 
 /** Arrival writes are sent one at a time. Another bar's write waits its turn; a second one for the same bar would send an old revision. */
@@ -52,7 +54,7 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
   const response = useMemo(() => data && Symbol(), [data]);
   const latestResponse = useRef(response); latestResponse.current = response;
   const siteKey = data?.siteKey;
-  const { setFirstProcessOverlay, setOverlay, setCancelOverlay, applyArrival } = useArrivalOverlays(siteKey);
+  const { setFirstProcessOverlay, setOverlay, setCancelOverlay, applyArrival, overlayIds } = useArrivalOverlays(siteKey);
   useLayoutEffect(() => { if (enabled && snapshot.phase === 'online') { setOverlay(new Map()); setFirstProcessOverlay(new Map()); setCancelOverlay(new Map()); } }, [enabled, snapshot.phase, setOverlay, setFirstProcessOverlay, setCancelOverlay]);
   const { arrivalFilterEnabled: localFilter, toggleArrivalFilter: toggleLocal } = usePersistedArrivalFilter('kiosk-planning-board-arrival-filter');
   const [arrivalFilterEnabled, changeFilter] = useRestoredOverride(restored?.display.arrivalFilterEnabled, localFilter,
@@ -163,7 +165,7 @@ export function usePlanningBoardArrival(data: GrindingPlanningBoardResponse | un
       if (cancel && !saved) updateCancel(item.itemId, undefined);
     }
   });
-  return { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, changeArrival, changeFirstProcessArrival,
+  return { arrivalFilterEnabled, toggleArrivalFilter, applyArrival, arrivalOverlayIds: overlayIds, changeArrival, changeFirstProcessArrival,
     arrivalPending: useFrozenValue(mutation.isPending || firstProcessMutation.isPending), arrivalError: useFrozenValue((mutation.isError && !isPlanningBoardWriteConflict(mutation.error)) ||
       (firstProcessMutation.isError && !isPlanningBoardWriteConflict(firstProcessMutation.error))) };
 }
