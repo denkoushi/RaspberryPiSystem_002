@@ -6,8 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { planningBoardSeibanGroups } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardChanges';
 import { changesFixture } from '../../features/kiosk/grindingPlanningBoard/offline/planningBoardChangesFixture';
+import { planningBoardSeibanGroups } from '../../features/kiosk/grindingPlanningBoard/planningBoardSeibanGroups';
 import { usePlanningBoardPageData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageData';
 import { usePlanningBoardWriteQueue } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardWriteQueue';
 import { usePalletShelfColumns } from '../../features/pallet-tracking/usePalletShelfColumns';

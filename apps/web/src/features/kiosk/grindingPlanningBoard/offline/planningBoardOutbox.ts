@@ -2,6 +2,7 @@ import { grindingPlanningBoardLaneKey, classifyPlanningBoardConflict, PLANNING_B
 
 import { planningBoardItemResource } from '../planningBoardItemResource';
 import { keepReadFields } from '../planningBoardPieceOps';
+import { editRows } from '../planningBoardSeibanGroups';
 import { sharePlanningBoardItem, sharePlanningBoardItems } from '../usePlanningBoardQueryData';
 
 import { acceptPiece, advancePiece, minutesResources, pieceVersions, structural, type PieceData, type PieceResult } from './planningBoardOutboxPieces';
@@ -528,9 +529,8 @@ export function createPlanningBoardOutbox(devicePartition: string, options: {
               ...(full && result.alternateRows ? { alternateRows: result.alternateRows } : {}),
               nextTestBarSequence: full ? result.nextTestBarSequence ?? target.nextTestBarSequence : target.nextTestBarSequence,
               sourceRevision: full && (result.testBar || (result.seibanOrder && result.uncheckedFseibans)) ? result.sourceRevision : target.sourceRevision,
-              items: refreshPairWaitingAfter(op, target.items.map(i => {
-                const updated = rows.get(i.itemId);
-                if (!updated || result.pieceResult) return i;
+              items: refreshPairWaitingAfter(op, result.pieceResult ? target.items : editRows(target.items, rows, i => {
+                const updated = rows.get(i.itemId)!;
                 if (op.operationType === 'arrival' && (i.manualArrivalDate ?? null) === op.expected.expectedManualArrivalDate) {
                   return { ...i, manualArrivalDate: updated.manualArrivalDate, arrived: Boolean(updated.manualArrivalDate || i.arrivedWithoutManual) };
                 }

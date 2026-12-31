@@ -1,5 +1,6 @@
 import { grindingPlanningBoardLaneKey, PLANNING_BOARD_OPERATION_LEDGER_RETENTION_MS, planningBoardRankBand, planningBoardTestBarBand } from '@raspi-system/shared-types';
 
+import { editRows, planningBoardSeibanGroups } from '../planningBoardSeibanGroups';
 import { resolveGrindingPlanningBoardResource, sortMixedPlanningBoardLane } from '../sortGrindingPlanningBoardItems';
 
 import type { RestoreDisplay } from '../planningBoardPageModel';
@@ -70,9 +71,11 @@ export function projectAdvanced(board: Board, op: PlanningBoardAdvancedRequest &
   if (op.operationType === 'due-scope') {
     const { fseiban } = op.payload;
     const targets = new Set(op.targetIds);
-    return { ...board, items: board.items.map(i => i.fseiban === fseiban &&
-      targets.has(i.sourceRowId)
-      ? { ...i, effectiveDueDate: projectedDate(op.payload, i.originalDueDate) } : i) };
+    // An empty seiban has one group per row, so look at every row.
+    const rows = (fseiban && planningBoardSeibanGroups(board)?.get(fseiban)) || board.items;
+    const ids = new Set(rows.filter(i => i.fseiban === fseiban && targets.has(i.sourceRowId)).map(i => i.itemId));
+    return { ...board, items: editRows(board.items, ids,
+      i => ({ ...i, effectiveDueDate: projectedDate(op.payload, i.originalDueDate) })) };
   }
   if (op.operationType === 'pair/create' || op.operationType === 'pair/delete') return board;
   const bars = board.testBars ?? [];

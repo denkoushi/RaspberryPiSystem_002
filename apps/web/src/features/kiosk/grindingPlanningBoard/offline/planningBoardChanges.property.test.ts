@@ -3,9 +3,11 @@ import fc from 'fast-check';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { productionFixture } from '../__perf__/fixture';
+import { planningBoardSeibanGroups } from '../planningBoardSeibanGroups';
 import * as ingestion from '../usePlanningBoardQueryData';
 
-import { PlanningBoardChanges, planningBoardSeibanGroups } from './planningBoardChanges';
+
+import { PlanningBoardChanges } from './planningBoardChanges';
 
 import type {
   GrindingPlanningBoardChangesRequest as Request, GrindingPlanningBoardChangesResponse as Response,

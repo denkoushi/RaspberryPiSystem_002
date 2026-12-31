@@ -112,8 +112,14 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
   const items = useItemPass<GrindingPlanningBoardItem[]>(displayItems, [hiddenCompletedItems, queried, enabled, unanswered, scope], previous => {
     if (previous?.changes.every(({ before, item }) => !before.isCompleted && !item.isCompleted)) return previous.value;
     const merged = new Map<string, GrindingPlanningBoardItem>();
-    for (const source of [displayItems, hiddenCompletedItems, enabled ? queried ?? NO_ITEMS : NO_ITEMS]) {
+    const shelved = enabled ? queried ?? NO_ITEMS : NO_ITEMS;
+    const held = unanswered && last.current?.scope === scope ? last.current.items : NO_ITEMS;
+    // An unfinished row matters only when a later source has the same id.
+    const laterIds = new Set<string>();
+    for (const source of [hiddenCompletedItems, shelved, held]) for (const item of source) laterIds.add(item.itemId);
+    for (const source of [displayItems, hiddenCompletedItems, shelved]) {
       for (const item of source) {
+        if (source === displayItems && !item.isCompleted && !laterIds.has(item.itemId)) continue;
         const previous = merged.get(item.itemId);
         if (!previous) merged.set(item.itemId, item);
         else if (previous.isCompleted && item.isCompleted) {
@@ -132,9 +138,7 @@ export function usePlanningBoardShelfCompletion(params: KioskGrindingPlanningBoa
       }
     }
     // A board refresh can drop a completed row before the shelf read for these seibans arrives.
-    if (unanswered && last.current?.scope === scope) {
-      for (const item of last.current.items) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
-    }
+    for (const item of held) if (!merged.has(item.itemId)) merged.set(item.itemId, item);
     return [...merged.values()].filter(item => item.isCompleted);
   });
   // After a scope change the board still shows the old rows until it is ready.

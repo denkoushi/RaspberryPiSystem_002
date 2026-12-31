@@ -1,3 +1,4 @@
+import { regroup } from './planningBoardSeibanGroups';
 import { comparePlanningBoardOpStart } from './sortGrindingPlanningBoardItems';
 
 import type { GrindingPlanningBoardItem, SessakuPieceOpMergeRequest, SessakuPieceOpSplitRequest, SessakuPiecesMutationResponse } from '@raspi-system/shared-types';
@@ -65,16 +66,18 @@ export function withPieceOpResult<T extends GrindingPlanningBoardItem>(items: T[
     if (sameItem) saved.set(piece.itemId, place = []);
     place.push(row);
   }
-  const rows: T[] = [];
+  const rows: T[] = [], removed: T[] = [], added: T[] = [];
   let first = true;
-  const placeRows = (itemId?: string) => { for (const row of saved.get(itemId) ?? []) rows.push(row); };
+  const placeRows = (itemId?: string) => { for (const row of saved.get(itemId) ?? []) { rows.push(row); added.push(row); } };
   for (const item of items) {
     if (!previous.has(item.itemId)) { rows.push(item); continue; }
+    removed.push(item);
     if (first) placeRows();
     first = false;
     placeRows(item.itemId);
   }
   if (first) placeRows();
+  regroup(items, rows, removed, added);
   return rows;
 }
 
