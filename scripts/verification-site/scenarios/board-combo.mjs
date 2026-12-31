@@ -319,13 +319,13 @@ async function chooseLane(kind = 'row') {
     for (const scale of [C.scale ?? '1日', ...['1日', '2日', '4日', '1週'].filter((x) => x !== (C.scale ?? '1日'))]) {
       if (scale !== C.scale) await setScale(scale);
       const all = [];
-      for (const l of await lanes()) all.push([l, (await movable(l, kind, false)).filter((b) => !C.burn.has(b.key)).length]);
+      for (const l of await lanes()) all.push([l, (await movable(l, kind, false)).filter((b) => !b.noHours && !C.burn.has(b.key)).length]);
       all.sort((a, b) => b[1] - a[1]);
       for (const [lane, n] of all.slice(0, 4)) {
         if (n < 6) break;
         await P().locator(`[data-gantt-lane][data-resource-code="${lane}"]`).first().evaluate((e) => e.scrollIntoView({ block: 'center' }));
         await sleep(300);
-        if ((await movable(lane)).filter((b) => !C.burn.has(b.key)).length >= 6) return (C.lane = lane);
+        if ((await movable(lane)).filter((b) => !b.noHours && !C.burn.has(b.key)).length >= 6) return (C.lane = lane);
       }
     }
     if (again === 0) { const cat = C.cat; C.dirty = 0; C.burn.clear(); await reopen(); await ensure(cat, 'gantt'); }
@@ -1212,8 +1212,8 @@ async function runPairOnce(i, j) {
     await settle(); lp('落ち着く');
     rec.refused ||= (await texts()).some((x) => !notices.includes(x) && REFUSAL.test(x));
     if (t2.added) rec.addedBeforeDissolve = !!t2.sawAdded;
-    const pairBase = pairCountBase(A.name, B.name, t2.n);
-    if (pairBase !== null) t1.n = t2.n = ['ok', 'silent', 'wait'].includes(rb.kind) ? pairBase : t2.n; // 件数は2つとも押した後に見る。2つ目も受け付けられたら2組分、だめなら1組分の増減を期待する
+    const pairN = t2.n, pairBase = pairCountBase(A.name, B.name, pairN);
+    if (pairBase !== null) t1.n = t2.n = ['ok', 'silent', 'wait'].includes(rb.kind) ? pairBase : pairN; // 件数は2つとも押した後に見る。2つ目も受け付けられたら2組分、だめなら1組分の増減を期待する
     let d1 = t2.added ? rec.addedBeforeDissolve : await confirmed(A, t1), stuck = false; const d2 = ['ok', 'silent', 'wait'].includes(rb.kind) ? await confirmed(B, t2) : null;
     if (t1.why) rec.orderCheck = t1.why;
     if (t2.why) rec.orderCheckB = t2.why;
@@ -1247,6 +1247,7 @@ async function runPairOnce(i, j) {
     else if (rb.kind === 'gone' && /すでに最善/.test(rb.text ?? '')) { rec.mark = '―'; rec.text = `流せず: 並べ替えの案が出ない(前の操作で、もう最善の並びになっている)`; }
     else if (rb.kind === 'gone') { rec.mark = '×'; rec.text = rb.text; if (!(await soloOk(B))) { rec.mark = '―'; rec.text = `流せず: ${B.name}は単独でも押せない(${rb.text})`; } }
     else { rec.mark = '×'; rec.text = rb.text ?? (rb.kind === 'wait-forever' ? `押せないまま(${part})${waitMax}秒待っても押せるようにならない` : rb.kind); }
+    if (pairBase !== null && rec.mark === '×' && !d1 && !d2 && !rec.d2) { t1.n = t2.n = pairN; rec.db1 = d1 = await confirmed(A, t1); } // 2つ目が保存されなかったので、1つ目は1組分で見直す(× のまま、理由だけ正しくする)
     if (t1.why) rec.orderCheck = t1.why;
     if (t2.why) rec.orderCheckB = t2.why;
     lp('保存の確認'); rec.text ??= rb.text; rec.seconds = toSec(Date.now() - ta);
