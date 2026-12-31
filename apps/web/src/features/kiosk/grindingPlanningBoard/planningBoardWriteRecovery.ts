@@ -265,9 +265,10 @@ export function dependsOnFailure(pending: PlanningBoardWrite, failed: PlanningBo
   return pending.waiting?.some(row => reaches(ids, failed.itemWrite?.part, row) || (failed.wholeSeiban && failed.seibans.includes(row.fseiban)));
 }
 
-/** A drag after a failed one started where the bar never was, so its undo would return the bar to the wrong place. */
+/** A drag after a failed move or lane order started where the bar never was, so its undo would return the bar to the wrong place. */
 export function continuesMove(pending: PlanningBoardWrite, { localRequest: failed }: PlanningBoardWrite) {
   const moved = failed?.operationType === 'placements' ? placedIds(failed)
+    : failed?.operationType === 'resource-order/bulk' ? failed.payload.items.map(i => i.itemId)
     : failed?.operationType === 'overrides' ? failed.payload.items.filter(i => 'resourceCd' in i).map(i => i.itemId) : [];
   return pending.waiting?.some(row => moved.includes(row.itemId));
 }
