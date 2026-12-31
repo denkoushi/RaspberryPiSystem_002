@@ -1,3 +1,4 @@
+import { UNKNOWN_FORWARD_BAR_WIDTH } from './planningBoardGanttGeometry';
 import { workingPeriods } from './planningBoardGanttLayout';
 import { isMissingHoursMark } from './planningBoardMissingHoursMarks';
 
@@ -104,7 +105,7 @@ export function foldedBarBounds(bars: readonly GanttBar[], window: SingleResourc
   return { first, limit: low };
 }
 
-export const unknownBarSpan = (dayWidth: number) => 70 / dayWidth;
+export const unknownBarSpan = (dayWidth: number) => UNKNOWN_FORWARD_BAR_WIDTH / dayWidth;
 
 // A running head's tag stays at the left edge even if it started before the first window.
 export const foldedSourceBar = (bar: GanttBar, first: number) =>

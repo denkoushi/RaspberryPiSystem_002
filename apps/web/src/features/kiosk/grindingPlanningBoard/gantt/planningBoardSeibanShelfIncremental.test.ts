@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { planningBoardMachineIndex } from '../sortGrindingPlanningBoardItems';
 
 import { alternatePartKey } from './planningBoardAlternateOrder';
-import { buildPlanningBoardGanttLayout, isNormalGanttBar } from './planningBoardGanttLayout';
+import { buildPlanningBoardGanttLayout, drawnForwardBar, isNormalGanttBar } from './planningBoardGanttLayout';
 import { planningBoardGanttReads } from './planningBoardGanttReads';
 import { planningBoardSeibanColor } from './planningBoardSeibanColor';
 import { buildPlanningBoardSeibanShelf, readShelfColumn } from './planningBoardSeibanShelfData';
@@ -61,6 +61,17 @@ describe('updateSeibanShelf', () => {
           dailyHoursByResource: {}, today: '2026-11-05', now: new Date('2026-11-05T08:00:00+09:00'), scale: 2, mode: 'forward',
           arrivalFilterEnabled, alternatePartKeys: items.map(value => alternatePartKey(value, '021')) });
         const reads = planningBoardGanttReads(layout)!;
+        const visible = layout.groups.flatMap(group => group.rows[0]!.bars.filter(b => !b.arrivalPending && drawnForwardBar(b)));
+        for (const resource of [...resources, '021+022', undefined]) {
+          expect([...reads.seibanStarts(resource).starts]).toEqual([...planningBoardSeibanStarts(visible, resource)]);
+        }
+        for (const key of [...seibanOrder, 'absent']) {
+          const expected = layout.forwardQueue?.filter(b => b.item.kind !== 'test' && b.item.fseiban.trim() === key.trim());
+          const result = reads.seiban(key).forwardQueue;
+          expect(result).toStrictEqual(expected);
+          result?.pop();
+          expect(reads.seiban(key).forwardQueue).toStrictEqual(expected);
+        }
         for (const enteredOnly of [false, true]) {
           const input: Input = { layout, items, resources, seibanOrder, visibleSeibans: reads.seibanStarts().starts,
             category: 'grinding', enteredOnly, includeAllSeibans: true, completedAll, blinking: new Set([done.itemId]) };

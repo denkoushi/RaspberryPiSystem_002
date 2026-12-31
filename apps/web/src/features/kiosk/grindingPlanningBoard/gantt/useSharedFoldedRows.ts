@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { dragCandidate } from './planningBoardForwardDrop';
 import { laneItem, laneWindow, type GanttReads, type LayoutReads } from './planningBoardGanttReads';
 import { sameGanttValue } from './planningBoardGanttSharing';
+import { matchesSeiban } from './planningBoardSeibanShelfData';
 import { canIndexFoldedBars, clipSingleResourceBar, foldedBarBounds, foldedBarStart, foldedSourceBar, unknownBarSpan, foldSingleResourceConnectors, foldSingleResourceRows, type SingleResourceWindow } from './planningBoardSingleResourceWindows';
 
 import type { GanttBar, GanttGroup, GanttRow } from './planningBoardGanttLayout';
@@ -153,7 +154,20 @@ export function foldedLane(reads: GanttReads, resource: string, windows: SingleR
   };
 }
 
-export type MachineLane = { resource: string; row: GanttRow; reads: LayoutReads; members?: Map<string, GanttBar> };
+const machineCache = new WeakMap<GanttBar[], { positions: Map<string, number>; links: string[] }>();
+export function machineMembers(bars: GanttBar[]) {
+  const cached = machineCache.get(bars);
+  if (cached) return cached;
+  const positions = new Map<string, number>(), links: string[] = [];
+  bars.forEach(({ item }, index) => {
+    positions.set(item.itemId, index);
+    if (!index || item.kind === 'piece') links.push(item.itemId);
+  });
+  machineCache.set(bars, { positions, links });
+  return { positions, links };
+}
+
+export type MachineLane = { resource: string; row: GanttRow; reads: LayoutReads };
 
 export function useMachineRows(groups: GanttGroup[], reads?: LayoutReads) {
   const previous = useRef(new Map<string, MachineLane>());
@@ -166,7 +180,9 @@ export function useMachineRows(groups: GanttGroup[], reads?: LayoutReads) {
         const old = previous.current.get(resource);
         const before = old?.row.key === key ? old.row : undefined;
         // Tags can merge back across the entire lane. Chips and links share these same members.
-        const members = keepMembers(before, { key, label, detail, flagged, ...laneWindow(reads, resource) });
+        const window = laneWindow(reads, resource);
+        const source = before && window === laneWindow(old!.reads, resource) ? before : window;
+        const members = keepMembers(before, { key, label, detail, flagged, bars: source.bars, connectors: source.connectors });
         const row = before === members ? before : shareRow(before, members);
         lanes.set(resource, old?.row === row ? old : { resource, row, reads });
         return row;
@@ -180,7 +196,7 @@ export function useMachineRows(groups: GanttGroup[], reads?: LayoutReads) {
     };
     const focusedKeys = (seiban: string) => new Set(reads.seiban(seiban).bars.flatMap(bar => {
       const lane = lanes.get(bar.resource);
-      return lane && bar.item.kind !== 'test' && bar.item.fseiban === seiban ? [lane.row.key] : [];
+      return lane && matchesSeiban(bar, seiban) ? [lane.row.key] : [];
     }));
     return { groups: rendered, lanes, locate, keyFor: (id: string) => locate(id)?.rowKey, focusedKeys, reads };
   }, [groups, reads]);

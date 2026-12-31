@@ -74,6 +74,20 @@ export function sortPlanningBoardSeibans(seibans: readonly string[], seibanOrder
     .map(entry => entry.seiban);
 }
 
+export function useShelfReads(layout: GanttLayout, reads?: LayoutReads) {
+  const prior = useRef({ layout, reads });
+  const shared = useMemo(() => {
+    const last = prior.current;
+    if (!reads || !last.reads) return reads;
+    if (layout === last.layout) return last.reads;
+    // A new wrapper can share the column query, but placements need the current item lookup.
+    return layout.groups === last.layout.groups && layout.forwardQueue === last.layout.forwardQueue
+      ? { ...reads, seiban: last.reads.seiban } : reads;
+  }, [layout, reads]);
+  useLayoutEffect(() => { prior.current = { layout, reads: shared }; }, [layout, shared]);
+  return shared;
+}
+
 export function usePlanningBoardSeibanShelf(layout: GanttLayout, items: readonly GrindingPlanningBoardItem[] | undefined,
   resources: readonly string[], seibanOrder: readonly string[], visibleSeibans: VisibleSeibans, enabled = true, category?: 'grinding' | 'cutting' | 'all', includeAllSeibans = false, enteredOnly = false, reads?: LayoutReads) {
   const { items: completedAll, beacons } = useContext(PlanningBoardShelfCompletionContext);

@@ -1,6 +1,7 @@
 import { pageZoom } from '../pageZoom';
 
 import { canReorderForwardBars } from './planningBoardForwardQueue';
+import { UNKNOWN_FORWARD_BAR_WIDTH } from './planningBoardGanttGeometry';
 import { unknownBarSpan } from './planningBoardSingleResourceWindows';
 
 import type { ForwardDragPreview, ForwardMove, ForwardReorder } from './PlanningBoardForwardGanttRow';
@@ -263,7 +264,7 @@ export function forwardDropInLane(x: number, source: GanttBar, targetLane: Forwa
   const { resource: targetResource, rowKey } = targetLane;
   start = targetLane.start ?? start;
   const centre = (bar: GanttBar) => (bar.start! - start) * dayWidth +
-    (bar.unknown && !rowKey ? 70 : Math.max(2, ((bar.segments?.[0]?.end ?? bar.end!) - bar.start!) * dayWidth - 2)) / 2;
+    (bar.unknown && !rowKey ? UNKNOWN_FORWARD_BAR_WIDTH : Math.max(2, ((bar.segments?.[0]?.end ?? bar.end!) - bar.start!) * dayWidth - 2)) / 2;
   const canTarget = (bar: GanttBar) => {
     if (canReorderForwardBars(source, bar)) return true;
     if (!entryMode) return false;

@@ -5,7 +5,6 @@ import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinut
 import { dateToDay, isNormalGanttBar } from './planningBoardGanttLayout';
 
 import type { GanttBar, NormalGanttBar } from './planningBoardGanttLayout';
-import type { MachineLane } from './useSharedFoldedRows';
 
 type SendOutDates = ReadonlyMap<string, { surfaceSendOutDates: readonly { date: string }[] }>;
 export type SendOutRow = { bar: NormalGanttBar; sendOutDay: number };
@@ -25,20 +24,6 @@ export function planningBoardSendOutRows(bars: readonly GanttBar[], rows: SendOu
   }
   return [...parts.values()].sort((a, b) => a.sendOutDay - b.sendOutDay ||
     (a.bar.start ?? Infinity) - (b.bar.start ?? Infinity));
-}
-
-export function useDatedBars(machine: MachineLane | undefined, bars: readonly GanttBar[]) {
-  const { rows } = useContext(DScheduleMinutesContext);
-  return useMemo(() => {
-    if (!machine) return bars;
-    const matches: GanttBar[] = [];
-    for (const [key, row] of rows) if (row.surfaceSendOutDates.length) {
-      for (const bar of machine.reads.seiban(key).bars) {
-        if (bar.resource === machine.resource && isNormalGanttBar(bar) && bar.item.fseiban === key) matches.push(bar);
-      }
-    }
-    return matches.sort(machine.reads.compare);
-  }, [machine, bars, rows]);
 }
 
 export function usePlanningBoardLateStars(bars: readonly GanttBar[], today: number) {

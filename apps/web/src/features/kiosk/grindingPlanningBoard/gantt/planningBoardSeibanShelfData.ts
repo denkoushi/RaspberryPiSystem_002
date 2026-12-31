@@ -172,11 +172,13 @@ export function updateShelfLanes(column: SeibanShelfColumn, before: readonly Gan
   return applyShelfBars(column, after);
 }
 
+export const matchesSeiban = (bar: GanttBar, key: string) => bar.item.kind !== 'test' && bar.item.fseiban === key;
+
 export function readShelfColumn(column: SeibanShelfColumn, reads: Pick<GanttReads, 'seiban'>) {
   const { bars, forwardQueue } = reads.seiban(column.seiban.trim());
   // The query groups trimmed names, while the shelf keeps the original spelling.
   return applyShelfBars(column, [...bars, ...(forwardQueue ?? [])].filter(bar =>
-    bar.item.kind !== 'test' && bar.item.fseiban === column.seiban));
+    matchesSeiban(bar, column.seiban)));
 }
 
 function applyShelfBars(column: SeibanShelfColumn, bars: readonly GanttBar[]) {

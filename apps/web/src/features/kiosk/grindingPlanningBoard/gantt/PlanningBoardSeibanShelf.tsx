@@ -16,7 +16,7 @@ import { LONG_PRESS_MS } from './PlanningBoardNonconformityLongPress';
 import { PlanningBoardSeibanDrawerButton, PlanningBoardSeibanDrawerContext } from './planningBoardSeibanDrawer';
 import { PlanningBoardSeibanLegend } from './PlanningBoardSeibanLegend';
 import { PlanningBoardSeibanShelfColumn } from './PlanningBoardSeibanShelfColumn';
-import { readShelfColumn } from './planningBoardSeibanShelfData';
+import { matchesSeiban, readShelfColumn } from './planningBoardSeibanShelfData';
 import { GANTT_FONT_STEPS, usePersistedPlanningBoardGanttFontStep } from './usePersistedPlanningBoardGanttFontStep';
 import { usePersistedPlanningBoardResourceChips } from './usePersistedPlanningBoardResourceChips';
 import { usePersistedPlanningBoardShelf } from './usePersistedPlanningBoardShelf';
@@ -143,7 +143,7 @@ function shelfColumnBars(category: Props['category'], canRecordArrival: boolean,
       const resource = tile.resource ?? '未設定';
       result.set(tile.item.itemId, { resource, item: tile.item, placed: tile.placed, read(reads) {
         const found = reads?.item(tile.item.itemId).bar;
-        const bar = found && found.item.kind !== 'test' && found.item.fseiban === column.seiban ? found : undefined;
+        const bar = found && matchesSeiban(found, column.seiban) ? found : undefined;
         // Shelf drops use the arrived bar's placement rules when the shelf can record arrival first.
         const arrivalPending = !canRecord && (bar?.arrivalPending || tile.arrivalPending || (category === 'grinding' && !tile.placed));
         return { item: tile.item, resource, partKey: part.key, arrivalPending, due: column.due, start: null, end: null,

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
+import { DScheduleMinutesContext } from '../../productionSchedule/DScheduleMinutesContext';
 import { PlanningBoardPlacementContext, PlanningBoardProcessChipsContext } from '../planningBoardProcessChips';
 
 import { PlanningBoardGanttDisplay } from './PlanningBoardGanttDisplay';
@@ -8,8 +9,11 @@ import { buildPlanningBoardGanttLayout, planningBoardPartKey } from './planningB
 import * as ganttReads from './planningBoardGanttReads';
 import { PlanningBoardGanttView } from './PlanningBoardGanttView';
 import { PlanningBoardWaiting } from './PlanningBoardWaiting';
+import { usePlanningBoardBarLocations } from './usePlanningBoardBarLocations';
 import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
+import { usePlanningBoardSendOut } from './usePlanningBoardSendOut';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
+import { useMachineRows } from './useSharedFoldedRows';
 
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 import type { ComponentProps, ReactNode } from 'react';
@@ -277,6 +281,79 @@ function allMachines() {
     resourceNameMap: {}, onToggleItem: vi.fn(), onDueDrop: vi.fn(), disabled: false, dragDisabled: false, resourceView: true,
     focusedSeiban: null, onFocusedSeibanChange: vi.fn(), colorBySeiban: false, selectedItemIds: new Set<string>() };
 }
+
+it('keeps the untouched lane across head shifts', () => {
+  const { layout } = allMachines();
+  const reads = ganttReads.planningBoardGanttReads(layout)!;
+  const bars = ganttReads.laneBars(reads, '306');
+  for (const delta of [-1, 0.25, 2]) {
+    const preview = ganttReads.shiftGanttReads(reads, '305', delta, layout.today);
+    expect(ganttReads.laneBars(preview, '306')).toBe(bars);
+    expect(ganttReads.laneWindow(preview, '306')).toBe(ganttReads.laneWindow(reads, '306'));
+  }
+});
+
+it('keeps link locations in row order and resolves every other machine bar on demand', () => {
+  const { layout } = allMachines();
+  const group = layout.groups[0]!, row = group.rows[0]!;
+  const groups: typeof layout.groups = [[], [true, true], [false, false, false, false], [false, true, false, true]].map((pieces, i) => {
+    const resource = 'M' + i;
+    const bars = pieces.map((piece, j) => ({ ...row.bars[j]!, resource,
+      item: { ...item(resource + j, resource), kind: piece ? 'piece' : 'row' } as GrindingPlanningBoardItem }));
+    return { ...group, resource, key: resource, rows: [{ ...row, key: 'row' + i, bars }] };
+  });
+  const reads = ganttReads.planningBoardGanttReads({ ...layout, groups })!;
+  const linkBars = [groups[3]!.rows[0]!.bars[2]!, groups[2]!.rows[0]!.bars[3]!, groups[2]!.rows[0]!.bars[1]!];
+  const hook = renderHook(() => {
+    const machines = useMachineRows(groups, reads)!;
+    const options = { groups, foldedRows: new Map(), layoutStart: layout.start, dayWidth: 80, linkBars, pieceLinks: true, needAllLocations: false };
+    return { old: usePlanningBoardBarLocations(options),
+      next: usePlanningBoardBarLocations({ ...options, groups: machines.groups, machines, reads }) };
+  });
+  const { old, next } = hook.result.current;
+  const representatives = new Set(groups.map(g => g.rows[0]!.bars[0]));
+  expect([...next.barLocations]).toStrictEqual([...old.barLocations].filter(([, { first: { bar } }]) =>
+    representatives.has(bar) || bar.item.kind === 'piece' || linkBars.includes(bar)));
+  for (const id of [...old.barLocations.keys(), 'missing']) {
+    expect(next.firstLocation(id)).toStrictEqual(old.firstLocation(id));
+    expect(next.barRows.get(id)).toBe(old.barRows.get(id));
+    expect(next.barRows.has(id)).toBe(old.barRows.has(id));
+  }
+  hook.unmount();
+});
+
+it('keeps the dated bars passed to unaffected machine rows', () => {
+  const { layout, resourceNameMap } = allMachines();
+  const rows = new Map([['26-1001', { fseiban: '26-1001', memo: null, outsourceMarks: [],
+    surfaceSendOutDates: [{ date: '2026-11-05', note: null }] }]]);
+  const hook = renderHook(board => usePlanningBoardSendOut(board, resourceNameMap, ganttReads.planningBoardGanttReads(board)), {
+    initialProps: layout, wrapper: ({ children }) => <DScheduleMinutesContext.Provider value={{ dueSource: 'excel', rows }}>{children}</DScheduleMinutesContext.Provider>
+  });
+  const before = hook.result.current.stars;
+  expect(before.get('306')?.length).toBeGreaterThan(0);
+  const changed = structuredClone(layout);
+  changed.groups.find(g => g.resource === '305')!.rows[0]!.bars[0]!.start! += 1;
+  hook.rerender(changed);
+  expect(hook.result.current.stars.get('306')).toBe(before.get('306'));
+  expect(hook.result.current.stars.get('305')).not.toBe(before.get('305'));
+  hook.unmount();
+});
+
+it('skips shelf item reads only while the shared layout stays identical', () => {
+  const props = { ...allMachines(), category: 'grinding' as const, colorBySeiban: true };
+  const query = (layout: typeof props.layout) => vi.spyOn(ganttReads.planningBoardGanttReads(layout)!, 'shelfItems');
+  const original = query(props.layout);
+  const view = render(<PlanningBoardGanttView {...props} />);
+  expect(original).toHaveBeenCalled();
+  original.mockClear();
+  const copy = structuredClone(props.layout), same = query(copy);
+  view.rerender(<PlanningBoardGanttView {...props} layout={copy} />);
+  expect(original).not.toHaveBeenCalled();
+  expect(same).not.toHaveBeenCalled();
+  const changed = { ...copy, now: copy.now! + 1 / 1440 }, fresh = query(changed);
+  view.rerender(<PlanningBoardGanttView {...props} layout={changed} />);
+  expect(fresh).toHaveBeenCalled();
+});
 
 it('uses only queries across machine rows during horizontal scrolling, selection and drag', async () => {
   const props = allMachines();

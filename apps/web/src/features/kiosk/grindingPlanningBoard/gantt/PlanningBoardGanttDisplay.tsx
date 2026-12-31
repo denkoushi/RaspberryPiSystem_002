@@ -26,7 +26,7 @@ import { useLatestCallback } from './useLatestCallback';
 import { usePersistedPlanningBoardChainView } from './usePersistedPlanningBoardChainView';
 import { usePlanningBoardChainPartChange } from './usePlanningBoardChainPartChange';
 import { usePlanningBoardEnteredGantt } from './usePlanningBoardEnteredGantt';
-import { mergeSeibanStarts, planningBoardSeibanStarts, ShelfReads, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf, useStableSeibanColors } from './usePlanningBoardSeibanShelf';
+import { mergeSeibanStarts, planningBoardSeibanStarts, ShelfReads, sortPlanningBoardSeibans, usePlanningBoardSeibanShelf, useShelfReads, useStableSeibanColors } from './usePlanningBoardSeibanShelf';
 import { usePlanningBoardDragPreview } from './usePlanningBoardSharedDrag';
 import { shelfSelectionPreview } from './usePlanningBoardShelfInteraction';
 import { usePlanningBoardShelfReturn } from './usePlanningBoardShelfReturn';
@@ -215,15 +215,12 @@ const TwoMachineGantt = forwardRef<PlanningBoardGanttHandle, Props>(function Two
   const shelfItems = useMemo(() => enteredOnly && shelfSearching ? resourceMinutesItems.filter(item => !item.isCompleted) : shelfMembers,
     [enteredOnly, shelfSearching, resourceMinutesItems, shelfMembers]);
   const shelfColumns = usePlanningBoardSeibanShelf(props.layout, shelfItems, resources, props.seibanOrder ?? EMPTY_SEIBAN_ORDER, visibleSeibans, enteredOnly || Boolean(props.colorBySeiban), props.category, enteredOnly, enteredOnly, reads);
-  const prior = useRef({ layout: props.layout, reads, selected: entry.selectedIds });
+  const shelfReads = useShelfReads(props.layout, reads);
+  const prior = useRef({ selected: entry.selectedIds });
   const last = prior.current;
   const selectedBars = entry.selectedIds.size === last.selected.size && [...entry.selectedIds].every(id => last.selected.has(id))
     ? last.selected : entry.selectedIds;
-  // A new layout wrapper can share the column query. Placements always use this commit's item lookup.
-  const seiban = reads && last.reads && props.layout.groups === last.layout.groups && props.layout.forwardQueue === last.layout.forwardQueue
-    ? last.reads.seiban : reads?.seiban;
-  const shelfReads = useMemo(() => reads && seiban && reads.seiban !== seiban ? { ...reads, seiban } : reads, [reads, seiban]);
-  useLayoutEffect(() => { prior.current = { layout: props.layout, reads: shelfReads, selected: selectedBars }; });
+  useLayoutEffect(() => { prior.current = { selected: selectedBars }; });
   const again = useLatestCallback(entry.again), clearBars = useLatestCallback(entry.clear);
   const hasEntry = Boolean(props.enteredOrder), place = entry.place, againDisabled = props.testBarControls?.disabled && entry.testSelected;
   const entered = useMemo(() => hasEntry ? { only: enteredOnly, place, selectedBars, clearBars, again, againDisabled } : undefined,

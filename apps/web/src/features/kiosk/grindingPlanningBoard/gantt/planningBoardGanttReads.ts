@@ -1,4 +1,4 @@
-import { planningBoardResourceMatches } from '../planningBoardTwoMachine';
+import { planningBoardPair, planningBoardResourceMatches } from '../planningBoardTwoMachine';
 
 import { intersects } from './laneIndex/window';
 import { forwardQueueWindow } from './planningBoardForwardQueue';
@@ -47,10 +47,12 @@ function laneWindows(source: GanttRow) {
   return (from: number, to: number) => ({ bars: bars(from, to), connectors: connectors(from, to) });
 }
 const windows = new WeakMap<GanttRow, ReturnType<typeof laneWindows>>();
+const previews = new WeakMap<GanttReads, { reads: LayoutReads; resource: string }>();
 const lanes = new WeakMap<GanttReads, Map<string, Pick<GanttRow, 'bars' | 'connectors'>>>();
 
 /** One read of the whole lane per version. */
 export function laneWindow(reads: GanttReads, resource: string) {
+  for (let preview = previews.get(reads); preview && resource !== preview.resource; preview = previews.get(reads)) reads = preview.reads;
   let cached = lanes.get(reads);
   if (!cached) lanes.set(reads, cached = new Map());
   if (!cached.has(resource)) cached.set(resource, reads.markedWindow(resource, reads.bounds().start, Infinity));
@@ -73,12 +75,12 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
   const lane = (resource: string) => row(resource)?.bars ?? [];
   let headers: ReturnType<GanttReads['lanes']> | undefined;
   let saved: Map<string, GanttBar> | undefined;
-  let seibans: Map<string, GanttBar[]> | undefined;
+  let visible: Map<string, GanttBar[]> | undefined;
+  let queued: typeof visible;
   let positions: Map<string, number> | undefined;
-  function bySeiban() {
-    if (seibans) return seibans;
-    seibans = new Map();
-    for (const group of layout.groups) for (const bar of lane(group.resource!)) {
+  function bySeiban(rows: GanttBar[][]) {
+    const seibans = new Map<string, GanttBar[]>();
+    for (const row of rows) for (const bar of row) {
       const key = seibanKey(bar);
       if (key === undefined) continue;
       const bars = seibans.get(key);
@@ -142,13 +144,19 @@ export function planningBoardGanttReads(layout: GanttLayout, allocation: Plannin
       return { bar: saved.get(id) };
     },
     seiban(key) {
-      return { bars: bySeiban().get(key.trim())?.slice() ?? [],
-        get forwardQueue() { return layout.forwardQueue?.filter(bar => seibanKey(bar) === key.trim()); } };
+      visible ??= bySeiban(layout.groups.map(group => lane(group.resource!)));
+      return { bars: visible.get(key.trim())?.slice() ?? [],
+        get forwardQueue() {
+          if (!layout.forwardQueue) return undefined;
+          queued ??= bySeiban([layout.forwardQueue]);
+          return queued.get(key.trim())?.slice() ?? [];
+        } };
     },
     seibanStarts(resource) {
       const key = resource ?? '';
       if (!starts.has(key)) starts.set(key, planningBoardSeibanStarts(
-        layout.groups.flatMap(group => lane(group.resource!).filter(placedForwardBar)), resource));
+        resource && !planningBoardPair(resource) ? lane(resource).filter(placedForwardBar)
+          : layout.groups.flatMap(group => lane(group.resource!).filter(placedForwardBar)), resource));
       return { starts: starts.get(key)! };
     }
   };
@@ -232,6 +240,7 @@ export function shiftGanttReads(reads: LayoutReads, resource: string, delta: num
       return { starts: starts.get(key)! };
     }
   };
+  previews.set(shifted, { reads, resource });
   return shifted;
 }
 

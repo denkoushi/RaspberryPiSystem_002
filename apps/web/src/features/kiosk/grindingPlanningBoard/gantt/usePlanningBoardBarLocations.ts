@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
 import { laneBars, type GanttReads } from './planningBoardGanttReads';
-import { foldedLinkBar, type FoldedLane, type FoldedRow, type MachineRows } from './useSharedFoldedRows';
+import { foldedLinkBar, machineMembers, type FoldedLane, type FoldedRow, type MachineRows } from './useSharedFoldedRows';
 
 import type { GanttBar, GanttGroup } from './planningBoardGanttLayout';
 import type { GanttBarLocation } from './planningBoardSingleResourceWindows';
@@ -15,9 +15,17 @@ export function usePlanningBoardBarLocations({ reads, groups, foldedRows, lane, 
     const rows = new Map<string, string>();
     const locations = new Map<string, { first: GanttBarLocation; last: GanttBarLocation }>();
     const linked = new Set(linkBars.map(bar => bar.item.itemId));
-    if (machines && !needAllLocations && !pieceLinks) {
+    if (machines && !needAllLocations) {
       const get = machines.keyFor;
-      for (const id of linked) {
+      if (pieceLinks) for (const { row } of machines.lanes.values()) {
+        const { positions, links } = machineMembers(row.bars);
+        const more = [...linked].filter(id => positions.has(id));
+        const ids = more.length ? [...new Set([...links, ...more])].sort((a, b) => positions.get(a)! - positions.get(b)!) : links;
+        for (const id of ids) {
+          const first = { rowKey: row.key, start: layoutStart, bar: row.bars[positions.get(id)!]! };
+          locations.set(id, { first, last: first });
+        }
+      } else for (const id of linked) {
         const first = machines.locate(id);
         if (first) locations.set(id, { first, last: first });
       }
@@ -76,12 +84,12 @@ export function usePlanningBoardBarLocations({ reads, groups, foldedRows, lane, 
       const { bar, indices } = lane.item(id);
       return bar && indices.length ? lane.location(bar, indices[0]!) : undefined;
     }
-    if (machines && !needAllLocations && !pieceLinks) return machines.locate(id);
+    if (machines && !needAllLocations) return machines.locate(id);
     const rowKey = barRows.get(id);
     const folded = rowKey && foldedRows.get(rowKey);
     if (!folded) return barLocations.get(id)?.first;
     const bar = folded.row.bars.find(candidate => candidate.item.itemId === id);
     return bar && { rowKey, bar, start: folded.display.window.start };
-  }, [reads, barRows, barLocations, foldedRows, lane, machines, pieceLinks, needAllLocations]);
+  }, [reads, barRows, barLocations, foldedRows, lane, machines, needAllLocations]);
   return { barRows, barLocations, firstLocation };
 }
