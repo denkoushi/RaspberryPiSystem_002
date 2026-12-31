@@ -151,8 +151,9 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
   ])('U58: 有効版切替は工順 %s の系譜だけを無効化する', async (fkojun, routeFilter) => {
     const template = {
       id: 'old-version', fhincd: 'PART-1', processGroup: 'CUTTING', templateScope: 'THREE_KEY',
-      resourceCd: 'R1', fkojun
+      resourceCd: 'R1', fkojun, siblingGroupId: null
     };
+    mocks.tx.partMeasurementTemplate.findMany.mockResolvedValueOnce([]);
     mocks.prisma.partMeasurementTemplate.findUnique.mockResolvedValueOnce(template);
     mocks.prisma.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
     mocks.tx.partMeasurementTemplate.findUniqueOrThrow.mockResolvedValueOnce(template);
@@ -167,7 +168,7 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
       data: { isActive: false }
     });
     expect(mocks.tx.partMeasurementTemplate.update).toHaveBeenCalledWith({
-      where: { id: template.id }, data: { isActive: true }
+      where: { id: template.id }, data: { isActive: true, siblingGroupId: null }
     });
   });
 
@@ -239,12 +240,15 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
       expect(mocks.tx.partMeasurementTemplateSiblingGroup.updateMany).not.toHaveBeenCalled();
     });
 
+    const group = { id: 'group-10', processGroup: 'CUTTING', createdAt: new Date(1) };
+
     it('U60: 個別改版で抜けた資源の旧版を兄弟資源に含めない', async () => {
       // R2 は旧版にグループIDが残り、最新版では null になる。
       mocks.tx.partMeasurementTemplate.findMany.mockResolvedValueOnce([
-        { resourceCd: 'R1', siblingGroupId: 'group-10' },
-        { resourceCd: 'R2', siblingGroupId: null },
-        { resourceCd: 'R3', siblingGroupId: 'group-10' }
+        { resourceCd: 'R2', createdAt: new Date(2), siblingGroup: null },
+        { resourceCd: 'R1', createdAt: new Date(1), siblingGroup: group },
+        { resourceCd: 'R2', createdAt: new Date(1), siblingGroup: group },
+        { resourceCd: 'R3', createdAt: new Date(1), siblingGroup: group }
       ]);
 
       await service.changeInspectionDrawingTemplateProcessGroup(source.id, 'GRINDING');
@@ -254,9 +258,11 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
           fhincd: { equals: 'PART-1', mode: 'insensitive' }, templateScope: 'THREE_KEY',
           processGroup: 'CUTTING', AND: [{ fkojun: '10' }]
         },
-        select: { resourceCd: true, siblingGroupId: true },
-        orderBy: [{ isActive: 'desc' }, { version: 'desc' }],
-        distinct: ['resourceCd']
+        select: {
+          resourceCd: true, createdAt: true,
+          siblingGroup: { select: { id: true, processGroup: true, createdAt: true } }
+        },
+        orderBy: { version: 'desc' }
       });
       expect(mocks.tx.partMeasurementTemplate.updateMany).toHaveBeenCalledWith(expect.objectContaining({
         where: expect.objectContaining({ resourceCd: { in: ['R1', 'R3'] } })
@@ -265,8 +271,8 @@ describe('PartMeasurementTemplateService FKOJUN identity', () => {
 
     it('利用停止した兄弟資源の全版もグループと一緒に工程変更する', async () => {
       const latestVersions = [
-        { resourceCd: 'R1', siblingGroupId: 'group-10', isActive: true },
-        { resourceCd: 'R3', siblingGroupId: 'group-10', isActive: false }
+        { resourceCd: 'R1', createdAt: new Date(1), siblingGroup: group, isActive: true },
+        { resourceCd: 'R3', createdAt: new Date(1), siblingGroup: group, isActive: false }
       ];
       mocks.tx.partMeasurementTemplate.findMany.mockImplementationOnce(async ({ where }) =>
         latestVersions.filter((row) => where.isActive === undefined || row.isActive === where.isActive)

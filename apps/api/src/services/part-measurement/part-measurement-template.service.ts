@@ -18,7 +18,7 @@ import { partMeasurementTemplateFullInclude } from './part-measurement-template-
 import { templateSupportsInspectionDrawing } from './part-measurement-inspection-drawing-policy.js';
 import {
   findCurrentSiblingGroupByResource,
-  hasLeftSiblingGroup,
+  resolveSiblingGroupIdOnActivate,
   prepareStandaloneInspectionDrawingSource
 } from './inspection-drawing-standalone-group.js';
 import {
@@ -1453,12 +1453,12 @@ export class PartMeasurementTemplateService {
     const conflictMessage = '変更先の工程に同じ品番・資源のテンプレートが既に存在します';
     try {
       await prisma.$transaction(async (tx) => {
-        const latestVersions = source.siblingGroupId
+        const currentGroups = source.siblingGroupId
           ? await findCurrentSiblingGroupByResource(tx, { ...scope, processGroup: currentProcessGroup })
           : [];
         const resourceCds = normalizeUniqueResourceCds([
           source.resourceCd,
-          ...latestVersions.filter((row) => row.siblingGroupId === source.siblingGroupId).map((row) => row.resourceCd)
+          ...[...currentGroups].filter(([, group]) => group?.id === source.siblingGroupId).map(([resourceCd]) => resourceCd)
         ]);
         const moveScope = { ...scope, resourceCd: { in: resourceCds } };
         const conflict = await tx.partMeasurementTemplate.findFirst({
@@ -1520,11 +1520,11 @@ export class PartMeasurementTemplateService {
         resourceCd: t.resourceCd,
         AND: [fkojunWhere(normalizeFkojun(t.fkojun))]
       } satisfies Prisma.PartMeasurementTemplateWhereInput;
-      const detached = await hasLeftSiblingGroup(tx, t, lineage);
+      const siblingGroupId = await resolveSiblingGroupIdOnActivate(tx, t, lineage);
       await tx.partMeasurementTemplate.updateMany({ where: lineage, data: { isActive: false } });
       await tx.partMeasurementTemplate.update({
         where: { id: templateId },
-        data: { isActive: true, ...(detached ? { siblingGroupId: null } : {}) }
+        data: { isActive: true, siblingGroupId }
       });
     }).catch((error: unknown) => {
       // 工程変更との行ロックの取り合いで打ち切られた場合は409にする。
