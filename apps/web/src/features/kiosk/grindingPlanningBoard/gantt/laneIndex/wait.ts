@@ -78,10 +78,22 @@ function pending(root: Tree, now: number) {
   return { head, candidate, mark, earliest };
 }
 
-function sources(board: Board, resource: string) {
-  const keys = new Set([resource]);
-  for (const key of keys) for (const source of board.lanes.get(key)!.upstream.keys()) keys.add(source);
-  return [...keys].map(key => board.lanes.get(key)!).sort((a, b) => board.stored(a.first!, b.first!));
+// Waits join lanes in both directions, so that a shared upstream is walked only once.
+function components(board: Board) {
+  const near = new Map([...board.lanes.keys()].map(key => [key, new Set<string>()]));
+  for (const [key, lane] of board.lanes) if (lane.tree) for (const source of lane.upstream.keys()) {
+    near.get(key)!.add(source);
+    near.get(source)!.add(key);
+  }
+  const groups = new Map<string, Lane[]>();
+  for (const resource of near.keys()) {
+    if (groups.has(resource)) continue;
+    const keys = new Set([resource]);
+    for (const key of keys) for (const next of near.get(key)!) keys.add(next);
+    const lanes = [...keys].map(key => board.lanes.get(key)!).sort((a, b) => board.stored(a.first!, b.first!));
+    for (const key of keys) groups.set(key, lanes);
+  }
+  return groups;
 }
 
 type State = {
@@ -272,6 +284,7 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
 
 export function reader(board: Board) {
   const cache = new Map<string, Read>(), complete = new Map<string, Read>();
+  let groups: Map<string, Lane[]> | undefined;
   return (resource: string, request: Request, stats: Stats) => {
     const target = board.lanes.get(resource);
     const bars: IndexedBar[] = [];
@@ -285,8 +298,8 @@ export function reader(board: Board) {
       if ('runs' in request) request.runs.push({ ...run, offset: 0 });
       else expand(target.machine, target.raw?.counting, run, 0, request, stats, bars);
     } else {
-      const lanes = sources(board, resource);
-      const key = JSON.stringify(lanes.map(lane => lane.machine.resource));
+      const lanes = (groups ??= components(board)).get(resource)!;
+      const key = lanes[0]!.machine.resource;
       if (!cache.has(key)) cache.set(key, traversal(lanes, board.now, stats, complete));
       cache.get(key)!(resource, request, stats, bars);
     }

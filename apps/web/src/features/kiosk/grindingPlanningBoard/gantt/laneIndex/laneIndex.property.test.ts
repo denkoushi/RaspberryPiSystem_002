@@ -395,6 +395,16 @@ it('bounds a waiting lane edit, two-day window and traversal through the tail', 
   }
 });
 
+it('walks an upstream shared by two waiting lanes only once', () => {
+  const options = waitingBoard(400);
+  const items = options.items.map((item, i) => i % 4 === 3 ? { ...item, effectiveResourceCd: '305' } : item);
+  const { index } = create({ ...options, items });
+  const read = (key: string) => index.slice(key, 0, index.size(key)).stats.dependencies;
+  const first = read('022');
+  expect(first).toBeGreaterThan(399);
+  expect(read('305')).toBeLessThan(first / 2);
+});
+
 it('rebuilds replaced lanes and ids within twice the node count of a fresh index', () => {
   const initial = create(waitingBoard(2000));
   const options = { ...initial.options, items: initial.options.items.map(item => ({ ...item })) };
