@@ -71,7 +71,7 @@ signage-daily-reboot.timer(火曜 3:00)  … 週次の再起動
 ### 3.4 自動復旧
 
 - watchdog(1 分ごと)は、`current.jpg` が 120 秒より古いときに、まず `signage-lite-update.service` を実行し、5 秒後もまだ古ければ `signage-lite.service` を再起動します。画像がまだない起動直後は何もしません。
-- 日次再起動は毎日 3:00 です。メモリの累積的な劣化を毎日リセットします。
+- 週次再起動は火曜 3:00 です。メモリの累積的な劣化を週1回リセットします。電源が切れていた回は、あとから行いません。
 - Ansible の配備のたびに、表示サービスと各タイマーを有効な状態に戻します(無効のまま残る状態を防ぐ)。
 
 根拠: `infrastructure/ansible/roles/signage/templates/`(`signage-update.sh.j2`、`signage-display.sh.j2`、`signage-lite.service.j2`、`signage-lite-update.timer.j2`、`signage-lite-watchdog.sh.j2`、`signage-lite-watchdog.timer.j2`、`signage-daily-reboot.timer.j2`、`signage-lite.tmpfiles.conf.j2`)、`infrastructure/ansible/roles/signage/tasks/main.yml`
@@ -106,7 +106,7 @@ sudo ./scripts/client/setup-signage-lite.sh <サーバーURL> <クライアン�
 - 画像取得、表示、更新タイマーの設定を端末に入れ、古い Chromium 方式のサイネージ(`signage-display.service`、`kiosk-browser.service`)を止めます。
 - 更新間隔は環境変数 `SIGNAGE_UPDATE_INTERVAL`(秒、既定 30)で変えられます。
 - 証明書の検証をやむを得ず省略するときだけ `SIGNAGE_ALLOW_INSECURE_TLS=true` を付けます。
-- このスクリプトは、画像の取得と表示の仕組みを入れるものです。watchdog と日次再起動は Ansible の配備で入ります。本番の端末は、Ansible の配備に統一してください。
+- このスクリプトは、画像の取得と表示の仕組みを入れるものです。watchdog と週次再起動は Ansible の配備で入ります。本番の端末は、Ansible の配備に統一してください。
 
 ### 5.3 サーバー側の設定(Pi5)
 

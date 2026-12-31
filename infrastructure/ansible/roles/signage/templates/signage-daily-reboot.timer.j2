@@ -5,7 +5,8 @@ After=network-online.target
 [Timer]
 # 毎週火曜の3時（深夜）に再起動
 OnCalendar=Tue *-*-* 03:00:00
-Persistent=true
+# 電源が切れていた回は、あとから再起動しない(起動し直した直後で不要。火曜以外にも再起動してしまう)
+Persistent=false
 
 [Install]
 WantedBy=timers.target
