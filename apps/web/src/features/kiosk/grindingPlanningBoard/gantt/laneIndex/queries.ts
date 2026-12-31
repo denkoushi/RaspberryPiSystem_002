@@ -20,6 +20,8 @@ const startsByLane = new WeakMap<Lane, { now: number; starts: Map<string, number
 export function queries(board: Board & { options: Options; groups: SeibanGroups }, read: ReturnType<typeof reader>) {
   const { options, lanes, now } = board;
   const columns = new Map<string, ReturnType<typeof column>>();
+  // A lane with waits also depends on its upstream lanes, so its starts belong to this version only.
+  const waitingStarts = new Map<string, Map<string, number>>();
   const rows = planningBoardSeibanRows(board.groups);
   const counters = () => ({ ...counts(), bars: 0 });
   let stats = counters();
@@ -68,12 +70,14 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
     const lane = lanes.get(key)!;
     const cached = startsByLane.get(lane);
     if (cached?.now === now) return cached.starts;
+    if (waitingStarts.has(key)) return waitingStarts.get(key)!;
     const starts = new Map<string, number>();
     for (const bar of get(key).starts()) if (bar.item.kind !== 'test') {
       const id = bar.item.fseiban;
       starts.set(id, Math.min(starts.get(id) ?? Infinity, planningBoardBarStart(bar)));
     }
-    if (!lane.tree?.waits) startsByLane.set(lane, { now, starts });
+    if (lane.tree?.waits) waitingStarts.set(key, starts);
+    else startsByLane.set(lane, { now, starts });
     return starts;
   }
   function resources() {

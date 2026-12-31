@@ -80,7 +80,7 @@ function deadlines(machine: Machine, meta: Meta, initial: number, stats: Cost) {
 
 export function blocks(lane: Lane, runs: Scheduled[], cost: () => Cost) {
   const { machine } = lane;
-  const limit = 2 ** Math.ceil(Math.log2(lane.tree!.size) / 2);
+  const limit = 2 ** Math.ceil(Math.log2(lane.tree?.size ?? 1) / 2);
   const result: ReturnType<typeof block>[] = [];
   function block(run: Scheduled, initial: number) {
     const { tree, offset, start, placed } = run;

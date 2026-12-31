@@ -505,6 +505,7 @@ it('handles mark-only rows, pending slots, mounted heads, exact breaks and empty
     { ...missing, itemId: 'missing' + i, fhincd: 'M' + i, alternateRank: i, originalDueDate: i % 2 ? '2026-12-21' : '2027-01-03' });
   compareQueries(create(board(mixed)));
   compareQueries(create(board([])));
+  compareQueries(create({ ...board([pending, { ...row(4, '022'), arrived: false }, row(5, '305')]), arrivalFilterEnabled: true }));
   compareQueries(create(board([{ ...row(0), isCompleted: true }])));
   const items = Array.from({ length: 128 }, (_, i) => ({ ...row(i), requiredMinutes: 15 + i % 3,
     originalDueDate: i % 3 ? '2026-12-27' : '2026-12-26' }));
