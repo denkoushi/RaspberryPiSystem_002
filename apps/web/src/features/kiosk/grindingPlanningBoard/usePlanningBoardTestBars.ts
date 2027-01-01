@@ -6,7 +6,7 @@ import { createKioskGrindingPlanningBoardTestBar, mutateKioskGrindingPlanningBoa
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
-import { latestItem } from './planningBoardLatestItem';
+import { completionAlreadyDone, latestBoardBar } from './planningBoardLatestItem';
 import { isOlderPlanningBoardRevision } from './planningBoardPageModel';
 import { isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
@@ -224,7 +224,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       setSelectedId(itemId);
     }, accept,
     create: async (resourceCd, minutes, after, partName = null) => {
-      after = after && (after.kind === 'test' ? latestBar(after) ?? after : latestItem(items, after));
+      after = after && latestBoardBar(items, latestBar, after);
       if (disabled || after?.kind !== 'test' && after?.standardHoursMissing || (after && isPendingPlanningTestBar(after))) return false;
       const id = ++pendingId.current;
       const lane = rankedLane(resourceCd);
@@ -301,7 +301,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     },
     complete: (shownItem, intent) => {
       const item = latestBar(shownItem) ?? shownItem;
-      if (item.isCompleted === (intent === 'complete')) return;
+      if (completionAlreadyDone(item, intent)) return;
       mutate(item, intent, saved => remember(saved, intent === 'complete' ? 'incomplete' : 'complete'));
     },
     setMount: (shownItem, mounted, mountedPalletNo) => {

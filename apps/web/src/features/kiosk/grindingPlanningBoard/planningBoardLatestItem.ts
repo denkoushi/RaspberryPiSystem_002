@@ -1,12 +1,17 @@
 import { useLatestCallback } from './gantt/useLatestCallback';
 
 import type { usePlanningBoardArrival } from './usePlanningBoardArrival';
-import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
+import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlanningBoardTestBar } from '@raspi-system/shared-types';
 import type { MutableRefObject } from 'react';
 
 /** The screen may be one change behind, so operations read the current record of the item it hands over. */
 export function latestItem<T extends { itemId: string }>(items: readonly GrindingPlanningBoardItem[], item: T): T {
   return (items.find(candidate => candidate.itemId === item.itemId) as T | undefined) ?? item;
+}
+
+export function latestBoardBar(items: readonly GrindingPlanningBoardItem[],
+  latestTestBar: ((bar: GrindingPlanningBoardTestBar) => GrindingPlanningBoardTestBar | undefined) | undefined, bar: GrindingPlanningBoardBar): GrindingPlanningBoardBar {
+  return bar.kind === 'test' ? latestTestBar?.(bar) ?? bar : latestItem(items, bar);
 }
 
 export function completionAlreadyDone(current: Pick<GrindingPlanningBoardItem, 'isCompleted' | 'completedOpNos'>, intent: 'complete' | 'incomplete', opNo?: number) {

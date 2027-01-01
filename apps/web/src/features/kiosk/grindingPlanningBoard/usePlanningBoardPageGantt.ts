@@ -14,7 +14,7 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { useAfterPlanningBoardSave } from './offline/useAfterPlanningBoardSave';
 import { useDeferredShelfReturn, type ShelfRestore } from './offline/useDeferredShelfReturn';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
-import { latestItem } from './planningBoardLatestItem';
+import { latestBoardBar } from './planningBoardLatestItem';
 import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, resourceOrderLimit, resourceRestore, resourceRestoreRequest, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { droppedOrder } from './planningBoardPlacements';
 import { enqueueOrder, movedLaneRevision, pinChange, placementWrites } from './planningBoardPlacementWrites';
@@ -150,7 +150,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   const reorderLane = (shownItem: GrindingPlanningBoardBar, shownTarget: GrindingPlanningBoardBar, placement: 'before' | 'after',
     fromShelf?: true, alternatingOnly = false) => {
     const [item, target] = [shownItem, shownTarget].map(bar =>
-      bar.kind === 'test' ? tests.latestBar?.(bar) ?? bar : latestItem(currentItemsRef.current, bar)) as [GrindingPlanningBoardBar, GrindingPlanningBoardBar];
+      latestBoardBar(currentItemsRef.current, tests.latestBar, bar)) as [GrindingPlanningBoardBar, GrindingPlanningBoardBar];
     const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
     if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return false;
     const { lane, alternating } = readLane(resource);
