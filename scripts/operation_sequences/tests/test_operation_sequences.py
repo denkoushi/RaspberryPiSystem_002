@@ -165,6 +165,9 @@ class RotationTest(unittest.TestCase):
             "製番ボード: 合格", "検査図面: まだ一度も流していない。", "自主検査: 点検中",
             "検査図面の測定の票: まだ一度も流していない。"])
         self.assertEqual(self.command("status", "--area", "self-inspection"), ["自主検査: 点検中"])
+        (self.state / "self-inspection" / "latest.txt").write_text("自主検査: 流せなかった\nfatal: x\n", encoding="utf-8")
+        self.assertEqual(self.command("status")[2], "自主検査: 流せなかった fatal: x")
+        self.assertEqual(self.command("status", "--area", "self-inspection"), ["自主検査: 流せなかった fatal: x"])
 
 
 class CheckTest(unittest.TestCase):

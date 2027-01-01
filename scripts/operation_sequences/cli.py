@@ -513,9 +513,13 @@ def check(state: Path, options) -> int:
     return code
 
 
-def status(state: Path) -> None:
+def status(state: Path, label: str = "", with_issues: bool = True) -> None:
     latest = state / "latest.txt"
-    print(latest.read_text(encoding="utf-8").strip() if latest.exists() else "まだ一度も流していない。")
+    empty = f"{label}: まだ一度も流していない。" if label else "まだ一度も流していない。"
+    # 流せなかった理由には改行が入るので、1 機能 1 行にして出す。
+    print(" ".join(latest.read_text(encoding="utf-8").split()) if latest.exists() else empty)
+    if not with_issues:
+        return
     for issue in read_issues(state):
         if issue["state"] == "open":
             steps = json.dumps(issue["steps"], ensure_ascii=False)
@@ -568,8 +572,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return gate(state, options)
     if options.command == "status" and not options.area:
         for area, (label, *_) in AREAS.items():
-            latest = area_state(state, area) / "latest.txt"
-            print(latest.read_text(encoding="utf-8").strip() if latest.exists() else f"{label}: まだ一度も流していない。")
+            status(area_state(state, area), label, with_issues=False)
         return 0
     if options.command == "run":
         options.ref = options.ref or "origin/main"
