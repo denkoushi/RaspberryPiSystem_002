@@ -36,6 +36,12 @@ const describeFailure = (error: unknown) => {
     ?? message.split('\n')[0]!.replace(/[0-9a-f-]{8,}|\d+/g, '#').slice(0, 120);
   return { rule, message: message.slice(0, 600) };
 };
+/** その通りの失敗にする断り。ランダムと再生で選び方を揃える。 */
+const firstUnknown = (judged: Judgement[]) => judged.find(verdict => !verdict.known);
+/** 版の古さの断りの失敗。反映の直前の点検は rule を比べるので、ランダムと再生で同じ値にする。 */
+const staleFailure = ({ shape, reasons }: Judgement) => ({
+  ...describeFailure(`決まりH[断られない]: ${shape} ${reasons.join('、')}`), rule: `決まりH[断られない] ${shape}`,
+});
 /** 不具合として台帳に載せるのは、決まりの判定とコードの例外だけ。用意の段階(手順が0)や接続切れなどは流せなかった扱い。 */
 const isDefect = (error: unknown, steps: unknown[]) => steps.length > 0 && (error instanceof TypeError || error instanceof RangeError
   || error instanceof ReferenceError || String(error instanceof Error ? error.message : error).includes('決まり'));
@@ -686,6 +692,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     let last: { error: unknown; steps: Step[] } | undefined;
     /** 決まり以外のエラー。last を上書きしない。 */
     let other: { error: unknown } | undefined;
+    /** 版の古さの断りで落ちた通り。再生と同じく1通りの最初の断りを採り、同じ形の中で手順が最短の物。 */
+    let refused: { verdict: Judgement; steps: Step[] } | undefined;
     let thrown = false;
     try {
       await fc.assert(fc.asyncProperty(fc.commands(commandArbitraries, { maxCommands: MAX_COMMANDS, size: 'max' }), commands => active = (async () => {
@@ -700,6 +708,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
             reverted.count++;
             if (known.progressItemIds.length) reverted.progress++;
             reverted.example ||= String(commands);
+          }
+          const first = firstUnknown(judged);
+          if (first && (!refused || (first.shape === refused.verdict.shape && steps.length < refused.steps.length))) {
+            refused = { verdict: first, steps: [...steps] };
           }
           for (const verdict of judged) {
             const key = JSON.stringify(verdict), row = stale.get(key);
@@ -729,8 +741,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         stale: unknown.reduce((sum, row) => sum + row.count, 0), interrupted: elapsed >= TIME_LIMIT_MS,
         // 打ち切った1通りの違反は fast-check が投げないので、thrown には頼らない。
         failure: last ? { ...describeFailure(last.error), steps: last.steps }
-          : unknown[0] ? { ...describeFailure(`決まりH[断られない]: ${unknown[0].shape} ${unknown[0].reasons.join('、')}`),
-            rule: `決まりH[断られない] ${unknown[0].shape}`, steps: unknown[0].steps } : null,
+          : refused ? { ...staleFailure(refused.verdict), steps: refused.steps } : null,
         error: other ? describeFailure(other.error).message : null });
     }
     if (!thrown && last) throw last.error;
@@ -743,9 +754,9 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       let ran: Step[] = [];
       try {
         const { judged } = await play(async t => { ran = t.executed; for (const [kind, values] of steps) await new Command(kind, values).run({}, t); });
-        const unknown = judged.find(verdict => !verdict.known);
-        if (unknown) throw new Error(`決まりH[断られない]: ${unknown.shape} ${unknown.reasons.join('、')}`);
-        emit({ type: 'replay', id, ok: true });
+        const unknown = firstUnknown(judged);
+        if (unknown) failed.push(id);
+        emit(unknown ? { type: 'replay', id, ok: false, ...staleFailure(unknown) } : { type: 'replay', id, ok: true });
       } catch (error) {
         failed.push(id);
         emit(isDefect(error, ran) ? { type: 'replay', id, ok: false, ...describeFailure(error) }
