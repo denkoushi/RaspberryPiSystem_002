@@ -7,10 +7,12 @@ const save = (sequence: number, item: string, from: string, to: string, extra: P
   moved: ['m' + sequence], anchors: [], lost: false, steps: { [item]: { from, to } }, waiting: [], ...extra });
 const refusal = (saves: Save[]): Refusal => ({
   op: { operationId: 'op5', originalId: 'op5', operationType: 'arrival', type: 'arrival', sequence: 5, moved: ['x'], anchors: ['a'] },
-  refs: [{ itemId: 'x', revision: 'r1', current: 'r3' }, { itemId: 'same', revision: 's', current: 's' }],
+  kind: '品', refs: [{ itemId: 'x', revision: 'r1', current: 'r3' }, { itemId: 'same', revision: 's', current: 's' }],
   saves, later: { succeeded: true, refusedIds: 1, dropped: false } });
 
 const afterLost = () => refusal([save(2, 'x', 'r1', 'r2', { lost: true }), save(3, 'x', 'r2', 'r3')]);
+const laneAfterLost = (): Refusal => ({ ...refusal([save(2, 'lane', 'l1', 'l2', { lost: true }), save(3, 'lane', 'l2', 'l3')]),
+  kind: '列', refs: [{ itemId: 'lane', revision: 'l1', current: 'l3' }] });
 const waited = [{ operationId: 'op5', waitsForLost: true }];
 const overtaken = () => refusal([save(6, 'x', 'r1', 'r2', { waiting: waited }), save(7, 'x', 'r2', 'r3', { waiting: waited })]);
 
@@ -38,7 +40,7 @@ const overtakeBreaks: Break[] = [
 ];
 
 describe('版の古さの断りの判定', () => {
-  describe.each([['応答を失った先の操作', afterLost, lostBreaks], ['追い越し', overtaken, overtakeBreaks]] as const)('%s', (known, make, breaks) => {
+  describe.each([['応答を失った先の操作', afterLost, lostBreaks], ['応答を失った先の操作(列の版)', laneAfterLost, lostBreaks], ['追い越し', overtaken, overtakeBreaks]] as const)('%s', (known, make, breaks) => {
     it('条件がそろえば既知', () => {
       expect(judgeStale(make())).toMatchObject({ known, reasons: [] });
     });
@@ -49,6 +51,17 @@ describe('版の古さの断りの判定', () => {
       expect(result.known).toBeNull();
       expect(result.reasons).not.toEqual([]);
     });
+  });
+
+  it('列の版では、追い越しの条件がそろっても既知にしない', () => {
+    expect(judgeStale({ ...overtaken(), kind: '列' })).toMatchObject({ known: null, reasons: expect.arrayContaining(['列の版の追い越しは既知にしない']) });
+  });
+
+  it('列の版を最初に変えた保存の応答が届いていれば、後の保存の応答を失っていても既知にしない', () => {
+    const record = laneAfterLost();
+    record.saves[0]!.lost = false;
+    record.saves[1]!.lost = true;
+    expect(judgeStale(record)).toMatchObject({ known: null, reasons: expect.arrayContaining(['1つ目の原因の応答は届いた']) });
   });
 
   it('目印どうしが共通なだけなら、追い越しは既知のまま', () => {

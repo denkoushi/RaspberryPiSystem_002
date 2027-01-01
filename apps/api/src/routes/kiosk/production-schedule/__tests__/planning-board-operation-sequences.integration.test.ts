@@ -565,7 +565,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       const elapsed = performance.now() - started;
       console.log(`並び=${stats.runs} ${JSON.stringify(stats.commands)} 保存=${stats.saves} 経過=${Math.round(elapsed / 1000)}秒 `
         + `毎分=${(stats.runs / elapsed * 60000).toFixed(1)}並び 古い形bulk=${stats.legacyBulk} 断られたenqueue=${stats.refusedEnqueues} やり直し=${stats.reapplied} 版の古さの断り=${JSON.stringify([...stale.values()])} `
-        + `既知として通した断り: ${(['応答を失った先の操作', '追い越し'] as const)
+        + `既知として通した断り: ${(['応答を失った先の操作', '応答を失った先の操作(列の版)', '追い越し'] as const)
           .map(kind => `${kind}=${[...stale.values()].filter(row => row.known === kind).reduce((sum, row) => sum + row.count, 0)}`).join(' ')}`);
       console.log(`既知として通した並びのずれ: 完了の戻し=${reverted.count}(うち工程の数も違った=${reverted.progress})${reverted.example ? ' 例: ' + reverted.example : ''}`);
     }

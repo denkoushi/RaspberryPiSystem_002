@@ -40,7 +40,7 @@ export const net = { offline: false, loseNext: false, holdNext: false,
 export const sent = new Map<string, Sent>();
 export const rejected: string[] = []; // サーバーが断った保存(版の古さの断りを除く)
 
-type Draft = Omit<Save, 'lost' | 'steps'> & { revisions: Record<string, string> };
+type Draft = Omit<Save, 'lost' | 'steps'> & { revisions: Record<string, string>; lanes: Record<string, string> };
 const drafts = new Map<string, Draft>(); // 送った操作
 const saves = new Map<string, Save>(); // 成功した保存(成功順)
 const lostReplies = new Set<string>(); // 保存は通ったのに、応答を端末へ渡さなかった操作
@@ -67,13 +67,17 @@ export function beginSend(op: any, type: string, queued: any[]) {
     moved: [...new Set<string>([...op.targetIds, ...refs.map(ref => ref.itemId)])],
     anchors: op.operationType === 'placements' ? op.payload.placements.flatMap((p: any) => [p.after, p.before]).filter((id: unknown) => id != null) : [],
     revisions: Object.fromEntries(refs.flatMap(ref => ref.itemRevision ? [[ref.itemId, ref.itemRevision]] : [])),
+    lanes: { ...op.payload.laneRevisions },
     waiting: queued.filter(o => o.sequence < op.sequence && o.firstSentAt == null)
       .map(o => ({ operationId: o.operationId, waitsForLost: waitsForLost(o.dependencyIds) })) });
 }
 
-const record = ({ revisions: _, ...draft }: Draft) => ({ ...draft, lost: lostReplies.has(draft.operationId) });
+const record = ({ revisions: _, lanes: __, ...draft }: Draft) => ({ ...draft, lost: lostReplies.has(draft.operationId) });
 
-function recordSave(id: string, reply: any) {
+/** サーバーの今の盤面。端末が最後に読んだ時と同じ要求で読む。 */
+const serverBoard = async (app: FastifyInstance) => (await app.inject({ method: 'GET', url: boardRequest.url, headers: boardRequest.headers })).json();
+
+function recordSave(id: string, reply: any, lanes?: { before: Record<string, string>; after: Record<string, string> }) {
   if (saves.has(id)) return; // 2回目の成功(台帳からの返事)
   const draft = drafts.get(id)!;
   // 完了の返事は items を持たず、品と版を直下に持つ。
@@ -81,17 +85,21 @@ function recordSave(id: string, reply: any) {
     const from = reply.previousItemRevisions?.[item.itemId] ?? draft.revisions[item.itemId];
     return item.itemRevision && from && from !== item.itemRevision ? [[item.itemId, { from, to: item.itemRevision }]] : [];
   }));
+  for (const [lane, to] of Object.entries(lanes?.after ?? {})) {
+    const from = lanes!.before[lane];
+    if (from && from !== to) steps[lane] = { from, to };
+  }
   saves.set(id, { ...record(draft), steps });
 }
 
-async function recordStale(app: FastifyInstance) {
+async function recordStale(app: FastifyInstance, kind: Refusal['kind']) {
   const draft = drafts.get(sending)!;
   const snapshot = [...saves.values()].map(save => ({ ...save, lost: lostReplies.has(save.operationId) }));
-  const board = await app.inject({ method: 'GET', url: boardRequest.url, headers: boardRequest.headers });
-  const current = new Map<string, string>(board.json().items.map((i: any) => [i.itemId, i.itemRevision]));
+  const board = await serverBoard(app);
+  const current = new Map<string, string>(kind === '列' ? Object.entries(board.laneRevisions) : board.items.map((i: any) => [i.itemId, i.itemRevision]));
   const { lost: _, ...op } = record(draft);
-  refusals.push({ op, saves: snapshot,
-    refs: Object.entries(draft.revisions).map(([itemId, revision]) => ({ itemId, revision, current: current.get(itemId) })) });
+  refusals.push({ op, kind, saves: snapshot,
+    refs: Object.entries(kind === '列' ? draft.lanes : draft.revisions).map(([itemId, revision]) => ({ itemId, revision, current: current.get(itemId) })) });
 }
 
 /** 1通りの最後に、断りの後の成り行きを埋める。 */
@@ -129,13 +137,18 @@ export function createAdapter(app: FastifyInstance, web: Record<string, any>, st
     const lose = save && net.loseNext, hold = save && net.holdNext;
     if (lose) net.loseNext = false;
     if (hold) net.holdNext = false;
+    // 列の版は品の返事に入らないので、応答を失うかもしれない保存の前後だけ盤面を読んで比べる。
+    const before = lose || hold ? (await serverBoard(app)).laneRevisions : undefined;
     const res = await app.inject({ method: request.method as 'PUT', url: request.url, headers, payload: body });
     if (request.method === 'GET' && res.statusCode === 200 && request.url.includes('grinding-planning-board')) boardRequest = request;
     if (save) {
       stats.saves++;
       if (request.url.includes('resource-order/bulk')) stats.legacyBulk++;
-      if (res.statusCode < 300) { sent.set(headers[key!]!, request); recordSave(headers[key!]!, res.json()); }
-      else if (res.statusCode === 409 && res.json().errorCode === 'STALE_PLANNING_BOARD_ITEM') await recordStale(app);
+      const stale = res.statusCode === 409 ? ({ STALE_PLANNING_BOARD_ITEM: '品', STALE_PLANNING_BOARD_LANE: '列' } as const)[res.json().errorCode as string] : undefined;
+      if (res.statusCode < 300) {
+        sent.set(headers[key!]!, request);
+        recordSave(headers[key!]!, res.json(), before && { before, after: (await serverBoard(app)).laneRevisions });
+      } else if (stale) await recordStale(app, stale);
       else rejected.push(`${request.url.split('/').pop()} ${res.statusCode} ${res.body.slice(0, 300)}`);
     }
     if (res.statusCode >= 500) console.log('5xx', request.method, request.url, res.body.slice(0, 500));
