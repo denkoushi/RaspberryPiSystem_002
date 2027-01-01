@@ -7,7 +7,7 @@ const order = (resourceCd = '021'): History => ({ kind: '並び', resourceCd });
 const board = (first: string[]) => ({
   lanes: { '021': first, '022': ['d'] } as Record<string, string[]>,
   items: Object.fromEntries(['a', 'b', 'c', 'd'].map(id => [id,
-    { itemRevision: 'r1', version: 1, alternateRank: 1, isCompleted: false, dueDate: '2026-11-10', detail: { minutes: 30 } } as Record<string, unknown>]))
+    { itemRevision: 'r1', version: 1, alternateRank: 1, isCompleted: false, dueDate: '2026-11-10', progress: { completed: 0, total: 1 }, detail: { minutes: 30 } } as Record<string, unknown>]))
 });
 const record = () => ({ history: [completion(true), order(), completion(false)], before: board(['a', 'b', 'c']),
   after: board(['b', 'a', 'c']), missing: [] as string[] });
@@ -32,7 +32,7 @@ const breaks: Break[] = [
 
 describe('完了の戻しによる並びのずれの判定', () => {
   it('条件がそろえば既知', () => {
-    expect(judgeOrder(record())).toEqual({ known: true, itemIds: ['a'], reasons: [] });
+    expect(judgeOrder(record())).toEqual({ known: true, itemIds: ['a'], reasons: [], progressItemIds: [] });
   });
 
   it.each(breaks)('%s → 既知にしない', (_, reason, change) => {
@@ -55,5 +55,13 @@ describe('完了の戻しによる並びのずれの判定', () => {
     const changed = record();
     Object.assign(changed.after.items.a!, { itemRevision: 'r2', version: 2, alternateRank: 9, arrived: null, orderPinned: false });
     expect(judgeOrder(changed)).toMatchObject({ known: true, reasons: [] });
+  });
+
+  it('工程の数だけの違いは既知のまま、違った棒を返す', () => {
+    const changed = record();
+    changed.after.items.b!.progress = { completed: 0, total: 2 };
+    expect(judgeOrder(changed)).toMatchObject({ known: true, reasons: [], progressItemIds: ['b'] });
+    changed.after.items.c!.dueDate = '2026-11-11';
+    expect(judgeOrder(changed)).toMatchObject({ known: false, reasons: [expect.stringContaining('値が違う: c.dueDate')] });
   });
 });

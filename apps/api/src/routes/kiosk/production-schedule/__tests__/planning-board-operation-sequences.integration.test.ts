@@ -52,8 +52,8 @@ let web: Record<string, any>;
 /** 版の古さ(STALE)の断りを判定の結果ごとに数える。最初の1件で止めず、最後に既知でない物があれば不合格にする。 */
 const stale = new Map<string, Judgement & { count: number; example: string }>();
 const stats = { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} as Record<string, number> };
-/** 完了の戻しの既知(reverted-completion.ts)で通した通りの数と、最初の例の操作列。 */
-const reverted = { count: 0, example: '' };
+/** 完了の戻しの既知(reverted-completion.ts)で通した通りの数、そのうち工程の数も違った数、最初の例の操作列。 */
+const reverted = { count: 0, progress: 0, example: '' };
 const realNow = Date.now.bind(Date);
 let clock = 0;
 
@@ -230,7 +230,7 @@ class Terminal {
     expect(await this.lost(), '決まりA[消えない]: 受け付けた操作がどこにも無い').toEqual([]);
   }
 
-  /** 戻り値は、決まりFを完了の戻しの既知として通したか。 */
+  /** 戻り値は、決まりFを完了の戻しの既知として通した時の判定。 */
   async finish() {
     const shownBoard = (await this.shown()).board, before = lanes(shownBoard);
     net.offline = net.loseNext = net.holdNext = false;
@@ -255,7 +255,7 @@ class Terminal {
     expect(data.operations.map((op: any) => [op.operationType, op.state, op.error]), '決まりC[送り切れる]: 待ちが残った').toEqual([]);
 
     stats.reapplied += (data.decisions ?? []).filter((d: any) => d.action === 'reapply').length;
-    const mine = fingerprint((await this.shown()).board), server = await getBoard(), truth = fingerprint(server);
+    const settled = (await this.shown()).board, mine = fingerprint(settled), server = await getBoard(), truth = fingerprint(server);
     expect(differences(mine, truth), '決まりD[端末とサーバーが一致]: 最後').toEqual([]);
 
     const byId = new Map<string, any>(server.items.map((i: any) => [i.itemId, i]));
@@ -270,6 +270,9 @@ class Terminal {
       missing: [...await this.lost(), ...[...droppedOperations, ...data.operations].map((op: any) => op.operationId)] });
     if (!order?.known) {
       expect(named(truth.lanes), `決まりF[見えていた並びが残る] ${order ? '既知にしない理由: ' + order.reasons.join('、') : ''}`).toEqual(named(before));
+    } else {
+      const progress = (board: any) => Object.fromEntries(board.items.map((i: any) => [i.itemId, i.progress]));
+      expect(progress(settled), '決まりD[端末とサーバーが一致]: 読み直した後の工程の数').toEqual(progress(server));
     }
 
     const saves = [...sent.values()];
@@ -279,7 +282,7 @@ class Terminal {
       expect(res.statusCode, `決まりG[2回送っても1回分]: ${request.url} ${res.body.slice(0, 300)}`).toBeLessThan(500);
     }
     expect(fingerprint(await getBoard()), '決まりG[2回送っても1回分]: 盤面が変わった').toEqual(truth);
-    return !!order?.known;
+    return order?.known ? order : undefined;
   }
 
   async dispose() {
@@ -519,7 +522,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       for (const step of steps) await step.run({}, t);
       console.log('決まった手順', steps.join(' → '));
       expect(t.accepted.size).toBe(5);
-      expect(await t.finish(), '決まった手順では既知を許さない').toBe(false);
+      expect(await t.finish(), '決まった手順では既知を許さない').toBeUndefined();
       expect(refusals).toEqual([]);
     } finally { await t.dispose(); }
   }, 120000);
@@ -527,7 +530,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
   it('自動で作る操作の並び', async () => {
     Object.assign(stats, { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} });
     stale.clear();
-    Object.assign(reverted, { count: 0, example: '' });
+    Object.assign(reverted, { count: 0, progress: 0, example: '' });
     const started = performance.now();
     let active: Promise<void> | undefined;
     try {
@@ -536,8 +539,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         const t = await terminal();
         try {
           await fc.asyncModelRun(() => ({ model: {}, real: t }), commands);
-          if (await t.finish()) {
+          const known = await t.finish();
+          if (known) {
             reverted.count++;
+            if (known.progressItemIds.length) reverted.progress++;
             reverted.example ||= String(commands);
           }
           for (const judged of closeRefusals(t.refused, (await t.outbox.read()).decisions ?? []).map(judgeStale)) {
@@ -553,7 +558,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         + `毎分=${(stats.runs / elapsed * 60000).toFixed(1)}並び 古い形bulk=${stats.legacyBulk} 断られたenqueue=${stats.refusedEnqueues} やり直し=${stats.reapplied} 版の古さの断り=${JSON.stringify([...stale.values()])} `
         + `既知として通した断り: ${(['応答を失った先の操作', '追い越し'] as const)
           .map(kind => `${kind}=${[...stale.values()].filter(row => row.known === kind).reduce((sum, row) => sum + row.count, 0)}`).join(' ')}`);
-      console.log(`既知として通した並びのずれ: 完了の戻し=${reverted.count}${reverted.example ? ' 例: ' + reverted.example : ''}`);
+      console.log(`既知として通した並びのずれ: 完了の戻し=${reverted.count}(うち工程の数も違った=${reverted.progress})${reverted.example ? ' 例: ' + reverted.example : ''}`);
     }
     expect([...stale.values()].filter(row => !row.known), '決まりH[断られない]: 原因が既知の条件に合わない、版の古さの断り').toEqual([]);
   }, 900000);

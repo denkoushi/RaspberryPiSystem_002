@@ -6,7 +6,11 @@
 export type History = { kind: '完了'; itemId: string; resourceCd: string; value: boolean } | { kind: '並び'; resourceCd: string };
 export type Shown = { lanes: Record<string, string[]>; items: Record<string, Record<string, unknown>> };
 
-const IGNORED = ['itemRevision', 'version', 'alternateRank'];
+/**
+ * progress(工程の数)は、並べ替えの保存の応答が読み込んだ列の行だけで数えるので、読み直すまで少ないことがある。画面では使っていない。
+ * 違った棒は progressItemIds で返し、読み直した後に端末とサーバーが一致することは呼ぶ側で確かめる。
+ */
+const IGNORED = ['itemRevision', 'version', 'alternateRank', 'progress'];
 const union = (a: object, b: object) => [...new Set([...Object.keys(a), ...Object.keys(b)])];
 
 /** undefined・null・無いキーを同じにして比べる形にする。 */
@@ -50,5 +54,6 @@ export function judgeOrder({ history, before, after, missing }: { history: Histo
     // 戻した棒が無い時は、除く物が無いので見ない(上の理由で既知にならない)。
     itemIds.length > 0 && lanes.some(([a, b]) => !same(others(a), others(b))) && '戻した棒を除いても並びが違う'
   ].filter((reason): reason is string => !!reason);
-  return { known: !reasons.length, itemIds, reasons };
+  const progressItemIds = Object.keys(before.items).filter(id => after.items[id] && !same(before.items[id]!.progress, after.items[id]!.progress));
+  return { known: !reasons.length, itemIds, reasons, progressItemIds };
 }
