@@ -750,6 +750,19 @@ it.each(['overrides', 'placements'] as const)('keeps read-only values that the %
   for (const scope of [base, other]) expect(bases[scopeKey(scope)].items[0]).toMatchObject({ ...read, ...saved });
 });
 
+it('does not let a placement renumber a lane ahead of an unsent pin in it', async () => {
+  const box = create();
+  const board = { ...base.board, items: ['a', 'b', 'c'].map(itemId => ({ itemId, itemRevision: 'r1', version: 1, effectiveResourceCd: 'x' })) } as unknown as Confirmed['board'];
+  const ref = (itemId: string) => ({ itemId, itemRevision: 'r1', overrideVersion: 1 });
+  await box.enqueue({ ...base, board, targetIds: ['a'], operationType: 'pins', payload: { sourceRevision: 'v1', items: [ref('a')], pinned: true } });
+  await box.enqueue({ ...base, board, targetIds: ['b'], operationType: 'placements',
+    payload: { placements: [{ resourceCd: 'x', after: null, before: 'c', items: [{ ...ref('b'), expectedMountedResourceCd: null }] }] } });
+  send.mockRejectedValue({ response: { status: 503 } });
+  await box.replay();
+  await box.replay();
+  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['pins']);
+});
+
 it('advances test-bar revisions shifted solely by a preceding relative reorder in a mixed lane', async () => {
   const box = create();
   const board = {

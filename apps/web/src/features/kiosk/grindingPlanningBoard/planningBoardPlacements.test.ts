@@ -188,6 +188,12 @@ it.each([404, 503])('only falls back after a missing route (%s)', async status =
   } finally { put.mockRestore(); }
 });
 
+it.each([null, 50, 1_000_000])('numbers an arriving bar that already sorts there only where the server does (behind %s)', rank => {
+  const rows = [bar('a', rank), bar('b', null, 'B')];
+  const move = { placements: [{ resourceCd: 'A', after: 'a', before: null, items: [{ ...ref('b'), expectedMountedResourceCd: null }] }] };
+  expect(projectPlacements(rows, [], move as Request).items.map(i => i.alternateRank)).toEqual([rank, rank === 1_000_000 ? expect.any(Number) : null]);
+});
+
 it.each(['unchanged', 'order', 'itemRevision', 'version'])('guards a queued order after placements when the lane changes (%s)', async change => {
   const saved = { ...bar('c', 1_000_000), version: 2, itemRevision: 'saved-c' };
   const rows = [items[0]!, items[1]!, saved];
