@@ -329,7 +329,7 @@ function matcher(routes) {
   };
 }
 
-// ログインで追い返された道を除いた画面の行(遅い設定では、追い返すまでに何秒も掛かる)
+// ログインへ追い返された管理画面の道を除いた画面の行(追い返すのは /admin だけ。遅い設定では、追い返すまでに何秒も掛かる)
 function visits(rows) {
   const pages = new Map();
   for (const row of rows.filter((r) => r.path)) {
@@ -339,7 +339,7 @@ function visits(rows) {
   }
   return [...pages.values()].flatMap((list) => list.filter((row, i) => {
     const next = list[i + 1];
-    return !(next?.path === '/login' && Date.parse(next.t) - Date.parse(row.t) < 30_000);
+    return !(/^\/admin(\/|$)/.test(row.path) && next?.path === '/login' && Date.parse(next.t) - Date.parse(row.t) < 30_000);
   }));
 }
 

@@ -116,7 +116,7 @@ const row = (sec, p, page = 1) => ({ t: at(sec), name: 'k', page, path: p });
 test('固定優先、ログインの追い返し、alias、一覧に無い道', () => {
   const routes = readRoutes(fixture());
   const report = buildCoverage(routes, [{ script: 'a-b', site: 1, rows: [
-    row(0, '/items/new'), row(1, '/spread'), row(2, '/login'), row(3, '/kiosk/const'), row(40, '/login'),
+    row(0, '/items/new'), row(1, '/admin/jig'), row(2, '/login'), row(3, '/kiosk/const'), row(4, '/login'),
     row(41, '/preview/tools'), row(42, '/preview'), row(43, '/edit'), row(44, '/sub/s/:id'),
     { t: '2027-01-01T15:00:00.000Z', name: 'k', api: 'POST /api/x', status: 201 },
   ] }]);
