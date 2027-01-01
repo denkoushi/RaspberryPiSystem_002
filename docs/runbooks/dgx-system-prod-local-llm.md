@@ -76,6 +76,7 @@ CP側は別の `DGX_BUSINESS_DEEPSEEK_SWITCH_ENABLED`。片側のみon、CP capa
    served nameは `system-prod-primary`。privateの8888は業務LAN/Piから遮断する。
    Spark 2の `/srv/dgx/system-prod/state/deepseek-v41/api-key` にprivateと異なる非空の業務API keyを0600で配置し、
    `API_KEY=1` とgateway/control-serverの `BUSINESS_DEEPSEEK_UPSTREAM_API_KEY` に安全に供給する。
+   2027-01-01 に鍵を替えた（3か所の一致と gateway / control への反映は確認済み）。1017 は停止中で未確認のため、次の初回の起動で、新しい鍵で通り、古い鍵では断られるか確かめる。
    secretはGit外のroot所有0600 storeへ置く。実機でログ本文抑止・分離を確認できるまで有効化しない。
    Spark 1の配置済みadapterから `BUSINESS_DEEPSEEK_SWITCH_ENABLED=true python3 /srv/dgx/system-prod/bin/business_tensorfold.py check`
    を実行し、共有準備検査の成功を確認する。この単発の検査以外は既定offを維持する。
