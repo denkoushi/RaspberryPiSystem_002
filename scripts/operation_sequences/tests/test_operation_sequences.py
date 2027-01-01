@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import subprocess
@@ -94,6 +95,76 @@ class ScheduleAndSummaryTest(unittest.TestCase):
         line = ledger.summary_line(records + [random_record(sha, 0, reason="時間切れ(15分)")], issues, sha, 5000, NOW)
         self.assertIn("不具合あり。流せなかった(時間切れ(15分))。点検中 4,120/5,000通り。", line)
         self.assertIn("未解決 1件: OPS-1「見えていた並びが残る」最短4手(完了→並べ替え→圏外→…)。", line)
+
+
+class RotationTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name).resolve()
+        patcher = mock.patch.object(cli, "handle_stop_signals")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def command(self, *argv):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(cli.main([*argv, "--state-dir", str(self.state)]), 0)
+        return output.getvalue().splitlines()
+
+    def rotate(self, times, idle=()):
+        flowed = []
+
+        def fake(own, options):
+            if options.area in idle:
+                return
+            flowed.append(options.area)
+            self.clock += 1
+            with (own / "runs.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"time": (NOW + timedelta(seconds=self.clock)).isoformat()}) + "\n")
+
+        with mock.patch.object(cli, "run", fake):
+            for _ in range(times):
+                self.command("run")
+        return flowed
+
+    clock = 0
+
+    def test_one_area_per_run_in_turn(self):
+        self.assertEqual(self.rotate(6), [*cli.AREAS, "planning-board", "inspection-drawing"])
+
+    def test_areas_with_nothing_to_flow_or_locked_are_passed_over(self):
+        idle = ("planning-board", "inspection-drawing")
+        self.assertEqual(self.rotate(3, idle), ["self-inspection", "measurement-sheet", "self-inspection"])
+        with (self.state / "measurement-sheet" / "lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.rotate(1, idle), ["self-inspection"])
+
+    def test_failing_replay_and_missing_test_do_not_stop_other_areas(self):
+        (self.state / "issues.json").write_text(json.dumps([{"id": "OPS-1", "steps": [], "state": "open",
+                                                             "rule": "r", "lastSha": "a"}]), encoding="utf-8")
+        flowed = []
+
+        def vitest(own, _repo, _variables, kind, _sha, options):
+            flowed.append((options.area, kind))
+            return [], "時間切れ", own / "x.log", None, 1
+
+        with mock.patch.object(cli, "prepare_repo", lambda own, _source: own), \
+                mock.patch.object(cli, "git", lambda *_args: "a" * 40 + "\n"), \
+                mock.patch.object(cli, "supports_sha", lambda _repo, _sha, area: area != "inspection-drawing"), \
+                mock.patch.object(cli, "run_vitest", vitest):
+            self.command("run")
+            self.command("run")
+        self.assertEqual(flowed, [("planning-board", "replay"), ("self-inspection", "random")])
+
+    def test_status_prints_one_line_per_area(self):
+        (self.state / "latest.txt").write_text("製番ボード: 合格\n", encoding="utf-8")
+        (self.state / "self-inspection").mkdir()
+        (self.state / "self-inspection" / "latest.txt").write_text("自主検査: 点検中\n", encoding="utf-8")
+        self.assertEqual(self.command("status"), [
+            "製番ボード: 合格", "検査図面: まだ一度も流していない。", "自主検査: 点検中",
+            "検査図面の測定の票: まだ一度も流していない。"])
+        self.assertEqual(self.command("status", "--area", "self-inspection"), ["自主検査: 点検中"])
 
 
 class CheckTest(unittest.TestCase):

@@ -1,5 +1,5 @@
 [Unit]
-Description=製番ボードの操作の組み合わせ試験を、終わって2分後にまた起こす
+Description=操作の組み合わせ試験を、終わって2分後にまた起こす
 
 [Timer]
 OnStartupSec=120

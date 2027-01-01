@@ -1,4 +1,4 @@
-"""run は 1 回ぶん(再生と、自動の 1 かたまり)だけ流して終わる。status は今の様子を出す。
+"""run は 1 機能の 1 回ぶん(再生と、自動の 1 かたまり)だけ流して終わる。status は今の様子を出す。
 check は指定の版を時間を決めて点検し、合格=0 / 不合格=1 / 流せなかった=2 で終わる。
 gate は反映の直前の点検。今の本番の版でも落ちる物を除き、新しい不合格=1 / 流せなかった=2 で終わる。"""
 
@@ -263,6 +263,10 @@ def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[d
     keep_log(log, bool(failures or reason or code))
 
 
+def area_state(state: Path, area: str) -> Path:
+    return state if area == DEFAULT_AREA else state / area  # 機能ごとに台帳を分ける
+
+
 def run(state: Path, options) -> None:
     label, sha = AREAS[options.area][0], ""
     try:
@@ -285,6 +289,29 @@ def run(state: Path, options) -> None:
     line = ledger.summary_line(read_records(state), read_issues(state), sha or "不明", options.target,
                                datetime.now(JST), label)
     write_atomic(state / "latest.txt", line + "\n")
+
+
+def run_next(state: Path, options) -> None:
+    """--area の無い run。記録の無い機能、次に最後の記録が古い機能の順に当たり、1 機能だけ流して終わる。
+    流す物が無い機能(記録が増えない)と、他で流している機能は、次の機能へ回す。"""
+    def last(area: str) -> str:
+        records = read_records(area_state(state, area))
+        return records[-1]["time"] if records else ""
+
+    for area in sorted(AREAS, key=last):  # 同じ時刻なら AREAS の順
+        own = area_state(state, area)
+        own.mkdir(parents=True, exist_ok=True)
+        with (own / "lock").open("w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            before = len(read_records(own))
+            one = copy.copy(options)
+            one.area = area
+            run(own, one)
+            if len(read_records(own)) > before:
+                return
 
 
 def random_until(own: Path, repo: Path, sha: str, issues: list[dict], history: list[dict], options, deadline,
@@ -423,7 +450,7 @@ def gate(state: Path, options) -> int:
             one.area = area
             now = time.monotonic()
             deadline = now + (options.minutes * 60 - (now - started)) / (len(present) - index)
-            long_term = state if area == DEFAULT_AREA else state / area
+            long_term = area_state(state, area)
             try:
                 failed, reason, lines = gate_area(gate_state, folder / area, long_term, repo, sha, base, one, deadline)
             except (NotRun, OSError, subprocess.TimeoutExpired) as error:
@@ -499,7 +526,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="operation-sequences", description=__doc__)
     parser.add_argument("command", choices=["run", "status", "check", "gate", "features"])
     parser.add_argument("--state-dir", type=Path, default=Path("~/.local/state/operation-sequences"))
-    parser.add_argument("--area", choices=sorted(AREAS), help="点検する機能(省略時は製番ボード。gate は全部)")
+    parser.add_argument("--area", choices=sorted(AREAS), help="点検する機能(省略時: run は順番に 1 機能、check は製番ボード、status と gate は全部)")
     parser.add_argument("--source", type=Path, help="run: origin の URL を読む元。check: この作業フォルダの今の中身を点検する")
     parser.add_argument("--ref", help="run: 流し続ける版(既定 origin/main)。check: この版を点検する。gate: 反映する版")
     parser.add_argument("--base", help="gate: 今の本番の版")
@@ -539,9 +566,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX)
             handle_stop_signals()
             return gate(state, options)
+    if options.command == "status" and not options.area:
+        for area, (label, *_) in AREAS.items():
+            latest = area_state(state, area) / "latest.txt"
+            print(latest.read_text(encoding="utf-8").strip() if latest.exists() else f"{label}: まだ一度も流していない。")
+        return 0
+    if options.command == "run":
+        options.ref = options.ref or "origin/main"
+        if not options.area:
+            handle_stop_signals()
+            run_next(state, options)
+            return 0
     options.area = options.area or DEFAULT_AREA
-    if options.area != DEFAULT_AREA:  # 機能ごとに台帳を分ける
-        state = state / options.area
+    state = area_state(state, options.area)
     if options.command == "status":
         status(state)
         return 0
@@ -554,7 +591,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         handle_stop_signals()
         if options.command == "check":
             return check(state, options)
-        options.ref = options.ref or "origin/main"
         run(state, options)
     return 0
 

@@ -13,9 +13,9 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 
 ## 使い方
 
-1. **長期の総点検**: `run`。timer で繰り返し、`main` を流し続ける。
+1. **長期の総点検**: `run`。timer で繰り返し、4機能の `main` を順番に流し続ける。
 2. **反映の前の点検**: `python3 -m scripts.operation_sequences.cli check --ref <SHA> --minutes 20`(作りかけのフォルダは `--source <フォルダ>`。未コミットの変更も込み)。台帳の全件を流し直してから、時間いっぱいランダムに流す。終了コードは合格=0、不合格=1、流せなかった=2。台帳に残っている不具合が直っていなければ不合格になる。
-3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける。`planning-board`(製番ボード、省略時)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
+3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける(省略時は、`run` が順番に1機能、`check` が製番ボード、`status` が4機能)。`planning-board`(製番ボード)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
 
 `check` は長期の台帳と記録を読むだけで、自分の分は `check/` の中に残す。`run` の回が流れている間は、終わるまで待つ。時間は目安で、1かたまりの準備の分だけ超えることがある。
 
@@ -40,14 +40,15 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 
 ## 動き
 
-- 起動1回につき、`origin/main` を取り直し、次を流して終わる。
+- 起動1回につき、1機能を選んで `origin/main` を取り直し、次を流して終わる。
   1. その版をまだ確かめていなければ、台帳の全件(解決済みも)の手順を流し直す。
   2. ランダムな組み合わせを1かたまり(8本、1本150秒。検査図面は検査の列のメモリの上限に掛かるので60秒)。版ごとに4,000通りまで続け、届いた後は1時間に1かたまり。
-- `main` に試験がまだ無い間は、`latest.txt` にそう書くだけで終わる。
+- `--area` の無い `run` は、記録の無い機能、次に `runs.jsonl` の最後の記録が古い機能を選ぶ。流す物が無い(版ごとの目標に届いて1時間たっていない、`main` に試験が無い)機能と、`check` などで流している機能は飛ばして次の機能へ進む。流し直しが失敗した回も記録に残るので、次の起動は別の機能になる。
+- `main` に試験がまだ無い機能は、`latest.txt` にそう書くだけ。
 
 ## 結果の見方
 
-状態の置き場は `~/.local/state/operation-sequences/`。
+状態の置き場は `~/.local/state/operation-sequences/`。下のファイルは機能ごとにあり、製番ボードは直下、他は機能名のフォルダの中。
 
 | ファイル | 中身 |
 |---|---|
@@ -71,7 +72,7 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 
 ## 動かし方・止め方
 
-- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`
+- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`(4機能を1行ずつ。`--area` を付けると、その機能の1行と未解決の手順)
 - 1回だけ流す: `python3 -m scripts.operation_sequences.cli run`
 - 続けて動かす: `scripts/operation_sequences` の写しを `~/tools/operation-sequences/scripts/` に置き、`systemd/` の2つを `~/.config/systemd/user/` へ写して `systemctl --user daemon-reload` と `systemctl --user enable --now operation-sequences.timer`
 - 止める: `systemctl --user disable --now operation-sequences.timer`(流している回も止めるなら `systemctl --user stop operation-sequences.service`)
