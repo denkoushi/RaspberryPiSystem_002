@@ -97,7 +97,7 @@ class ScheduleAndSummaryTest(unittest.TestCase):
 class CheckTest(unittest.TestCase):
     """検査の列は呼ばず、結果の行だけを差し替えて、終了コードと長期の台帳が変わらないことを見る。"""
 
-    def check(self, failure_in_random=None, reason=None, exit_code=0):
+    def check(self, failure_in_random=None, reason=None, exit_code=0, error=None):
         with tempfile.TemporaryDirectory() as folder:
             state, repo = Path(folder, "state"), Path(folder, "repo")
             test = repo / "apps/api" / cli.AREAS["planning-board"][1]
@@ -108,7 +108,7 @@ class CheckTest(unittest.TestCase):
             def fake(own, _repo, variables, kind, sha, options):
                 rows = [] if reason else [
                     {"type": kind, "seed": int(v["SEED"]), "runs": 1, "saves": 0, "commands": {},
-                     "failure": failure_in_random} for v in variables]
+                     "failure": failure_in_random, "error": error} for v in variables]
                 return rows, reason, own / "none.log", exit_code, 1
 
             def git(_repo, *args):
@@ -135,6 +135,22 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("不合格", text)
         self.assertIn("check/logs/none.log", text)
+
+    def test_errors_outside_the_rules_are_not_recorded_as_defects(self):
+        issues: list[dict] = []
+        ledger.record_failure(issues, failure(LONG), 1, "a" * 40, "t")
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            result = ([{"type": "replay", "id": "OPS-1", "error": "接続が切れた"}], None, state / "x.log", 1, 1)
+            with mock.patch.object(cli, "run_vitest", return_value=result), mock.patch.object(cli, "keep_log"):
+                self.assertFalse(cli.replay(state, state, "b" * 40, issues, None))
+            record = cli.read_records(state)[0]
+        self.assertEqual((issues[0]["state"], issues[0]["lastSha"], record["failed"]), ("open", "a" * 40, []))
+        self.assertIn("接続が切れた", record["reason"])
+        self.assertTrue(ledger.needs_replay([record], issues, "b" * 40))
+        code, text = self.check(error="接続が切れた", exit_code=1)
+        self.assertEqual(code, 2)
+        self.assertIn("流せなかった(決まり以外のエラー: 接続が切れた)", text)
 
     def test_replay_failing_outside_result_lines_is_recorded_and_goes_on(self):
         issues: list[dict] = []

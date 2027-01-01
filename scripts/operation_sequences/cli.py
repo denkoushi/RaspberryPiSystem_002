@@ -172,6 +172,11 @@ def broken_log(code: int | None, reason: str | None, failed: list, log: Path) ->
     return log.name if code and not reason and not failed else None
 
 
+def test_error(rows: list[dict]) -> str | None:
+    """試験の決まり以外で落ちた行は、台帳に載せず流せなかった理由にする。"""
+    return next((f"決まり以外のエラー: {row['error'][:200]}" for row in rows if row.get("error")), None)
+
+
 def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bool:
     groups = [issues[i::WRAPPERS] for i in range(min(WRAPPERS, len(issues)))]
     variables = [
@@ -181,6 +186,8 @@ def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bo
     ids = [item["id"] for item in issues]
     rows, reason, log, code, seconds = run_vitest(state, repo, variables, "replay", sha, options)
     now = datetime.now(JST).isoformat(timespec="seconds")
+    reason = reason or test_error(rows)
+    rows = [row for row in rows if not row.get("error")]
     for row in rows:
         ledger.record_replay(issues, row, sha, now)
     missing = len(set(ids) - {row["id"] for row in rows})
@@ -210,7 +217,7 @@ def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[d
     for row in failures:
         ledger.record_failure(issues, row["failure"], row["seed"], sha, now)
     missing = WRAPPERS - len({row["seed"] for row in rows})
-    reason = reason or (f"結果の行が {missing}/{WRAPPERS}本 出ない" if missing else None)
+    reason = reason or test_error(rows) or (f"結果の行が {missing}/{WRAPPERS}本 出ない" if missing else None)
     commands: dict[str, int] = {}
     for row in rows:
         for name, count in row["commands"].items():
@@ -343,7 +350,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | (0 if options.command == "check" else fcntl.LOCK_NB))
         except BlockingIOError:
             return 0
-        signal.signal(signal.SIGTERM, _stop)  # systemctl stop でも包みを消して終わる
+        for signum in (signal.SIGTERM, signal.SIGHUP):  # systemctl stop や端末の切断でも包みを消して終わる
+            signal.signal(signum, _stop)
         if options.command == "check":
             return check(state, options)
         options.ref = options.ref or "origin/main"

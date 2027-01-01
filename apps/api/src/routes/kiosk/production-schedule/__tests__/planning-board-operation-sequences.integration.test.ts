@@ -36,6 +36,9 @@ const describeFailure = (error: unknown) => {
     ?? message.split('\n')[0]!.replace(/[0-9a-f-]{8,}|\d+/g, '#').slice(0, 120);
   return { rule, message: message.slice(0, 600) };
 };
+/** 不具合として台帳に載せるのは、決まりの判定とコードの例外だけ。用意の段階(手順が0)や接続切れなどは流せなかった扱い。 */
+const isDefect = (error: unknown, steps: unknown[]) => steps.length > 0 && (error instanceof TypeError || error instanceof RangeError
+  || error instanceof ReferenceError || String(error instanceof Error ? error.message : error).includes('決まり'));
 
 const url = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 const original = process.env.DATABASE_URL, siteKey = 'opseq-' + randomUUID();
@@ -166,7 +169,7 @@ class Terminal {
     const outbox = { enqueue: (input: any) => (queued = this.outbox.enqueue(input)) };
     const enqueueWrite = (write: any) => web.enqueueLocal({ outbox, base: this.confirmed(view.base), local: write.localRequest, dueSource: 'excel',
       laneResources: write.laneResources, laneBaseline: write.laneBaseline ?? view.board.laneRevisions, laneKey: grindingPlanningBoardLaneKey,
-      itemIds: write.itemIds, staleError: () => new Error('stale lane'), isCurrent: () => true,
+      itemIds: write.itemIds, staleError: () => new Error('決まり[積める]: stale lane'), isCurrent: () => true,
       onSaved: () => write.onSaved?.({}, new Map()), onFailed: write.onFailed, onError: (error: unknown) => { failed = error; } });
     const writes = web.placementWrites(enqueueWrite, { current: view.board.items }, view.board.registeredFseibans ?? [], view.board.testBars ?? [],
       true, ['placements'], query, view.board);
@@ -568,8 +571,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     Object.assign(reverted, { count: 0, progress: 0, example: '' });
     const started = performance.now();
     let active: Promise<void> | undefined;
-    /** 最後に落ちた通り。fast-check は手順を縮めながら失敗を重ねるので、最後の物が最短。 */
+    /** 最後に決まりで落ちた通り。fast-check は手順を縮めながら失敗を重ねるので、最後の物が最短。 */
     let last: { error: unknown; steps: Step[] } | undefined;
+    /** 決まり以外のエラー。last を上書きしない。 */
+    let other: { error: unknown } | undefined;
     let thrown = false;
     try {
       await fc.assert(fc.asyncProperty(fc.commands(commandArbitraries, { maxCommands: MAX_COMMANDS, size: 'max' }), commands => active = (async () => {
@@ -587,16 +592,18 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           }
           for (const verdict of judged) {
             const key = JSON.stringify(verdict), row = stale.get(key);
-            stale.set(key, { ...verdict, count: (row?.count ?? 0) + 1, example: row?.example ?? String(commands), steps: row?.steps ?? [...steps] });
+            stale.set(key, { ...verdict, count: (row?.count ?? 0) + 1, example: row?.example ?? String(commands),
+              steps: row && row.steps.length <= steps.length ? row.steps : [...steps] });
           }
         } catch (error) {
-          last = { error, steps: [...steps] };
+          if (isDefect(error, steps)) last = { error, steps: [...steps] };
+          else other ??= { error };
           throw error;
         }
       })()), { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: TIME_LIMIT_MS, markInterruptAsFailure: false, endOnFailure: false });
     } catch (error) {
       thrown = true;
-      last ??= { error, steps: [] };
+      if (!last) other ??= { error };
       throw error;
     } finally {
       await active?.catch(() => undefined); // 時間切れで打ち切った1通りも、片付ける前に終わりを待つ
@@ -609,23 +616,29 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       const unknown = [...stale.values()].filter(row => !row.known);
       emit({ type: 'random', seed: SEED, runs: stats.runs, saves: stats.saves, commands: stats.commands, reverted: reverted.count,
         stale: unknown.reduce((sum, row) => sum + row.count, 0), interrupted: elapsed >= TIME_LIMIT_MS,
-        failure: thrown && last ? { ...describeFailure(last.error), steps: last.steps }
-          : unknown[0] ? { ...describeFailure(`決まりH[断られない]: ${unknown[0].shape} ${unknown[0].reasons.join('、')}`), steps: unknown[0].steps } : null });
+        // 打ち切った1通りの違反は fast-check が投げないので、thrown には頼らない。
+        failure: last ? { ...describeFailure(last.error), steps: last.steps }
+          : unknown[0] ? { ...describeFailure(`決まりH[断られない]: ${unknown[0].shape} ${unknown[0].reasons.join('、')}`),
+            rule: `決まりH[断られない] ${unknown[0].shape}`, steps: unknown[0].steps } : null,
+        error: other ? describeFailure(other.error).message : null });
     }
+    if (!thrown && last) throw last.error;
     expect([...stale.values()].filter(row => !row.known), '決まりH[断られない]: 原因が既知の条件に合わない、版の古さの断り').toEqual([]);
   }, 900000);
 
   it.skipIf(!REPLAY)('渡された手順の再生', async () => {
     const failed: string[] = [];
     for (const { id, steps } of REPLAY ?? []) {
+      let ran: Step[] = [];
       try {
-        const { judged } = await play(async t => { for (const [kind, values] of steps) await new Command(kind, values).run({}, t); });
+        const { judged } = await play(async t => { ran = t.executed; for (const [kind, values] of steps) await new Command(kind, values).run({}, t); });
         const unknown = judged.find(verdict => !verdict.known);
         if (unknown) throw new Error(`決まりH[断られない]: ${unknown.shape} ${unknown.reasons.join('、')}`);
         emit({ type: 'replay', id, ok: true });
       } catch (error) {
         failed.push(id);
-        emit({ type: 'replay', id, ok: false, ...describeFailure(error) });
+        emit(isDefect(error, ran) ? { type: 'replay', id, ok: false, ...describeFailure(error) }
+          : { type: 'replay', id, error: describeFailure(error).message });
       }
     }
     expect(failed, '再生で落ちた手順').toEqual([]);
