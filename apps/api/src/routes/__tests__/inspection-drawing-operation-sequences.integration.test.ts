@@ -1,6 +1,7 @@
 /**
  * 検査図面の「タブレットで図面を保存する」操作の組み合わせを、端末の本物の送信待ちと本物の API・DB で流す。
- * 編集画面の state と useTabletInspectionDrawingDraft の submit は React なので、この試験で同じ条件を書いている。
+ * 編集画面の state と useTabletInspectionDrawingDraft の submit と要確認の片付け(「最新に載せ替え」「下書きを捨てる」)は
+ * React なので、この試験で同じ条件を書いている。
  */
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -69,7 +70,7 @@ async function loadWeb() {
   const [outbox, save, numbering, data, connectivity, client, http] = await Promise.all(webPaths.map(path => import(path)));
   web = { outbox: outbox.tabletDrawingOutbox, revision: outbox.tabletDrawingRevision, conflict: outbox.tabletDrawingConflictMessage,
     retain: outbox.retainTabletDrawingOutbox, save: save.runInspectionDrawingCreateSave, point: numbering.templateItemToDrawingPoint,
-    storageKey: data.tabletDrawingStorageKey, connectivity, client, api: http.api };
+    storageKey: data.tabletDrawingStorageKey, latest: data.loadCurrentTabletDrawingTemplate, connectivity, client, api: http.api };
   web.api.defaults.adapter = adapter;
   web.retain();
 }
@@ -163,6 +164,33 @@ class Terminal {
     if (!submitted) throw new Error(`保存の入力が画面で断られた: ${message}`);
     if (accepted && !net.offline) await this.flush();
     return accepted;
+  }
+
+  /**
+   * 要確認の片付け。版がぶつかった改版の画面で「最新に載せ替え」か「下書きを捨てる」を押す
+   * (useTabletInspectionDrawingDraft の recovery)。圏外などで最新を読めなければ何も変えない。
+   */
+  private async recover(keepDraft: boolean, i: number) {
+    const conflicted = (await this.records())
+      .filter(r => r.status === 'needs_check' && r.base && r.reason?.startsWith(web.conflict))
+      .sort((a, b) => a.scannedAt.localeCompare(b.scannedAt));
+    const record = pick(conflicted, i);
+    if (!record) return false;
+    const known = new Set((await versions()).map(v => v.id));
+    const latest = await this.direct<any>(() => web.latest({ id: record.base.id }, identity.clientKey));
+    if (!latest || (keepDraft && !latest.isActive)) return false;
+    const key = record.clientRecordId;
+    const nextKey = web.storageKey(`draft:template:${latest.id}`, identity.clientKey);
+    if (keepDraft && key !== nextKey && (await this.records()).some(r => r.clientRecordId === nextKey && r.status !== 'sent')) return false;
+    await web.outbox.remove(key);
+    this.accepted.delete(key);
+    // 画面は最新の版の編集へ移る。
+    this.editors.delete(record.base.id);
+    this.editors.set(latest.id, { template: latest, seen: known });
+    if ((await this.records()).some(r => r.clientRecordId === key)) {
+      throw new Error('決まりF[片付けた要確認は端末に残らない]');
+    }
+    return true;
   }
 
   async flush() {
@@ -270,6 +298,10 @@ class Terminal {
         if (done) this.editors.delete(target.id);
         return !!done;
       }
+      case '最新に載せ替え':
+        return this.recover(true, i);
+      case '下書きを捨てる':
+        return this.recover(false, i);
     }
   }
 
@@ -317,7 +349,8 @@ class Terminal {
   }
 }
 
-const KINDS = ['新規保存', '開く', '改版', '資源追加', '圏外', '復帰', '応答を失う', '開き直し', '別の端末の改版', '工程の変更', '無効化', '有効化'] as const;
+const KINDS = ['新規保存', '開く', '改版', '資源追加', '圏外', '復帰', '応答を失う', '開き直し', '別の端末の改版', '工程の変更', '無効化', '有効化',
+  '最新に載せ替え', '下書きを捨てる'] as const;
 type Kind = typeof KINDS[number];
 let terminal: Terminal;
 const adapter = (config: any) => createAdapter(app, () => web.api, (saveId, send) => terminal.observe(saveId, send))(config);
@@ -398,6 +431,11 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     ['開いた後に別の端末が改版すると要確認', [['新規保存', [0, 0]], ['開く', [0]], ['別の端末の改版', [0, 0]], ['改版', [0, 0]]], { sent: 1, needs_check: 1 }],
     ['届かなかった保存の後に別の端末が改版すると要確認',
       [['新規保存', [0, 3]], ['応答を失う', [0, 1]], ['改版', [0, 1]], ['別の端末の改版', [0, 1]], ['復帰', []]], { sent: 1, needs_check: 1 }],
+    ['要確認を最新に載せ替えて保存し直すと送れる',
+      [['新規保存', [0, 0]], ['開く', [0]], ['別の端末の改版', [0, 0]], ['改版', [0, 0]], ['最新に載せ替え', [0]], ['改版', [0, 0]]], { sent: 2 }],
+    ['要確認の下書きを捨てると残らない',
+      [['新規保存', [0, 0]], ['開く', [0]], ['別の端末の改版', [0, 0]], ['改版', [0, 0]], ['圏外', []], ['下書きを捨てる', [0]], ['復帰', []],
+        ['下書きを捨てる', [0]]], { sent: 1 }],
     ['資源追加→まとめて改版→個別改版→工程の変更→無効化→有効化',
       [['新規保存', [0, 0]], ['資源追加', [0, 0]], ['改版', [0, 1]], ['改版', [0, 0]], ['工程の変更', [0]], ['無効化', [0]], ['有効化', [0]]], { sent: 3 }]
   ];

@@ -131,6 +131,12 @@ class CheckTest(unittest.TestCase):
         self.assertIn("今回の新しい物", text)
         self.assertEqual(self.check(reason="検査の列で流せない")[0], 2)
 
+    def test_every_area_has_a_replayable_test(self):
+        api = Path(__file__).resolve().parents[3] / "apps/api"
+        for area, (_, test, _) in cli.AREAS.items():
+            with self.subTest(area):
+                self.assertTrue(cli.supports((api / test).read_text(encoding="utf-8"), area))
+
     def test_each_area_uses_its_own_variables(self):
         marker = "INSPECTION_DRAWING_SEQUENCE_REPLAY OPSEQ_RESULT"
         self.assertTrue(cli.supports(marker, "inspection-drawing"))
