@@ -16,6 +16,7 @@ import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../../../../
 import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
 
 import { beginSend, closeRefusals, createAdapter, cutConnection, net, nextPage, openDB, refusals, rejected, resetDevice, sent } from './planning-board-operation-sequences.device.js';
+import { judgeOrder, type History } from './planning-board-operation-sequences.reverted-completion.js';
 import { judgeStale, type Judgement } from './planning-board-operation-sequences.stale.js';
 
 const positive = (value: string | undefined, fallback: number) => Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
@@ -51,6 +52,8 @@ let web: Record<string, any>;
 /** 版の古さ(STALE)の断りを判定の結果ごとに数える。最初の1件で止めず、最後に既知でない物があれば不合格にする。 */
 const stale = new Map<string, Judgement & { count: number; example: string }>();
 const stats = { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} as Record<string, number> };
+/** 完了の戻しの既知(reverted-completion.ts)で通した通りの数と、最初の例の操作列。 */
+const reverted = { count: 0, example: '' };
 const realNow = Date.now.bind(Date);
 let clock = 0;
 
@@ -70,12 +73,15 @@ const differences = (mine: ReturnType<typeof fingerprint>, server: ReturnType<ty
     .map(f => `${k.slice(-5)}.${f}: 端末=${mine.items[k]?.[f]} サーバー=${server.items[k]![f]}`)),
   ...resources.filter(cd => String(mine.lanes[cd]) !== String(server.lanes[cd])).map(cd => `${cd}の並び`)];
 const short = (item: any) => String(item.fhincd).slice(-5);
+const byItemId = (board: any) => new Map<string, any>(board.items.map((i: any) => [i.itemId, i]));
 
 class Terminal {
   outbox: any; latest: any;
   accepted = new Set<string>();
   moves = new Set<string>();
   refused: { operationId: string; originalOperationId?: string; reason: unknown }[] = [];
+  /** 受け付けた順の、完了と並びの変更。 */
+  history: History[] = [];
   intent = { completion: new Map<string, boolean>(), arrival: new Map<string, boolean>(), move: new Map<string, string>() };
   private running: Promise<void> | null = null;
   private stash: { board: any; saves: number } | null = null;
@@ -210,17 +216,23 @@ class Terminal {
     if (!net.offline) { await this.reload(); await this.sync(); }
   }
 
-  async checkNothingLost() {
+  /** 受け付けたのに、どこにも残っていない操作。 */
+  private async lost() {
     const data = await this.outbox.read();
     const known = new Set<string>(sent.keys());
     for (const list of [data.operations, data.decisions ?? [], this.refused]) {
       for (const op of list as any[]) { known.add(op.operationId); if (op.originalOperationId) known.add(op.originalOperationId); }
     }
-    expect([...this.accepted].filter(id => !known.has(id)), '決まりA[消えない]: 受け付けた操作がどこにも無い').toEqual([]);
+    return [...this.accepted].filter(id => !known.has(id));
   }
 
+  async checkNothingLost() {
+    expect(await this.lost(), '決まりA[消えない]: 受け付けた操作がどこにも無い').toEqual([]);
+  }
+
+  /** 戻り値は、決まりFを完了の戻しの既知として通したか。 */
   async finish() {
-    const before = lanes((await this.shown()).board);
+    const shownBoard = (await this.shown()).board, before = lanes(shownBoard);
     net.offline = net.loseNext = net.holdNext = false;
     await this.release();
     await this.deliver();
@@ -233,11 +245,12 @@ class Terminal {
     await this.checkNothingLost();
     expect(rejected, '決まりH[断られない]: 端末は1台なのに、サーバーが保存を断った').toEqual([]);
     const data = await this.outbox.read();
-    const dropped = [
+    const droppedOperations: any[] = [
       ...(data.decisions ?? []).filter((d: any) => d.action === 'cancel' || d.action === 'unconfirmed'),
       ...this.refused,
       ...data.operations.filter((op: any) => op.state === 'failed')
-    ].map((d: any) => ({ type: d.operationType, action: d.action, state: d.state, reason: d.reason ?? d.error }));
+    ];
+    const dropped = droppedOperations.map((d: any) => ({ type: d.operationType, action: d.action, state: d.state, reason: d.reason ?? d.error }));
     expect(dropped, '決まりB[取り下げが無い]: 端末は1台なのに取り下げ・拒否・失敗がある').toEqual([]);
     expect(data.operations.map((op: any) => [op.operationType, op.state, op.error]), '決まりC[送り切れる]: 待ちが残った').toEqual([]);
 
@@ -252,7 +265,12 @@ class Terminal {
     for (const [id, value] of this.intent.move) { want.push([short(byId.get(id)), '機械', value]); got.push([short(byId.get(id)), '機械', itemResource(byId.get(id))]); }
     expect(got, '決まりE[最後の意図が残る]').toEqual(want);
     const named = (order: Record<string, string[]>) => Object.fromEntries(Object.entries(order).map(([cd, list]) => [cd, list.map(id => short(byId.get(id)))]));
-    expect(named(truth.lanes), '決まりF[見えていた並びが残る]').toEqual(named(before));
+    const order = resources.every(cd => String(before[cd]) === String(truth.lanes[cd])) ? undefined : judgeOrder({ history: this.history,
+      before: { lanes: before, items: Object.fromEntries(byItemId(shownBoard)) }, after: { lanes: truth.lanes, items: Object.fromEntries(byId) },
+      missing: [...await this.lost(), ...[...droppedOperations, ...data.operations].map((op: any) => op.operationId)] });
+    if (!order?.known) {
+      expect(named(truth.lanes), `決まりF[見えていた並びが残る] ${order ? '既知にしない理由: ' + order.reasons.join('、') : ''}`).toEqual(named(before));
+    }
 
     const saves = [...sent.values()];
     for (const request of new Set([saves[0], saves[saves.length >> 1], saves[saves.length - 1]])) {
@@ -261,6 +279,7 @@ class Terminal {
       expect(res.statusCode, `決まりG[2回送っても1回分]: ${request.url} ${res.body.slice(0, 300)}`).toBeLessThan(500);
     }
     expect(fingerprint(await getBoard()), '決まりG[2回送っても1回分]: 盤面が変わった').toEqual(truth);
+    return !!order?.known;
   }
 
   async dispose() {
@@ -293,7 +312,7 @@ async function reorder(t: Terminal, a: number, b: number, after: boolean) {
     const placed = writes.drop(item, order, before, () => {}, () => {});
     if (placed !== undefined) return placed;
     return writes.place(bulkWrite(board, cd, order.itemIds, order.movedIds));
-  });
+  }, () => t.history.push({ kind: '並び', resourceCd: cd }));
   return `${short(item)}→${after ? '後' : '前'}${short(target)} ${result}`;
 }
 
@@ -327,7 +346,7 @@ async function move(t: Terminal, a: number, m: number, p: number, after: boolean
     scheduleSource: 'both', sourceRevision: board.sourceRevision, move: { ...request, expectedMountedResourceCd: item.mountedResourceCd ?? null },
     items: members.map((i: any) => ({ ...pin(i), ...web.pinChange(order, i.itemId) })) } },
   label: '資源CD', laneResources: [from, to], itemIds: order.itemIds, seibans: [...new Set(members.map((i: any) => i.fseiban))], order: true,
-  apply: (display: unknown) => display }, before[0]), ids => { t.intent.move.set(item.itemId, to); for (const id of ids) t.moves.add(id); });
+  apply: (display: unknown) => display }, before[0]), ids => { t.history.push({ kind: '並び', resourceCd: to }); t.intent.move.set(item.itemId, to); for (const id of ids) t.moves.add(id); });
   return `${short(item)} ${from}→${to}(${target ? (after ? '後' : '前') + short(target) : '末尾'}) ${result}`;
 }
 
@@ -341,7 +360,8 @@ async function dueOrder(t: Terminal, lane: number, num: number, turn: number) {
   const key = (i: any) => (Number(short(i)) * (num * 2 + 1) + turn * 7) % 101;
   const merged: string[] = web.mergeOrder(ids, [...bars].sort((x, y) => bandAt(x) - bandAt(y) || key(x) - key(y)).map(i => i.itemId));
   if (merged.every((id, i) => id === ids[i])) return '';
-  const result = await t.write(view, writes => writes.place(bulkWrite(board, cd, merged)));
+  const result = await t.write(view, writes => writes.place(bulkWrite(board, cd, merged)),
+    () => t.history.push({ kind: '並び', resourceCd: cd }));
   return `${cd} ${ids.length}本 ${result}`;
 }
 
@@ -358,7 +378,10 @@ async function toggle(t: Terminal, a: number, arrival: boolean) {
   }
   const complete = !item.isCompleted;
   const ok = await t.enqueue(view, { operationType: 'completion', payload: { ...common, omitLaneRevisions: true, rowId: item.sourceRowId,
-    expectedCompleted: item.isCompleted, intent: complete ? 'complete' : 'incomplete' } }, [item.itemId], () => t.intent.completion.set(item.itemId, complete));
+    expectedCompleted: item.isCompleted, intent: complete ? 'complete' : 'incomplete' } }, [item.itemId], () => {
+      t.history.push({ kind: '完了', itemId: item.itemId, resourceCd: itemResource(item), value: complete });
+      t.intent.completion.set(item.itemId, complete);
+    });
   return `${short(item)} 完了=${complete} ${ok ? 'ok' : '断り'}`;
 }
 
@@ -496,7 +519,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       for (const step of steps) await step.run({}, t);
       console.log('決まった手順', steps.join(' → '));
       expect(t.accepted.size).toBe(5);
-      await t.finish();
+      expect(await t.finish(), '決まった手順では既知を許さない').toBe(false);
       expect(refusals).toEqual([]);
     } finally { await t.dispose(); }
   }, 120000);
@@ -504,6 +527,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
   it('自動で作る操作の並び', async () => {
     Object.assign(stats, { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} });
     stale.clear();
+    Object.assign(reverted, { count: 0, example: '' });
     const started = performance.now();
     let active: Promise<void> | undefined;
     try {
@@ -512,7 +536,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         const t = await terminal();
         try {
           await fc.asyncModelRun(() => ({ model: {}, real: t }), commands);
-          await t.finish();
+          if (await t.finish()) {
+            reverted.count++;
+            reverted.example ||= String(commands);
+          }
           for (const judged of closeRefusals(t.refused, (await t.outbox.read()).decisions ?? []).map(judgeStale)) {
             const key = JSON.stringify(judged), row = stale.get(key);
             stale.set(key, { ...judged, count: (row?.count ?? 0) + 1, example: row?.example ?? String(commands) });
@@ -526,6 +553,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         + `毎分=${(stats.runs / elapsed * 60000).toFixed(1)}並び 古い形bulk=${stats.legacyBulk} 断られたenqueue=${stats.refusedEnqueues} やり直し=${stats.reapplied} 版の古さの断り=${JSON.stringify([...stale.values()])} `
         + `既知として通した断り: ${(['応答を失った先の操作', '追い越し'] as const)
           .map(kind => `${kind}=${[...stale.values()].filter(row => row.known === kind).reduce((sum, row) => sum + row.count, 0)}`).join(' ')}`);
+      console.log(`既知として通した並びのずれ: 完了の戻し=${reverted.count}${reverted.example ? ' 例: ' + reverted.example : ''}`);
     }
     expect([...stale.values()].filter(row => !row.known), '決まりH[断られない]: 原因が既知の条件に合わない、版の古さの断り').toEqual([]);
   }, 900000);
