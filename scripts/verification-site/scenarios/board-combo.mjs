@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, shownAim, shownReaction, undidFirst } from './board-combo-helpers.mjs';
+import { PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, selectReorderRef, shownAim, shownReaction, undidFirst } from './board-combo-helpers.mjs';
 import { BOARD, OUT, closeAll, closeOpen, finish, openDevice, outboxIds, overrideOf, pickRanked, showBoardList, siteOf, sql, step, until, waitLocalReady } from './lib.mjs';
 import { shot } from './review-lib.mjs';
 
@@ -375,7 +375,14 @@ async function rankOverrides(ids) {
   return new Map(rows.map(row => [row.itemKey, { ...row, specialDueExpiresAt: row.specialDueExpiresAt instanceof Date ? row.specialDueExpiresAt.toISOString() : (row.specialDueExpiresAt ?? null) }]));
 }
 async function reorderDrag(t) {
-  const c = await hit(t.key), r = await box(t.ref);
+  let c = await grab(t.key), r = await box(t.ref);
+  if (!r && C.rec?.a === '納期順' && C.rec.bAt) { // 1つ目の納期順で相手が画面の描く範囲の外へ出た。人も今の画面で相手を選ぶ
+    const bars = (await visibleMovableBars()).filter((b, i) => b.key === t.key || (i > 0 && !C.burn.has(b.key))), overrides = await rankOverrides(bars.map((b) => b.key));
+    const ref = selectReorderRef(bars.map((b) => ({ ...b, ...overrides.get(b.key) })), t.key);
+    if (!ref) throw new Gone('相手の棒が画面の外へ出て、選び直せる棒も無い');
+    t.ref = ref; console.log('     並べ替えの相手の棒が画面の外へ出たので、今の画面で選び直した');
+    c = await grab(t.key); r = await box(t.ref);
+  }
   if (!r) throw new Gone('棒が画面に無い');
   const { after, x, y } = reorderDropPoint(c, r);
   t.after = after;
@@ -821,7 +828,7 @@ const OPS = [
   { name: 'テスト棒の復元', cat: 'KG', undoLike: true, view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbRemove(t.id); await settle(); await until('消えた', async () => (await tbRow(t.id)).gone, Boolean, 20_000); }, run: (t) => { t.undoAt = Date.now(); return press(btn('↶ 戻す'), '↶ 戻す'); }, done: async (t) => !(await tbRow(t.id)).gone, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: 'テスト棒の完了取消', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'); await settle(); await until('完了', async () => (await tbRow(t.id)).done, Boolean, 20_000); }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '未完了に戻す' }), '帯の「未完了に戻す」'), done: async (t) => { const r = await tbRow(t.id); return !r.done && !r.gone; }, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: 'テスト棒の取り外し', cat: 'K', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbDoubleTap(t.id); await P().getByRole('dialog', { name: 'パレット番号' }).getByRole('button', { name: '閉じる' }).click({ timeout: 4000 }).catch(() => {}); await settle(); await until('取り付け', async () => (await tbRow(t.id)).mounted, Boolean, 20_000); }, run: async (t) => { await tbDoubleTap(t.id); }, done: async (t) => !(await tbRow(t.id)).mounted, after: async (t) => { await settle(); await tbClear(t.id); } },
-  { name: 'テスト棒の並べ替え', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).rank; }, run: async (t) => { const row = await tbRow(t.id), ref = (await movable(row.res, 'row', false)).find((b) => !C.burn.has(b.key)); if (!ref) throw new Gone('同じ機械に並べ替えの相手の棒が無い'); const c = await hit(`test:${t.id}`); await drag(c, { x: ref.x + 4, y: ref.y + ref.h / 2 }); }, done: async (t) => (await tbRow(t.id)).rank !== t.was, after: async (t) => { await settle(); await tbClear(t.id); } },
+  { name: 'テスト棒の並べ替え', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).rank; }, run: async (t) => { const row = await tbRow(t.id), c = await grab(`test:${t.id}`), ref = (await laneBars(row.res)).filter((b) => !b.key.startsWith('test:') && !b.pinned && !b.seg && !C.burn.has(b.key) && b.x > Math.max(c.x, 205) && b.x + b.w < 1850).sort((a, b) => a.x - b.x)[0]; if (!ref) throw new Gone('同じ機械に並べ替えの相手の棒が無い'); await drag(c, { x: ref.x + ref.w - 4, y: ref.y + ref.h / 2 }); }, done: async (t) => (await tbRow(t.id)).rank !== t.was, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: '一覧の行の並べ替え', cat: 'KG', view: 'list', pick: pickRowPair, run: (t) => rowDrag(t, 'before'), done: async (t) => { const [a, b] = await Promise.all([ovr(t.id), ovr(t.ref)]); return before({ [t.id]: a.rank, [t.ref]: b.rank }, t.id, t.ref); } },
   { name: '一覧の行の移動', cat: 'KG', view: 'list', pick: pickRowPair, run: (t) => rowDrag(t, 'pane'), done: async (t) => t.to && (await ovr(t.id)).res === t.to, after: (t) => C.burn.add(t.id) },
   { name: '加工時間の切替', cat: 'KG', view: 'single', pick: async () => ({}), run: async (t) => { const g = P().getByRole('group', { name: '所要時間の値' }); const own = (await g.getByRole('button', { name: /^独自の値/ }).getAttribute('aria-pressed')) === 'true'; t.want = own ? 'original' : 'own'; if (await OPS.find((o) => o.name === '加工時間の切替').done(t)) throw new NG('加工時間が切替後と同じ'); await press(g.getByRole('button', { name: own ? /^元の値/ : /^独自の値/ }), t.want === 'own' ? '独自の値' : '元の値'); }, done: async (t) => ((await sql('select source from "ProductionScheduleGrindingPlanningBoardResourceMinutesSource" where "csvDashboardId" = $1 and "siteKey" = $2 and "resourceCd" = $3', [DASH, C.site, C.lane]))[0]?.source ?? 'original') === t.want },
@@ -1014,7 +1021,7 @@ const R = { mode: MODE, delaySeconds: DELAY / 1000, started: new Date().toISOStr
 // 番号は最初の59操作の並びで固定(後から操作を足しても、既存の番号は変わらない。足した操作の番号は 10000 から)
 const N = OPS.length, N0 = 59, cid = (i, j) => (i < N0 && j < N0 ? i * N0 + j + 1 : 10000 + i * 100 + j), label = (id) => `C${String(id).padStart(4, '0')}`;
 /** 「続けて」の対象: 1つずつで ○ になった操作(ELIG=名,名 で差し替え) */
-const ELIG = new Set((ARG.ELIG ?? '完了,チップ完了,チップ取消,知らせの戻す,並べ替え,機械の移動,固定,固定の解除,段取り,取り外し,計時の移動,納期順,案の適用,稼働時間,休憩,品番の値,テスト棒作る,テスト棒の名前,テスト棒の時間,テスト棒の完了,テスト棒の投入,テスト棒の消去,テスト棒の復元,テスト棒の取り外し,片の分割,工程の分け,工程のまとめ,片の完了,片のまとめ,工程の✂,工程の完了,製番の表示,製番の順番,個別番号,一括の日付,一括の資源,同型機の追加,同型機の解除,納期の範囲,特別納期の今日中,特別納期の朝まで,特別納期の解除,全て解除,初工程の着,初工程の外,初工程の取消,組の登録').split(','));
+const ELIG = new Set((ARG.ELIG ?? '完了,チップ完了,チップ取消,知らせの戻す,並べ替え,機械の移動,固定,固定の解除,段取り,取り外し,計時の移動,納期順,案の適用,稼働時間,休憩,品番の値,テスト棒作る,テスト棒の名前,テスト棒の時間,テスト棒の完了,テスト棒の投入,テスト棒の消去,テスト棒の復元,テスト棒の取り外し,テスト棒の並べ替え,片の分割,工程の分け,工程のまとめ,片の完了,片のまとめ,工程の✂,工程の完了,製番の表示,製番の順番,個別番号,一括の日付,一括の資源,同型機の追加,同型機の解除,納期の範囲,特別納期の今日中,特別納期の朝まで,特別納期の解除,全て解除,初工程の着,初工程の外,初工程の取消,組の登録').split(','));
 /** 対象の組を、毎回同じ混ぜ方(番号の SHA-1 順)で並べ、SHARD=k/m の k 番目の分だけ取り、DONE の済みを除く */
 function cPlan() {
   const all = []; let outOfScope = 0;

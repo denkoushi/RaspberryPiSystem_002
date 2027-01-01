@@ -119,6 +119,15 @@ export function selectReorderPair(bars) {
   return null;
 }
 
+/** 動かす棒 key の相手を今の画面から選び直す。画面と DB で前後が同じ一番近い棒だけを選ぶ(動かす前から保存済みの順に見える相手だと、保存されなくても合格になる) */
+export function selectReorderRef(bars, key) {
+  const self = bars.find(b => b.key === key);
+  if (!self) return null;
+  const same = b => (b.x < self.x ? self.rank == null || b.rank < self.rank : self.rank != null && b.rank > self.rank);
+  return bars.filter(b => b !== self && !b.dragDisabled && b.rank != null && band(b) === band(self) && same(b))
+    .sort((a, b) => Math.abs(a.x - self.x) - Math.abs(b.x - self.x))[0]?.key ?? null;
+}
+
 export function reorderDropPoint(src, ref) {
   const after = src.x < ref.x;
   const x = ref.x + (after ? ref.w - 4 : Math.min(4, Math.max(1, ref.w / 4)));
