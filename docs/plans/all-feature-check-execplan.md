@@ -27,19 +27,19 @@
 
 ### 長期の全機能総点検
 
-- できた: 製番ボードだけ、PC が main を自分で流し続け、不具合の台帳を残す(`scripts/operation_sequences/`、使い方は `docs/guides/operation-sequence-check.md`)。
-- できた: 全機能の一覧と点検の状態(`cli features`、`docs/guides/feature-check-status.md`)。34機能のうち総当たり点検あり1、台本のみ26、点検なし7。「台本のみ」は台本があるという意味で、機能の全画面を通るとは限らず、今も合格するかは見ていない。
-- まだ: 製番ボード以外の総当たり点検。
+- できた: 製番ボードだけ(検査図面は手で流せるが、繰り返し実行には未登録)、PC が main を自分で流し続け、不具合の台帳を残す(`scripts/operation_sequences/`、使い方は `docs/guides/operation-sequence-check.md`)。
+- できた: 全機能の一覧と点検の状態(`cli features`、`docs/guides/feature-check-status.md`)。34機能のうち総当たり点検あり2、台本のみ25、点検なし7。検査図面の総当たりは「タブレットで図面を保存する」操作だけ。「台本のみ」は台本があるという意味で、機能の全画面を通るとは限らず、今も合格するかは見ていない。
+- まだ: 製番ボードと検査図面の保存以外の総当たり点検。
 
 ### 新規実装の反映前
 
-- できた: `python3 -m scripts.operation_sequences.cli check --ref <SHA>` を手で流せる(製番ボードだけ)。
+- できた: `python3 -m scripts.operation_sequences.cli check --ref <SHA>` を手で流せる(製番ボードと検査図面。`--area` で選ぶ)。
 - まだ: 反映の手順への組み込み(数分で流し、新しい不合格で止める)。
 
 ### 製番ボード・自主検査・検査図面の総点検
 
-- できた: 製番ボードを `--area planning-board` で指定して流せる。
-- まだ: 自主検査、検査図面。
+- できた: 製番ボードを `--area planning-board`、検査図面のタブレット保存を `--area inspection-drawing` で指定して流せる。
+- まだ: 自主検査。検査図面の測定の票(入力・確定・取消・編集の引き継ぎ)と、要確認の片付け。
 
 ## 完成条件(数の案)
 
@@ -80,7 +80,13 @@
 
 ## Plan of Work
 
-順番1では、画面の経路(`apps/web/src/App.tsx`)と API の登録(`apps/api/src/routes/`)を機能にまとめた一覧を `scripts/operation_sequences/` に置き、機能ごとに点検の有無を示す。経路や登録が増えて一覧に割り当てられていなければ分かるようにする。順番2と3の作り方は、順番1が終わった時にこの節へ書き足す。
+順番1では、画面の経路(`apps/web/src/App.tsx`)と API の登録(`apps/api/src/routes/`)を機能にまとめた一覧を `scripts/operation_sequences/` に置き、機能ごとに点検の有無を示す。経路や登録が増えて一覧に割り当てられていなければ分かるようにする。順番3の作り方は、順番2が終わった時にこの節へ書き足す。
+
+順番2は、機能ごとに API の結合試験を1組作り、`cli.py` の `AREAS` に足す。
+
+1. 検査図面のタブレット保存(端末の本物の送信待ちを使う)。
+2. 自主検査。永続の送信待ちが無く、下書きの自動保存は画面の部品の中にあるので、まず作業者と検査員の操作を本物の API・DB で組み合わせる(開始、担当者の確認、下書き、確定と訂正、検査員の再測定と判定、完了、応答を失う)。アプリのコードは変えない。画面の自動保存そのものは見ない。
+3. 検査図面の測定の票。
 
 ## Validation and Acceptance
 
