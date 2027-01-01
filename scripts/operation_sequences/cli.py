@@ -1,0 +1,345 @@
+"""run は 1 回ぶん(再生と、自動の 1 かたまり)だけ流して終わる。status は今の様子を出す。
+check は指定の版を時間を決めて点検し、合格=0 / 不合格=1 / 流せなかった=2 で終わる。"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Sequence
+
+from . import ledger
+
+JST = timezone(timedelta(hours=9))
+# 機能ごとの名前と試験(apps/api からの道)。機能を足す時はここに 1 行足す。
+AREAS = {
+    "planning-board": ("製番ボード", "src/routes/kiosk/production-schedule/__tests__/"
+                       "planning-board-operation-sequences.integration.test.ts"),
+}
+DEFAULT_AREA = "planning-board"
+SOURCE = Path("~/repo/RaspberryPiSystem_002")
+WRAPPERS = 8
+LOG_LIMIT = 200
+LOG_NAME = re.compile(r"^opseq-\d{8}-\d{6}-\d{6}-(random|replay)-[0-9a-f]{7}\.log$")
+# pc-kensa は、リポジトリに名前が出る環境変数が付いていると断るので、これだけを渡す。
+ENV_KEEP = ("HOME", "PATH", "SHELL", "TMPDIR", "USER", "LOGNAME", "TERM", "TZ", "LANG")
+
+
+class NotRun(Exception):
+    """流せなかった。合格にも不具合にも数えない。"""
+
+
+def git(repo: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=600)
+    if done.returncode:
+        raise NotRun(f"git {args[0]} が失敗: {done.stderr.strip()[-200:]}")
+    return done.stdout
+
+
+def write_atomic(path: Path, text: str) -> None:
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(text, encoding="utf-8")
+    os.replace(temp, path)
+
+
+def read_records(state: Path) -> list[dict]:
+    path = state / "runs.jsonl"
+    if not path.exists():
+        return []
+    records = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            records.append(json.loads(line))
+        except ValueError:  # 電源断で書きかけになった行
+            continue
+    return records
+
+
+def append_record(state: Path, **values) -> None:
+    record = {"time": datetime.now(JST).isoformat(timespec="seconds"), **values}
+    with (state / "runs.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def read_issues(state: Path) -> list[dict]:
+    path = state / "issues.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def prepare_repo(state: Path, source: Path) -> Path:
+    repo = state / "repo"
+    if not repo.exists():
+        url = git(source, "remote", "get-url", "origin").strip()
+        done = subprocess.run(["git", "clone", "--quiet", "--no-checkout", str(source), str(repo)],
+                              capture_output=True, text=True, timeout=600)
+        if done.returncode:
+            raise NotRun(f"clone が失敗: {done.stderr.strip()[-200:]}")
+        git(repo, "remote", "set-url", "origin", url)
+        git(repo, "checkout", "--quiet", "--detach")
+    for owner in (state, state / "check"):  # 前の回が途中で止められた時の、自分が書いた包み
+        remove_wrappers(owner)
+    if git(repo, "status", "--porcelain").strip():
+        raise NotRun(f"流す専用の clone が汚れている({repo})")
+    git(repo, "fetch", "--quiet", "origin")
+    return repo
+
+
+def supports(text: str) -> bool:
+    return "PLANNING_BOARD_SEQUENCE_REPLAY" in text and "OPSEQ_RESULT" in text
+
+
+def supports_sha(repo: Path, sha: str, area: str) -> bool:
+    done = subprocess.run(["git", "-C", str(repo), "show", f"{sha}:apps/api/{AREAS[area][1]}"],
+                          capture_output=True, text=True)
+    return not done.returncode and supports(done.stdout)
+
+
+def remove_wrappers(state: Path) -> None:
+    manifest = state / "wrappers.json"
+    if not manifest.exists():
+        return
+    for name in json.loads(manifest.read_text(encoding="utf-8")):
+        Path(name).unlink(missing_ok=True)
+    manifest.unlink()
+
+
+def write_wrappers(state: Path, repo: Path, variables: list[dict[str, str]], area: str) -> list[str]:
+    test = Path(AREAS[area][1])
+    folder = repo / "apps/api" / test.parent
+    names = [f"zz-opseq-{i}.integration.test.ts" for i in range(len(variables))]
+    write_atomic(state / "wrappers.json", json.dumps([str(folder / name) for name in names]))
+    for name, values in zip(names, variables):
+        lines = ["// scripts/operation_sequences が書いて、流した後に消すファイル。"]
+        lines += [f"process.env.PLANNING_BOARD_SEQUENCE_{key} = {json.dumps(value)};" for key, value in values.items()]
+        lines.append(f"await import('./{test.stem}.js');")
+        (folder / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return [f"{test.parent}/{name}" for name in names]
+
+
+def run_vitest(state: Path, repo: Path, variables: list[dict], kind: str, sha: str, options):
+    """包みをまとめて 1 回流す。戻り値は (結果の行, 流せなかった理由, ログ, かかった秒)。"""
+    env = {key: os.environ[key] for key in ENV_KEEP if key in os.environ}
+    env["HEAVY_RUN_TEST_DB"] = "1"
+    (state / "logs").mkdir(exist_ok=True)
+    log = state / "logs" / f"opseq-{datetime.now(JST):%Y%m%d-%H%M%S-%f}-{kind}-{sha[:7]}.log"
+    started, reason, timeout = time.monotonic(), None, options.chunk_timeout
+    try:
+        paths = write_wrappers(state, repo, variables, options.area)
+        command = ["pnpm", "exec", "vitest", "run", *paths, "--fileParallelism=true", f"--maxWorkers={WRAPPERS}"]
+        with log.open("wb") as stream:
+            process = subprocess.Popen(command, cwd=repo / "apps/api", env=env, stdout=stream,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                code = process.wait(timeout=timeout)
+            except BaseException as error:  # 時間切れと中断。自分が起こした組だけを止める
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                if not isinstance(error, subprocess.TimeoutExpired):
+                    raise
+                code, reason = None, f"時間切れ({timeout // 60}分)"
+    finally:
+        remove_wrappers(state)
+    rows = [] if code == 97 else ledger.parse_results(log.read_text(encoding="utf-8", errors="replace"))
+    rows = [row for row in rows if row["type"] == kind]
+    if code == 97:
+        reason = "検査の列で流せない(終了コード97)"
+    return rows, reason, log, code, round(time.monotonic() - started)
+
+
+def keep_log(log: Path, needed: bool) -> None:
+    if not needed:
+        log.unlink(missing_ok=True)
+    mine = sorted(path for path in log.parent.iterdir() if LOG_NAME.match(path.name))
+    for old in mine[:-LOG_LIMIT]:
+        old.unlink()
+
+
+def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bool:
+    groups = [issues[i::WRAPPERS] for i in range(min(WRAPPERS, len(issues)))]
+    variables = [
+        {"REPLAY": json.dumps([{"id": item["id"], "steps": item["steps"]} for item in group], ensure_ascii=False)}
+        for group in groups
+    ]
+    ids = [item["id"] for item in issues]
+    rows, reason, log, code, seconds = run_vitest(state, repo, variables, "replay", sha, options)
+    now = datetime.now(JST).isoformat(timespec="seconds")
+    for row in rows:
+        ledger.record_replay(issues, row, sha, now)
+    missing = len(set(ids) - {row["id"] for row in rows})
+    reason = reason or (f"再生の結果が {missing}/{len(ids)}件 出ない" if missing else None)
+    failed = [row["id"] for row in rows if not row["ok"]]
+    write_atomic(state / "issues.json", json.dumps(issues, ensure_ascii=False, indent=1))
+    append_record(state, sha=sha, kind="replay", runs=len(rows), ids=ids, failed=failed,
+                  passed=[row["id"] for row in rows if row["ok"]], ok=not failed and not reason,
+                  missing=missing, reason=reason, seconds=seconds)
+    keep_log(log, bool(failed or reason or code))
+    return not reason
+
+
+def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[dict], options) -> None:
+    used = {seed for record in records for seed in record.get("seeds", [])}
+    seeds: list[int] = []
+    while len(seeds) < WRAPPERS:
+        seed = random.SystemRandom().randrange(1, 2**31)
+        if seed not in used and seed not in seeds:
+            seeds.append(seed)
+    variables = [{"SEED": str(seed), "RUNS": "1000000", "TIME_LIMIT_MS": str(options.time_limit * 1000)} for seed in seeds]
+    rows, reason, log, code, seconds = run_vitest(state, repo, variables, "random", sha, options)
+    rows = [row for row in rows if row["seed"] in seeds]
+    now = datetime.now(JST).isoformat(timespec="seconds")
+    failures = [row for row in rows if row["failure"]]
+    for row in failures:
+        ledger.record_failure(issues, row["failure"], row["seed"], sha, now)
+    missing = WRAPPERS - len({row["seed"] for row in rows})
+    reason = reason or (f"結果の行が {missing}/{WRAPPERS}本 出ない" if missing else None)
+    commands: dict[str, int] = {}
+    for row in rows:
+        for name, count in row["commands"].items():
+            commands[name] = commands.get(name, 0) + count
+    write_atomic(state / "issues.json", json.dumps(issues, ensure_ascii=False, indent=1))
+    append_record(state, sha=sha, kind="random", seeds=seeds, runs=sum(row["runs"] for row in rows),
+                  saves=sum(row["saves"] for row in rows), commands=commands, ok=not failures and not reason,
+                  failures=len(failures), missing=missing, reason=reason, seconds=seconds)
+    keep_log(log, bool(failures or reason or code))
+
+
+def run(state: Path, options) -> None:
+    label, sha = AREAS[options.area][0], ""
+    try:
+        repo = prepare_repo(state, (options.source or SOURCE).expanduser())
+        sha = git(repo, "rev-parse", "--verify", f"{options.ref}^{{commit}}").strip()
+        if not supports_sha(repo, sha, options.area):
+            write_atomic(state / "latest.txt",
+                         f"{datetime.now(JST):%m/%d %H:%M} {label}: main にまだ試験が無い({sha[:7]})。\n")
+            return
+        git(repo, "checkout", "--quiet", "--detach", sha)
+        issues = read_issues(state)
+        flowed = True
+        if ledger.needs_replay(read_records(state), issues, sha):
+            flowed = replay(state, repo, sha, issues, options)
+        records = read_records(state)
+        if flowed and ledger.needs_chunk(records, sha, options.target, datetime.now(JST)):
+            chunk(state, repo, sha, issues, records, options)
+    except (NotRun, OSError, subprocess.TimeoutExpired) as error:
+        append_record(state, sha=sha, kind="none", runs=0, ok=False, reason=str(error), seconds=0)
+    line = ledger.summary_line(read_records(state), read_issues(state), sha or "不明", options.target,
+                               datetime.now(JST), label)
+    write_atomic(state / "latest.txt", line + "\n")
+
+
+def check(state: Path, options) -> int:
+    """指定の版を options.minutes 分ほど点検する。長期の台帳と記録は読むだけで、書くのは check/ の中。"""
+    own = state / "check"
+    own.mkdir(exist_ok=True)
+    started, before, sha, note = time.monotonic(), len(read_records(own)), "", ""
+    label = f"{AREAS[options.area][0]} 版の点検"
+    issues = read_issues(state)
+    seen = {issue["id"]: issue["lastSeen"] for issue in issues}
+    try:
+        if options.ref:
+            repo = prepare_repo(state, SOURCE.expanduser())
+            sha = git(repo, "rev-parse", "--verify", f"{options.ref}^{{commit}}").strip()
+            if not supports_sha(repo, sha, options.area):
+                raise NotRun(f"この版に試験が無い({sha[:7]})")
+            git(repo, "checkout", "--quiet", "--detach", sha)
+        else:
+            repo = Path(git(options.source.expanduser(), "rev-parse", "--show-toplevel").strip())
+            sha = git(repo, "rev-parse", "HEAD").strip()
+            remove_wrappers(own)
+            test = repo / "apps/api" / AREAS[options.area][1]
+            if not test.exists() or not supports(test.read_text(encoding="utf-8")):
+                raise NotRun(f"このフォルダに試験が無い({repo})")
+            note = "+未コミットの変更" if git(repo, "status", "--porcelain").strip() else ""
+        if issues:
+            replay(own, repo, sha, issues, options)
+        limit = options.time_limit
+        while True:  # 流し直しで時間を使い切っても、ランダムな分は 1 かたまり流す
+            left = options.minutes * 60 - (time.monotonic() - started)
+            options.time_limit = int(max(20, min(limit, left - 40)))
+            chunk(own, repo, sha, issues, read_records(state) + read_records(own), options)
+            # 結果が出ない回を繰り返しても意味が無いので止める。
+            if read_records(own)[-1]["reason"] or options.minutes * 60 - (time.monotonic() - started) < 60:
+                break
+    except (NotRun, OSError, subprocess.TimeoutExpired) as error:
+        append_record(own, sha=sha, kind="none", runs=0, ok=False, reason=str(error), seconds=0)
+    records = read_records(own)[before:]
+    failed = any(record.get("failed") or record.get("failures") for record in records)
+    reasons = [record["reason"] for record in records if record.get("reason")]
+    verdict, code = ("不合格", 1) if failed else (f"流せなかった({reasons[0]})", 2) if reasons else ("合格", 0)
+    runs = sum(record["runs"] for record in records if record["kind"] == "random")
+    again = sum(record["runs"] for record in records if record["kind"] == "replay")
+    print(f"{label}: {verdict}。版 {sha[:7] or '不明'}{note} で {runs:,}通り、台帳の流し直し {again}件。")
+    for issue in issues:
+        if issue["lastSeen"] != seen.get(issue["id"]):
+            known = "台帳にある物" if issue["id"] in seen else "今回の新しい物"
+            print(f"{ledger.describe_issue(issue)}({known}) 手順={json.dumps(issue['steps'], ensure_ascii=False)}")
+    return code
+
+
+def status(state: Path) -> None:
+    latest = state / "latest.txt"
+    print(latest.read_text(encoding="utf-8").strip() if latest.exists() else "まだ一度も流していない。")
+    for issue in read_issues(state):
+        if issue["state"] == "open":
+            steps = json.dumps(issue["steps"], ensure_ascii=False)
+            print(f"{ledger.describe_issue(issue)} 種={issue['seed']} 手順={steps}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="operation-sequences", description=__doc__)
+    parser.add_argument("command", choices=["run", "status", "check"])
+    parser.add_argument("--state-dir", type=Path, default=Path("~/.local/state/operation-sequences"))
+    parser.add_argument("--area", choices=sorted(AREAS), default=DEFAULT_AREA, help="点検する機能")
+    parser.add_argument("--source", type=Path, help="run: clone の元。check: この作業フォルダの今の中身を点検する")
+    parser.add_argument("--ref", help="run: 流し続ける版(既定 origin/main)。check: この版を点検する")
+    parser.add_argument("--minutes", type=int, help="check にかける時間(分)")
+    parser.add_argument("--target", type=int, default=4000, help="SHA ごとの目標の通り数")
+    parser.add_argument("--time-limit", type=int, default=150, help="包み 1 本の時間の上限(秒)")
+    parser.add_argument("--chunk-timeout", type=int, default=900, help="1 かたまりの時間切れ(秒)")
+    return parser
+
+
+def _stop(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    options = parser.parse_args(argv)
+    if options.command == "check" and (bool(options.source) == bool(options.ref) or not options.minutes):
+        parser.error("check には --source か --ref の一方と、--minutes が要る")
+    state = options.state_dir.expanduser().resolve()
+    if options.area != DEFAULT_AREA:  # 機能ごとに台帳を分ける
+        state = state / options.area
+    if options.command == "status":
+        status(state)
+        return 0
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "lock").open("w") as lock:
+        try:  # check は人が待っているので、run の回が終わるのを待つ
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if options.command == "check" else fcntl.LOCK_NB))
+        except BlockingIOError:
+            return 0
+        signal.signal(signal.SIGTERM, _stop)  # systemctl stop でも包みを消して終わる
+        if options.command == "check":
+            return check(state, options)
+        options.ref = options.ref or "origin/main"
+        run(state, options)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

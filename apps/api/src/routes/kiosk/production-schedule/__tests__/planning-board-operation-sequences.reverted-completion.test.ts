@@ -57,6 +57,27 @@ describe('完了の戻しによる並びのずれの判定', () => {
     expect(judgeOrder(changed)).toMatchObject({ known: true, reasons: [] });
   });
 
+  it('両側とも完了で画面側にだけ completedAt が無い → 既知のまま', () => {
+    const changed = record();
+    changed.before.items.d!.isCompleted = true;
+    Object.assign(changed.after.items.d!, { isCompleted: true, completedAt: '2027-01-01T00:00:00.000Z' });
+    expect(judgeOrder(changed)).toMatchObject({ known: true, reasons: [] });
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ['両側の時刻が違う', { isCompleted: true, completedAt: '2027-01-01T00:00:00.000Z' }, { isCompleted: true, completedAt: '2027-01-01T00:00:01.000Z' }],
+    ['サーバー側にだけ時刻が無い', { isCompleted: true, completedAt: '2027-01-01T00:00:00.000Z' }, { isCompleted: true }],
+    ['画面側が未完了', { isCompleted: false }, { isCompleted: true, completedAt: '2027-01-01T00:00:00.000Z' }],
+    ['サーバー側が未完了', { isCompleted: true }, { isCompleted: false, completedAt: '2027-01-01T00:00:00.000Z' }]
+  ])('completedAt の違い: %s → 既知にしない', (_, screen, server) => {
+    const changed = record();
+    Object.assign(changed.before.items.d!, screen);
+    Object.assign(changed.after.items.d!, server);
+    const result = judgeOrder(changed);
+    expect(result.known).toBe(false);
+    expect(result.reasons).toEqual([expect.stringContaining('d.completedAt')]);
+  });
+
   it('工程の数だけの違いは既知のまま、違った棒を返す', () => {
     const changed = record();
     changed.after.items.b!.progress = { completed: 0, total: 2 };

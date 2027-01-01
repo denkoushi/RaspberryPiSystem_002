@@ -1,0 +1,9 @@
+# 利用者用ユニットの見本。~/tools/operation-sequences に道具の写し(scripts/operation_sequences)を置いて使う。
+[Unit]
+Description=製番ボードの操作の組み合わせ試験(1回ぶん)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/tools/operation-sequences
+Environment=PATH=%h/.local/bin:%h/.local/opt/pnpm/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -m scripts.operation_sequences.cli run

@@ -24,7 +24,18 @@ const positive = (value: string | undefined, fallback: number) => Number.isInteg
 const SEED = positive(process.env.PLANNING_BOARD_SEQUENCE_SEED, 20270101);
 const RUNS = positive(process.env.PLANNING_BOARD_SEQUENCE_RUNS, 15);
 const MAX_COMMANDS = 12;
-const TIME_LIMIT_MS = 240_000;
+const TIME_LIMIT_MS = positive(process.env.PLANNING_BOARD_SEQUENCE_TIME_LIMIT_MS, 240_000);
+/** これがあると、自動で作る試験の代わりに渡された手順だけを流し直す(scripts/operation_sequences)。 */
+const REPLAY: { id: string; steps: Step[] }[] | undefined = process.env.PLANNING_BOARD_SEQUENCE_REPLAY
+  ? JSON.parse(process.env.PLANNING_BOARD_SEQUENCE_REPLAY) : undefined;
+/** 機械が読む結果を1件1行で出す。vitest が console の出力を隠しても残るように直接書く。 */
+const emit = (result: object) => process.stdout.write(`\nOPSEQ_RESULT ${JSON.stringify(result)}\n`);
+const describeFailure = (error: unknown) => {
+  const message = String(error instanceof Error ? error.message : error);
+  const rule = message.match(/決まり[^[\s]*\[[^\]]+\]/)?.[0]
+    ?? message.split('\n')[0]!.replace(/[0-9a-f-]{8,}|\d+/g, '#').slice(0, 120);
+  return { rule, message: message.slice(0, 600) };
+};
 
 const url = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 const original = process.env.DATABASE_URL, siteKey = 'opseq-' + randomUUID();
@@ -51,7 +62,7 @@ let drain: () => Promise<unknown>;
 let web: Record<string, any>;
 
 /** 版の古さ(STALE)の断りを判定の結果ごとに数える。最初の1件で止めず、最後に既知でない物があれば不合格にする。 */
-const stale = new Map<string, Judgement & { count: number; example: string }>();
+const stale = new Map<string, Judgement & { count: number; example: string; steps: Step[] }>();
 const stats = { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} as Record<string, number> };
 /** 完了の戻しの既知(reverted-completion.ts)で通した通りの数、そのうち工程の数も違った数、最初の例の操作列。 */
 const reverted = { count: 0, progress: 0, example: '' };
@@ -89,6 +100,8 @@ class Terminal {
   refused: { operationId: string; originalOperationId?: string; reason: unknown }[] = [];
   /** 受け付けた順の、完了と並びの変更。 */
   history: History[] = [];
+  /** 実際に実行した操作。落ちた操作まで入る。 */
+  executed: Step[] = [];
   intent = { completion: new Map<string, boolean>(), arrival: new Map<string, boolean>(), move: new Map<string, string>() };
   private running: Promise<void> | null = null;
   private stash: { board: any; saves: number } | null = null;
@@ -302,6 +315,7 @@ class Terminal {
 
 /* ---- 操作 ---- */
 type Kind = '並べ替え' | '移動' | '納期順' | '完了' | '着' | '圏外' | '復帰' | '応答を失う' | '応答を止める' | '放す' | '読み直し' | '遅い読み直し' | '遅い盤面が届く' | '開き直し' | '保存の接続が切れる' | '時刻';
+type Step = [Kind, number[]];
 
 const at = <T>(list: readonly T[], n: number): T | undefined => list.length ? list[n % list.length] : undefined;
 const openItems = (board: any) => board.items.filter((i: any) => !i.isCompleted);
@@ -400,6 +414,7 @@ class Command implements AsyncCommand<object, Terminal> {
   constructor(readonly kind: Kind, readonly n: readonly number[] = []) {}
   check() { return true; }
   async run(_: object, t: Terminal) {
+    t.executed.push([this.kind, [...this.n]]);
     const [a = 0, b = 0, c = 0, d = 0] = this.n;
     let done = true;
     const named = async (work: Promise<string>) => { this.detail = await work; done = !!this.detail; };
@@ -460,6 +475,16 @@ async function terminal() {
   expect(board.items.filter((i: any) => !i.isFirstProcess)).toHaveLength(priorRows.length);
   expect(plain, '決まり[種データ]: 戻した直後の盤面が種データと違う').toEqual(seeded);
   return new Terminal(board);
+}
+
+/** 端末の用意・操作・最後の確かめ・版の古さの断りの判定・後片付け。自動で作る試験と再生で共用する。 */
+async function play(act: (t: Terminal) => Promise<unknown>) {
+  const t = await terminal();
+  try {
+    await act(t);
+    const known = await t.finish();
+    return { known, judged: closeRefusals(t.refused, (await t.outbox.read()).decisions ?? []).map(judgeStale) };
+  } finally { await t.dispose(); }
 }
 
 describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pathname)))('planning board operation sequences (dedicated PostgreSQL)', () => {
@@ -524,7 +549,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     process.env.DATABASE_URL = original;
   }, 60000);
 
-  it('決まった手順: 並べ替え→圏外→移動→納期順→復帰→開き直し→完了→着', async () => {
+  it.skipIf(REPLAY)('決まった手順: 並べ替え→圏外→移動→納期順→復帰→開き直し→完了→着', async () => {
     const t = await terminal();
     const steps = [new Command('並べ替え', [0, 1, 0]), new Command('圏外'), new Command('移動', [3, 0, 2, 0]), new Command('納期順', [2, 3, 1]),
       new Command('復帰'), new Command('開き直し'), new Command('完了', [5]), new Command('着', [7])];
@@ -537,30 +562,42 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     } finally { await t.dispose(); }
   }, 120000);
 
-  it('自動で作る操作の並び', async () => {
+  it.skipIf(REPLAY)('自動で作る操作の並び', async () => {
     Object.assign(stats, { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} });
     stale.clear();
     Object.assign(reverted, { count: 0, progress: 0, example: '' });
     const started = performance.now();
     let active: Promise<void> | undefined;
+    /** 最後に落ちた通り。fast-check は手順を縮めながら失敗を重ねるので、最後の物が最短。 */
+    let last: { error: unknown; steps: Step[] } | undefined;
+    let thrown = false;
     try {
       await fc.assert(fc.asyncProperty(fc.commands(commandArbitraries, { maxCommands: MAX_COMMANDS, size: 'max' }), commands => active = (async () => {
         stats.runs++;
-        const t = await terminal();
+        let steps: Step[] = [];
         try {
-          await fc.asyncModelRun(() => ({ model: {}, real: t }), commands);
-          const known = await t.finish();
+          const { known, judged } = await play(t => {
+            steps = t.executed;
+            return fc.asyncModelRun(() => ({ model: {}, real: t }), commands);
+          });
           if (known) {
             reverted.count++;
             if (known.progressItemIds.length) reverted.progress++;
             reverted.example ||= String(commands);
           }
-          for (const judged of closeRefusals(t.refused, (await t.outbox.read()).decisions ?? []).map(judgeStale)) {
-            const key = JSON.stringify(judged), row = stale.get(key);
-            stale.set(key, { ...judged, count: (row?.count ?? 0) + 1, example: row?.example ?? String(commands) });
+          for (const verdict of judged) {
+            const key = JSON.stringify(verdict), row = stale.get(key);
+            stale.set(key, { ...verdict, count: (row?.count ?? 0) + 1, example: row?.example ?? String(commands), steps: row?.steps ?? [...steps] });
           }
-        } finally { await t.dispose(); }
+        } catch (error) {
+          last = { error, steps: [...steps] };
+          throw error;
+        }
       })()), { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: TIME_LIMIT_MS, markInterruptAsFailure: false, endOnFailure: false });
+    } catch (error) {
+      thrown = true;
+      last ??= { error, steps: [] };
+      throw error;
     } finally {
       await active?.catch(() => undefined); // 時間切れで打ち切った1通りも、片付ける前に終わりを待つ
       const elapsed = performance.now() - started;
@@ -569,7 +606,28 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         + `既知として通した断り: ${(['応答を失った先の操作', '応答を失った先の操作(列の版)', '追い越し'] as const)
           .map(kind => `${kind}=${[...stale.values()].filter(row => row.known === kind).reduce((sum, row) => sum + row.count, 0)}`).join(' ')}`);
       console.log(`既知として通した並びのずれ: 完了の戻し=${reverted.count}(うち工程の数も違った=${reverted.progress})${reverted.example ? ' 例: ' + reverted.example : ''}`);
+      const unknown = [...stale.values()].filter(row => !row.known);
+      emit({ type: 'random', seed: SEED, runs: stats.runs, saves: stats.saves, commands: stats.commands, reverted: reverted.count,
+        stale: unknown.reduce((sum, row) => sum + row.count, 0), interrupted: elapsed >= TIME_LIMIT_MS,
+        failure: thrown && last ? { ...describeFailure(last.error), steps: last.steps }
+          : unknown[0] ? { ...describeFailure(`決まりH[断られない]: ${unknown[0].shape} ${unknown[0].reasons.join('、')}`), steps: unknown[0].steps } : null });
     }
     expect([...stale.values()].filter(row => !row.known), '決まりH[断られない]: 原因が既知の条件に合わない、版の古さの断り').toEqual([]);
+  }, 900000);
+
+  it.skipIf(!REPLAY)('渡された手順の再生', async () => {
+    const failed: string[] = [];
+    for (const { id, steps } of REPLAY ?? []) {
+      try {
+        const { judged } = await play(async t => { for (const [kind, values] of steps) await new Command(kind, values).run({}, t); });
+        const unknown = judged.find(verdict => !verdict.known);
+        if (unknown) throw new Error(`決まりH[断られない]: ${unknown.shape} ${unknown.reasons.join('、')}`);
+        emit({ type: 'replay', id, ok: true });
+      } catch (error) {
+        failed.push(id);
+        emit({ type: 'replay', id, ok: false, ...describeFailure(error) });
+      }
+    }
+    expect(failed, '再生で落ちた手順').toEqual([]);
   }, 900000);
 });

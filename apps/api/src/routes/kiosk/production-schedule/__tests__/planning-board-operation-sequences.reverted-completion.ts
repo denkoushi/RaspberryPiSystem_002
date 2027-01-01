@@ -20,6 +20,10 @@ const plain = (value: unknown): unknown => Array.isArray(value) ? value.map(plai
     : value ?? null;
 const same = (a: unknown, b: unknown) => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 
+/** 画面は完了の時刻を入れず、読み直した時にサーバーが付ける。両側とも完了で画面側にだけ無い場合は差にしない。 */
+const awaitsCompletedAt = (key: string, screen: Record<string, unknown>, server: Record<string, unknown>) =>
+  key === 'completedAt' && screen.isCompleted === true && server.isCompleted === true && screen.completedAt == null;
+
 /** 完了 → その機械の並び → 戻し、がこの順にある棒。 */
 function revertedItems(history: History[]) {
   const stages = new Map<string, { itemId: string; resourceCd: string; reordered: boolean }>(), found = new Set<string>();
@@ -42,7 +46,7 @@ export function judgeOrder({ history, before, after, missing }: { history: Histo
   const values = union(before.items, after.items).flatMap(id => {
     const a = before.items[id], b = after.items[id];
     if (!a || !b) return [`${id}の有無`];
-    return union(a, b).filter(key => !IGNORED.includes(key) && !(key === 'orderPinned' ? !!a[key] === !!b[key] : same(a[key], b[key])))
+    return union(a, b).filter(key => !IGNORED.includes(key) && !awaitsCompletedAt(key, a, b) && !(key === 'orderPinned' ? !!a[key] === !!b[key] : same(a[key], b[key])))
       .map(key => `${id}.${key}`);
   });
   const others = (lane: string[]) => lane.filter(id => !itemIds.includes(id));
