@@ -1235,7 +1235,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       await waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(1));
       expect(mocks.pieceCompletion).toHaveBeenCalledTimes(1);
       expect(report).toHaveBeenCalledWith('complete', data.items[0], expect.anything());
-      expect(within(screen.getByTestId('planning-board-item-piece:0')).getByRole('button', { name: '完了にする' })).toBeEnabled();
+      await waitFor(() => expect(within(screen.getByTestId('planning-board-item-piece:0')).getByRole('button', { name: '完了にする' })).toBeEnabled());
       expect(screen.queryByRole('button', { name: '最新状態を取得' })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '資源CD', exact: true }));
       expect(screen.getAllByRole('button', { name: '部品aの個別指定' }).every((button) => !button.hasAttribute('disabled'))).toBe(true);
@@ -1521,7 +1521,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const drawer = screen.getByRole('dialog', { name: '製番登録' });
     fireEvent.click(within(drawer).getByRole('button', { name: /^26-1042 / }));
     await waitFor(() => expect(mocks.refetch).toHaveBeenCalled());
-    expect(screen.getByTestId('planning-board-seiban-26-1042')).toBeInTheDocument();
+    expect(await screen.findByTestId('planning-board-seiban-26-1042')).toBeInTheDocument();
     expect(mocks.checks).toHaveBeenCalledTimes(1);
   });
 
@@ -1680,7 +1680,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     expect(screen.queryByText(message) !== null).toBe(stays);
   });
 
-  it('keeps no board between the first and the preceding one after three rounds of five different page refreshes', async () => {
+  it('keeps no board between the first and the two preceding ones after three rounds of five different page refreshes', async () => {
     // React's development build keeps the closures that created each element (_debugStack), and they hold old boards.
     // The production build has no such record, so record no frames here.
     const limit = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit')!;
@@ -1747,7 +1747,8 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     const previous = live.slice(0, -1).filter(entry => entry.retained.length);
     // Gantt callbacks made on mount may keep the first board. No board in between may stay, however many refreshes follow.
     // A lone bar can outlive its board while an animation still points at it.
-    expect(previous.filter(entry => entry.index !== 0 && entry.index !== 14 && entry.retained.some(key => key !== 'bar'))).toEqual([]);
+    // The board drawn first (the latest state over the older drawing) still points at the drawing before it: one more, never a growing chain.
+    expect(previous.filter(entry => entry.index !== 0 && entry.index < 13 && entry.retained.some(key => key !== 'bar'))).toEqual([]);
     view.unmount();
   });
 
@@ -3184,7 +3185,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(screen.getByTestId('planning-gantt-bar-a'));
     await waitFor(() => expect(screen.getByText('保存できませんでした。時間をおいて再試行してください。')).toBeInTheDocument());
     expect(mocks.pins.mock.calls[1]![0]).toMatchObject({ pinned: false, items: [{ itemId: 'a', itemRevision: 'pin-saved', overrideVersion: 3 }] });
-    expect(screen.getByTestId('planning-gantt-bar-a')).toHaveAttribute('data-gantt-pinned', 'true');
+    await waitFor(() => expect(screen.getByTestId('planning-gantt-bar-a')).toHaveAttribute('data-gantt-pinned', 'true'));
   });
 
   it('previews all machine lanes, cancels without writing, and applies only changed lanes', async () => {
@@ -4411,7 +4412,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.pointerUp(sourcePane, { pointerId: 12, clientX: 21, clientY: 10 });
 
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('保存できませんでした'));
-    expect(screen.getAllByRole('button', { name: '資源CD 305を変更' })).toHaveLength(4);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '資源CD 305を変更' })).toHaveLength(4));
   });
 
   it.each([3650, 3651])('+暦日 %i の上限をプレビューと保存で検証する', async (days) => {
@@ -4527,7 +4528,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '資源CD 584へ変更' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '適用' }));
     await waitFor(() => expect(within(screen.getByRole('dialog', { name: '一括変更' })).getByRole('alert')).toHaveTextContent('保存できませんでした'));
-    expect(screen.getAllByRole('button', { name: '資源CD 305を変更' }).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '資源CD 305を変更' }).length).toBeGreaterThan(0));
   });
 
   it('資源CD変更の保存済みレスポンスを保持し、遅い古いGETで元へ戻さない', async () => {

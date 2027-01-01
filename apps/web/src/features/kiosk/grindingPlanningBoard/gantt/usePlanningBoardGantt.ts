@@ -90,11 +90,12 @@ export function usePlanningBoardGantt(options: Omit<GanttLayoutOptions, 'scale' 
   useEffect(() => {
     if (localOperationEnabled && groupsRead && saveGroups && !hasRestoredGroups) void saveGroups(groupsRead).catch(() => undefined);
   }, [localOperationEnabled, groupsRead, saveGroups, hasRestoredGroups]);
-  const capacityData = useMemo(() => {
+  // The projection is rebuilt whenever the outbox changes; equal values must not lay every bar out again.
+  const capacityData = usePlanningBoardQueryData(useMemo(() => {
     if (!localOperationEnabled || !site || !outbox) return capacityRead;
     const base = outbox.resourceCapacity?.[site] ?? capacityRead;
     return base && projectCapacity(base, outbox.operations, site);
-  }, [localOperationEnabled, site, outbox, capacityRead]);
+  }, [localOperationEnabled, site, outbox, capacityRead]));
   const capacitySettingsVersion = capacityData?.settingsVersion;
   const capacityMutation = useUpdateKioskGrindingPlanningBoardResourceCapacity({ invalidateOnSuccess: !offlineEnabled });
   const { isPending, isError, mutate, mutateAsync } = capacityMutation;

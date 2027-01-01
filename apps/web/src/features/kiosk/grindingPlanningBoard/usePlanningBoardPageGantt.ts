@@ -14,14 +14,16 @@ import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
 import { useAfterPlanningBoardSave } from './offline/useAfterPlanningBoardSave';
 import { useDeferredShelfReturn, type ShelfRestore } from './offline/useDeferredShelfReturn';
 import { planningBoardEnteredOrderActions } from './planningBoardEnteredOrderActions';
+import { latestItem } from './planningBoardLatestItem';
 import { appendResourceOrderHistory, applyOptimisticOverride, EMPTY_ORDER, forgetRestoredResources, resourceOrderLimit, resourceRestore, resourceRestoreRequest, todayJst, withExpectedMount } from './planningBoardPageModel';
 import { droppedOrder } from './planningBoardPlacements';
 import { enqueueOrder, movedLaneRevision, pinChange, placementWrites } from './planningBoardPlacementWrites';
 import { holdsTestBars, samePlanningBoardReorderBand } from './planningBoardReorderBand';
 import { planningBoardPair, planningBoardResourceMatches } from './planningBoardTwoMachine';
 import { fillSeenPositions, planningBoardUndoOrder } from './planningBoardUndoOrder';
-import { planningBoardLoadingOrderMessage } from './planningBoardWriteConflict';
+import { orderLimitMessage, planningBoardOrderRefusalMessage } from './planningBoardWriteConflict';
 import { planningBoardLaneBars, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
+import { usePlanningBoardDrawnBoard, useSettledFirst, type PlanningBoardShown } from './usePlanningBoardDrawnBoard';
 import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlanningBoardTestBars';
 
 import type { GanttLayoutOptions } from './gantt/planningBoardGanttLayout';
@@ -61,6 +63,7 @@ type Options = {
   orderPreview: OrderPreview | null;
   resourceOrderHistory: ResourceOrderHistory[];
   plant?: ProductionSchedulePlant;
+  shown?: PlanningBoardShown;
   historyScope: string;
   currentItemsRef: MutableRefObject<GrindingPlanningBoardItem[]>;
   hasPendingSeiban: ReturnType<typeof usePlanningBoardWriteQueue>['hasPendingSeiban'];
@@ -93,14 +96,10 @@ type Options = {
   updatePinsAsync: ReturnType<typeof useUpdateKioskGrindingPlanningBoardPins>['mutateAsync'];
 };
 
-function orderLimitMessage(limit: number, action: 'move' | 'sort' | 'drag' | 'undo') {
-  return `${action === 'move' ? '移動する' : '並べ替える'}対象は資源ごとに${limit}件までです。${action === 'drag' ? '' : '表示を確認してください。'}`;
-}
-
 export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   focusedFseiban, sortedItemsBySeiban, view, visibleItems, ganttItems, arrivalFilterEnabled, nowMs, ganttEnabled, allocation, category,
   data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans, scheduleSource, bulkReady, boardLoading, rankMutationReady, writeBlocked, writeQueue, orderPreview,
-  plant = 'mishima', resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
+  shown, plant = 'mishima', resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
   setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
   scopeReady, pinMode, canMoveResource, notify, resourceOrderHistoryId, enqueueOverrides,
   setResourceOrderHistory, rememberResourceOrder, setPinMode, setOrderPreview, sourceRevision, updatePinsAsync
@@ -120,17 +119,11 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     remember: (item, action, restoreAfterItemId) => { const id = ++resourceOrderHistoryId.current;
       setResourceOrderHistory((history) => appendResourceOrderHistory(history, { id, scope: historyScope, orders: [], testBarUndo: { item, action, restoreAfterItemId } })); }
   });
+  const drawn = usePlanningBoardDrawnBoard(shown, data, tests.bars);
   const placements = placementWrites(enqueueWrite, currentItemsRef, registeredFseibans, tests.bars, localOperationEnabled, outbox?.supportedOperations, placementQuery, data, tests.accept, alternate, id => hasPendingSeiban(id, true));
   const reportOrder = (result: true | OrderRefusal, action: 'drag' | 'sort' | 'move' | 'undo' | 'restore' = 'drag') => {
     if (result === true || result === 'reported') return;
-    const verb = action === 'move' ? '移動でき' : action === 'undo' ? '順番を戻せ' : action === 'restore' ? '移動を戻せ' : '並べ替えでき';
-    const retry = action === 'move' ? '移動してください。' : action === 'undo' || action === 'restore' ? '戻してください。' : '並べ替えてください。';
-    notify(typeof result === 'object' ? orderLimitMessage(result.limit, action === 'restore' ? 'undo' : action)
-      : result === 'blocked' && boardLoading && !writeQueue.blocked ? planningBoardLoadingOrderMessage
-      : result === 'blocked' ? `最新の表示を読み込めていません。画面を開き直してから${retry}`
-      : result === 'busy' ? `前の変更を反映しています。終わってから${retry}`
-      : result === 'seiban' ? `この製番の変更を反映しています。終わってから${retry}`
-      : `対象の工程が変わったため${verb}ません。表示を確認してください。`, 'error');
+    notify(planningBoardOrderRefusalMessage(result, action, boardLoading && !writeQueue.blocked), 'error');
   };
   const baseGantt = usePlanningBoardGantt({ plant,
     saveSettings: localOperationEnabled ? async requests => {
@@ -142,9 +135,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
         }
       } catch { notify('端末に保存できません', 'error'); }
     } : undefined,
-    enabled: ganttEnabled, enteredOrderSupported: data?.enteredOrderSupported, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: tests.bars, view, ...selection,
-    resources: data?.resources ?? EMPTY_ORDER,
-    today, now: ganttNow, preferenceScope: `${data?.siteKey ?? ''}:${category}` });
+    enabled: ganttEnabled, enteredOrderSupported: drawn.data?.enteredOrderSupported, machineSelectionLocked: Boolean(orderPreview), items: ganttItems, testBars: drawn.bars, view, ...selection, ...drawn.selection,
+    resources: drawn.data?.resources ?? EMPTY_ORDER,
+    today, now: ganttNow, preferenceScope: `${drawn.data?.siteKey ?? ''}:${category}` });
   const readLane = (resource: string) => {
     const ranked = planningBoardLaneBars(resource, currentItemsRef.current, tests.bars, registeredFseibans, data);
     const lane = alternate?.(ranked, resource) ?? ranked;
@@ -153,8 +146,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   const snapshotResourceOrder = (resource: string): ResourceOrderSnapshot => ({
     resourceCd: resource, itemIds: readLane(resource).lane.map(item => item.itemId)
   });
-  const reorderLane = (item: GrindingPlanningBoardBar, target: GrindingPlanningBoardBar, placement: 'before' | 'after',
+  const reorderLane = (shownItem: GrindingPlanningBoardBar, shownTarget: GrindingPlanningBoardBar, placement: 'before' | 'after',
     fromShelf?: true, alternatingOnly = false) => {
+    const item = latestItem(currentItemsRef.current, shownItem), target = latestItem(currentItemsRef.current, shownTarget);
     const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
     if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return false;
     const { lane, alternating } = readLane(resource);
@@ -180,7 +174,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     reportOrder(placed ?? legacy());
     return true;
   };
-  const gantt = { ...baseGantt, testBarControls: { ...tests, reorder: reorderLane } };
+  const gantt = { ...baseGantt, testBarControls: { ...tests, bars: drawn.bars, reorder: reorderLane } };
   const orderUnavailable = !bulkReady || !rankMutationReady || writeQueue.blocked || gantt.capacityPending;
   const orderActionsBlocked = orderUnavailable || writeBlocked, orderActionsDisabled = orderActionsBlocked || writeQueue.pending;
   const enteredOnly = gantt.enteredView?.only ?? false;
@@ -596,6 +590,7 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     capacityPending: gantt.capacityPending, orderActionsBlocked, disabled: writeBlocked || !scopeReady || gantt.mode !== 'forward' || allocation !== 'alternate',
     placementsEnabled: placements.enabled, snapshotResourceOrder, restoreResourceOrder, reportOrder
   });
+  const sortDrawnOrders = useSettledFirst(shown?.settle, sortResourceOrdersByDue), proposeDrawnOrder = useSettledFirst(shown?.settle, proposeResourceOrder);
   return {
     place: (write: Parameters<typeof placements.place>[0], origin?: ResourceOrderSnapshot) => {
       if (write.localRequest?.operationType === 'resource-order' || write.localRequest?.operationType === 'rank') cancelReturn(write.localRequest.payload.itemId);
@@ -604,9 +599,9 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
     orderActionsDisabled, ganttLayout, lastResourceOrder, handleOrderScan,
     reorderAlternate: alternate && ((item: GrindingPlanningBoardItem, target: GrindingPlanningBoardItem, placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) =>
       reorderLane(item, target, placement, fromShelf, true)),
-    moveResourceInGantt, ganttMoves: { onResourceMove: moveResourceInGantt, onShelfReturn: returnToShelf }, sortResourceOrdersByDue, proposeResourceOrder: () => proposeResourceOrder(), applyResourceOrder, togglePin,
+    moveResourceInGantt, ganttMoves: { onResourceMove: moveResourceInGantt, onShelfReturn: returnToShelf }, sortResourceOrdersByDue: sortDrawnOrders, proposeResourceOrder: () => proposeDrawnOrder(), applyResourceOrder, togglePin,
     undoResourceOrder: useAfterPlanningBoardSave(outbox, historyScope, () => movedBar
       ? movedBar.undo(lastResourceOrder?.id, () => restoreResourceOrder(lastResourceOrder)) : restoreResourceOrder(lastResourceOrder)),
-    changeOrderMethod: (method: UnitOrderMethod) => proposeResourceOrder(method, orderPreview)
+    changeOrderMethod: (method: UnitOrderMethod) => proposeDrawnOrder(method, orderPreview)
   };
 }

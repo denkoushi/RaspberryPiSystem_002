@@ -26,8 +26,10 @@ import { usePlanningBoardOfflineConfig } from '../../features/kiosk/grindingPlan
 import { useProjectedBoard } from '../../features/kiosk/grindingPlanningBoard/offline/usePlanningBoardOutbox';
 import { PlanningBoardBulkEditDialog } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardBulkEditDialog';
 import { PlanningBoardCompletionBlockedContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardCompletionBlocked';
-import { planningBoardDisplayRanks, PlanningBoardDisplayRanksContext } from '../../features/kiosk/grindingPlanningBoard/planningBoardDisplayRanks';
+import { PlanningBoardDisplayRanksContext, usePlanningBoardDisplayRanks } from '../../features/kiosk/grindingPlanningBoard/planningBoardDisplayRanks';
 import { PlanningBoardDuePanels } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardDuePanels';
+import { PlanningBoardEarlyCompletionProvider } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardEarlyCompletionProvider';
+import { latestItem, usePlanningBoardLatestActions } from '../../features/kiosk/grindingPlanningBoard/planningBoardLatestItem';
 import { PlanningBoardNonconformitiesProvider } from '../../features/kiosk/grindingPlanningBoard/planningBoardNonconformities';
 import { EMPTY_ITEMS, EMPTY_ORDER, planningBoardOverrideResources, refreshedPlanningEditorItems, todayJst, addUtcDays, displayedDue, defaultDueDateFor, applyOptimisticOverride, planningBoardItemCategory, appendResourceOrderHistory, restoreDisplayRanks, withExpectedMount } from '../../features/kiosk/grindingPlanningBoard/planningBoardPageModel';
 import { PlanningBoardPageView } from '../../features/kiosk/grindingPlanningBoard/PlanningBoardPageView';
@@ -53,6 +55,7 @@ import { usePlanningBoardPageData } from '../../features/kiosk/grindingPlanningB
 import { usePlanningBoardPageGantt } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageGantt';
 import { usePlanningBoardItemFilters, usePlanningBoardPageItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPageItems';
 import { usePlanningBoardPagePreferences } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPagePreferences';
+import { usePlanningBoardPaintFirst } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPaintFirst';
 import { usePartStableItems } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPartItems';
 import { LocalPieceBase, usePieceChanges } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardPieceActions';
 import { usePlanningBoardQueryData } from '../../features/kiosk/grindingPlanningBoard/usePlanningBoardQueryData';
@@ -265,11 +268,18 @@ export function PlanningBoardPage() {
     localBase, data: response, boardQuery, category, plant, scheduleSource, queuedItems, applyArrival, arrivalOverlayIds, status, interactionLocked, bulkReady, writePending: writeQueue.blocked, runItemWrite, hasPendingItem, exclusiveItemIds, currentItemsRef,
     completePiece: pieceMutations.completion.mutateAsync, completePieceOp: pieceMutations.opCompletion?.mutateAsync, saveMount: updateOverridesAsync, notify, onCompleted, onIncomplete
   });
-  const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems; const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, displayItems, hiddenCompletedItems, toggleCompletion, completionBlockedItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
-  const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(displayItems, data, allocation, activeFseibans,
+  const heldItems = useFrozenValue(liveDisplayItems); const displayItems = restored?.frozenDisplay?.items ?? heldItems;
+  // The screen is drawn from `shown`; operations and saves keep using the latest values.
+  const paint = usePlanningBoardPaintFirst({ scope: JSON.stringify([boardScope, offline.frozen, Boolean(restored)]), items: displayItems, order: registeredFseibans,
+    active: activeFseibans, parts: alternatePartKeys, rows: alternateRows, data, hidden: hiddenCompletedItems });
+  const { shown, settled } = paint;
+  movedBar.setDrawn(settled);
+  const latestActions = usePlanningBoardLatestActions(currentItemsRef, hiddenCompletedItems, toggleCompletion, { changeArrival, changeFirstProcessArrival });
+  const shelfCompletion = usePlanningBoardShelfCompletion(boardScope, shown.items, shown.hidden, latestActions.toggleFromScreen, completionBlockedItemIds, !bulkReady || interactionLocked || writeQueue.blocked, bulkReady);
+  const { arrivalItems, ganttItems } = usePlanningBoardItemFilters(shown.items, shown.data, allocation, shown.active,
     arrivalFilterEnabled, view === 'seiban' ? focusedFseiban : null);
 
-  const { partItems, queryPartItems } = usePartStableItems(displayItems, `${plant}:${category}:${scheduleSource}:${boardQuery.isPlaceholderData}`);
+  const { partItems, queryPartItems } = usePartStableItems(shown.items, `${plant}:${category}:${scheduleSource}:${boardQuery.isPlaceholderData}`);
   const chipParts = useMemo(() => collectPlanningBoardProcessChipParts(queryPartItems), [queryPartItems]);
   const chipsQuery = usePlanningBoardPageChips(chipParts, scheduleSource, plant);
   const chipData = usePlanningBoardQueryData(chipsQuery.data);
@@ -336,20 +346,21 @@ export function PlanningBoardPage() {
   }, [registeredFseibans]);
 
   const { itemsBySeiban, sortedItemsBySeiban, machineNames, visibleItems, specialDueCounts, selectedItemIds, selectedVisibleItems } = usePlanningBoardPageItems({
-    displayItems: arrivalItems, view, allocation, data, activeFseibans, selectedItemIdsByCategory, category
+    displayItems: arrivalItems, view, allocation, data: shown.data, activeFseibans: shown.active, selectedItemIdsByCategory, category
   });
   const editorItems = editorSnapshot?.retry ? refreshedPlanningEditorItems(editorSnapshot.items, data?.items ?? EMPTY_ITEMS) : editorSnapshot?.items ?? [];
   const resourceDragDisabled = tableWriteBlocked;
   currentItemsRef.current = displayItems;
   const [pieceFocusRevision, setPieceFocusRevision] = useState(0);
-  const pieceFocusItemIdRef = usePlanningBoardPieceFocus(displayItems, exclusiveItemIds, boardQuery.isComplete && !writeQueue.blocked, pieceFocusRevision);
+  const pieceFocusItemIdRef = usePlanningBoardPieceFocus(shown.items, settled ? exclusiveItemIds : true, boardQuery.isComplete && !writeQueue.blocked, pieceFocusRevision);
   const onPieceRemoved = useLatestCallback((item: GrindingPlanningBoardItem) => {
     pieceFocusItemIdRef.current = { itemId: item.itemId, parentItemId: item.parentItemId ?? item.itemId }; setPieceFocusRevision((current) => current + 1);
   });
   const specialDueModeRef = useRef(specialDueMode); specialDueModeRef.current = specialDueMode;
 
   const clearSelection = useLatestCallback(() => setSelectedItemIdsByCategory((current) => current[category]?.size ? { ...current, [category]: new Set<string>() } : current));
-  const toggleItem = useLatestCallback((item: GrindingPlanningBoardItem, selected: boolean) => {
+  const toggleItem = useLatestCallback((shownItem: GrindingPlanningBoardItem, selected: boolean) => {
+    const item = latestItem(currentItemsRef.current, shownItem);
     if (!gate.attemptLocal()) return; if (!scopeReady || item.standardHoursMissing || item.isCompleted) return;
     setSelectedItemIdsByCategory((current) => {
       const next = new Set(current[category] ?? []);
@@ -365,7 +376,7 @@ export function PlanningBoardPage() {
     if (!gate.attemptLocal()) return; if (!bulkReady) return;
     setSelectedItemIdsByCategory((current) => {
       const next = new Set(current[category] ?? []);
-      for (const item of items) {
+      for (const item of items.map(shownItem => latestItem(currentItemsRef.current, shownItem))) {
         if (item.standardHoursMissing || item.isCompleted) continue;
         if (selected) next.add(item.itemId); else next.delete(item.itemId);
       }
@@ -427,7 +438,7 @@ export function PlanningBoardPage() {
 
   const openEditor = useLatestCallback((items: readonly GrindingPlanningBoardItem[]) => {
     if (!gate.attemptLocal()) return; if (!scopeReady || writeBlocked || !data) return;
-    const target = items.filter((item) => !item.standardHoursMissing && !item.isCompleted);
+    const target = items.map(item => latestItem(currentItemsRef.current, item)).filter((item) => !item.standardHoursMissing && !item.isCompleted);
     if (target.length === 0) return;
     editorGenerationRef.current += 1;
     setEditorSnapshot({
@@ -488,7 +499,8 @@ export function PlanningBoardPage() {
     if (saved && editorGenerationRef.current === editorGeneration) setEditorOpen(false);
   });
 
-  const moveResourceByDrag = useLatestCallback((item: GrindingPlanningBoardItem, targetResource: string) => {
+  const moveResourceByDrag = useLatestCallback((shownItem: GrindingPlanningBoardItem, targetResource: string) => {
+    const item = latestItem(currentItemsRef.current, shownItem);
     if (!gate.attemptLocal()) return; if (!data || !scopeReady || !rankMutationReady || allocation === 'original' || item.isCompleted ||
       !data.resources.includes(targetResource) || !canMoveResource(item, targetResource) || resolveGrindingPlanningBoardResource(item, allocation) === targetResource) return;
     enqueueOverrides([item], [{ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version, resourceCd: targetResource }], '資源CD');
@@ -526,14 +538,17 @@ export function PlanningBoardPage() {
     plant, resourceOrderHistory, historyScope, currentItemsRef, hasPendingSeiban, enqueueWrite, updateResourceOrderBulkAsync, updateResourceMoveAsync, updateOverridesAsync,
     setColorBySeiban, setFocusedFseiban, setOpenFseibans, setFocusedSeiban, setScanFocusKey, setScanNotice,
     scopeReady, pinMode, canMoveResource, notify, resourceOrderHistoryId, enqueueOverrides,
+    shown: { data: shown.data, registeredFseibans: shown.order, alternatePartKeys: shown.parts, alternateRows: shown.rows, activeFseibans: shown.active, settled, settle: paint.settle },
     setResourceOrderHistory, rememberResourceOrder, setPinMode, setOrderPreview, sourceRevision, updatePinsAsync
   });
 
   // Waiting saves already show here in their new order.
   const rankedTests = usePlanningBoardQueryData(gantt.testBarControls.bars);
-  const displayRanks = useMemo(() => ganttEnabled || !boardQuery.isComplete || (view === 'seiban' && !focusedFseiban) ? undefined : planningBoardDisplayRanks([...displayItems, ...rankedTests], registeredFseibans, data), [registeredFseibans, data, rankedTests, ganttEnabled, boardQuery.isComplete, view, focusedFseiban, displayItems]);
-  const reorderResourceByDrag = useLatestCallback((item: GrindingPlanningBoardItem, targetItem: GrindingPlanningBoardItem,
+  // A hook of its own: a closure in this page that read `shown` would keep an earlier board alive.
+  const displayRanks = usePlanningBoardDisplayRanks(ganttEnabled || !boardQuery.isComplete || (view === 'seiban' && !focusedFseiban), shown.items, rankedTests, shown.order, shown.data);
+  const reorderResourceByDrag = useLatestCallback((shownItem: GrindingPlanningBoardItem, shownTarget: GrindingPlanningBoardItem,
     placement: GrindingPlanningBoardResourceOrderPlacement, fromShelf?: true) => {
+    const item = latestItem(currentItemsRef.current, shownItem), targetItem = latestItem(currentItemsRef.current, shownTarget);
     const resource = resolveGrindingPlanningBoardResource(item, allocation);
     if (!gate.attemptLocal()) return; if (!data || !scopeReady || !rankMutationReady || writeBlocked || allocation === 'original' || item.standardHoursMissing || targetItem.standardHoursMissing || item.isCompleted || targetItem.isCompleted ||
       !resource || resource !== resolveGrindingPlanningBoardResource(targetItem, allocation) ||
@@ -580,7 +595,8 @@ export function PlanningBoardPage() {
     }, before);
   });
 
-  const changeRank = useLatestCallback((item: GrindingPlanningBoardItem, rank: number | null) => {
+  const changeRank = useLatestCallback((shownItem: GrindingPlanningBoardItem, rank: number | null) => {
+    const item = latestItem(currentItemsRef.current, shownItem);
     if (!gate.attemptLocal()) return; if (!data || allocation === 'original' || item.isCompleted || rankDisabled(item)) return;
     const tests = data.testBars ?? [];
     const move = rank == null ? undefined : rankMove(item, rank, currentItemsRef.current, tests, registeredFseibans, data);
@@ -648,7 +664,7 @@ export function PlanningBoardPage() {
   const pieceActions = usePlanningBoardPieceActions({
     createEnabled: data?.pieceCapabilities?.createEnabled === true,
     enabled: data?.pieceCapabilities?.includePieces === true,
-    resourceCategories: data?.resourceCategories, selectedItems: selectedVisibleItems, changePieces, changePieceOps: useLatestCallback((item: GrindingPlanningBoardItem, fromOpNo?: number) => changePieces([item], undefined, { fromOpNo })), completionPendingParentIds, onRemoved: onPieceRemoved, onOpCompletion: toggleCompletion,
+    resourceCategories: data?.resourceCategories, selectedItems: selectedVisibleItems, changePieces, changePieceOps: useLatestCallback((item: GrindingPlanningBoardItem, fromOpNo?: number) => changePieces([item], undefined, { fromOpNo })), completionPendingParentIds, onRemoved: onPieceRemoved, onOpCompletion: latestActions.toggleFromScreen,
     ready: bulkReady && !writeQueue.blocked && !orderPreview, blocked: writeBlocked, pendingItemIds: exclusiveItemIds,
     blockedMessage: refreshRequired ? planningBoardReadFailedMessage : '保存中…', blockedIsError: refreshRequired
   });
@@ -726,30 +742,30 @@ export function PlanningBoardPage() {
       </div>}
       {scanNotice && <p role="status" className="pointer-events-none fixed left-1/2 top-16 z-[90] -translate-x-1/2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-emerald-50 shadow-lg">{scanNotice.text}</p>}
       {showReadError ? <p className={`${data ? 'absolute z-50 ' : ''}p-5 text-sm text-rose-200`}>一覧を読み込めませんでした。</p> : null}
-      <PlanningBoardCompletionBlockedContext.Provider value={completionBlockedItemIds}><PlanningBoardDisplayRanksContext.Provider value={displayRanks}><MovedBarContext.Provider value={movedBar.place}><PlanningBoardPageView
-        onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} refreshRequired={showWaiting} readError={switchFailed} data={data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
-        colorBySeiban={colorBySeiban} registeredFseibans={registeredFseibans} gantt={gantt} ganttLayout={ganttLayout}
+      <PlanningBoardCompletionBlockedContext.Provider value={completionBlockedItemIds}><PlanningBoardDisplayRanksContext.Provider value={displayRanks}><MovedBarContext.Provider value={movedBar.place}><PlanningBoardEarlyCompletionProvider shown={shown} live={paint.live} settled={settled}><PlanningBoardPageView
+        onOpenDrawer={openDrawer} drawerCount={drawerFseibans.length} refreshRequired={showWaiting} readError={switchFailed} data={shown.data} chainItems={chainItems} onChainPartChange={onChainPartChange} ganttEnabled={ganttEnabled} focusedSeiban={focusedSeiban} setFocusedSeiban={setFocusedSeiban}
+        colorBySeiban={colorBySeiban} registeredFseibans={shown.order} gantt={gantt} ganttLayout={ganttLayout}
         view={view} orderPreview={orderPreview} category={category} resourcesQuery={resourcesQuery}
         pinMode={pinMode} togglePin={togglePin} selectedItemIds={selectedItemIds} clearSelection={clearSelection} toggleItem={toggleItem}
-        toggleCompletion={toggleCompletion} completionPendingItemIds={completionPendingItemIds} onArrivalChange={changeArrival} onFirstProcessArrivalChange={changeFirstProcessArrival} arrivalPending={arrivalPending} arrivalError={arrivalError} mountActions={mountActions}
+        toggleCompletion={latestActions.toggleFromScreen} completionPendingItemIds={completionPendingItemIds} onArrivalChange={latestActions.changeArrival} onFirstProcessArrivalChange={latestActions.changeFirstProcessArrival} arrivalPending={arrivalPending} arrivalError={arrivalError} mountActions={mountActions}
         moveDueByDrag={moveDueByDrag} reorderResourceByDrag={reorderResourceByDrag} ganttMoves={ganttMoves}
         canMoveResource={canMoveResource} interactionLocked={interactionLocked} writeQueue={writeQueue}
         allocation={allocation} writeBlocked={writeBlocked} rankMutationReady={rankMutationReady}
         focusedFseiban={focusedFseiban} focusItems={focusItems} machineNames={machineNames}
         returnFromFocus={returnFromFocus} toggleFocusAll={toggleFocusAll} openEditorForItem={openEditorForItem}
-        changeRank={changeRank} rankDisabled={rankDisabled} bulkReady={bulkReady} activeFseibans={activeFseibans}
+        changeRank={changeRank} rankDisabled={rankDisabled} bulkReady={bulkReady} activeFseibans={shown.active}
         itemsBySeiban={itemsBySeiban} paneActionsBySeiban={paneActionsBySeiban} sortedItemsBySeiban={sortedItemsBySeiban}
         openFseibans={openFseibans} scanFocusKey={scanFocusKey} visibleItems={visibleItems}
         moveResourceByDrag={moveResourceByDrag} specialDueMode={specialDueMode} updateSpecialDue={updateSpecialDue}
         nowMs={nowMs} resourceDragDisabled={resourceDragDisabled}
-      /></MovedBarContext.Provider></PlanningBoardDisplayRanksContext.Provider></PlanningBoardCompletionBlockedContext.Provider>
+      /></PlanningBoardEarlyCompletionProvider></MovedBarContext.Provider></PlanningBoardDisplayRanksContext.Provider></PlanningBoardCompletionBlockedContext.Provider>
       <PlanningBoardSeibanDrawerController
         ref={drawerRef}
         plant={plant}
-        category={category} cutting={category === 'cutting' ? { items: displayItems, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
+        category={category} cutting={category === 'cutting' ? { items: shown.items, allocation, resources: gantt.singleResourceLanes, resourceCd: gantt.singleResourceCd, resourceNameMap: resourcesQuery.data?.resourceNameMap ?? {},
           resourceLocked: Boolean(orderPreview) || isPlanningBoardWriteBlocked(offline.frozen, gate), onResourceChange: changeSingleResource, alternatePartKeys, alternateRows, onAlternateChange: checks.changeAlternate, onAlternateMove: checks.moveAlternate } : undefined}
         registeredFseibans={drawerFseibans}
-        searchItems={displayItems}
+        searchItems={shown.items}
         selectedFseibans={activeFseibans}
         dueDetailTargetFseiban={dueDetailTargetFseiban ?? [...activeFseibans].find((value) => drawerFseibanSet.has(value)) ?? null}
         machineNameBySeiban={machineNames}
