@@ -243,6 +243,24 @@ scripts/verification-site/site.sh status   # 版が <SHA> のままか
 - 検証場の合格は、仙台01 か stonebase01 での確かめを省く理由にならない。速さと読み取り機は実機で見る。
 - 上の命令が使う1番の検証場は、`up` すると前の版と入れ替わる。使う前に `site.sh status` でだれの版かを見る。使い方は[検証場の使い方](pc-verification-site.md)にある。
 
+#### 操作の組み合わせ点検(gate)
+
+上の3本と同じ時に、同じ対象で流す。製番ボード・検査図面・自主検査・測定の票の操作を、反映する版で組み合わせて流し、本番の版には無い不合格があれば反映を止める。
+
+- 本番の版は、`site.sh status` の「本番の版」を使う(横に読んだ時刻が出る。古ければ `site.sh follow` で読み直す。`follow` は検証場を本番の版に立て直すことがあるので、`up <SHA>` より先に読む)。
+- PC で流す。Mac からは次の形で呼ぶ。`<PC>` は連絡箱の `~/tools/renraku/renraku.py` の `PC` と同じ接続先。`<SHA>` と `<本番の版>` を置き換える。8分より長くかかることがあるので、裏で流して終わりを待つ。
+
+```bash
+ssh <PC> 'export PATH=$HOME/.local/bin:$HOME/.local/opt/pnpm/bin:/usr/local/bin:/usr/bin:/bin
+d=$(mktemp -d) && git -C ~/repo/RaspberryPiSystem_002 fetch -q origin &&
+git -C ~/repo/RaspberryPiSystem_002 archive <SHA> scripts/operation_sequences | tar -x -C "$d" &&
+cd "$d" && python3 -m scripts.operation_sequences.cli gate --ref <SHA> --base <本番の版> --minutes 8
+rc=$?; rm -rf "$d"; exit $rc'
+```
+
+- 終了コードは合格=0、不合格=1、流せなかった=2。1と2は反映しない。最後の「判定:」の行と、終了コードの両方を見る。ssh が切れた時(255)は合格にしない。
+- 「流せなかった」の理由と、上の「例外」の扱いは反映の担当が判断し、理由を反映する PR のコメントに残す。結果の読み方と限界は[操作の組み合わせ点検](operation-sequence-check.md#反映の直前の点検gate)。
+
 ## 標準実行
 
 ```bash
