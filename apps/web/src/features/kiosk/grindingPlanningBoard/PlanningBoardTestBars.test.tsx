@@ -788,6 +788,19 @@ describe.each([false, true])('保存中の操作と完了後の選び (localOper
     expect(h.controls().selectedId).toBe(during === 'strip' ? null : during === 'other' ? other.itemId : made.itemId);
     if (during !== 'strip') expect(h.controls().selectedBar).not.toBeNull();
   });
+  it('uses the latest record of a bar drawn one change behind', async () => {
+    const h = setup([{ ...target, version: 7, isCompleted: true }, { ...other, version: 8 }]);
+    act(() => h.controls().complete(target, 'complete'));
+    act(() => { h.controls().setMount!(target, true); });
+    act(() => h.controls().remove({ ...target, itemId: 'test:gone' }));
+    expect(h.writes).toHaveLength(0);
+    await act(async () => { await h.controls().create('300', 30, { ...other, version: 1 }); });
+    act(() => h.controls().remove({ ...other, version: 1 }));
+    expect(h.writes).toHaveLength(2);
+    if (local) expect(h.writes.map(write => write.localRequest?.payload)).toEqual([
+      expect.objectContaining({ afterItem: expect.objectContaining({ itemId: other.itemId, overrideVersion: 8 }) }), expect.objectContaining({ expectedVersion: 8 })]);
+    else expect(h.writes.map(write => write.targets)).toEqual([[expect.objectContaining({ version: 8 })], [expect.objectContaining({ version: 8 })]]);
+  });
   it.each(['remove', 'undo'].flatMap(action => [[action, 'other'], [action, 'none']]))('delete by %s: %s while saving', async (action, during) => {
     const h = setup([target, other]);
     act(() => h.controls().select(target, true));

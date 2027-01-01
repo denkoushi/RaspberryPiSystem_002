@@ -1,4 +1,4 @@
-import { createContext } from 'react';
+import { createContext, useMemo } from 'react';
 
 import { resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems, sortMixedPlanningBoardLane } from './sortGrindingPlanningBoardItems';
 
@@ -6,6 +6,11 @@ import type { GrindingPlanningBoardBar, GrindingPlanningBoardItem, GrindingPlann
 
 /** Undefined until every bar of the board is read. */
 export const PlanningBoardDisplayRanksContext = createContext<ReadonlyMap<string, number> | undefined>(undefined);
+
+export function usePlanningBoardDisplayRanks(hidden: boolean, items: readonly GrindingPlanningBoardItem[], tests: readonly GrindingPlanningBoardTestBar[],
+  order: readonly string[], board: Parameters<typeof sortGrindingPlanningBoardItems>[4]) {
+  return useMemo(() => hidden ? undefined : planningBoardDisplayRanks([...items, ...tests], order, board), [hidden, items, tests, order, board]);
+}
 
 export function planningBoardDisplayRanks(bars: Iterable<GrindingPlanningBoardBar>, order: readonly string[] = [],
   board?: Parameters<typeof sortGrindingPlanningBoardItems>[4]): ReadonlyMap<string, number> {

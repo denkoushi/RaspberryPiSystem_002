@@ -174,9 +174,16 @@ export function usePlanningBoardMovedBar(enqueue: (write: PlanningBoardWrite) =>
   };
 
   // Both queues publish their optimistic update during registration.
+  // The board may draw it later; removing the copy before then would show the bar back at its old place.
+  const drawn = useRef(true), due = useRef(false);
+  useLayoutEffect(() => { due.current = true; }, [handoff]);
   useLayoutEffect(() => {
+    if (!due.current || !drawn.current) return;
+    due.current = false;
     shown.current.forEach(cancel => cancel());
-  }, [handoff]);
+  });
+  /** Call during render: whether the board now drawn already includes the latest state. */
+  const setDrawn = (value: boolean) => { drawn.current = value; };
 
   useLayoutEffect(() => {
     const copies = shown.current;
@@ -192,5 +199,5 @@ export function usePlanningBoardMovedBar(enqueue: (write: PlanningBoardWrite) =>
       copies.forEach(cancel => cancel());
     };
   }, []);
-  return { enqueueWrite, place, undo };
+  return { enqueueWrite, place, undo, setDrawn };
 }
