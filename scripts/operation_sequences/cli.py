@@ -36,6 +36,8 @@ AREAS = {
                           "measurement-sheet-operation-sequences.integration.test.ts", "MEASUREMENT_SHEET_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
+# 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
+TIME_LIMIT_MAX = {"inspection-drawing": 60}
 SOURCE = Path("~/repo/RaspberryPiSystem_002")
 WRAPPERS = 8
 LOG_LIMIT = 200
@@ -231,7 +233,8 @@ def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[d
         seed = random.SystemRandom().randrange(1, 2**31)
         if seed not in used and seed not in seeds:
             seeds.append(seed)
-    variables = [{"SEED": str(seed), "RUNS": "1000000", "TIME_LIMIT_MS": str(options.time_limit * 1000)} for seed in seeds]
+    limit = min(options.time_limit, TIME_LIMIT_MAX.get(options.area, options.time_limit))
+    variables = [{"SEED": str(seed), "RUNS": "1000000", "TIME_LIMIT_MS": str(limit * 1000)} for seed in seeds]
     rows, reason, log, code, seconds = run_vitest(state, repo, variables, "random", sha, options)
     rows = [row for row in rows if row["seed"] in seeds]
     now = datetime.now(JST).isoformat(timespec="seconds")

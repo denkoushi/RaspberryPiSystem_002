@@ -138,6 +138,15 @@ class CheckTest(unittest.TestCase):
             with self.subTest(area):
                 self.assertTrue(cli.supports((api / test).read_text(encoding="utf-8"), area))
 
+    def test_inspection_drawing_wrappers_stop_before_the_memory_limit(self):
+        for area, wanted in (("inspection-drawing", "60000"), ("planning-board", "150000")):
+            options = cli.build_parser().parse_args(["run", "--area", area])
+            with self.subTest(area), tempfile.TemporaryDirectory() as folder:
+                result = ([], "x", Path(folder, "x.log"), 97, 1)
+                with mock.patch.object(cli, "run_vitest", return_value=result) as run, mock.patch.object(cli, "keep_log"):
+                    cli.chunk(Path(folder), Path(folder), "a" * 40, [], [], options)
+                self.assertEqual(run.call_args.args[2][0]["TIME_LIMIT_MS"], wanted)
+
     def test_each_area_uses_its_own_variables(self):
         marker = "INSPECTION_DRAWING_SEQUENCE_REPLAY OPSEQ_RESULT"
         self.assertTrue(cli.supports(marker, "inspection-drawing"))
