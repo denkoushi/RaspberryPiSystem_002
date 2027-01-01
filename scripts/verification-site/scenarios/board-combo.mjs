@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, selectReorderRef, shownAim, shownReaction, undidFirst } from './board-combo-helpers.mjs';
+import { band, PORTS, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, selectReorderRef, shownAim, shownReaction, undidFirst } from './board-combo-helpers.mjs';
 import { BOARD, OUT, closeAll, closeOpen, finish, openDevice, outboxIds, overrideOf, pickRanked, showBoardList, siteOf, sql, step, until, waitLocalReady } from './lib.mjs';
 import { shot } from './review-lib.mjs';
 
@@ -828,7 +828,18 @@ const OPS = [
   { name: 'テスト棒の復元', cat: 'KG', undoLike: true, view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbRemove(t.id); await settle(); await until('消えた', async () => (await tbRow(t.id)).gone, Boolean, 20_000); }, run: (t) => { t.undoAt = Date.now(); return press(btn('↶ 戻す'), '↶ 戻す'); }, done: async (t) => !(await tbRow(t.id)).gone, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: 'テスト棒の完了取消', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await press((await tbStrip(t.id)).getByRole('button', { name: '完了にする' }), '完了にする'); await settle(); await until('完了', async () => (await tbRow(t.id)).done, Boolean, 20_000); }, run: async (t) => press((await tbStrip(t.id)).getByRole('button', { name: '未完了に戻す' }), '帯の「未完了に戻す」'), done: async (t) => { const r = await tbRow(t.id); return !r.done && !r.gone; }, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: 'テスト棒の取り外し', cat: 'K', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); await tbDoubleTap(t.id); await P().getByRole('dialog', { name: 'パレット番号' }).getByRole('button', { name: '閉じる' }).click({ timeout: 4000 }).catch(() => {}); await settle(); await until('取り付け', async () => (await tbRow(t.id)).mounted, Boolean, 20_000); }, run: async (t) => { await tbDoubleTap(t.id); }, done: async (t) => !(await tbRow(t.id)).mounted, after: async (t) => { await settle(); await tbClear(t.id); } },
-  { name: 'テスト棒の並べ替え', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); t.was = (await tbRow(t.id)).rank; }, run: async (t) => { const row = await tbRow(t.id), c = await grab(`test:${t.id}`), ref = (await laneBars(row.res)).filter((b) => !b.key.startsWith('test:') && !b.pinned && !b.seg && !C.burn.has(b.key) && b.x > Math.max(c.x, 205) && b.x + b.w < 1850).sort((a, b) => a.x - b.x)[0]; if (!ref) throw new Gone('同じ機械に並べ替えの相手の棒が無い'); await drag(c, { x: ref.x + ref.w - 4, y: ref.y + ref.h / 2 }); }, done: async (t) => (await tbRow(t.id)).rank !== t.was, after: async (t) => { await settle(); await tbClear(t.id); } },
+  { name: 'テスト棒の並べ替え', cat: 'KG', view: 'gantt', pick: async () => ({}), prep: async (t) => { t.id = await tbMake(); }, run: async (t) => {
+    const c = await grab(`test:${t.id}`), row = await tbRow(t.id);
+    const bars = (await laneBars(row.res)).filter((b) => !b.key.startsWith('test:') && !b.pinned && !b.seg && !C.burn.has(b.key) && b.w > 12 && b.x > Math.max(c.x, 205) && b.x + b.w < 1850).sort((a, b) => a.x - b.x);
+    const overrides = await rankOverrides(bars.map((b) => b.key));
+    // 順位は帯ごとに付くので、テスト棒と同じ帯(特別納期でも投入済みでもない)で、DB でもまだテスト棒より後ろの棒だけ
+    const ref = bars.find((b) => { const o = overrides.get(b.key) ?? {}; return band(o) === null && reorderUndone(true, row.rank, o.rank); });
+    if (!ref) throw new Gone('同じ機械に並べ替えの相手の棒が無い');
+    t.ref = ref.key; await drag(c, reorderDropPoint(c, ref));
+  }, done: async (t) => { // 順位の値は1つ目の案の適用・納期順でも変わるので、相手より後ろになったことで見る
+    if (!t.ref) return false;
+    const [a, b] = await Promise.all([tbRow(t.id), ovr(t.ref)]); return reorderUndone(false, a.rank, b.rank);
+  }, after: async (t) => { await settle(); await tbClear(t.id); } },
   { name: '一覧の行の並べ替え', cat: 'KG', view: 'list', pick: pickRowPair, run: (t) => rowDrag(t, 'before'), done: async (t) => { const [a, b] = await Promise.all([ovr(t.id), ovr(t.ref)]); return before({ [t.id]: a.rank, [t.ref]: b.rank }, t.id, t.ref); } },
   { name: '一覧の行の移動', cat: 'KG', view: 'list', pick: pickRowPair, run: (t) => rowDrag(t, 'pane'), done: async (t) => t.to && (await ovr(t.id)).res === t.to, after: (t) => C.burn.add(t.id) },
   { name: '加工時間の切替', cat: 'KG', view: 'single', pick: async () => ({}), run: async (t) => { const g = P().getByRole('group', { name: '所要時間の値' }); const own = (await g.getByRole('button', { name: /^独自の値/ }).getAttribute('aria-pressed')) === 'true'; t.want = own ? 'original' : 'own'; if (await OPS.find((o) => o.name === '加工時間の切替').done(t)) throw new NG('加工時間が切替後と同じ'); await press(g.getByRole('button', { name: own ? /^元の値/ : /^独自の値/ }), t.want === 'own' ? '独自の値' : '元の値'); }, done: async (t) => ((await sql('select source from "ProductionScheduleGrindingPlanningBoardResourceMinutesSource" where "csvDashboardId" = $1 and "siteKey" = $2 and "resourceCd" = $3', [DASH, C.site, C.lane]))[0]?.source ?? 'original') === t.want },
