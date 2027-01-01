@@ -47,6 +47,8 @@ AREAS = {
                   "stocktake-operation-sequences.integration.test.ts", "STOCKTAKE_SEQUENCE_"),
     "item-inventory": ("在庫", "src/routes/__tests__/"
                        "item-inventory-operation-sequences.integration.test.ts", "ITEM_INVENTORY_SEQUENCE_"),
+    "jig-placement": ("パレット配置", "src/routes/__tests__/"
+                      "jig-placement-operation-sequences.integration.test.ts", "JIG_PLACEMENT_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
