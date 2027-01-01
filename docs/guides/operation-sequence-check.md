@@ -1,6 +1,6 @@
-# 操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票)
+# 操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却)
 
-PC が自分で、製番ボード・検査図面・自主検査・検査図面の測定の票の操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
+PC が自分で、製番ボード・検査図面・自主検査・検査図面の測定の票・工具の持出返却の操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
 
 ## 何を見るか
 
@@ -9,13 +9,14 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 - 検査図面(「タブレットで図面を保存する」操作)の試験は `apps/api/src/routes/__tests__/inspection-drawing-operation-sequences.integration.test.ts`。新規保存・改版・資源追加・圏外と復帰・応答を失う・開き直し・別の端末の改版・工程の変更・無効化と有効化、要確認の片付け(「最新に載せ替え」「下書きを捨てる」)を組み合わせ、「受け付けた保存は送信済みか要確認か送信待ちで残る」「同じ saveId は版を2つ作らない」「古い版を元にした保存は別の端末の改版を黙って上書きしない」「通信が戻って流し切ると送信待ちが残らない」「1つの系列で有効な版は1つまで」を確かめる。要確認の片付けは改版がぶつかった物だけ(端末の下書きの版のずれだけで出る片付けは入れていない)。配置の変更を返す保存(placementFeedback)は入れていない。
 - 自主検査の試験は `apps/api/src/routes/__tests__/self-inspection-operation-sequences.integration.test.ts`。開始と再開、作業者と検査員の認証(3人)、下書き、確定と訂正、古い版での保存、同じ内容の送り直し、画面の開き直し、検査員の再測定と最終判定、完了、リセット、削除を組み合わせ、「下書きは確定を下書きに戻さない」「古い版の保存は今の値を黙って上書きしない」「完了した検査は入力と値が揃っている」「完了後と削除後は入力が変わらない」「検査員は作業者と別人で、着手後は作業者の値が固定」「1つの検査・1件番号につき1行」「成功の返事をした保存はサーバーに残る」を確かめる。画面の下書きの自動保存(送るきっかけと再試行)は動かさない。端末は1台で、同時に届く要求、指示数2件・全数以外の抜取り方式、計測機器の使用前点検、氏名で選ぶ認証、公差外の従来の承認と記録承認、紙の帳票、指示数の増減、削除の管理パスワードの照合は見ない。
 - 検査図面の測定の票(図面の記録画面)の試験は `apps/api/src/routes/__tests__/measurement-sheet-operation-sequences.integration.test.ts`。端末2台で、票を開く(無ければ作る)、開き直し、社員証(有効・無効・未登録)、測定値の入力、確定、下書き取消と無効化、編集の引き継ぎ、占有の期限切れ(3分経過)、同じ要求の再送、応答を失うことを組み合わせ、「断る理由がある時だけ断る」「受け付けた要求の通りにだけ変わる」「断った要求は何も変えない」「確定した票は値と社員が揃う」「確定した値は画面の値」「生きている票は1枚」「まとまりの完了は票の状態と合う」を確かめる。画面は React なので模型で、600ms の自動保存は入力1回につき1回の送信にする。表形式の画面(個数2以上)、評価用の記録表、確定済み一覧と CSV、テンプレの版の切り替え、社員を後から無効にすること、同時に届く要求は見ない。占有が切れた後、読み直していない画面の保存が別の端末の値を置き換えることは決まりにしていない(記録表は版を持たない)。
+- 工具の持出・返却の試験は `apps/api/src/routes/__tests__/tool-loan-operation-sequences.integration.test.ts`。端末2台で、タグ持出(逆順の読み取りを含む)、写真持出、返却、取消、一覧の開き直しと古い一覧からの操作、要求や返事が届かないこと、未送信を後で送ること、再送を組み合わせ、「断る理由がある時だけその理由で断る」「受け付けた通りにだけ変わる」「断った要求は何も変えない」「送り直しで二重にならない」「未返却の貸出は工具1つに1件まで」「工具の状態と取引の記録が貸出と合う」を確かめる。画面は模型。画面が使わない削除と端末の付け替え、計測機器と吊具の持出、写真の自動ラベル付けと確認、点検中の工具、同時に届く要求は見ない。無効な社員のタグ持出は今の挙動(受け付ける)に合わせている。
 - 道具は `scripts/operation_sequences/`(Python 標準ライブラリだけ)。検査は、いつもの `pnpm` の検査の列で流れる。
 
 ## 使い方
 
-1. **長期の総点検**: `run`。timer で繰り返し、4機能の `main` を順番に流し続ける。
+1. **長期の総点検**: `run`。timer で繰り返し、5機能の `main` を順番に流し続ける。
 2. **反映の前の点検**: `python3 -m scripts.operation_sequences.cli check --ref <SHA> --minutes 20`(作りかけのフォルダは `--source <フォルダ>`。未コミットの変更も込み)。台帳の全件を流し直してから、時間いっぱいランダムに流す。終了コードは合格=0、不合格=1、流せなかった=2。台帳に残っている不具合が直っていなければ不合格になる。
-3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける(省略時は、`run` が順番に1機能、`check` が製番ボード、`status` が4機能)。`planning-board`(製番ボード)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
+3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける(省略時は、`run` が順番に1機能、`check` が製番ボード、`status` が5機能)。`planning-board`(製番ボード)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)、`tool-loan`(工具の持出・返却)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/`・`tool-loan/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
 
 `check` は長期の台帳と記録を読むだけで、自分の分は `check/` の中に残す。`run` の回が流れている間は、終わるまで待つ。時間は目安で、1かたまりの準備の分だけ超えることがある。
 
@@ -68,11 +69,11 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 
 ## 手順を手で流し直す
 
-試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`(検査図面は接頭辞が `INSPECTION_DRAWING_SEQUENCE_`、自主検査は `SELF_INSPECTION_SEQUENCE_`、測定の票は `MEASUREMENT_SHEET_SEQUENCE_`)・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
+試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`(検査図面は接頭辞が `INSPECTION_DRAWING_SEQUENCE_`、自主検査は `SELF_INSPECTION_SEQUENCE_`、測定の票は `MEASUREMENT_SHEET_SEQUENCE_`、工具の持出返却は `TOOL_LOAN_SEQUENCE_`)・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
 
 ## 動かし方・止め方
 
-- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`(4機能を1行ずつ。`--area` を付けると、その機能の1行と未解決の手順)
+- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`(5機能を1行ずつ。`--area` を付けると、その機能の1行と未解決の手順)
 - 1回だけ流す: `python3 -m scripts.operation_sequences.cli run`
 - 続けて動かす: `scripts/operation_sequences` の写しを `~/tools/operation-sequences/scripts/` に置き、`systemd/` の2つを `~/.config/systemd/user/` へ写して `systemctl --user daemon-reload` と `systemctl --user enable --now operation-sequences.timer`
 - 止める: `systemctl --user disable --now operation-sequences.timer`(流している回も止めるなら `systemctl --user stop operation-sequences.service`)

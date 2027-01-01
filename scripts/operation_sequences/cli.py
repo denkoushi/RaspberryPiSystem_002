@@ -34,6 +34,8 @@ AREAS = {
                         "self-inspection-operation-sequences.integration.test.ts", "SELF_INSPECTION_SEQUENCE_"),
     "measurement-sheet": ("検査図面の測定の票", "src/routes/__tests__/"
                           "measurement-sheet-operation-sequences.integration.test.ts", "MEASUREMENT_SHEET_SEQUENCE_"),
+    "tool-loan": ("工具の持出・返却", "src/routes/__tests__/"
+                  "tool-loan-operation-sequences.integration.test.ts", "TOOL_LOAN_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
