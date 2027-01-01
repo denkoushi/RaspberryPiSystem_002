@@ -14,6 +14,14 @@ class FeatureLedgerTest(unittest.TestCase):
     def test_real_repository_has_no_gap(self):
         self.assertEqual(features.problems(self.data, self.found, cli.AREAS), [])
 
+    def test_area_without_a_feature_fails(self):
+        areas = [*cli.AREAS, "new-area"]
+        self.assertEqual(features.problems(self.data, self.found, areas), ["どの機能にも無い area: new-area"])
+
+    def test_committed_markdown_is_up_to_date(self):
+        markdown = features.REPO / "docs/guides/feature-check-status.md"
+        self.assertEqual(markdown.read_text(encoding="utf-8"), features.render(self.data, markdown=True))
+
     def test_one_gap_or_one_unknown_item_fails(self):
         for key, label in features.KINDS:
             with self.subTest(key):

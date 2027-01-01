@@ -28,7 +28,7 @@
 ### 長期の全機能総点検
 
 - できた: 製番ボードだけ、PC が main を自分で流し続け、不具合の台帳を残す(`scripts/operation_sequences/`、使い方は `docs/guides/operation-sequence-check.md`)。
-- できた: 全機能の一覧と点検の状態(`cli features`、`docs/guides/feature-check-status.md`)。34機能のうち総当たり点検あり1、台本のみ24、点検なし9。「台本のみ」は台本があるという意味で、機能の全画面を通るとは限らず、今も合格するかは見ていない。
+- できた: 全機能の一覧と点検の状態(`cli features`、`docs/guides/feature-check-status.md`)。34機能のうち総当たり点検あり1、台本のみ26、点検なし7。「台本のみ」は台本があるという意味で、機能の全画面を通るとは限らず、今も合格するかは見ていない。
 - まだ: 製番ボード以外の総当たり点検。
 
 ### 新規実装の反映前

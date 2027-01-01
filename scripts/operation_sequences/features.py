@@ -33,7 +33,7 @@ def actual(repo: Path = REPO) -> dict[str, set[str]]:
         apis |= set(re.findall(r"\bregister\w*Routes?\b", source)) - {"registerRoutes"}
     e2e, scenarios = repo / "e2e", repo / "scripts/verification-site/scenarios"
     return {
-        "routes": {route["path"] for route in json.loads(result.stdout)},
+        "routes": {route["path"] for route in json.loads(result.stdout) if route["kind"] == "screen"},  # 転送や開発用は数えない
         "apis": apis,
         "e2e": {path.relative_to(e2e).as_posix() for path in e2e.rglob("*.spec.ts")},
         "scenarios": {path.name for path in scenarios.glob("*.mjs")},
@@ -47,6 +47,7 @@ def problems(data: dict, found: dict[str, set[str]], areas) -> list[str]:
         lines += [f"未割り当ての{label}: {item}" for item in sorted(found[key] - listed)]
         lines += [f"実在しない{label}: {item}" for item in sorted(listed - found[key])]
     lines += [f"実在しない area: {f['area']}" for f in data["features"] if f["area"] and f["area"] not in areas]
+    lines += [f"どの機能にも無い area: {area}" for area in sorted(set(areas) - {f["area"] for f in data["features"]})]
     return lines
 
 
