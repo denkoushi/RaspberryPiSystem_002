@@ -17,7 +17,7 @@ type Answers = {
   late?: number;
 };
 type Kept = { current: GanttBar; display: GanttBar };
-type LaneAnswers = { bars: Map<string, Kept>; current: Answers; display: Answers; offset: number };
+type LaneAnswers = { bars: Map<string, Kept>; current: Answers; display: Answers; savedIds?: string[]; offset: number };
 type Snapshot = Map<string, LaneAnswers>;
 type IndexedLayout = { index: LaneIndex; layout: GanttLayout; snapshot: Snapshot; groups: SeibanGroups; options: Options };
 
@@ -137,6 +137,7 @@ function frame(index: LaneIndex, now: number, snapshot: Snapshot, prior: Snapsho
       if (shared) return currentSaved(key);
       return data(key).saved ??= keepAll(index.savedQueue(key));
     }
+    const savedIds = (key: string) => snapshot.get(key)!.savedIds ??= index.savedIds(key);
     function late(key: string) {
       const lane = snapshot.get(key);
       return allowed(key) && lane ? (lane.current.late ??= index.lateCount(key).count) : 0;
@@ -190,7 +191,7 @@ function frame(index: LaneIndex, now: number, snapshot: Snapshot, prior: Snapsho
     };
     layoutReads.set(layout, reads);
     indexedWindows.set(reads, window);
-    indexedLayouts.set(layout, { index, window, saved, queueKeys, token: key => snapshot.get(key),
+    indexedLayouts.set(layout, { index, window, saved, savedIds, queueKeys, token: key => snapshot.get(key),
       project: (next, single, display) => project(next, pane || single, shared || display) });
     return layout;
   }

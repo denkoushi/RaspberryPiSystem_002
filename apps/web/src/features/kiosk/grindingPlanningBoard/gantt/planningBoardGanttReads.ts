@@ -12,7 +12,7 @@ import type { PlanningBoardSeibanStarts } from './usePlanningBoardSeibanShelf';
 import type { PlanningBoardAllocation } from '../types';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
-type Queries = Omit<ReturnType<typeof queries>, 'resources' | 'savedQueue' | 'globalPositions' | 'compare' | 'shelfItems'>;
+type Queries = Omit<ReturnType<typeof queries>, 'resources' | 'savedQueue' | 'savedIds' | 'globalPositions' | 'compare' | 'shelfItems'>;
 export type GanttReads = {
   [K in keyof Queries]: (...args: Parameters<Queries[K]>) =>
     ReturnType<Queries[K]> extends number | unknown[] ? ReturnType<Queries[K]> : Omit<ReturnType<Queries[K]>, 'stats'>;
@@ -324,14 +324,15 @@ export function scanGanttOrder(layout: GanttLayout, groups: GanttLayout['groups'
   return { shown, hiddenBar: !shown && groups !== layout.groups ? find(layout.groups) : undefined };
 }
 
-type ScheduleRow = { token: object; readonly bars: GanttBar[] };
+type ScheduleRow = { token: object; readonly bars: readonly (GanttBar | string)[] };
+const scheduleItemId = (bar: GanttBar | string) => typeof bar === 'string' ? bar : bar.item.itemId;
 
 function* scheduleRows(layout: GanttLayout, queue: boolean, reads?: GanttReads): Generator<ScheduleRow, undefined> {
   const indexed = indexedLayouts.get(layout);
   if (indexed) {
     const keys = queue ? indexed.queueKeys ?? [] : layout.groups.map(group => group.resource!);
     for (const key of keys) yield { token: indexed.token(key) ?? {}, get bars() {
-      return queue ? indexed.saved(key) : indexed.window(key).bars;
+      return queue ? indexed.savedIds(key) : indexed.window(key).bars;
     } };
   } else if (queue) {
     const bars = layout.forwardQueue;
@@ -366,8 +367,8 @@ function sameRowsInSchedule(left: ReturnType<typeof scheduleRows>, right: Return
     } else {
       if (!x || !y) return false;
       const p = x.bars[i++]!, q = y.bars[j++]!;
-      if (p !== q && (p.item.itemId !== q.item.itemId || (!queue && (p.resource !== q.resource ||
-        time(p.start) !== time(q.start) || time(p.end) !== time(q.end))))) return false;
+      if (p !== q && (scheduleItemId(p) !== scheduleItemId(q) || (!queue && typeof p !== 'string' && typeof q !== 'string' &&
+        (p.resource !== q.resource || time(p.start) !== time(q.start) || time(p.end) !== time(q.end))))) return false;
     }
   }
   return true;
