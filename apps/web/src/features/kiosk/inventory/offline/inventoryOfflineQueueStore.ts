@@ -1,5 +1,7 @@
 import { openDB } from 'idb';
 
+import { createReopeningDb } from '../../../../lib/reopeningIndexedDb';
+
 import type { processInventoryTouchTransaction, processInventoryTransaction } from '../../../../api/client';
 import type { DBSchema, IDBPObjectStore } from 'idb';
 
@@ -23,13 +25,11 @@ export const INVENTORY_QUEUE_FULL_MESSAGE = '送信待ちが上限です';
 const FAILED_LIMIT = 50;
 const FAILED_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 export function createInventoryOfflineQueueStore() {
-  let dbPromise: ReturnType<typeof openDB<QueueDb>> | undefined;
-  const getDb = () => dbPromise ??= openDB<QueueDb>('kiosk-inventory-offline-queue', 1, {
+  const withDb = createReopeningDb<QueueDb>(release => openDB<QueueDb>('kiosk-inventory-offline-queue', 1, {
     upgrade(db) { db.createObjectStore('requests', { keyPath: 'idempotencyKey' }); },
-  }).catch(error => {
-    dbPromise = undefined;
-    throw error;
-  });
+    terminated: release,
+  }));
+  const begin = () => withDb(db => db.transaction('requests', 'readwrite'));
   const pruneFailed = async (store: IDBPObjectStore<QueueDb, ['requests'], 'requests', 'readwrite'>) => {
     const records = await store.getAll();
     const failed = records.filter(record => record.status === 'failed')
@@ -42,17 +42,16 @@ export function createInventoryOfflineQueueStore() {
   };
   return {
     async prune() {
-      const tx = (await getDb()).transaction('requests', 'readwrite');
+      const tx = await begin();
       await pruneFailed(tx.store);
       await tx.done;
     },
     async list(): Promise<InventoryQueueRecord[]> {
-      return (await (await getDb()).getAll('requests')).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      return (await withDb(db => db.getAll('requests'))).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     },
     async add(input: InventoryQueueInput) {
-      const db = await getDb();
       // One readwrite transaction makes deduplication and the cap atomic across tabs/store instances.
-      const tx = db.transaction('requests', 'readwrite');
+      const tx = await begin();
       const idempotencyKey = input.body.idempotencyKey;
       const pending = await pruneFailed(tx.store);
       const existing = await tx.store.get(idempotencyKey);
@@ -66,13 +65,13 @@ export function createInventoryOfflineQueueStore() {
     },
     async recordAttempt(record: InventoryQueueRecord) {
       const updated = { ...record, attempts: (record.attempts ?? 0) + 1, lastAttemptAt: new Date().toISOString() };
-      await (await getDb()).put('requests', updated);
+      await withDb(db => db.put('requests', updated));
       return updated;
     },
     async fail(record: InventoryQueueRecord, message: string) {
-      await (await getDb()).put('requests', { ...record, status: 'failed', message });
+      await withDb(db => db.put('requests', { ...record, status: 'failed', message }));
     },
-    async remove(idempotencyKey: string) { await (await getDb()).delete('requests', idempotencyKey); },
+    async remove(idempotencyKey: string) { await withDb(db => db.delete('requests', idempotencyKey)); },
   };
 }
 export type InventoryOfflineQueueStore = ReturnType<typeof createInventoryOfflineQueueStore>;

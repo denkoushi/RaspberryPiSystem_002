@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, shownReaction, undidFirst } from './scenarios/board-combo-helpers.mjs';
+import { MAX_SELECTABLE_RANK, REFUSAL, isOwnRequest, pairCountBase, pairSaved, reorderDropPoint, reorderUndone, scrub, selectReachableRankCandidate, selectReorderPair, selectReorderRef, shownReaction, undidFirst } from './scenarios/board-combo-helpers.mjs';
 
 test('個別番号の拒否通知と既存の拒否を保存成功と区別する', () => {
   const source = readFileSync(new URL('../../apps/web/src/pages/kiosk/ProductionScheduleGrindingPlanningBoardPage.tsx', import.meta.url), 'utf8');
@@ -100,6 +100,17 @@ test('別帯、順位未設定の相手、ドラッグ不可を外し、同じ�
   assert.ok(point.x > left.x && point.x < centre(left));
   assert.equal([left, next].find(b => point.x < centre(b)), left);
   assert.deepEqual(reorderDropPoint(left, right), { after: true, x: 60, y: 65 });
+});
+
+test('選び直す相手は、画面と DB で前後が同じ一番近い棒だけにする', () => {
+  const bar = (key, x, rank, extra) => ({ key, x, rank, ...extra });
+  const ref = (...bars) => selectReorderRef(bars, 'K');
+  assert.equal(ref(bar('A', 10, 1), bar('B', 20, 2), bar('K', 30, 3)), 'B');
+  assert.equal(ref(bar('A', 10, 1), bar('B', 20, 9), bar('K', 30, 3)), 'A'); // B は動かす前から DB で後ろ
+  assert.equal(ref(bar('B', 20, 9), bar('K', 30, 3), bar('C', 60, 5)), 'C');
+  assert.equal(ref(bar('A', 10, 1), bar('K', 30, null), bar('C', 35, 5)), 'A');
+  for (const extra of [due, { entered: true }, { dragDisabled: true }, { rank: null }]) assert.equal(ref(bar('A', 10, 1, extra), bar('K', 30, 3)), null);
+  assert.equal(ref(bar('A', 10, 1)), null);
 });
 
 test('「↶ 戻す」が保存済みの1つ目を戻したと確かめられた時だけ意味が変わる組とする', () => {

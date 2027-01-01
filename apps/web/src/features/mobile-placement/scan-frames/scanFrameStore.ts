@@ -1,6 +1,9 @@
-import { openDB, type IDBPDatabase } from 'idb';
+import { openDB } from 'idb';
+
+import { createReopeningDb } from '../../../lib/reopeningIndexedDb';
 
 import type { ScanFrameCapture } from '../../barcode-scan/scanFrameCapture';
+import type { DBSchema } from 'idb';
 
 export const SCAN_FRAME_POLICY = {
   maxRecords: 300,
@@ -50,24 +53,27 @@ export interface ScanFrameStore {
   remove(id: string): Promise<void>;
   updateManualValue(id: string, value: string): Promise<void>;
 }
-type FrameDb = IDBPDatabase<{ frames: { key: string; value: ScanFrameRecord } }>;
+interface FrameDb extends DBSchema {
+  frames: { key: string; value: ScanFrameRecord };
+}
 export function createScanFrameStore(): ScanFrameStore {
-  let dbPromise: Promise<FrameDb> | undefined;
-  const db = () => dbPromise ??= openDB('mobile-scan-frames-v1', 1, {
-    upgrade(database) { database.createObjectStore('frames', { keyPath: 'id' }); }
-  });
+  const withDb = createReopeningDb<FrameDb>((release) => openDB<FrameDb>('mobile-scan-frames-v1', 1, {
+    upgrade(database) { database.createObjectStore('frames', { keyPath: 'id' }); },
+    terminated: release
+  }));
+  const begin = () => withDb((database) => database.transaction('frames', 'readwrite'));
   return {
-    async list() { return (await (await db()).getAll('frames')).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); },
+    async list() { return (await withDb((database) => database.getAll('frames'))).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); },
     async put(record) {
-      const tx = (await db()).transaction('frames', 'readwrite');
+      const tx = await begin();
       await tx.store.put(record);
       const records = await tx.store.getAll();
       for (const id of frameEvictions(records)) await tx.store.delete(id);
       await tx.done;
     },
-    async remove(id) { await (await db()).delete('frames', id); },
+    async remove(id) { await withDb((database) => database.delete('frames', id)); },
     async updateManualValue(id, value) {
-      const tx = (await db()).transaction('frames', 'readwrite');
+      const tx = await begin();
       const record = await tx.store.get(id);
       if (record) await tx.store.put({ ...record, manualValue: value });
       await tx.done;

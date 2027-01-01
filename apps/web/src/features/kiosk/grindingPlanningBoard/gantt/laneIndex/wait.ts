@@ -1,6 +1,7 @@
 import { READY_EPSILON, forwardCountingStart } from '../planningBoardForwardFillers';
 
 import { rankOf } from './lane';
+import { lower } from './search';
 import { select } from './tree';
 import { expand, place, skip, working } from './window';
 
@@ -338,13 +339,11 @@ function traversal(lanes: Lane[], now: number, initial: Stats, complete: Map<str
       return;
     }
     ensure(state, () => 'offset' in query ? state.offset >= query.end : state.cursor >= query.to);
-    let lo = 0, hi = runs.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1, run = runs[mid]!;
-      if ('offset' in query ? run.offset + run.tree.size <= query.offset : run.through < query.from) lo = mid + 1;
-      else hi = mid;
-    }
-    for (let i = lo; i < runs.length; i++) {
+    const first = lower(0, runs.length, i => {
+      const run = runs[i]!;
+      return 'offset' in query ? run.offset + run.tree.size <= query.offset : run.through < query.from;
+    });
+    for (let i = first; i < runs.length; i++) {
       const run = runs[i]!;
       if ('offset' in query ? run.offset >= query.end : run.start >= query.to) break;
       emit(run, query);

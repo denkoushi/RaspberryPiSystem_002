@@ -483,11 +483,12 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
         const savedItems = new Map(updated?.map(item => [item.itemId, item]));
         const sourceItems = currentItemsRef.current.map(item => savedItems.get(item.itemId) ?? item);
         let remaining = orderResources.length;
-        if (!remaining) setOrderPreview(null);
+        // The queue already shows accepted orders, so only local operation (which shows them once stored) waits to close.
+        if (!remaining || !localOperationEnabled) setOrderPreview(null);
         for (const resourceCd of orderResources) {
           const laneBaseline = laneRevisions[resourceCd] ? { laneRevisions: { [resourceCd]: laneRevisions[resourceCd]! } } : undefined;
           if (enqueueResourceOrder({ resourceCd, itemIds: fullProposal[resourceCd]!, arrivedIds: changes.filter(c => c.resourceCd === resourceCd).map(c => c.itemId) }, '並べ替え', () => {
-            if (--remaining === 0) setOrderPreview(null);
+            if (--remaining === 0 && localOperationEnabled) setOrderPreview(null);
           }, laneBaseline, reportPartial, sourceItems, reportPartial) !== true) {
             reportPartial();
             void writeQueue.recoverConflict(resources);
@@ -507,13 +508,14 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
       const itemIds = mergeVisibleResourceOrder(before.itemIds, preview.proposal[resourceCd]!);
       const queued = enqueueResourceOrder({ resourceCd, itemIds }, '並べ替え', () => {
         rememberResourceOrder(id, before);
-        if (--remaining === 0) setOrderPreview(null);
-      }, preview, () => setOrderPreview(null));
+        if (--remaining === 0 && localOperationEnabled) setOrderPreview(null);
+      }, preview, localOperationEnabled ? () => setOrderPreview(null) : undefined);
       if (queued !== true) {
         setOrderPreview(null); reportOrder(queued, 'sort');
-        break;
+        return;
       }
     }
+    if (!localOperationEnabled) setOrderPreview(null);
   };
   const togglePin = (original: GrindingPlanningBoardItem) => {
     if (!gate.attemptLocal()) return;

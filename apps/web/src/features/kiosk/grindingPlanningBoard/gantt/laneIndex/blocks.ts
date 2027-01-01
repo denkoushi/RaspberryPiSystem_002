@@ -6,6 +6,7 @@ import { sameGanttValue } from '../planningBoardGanttSharing';
 import { laterOrder } from '../planningBoardMissingHoursMarks';
 
 import { rankOf } from './lane';
+import { lower } from './search';
 import { duration, entries } from './tree';
 import { dueDay, expand, skip } from './window';
 
@@ -15,15 +16,6 @@ import type { Scheduled } from './wait';
 import type { IndexedBar } from './window';
 import type { GanttBar } from '../planningBoardGanttLayout';
 import type { GrindingPlanningBoardBar as Bar } from '@raspi-system/shared-types';
-
-export function lower(lo: number, hi: number, before: (i: number) => boolean) {
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (before(mid)) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
 
 const dueOf = (row: Entry) => resolveGrindingPlanningBoardDueDate(row.item, 'alternate');
 type Cost = Stats & { bars: number };

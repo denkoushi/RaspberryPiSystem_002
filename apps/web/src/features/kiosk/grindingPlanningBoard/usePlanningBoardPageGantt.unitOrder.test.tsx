@@ -628,13 +628,14 @@ describe('unit order preview and writes', () => {
     expect(h.result.current.preview?.method).toBe('round');
     expect(h.result.current.preview?.before).toBe(before);
     act(() => h.result.current.page.changeOrderMethod('group'));
+    const lane = h.result.current.preview!.current['021']!;
     act(() => h.result.current.page.applyResourceOrder());
     expect(h.saveOrder).toHaveBeenCalledOnce();
     expect(h.calls[0]!.items).toHaveLength(30);
-    expect(h.calls[0]!.items.length).toBeLessThanOrEqual(h.result.current.preview!.current['021']!.length);
+    expect(h.calls[0]!.items.length).toBeLessThanOrEqual(lane.length);
+    expect(h.result.current.preview).toBeNull();
     expect(h.enqueueOverrides).not.toHaveBeenCalled();
     await h.acknowledge(0);
-    expect(h.result.current.preview).toBeNull();
     h.unmount();
   });
 
@@ -715,6 +716,23 @@ describe('unit order preview and writes', () => {
     }
     expect(h.result.current.preview).toBeNull();
     expect(h.result.current.history[0]!.restoreResources!.length).toBeGreaterThan(0);
+    h.unmount();
+  });
+
+  it('closes after the machine change is saved and sends a later save behind the lane orders', async () => {
+    selection.resource = '021+022';
+    const h = setup();
+    act(() => h.result.current.page.changeOrderMethod('balance'));
+    act(() => h.result.current.page.applyResourceOrder());
+    expect(h.result.current.preview).not.toBeNull();
+    await h.acknowledge(0);
+    expect(h.result.current.preview).toBeNull();
+    const lane = planningBoardLaneBars('021', h.result.current.queue.items, undefined, []);
+    act(() => { h.result.current.page.gantt.testBarControls.reorder!(lane.at(-1)!, lane[0]!, 'before'); });
+    expect(h.saveOrder).toHaveBeenCalledOnce();
+    await h.acknowledge(1);
+    await h.acknowledge(2);
+    expect(h.calls.map(call => [call.kind, call.resourceCd])).toEqual([['override', undefined], ['order', '021'], ['order', '022'], ['order', '021']]);
     h.unmount();
   });
 

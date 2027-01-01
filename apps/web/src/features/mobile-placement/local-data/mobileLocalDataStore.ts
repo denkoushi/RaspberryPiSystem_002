@@ -1,6 +1,8 @@
 import { enrichLocalPurchaseRows, snapNativeSlip, unpackBasePurchase, unpackPlacement, unpackPurchase, unpackSchedule, verifySlipMatch } from '@raspi-system/slip-match-core';
 import { openDB } from 'idb';
 
+import { createReopeningDb, isClosedConnection } from '../../../lib/reopeningIndexedDb';
+
 import type { DatasetVersion, LocalPlacementRow, LocalPurchaseRow, MobileDataVersions, ProductionScheduleLookupRow,
   BasePurchaseTuple, PlacementTuple, ScheduleTuple, PlacementsSnapshot, MobilePurchaseSnapshot, PurchaseEnrichmentSnapshot, ScheduleSnapshot, SlipPairMatchInput } from '@raspi-system/slip-match-core';
 import type { DBSchema, IDBPDatabase, IDBPObjectStore } from 'idb';
@@ -37,7 +39,6 @@ const writeRowsLimit = () => (globalThis.navigator?.locks ? 250 : 0xffffffff);
 const ordered = <T extends { ordinal: number }>(rows: T[]) => rows.sort((a, b) => a.ordinal - b.ordinal);
 
 export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
-  let dbPromise: Promise<IDBPDatabase<LocalDb> | null> | undefined;
   const versions: Versions = {};
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((listener) => listener());
@@ -105,8 +106,9 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       });
     }
   }
-  function openLocalDb() {
-    dbPromise ??= typeof indexedDB === 'undefined' ? Promise.resolve(null) : openDB<LocalDb>(name, 5, {
+  let hasOpened = false;
+  const withDb = createReopeningDb<LocalDb>(async (release) => {
+    const opening = openDB<LocalDb>(name, 5, {
       upgrade(database, oldVersion, _newVersion, tx) {
         if (oldVersion < 1) {
           database.createObjectStore('metadata');
@@ -140,23 +142,37 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
           tx.objectStore('stagingPlacements').createIndex('manufacturingOrderBarcodeRaw', 'manufacturingOrderBarcodeRaw');
         }
       },
+      terminated: release,
       // A newer build upgrading the schema must not wait on this tab; reopen on the next read.
-      blocking() { const current = dbPromise; dbPromise = undefined; void current?.then((database) => database?.close()); }
-    }).then(async (database) => {
-      try { await refreshPointers(database); } catch {
-        for (const kind of ['purchase', 'schedule', 'placements'] as const) setLiveStore(kind, kind);
-      }
-      return database;
-    }).catch(() => null);
-    return dbPromise;
-  }
-  async function db(waitForPointer = true) {
-    const database = await openLocalDb();
-    if (waitForPointer) await pointerUpdate;
-    // Another tab or store instance may have flipped a buffer since this one cached its pointers.
-    if (database) await refreshPointers(database).catch(() => undefined);
+      blocking() { release(); void opening.then((database) => database.close()); }
+    });
+    const database = await opening;
+    hasOpened = true;
+    try { await refreshPointers(database); } catch {
+      for (const kind of ['purchase', 'schedule', 'placements'] as const) setLiveStore(kind, kind);
+    }
     return database;
+  });
+  async function db(waitForPointer = true) {
+    if (typeof indexedDB === 'undefined') return null;
+    try {
+      return await withDb(async (database) => {
+        if (waitForPointer) await pointerUpdate;
+        // Another tab or store instance may have flipped a buffer since this one cached its pointers.
+        try { await refreshPointers(database); } catch (error) {
+          if (isClosedConnection(error)) throw error;
+        }
+        return database;
+      });
+    } catch (error) {
+      // Memory only stands in for storage that never opened; otherwise an edit made there would miss the stored rows.
+      if (hasOpened) throw error;
+      return null;
+    }
   }
+  // Datasets accepted in memory stay there until reload: switching to storage that opens later would show older rows.
+  let datasetsInMemory = false;
+  const datasetDb = async (waitForPointer = true) => (datasetsInMemory ? null : db(waitForPointer));
   function index<T>(rows: T[], key: (row: T) => string) {
     const map = new Map<string, T[]>();
     rows.forEach((row) => { const k = key(row); const group = map.get(k); if (group) group.push(row); else map.set(k, [row]); });
@@ -164,22 +180,22 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
   }
   const store = {
     async readFeatureData<T>(key: string): Promise<T | undefined> {
-      const entry = await (await openLocalDb())?.get('metadata', `feature:${key}`);
+      const entry = await (await db(false))?.get('metadata', `feature:${key}`);
       return entry && 'featureData' in entry ? entry.featureData as T : undefined;
     },
     async writeFeatureData(key: string, value: unknown) {
-      const database = await openLocalDb();
+      const database = await db(false);
       if (!database) throw new Error('端末の保存領域を使えません。');
       await database.put('metadata', { featureData: value }, `feature:${key}`);
     },
     async listFeatureDataKeys(prefix: string): Promise<string[]> {
-      const database = await openLocalDb();
+      const database = await db(false);
       if (!database) return [];
       const keys = await database.getAllKeys('metadata', IDBKeyRange.bound(`feature:${prefix}`, `feature:${prefix}￿`));
       return keys.map((key) => String(key).slice('feature:'.length));
     },
     async removeFeatureData(key: string, matches: (value: unknown) => boolean) {
-      const database = await openLocalDb();
+      const database = await db(false);
       if (!database) return;
       const tx = database.transaction('metadata', 'readwrite');
       const storageKey = `feature:${key}` as const;
@@ -190,27 +206,27 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async listPlacements(): Promise<LocalPlacementRow[]> {
       if (readDisabled) return [];
-      const database = await db();
+      const database = await datasetDb();
       return database ? database.getAll(liveStores.placements) : [...placements.values()].map((row) => ({ ...row }));
     },
     async listPlacementsByManufacturingOrder(order: string): Promise<LocalPlacementRow[]> {
       if (readDisabled) return [];
-      const database = await db();
+      const database = await datasetDb();
       return database ? database.getAllFromIndex(liveStores.placements, 'manufacturingOrderBarcodeRaw', order)
         : [...placements.values()].filter((row) => row.manufacturingOrderBarcodeRaw === order).map((row) => ({ ...row }));
     },
     async listScheduleByProductNo(order: string): Promise<ProductionScheduleLookupRow[]> {
       if (readDisabled) return [];
-      const database = await db();
+      const database = await datasetDb();
       return database ? ordered(await database.getAllFromIndex(liveStores.schedule, 'productNo', order)) : productNo.get(order) ?? [];
     },
     async removePlacement(id: string) {
-      const database = await db();
+      const database = await datasetDb();
       if (database) await database.delete(liveStores.placements, id); else placements.delete(id);
       notify();
     },
     async restorePlacement(row: LocalPlacementRow) {
-      const database = await db();
+      const database = await datasetDb();
       if (database) {
         const tx = database.transaction(liveStores.placements, 'readwrite');
         if (!await tx.store.get(row.id)) await tx.store.put(row);
@@ -219,18 +235,18 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       notify();
     },
     async versions(): Promise<Versions> {
-      const database = await db();
+      const database = await datasetDb();
       if (!database) return { ...versions };
       const tx = database.transaction('metadata');
       const [p, s, b, e] = await Promise.all([tx.store.get('purchase') as Promise<PurchaseVersion | undefined>, tx.store.get('schedule') as Promise<PurchaseVersion | undefined>, tx.store.get('placements') as Promise<PurchaseVersion | undefined>, tx.store.get('purchaseEnrichment') as Promise<PurchaseVersion | undefined>]);
       return { ...(p ? { purchase: p } : {}), ...(s ? { schedule: s } : {}), ...(b ? { placements: b } : {}), ...(e ? { purchaseEnrichment: e } : {}) };
     },
     async stagingState(kind: PagedDataset): Promise<StagingState | undefined> {
-      const database = await db();
+      const database = await datasetDb();
       return database ? await database.get('metadata', `staging:${kind}`) as StagingState | undefined : staging.get(kind)?.state;
     },
     async discardStaging(kind: PagedDataset) {
-      const database = await db();
+      const database = await datasetDb();
       if (!database) { staging.delete(kind); return; }
       const target = inactiveStore(kind);
       const stateTx = database.transaction('metadata', 'readwrite');
@@ -254,7 +270,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
           pageCount, pageSize, nextPage: Math.max(same ? previous.nextPage : 1, page + 1),
           ...(kind === 'schedule' ? { knownFseibans: page === 1 ? known : previous?.knownFseibans } : {}) };
       };
-      const database = await db();
+      const database = await datasetDb();
       const offset = (page - 1) * pageSize;
       if (!database) {
         const previous = staging.get(kind);
@@ -288,7 +304,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       pointerUpdate = new Promise<void>((resolve) => { releasePointer = resolve; });
       try {
         await previousUpdate;
-        const database = await db(false);
+        const database = await datasetDb(false);
         if (!database) {
           const staged = staging.get(kind);
           if (!staged || staged.state.nextPage !== staged.state.pageCount + 1) throw new Error('Mobile staging incomplete');
@@ -304,6 +320,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
           const { version, dataUpdatedAt, format } = staged.state;
           versions[kind] = { version, dataUpdatedAt, ...(format === 2 ? { format } : {}) };
           staging.delete(kind);
+          datasetsInMemory = true;
         } else {
           const target = inactiveStore(kind);
           const tx = database.transaction(kind === 'schedule' ? ['metadata', 'known'] : ['metadata'], 'readwrite');
@@ -333,7 +350,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
       } finally { releasePointer(); }
     },
     async replace(next: Replacement) {
-      const database = await db();
+      const database = await datasetDb();
       if (database) {
         const targets = { ...liveStores };
         function setTarget<K extends PagedDataset>(kind: K, target: typeof liveStores[K]) { targets[kind] = target; }
@@ -420,6 +437,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
         delete versions.purchaseEnrichment;
         Object.assign(versions, nextVersions);
         for (const kind of ['purchase', 'schedule', 'placements'] as const) if (next[kind]) staging.delete(kind);
+        datasetsInMemory = true;
       }
       readDisabled = false;
       notify();
@@ -427,7 +445,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     async lookupPurchase(order: string) {
       if (readDisabled) return null;
       try {
-        const database = await db();
+        const database = await datasetDb();
         if (!database) {
           if (!versions.purchase || versions.purchase.format === 2 && !purchaseEnrichment) return null;
           const rows = purchase.get(order) ?? [];
@@ -449,7 +467,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     async snapNative(tokens: string[], text: string) {
       if (readDisabled) return null;
       try {
-        const database = await db();
+        const database = await datasetDb();
         if (!database) return versions.schedule ? snapNativeSlip(tokens, text, knownFseibans) : null;
         const known = await database.get('known', 'fseibans');
         return known ? snapNativeSlip(tokens, text, known) : null;
@@ -458,7 +476,7 @@ export function createMobileLocalDataStore(name = 'mobile-local-data-v1') {
     async verify(input: SlipPairMatchInput) {
       if (readDisabled) return null;
       try {
-        const database = await db();
+        const database = await datasetDb();
         const transfer = input.transferOrderBarcodeRaw.trim();
         const actual = input.actualOrderBarcodeRaw.trim();
         const seiban = input.actualFseibanRaw.trim();
