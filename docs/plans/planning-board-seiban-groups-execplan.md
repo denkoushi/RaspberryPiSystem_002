@@ -22,9 +22,10 @@
   - [#4274](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4274) 製番の一覧を `Set` / `Map` で探す。
   - [#4295](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4295) 操作の当てはめと見比べを、触った組だけにする。
   - [#4302](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4302) 画面の振り分けを、変わった組だけにする。`useItemPass` はここで消した。
-- [x] (2026-12-31 23:56 JST) 段3: 棒の順番と時刻、棚を、機械の列の索引から求める。main に入った。本番への反映と、実機の測定が残る。
+- [x] (2026-12-31 23:56 JST) 段3: 棒の順番と時刻、棚を、機械の列の索引から求める。main に入った。2027-01-01 に本番へ反映し、2台の端末で前の版と交互に測った。
   - #4303〜#4305 索引の部品。[#4308](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4308)・[#4319](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4319)・[#4320](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4320) 画面の読み手を、棒の配列から問い合わせへ移す。
   - [#4322](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4322) 答えの出どころを索引へ替える。
+  - [ ] 並べ替えが約0.1秒遅くなった分を直し、実機で測り直す(原因は [KB-471](../knowledge-base/KB-471-planning-board-changed-only-performance.md))。
 - [ ] 段4: 目標に届かない所だけ、結果を先に描く。
 - [ ] 完成の判定を、仙台工場の端末と通常の端末で行う。
 
