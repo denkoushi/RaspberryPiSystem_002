@@ -15,8 +15,12 @@ import { resolveLocationScopeContext } from '../../../../lib/location-scope-reso
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID as csvDashboardId } from '../../../../services/production-schedule/constants.js';
 import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
 
-const SEED: number | undefined = undefined;
-const RUNS = 15;
+import { beginSend, closeRefusals, createAdapter, cutConnection, net, nextPage, openDB, refusals, rejected, resetDevice, sent } from './planning-board-operation-sequences.device.js';
+import { judgeStale, type Judgement } from './planning-board-operation-sequences.stale.js';
+
+const positive = (value: string | undefined, fallback: number) => Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
+const SEED = positive(process.env.PLANNING_BOARD_SEQUENCE_SEED, 20270101);
+const RUNS = positive(process.env.PLANNING_BOARD_SEQUENCE_RUNS, 15);
 const MAX_COMMANDS = 12;
 const TIME_LIMIT_MS = 240_000;
 
@@ -39,90 +43,16 @@ const priorRows = rows.filter(row => row.rowData.FKOJUN === '20').map(row => ({ 
   rowData: { ...row.rowData, FKOJUN: '10', FSIGENCD: PRODUCTION_SCHEDULE_GRINDING_RESOURCE_CDS[0] } }));
 
 const query = { category: 'cutting', view: 'resource', plant: 'mishima', completionFilter: 'all', dueSource: 'excel', scheduleSource: 'both', includePieces: true };
-const operationHeader = Object.keys(boardHeaders(randomUUID()).headers)[0]!.toLowerCase();
 const app = Fastify();
 let db: typeof import('../../../../lib/prisma.js').prisma;
 let drain: () => Promise<unknown>;
 let web: Record<string, any>;
 
-/* ---- 端末側の部品 ---- */
-const stored = new Map<string, unknown>();
-let page = 0; // 開き直しの後は、古いページの idb への書き込みを捨てる
-const GONE = Symbol('gone');
-const openDB = async () => {
-  const mine = page;
-  return { close() {}, transaction() {
-    const writes = new Map<string, unknown>();
-    const read = (k: string) => writes.has(k) ? writes.get(k) : stored.has(k) ? stored.get(k) : GONE;
-    let aborted = false;
-    return { abort() { aborted = true; },
-      get done() { return Promise.resolve().then(() => {
-        if (aborted || mine !== page) return;
-        for (const [k, v] of writes) v === GONE ? stored.delete(k) : stored.set(k, v);
-      }); },
-      store: {
-        get: async (k: string) => { const v = read(k); return v === GONE ? undefined : structuredClone(v); },
-        getKey: async (k: string) => read(k) === GONE ? undefined : k,
-        getAllKeys: async () => [...new Set([...stored.keys(), ...writes.keys()])].filter(k => read(k) !== GONE),
-        put: async (v: unknown, k: string) => { writes.set(k, structuredClone(v)); },
-        delete: async (k: string) => { writes.set(k, GONE); }
-      } };
-  } };
-};
-
-type Sent = { method: string; url: string; headers: Record<string, string>; body: unknown };
-const net = { offline: false, loseNext: false, holdNext: false,
-  held: null as null | ((deliver: boolean) => void), reached: null as null | (() => void) };
-const sent = new Map<string, Sent>();
-const replies = new Map<string, any>();
-const rejected: string[] = []; // サーバーが断った保存(版の古さの断りを除く)
-/** 版の古さ(STALE)の断りを「断られた操作 ← 返事が届く前に版を上げた先の操作」の形で数える。最初の1件で止めず、最後に不合格にする。 */
-const stale = new Map<string, { count: number; example: string }>();
-let staleInRun: string[] = [];
-let sending: { op: any; earlier: { type: string; operationId: string }[] };
-const KNOWN_STALE = 'arrival ← 並べ替え'; // 既知(疑いとして報告済み)はこの形だけ
-function staleShape() {
-  const refs = [...JSON.stringify(sending.op.payload).matchAll(/"itemId":"([^"]+)","itemRevision":"([^"]+)"/g)];
-  const causes = sending.earlier.filter(o => refs.some(([, id, revision]) => replies.get(o.operationId)?.previousItemRevisions?.[id!] === revision));
-  return `${sending.op.operationType} ← ${[...new Set(causes.map(o => o.type))].sort().join('と') || '不明'}`;
-}
+/** 版の古さ(STALE)の断りを判定の結果ごとに数える。最初の1件で止めず、最後に既知でない物があれば不合格にする。 */
+const stale = new Map<string, Judgement & { count: number; example: string }>();
 const stats = { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} as Record<string, number> };
 const realNow = Date.now.bind(Date);
 let clock = 0;
-
-const networkError = (config: unknown) => Object.assign(new Error('Network Error'), { config, isAxiosError: true, code: 'ERR_NETWORK' });
-
-async function adapter(config: any) {
-  if (net.offline) throw networkError(config);
-  const full = new URL(web.api.getUri(config), 'http://x');
-  const headers = { ...config.headers.toJSON(), 'x-client-key': 'A' } as Record<string, string>;
-  let body: any = config.data;
-  if (body instanceof Blob) body = Buffer.from(await body.arrayBuffer());
-  else if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) body = Buffer.from(body as ArrayBuffer);
-  const request = { method: config.method.toUpperCase(), url: full.pathname.replace(/^\/api/, '') + full.search, headers, body };
-  const key = Object.keys(headers).find(name => name.toLowerCase() === operationHeader);
-  const save = !!key && request.method !== 'GET';
-  const lose = save && net.loseNext, hold = save && net.holdNext;
-  if (lose) net.loseNext = false;
-  if (hold) net.holdNext = false;
-  const res = await app.inject({ method: request.method as 'PUT', url: request.url, headers, payload: body });
-  if (save) {
-    stats.saves++;
-    if (request.url.includes('resource-order/bulk')) stats.legacyBulk++;
-    if (res.statusCode < 300) { sent.set(headers[key!]!, request); replies.set(headers[key!]!, res.json()); }
-    else if (res.statusCode === 409 && res.json().errorCode === 'STALE_PLANNING_BOARD_ITEM') staleInRun.push(staleShape());
-    else rejected.push(`${request.url.split('/').pop()} ${res.statusCode} ${res.body.slice(0, 300)}`);
-  }
-  if (res.statusCode >= 500) console.log('5xx', request.method, request.url, res.body.slice(0, 500));
-  if (hold) {
-    const deliver = await new Promise<boolean>(done => { net.held = done; net.reached?.(); });
-    if (!deliver) throw networkError(config);
-  }
-  if (lose) throw networkError(config);
-  const response = { data: res.body, status: res.statusCode, statusText: '', headers: res.headers, config, request: {} };
-  if (res.statusCode >= 200 && res.statusCode < 300) return response;
-  throw Object.assign(new Error('HTTP ' + res.statusCode + ' ' + res.body.slice(0, 300)), { response, config, isAxiosError: true });
-}
 
 const getBoard = () => web.getBoard(query) as Promise<any>;
 const itemResource = (item: any) => item.effectiveResourceCd ?? item.originalResourceCd;
@@ -158,8 +88,8 @@ class Terminal {
     this.outbox = web.createOutbox('d', { syncClock: true, changed() {}, current: () => true,
       canSend: async () => !net.offline, // 本番は送る前に端末の権限を読み、圏外なら送った印を付けずに止まる
       send: async (op: any, board: any) => {
-        sending = { op, earlier: (await this.outbox.read()).operations.filter((o: any) => o.sequence < op.sequence).map((o: any) => ({ operationId: o.operationId,
-          type: o.operationType !== 'placements' ? o.operationType : this.moves.has(o.originalOperationId ?? o.operationId) ? '移動' : '並べ替え' })) };
+        beginSend(op, op.operationType !== 'placements' ? op.operationType : this.moves.has(op.originalOperationId ?? op.operationId) ? '移動' : '並べ替え',
+          (await this.outbox.read()).operations);
         return web.send(op, board);
       },
       refused: (op: any, reason: unknown) => this.refused.push({ operationId: op.operationId, originalOperationId: op.originalOperationId, reason }) });
@@ -270,7 +200,7 @@ class Terminal {
 
   async reopen() {
     const before = await this.pendingView();
-    page++;
+    nextPage();
     await this.release(false);
     await this.running;
     this.running = null;
@@ -335,14 +265,14 @@ class Terminal {
 
   async dispose() {
     net.offline = net.loseNext = net.holdNext = false;
-    page++;
+    nextPage();
     await this.release(false);
     await this.running?.catch(() => undefined); await this.outbox.close();
   }
 }
 
 /* ---- 操作 ---- */
-type Kind = '並べ替え' | '移動' | '納期順' | '完了' | '着' | '圏外' | '復帰' | '応答を失う' | '応答を止める' | '放す' | '読み直し' | '遅い読み直し' | '遅い盤面が届く' | '開き直し' | '時刻';
+type Kind = '並べ替え' | '移動' | '納期順' | '完了' | '着' | '圏外' | '復帰' | '応答を失う' | '応答を止める' | '放す' | '読み直し' | '遅い読み直し' | '遅い盤面が届く' | '開き直し' | '保存の接続が切れる' | '時刻';
 
 const at = <T>(list: readonly T[], n: number): T | undefined => list.length ? list[n % list.length] : undefined;
 const openItems = (board: any) => board.items.filter((i: any) => !i.isCompleted);
@@ -451,6 +381,7 @@ class Command implements fc.AsyncCommand<object, Terminal> {
       case '読み直し': await t.reload(); break; case '遅い読み直し': await t.fetchLate(); break;
       case '遅い盤面が届く': done = await t.deliver(); break;
       case '開き直し': await t.reopen(); break;
+      case '保存の接続が切れる': cutConnection(); break;
       case '時刻': this.detail = `+${a}秒`; clock += a * 1000; await t.sync(); break;
     }
     if (done) stats.commands[this.kind] = (stats.commands[this.kind] ?? 0) + 1;
@@ -467,7 +398,7 @@ const commandArbitraries = [
   command('並べ替え', n, n, n), command('並べ替え', n, n, n), command('移動', n, n, n, n), command('移動', n, n, n, n),
   command('納期順', n, n, n), command('完了', n), command('完了', n), command('着', n), command('着', n),
   command('圏外'), command('復帰'), command('応答を失う'), command('応答を止める'), command('放す'),
-  command('読み直し'), command('遅い読み直し'), command('遅い盤面が届く'), command('開き直し'), command('時刻', fc.integer({ min: 1, max: 300 }))
+  command('読み直し'), command('遅い読み直し'), command('遅い盤面が届く'), command('開き直し'), command('保存の接続が切れる'), command('時刻', fc.integer({ min: 1, max: 300 }))
 ];
 let seeded: ReturnType<typeof fingerprint> | undefined;
 
@@ -479,10 +410,7 @@ async function reset() {
     'productionScheduleGrindingPlanningBoardLaneVersion', 'productionScheduleGrindingPlanningBoardOverride'] as const) await (db[table] as any).deleteMany({ where: { siteKey } });
   await db.productionScheduleGrindingPlanningBoardOverride.createMany({ data: rows.map((row, i) => ({
     csvDashboardId, siteKey, itemKey: buildGrindingPlanningBoardRowItemId(row.rowData), alternateRank: seeds[i]!.rank })) });
-  for (const map of [stored, sent, replies]) map.clear();
-  rejected.length = 0;
-  staleInRun = [];
-  Object.assign(net, { offline: false, loseNext: false, holdNext: false, held: null });
+  resetDevice();
 }
 
 async function terminal() {
@@ -541,7 +469,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       droppedOrder: placements.droppedOrder, sameBand: band.samePlanningBoardReorderBand, applyOverride: pageModel.applyOptimisticOverride,
       withExpectedMount: pageModel.withExpectedMount, laneBars: sort.planningBoardLaneBars, mergeOrder: merge.mergeVisibleResourceOrder,
       projectDisplay: projection.projectDisplay, scopeKey: projection.scopeKey, api: http.api, getBoard: client.getKioskGrindingPlanningBoardSnapshot };
-    web.api.defaults.adapter = adapter;
+    web.api.defaults.adapter = createAdapter(app, web, stats);
     vi.spyOn(Date, 'now').mockImplementation(() => realNow() + clock);
   }, 60000);
 
@@ -569,7 +497,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       console.log('決まった手順', steps.join(' → '));
       expect(t.accepted.size).toBe(5);
       await t.finish();
-      expect(staleInRun).toEqual([]);
+      expect(refusals).toEqual([]);
     } finally { await t.dispose(); }
   }, 120000);
 
@@ -585,15 +513,20 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         try {
           await fc.asyncModelRun(() => ({ model: {}, real: t }), commands);
           await t.finish();
-          for (const shape of staleInRun) stale.set(shape, { count: (stale.get(shape)?.count ?? 0) + 1, example: stale.get(shape)?.example ?? String(commands) });
+          for (const judged of closeRefusals(t.refused, (await t.outbox.read()).decisions ?? []).map(judgeStale)) {
+            const key = JSON.stringify(judged), row = stale.get(key);
+            stale.set(key, { ...judged, count: (row?.count ?? 0) + 1, example: row?.example ?? String(commands) });
+          }
         } finally { await t.dispose(); }
       })()), { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: TIME_LIMIT_MS, markInterruptAsFailure: false, endOnFailure: false });
     } finally {
       await active?.catch(() => undefined); // 時間切れで打ち切った1通りも、片付ける前に終わりを待つ
       const elapsed = performance.now() - started;
       console.log(`並び=${stats.runs} ${JSON.stringify(stats.commands)} 保存=${stats.saves} 経過=${Math.round(elapsed / 1000)}秒 `
-        + `毎分=${(stats.runs / elapsed * 60000).toFixed(1)}並び 古い形bulk=${stats.legacyBulk} 断られたenqueue=${stats.refusedEnqueues} やり直し=${stats.reapplied} 版の古さの断り=${JSON.stringify([...stale])}`);
+        + `毎分=${(stats.runs / elapsed * 60000).toFixed(1)}並び 古い形bulk=${stats.legacyBulk} 断られたenqueue=${stats.refusedEnqueues} やり直し=${stats.reapplied} 版の古さの断り=${JSON.stringify([...stale.values()])} `
+        + `既知として通した断り: ${(['応答を失った先の操作', '追い越し'] as const)
+          .map(kind => `${kind}=${[...stale.values()].filter(row => row.known === kind).reduce((sum, row) => sum + row.count, 0)}`).join(' ')}`);
     }
-    expect([...stale].filter(([shape]) => shape !== KNOWN_STALE), '決まりH[断られない]: 既知の形でない、版の古さの断り').toEqual([]);
+    expect([...stale.values()].filter(row => !row.known), '決まりH[断られない]: 原因が既知の条件に合わない、版の古さの断り').toEqual([]);
   }, 900000);
 });
