@@ -1226,7 +1226,7 @@ describeDatabase('sessaku pieces persistence and concurrency', () => {
       expect(saved.updatedAt).toEqual(originalOverrides.find((row) => row.siteKey === targetSite)!.updatedAt);
       await expect(saveOldVersion()).rejects.toMatchObject({ statusCode: 409, code: 'STALE_PLANNING_BOARD_ORDER' });
       await expect(updateGrindingPlanningBoardOverrides({ siteKey: targetSite, sourceRevision: before[index].sourceRevision,
-        items: [{ itemId: previous.itemId, itemRevision: previous.itemRevision, overrideVersion: previous.version, due: { kind: 'date', date: '2027-01-01' } }]
+        items: [{ itemId: previous.itemId, itemRevision: previous.itemRevision, overrideVersion: previous.version, due: { kind: 'date', date: '2099-01-01' } }]
       })).resolves.toMatchObject({ items: [{ version: previous.version + 1 }] });
     }
   });
