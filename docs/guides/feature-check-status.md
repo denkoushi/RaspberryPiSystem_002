@@ -2,13 +2,14 @@
 
 `python3 -m scripts.operation_sequences.cli features --markdown docs/guides/feature-check-status.md` で作る。手で直さない。
 
-機能 34 件: 総当たり点検あり 3、台本のみ 24、点検なし 7
+機能 35 件: 総当たり点検あり 4、台本のみ 24、点検なし 7
 
-## 総当たり点検あり(3)
+## 総当たり点検あり(4)
 
 - 製番ボード(e2e 2 本、台本 18 本)
 - 自主検査(e2e 8 本、台本 7 本)
 - 検査図面(e2e 4 本、台本 4 本)
+- 検査図面の測定の票(e2e 0 本、台本 0 本)
 
 ## 台本のみ(24)
 
