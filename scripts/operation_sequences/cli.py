@@ -331,7 +331,7 @@ def status(state: Path) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="operation-sequences", description=__doc__)
-    parser.add_argument("command", choices=["run", "status", "check"])
+    parser.add_argument("command", choices=["run", "status", "check", "features"])
     parser.add_argument("--state-dir", type=Path, default=Path("~/.local/state/operation-sequences"))
     parser.add_argument("--area", choices=sorted(AREAS), default=DEFAULT_AREA, help="点検する機能")
     parser.add_argument("--source", type=Path, help="run: origin の URL を読む元。check: この作業フォルダの今の中身を点検する")
@@ -340,6 +340,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--target", type=int, default=4000, help="SHA ごとの目標の通り数")
     parser.add_argument("--time-limit", type=int, default=150, help="包み 1 本の時間の上限(秒)")
     parser.add_argument("--chunk-timeout", type=int, default=900, help="1 かたまりの時間切れ(秒)")
+    parser.add_argument("--markdown", type=Path, help="features: 同じ内容を md でも書き出す")
     return parser
 
 
@@ -352,6 +353,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     options = parser.parse_args(argv)
     if options.command == "check" and (bool(options.source) == bool(options.ref) or not options.minutes):
         parser.error("check には --source か --ref の一方と、--minutes が要る")
+    if options.command == "features":
+        from . import features  # run の写し(~/tools)では使わないので、ここで読む
+
+        return features.report(AREAS, options.markdown)
     state = options.state_dir.expanduser().resolve()
     if options.area != DEFAULT_AREA:  # 機能ごとに台帳を分ける
         state = state / options.area
