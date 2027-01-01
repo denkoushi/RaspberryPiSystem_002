@@ -304,6 +304,28 @@ sys.exit(int(os.environ['TS_PING_EXIT']))
                 self.assertEqual(self.state.read_text(), original)
                 self.assertTrue((self.home / 'watch.log').read_text().endswith(' invalid_state\n'))
 
+    def test_observe_only_keeps_decisions_without_ssh_or_notification(self):
+        self.env['PI5_WATCHDOG_OBSERVE_ONLY'] = '1'
+        self.failed_checks()
+        self.assertEqual(json.loads(self.state.read_text())['status'], 'down')
+        self.assertTrue((self.home / 'watch.log').read_text().endswith(' down_started\n'))
+        self.down(age=3661)
+        self.run_watchdog(self.response())
+        self.assertEqual(json.loads(self.state.read_text()), dict(status='ok', down_since=0, last_notice=0))
+        self.assertTrue((self.home / 'watch.log').read_text().endswith(' recovered\n'))
+        self.assertEqual(self.calls('ssh'), [])
+        self.assertEqual(self.calls('osascript'), [])
+
+    def test_observe_only_rejects_other_values_before_doing_anything(self):
+        for value in ('', 'true', '2'):
+            with self.subTest(value=value):
+                self.env['PI5_WATCHDOG_OBSERVE_ONLY'] = value
+                result = subprocess.run(['bash', str(SCRIPTS / 'pi5-watchdog.sh')], env=self.env,
+                                        capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.state.exists())
+                self.assertFalse((self.home / 'watch.log').exists())
+
     def test_initial_ok_and_repeated_ok_are_silent(self):
         self.run_watchdog(self.response())
         self.run_watchdog(self.response())

@@ -1,0 +1,25 @@
+[Unit]
+Description=Read Pi5 release status (%i)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=%i
+ExecStart=/usr/bin/python3 -I /usr/local/lib/pi5-watch/read_pi5_status.py --output /var/lib/pi5-watch/status.json
+StateDirectory=pi5-watch
+StateDirectoryMode=0755
+TimeoutStartSec=60
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+# ssh の設定と鍵を読むので、隠さずに読み取り専用にする。
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

@@ -1,0 +1,17 @@
+"""Include release gate tests in repo-policy discovery."""
+import importlib.util
+from pathlib import Path
+
+tests = Path(__file__).resolve().parents[2] / 'release-gate/tests'
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location('ci_' + name, tests / (name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ReleaseGateEntryTest = load('test_release_gate_entry').ReleaseGateEntryTest
+ReadPi5StatusTest = load('test_read_pi5_status').ReadPi5StatusTest
+ReadImageShaTest = load('test_read_image_sha').ReadImageShaTest
