@@ -5,6 +5,7 @@
 #   N が 2 以上の up・run・down などは、PC が混んでいるときは自動で DGX へ回る(Mac の kenshoba-auto があれば)。
 #   PC に固定するなら環境変数 KENSHOBA_ROUTE=pc を付ける。
 #   site.sh sites で、立っている番号・版・始めた時刻・流している台本を1行ずつ出す。DGX に立っている番号も続けて出す。
+#   site.sh coverage [--json] [<フォルダ>…] で、台本が開いた画面と開いていない画面を出す(PC の全番号の記録を集める)。
 #   site.sh up [<コミット>|--here] [--keep-data] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2> | data [<PC 上の dump>] | view [<端末名> [--yoko]] | run [--pace=<home|factory>] <台本> [引数…]
 #   | import start|once [--every 分] [--changed 行] [--kinds …] | import stop(写しの行から作った CSV を本番と同じ取り込み口へ流す)
 #   | follow(本番の版・設定に追いつく) | release(手で載せた版の使い終わり) | refresh-data(本番の新しい写しへ替える)
@@ -384,6 +385,23 @@ cmd_refresh() {
   return "$rc"
 }
 
+# 台本が開いた画面を App.tsx の一覧と突き合わせる。PC の全番号の記録と、Mac にある DGX の記録の写しを数える
+cmd_coverage() {
+  command -v node >/dev/null || die "Mac に node がありません"
+  local log rc=0 dgx=$HOME/tools/verification-site/auto/dgx-log extra=()
+  sync_bin
+  log=$(mktemp "${TMPDIR:-/tmp}/kenshoba-coverage.XXXXXX")
+  # 取りきれなかった記録で結果を出さないように、いったん受けてから渡す
+  if ! remote _coverage-log >"$log"; then
+    rm -f "$log"
+    die "PC の記録を読めませんでした"
+  fi
+  [[ ! -d $dgx ]] || extra=("$dgx")
+  node "$HERE/coverage.mjs" --stdin "$@" ${extra[@]+"${extra[@]}"} <"$log" || rc=$?
+  rm -f "$log"
+  return "$rc"
+}
+
 main() {
   [[ -n $HOST ]] || die "PC の接続先を $HOST_FILE に1行で書いてください(利用者@住所)"
   if [[ ${1:-} == --site ]]; then
@@ -423,8 +441,9 @@ main() {
       ;;
     follow) cmd_follow ;;
     release) cmd_release ;;
+    coverage) cmd_coverage "$@" ;;
     refresh-data) cmd_refresh ;;
-    *) die "使い方: site.sh [--site N] up|down|status|sites|memory|memory-compare|import|data|view|run|follow|release|refresh-data" ;;
+    *) die "使い方: site.sh [--site N] up|down|status|sites|memory|memory-compare|import|data|view|run|follow|release|refresh-data|coverage" ;;
   esac
 }
 main "$@"

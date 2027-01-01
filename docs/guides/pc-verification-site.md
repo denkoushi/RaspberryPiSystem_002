@@ -40,6 +40,7 @@ scripts/verification-site/site.sh memory             # 開きっぱなしの2台
 scripts/verification-site/site.sh memory-compare <始まり1> <終わり1> <始まり2> <終わり2>   # 2つの時間帯のメモリを端末ごとに並べる(次の節)
 scripts/verification-site/site.sh import once        # 本番と同じ取り込みを1回流す(次の節)
 scripts/verification-site/site.sh import start --every 10   # 10分おきに流し続ける。止めるのは import stop
+scripts/verification-site/site.sh coverage           # 台本が開いた画面と、まだ開いていない画面を出す(下の節)
 scripts/verification-site/site.sh view               # Mac のブラウザで見る(表示された URL を開く)
 scripts/verification-site/site.sh view aiwa          # 閲覧タブレットの大きさと指の操作で開く(横向きは --yoko)
 scripts/verification-site/site.sh down               # 止める
@@ -58,6 +59,17 @@ scripts/verification-site/site.sh down               # 止める
 - 1本の台本は20分で打ち切る。長い台本は番号を分けて流す。使い方は各台本の先頭に書いてある。
 
 `three-screens`、`offline-recovery`、`two-terminals` は基本の3本で、Pi5 への反映の直前にも、反映の担当が流す([決まり](deployment.md#反映の直前の検証場))。3本を続けて流すと約11分かかる。`two-terminals` は、2台がたまたま5分ごとの読み直しを待つと5分ほど延びる。
+
+## どの画面に台本が届いているかを見る
+
+`site.sh coverage` は、`App.tsx` の画面の一覧と、台本が流れる間に開いた画面の記録を突き合わせ、開いていない画面、開いた画面（台本の名前と最後の日）、画面から送って成功した保存などの API を出す。画面が増えれば、自動で「開いていない」に出る。機械で読むときは `--json` を付ける。
+
+- **「開いた」は、台本がその画面を出しただけ。** 操作や保存まで確かめたという意味ではない。落ちた台本が開いた画面も入る。
+- 記録は `run` のたびに、台本の記録のフォルダの `screens.jsonl` に残る（`terminals.mjs` の `openTerminal` が書く）。台本の側で書く物は無い。道だけを残し、ID は `:id` に替え、`clientKey` などの値は残さない。この記録が入る前に流した台本は数えない。
+- 集めるのは PC の全番号の記録と、Mac に写った DGX の記録。DGX の分は14日で消えるので、それより前の回は数から落ちる。ほかの場所の記録は、フォルダを引数に足す。
+- 転送だけの道、移った先の案内だけの道、開発用の道、同じ画面への別の道は、画面の数に入れず別に並べる。
+- API の一覧に入らない物: 台本が作った偽の返事、台本から直接送った物、準備（`.api.mjs`）、取り込み（`importer.mjs`）。API の全体の数は出ないので、抜けの一覧には使えない。
+- `App.tsx` に読めない書き方が増えると、数を出さずにエラーで止まる。直す所は `scripts/verification-site/coverage.mjs`。
 
 ## PC が混んでいるときは DGX へ自動で回す
 
