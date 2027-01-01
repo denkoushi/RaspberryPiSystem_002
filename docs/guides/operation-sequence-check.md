@@ -1,18 +1,19 @@
-# 製番ボードの操作の組み合わせ点検
+# 操作の組み合わせ点検(製番ボード・検査図面)
 
-PC が自分で、製番ボードの操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
+PC が自分で、製番ボードや検査図面の操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
 
 ## 何を見るか
 
 - 試験は `apps/api/src/routes/kiosk/production-schedule/__tests__/planning-board-operation-sequences.integration.test.ts`。端末の本物の送信待ちと、本物の API・DB を使う。
 - 並べ替え・移動・納期順・完了・着・戻す・固定・一括変更(資源CD・日付)・圏外・応答の遅れや失われ方・開き直しを組み合わせ、「操作が消えない」「端末とサーバーが一致する」などの決まりを確かめる。
+- 検査図面(「タブレットで図面を保存する」操作)の試験は `apps/api/src/routes/__tests__/inspection-drawing-operation-sequences.integration.test.ts`。新規保存・改版・資源追加・圏外と復帰・応答を失う・開き直し・別の端末の改版・工程の変更・無効化と有効化を組み合わせ、「受け付けた保存は送信済みか要確認か送信待ちで残る」「同じ saveId は版を2つ作らない」「古い版を元にした保存は別の端末の改版を黙って上書きしない」「通信が戻って流し切ると送信待ちが残らない」「1つの系列で有効な版は1つまで」を確かめる。要確認の片付けと、配置の変更を返す保存(placementFeedback)は入れていない。
 - 道具は `scripts/operation_sequences/`(Python 標準ライブラリだけ)。検査は、いつもの `pnpm` の検査の列で流れる。
 
 ## 3つの使い方
 
 1. **長期の総点検**: `run`。timer で繰り返し、`main` を流し続ける。
 2. **反映の前の点検**: `python3 -m scripts.operation_sequences.cli check --ref <SHA> --minutes 20`(作りかけのフォルダは `--source <フォルダ>`。未コミットの変更も込み)。台帳の全件を流し直してから、時間いっぱいランダムに流す。終了コードは合格=0、不合格=1、流せなかった=2。台帳に残っている不具合が直っていなければ不合格になる。
-3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける。今は `planning-board`(製番ボード)だけ。足す時は `cli.py` の `AREAS` に1行と、同じ環境変数と `OPSEQ_RESULT` の行に対応した試験が要る。
+3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける。`planning-board`(製番ボード、省略時)と `inspection-drawing`(検査図面)。検査図面の台帳と記録は、状態の置き場の下の `inspection-drawing/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
 
 `check` は長期の台帳と記録を読むだけで、自分の分は `check/` の中に残す。`run` の回が流れている間は、終わるまで待つ。時間は目安で、1かたまりの準備の分だけ超えることがある。
 
@@ -45,7 +46,7 @@ PC が自分で、製番ボードの操作をランダムに組み合わせて�
 
 ## 手順を手で流し直す
 
-試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
+試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`(検査図面は接頭辞が `INSPECTION_DRAWING_SEQUENCE_`)・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
 
 ## 動かし方・止め方
 

@@ -131,6 +131,20 @@ class CheckTest(unittest.TestCase):
         self.assertIn("今回の新しい物", text)
         self.assertEqual(self.check(reason="検査の列で流せない")[0], 2)
 
+    def test_each_area_uses_its_own_variables(self):
+        marker = "INSPECTION_DRAWING_SEQUENCE_REPLAY OPSEQ_RESULT"
+        self.assertTrue(cli.supports(marker, "inspection-drawing"))
+        self.assertFalse(cli.supports(marker, "planning-board"))
+        with tempfile.TemporaryDirectory() as folder:
+            state, repo = Path(folder, "state"), Path(folder, "repo")
+            target = repo / "apps/api" / Path(cli.AREAS["inspection-drawing"][1]).parent
+            target.mkdir(parents=True)
+            state.mkdir()
+            names = cli.write_wrappers(state, repo, [{"SEED": "7"}], "inspection-drawing")
+            text = (repo / "apps/api" / names[0]).read_text(encoding="utf-8")
+        self.assertIn('process.env.INSPECTION_DRAWING_SEQUENCE_SEED = "7";', text)
+        self.assertIn("await import('./inspection-drawing-operation-sequences.integration.test.js');", text)
+
     def test_random_failing_outside_result_lines_is_rejected(self):
         code, text = self.check(exit_code=1)
         self.assertEqual(code, 1)

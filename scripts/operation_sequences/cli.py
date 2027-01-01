@@ -21,10 +21,12 @@ from typing import Sequence
 from . import ledger
 
 JST = timezone(timedelta(hours=9))
-# 機能ごとの名前と試験(apps/api からの道)。機能を足す時はここに 1 行足す。
+# 機能ごとの名前、試験(apps/api からの道)、試験が読む環境変数の接頭辞。機能を足す時はここに足す。
 AREAS = {
     "planning-board": ("製番ボード", "src/routes/kiosk/production-schedule/__tests__/"
-                       "planning-board-operation-sequences.integration.test.ts"),
+                       "planning-board-operation-sequences.integration.test.ts", "PLANNING_BOARD_SEQUENCE_"),
+    "inspection-drawing": ("検査図面", "src/routes/__tests__/"
+                           "inspection-drawing-operation-sequences.integration.test.ts", "INSPECTION_DRAWING_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 SOURCE = Path("~/repo/RaspberryPiSystem_002")
@@ -103,14 +105,14 @@ def prepare_repo(state: Path, source: Path) -> Path:
     return repo
 
 
-def supports(text: str) -> bool:
-    return "PLANNING_BOARD_SEQUENCE_REPLAY" in text and "OPSEQ_RESULT" in text
+def supports(text: str, area: str) -> bool:
+    return f"{AREAS[area][2]}REPLAY" in text and "OPSEQ_RESULT" in text
 
 
 def supports_sha(repo: Path, sha: str, area: str) -> bool:
     done = subprocess.run(["git", "-C", str(repo), "show", f"{sha}:apps/api/{AREAS[area][1]}"],
                           capture_output=True, text=True)
-    return not done.returncode and supports(done.stdout)
+    return not done.returncode and supports(done.stdout, area)
 
 
 def remove_wrappers(state: Path) -> None:
@@ -129,7 +131,7 @@ def write_wrappers(state: Path, repo: Path, variables: list[dict[str, str]], are
     write_atomic(state / "wrappers.json", json.dumps([str(folder / name) for name in names]))
     for name, values in zip(names, variables):
         lines = ["// scripts/operation_sequences が書いて、流した後に消すファイル。"]
-        lines += [f"process.env.PLANNING_BOARD_SEQUENCE_{key} = {json.dumps(value)};" for key, value in values.items()]
+        lines += [f"process.env.{AREAS[area][2]}{key} = {json.dumps(value)};" for key, value in values.items()]
         lines.append(f"await import('./{test.stem}.js');")
         (folder / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return [f"{test.parent}/{name}" for name in names]
@@ -286,7 +288,7 @@ def check(state: Path, options) -> int:
             sha = git(repo, "rev-parse", "HEAD").strip()
             remove_wrappers(own)
             test = repo / "apps/api" / AREAS[options.area][1]
-            if not test.exists() or not supports(test.read_text(encoding="utf-8")):
+            if not test.exists() or not supports(test.read_text(encoding="utf-8"), options.area):
                 raise NotRun(f"このフォルダに試験が無い({repo})")
             note = "+未コミットの変更" if git(repo, "status", "--porcelain").strip() else ""
         if issues:
