@@ -24,6 +24,7 @@
  * - 【不具合の疑い】「エリアやり直し」は画面で「このエリアの記録を消去し、最初からやり直します」と出るが、
  *   前の OK の記録が残り、締め直さずに作業完了できる。この形だけ known に数えて不合格にしない
  *   (assembly-work-session.service.ts の hasAcceptedOkForBolt / restartArea、web の latestStatusByBolt)。
+ *   本体を直す時は、この試験の模型の「断る理由」と、決まった手順の期待値も一緒に直す。
  * - 現物確認の方式の締付IDは、画面が前の版の値を送っても改版のたびに振り直される。
  * - チェックの確認日時は、印を外した時も書き換わる(本体は外す時は変えないつもりの書き方だが、列の自動更新で上書きされる。
  *   画面への返事は未チェックなら日時なし)。
@@ -1147,16 +1148,15 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           }, commands);
         } catch (caught) {
           // 縮めた中で一番短い、決まりに反した手順を残す。
-          if (isDefect(caught, real.steps) && (!failure || real.steps.length < failure.steps.length)) {
-            failure = { ...describeFailure(caught), steps: [...real.steps] };
-          }
+          if (!isDefect(caught, real.steps)) error ??= describeFailure(caught).message;
+          else if (!failure || real.steps.length < failure.steps.length) failure = { ...describeFailure(caught), steps: [...real.steps] };
           throw caught;
         }
       })())),
       { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: TIME_LIMIT_MS, markInterruptAsFailure: false, endOnFailure: false }
     );
     await running.catch(() => {});
-    if (result.failed) error = describeFailure(result.errorInstance).message;
+    if (result.failed && !failure) error ??= describeFailure(result.errorInstance).message;
     emit({ type: 'random', seed: SEED, runs: stats.runs, saves: stats.saves, commands: stats.commands, refused: stats.refused, known: stats.known, interrupted: result.interrupted, failure, error });
     expect(result.failed, JSON.stringify(failure ?? error)).toBe(false);
   }, 900_000);
