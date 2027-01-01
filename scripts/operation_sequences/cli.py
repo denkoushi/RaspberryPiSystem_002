@@ -43,6 +43,8 @@ AREAS = {
                 "rigging-operation-sequences.integration.test.ts", "RIGGING_SEQUENCE_"),
     "mobile-placement": ("配膳", "src/routes/__tests__/"
                          "mobile-placement-operation-sequences.integration.test.ts", "MOBILE_PLACEMENT_SEQUENCE_"),
+    "stocktake": ("棚卸", "src/routes/__tests__/"
+                  "stocktake-operation-sequences.integration.test.ts", "STOCKTAKE_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
