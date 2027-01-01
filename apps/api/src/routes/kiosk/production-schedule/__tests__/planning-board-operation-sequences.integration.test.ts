@@ -55,7 +55,13 @@ const stats = { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied:
 /** 完了の戻しの既知(reverted-completion.ts)で通した通りの数、そのうち工程の数も違った数、最初の例の操作列。 */
 const reverted = { count: 0, progress: 0, example: '' };
 const realNow = Date.now.bind(Date);
+/** 試験の時計を進めた分。通りをまたいで戻さないので、多く流すと何日も先になる。 */
 let clock = 0;
+/** サーバーの到着日も試験の時計で決める。本当の日付のままだと、端末の到着日と食い違う。 */
+vi.mock('../../../../services/production-schedule/grinding-planning-board/shared.js', async original => {
+  const shared = await original<typeof import('../../../../services/production-schedule/grinding-planning-board/shared.js')>();
+  return { ...shared, planningBoardArrivalDate: (now = new Date(Date.now())) => shared.planningBoardArrivalDate(now) };
+});
 
 const getBoard = () => web.getBoard(query) as Promise<any>;
 const itemResource = (item: any) => item.effectiveResourceCd ?? item.originalResourceCd;
@@ -440,6 +446,9 @@ async function reset() {
 }
 
 async function terminal() {
+  // 1通りの途中で日付(日本時間)が変わらないように、18時を過ぎていたら翌日の0時へ進める。1通りで進む時計は6時間に満たない。
+  const day = 86_400_000, time = (Date.now() + 9 * 3_600_000) % day;
+  if (time >= 18 * 3_600_000) clock += day - time;
   await reset();
   const board = await getBoard();
   const state = fingerprint(board);
