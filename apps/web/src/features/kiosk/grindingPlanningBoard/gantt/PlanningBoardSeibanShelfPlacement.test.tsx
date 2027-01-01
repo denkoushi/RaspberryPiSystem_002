@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useMemo, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { NO_EARLY_COMPLETION, PlanningBoardEarlyCompletionContext } from '../planningBoardEarlyCompletion';
 import { PlanningBoardToolbar } from '../PlanningBoardToolbar';
 import { PIECE_LINKS_STORAGE_KEY } from '../usePersistedPlanningBoardPieceLinks';
 
@@ -196,6 +197,23 @@ it('retains selection without writing while controls are disabled', () => {
   expect(screen.getByText('1件')).toBeInTheDocument();
 });
 
+
+it('unlocks placement after an action returns without writing while the board trails the latest state', async () => {
+  const board = (behind: boolean) => <PlanningBoardEarlyCompletionContext.Provider value={{ early: NO_EARLY_COMPLETION, behind }}><Board noop /></PlanningBoardEarlyCompletionContext.Provider>;
+  const frame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+  const view = render(board(false));
+  fireEvent.click(screen.getByTestId('planning-shelf-tile-a'));
+  blank(false, 10000);
+  view.rerender(board(true));
+  await frame();
+  blank(false, 10000);
+  expect(moves).toHaveBeenCalledTimes(1);
+  view.rerender(board(false));
+  await frame();
+  await frame();
+  blank(false, 10000);
+  expect(moves).toHaveBeenCalledTimes(2);
+});
 
 it.each([{ pair: false, pointerType: 'mouse' }, { pair: true, pointerType: 'touch' }])('drags selected shelf tiles onto the Gantt using shared insertion feedback ($pointerType, pair=$pair)', async ({ pair, pointerType }) => {
   render(<Board pair={pair} />);

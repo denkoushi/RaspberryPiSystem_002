@@ -319,7 +319,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       if (!bar || bar.item.kind === 'test' || bar.item.isCompleted || batch.targetId && !target) { cancelPlacement(); return; }
       if (atDestination(bar, batch)) { setSelected(current => { const next = new Set(current); next.delete(id); return next; }); continue; }
       if (!gate.attemptLocal()) { cancelPlacement(); return; }
-      batch.waiting = { id, signature: signature(bar) };
+      const waiting = batch.waiting = { id, signature: signature(bar) };
       batch.sawPending = false;
       // Cutting has no arrival; grinding remembers the origin only when placing recorded no arrival to undo.
       const origin: [true?] = category === 'cutting' || category === 'grinding' && bar.item.arrived === true && !bar.item.manualArrivalDate &&
@@ -330,15 +330,16 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       } else if (target && canReorderForwardBars(bar, target)) actions.reorder(bar.item, target.item, batch.placement, ...origin);
       else cancelPlacement();
       if (pending.current === batch) {
-        const waiting = batch.waiting;
-        // A guarded action can return without scheduling a write or causing another render.
-        placementFrame.current = requestAnimationFrame(() => {
+        // A guarded action can return without scheduling a write or causing another render, so nothing else would look again.
+        const cancelUnanswered = () => {
           placementFrame.current = null;
           const latest = latestPlacement.current;
-          const updated = waiting && latest.bars.get(waiting.id);
-          if (pending.current === batch && batch.waiting === waiting && !batch.sawPending && !latest.writePending && !latest.behind &&
-            (!updated || signature(updated) === waiting?.signature)) cancelPlacement();
-        });
+          if (pending.current !== batch || batch.waiting !== waiting || batch.sawPending || latest.writePending) return;
+          if (latest.behind) { placementFrame.current = requestAnimationFrame(cancelUnanswered); return; }
+          const updated = latest.bars.get(waiting.id);
+          if (!updated || signature(updated) === waiting.signature) cancelPlacement();
+        };
+        placementFrame.current = requestAnimationFrame(cancelUnanswered);
       }
       return;
     }
