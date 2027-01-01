@@ -1,0 +1,64 @@
+# 製番ボードの操作の組み合わせ点検
+
+PC が自分で、製番ボードの操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
+
+## 何を見るか
+
+- 試験は `apps/api/src/routes/kiosk/production-schedule/__tests__/planning-board-operation-sequences.integration.test.ts`。端末の本物の送信待ちと、本物の API・DB を使う。
+- 並べ替え・移動・完了・着・圏外・応答の遅れや失われ方・開き直しを組み合わせ、「操作が消えない」「端末とサーバーが一致する」などの決まりを確かめる。
+- 道具は `scripts/operation_sequences/`(Python 標準ライブラリだけ)。検査は、いつもの `pnpm` の検査の列で流れる。
+
+## 3つの使い方
+
+1. **長期の総点検**: `run`。timer で繰り返し、`main` を流し続ける。
+2. **反映の前の点検**: `python3 -m scripts.operation_sequences.cli check --ref <SHA> --minutes 20`(作りかけのフォルダは `--source <フォルダ>`。未コミットの変更も込み)。台帳の全件を流し直してから、時間いっぱいランダムに流す。終了コードは合格=0、不合格=1、流せなかった=2。台帳に残っている不具合が直っていなければ不合格になる。
+3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける。今は `planning-board`(製番ボード)だけ。足す時は `cli.py` の `AREAS` に1行と、同じ環境変数と `OPSEQ_RESULT` の行に対応した試験が要る。
+
+`check` は長期の台帳と記録を読むだけで、自分の分は `check/` の中に残す。`run` の回が流れている間は、終わるまで待つ。時間は目安で、1かたまりの準備の分だけ超えることがある。
+
+## 動き
+
+- 起動1回につき、`origin/main` を取り直し、次を流して終わる。
+  1. その版をまだ確かめていなければ、台帳の全件(解決済みも)の手順を流し直す。
+  2. ランダムな組み合わせを1かたまり(8本、1本150秒)。版ごとに4,000通りまで続け、届いた後は1時間に1かたまり。
+- `main` に試験がまだ無い間は、`latest.txt` にそう書くだけで終わる。
+
+## 結果の見方
+
+状態の置き場は `~/.local/state/operation-sequences/`。
+
+| ファイル | 中身 |
+|---|---|
+| `latest.txt` | 今の様子の1行。ふだんはこれだけ読めばよい |
+| `issues.json` | 不具合の台帳 |
+| `runs.jsonl` | 流した記録(版、種、通り数、保存数、操作ごとの回数、合否、流せなかった理由、秒) |
+| `logs/` | 不合格か流せなかった回の出力。新しい200個まで |
+
+`latest.txt` の言葉: 「合格」は今の版で目標まで流れて未解決が無い。「点検中」は目標の途中。「不具合あり」は未解決がある。「流せなかった」は直前の回が結果を出せなかった(合格でも不合格でもない)。「不合格(試験が落ちた)」は今の版で、結果の行に出ない失敗(固定の手順の試験や後始末)があった(`check` も不合格になる)。「決まり以外のエラーあり」は今の版で一度でも出たら後の回が通っても残り、版が進むと消える。詳しくは `logs/`。
+
+## 台帳の読み方
+
+- 1件は `OPS-番号`。`rule` は破れた決まり、`steps` は落ちる最短の手順(操作の種類と数)、`seed` は見つけた時の種。
+- 同じ決まりで、使う操作の種類が一方に含まれる物は1件にまとめる(`count` が見つかった回数)。手順は短い方を残す。解決済みの物がまた落ちた時は、新しい手順に替える。
+- `state` は `open`(未解決)か `resolved`(別の版で流し直して合格)。また落ちると `open` に戻り、`reopened` が増える。
+- `flaky` は、同じ版で流し直すと合格した回数(再現が不安定)。
+
+## 手順を手で流し直す
+
+試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
+
+## 動かし方・止め方
+
+- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`
+- 1回だけ流す: `python3 -m scripts.operation_sequences.cli run`
+- 続けて動かす: `scripts/operation_sequences` の写しを `~/tools/operation-sequences/scripts/` に置き、`systemd/` の2つを `~/.config/systemd/user/` へ写して `systemctl --user daemon-reload` と `systemctl --user enable --now operation-sequences.timer`
+- 止める: `systemctl --user disable --now operation-sequences.timer`(流している回も止めるなら `systemctl --user stop operation-sequences.service`)
+
+## できないこと
+
+- 画面の見た目、実機、本番のデータ、2台の端末の同時操作は見ない(端末は1台)。
+- ランダムなので、合格は不具合が無い証明ではない。
+- 不具合は直さない。通知も出さない。
+- 流し直しが結果を出せない手順が台帳にあると、その版ではランダムな分へ進まず、毎回流し直しをやり直す。`latest.txt` に「流せなかった」が続く時は `logs/` を見る。
+- 試験の操作の名前や数の意味を変えると、台帳の古い手順は別の操作になる。
+- 流す専用の clone(`repo/`)が手で汚されると、消さずに止まる。
