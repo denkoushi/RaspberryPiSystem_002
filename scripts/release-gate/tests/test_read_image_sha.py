@@ -8,7 +8,8 @@ import sys
 import tempfile
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / 'pi5/read_image_sha.py'
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE = ROOT / 'scripts/release-gate/pi5/read_image_sha.py'
 spec = importlib.util.spec_from_file_location('read_image_sha', SOURCE)
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
@@ -35,6 +36,17 @@ class ReadImageShaTest(unittest.TestCase):
     def test_prints_only_the_sha(self):
         self.path.write_text(record(SHA, SHA))
         self.assertEqual(self.call(), (0, SHA + '\n'))
+
+    def test_reads_the_record_the_release_writes(self):
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        from scripts.server.docker_image_retention_model import RetentionEntry, RetentionState
+        new = [RetentionEntry('reference', 'image', SHA, service) for service in ('api', 'web')]
+        old = [RetentionEntry('reference', 'image', 'b' * 40, service) for service in ('api', 'web')]
+        self.path.write_text(json.dumps(RetentionState(*new, *old).as_document()))
+        self.assertEqual(self.call(), (0, SHA + '\n'))
+        writer = (ROOT / 'scripts/server/docker_image_retention.py').read_text()
+        self.assertIn(f'DEFAULT_STATE_PATH = Path("{helper.RETENTION}")\n', writer)
 
     def test_bad_records_print_nothing(self):
         for text in (record(SHA, 'b' * 40), record('secret', 'secret'), record(1, 1), record(SHA + '\n', SHA + '\n'),

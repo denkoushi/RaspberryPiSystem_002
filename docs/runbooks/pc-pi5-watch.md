@@ -17,7 +17,8 @@ related_docs:
 - 5分ごと: Pi5 の健康確認を読み、`state.json` と `watch.log` に残す。通知も Pi5 への書き込みもしない。
 
 `status.json` は `ok` と `readAt`(PC の時計)で判断する。`observedAt` は Pi5 の時計なので鮮度には使わない。
-`deploying` の `null` は「分からない」。`checkoutSha` は反映が失敗しても進むので、本番の版とは限らない。
+`deploying` の `null` は「分からない」。本番の版は `imageSha` で見る。
+`lastRetainedRun` は、Pi5 に記録が残っている反映のうち最も新しいもの。最後の反映とは限らない(下の「限界」)。
 
 **まだ設置していない。** 以下は Mac の担当が管理者として行う。置く前に、写す元の commit の SHA を控える。
 鍵、住所、Tailscale 上の名前、証明書の値は、このリポジトリに書かない。
@@ -79,3 +80,6 @@ sudo systemctl disable --now pi5-status@<見張りの利用者>.timer pi5-watch@
 - 通知はしない。PC が止まっている間や経路が切れている間は分からない。Mac の見張りは残す。
 - 復旧の Chat への記録と「Pi5 は止まっていなかった」の判定は Mac だけが行う。
 - 反映の処理中かどうかは、実行中の単位と lock の保持から見る。実機の Pi5 では未確認。
+- 月次のイメージ整理と反映前の点検も同じ lock を取るので、その間も `deploying` は `true` になる。
+- `--detach` を付けずに成功した反映は Pi5 に記録が残らない。次に古い反映の結果が `lastRetainedRun` に出ることがあり、Pi5 の再起動の後は `null` になる。
+  反映の成否をこれだけで決めず、始めた反映の実行番号と `runId` が同じことを確かめ、`imageSha` も見る。

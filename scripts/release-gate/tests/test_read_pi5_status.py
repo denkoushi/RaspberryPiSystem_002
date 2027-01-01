@@ -25,8 +25,8 @@ reader = load('read_pi5_status', 'pc/read_pi5_status.py')
 entry = load('release_gate_entry_contract', 'pi5/release_gate_entry.py')
 
 STATUS = {'schemaVersion': 1, 'observedAt': '2027-01-01T00:00:00Z', 'deploying': None,
-          'checkoutSha': 'a' * 40, 'imageSha': None,
-          'lastRun': {'runId': '20270101-000000-abcdef', 'state': 'failed'}, 'health': 'ng'}
+          'imageSha': None,
+          'lastRetainedRun': {'runId': '20270101-000000-abcdef', 'state': 'failed'}, 'health': 'ng'}
 
 
 def replying(output, code=0):
@@ -64,10 +64,10 @@ class ReadPi5StatusTest(unittest.TestCase):
 
     def test_strict_status_validation(self):
         changes = [{'extra': 1}, {'schemaVersion': True}, {'observedAt': 'now'}, {'deploying': 0},
-                   {'checkoutSha': 'A' * 40}, {'imageSha': 'a' * 39}, {'health': 'unknown'},
-                   {'lastRun': {'runId': 'x', 'state': 'failed'}},
-                   {'lastRun': {'runId': '20270101-000000-abcdef', 'state': 'x'}},
-                   {'lastRun': {**STATUS['lastRun'], 'log': 'x'}}]
+                   {'imageSha': 'A' * 40}, {'imageSha': 'a' * 39}, {'health': 'unknown'},
+                   {'lastRetainedRun': {'runId': 'x', 'state': 'failed'}},
+                   {'lastRetainedRun': {'runId': '20270101-000000-abcdef', 'state': 'x'}},
+                   {'lastRetainedRun': {**STATUS['lastRetainedRun'], 'log': 'x'}}]
         invalid = [json.dumps({**STATUS, **change}) for change in changes]
         invalid.append(json.dumps({key: value for key, value in STATUS.items() if key != 'health'}))
         invalid.append(json.dumps(STATUS)[:-1] + ',"health":"ok"}')
@@ -93,7 +93,7 @@ class ReadPi5StatusTest(unittest.TestCase):
         def connect():
             raise OSError
 
-        sources = entry.Sources(lock=missing, lock_table=missing, head=missing,
+        sources = entry.Sources(lock=missing, lock_table=missing,
                                 run=run, connect=connect)
         status = entry.collect_status(sources)
         self.assertEqual(reader.parse_reply(0, json.dumps(status).encode()), status)

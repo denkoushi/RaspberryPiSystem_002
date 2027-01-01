@@ -49,7 +49,6 @@ def local_connection() -> http.client.HTTPSConnection:
 class Sources:
     lock: Path = Path("/opt/RaspberryPiSystem_002/logs/deploy/fleet-release-state.lock")
     lock_table: Path = Path("/proc/locks")
-    head: Path = Path("/opt/RaspberryPiSystem_002/.git/HEAD")
     run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run
     connect: Callable[[], http.client.HTTPConnection] = local_connection
     health_timeout: float = 5
@@ -110,7 +109,8 @@ def is_running(unit: dict[str, str]) -> bool:
     return (unit["ActiveState"], unit["SubState"]) not in FINISHED
 
 
-def last_run(units: list[dict[str, str]] | None) -> dict[str, str] | None:
+def last_retained_run(units: list[dict[str, str]] | None) -> dict[str, str] | None:
+    # --detach なしで成功した反映の単位は残らないので、最後の反映とは限らない。
     if not units:
         return None
     unit = max(units, key=lambda item: item["runId"])
@@ -127,14 +127,6 @@ def last_run(units: list[dict[str, str]] | None) -> dict[str, str] | None:
 
 def sha_or_none(value: object) -> str | None:
     return value if isinstance(value, str) and re.fullmatch(SHA_PATTERN, value) else None
-
-
-def checkout_sha(sources: Sources) -> str | None:
-    # 作業の写しは反映が失敗しても先へ進むので、本番で動いている版とは限らない。
-    try:
-        return sha_or_none(read_file(sources.head).decode("ascii").removesuffix("\n"))
-    except (OSError, ValueError):
-        return None
 
 
 def image_sha(sources: Sources) -> str | None:
@@ -179,8 +171,8 @@ def collect_status(sources: Sources) -> dict[str, object]:
     locked = lock_held(sources)
     deploying = True if active or locked else (False if active is False and locked is False else None)
     return {"schemaVersion": 1, "observedAt": datetime.now(timezone.utc).strftime(TIMESTAMP_FORMAT),
-            "deploying": deploying, "checkoutSha": checkout_sha(sources), "imageSha": image_sha(sources),
-            "lastRun": last_run(units), "health": health(sources)}
+            "deploying": deploying, "imageSha": image_sha(sources),
+            "lastRetainedRun": last_retained_run(units), "health": health(sources)}
 
 
 def read_request(fd: int, timeout: float) -> bytes:

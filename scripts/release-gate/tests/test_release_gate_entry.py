@@ -12,7 +12,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-SOURCE = Path(__file__).resolve().parents[1] / 'pi5/release_gate_entry.py'
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE = ROOT / 'scripts/release-gate/pi5/release_gate_entry.py'
 spec = importlib.util.spec_from_file_location('release_gate_entry', SOURCE)
 entry = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = entry
@@ -56,15 +57,12 @@ class ReleaseGateEntryTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         self.lock, self.table = root / 'lock', root / 'locks'
-        self.head = root / 'HEAD'
         self.lock.touch()
         self.table.write_text('')
-        self.head.write_text(SHA + '\n')
         self.image = (0, SHA.encode() + b'\n')
         self.units = ''
         self.returncode = 0
-        self.sources = entry.Sources(lock=self.lock, lock_table=self.table, head=self.head,
-                                     run=self.run_command, connect=Connection)
+        self.sources = entry.Sources(lock=self.lock, lock_table=self.table, run=self.run_command, connect=Connection)
 
     def run_command(self, argv, **kwargs):
         self.assertEqual((kwargs['env'], kwargs['timeout']), ({'LC_ALL': 'C'}, 5))
@@ -123,8 +121,8 @@ class ReleaseGateEntryTest(unittest.TestCase):
     def test_status_reads_all_materials(self):
         reply = self.status()
         self.assertRegex(reply.pop('observedAt'), r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
-        self.assertEqual(reply, {'schemaVersion': 1, 'deploying': False, 'checkoutSha': SHA,
-                                 'imageSha': SHA, 'lastRun': None, 'health': 'ok'})
+        self.assertEqual(reply, {'schemaVersion': 1, 'deploying': False, 'imageSha': SHA,
+                                 'lastRetainedRun': None, 'health': 'ok'})
 
     def test_deploying_combinations(self):
         running, done = unit(active='active', sub='running'), unit()
@@ -144,7 +142,7 @@ class ReleaseGateEntryTest(unittest.TestCase):
     def test_missing_or_symlinked_lock_is_unknown(self):
         self.lock.unlink()
         self.assertIsNone(self.status()['deploying'])
-        self.lock.symlink_to(self.head)
+        self.lock.symlink_to(self.table)
         self.assertIsNone(self.status()['deploying'])
 
     def test_real_lock_is_observed_without_taking_it(self):
@@ -172,30 +170,37 @@ class ReleaseGateEntryTest(unittest.TestCase):
         with mock.patch.object(entry, 'read_file', take_while_reading):
             self.assertIs(entry.lock_held(sources), False)
 
-    def test_last_run_is_newest(self):
+    def test_last_retained_run_is_newest_remaining_unit(self):
         for options, expected in (({'sub': 'running'}, 'running'), ({}, 'succeeded'),
                                   ({'active': 'failed', 'sub': 'failed', 'result': 'exit-code'}, 'failed'),
                                   ({'result': 'signal'}, 'failed'),
                                   ({'active': 'inactive', 'sub': 'dead'}, 'unknown')):
             with self.subTest(expected=expected):
                 self.units = unit('20270102-000000-abcdef', **options) + '\n' + unit()
-                self.assertEqual(self.status()['lastRun'], {'runId': '20270102-000000-abcdef', 'state': expected})
+                self.assertEqual(self.status()['lastRetainedRun'], {'runId': '20270102-000000-abcdef', 'state': expected})
 
-    def test_unreadable_versions_are_null(self):
-        self.head.write_text('ref: refs/heads/main\n')
+    def test_run_that_left_no_unit_is_not_reported(self):
+        # A newer release without --detach succeeded: its unit is gone, only the older failure remains.
+        self.units = unit(active='failed', sub='failed', result='exit-code')
+        reply = self.status()
+        self.assertNotIn('lastRun', reply)
+        self.assertEqual(reply['lastRetainedRun'], {'runId': '20270101-000000-abcdef', 'state': 'failed'})
+        self.assertEqual(reply['imageSha'], SHA)
+
+    def test_unreadable_version_is_null(self):
         for image in ((1, b''), (1, SHA.encode()), (0, b'secret\n'), (0, b'\xff'), (0, SHA.encode() + b'\n\n')):
             with self.subTest(image=image):
                 self.image = image
-                reply = self.status()
-                self.assertEqual((reply['checkoutSha'], reply['imageSha']), (None, None))
-        target = self.head.with_name('target')
-        target.write_text(SHA + '\n')
-        self.head.unlink()
-        self.head.symlink_to(target)
-        self.assertIsNone(self.status()['checkoutSha'])
-        self.head.unlink()
-        self.head.write_text('x' * (entry.MAX_FILE + 1))
-        self.assertIsNone(self.status()['checkoutSha'])
+                self.assertIsNone(self.status()['imageSha'])
+
+    def test_copied_values_match_the_release_scripts(self):
+        release = (ROOT / 'scripts/deploy/standard-ansible-release.py').read_text()
+        self.assertIn('UNIT_PREFIX = "raspi-standard-release-"\n', release)
+        self.assertIn(f'RUN_ID = re.compile(r"^{entry.RUN_ID_PATTERN}$")', release)
+        self.assertIn('REMOTE_ROOT = Path("/opt/RaspberryPiSystem_002")\n', release)
+        self.assertIn('exec 9>>logs/deploy/fleet-release-state.lock', release)
+        self.assertEqual(str(entry.Sources().lock),
+                         '/opt/RaspberryPiSystem_002/logs/deploy/fleet-release-state.lock')
 
     def test_health_failures_are_ng(self):
         def broken():

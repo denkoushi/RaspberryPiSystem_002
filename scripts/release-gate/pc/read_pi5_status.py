@@ -27,7 +27,7 @@ RUN_STATES = ("running", "succeeded", "failed", "unknown")
 HEALTH_VALUES = ("ok", "ng")
 ERROR_CODES = ("command_not_allowed", "invalid_request", "unsupported_version",
                "request_too_large", "request_timeout", "internal_error")
-STATUS_KEYS = {"schemaVersion", "observedAt", "deploying", "checkoutSha", "imageSha", "lastRun", "health"}
+STATUS_KEYS = {"schemaVersion", "observedAt", "deploying", "imageSha", "lastRetainedRun", "health"}
 SSH_COMMAND = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "pi5-release-gate")
 REQUEST = b'{"schemaVersion":1,"command":"status"}\n'
 MAX_OUTPUT = 16 * 1024
@@ -51,7 +51,7 @@ def matches(pattern: str, value: object) -> bool:
 def valid_status(value: dict[str, object]) -> bool:
     if set(value) != STATUS_KEYS or type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1:
         return False
-    run = value["lastRun"]
+    run = value["lastRetainedRun"]
     if run is not None and not (isinstance(run, dict) and set(run) == {"runId", "state"}
                                 and matches(RUN_ID_PATTERN, run["runId"]) and run["state"] in RUN_STATES):
         return False
@@ -60,7 +60,7 @@ def valid_status(value: dict[str, object]) -> bool:
     except ValueError:
         return False
     return ((value["deploying"] is None or type(value["deploying"]) is bool)
-            and all(value[key] is None or matches(SHA_PATTERN, value[key]) for key in ("checkoutSha", "imageSha"))
+            and (value["imageSha"] is None or matches(SHA_PATTERN, value["imageSha"]))
             and value["health"] in HEALTH_VALUES)
 
 
