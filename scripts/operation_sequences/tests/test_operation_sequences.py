@@ -97,7 +97,7 @@ class ScheduleAndSummaryTest(unittest.TestCase):
 class CheckTest(unittest.TestCase):
     """検査の列は呼ばず、結果の行だけを差し替えて、終了コードと長期の台帳が変わらないことを見る。"""
 
-    def check(self, failure_in_random=None, reason=None):
+    def check(self, failure_in_random=None, reason=None, exit_code=0):
         with tempfile.TemporaryDirectory() as folder:
             state, repo = Path(folder, "state"), Path(folder, "repo")
             test = repo / "apps/api" / cli.AREAS["planning-board"][1]
@@ -109,7 +109,7 @@ class CheckTest(unittest.TestCase):
                 rows = [] if reason else [
                     {"type": kind, "seed": int(v["SEED"]), "runs": 1, "saves": 0, "commands": {},
                      "failure": failure_in_random} for v in variables]
-                return rows, reason, own / "none.log", 0, 1
+                return rows, reason, own / "none.log", exit_code, 1
 
             def git(_repo, *args):
                 return {"--show-toplevel": str(repo), "HEAD": "a" * 40}.get(args[-1], "")
@@ -129,6 +129,27 @@ class CheckTest(unittest.TestCase):
         self.assertIn("不合格", text)
         self.assertIn("今回の新しい物", text)
         self.assertEqual(self.check(reason="検査の列で流せない")[0], 2)
+
+    def test_random_failing_outside_result_lines_is_rejected(self):
+        code, text = self.check(exit_code=1)
+        self.assertEqual(code, 1)
+        self.assertIn("不合格", text)
+        self.assertIn("check/logs/none.log", text)
+
+    def test_replay_failing_outside_result_lines_is_recorded_and_goes_on(self):
+        issues: list[dict] = []
+        ledger.record_failure(issues, failure(LONG), 1, "a" * 40, "t")
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            result = ([{"type": "replay", "id": "OPS-1", "ok": True}], None, state / "x.log", 1, 1)
+            with mock.patch.object(cli, "run_vitest", return_value=result), mock.patch.object(cli, "keep_log"):
+                self.assertTrue(cli.replay(state, state, "b" * 40, issues, None))  # かたまりへ進む
+            records = cli.read_records(state)
+        self.assertEqual((records[0]["ok"], records[0]["broken"]), (False, "x.log"))
+        self.assertFalse(ledger.needs_replay(records, issues, "b" * 40))
+        line = ledger.summary_line(records, issues, "b" * 40, 0, datetime.now(NOW.tzinfo))
+        self.assertIn("不合格(試験が落ちた。logs/x.log)", line)
+        self.assertNotIn(": 合格", line)
 
 
 if __name__ == "__main__":

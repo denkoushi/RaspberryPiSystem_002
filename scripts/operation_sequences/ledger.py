@@ -114,6 +114,9 @@ def summary_line(records: list[dict], issues: list[dict], sha: str, target: int,
     resolved = {issue["id"] for issue in issues if issue["state"] == "resolved"}
     done = passes(records, sha)
     state = ["不具合あり"] if opened else []
+    broken = [r["broken"] for r in records if r["sha"] == sha and r.get("broken")]
+    if broken:  # 後の回が通っても、同じ版の間は合格と読ませない
+        state.append(f"不合格(試験が落ちた。logs/{broken[-1]})")
     if records and records[-1].get("reason"):
         state.append(f"流せなかった({records[-1]['reason']})")
     if done < target:

@@ -167,6 +167,11 @@ def keep_log(log: Path, needed: bool) -> None:
         old.unlink()
 
 
+def broken_log(code: int | None, reason: str | None, failed: list, log: Path) -> str | None:
+    """行の失敗でも流せなかった理由でも説明できない終了(行を出さない試験や afterAll の失敗)。"""
+    return log.name if code and not reason and not failed else None
+
+
 def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bool:
     groups = [issues[i::WRAPPERS] for i in range(min(WRAPPERS, len(issues)))]
     variables = [
@@ -181,9 +186,10 @@ def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bo
     missing = len(set(ids) - {row["id"] for row in rows})
     reason = reason or (f"再生の結果が {missing}/{len(ids)}件 出ない" if missing else None)
     failed = [row["id"] for row in rows if not row["ok"]]
+    broken = broken_log(code, reason, failed, log)
     write_atomic(state / "issues.json", json.dumps(issues, ensure_ascii=False, indent=1))
     append_record(state, sha=sha, kind="replay", runs=len(rows), ids=ids, failed=failed,
-                  passed=[row["id"] for row in rows if row["ok"]], ok=not failed and not reason,
+                  passed=[row["id"] for row in rows if row["ok"]], ok=not (failed or reason or broken), broken=broken,
                   missing=missing, reason=reason, seconds=seconds)
     keep_log(log, bool(failed or reason or code))
     return not reason
@@ -209,9 +215,10 @@ def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[d
     for row in rows:
         for name, count in row["commands"].items():
             commands[name] = commands.get(name, 0) + count
+    broken = broken_log(code, reason, failures, log)
     write_atomic(state / "issues.json", json.dumps(issues, ensure_ascii=False, indent=1))
     append_record(state, sha=sha, kind="random", seeds=seeds, runs=sum(row["runs"] for row in rows),
-                  saves=sum(row["saves"] for row in rows), commands=commands, ok=not failures and not reason,
+                  saves=sum(row["saves"] for row in rows), commands=commands, ok=not (failures or reason or broken), broken=broken,
                   failures=len(failures), missing=missing, reason=reason, seconds=seconds)
     keep_log(log, bool(failures or reason or code))
 
@@ -276,12 +283,15 @@ def check(state: Path, options) -> int:
     except (NotRun, OSError, subprocess.TimeoutExpired) as error:
         append_record(own, sha=sha, kind="none", runs=0, ok=False, reason=str(error), seconds=0)
     records = read_records(own)[before:]
-    failed = any(record.get("failed") or record.get("failures") for record in records)
+    broken = [record["broken"] for record in records if record.get("broken")]
+    failed = broken or any(record.get("failed") or record.get("failures") for record in records)
     reasons = [record["reason"] for record in records if record.get("reason")]
     verdict, code = ("不合格", 1) if failed else (f"流せなかった({reasons[0]})", 2) if reasons else ("合格", 0)
     runs = sum(record["runs"] for record in records if record["kind"] == "random")
     again = sum(record["runs"] for record in records if record["kind"] == "replay")
     print(f"{label}: {verdict}。版 {sha[:7] or '不明'}{note} で {runs:,}通り、台帳の流し直し {again}件。")
+    if broken:
+        print(f"行に出ない試験の失敗が {len(broken)}回。ログ: {own / 'logs' / broken[0]}")
     for issue in issues:
         if issue["lastSeen"] != seen.get(issue["id"]):
             known = "台帳にある物" if issue["id"] in seen else "今回の新しい物"
