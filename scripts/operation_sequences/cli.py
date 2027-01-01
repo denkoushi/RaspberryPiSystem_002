@@ -9,6 +9,7 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -29,6 +30,7 @@ DEFAULT_AREA = "planning-board"
 SOURCE = Path("~/repo/RaspberryPiSystem_002")
 WRAPPERS = 8
 LOG_LIMIT = 200
+CLONE_TIMEOUT = 1800
 LOG_NAME = re.compile(r"^opseq-\d{8}-\d{6}-\d{6}-(random|replay)-[0-9a-f]{7}\.log$")
 # pc-kensa は、リポジトリに名前が出る環境変数が付いていると断るので、これだけを渡す。
 ENV_KEEP = ("HOME", "PATH", "SHELL", "TMPDIR", "USER", "LOGNAME", "TERM", "TZ", "LANG")
@@ -38,8 +40,11 @@ class NotRun(Exception):
     """流せなかった。合格にも不具合にも数えない。"""
 
 
-def git(repo: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=600)
+def git(repo: Path, *args: str, timeout: int = 600) -> str:
+    try:
+        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:  # 例外の文面には URL が入ることがあるので、そのまま記録しない
+        raise NotRun(f"git {args[0]} が時間切れ({timeout // 60}分)") from None
     if done.returncode:
         raise NotRun(f"git {args[0]} が失敗: {done.stderr.strip()[-200:]}")
     return done.stdout
@@ -75,16 +80,21 @@ def read_issues(state: Path) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
+def clone_repo(source: Path, repo: Path) -> None:
+    """手元の作業フォルダは部分 clone のことがあるので、origin の URL だけを借りて直接 clone する。"""
+    url = git(source, "remote", "get-url", "origin").strip()
+    temp = repo.with_name(repo.name + ".tmp")
+    if temp.exists():  # 前の回が途中で止まった残り
+        shutil.rmtree(temp)
+    git(source, "clone", "--quiet", "--no-checkout", url, str(temp.resolve()), timeout=CLONE_TIMEOUT)
+    git(temp, "checkout", "--quiet", "--detach")
+    temp.rename(repo)
+
+
 def prepare_repo(state: Path, source: Path) -> Path:
     repo = state / "repo"
     if not repo.exists():
-        url = git(source, "remote", "get-url", "origin").strip()
-        done = subprocess.run(["git", "clone", "--quiet", "--no-checkout", str(source), str(repo)],
-                              capture_output=True, text=True, timeout=600)
-        if done.returncode:
-            raise NotRun(f"clone が失敗: {done.stderr.strip()[-200:]}")
-        git(repo, "remote", "set-url", "origin", url)
-        git(repo, "checkout", "--quiet", "--detach")
+        clone_repo(source, repo)
     for owner in (state, state / "check"):  # 前の回が途中で止められた時の、自分が書いた包み
         remove_wrappers(owner)
     if git(repo, "status", "--porcelain").strip():
@@ -322,7 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("command", choices=["run", "status", "check"])
     parser.add_argument("--state-dir", type=Path, default=Path("~/.local/state/operation-sequences"))
     parser.add_argument("--area", choices=sorted(AREAS), default=DEFAULT_AREA, help="点検する機能")
-    parser.add_argument("--source", type=Path, help="run: clone の元。check: この作業フォルダの今の中身を点検する")
+    parser.add_argument("--source", type=Path, help="run: origin の URL を読む元。check: この作業フォルダの今の中身を点検する")
     parser.add_argument("--ref", help="run: 流し続ける版(既定 origin/main)。check: この版を点検する")
     parser.add_argument("--minutes", type=int, help="check にかける時間(分)")
     parser.add_argument("--target", type=int, default=4000, help="SHA ごとの目標の通り数")

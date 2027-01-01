@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -179,6 +180,58 @@ class CheckTest(unittest.TestCase):
         line = ledger.summary_line(records, issues, "b" * 40, 0, datetime.now(NOW.tzinfo))
         self.assertIn("不合格(試験が落ちた。logs/x.log)", line)
         self.assertNotIn(": 合格", line)
+
+
+class PrepareRepoTest(unittest.TestCase):
+    """手元の bare を origin に、部分 clone の作業フォルダから専用の写しを作る(ネットワーク不要)。"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        self.origin, self.writer, self.source, self.state = (
+            root / name for name in ("origin.git", "writer", "source", "state"))
+        self.state.mkdir()
+        self.git("init", "--quiet", "--bare", "--initial-branch=main", self.origin)
+        self.git("-C", self.origin, "config", "uploadpack.allowFilter", "true")
+        self.git("clone", "--quiet", self.origin, self.writer)
+        self.push("one")
+        self.latest = self.push("two")  # 同じファイルの古い版は、部分 clone の手元に無い
+        self.git("clone", "--quiet", "--filter=blob:none", self.origin.as_uri(), self.source)
+
+    def git(self, *args):
+        command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        return subprocess.run([*command, *map(str, args)], check=True, capture_output=True, text=True).stdout.strip()
+
+    def push(self, text):
+        (self.writer / "file.txt").write_text(text)
+        self.git("-C", self.writer, "add", "file.txt")
+        self.git("-C", self.writer, "commit", "--quiet", "-m", text)
+        self.git("-C", self.writer, "push", "--quiet", "origin", "HEAD:main")
+        return self.git("-C", self.writer, "rev-parse", "HEAD")
+
+    def test_clone_comes_from_origin_and_later_fetch_works(self):
+        (self.state / "repo.tmp").mkdir()  # 途中で止まった回の残り
+        (self.state / "repo.tmp" / "partial").write_text("x")
+        repo = cli.prepare_repo(self.state, self.source)
+        self.assertEqual(self.git("-C", repo, "remote", "get-url", "origin"), self.origin.as_uri())
+        self.assertNotIn("promisor", (repo / ".git/config").read_text())
+        self.assertEqual((repo / "file.txt").read_text(), "two")
+        objects = self.git("-C", repo, "rev-list", "--objects", "--all", "--missing=print")
+        self.assertEqual([line for line in objects.splitlines() if line.startswith("?")], [])
+        self.assertFalse((self.state / "repo.tmp").exists())
+        third = self.push("three")
+        cli.prepare_repo(self.state, self.source)
+        self.assertEqual(self.git("-C", repo, "rev-parse", "origin/main"), third)
+
+    def test_failed_clone_leaves_no_repo_and_next_run_recovers(self):
+        moved = self.origin.with_name("moved.git")
+        self.origin.rename(moved)
+        with self.assertRaises(cli.NotRun):
+            cli.prepare_repo(self.state, self.source)
+        self.assertFalse((self.state / "repo").exists())
+        moved.rename(self.origin)
+        self.assertEqual(self.git("-C", cli.prepare_repo(self.state, self.source), "rev-parse", "HEAD"), self.latest)
 
 
 if __name__ == "__main__":
