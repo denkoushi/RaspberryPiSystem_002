@@ -1961,6 +1961,7 @@ APIの概要と詳細。
 | [quick-start-deployment.md](./guides/quick-start-deployment.md) | **クライアント一括更新と監視のクイックスタート** |
 | [pc-verification-site.md](./guides/pc-verification-site.md) | **検証場(自宅の Ubuntu PC)の使い方** |
 | [operation-sequence-check.md](./guides/operation-sequence-check.md) | **製番ボードの操作の組み合わせ点検(PC が自分で流す)** |
+| [feature-check-status.md](./guides/feature-check-status.md) | **全機能の点検状況(自動生成の一覧)** |
 | [local-alerts.md](./guides/local-alerts.md) | **ローカル環境対応の通知機能ガイド** |
 | [local-alerts-verification.md](./archive/guides/local-alerts-verification.md) | **ローカル環境対応の通知機能 実機検証手順** |
 | [ssd-migration.md](./guides/ssd-migration.md) | **SDカードからSSDへの移行手順** |

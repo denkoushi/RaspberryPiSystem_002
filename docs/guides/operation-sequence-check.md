@@ -16,6 +16,11 @@ PC が自分で、製番ボードの操作をランダムに組み合わせて�
 
 `check` は長期の台帳と記録を読むだけで、自分の分は `check/` の中に残す。`run` の回が流れている間は、終わるまで待つ。時間は目安で、1かたまりの準備の分だけ超えることがある。
 
+## 全機能の点検状況
+
+`python3 -m scripts.operation_sequences.cli features` で、機能ごとに「総当たり点検あり」「台本のみ」「点検なし」を出す(`--markdown docs/guides/feature-check-status.md` で [一覧](./feature-check-status.md) を作り直す)。
+機能の一覧は `scripts/operation_sequences/features.json`。画面の経路・API の登録関数・e2e・台本を足したら割り当てる。漏れや実在しない物があると終了コード1。
+
 ## 動き
 
 - 起動1回につき、`origin/main` を取り直し、次を流して終わる。
