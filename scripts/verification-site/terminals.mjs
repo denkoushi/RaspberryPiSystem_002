@@ -6,6 +6,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { recordScreens } from './screen-log.mjs';
 
 export const BOARD = '/kiosk/production-schedule/planning-board';
 /** 検証用の端末の鍵(sanitize.sql が付ける) */
@@ -90,7 +91,7 @@ export function deviceOf(name) {
   return devices[name] ?? null;
 }
 
-export async function openTerminal({ name, clientKey, port, profileDir, path, clock = false, pace = process.env.PACE }) {
+export async function openTerminal({ name, clientKey, port, profileDir, path, clock = false, pace = process.env.PACE, record = true }) {
   const profile = paceOf(pace);
   const form = deviceOf(name);
   const relay = await startRelay(port);
@@ -105,6 +106,8 @@ export async function openTerminal({ name, clientKey, port, profileDir, path, cl
     timezoneId: 'Asia/Tokyo',
     chromiumSandbox: false,
   });
+  // 開いた画面の道を残す(coverage.mjs で数える)
+  if (record) recordScreens(context, { name, file: `${process.env.OUT_DIR ?? '/out'}/screens.jsonl` });
   // 囲いの中は外への口が無く、Chromium はいつも「つながっていない」と答える。実機は通信断の間も true のままなので、それに合わせる
   await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => true }));
   // 操作の番号(data-op)を埋めた版だけで働く: 人が触れた番号を /out/ops.tsv に残す(まだ試していない操作を数えるため)
@@ -190,7 +193,7 @@ async function main() {
     fs.appendFileSync(`${out}/memory-${name}.jsonl`, `${JSON.stringify({ t: new Date().toISOString(), name, ...row })}\n`);
 
   for (const spec of specs) {
-    const terminal = await openTerminal({ ...spec, clientKey: keyOf(spec.name), profileDir: `/tmp/profile-${spec.name}`, path: BOARD }).catch((e) => {
+    const terminal = await openTerminal({ ...spec, clientKey: keyOf(spec.name), profileDir: `/tmp/profile-${spec.name}`, path: BOARD, record: false }).catch((e) => {
       note(spec.name, { event: 'open-failed', error: String(e) });
       throw e;
     });
