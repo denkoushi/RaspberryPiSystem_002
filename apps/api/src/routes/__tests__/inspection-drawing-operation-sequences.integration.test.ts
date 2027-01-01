@@ -120,6 +120,7 @@ class Terminal {
     } catch (error) {
       const failure = error as { isAxiosError?: boolean; response?: { status: number } };
       if (failure.isAxiosError && (failure.response?.status ?? 0) < 500) return undefined;
+      if (failure.response) throw new Error(`決まりZ[サーバーが500を返さない]: ${failure.response.status}`);
       throw error;
     }
   }
@@ -250,7 +251,7 @@ class Terminal {
           payload: { saveId: randomUUID(), name: `別の端末 ${i}`, items: [{ ...item, measurementLabel: `other-${i}` }],
             ...(group ? { sourceTemplateId: target.id } : { detachFromSiblingGroup: !!target.siblingGroupId }) }
         });
-        if (response.statusCode >= 500) throw new Error(`別の端末の改版が ${response.statusCode}: ${response.body}`);
+        if (response.statusCode >= 500) throw new Error(`決まりZ[サーバーが500を返さない]: 別の端末の改版 ${response.statusCode} ${response.body}`);
         for (const v of await versions()) if (!known.has(v.id)) this.foreign.add(v.id);
         return response.statusCode < 300;
       }
