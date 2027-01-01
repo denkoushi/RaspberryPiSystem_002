@@ -3,25 +3,27 @@ import { createContext } from 'react';
 import type { SeibanShelfColumn } from './gantt/planningBoardSeibanShelfData';
 import type { GrindingPlanningBoardItem } from '@raspi-system/shared-types';
 
-/** itemId -> the completion state to draw before the rest of the board catches up. */
-export type EarlyCompletion = ReadonlyMap<string, boolean>;
+type Completion = Pick<GrindingPlanningBoardItem, 'isCompleted' | 'completionSource'>;
+
+/** itemId -> the latest completion to draw before the rest of the board catches up. */
+export type EarlyCompletion = ReadonlyMap<string, Completion>;
 
 export const NO_EARLY_COMPLETION: EarlyCompletion = new Map();
 
 export const PlanningBoardEarlyCompletionContext = createContext({ early: NO_EARLY_COMPLETION, behind: false });
 
-type Items = readonly Pick<GrindingPlanningBoardItem, 'itemId' | 'isCompleted'>[];
+type Items = readonly (Completion & Pick<GrindingPlanningBoardItem, 'itemId'>)[];
 
 const completionStates = (items: Items, hidden: Items) =>
-  new Map([...hidden, ...items].map(item => [item.itemId, item.isCompleted]));
+  new Map([...hidden, ...items].map(item => [item.itemId, item]));
 
 export function earlyCompletion(shown: { items: Items; hidden: Items }, live: { items: Items; hidden: Items }): EarlyCompletion {
   if (shown.items === live.items && shown.hidden === live.hidden) return NO_EARLY_COMPLETION;
   const before = completionStates(shown.items, shown.hidden);
-  const changed = new Map<string, boolean>();
-  for (const [itemId, completed] of completionStates(live.items, live.hidden)) {
+  const changed = new Map<string, Completion>();
+  for (const [itemId, { isCompleted, completionSource }] of completionStates(live.items, live.hidden)) {
     const was = before.get(itemId);
-    if (was !== undefined && was !== completed) changed.set(itemId, completed);
+    if (was && was.isCompleted !== isCompleted) changed.set(itemId, { isCompleted, completionSource });
   }
   return changed.size ? changed : NO_EARLY_COMPLETION;
 }
@@ -42,9 +44,9 @@ export function withEarlyCompletion(columns: readonly SeibanShelfColumn[], early
   return columns.map(column => {
     const parts = mapKeeping(column.parts, part => {
       const units = mapKeeping(part.units, unit => mapKeeping(unit, tile => {
-        const completed = early.get(tile.item.itemId);
-        if (completed === undefined || completed === tile.item.isCompleted) return tile;
-        return { ...tile, item: { ...tile.item, isCompleted: completed, completionSource: completed ? 'manual' as const : null } };
+        const latest = early.get(tile.item.itemId);
+        if (!latest || latest.isCompleted === tile.item.isCompleted) return tile;
+        return { ...tile, item: { ...tile.item, ...latest } };
       }));
       return units === part.units ? part : { ...part, units };
     });
@@ -59,7 +61,7 @@ const cssString = (value: string) => value.replace(/[\p{Cc}"\\<>]/gu, character 
 export function earlyHiddenBarStyle(early: EarlyCompletion, liveItems: Items): string | null {
   if (!early.size) return null;
   const kept = new Set(liveItems.map(item => item.itemId));
-  const selectors = [...early].filter(([itemId, completed]) => completed && !kept.has(itemId))
+  const selectors = [...early].filter(([itemId, { isCompleted }]) => isCompleted && !kept.has(itemId))
     .map(([itemId]) => `[data-gantt-track] [data-gantt-bar-item="${cssString(itemId)}"]`);
   return selectors.length ? `${selectors.join(',')}{visibility:hidden}` : null;
 }

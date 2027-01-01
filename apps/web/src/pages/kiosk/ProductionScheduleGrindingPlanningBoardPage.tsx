@@ -426,7 +426,7 @@ export function PlanningBoardPage() {
   });
 
   const updateSpecialDue = useLatestCallback((original: GrindingPlanningBoardItem) => {
-    if (!gate.attemptLocal()) return; const item = currentItemsRef.current.find((candidate) => candidate.itemId === original.itemId) ?? original;
+    if (!gate.attemptLocal()) return; const item = latestItem(currentItemsRef.current, original);
     const mode = specialDueModeRef.current, { pendingSpecialDue } = item as PlanningBoardDisplayItem;
     if (allocation === 'original' || !mode || item.isCompleted) return;
     if (!scopeReady || !rankMutationReady) return boardQuery.isError ? notify(planningBoardReadFailedMessage, 'error') : undefined;

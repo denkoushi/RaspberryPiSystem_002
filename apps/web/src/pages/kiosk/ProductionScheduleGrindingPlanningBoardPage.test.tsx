@@ -3130,7 +3130,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('保存できませんでした'));
       expect(mocks.resourceOrderBulk).not.toHaveBeenCalled();
       expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled();
-      expect(screen.getByTestId('planning-forward-lane-305')).toContainElement(screen.getByTestId('planning-gantt-bar-a'));
+      await waitFor(() => expect(screen.getByTestId('planning-forward-lane-305')).toContainElement(screen.getByTestId('planning-gantt-bar-a')));
       return;
     }
     if (scenario === 'order failure') {
@@ -3160,7 +3160,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     await waitFor(() => expect(mocks.overrides).toHaveBeenCalledTimes(undoOverrideCount));
     expect(mocks.overrides.mock.calls[undoOverrideCount - 1]![0]).toMatchObject({ items: [{ itemId: 'a', resourceCd: '305' }] });
     await waitFor(() => expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled());
-    expect(screen.getByTestId('planning-forward-lane-305')).toContainElement(screen.getByTestId('planning-gantt-bar-a'));
+    await waitFor(() => expect(screen.getByTestId('planning-forward-lane-305')).toContainElement(screen.getByTestId('planning-gantt-bar-a')));
   });
 
   it('shares optimistic pins through the write queue, blocks pending actions and rolls back a failure', async () => {
@@ -4238,7 +4238,7 @@ describe('ProductionScheduleGrindingPlanningBoardPage', () => {
     if (scenario === 'conflict') {
       expect(await screen.findAllByText('ほかの変更と重なったため保存しませんでした')).toHaveLength(1);
       expect(mocks.overrides).not.toHaveBeenCalled();
-      expect(lane('305')).toContainElement(bar());
+      await waitFor(() => expect(lane('305')).toContainElement(bar()));
       expect(screen.getByRole('button', { name: '↶ 戻す' })).toBeDisabled();
       return;
     }

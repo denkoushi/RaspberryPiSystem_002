@@ -17,6 +17,13 @@ export type PlanningBoardShown = {
   settle: () => void;
 };
 
+/** The parts of the gantt's selection that come from the board, for the latest state and the drawn one alike. */
+export function boardSelection({ data, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans }:
+  { data: Pick<BoardData, 'resourceCategories' | 'processStates'> | undefined; registeredFseibans: string[] } & Partial<Pick<PlanningBoardShown, 'alternateRows' | 'activeFseibans'>> & { alternatePartKeys?: readonly string[] }) {
+  return { seibanOrder: registeredFseibans, alternatePartKeys, alternateRows, activeFseibans,
+    resourceCategories: data?.resourceCategories, processStates: data?.processStates };
+}
+
 /** The drawing inputs. Test bars stay at the state drawn with the items, so both always show the same version. */
 export function usePlanningBoardDrawnBoard(shown: PlanningBoardShown | undefined, data: BoardData | undefined,
   testBars: GrindingPlanningBoardTestBar[]) {
@@ -24,12 +31,7 @@ export function usePlanningBoardDrawnBoard(shown: PlanningBoardShown | undefined
   const drawnBars = useRef(testBars);
   const bars = behind ? drawnBars.current : testBars;
   useLayoutEffect(() => { drawnBars.current = bars; });
-  const drawn = behind ? behind.data : data;
-  return {
-    data: drawn, bars,
-    selection: behind && { seibanOrder: behind.registeredFseibans, alternatePartKeys: behind.alternatePartKeys, alternateRows: behind.alternateRows,
-      activeFseibans: behind.activeFseibans, resourceCategories: drawn?.resourceCategories, processStates: drawn?.processStates }
-  };
+  return { data: behind ? behind.data : data, bars, selection: behind && boardSelection(behind) };
 }
 
 /** For operations that follow the order on screen: draw the latest state, then run as rebuilt for it. */

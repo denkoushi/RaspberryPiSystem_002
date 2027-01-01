@@ -15,7 +15,7 @@ describe('earlyCompletion properties', () => {
     fc.assert(fc.property(board, board, (shown, live) => {
       const early = earlyCompletion(shown, live);
       const latest = completion(live);
-      for (const [itemId, was] of completion(shown)) expect(early.get(itemId) ?? was).toBe(latest.get(itemId) ?? was);
+      for (const [itemId, was] of completion(shown)) expect(early.get(itemId)?.isCompleted ?? was).toBe(latest.get(itemId) ?? was);
       for (const itemId of early.keys()) expect(completion(shown).has(itemId)).toBe(true);
     }), { seed: 20270101 });
   });
@@ -25,7 +25,7 @@ describe('earlyCompletion properties', () => {
       const early = earlyCompletion(shown, live);
       const style = earlyHiddenBarStyle(early, live.items) ?? '';
       for (const itemId of ids) {
-        expect(style.includes(`="${itemId}"`)).toBe(early.get(itemId) === true && !live.items.some(item => item.itemId === itemId));
+        expect(style.includes(`="${itemId}"`)).toBe(early.get(itemId)?.isCompleted === true && !live.items.some(item => item.itemId === itemId));
       }
     }), { seed: 20270101 });
   });

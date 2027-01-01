@@ -6,6 +6,7 @@ import { createKioskGrindingPlanningBoardTestBar, mutateKioskGrindingPlanningBoa
 import { productionScheduleQueryKeys } from '../../../api/queryKeys/productionSchedule';
 
 import { usePlanningBoardOffline } from './offline/planningBoardOfflineContext';
+import { latestItem } from './planningBoardLatestItem';
 import { isOlderPlanningBoardRevision } from './planningBoardPageModel';
 import { isPendingPlanningTestBar } from './planningBoardReorderBand';
 import { planningBoardLaneBars } from './sortGrindingPlanningBoardItems';
@@ -35,6 +36,8 @@ export type PlanningBoardTestBarControls = {
   complete: (item: GrindingPlanningBoardTestBar, intent: 'complete' | 'incomplete') => void;
   setMount?: (item: GrindingPlanningBoardTestBar, mounted: boolean, palletNo?: number) => boolean;
   changeMinutes: (item: GrindingPlanningBoardTestBar, minutes: number) => void;
+  /** The latest record of a bar drawn one change behind; undefined once it has left the board. */
+  latestBar?: (bar: GrindingPlanningBoardTestBar) => GrindingPlanningBoardTestBar | undefined;
   currentTestBar: (context: PlanningBoardWriteContext, bar: GrindingPlanningBoardTestBar) => GrindingPlanningBoardTestBar;
   accept: (result: PlanningBoardWriteResult) => void;
   /** Until a save answers, test bars take their temporary ranks from the same map as the bars around them. */
@@ -150,6 +153,11 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
     if (!queued) clearPending(id);
     return queued;
   };
+  // The screen may be one change behind, as for board items (planningBoardLatestItem).
+  const latestBar = (item: GrindingPlanningBoardTestBar) => {
+    const itemId = savedItemId(item.itemId);
+    return bars.find(bar => bar.itemId === item.itemId || bar.itemId === itemId);
+  };
   const rankedLane = (resource: string) => planningBoardLaneBars(resource, items, bars, data?.seibanOrder ?? [], data);
   const insertionLane = (resource: string) => {
     const ranked = rankedLane(resource);
@@ -202,7 +210,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
   };
   const selectedBar = bars.find((item) => item.itemId === selected) ?? null;
   shown.current = selectedBar;
-  return { bars, currentTestBar, insertionLane, selectedId: selected, selectedBar, opened,
+  return { bars, latestBar, currentTestBar, insertionLane, selectedId: selected, selectedBar, opened,
     nextSequence, disabled,
     previewRanks,
     previewOrder: ranks => {
@@ -216,6 +224,7 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       setSelectedId(itemId);
     }, accept,
     create: async (resourceCd, minutes, after, partName = null) => {
+      after = after && (after.kind === 'test' ? latestBar(after) ?? after : latestItem(items, after));
       if (disabled || after?.kind !== 'test' && after?.standardHoursMissing || (after && isPendingPlanningTestBar(after))) return false;
       const id = ++pendingId.current;
       const lane = rankedLane(resourceCd);
@@ -280,7 +289,9 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
         if (!queued) { done(); break; }
       }
     },
-    remove: (item) => {
+    remove: (shownItem) => {
+      const item = latestBar(shownItem);
+      if (!item) return;
       const lane = rankedLane(item.resourceCd);
       const { enteredFirst, testBand } = planningBoardTestBarBand(lane);
       const unbanded = lane.filter(bar => planningBoardRankBand(bar, enteredFirst) === testBand);
@@ -288,11 +299,17 @@ export function usePlanningBoardTestBars({ data, alternate, scope, items = data?
       const restoreAfterItemId = at < 0 ? undefined : unbanded[at - 1]?.itemId ?? null;
       mutate(item, 'delete', (result) => { remember(result, 'restore', restoreAfterItemId); deselect(item.itemId); });
     },
-    complete: (item, intent) => { mutate(item, intent, saved => remember(saved, intent === 'complete' ? 'incomplete' : 'complete')); },
-    setMount: (item, mounted, mountedPalletNo) => !item.isCompleted &&
-      mutate(item, mounted ? 'mount' : 'unmount', undefined, { mountedPalletNo }),
-    changeMinutes: (item, minutes) => { mutate(item, 'minutes', undefined, { minutes }); },
-    rename: (item, partName) => mutate(item, 'rename', refreshCandidates, { partName }),
+    complete: (shownItem, intent) => {
+      const item = latestBar(shownItem) ?? shownItem;
+      if (item.isCompleted === (intent === 'complete')) return;
+      mutate(item, intent, saved => remember(saved, intent === 'complete' ? 'incomplete' : 'complete'));
+    },
+    setMount: (shownItem, mounted, mountedPalletNo) => {
+      const item = latestBar(shownItem) ?? shownItem;
+      return !item.isCompleted && mutate(item, mounted ? 'mount' : 'unmount', undefined, { mountedPalletNo });
+    },
+    changeMinutes: (item, minutes) => { mutate(latestBar(item) ?? item, 'minutes', undefined, { minutes }); },
+    rename: (item, partName) => mutate(latestBar(item) ?? item, 'rename', refreshCandidates, { partName }),
     undo: (entry, done) => {
       if (!entry.testBarUndo) return false;
       const { item, action, restoreAfterItemId } = entry.testBarUndo;

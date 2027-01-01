@@ -23,7 +23,7 @@ import { planningBoardPair, planningBoardResourceMatches } from './planningBoard
 import { fillSeenPositions, planningBoardUndoOrder } from './planningBoardUndoOrder';
 import { orderLimitMessage, planningBoardOrderRefusalMessage } from './planningBoardWriteConflict';
 import { planningBoardLaneBars, compareProcessOrder, resolveGrindingPlanningBoardSortDueDate, resolveGrindingPlanningBoardResource, sortGrindingPlanningBoardItems } from './sortGrindingPlanningBoardItems';
-import { usePlanningBoardDrawnBoard, useSettledFirst, type PlanningBoardShown } from './usePlanningBoardDrawnBoard';
+import { boardSelection, usePlanningBoardDrawnBoard, useSettledFirst, type PlanningBoardShown } from './usePlanningBoardDrawnBoard';
 import { isPendingPlanningTestBar, usePlanningBoardTestBars } from './usePlanningBoardTestBars';
 
 import type { GanttLayoutOptions } from './gantt/planningBoardGanttLayout';
@@ -110,9 +110,10 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   const focusItems = useMemo(() => focusedFseiban ? sortedItemsBySeiban.get(focusedFseiban) ?? [] : [], [focusedFseiban, sortedItemsBySeiban]);
   const orderItems = useMemo(() => ganttItems.filter((item) => !item.standardHoursMissing && isVisibleByArrival(item, arrivalFilterEnabled)), [ganttItems, arrivalFilterEnabled]);
   const ganttNow = useMemo(() => new Date(nowMs), [nowMs]);
-  const selection = useMemo(() => ({ seibanOrder: registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled,
-    resourceCategories: data?.resourceCategories, processStates: data?.processStates }),
-    [registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled, data?.resourceCategories, data?.processStates]);
+  const { resourceCategories, processStates } = data ?? {};
+  const selection = useMemo(() => ({ ...boardSelection({ data: { resourceCategories, processStates }, registeredFseibans, alternatePartKeys, alternateRows, activeFseibans }),
+    allocation, category, arrivalFilterEnabled }),
+    [registeredFseibans, allocation, category, alternatePartKeys, alternateRows, activeFseibans, arrivalFilterEnabled, resourceCategories, processStates]);
   const alternate = useMemo(() => laneAlternation(selection), [selection]), sourceLimited = Boolean(scheduleSource && scheduleSource !== 'both');
   const tests = usePlanningBoardTestBars({ data, alternate, scope: plant, items: writeQueue.items, enqueue: enqueueWrite, testBarTiming: writeQueue.testBarTiming,
     disabled: !scopeReady || !rankMutationReady || writeBlocked || Boolean(orderPreview) || pinMode || allocation !== 'alternate',
@@ -148,7 +149,8 @@ export function usePlanningBoardPageGantt({ placementQuery, localBase, movedBar,
   });
   const reorderLane = (shownItem: GrindingPlanningBoardBar, shownTarget: GrindingPlanningBoardBar, placement: 'before' | 'after',
     fromShelf?: true, alternatingOnly = false) => {
-    const item = latestItem(currentItemsRef.current, shownItem), target = latestItem(currentItemsRef.current, shownTarget);
+    const [item, target] = [shownItem, shownTarget].map(bar =>
+      bar.kind === 'test' ? tests.latestBar?.(bar) ?? bar : latestItem(currentItemsRef.current, bar)) as [GrindingPlanningBoardBar, GrindingPlanningBoardBar];
     const resource = resolveGrindingPlanningBoardResource(item, 'alternate');
     if (!resource || resource !== resolveGrindingPlanningBoardResource(target, 'alternate')) return false;
     const { lane, alternating } = readLane(resource);
