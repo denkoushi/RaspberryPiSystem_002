@@ -40,8 +40,11 @@ class NotRun(Exception):
     """流せなかった。合格にも不具合にも数えない。"""
 
 
-def git(repo: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=600)
+def git(repo: Path, *args: str, timeout: int = 600) -> str:
+    try:
+        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:  # 例外の文面には URL が入ることがあるので、そのまま記録しない
+        raise NotRun(f"git {args[0]} が時間切れ({timeout // 60}分)") from None
     if done.returncode:
         raise NotRun(f"git {args[0]} が失敗: {done.stderr.strip()[-200:]}")
     return done.stdout
@@ -83,13 +86,7 @@ def clone_repo(source: Path, repo: Path) -> None:
     temp = repo.with_name(repo.name + ".tmp")
     if temp.exists():  # 前の回が途中で止まった残り
         shutil.rmtree(temp)
-    try:
-        done = subprocess.run(["git", "clone", "--quiet", "--no-checkout", url, str(temp)],
-                              capture_output=True, text=True, timeout=CLONE_TIMEOUT)
-    except subprocess.TimeoutExpired:  # 例外の文面には URL が入るので、そのまま記録しない
-        raise NotRun(f"clone が時間切れ({CLONE_TIMEOUT // 60}分)") from None
-    if done.returncode:
-        raise NotRun(f"clone が失敗: {done.stderr.strip()[-200:]}")
+    git(source, "clone", "--quiet", "--no-checkout", url, str(temp.resolve()), timeout=CLONE_TIMEOUT)
     git(temp, "checkout", "--quiet", "--detach")
     temp.rename(repo)
 

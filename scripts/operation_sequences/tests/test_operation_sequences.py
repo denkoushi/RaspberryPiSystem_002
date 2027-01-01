@@ -195,7 +195,8 @@ class PrepareRepoTest(unittest.TestCase):
         self.git("init", "--quiet", "--bare", "--initial-branch=main", self.origin)
         self.git("-C", self.origin, "config", "uploadpack.allowFilter", "true")
         self.git("clone", "--quiet", self.origin, self.writer)
-        self.first = self.push("one")
+        self.push("one")
+        self.latest = self.push("two")  # 同じファイルの古い版は、部分 clone の手元に無い
         self.git("clone", "--quiet", "--filter=blob:none", self.origin.as_uri(), self.source)
 
     def git(self, *args):
@@ -215,11 +216,13 @@ class PrepareRepoTest(unittest.TestCase):
         repo = cli.prepare_repo(self.state, self.source)
         self.assertEqual(self.git("-C", repo, "remote", "get-url", "origin"), self.origin.as_uri())
         self.assertNotIn("promisor", (repo / ".git/config").read_text())
-        self.assertEqual((repo / "file.txt").read_text(), "one")
+        self.assertEqual((repo / "file.txt").read_text(), "two")
+        objects = self.git("-C", repo, "rev-list", "--objects", "--all", "--missing=print")
+        self.assertEqual([line for line in objects.splitlines() if line.startswith("?")], [])
         self.assertFalse((self.state / "repo.tmp").exists())
-        second = self.push("two")
+        third = self.push("three")
         cli.prepare_repo(self.state, self.source)
-        self.assertEqual(self.git("-C", repo, "rev-parse", "origin/main"), second)
+        self.assertEqual(self.git("-C", repo, "rev-parse", "origin/main"), third)
 
     def test_failed_clone_leaves_no_repo_and_next_run_recovers(self):
         moved = self.origin.with_name("moved.git")
@@ -228,7 +231,7 @@ class PrepareRepoTest(unittest.TestCase):
             cli.prepare_repo(self.state, self.source)
         self.assertFalse((self.state / "repo").exists())
         moved.rename(self.origin)
-        self.assertEqual(self.git("-C", cli.prepare_repo(self.state, self.source), "rev-parse", "HEAD"), self.first)
+        self.assertEqual(self.git("-C", cli.prepare_repo(self.state, self.source), "rev-parse", "HEAD"), self.latest)
 
 
 if __name__ == "__main__":
