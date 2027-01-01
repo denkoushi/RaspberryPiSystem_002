@@ -37,7 +37,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_EVENT_CONFIG } from '../../services/pallet-tracking/events.js';
 import type { PalletVisionPort, PalletVisionResult } from '../../services/pallet-tracking/pallet-vision.port.js';
-import { DEFAULT_TRACKER_CONFIG, type Box } from '../../services/pallet-tracking/tracker.js';
+import { homographyFromJson } from '../../services/pallet-tracking/floor-calibration.js';
+import { boxDistance, DEFAULT_TRACKER_CONFIG, footPoint, type Box } from '../../services/pallet-tracking/tracker.js';
 import { ciWorkerDatabaseUrl } from '../../test/ci-worker-database.js';
 
 /** 偽のカメラ。住所の末尾の scene 番号の場面を撮る。 */
@@ -149,7 +150,7 @@ const CORNERS: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]];
 const LINE: [number, number][] = [[0, 0], [0.25, 0.25], [0.5, 0.5], [1, 1]];
 const calibrationOf = (image: [number, number][], scale: number): Point[] =>
   image.map(([x, y]) => ({ floor: [x * 4000 * scale, y * 3000 * scale], image: [x, y] }));
-const usable = (points: Point[] | null) => !!points && new Set(points.map((p) => `${p.image[0] - p.image[1]}`)).size > 1;
+const usable = (points: Point[] | null) => homographyFromJson(points) !== null;
 
 /** 追跡の決まり。見た目が同じパレットだけを結ぶ（偽の映像の制限は冒頭を参照）。 */
 function track(world: World, frame: Frame, seen: { pallet: number; box: Box; load: number }[]) {
@@ -157,7 +158,6 @@ function track(world: World, frame: Frame, seen: { pallet: number; box: Box; loa
   const c = DEFAULT_TRACKER_CONFIG;
   const window = world.objects.filter((o) => o.last >= frame.at - c.reidKeepSec * 1000);
   const sameCamera = (o: Obj) => o.cam === null || o.cam === frame.cam;
-  const distance = (a: Box, b: Box) => Math.hypot((a[0] + a[2] - b[0] - b[2]) / 2, (a[1] + a[3] - b[1] - b[3]) / 2) / Math.SQRT2;
   const touched = new Set<Obj>();
   const calibration = world.cams.find((x) => x.id === frame.cam)!.calibration;
   const assigned = seen.map((d) => {
@@ -165,7 +165,7 @@ function track(world: World, frame: Frame, seen: { pallet: number; box: Box; loa
     if (own.length > 1) throw new Error('模型の前提: 同じパレットの候補が2つある');
     const o = own[0];
     const active = o && sameCamera(o) && (frame.at - o.last) / 1000 <= c.activeKeepSec;
-    const matched = o && (o.confirmed || (active && distance(d.box, o.box) <= c.moveMatchDist)) ? o : undefined;
+    const matched = o && (o.confirmed || (active && boxDistance(d.box, o.box) <= c.moveMatchDist)) ? o : undefined;
     const object: Obj = matched ?? {
       id: '', seq: ++seq, pallet: d.pallet, cam: frame.cam, first: frame.at, last: frame.at, box: d.box, hits: 0, confirmed: false
     };
@@ -183,9 +183,10 @@ function track(world: World, frame: Frame, seen: { pallet: number; box: Box; loa
   }
   for (const [i, d] of seen.entries()) {
     const points = calibration && usable(calibration) ? calibration[2]!.floor : null;
+    const [x, y] = footPoint(d.box);
     world.detections.push({
       frame: frame.id, cam: frame.cam, at: frame.at, obj: assigned[i]!, box: d.box, load: d.load,
-      mm: points ? [(d.box[0] + d.box[2]) / 2 * points[0], d.box[3] * points[1]] : null
+      mm: points ? [x * points[0], y * points[1]] : null
     });
   }
 }
