@@ -53,6 +53,8 @@ AREAS = {
                         "pallet-tracking-operation-sequences.integration.test.ts", "PALLET_TRACKING_SEQUENCE_"),
     "assembly": ("組立", "src/routes/__tests__/"
                  "assembly-operation-sequences.integration.test.ts", "ASSEMBLY_SEQUENCE_"),
+    "manual-order": ("順位ボード・手動順番", "src/routes/__tests__/"
+                     "manual-order-operation-sequences.integration.test.ts", "MANUAL_ORDER_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
