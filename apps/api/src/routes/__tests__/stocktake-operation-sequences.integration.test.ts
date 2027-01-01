@@ -452,7 +452,9 @@ class Terminals {
       return undefined;
     }
     terminal.retry = undefined;
-    if (reply!.status < 300) this.reflect(dev, request);
+    // 「対象」を外す時の 404 は、画面が成功として扱い、一覧を取り直す(押し直しでも同じ)。
+    const gone = reply!.status === 404 && request.op === 'delete' && request.ifBlank;
+    if (reply!.status < 300 || gone) this.reflect(dev, request);
     return reply;
   }
 
@@ -580,18 +582,10 @@ class Terminals {
         const request: Request = existing?.shelf ? { op: 'delete', id: existing.id, ifBlank: true } : { op: 'create', ...row };
         const reply = await this.write(TABLET, request, delivery);
         if (!reply) return true;
-        // 外す時の 404 は画面が成功として扱い、一覧を取り直す。
-        if (reply.status === 404 && request.op === 'delete') tablet.list = this.ordered().map(copy);
         return reply.status < 300;
       }
-      case '押し直す': {
-        const request = terminal.retry;
-        if (!request) return false;
-        const reply = await this.write(dev, request, delivery);
-        // 「対象」を外す押し直しの 404 も、画面は成功として扱い、一覧を取り直す。
-        if (reply?.status === 404 && request.op === 'delete' && request.ifBlank) terminal.list = this.ordered().map(copy);
-        return !reply || reply.status < 300;
-      }
+      case '押し直す':
+        return terminal.retry ? done(terminal.retry) : false;
       case '取り込む': {
         const rows = PARTS.slice(0, 3).filter((_, n) => (a % 7 + 1) & (1 << n)).map((part) => ({ part, version: 1 + (b % 3) }));
         // 管理画面の操作。端末の押し直しには混ぜない。
