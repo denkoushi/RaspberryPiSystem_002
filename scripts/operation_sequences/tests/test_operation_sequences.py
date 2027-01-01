@@ -154,6 +154,17 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("流せなかった(決まり以外のエラー: 接続が切れた)", text)
 
+    def test_replay_without_results_stops(self):
+        issues: list[dict] = []
+        ledger.record_failure(issues, failure(LONG), 1, "a" * 40, "t")
+        for reason in (None, "時間切れ(15分)"):  # 結果の行が欠ける、流せなかった理由が返る
+            rows = [{"type": "replay", "id": "OPS-1", "ok": True}] if reason else []
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as folder:
+                state = Path(folder)
+                result = (rows, reason, state / "x.log", 1, 1)
+                with mock.patch.object(cli, "run_vitest", return_value=result), mock.patch.object(cli, "keep_log"):
+                    self.assertFalse(cli.replay(state, state, "b" * 40, issues, None))
+
     def test_replay_failing_outside_result_lines_is_recorded_and_goes_on(self):
         issues: list[dict] = []
         ledger.record_failure(issues, failure(LONG), 1, "a" * 40, "t")

@@ -7,6 +7,7 @@ import re
 from datetime import datetime, timedelta
 
 RESULT_PREFIX = "OPSEQ_RESULT "
+OUTSIDE_RULES_ERROR = "決まり以外のエラー"
 
 
 def parse_results(output: str) -> list[dict]:
@@ -117,8 +118,8 @@ def summary_line(records: list[dict], issues: list[dict], sha: str, target: int,
     broken = [r["broken"] for r in records if r["sha"] == sha and r.get("broken")]
     if broken:  # 後の回が通っても、同じ版の間は合格と読ませない
         state.append(f"不合格(試験が落ちた。logs/{broken[-1]})")
-    if any(r["sha"] == sha and (r.get("reason") or "").startswith("決まり以外のエラー") for r in records):
-        state.append("決まり以外のエラーあり")
+    if any(r["sha"] == sha and (r.get("reason") or "").startswith(OUTSIDE_RULES_ERROR) for r in records):
+        state.append(f"{OUTSIDE_RULES_ERROR}あり")
     if records and records[-1].get("reason"):
         state.append(f"流せなかった({records[-1]['reason']})")
     if done < target:

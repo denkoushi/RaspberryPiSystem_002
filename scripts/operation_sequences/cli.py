@@ -174,7 +174,7 @@ def broken_log(code: int | None, reason: str | None, failed: list, log: Path) ->
 
 def test_error(rows: list[dict]) -> str | None:
     """試験の決まり以外で落ちた行は、台帳に載せず流せなかった理由にする。"""
-    return next((f"決まり以外のエラー: {row['error'][:200]}" for row in rows if row.get("error")), None)
+    return next((f"{ledger.OUTSIDE_RULES_ERROR}: {row['error'][:200]}" for row in rows if row.get("error")), None)
 
 
 def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bool:
