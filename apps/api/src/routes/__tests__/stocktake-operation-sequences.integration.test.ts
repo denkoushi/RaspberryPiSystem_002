@@ -584,8 +584,14 @@ class Terminals {
         if (reply.status === 404 && request.op === 'delete') tablet.list = this.ordered().map(copy);
         return reply.status < 300;
       }
-      case '押し直す':
-        return terminal.retry ? done(terminal.retry) : false;
+      case '押し直す': {
+        const request = terminal.retry;
+        if (!request) return false;
+        const reply = await this.write(dev, request, delivery);
+        // 「対象」を外す押し直しの 404 も、画面は成功として扱い、一覧を取り直す。
+        if (reply?.status === 404 && request.op === 'delete' && request.ifBlank) terminal.list = this.ordered().map(copy);
+        return !reply || reply.status < 300;
+      }
       case '取り込む': {
         const rows = PARTS.slice(0, 3).filter((_, n) => (a % 7 + 1) & (1 << n)).map((part) => ({ part, version: 1 + (b % 3) }));
         // 管理画面の操作。端末の押し直しには混ぜない。
