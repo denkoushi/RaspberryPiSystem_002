@@ -47,7 +47,8 @@ export function judgeStale({ op, kind: target, refs, saves, later }: Refusal): J
     [!later.dropped, '取りやめ等がある']]);
   if (!found) return { shape, known: null, reasons: ['原因が不明', ...common] };
   const lost = failed([[columns.every(c => c.column[0]!.sequence < op.sequence), '1つ目の原因が後の操作'],
-    [columns.every(c => c.column[0]!.lost), '1つ目の原因の応答は届いた']]);
+    [columns.every(c => c.column[0]!.lost), '1つ目の原因の応答は届いた'],
+    [columns.every(c => c.reached), '列が今の版に届かない']]);
   // 列の版で既知にするのは、応答を失った先の操作だけ。
   const overtaken = target === '列' ? ['列の版の追い越しは既知にしない'] : failed([
     [causes.every(c => c.sequence > op.sequence), '列に先の操作がある'],

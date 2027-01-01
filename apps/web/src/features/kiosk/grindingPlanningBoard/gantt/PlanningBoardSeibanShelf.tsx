@@ -5,6 +5,7 @@ import { ASCENDING_DIGIT_KEYS, KioskDigitTenkey } from '../../KioskDigitTenkey';
 import { usePlanningBoardOffline } from '../offline/planningBoardOfflineContext';
 import { isPlanningBoardWriteBlocked } from '../offline/planningBoardWriteGate';
 import { pageZoom } from '../pageZoom';
+import { PlanningBoardEarlyCompletionContext, withEarlyCompletion } from '../planningBoardEarlyCompletion';
 import { PLANNING_BOARD_KEY_CLASS } from '../planningBoardKeyClass';
 import { comparePlanningBoardBarOrder, comparePlanningBoardItemPosition } from '../sortGrindingPlanningBoardItems';
 import { usePersistedPlanningBoardTopHidden } from '../usePersistedPlanningBoardTopHidden';
@@ -185,9 +186,11 @@ function ShelfColumn({ canPlace, ...props }: Omit<ComponentProps<typeof Planning
 
 export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(function PlanningBoardSeibanShelf({
   resourceActionsRef, extraChipHeight = 0,
-  category, onArrivalChange, onFirstProcessArrivalChange, columns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onRevealItem
+  category, onArrivalChange, onFirstProcessArrivalChange, columns: drawnColumns, seibanColors, focusedSeiban, highlightedItemId, onFocusedSeibanChange, onFocusSeiban, interactionRef, getDrop, resources, actions, entered, topToggle = false, disabled = false, writePending = false, onDragPreview, onSearchingChange, onSelectionPreview, selectionDrop = null, onRevealItem
 }, ref) {
   const [showResourceChips, setShowResourceChips] = usePersistedPlanningBoardResourceChips();
+  const { early, behind } = useContext(PlanningBoardEarlyCompletionContext);
+  const columns = useMemo(() => withEarlyCompletion(drawnColumns, early), [drawnColumns, early]);
   const seibanDrawer = useContext(PlanningBoardSeibanDrawerContext);
   const enteredOnly = entered?.only ?? false;
   const entryMode = entered && (enteredOnly ? 'only' : 'all');
@@ -268,8 +271,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
   type Placement = { ids: string[]; resource: string; targetId: string | null; placement: 'before' | 'after'; sawPending?: boolean; waiting?: { id: string; signature: string } };
   const pending = useRef<Placement | null>(null);
   const placementFrame = useRef<number | null>(null);
-  const latestPlacement = useRef({ bars, writePending });
-  useLayoutEffect(() => { latestPlacement.current = { bars, writePending }; }, [bars, writePending]);
+  const latestPlacement = useRef({ bars, writePending, behind });
+  useLayoutEffect(() => { latestPlacement.current = { bars, writePending, behind }; }, [bars, writePending, behind]);
   const cancelPlacement = useCallback(() => {
     pending.current = null;
     if (placementFrame.current !== null) cancelAnimationFrame(placementFrame.current);
@@ -293,7 +296,8 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
     if (!batch || !actions) return;
     if (disabled || frozen) { cancelPlacement(); return; }
     if (savingArrival) return;
-    if (writePending) { batch.sawPending = true; return; }
+    // The save can finish before the shelf draws it; judge the placement only against the drawn shelf.
+    if (writePending || behind) { batch.sawPending ||= writePending; return; }
     if (batch.waiting) {
       const updated = bars.get(batch.waiting.id);
       // Rank-only saves may keep itemRevision/version; verify the saved position after pending falls.
@@ -315,7 +319,7 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       if (!bar || bar.item.kind === 'test' || bar.item.isCompleted || batch.targetId && !target) { cancelPlacement(); return; }
       if (atDestination(bar, batch)) { setSelected(current => { const next = new Set(current); next.delete(id); return next; }); continue; }
       if (!gate.attemptLocal()) { cancelPlacement(); return; }
-      batch.waiting = { id, signature: signature(bar) };
+      const waiting = batch.waiting = { id, signature: signature(bar) };
       batch.sawPending = false;
       // Cutting has no arrival; grinding remembers the origin only when placing recorded no arrival to undo.
       const origin: [true?] = category === 'cutting' || category === 'grinding' && bar.item.arrived === true && !bar.item.manualArrivalDate &&
@@ -326,15 +330,16 @@ export const PlanningBoardSeibanShelf = memo(forwardRef<HTMLDivElement, Props>(f
       } else if (target && canReorderForwardBars(bar, target)) actions.reorder(bar.item, target.item, batch.placement, ...origin);
       else cancelPlacement();
       if (pending.current === batch) {
-        const waiting = batch.waiting;
-        // A guarded action can return without scheduling a write or causing another render.
-        placementFrame.current = requestAnimationFrame(() => {
+        // A guarded action can return without scheduling a write or causing another render, so nothing else would look again.
+        const cancelUnanswered = () => {
           placementFrame.current = null;
           const latest = latestPlacement.current;
-          const updated = waiting && latest.bars.get(waiting.id);
-          if (pending.current === batch && batch.waiting === waiting && !batch.sawPending && !latest.writePending &&
-            (!updated || signature(updated) === waiting?.signature)) cancelPlacement();
-        });
+          if (pending.current !== batch || batch.waiting !== waiting || batch.sawPending || latest.writePending) return;
+          if (latest.behind) { placementFrame.current = requestAnimationFrame(cancelUnanswered); return; }
+          const updated = latest.bars.get(waiting.id);
+          if (!updated || signature(updated) === waiting.signature) cancelPlacement();
+        };
+        placementFrame.current = requestAnimationFrame(cancelUnanswered);
       }
       return;
     }

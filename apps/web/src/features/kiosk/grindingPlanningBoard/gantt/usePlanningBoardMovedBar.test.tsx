@@ -67,6 +67,7 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
   let target!: ReturnType<typeof planningBoardVisibleBars>[number];
   let accept = true;
   const history = { current: 0 };
+  const screen = { drawn: true };
   function Board({ revision = 0 }: { revision?: number }) {
     renders();
     const [ops, setOps] = useState<PlanningBoardOperation[]>([]);
@@ -78,6 +79,7 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
       registered.push(write.localRequest);
       return accept && queue.enqueue(write);
     }, history);
+    preview.setDrawn(screen.drawn);
     const { layout } = usePlanningBoardGantt({ ...options, enabled: true, preferenceScope: 'test',
       items: queue.items });
     const bars = planningBoardVisibleBars(layout);
@@ -121,7 +123,7 @@ function setup(local: boolean, scenario?: 'reorder' | 'saved') {
     });
   }
   const remountBars = () => view.rerender(<Board revision={1} />);
-  return { view, remountBars, build, renders, positions, source, frame, advance, change, registered, failures, onError, refuse: () => { accept = false; } };
+  return { view, screen, remountBars, build, renders, positions, source, frame, advance, change, registered, failures, onError, refuse: () => { accept = false; } };
 }
 
 describe.each([false, true])('moved bar with localOperationEnabled=%s', local => {
@@ -161,6 +163,21 @@ describe.each([false, true])('moved bar with localOperationEnabled=%s', local =>
     expect(h.registered).toHaveLength(0);
     h.frame();
     h.advance();
+    expect(h.positions()).toEqual([['301', '12px']]);
+    expect(h.view.container.querySelector('button[aria-hidden]')).toBeNull();
+  });
+
+  it('keeps the copy, and no second bar, until the board that includes the move is drawn', async () => {
+    const h = setup(local);
+    h.screen.drawn = false;
+    h.change();
+    h.frame();
+    h.advance();
+    expect(h.registered).toHaveLength(1);
+    await Promise.resolve();
+    expect(h.positions()).toEqual([['301', '80px']]);
+    h.screen.drawn = true;
+    h.remountBars();
     expect(h.positions()).toEqual([['301', '12px']]);
     expect(h.view.container.querySelector('button[aria-hidden]')).toBeNull();
   });

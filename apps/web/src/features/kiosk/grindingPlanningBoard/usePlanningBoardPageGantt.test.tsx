@@ -65,6 +65,14 @@ function mixedLane() {
   return { fixture, data, test, order: ['S1', 'S2', 'A', test.itemId, 'B'] };
 }
 
+it.each([true, false])('judges a reordered test bar by its latest record, not the drawn one (latest completed=%s)', isCompleted => {
+  const { fixture, data, test } = mixedLane();
+  const h = setup(fixture, { data: { ...data, testBars: [{ ...test, version: 2, isCompleted }] } });
+  act(() => { h.result.current.page.gantt.testBarControls.reorder!({ ...test, isCompleted: !isCompleted }, fixture.items[3]!, 'after'); });
+  expect(h.result.current.queue.pending).toBe(!isCompleted);
+  h.unmount();
+});
+
 it('falls back on undo 404 and removes history only after the queued bulk order is saved', async () => {
   const fixture = productionFixture(3, 1);
   fixture.items = fixture.items.map(item => ({ ...item, specialDue: null }));

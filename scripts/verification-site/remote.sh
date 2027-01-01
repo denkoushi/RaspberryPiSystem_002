@@ -2,7 +2,7 @@
 # 検証場の PC 側(site.sh が ssh で呼ぶ)。使い方:
 #   remote.sh [--site N] up <sha> <表示名> [--keep-data] [--follow] | down | status | memory | memory-compare <始まり1> <終わり1> <始まり2> <終わり2>
 #   | import start|once [--every 分] [--changed 行] [--kinds 種類,…] | import stop | data [dump のパス] | run [--pace=名前] <台本.mjs> [引数…]
-#   | sites | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv | _storage-commit | _storage-abort | _refresh-status
+#   | sites | release | follow-check <本番の sha>(標準入力に本番の設定の JSON) | refresh-apply | _dump-recv | _dump-commit | _dump-abort | _storage-recv | _storage-commit | _storage-abort | _refresh-status | _coverage-log
 # 守っていること: 箱は pod kenshoba(--network none)の中だけ。触るのは ~/kenshoba と、名前が kenshoba で始まる箱・volume・イメージだけ。
 # --site N(1〜20。無ければ 1)で同じ検証場を並べて立てる。1 は今までと同じ名前と置き場所。2 以上は pod・箱・volume が kenshobaN で始まり、
 # 状態・記録・sock・lock・api.env などは ~/kenshoba/sites/N/ に置く。イメージ・組み立ての箱・repo.git・bin・写し・図面の元・設定・秘密は全番号で共有する。
@@ -995,6 +995,21 @@ cmd_storage_commit() {
   podman unshare sh -c 'mkdir -p "$2" && cp -al --update=none "$1"/. "$2"/ && rm -rf "$1"' _ "$DRAW_TMP" "$STORAGE" || { cmd_storage_abort; return 1; }
 }
 
+# 全番号の台本の記録(開いた画面)を、見出し行をつけて流すだけ。lock は取らない
+cmd_coverage_log() {
+  local f n dir
+  shopt -s nullglob
+  for f in "$K"/log/run-*/screens.jsonl "$K"/sites/*/log/run-*/screens.jsonl; do
+    n=1
+    if [[ $f == "$K"/sites/* ]]; then n=${f#"$K"/sites/}; n=${n%%/*}; fi
+    dir=${f%/screens.jsonl}
+    printf '# %s %s\n' "$n" "${dir##*/}"
+    cat "$f"
+    echo # 末尾に改行が無くても、次の見出しが崩れないように
+  done
+  shopt -u nullglob
+}
+
 main() {
   local sub=${1:-}
   [[ $# -gt 0 ]] && shift
@@ -1004,6 +1019,7 @@ main() {
   esac
   case $sub in
     sites) cmd_sites ;;
+    _coverage-log) cmd_coverage_log ;;
     up) cmd_up "$@" ;;
     down) cmd_down ;;
     status) cmd_status ;;
