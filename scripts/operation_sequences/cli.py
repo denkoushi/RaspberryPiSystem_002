@@ -27,6 +27,8 @@ AREAS = {
                        "planning-board-operation-sequences.integration.test.ts", "PLANNING_BOARD_SEQUENCE_"),
     "inspection-drawing": ("検査図面", "src/routes/__tests__/"
                            "inspection-drawing-operation-sequences.integration.test.ts", "INSPECTION_DRAWING_SEQUENCE_"),
+    "self-inspection": ("自主検査", "src/routes/__tests__/"
+                        "self-inspection-operation-sequences.integration.test.ts", "SELF_INSPECTION_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 SOURCE = Path("~/repo/RaspberryPiSystem_002")
