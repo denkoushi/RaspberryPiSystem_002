@@ -1,7 +1,8 @@
 /**
  * 計測機器の持出・点検記録・返却・取消を、本物の API と DB で2台の端末から組み合わせて流す。
- * 画面(/kiosk/instruments/borrow、/kiosk/instruments/return、持出画面の持出一覧、/admin/tools/inspection-records)は、
+ * 画面(/kiosk/instruments/borrow、持出画面の持出一覧、/admin/tools/inspection-records)は、
  * 覚える内容(一覧の写し、端末内の未送信)と送る内容を写した模型(React なので動かさない)。
+ * 画面にない送り方も流す: 計測機器の返却 API(その画面は今は開けない)と、タグなし機器の NG 持出(画面は送らない)。
  */
 import { randomUUID } from 'node:crypto';
 
