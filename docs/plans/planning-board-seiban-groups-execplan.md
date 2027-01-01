@@ -25,8 +25,8 @@
 - [x] (2026-12-31 23:56 JST) 段3: 棒の順番と時刻、棚を、機械の列の索引から求める。main に入った。2027-01-01 に本番へ反映し、2台の端末で前の版と交互に測った。
   - #4303〜#4305 索引の部品。[#4308](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4308)・[#4319](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4319)・[#4320](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4320) 画面の読み手を、棒の配列から問い合わせへ移す。
   - [#4322](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4322) 答えの出どころを索引へ替える。
-  - [ ] 並べ替えが約0.1秒遅くなった分を直し、実機で測り直す(原因は [KB-471](../knowledge-base/KB-471-planning-board-changed-only-performance.md))。
-- [ ] 段4: 目標に届かない所だけ、結果を先に描く。
+  - [ ] 並べ替えが約0.1秒遅くなった分の直し([#4334](https://github.com/denkoushi/RaspberryPiSystem_002/pull/4334))を本番へ反映する。端末の中の練習用ボードでは、遅れが消えた(値は [KB-471](../knowledge-base/KB-471-planning-board-changed-only-performance.md))。
+- [ ] 段4: 目標に届かない所だけ、結果を先に描く。段3 の後、見えるまで1秒はどの操作も届いた。1回の固まり0.3秒は、別の機械への移動、その「戻す」、長押しの完了が届いていない(0.36〜0.49秒)。
 - [ ] 完成の判定を、仙台工場の端末と通常の端末で行う。
 
 ## Surprises & Discoveries
@@ -161,6 +161,8 @@ PR は、2乗の所、操作の当てはめと完了、ページの振り分け�
 ### 段4　目標に届かない所だけ、結果を先に描く
 
 段3 までの版を実機で測り、見えるまで1秒、1回の固まり0.3秒に届かない操作だけ、押した所の変化を先に描き、残りを後に回す。
+
+対象は、別の機械への移動、その「戻す」、長押しの完了の3つである(2027-01-01 の測定。値は [KB-471](../knowledge-base/KB-471-planning-board-changed-only-performance.md))。CPU の記録では、固まりは、計算の約0.35〜0.45秒と、続く配置と描画の約0.1〜0.2秒でできている(記録を取ると、ふだんより2〜3割長く出る)。計算に1つの大きな原因はなく、ガント、ページ、棚、送りの一覧などの作り直しが、押した直後の1回の描画に集まっている。
 
 ## Concrete Steps
 
