@@ -41,6 +41,7 @@ const isDefect = (error: unknown, steps: Step[]) => steps.length > 0 && (
 let app: FastifyInstance;
 let db: typeof import('../../lib/prisma.js').prisma;
 let dashboardId: string;
+let orderSupplementDashboardId: string;
 let clientKey: string;
 let templateId: string;
 let numericItemId: string;
@@ -356,9 +357,13 @@ class Screen {
     } })).ok);
   }
 
+  /** 手順ごとの結果。成功は操作の名前、断られたか何もしなければ '-'。 */
+  readonly outcomes: string[] = [];
+
   async step([kind, values]: Step) {
     this.executed.push([kind, [...values]]);
     const label = await this.apply(kind, values);
+    this.outcomes.push(label ?? '-');
     if (label) count(stats.commands, label);
   }
 }
@@ -375,15 +380,20 @@ const STAGES: Step[][] = [[], [['開始', []]]];
 STAGES.push([...STAGES[1]!, ['確定', [0, 2]], ['確定', [1, 1]]]);
 STAGES.push([...STAGES[2]!, ['再測定', [0, 1]], ['再測定', [1, 1]]]);
 STAGES.push([...STAGES[3]!, ['最終判定', [0, 1]]]);
-const FIXED: [string, Step[]][] = [
+/** 手順と、手順ごとの期待する結果(断られるべき手順は '-')。削除した物は再開始できない。 */
+const FIXED: [string, Step[], string[]][] = [
   ['確定から判定と完了まで', [...STAGES[3]!, ['最終判定', [0, 1]], ['完了', []], ['再送', []], ['下書き', [0, 1]],
-    ['確定', [0, 1]], ['完了', []], ['開始', []]]],
+    ['確定', [0, 1]], ['完了', []], ['開始', []]],
+    ['開始', '確定', '確定', '再測定', '再測定', '最終判定', '完了', '-', '-', '-', '-', '再開']],
   ['下書き・訂正・古い版', [['開始', []], ['下書き', [0, 0]], ['再送', []], ['下書き', [0, 1]], ['古い版で保存', [0, 2]],
-    ['確定', [0, 1]], ['再送', []], ['下書き', [0, 3]], ['古い版で保存', [2, 2]], ['開き直し', []], ['確定', [0, 3]]]],
+    ['確定', [0, 1]], ['再送', []], ['下書き', [0, 3]], ['古い版で保存', [2, 2]], ['開き直し', []], ['確定', [0, 3]]],
+    ['開始', '下書き', '再送', '下書き', '-', '確定', '再送', '-', '-', '開き直し', '訂正']],
   ['検査員の別人と着手後の固定', [...STAGES[2]!, ['検査員認証', [0]], ['再測定', [0, 2]], ['検査員認証', [1]], ['再測定', [0, 2]],
-    ['再送', []], ['確定', [0, 1]], ['下書き', [0, 1]], ['再測定', [0, 1]], ['古い版で保存', [0, 7]], ['最終判定', [0, 1]]]],
+    ['再送', []], ['確定', [0, 1]], ['下書き', [0, 1]], ['再測定', [0, 1]], ['古い版で保存', [0, 7]], ['最終判定', [0, 1]]],
+    ['開始', '確定', '確定', '検査員認証', '-', '検査員認証', '再測定', '再送', '-', '-', '再測定', '-', '最終判定']],
   ['リセットと削除の後', [...STAGES[2]!, ['リセット', [0, 1]], ['再送', []], ['確定', [0, 1]], ['開き直し', []], ['開始', []],
-    ['下書き', [0, 1]], ['削除', []], ['再送', []], ['確定', [0, 1]], ['開始', []]]]
+    ['下書き', [0, 1]], ['削除', []], ['再送', []], ['確定', [0, 1]], ['開始', []]],
+    ['開始', '確定', '確定', 'リセット', '-', '-', '-', '再開', '下書き', '削除', '-', '-', '-']]
 ];
 
 let runNumber = 0;
@@ -395,7 +405,7 @@ async function play(run: (screen: Screen) => Promise<unknown>) {
     rowData: { ProductNo: key, FSEIBAN: key, FHINCD: PREFIX, FHINMEI: '品', FSIGENCD: '021', Quantity: SLOTS.length }
   } });
   await db.productionScheduleOrderSupplement.create({ data: {
-    csvDashboardId: dashboardId, csvDashboardRowId: row.id, sourceCsvDashboardId: '8f0b8d6e-4b77-4e7e-8d9a-6c8b2f5d1a31',
+    csvDashboardId: dashboardId, csvDashboardRowId: row.id, sourceCsvDashboardId: orderSupplementDashboardId,
     productNo: key, resourceCd: '021', processOrder: '10', plannedQuantity: SLOTS.length
   } });
   stats.runs++;
@@ -415,7 +425,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     const { registerErrorHandler } = await import('../../plugins/error-handler.js');
     const { registerPartMeasurementRoutes } = await import('../part-measurement/index.js');
     const helpers = await import('./helpers.js');
-    ({ PRODUCTION_SCHEDULE_DASHBOARD_ID: dashboardId } = await import('../../services/production-schedule/constants.js'));
+    ({ PRODUCTION_SCHEDULE_DASHBOARD_ID: dashboardId,
+      PRODUCTION_SCHEDULE_ORDER_SUPPLEMENT_DASHBOARD_ID: orderSupplementDashboardId } = await import('../../services/production-schedule/constants.js'));
     app = Fastify();
     registerErrorHandler(app);
     await app.register(async (api) => registerPartMeasurementRoutes(api), { prefix: '/api' });
@@ -479,8 +490,11 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     else process.env.DATABASE_URL = originalDatabaseUrl;
   }, 120000);
 
-  it.skipIf(REPLAY).each(FIXED)('決まった手順: %s', async (_name, steps) => {
-    await play(async (screen) => { for (const step of steps) await screen.step(step); });
+  it.skipIf(REPLAY).each(FIXED)('決まった手順: %s', async (_name, steps, expected) => {
+    await play(async (screen) => { 
+      for (const step of steps) await screen.step(step);
+      expect(screen.outcomes).toEqual(expected);
+    });
   }, 120000);
 
   it.skipIf(REPLAY)('自動で作る操作の並び', async () => {
