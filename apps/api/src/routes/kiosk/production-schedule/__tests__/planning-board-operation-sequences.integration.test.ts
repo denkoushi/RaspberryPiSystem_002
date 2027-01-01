@@ -36,6 +36,8 @@ const describeFailure = (error: unknown) => {
     ?? message.split('\n')[0]!.replace(/[0-9a-f-]{8,}|\d+/g, '#').slice(0, 120);
   return { rule, message: message.slice(0, 600) };
 };
+/** その通りの失敗にする断り。ランダムと再生で選び方を揃える。 */
+const firstUnknown = (judged: Judgement[]) => judged.find(verdict => !verdict.known);
 /** 版の古さの断りの失敗。反映の直前の点検は rule を比べるので、ランダムと再生で同じ値にする。 */
 const staleFailure = ({ shape, reasons }: Judgement) => ({
   ...describeFailure(`決まりH[断られない]: ${shape} ${reasons.join('、')}`), rule: `決まりH[断られない] ${shape}`,
@@ -707,7 +709,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
             if (known.progressItemIds.length) reverted.progress++;
             reverted.example ||= String(commands);
           }
-          const first = judged.find(verdict => !verdict.known);
+          const first = firstUnknown(judged);
           if (first && (!refused || (first.shape === refused.verdict.shape && steps.length < refused.steps.length))) {
             refused = { verdict: first, steps: [...steps] };
           }
@@ -752,7 +754,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       let ran: Step[] = [];
       try {
         const { judged } = await play(async t => { ran = t.executed; for (const [kind, values] of steps) await new Command(kind, values).run({}, t); });
-        const unknown = judged.find(verdict => !verdict.known);
+        const unknown = firstUnknown(judged);
         if (unknown) failed.push(id);
         emit(unknown ? { type: 'replay', id, ok: false, ...staleFailure(unknown) } : { type: 'replay', id, ok: true });
       } catch (error) {
