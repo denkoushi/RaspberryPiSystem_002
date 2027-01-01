@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch Pi5 health every five minutes (%i)
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

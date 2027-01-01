@@ -1,0 +1,29 @@
+[Unit]
+Description=Watch Pi5 health (observe only) (%i)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=%i
+EnvironmentFile=/etc/pi5-watch.env
+Environment=PI5_WATCHDOG_OBSERVE_ONLY=1
+Environment=PI5_WATCHDOG_STATE=/var/lib/pi5-watch/state.json
+Environment=PI5_WATCHDOG_LOG=/var/lib/pi5-watch/watch.log
+ExecStart=/bin/bash /usr/local/lib/pi5-watch/pi5-watchdog.sh
+StateDirectory=pi5-watch
+StateDirectoryMode=0755
+TimeoutStartSec=240
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+# ssh の設定と鍵を読むので、隠さずに読み取り専用にする。
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

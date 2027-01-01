@@ -30,6 +30,7 @@ bash scripts/mac/pi5-watchdog/install.sh
 | `PI5_WATCHDOG_STATE` | 状態ファイルの絶対パス |
 | `PI5_WATCHDOG_LOG` | ログの絶対パス |
 | `PI5_WATCHDOG_TAILSCALE` | Tailscale CLI のパス。指定時は他へフォールバックしない。未指定時はアプリ内 CLI、PATH の `tailscale` の順 |
+| `PI5_WATCHDOG_OBSERVE_ONLY` | `1` は見るだけ(通知と Pi5 への SSH をしない。[PC の見張り](./pc-pi5-watch.md)用)。未設定か `0` は通常。他の値は失敗 |
 
 Pi5 の証明書は自己署名のため、CA 検証の代わりに証明書全体の SHA-256 を固定値と照合する。
 一致した同じ TLS 接続だけで健康確認を送り、不一致なら失敗として扱う。

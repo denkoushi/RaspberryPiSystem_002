@@ -21,6 +21,9 @@ CERT_SHA256 = os.environ.get('PI5_WATCHDOG_CERT_SHA256',
                              '2ea4db2bd91520245b49203f7c72964a29bb848c3aabd99493d217f45efcdb0e').replace(':', '').lower()
 STATE = Path(os.environ.get('PI5_WATCHDOG_STATE', str(Path.home() / 'Library/Application Support/raspi-pi5-watchdog/state.json')))
 LOG = Path(os.environ.get('PI5_WATCHDOG_LOG', str(Path.home() / 'Library/Logs/raspi-pi5-watchdog.log')))
+OBSERVE_ONLY = os.environ.get('PI5_WATCHDOG_OBSERVE_ONLY', '0')
+if OBSERVE_ONLY not in ('0', '1'):
+    raise SystemExit('PI5_WATCHDOG_OBSERVE_ONLY must be 0 or 1')
 os.umask(0o077)
 STATE.parent.mkdir(parents=True, exist_ok=True)
 LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -35,6 +38,8 @@ def log(event):
 
 
 def notify(message):
+    if OBSERVE_ONLY == '1':
+        return
     script = '''on run argv
  display notification (item 1 of argv) with title "業務用Pi5の見張り"
 end run'''
@@ -228,7 +233,10 @@ with STATE.with_suffix('.lock').open('a') as lock:
     temporary = STATE.with_suffix('.tmp')
     temporary.write_text(json.dumps(state) + '\n')
     temporary.replace(STATE)
-    if recovered and kept_running(seconds):
+    if OBSERVE_ONLY == '1':
+        # 復旧の確認と記録は Pi5 へ SSH するので、見るだけの側では行わない(event は recovered のまま)。
+        recovered = False
+    elif recovered and kept_running(seconds):
         recovered = False
         event = 'recovered_kept_running'
         message = 'Macから業務用Pi5につながりました（Pi5は止まっていませんでした）。'

@@ -356,6 +356,16 @@ class ClassifyChangesTests(unittest.TestCase):
                 self.assertFalse(result["dockerWeb"])
                 self.assertFalse(result["releasePair"])
 
+    def test_release_gate_paths_select_repo_policy_only(self) -> None:
+        for name in ("pi5/release_gate_entry.py", "pi5/read_image_sha.py", "pc/read_pi5_status.py", "pc/systemd/pi5-watch@.service"):
+            with self.subTest(name=name):
+                result = self.classify(Change("A", f"scripts/release-gate/{name}"))
+                self.assertEqual(self.selected(result), {"repo_policy"})
+                self.assertFalse(result["fullSuite"])
+                self.assertFalse(result["dockerApi"])
+                self.assertFalse(result["dockerWeb"])
+                self.assertFalse(result["releasePair"])
+
     def test_dgx_local_llm_system_paths_select_repo_policy_only(self) -> None:
         for status, relative_path, codeql in (
             ("M", "control-server.py", True),

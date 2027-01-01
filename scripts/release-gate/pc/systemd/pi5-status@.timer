@@ -1,0 +1,9 @@
+[Unit]
+Description=Read Pi5 release status every minute (%i)
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
