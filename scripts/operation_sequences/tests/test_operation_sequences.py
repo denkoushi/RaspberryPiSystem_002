@@ -102,9 +102,12 @@ class RotationTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.state = Path(folder.name).resolve()
-        patcher = mock.patch.object(cli, "handle_stop_signals")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # 機能を足しても期待が変わらないように、順番を見る機能は 4 つに固定する。
+        first_four = dict(list(cli.AREAS.items())[:4])
+        for patcher in (mock.patch.object(cli, "handle_stop_signals"),
+                        mock.patch.dict(cli.AREAS, first_four, clear=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def command(self, *argv):
         output = io.StringIO()
