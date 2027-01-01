@@ -143,11 +143,13 @@ class CheckTest(unittest.TestCase):
             state = Path(folder)
             result = ([{"type": "replay", "id": "OPS-1", "error": "接続が切れた"}], None, state / "x.log", 1, 1)
             with mock.patch.object(cli, "run_vitest", return_value=result), mock.patch.object(cli, "keep_log"):
-                self.assertFalse(cli.replay(state, state, "b" * 40, issues, None))
+                self.assertTrue(cli.replay(state, state, "b" * 40, issues, None))  # 1 件のエラーでは止めない
             record = cli.read_records(state)[0]
         self.assertEqual((issues[0]["state"], issues[0]["lastSha"], record["failed"]), ("open", "a" * 40, []))
         self.assertIn("接続が切れた", record["reason"])
         self.assertTrue(ledger.needs_replay([record], issues, "b" * 40))
+        later = [record, random_record("b" * 40, 1)]  # 後の回が通っても合格と読ませない
+        self.assertIn("決まり以外のエラーあり", ledger.summary_line(later, [], "b" * 40, 0, NOW))
         code, text = self.check(error="接続が切れた", exit_code=1)
         self.assertEqual(code, 2)
         self.assertIn("流せなかった(決まり以外のエラー: 接続が切れた)", text)

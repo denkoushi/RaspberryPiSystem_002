@@ -186,6 +186,8 @@ def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bo
     ids = [item["id"] for item in issues]
     rows, reason, log, code, seconds = run_vitest(state, repo, variables, "replay", sha, options)
     now = datetime.now(JST).isoformat(timespec="seconds")
+    # 全体が流せなかったかは、行の出方で見る。1 件ごとのエラーは記録に残して先へ進む。
+    stopped = bool(reason) or bool(set(ids) - {row["id"] for row in rows})
     reason = reason or test_error(rows)
     rows = [row for row in rows if not row.get("error")]
     for row in rows:
@@ -199,7 +201,7 @@ def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bo
                   passed=[row["id"] for row in rows if row["ok"]], ok=not (failed or reason or broken), broken=broken,
                   missing=missing, reason=reason, seconds=seconds)
     keep_log(log, bool(failed or reason or code))
-    return not reason
+    return not stopped
 
 
 def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[dict], options) -> None:
@@ -351,7 +353,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         except BlockingIOError:
             return 0
         for signum in (signal.SIGTERM, signal.SIGHUP):  # systemctl stop や端末の切断でも包みを消して終わる
-            signal.signal(signum, _stop)
+            if not (signum == signal.SIGHUP and signal.getsignal(signum) == signal.SIG_IGN):  # nohup
+                signal.signal(signum, _stop)
         if options.command == "check":
             return check(state, options)
         options.ref = options.ref or "origin/main"
