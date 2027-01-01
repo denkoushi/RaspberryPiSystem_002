@@ -26,6 +26,7 @@ const lostBreaks: Break[] = [
   ['応答を失っていない', r => { r.saves[0]!.lost = false; }],
   ['原因が後の操作', r => { r.saves[0]!.sequence = 6; }],
   ['原因が見つからない', r => { r.saves = []; }],
+  ['列が今の版に届かない', r => { r.saves.pop(); }],
   ...common
 ];
 const overtakeBreaks: Break[] = [

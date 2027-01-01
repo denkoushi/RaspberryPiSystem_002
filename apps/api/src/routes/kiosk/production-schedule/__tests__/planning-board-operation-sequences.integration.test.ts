@@ -286,7 +286,7 @@ class Terminal {
     for (const request of new Set([saves[0], saves[saves.length >> 1], saves[saves.length - 1]])) {
       if (!request) continue; // 保存が1件も無い並び
       const res = await app.inject({ method: request.method as 'PUT', url: request.url, headers: request.headers, payload: request.body as Buffer });
-      expect(res.statusCode, `決まりG[2回送っても1回分]: ${request.url} ${res.body.slice(0, 300)}`).toBeLessThan(500);
+      expect(res.statusCode, `決まりG[2回送っても1回分]: ${request.url} ${res.body.slice(0, 300)}`).toBeLessThan(300);
     }
     expect(fingerprint(await getBoard()), '決まりG[2回送っても1回分]: 盤面が変わった').toEqual(truth);
     return order?.known ? order : undefined;
