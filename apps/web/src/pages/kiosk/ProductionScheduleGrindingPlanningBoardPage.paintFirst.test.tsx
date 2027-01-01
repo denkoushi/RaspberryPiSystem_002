@@ -244,5 +244,6 @@ describe.each([['normal', false], ['local', true]] as const)('dragging on the %s
     }
     expect(behind).toBeGreaterThan(0);
     expect(saved).toBeGreaterThan(0);
-  });
+  // Each case mounts the page eight times, which can pass the default 5 s on a slow CI runner.
+  }, 30_000);
 });
