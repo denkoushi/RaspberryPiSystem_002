@@ -1,9 +1,12 @@
 """run は 1 回ぶん(再生と、自動の 1 かたまり)だけ流して終わる。status は今の様子を出す。
-check は指定の版を時間を決めて点検し、合格=0 / 不合格=1 / 流せなかった=2 で終わる。"""
+check は指定の版を時間を決めて点検し、合格=0 / 不合格=1 / 流せなかった=2 で終わる。
+gate は反映の直前の点検。今の本番の版でも落ちる物を除き、新しい不合格=1 / 流せなかった=2 で終わる。"""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
 import fcntl
 import json
 import os
@@ -211,9 +214,10 @@ def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bo
     missing = len(set(ids) - {row["id"] for row in rows})
     reason = reason or (f"再生の結果が {missing}/{len(ids)}件 出ない" if missing else None)
     failed = [row["id"] for row in rows if not row["ok"]]
+    rules = {row["id"]: row.get("rule") for row in rows if not row["ok"]}
     broken = broken_log(code, reason, failed, log)
     write_atomic(state / "issues.json", json.dumps(issues, ensure_ascii=False, indent=1))
-    append_record(state, sha=sha, kind="replay", runs=len(rows), ids=ids, failed=failed,
+    append_record(state, sha=sha, kind="replay", runs=len(rows), ids=ids, failed=failed, rules=rules,
                   passed=[row["id"] for row in rows if row["ok"]], ok=not (failed or reason or broken), broken=broken,
                   missing=missing, reason=reason, seconds=seconds)
     keep_log(log, bool(failed or reason or code))
@@ -272,6 +276,158 @@ def run(state: Path, options) -> None:
     write_atomic(state / "latest.txt", line + "\n")
 
 
+def random_until(own: Path, repo: Path, sha: str, issues: list[dict], history: list[dict], options, deadline) -> None:
+    """deadline までランダムに流す。流し直しで時間を使い切っていても、1 かたまりは流す。"""
+    options = copy.copy(options)
+    limit = options.time_limit
+    while True:
+        options.time_limit = int(max(20, min(limit, deadline - time.monotonic() - 40)))
+        chunk(own, repo, sha, issues, history + read_records(own), options)
+        # 結果が出ない回を繰り返しても意味が無いので止める。
+        if read_records(own)[-1]["reason"] or deadline - time.monotonic() < 60:
+            break
+
+
+def test_files(repo: Path, sha: str, area: str) -> list[str]:
+    """その版の試験と、試験が読み込む試験用の補助ファイル(__tests__/ と src/test/ の下)。"""
+    found = [f"apps/api/{AREAS[area][1]}"]
+    for path in found:  # 見つけた物を後ろに足しながら、順にたどる
+        for spec in re.findall(r"(?:\bfrom|\bimport\()\s*'(\.{1,2}/[^']+)\.js'", git(repo, "show", f"{sha}:{path}")):
+            child = os.path.normpath(os.path.join(os.path.dirname(path), spec)) + ".ts"
+            if child not in found and ("/__tests__/" in child or "/src/test/" in child):
+                found.append(child)
+    return found
+
+
+def restore_carried(gate_state: Path, repo: Path) -> None:
+    """持ち込んだ試験ファイルを、clone の版の中身に戻す(無かった物は消す)。"""
+    manifest = gate_state / "carried.json"
+    if not manifest.exists():
+        return
+    paths = json.loads(manifest.read_text(encoding="utf-8"))
+    tracked = git(repo, "ls-files", "--", *paths).splitlines()
+    for path in set(paths) - set(tracked):
+        (repo / path).unlink(missing_ok=True)
+    if tracked:
+        git(repo, "checkout", "--quiet", "--", *tracked)
+    manifest.unlink()
+
+
+@contextlib.contextmanager
+def carried(gate_state: Path, repo: Path, sha: str, paths: list[str]):
+    """今の clone に、sha の版の試験ファイルを一時的に置く。"""
+    write_atomic(gate_state / "carried.json", json.dumps(paths))
+    try:
+        for path in paths:
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(git(repo, "show", f"{sha}:{path}"), encoding="utf-8")
+        yield
+    finally:
+        restore_carried(gate_state, repo)
+
+
+def gate_area(gate_state: Path, own: Path, long_term: Path, repo: Path, sha: str, base: str, options, deadline):
+    """1 機能ぶん。戻り値は (不合格か, 流せなかった理由, 出力の行)。長期の台帳と記録は読むだけ。"""
+    own.mkdir(parents=True)
+    git(repo, "checkout", "--quiet", "--detach", sha)
+    known = read_issues(long_term)
+    suspects = []
+    if known:
+        replay(own, repo, sha, copy.deepcopy(known), options)
+        record = read_records(own)[-1]
+        suspects = [{"rule": record["rules"].get(issue["id"]) or issue["rule"], "steps": issue["steps"],
+                     "name": issue["id"]} for issue in known if issue["id"] in record["failed"]]
+    found: list[dict] = []  # 長期の台帳と混ぜず、今回落ちた手順をそのまま持つ
+    random_until(own, repo, sha, found, read_records(long_term), options, deadline)
+    suspects += [{"rule": issue["rule"], "steps": issue["steps"], "name": "今回"} for issue in found]
+    records = read_records(own)
+    broken = [record["broken"] for record in records if record.get("broken")]
+    reasons = [record["reason"] for record in records if record.get("reason")]
+
+    new, old, unknown = [], [], []
+    if suspects:
+        issues = [{"id": f"G-{n}", "state": "open", "lastSha": sha, "steps": item["steps"], "rule": item["rule"]}
+                  for n, item in enumerate(suspects, 1)]
+        before = own / "base"
+        before.mkdir()
+        files = test_files(repo, sha, options.area)
+        git(repo, "checkout", "--quiet", "--detach", base)
+        with carried(gate_state, repo, sha, files):
+            replay(before, repo, base, copy.deepcopy(issues), options)
+        record = read_records(before)[-1]
+        for item, issue in zip(suspects, issues):
+            title = re.search(r"\[([^\]]+)\]", item["rule"])
+            text = f"{item['name']}「{title[1] if title else item['rule']}」"
+            steps = f"手順={json.dumps(item['steps'], ensure_ascii=False)}"
+            if issue["id"] in record["passed"]:
+                new.append(f"  新しい不合格: {text} 本番の版では通る。{steps}")
+            elif issue["id"] not in record["failed"]:
+                unknown.append(f"  比べられない: {text} 本番の版で流せない。{steps}")
+            elif record["rules"][issue["id"]] == item["rule"]:
+                old.append(text)
+            else:
+                new.append(f"  新しい不合格: {text} 本番の版では別の決まりで落ちる。{steps}")
+        if unknown:
+            why = record["reason"] or "結果が出ない"
+            reasons.append(f"本番の版で比べられない物が {len(unknown)}件({why}。ログ: {before / 'logs'})")
+
+    runs = sum(record["runs"] for record in records if record["kind"] == "random")
+    again = sum(record["runs"] for record in records if record["kind"] == "replay")
+    bad = bool(new or broken)
+    verdict = "不合格" if bad else f"流せなかった({reasons[0]})" if reasons else "合格"
+    line = f"{AREAS[options.area][0]}: {verdict}。{runs:,}通り、台帳の流し直し {again}件、新しい不合格 {len(new)}件"
+    if old:
+        line += f"、前からの不具合 {len(old)}件({'、'.join(old)})"
+    if broken:
+        line += f"、行に出ない試験の失敗 {len(broken)}回(ログ: {own / 'logs' / broken[0]})"
+    return bad, reasons[0] if reasons else None, [line, *new, *unknown]
+
+
+def gate(state: Path, options) -> int:
+    """反映する版を点検し、今の本番の版には無い不合格があれば 1。流す clone と記録は state/gate の中。"""
+    gate_state = state / "gate"
+    started = time.monotonic()
+    areas = [options.area] if options.area else list(AREAS)
+    bad, reasons, checked = False, [], 0
+    try:
+        repo = gate_state / "repo"
+        if repo.exists():  # 前の回が強制的に止められた残り
+            restore_carried(gate_state, repo)
+        for pattern in ("2*/*/wrappers.json", "2*/*/base/wrappers.json"):
+            for manifest in gate_state.glob(pattern):
+                remove_wrappers(manifest.parent)
+        repo = prepare_repo(gate_state, SOURCE.expanduser())
+        sha = git(repo, "rev-parse", "--verify", f"{options.ref}^{{commit}}").strip()
+        base = git(repo, "rev-parse", "--verify", f"{options.base}^{{commit}}").strip()
+        folder = gate_state / f"{datetime.now(JST):%Y%m%d-%H%M%S-%f}"
+        print(f"反映の直前の点検: 反映する版 {sha[:7]}、本番の版 {base[:7]}、記録 {folder}", flush=True)
+        present = [area for area in areas if supports_sha(repo, sha, area)]
+        for area in areas:
+            if area not in present:
+                print(f"{AREAS[area][0]}: 飛ばした。反映する版に試験が無い", flush=True)
+        for index, area in enumerate(present):
+            one = copy.copy(options)
+            one.area = area
+            now = time.monotonic()
+            deadline = now + (options.minutes * 60 - (now - started)) / (len(present) - index)
+            long_term = state if area == DEFAULT_AREA else state / area
+            try:
+                failed, reason, lines = gate_area(gate_state, folder / area, long_term, repo, sha, base, one, deadline)
+            except (NotRun, OSError, subprocess.TimeoutExpired) as error:
+                failed, reason, lines = False, str(error), [f"{AREAS[area][0]}: 流せなかった({error})"]
+            bad, checked = bad or failed, checked + 1
+            reasons += [reason] if reason else []
+            print("\n".join(lines), flush=True)
+        if not checked:
+            reasons.append("反映する版に、点検できる試験が無い")
+    except (NotRun, OSError, subprocess.TimeoutExpired) as error:
+        reasons.append(str(error))
+    verdict, code = (("不合格(反映を止める)", 1) if bad else
+                     (f"流せなかった(反映を止める。{reasons[0]})", 2) if reasons else ("合格", 0))
+    print(f"判定: {verdict}。{round((time.monotonic() - started) / 60, 1)}分")
+    return code
+
+
 def check(state: Path, options) -> int:
     """指定の版を options.minutes 分ほど点検する。長期の台帳と記録は読むだけで、書くのは check/ の中。"""
     own = state / "check"
@@ -297,14 +453,7 @@ def check(state: Path, options) -> int:
             note = "+未コミットの変更" if git(repo, "status", "--porcelain").strip() else ""
         if issues:
             replay(own, repo, sha, issues, options)
-        limit = options.time_limit
-        while True:  # 流し直しで時間を使い切っても、ランダムな分は 1 かたまり流す
-            left = options.minutes * 60 - (time.monotonic() - started)
-            options.time_limit = int(max(20, min(limit, left - 40)))
-            chunk(own, repo, sha, issues, read_records(state) + read_records(own), options)
-            # 結果が出ない回を繰り返しても意味が無いので止める。
-            if read_records(own)[-1]["reason"] or options.minutes * 60 - (time.monotonic() - started) < 60:
-                break
+        random_until(own, repo, sha, issues, read_records(state), options, started + options.minutes * 60)
     except (NotRun, OSError, subprocess.TimeoutExpired) as error:
         append_record(own, sha=sha, kind="none", runs=0, ok=False, reason=str(error), seconds=0)
     records = read_records(own)[before:]
@@ -335,12 +484,13 @@ def status(state: Path) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="operation-sequences", description=__doc__)
-    parser.add_argument("command", choices=["run", "status", "check", "features"])
+    parser.add_argument("command", choices=["run", "status", "check", "gate", "features"])
     parser.add_argument("--state-dir", type=Path, default=Path("~/.local/state/operation-sequences"))
-    parser.add_argument("--area", choices=sorted(AREAS), default=DEFAULT_AREA, help="点検する機能")
+    parser.add_argument("--area", choices=sorted(AREAS), help="点検する機能(省略時は製番ボード。gate は全部)")
     parser.add_argument("--source", type=Path, help="run: origin の URL を読む元。check: この作業フォルダの今の中身を点検する")
-    parser.add_argument("--ref", help="run: 流し続ける版(既定 origin/main)。check: この版を点検する")
-    parser.add_argument("--minutes", type=int, help="check にかける時間(分)")
+    parser.add_argument("--ref", help="run: 流し続ける版(既定 origin/main)。check: この版を点検する。gate: 反映する版")
+    parser.add_argument("--base", help="gate: 今の本番の版")
+    parser.add_argument("--minutes", type=int, help="check と gate にかける時間(分)")
     parser.add_argument("--target", type=int, default=4000, help="SHA ごとの目標の通り数")
     parser.add_argument("--time-limit", type=int, default=150, help="包み 1 本の時間の上限(秒)")
     parser.add_argument("--chunk-timeout", type=int, default=900, help="1 かたまりの時間切れ(秒)")
@@ -352,16 +502,31 @@ def _stop(signum, _frame):
     raise SystemExit(128 + signum)
 
 
+def handle_stop_signals() -> None:
+    for signum in (signal.SIGTERM, signal.SIGHUP):  # systemctl stop や端末の切断でも包みを消して終わる
+        if not (signum == signal.SIGHUP and signal.getsignal(signum) == signal.SIG_IGN):  # nohup
+            signal.signal(signum, _stop)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     options = parser.parse_args(argv)
     if options.command == "check" and (bool(options.source) == bool(options.ref) or not options.minutes):
         parser.error("check には --source か --ref の一方と、--minutes が要る")
+    if options.command == "gate" and (options.source or not (options.ref and options.base and options.minutes)):
+        parser.error("gate には --ref と --base と --minutes が要る(--source は使えない)")
     if options.command == "features":
         from . import features  # run の写し(~/tools)では使わないので、ここで読む
 
         return features.report(AREAS, options.markdown)
     state = options.state_dir.expanduser().resolve()
+    if options.command == "gate":  # 長期の台帳は読むだけなので、run の回は待たず、gate 同士だけ順番にする
+        (state / "gate").mkdir(parents=True, exist_ok=True)
+        with (state / "gate" / "lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            handle_stop_signals()
+            return gate(state, options)
+    options.area = options.area or DEFAULT_AREA
     if options.area != DEFAULT_AREA:  # 機能ごとに台帳を分ける
         state = state / options.area
     if options.command == "status":
@@ -373,9 +538,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | (0 if options.command == "check" else fcntl.LOCK_NB))
         except BlockingIOError:
             return 0
-        for signum in (signal.SIGTERM, signal.SIGHUP):  # systemctl stop や端末の切断でも包みを消して終わる
-            if not (signum == signal.SIGHUP and signal.getsignal(signum) == signal.SIG_IGN):  # nohup
-                signal.signal(signum, _stop)
+        handle_stop_signals()
         if options.command == "check":
             return check(state, options)
         options.ref = options.ref or "origin/main"

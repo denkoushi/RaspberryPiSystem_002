@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import subprocess
 import tempfile
 import unittest
@@ -200,6 +201,184 @@ class CheckTest(unittest.TestCase):
         line = ledger.summary_line(records, issues, "b" * 40, 0, datetime.now(NOW.tzinfo))
         self.assertIn("不合格(試験が落ちた。logs/x.log)", line)
         self.assertNotIn(": 合格", line)
+
+
+class GateTest(unittest.TestCase):
+    """手元の git に本番の版と反映する版を作り、検査の列(run_vitest)だけを差し替える。"""
+
+    AREA = "self-inspection"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name, "state")
+        self.repo = self.state / "gate/repo"  # gate が clone を置く場所
+        self.repo.mkdir(parents=True)
+        self.test = Path("apps/api", cli.AREAS[self.AREA][1])
+        self.helper = self.test.with_name("helpers.ts")
+        self.git("init", "--quiet", "--initial-branch=main")
+        self.put(self.helper, "old helper")
+        self.put(Path("apps/api/src/app.ts"), "app")
+        self.base = self.commit()
+        self.marker = "SELF_INSPECTION_SEQUENCE_REPLAY OPSEQ_RESULT\nawait import('./helpers.js');\n"
+        self.put(self.test, self.marker)
+        self.put(self.helper, "new helper")
+        self.ref = self.commit()
+        self.random: list = []  # 反映する版のランダムで落ちる手順
+        self.fails: dict[str, dict] = {}  # 版 -> {手順の JSON: 破れる決まり}
+        self.errors: set[str] = set()  # 再生が決まり以外のエラーになる版
+        self.stopped: set[tuple[str, str]] = set()  # (種類, 版) が検査の列で流せない
+        self.exit_codes: dict[tuple[str, str], int] = {}
+        self.seen_at_base: list[tuple[str, str]] = []
+
+    def git(self, *args):
+        command = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                   "-c", "commit.gpgsign=false"]
+        return subprocess.run([*command, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def put(self, path, text):
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(text)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", "c")
+        return self.git("rev-parse", "HEAD")
+
+    def vitest(self, own, _repo, variables, kind, sha, options):
+        if (kind, sha) in self.stopped:
+            return [], "検査の列で流せない(終了コード97)", own / "x.log", 97, 1
+        if sha == self.base:
+            self.seen_at_base.append(((self.repo / self.test).read_text(), (self.repo / self.helper).read_text()))
+        rows = []
+        if kind == "random":
+            for index, values in enumerate(variables):
+                found = failure(self.random[0]) if self.random and not index else None
+                rows.append({"type": kind, "seed": int(values["SEED"]), "runs": 1, "saves": 0, "commands": {},
+                             "failure": found})
+        else:
+            for item in (item for values in variables for item in json.loads(values["REPLAY"])):
+                rule = self.fails.get(sha, {}).get(json.dumps(item["steps"], ensure_ascii=False))
+                row = {"type": kind, "id": item["id"]}
+                if sha in self.errors:
+                    row["error"] = "関数が無い"
+                else:
+                    row.update(ok=rule is None, **(failure(item["steps"], rule) if rule else {}))
+                rows.append(row)
+        return rows, None, own / "x.log", self.exit_codes.get((kind, sha), 0), 1
+
+    def gate(self, *extra, ref=None):
+        output = io.StringIO()
+        with mock.patch.object(cli, "run_vitest", self.vitest), mock.patch.object(cli, "keep_log"), \
+                mock.patch.object(cli, "prepare_repo", return_value=self.repo), \
+                contextlib.redirect_stdout(output):
+            code = cli.main(["gate", "--state-dir", str(self.state), "--ref", ref or self.ref,
+                             "--base", self.base, "--minutes", "1", *extra])
+        self.assertEqual(self.git("status", "--porcelain"), "")  # 持ち込んだ物は残らない
+        self.assertFalse((self.state / "gate/carried.json").exists())
+        return code, output.getvalue()
+
+    def fail_in(self, *shas, rule="決まりF[見えていた並びが残る]"):
+        for sha in shas:
+            self.fails[sha] = {json.dumps(LONG, ensure_ascii=False): rule}
+
+    def test_pass_and_areas_without_a_test_are_skipped(self):
+        code, text = self.gate()
+        self.assertEqual(code, 0, text)
+        self.assertIn("製番ボード: 飛ばした。反映する版に試験が無い", text)
+        self.assertIn("自主検査: 合格。8通り", text)
+        self.assertIn("判定: 合格", text)
+        self.assertEqual(self.seen_at_base, [])
+
+    def test_failure_that_passes_in_production_stops_the_release(self):
+        self.random = [LONG]
+        code, text = self.gate()
+        self.assertEqual(code, 1, text)
+        self.assertIn("新しい不合格 1件", text)
+        self.assertIn("本番の版では通る。手順=" + json.dumps(LONG, ensure_ascii=False), text)
+        self.assertEqual(self.seen_at_base, [(self.marker, "new helper")])  # 本番の版で反映する版の試験を使う
+
+    def test_same_rule_in_production_is_an_old_defect(self):
+        self.random = [LONG]
+        self.fail_in(self.base)
+        code, text = self.gate()
+        self.assertEqual(code, 0, text)
+        self.assertIn("前からの不具合 1件(今回「見えていた並びが残る」)", text)
+
+    def test_other_rule_in_production_is_new(self):
+        self.random = [LONG]
+        self.fail_in(self.base, rule="決まりA[消えない]")
+        code, text = self.gate()
+        self.assertEqual(code, 1, text)
+        self.assertIn("本番の版では別の決まりで落ちる", text)
+
+    def test_cannot_compare_stops_the_release(self):
+        self.random = [LONG]
+        for broken in ("error", "queue"):
+            with self.subTest(broken):
+                self.errors = {self.base} if broken == "error" else set()
+                self.stopped = {("replay", self.base)} if broken == "queue" else set()
+                code, text = self.gate()
+                self.assertEqual(code, 2, text)
+                self.assertIn("比べられない: 今回「見えていた並びが残る」", text)
+                self.assertIn("判定: 流せなかった(反映を止める", text)
+
+    def test_ledger_steps_are_replayed_and_only_read(self):
+        long_term = self.state / self.AREA
+        long_term.mkdir()
+        issues: list[dict] = []
+        ledger.record_failure(issues, failure(LONG), 1, "a" * 40, "t")
+        (long_term / "issues.json").write_text(json.dumps(issues, ensure_ascii=False))
+        before = (long_term / "issues.json").read_bytes()
+        self.fail_in(self.ref, self.base)
+        code, text = self.gate()
+        self.assertEqual(code, 0, text)
+        self.assertIn("流し直し 1件、新しい不合格 0件、前からの不具合 1件(OPS-1「見えていた並びが残る」)", text)
+        del self.fails[self.base]
+        code, text = self.gate()
+        self.assertEqual(code, 1, text)
+        self.assertIn("新しい不合格: OPS-1", text)
+        self.assertEqual([path.name for path in long_term.iterdir()], ["issues.json"])
+        self.assertEqual((long_term / "issues.json").read_bytes(), before)
+        self.fails = {}  # 前の回の記録は次の判定に混ざらない
+        self.assertEqual(self.gate()[0], 0)
+
+    def test_broken_and_not_run(self):
+        self.exit_codes = {("random", self.ref): 1}
+        code, text = self.gate()
+        self.assertEqual(code, 1, text)
+        self.assertIn("行に出ない試験の失敗 1回", text)
+        self.exit_codes, self.stopped = {}, {("random", self.ref)}
+        code, text = self.gate()
+        self.assertEqual(code, 2, text)
+        self.assertIn("自主検査: 流せなかった(検査の列で流せない", text)
+
+    def test_named_area_without_a_test_and_unknown_base_are_not_run(self):
+        code, text = self.gate("--area", "planning-board")
+        self.assertEqual(code, 2, text)
+        self.assertIn("点検できる試験が無い", text)
+        self.base = "0" * 40
+        self.assertEqual(self.gate()[0], 2)
+
+    def test_leftover_of_a_killed_run_is_restored_first(self):
+        gate_state = self.state / "gate"
+        self.git("checkout", "--quiet", "--detach", self.base)
+        self.put(self.test, "x")
+        self.put(self.helper, "x")
+        (gate_state / "carried.json").write_text(json.dumps([str(self.test), str(self.helper)]))
+        self.assertEqual(self.gate()[0], 0)
+
+    def test_test_only_imports_of_the_real_tests_are_carried(self):
+        root = Path(__file__).resolve().parents[3]
+        show = lambda _repo, _show, spec: (root / spec.split(":", 1)[1]).read_text(encoding="utf-8")
+        wanted = {"planning-board": "planning-board-operation-sequences.device.ts",
+                  "inspection-drawing": "inspection-drawing-operation-sequences.device.ts",
+                  "self-inspection": "helpers.ts", "measurement-sheet": "helpers.ts"}
+        for area, name in wanted.items():
+            with self.subTest(area), mock.patch.object(cli, "git", show):
+                names = [Path(path).name for path in cli.test_files(root, "HEAD", area)]
+                self.assertIn(name, names)
+                self.assertIn("ci-worker-database.ts", names)
 
 
 class PrepareRepoTest(unittest.TestCase):
