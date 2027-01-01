@@ -2,7 +2,7 @@
   "features": [
     {"name": "持出（工具の持出・返却）", "routes": ["/kiosk/tag", "/kiosk/photo", "/admin/tools/history", "/admin/reports/loan-report"], "apis": ["registerToolsRoutes", "registerLoanReportRoutes", "registerKioskEmployeesRoute"], "area": "tool-loan", "e2e": ["admin.spec.ts", "kiosk.spec.ts", "smoke/kiosk-smoke.spec.ts"], "scenarios": ["admin-signage-review.mjs", "kiosk-assets-review.mjs"]},
     {"name": "計測機器 持出・点検記録", "routes": ["/kiosk/instruments/borrow", "/admin/tools/measuring-instrument-genres", "/admin/tools/inspection-items", "/admin/tools/inspection-records"], "apis": ["registerMeasuringInstrumentRoutes"], "area": "measuring-instrument", "e2e": [], "scenarios": []},
-    {"name": "吊具 持出・集計", "routes": ["/kiosk/rigging/borrow", "/kiosk/rigging-analytics"], "apis": ["registerRiggingRoutes"], "area": null, "e2e": ["kiosk.spec.ts", "smoke/kiosk-smoke.spec.ts"], "scenarios": ["kiosk-assets-review.mjs"]},
+    {"name": "吊具 持出・集計", "routes": ["/kiosk/rigging/borrow", "/kiosk/rigging-analytics"], "apis": ["registerRiggingRoutes"], "area": "rigging", "e2e": ["kiosk.spec.ts", "smoke/kiosk-smoke.spec.ts"], "scenarios": ["kiosk-assets-review.mjs"]},
     {"name": "タグ管理", "routes": ["/kiosk/tag-desk"], "apis": ["registerKioskTagDeskRoutes"], "area": null, "e2e": [], "scenarios": []},
     {"name": "加工機・未点検（加工機）", "routes": ["/admin/tools/machines", "/admin/tools/machines-uninspected"], "apis": [], "area": null, "e2e": [], "scenarios": []},
     {"name": "通話", "routes": ["/kiosk/call"], "apis": ["registerWebRTCRoutes", "registerKioskCallTargetsRoute"], "area": null, "e2e": ["kiosk-call.spec.ts"], "scenarios": ["kiosk-assets-review.mjs"]},

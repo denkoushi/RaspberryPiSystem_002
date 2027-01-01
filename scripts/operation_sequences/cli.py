@@ -39,6 +39,8 @@ AREAS = {
     "measuring-instrument": ("計測機器の持出・点検記録", "src/routes/__tests__/"
                              "measuring-instrument-operation-sequences.integration.test.ts",
                              "MEASURING_INSTRUMENT_SEQUENCE_"),
+    "rigging": ("吊具の持出・集計", "src/routes/__tests__/"
+                "rigging-operation-sequences.integration.test.ts", "RIGGING_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
